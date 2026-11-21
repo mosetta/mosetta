@@ -15,6 +15,7 @@ import type { IMediaResourcePort, IMediaResourceTarget, IMediaSaved, IMediaUploa
 import { parsePreviewToken } from '@mosetta/server/previewToken';
 import type { IPreviewTarget } from '@mosetta/server/previewToken';
 import type { FixedCredentialStoreReadAuthority, IResourceReadLease } from '@mosetta/host-platform/authorities';
+import { logTelemetry, safeErrorOf } from '@mosetta/host-platform/platform';
 import type { MediaPreviewGrants, IMediaSharedAsset } from './mediaPreviewGrants';
 import { MediaExecutionIo } from './mediaExecutionIo';
 import type { IMediaExecutionIo, IMediaStorageBinding, IMediaStoredBytes } from './storageModel';
@@ -32,6 +33,7 @@ export interface IRootMediaInput {
     read(target: IPreviewTarget, ownership: IResourceOwnership, io: IMediaExecutionIo): Promise<unknown>;
   };
   readonly now?: () => number;
+  readonly reconcileStale?: () => Promise<number>;
 }
 /** Per-event Root only. Completion is personal; saved bytes and publication are project resources. */
 export class RootMediaResources implements IMediaResourcePort {
@@ -77,6 +79,25 @@ export class RootMediaResources implements IMediaResourcePort {
     return { reservations: new SqlResourceReservations(this.#input.database, authority), execution: new SqlResourceExecution(this.#input.database, authority, () => this.#time()) };
   }
 
+  async #releaseOrFence(
+    execution: SqlResourceExecution,
+    reservations: SqlResourceReservations,
+    operationId: string,
+    nonce: string,
+    handle: object | null,
+    steps: number,
+    canCancel: boolean,
+    evidence: string,
+  ): Promise<void> {
+    try {
+      if (canCancel && handle) {
+        await (steps === 0 ? execution.abortBeforeSteps(handle) : execution.finish(handle)).catch(() => undefined);
+      }
+      await reservations.markUncertain(operationId, nonce);
+      if (canCancel) await reservations.recover(operationId, nonce, false, evidence);
+    } catch { /* Fail closed if cleanup cannot confirm. */ }
+  }
+
   #unexpired(ticket: IMediaTicketRecord) {
     if (ticket.expiresAtMs <= this.#time())
       throw new IdentityError('INVALID_PASS');
@@ -117,30 +138,50 @@ export class RootMediaResources implements IMediaResourcePort {
     const stagingKey = `staging/${encodeURIComponent(this.#input.projectId)}/${id}/${incarnation}`;
     const commandDigest = await digest({ ticketDigest, ...input, stagingKey, finalKey, publishOperationId });
     const intent: IResourceMutationIntent = { operationId, projectId: this.#input.projectId, resourceId: id, incarnation, accessVersion: 1, operation: 'save', payloadDigest: commandDigest, recovery: { stagingRef: stagingKey } };
-    const reserved = await new SqlResourceInitializations(this.#input.database, authority).reserveNew({ projectId: this.#input.projectId, resourceId: id, incarnation, accessVersion: 1, scopeId: input.scopeId, kind: 'media', lookupKey: finalKey }, intent);
+    const initializations = new SqlResourceInitializations(this.#input.database, authority);
+    const reserved = await initializations.reserveNew({ projectId: this.#input.projectId, resourceId: id, incarnation, accessVersion: 1, scopeId: input.scopeId, kind: 'media', lookupKey: finalKey }, intent);
     if (!reserved.ok)
       throw new IdentityError('FORBIDDEN');
     const mutation = reserved.mutation;
-    this.#binding(mutation.authority);
-    const continuation = await this.#input.continuations.seal(mutation.authority.proof, this.#input.projectId);
-    const record: IMediaTicketRecord = { ticketDigest, projectId: this.#input.projectId, resourceId: id, incarnation, accessVersion: 1, scopeId: input.scopeId, ownerPersonId: mutation.authority.proof.personId, ownerProofDigest: await digest(mutation.authority.proof), continuation,
-      sourceKey: this.#input.storage.sourceKey, sourceGeneration: this.#input.storage.sourceGeneration, commandDigest, sha256: input.sha256, size: input.size, type: input.type, stagingKey, finalKey, issueOperationId: operationId, publishOperationId, expiresAtMs: Math.min(at + MEDIA_TICKET_LIFETIME_MS, continuation.expiresAtMs) };
     const { execution, reservations } = this.#execution(authority);
-    const handle = await execution.claim(operationId, mutation.nonce);
-    if (!handle)
-      throw new IdentityError('FORBIDDEN');
-    const upload = await execution.step(handle, 'media-ticket', commandDigest, async (checkpoint) => {
-      this.#unexpired(record);
-      await this.#tickets.create(record, mutation);
-      checkpoint();
-      const value = await this.#input.storage.issue(record, checkpoint);
-      this.#unexpired(record);
-      return { confirmed: true, value };
-    });
-    await execution.finish(handle);
-    if (!await reservations.complete(operationId, mutation.nonce))
-      throw new IdentityError('IDENTITY_UNAVAILABLE');
-    return { ticket, expiresAtMs: record.expiresAtMs, upload };
+    let handle: object | null = null;
+    let ticketStepStarted = false;
+    try {
+      this.#binding(mutation.authority);
+      const continuation = await this.#input.continuations.seal(mutation.authority.proof, this.#input.projectId);
+      const record: IMediaTicketRecord = { ticketDigest, projectId: this.#input.projectId, resourceId: id, incarnation, accessVersion: 1, scopeId: input.scopeId, ownerPersonId: mutation.authority.proof.personId, ownerProofDigest: await digest(mutation.authority.proof), continuation,
+        sourceKey: this.#input.storage.sourceKey, sourceGeneration: this.#input.storage.sourceGeneration, commandDigest, sha256: input.sha256, size: input.size, type: input.type, stagingKey, finalKey, issueOperationId: operationId, publishOperationId, expiresAtMs: Math.min(at + MEDIA_TICKET_LIFETIME_MS, continuation.expiresAtMs) };
+      handle = await execution.claim(operationId, mutation.nonce);
+      if (!handle)
+        throw new IdentityError('FORBIDDEN');
+      ticketStepStarted = true;
+      const upload = await execution.step(handle, 'media-ticket', commandDigest, async (checkpoint) => {
+        this.#unexpired(record);
+        await this.#tickets.create(record, mutation);
+        checkpoint();
+        const value = await this.#input.storage.issue(record, checkpoint);
+        this.#unexpired(record);
+        return { confirmed: true, value };
+      });
+      await execution.finish(handle); handle = null;
+      if (!await reservations.complete(operationId, mutation.nonce))
+        throw new IdentityError('IDENTITY_UNAVAILABLE');
+      return { ticket, expiresAtMs: record.expiresAtMs, upload };
+    } catch (error) {
+      logTelemetry('error', 'media.issue.error', {
+        projectId: this.#input.projectId, operationId, ticketStepStarted, error: safeErrorOf(error),
+      });
+      try {
+        if (!ticketStepStarted) {
+          if (handle) await execution.abortBeforeSteps(handle);
+          await reservations.markUncertain(operationId, mutation.nonce);
+          await initializations.abortBeforeWrites(operationId, mutation.nonce);
+        } else {
+          await reservations.markUncertain(operationId, mutation.nonce);
+        }
+      } catch { /* Fail closed if cleanup cannot confirm. */ }
+      throw error;
+    }
   }
 
   async #continued(ticket: IMediaTicketRecord) {
@@ -192,24 +233,35 @@ export class RootMediaResources implements IMediaResourcePort {
     if (!reserved.ok)
       throw new IdentityError('FORBIDDEN');
     const mutation = reserved.mutation;
-    this.#binding(mutation.authority, ticket);
-    const handle = await execution.claim(mutation.operationId, mutation.nonce);
-    if (!handle)
-      throw new IdentityError('FORBIDDEN');
-    const io = new MediaExecutionIo(execution, handle);
-    const object = await this.#input.storage.inspectStage(ticket, io);
-    this.#same(object, ticket);
-    this.#unexpired(ticket);
-    const savedKey = `saved/${encodeURIComponent(this.#input.projectId)}/${ticket.resourceId}/${ticket.incarnation}/${ticket.sha256}`;
-    const copyDigest = await digest({ action: 'save-copy', ticket: ticket.ticketDigest, source: object.version, savedKey, sha256: ticket.sha256, size: ticket.size, type: ticket.type });
-    await this.#assets.sealCompletion(ticket, mutation, object.version, savedKey, object.md5 ?? null, copyDigest);
-    const copied = await this.#input.storage.save({ ticket, source: object, savedKey, copyDigest }, io);
-    this.#same(copied.value, ticket);
-    await this.#assets.copiedSave(ticket, mutation, copied.value.version, copied.requestDigest);
-    await execution.finish(handle);
-    if (!await reservations.complete(mutation.operationId, mutation.nonce))
-      throw new IdentityError('IDENTITY_UNAVAILABLE');
-    return this.#saved(await this.#assets.materializeSave(ticket));
+    let handle: object | null = null;
+    let io: MediaExecutionIo | null = null;
+    let sealed = false;
+    try {
+      this.#binding(mutation.authority, ticket);
+      handle = await execution.claim(mutation.operationId, mutation.nonce);
+      if (!handle)
+        throw new IdentityError('FORBIDDEN');
+      io = new MediaExecutionIo(execution, handle);
+      const object = await this.#input.storage.inspectStage(ticket, io);
+      this.#same(object, ticket);
+      this.#unexpired(ticket);
+      const savedKey = `saved/${encodeURIComponent(this.#input.projectId)}/${ticket.resourceId}/${ticket.incarnation}/${ticket.sha256}`;
+      const copyDigest = await digest({ action: 'save-copy', ticket: ticket.ticketDigest, source: object.version, savedKey, sha256: ticket.sha256, size: ticket.size, type: ticket.type });
+      sealed = true;
+      await this.#assets.sealCompletion(ticket, mutation, object.version, savedKey, object.md5 ?? null, copyDigest);
+      const copied = await this.#input.storage.save({ ticket, source: object, savedKey, copyDigest }, io);
+      this.#same(copied.value, ticket);
+      await this.#assets.copiedSave(ticket, mutation, copied.value.version, copied.requestDigest);
+      await execution.finish(handle); handle = null;
+      if (!await reservations.complete(mutation.operationId, mutation.nonce))
+        throw new IdentityError('IDENTITY_UNAVAILABLE');
+      return this.#saved(await this.#assets.materializeSave(ticket));
+    } catch (error) {
+      logTelemetry('error', 'media.complete.error', {
+        projectId: this.#input.projectId, operationId: mutation.operationId, sealed, steps: io?.steps ?? 0, error: safeErrorOf(error),
+      });
+      throw error;
+    }
   }
 
   async publish(input: IMediaResourceTarget): Promise<IMediaPublished> {
@@ -227,29 +279,48 @@ export class RootMediaResources implements IMediaResourcePort {
     }
     this.#binding(check);
     const { execution, reservations } = this.#execution(authority);
-    const reserved = await reservations.reserve(intent);
+    let reserved = await reservations.reserve(intent);
+    if (!reserved.ok && this.#input.reconcileStale) {
+      const healed = await this.#input.reconcileStale();
+      if (healed > 0) reserved = await reservations.reserve(intent);
+    }
     if (!reserved.ok)
       throw new IdentityError('FORBIDDEN');
     const mutation = reserved.mutation;
-    this.#binding(mutation.authority);
-    const handle = await execution.claim(operationId, mutation.nonce);
-    if (!handle)
-      throw new IdentityError('FORBIDDEN');
-    const io = new MediaExecutionIo(execution, handle);
-    const object = await this.#input.storage.inspectSaved(asset, io);
-    this.#same(object, asset);
-    if (object.version !== asset.savedVersion)
-      throw new IdentityError('FORBIDDEN');
-    const copyDigest = await digest({ payloadDigest, sourceVersion: object.version, sha256: asset.sha256 });
-    const publicUrl = this.#input.storage.publicUrl(asset.finalKey);
-    await this.#assets.sealPublication(asset, mutation, copyDigest, publicUrl);
-    const copied = await this.#input.storage.publish({ asset, source: object, copyDigest }, io);
-    this.#same(copied.value, asset);
-    await this.#assets.copiedPublication(asset, mutation, copied.value.version, copied.requestDigest);
-    await execution.finish(handle);
-    if (!await reservations.complete(operationId, mutation.nonce))
-      throw new IdentityError('IDENTITY_UNAVAILABLE');
-    return { url: (await this.#assets.materializePublication(asset)).publicUrl };
+    let handle: object | null = null;
+    let io: MediaExecutionIo | null = null;
+    let sealed = false;
+    try {
+      this.#binding(mutation.authority);
+      handle = await execution.claim(operationId, mutation.nonce);
+      if (!handle)
+        throw new IdentityError('FORBIDDEN');
+      io = new MediaExecutionIo(execution, handle);
+      const object = await this.#input.storage.inspectSaved(asset, io);
+      this.#same(object, asset);
+      if (object.version !== asset.savedVersion)
+        throw new IdentityError('FORBIDDEN');
+      const copyDigest = await digest({ payloadDigest, sourceVersion: object.version, sha256: asset.sha256 });
+      const publicUrl = this.#input.storage.publicUrl(asset.finalKey);
+      sealed = true;
+      await this.#assets.sealPublication(asset, mutation, copyDigest, publicUrl);
+      const copied = await this.#input.storage.publish({ asset, source: object, copyDigest }, io);
+      this.#same(copied.value, asset);
+      await this.#assets.copiedPublication(asset, mutation, copied.value.version, copied.requestDigest);
+      await execution.finish(handle); handle = null;
+      if (!await reservations.complete(operationId, mutation.nonce))
+        throw new IdentityError('IDENTITY_UNAVAILABLE');
+      return { url: (await this.#assets.materializePublication(asset)).publicUrl };
+    } catch (error) {
+      logTelemetry('error', 'media.publish.error', {
+        projectId: this.#input.projectId, resourceId: asset.resourceId, operationId, sealed, steps: io?.steps ?? 0, error: safeErrorOf(error),
+      });
+      await this.#releaseOrFence(
+        execution, reservations, operationId, mutation.nonce, handle, io?.steps ?? 0, !sealed,
+        'Definite media publish failure before sealed public copy',
+      );
+      throw error;
+    }
   }
 
   async read(input: IMediaResourceTarget & {
@@ -293,19 +364,24 @@ export class RootMediaResources implements IMediaResourcePort {
     const commandDigest = await digest({ action: 'share-media', target: input.previewToken, expiresAtMs: input.expiresAtMs });
     const intent: IResourceMutationIntent = { operationId, projectId: this.#input.projectId, resourceId: ownership.resourceId, incarnation: ownership.incarnation, accessVersion: ownership.accessVersion, operation: 'metadata', payloadDigest: commandDigest, recovery: { payload: JSON.stringify({ previewToken: input.previewToken }) } };
     const { execution, reservations } = this.#execution(authority);
-    const reserved = await reservations.reserve(intent);
+    let reserved = await reservations.reserve(intent);
+    if (!reserved.ok && this.#input.reconcileStale) {
+      const healed = await this.#input.reconcileStale();
+      if (healed > 0) reserved = await reservations.reserve(intent);
+    }
     if (!reserved.ok)
       throw new IdentityError('FORBIDDEN');
     const mutation = reserved.mutation;
-    this.#binding(mutation.authority);
-    const handle = await execution.claim(operationId, mutation.nonce);
-    if (!handle)
-      throw new IdentityError('FORBIDDEN');
-    let documentRead = false; let signing = false;
+    let handle: object | null = null;
+    let io: MediaExecutionIo | null = null;
+    let signing = false;
     try {
-      const io = new MediaExecutionIo(execution, handle);
+      this.#binding(mutation.authority);
+      handle = await execution.claim(operationId, mutation.nonce);
+      if (!handle)
+        throw new IdentityError('FORBIDDEN');
+      io = new MediaExecutionIo(execution, handle);
       const document = await this.#input.preview.read(target, ownership, io);
-      documentRead = true;
       let referenced: ReturnType<typeof mediaReferences>;
       try {
         referenced = mediaReferences(document);
@@ -320,7 +396,7 @@ export class RootMediaResources implements IMediaResourcePort {
         const challenge = { intent: { ...intent, resourceId: saved.ownership.resourceId, incarnation: saved.ownership.incarnation, accessVersion: saved.ownership.accessVersion }, ownership: saved.ownership };
         const check = authority.consume(await authority.prepare(challenge), challenge);
         this.#binding(check);
-        assets.push({ resourceId: saved.asset.resourceId, incarnation: saved.asset.incarnation, accessVersion: saved.ownership.accessVersion, version: saved.asset.savedVersion, sha256: saved.asset.sha256 });
+        assets.push({ resourceId: saved.asset.resourceId, incarnation: saved.ownership.incarnation, accessVersion: saved.ownership.accessVersion, version: saved.asset.savedVersion, sha256: saved.asset.sha256 });
       }
       signing = true;
       const grant = await execution.step(handle, 'media-share-sign', await digest(assets), async (checkpoint) => {
@@ -329,16 +405,18 @@ export class RootMediaResources implements IMediaResourcePort {
         checkpoint();
         return { confirmed: true, value };
       });
-      await execution.finish(handle);
+      await execution.finish(handle); handle = null;
       if (!await reservations.complete(operationId, mutation.nonce))
         throw new IdentityError('IDENTITY_UNAVAILABLE');
       return { grant };
     } catch (error) {
-      if (documentRead && !signing && error instanceof IdentityError && ['FORBIDDEN', 'INVALID_REQUEST'].includes(error.code)) {
-        // Only successful readonly document I/O preceded this definite validation refusal.
-        await execution.finish(handle); await reservations.markUncertain(operationId, mutation.nonce);
-        if (!await reservations.recover(operationId, mutation.nonce, false, 'Definite media reference refusal; readonly document I/O and no signed lease')) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      }
+      logTelemetry('warn', 'media.share.error', {
+        projectId: this.#input.projectId, resourceId: ownership.resourceId, operationId, signing, steps: io?.steps ?? 0, error: safeErrorOf(error),
+      });
+      await this.#releaseOrFence(
+        execution, reservations, operationId, mutation.nonce, handle, io?.steps ?? 0, !signing,
+        'Definite media share refusal before lease signing; zero R2 writes',
+      );
       throw error;
     }
   }

@@ -4,9 +4,13 @@ import type { TResourceOperation } from './model';
 import { RESOURCE_SQL_NOW } from './reserveSql';
 
 export const CONTENT_STAGING_LIKE = '__mosetta_mutations__/%/plan.json';
+export const MEDIA_PUBLISH_STAGING_LIKE = 'saved/%';
+export const MEDIA_SHARE_PAYLOAD_LIKE = '{"previewToken":%';
 export const DEFAULT_UNCERTAIN_WITHOUT_PLAN_MS = 0;
 export const DEFAULT_RESERVED_WITHOUT_PLAN_MS = 30_000;
 export const DEFAULT_WITH_PLAN_MS = 60_000;
+
+export type TReconcilableMutationKind = 'content' | 'media-publish' | 'media-share';
 
 export interface IStaleContentPlanStep {
   readonly method: 'put' | 'delete';
@@ -24,7 +28,14 @@ export interface IStaleContentPlan {
   readonly createdAtMs: number;
 }
 
+export interface IStaleMediaPublication {
+  readonly state: 'sealed' | 'published';
+  readonly publicVersion: string | null;
+  readonly requestDigest: string | null;
+}
+
 export interface IStaleContentMutation {
+  readonly kind: TReconcilableMutationKind;
   readonly operationId: string;
   readonly nonce: string;
   readonly projectId: string;
@@ -33,7 +44,7 @@ export interface IStaleContentMutation {
   readonly accessVersion: number;
   readonly operation: TResourceOperation;
   readonly state: 'reserved' | 'uncertain';
-  readonly stagingRef: string;
+  readonly stagingRef: string | null;
   readonly projection: boolean;
   readonly createdAtMs: number;
   readonly lastActivityMs: number;
@@ -41,6 +52,9 @@ export interface IStaleContentMutation {
   readonly plan: IStaleContentPlan | null;
   readonly hasApplyStep: boolean;
   readonly completedApplySteps: readonly string[];
+  readonly mediaPublication: IStaleMediaPublication | null;
+  readonly hasMediaPublishCopyStep: boolean;
+  readonly hasMediaPreviewLease: boolean;
 }
 
 export interface IReconcileTimingPolicy {
@@ -48,7 +62,7 @@ export interface IReconcileTimingPolicy {
   readonly uncertainWithoutPlanMs?: number;
   /** Inactivity threshold for reserved mutations without a sealed plan (default 30_000 ms). */
   readonly reservedWithoutPlanMs?: number;
-  /** Inactivity threshold for mutations that already sealed a content plan (default 60_000 ms). */
+  /** Inactivity threshold for mutations that already sealed a plan/publication (default 60_000 ms). */
   readonly withPlanMs?: number;
 }
 
@@ -61,7 +75,8 @@ interface ICandidateRow {
   access_version: number;
   operation: TResourceOperation;
   state: 'reserved' | 'uncertain';
-  staging_ref: string;
+  staging_ref: string | null;
+  recovery_payload: string | null;
   projection: number;
   created_at_ms: number;
   last_activity_ms: number;
@@ -74,13 +89,24 @@ interface ICandidateRow {
   plan_created_at_ms: number | null;
   has_apply_step: number;
   completed_apply_steps_json: string;
+  media_pub_state: 'sealed' | 'published' | null;
+  media_pub_version: string | null;
+  media_pub_request_digest: string | null;
+  has_media_publish_copy_step: number;
+  has_media_preview_lease: number;
 }
 
-const EXCLUDE_MEDIA = 'NOT EXISTS (SELECT 1 FROM media_upload_tickets t WHERE t.issue_operation_id = m.operation_id OR t.publish_operation_id = m.operation_id)';
+const EXCLUDE_MEDIA_TICKETS = 'NOT EXISTS (SELECT 1 FROM media_upload_tickets t WHERE t.issue_operation_id = m.operation_id OR t.publish_operation_id = m.operation_id)';
+
+const RECONCILABLE_FAMILY_PREDICATE = `(
+  m.staging_ref LIKE '${CONTENT_STAGING_LIKE}'
+  OR (m.operation = 'publish' AND m.staging_ref LIKE '${MEDIA_PUBLISH_STAGING_LIKE}')
+  OR (m.operation = 'metadata' AND m.staging_ref IS NULL AND m.recovery_payload LIKE '${MEDIA_SHARE_PAYLOAD_LIKE}')
+)`;
 
 const CANDIDATE_SELECT = `SELECT
   m.operation_id, m.nonce, m.project_id, m.resource_id, m.incarnation, m.access_version,
-  m.operation, m.state, m.staging_ref, m.projection, m.created_at_ms,
+  m.operation, m.state, m.staging_ref, m.recovery_payload, m.projection, m.created_at_ms,
   MAX(
     m.created_at_ms,
     COALESCE(e.claimed_at_ms, 0),
@@ -95,10 +121,22 @@ const CANDIDATE_SELECT = `SELECT
   p.steps_json AS plan_steps_json,
   p.created_at_ms AS plan_created_at_ms,
   EXISTS (SELECT 1 FROM resource_execution_steps s WHERE s.operation_id = m.operation_id AND s.step_id LIKE 'apply-%') AS has_apply_step,
-  COALESCE((SELECT json_group_array(s.step_id) FROM resource_execution_steps s WHERE s.operation_id = m.operation_id AND s.step_id LIKE 'apply-%' AND s.state = 'completed'), '[]') AS completed_apply_steps_json
+  COALESCE((SELECT json_group_array(s.step_id) FROM resource_execution_steps s WHERE s.operation_id = m.operation_id AND s.step_id LIKE 'apply-%' AND s.state = 'completed'), '[]') AS completed_apply_steps_json,
+  mp.state AS media_pub_state,
+  mp.public_version AS media_pub_version,
+  mp.request_digest AS media_pub_request_digest,
+  EXISTS (SELECT 1 FROM resource_execution_steps s WHERE s.operation_id = m.operation_id AND s.step_id = 'media-publish-copy') AS has_media_publish_copy_step,
+  EXISTS (SELECT 1 FROM media_preview_leases l WHERE l.operation_id = m.operation_id) AS has_media_preview_lease
 FROM resource_mutations m
 LEFT JOIN resource_execution e ON e.operation_id = m.operation_id
-LEFT JOIN resource_content_plans p ON p.operation_id = m.operation_id`;
+LEFT JOIN resource_content_plans p ON p.operation_id = m.operation_id
+LEFT JOIN media_resource_publications mp ON mp.operation_id = m.operation_id`;
+
+function kindOf(row: ICandidateRow): TReconcilableMutationKind {
+  if (row.staging_ref?.startsWith('__mosetta_mutations__/')) return 'content';
+  if (row.operation === 'publish' && row.staging_ref?.startsWith('saved/')) return 'media-publish';
+  return 'media-share';
+}
 
 function parseCandidate(row: ICandidateRow): IStaleContentMutation {
   const plan: IStaleContentPlan | null = row.plan_digest !== null && row.plan_command_digest !== null
@@ -112,7 +150,15 @@ function parseCandidate(row: ICandidateRow): IStaleContentMutation {
       createdAtMs: row.plan_created_at_ms,
     }
     : null;
+  const mediaPublication: IStaleMediaPublication | null = row.media_pub_state !== null
+    ? {
+      state: row.media_pub_state,
+      publicVersion: row.media_pub_version,
+      requestDigest: row.media_pub_request_digest,
+    }
+    : null;
   return {
+    kind: kindOf(row),
     operationId: row.operation_id,
     nonce: row.nonce,
     projectId: row.project_id,
@@ -129,12 +175,15 @@ function parseCandidate(row: ICandidateRow): IStaleContentMutation {
     plan,
     hasApplyStep: row.has_apply_step === 1,
     completedApplySteps: JSON.parse(row.completed_apply_steps_json) as string[],
+    mediaPublication,
+    hasMediaPublishCopyStep: row.has_media_publish_copy_step === 1,
+    hasMediaPreviewLease: row.has_media_preview_lease === 1,
   };
 }
 
 /**
- * Primary SQL primitive for safely fencing and settling stale content/icon mutations.
- * Strictly scopes to __mosetta_mutations__/* content plans and excludes media upload tickets.
+ * Primary SQL primitive for safely fencing and settling stale content, site-icon, media-publish,
+ * and media-share mutations. Strictly excludes media_upload_tickets and projectMemory mutations.
  */
 export class SqlResourceReconciler {
   constructor(private readonly db: ISqlDatabase) {}
@@ -157,17 +206,17 @@ export class SqlResourceReconciler {
       COALESCE((SELECT MAX(s.claimed_at_ms) FROM resource_execution_steps s WHERE s.operation_id = m.operation_id), 0),
       COALESCE(p.created_at_ms, 0)
     )`;
+    const hasSealedExpr = '(p.operation_id IS NOT NULL OR mp.operation_id IS NOT NULL)';
     const bindings: unknown[] = [];
-    let where = `WHERE m.state IN ('reserved', 'uncertain') AND m.staging_ref LIKE ? AND ${EXCLUDE_MEDIA}`;
-    bindings.push(CONTENT_STAGING_LIKE);
+    let where = `WHERE m.state IN ('reserved', 'uncertain') AND ${RECONCILABLE_FAMILY_PREDICATE} AND ${EXCLUDE_MEDIA_TICKETS}`;
     if (options.projectId !== undefined) {
       where += ' AND m.project_id = ?';
       bindings.push(options.projectId);
     }
     where += ` AND (
-      (p.operation_id IS NULL AND m.state = 'uncertain' AND (${nowExpr} - ${lastActivityExpr}) >= ?)
-      OR (p.operation_id IS NULL AND m.state = 'reserved' AND (${nowExpr} - ${lastActivityExpr}) >= ?)
-      OR (p.operation_id IS NOT NULL AND (${nowExpr} - ${lastActivityExpr}) >= ?)
+      (NOT ${hasSealedExpr} AND m.state = 'uncertain' AND (${nowExpr} - ${lastActivityExpr}) >= ?)
+      OR (NOT ${hasSealedExpr} AND m.state = 'reserved' AND (${nowExpr} - ${lastActivityExpr}) >= ?)
+      OR (${hasSealedExpr} AND (${nowExpr} - ${lastActivityExpr}) >= ?)
     )`;
     if (useClock) {
       bindings.push(uncertainWithoutPlanMs, reservedWithoutPlanMs, withPlanMs, limit);
@@ -178,10 +227,10 @@ export class SqlResourceReconciler {
     return result.results.map(parseCandidate);
   }
 
-  /** Inspect an active/uncertain content mutation after fencing (returns null once already settled). */
+  /** Inspect an active/uncertain reconcilable mutation after fencing (returns null once already settled). */
   async inspect(operationId: string): Promise<IStaleContentMutation | null> {
-    const row = await this.db.prepare(`${CANDIDATE_SELECT} WHERE m.operation_id = ? AND m.state IN ('reserved', 'uncertain') AND m.staging_ref LIKE ? AND ${EXCLUDE_MEDIA}`)
-      .bind(operationId, CONTENT_STAGING_LIKE).first<ICandidateRow>();
+    const row = await this.db.prepare(`${CANDIDATE_SELECT} WHERE m.operation_id = ? AND m.state IN ('reserved', 'uncertain') AND ${RECONCILABLE_FAMILY_PREDICATE} AND ${EXCLUDE_MEDIA_TICKETS}`)
+      .bind(operationId).first<ICandidateRow>();
     return row ? parseCandidate(row) : null;
   }
 
@@ -193,16 +242,16 @@ export class SqlResourceReconciler {
   async fence(operationId: string, nonce: string): Promise<IStaleContentMutation | null> {
     await this.db.prepare('UPDATE resource_mutations SET state = \'uncertain\' '
       + 'WHERE operation_id = ? AND nonce = ? AND state = \'reserved\' '
-      + 'AND staging_ref LIKE ? '
+      + `AND (${RECONCILABLE_FAMILY_PREDICATE.replaceAll('m.', 'resource_mutations.')}) `
       + 'AND NOT EXISTS (SELECT 1 FROM media_upload_tickets t WHERE t.issue_operation_id = resource_mutations.operation_id OR t.publish_operation_id = resource_mutations.operation_id)')
-      .bind(operationId, nonce, CONTENT_STAGING_LIKE).run();
+      .bind(operationId, nonce).run();
     const current = await this.inspect(operationId);
     if (!current || current.nonce !== nonce || current.state !== 'uncertain') return null;
     return current;
   }
 
   /**
-   * Cancel a fenced uncertain mutation that never claimed any apply-* write step.
+   * Cancel a fenced uncertain content mutation that never claimed any apply-* write step.
    * Safe for both existing live resources and pending resource_initializations (tombstones cleanly).
    */
   async cancelBeforeApply(operationId: string, nonce: string, evidence: string): Promise<boolean> {
@@ -238,7 +287,7 @@ export class SqlResourceReconciler {
   }
 
   /**
-   * Complete a fenced uncertain mutation after all writes from its sealed content plan have been
+   * Complete a fenced uncertain content mutation after all writes from its sealed content plan have been
    * verified/applied in R2. Applies move/delete ownership transitions and commits pending initializations.
    */
   async completeAfterApply(operationId: string, nonce: string, evidence: string): Promise<boolean> {
@@ -269,6 +318,87 @@ export class SqlResourceReconciler {
         this.db.prepare(`UPDATE resource_initializations SET state = 'committed' WHERE operation_id = ? AND state = 'pending' AND ${gate}`)
           .bind(operationId, operationId, nonce),
         this.db.prepare(`UPDATE resource_execution SET state = 'finished' WHERE operation_id = ? AND state <> 'finished' AND ${gate}`)
+          .bind(operationId, operationId, nonce),
+      ]);
+      return result[0].meta.changes === 1;
+    } catch {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
+  /** Settle a fenced media.share mutation (zero R2 writes: complete if lease exists, otherwise cancel). */
+  async settleMediaShare(operationId: string, nonce: string, applied: boolean, evidence: string): Promise<boolean> {
+    if (!AccessPassPolicy.text(evidence, 2048)) throw new IdentityError('INVALID_REQUEST');
+    const state = applied ? 'completed' : 'cancelled';
+    const leaseGuard = applied
+      ? 'AND EXISTS (SELECT 1 FROM media_preview_leases l WHERE l.operation_id = resource_mutations.operation_id)'
+      : 'AND NOT EXISTS (SELECT 1 FROM media_preview_leases l WHERE l.operation_id = resource_mutations.operation_id)';
+    const gate = 'EXISTS (SELECT 1 FROM resource_mutations m WHERE m.operation_id = ? AND m.nonce = ? AND m.state = ?)';
+    try {
+      const result = await this.db.batch([
+        this.db.prepare('UPDATE resource_mutations SET state = ?, result_json = ?, recovery_evidence = ? '
+          + 'WHERE operation_id = ? AND nonce = ? AND state = \'uncertain\' '
+          + 'AND operation = \'metadata\' AND staging_ref IS NULL AND recovery_payload LIKE ? '
+          + leaseGuard)
+          .bind(state, JSON.stringify({ applied }), evidence, operationId, nonce, MEDIA_SHARE_PAYLOAD_LIKE),
+        this.db.prepare(`UPDATE resource_ownership SET active_operation_id = NULL WHERE active_operation_id = ? AND ${gate}`)
+          .bind(operationId, operationId, nonce, state),
+        this.db.prepare(`DELETE FROM resource_projection_locks WHERE operation_id = ? AND ${gate}`)
+          .bind(operationId, operationId, nonce, state),
+        this.db.prepare(`UPDATE resource_execution SET state = 'finished' WHERE operation_id = ? AND state <> 'finished' AND ${gate}`)
+          .bind(operationId, operationId, nonce, state),
+      ]);
+      return result[0].meta.changes === 1;
+    } catch {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
+  /** Cancel a fenced media.publish mutation that never claimed media-publish-copy. */
+  async cancelMediaPublishBeforeCopy(operationId: string, nonce: string, evidence: string): Promise<boolean> {
+    if (!AccessPassPolicy.text(evidence, 2048)) throw new IdentityError('INVALID_REQUEST');
+    const gate = 'EXISTS (SELECT 1 FROM resource_mutations m WHERE m.operation_id = ? AND m.nonce = ? AND m.state = \'cancelled\')';
+    try {
+      const result = await this.db.batch([
+        this.db.prepare('UPDATE resource_mutations SET state = \'cancelled\', result_json = \'{"applied":false}\', recovery_evidence = ? '
+          + 'WHERE operation_id = ? AND nonce = ? AND state = \'uncertain\' '
+          + 'AND operation = \'publish\' AND staging_ref LIKE ? '
+          + 'AND NOT EXISTS (SELECT 1 FROM resource_execution_steps s WHERE s.operation_id = resource_mutations.operation_id AND s.step_id = \'media-publish-copy\') '
+          + 'AND NOT EXISTS (SELECT 1 FROM media_resource_publications p WHERE p.operation_id = resource_mutations.operation_id AND p.public_version IS NOT NULL)')
+          .bind(evidence, operationId, nonce, MEDIA_PUBLISH_STAGING_LIKE),
+        this.db.prepare(`DELETE FROM media_resource_publications WHERE operation_id = ? AND state = 'sealed' AND public_version IS NULL AND ${gate}`)
+          .bind(operationId, operationId, nonce),
+        this.db.prepare(`UPDATE resource_ownership SET active_operation_id = NULL WHERE active_operation_id = ? AND ${gate}`)
+          .bind(operationId, operationId, nonce),
+        this.db.prepare(`DELETE FROM resource_projection_locks WHERE operation_id = ? AND ${gate}`)
+          .bind(operationId, operationId, nonce),
+        this.db.prepare(`UPDATE resource_execution SET state = 'finished' WHERE operation_id = ? AND state <> 'finished' AND ${gate}`)
+          .bind(operationId, operationId, nonce),
+      ]);
+      return result[0].meta.changes === 1;
+    } catch {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
+  /** Complete a fenced media.publish mutation whose public copy was already recorded in media_resource_publications. */
+  async completeMediaPublishAfterCopy(operationId: string, nonce: string, evidence: string): Promise<boolean> {
+    if (!AccessPassPolicy.text(evidence, 2048)) throw new IdentityError('INVALID_REQUEST');
+    const gate = 'EXISTS (SELECT 1 FROM resource_mutations m WHERE m.operation_id = ? AND m.nonce = ? AND m.state = \'completed\')';
+    try {
+      const result = await this.db.batch([
+        this.db.prepare('UPDATE resource_mutations SET state = \'completed\', result_json = \'{"applied":true}\', recovery_evidence = ? '
+          + 'WHERE operation_id = ? AND nonce = ? AND state = \'uncertain\' '
+          + 'AND operation = \'publish\' AND staging_ref LIKE ? '
+          + 'AND EXISTS (SELECT 1 FROM media_resource_publications p WHERE p.operation_id = resource_mutations.operation_id AND p.public_version IS NOT NULL AND p.request_digest IS NOT NULL)')
+          .bind(evidence, operationId, nonce, MEDIA_PUBLISH_STAGING_LIKE),
+        this.db.prepare(`UPDATE resource_execution SET state = 'finished' WHERE operation_id = ? AND state <> 'finished' AND ${gate}`)
+          .bind(operationId, operationId, nonce),
+        this.db.prepare(`UPDATE media_resource_publications SET state = 'published' WHERE operation_id = ? AND state = 'sealed' AND public_version IS NOT NULL AND request_digest IS NOT NULL AND ${gate}`)
+          .bind(operationId, operationId, nonce),
+        this.db.prepare(`UPDATE resource_ownership SET active_operation_id = NULL WHERE active_operation_id = ? AND ${gate}`)
+          .bind(operationId, operationId, nonce),
+        this.db.prepare(`DELETE FROM resource_projection_locks WHERE operation_id = ? AND ${gate}`)
           .bind(operationId, operationId, nonce),
       ]);
       return result[0].meta.changes === 1;

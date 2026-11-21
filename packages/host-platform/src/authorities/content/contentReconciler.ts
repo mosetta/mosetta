@@ -132,6 +132,90 @@ export class ContentMutationReconciler {
         return { operationId: candidate.operationId, projectId: candidate.projectId, action: 'skipped', reason: 'already_settled' };
       }
 
+      if (fenced.kind === 'media-share') {
+        const applied = fenced.hasMediaPreviewLease;
+        const evidence = applied
+          ? 'Auto-reconciled stale media.share mutation after lease issuance'
+          : 'Auto-reconciled stale media.share mutation without issued lease; zero R2 writes';
+        const ok = await this.#sql.settleMediaShare(fenced.operationId, fenced.nonce, applied, evidence);
+        if (!ok) {
+          return { operationId: fenced.operationId, projectId: fenced.projectId, action: 'skipped', reason: 'media_share_cas_lost' };
+        }
+        const action: TReconcileAction = applied ? 'completed' : 'cancelled';
+        const reason = applied ? 'media_share_lease_completed' : 'media_share_stale_cancelled';
+        logTelemetry('info', 'content.reconcile.settled', {
+          projectId: fenced.projectId,
+          operationId: fenced.operationId,
+          kind: fenced.kind,
+          operation: fenced.operation,
+          action,
+          reason,
+          durationMs: Date.now() - started,
+        });
+        return { operationId: fenced.operationId, projectId: fenced.projectId, action, reason };
+      }
+
+      if (fenced.kind === 'media-publish') {
+        const withPlanMs = policy?.withPlanMs ?? DEFAULT_WITH_PLAN_MS;
+        const currentNow = nowMs ?? Date.now();
+        if (fenced.mediaPublication && currentNow - fenced.lastActivityMs < withPlanMs) {
+          logTelemetry('warn', 'content.reconcile.skipped', {
+            projectId: fenced.projectId,
+            operationId: fenced.operationId,
+            kind: fenced.kind,
+            reason: 'media_publication_too_recent_after_fence',
+          });
+          return { operationId: fenced.operationId, projectId: fenced.projectId, action: 'skipped', reason: 'media_publication_too_recent_after_fence' };
+        }
+        if (fenced.mediaPublication?.publicVersion && fenced.mediaPublication.requestDigest) {
+          const ok = await this.#sql.completeMediaPublishAfterCopy(
+            fenced.operationId,
+            fenced.nonce,
+            'Auto-reconciled stale media.publish mutation after recorded public copy',
+          );
+          if (!ok) {
+            return { operationId: fenced.operationId, projectId: fenced.projectId, action: 'skipped', reason: 'media_publish_complete_cas_lost' };
+          }
+          logTelemetry('info', 'content.reconcile.settled', {
+            projectId: fenced.projectId,
+            operationId: fenced.operationId,
+            kind: fenced.kind,
+            operation: fenced.operation,
+            action: 'completed',
+            reason: 'media_publish_copied_completed',
+            durationMs: Date.now() - started,
+          });
+          return { operationId: fenced.operationId, projectId: fenced.projectId, action: 'completed', reason: 'media_publish_copied_completed' };
+        }
+        if (!fenced.hasMediaPublishCopyStep) {
+          const ok = await this.#sql.cancelMediaPublishBeforeCopy(
+            fenced.operationId,
+            fenced.nonce,
+            'Auto-reconciled stale media.publish mutation before public R2 copy',
+          );
+          if (!ok) {
+            return { operationId: fenced.operationId, projectId: fenced.projectId, action: 'skipped', reason: 'media_publish_cancel_cas_lost' };
+          }
+          logTelemetry('info', 'content.reconcile.settled', {
+            projectId: fenced.projectId,
+            operationId: fenced.operationId,
+            kind: fenced.kind,
+            operation: fenced.operation,
+            action: 'cancelled',
+            reason: 'media_publish_stale_before_copy',
+            durationMs: Date.now() - started,
+          });
+          return { operationId: fenced.operationId, projectId: fenced.projectId, action: 'cancelled', reason: 'media_publish_stale_before_copy' };
+        }
+        logTelemetry('error', 'content.reconcile.skipped', {
+          projectId: fenced.projectId,
+          operationId: fenced.operationId,
+          kind: fenced.kind,
+          reason: 'media_publish_copy_uncertain',
+        });
+        return { operationId: fenced.operationId, projectId: fenced.projectId, action: 'skipped', reason: 'media_publish_copy_uncertain' };
+      }
+
       // Case 1: No sealed plan exists after fencing -> guaranteed zero R2 writes.
       if (!fenced.plan) {
         const evidence = 'Auto-reconciled stale mutation before sealed content plan; zero mutating R2 writes';
@@ -173,7 +257,7 @@ export class ContentMutationReconciler {
         if (!ok) {
           return { operationId: fenced.operationId, projectId: fenced.projectId, action: 'skipped', reason: 'cancel_cas_lost' };
         }
-        await bestEffortDeleteStaging(store, fenced.stagingRef);
+        await bestEffortDeleteStaging(store, fenced.plan.stagingRef);
         logTelemetry('info', 'content.reconcile.settled', {
           projectId: fenced.projectId,
           operationId: fenced.operationId,
@@ -323,7 +407,7 @@ export class ContentMutationReconciler {
       if (!settled) {
         return { operationId: fenced.operationId, projectId: fenced.projectId, action: 'skipped', reason: 'complete_cas_lost' };
       }
-      await bestEffortDeleteStaging(store, fenced.stagingRef);
+      await bestEffortDeleteStaging(store, fenced.plan.stagingRef);
       logTelemetry('info', 'content.reconcile.settled', {
         projectId: fenced.projectId,
         operationId: fenced.operationId,

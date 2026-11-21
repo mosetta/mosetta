@@ -20,9 +20,12 @@ import type { IPreviewTarget } from '@mosetta/server/previewToken';
 import type { IRootSourceAdmission, IRootSourcePolicyPort } from '@mosetta/host-platform/bridges';
 import type { ProjectPermissionCatalogues } from '@mosetta/host-platform/permissions';
 import {
+  ContentMutationReconciler,
+  contentReconcilerStoreOpener,
   FixedCredentialResourceAuthority,
   FixedCredentialStoreReadAuthority,
   MaterializedProjectAuthorization,
+  requestScopedPermissions,
 } from '@mosetta/host-platform/authorities';
 import { RootMediaResources } from './mediaResources';
 import { RootMediaController } from './mediaController';
@@ -70,10 +73,11 @@ export function portableRootMediaController(
     const sessions = new SqlIdentitySessions(config.database);
     const people = new SqlRegistry(config.database);
     const identity = originalPass ? config.verifier() : null;
+    const scopedPermissions = requestScopedPermissions(config.permissions);
     const current = new CurrentProjectAccess(
       sessions,
       sessions,
-      new MaterializedProjectAuthorization(catalogues, people, source.sourceKey, config.providers, config.permissions),
+      new MaterializedProjectAuthorization(catalogues, people, source.sourceKey, config.providers, scopedPermissions),
       Date.now,
       identity?.ttlMs ?? 0,
     );
@@ -95,12 +99,17 @@ export function portableRootMediaController(
     const authority = originalPass
       ? new FixedCredentialResourceAuthority(originalPass, verify(), current, ({ ownership }) => ({ permission: 'content.read', scopeId: ownership.scopeId! }), sourcePolicy).authority
       : null;
+    const reconciler = new ContentMutationReconciler({
+      database: config.database,
+      openStore: contentReconcilerStoreOpener(config.database, config.providers),
+    });
     return new RootMediaResources({
       database: config.database,
       projectId,
       storage: opened.storage,
       authority,
       continuations: new IdentityContinuations(new CurrentIdentity(sessions, sessions), current),
+      reconcileStale: async () => (await reconciler.reconcile({ projectId })).reconciled,
       reads: originalPass ? () => FixedCredentialStoreReadAuthority.bind(projectId, originalPass, verify(), current, readPrimary, new CurrentIdentity(sessions, sessions)) : undefined,
       preview: {
         grants: new MediaPreviewGrants(config.database, projectId, config.previewKey, { sourceKey: source.sourceKey, sourceGeneration: source.sourceGeneration }),

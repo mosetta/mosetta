@@ -1,6 +1,7 @@
 import { IdentityError } from '@mosetta/identity';
 import { MEDIA_UPLOAD_PATH, MEDIA_COMPLETE_PATH, MEDIA_PUBLISH_PATH, MEDIA_SHARE_PATH, parseMediaReference } from '@mosetta/content/media';
 import type { IMediaResourcePort, IMediaUploadInput, IMediaResourceTarget } from '@mosetta/content/media';
+import { logTelemetry, safeErrorOf } from '@mosetta/host-platform/platform';
 export async function mediaJson(request: Request): Promise<Record<string, unknown>> {
   const reader = request.body?.getReader();
   if (!reader)
@@ -83,6 +84,15 @@ export class RootMediaController {
       }
       return Response.json(value, { headers: { 'cache-control': 'no-store' } });
     } catch (error) {
+      const failure = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
+      logTelemetry(failure.status >= 500 ? 'error' : 'warn', 'media.controller.error', {
+        projectId: this.projectId,
+        path: new URL(request.url).pathname,
+        method: request.method,
+        status: failure.status,
+        code: failure.code,
+        error: safeErrorOf(error),
+      });
       return mediaFailure(error);
     }
   }

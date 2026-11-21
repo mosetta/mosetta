@@ -24,7 +24,7 @@ const REQUEST_CATALOGUE_REUSE_MS = 10_000;
  * HTTP subrequests on every step, while MaterializedProjectAuthorization and DO SQL still check
  * live source generation, roles, scopes, and session revocations on every step.
  */
-function requestScopedPermissions(permissions: Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'>): Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'> {
+export function requestScopedPermissions(permissions: Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'>): Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'> {
   const kept = new Map<string, IPermissionCatalogueSnapshot>();
   return {
     read: (providers, disabled = []) => permissions.read(providers, disabled),
