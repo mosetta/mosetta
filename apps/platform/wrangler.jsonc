@@ -78,6 +78,7 @@
     "AUTH_ORIGIN": "https://auth.mosetta.org",
     "EDIT_PAGES": "/workbench",
     "ROOT_SOURCE_MODE": "origin",
+    "MEDIA_MANAGED_PROFILE": "{\"id\":\"mosetta-prod-core-managed-v1\",\"endpoint\":\"https://7b1d6d445c52d9c491c4ca04bae032a7.r2.cloudflarestorage.com/\",\"privateBucket\":\"mosetta-projects\",\"publicBucket\":\"mosetta-cdn\",\"publicBase\":\"https://cdn.mosetta.org/\"}",
     // the services every site takes: the assistant, from its own site (ADR-0090) — connected as an editor opens the workbench
     "DEFAULT_SERVICES": "[{\"publisher\":\"https://assistant.mosetta.app\",\"brand\":\"assistant\"}]",
     // operator-pinned template entities copied when creating a project via PlatformControl
@@ -168,7 +169,8 @@
         "GITHUB_APP_ID": "5611824",
         "AUTH_ORIGIN": "https://auth.mosetta.dev",
         "EDIT_PAGES": "/workbench",
-    "ROOT_SOURCE_MODE": "origin",
+        "ROOT_SOURCE_MODE": "origin",
+        "MEDIA_MANAGED_PROFILE": "{\"id\":\"mosetta-stage-managed-v1\",\"endpoint\":\"https://7b1d6d445c52d9c491c4ca04bae032a7.r2.cloudflarestorage.com/\",\"privateBucket\":\"mosetta-stage-projects\",\"publicBucket\":\"mosetta-stage-cdn\",\"publicBase\":\"https://cdn.mosetta.dev/\"}",
         // the services every site takes: the assistant, from its own site (ADR-0090) — connected as an editor opens the workbench
         "DEFAULT_SERVICES": "[{\"publisher\":\"https://assistant.mosetta.dev\",\"brand\":\"assistant\"}]",
         // operator-pinned template entities copied when creating a project via PlatformControl
