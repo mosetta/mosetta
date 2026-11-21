@@ -12,19 +12,26 @@ import { captureResourceRead } from './resourceReadRuntime';
 import { rootResourceRuntime } from './resourceRuntime';
 import type { IRootResourceRuntimeConfig } from './resourceRuntime';
 import { FixedCredentialStoreReadAuthority } from './resourceStore';
+import { logTelemetry } from '../platform/telemetry';
 
 export type { IPreviewInvocationProps };
 export interface IRootPreviewReadConfig extends Pick<IRootResourceRuntimeConfig, 'database' | 'providers'> { readonly ticketKey: string }
 export interface IRootPreviewConfig extends IRootResourceRuntimeConfig, IRootPreviewReadConfig { }
 const targetOf = ({ resourceId, incarnation, accessVersion }: Pick<IPrimaryPreviewTarget, 'resourceId' | 'incarnation' | 'accessVersion'>) => ({ resourceId, incarnation, accessVersion });
-function checkpoint(expiresAtMs: number): void {
-  if (expiresAtMs <= Date.now()) throw new IdentityError('FORBIDDEN');
+function checkpoint(expiresAtMs: number, stage: string, claims?: Pick<IPreviewClaims, 'projectId' | 'kind' | 'lookupKey'>): void {
+  if (expiresAtMs <= Date.now()) {
+    logTelemetry('warn', 'preview.refused', { stage, reason: 'expired', ...(claims ? { projectId: claims.projectId, kind: claims.kind, lookupKey: claims.lookupKey } : {}) });
+    throw new IdentityError('FORBIDDEN');
+  }
 }
-async function confirm(config: IRootPreviewReadConfig, claims: IPreviewClaims): Promise<void> {
-  checkpoint(claims.expiresAtMs);
+async function confirm(config: IRootPreviewReadConfig, claims: IPreviewClaims, stage: string): Promise<void> {
+  checkpoint(claims.expiresAtMs, stage, claims);
   const allowed = await new SqlPreviewReads(config.database).confirm(claims);
-  checkpoint(claims.expiresAtMs);
-  if (!allowed) throw new IdentityError('FORBIDDEN');
+  checkpoint(claims.expiresAtMs, stage, claims);
+  if (!allowed) {
+    logTelemetry('warn', 'preview.refused', { stage, reason: 'confirm_failed', projectId: claims.projectId, kind: claims.kind, lookupKey: claims.lookupKey, resourceId: claims.resourceId });
+    throw new IdentityError('FORBIDDEN');
+  }
 }
 
 /** Explicit read transfer. The actual original human credential authorizes the saved primary scope. */
@@ -37,7 +44,10 @@ export async function issuePreview(config: IRootPreviewConfig, projectId: string
   const runtime = await rootResourceRuntime(config, projectId, originalPass); const primary = new SqlResourceReadGuard(config.database);
   const authority = await FixedCredentialStoreReadAuthority.resume(projectId, originalPass, config.verifier, runtime.current, primary, bound.original, new CurrentIdentity(runtime.sessions, runtime.sessions));
   const held = await primary.lookup(projectId, target.kind, target.kind + '/' + target.page);
-  if (!held) throw new IdentityError('FORBIDDEN');
+  if (!held) {
+    logTelemetry('warn', 'preview.refused', { stage: 'issue', reason: 'ownership_not_found', projectId, kind: target.kind, lookupKey: target.kind + '/' + target.page });
+    throw new IdentityError('FORBIDDEN');
+  }
   const lease = await authority.read(held);
   const claims: IPreviewClaims = { type: 'mosetta.resource-preview.v1', nonce: crypto.randomUUID(), projectId, previewToken,
     ...targetOf(held), kind: target.kind, lookupKey: held.lookupKey, sourceKey: bound.original.catalogue.sourceKey,
@@ -52,15 +62,21 @@ export async function issuePreview(config: IRootPreviewConfig, projectId: string
 export async function openPreview(config: IRootPreviewReadConfig, projectId: string, previewToken: string,
   value: IPreviewResourceGrant): Promise<{ props: IPreviewInvocationProps; isolationKey: string }> {
   if (!config.ticketKey) throw new IdentityError('INVALID_CONFIG');
-  if (!isPreviewResourceGrant(value)) throw new IdentityError('FORBIDDEN');
+  if (!isPreviewResourceGrant(value)) {
+    logTelemetry('warn', 'preview.refused', { stage: 'open', reason: 'invalid_grant', projectId });
+    throw new IdentityError('FORBIDDEN');
+  }
   const parsed = await verifyToken(value.proof, config.ticketKey); const target = parsePreviewToken(previewToken);
   if (!parsed || !target || parsed.type !== 'mosetta.resource-preview.v1' || parsed.projectId !== projectId || parsed.previewToken !== previewToken
     || parsed.kind !== target.kind || parsed.lookupKey !== target.kind + '/' + target.page || typeof parsed.nonce !== 'string'
     || !Number.isSafeInteger(parsed.expiresAtMs) || !Number.isSafeInteger(parsed.sourceGeneration) || (parsed.sourceGeneration as number) < 1
     || typeof parsed.sourceKey !== 'string' || !/^[a-f0-9]{64}$/.test(parsed.sourceKey)
-    || !Object.entries(value.target).every(([key, val]) => parsed[key] === val)) throw new IdentityError('FORBIDDEN');
+    || !Object.entries(value.target).every(([key, val]) => parsed[key] === val)) {
+    logTelemetry('warn', 'preview.refused', { stage: 'open', reason: 'claims_mismatch', projectId, kind: target?.kind ?? null });
+    throw new IdentityError('FORBIDDEN');
+  }
   const claims = parsed as unknown as IPreviewClaims;
-  await confirm(config, claims);
+  await confirm(config, claims, 'open');
   return { props: { claims }, isolationKey: await ProjectCataloguePolicy.hash(value.proof) };
 }
 
@@ -82,12 +98,18 @@ export async function previewFetch(config: IRootPreviewReadConfig, props: IPrevi
     || path === '/get' && (input.key !== key || input.etag !== null && typeof input.etag !== 'string')
     || path === '/list' && (typeof input.prefix !== 'string' || !key.startsWith(input.prefix))) throw new IdentityError('FORBIDDEN');
   const source = await new SqlProjectResourceCatalogues(config.database).source(claims.projectId);
-  if (source.sourceKey !== claims.sourceKey || source.sourceGeneration !== claims.sourceGeneration || source.project.status !== 'active') throw new IdentityError('FORBIDDEN');
+  if (source.sourceKey !== claims.sourceKey || source.sourceGeneration !== claims.sourceGeneration || source.project.status !== 'active') {
+    logTelemetry('warn', 'preview.refused', { stage: 'fetch', reason: 'source_mismatch', projectId: claims.projectId, kind: claims.kind, lookupKey: claims.lookupKey });
+    throw new IdentityError('FORBIDDEN');
+  }
   const provider = config.providers(source.project).find((one) => one.store === 'content');
-  if (!provider) throw new IdentityError('IDENTITY_UNAVAILABLE');
-  await confirm(config, claims);
+  if (!provider) {
+    logTelemetry('error', 'preview.refused', { stage: 'fetch', reason: 'no_content_provider', projectId: claims.projectId, kind: claims.kind, lookupKey: claims.lookupKey });
+    throw new IdentityError('IDENTITY_UNAVAILABLE');
+  }
+  await confirm(config, claims, 'fetch_before_store');
   const raw = new StoreCapabilityCore({ provider, mode: 'read' }, async (url, init) => {
-    await confirm(config, claims); checkpoint(claims.expiresAtMs); return fetchImpl(url, init);
+    await confirm(config, claims, 'fetch_send'); checkpoint(claims.expiresAtMs, 'fetch_send', claims); return fetchImpl(url, init);
   });
   const response = path === '/get' ? await raw.conditionalGet(key, input.etag as string | null) : await raw.get(key);
   const reader = response.body?.getReader(); const chunks: Uint8Array[] = []; let size = 0;
@@ -96,7 +118,7 @@ export async function previewFetch(config: IRootPreviewReadConfig, props: IPrevi
       await reader.cancel(); throw new IdentityError('IDENTITY_UNAVAILABLE');
     } chunks.push(next.value);
   }
-  await confirm(config, claims); checkpoint(claims.expiresAtMs);
+  await confirm(config, claims, 'fetch_after_read'); checkpoint(claims.expiresAtMs, 'fetch_after_read', claims);
   if (path === '/list') return Response.json(response.ok ? [{ key, etag: response.headers.get('etag') ?? '', size, target: targetOf(claims) }] : []);
   const bytes = new Uint8Array(size); let offset = 0; for (const chunk of chunks) {
     bytes.set(chunk, offset); offset += chunk.byteLength;

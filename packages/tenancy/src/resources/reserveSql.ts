@@ -1,5 +1,7 @@
 /** SQLite's own clock is evaluated inside the guarded statement, after any RPC/queue delay. */
 export const RESOURCE_SQL_NOW = '(CAST(strftime(\'%s\', \'now\') AS INTEGER) * 1000 + CAST(substr(strftime(\'%f\', \'now\'), 4, 3) AS INTEGER))';
+/** Bounded cross-isolate clock skew tolerance for checkedAtMs (matches SqlProjectResourceCatalogues and MAX_CLOCK_SKEW_MS). */
+export const RESOURCE_CLOCK_SKEW_MS = 5_000;
 
 /** Shared primary snapshot and guards for reservation and every new external I/O step. */
 export const RESOURCE_AUTHORITY_CTE = `WITH RECURSIVE
@@ -29,7 +31,7 @@ export const RESOURCE_CURRENT_GUARD = `${RESOURCE_SOURCE_POLICY_GUARD}${RESOURCE
  AND c.operations_hash = json_extract(i.authority, '$.catalogue.hash')
  AND c.expires_at_ms > t.now_ms
  AND v.revision = json_extract(i.authority, '$.accessRevision')
- AND json_extract(i.authority, '$.checkedAtMs') <= t.now_ms
+ AND json_extract(i.authority, '$.checkedAtMs') <= t.now_ms + ${RESOURCE_CLOCK_SKEW_MS}
  AND json_extract(i.authority, '$.sourceDeadlineMs') > t.now_ms
  AND (json_extract(i.authority, '$.cacheable') = 0 OR json_extract(i.authority, '$.decisionDeadlineMs') > t.now_ms)
  AND json_extract(i.authority, '$.proof.expiresAt') * 1000 > t.now_ms

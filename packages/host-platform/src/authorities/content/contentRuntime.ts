@@ -10,9 +10,37 @@ import { FixedCredentialStoreReadAuthority } from '../resourceStore';
 import type { IResourceStorePrimary } from '../resourceStore';
 import { rootResourceRuntime } from '../resourceRuntime';
 import type { IRootResourceRuntimeConfig } from '../resourceRuntime';
+import type { IPermissionCatalogueSnapshot, ProjectPermissionCatalogues } from '../../permissions/projectPermissions';
 import { RootContentExecutor } from './contentExecutor';
 import { contentStoreBinding } from './contentStore';
 import { RootContentController } from './contentController';
+
+const REQUEST_CATALOGUE_REUSE_MS = 10_000;
+
+/**
+ * Request-local permission snapshot reuse for multi-step content mutations.
+ * Fetches modules.json fresh once per request (bounded by snapshot expiry) instead of repeating
+ * HTTP subrequests on every step, while MaterializedProjectAuthorization and DO SQL still check
+ * live source generation, roles, scopes, and session revocations on every step.
+ */
+function requestScopedPermissions(permissions: Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'>): Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'> {
+  const kept = new Map<string, IPermissionCatalogueSnapshot>();
+  return {
+    read: (providers, disabled = []) => permissions.read(providers, disabled),
+    async snapshot(providers, disabled = [], fresh = false) {
+      const sources = providers.filter((provider) => provider.store === 'public-code' || provider.store === 'private-code');
+      const key = JSON.stringify([sources, [...new Set(disabled)].sort()]);
+      const now = Date.now();
+      const held = kept.get(key);
+      if (held && (held.expiresAtMs === null ? now >= held.checkedAtMs && now - held.checkedAtMs < REQUEST_CATALOGUE_REUSE_MS : held.expiresAtMs > now)) {
+        return { entries: held.entries.map((entry) => ({ ...entry })), checkedAtMs: held.checkedAtMs, expiresAtMs: held.expiresAtMs };
+      }
+      const loaded = await permissions.snapshot(providers, disabled, fresh);
+      kept.set(key, { entries: loaded.entries.map((entry) => ({ ...entry })), checkedAtMs: loaded.checkedAtMs, expiresAtMs: loaded.expiresAtMs });
+      return loaded;
+    },
+  };
+}
 
 function sameMetadata(left: object, right: object): boolean {
   const entries = (value: object) => Object.entries(value).filter(([, item]) => item !== undefined).sort(([a], [b]) => a.localeCompare(b));
@@ -38,7 +66,8 @@ export function rootContentController(projectId: string, config: IRootContentRun
       await config.sourcePolicy.check(bound);
       return { slot: bound.slot, ...bound.seal };
     } : undefined;
-    const { source, authority, providers, current, sessions } = await rootResourceRuntime(config, projectId, originalPass, { sourcePolicy });
+    const scopedConfig = { ...config, permissions: requestScopedPermissions(config.permissions) };
+    const { source, authority, providers, current, sessions } = await rootResourceRuntime(scopedConfig, projectId, originalPass, { sourcePolicy });
     if (source.project.ready !== true) throw new IdentityError('FORBIDDEN');
     const send = config.fetch ?? fetch.bind(globalThis);
     return new RootContentExecutor({ database: config.database, authority, binding: contentStoreBinding(source, config.providers, send), schemas: config.schemas,

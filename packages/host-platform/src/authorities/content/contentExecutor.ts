@@ -15,6 +15,7 @@ import type { ICatalogSettingsEntry } from '@mosetta/settings/check';
 import { ContentPlanningTransport, contentRequestDigest } from './contentPlanning';
 import type { IContentWritePlan } from './contentPlanning';
 import { ContentExecutionIo } from './contentIo';
+import { logTelemetry, safeErrorOf } from '../../platform/telemetry';
 
 type TAction = 'create' | 'fork' | 'save' | 'discard' | 'publish' | 'delete' | 'move';
 export interface IRootContentStoreBinding {
@@ -110,10 +111,14 @@ export class RootContentExecutor implements IContentMutationPort {
   }
 
   async #run(action: TAction, input: Record<string, unknown>): Promise<TContentMutationResult<Record<string, unknown>>> {
+    const started = Date.now();
     let operation: IResourceMutation | null = null;
     let savedTarget: IResourceOwnership | null = null;
     let handle: object | null = null;
+    let io: ContentExecutionIo | null = null;
     let planning: ContentPlanningTransport | null = null;
+    let logKind: ContentKind | null = null;
+    let logName: string | null = null;
     let sealing = false;
     const created = action === 'create';
     try {
@@ -131,6 +136,8 @@ export class RootContentExecutor implements IContentMutationPort {
       } else ownership = await this.#target(input.target);
       savedTarget = Object.freeze({ ...ownership });
       const { kind, name } = this.#location(ownership);
+      logKind = kind;
+      logName = name;
       const target = { resourceId: ownership.resourceId, incarnation: ownership.incarnation, accessVersion: ownership.accessVersion };
       const command: Record<string, unknown> = { action, target, kind, name };
       if (created) {
@@ -172,17 +179,21 @@ export class RootContentExecutor implements IContentMutationPort {
         operation: action === 'publish' || action === 'delete' || action === 'move' ? action : 'save' as const,
         payloadDigest: commandDigest, recovery: { stagingRef }, ...(destination ? { move: destination } : {}) };
       const reserved = created ? await this.#initializations.reserveNew({ ...ownership, scopeId: ownership.scopeId! }, intent) : await this.#reservations.reserve(intent);
-      if (!reserved.ok) return { ok: false, code: 'CONFLICT' };
+      if (!reserved.ok) {
+        logTelemetry('warn', 'content.mutation.conflict', { projectId: ownership.projectId, action, kind, name, operationId, durationMs: Date.now() - started });
+        return { ok: false, code: 'CONFLICT' };
+      }
       operation = reserved.mutation;
       if (operation.authority.catalogue.sourceKey !== this.#state.binding.sourceKey || operation.authority.catalogue.sourceGeneration !== this.#state.binding.sourceGeneration) throw new ContentError('CONFLICT', 'Content binding changed');
       handle = await this.#execution.claim(operation.operationId, operation.nonce);
       if (!handle) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      const io = new ContentExecutionIo(this.#state.binding, this.#execution, handle);
+      const executionIo = new ContentExecutionIo(this.#state.binding, this.#execution, handle);
+      io = executionIo;
       const destinationPrefix = destination ? `${destination.lookupKey}/` : `${kind}/${name}/`;
       const projection = action === 'publish' || action === 'delete' || action === 'move';
-      planning = new ContentPlanningTransport(() => io.planning(), (key) => key.startsWith(`${kind}/${name}/`)
+      planning = new ContentPlanningTransport(() => executionIo.planning(), (key) => key.startsWith(`${kind}/${name}/`)
         || action === 'move' && key.startsWith(destinationPrefix)
-        || projection && (key.startsWith(PUBLISHED_PREFIX) || key.startsWith('pages/gone/') || key === ROOTS_PATH || key === GENERATION_PATH), (read) => io.catalogue(read));
+        || projection && (key.startsWith(PUBLISHED_PREFIX) || key.startsWith('pages/gone/') || key === ROOTS_PATH || key === GENERATION_PATH), (read) => executionIo.catalogue(read));
       if (created) {
         if ((await planning.keys(`${kind}/${name}/`)).length) throw new ContentError('ALREADY_EXISTS', 'New resource has retained content');
         planning.requireAbsent(`${kind}/${name}/`);
@@ -278,20 +289,38 @@ export class RootContentExecutor implements IContentMutationPort {
       return { ok: true, ...result };
     } catch (error) {
       const knownRefusal = !sealing && (error instanceof ContentError || error instanceof PublishValidationError) && !planning?.failed;
+      const stepCount = io?.steps ?? 0;
       if (operation && knownRefusal) {
         try {
-          if (handle) await this.#execution.finish(handle);
+          if (handle) await (stepCount === 0 ? this.#execution.abortBeforeSteps(handle) : this.#execution.finish(handle));
           await this.#reservations.markUncertain(operation.operationId, operation.nonce);
           const cancelled = created ? await this.#initializations.abortBeforeWrites(operation.operationId, operation.nonce)
             : await this.#reservations.recover(operation.operationId, operation.nonce, false, 'Definite planning refusal; no sealed plan or mutating I/O');
           if (!cancelled) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        } catch {
+        } catch (cancelError) {
+          logTelemetry('error', 'content.mutation.cancel_failed', {
+            projectId: this.#state.binding.projectId, action, kind: logKind, name: logName, operationId: operation.operationId,
+            steps: stepCount, durationMs: Date.now() - started, error: safeErrorOf(error), cancelError: safeErrorOf(cancelError),
+          });
           throw new IdentityError('IDENTITY_UNAVAILABLE');
         }
+        logTelemetry('warn', 'content.mutation.refused', {
+          projectId: this.#state.binding.projectId, action, kind: logKind, name: logName, operationId: operation.operationId,
+          steps: stepCount, durationMs: Date.now() - started, error: safeErrorOf(error),
+        });
       } else if (operation) {
+        logTelemetry('error', 'content.mutation.uncertain', {
+          projectId: this.#state.binding.projectId, action, kind: logKind, name: logName, operationId: operation.operationId,
+          sealing, steps: stepCount, durationMs: Date.now() - started, error: safeErrorOf(error),
+        });
         try {
           await this.#reservations.markUncertain(operation.operationId, operation.nonce);
         } catch { /* A persisted claim still blocks another executor. */ }
+      } else {
+        logTelemetry('warn', 'content.mutation.refused', {
+          projectId: this.#state.binding.projectId, action, kind: logKind, name: logName, operationId: null,
+          steps: stepCount, durationMs: Date.now() - started, error: safeErrorOf(error),
+        });
       }
       if (error instanceof IdentityError) throw error;
       if (error instanceof PublishValidationError) {

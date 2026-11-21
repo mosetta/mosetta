@@ -4,7 +4,7 @@ import type { IResourceAuthorityCheck, IResourceMutation, IResourceContentPlanSe
 import { ResourceReservationAuthority } from './authority';
 import { SqlResourceReservations } from './sqlReservations';
 import { SqlResourceOwnership } from './sqlOwnership';
-import { RESOURCE_AUTHORITY_CTE, RESOURCE_AUTHORITY_FROM, RESOURCE_AUTHORITY_GUARD } from './reserveSql';
+import { RESOURCE_AUTHORITY_CTE, RESOURCE_AUTHORITY_FROM, RESOURCE_AUTHORITY_GUARD, RESOURCE_CLOCK_SKEW_MS } from './reserveSql';
 
 interface IExecution { readonly operation: IResourceMutation; readonly claimNonce: string }
 const bindingGuard = ` AND m.operation_id = json_extract(i.intent, '$.operationId') AND m.nonce = ? AND m.state = 'reserved'
@@ -116,8 +116,8 @@ AND NOT EXISTS (SELECT 1 FROM resource_execution_steps x WHERE x.operation_id = 
       if (result[0].meta.changes !== 1 || result[1].meta.changes !== 1) throw new IdentityError('FORBIDDEN');
       const checkpoint = () => {
         const at = this.now();
-        if (!Number.isSafeInteger(at) || at < 0 || operation.authority.checkedAtMs > at || operation.authority.proof.expiresAt * 1000 <= at
-          || check.checkedAtMs > at || check.proof.expiresAt * 1000 <= at || check.sourceDeadlineMs <= at
+        if (!Number.isSafeInteger(at) || at < 0 || operation.authority.checkedAtMs > at + RESOURCE_CLOCK_SKEW_MS || operation.authority.proof.expiresAt * 1000 <= at
+          || check.checkedAtMs > at + RESOURCE_CLOCK_SKEW_MS || check.proof.expiresAt * 1000 <= at || check.sourceDeadlineMs <= at
           || check.cacheable && check.decisionDeadlineMs <= at) throw new IdentityError('FORBIDDEN');
       };
       checkpoint();
@@ -179,6 +179,25 @@ NOT EXISTS (SELECT 1 FROM resource_execution_steps x WHERE x.operation_id = p.op
 OR NOT EXISTS (SELECT 1 FROM resource_execution_steps x WHERE x.operation_id = p.operation_id AND x.step_id = 'verify-plan' AND x.state = 'completed')
 OR EXISTS (SELECT 1 FROM json_each(p.steps_json) j WHERE NOT EXISTS (SELECT 1 FROM resource_execution_steps x WHERE x.operation_id = p.operation_id AND x.step_id = 'apply-' || j.key AND x.state = 'completed'))))`)
         .bind(held.operation.operationId, held.claimNonce, held.operation.operationId, held.operation.operationId, held.operation.nonce).run();
+      if (result.meta.changes !== 1) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      return true;
+    } catch {
+      await this.uncertain(held.operation);
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
+  /** Cleanly close an owned execution that refused during planning before claiming any I/O step or content plan. */
+  async abortBeforeSteps(handle: object): Promise<boolean> {
+    const held = this.handles.get(handle);
+    this.handles.delete(handle);
+    if (!held) throw new IdentityError('INVALID_PASS');
+    try {
+      const result = await this.db.prepare('UPDATE resource_execution SET state = \'finished\' WHERE operation_id = ? AND claim_nonce = ? AND state = \'owned\' '
+        + 'AND step_count = 0 AND NOT EXISTS (SELECT 1 FROM resource_execution_steps WHERE operation_id = ?) '
+        + 'AND NOT EXISTS (SELECT 1 FROM resource_content_plans WHERE operation_id = ?) '
+        + 'AND EXISTS (SELECT 1 FROM resource_mutations WHERE operation_id = ? AND nonce = ? AND state = \'reserved\')')
+        .bind(held.operation.operationId, held.claimNonce, held.operation.operationId, held.operation.operationId, held.operation.operationId, held.operation.nonce).run();
       if (result.meta.changes !== 1) throw new IdentityError('IDENTITY_UNAVAILABLE');
       return true;
     } catch {

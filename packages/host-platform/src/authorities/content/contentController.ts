@@ -3,6 +3,7 @@ import type { IContentMutationPort } from '@mosetta/content';
 import { requireContentReuseInput } from '@mosetta/content';
 import type { IContentReuseResult, IContentReuseInput } from '@mosetta/content';
 import type { TContentCommand } from '@mosetta/content';
+import { logTelemetry, safeErrorOf } from '../../platform/telemetry';
 
 const actions = new Set(['create', 'fork', 'save', 'discard', 'publish', 'delete', 'move']);
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
@@ -13,6 +14,8 @@ export class RootContentController {
     private readonly reuse?: (projectId: string, originalPass: string, input: IContentReuseInput) => Promise<IContentReuseResult>) {}
 
   async handle(request: Request): Promise<Response> {
+    const started = Date.now();
+    let action: string | null = null;
     try {
       if (request.method !== 'POST') return json(405, { error: { code: 'METHOD' } });
       if (new URL(request.url).search || new URL(request.url).hash) throw new IdentityError('INVALID_REQUEST');
@@ -38,6 +41,7 @@ export class RootContentController {
       }
       if (!command || Object.keys(command).some((key) => key !== 'action' && key !== 'input') || !actions.has(command.action) && (command.action as string) !== 'publishedPrefabs'
         || !command.input || typeof command.input !== 'object' || Array.isArray(command.input)) throw new IdentityError('INVALID_REQUEST');
+      action = command.action;
       if ((command.action as string) === 'publishedPrefabs') {
         let input: IContentReuseInput;
         try {
@@ -53,6 +57,9 @@ export class RootContentController {
       return json(200, await invoke.call(executor, command.input));
     } catch (error) {
       const safe = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
+      logTelemetry(safe.status >= 500 ? 'error' : 'warn', 'content.controller.error', {
+        projectId: this.projectId, action, status: safe.status, code: safe.code, durationMs: Date.now() - started, error: safeErrorOf(error),
+      });
       return json(safe.status, { error: { code: safe.code } });
     }
   }

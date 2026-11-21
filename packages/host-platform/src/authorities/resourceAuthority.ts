@@ -10,7 +10,7 @@ import type { ProjectPermissionCatalogues } from '../permissions/projectPermissi
 export class MaterializedProjectAuthorization implements IProjectAuthorizationSource {
   constructor(private readonly catalogues: SqlProjectResourceCatalogues, private readonly roles: Pick<IProjectRegistry, 'roleState'>,
     private readonly sourceKey: string, private readonly providers: (project: IProjectRecord) => readonly IStoreConnector[],
-    private readonly permissions: ProjectPermissionCatalogues, private readonly now: () => number = Date.now) {}
+    private readonly permissions: Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'>, private readonly now: () => number = Date.now) {}
 
   async read(personId: string, projectId: string, fresh: boolean): Promise<IProjectAuthorizationSnapshot> {
     if (!fresh) throw new IdentityError('INVALID_REQUEST');

@@ -11,7 +11,7 @@ export interface IRootResourceRuntimeConfig {
   readonly ttlMs: number;
   readonly verifier: AccessPassVerifier;
   readonly providers: (project: IProjectRecord) => readonly IStoreConnector[];
-  readonly permissions: ProjectPermissionCatalogues;
+  readonly permissions: Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'>;
 }
 export interface IRootResourceRuntimeOptions {
   readonly metadataPermission?: (challenge: IResourceAuthorityChallenge) => { readonly permission: string; readonly scopeId: string };
