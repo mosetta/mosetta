@@ -22,7 +22,7 @@ import { IRecentEntry, readRecent, subscribeRecent } from './recent';
 import { IProjectInfo, useProjectInfo } from './projectInfo';
 import { EDITOR_TOOLS_TOKEN, toolNodesOf } from '../canvas/canvasTools';
 import { AssistantPanel } from './assistant';
-import { roleRouteOf, useRolePalettes } from './paletteRoles';
+import { roleRouteOf, useRolePalettesState } from './paletteRoles';
 import { ONBOARDING_PARAM, readOnboarding, takeOnboarding, withoutOnboardingParam, writeOnboarding } from './onboarding';
 import { takeTaskToken } from '../memory/memoryCommon';
 import { ScopePicker } from '../content/scopesView';
@@ -640,9 +640,26 @@ function Shell() {
   const [starter, setStarter] = useState<string | null>(null);
   const [onboarding, setOnboarding] = useState(readOnboarding);
   const takeTask = useServerActionCall(takeTaskToken);
+  const expandAssistant = useCallback((): void => goTo({ view: 'studio' }), [goTo]);
+  const dismissOnboarding = useCallback((): void => {
+    writeOnboarding(null);
+    setOnboarding(null);
+  }, []);
+  const site = project.host.split('.')[0];
+  const domainHref = project.platformOrigin && site ? `${project.platformOrigin}/sites/${encodeURIComponent(site)}/domain` : null;
+  // ⌘J / Ctrl+J opens and closes it wherever the focus is
+  // the assistant and dictation are parts palettes play (each says so itself): a palette whose
+  // server runs at another site first, then a palette the site holds as code — never the host
+  const palettesState = useRolePalettesState(project);
+  const assistantPath = roleRouteOf(palettesState.palettes, 'assistant');
+  const transcribeAction = roleRouteOf(palettesState.palettes, 'transcribe');
+  const hasAssistant = Boolean(assistantPath);
+  // the person's conversations are the editor's own memory module's (kept in the site's content)
+  const assistantHost = useMemo(() => (assistantPath ? { assistant: assistantPath, conversations: true, transcribeAction } : null),
+    [assistantPath, transcribeAction]);
   useEffect(() => {
-    // taken at most once, whatever runs this twice: the task is gone from the site once taken
-    if (!project.described || !project.signedIn || !new URLSearchParams(window.location.search).has(ONBOARDING_PARAM)) return;
+    // taken at most once, only after the assistant is ready to receive it: the task is gone from the site once taken
+    if (!project.described || !project.signedIn || !assistantHost || !new URLSearchParams(window.location.search).has(ONBOARDING_PARAM)) return;
     window.history.replaceState(window.history.state, '', withoutOnboardingParam(window.location.href));
     void takeOnboarding(() => takeTask({})).then((taken) => {
       if (!taken) return;
@@ -655,24 +672,7 @@ function Shell() {
       // the site is built in the assistant's room: its work shows beside the conversation
       goTo({ view: 'studio' });
     });
-  }, [project.described, project.signedIn, takeTask, goTo]);
-  const expandAssistant = useCallback((): void => goTo({ view: 'studio' }), [goTo]);
-  const dismissOnboarding = useCallback((): void => {
-    writeOnboarding(null);
-    setOnboarding(null);
-  }, []);
-  const site = project.host.split('.')[0];
-  const domainHref = project.platformOrigin && site ? `${project.platformOrigin}/sites/${encodeURIComponent(site)}/domain` : null;
-  // ⌘J / Ctrl+J opens and closes it wherever the focus is
-  // the assistant and dictation are parts palettes play (each says so itself): a palette whose
-  // server runs at another site first, then a palette the site holds as code — never the host
-  const palettes = useRolePalettes(project);
-  const assistantPath = roleRouteOf(palettes, 'assistant');
-  const transcribeAction = roleRouteOf(palettes, 'transcribe');
-  const hasAssistant = Boolean(assistantPath);
-  // the person's conversations are the editor's own memory module's (kept in the site's content)
-  const assistantHost = useMemo(() => (assistantPath ? { assistant: assistantPath, conversations: true, transcribeAction } : null),
-    [assistantPath, transcribeAction]);
+  }, [project.described, project.signedIn, assistantHost, takeTask, goTo]);
   useEffect(() => {
     if (!hasAssistant) return undefined;
     const onKey = (e: KeyboardEvent): void => {
@@ -684,6 +684,7 @@ function Shell() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [hasAssistant, toggleAssistant]);
+  const selectedScope = useSelectedScope();
   return (
     <TooltipHost>
       <div className="workbench"
@@ -725,6 +726,39 @@ function Shell() {
                                                                                               nav={studio ? <StudioNav base={base}
                                                                                                                        project={project} /> : null}
                                                                                               onboarding={onboarding ? { ...onboarding, domainHref, onDismiss: dismissOnboarding } : null} /> : null}
+            {studio && !assistantHost ? (
+              <div className="workbench__studio-fallback"
+                   data-test-id="studio-fallback">
+                <StudioNav base={base}
+                           project={project} />
+                <div className="workbench__studio-status"
+                     role={palettesState.loading ? 'status' : 'alert'}>
+                  {palettesState.loading ? (
+                    <>
+                      <span className="workbench__spinner"
+                            aria-hidden="true" />
+                      <p className="workbench__studio-message">Connecting the assistant…</p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="workbench__studio-message">
+                        {palettesState.failed
+                          ? `Could not connect the assistant (${palettesState.failed}).`
+                          : 'No assistant is connected to this site yet.'}
+                      </p>
+                      <div className="workbench__studio-actions">
+                        <button type="button"
+                                className="workbench__button"
+                                data-test-id="studio-retry"
+                                onClick={palettesState.retry}>Try again</button>
+                        <Link className="workbench__button workbench__button--ghost"
+                              href={scopeHref(pathOfView(base, { view: 'home' }).pathname, selectedScope)}>Back to Home</Link>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            ) : null}
           </main>
         </ProvideDiScope>
       </div>

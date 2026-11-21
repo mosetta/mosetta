@@ -24,6 +24,7 @@ import { onboardingNotes, onboardingOf, onboardingResources, waitingTaskOf } fro
 import type { IOnboarding } from '../platform/onboarding';
 import { hostOf } from '../platform/provisioning';
 import type { IProvisioning } from '../platform/provisioning';
+import { defaultFastModelOf, logTelemetry, safeErrorOf } from '../platform/telemetry';
 import { PlatformStart } from './platformStart';
 import type { IPlatformStartServices } from './platformStart';
 import { RootSiteIconDrawing } from './siteIconDrawing';
@@ -67,10 +68,21 @@ export async function portablePlatformRuntimeOf(props: IRootPlatformInvocationPr
   const siteIcon = async (projectId: string, ask: ISiteIconAsk) => rootPlatformSiteIcon(projectId, props.credential, ask, {
     ...config,
     draw: async (brief, transport) => {
+      const started = Date.now();
       const [openai, anthropic, openrouter, named] = await Promise.all(['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY', 'ICON_MODEL'].map((name) => actor.io(() => config.setting('site', name))));
-      const keys = { openai, anthropic, openrouter }; const model = named?.trim() || 'claude-haiku-5-5';
-      if (!keys[providerOf(model)]) return null;
-      return new RootSiteIconDrawing({ keys, model }).draw(brief, transport);
+      const selected = defaultFastModelOf({ openai, anthropic, openrouter }, named);
+      if (!selected) {
+        logTelemetry('warn', 'platform.siteIcon.draw', { projectId, ok: false, durationMs: Date.now() - started, model: null, skipped: 'no-model-key' });
+        return null;
+      }
+      try {
+        const svg = await new RootSiteIconDrawing(selected).draw(brief, transport);
+        logTelemetry('info', 'platform.siteIcon.draw', { projectId, ok: Boolean(svg), durationMs: Date.now() - started, model: selected.model, provider: providerOf(selected.model) });
+        return svg;
+      } catch (error) {
+        logTelemetry('error', 'platform.siteIcon.draw', { projectId, ok: false, durationMs: Date.now() - started, model: selected.model, provider: providerOf(selected.model), error: safeErrorOf(error) });
+        throw error;
+      }
     },
   }, source);
   const creationRuntime = (): IPortableProjectCreationRuntime => ({ ...config.creation(), repositories: {
@@ -111,6 +123,7 @@ export async function portablePlatformRuntimeOf(props: IRootPlatformInvocationPr
       return { id: project.id, subdomain: project.subdomain, host: hostOf(project, config.provisioning) };
     },
     moveIn: async (_selected, requestId, subdomain, given): Promise<IPlatformMoveIn> => {
+      const started = Date.now();
       await actor.identity(true);
       const parsed = onboardingOf(given, '', new Date(0));
       if (typeof parsed === 'string') throw new IdentityError('INVALID_REQUEST');
@@ -124,17 +137,34 @@ export async function portablePlatformRuntimeOf(props: IRootPlatformInvocationPr
         if (onboarding.repository && !(await (await github()).repositories()).some((one) => one.fullName === onboarding.repository!.fullName && one.installationId === onboarding.repository!.installationId)) throw new IdentityError('FORBIDDEN');
         return { notes: onboardingNotes(onboarding), resources: onboardingResources(onboarding, context.person, new Date(context.createdAt)).map((one) => one.link), task: { ...waitingTaskOf(onboarding, context.person) } };
       });
-      if (!result.ok) throw new PlatformControlFailure(result.code);
+      const createMs = Date.now() - started;
+      if (!result.ok) {
+        logTelemetry('warn', 'platform.moveIn', { subdomain, ok: false, code: result.code, createMs });
+        throw new PlatformControlFailure(result.code);
+      }
       const project = result.receipt.project;
       if (!project || project.status !== 'active' || project.ready !== true) throw new IdentityError('IDENTITY_UNAVAILABLE');
       const onboarding = generated.onboarding;
+      let iconMs = 0;
+      let iconOk: boolean | null = null;
       if (result.createdNow && onboarding && typeof onboarding !== 'string') {
         const facts = onboarding.facts;
         const ask: ISiteIconAsk = { ...(typeof facts?.icon === 'string' ? { url: facts.icon } : {}), draw: true,
           about: [onboarding.about, facts?.title, facts?.description].filter((value) => typeof value === 'string').join(' — ').slice(0, 2000),
           colors: Array.isArray(facts?.colors) ? facts.colors.filter((value): value is string => typeof value === 'string').slice(0, 8) : [] };
-        if (siteIconAskOf(ask)) await siteIcon(project.id, ask).catch(() => { /* The completed site remains usable when its optional icon was refused. */ });
+        if (siteIconAskOf(ask)) {
+          const iconStarted = Date.now();
+          try {
+            const set = await siteIcon(project.id, ask);
+            iconOk = Boolean(set.icon);
+          } catch (error) {
+            iconOk = false;
+            logTelemetry('warn', 'platform.moveIn.icon', { projectId: project.id, subdomain, durationMs: Date.now() - iconStarted, error: safeErrorOf(error) });
+          }
+          iconMs = Date.now() - iconStarted;
+        }
       }
+      logTelemetry('info', 'platform.moveIn', { projectId: project.id, subdomain, ok: true, createdNow: result.createdNow, createMs, iconMs, iconOk, totalMs: Date.now() - started });
       const host = hostOf(project, config.provisioning);
       return { id: project.id, host, workbench: `https://${host}/workbench?onboarding=1`, onboarding: true };
     },

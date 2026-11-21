@@ -488,3 +488,49 @@
 .workbench__scope .wb-input {
   min-width: 0;
 }
+
+.workbench__studio-fallback {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  background: #ffffff;
+}
+
+.workbench__studio-status {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+
+.workbench__studio-message {
+  margin: 0;
+  color: var(--wb-muted);
+  font-size: var(--mosetta-wb-font);
+}
+
+.workbench__studio-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.workbench__spinner {
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--wb-border);
+  border-top-color: var(--wb-blue);
+  border-radius: 50%;
+  animation: workbench-spin 0.8s linear infinite;
+}
+
+@keyframes workbench-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

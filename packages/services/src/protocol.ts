@@ -606,6 +606,8 @@ export async function handleServices(request: Request, host: IServicesHost, sess
 /** how long a default service that could not be connected is left alone before it is tried again */
 const DEFAULT_RETRY_MS = 5 * 60_000;
 const defaultsTried = new Map<string, number>();
+/** Deduplicate concurrent default-service connects for the same site and brand inside one isolate. */
+const defaultsInFlight = new Map<string, Promise<void>>();
 
 /** how long an isolate believes what a publisher offers — every editor's visit asks */
 const OFFER_TTL_MS = 5 * 60_000;
@@ -647,30 +649,55 @@ export async function connectDefaults(url: URL, session: Pick<ISession, 'sub' | 
   for (const wanted of defaults) {
     if (wanted.publisher === url.origin) continue;
     const at = `${url.host}|${wanted.brand}`;
+    const running = defaultsInFlight.get(at);
+    if (running) {
+      await running;
+      continue;
+    }
     if ((defaultsTried.get(at) ?? 0) > now) continue;
+    const work = (async () => {
+      const started = Date.now();
+      let mutation: IServiceMutationSession | null = null;
+      try {
+        // the site's owner ended it: it stays ended
+        if ((await host.connections!.declined()).has(wanted.brand)) return;
+        const held = await host.connections!.get(wanted.brand);
+        const offer = await offeredNow(wanted, host, now);
+        if (!offer) {
+          if (!held) console.warn(JSON.stringify({ tag: 'mosetta:telemetry', event: 'services.defaults.no_offer', host: url.host, brand: wanted.brand, publisher: wanted.publisher, durationMs: Date.now() - started }));
+          return;
+        }
+        if (held && (held.publisher !== wanted.publisher || !olderThan(held.version, offer.version))) return;
+        defaultsTried.set(at, now + DEFAULT_RETRY_MS);
+        mutation = await host.management?.defaults(wanted) ?? null;
+        if (!mutation) throw new Error('A private service management adapter is required');
+        const made = await connectService({ publisher: wanted.publisher, brand: offer.brand, version: offer.version, grant: offer.grant }, url, session, mutation.host);
+        if (made.ok) {
+          await mutation.finish();
+          mutation = null;
+          defaultsTried.delete(at);
+          console.info(JSON.stringify({ tag: 'mosetta:telemetry', event: 'services.defaults.connected', host: url.host, brand: wanted.brand, version: offer.version, upgraded: Boolean(held), durationMs: Date.now() - started }));
+          return;
+        }
+        const reason = (await made.text()).slice(0, 300);
+        // Close a clean refusal so the project_io_operations row does not stay active forever.
+        await mutation.finish().catch(() => undefined);
+        mutation = null;
+        console.warn(JSON.stringify({ tag: 'mosetta:telemetry', event: 'services.defaults.refused', host: url.host, brand: wanted.brand, status: made.status, durationMs: Date.now() - started, reason }));
+      } catch (e) {
+        if (mutation) {
+          await mutation.finish().catch(() => undefined);
+          mutation = null;
+        }
+        const message = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+        console.warn(JSON.stringify({ tag: 'mosetta:telemetry', event: 'services.defaults.error', host: url.host, brand: wanted.brand, durationMs: Date.now() - started, error: message.slice(0, 300) }));
+      }
+    })();
+    defaultsInFlight.set(at, work);
     try {
-      // the site's owner ended it: it stays ended
-      if ((await host.connections.declined()).has(wanted.brand)) continue;
-      const held = await host.connections.get(wanted.brand);
-      const offer = await offeredNow(wanted, host, now);
-      if (!offer) {
-        if (!held) console.warn(`services: ${wanted.publisher} offers no ${wanted.brand} — not connected to ${url.host}`);
-        continue;
-      }
-      if (held && (held.publisher !== wanted.publisher || !olderThan(held.version, offer.version))) continue;
-      defaultsTried.set(at, now + DEFAULT_RETRY_MS);
-      const mutation = await host.management?.defaults(wanted);
-      if (!mutation) throw new Error('A private service management adapter is required');
-      const made = await connectService({ publisher: wanted.publisher, brand: offer.brand, version: offer.version, grant: offer.grant }, url, session, mutation.host);
-      if (made.ok) await mutation.finish();
-      if (!made.ok) {
-        console.warn(`services: ${wanted.brand} was not ${held ? 'moved to its newest version' : 'connected'} on ${url.host}: ${await made.text()}`);
-        continue;
-      }
-      // (the older connection's publisher was told it ended as the new one took its place)
-      defaultsTried.delete(at);
-    } catch (e) {
-      console.warn(`services: ${wanted.brand} was not connected to ${url.host}`, e);
+      await work;
+    } finally {
+      if (defaultsInFlight.get(at) === work) defaultsInFlight.delete(at);
     }
   }
 }

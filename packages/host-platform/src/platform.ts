@@ -82,3 +82,5 @@ export {
   serveApi,
 } from './platform/apiHost';
 export type { IApiHost, IPublishTarget } from './platform/apiHost';
+export { defaultFastModelOf, logTelemetry, safeErrorOf } from './platform/telemetry';
+export type { ISafeErrorDetails } from './platform/telemetry';

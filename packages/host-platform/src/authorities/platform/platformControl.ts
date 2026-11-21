@@ -6,6 +6,7 @@ import type { IPlatformSite, IPlatformMoveIn, IPlatformSiteIcon, IPlatformStartS
 import type { IProjectRecord } from '@mosetta/tenancy';
 import { accountOf } from '../../platform/provisioning';
 import type { IProvisioning } from '../../platform/provisioning';
+import { logTelemetry, safeErrorOf } from '../../platform/telemetry';
 import type { PlatformGithub } from './platformGithub';
 
 /** Narrow start-flow executor port so ./authorities remains free of AI SDK dependencies. */
@@ -67,8 +68,11 @@ export class PlatformControl {
   }
 
   async fetch(request: Request): Promise<Response> {
+    const started = Date.now();
+    let pathname = '';
     try {
       const url = new URL(request.url);
+      pathname = url.pathname;
       const uuid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
       const starts = ['scout', 'look', 'transcribe', 'nextQuestion', 'understand', 'plan'] as const;
       const routes = ['/account', '/create', '/remove', '/move-in', '/site-icon', '/github/status', '/github/repositories', '/github/go', '/github/done',
@@ -155,7 +159,12 @@ export class PlatformControl {
       await runtime.remove(identity, target, input.confirm);
       return reply(200, {});
     } catch (error) {
-      return error instanceof PlatformControlFailure ? refusal(error.status, error.code) : error instanceof IdentityError ? refusal(error.status, error.code) : refusal(503, 'PLATFORM_UNAVAILABLE');
+      const status = error instanceof PlatformControlFailure || error instanceof IdentityError ? error.status : 503;
+      const code = error instanceof PlatformControlFailure || error instanceof IdentityError ? error.code : 'PLATFORM_UNAVAILABLE';
+      if (status >= 500 || !(error instanceof PlatformControlFailure || error instanceof IdentityError)) {
+        logTelemetry('error', 'platform.control.error', { path: pathname, status, code, durationMs: Date.now() - started, error: safeErrorOf(error) });
+      }
+      return refusal(status, code);
     }
   }
 }

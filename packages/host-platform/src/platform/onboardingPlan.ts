@@ -70,7 +70,7 @@ export async function onboardingPlan(model: IInterviewModel, input: IPlanInput, 
     facts ? `What scouting their site found: ${JSON.stringify(facts)}` : '',
     input.previous && input.correction ? `The previous plan: ${JSON.stringify(input.previous)}\nThey asked to change it: ${clip(input.correction, 1000)}` : '',
   ].filter(Boolean).join('\n\n');
-  const anthropic = providerOf(model.model) === 'anthropic';
+  const provider = providerOf(model.model);
   const { generateText, languageModelOf } = await import('@mosetta/models/client');
   const { text } = await generateText({
     model: languageModelOf(model.keys, model.model, fetchImpl),
@@ -79,7 +79,11 @@ export async function onboardingPlan(model: IInterviewModel, input: IPlanInput, 
     maxOutputTokens: 6_000,
     maxRetries: 1,
     abortSignal: AbortSignal.timeout(45_000),
-    ...(anthropic ? { providerOptions: { anthropic: { effort: 'low' } } } : { temperature: 0.3 }),
+    ...(provider === 'anthropic'
+      ? { providerOptions: { anthropic: { effort: 'low' } } }
+      : provider === 'openai'
+        ? { providerOptions: { openai: { store: false, reasoningEffort: 'low' } } }
+        : { temperature: 0.3 }),
   });
   return planOf(jsonOf(text));
 }

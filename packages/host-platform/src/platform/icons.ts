@@ -53,6 +53,7 @@ export async function drawIcon(model: { readonly keys: IModelKeys; readonly mode
   const { generateText, languageModelOf } = await import('@mosetta/models/client');
   const about = iconPrompt(brief);
   for (let attempt = 0; attempt < 2; attempt++) {
+    const provider = providerOf(model.model);
     const { text } = await generateText({
       model: languageModelOf(model.keys, model.model),
       instructions: DRAW,
@@ -60,7 +61,11 @@ export async function drawIcon(model: { readonly keys: IModelKeys; readonly mode
       maxOutputTokens: 4000,
       maxRetries: 1,
       abortSignal: AbortSignal.timeout(60_000),
-      ...(providerOf(model.model) === 'anthropic' ? { providerOptions: { anthropic: { effort: 'low' } } } : {}),
+      ...(provider === 'anthropic'
+        ? { providerOptions: { anthropic: { effort: 'low' } } }
+        : provider === 'openai'
+          ? { providerOptions: { openai: { store: false, reasoningEffort: 'low' } } }
+          : {}),
     });
     const svg = cleanSvg(/<svg[\s\S]*<\/svg>/i.exec(text)?.[0] ?? '');
     if (svg) return svg;

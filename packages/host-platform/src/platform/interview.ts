@@ -145,7 +145,7 @@ export function questionOf(said: unknown): TNextQuestion {
 export async function nextQuestion(model: IInterviewModel, input: IInterviewInput, fetchImpl?: typeof fetch): Promise<TNextQuestion> {
   if (input.asked >= ASKED_MAX) return { done: true };
   const answers = input.answers.slice(0, 12).map((a) => ({ question: clip(a.question, 200), answer: clip(a.answer, ANSWER_MAX) }));
-  const anthropic = providerOf(model.model) === 'anthropic';
+  const provider = providerOf(model.model);
   // the SDK starts up when a question is asked, not with the Worker
   const { generateText, languageModelOf } = await import('@mosetta/models/client');
   const { text } = await generateText({
@@ -156,7 +156,11 @@ export async function nextQuestion(model: IInterviewModel, input: IInterviewInpu
     maxOutputTokens: 4_000,
     maxRetries: 1,
     abortSignal: AbortSignal.timeout(30_000),
-    ...(anthropic ? { providerOptions: { anthropic: { effort: 'low' } } } : { temperature: 0.3 }),
+    ...(provider === 'anthropic'
+      ? { providerOptions: { anthropic: { effort: 'low' } } }
+      : provider === 'openai'
+        ? { providerOptions: { openai: { store: false, reasoningEffort: 'low' } } }
+        : { temperature: 0.3 }),
   });
   return questionOf(jsonOf(text));
 }
@@ -201,7 +205,7 @@ export function wishReadOf(said: unknown): IWishRead {
 
 /** what a wish already says, read by the interview's model */
 export async function readWish(model: IInterviewModel, wish: string, fetchImpl?: typeof fetch): Promise<IWishRead> {
-  const anthropic = providerOf(model.model) === 'anthropic';
+  const provider = providerOf(model.model);
   const { generateText, languageModelOf } = await import('@mosetta/models/client');
   const { text } = await generateText({
     model: languageModelOf(model.keys, model.model, fetchImpl),
@@ -210,7 +214,11 @@ export async function readWish(model: IInterviewModel, wish: string, fetchImpl?:
     maxOutputTokens: 2_000,
     maxRetries: 1,
     abortSignal: AbortSignal.timeout(20_000),
-    ...(anthropic ? { providerOptions: { anthropic: { effort: 'low' } } } : { temperature: 0 }),
+    ...(provider === 'anthropic'
+      ? { providerOptions: { anthropic: { effort: 'low' } } }
+      : provider === 'openai'
+        ? { providerOptions: { openai: { store: false, reasoningEffort: 'low' } } }
+        : { temperature: 0 }),
   });
   return wishReadOf(jsonOf(text));
 }

@@ -6,7 +6,7 @@
 // for one taken as a service (the host keeps those connections — capability `services`). No name of
 // any palette is known here, and no host plays any of these parts. Where each is played is in
 // content/roleRoutes.ts; here are the workbench's hooks and the calls themselves.
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useServerAction } from '@mosetta/react/server-action';
 import type { TWorkbenchRole } from '@mosetta/content/workbench';
 import { heldRolePalettes, roleRouteOf, roleRoutesOf } from '../content/roleRoutes';
@@ -16,6 +16,85 @@ import { paletteRolesToken } from '../content/contentCommon';
 export type { TWorkbenchRole };
 export { heldRolePalettes, roleRouteOf, roleRoutesOf };
 export type { IRolePalette, ITakenService };
+
+export interface ITakenServicesState {
+  readonly services: readonly ITakenService[];
+  readonly loading: boolean;
+  readonly failed: string | null;
+  readonly retry: () => void;
+}
+
+interface IServicesCacheEntry {
+  state: 'loading' | 'ready' | 'failed';
+  services: readonly ITakenService[];
+  failed: string | null;
+  inFlight: Promise<void> | null;
+  listeners: Set<() => void>;
+}
+
+const SERVICES_CACHE = new Map<string, IServicesCacheEntry>();
+const SERVICES_RETRY_DELAY_MS = 1200;
+
+function entryOf(path: string): IServicesCacheEntry {
+  let entry = SERVICES_CACHE.get(path);
+  if (!entry) {
+    entry = { state: 'loading', services: [], failed: null, inFlight: null, listeners: new Set() };
+    SERVICES_CACHE.set(path, entry);
+  }
+  return entry;
+}
+
+function notifyEntry(entry: IServicesCacheEntry): void {
+  for (const listener of entry.listeners) listener();
+}
+
+async function fetchServicesOnce(path: string, fetchImpl: typeof fetch): Promise<{ ok: true; services: readonly ITakenService[] } | { ok: false; message: string }> {
+  try {
+    const res = await fetchImpl(path, { headers: { accept: 'application/json' } });
+    if (!res.ok) return { ok: false, message: `HTTP ${res.status}` };
+    const body = (await res.json()) as { services?: ITakenService[] };
+    return { ok: true, services: Array.isArray(body.services) ? body.services : [] };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error && error.message ? error.message : 'network error' };
+  }
+}
+
+function loadTakenServices(path: string, force = false, fetchImpl: typeof fetch = fetch): void {
+  const entry = entryOf(path);
+  if (entry.inFlight) return;
+  if (!force && entry.state === 'ready') return;
+  entry.state = 'loading';
+  entry.failed = null;
+  notifyEntry(entry);
+  entry.inFlight = (async () => {
+    let outcome = await fetchServicesOnce(path, fetchImpl);
+    if (!outcome.ok) {
+      await new Promise((resolve) => setTimeout(resolve, SERVICES_RETRY_DELAY_MS));
+      outcome = await fetchServicesOnce(path, fetchImpl);
+    }
+    if (outcome.ok) {
+      entry.state = 'ready';
+      entry.services = outcome.services;
+      entry.failed = null;
+    } else {
+      entry.state = 'failed';
+      entry.services = [];
+      entry.failed = outcome.message;
+    }
+    entry.inFlight = null;
+    notifyEntry(entry);
+  })();
+}
+
+/** Clear cached services state for tests or explicit refresh. */
+export function resetTakenServicesCache(): void {
+  SERVICES_CACHE.clear();
+}
+
+/** Force a fresh read of connected services for this site. */
+export function refreshTakenServices(path: string, fetchImpl: typeof fetch = fetch): void {
+  loadTakenServices(path, true, fetchImpl);
+}
 
 /** what a recording becomes for an action: its bytes, base64 */
 async function base64Of(audio: Blob): Promise<string> {
@@ -35,23 +114,30 @@ export function transcribeByAction(route: string, fetchImpl: typeof fetch = fetc
   };
 }
 
-/** the palettes whose server runs at another site, read once the host says where — none where it keeps none */
-export function useTakenServices(path: string | null): readonly ITakenService[] {
-  const [services, setServices] = useState<readonly ITakenService[]>([]);
+/** Shared, deduplicated fetch of services connected to this site, with loading/error status and retry. */
+export function useTakenServicesState(path: string | null): ITakenServicesState {
+  const [, setTick] = useState(0);
   useEffect(() => {
     if (!path) return undefined;
-    let alive = true;
-    void fetch(path, { headers: { accept: 'application/json' } })
-      .then(async (res) => (res.ok ? ((await res.json()) as { services?: ITakenService[] }).services ?? [] : []))
-      .catch(() => [])
-      .then((found) => {
-        if (alive) setServices(found);
-      });
+    const entry = entryOf(path);
+    const bump = () => setTick((n) => n + 1);
+    entry.listeners.add(bump);
+    if (entry.state === 'loading' && !entry.inFlight) loadTakenServices(path);
     return () => {
-      alive = false;
+      entry.listeners.delete(bump);
     };
   }, [path]);
-  return services;
+  const retry = useCallback(() => {
+    if (path) refreshTakenServices(path);
+  }, [path]);
+  if (!path) return { services: [], loading: false, failed: null, retry };
+  const entry = entryOf(path);
+  return { services: entry.services, loading: entry.state === 'loading', failed: entry.failed, retry };
+}
+
+/** the palettes whose server runs at another site, read once the host says where — none where it keeps none */
+export function useTakenServices(path: string | null): readonly ITakenService[] {
+  return useTakenServicesState(path).services;
 }
 
 const NONE: readonly IRolePalette[] = [];
@@ -61,6 +147,37 @@ export function useHeldRolePalettes(disabled: readonly string[], taken: readonly
   const asked = useServerAction({ token: paletteRolesToken, input: {} });
   const catalog = asked.isSuccess() && asked.serverData.ok ? asked.serverData.palettes : null;
   return useMemo(() => (catalog ? heldRolePalettes(catalog, disabled, taken) : NONE), [catalog, disabled, taken]);
+}
+
+export interface IRolePalettesState {
+  readonly palettes: readonly IRolePalette[];
+  readonly loading: boolean;
+  readonly failed: string | null;
+  readonly retry: () => void;
+}
+
+/**
+ * The palettes that play parts for this site, with loading/failure state for views that depend on them.
+ */
+export function useRolePalettesState(project: {
+  readonly described?: boolean;
+  readonly capabilities: { readonly services?: string };
+  readonly disabledDistributions: readonly string[];
+}): IRolePalettesState {
+  const servicesState = useTakenServicesState(project.capabilities.services ?? null);
+  const asked = useServerAction({ token: paletteRolesToken, input: {} });
+  const catalog = asked.isSuccess() && asked.serverData.ok ? asked.serverData.palettes : null;
+  const held = useMemo(() => (catalog ? heldRolePalettes(catalog, project.disabledDistributions, servicesState.services) : NONE),
+    [catalog, project.disabledDistributions, servicesState.services]);
+  const palettes = useMemo(() => [...servicesState.services, ...held], [servicesState.services, held]);
+  const waitingForProject = project.described === false;
+  const waitingForCatalog = !asked.isSuccess() && !asked.isError();
+  return {
+    palettes,
+    loading: waitingForProject || servicesState.loading || waitingForCatalog,
+    failed: servicesState.failed,
+    retry: servicesState.retry,
+  };
 }
 
 /**

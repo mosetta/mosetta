@@ -234,6 +234,7 @@ export function serviceCallFor(identity: IHostCallbackIdentity, ctx: IHostContex
       if (!mutation) throw new IdentityError('INVALID_CONFIG');
       const response = await handleServices(request, { ...mutation.host, runAction: host.runAction }, session, true);
       if (response.ok) await mutation.finish();
+      else await mutation.finish().catch(() => undefined);
       return response;
     }
     const action = actionOfPath(url.pathname);

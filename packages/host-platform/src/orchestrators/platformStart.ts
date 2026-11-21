@@ -9,6 +9,7 @@ import { nextQuestion, readWish } from '../platform/interview';
 import type { IInterviewModel } from '../platform/interview';
 import { onboardingPlan } from '../platform/onboardingPlan';
 import { planOf } from '../platform/onboardingPlanSchema';
+import { defaultFastModelOf, logTelemetry, safeErrorOf } from '../platform/telemetry';
 
 /** Infrastructure-specific media adapters injected by the host entry (e.g. Cloudflare REST or local browsers/STT). */
 export interface IPlatformStartServices {
@@ -46,50 +47,84 @@ export class PlatformStart {
   private async model(): Promise<IInterviewModel | null> {
     const [openai, anthropic, openrouter, named] = await Promise.all(['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY', 'INTERVIEW_MODEL']
       .map((name) => this.#setting(name)));
-    const keys = { openai, anthropic, openrouter };
-    const model = named?.trim() || 'claude-haiku-5-5';
-    return keys[providerOf(model)] ? { keys, model } : null;
+    return defaultFastModelOf({ openai, anthropic, openrouter }, named);
   }
 
   async execute(command: TPlatformStartCommand, given: unknown): Promise<unknown> {
-    await this.actor.identity(true);
-    if (command === 'scout') return scoutSite(this.parse(command, given).url, this.#fetch);
-    if (command === 'look') {
-      if (!this.services.photographer) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      const input = this.parse(command, given);
-      const shot = await firstScreen(await this.services.photographer(this.#setting, this.#fetch), siteAddress(input.url).toString());
-      return { picture: `data:${shot.type};base64,${base64(shot.bytes)}` };
-    }
-    if (command === 'transcribe') {
-      if (!this.services.transcriber) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      const input = this.parse(command, given);
-      let bytes: Uint8Array<ArrayBuffer>;
-      try {
-        bytes = Uint8Array.from(atob(input.audio), (letter) => letter.charCodeAt(0));
-      } catch {
-        throw new IdentityError('INVALID_REQUEST');
+    const started = Date.now();
+    let chosenModel: string | null = null;
+    try {
+      await this.actor.identity(true);
+      if (command === 'scout') {
+        const result = await scoutSite(this.parse(command, given).url, this.#fetch);
+        logTelemetry('info', 'platform.start', { command, ok: true, durationMs: Date.now() - started });
+        return result;
       }
-      if (bytes.byteLength > RECORDING_MAX) throw new IdentityError('INVALID_REQUEST');
-      return (await this.services.transcriber(this.#setting, this.#fetch)).transcribe(bytes.buffer);
-    }
-    if (command === 'understand') {
+      if (command === 'look') {
+        if (!this.services.photographer) throw new IdentityError('IDENTITY_UNAVAILABLE');
+        const input = this.parse(command, given);
+        const shot = await firstScreen(await this.services.photographer(this.#setting, this.#fetch), siteAddress(input.url).toString());
+        logTelemetry('info', 'platform.start', { command, ok: true, durationMs: Date.now() - started });
+        return { picture: `data:${shot.type};base64,${base64(shot.bytes)}` };
+      }
+      if (command === 'transcribe') {
+        if (!this.services.transcriber) throw new IdentityError('IDENTITY_UNAVAILABLE');
+        const input = this.parse(command, given);
+        let bytes: Uint8Array<ArrayBuffer>;
+        try {
+          bytes = Uint8Array.from(atob(input.audio), (letter) => letter.charCodeAt(0));
+        } catch {
+          throw new IdentityError('INVALID_REQUEST');
+        }
+        if (bytes.byteLength > RECORDING_MAX) throw new IdentityError('INVALID_REQUEST');
+        const result = await (await this.services.transcriber(this.#setting, this.#fetch)).transcribe(bytes.buffer);
+        logTelemetry('info', 'platform.start', { command, ok: true, durationMs: Date.now() - started });
+        return result;
+      }
+      if (command === 'understand') {
+        const input = this.parse(command, given); const model = await this.model();
+        chosenModel = model?.model ?? null;
+        const result = model ? await readWish(model, input.wish.trim().slice(0, 2000), this.#fetch)
+          : { language: null, hasSite: null, address: null, section: false, kind: null };
+        logTelemetry('info', 'platform.start', { command, ok: true, durationMs: Date.now() - started, model: chosenModel, provider: chosenModel ? providerOf(chosenModel) : null });
+        return result;
+      }
+      if (command === 'nextQuestion') {
+        const input = this.parse(command, given); const model = await this.model();
+        chosenModel = model?.model ?? null;
+        if (!model) {
+          logTelemetry('warn', 'platform.start', { command, ok: true, durationMs: Date.now() - started, model: null, skipped: 'no-model-key' });
+          return { done: true };
+        }
+        const result = await nextQuestion(model, { answers: input.answers.map(({ question, answer }) => ({ question, answer })),
+          facts: input.facts as unknown as IScoutFacts | null, asked: input.asked,
+          language: words(input.language, 40), role: words(input.role, 80) }, this.#fetch);
+        logTelemetry('info', 'platform.start', { command, ok: true, durationMs: Date.now() - started, model: model.model, provider: providerOf(model.model), done: result.done });
+        return result;
+      }
+      if (command !== 'plan') throw new IdentityError('INVALID_REQUEST');
       const input = this.parse(command, given); const model = await this.model();
-      return model ? readWish(model, input.wish.trim().slice(0, 2000), this.#fetch)
-        : { language: null, hasSite: null, address: null, section: false, kind: null };
+      chosenModel = model?.model ?? null;
+      if (!model) {
+        logTelemetry('warn', 'platform.start', { command, ok: true, durationMs: Date.now() - started, model: null, skipped: 'no-model-key' });
+        return { plan: null };
+      }
+      const plan = await onboardingPlan(model, { answers: input.answers.map(({ question, answer }) => ({ question, answer })),
+        facts: input.facts as unknown as IScoutFacts | null, about: words(input.about, 2000), language: words(input.language, 40),
+        role: words(input.role, 80), from: words(input.from, 2048), scope: words(input.scope, 20),
+        correction: words(input.correction, 1000), previous: planOf(input.previous) }, this.#fetch);
+      logTelemetry('info', 'platform.start', { command, ok: true, durationMs: Date.now() - started, model: model.model, provider: providerOf(model.model), hasPlan: Boolean(plan) });
+      return { plan };
+    } catch (error) {
+      logTelemetry('error', 'platform.start', {
+        command,
+        ok: false,
+        durationMs: Date.now() - started,
+        model: chosenModel,
+        provider: chosenModel ? providerOf(chosenModel) : null,
+        error: safeErrorOf(error),
+      });
+      throw error;
     }
-    if (command === 'nextQuestion') {
-      const input = this.parse(command, given); const model = await this.model();
-      if (!model) return { done: true };
-      return nextQuestion(model, { answers: input.answers.map(({ question, answer }) => ({ question, answer })),
-        facts: input.facts as unknown as IScoutFacts | null, asked: input.asked,
-        language: words(input.language, 40), role: words(input.role, 80) }, this.#fetch);
-    }
-    if (command !== 'plan') throw new IdentityError('INVALID_REQUEST');
-    const input = this.parse(command, given); const model = await this.model();
-    if (!model) return { plan: null };
-    return { plan: await onboardingPlan(model, { answers: input.answers.map(({ question, answer }) => ({ question, answer })),
-      facts: input.facts as unknown as IScoutFacts | null, about: words(input.about, 2000), language: words(input.language, 40),
-      role: words(input.role, 80), from: words(input.from, 2048), scope: words(input.scope, 20),
-      correction: words(input.correction, 1000), previous: planOf(input.previous) }, this.#fetch) };
   }
 }
