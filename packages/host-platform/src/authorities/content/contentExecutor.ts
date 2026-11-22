@@ -17,6 +17,8 @@ import type { IContentWritePlan } from './contentPlanning';
 import { ContentExecutionIo } from './contentIo';
 import { logTelemetry, safeErrorOf } from '../../platform/telemetry';
 
+const MEDIA_SHARE_WAIT_MS = [300, 500, 750, 1000, 1250] as const;
+
 type TAction = 'create' | 'fork' | 'save' | 'discard' | 'publish' | 'delete' | 'move';
 export interface IRootContentStoreBinding {
   readonly projectId: string; readonly sourceKey: string; readonly sourceGeneration: number; open(gate: TContentPhysicalGate): IStoreCapability;
@@ -190,6 +192,23 @@ export class RootContentExecutor implements IContentMutationPort {
         const reconciled = await this.#state.reconcileStale();
         if (reconciled > 0) {
           reserved = created ? await this.#initializations.reserveNew({ ...ownership, scopeId: ownership.scopeId! }, intent) : await this.#reservations.reserve(intent);
+        }
+      }
+      if (!reserved.ok && !created) {
+        // An automatic canvas preview reload (media.share) briefly holds active_operation_id right after autosave.
+        // Wait boundedly for that read-only share to finish instead of surfacing a spurious CONFLICT on Publish/Save.
+        for (const delayMs of MEDIA_SHARE_WAIT_MS) {
+          const holder = await this.#state.database.prepare(
+            'SELECT m.operation, m.staging_ref, m.recovery_payload, m.state FROM resource_ownership r '
+            + 'JOIN resource_mutations m ON m.operation_id = r.active_operation_id '
+            + 'WHERE r.project_id = ? AND r.resource_id = ?',
+          ).bind(ownership.projectId, ownership.resourceId).first<{ operation: string; staging_ref: string | null; recovery_payload: string | null; state: string }>();
+          const isInFlightShare = holder?.state === 'reserved' && holder.operation === 'metadata'
+            && holder.staging_ref === null && typeof holder.recovery_payload === 'string' && holder.recovery_payload.startsWith('{"previewToken":');
+          if (!isInFlightShare) break;
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          reserved = await this.#reservations.reserve(intent);
+          if (reserved.ok) break;
         }
       }
       if (!reserved.ok) {

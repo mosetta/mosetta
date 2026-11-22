@@ -374,6 +374,19 @@ export class RootMediaResources implements IMediaResourcePort {
       if (healed > 0) reserved = await reservations.reserve(intent);
     }
     if (!reserved.ok) {
+      // Wait boundedly when an active save/publish/share briefly holds this resource's lock.
+      for (const delayMs of [300, 500, 750, 1000, 1250]) {
+        const holder = await this.#input.database.prepare(
+          'SELECT m.state FROM resource_ownership r JOIN resource_mutations m ON m.operation_id = r.active_operation_id '
+          + 'WHERE r.project_id = ? AND r.resource_id = ?',
+        ).bind(this.#input.projectId, ownership.resourceId).first<{ state: string }>();
+        if (holder?.state !== 'reserved') break;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        reserved = await reservations.reserve(intent);
+        if (reserved.ok) break;
+      }
+    }
+    if (!reserved.ok) {
       logTelemetry('warn', 'media.share.reserve_refused', {
         projectId: this.#input.projectId, resourceId: ownership.resourceId, operationId,
       });
