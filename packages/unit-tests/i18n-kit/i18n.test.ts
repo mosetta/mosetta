@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { freshKey, i18nRefs, keyFor, missingIn, pooled, valuesFor } from '../../i18n-kit/tiles/i18n/i18nCommon';
 import type { II18nSettings } from '../../i18n-kit/tiles/i18n/i18nCommon';
+import { flagOf } from '../../i18n-kit/tiles/i18n/flags';
 
 const settings: II18nSettings = {
   defaultLanguage: 'en',
@@ -74,5 +75,15 @@ describe('a new value\'s key', () => {
     expect(keyFor({ 'hero-title': {}, 'hero-title-2': {} }, { node: 'hero-title', setting: 'text' }), 'a taken name gets a number').toBe('hero-title-3');
     expect(keyFor({ t1: {} }), 'without an origin: the next number').toBe('t2');
     expect(i18nRefs.create!({ defaultLanguage: 'en', values: {} }, 'Hi', { view: null, route: null }, { node: 'cta', setting: 'text' }).key).toBe('cta');
+  });
+});
+
+describe('flagOf', () => {
+  it('returns globe fallback for empty or missing language codes without throwing', () => {
+    expect(flagOf(undefined)).toBe('🌐');
+    expect(flagOf(null)).toBe('🌐');
+    expect(flagOf('')).toBe('🌐');
+    expect(flagOf('en')).toBe('🇬🇧');
+    expect(flagOf('en-US')).toBe('🇺🇸');
   });
 });

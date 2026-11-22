@@ -326,7 +326,10 @@ function I18nForm() {
     }
   }
   // the original first, then the project's languages in their order
-  const grid = [draft.defaultLanguage, ...languages.filter((l) => l !== draft.defaultLanguage)];
+  const grid = [
+    ...(draft.defaultLanguage ? [draft.defaultLanguage] : []),
+    ...languages.filter((l) => Boolean(l) && l !== draft.defaultLanguage),
+  ];
   const shown = view?.view?.lang ?? draft.defaultLanguage;
 
   return (

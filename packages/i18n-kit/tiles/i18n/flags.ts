@@ -19,7 +19,8 @@ const COUNTRY_OF: Readonly<Record<string, string>> = {
 const flagOfRegion = (region: string): string => String.fromCodePoint(...[...region.toUpperCase()].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
 
 /** the flag shown with a language code — a globe for one the table does not know */
-export function flagOf(lang: string): string {
+export function flagOf(lang: string | null | undefined): string {
+  if (typeof lang !== 'string' || !lang.trim()) return '🌐';
   const [base, ...rest] = lang.toLowerCase().split(/[-_]/);
   const region = rest.find((part) => /^[a-z]{2}$/.test(part));
   if (region) return flagOfRegion(region);
