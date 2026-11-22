@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { creationFixture } from '../cloudflare/platformCreationFixture';
+import { DEFAULT_ABANDONED_CREATION_MS, SqlResourceReconciler } from '../../tenancy/src/resources/sqlReconciler';
 import type { ISqlDatabase } from '../../tenancy/src/sql';
 
 describe('Primary project allocation and retained bootstrap claims', ()=>{
@@ -117,5 +118,26 @@ describe('Primary project allocation and retained bootstrap claims', ()=>{
     expect(await f.ledger().allocate(intent)).toEqual({ ok: false, code: 'REQUEST_EXISTS' });
     expect(await f.registry.byId(intent.project.id)).toBeNull();
     expect(f.db.prepare('SELECT count(*) AS n FROM project_media_storage_bindings').get()).toEqual({ n: 0 });
+  });
+  it('abandons stale ready=0 creations after 5 minutes and releases held quota without touching fresh creations', async () => {
+    const f = await creationFixture();
+    await f.registry.setProjectLimit(f.person, 2);
+    const intent = await f.intent('abandoned');
+    const allocated = await f.ledger().allocate(intent);
+    expect(allocated.ok).toBe(true);
+    expect(await f.ledger().quota(1)).toEqual({ owned: 2, limit: 2 });
+
+    const createdAt = (f.db.prepare('SELECT created_at_ms FROM project_creations WHERE id = ?').get(intent.id) as { created_at_ms: number }).created_at_ms;
+    const reconciler = new SqlResourceReconciler(f.sql);
+
+    // Fresh creation (< 5 min) must remain untouched and still hold quota.
+    expect(await reconciler.abandonStaleCreations({ personId: f.person.id, nowMs: createdAt + DEFAULT_ABANDONED_CREATION_MS - 1 })).toBe(0);
+    expect(await f.ledger().quota(1)).toEqual({ owned: 2, limit: 2 });
+
+    // Once >= 5 min old, the ready=0 creation is retired as deleted/uncertain and quota is released.
+    expect(await reconciler.abandonStaleCreations({ personId: f.person.id, nowMs: createdAt + DEFAULT_ABANDONED_CREATION_MS })).toBe(1);
+    expect(f.db.prepare('SELECT state FROM project_creations WHERE id = ?').get(intent.id)).toEqual({ state: 'uncertain' });
+    expect(await f.registry.byId(intent.project.id)).toMatchObject({ status: 'deleted', ready: false });
+    expect(await f.ledger().quota(1)).toEqual({ owned: 1, limit: 2 });
   });
 });

@@ -6,6 +6,8 @@
   "main": "../../packages/cloudflare/src/worker.ts",
   "compatibility_date": "2026-09-15",
   "compatibility_flags": ["nodejs_compat"],
+  // Run near the primary ProjectDatabase DO so cabinet actions avoid cross-region roundtrip chains.
+  "placement": { "mode": "smart" },
   // routes on proxied records, not Custom Domains: a custom domain's certificate also names the
   // bare domain, and a browser reusing such a connection for another host of the zone gets
   // Cloudflare's 403 — a route is reachable on any connection of the zone
@@ -86,6 +88,7 @@
   "env": {
     "stage": {
       "name": "mosetta-cabinet-stage",
+      "placement": { "mode": "smart" },
       // routes on proxied records, not Custom Domains: a custom domain's certificate also names
       // the bare domain, and a browser reusing such a connection for another host of the zone
       // gets Cloudflare's 403 — a route is reachable on any connection of the zone

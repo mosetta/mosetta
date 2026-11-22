@@ -124,7 +124,14 @@ export class ContentMutationReconciler {
         count: healedExecutions,
       });
     }
-    return { reconciled: cancelled + completed + healedExecutions, cancelled, completed, skipped, details };
+    const abandonedCreations = await this.#sql.abandonStaleCreations({ projectId: options.projectId, nowMs });
+    if (abandonedCreations > 0) {
+      logTelemetry('info', 'content.reconcile.creations_abandoned', {
+        projectId: options.projectId ?? null,
+        count: abandonedCreations,
+      });
+    }
+    return { reconciled: cancelled + completed + healedExecutions + abandonedCreations, cancelled, completed, skipped, details };
   }
 
   async #reconcileOne(

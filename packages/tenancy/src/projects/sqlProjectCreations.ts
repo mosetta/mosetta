@@ -4,6 +4,7 @@ import type { ISqlDatabase } from '../sql';
 import { PLATFORM_INTERACTIVE_GUARD, platformInteractiveValues } from '../identity/sqlPlatformGuard';
 import type { IPlatformInteractiveActor, TPlatformIo } from '../identity/sqlPlatformGuard';
 import { RESOURCE_SQL_NOW } from '../resources/reserveSql';
+import { SqlResourceReconciler } from '../resources/sqlReconciler';
 import { TEMPLATE_SOURCE_GUARD, templateSourceValues } from './sqlTemplateSources';
 import type { IProjectCreationResource, IProjectCreationIntent, IProjectCreationReceipt, TProjectCreationAllocation } from './model';
 
@@ -14,13 +15,13 @@ export interface IProjectCreationPorts {
 interface ICreationRow { id: string; request_id: string; person_id: string; project_id: string; request_digest: string; project_json: string; state: 'running' | 'uncertain' | 'completed'; completed_at_ms: number | null }
 interface IHandle { readonly intent: IProjectCreationIntent; readonly actor: IPlatformInteractiveActor; readonly nonce: string; stopped: boolean; sequence: number }
 
-/** Pending creation receipts hold quota even if an Owner grant is later revoked. */
+/** Pending creation receipts hold quota even if an Owner grant is later revoked, until abandoned as deleted. */
 const QUOTA_COUNT = `(WITH RECURSIVE held(project_id,role_id) AS (
  SELECT project_id,role_id FROM grants WHERE user_id=? UNION
  SELECT h.project_id,j.value FROM held h JOIN project_roles r ON r.project_id=h.project_id AND r.id=h.role_id JOIN json_each(r.includes) j
-), owners AS (SELECT DISTINCT h.project_id FROM held h JOIN project_roles r ON r.project_id=h.project_id AND r.id=h.role_id
- JOIN json_each(r.allowances) a WHERE NOT EXISTS(SELECT 1 FROM project_retirements tombstone WHERE tombstone.project_id=h.project_id) AND json_extract(a.value,'$.permission')='*' AND json_extract(a.value,'$.scopeId')='*'),
- charged AS (SELECT project_id FROM owners UNION SELECT project_id FROM project_creations WHERE person_id=? AND state<>'completed')
+), owners AS (SELECT DISTINCT h.project_id FROM held h JOIN projects p ON p.id=h.project_id JOIN project_roles r ON r.project_id=h.project_id AND r.id=h.role_id
+ JOIN json_each(r.allowances) a WHERE p.status<>'deleted' AND NOT EXISTS(SELECT 1 FROM project_retirements tombstone WHERE tombstone.project_id=h.project_id) AND json_extract(a.value,'$.permission')='*' AND json_extract(a.value,'$.scopeId')='*'),
+ charged AS (SELECT project_id FROM owners UNION SELECT c.project_id FROM project_creations c JOIN projects p ON p.id=c.project_id WHERE c.person_id=? AND c.state<>'completed' AND p.status<>'deleted')
  SELECT COUNT(*) FROM charged)`;
 
 /** One private event owns the creation. A nonce or JSON receipt can never reconstruct a handle. */
@@ -58,6 +59,7 @@ export class SqlProjectCreations {
 
   async quota(newcomerLimit: number): Promise<{ owned: number; limit: number }> {
     const actor = await this.actor();
+    await new SqlResourceReconciler(this.db).abandonStaleCreations({ personId: actor.proof.personId }).catch(() => 0);
     const row = await this.ports.io(()=>this.db.prepare(`SELECT ${QUOTA_COUNT} AS owned,COALESCE(project_limit,?) AS quota FROM users WHERE id=? AND ${PLATFORM_INTERACTIVE_GUARD}`)
       .bind(actor.proof.personId, actor.proof.personId, newcomerLimit, actor.proof.personId, ...platformInteractiveValues(actor)).first<{ owned: number; quota: number }>());
     if (!row) throw new IdentityError('INVALID_PASS'); return { owned: row.owned, limit: row.quota };
@@ -66,7 +68,9 @@ export class SqlProjectCreations {
   async allocate(intent: IProjectCreationIntent): Promise<TProjectCreationAllocation> {
     intent = structuredClone(intent);
     if (!intent.mediaBinding || intent.mediaBinding.projectId !== intent.project.id || intent.mediaBinding.privatePrefix !== intent.project.storage.prefix || await mediaStorageFingerprint(intent.mediaBinding) !== intent.mediaBinding.physicalFingerprint) throw new IdentityError('INVALID_CONFIG');
-    const actor = await this.actor(); const nonce = crypto.randomUUID(); const p = intent.project;
+    const actor = await this.actor();
+    await new SqlResourceReconciler(this.db).abandonStaleCreations({ personId: actor.proof.personId }).catch(() => 0);
+    const nonce = crypto.randomUUID(); const p = intent.project;
     const own = 'EXISTS(SELECT 1 FROM project_creations c WHERE c.id=? AND c.nonce=? AND c.state=\'running\')';
     const ownerRole = { projectId: p.id, id: 'owner', title: 'Owner', allowances: [{ permission: '*', scopeId: '*' }], includes: [] };
     const guard = `${PLATFORM_INTERACTIVE_GUARD} AND ${TEMPLATE_SOURCE_GUARD}
