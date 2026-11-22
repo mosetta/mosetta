@@ -1,10 +1,21 @@
 import { IdentityError } from '@mosetta/identity';
 import type { ISqlDatabase } from '../sql';
 import type { IAccessProof } from '@mosetta/identity';
-import { RESOURCE_AUTHORITY_CTE, RESOURCE_CURRENT_GUARD, RESOURCE_FAMILY_GUARD } from '../resources/reserveSql';
+import { RESOURCE_AUTHORITY_CTE, RESOURCE_CATALOGUE_TRANSITION_GUARD, RESOURCE_CURRENT_GUARD, RESOURCE_FAMILY_GUARD } from '../resources/reserveSql';
 import { PROJECT_IO_PENDING_GUARD } from '../projectIo/guardSql';
 import { SERVICE_TECHNICAL_PENDING_GUARD } from '../projectIo/sqlServiceTechnical';
 import type { IProjectRetirementIntent, IProjectRetirementRecord, TProjectRetirementResult } from './retirementModel';
+
+export interface IProjectRetirementBusyReasons {
+  readonly ownership: boolean;
+  readonly mutations: boolean;
+  readonly execution: boolean;
+  readonly initializations: boolean;
+  readonly creations: boolean;
+  readonly projectIo: boolean;
+  readonly catalogues: boolean;
+  readonly serviceTechnical: boolean;
+}
 
 /** A status change also invalidates every project consuming this project's palette. */
 const affected = '(SELECT p.id UNION SELECT a.project_id FROM palette_attachments a JOIN tile_palettes own ON own.brand=a.brand WHERE own.project_id=p.id)';
@@ -30,6 +41,31 @@ export class SqlProjectRetirements {
   async busy(projectId: string): Promise<boolean> {
     const row = await this.database.prepare(`SELECT NOT(1=1 ${PROJECT_RETIREMENT_IDLE_GUARD}) AS busy FROM projects p WHERE p.id=?`).bind(projectId).first<{ busy: number }>();
     if (!row) throw new IdentityError('FORBIDDEN'); return row.busy === 1;
+  }
+
+  /** Diagnostic breakdown of which idle-guard clauses currently block retirement (booleans only). */
+  async busyReasons(projectId: string): Promise<IProjectRetirementBusyReasons | null> {
+    const row = await this.database.prepare(`SELECT
+ EXISTS(SELECT 1 FROM resource_ownership r WHERE r.project_id IN ${affected} AND r.active_operation_id IS NOT NULL) AS ownership,
+ EXISTS(SELECT 1 FROM resource_mutations m WHERE m.project_id IN ${affected} AND m.state IN ('reserved','uncertain')) AS mutations,
+ EXISTS(SELECT 1 FROM resource_execution e JOIN resource_mutations m ON m.operation_id=e.operation_id WHERE m.project_id IN ${affected} AND e.state IN ('owned','uncertain')) AS execution,
+ EXISTS(SELECT 1 FROM resource_initializations x WHERE x.project_id IN ${affected} AND x.state='pending') AS initializations,
+ EXISTS(SELECT 1 FROM project_creations creation WHERE creation.state<>'completed' AND (creation.project_id IN ${affected} OR creation.template_project_id IN ${affected})) AS creations,
+ EXISTS(SELECT 1 FROM project_io_operations io WHERE io.project_id IN ${affected} AND io.state<>'completed') AS projectIo,
+ EXISTS(SELECT 1 FROM projects candidate WHERE candidate.id IN ${affected} AND NOT(1=1 ${RESOURCE_CATALOGUE_TRANSITION_GUARD.replaceAll('p.id', 'candidate.id')})) AS catalogues,
+ EXISTS(SELECT 1 FROM projects candidate WHERE candidate.id IN ${affected} AND NOT(1=1 ${SERVICE_TECHNICAL_PENDING_GUARD.replaceAll('p.id', 'candidate.id')})) AS serviceTechnical
+FROM projects p WHERE p.id=?`).bind(projectId).first<Record<keyof IProjectRetirementBusyReasons, number>>();
+    if (!row) return null;
+    return {
+      ownership: row.ownership === 1,
+      mutations: row.mutations === 1,
+      execution: row.execution === 1,
+      initializations: row.initializations === 1,
+      creations: row.creations === 1,
+      projectIo: row.projectIo === 1,
+      catalogues: row.catalogues === 1,
+      serviceTechnical: row.serviceTechnical === 1,
+    };
   }
 
   async retire(intent: IProjectRetirementIntent): Promise<TProjectRetirementResult> {

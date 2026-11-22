@@ -66,6 +66,7 @@ FROM input i, clock t, creation r ${RESOURCE_AUTHORITY_JOINS}${RESOURCE_AUTHORIT
         this.db.prepare('UPDATE resource_ownership SET state = \'tombstone\', scope_id = NULL, access_version = access_version + 1, active_operation_id = NULL '
           + `WHERE active_operation_id = ? AND ${gate} AND EXISTS (SELECT 1 FROM resource_initializations x WHERE x.operation_id = ? AND x.state = 'aborted')`)
           .bind(operationId, operationId, nonce, operationId),
+        this.db.prepare(`UPDATE resource_execution SET state = 'finished' WHERE operation_id = ? AND state <> 'finished' AND ${gate}`).bind(operationId, operationId, nonce),
       ]);
       return result[0].meta.changes === 1;
     } catch {

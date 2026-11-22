@@ -9,6 +9,7 @@ import type { IAccessProof } from '../../identity/src/identity';
 import { REGISTRY_MIGRATIONS } from '../../tenancy/src/migrations';
 import { ResourceReservationAuthority } from '../../tenancy/src/resources/authority';
 import { SqlResourceOwnership } from '../../tenancy/src/resources/sqlOwnership';
+import { SqlResourceExecution } from '../../tenancy/src/resources/sqlExecution';
 import { SqlResourceReservations } from '../../tenancy/src/resources/sqlReservations';
 import type { IResourceAuthorityCheck, IResourceMutation, IResourceMutationIntent, IResourceSeed } from '../../tenancy/src/resources/model';
 import { d1Like } from './sqlite';
@@ -165,6 +166,33 @@ describe('atomic primary SQL reservations', () => {
     expect(await f.store.complete(one.operationId, one.nonce)).toBe(true);
     expect(f.rows('resource_projection_locks')).toHaveLength(0);
     expect(reserved(await f.store.reserve(intent({ resourceId: 'r2', incarnation: 'incarnation-r2', operation: 'publish' }))).state).toBe('reserved');
+  });
+  it('keeps metadata payload reservations (e.g. media.share) per-resource while staged metadata holds the projection lock', async () => {
+    const f = await fixture();
+    const shareOne = reserved(await f.store.reserve(intent({ operation: 'metadata', recovery: { payload: '{"previewToken":"article.d1"}' } })));
+    expect(f.rows('resource_projection_locks')).toHaveLength(0);
+    // An independent resource's metadata payload reservation does not collide project-wide.
+    const shareTwo = reserved(await f.store.reserve(intent({ resourceId: 'r2', incarnation: 'incarnation-r2', operation: 'metadata', recovery: { payload: '{"previewToken":"second.d1"}' } })));
+    expect(f.rows('resource_projection_locks')).toHaveLength(0);
+    expect(await f.store.complete(shareOne.operationId, shareOne.nonce)).toBe(true);
+    expect(await f.store.complete(shareTwo.operationId, shareTwo.nonce)).toBe(true);
+    // Staged metadata (e.g. site icon) still acquires the project-wide projection lock.
+    const staged = reserved(await f.store.reserve(intent({ operation: 'metadata', recovery: { stagingRef: '__mosetta_mutations__/op/plan.json' } })));
+    expect(f.rows('resource_projection_locks')).toHaveLength(1);
+    expect(await f.store.reserve(intent({ resourceId: 'r2', incarnation: 'incarnation-r2', operation: 'publish' }))).toEqual({ ok: false, code: 'CONFLICT' });
+    expect(await f.store.complete(staged.operationId, staged.nonce)).toBe(true);
+    expect(f.rows('resource_projection_locks')).toHaveLength(0);
+  });
+  it('finishes resource_execution when recovering an uncertain mutation after execution claim', async () => {
+    const f = await fixture();
+    const execution = new SqlResourceExecution(f.sql, f.authority);
+    const one = reserved(await f.store.reserve(intent({ operation: 'metadata', recovery: { payload: '{"previewToken":"article.d1"}' } })));
+    const handle = await execution.claim(one.operationId, one.nonce);
+    expect(handle).not.toBeNull();
+    expect(await f.store.markUncertain(one.operationId, one.nonce)).toBe(true);
+    expect(f.db.prepare('SELECT state FROM resource_execution WHERE operation_id = ?').get(one.operationId)).toEqual({ state: 'uncertain' });
+    expect(await f.store.recover(one.operationId, one.nonce, false, 'Definite cancellation after claim')).toBe(true);
+    expect(f.db.prepare('SELECT state FROM resource_execution WHERE operation_id = ?').get(one.operationId)).toEqual({ state: 'finished' });
   });
   it.each(['revision', 'session', 'deadline', 'ownership'] as const)('checks %s again in the SQL transaction after the fresh authority read', async (change) => {
     const f = await fixture();

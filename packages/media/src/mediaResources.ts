@@ -284,8 +284,12 @@ export class RootMediaResources implements IMediaResourcePort {
       const healed = await this.#input.reconcileStale();
       if (healed > 0) reserved = await reservations.reserve(intent);
     }
-    if (!reserved.ok)
+    if (!reserved.ok) {
+      logTelemetry('warn', 'media.publish.reserve_refused', {
+        projectId: this.#input.projectId, resourceId: ownership.resourceId, operationId,
+      });
       throw new IdentityError('FORBIDDEN');
+    }
     const mutation = reserved.mutation;
     let handle: object | null = null;
     let io: MediaExecutionIo | null = null;
@@ -369,8 +373,12 @@ export class RootMediaResources implements IMediaResourcePort {
       const healed = await this.#input.reconcileStale();
       if (healed > 0) reserved = await reservations.reserve(intent);
     }
-    if (!reserved.ok)
+    if (!reserved.ok) {
+      logTelemetry('warn', 'media.share.reserve_refused', {
+        projectId: this.#input.projectId, resourceId: ownership.resourceId, operationId,
+      });
       throw new IdentityError('FORBIDDEN');
+    }
     const mutation = reserved.mutation;
     let handle: object | null = null;
     let io: MediaExecutionIo | null = null;

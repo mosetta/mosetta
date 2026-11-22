@@ -117,6 +117,9 @@ export class SqlResourceReservations {
         this.db.prepare(`DELETE FROM resource_projection_locks WHERE operation_id = ? AND ${gate}`).bind(operationId, operationId, nonce, state),
         this.db.prepare(`DELETE FROM resource_lookup_locks WHERE operation_id = ? AND ${gate}`).bind(operationId, operationId, nonce, state),
         this.db.prepare(`UPDATE resource_initializations SET state = 'committed' WHERE operation_id = ? AND state = 'pending' AND ${gate} AND ? = 1`).bind(operationId, operationId, nonce, state, flag),
+        ...(from === 'uncertain'
+          ? [this.db.prepare(`UPDATE resource_execution SET state = 'finished' WHERE operation_id = ? AND state <> 'finished' AND ${gate}`).bind(operationId, operationId, nonce, state)]
+          : []),
       ]);
       return result[0].meta.changes === 1;
     } catch {

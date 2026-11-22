@@ -7,6 +7,8 @@ import type { IRootSourceAdmission, IRootSourcePolicyPort } from '../../bridges/
 import { ProjectPermissionCatalogues } from '../../permissions/projectPermissions';
 import { rootResourceRuntime } from '../resourceRuntime';
 import type { IRootResourceRuntimeConfig } from '../resourceRuntime';
+import { ContentMutationReconciler, contentReconcilerStoreOpener } from '../content/contentReconciler';
+import { logTelemetry } from '../../platform/telemetry';
 import { PlatformActor } from './platformActor';
 import { PlatformControlFailure } from './platformControl';
 
@@ -50,6 +52,23 @@ export class RootProjectRetirement {
     if (!policy.can({ may }, 'site.remove', '*')) throw new IdentityError('FORBIDDEN');
   }
 
+  private async logBusy(project: IProjectRecord): Promise<void> {
+    const reasons = await this.#store.busyReasons(project.id).catch(() => null);
+    logTelemetry('warn', 'project.retirement.busy', { projectId: project.id, ready: project.ready, ...(reasons ?? {}) });
+  }
+
+  private async reconcileStale(projectId: string): Promise<number> {
+    try {
+      const reconciler = new ContentMutationReconciler({
+        database: this.config.database,
+        openStore: contentReconcilerStoreOpener(this.config.database, this.config.providers, this.config.fetch),
+      });
+      return (await this.#actor.io(() => reconciler.reconcile({ projectId }))).reconciled;
+    } catch {
+      return 0;
+    }
+  }
+
   async retire(): Promise<IProjectRetirementReceipt> {
     const selected = await this.#actor.identity(); const old = await this.#actor.io(() => this.#store.read(this.projectId));
     if (old) return this.historical(selected.proof, old);
@@ -60,7 +79,17 @@ export class RootProjectRetirement {
     if (project.mode !== 'shared' || project.id === this.config.cabinetProjectId || project.id === template.id) throw new PlatformControlFailure('PROJECT_PROTECTED');
     if (this.confirm.trim().toLowerCase() !== project.subdomain) throw new PlatformControlFailure('CONFIRMATION_MISMATCH');
     await this.pendingPreflight(selected.proof);
-    if (project.ready !== true || await this.#actor.io(() => this.#store.busy(project.id))) throw new PlatformControlFailure('BUSY');
+    if (project.ready !== true) {
+      await this.logBusy(project);
+      throw new PlatformControlFailure('BUSY');
+    }
+    if (await this.#actor.io(() => this.#store.busy(project.id))) {
+      const healed = await this.reconcileStale(project.id);
+      if (healed === 0 || await this.#actor.io(() => this.#store.busy(project.id))) {
+        await this.logBusy(project);
+        throw new PlatformControlFailure('BUSY');
+      }
+    }
     const send: typeof fetch = async (input, init) => {
       const response = await this.#actor.io(() => this.config.fetch(input, init)); await this.#actor.identity(); return response;
     };
@@ -75,13 +104,19 @@ export class RootProjectRetirement {
         decisionDeadlineMs: result.current.expiresAtMs, sourceDeadlineMs: result.sourceExpiresAtMs, cacheable: result.current.cacheable,
         ceilingDigest: await ProjectCataloguePolicy.hash(JSON.stringify(result.current.may)), sourcePolicy: { slot: 'platform', ...this.source.seal } };
     } catch (error) {
-      await this.#actor.identity(); if (await this.#actor.io(() => this.#store.busy(project.id))) throw new PlatformControlFailure('BUSY');
+      await this.#actor.identity();
+      if (await this.#actor.io(() => this.#store.busy(project.id))) {
+        await this.logBusy(project);
+        throw new PlatformControlFailure('BUSY');
+      }
       throw error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
     }
     const credentialKey = await this.#key; const digest = await ProjectCataloguePolicy.hash(JSON.stringify([project.id, project.subdomain]));
     const result = await this.#actor.io(() => this.#store.retire({ id: crypto.randomUUID(), nonce: crypto.randomUUID(), project, check, credentialKey, digest, cabinetProjectId: this.config.cabinetProjectId, templateProjectId: template.id }));
     if (!result.ok) {
-      const recorded = await this.#actor.io(() => this.#store.read(project.id)); if (recorded) return this.historical(selected.proof, recorded); throw new PlatformControlFailure(result.code);
+      const recorded = await this.#actor.io(() => this.#store.read(project.id)); if (recorded) return this.historical(selected.proof, recorded);
+      if (result.code === 'BUSY') await this.logBusy(project);
+      throw new PlatformControlFailure(result.code);
     }
     return result.receipt;
   }

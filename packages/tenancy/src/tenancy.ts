@@ -123,6 +123,7 @@ export { RESOURCE_SQL_NOW as PROJECT_IO_SQL_NOW } from './resources/reserveSql';
 export { PROJECT_IO_PENDING_GUARD } from './projectIo/guardSql';
 
 export { SqlProjectRetirements, PROJECT_RETIREMENT_IDLE_GUARD } from './projects/sqlProjectRetirements';
+export type { IProjectRetirementBusyReasons } from './projects/sqlProjectRetirements';
 
 export type { IProjectRetirementReceipt, IProjectRetirementRecord, IProjectRetirementIntent, TProjectRetirementResult } from './projects/retirementModel';
 
