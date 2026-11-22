@@ -503,7 +503,8 @@ async function serveHostRequest<C extends IHostConfig>(request: Request, config:
   if (look.response) return look.response;
   const inward = withDefaultIcon(withLook(withDraftAccess(withDisabledDistributions(
     withPublicOrigin(ProjectAccess.withContext(withIdentity(admitted, null), { projectId: config.projectId ?? 'site', scopeIds: config.scopeIds ?? ['common'] }), config.publicOrigin), config.disabledDistributions ?? []), Boolean(await config.preview?.held())), look.key));
-  const response = await run(inward);
+  const runWork = run(inward);
+  const response = await (request.method === 'POST' && pathname.startsWith('/api/server-action/') && config.platformExecution ? keepAlive(runWork) : runWork);
   const answered = previewToken !== null ? asShared(response) : response;
   return look.on ? asLooked(request, answered, !isEditingSurface(url, config)) : answered;
 }

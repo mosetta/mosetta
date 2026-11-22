@@ -63,17 +63,7 @@ export function platformAttachmentOf(identity: IPersonalInvocationIdentity, actu
         personId: selected.person.id, sessionId: selected.proof.sessionId, tokenId: selected.proof.tokenId,
         admission: bound.admission, sourcePolicy: bound, clientAddress: request.headers.get('cf-connecting-ip') };
       inward = ProjectAccess.withContext(withIdentity(request, hostSessionOf(selected), []), { projectId: actualHostProjectId, scopeIds: [] });
-      const rawPort = (create as (options: { props: IRootPlatformInvocationProps }) => IIdentityPrivatePort)({ props });
-      return ctx?.waitUntil
-        ? {
-          fetch: (inner: Request) => {
-            const work = rawPort.fetch(inner);
-            // Keep long-running platform mutations (createSite/removeSite) alive even if the client disconnects.
-            if (inner.method === 'POST') ctx.waitUntil!(work.then(() => undefined, () => undefined));
-            return work;
-          },
-        }
-        : rawPort;
+      return (create as (options: { props: IRootPlatformInvocationProps }) => IIdentityPrivatePort)({ props });
     });
     // A signed-out account widget can show its sign-in button without obtaining any authority.
     if (!port || !inward) {
