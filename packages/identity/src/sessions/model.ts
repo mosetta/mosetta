@@ -42,6 +42,8 @@ export interface IOpenSession {
   readonly label: string;
   /** Public OAuth program client; interactive families never have this binding. */
   readonly clientId?: string;
+  /** Optional server-only lifetime override for interactive browser sessions (capped at 365 days). */
+  readonly ttlSeconds?: number;
 }
 
 export interface IIdentityTokens {

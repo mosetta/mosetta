@@ -17,6 +17,8 @@ export interface IIdentitySignInConfig {
   readonly runtime: IIdentityRuntime;
   readonly people: Pick<VerifiedOidcPeople, 'signIn'>;
   readonly revokeUpstream?: (personId: string) => Promise<void>;
+  /** Operator-configured OIDC subjects or person IDs that receive 365-day browser sessions (e.g. E2E canary accounts). */
+  readonly longSessionSubjects?: ReadonlySet<string>;
 }
 
 const attemptCookie = (state: string): string => IDENTITY_COOKIE_PREFIX + 'oidc-' + state;
@@ -116,7 +118,16 @@ export class IdentitySignIn {
       phase = 'people';
       const person = await this.config.people.signIn(signed.identity);
       phase = 'session';
-      const tokens = await this.config.runtime.manager.open({ personId: person.id, kind: 'session', label: 'Browser' });
+      const longSession = Boolean(
+        this.config.longSessionSubjects?.has(person.id)
+        || this.config.longSessionSubjects?.has(signed.identity.subject),
+      );
+      const tokens = await this.config.runtime.manager.open({
+        personId: person.id,
+        kind: 'session',
+        label: 'Browser',
+        ...(longSession ? { ttlSeconds: 365 * 86400 } : {}),
+      });
       const identifier = IdentitySecrets.random();
       phase = 'browser_install';
       try {

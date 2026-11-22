@@ -200,6 +200,8 @@ export interface IAuthSignInOptions {
   readonly cabinetOrigin?: string;
   readonly sessions: IBrowserSessionNamespace;
   readonly fetchImpl?: typeof fetch;
+  /** Optional comma-separated OIDC subjects or person IDs granted 365-day browser sessions. */
+  readonly longSessionSubjects?: string;
 }
 
 /** Resolves the configured OIDC sign-in port; standard OIDC is default, WorkOS bridge is strictly opt-in. */
@@ -243,6 +245,9 @@ export function createSignInConfig(
         }
       }
       : undefined;
+    const longSessionSubjects = options.longSessionSubjects
+      ? new Set(options.longSessionSubjects.split(',').map((entry) => entry.trim()).filter(Boolean).slice(0, 32))
+      : undefined;
     return {
       origin,
       home: normalizeIdentityOrigin(options.cabinetOrigin ?? config.policy.issuer) + '/',
@@ -251,6 +256,7 @@ export function createSignInConfig(
       runtime,
       people: new VerifiedOidcPeople(verified, runtime.bootstrap, runtime.people),
       ...(revokeUpstream ? { revokeUpstream } : {}),
+      ...(longSessionSubjects && longSessionSubjects.size > 0 ? { longSessionSubjects } : {}),
     };
   } catch (error) {
     if (error instanceof IdentityError) throw error;
