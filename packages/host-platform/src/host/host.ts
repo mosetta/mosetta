@@ -195,16 +195,25 @@ async function readablePreview(config: IHostConfig, token: string): Promise<bool
   }
 }
 
-async function previewMediaGrant(request: Request, config: IHostConfig, previewToken: string | null, expiresAtMs: number): Promise<string | null> {
+async function previewMediaGrant(
+  request: Request,
+  config: IHostConfig,
+  previewToken: string | null,
+  expiresAtMs: number,
+  keepAlive?: <T>(work: Promise<T>) => Promise<T>,
+): Promise<string | null> {
   if (!previewToken || !config.mediaFetch) return null;
-  const response = await config.mediaFetch(new Request(new URL(MEDIA_SHARE_PATH, request.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ previewToken, expiresAtMs }) }));
-  if (!response.ok) throw new IdentityError(response.status === 401 ? 'INVALID_PASS' : response.status === 403 ? 'FORBIDDEN' : 'IDENTITY_UNAVAILABLE');
-  const body = await response.json() as { grant?: unknown };
-  if (body.grant !== null && typeof body.grant !== 'string') throw new IdentityError('IDENTITY_UNAVAILABLE');
-  return body.grant;
+  const work = (async () => {
+    const response = await config.mediaFetch!(new Request(new URL(MEDIA_SHARE_PATH, request.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ previewToken, expiresAtMs }) }));
+    if (!response.ok) throw new IdentityError(response.status === 401 ? 'INVALID_PASS' : response.status === 403 ? 'FORBIDDEN' : 'IDENTITY_UNAVAILABLE');
+    const body = await response.json() as { grant?: unknown };
+    if (body.grant !== null && typeof body.grant !== 'string') throw new IdentityError('IDENTITY_UNAVAILABLE');
+    return body.grant;
+  })();
+  return keepAlive ? keepAlive(work) : work;
 }
 
-async function sharePreview(request: Request, config: IHostConfig, session: ISession, now = new Date()): Promise<Response> {
+async function sharePreview(request: Request, config: IHostConfig, session: ISession, now = new Date(), keepAlive?: <T>(work: Promise<T>) => Promise<T>): Promise<Response> {
   const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
   if (request.method !== 'POST') return jsonError(405, 'METHOD');
   if (!config.sessionSecret) return jsonError(501, 'NO_SESSION_KEY');
@@ -234,7 +243,7 @@ async function sharePreview(request: Request, config: IHostConfig, session: ISes
   const viewed = { previewToken: typeof previewToken === 'string' ? previewToken : null, override: look ? ANY_LOOK : null, resource: resource ?? null };
   if (viewed.previewToken) url.searchParams.set('previewToken', viewed.previewToken);
   if (look) url.searchParams.set(PREVIEW_OVERRIDE_PARAM, override?.key ?? '');
-  url.searchParams.set(PREVIEW_GRANT_PARAM, await signViewGrant(session, url.hostname, viewed, config.sessionSecret, now, (hours as number) * 3600, await previewMediaGrant(request, config, viewed.previewToken, now.getTime() + (hours as number) * 3_600_000)));
+  url.searchParams.set(PREVIEW_GRANT_PARAM, await signViewGrant(session, url.hostname, viewed, config.sessionSecret, now, (hours as number) * 3600, await previewMediaGrant(request, config, viewed.previewToken, now.getTime() + (hours as number) * 3_600_000, keepAlive)));
   return answer(200, { url: url.toString(), expiresAt: new Date(now.getTime() + (hours as number) * 3_600_000).toISOString() });
 }
 
@@ -256,7 +265,7 @@ const page = (status: number, body: string): Response => new Response(
   { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } },
 );
 
-async function openPreview(request: Request, config: IHostConfig, now = new Date()): Promise<Response> {
+async function openPreview(request: Request, config: IHostConfig, now = new Date(), keepAlive?: <T>(work: Promise<T>) => Promise<T>): Promise<Response> {
   if (request.method !== 'GET') return jsonError(405, 'METHOD');
   const url = new URL(request.url);
   const session = await callerOf(request, config);
@@ -275,7 +284,7 @@ async function openPreview(request: Request, config: IHostConfig, now = new Date
   if (selected && !resource) return jsonError(404, 'NOT_FOUND');
   const viewed = { previewToken: selected, override: target.searchParams.has(PREVIEW_OVERRIDE_PARAM) ? ANY_LOOK : null, resource: resource ?? null };
   if (viewed.override && !mayHere(config, session.sub, 'code.edit')) return jsonError(403, 'NOT_ALLOWED');
-  target.searchParams.set(PREVIEW_GRANT_PARAM, await signViewGrant(session, url.hostname, viewed, config.sessionSecret, now, OPEN_HOURS * 3600, await previewMediaGrant(request, config, viewed.previewToken, now.getTime() + OPEN_HOURS * 3_600_000)));
+  target.searchParams.set(PREVIEW_GRANT_PARAM, await signViewGrant(session, url.hostname, viewed, config.sessionSecret, now, OPEN_HOURS * 3600, await previewMediaGrant(request, config, viewed.previewToken, now.getTime() + OPEN_HOURS * 3_600_000, keepAlive)));
   return new Response(null, { status: 302, headers: { location: target.toString(), 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
 }
 
@@ -386,17 +395,24 @@ async function serveHostRequest<C extends IHostConfig>(request: Request, config:
   const url = new URL(request.url);
   const { pathname } = url;
 
+  const waitUntil = ctx?.waitUntil ? (work: Promise<unknown>) => ctx.waitUntil!(work) : undefined;
+  // Keep in-flight DO/R2 mutations alive through completion or cleanup even if the browser
+  // navigates away and aborts the HTTP connection mid-request.
+  const keepAlive = <T>(work: Promise<T>): Promise<T> => {
+    waitUntil?.(work.then(() => undefined, () => undefined));
+    return work;
+  };
+
   if (pathname === PROJECT_MEMORY_PATH) {
-    return config.projectMemoryCommands ? config.projectMemoryCommands(request) : jsonError(501, 'PROJECT_MEMORY_AUTHORITY_UNAVAILABLE');
+    return config.projectMemoryCommands ? keepAlive(config.projectMemoryCommands(request)) : jsonError(501, 'PROJECT_MEMORY_AUTHORITY_UNAVAILABLE');
   }
 
-  if (pathname === SITE_ICON_COMMAND_PATH) return config.siteIcon ? config.siteIcon(request) : jsonError(503, 'ICON_AUTHORITY_UNAVAILABLE');
+  if (pathname === SITE_ICON_COMMAND_PATH) return config.siteIcon ? keepAlive(config.siteIcon(request)) : jsonError(503, 'ICON_AUTHORITY_UNAVAILABLE');
 
   if (pathname === CONTENT_COMMAND_PATH) {
-    return config.contentCommands ? config.contentCommands(request) : jsonError(501, 'CONTENT_AUTHORITY_UNAVAILABLE');
+    return config.contentCommands ? keepAlive(config.contentCommands(request)) : jsonError(501, 'CONTENT_AUTHORITY_UNAVAILABLE');
   }
 
-  const waitUntil = ctx?.waitUntil ? (work: Promise<unknown>) => ctx.waitUntil!(work) : undefined;
   const execution: TRequestExecution = async (selected, target) => {
     try {
       const personal = await config.personalExecution?.(selected, target);
@@ -437,14 +453,15 @@ async function serveHostRequest<C extends IHostConfig>(request: Request, config:
   }
   if (hostMediaPath(pathname)) {
     if (request.method !== 'GET' && request.method !== 'HEAD' && crossOrigin(request)) return jsonError(403, 'CROSS_ORIGIN');
-    return config.mediaFetch ? config.mediaFetch(request) : jsonError(503, 'MEDIA_AUTHORITY_UNAVAILABLE');
+    if (!config.mediaFetch) return jsonError(503, 'MEDIA_AUTHORITY_UNAVAILABLE');
+    return request.method !== 'GET' && request.method !== 'HEAD' ? keepAlive(config.mediaFetch(request)) : config.mediaFetch(request);
   }
   if (hostNeedsEditors(pathname) || extension?.needsEditors(pathname)) config = await boundedHostConfig(config);
   request = ProjectAccess.withContext(request, { projectId: config.projectId ?? 'site', scopeIds: config.scopeIds ?? ['common'] });
   if (pathname === PROJECT_PATH && request.method === 'GET') return describeProject(request, config, extension);
   if (pathname === TRANSLATE_PATH) return editorsOnly(request, config, () => handleTranslate(request, config.translator));
-  if (pathname === PREVIEW_SHARE_PATH) return editorsOnly(request, config, (session) => sharePreview(request, config, session));
-  if (pathname === PREVIEW_OPEN_PATH) return openPreview(request, config);
+  if (pathname === PREVIEW_SHARE_PATH) return editorsOnly(request, config, (session) => sharePreview(request, config, session, new Date(), keepAlive));
+  if (pathname === PREVIEW_OPEN_PATH) return openPreview(request, config, new Date(), keepAlive);
   if (pathname === PREVIEW_DRAFTS_PATH) return serveDrafts(request, config.providers, config.sessionSecret);
 
   if (pathname === SERVICES_PATH || pathname === INSTALLATIONS_PATH || pathname.startsWith(INSTALLATIONS_PATH + '/')) return jsonError(501, 'SERVICE_PORT_UNAVAILABLE');

@@ -222,14 +222,29 @@ export class ResourceStoreCapability implements IStoreCapability {
       const ownerships = await available(() => this.#primary.list(this.#authority.projectId, kind));
       this.#authority.checkpoint();
       for (let offset = 0; offset < ownerships.length; offset += 6) {
-        const batch = await Promise.allSettled(ownerships.slice(offset, offset + 6).map(async (held) => {
-          const entity = parseContentPath(held.lookupKey);
-          if (entity?.kind !== 'entity' || entity.collection !== kind || held.projectId !== this.#authority.projectId
-            || held.kind !== kind || held.state !== 'live' || held.scopeId === null || held.activeOperationId !== null) return [];
-          const entityPrefix = held.lookupKey + '/';
+        const batch = await Promise.allSettled(ownerships.slice(offset, offset + 6).map(async (initial) => {
+          const entity = parseContentPath(initial.lookupKey);
+          if (entity?.kind !== 'entity' || entity.collection !== kind || initial.projectId !== this.#authority.projectId
+            || initial.kind !== kind || initial.state !== 'live' || initial.scopeId === null) return [];
+          const entityPrefix = initial.lookupKey + '/';
           if (prefix && !entityPrefix.startsWith(prefix) && !prefix.startsWith(entityPrefix)) return [];
           const asked = prefix.length > entityPrefix.length ? prefix : entityPrefix;
           if (![entityPrefix, entityPrefix + 'drafts/', entityPrefix + 'versions/'].includes(asked) && readable(asked) === null) return [];
+          let held = initial;
+          if (held.activeOperationId !== null) {
+            // A short-lived operation (such as media.share on canvas preview open) may briefly hold
+            // activeOperationId; wait boundedly for it to finish instead of hiding a live page.
+            for (const delayMs of [150, 300, 450]) {
+              await new Promise((resolve) => setTimeout(resolve, delayMs));
+              this.#authority.checkpoint();
+              const next = await available(() => this.#primary.lookup(this.#authority.projectId, kind, initial.lookupKey));
+              this.#authority.checkpoint();
+              if (!next || next.projectId !== this.#authority.projectId || next.kind !== kind || next.state !== 'live' || next.scopeId === null) return [];
+              held = next;
+              if (held.activeOperationId === null) break;
+            }
+            if (held.activeOperationId !== null) return [];
+          }
           try {
             const lease = await this.#authority.read(held);
             const entries = await this.raw(lease).list(asked);
