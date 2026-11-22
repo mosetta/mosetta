@@ -128,6 +128,11 @@ describe('coherent materialized mutation authority', () => {
     const a = await f.catalogue.source(f.projectId); const b = await f.catalogue.source(f.projectId);
     const operations = [{ name: 'content.publish', target: 'resource' as const }, { name: 'code.edit', target: 'project' as const }];
     const one = await f.catalogue.materialize(a, f.sourceKey, operations, Date.now(), Date.now() + 5000);
+    // Concurrent identical materialization on the same sourceGeneration must succeed idempotently without bumping revision.
+    const same = await f.catalogue.materialize(b, f.sourceKey, [...operations].reverse(), Date.now(), Date.now() + 5000);
+    expect(same.witness.revision).toBe(one.witness.revision);
+    expect(same.witness.hash).toBe(one.witness.hash);
+    // Competing materialization with a DIFFERENT operation set on a stale revision is still refused with 503.
     await expect(f.catalogue.materialize(b, f.sourceKey, [{ name: 'another', target: 'project' }], Date.now(), Date.now() + 5000)).rejects.toMatchObject({ status: 503 });
     expect(await ProjectCataloguePolicy.digest(f.sourceKey, [...operations].reverse())).toBe(one.witness.hash);
     await expect(ProjectCataloguePolicy.digest(f.sourceKey, [operations[0], operations[0]])).rejects.toMatchObject({ status: 503 });
