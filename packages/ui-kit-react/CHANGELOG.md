@@ -1,5 +1,9 @@
 # @mosetta/ui-kit-react
 
+## 0.0.8
+
+- Guard image and video editor facets against undefined draft fields during post-publish transitions.
+
 ## 0.0.7
 
 - Load image and video previews through the scoped media contract and explicitly publish their managed assets.
