@@ -16,6 +16,7 @@ import type { ICallerDestination } from './callerOutbound';
 /** The actual event's identity adapter, never an application-provided proof or role list. */
 export interface IHostCallbackIdentity {
   forward?: IStoreReadIdentity['forward'];
+  caller?(): Promise<IIdentityRequestCaller | null>;
   callbackCaller(): Promise<IIdentityRequestCaller | null>;
   delegate(selection: IIdentityDelegationRequest): Promise<IIdentityDelegatedAccess>;
 }

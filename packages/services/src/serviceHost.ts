@@ -203,15 +203,22 @@ export function serviceInstallRun(run: TServiceRun, publisherOrigin: string, pub
 
 /** The host's one serviceCall attachment: public technical management or bounded private human handoff. */
 export function serviceCallFor(identity: IHostCallbackIdentity, ctx: IHostContext | undefined,
-  config: { readonly projectId: string; readonly origin: string; readonly services: IServicesHost }): (request: Request, run: TServiceRun) => Promise<Response | null> {
-  return async (request, run) => {
+  config: { readonly projectId: string; readonly origin: string; readonly services: IServicesHost }): (
+  request: Request,
+  run: TServiceRun,
+  options?: { readonly defaultsBootstrap?: boolean },
+) => Promise<Response | null> {
+  return async (request, run, options) => {
     const { services, projectId, origin } = config;
     const url = new URL(request.url);
     if (url.origin !== origin) throw new IdentityError('FORBIDDEN');
     const host = { ...services, runAction: serviceInstallRun(run, origin, projectId) };
     if (url.pathname === INSTALLATIONS_PATH || url.pathname.startsWith(INSTALLATIONS_PATH + '/')) return handleInstallations(request, host);
     if (url.pathname === SERVICES_PATH) {
-      let caller = await identity.callbackCaller();
+      const readCaller = () => (options?.defaultsBootstrap && request.method === 'GET' && identity.caller
+        ? identity.caller()
+        : identity.callbackCaller());
+      let caller = await readCaller();
       if (!caller) throw new IdentityError('INVALID_PASS');
       if (caller.current.projectId !== projectId || !caller.current.may.length) throw new IdentityError('FORBIDDEN');
       const session = { sub: caller.person.id, via: caller.person.via, login: caller.person.login,
@@ -221,7 +228,7 @@ export function serviceCallFor(identity: IHostCallbackIdentity, ctx: IHostContex
       if (request.method === 'GET' && services.defaults?.length) {
         await connectDefaults(url, session, services.defaults, host);
         if (!caller.current.cacheable || caller.current.expiresAtMs <= Date.now()) {
-          caller = await identity.callbackCaller();
+          caller = await readCaller();
           if (!caller) throw new IdentityError('INVALID_PASS');
           if (caller.current.projectId !== projectId || !caller.current.may.length) throw new IdentityError('FORBIDDEN');
         }

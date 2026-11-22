@@ -77,7 +77,11 @@ export interface IHostConfig {
   /** Public API/palette routing metadata; it grants no callback authority. */
   readonly siteCode?: ISiteCode | null;
   /** Technical service connections; supplied by the host, never inferred from human credentials. */
-  readonly serviceCall?: (request: Request, run: (request: Request, executionOverride?: TRequestExecution) => Promise<Response>) => Promise<Response | null>;
+  readonly serviceCall?: (
+    request: Request,
+    run: (request: Request, executionOverride?: TRequestExecution) => Promise<Response>,
+    options?: { readonly defaultsBootstrap?: boolean },
+  ) => Promise<Response | null>;
   /** the runner's registry for this project — with credentials, never handed to the browser */
   readonly providers: readonly IStoreConnector[];
   /** the browser-reachable public-code base (the CDN folder of this project) = the runner's default origin */

@@ -105,7 +105,18 @@ export class IdentityHostAccess implements IHostIdentity {
 
   caller(): Promise<IIdentityRequestCaller | null> {
     if (this.selectedSource() === 'anonymous') return Promise.resolve(null);
-    return this.browserRecover(() => this.consumerOf().caller(this.credentialRequest, this.projectId));
+    return this.browserRecover(async () => {
+      const consumer = this.consumerOf();
+      try {
+        return await consumer.caller(this.credentialRequest, this.projectId);
+      } catch (error) {
+        if (!(error instanceof IdentityError) || error.code !== 'IDENTITY_UNAVAILABLE') throw error;
+        // A nearly-expired cached current-access decision can cross its deadline while a profile
+        // miss is in flight (IdentityCallerProfiles rejects current.expiresAtMs <= checked), or a
+        // single internal hop can briefly fail. Retry once with fresh authority reads before 503.
+        return await consumer.caller(this.credentialRequest, this.projectId, { fresh: true });
+      }
+    });
   }
 
   /** Callback authority excludes the known editor navigation exception. */
