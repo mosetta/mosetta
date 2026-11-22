@@ -406,4 +406,20 @@ export class SqlResourceReconciler {
       throw new IdentityError('IDENTITY_UNAVAILABLE');
     }
   }
+
+  /** Close orphaned resource_execution rows whose parent mutation is already terminal (completed/cancelled). */
+  async finishSettledExecutions(projectId?: string): Promise<number> {
+    const sql = projectId === undefined
+      ? 'UPDATE resource_execution SET state = \'finished\' WHERE state <> \'finished\' '
+        + 'AND EXISTS (SELECT 1 FROM resource_mutations m WHERE m.operation_id = resource_execution.operation_id AND m.state IN (\'completed\', \'cancelled\'))'
+      : 'UPDATE resource_execution SET state = \'finished\' WHERE state <> \'finished\' '
+        + 'AND EXISTS (SELECT 1 FROM resource_mutations m WHERE m.operation_id = resource_execution.operation_id AND m.project_id = ? AND m.state IN (\'completed\', \'cancelled\'))';
+    const stmt = projectId === undefined ? this.db.prepare(sql) : this.db.prepare(sql).bind(projectId);
+    try {
+      const result = await stmt.run();
+      return result.meta.changes ?? 0;
+    } catch {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
 }

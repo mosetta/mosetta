@@ -117,7 +117,14 @@ export class ContentMutationReconciler {
       else if (outcome.action === 'completed') completed++;
       else skipped++;
     }
-    return { reconciled: cancelled + completed, cancelled, completed, skipped, details };
+    const healedExecutions = await this.#sql.finishSettledExecutions(options.projectId);
+    if (healedExecutions > 0) {
+      logTelemetry('info', 'content.reconcile.executions_finished', {
+        projectId: options.projectId ?? null,
+        count: healedExecutions,
+      });
+    }
+    return { reconciled: cancelled + completed + healedExecutions, cancelled, completed, skipped, details };
   }
 
   async #reconcileOne(
