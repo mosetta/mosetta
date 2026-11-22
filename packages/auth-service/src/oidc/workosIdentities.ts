@@ -56,4 +56,51 @@ export class WorkosUserIdentities implements IVerifiedProviderIdentities {
       throw new IdentityError('IDENTITY_UNAVAILABLE');
     }
   }
+
+  /** Best-effort server-side revocation of active WorkOS AuthKit sessions on sign-out. */
+  async revokeSessions(subject: string): Promise<void> {
+    if (typeof subject !== 'string' || !/^user_[A-Za-z0-9]{1,128}$/.test(subject)) return;
+    const headers = { accept: 'application/json', authorization: 'Bearer ' + this.#apiKey };
+    try {
+      const listResponse = await this.#fetch('https://api.workos.com/user_management/users/'
+        + encodeURIComponent(subject) + '/sessions?limit=50', {
+        method: 'GET',
+        headers,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (listResponse.status !== 200) {
+        console.warn('WorkOS session list failed during sign-out', { status: listResponse.status });
+        return;
+      }
+      const bytes = await listResponse.arrayBuffer();
+      if (bytes.byteLength > 262_144) return;
+      const body: unknown = JSON.parse(new TextDecoder().decode(bytes));
+      const data = body && typeof body === 'object' && !Array.isArray(body) && Array.isArray((body as { data?: unknown }).data)
+        ? (body as { data: unknown[] }).data : [];
+      const activeIds: string[] = [];
+      for (const entry of data.slice(0, 50)) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        const item = entry as { id?: unknown; status?: unknown; ended_at?: unknown };
+        if (typeof item.id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(item.id)) continue;
+        if (item.status !== undefined && item.status !== 'active') continue;
+        if (item.ended_at !== undefined && item.ended_at !== null) continue;
+        activeIds.push(item.id);
+      }
+      await Promise.allSettled(activeIds.map(async (sessionId) => {
+        const res = await this.#fetch('https://api.workos.com/user_management/sessions/revoke', {
+          method: 'POST',
+          headers: { ...headers, 'content-type': 'application/json' },
+          body: JSON.stringify({ session_id: sessionId }),
+          redirect: 'manual',
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (!res.ok) {
+          console.warn('WorkOS session revoke returned non-OK', { status: res.status });
+        }
+      }));
+    } catch {
+      console.warn('WorkOS session revoke failed during sign-out');
+    }
+  }
 }

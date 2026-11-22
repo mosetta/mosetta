@@ -29,6 +29,15 @@ export class AuthServiceHttp {
       runtime: deps.runtime,
       sessions: deps.sessions,
       invitations: deps.invitations,
+      revokeUpstream: async (personId) => {
+        let revoker: ((id: string) => Promise<void>) | undefined;
+        try {
+          revoker = deps.signInConfig(deps.runtime()).revokeUpstream;
+        } catch {
+          return;
+        }
+        if (revoker) await revoker(personId);
+      },
     }, deps.internalSecret);
   }
 

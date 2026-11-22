@@ -3,7 +3,7 @@ import type { IIdentityCodeExchange, IIdentityDelegationRequest } from '@mosetta
 import { InternalSecretGuard } from '@mosetta/host-platform';
 import type { SqlProjectInvitations } from '@mosetta/tenancy';
 import { browserSession } from '../browser/browserSessionStore';
-import type { IBrowserSessionNamespace } from '../browser/browserSessionStore';
+import type { IBrowserSessionBinding, IBrowserSessionNamespace } from '../browser/browserSessionStore';
 import { AUTH_INTERNAL_PREFIX, IdentityReplies } from '../transport/transport';
 import type { IBrowserLoginInput, IIdentityBrowserCallback } from '../transport/transport';
 import { invitationCommand } from './invitationCommands';
@@ -23,6 +23,7 @@ export interface IAuthInternalDependencies {
   readonly runtime: () => IIdentityRuntime;
   readonly sessions: () => IBrowserSessionNamespace;
   readonly invitations: (token: string) => SqlProjectInvitations;
+  readonly revokeUpstream?: (personId: string) => Promise<void>;
 }
 
 const ROUTES = new Set([
@@ -47,6 +48,17 @@ export class AuthInternalHttp {
     internalSecret: string | undefined,
   ) {
     this.guard = new InternalSecretGuard(internalSecret);
+  }
+
+  private async personIdOf(held: IBrowserSessionBinding): Promise<string | null> {
+    try {
+      const accessReply = await held.access();
+      if (!accessReply.ok) return null;
+      const proof = await this.deps.runtime().verifier.verify(accessReply.value);
+      return proof.personId;
+    } catch {
+      return null;
+    }
   }
 
   async handle(request: Request): Promise<Response | null> {
@@ -108,7 +120,12 @@ export class AuthInternalHttp {
       if (sub === '/browser/revoke') {
         if (typeof input.origin !== 'string' || typeof input.cookie !== 'string') throw new IdentityError('INVALID_REQUEST');
         const held = await browserSession(this.deps.sessions(), input.origin, input.cookie);
-        return json(200, { revoked: IdentityReplies.value(await held.revoke()) });
+        const personId = this.deps.revokeUpstream ? await this.personIdOf(held) : null;
+        const revoked = IdentityReplies.value(await held.revoke());
+        if (personId && this.deps.revokeUpstream) {
+          await this.deps.revokeUpstream(personId).catch(() => undefined);
+        }
+        return json(200, { revoked });
       }
       if (typeof input.token !== 'string') throw new IdentityError('INVALID_PASS');
       if (typeof input.projectId !== 'string') throw new IdentityError('INVALID_REQUEST');

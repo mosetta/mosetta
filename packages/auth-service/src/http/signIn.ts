@@ -16,6 +16,7 @@ export interface IIdentitySignInConfig {
   readonly sessions: IBrowserSessionNamespace;
   readonly runtime: IIdentityRuntime;
   readonly people: Pick<VerifiedOidcPeople, 'signIn'>;
+  readonly revokeUpstream?: (personId: string) => Promise<void>;
 }
 
 const attemptCookie = (state: string): string => IDENTITY_COOKIE_PREFIX + 'oidc-' + state;
@@ -152,6 +153,9 @@ export class IdentitySignIn {
         const proof = await this.config.runtime.verifier.verify(selected.access);
         if (!await this.config.runtime.account.revoke(selected.access, proof.sessionId)) throw new IdentityError('INVALID_PASS');
         IdentityReplies.value(await selected.binding.revoke());
+        if (this.config.revokeUpstream) {
+          await this.config.revokeUpstream(proof.personId).catch(() => undefined);
+        }
       }
       return IdentitySignIn.redirect(this.config.origin + '/signed-out', [cookieHeader(BROWSER_SESSION_COOKIE, '', { maxAge: 0 })]);
     } catch (error) {

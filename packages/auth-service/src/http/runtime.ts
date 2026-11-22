@@ -231,6 +231,18 @@ export function createSignInConfig(
       throw new IdentityError('INVALID_CONFIG');
     }
     if (typeof verified.read !== 'function') throw new IdentityError('INVALID_CONFIG');
+    const workos = verified instanceof WorkosUserIdentities ? verified : null;
+    const revokeUpstream = workos
+      ? async (personId: string): Promise<void> => {
+        const rows = await config.db
+          .prepare('SELECT DISTINCT subject FROM identities WHERE user_id = ? AND issuer = ? AND subject IS NOT NULL LIMIT 16')
+          .bind(personId, options.issuer)
+          .all<{ subject: string }>();
+        for (const row of rows.results) {
+          if (typeof row.subject === 'string') await workos.revokeSessions(row.subject);
+        }
+      }
+      : undefined;
     return {
       origin,
       home: normalizeIdentityOrigin(options.cabinetOrigin ?? config.policy.issuer) + '/',
@@ -238,6 +250,7 @@ export function createSignInConfig(
       sessions: options.sessions,
       runtime,
       people: new VerifiedOidcPeople(verified, runtime.bootstrap, runtime.people),
+      ...(revokeUpstream ? { revokeUpstream } : {}),
     };
   } catch (error) {
     if (error instanceof IdentityError) throw error;
