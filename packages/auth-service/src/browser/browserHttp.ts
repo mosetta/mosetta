@@ -20,15 +20,19 @@ export class IdentityBrowserHttp {
     if (!IdentityRedirects.valid(config.origin) || new URL(config.origin).origin !== config.origin) throw new IdentityError('INVALID_CONFIG');
   }
 
-  private returnTo(value: string | null): string {
-    if (!value || value.length > 4096) return '/workbench';
+  private safeReturn(value: string | null): string | null {
+    if (!value || value.length > 4096) return null;
     try {
       const back = new URL(value, this.config.origin);
       return back.origin === this.config.origin && !back.pathname.startsWith(BROWSER_IDENTITY_PATH + '/')
-        ? back.pathname + back.search + back.hash : '/workbench';
+        ? back.pathname + back.search + back.hash : null;
     } catch {
-      return '/workbench';
+      return null;
     }
+  }
+
+  private returnTo(value: string | null): string {
+    return this.safeReturn(value) ?? '/workbench';
   }
 
   private static redirect(location: string, cookies: readonly string[] = []): Response {
@@ -88,12 +92,17 @@ export class IdentityBrowserHttp {
     try {
       if (url.pathname.endsWith('/start')) return await this.start(url);
       if (url.pathname.endsWith('/callback')) return await this.finish(request, url.searchParams);
-      if (url.pathname.endsWith('/signed-out')) return signedOutPage(BROWSER_IDENTITY_PATH + '/start');
+      if (url.pathname.endsWith('/signed-out')) {
+        const back = this.safeReturn(url.searchParams.get('return'));
+        return signedOutPage(back ? `${BROWSER_IDENTITY_PATH}/start?return=${encodeURIComponent(back)}` : BROWSER_IDENTITY_PATH + '/start');
+      }
       if (request.headers.get('origin') !== this.config.origin) throw new IdentityError('FORBIDDEN');
       for (const cookie of cookieValues(request, BROWSER_SESSION_COOKIE)) {
         if (/^[A-Za-z0-9_-]{43}$/.test(cookie)) IdentityReplies.value(await this.config.authority.revokeBrowser(this.config.origin, cookie));
       }
-      return IdentityBrowserHttp.redirect(BROWSER_IDENTITY_PATH + '/signed-out', [cookieHeader(BROWSER_SESSION_COOKIE, '', { maxAge: 0 })]);
+      const back = this.safeReturn(url.searchParams.get('return')) ?? this.safeReturn(request.headers.get('referer'));
+      const landing = back ? `${BROWSER_IDENTITY_PATH}/signed-out?return=${encodeURIComponent(back)}` : BROWSER_IDENTITY_PATH + '/signed-out';
+      return IdentityBrowserHttp.redirect(landing, [cookieHeader(BROWSER_SESSION_COOKIE, '', { maxAge: 0 })]);
     } catch (error) {
       const failure = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
       return signInFailedPage(BROWSER_IDENTITY_PATH + '/start', failure.message, failure.status);

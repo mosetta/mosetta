@@ -93,9 +93,13 @@ export class IdentitySignIn {
 
   private async start(url: URL): Promise<Response> {
     const started = await this.config.provider.begin(this.config.origin + '/callback/oidc', this.returnTo(url.searchParams.get('return')));
+    // Reaching /start means there is no active Mosetta session (first visit, expired, or after Sign out).
+    // Ask the upstream OIDC provider to show its sign-in screen so switching accounts works after Sign out.
+    const authorize = new URL(started.url);
+    authorize.searchParams.set('prompt', 'login');
     const cookie = cookieHeader(attemptCookie(started.state), started.browserToken,
       { maxAge: Math.max(0, started.expiresAt - Math.floor(Date.now() / 1000)) });
-    return IdentitySignIn.redirect(started.url, [cookie]);
+    return IdentitySignIn.redirect(authorize.href, [cookie]);
   }
 
   private async finish(request: Request, url: URL): Promise<Response> {

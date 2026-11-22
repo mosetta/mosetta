@@ -83,6 +83,20 @@ export class IdentityHostAccess implements IHostIdentity {
     return this.source;
   }
 
+  private async browserRecover<T>(read: () => Promise<T | null>): Promise<T | null> {
+    try {
+      return await read();
+    } catch (error) {
+      // A browser cookie whose family was revoked on another host still holds a short-lived local
+      // access token until access_expires. Treat INVALID_PASS on a browser cookie as signed-out so
+      // gateKeeper redirects to sign-in instead of returning 401 JSON. Explicit Bearer tokens stay strict.
+      if (this.selectedSource() === 'browser' && error instanceof IdentityError && error.code === 'INVALID_PASS') {
+        return null;
+      }
+      throw error;
+    }
+  }
+
   /** Check exact BFF paths before constructing a browser adapter or touching the Root binding. */
   handleBrowser(): Promise<Response | null> {
     if (!browserPaths.has(new URL(this.request.url).pathname)) return Promise.resolve(null);
@@ -91,7 +105,7 @@ export class IdentityHostAccess implements IHostIdentity {
 
   caller(): Promise<IIdentityRequestCaller | null> {
     if (this.selectedSource() === 'anonymous') return Promise.resolve(null);
-    return this.consumerOf().caller(this.credentialRequest, this.projectId);
+    return this.browserRecover(() => this.consumerOf().caller(this.credentialRequest, this.projectId));
   }
 
   /** Callback authority excludes the known editor navigation exception. */
@@ -102,12 +116,12 @@ export class IdentityHostAccess implements IHostIdentity {
 
   browserSession(): Promise<IIdentityPersonAccess | null> {
     if (this.selectedSource() !== 'browser') return Promise.resolve(null);
-    return this.consumerOf().interactive(this.credentialRequest);
+    return this.browserRecover(() => this.consumerOf().interactive(this.credentialRequest));
   }
 
   interactive(): Promise<IIdentityPersonAccess | null> {
     if (this.selectedSource() === 'anonymous') return Promise.resolve(null);
-    return this.consumerOf().interactive(this.credentialRequest);
+    return this.browserRecover(() => this.consumerOf().interactive(this.credentialRequest));
   }
 
   /** Source-qualified native ports exclude the editor cross-site navigation exception. */
@@ -115,7 +129,7 @@ export class IdentityHostAccess implements IHostIdentity {
     const source = this.selectedSource();
     if (source === 'anonymous') return Promise.resolve(null);
     if (source === 'browser' && !this.firstParty()) return Promise.resolve(null);
-    return this.consumerOf().bindInvocation(this.credentialRequest, create);
+    return this.browserRecover(() => this.consumerOf().bindInvocation(this.credentialRequest, create));
   }
 
   /** Trusted module callbacks only; editor navigation does not grant callback authority. */

@@ -175,7 +175,9 @@ export function useAccount(): { load: TLoad; auth: string | null | undefined; ac
         ? { state: 'signed-out' }
         : { state: 'failed', message: read.serverData.message }
     : read.isError()
-      ? { state: 'failed', message: read.serverError.message ?? read.serverError.code }
+      ? read.serverError.code === 'INVALID_PASS'
+        ? { state: 'signed-out' }
+        : { state: 'failed', message: read.serverError.message ?? read.serverError.code }
       : { state: 'loading' };
   const login = load.state === 'ready' ? load.account.login : load.state === 'signed-out' ? null : undefined;
   useEffect(() => {
@@ -201,7 +203,7 @@ export function TopBar({ account, auth, accountUrl }: { account: IAccount | null
     setSigningOut(true);
     setSignOutError(null);
     try {
-      const reply = await fetch('/__mosetta__/identity/logout', { method: 'POST', credentials: 'same-origin', redirect: 'follow' });
+      const reply = await fetch('/__mosetta__/identity/logout?return=%2F', { method: 'POST', credentials: 'same-origin', redirect: 'follow' });
       const landed = new URL(reply.url);
       if (!reply.ok || landed.origin !== window.location.origin || landed.pathname !== '/__mosetta__/identity/signed-out') {
         throw new Error('Sign out did not finish. Please try again.');
