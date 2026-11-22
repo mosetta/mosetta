@@ -468,6 +468,15 @@ async function serveHostRequest<C extends IHostConfig>(request: Request, config:
     const bounded = await visitorBounds(request, config);
     if (bounded instanceof Response) return bounded;
     admitted = bounded;
+  } else if (request.method === 'GET' && isEditingSurface(url, config) && config.serviceCall && config.defaultServices?.length) {
+    // Ensure platform default services (e.g. assistant) connect before the workbench HTML spawns
+    // parallel server actions (listPages, readNotes) that would otherwise race source_generation + 1.
+    try {
+      const defaultsRes = await config.serviceCall(new Request(new URL(SERVICES_PATH, url.origin), { method: 'GET', headers: request.headers }), run);
+      await defaultsRes?.body?.cancel();
+    } catch {
+      // Best-effort: workbench HTML must still render even if a default service publisher is unavailable.
+    }
   }
   const look = await lookOf(request, config.sessionSecret);
   if (look.response) return look.response;

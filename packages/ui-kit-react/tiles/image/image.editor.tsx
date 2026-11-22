@@ -21,14 +21,16 @@ export default defineEditorSide<IImageSettings>({
     const themeVariables = useThemeVariables();
     const uploader = useMediaUpload();
     const fileInput = useRef<HTMLInputElement>(null);
-    const localPreview = uploader?.preview?.(draft.src);
+    const src = typeof draft.src === 'string' ? draft.src : '';
+    const alt = typeof draft.alt === 'string' ? draft.alt : '';
+    const localPreview = src ? uploader?.preview?.(src) : undefined;
     const [status, setStatus] = useState<string | null>(null);
     const onPicked = async (file: File | undefined) => {
       if (!file || !uploader) return;
       setStatus('Uploading…');
       try {
         const url = await uploader.upload(file, (fraction) => setStatus(`Uploading… ${Math.round(fraction * 100)}%`));
-        update({ src: url, alt: draft.alt || file.name.replace(/\.[^.]*$/, '') });
+        update({ src: url, alt: alt || file.name.replace(/\.[^.]*$/, '') });
         setStatus(null);
       } catch (e) {
         setStatus((e as Error).message);
@@ -58,23 +60,23 @@ export default defineEditorSide<IImageSettings>({
         {localPreview && <img src={localPreview}
                               alt="Local uploaded file preview"
                               style={{ maxWidth: '100%' }} />}
-        {uploader?.publish && draft.src.startsWith('/__mosetta__/media/resource/') && <button type="button"
-                                                                                              className={editorForm.button}
-                                                                                              onClick={() => {
-                                                                                                void uploader.publish!(draft.src).then(() => setStatus('File published'), (error: unknown) => setStatus((error as Error).message));
-                                                                                              }}>Publish this picture</button>}
+        {uploader?.publish && src.startsWith('/__mosetta__/media/resource/') && <button type="button"
+                                                                                        className={editorForm.button}
+                                                                                        onClick={() => {
+                                                                                          void uploader.publish!(src).then(() => setStatus('File published'), (error: unknown) => setStatus((error as Error).message));
+                                                                                        }}>Publish this picture</button>}
         <FormLabel>Image reference or URL</FormLabel>
-        <Input value={draft.src}
+        <Input value={src}
                data-field="src"
                onChange={(e) => update({ src: e.target.value })} />
         <FormLabel>Alt text</FormLabel>
-        <Input value={draft.alt}
+        <Input value={alt}
                data-field="alt"
                onChange={(e) => update({ alt: e.target.value })} />
         <label className="dui:flex dui:items-center dui:gap-2 dui:text-sm">
           <input type="checkbox"
                  data-field="rounded"
-                 checked={draft.rounded}
+                 checked={Boolean(draft.rounded)}
                  onChange={(e) => update({ rounded: e.target.checked })} />
           Rounded corners
         </label>

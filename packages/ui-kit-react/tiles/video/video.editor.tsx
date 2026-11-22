@@ -63,11 +63,13 @@ export default defineEditorSide({
     const publish = (reference: string) => {
       void uploader?.publish?.(reference).then(() => setPublication('File published'), (error: unknown) => setPublication((error as Error).message));
     };
+    const src = typeof draft.src === 'string' ? draft.src : '';
+    const poster = typeof draft.poster === 'string' ? draft.poster : '';
     const flag = (key: 'controls' | 'autoplay' | 'loop' | 'muted' | 'rounded', label: string) => (
       <label className="dui:flex dui:items-center dui:gap-2 dui:text-sm">
         <input type="checkbox"
                data-field={key}
-               checked={draft[key]}
+               checked={Boolean(draft[key])}
                onChange={(e) => update({ [key]: e.target.checked })} />
         {label}
       </label>
@@ -78,28 +80,28 @@ export default defineEditorSide({
                       label="Upload a video (mp4, webm — up to 100 MB)"
                       action="upload-video"
                       onUploaded={(url) => update({ src: url })} />
-        {uploader?.preview?.(draft.src) && <video src={uploader.preview(draft.src)!}
-                                                  controls
-                                                  preload="metadata"
-                                                  style={{ maxWidth: '100%' }} />}
-        {uploader?.publish && draft.src.startsWith('/__mosetta__/media/resource/') && <button type="button"
-                                                                                              className={editorForm.button}
-                                                                                              onClick={() => publish(draft.src)}>Publish this video</button>}
+        {src && uploader?.preview?.(src) && <video src={uploader.preview(src)!}
+                                                   controls
+                                                   preload="metadata"
+                                                   style={{ maxWidth: '100%' }} />}
+        {uploader?.publish && src.startsWith('/__mosetta__/media/resource/') && <button type="button"
+                                                                                        className={editorForm.button}
+                                                                                        onClick={() => publish(src)}>Publish this video</button>}
         {publication && <Text size="sm"
                               tone="muted">{publication}</Text>}
         <FormLabel>Video reference or URL</FormLabel>
-        <Input value={draft.src}
+        <Input value={src}
                data-field="src"
                onChange={(e) => update({ src: e.target.value })} />
         <UploadButton accept={IMAGE_TYPES}
                       label="Upload a poster picture"
                       action="upload-poster"
                       onUploaded={(url) => update({ poster: url })} />
-        {uploader?.publish && draft.poster.startsWith('/__mosetta__/media/resource/') && <button type="button"
-                                                                                                 className={editorForm.button}
-                                                                                                 onClick={() => publish(draft.poster)}>Publish this poster</button>}
+        {uploader?.publish && poster.startsWith('/__mosetta__/media/resource/') && <button type="button"
+                                                                                           className={editorForm.button}
+                                                                                           onClick={() => publish(poster)}>Publish this poster</button>}
         <FormLabel>Poster reference or URL (shown before it plays)</FormLabel>
-        <Input value={draft.poster}
+        <Input value={poster}
                data-field="poster"
                onChange={(e) => update({ poster: e.target.value })} />
         {flag('controls', 'Show the player controls')}
