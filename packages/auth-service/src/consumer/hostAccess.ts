@@ -135,11 +135,14 @@ export class IdentityHostAccess implements IHostIdentity {
     return this.browserRecover(() => this.consumerOf().interactive(this.credentialRequest));
   }
 
-  /** Source-qualified native ports exclude the editor cross-site navigation exception. */
-  bindInvocation<T extends IIdentityPrivatePort>(create: TIdentityInvocationFactory<T>): Promise<T | null> {
+  /** Source-qualified native ports exclude the editor cross-site navigation exception unless explicitly opted in for trusted defaults bootstrap. */
+  bindInvocation<T extends IIdentityPrivatePort>(
+    create: TIdentityInvocationFactory<T>,
+    options?: { readonly allowEditNavigation?: boolean },
+  ): Promise<T | null> {
     const source = this.selectedSource();
     if (source === 'anonymous') return Promise.resolve(null);
-    if (source === 'browser' && !this.firstParty()) return Promise.resolve(null);
+    if (source === 'browser' && !this.firstParty() && !options?.allowEditNavigation) return Promise.resolve(null);
     return this.browserRecover(() => this.consumerOf().bindInvocation(this.credentialRequest, create));
   }
 

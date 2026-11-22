@@ -8,7 +8,10 @@ import { PersonalMemoryReleases } from './personalMemory';
 import type { IPersonalMemoryAdmission } from './personalMemory';
 
 export interface IHostInvocationIdentity {
-  bindInvocation<T extends IIdentityPrivatePort>(create: TIdentityInvocationFactory<T>): Promise<T | null>;
+  bindInvocation<T extends IIdentityPrivatePort>(
+    create: TIdentityInvocationFactory<T>,
+    options?: { readonly allowEditNavigation?: boolean },
+  ): Promise<T | null>;
 }
 
 /** Private native entrypoint props. These data never come from a public request or module. */

@@ -68,7 +68,7 @@ export function serviceManagementOf(identity: IHostInvocationIdentity, config: I
       };
       mutation = { host: { ...config.host, management: undefined, connections, installations, composition, fetch: guardedFetch }, finish: () => executor.finish(handle) };
       return { fetch: () => Promise.resolve(new Response(null, { status: 204 })) };
-    });
+    }, wanted ? { allowEditNavigation: true } : undefined);
     if (!port || !mutation) throw new IdentityError('INVALID_PASS'); return mutation;
   };
   return { human: (request) => open(request), defaults: (wanted) => open(null, wanted) };
