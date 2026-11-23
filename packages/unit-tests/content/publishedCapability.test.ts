@@ -59,15 +59,35 @@ function fixture() {
 }
 
 describe('public content capabilities (native manifest)', () => {
-  it('hides notes, conversations, secrets, raw meta and drafts without reading the store', async () => {
+  it('hides notes, conversations, secrets and drafts without reading the store', async () => {
     const { reader, calls } = fixture();
-    for (const key of ['notes.json', 'conversations/alice/index.json', 'task.json', 'secrets/root.json', 'pages/home/page.json', 'pages/home/drafts/draft-secret.json', 'unknown.json']) {
+    for (const key of ['notes.json', 'conversations/alice/index.json', 'task.json', 'secrets/root.json', 'pages/home/drafts/draft-secret.json', 'unknown.json']) {
       expect((await reader.get(key)).status).toBe(404);
       expect((await reader.conditionalGet(key, 'raw-etag')).status).toBe(404);
     }
     expect(calls).toEqual([]);
     expect(await reader.list('conversations/')).toEqual([]);
     expect(calls).toEqual([]);
+  });
+
+  it('projects legacy SSR isolate reads strictly from manifest.json without reading raw meta or exposing drafts', async () => {
+    const { reader, calls } = fixture();
+    expect(await (await reader.get('config.json')).json()).toEqual({ namespace: 'example' });
+    expect(await (await reader.get('icon.json')).json()).toEqual({ tag: 'abc123', type: 'image/png' });
+    expect(await (await reader.get('roots.json')).json()).toEqual({ v: 1, pages: {}, prefabs: {} });
+    const gen = await reader.conditionalGet('generation.json', null);
+    expect(gen.status).toBe(200);
+    const genTag = gen.headers.get('etag');
+    expect((await reader.conditionalGet('generation.json', genTag)).status).toBe(304);
+    expect((await reader.list('pages/published/')).map((one) => one.key)).toEqual(['pages/published/%2F~home~2']);
+    expect((await reader.list('pages/gone/')).map((one) => one.key)).toEqual(['pages/gone/%2Fold']);
+    expect(await (await reader.get('pages/home/page.json')).json()).toEqual({ live: 2, versions: { 2: 'published' } });
+    expect(await (await reader.get('pages/home/versions/2.json')).json()).toEqual({ id: 'home', pattern: '/' });
+    expect((await reader.get('pages/home/versions/99.json')).status).toBe(404);
+    expect(await (await reader.get('prefabs/card/prefab.json')).json()).toEqual({ live: 1, versions: { 1: 'published' }, type: 'unit' });
+    expect(await (await reader.get('prefabs/card/versions/1.json')).json()).toEqual({ root: { id: 'card' } });
+    // Raw pages/home/page.json in bucket was never read — projection came strictly from manifest.json.
+    expect(calls.some((call) => call.includes('pages/home/page.json'))).toBe(false);
   });
 
   it('serves manifest.json conditionally in one call and exposes only manifest-referenced blobs and icon', async () => {
