@@ -234,15 +234,11 @@ async function sharePreview(request: Request, config: IHostConfig, session: ISes
   let resource: Awaited<ReturnType<typeof checkedPreviewGrant>> = null;
   let mediaGrant: string | null = null;
   if (typeof previewToken === 'string') {
-    const [resourceResult, mediaResult] = await Promise.allSettled([
-      checkedPreviewGrant(config, previewToken, expiresAtMs),
-      previewMediaGrant(request, config, previewToken, expiresAtMs, keepAlive),
-    ]);
-    if (resourceResult.status === 'rejected') throw resourceResult.reason;
-    if (!resourceResult.value) return jsonError(404, 'NOT_FOUND');
-    resource = resourceResult.value;
-    if (mediaResult.status === 'rejected') throw mediaResult.reason;
-    mediaGrant = mediaResult.value;
+    // Run sequentially: previewMediaGrant reserves active_operation_id on the page resource when
+    // private media exists, which would race with checkedPreviewGrant's active_operation_id IS NULL guard.
+    resource = await checkedPreviewGrant(config, previewToken, expiresAtMs);
+    if (!resource) return jsonError(404, 'NOT_FOUND');
+    mediaGrant = await previewMediaGrant(request, config, previewToken, expiresAtMs, keepAlive);
   }
   const viewed = { previewToken: typeof previewToken === 'string' ? previewToken : null, override: look ? ANY_LOOK : null, resource: resource ?? null };
   if (viewed.previewToken) url.searchParams.set('previewToken', viewed.previewToken);
@@ -288,15 +284,11 @@ async function openPreview(request: Request, config: IHostConfig, now = new Date
   let resource: Awaited<ReturnType<typeof checkedPreviewGrant>> = null;
   let mediaGrant: string | null = null;
   if (selected) {
-    const [resourceResult, mediaResult] = await Promise.allSettled([
-      checkedPreviewGrant(config, selected, expiresAtMs),
-      previewMediaGrant(request, config, selected, expiresAtMs, keepAlive),
-    ]);
-    if (resourceResult.status === 'rejected') throw resourceResult.reason;
-    if (!resourceResult.value) return jsonError(404, 'NOT_FOUND');
-    resource = resourceResult.value;
-    if (mediaResult.status === 'rejected') throw mediaResult.reason;
-    mediaGrant = mediaResult.value;
+    // Run sequentially: previewMediaGrant reserves active_operation_id on the page resource when
+    // private media exists, which would race with checkedPreviewGrant's active_operation_id IS NULL guard.
+    resource = await checkedPreviewGrant(config, selected, expiresAtMs);
+    if (!resource) return jsonError(404, 'NOT_FOUND');
+    mediaGrant = await previewMediaGrant(request, config, selected, expiresAtMs, keepAlive);
   }
   const viewed = { previewToken: selected, override: target.searchParams.has(PREVIEW_OVERRIDE_PARAM) ? ANY_LOOK : null, resource: resource ?? null };
   if (viewed.override && !mayHere(config, session.sub, 'code.edit')) return jsonError(403, 'NOT_ALLOWED');
