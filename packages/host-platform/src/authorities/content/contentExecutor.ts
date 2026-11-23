@@ -55,7 +55,7 @@ export class RootContentExecutor implements IContentMutationPort {
     this.#ownership = new SqlResourceOwnership(input.database);
     this.#reservations = new SqlResourceReservations(input.database, input.authority);
     this.#initializations = new SqlResourceInitializations(input.database, input.authority);
-    this.#execution = new SqlResourceExecution(input.database, input.authority);
+    this.#execution = new SqlResourceExecution(input.database, input.authority, Date.now, { reuseClaimedCheck: true });
   }
 
   create(input: Parameters<IContentMutationPort['create']>[0]): ReturnType<IContentMutationPort['create']> {
@@ -217,7 +217,7 @@ export class RootContentExecutor implements IContentMutationPort {
       }
       operation = reserved.mutation;
       if (operation.authority.catalogue.sourceKey !== this.#state.binding.sourceKey || operation.authority.catalogue.sourceGeneration !== this.#state.binding.sourceGeneration) throw new ContentError('CONFLICT', 'Content binding changed');
-      handle = await this.#execution.claim(operation.operationId, operation.nonce);
+      handle = await this.#execution.claim(operation.operationId, operation.nonce, operation);
       if (!handle) throw new IdentityError('IDENTITY_UNAVAILABLE');
       const executionIo = new ContentExecutionIo(this.#state.binding, this.#execution, handle);
       io = executionIo;

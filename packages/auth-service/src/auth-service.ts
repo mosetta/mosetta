@@ -21,21 +21,37 @@ export { NoopProviderIdentities, VerifiedOidcPeople } from './oidc/verifiedPeopl
 export type { IVerifiedProviderIdentities } from './oidc/verifiedPeople';
 export { WorkosUserIdentities } from './oidc/workosIdentities';
 
-export { IdentityAccountProgramAttempts } from './browser/accountProgram';
-export type { IAccountAttemptStorage, TAccountProgramResult } from './browser/accountProgram';
 export {
+  ACCOUNT_PROGRAM_ATTEMPTS_SCHEMA,
+  IdentityAccountProgramAttempts,
+  MemoryAccountAttemptStorage,
+  SqlAccountAttemptStorage,
+  syncAccountAttemptStorageOf,
+} from './browser/accountProgram';
+export type {
+  IAccountAttemptInsert,
+  IAccountAttemptRow,
+  IAccountAttemptStorage,
+  ISyncSqlAccountAttemptStorage,
+  TAccountAttemptStorageInput,
+  TAccountProgramResult,
+} from './browser/accountProgram';
+export {
+  BROWSER_LOGIN_SCHEMA,
+  BROWSER_SESSION_SCHEMA,
   BrowserSessionController,
-  MemoryBrowserSessionNamespace,
   MemoryBrowserSessionSlotStorage,
-  SqlBrowserSessionSlotStorage,
+  MemoryBrowserSessionStore,
+  SqlBrowserSessionStore,
   browserSession,
 } from './browser/browserSessionStore';
 export type {
   IBrowserLoginRow,
   IBrowserSessionBinding,
-  IBrowserSessionNamespace,
+  IBrowserSessionControllerOptions,
   IBrowserSessionRow,
   IBrowserSessionSlotStorage,
+  IBrowserSessionStore,
 } from './browser/browserSessionStore';
 export { BROWSER_IDENTITY_PATH, IdentityBrowserHttp } from './browser/browserHttp';
 export type { IIdentityBrowserHost } from './browser/browserHttp';

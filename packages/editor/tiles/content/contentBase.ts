@@ -62,6 +62,8 @@ export class CatalogService {
 
   private readonly fetchImpl: typeof fetch;
 
+  private descriptorsPromise: Promise<IModuleDescriptor[]> | null = null;
+
   constructor(
     @DiInject(TILE_HOSTS_TOKEN)
     hosts: readonly ITileHostBase[],
@@ -75,7 +77,18 @@ export class CatalogService {
    * past the primary — with its integrity). The primary's descriptor is the editor's own: without
    * it nothing is offered. Another host that cannot be read is left out, said in the log.
    */
-  async descriptors(): Promise<IModuleDescriptor[]> {
+  descriptors(): Promise<IModuleDescriptor[]> {
+    if (!this.descriptorsPromise) {
+      const work = this.loadDescriptors();
+      this.descriptorsPromise = work;
+      work.catch(() => {
+        if (this.descriptorsPromise === work) this.descriptorsPromise = null;
+      });
+    }
+    return this.descriptorsPromise;
+  }
+
+  private async loadDescriptors(): Promise<IModuleDescriptor[]> {
     const parts = await Promise.all(this.hosts.map(async ({ key, publicBase }, index) => {
       const res = await this.fetchImpl(`${publicBase}modules.json`);
       if (res.ok) return { key, public: (await res.json()) as IModuleDescriptor[], private: [] };
@@ -241,6 +254,8 @@ export abstract class ContentAction<TIn extends {}, TOut extends {}> extends Ser
 
   private access: { policy: AccessPolicy; caller: ICaller | null } | null = null;
 
+  protected authorizedMeta: { readonly kind: ContentKind; readonly name: string; readonly meta: IContentMeta } | null = null;
+
   constructor(private readonly scopeContent: ContentRepository) {
     super();
   }
@@ -250,6 +265,7 @@ export abstract class ContentAction<TIn extends {}, TOut extends {}> extends Ser
   }
 
   async authorize({ caller, input, request }: IServerActionAccess<TIn>): Promise<boolean | Response> {
+    this.authorizedMeta = null;
     const policy = ProjectAccess.of(request);
     if (!policy || !caller) return false;
     this.access = { policy, caller };
@@ -260,14 +276,18 @@ export abstract class ContentAction<TIn extends {}, TOut extends {}> extends Ser
     if (this.projectWide) return policy.can(caller, this.permission, '*');
     if (this.fixedScope) return policy.can(caller, this.permission, this.fixedScope);
     if (typeof asked.name !== 'string') return this.permission === CONTENT_READ && policy.any(caller, this.permission);
+    const kind: ContentKind = asked.kind === 'prefabs' ? 'prefabs' : 'pages';
     let meta: IContentMeta | null = null;
     try {
-      meta = await this.scopeContent.meta(asked.kind === 'prefabs' ? 'prefabs' : 'pages', asked.name);
+      meta = await this.scopeContent.meta(kind, asked.name);
     } catch (error) {
       if (!(error instanceof ContentError)) throw error;
       // A resource missing its migrated metadata is not assigned Common on demand.
     }
-    if (meta && policy.can(caller, this.permission, meta.scopeId) && (!this.requireRead || this.readable(meta))) return true;
+    if (meta && policy.can(caller, this.permission, meta.scopeId) && (!this.requireRead || this.readable(meta))) {
+      this.authorizedMeta = { kind, name: asked.name, meta };
+      return true;
+    }
     if (this.permission === CONTENT_READ || this.requireRead) {
       return new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: 'Resource not found' } }), {
         status: 404, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },

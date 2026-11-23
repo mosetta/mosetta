@@ -44,8 +44,16 @@ export function hostCallbackDestinations(origin: string, code?: ISiteCode | null
   return destinations;
 }
 
+const EDITOR_CONTENT_MODULE_RE = /^_ns_mosetta-editor_t_server_n_content_v_[0-9_]+$/;
+const CATALOG_ONLY_CONTENT_ACTIONS = new Set(['listComponents', 'paletteRoles', 'paletteDrafts']);
+const MUTATION_ONLY_CONTENT_ACTIONS = new Set([
+  'createPage', 'savePageDraft', 'publishPage', 'discardPageDraft',
+  'deletePage', 'movePage', 'createPageDraft', 'forkPageDraft',
+  'publishedPrefabs', 'prefabTrees',
+]);
+
 /** After routing and inward identity admission, mint a finite callback pass for this action. */
-export function hostExecutionOf(identity: IHostCallbackIdentity, config: { readonly preview?: IHostPreview; readonly resourceReadAuthority?: IResourceReadAuthorityBinding; readonly projectId?: string | null; readonly siteCode?: ISiteCode | null; readonly sourcePolicies?: IRootSourcePolicies; readonly contentSourcePolicy?: Pick<IRootSourcePolicyPort, 'bind'> },
+export function hostExecutionOf(identity: IHostCallbackIdentity, config: { readonly preview?: IHostPreview; readonly resourceReadAuthority?: IResourceReadAuthorityBinding; readonly projectId?: string | null; readonly siteCode?: ISiteCode | null; readonly sourcePolicies?: IRootSourcePolicies; readonly contentSourcePolicy?: Pick<IRootSourcePolicyPort, 'bind'>; readonly clientIp?: (request: Request) => string | undefined },
   ctx: IHostContext | undefined): TRequestExecution {
   return async (request, target) => {
     // Without a private host bridge the SDK has anonymous network access only. Never put a
@@ -54,17 +62,35 @@ export function hostExecutionOf(identity: IHostCallbackIdentity, config: { reado
     if (!config.projectId) throw new IdentityError('INVALID_CONFIG');
     const caller = await identity.callbackCaller();
     if (caller && caller.current.projectId !== config.projectId) throw new IdentityError('INVALID_CONFIG');
-    const store = caller && config.resourceReadAuthority
-      ? await hostStoreReadsThrough({ forward: (target, send) => {
-        if (!identity.forward) throw new IdentityError('INVALID_CONFIG');
-        return identity.forward(target, send);
-      } }, config.projectId, new URL(request.url).origin, config.resourceReadAuthority, ctx, await config.preview?.held() ?? undefined) : undefined;
-    const content = caller ? await config.contentSourcePolicy?.bind(target, 'content') ?? null : null;
-    const child = caller?.current.may.length ? await identity.delegate({ via: 'tile:' + target.moduleId,
-      projects: [{ projectId: config.projectId }] }) : null;
+    const url = new URL(request.url);
+    const actionMatch = /^\/api\/server-action\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+    const editorAction = actionMatch && EDITOR_CONTENT_MODULE_RE.test(actionMatch[1]) ? actionMatch[2] : null;
+    if (editorAction && CATALOG_ONLY_CONTENT_ACTIONS.has(editorAction)) {
+      return { request, callerOutbound: null };
+    }
+    const hasAllowances = Boolean(caller?.current.may.length);
+    const skipStoreRead = editorAction !== null && MUTATION_ONLY_CONTENT_ACTIONS.has(editorAction);
+    const [store, content, child] = await Promise.all([
+      caller && hasAllowances && config.resourceReadAuthority && !skipStoreRead
+        ? config.preview?.held().then((preview) => hostStoreReadsThrough({ forward: (forwardTarget, send) => {
+          if (!identity.forward) throw new IdentityError('INVALID_CONFIG');
+          return identity.forward(forwardTarget, send);
+        } }, config.projectId!, url.origin, config.resourceReadAuthority!, ctx, preview ?? undefined))
+          ?? hostStoreReadsThrough({ forward: (forwardTarget, send) => {
+            if (!identity.forward) throw new IdentityError('INVALID_CONFIG');
+            return identity.forward(forwardTarget, send);
+          } }, config.projectId, url.origin, config.resourceReadAuthority, ctx, undefined)
+        : Promise.resolve(undefined),
+      caller && hasAllowances && config.contentSourcePolicy
+        ? config.contentSourcePolicy.bind(target, 'content')
+        : Promise.resolve(null),
+      hasAllowances
+        ? identity.delegate({ via: 'tile:' + target.moduleId, projects: [{ projectId: config.projectId }] })
+        : Promise.resolve(null),
+    ]);
     const callback = callerOutboundThrough(ctx, { credential: child?.accessToken ?? null, ...(content ? { content } : {}), expiresAtMs: child ? child.expiresAt * 1000 : null,
-      destinations: hostCallbackDestinations(new URL(request.url).origin, config.siteCode, content !== null),
-      clientAddress: request.headers.get('cf-connecting-ip') });
+      destinations: hostCallbackDestinations(url.origin, config.siteCode, content !== null),
+      clientAddress: config.clientIp ? config.clientIp(request) ?? null : request.headers.get('cf-connecting-ip') });
     return { request, ...(store ? { store } : {}), callerOutbound: callback };
   };
 }

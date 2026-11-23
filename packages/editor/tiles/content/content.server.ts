@@ -5,6 +5,7 @@ import { ContentMutationAction, mutationTargetSchema, EditorContentMutations, Ed
 // Runs in a Worker Loader isolate; all disk access goes through the opt-in content transport to the
 // provider. Mutations use the host's private typed command door; the isolate receives no raw writer.
 import {
+  ContentError,
   ContentRepository,
   ContentSchemas,
   CONTENT_REPOSITORY_TOKEN,
@@ -19,7 +20,7 @@ import {
 } from '@mosetta/content';
 import type { IContentTransport } from '@mosetta/content';
 import { CONTENT_TRANSPORT_TOKEN } from '@mosetta/content';
-import { CONFIG_PATH } from '@mosetta/content/paths';
+import { CONFIG_PATH, draftPath } from '@mosetta/content/paths';
 import { DiInject, DiServerAction, defineServerSide, ICreateSchema } from '@mosetta/server-action/server';
 import type { ZodType } from 'zod';
 import { isEndpointDoc } from '@mosetta/content';
@@ -129,6 +130,11 @@ class LoadPageDraftAction extends ContentAction<TDraftInput, { draft: ILoadedDra
 
   protected async run({ name, draftId, kind = 'pages' }: TDraftInput) {
     const snapshot = new ManagedContentSnapshot(this.transport);
+    if (this.authorizedMeta && this.authorizedMeta.kind === kind && this.authorizedMeta.name === name) {
+      const doc = await snapshot.read(draftPath(kind, name, draftId));
+      if (doc == null) throw new ContentError('NO_DRAFT', `${kind}/${name} has no draft ${draftId}`);
+      return { draft: { name, id: draftId, doc: editedFormOf(kind, doc) }, target: snapshot.target(kind, name) };
+    }
     const loaded = await new ContentRepository(snapshot).loadDraft<unknown>(kind, name, draftId);
     return { draft: { ...loaded, doc: editedFormOf(kind, loaded.doc) }, target: snapshot.target(kind, name) };
   }
@@ -137,7 +143,7 @@ class LoadPageDraftAction extends ContentAction<TDraftInput, { draft: ILoadedDra
 type TPageInput = { name: string; page: IPageDoc; preset?: boolean } & IKindInput;
 
 @DiServerAction(createPageToken)
-class CreatePageAction extends ContentMutationAction<TPageInput & { scopeId: string }, { draftId: string; target: IContentMutationTarget; started?: TPageStart }> {
+class CreatePageAction extends ContentMutationAction<TPageInput & { scopeId: string }, { draftId: string; target: IContentMutationTarget; started?: TPageStart; doc?: IPageDoc }> {
   constructor(@DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository, @DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
     super(content);
   }
@@ -147,7 +153,9 @@ class CreatePageAction extends ContentMutationAction<TPageInput & { scopeId: str
   }
 
   protected async run({ name, page, scopeId, preset, kind = 'pages' }: TPageInput & { scopeId: string }) {
-    return mutationValue(await this.mutations.create({ name, kind, scopeId, document: storedFormOf(kind, page), preset, ...(kind === 'prefabs' ? { type: 'unit' as const } : {}) }));
+    const created = mutationValue(await this.mutations.create({ name, kind, scopeId, document: storedFormOf(kind, page), preset, ...(kind === 'prefabs' ? { type: 'unit' as const } : {}) }));
+    const rawDoc = (created as { readonly doc?: unknown }).doc;
+    return rawDoc !== undefined ? { ...created, doc: editedFormOf(kind, rawDoc) } : created;
   }
 }
 

@@ -3,6 +3,7 @@ import {
   MCP_PATH,
   SERVER_INSTRUCTIONS,
   applyTextEdits,
+  contentTools,
   editedNotes,
   numbered,
   serveMcp,
@@ -44,5 +45,46 @@ describe('@mosetta/mcp standalone package (no Cloudflare)', () => {
     expect(numbered('a\nb\nc', 2, 2).text).toBe('2\tb\n3\tc');
     expect(applyTextEdits({ 'a.ts': 'const x = 1;' }, [{ path: 'a.ts', old: '1', new: '2' }])).toEqual({ 'a.ts': 'const x = 2;' });
     expect(editedNotes({ text: 'Hello world', rev: 1, at: null, by: null }, { edits: [{ old: 'world', new: 'mosetta' }], append: '- line 2' })).toBe('Hello mosetta\n- line 2');
+  });
+
+  it('reuses cached components in pageRootOf and skips extra loadPageDraft when createPage returns doc', async () => {
+    const calls: string[] = [];
+    const rootId = '_ns_shop_t_component_n_page_v_1_0_0';
+    const createdDoc = { id: 'about', reference: rootId, pattern: '/about', ssr: true, children: [] };
+    const reach = {
+      projectsDomain: 'mosetta.app',
+      sitesOf: () => Promise.resolve([]),
+      contentModule: () => Promise.resolve('_ns_mosetta-editor_t_server_n_content_v_1_0_0'),
+      fetch: (request: Request) => {
+        const pathname = new URL(request.url).pathname;
+        calls.push(pathname);
+        if (pathname.endsWith('/listComponents')) {
+          return Promise.resolve(Response.json({
+            ok: true,
+            components: [{ id: rootId, reference: { namespace: 'shop', name: 'page', type: 'component', version: '1.0.0' }, isRoot: true }],
+          }));
+        }
+        if (pathname.endsWith('/createPage')) {
+          return Promise.resolve(Response.json({
+            ok: true,
+            draftId: 'd-000001',
+            target: { resourceId: 'r1', incarnation: 'i1', accessVersion: 1 },
+            started: 'pagePreset',
+            doc: createdDoc,
+          }));
+        }
+        if (pathname === '/__mosetta__/preview/share') {
+          return Promise.resolve(Response.json({ url: 'https://shop.mosetta.app/about?previewToken=about.d-000001&previewGrant=g' }));
+        }
+        return Promise.resolve(Response.json({ ok: false, code: 'UNEXPECTED', message: pathname }, { status: 404 }));
+      },
+    };
+    const tools = contentTools(reach, { id: 'u1', via: 'oidc', login: 'alice' }, {});
+    const createPage = tools.find((tool) => tool.name === 'create_page')!;
+    const result = await createPage.call({ site: 'shop', scopeId: 'common', name: 'about', pattern: '/about' }) as { draftId: string; preview: string };
+    expect(result.draftId).toBe('d-000001');
+    expect(result.preview).toContain('previewGrant=g');
+    expect(calls.filter((path) => path.endsWith('/listComponents'))).toHaveLength(1);
+    expect(calls.filter((path) => path.endsWith('/loadPageDraft'))).toHaveLength(0);
   });
 });

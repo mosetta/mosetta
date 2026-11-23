@@ -361,6 +361,11 @@ export class RootMediaResources implements IMediaResourcePort {
     if (!target || !this.#input.preview)
       throw new IdentityError('INVALID_REQUEST');
     const authority = this.#authority();
+    const savedMedia = await this.#input.database.prepare(
+      'SELECT EXISTS(SELECT 1 FROM media_saved_resources WHERE project_id = ?) AS has_media',
+    ).bind(this.#input.projectId).first<{ has_media: number }>();
+    if (!savedMedia?.has_media)
+      return { grant: null };
     const ownership = await this.#ownership.lookup(this.#input.projectId, target.kind, `${target.kind}/${target.page}`);
     if (!ownership || ownership.scopeId === null || ownership.state !== 'live')
       throw new IdentityError('FORBIDDEN');
@@ -419,14 +424,17 @@ export class RootMediaResources implements IMediaResourcePort {
         this.#binding(check);
         assets.push({ resourceId: saved.asset.resourceId, incarnation: saved.ownership.incarnation, accessVersion: saved.ownership.accessVersion, version: saved.asset.savedVersion, sha256: saved.asset.sha256 });
       }
-      signing = true;
-      const grant = await execution.step(handle, 'media-share-sign', await digest(assets), async (checkpoint) => {
-        checkpoint();
-        const value = assets.length ? await this.#input.preview!.grants.issue({ operationId, nonce: mutation.nonce, previewToken: input.previewToken, expiresAtMs: input.expiresAtMs, assets }, checkpoint) : null;
-        checkpoint();
-        return { confirmed: true, value };
-      });
-      await execution.finish(handle); handle = null;
+      let grant: string | null = null;
+      if (assets.length > 0) {
+        signing = true;
+        grant = await execution.step(handle, 'media-share-sign', await digest(assets), async (checkpoint) => {
+          checkpoint();
+          const value = await this.#input.preview!.grants.issue({ operationId, nonce: mutation.nonce, previewToken: input.previewToken, expiresAtMs: input.expiresAtMs, assets }, checkpoint);
+          checkpoint();
+          return { confirmed: true, value };
+        });
+      }
+      await (io.steps === 0 ? execution.abortBeforeSteps(handle) : execution.finish(handle)); handle = null;
       if (!await reservations.complete(operationId, mutation.nonce))
         throw new IdentityError('IDENTITY_UNAVAILABLE');
       return { grant };

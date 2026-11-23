@@ -1,29 +1,58 @@
 import { IdentityError } from '@mosetta/identity';
-import { SqlRegistry } from '../sql';
+import type { TProjectMode, TProjectStatus } from '../model';
 import type { ISqlDatabase } from '../sql';
-import { SqlProjectResourceCatalogues } from '../resources/sqlCatalogue';
+import type { IResourceCatalogueSource } from '../resources/sqlCatalogue';
 import { SqlResourceOwnership } from '../resources/sqlOwnership';
 import type { IResourceOwnershipRow } from '../resources/sqlOwnership';
 import type { TPlatformIo } from '../identity/sqlPlatformGuard';
 import type { IProjectTemplateSource, IProjectTemplateEntry } from './model';
+
+interface ITemplateSourceRow {
+  id: string; subdomain: string; namespace: string | null; status: TProjectStatus; ready: number; mode: TProjectMode;
+  storage_bucket: string | null; storage_prefix: string; created_at: string; public_origin: string | null;
+  disabled_distributions: string | null; attachments: string; source_key: string | null; source_generation: number; revision: number;
+  ownership_rows: string;
+}
 
 /** Selectors come from trusted Root configuration. No R2 inventory or orphan adoption. */
 export class SqlProjectTemplateSources {
   constructor(private readonly db: ISqlDatabase, private readonly io: TPlatformIo) {}
 
   async select(subdomain: string, manifest?: readonly IProjectTemplateEntry[]): Promise<IProjectTemplateSource> {
-    const project = await this.io(()=>new SqlRegistry(this.db).bySubdomain(subdomain));
-    if (!project) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    const source = await this.io(()=>new SqlProjectResourceCatalogues(this.db).source(project.id));
+    const row = await this.io(() => this.db.prepare(
+      'SELECT p.*, c.source_key, c.source_generation, c.revision, '
+      + '(SELECT json_group_array(json_object(\'brand\', brand, \'served\', served_by)) FROM '
+      + '(SELECT brand, served_by FROM palette_attachments WHERE project_id = p.id ORDER BY attached_at, brand)) AS attachments, '
+      + '(SELECT json_group_array(json_object(\'project_id\', project_id, \'resource_id\', resource_id, \'kind\', kind, '
+      + '\'lookup_key\', lookup_key, \'incarnation\', incarnation, \'scope_id\', scope_id, \'access_version\', access_version, '
+      + '\'state\', state, \'active_operation_id\', active_operation_id)) FROM '
+      + '(SELECT project_id, resource_id, kind, lookup_key, incarnation, scope_id, access_version, state, active_operation_id '
+      + 'FROM resource_ownership WHERE project_id = p.id AND kind IN (\'pages\',\'prefabs\') '
+      + 'AND state = \'live\' AND scope_id IS NOT NULL AND active_operation_id IS NULL ORDER BY kind, lookup_key, resource_id)) AS ownership_rows '
+      + 'FROM projects p JOIN project_resource_catalogues c ON c.project_id = p.id WHERE p.subdomain = ?',
+    ).bind(subdomain).first<ITemplateSourceRow>());
+    if (!row) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    const disabled = row.disabled_distributions === null ? [] : JSON.parse(row.disabled_distributions) as unknown;
+    const attached = JSON.parse(row.attachments) as { brand: string; served: string | null }[];
+    const results = JSON.parse(row.ownership_rows) as IResourceOwnershipRow[];
+    if (!Array.isArray(disabled) || !disabled.every((one: unknown) => typeof one === 'string') || !Array.isArray(attached) || !Array.isArray(results)) {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+    const source: IResourceCatalogueSource = {
+      project: {
+        id: row.id, subdomain: row.subdomain, namespace: row.namespace ?? row.subdomain, status: row.status, ready: row.ready === 1, mode: row.mode,
+        storage: { bucket: row.storage_bucket, prefix: row.storage_prefix }, createdAt: row.created_at, publicOrigin: row.public_origin,
+        disabledDistributions: disabled, palettes: attached.map((one) => one.brand), servedPalettes: attached.filter((one) => one.served !== null).map((one) => one.brand),
+      },
+      sourceKey: row.source_key, sourceGeneration: row.source_generation, revision: row.revision,
+    };
     if (source.project.status !== 'active' || source.project.ready !== true || !source.sourceKey) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    const { results } = await this.io(()=>this.db.prepare(`SELECT * FROM resource_ownership WHERE project_id=? AND kind IN ('pages','prefabs')
-      AND state='live' AND scope_id IS NOT NULL AND active_operation_id IS NULL ORDER BY kind,lookup_key,resource_id`).bind(project.id).all<IResourceOwnershipRow>());
     if (results.length > 128) throw new IdentityError('IDENTITY_UNAVAILABLE');
     let ownership = results.map(SqlResourceOwnership.of);
     if (manifest) {
-      if (!manifest.length || manifest.length > 128 || new Set(manifest.map(one=>one.kind + '/' + one.name)).size !== manifest.length || manifest.some(one=>!['pages', 'prefabs'].includes(one.kind) || !/^[a-z][A-Za-z0-9]*$/.test(one.name))) throw new IdentityError('INVALID_CONFIG');
-      ownership = manifest.map(one=>{
-        const row = ownership.find(row=>row.kind === one.kind && row.lookupKey === one.kind + '/' + one.name); if (!row) throw new IdentityError('IDENTITY_UNAVAILABLE'); return row;
+      if (!manifest.length || manifest.length > 128 || new Set(manifest.map((one) => one.kind + '/' + one.name)).size !== manifest.length || manifest.some((one) => !['pages', 'prefabs'].includes(one.kind) || !/^[a-z][A-Za-z0-9]*$/.test(one.name))) throw new IdentityError('INVALID_CONFIG');
+      ownership = manifest.map((one) => {
+        const matched = ownership.find((entry) => entry.kind === one.kind && entry.lookupKey === one.kind + '/' + one.name); if (!matched) throw new IdentityError('IDENTITY_UNAVAILABLE'); return matched;
       });
     }
     return { source, ownership, ...(manifest ? { manifest: structuredClone(manifest) } : {}) };

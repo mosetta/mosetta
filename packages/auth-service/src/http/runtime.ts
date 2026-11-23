@@ -39,7 +39,7 @@ import {
 } from '@mosetta/tenancy';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import type { IProjectAuthorizationBinding } from '@mosetta/host-platform';
-import type { IBrowserSessionNamespace } from '../browser/browserSessionStore';
+import type { IBrowserSessionStore } from '../browser/browserSessionStore';
 import { NoopProviderIdentities, VerifiedOidcPeople } from '../oidc/verifiedPeople';
 import type { IVerifiedProviderIdentities } from '../oidc/verifiedPeople';
 import { WorkosUserIdentities } from '../oidc/workosIdentities';
@@ -198,7 +198,7 @@ export interface IAuthSignInOptions {
   readonly workosApiKey?: string;
   readonly verifiedIdentities?: IVerifiedProviderIdentities;
   readonly cabinetOrigin?: string;
-  readonly sessions: IBrowserSessionNamespace;
+  readonly sessions: IBrowserSessionStore;
   readonly fetchImpl?: typeof fetch;
   /** Optional comma-separated OIDC subjects or person IDs granted 365-day browser sessions. */
   readonly longSessionSubjects?: string;

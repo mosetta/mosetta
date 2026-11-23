@@ -1,12 +1,14 @@
 import { siteIconAskOf } from '@mosetta/content/siteIconMutations';
 import type { ISiteIconAsk } from '@mosetta/content/siteIconMutations';
-import { IdentityError } from '@mosetta/identity';
-import type { IIdentityPersonAccess } from '@mosetta/identity';
+import { CurrentIdentity, GrantCeilings, IdentityError, ProjectAccessRevisions, ProjectCataloguePolicy } from '@mosetta/identity';
+import type { IIdentityPersonAccess, IIdentityRequestCaller } from '@mosetta/identity';
+import { AccessPolicy, ProjectAllowances, RolePolicy } from '@mosetta/identity/authorization';
+import type { IOperationDefinition, IRoleDefinition } from '@mosetta/identity/authorization';
 import { providerOf } from '@mosetta/models';
 import { createPlatformStartSchemas, serverSchemaBuilder } from '@mosetta/server-action/server';
 import type { IPlatformMoveIn, IPlatformSite } from '@mosetta/server-action/server';
-import { SqlProjectCreations, SqlRegistry, limitOf } from '@mosetta/tenancy';
-import type { IProjectRecord } from '@mosetta/tenancy';
+import { SqlIdentitySessions, SqlProjectCreations, limitOf } from '@mosetta/tenancy';
+import type { IProjectRecord, TProjectMode, TProjectStatus } from '@mosetta/tenancy';
 import { PlatformActor } from '../authorities/platform/platformActor';
 import { PlatformControl, PlatformControlFailure } from '../authorities/platform/platformControl';
 import type { IPlatformControlRuntime } from '../authorities/platform/platformControl';
@@ -15,7 +17,6 @@ import type { IPortableProjectCreationRuntime } from '../authorities/platform/pl
 import { PlatformGithub } from '../authorities/platform/platformGithub';
 import type { IGithubSetup } from '../authorities/platform/platformGithub';
 import type { IPortableProjectMemoryRuntime } from '../authorities/projectMemory/projectMemoryRuntime';
-import { rootResourceRuntime } from '../authorities/resourceRuntime';
 import { rootPlatformSiteIcon } from '../authorities/siteIcon/siteIconRuntime';
 import type { IRootPlatformInvocationProps } from '../bridges/platformAuthorityPort';
 import type { IRootSourceAdmission } from '../bridges/sourcePolicyPort';
@@ -42,6 +43,28 @@ export interface IPortablePlatformRuntime extends IPortableProjectMemoryRuntime 
   readonly startServices?: IPlatformStartServices;
 }
 
+interface IBatchedProjectRow {
+  readonly id: string;
+  readonly subdomain: string;
+  readonly namespace: string | null;
+  readonly status: TProjectStatus;
+  readonly ready: number;
+  readonly mode: TProjectMode;
+  readonly storage_bucket: string | null;
+  readonly storage_prefix: string;
+  readonly created_at: string;
+  readonly public_origin: string | null;
+  readonly disabled_distributions: string | null;
+  readonly source_key: string | null;
+  readonly operations_json: string | null;
+  readonly revision: number | null;
+  readonly scope_ids: string;
+  readonly roles: string;
+  readonly member_roles: string;
+  readonly attachments: string;
+  readonly is_human: number;
+}
+
 /** Constructed inside the private native Root entrypoint for one actual module invocation. */
 export async function portablePlatformRuntimeOf(props: IRootPlatformInvocationProps, config: IPortablePlatformRuntime): Promise<IPlatformControlRuntime> {
   const source = props.sourcePolicy;
@@ -55,8 +78,137 @@ export async function portablePlatformRuntimeOf(props: IRootPlatformInvocationPr
     return selected;
   };
   await identity();
-  const registry = new SqlRegistry(config.database);
+  const sessions = new SqlIdentitySessions(config.database);
+  const currentIdentity = new CurrentIdentity(sessions, sessions);
   const startSchemas = createPlatformStartSchemas(serverSchemaBuilder);
+
+  type TPendingProject = {
+    readonly projectId: string;
+    readonly resolve: (value: IIdentityRequestCaller | null) => void;
+    readonly reject: (error: unknown) => void;
+  };
+  let pendingProjects: TPendingProject[] | null = null;
+
+  const flushProjects = async (batch: readonly TPendingProject[]): Promise<void> => {
+    try {
+      const started = Date.now();
+      const selected = await identity();
+      const { proof } = selected;
+      if (proof.expiresAt * 1000 <= started) throw new IdentityError('INVALID_PASS');
+      const ids = [...new Set(batch.map((one) => one.projectId))];
+      const [{ session, grants: chain }, { results: rows }] = await Promise.all([
+        currentIdentity.read(proof),
+        config.database.prepare(
+          'SELECT p.id, p.subdomain, p.namespace, p.status, p.ready, p.mode, '
+          + 'p.storage_bucket, p.storage_prefix, p.created_at, p.public_origin, p.disabled_distributions, '
+          + 'c.source_key, c.operations_json, v.revision, '
+          + '(SELECT json_group_array(id) FROM project_scopes WHERE project_id = p.id) AS scope_ids, '
+          + '(SELECT json_group_array(json_object(\'projectId\', project_id, \'id\', id, \'title\', title, \'allowances\', json(allowances), \'includes\', json(includes))) '
+          + 'FROM (SELECT * FROM project_roles WHERE project_id = p.id ORDER BY id)) AS roles, '
+          + '(SELECT json_group_array(role_id) FROM (SELECT role_id FROM grants WHERE project_id = p.id AND user_id = ? ORDER BY role_id)) AS member_roles, '
+          + '(SELECT json_group_array(json_object(\'brand\', brand, \'served\', served_by)) '
+          + 'FROM (SELECT brand, served_by FROM palette_attachments WHERE project_id = p.id ORDER BY attached_at, brand)) AS attachments, '
+          + 'EXISTS (SELECT 1 FROM identities WHERE user_id = ? AND subject IS NOT NULL) AS is_human '
+          + 'FROM projects p '
+          + 'LEFT JOIN project_resource_catalogues c ON c.project_id = p.id '
+          + 'LEFT JOIN project_access_versions v ON v.project_id = p.id '
+          + 'WHERE p.id IN (SELECT value FROM json_each(?))',
+        ).bind(proof.personId, proof.personId, JSON.stringify(ids)).all<IBatchedProjectRow>(),
+      ]);
+      const byId = new Map(rows.map((row) => [row.id, row]));
+      const fallbackOps = new Map<string, Promise<{ readonly operations: readonly IOperationDefinition[]; readonly checkedAtMs: number; readonly expiresAtMs: number }>>();
+      const operationsFor = (row: IBatchedProjectRow, disabled: readonly string[], attached: readonly { brand: string; served: string | null }[]) => {
+        if (row.operations_json !== null) {
+          const parsed = ProjectCataloguePolicy.operations(JSON.parse(row.operations_json) as IOperationDefinition[]);
+          return Promise.resolve({ operations: parsed, checkedAtMs: started, expiresAtMs: Number.MAX_SAFE_INTEGER });
+        }
+        const record: IProjectRecord = {
+          id: row.id, subdomain: row.subdomain, namespace: row.namespace ?? row.subdomain,
+          status: row.status, ready: row.ready === 1, mode: row.mode,
+          storage: { bucket: row.storage_bucket, prefix: row.storage_prefix },
+          createdAt: row.created_at, publicOrigin: row.public_origin,
+          disabledDistributions: disabled,
+          palettes: attached.map((one) => one.brand),
+          servedPalettes: attached.filter((one) => one.served !== null).map((one) => one.brand),
+        };
+        const providers = config.providers(record);
+        const codeProviders = providers.filter((one) => one.store === 'public-code' || one.store === 'private-code');
+        const key = JSON.stringify([codeProviders, [...new Set(disabled)].sort()]);
+        let held = fallbackOps.get(key);
+        if (!held) {
+          held = config.permissions.snapshot(providers, disabled, false).then((snap) => ({
+            operations: ProjectCataloguePolicy.operations(snap.entries),
+            checkedAtMs: Math.min(started, snap.checkedAtMs),
+            expiresAtMs: snap.expiresAtMs ?? Number.MAX_SAFE_INTEGER,
+          }));
+          fallbackOps.set(key, held);
+        }
+        return held;
+      };
+      const resolved = new Map<string, { readonly ok: true; readonly value: IIdentityRequestCaller | null } | { readonly ok: false; readonly error: unknown }>();
+      await Promise.all(ids.map(async (projectId) => {
+        try {
+          if (!ProjectAllowances.isId(projectId)) throw new IdentityError('INVALID_REQUEST');
+          const row = byId.get(projectId);
+          if (!row || row.status !== 'active' || row.ready !== 1) {
+            resolved.set(projectId, { ok: true, value: null });
+            return;
+          }
+          if (!row.source_key || row.revision === null) throw new IdentityError('IDENTITY_UNAVAILABLE');
+          ProjectAccessRevisions.require(row.revision);
+          const disabled = row.disabled_distributions === null ? [] : JSON.parse(row.disabled_distributions) as unknown;
+          const attached = JSON.parse(row.attachments) as { brand: string; served: string | null }[];
+          if (!Array.isArray(disabled) || !disabled.every((one: unknown) => typeof one === 'string') || !Array.isArray(attached)) {
+            throw new IdentityError('IDENTITY_UNAVAILABLE');
+          }
+          const scopeIds = JSON.parse(row.scope_ids) as string[];
+          const roles = JSON.parse(row.roles) as IRoleDefinition[];
+          const memberRoles = JSON.parse(row.member_roles) as string[];
+          const { operations, checkedAtMs: sourceCheckedAtMs, expiresAtMs: sourceExpiresAtMs } = await operationsFor(row, disabled, attached);
+          const now = Date.now();
+          if (sourceExpiresAtMs <= now) throw new IdentityError('IDENTITY_UNAVAILABLE');
+          const rolePolicy = new RolePolicy(projectId, roles, scopeIds, operations);
+          const expanded = row.is_human === 1 ? rolePolicy.expand(memberRoles.map((roleId) => ({ roleId }))) : [];
+          const accessPolicy = new AccessPolicy(projectId, scopeIds);
+          let may = ProjectAllowances.of({ may: expanded }).filter((one) => one.projectId === projectId);
+          for (const grant of chain) {
+            may = accessPolicy.intersect({ may }, GrantCeilings.current(grant.ceiling, projectId, scopeIds, operations));
+          }
+          const checkedAtMs = Math.min(started, sourceCheckedAtMs);
+          const expiresAtMs = Math.min(
+            checkedAtMs + config.ttlMs, sourceExpiresAtMs, proof.expiresAt * 1000,
+            session.expiresAt * 1000, ...chain.map((grant) => grant.expiresAt * 1000),
+          );
+          const completed = Date.now();
+          if (proof.expiresAt * 1000 <= completed) throw new IdentityError('INVALID_PASS');
+          if (sourceExpiresAtMs <= completed || config.ttlMs > 0 && expiresAtMs <= completed) throw new IdentityError('IDENTITY_UNAVAILABLE');
+          actor.checkpoint();
+          resolved.set(projectId, {
+            ok: true,
+            value: {
+              ...selected,
+              current: {
+                cacheable: config.ttlMs > 0, personId: proof.personId, sessionId: proof.sessionId,
+                tokenId: proof.tokenId, audience: proof.audience, kind: proof.kind,
+                ...(proof.grantId ? { grantId: proof.grantId } : {}),
+                projectId, accessRevision: row.revision, scopeIds, may, checkedAtMs, expiresAtMs,
+              },
+            },
+          });
+        } catch (error) {
+          resolved.set(projectId, { ok: false, error });
+        }
+      }));
+      for (const item of batch) {
+        const outcome = resolved.get(item.projectId);
+        if (!outcome) item.resolve(null);
+        else if (outcome.ok) item.resolve(outcome.value);
+        else item.reject(outcome.error);
+      }
+    } catch (error) {
+      for (const item of batch) item.reject(error);
+    }
+  };
   const github = async (): Promise<PlatformGithub> => {
     await actor.identity(true);
     const names = ['GITHUB_APP_SLUG', 'GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_APP_CLIENT_ID', 'GITHUB_APP_CLIENT_SECRET', 'GITHUB_CALLBACK_URL', 'GITHUB_STATE_SECRET'] as const;
@@ -103,15 +255,17 @@ export async function portablePlatformRuntimeOf(props: IRootPlatformInvocationPr
     hostProjectId: props.projectId, cabinetProjectId: config.cabinetProjectId, provisioning: config.provisioning,
     identity,
     interactiveQuota: async () => new SqlProjectCreations(config.database, { authorize: async () => ({ proof: (await actor.identity(true)).proof, sourcePolicy: source.seal }), io: (operation) => actor.io(operation, true) }).quota(limitOf(config.provisioning.newcomerLimit)),
-    project: async (projectId) => {
-      const selected = await identity();
-      const target = await registry.byId(projectId);
-      if (!target || target.status !== 'active' || target.ready !== true) return null;
-      const resource = await rootResourceRuntime(config, projectId, props.credential);
-      const current = await resource.current.read(selected.proof, projectId, { fresh: true });
-      actor.checkpoint();
-      return { ...selected, current };
-    },
+    project: (projectId) => new Promise<IIdentityRequestCaller | null>((resolve, reject) => {
+      if (!pendingProjects) {
+        pendingProjects = [];
+        void Promise.resolve().then(() => {
+          const batch = pendingProjects!;
+          pendingProjects = null;
+          return flushProjects(batch);
+        });
+      }
+      pendingProjects.push({ projectId, resolve, reject });
+    }),
     github: {
       status: async () => (await github()).status(), repositories: async () => (await github()).repositories(),
       go: async (input) => (await github()).go(input), done: async (input) => (await github()).done(input),

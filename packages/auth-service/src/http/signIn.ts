@@ -4,7 +4,7 @@ import type { OidcProvider } from '@mosetta/identity';
 import { BROWSER_SESSION_COOKIE, IDENTITY_COOKIE_PREFIX } from '@mosetta/server-action/core';
 import { cookieHeader, cookieValue, cookieValues } from '../cookies/cookies';
 import { browserSession } from '../browser/browserSessionStore';
-import type { IBrowserSessionBinding, IBrowserSessionNamespace } from '../browser/browserSessionStore';
+import type { IBrowserSessionBinding, IBrowserSessionStore } from '../browser/browserSessionStore';
 import { signedOutPage, signInFailedPage } from '../ui/identityPage';
 import { IdentityReplies } from '../transport/transport';
 import type { IIdentityRuntime } from './runtime';
@@ -13,7 +13,7 @@ export interface IIdentitySignInConfig {
   readonly origin: string;
   readonly home: string;
   readonly provider: OidcProvider;
-  readonly sessions: IBrowserSessionNamespace;
+  readonly sessions: IBrowserSessionStore;
   readonly runtime: IIdentityRuntime;
   readonly people: Pick<VerifiedOidcPeople, 'signIn'>;
   readonly revokeUpstream?: (personId: string) => Promise<void>;

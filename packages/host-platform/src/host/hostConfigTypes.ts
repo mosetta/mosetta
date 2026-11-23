@@ -3,7 +3,8 @@ import { MEDIA_COMPLETE_PATH, MEDIA_PUBLISH_PATH, MEDIA_SHARE_PATH, MEDIA_UPLOAD
 import type { ITranslator } from '@mosetta/content/i18n';
 import type { TWorkbenchRoles } from '@mosetta/content/workbench';
 import type { ISiteCode } from '@mosetta/server-action/core';
-import type { TRequestExecution } from '@mosetta/server/factoryGate';
+import type { TDatabaseGrant, TRequestExecution } from '@mosetta/server/factoryGate';
+import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { ProjectSecrets } from '@mosetta/server/secrets';
 import type { IWorkerLoader } from '@mosetta/server/types';
 import type { IStoreConnector } from '@mosetta/stores';
@@ -114,6 +115,10 @@ export interface IHostConfig {
   readonly disabledDistributions?: readonly string[];
   /** how often one address may call a module's actions as a visitor; absent — no limit */
   readonly publicActions?: IRateLimiter | null;
+  /** Host-provided factory for an isolate's project database grant (Layer 1 adapter). */
+  readonly databaseGrant?: (projectId: string, ctx?: IHostContext) => TDatabaseGrant | undefined;
+  /** Host-provided client IP address extractor for rate limiting (Layer 1 adapter). */
+  readonly clientIp?: (request: Request) => string | undefined;
   /**
    * The way to ANOTHER site — a service's publisher, a consumer confirming a connection.
    * Absent — the network.

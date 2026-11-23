@@ -1,9 +1,14 @@
 import { IdentityAuthorizationCodes, IdentityError, IdentityRedirects, IdentitySecrets } from '@mosetta/identity';
 import type { IIdentityTokens } from '@mosetta/identity';
+import type { ISqlDatabase } from '@mosetta/tenancy';
 import { IdentityReplies } from '../transport/transport';
 import type { IBrowserLoginComplete, IBrowserLoginInput, IBrowserLoginPrepared, TIdentityReply } from '../transport/transport';
 import type { IIdentityRuntime } from '../http/runtime';
-import { IdentityAccountProgramAttempts } from './accountProgram';
+import {
+  IdentityAccountProgramAttempts,
+  MemoryAccountAttemptStorage,
+  SqlAccountAttemptStorage,
+} from './accountProgram';
 import type { IAccountAttemptStorage, TAccountProgramResult } from './accountProgram';
 
 export interface IBrowserSessionBinding {
@@ -16,9 +21,9 @@ export interface IBrowserSessionBinding {
   completeProgram?(state: string, code: string | null, actorAccess: string): Promise<TIdentityReply<TAccountProgramResult>>;
 }
 
-export interface IBrowserSessionNamespace {
-  idFromName(name: string): unknown;
-  get(id: unknown): IBrowserSessionBinding;
+/** Semantic port for opening a browser session slot without leaking host storage primitives. */
+export interface IBrowserSessionStore {
+  open(slotId: string): IBrowserSessionBinding;
 }
 
 export interface IBrowserSessionRow {
@@ -29,6 +34,9 @@ export interface IBrowserSessionRow {
   access_expires: number;
   session_expires: number;
   status: 'ready' | 'uncertain';
+  revision: number;
+  claim_token: string | null;
+  claim_expires_at: number | null;
 }
 
 export interface IBrowserLoginRow {
@@ -39,149 +47,382 @@ export interface IBrowserLoginRow {
   expires_at: number;
   status: 'pending' | 'uncertain' | 'complete';
   code_hash: string | null;
+  claim_token: string | null;
+  claim_expires_at: number | null;
 }
 
-/** Portable storage adapter for one browser cookie slot (Cloudflare DO SQLite, local SQLite, or in-memory). */
+export interface IBrowserSessionControllerOptions {
+  /** Clock in milliseconds (default: Date.now). */
+  readonly nowMs?: () => number;
+  /** Lease duration for an in-flight CAS claim before treating the owner as crashed (default: 15_000 ms). */
+  readonly leaseMs?: number;
+  /** Maximum time a concurrent caller polls for an active in-flight lease to commit (default: 3_000 ms). */
+  readonly waitTimeoutMs?: number;
+  /** Initial polling backoff while waiting on an active in-flight lease (default: 15 ms). */
+  readonly pollIntervalMs?: number;
+}
+
+/** Portable async, slot-keyed CAS storage adapter for one browser cookie slot. */
 export interface IBrowserSessionSlotStorage {
-  runExclusive<T>(fn: () => Promise<T>): Promise<T>;
-  readSession(): IBrowserSessionRow | null;
-  writeSession(row: IBrowserSessionRow): void;
-  markSessionUncertain(): void;
-  deleteSession(): void;
-  readLogin(): IBrowserLoginRow | null;
-  writeLogin(row: IBrowserLoginRow): void;
-  markLoginUncertain(codeHash: string): void;
-  completeLoginAndWriteSession(row: IBrowserSessionRow): void;
-  deleteLogin(): void;
+  readonly slotId: string;
+  readSession(): Promise<IBrowserSessionRow | null>;
+  insertSessionIfEmpty(row: IBrowserSessionRow): Promise<boolean>;
+  claimSessionRefresh(expectedRevision: number, claimToken: string, claimExpiresAt: number): Promise<IBrowserSessionRow | null>;
+  commitSessionRefresh(claimToken: string, next: IBrowserSessionRow): Promise<boolean>;
+  settleSessionUncertain(claimToken: string): Promise<boolean>;
+  expireSessionClaim(claimToken: string, nowMs: number): Promise<boolean>;
+  deleteSessionIfClaimed(claimToken: string): Promise<boolean>;
+  readLogin(): Promise<IBrowserLoginRow | null>;
+  createLoginIfEmpty(row: IBrowserLoginRow): Promise<boolean>;
+  claimLogin(stateHash: string, codeHash: string, claimToken: string, claimExpiresAt: number): Promise<IBrowserLoginRow | null>;
+  completeLoginAndWriteSession(claimToken: string, session: IBrowserSessionRow): Promise<boolean>;
+  settleLoginUncertain(claimToken: string): Promise<boolean>;
+  expireLoginClaim(claimToken: string, nowMs: number): Promise<boolean>;
+  deleteSessionAndLogin(): Promise<void>;
   readonly programStorage?: IAccountAttemptStorage;
 }
 
-/** Portable SQLite-backed slot storage compatible with Cloudflare Durable Object ctx.storage. */
-export class SqlBrowserSessionSlotStorage implements IBrowserSessionSlotStorage {
-  readonly programStorage: IAccountAttemptStorage;
+export const BROWSER_SESSION_SCHEMA = 'CREATE TABLE IF NOT EXISTS browser_session ('
+  + 'slot_id TEXT PRIMARY KEY, '
+  + 'access TEXT NOT NULL, '
+  + 'refresh TEXT NOT NULL, '
+  + 'person_id TEXT NOT NULL, '
+  + 'session_id TEXT NOT NULL, '
+  + 'access_expires INTEGER NOT NULL, '
+  + 'session_expires INTEGER NOT NULL, '
+  + 'status TEXT NOT NULL, '
+  + 'revision INTEGER NOT NULL DEFAULT 1, '
+  + 'claim_token TEXT, '
+  + 'claim_expires_at INTEGER)';
 
+export const BROWSER_LOGIN_SCHEMA = 'CREATE TABLE IF NOT EXISTS browser_login ('
+  + 'slot_id TEXT PRIMARY KEY, '
+  + 'origin TEXT NOT NULL, '
+  + 'verifier TEXT, '
+  + 'state_hash TEXT NOT NULL, '
+  + 'return_to TEXT NOT NULL, '
+  + 'expires_at INTEGER NOT NULL, '
+  + 'status TEXT NOT NULL, '
+  + 'code_hash TEXT, '
+  + 'claim_token TEXT, '
+  + 'claim_expires_at INTEGER)';
+
+const DEFAULT_LEASE_MS = 15_000;
+const DEFAULT_WAIT_TIMEOUT_MS = 3_000;
+const DEFAULT_POLL_INTERVAL_MS = 15;
+const MAX_POLL_INTERVAL_MS = 100;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, Math.max(1, ms)));
+}
+
+/** Portable per-slot CAS storage backed by a shared ISqlDatabase (D1, Node SQLite, Turso, or DO RPC). */
+class SqlBrowserSessionSlot implements IBrowserSessionSlotStorage {
   constructor(
-    private readonly storage: {
-      sql: { exec<T = Record<string, unknown>>(sql: string, ...params: unknown[]): { toArray(): T[] } };
-      transactionSync(fn: () => void): void;
-    },
-    private readonly exclusive: <T>(fn: () => Promise<T>) => Promise<T>,
-  ) {
-    this.programStorage = storage;
-    this.storage.sql.exec('CREATE TABLE IF NOT EXISTS browser_session (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), '
-      + 'access TEXT NOT NULL, refresh TEXT NOT NULL, person_id TEXT NOT NULL, session_id TEXT NOT NULL, '
-      + 'access_expires INTEGER NOT NULL, session_expires INTEGER NOT NULL, status TEXT NOT NULL)');
-    this.storage.sql.exec('CREATE TABLE IF NOT EXISTS browser_login (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), '
-      + 'origin TEXT NOT NULL, verifier TEXT, state_hash TEXT NOT NULL, return_to TEXT NOT NULL, expires_at INTEGER NOT NULL, '
-      + 'status TEXT NOT NULL, code_hash TEXT)');
+    private readonly db: ISqlDatabase,
+    readonly slotId: string,
+    private readonly ensureSchema: () => Promise<void>,
+    readonly programStorage: IAccountAttemptStorage,
+  ) {}
+
+  async readSession(): Promise<IBrowserSessionRow | null> {
+    await this.ensureSchema();
+    return this.db.prepare('SELECT * FROM browser_session WHERE slot_id = ?').bind(this.slotId).first<IBrowserSessionRow>();
   }
 
-  runExclusive<T>(fn: () => Promise<T>): Promise<T> {
-    return this.exclusive(fn);
+  async insertSessionIfEmpty(row: IBrowserSessionRow): Promise<boolean> {
+    await this.ensureSchema();
+    const inserted = await this.db.prepare(
+      'INSERT OR IGNORE INTO browser_session '
+      + '(slot_id, access, refresh, person_id, session_id, access_expires, session_expires, status, revision, claim_token, claim_expires_at) '
+      + 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL) RETURNING slot_id',
+    ).bind(
+      this.slotId, row.access, row.refresh, row.person_id, row.session_id,
+      row.access_expires, row.session_expires, row.status, row.revision,
+    ).first<{ slot_id: string }>();
+    return inserted !== null;
   }
 
-  readSession(): IBrowserSessionRow | null {
-    return this.storage.sql.exec<IBrowserSessionRow>('SELECT * FROM browser_session WHERE singleton = 1').toArray()[0] ?? null;
+  async claimSessionRefresh(expectedRevision: number, claimToken: string, claimExpiresAt: number): Promise<IBrowserSessionRow | null> {
+    await this.ensureSchema();
+    return this.db.prepare(
+      'UPDATE browser_session SET status = \'uncertain\', claim_token = ?, claim_expires_at = ? '
+      + 'WHERE slot_id = ? AND status = \'ready\' AND revision = ? RETURNING *',
+    ).bind(claimToken, claimExpiresAt, this.slotId, expectedRevision).first<IBrowserSessionRow>();
   }
 
-  writeSession(row: IBrowserSessionRow): void {
-    this.storage.sql.exec('INSERT OR REPLACE INTO browser_session '
-      + '(singleton, access, refresh, person_id, session_id, access_expires, session_expires, status) VALUES (1, ?, ?, ?, ?, ?, ?, ?)',
-    row.access, row.refresh, row.person_id, row.session_id, row.access_expires, row.session_expires, row.status);
+  async commitSessionRefresh(claimToken: string, next: IBrowserSessionRow): Promise<boolean> {
+    await this.ensureSchema();
+    const updated = await this.db.prepare(
+      'UPDATE browser_session SET access = ?, refresh = ?, person_id = ?, session_id = ?, '
+      + 'access_expires = ?, session_expires = ?, status = \'ready\', revision = ?, claim_token = NULL, claim_expires_at = NULL '
+      + 'WHERE slot_id = ? AND status = \'uncertain\' AND claim_token = ? RETURNING slot_id',
+    ).bind(
+      next.access, next.refresh, next.person_id, next.session_id,
+      next.access_expires, next.session_expires, next.revision,
+      this.slotId, claimToken,
+    ).first<{ slot_id: string }>();
+    return updated !== null;
   }
 
-  markSessionUncertain(): void {
-    this.storage.sql.exec('UPDATE browser_session SET status = \'uncertain\' WHERE singleton = 1');
+  async settleSessionUncertain(claimToken: string): Promise<boolean> {
+    await this.ensureSchema();
+    const updated = await this.db.prepare(
+      'UPDATE browser_session SET claim_token = NULL, claim_expires_at = NULL '
+      + 'WHERE slot_id = ? AND status = \'uncertain\' AND claim_token = ? RETURNING slot_id',
+    ).bind(this.slotId, claimToken).first<{ slot_id: string }>();
+    return updated !== null;
   }
 
-  deleteSession(): void {
-    this.storage.sql.exec('DELETE FROM browser_session');
+  async expireSessionClaim(claimToken: string, nowMs: number): Promise<boolean> {
+    await this.ensureSchema();
+    const updated = await this.db.prepare(
+      'UPDATE browser_session SET claim_token = NULL, claim_expires_at = NULL '
+      + 'WHERE slot_id = ? AND status = \'uncertain\' AND claim_token = ? AND claim_expires_at IS NOT NULL AND claim_expires_at <= ? '
+      + 'RETURNING slot_id',
+    ).bind(this.slotId, claimToken, nowMs).first<{ slot_id: string }>();
+    return updated !== null;
   }
 
-  readLogin(): IBrowserLoginRow | null {
-    return this.storage.sql.exec<IBrowserLoginRow>('SELECT * FROM browser_login WHERE singleton = 1').toArray()[0] ?? null;
+  async deleteSessionIfClaimed(claimToken: string): Promise<boolean> {
+    await this.ensureSchema();
+    const deleted = await this.db.prepare(
+      'DELETE FROM browser_session WHERE slot_id = ? AND status = \'uncertain\' AND claim_token = ? RETURNING slot_id',
+    ).bind(this.slotId, claimToken).first<{ slot_id: string }>();
+    return deleted !== null;
   }
 
-  writeLogin(row: IBrowserLoginRow): void {
-    this.storage.sql.exec('INSERT INTO browser_login (singleton, origin, verifier, state_hash, return_to, expires_at, status) VALUES (1, ?, ?, ?, ?, ?, ?)',
-      row.origin, row.verifier, row.state_hash, row.return_to, row.expires_at, row.status);
+  async readLogin(): Promise<IBrowserLoginRow | null> {
+    await this.ensureSchema();
+    return this.db.prepare('SELECT * FROM browser_login WHERE slot_id = ?').bind(this.slotId).first<IBrowserLoginRow>();
   }
 
-  markLoginUncertain(codeHash: string): void {
-    this.storage.sql.exec('UPDATE browser_login SET status = \'uncertain\', code_hash = ? WHERE singleton = 1', codeHash);
+  async createLoginIfEmpty(row: IBrowserLoginRow): Promise<boolean> {
+    await this.ensureSchema();
+    const inserted = await this.db.prepare(
+      'INSERT OR IGNORE INTO browser_login '
+      + '(slot_id, origin, verifier, state_hash, return_to, expires_at, status, code_hash, claim_token, claim_expires_at) '
+      + 'SELECT ?, ?, ?, ?, ?, ?, \'pending\', NULL, NULL, NULL '
+      + 'WHERE NOT EXISTS (SELECT 1 FROM browser_session WHERE slot_id = ?) '
+      + 'RETURNING slot_id',
+    ).bind(
+      this.slotId, row.origin, row.verifier, row.state_hash, row.return_to, row.expires_at,
+      this.slotId,
+    ).first<{ slot_id: string }>();
+    return inserted !== null;
   }
 
-  completeLoginAndWriteSession(row: IBrowserSessionRow): void {
-    this.storage.transactionSync(() => {
-      this.writeSession(row);
-      this.storage.sql.exec('UPDATE browser_login SET status = \'complete\', verifier = NULL WHERE singleton = 1');
-    });
+  async claimLogin(stateHash: string, codeHash: string, claimToken: string, claimExpiresAt: number): Promise<IBrowserLoginRow | null> {
+    await this.ensureSchema();
+    return this.db.prepare(
+      'UPDATE browser_login SET status = \'uncertain\', code_hash = ?, claim_token = ?, claim_expires_at = ? '
+      + 'WHERE slot_id = ? AND status = \'pending\' AND state_hash = ? AND verifier IS NOT NULL RETURNING *',
+    ).bind(codeHash, claimToken, claimExpiresAt, this.slotId, stateHash).first<IBrowserLoginRow>();
   }
 
-  deleteLogin(): void {
-    this.storage.sql.exec('DELETE FROM browser_login');
+  async completeLoginAndWriteSession(claimToken: string, session: IBrowserSessionRow): Promise<boolean> {
+    await this.ensureSchema();
+    const results = await this.db.batch([
+      this.db.prepare(
+        'INSERT OR REPLACE INTO browser_session '
+        + '(slot_id, access, refresh, person_id, session_id, access_expires, session_expires, status, revision, claim_token, claim_expires_at) '
+        + 'SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL '
+        + 'WHERE EXISTS (SELECT 1 FROM browser_login WHERE slot_id = ? AND status = \'uncertain\' AND claim_token = ?)',
+      ).bind(
+        this.slotId, session.access, session.refresh, session.person_id, session.session_id,
+        session.access_expires, session.session_expires, session.status, session.revision,
+        this.slotId, claimToken,
+      ),
+      this.db.prepare(
+        'UPDATE browser_login SET status = \'complete\', verifier = NULL, claim_token = NULL, claim_expires_at = NULL '
+        + 'WHERE slot_id = ? AND status = \'uncertain\' AND claim_token = ?',
+      ).bind(this.slotId, claimToken),
+    ]);
+    return Number(results[1]?.meta.changes ?? 0) === 1;
+  }
+
+  async settleLoginUncertain(claimToken: string): Promise<boolean> {
+    await this.ensureSchema();
+    const updated = await this.db.prepare(
+      'UPDATE browser_login SET claim_token = NULL, claim_expires_at = NULL '
+      + 'WHERE slot_id = ? AND status = \'uncertain\' AND claim_token = ? RETURNING slot_id',
+    ).bind(this.slotId, claimToken).first<{ slot_id: string }>();
+    return updated !== null;
+  }
+
+  async expireLoginClaim(claimToken: string, nowMs: number): Promise<boolean> {
+    await this.ensureSchema();
+    const updated = await this.db.prepare(
+      'UPDATE browser_login SET claim_token = NULL, claim_expires_at = NULL '
+      + 'WHERE slot_id = ? AND status = \'uncertain\' AND claim_token = ? AND claim_expires_at IS NOT NULL AND claim_expires_at <= ? '
+      + 'RETURNING slot_id',
+    ).bind(this.slotId, claimToken, nowMs).first<{ slot_id: string }>();
+    return updated !== null;
+  }
+
+  async deleteSessionAndLogin(): Promise<void> {
+    await this.ensureSchema();
+    await this.db.batch([
+      this.db.prepare('DELETE FROM browser_session WHERE slot_id = ?').bind(this.slotId),
+      this.db.prepare('DELETE FROM browser_login WHERE slot_id = ?').bind(this.slotId),
+    ]);
   }
 }
 
-/** Portable in-memory slot storage for local runs, VPS/Node testing, and pure unit tests. */
+/** Portable in-memory CAS slot storage for local runs, VPS/Node testing, and pure unit tests. */
 export class MemoryBrowserSessionSlotStorage implements IBrowserSessionSlotStorage {
   private sessionRow: IBrowserSessionRow | null = null;
 
   private loginRow: IBrowserLoginRow | null = null;
 
-  private queue: Promise<unknown> = Promise.resolve();
+  constructor(
+    readonly slotId = 'default',
+    readonly programStorage: IAccountAttemptStorage = new MemoryAccountAttemptStorage(),
+  ) {}
 
-  runExclusive<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.queue.then(fn, fn);
-    this.queue = next.catch(() => undefined);
-    return next;
+  readSession(): Promise<IBrowserSessionRow | null> {
+    return Promise.resolve(this.sessionRow ? { ...this.sessionRow } : null);
   }
 
-  readSession(): IBrowserSessionRow | null {
-    return this.sessionRow ? { ...this.sessionRow } : null;
+  insertSessionIfEmpty(row: IBrowserSessionRow): Promise<boolean> {
+    if (this.sessionRow) return Promise.resolve(false);
+    this.sessionRow = { ...row, claim_token: null, claim_expires_at: null };
+    return Promise.resolve(true);
   }
 
-  writeSession(row: IBrowserSessionRow): void {
-    this.sessionRow = { ...row };
+  claimSessionRefresh(expectedRevision: number, claimToken: string, claimExpiresAt: number): Promise<IBrowserSessionRow | null> {
+    if (!this.sessionRow || this.sessionRow.status !== 'ready' || this.sessionRow.revision !== expectedRevision) {
+      return Promise.resolve(null);
+    }
+    this.sessionRow = {
+      ...this.sessionRow,
+      status: 'uncertain',
+      claim_token: claimToken,
+      claim_expires_at: claimExpiresAt,
+    };
+    return Promise.resolve({ ...this.sessionRow });
   }
 
-  markSessionUncertain(): void {
-    if (this.sessionRow) this.sessionRow = { ...this.sessionRow, status: 'uncertain' };
+  commitSessionRefresh(claimToken: string, next: IBrowserSessionRow): Promise<boolean> {
+    if (!this.sessionRow || this.sessionRow.status !== 'uncertain' || this.sessionRow.claim_token !== claimToken) {
+      return Promise.resolve(false);
+    }
+    this.sessionRow = { ...next, status: 'ready', claim_token: null, claim_expires_at: null };
+    return Promise.resolve(true);
   }
 
-  deleteSession(): void {
+  settleSessionUncertain(claimToken: string): Promise<boolean> {
+    if (!this.sessionRow || this.sessionRow.status !== 'uncertain' || this.sessionRow.claim_token !== claimToken) {
+      return Promise.resolve(false);
+    }
+    this.sessionRow = { ...this.sessionRow, claim_token: null, claim_expires_at: null };
+    return Promise.resolve(true);
+  }
+
+  expireSessionClaim(claimToken: string, nowMs: number): Promise<boolean> {
+    if (!this.sessionRow || this.sessionRow.status !== 'uncertain'
+      || this.sessionRow.claim_token !== claimToken
+      || this.sessionRow.claim_expires_at === null
+      || this.sessionRow.claim_expires_at > nowMs) {
+      return Promise.resolve(false);
+    }
+    this.sessionRow = { ...this.sessionRow, claim_token: null, claim_expires_at: null };
+    return Promise.resolve(true);
+  }
+
+  deleteSessionIfClaimed(claimToken: string): Promise<boolean> {
+    if (!this.sessionRow || this.sessionRow.status !== 'uncertain' || this.sessionRow.claim_token !== claimToken) {
+      return Promise.resolve(false);
+    }
     this.sessionRow = null;
+    return Promise.resolve(true);
   }
 
-  readLogin(): IBrowserLoginRow | null {
-    return this.loginRow ? { ...this.loginRow } : null;
+  readLogin(): Promise<IBrowserLoginRow | null> {
+    return Promise.resolve(this.loginRow ? { ...this.loginRow } : null);
   }
 
-  writeLogin(row: IBrowserLoginRow): void {
-    this.loginRow = { ...row };
+  createLoginIfEmpty(row: IBrowserLoginRow): Promise<boolean> {
+    if (this.sessionRow || this.loginRow) return Promise.resolve(false);
+    this.loginRow = { ...row, status: 'pending', code_hash: null, claim_token: null, claim_expires_at: null };
+    return Promise.resolve(true);
   }
 
-  markLoginUncertain(codeHash: string): void {
-    if (this.loginRow) this.loginRow = { ...this.loginRow, status: 'uncertain', code_hash: codeHash };
+  claimLogin(stateHash: string, codeHash: string, claimToken: string, claimExpiresAt: number): Promise<IBrowserLoginRow | null> {
+    if (!this.loginRow || this.loginRow.status !== 'pending'
+      || this.loginRow.state_hash !== stateHash || !this.loginRow.verifier) {
+      return Promise.resolve(null);
+    }
+    this.loginRow = {
+      ...this.loginRow,
+      status: 'uncertain',
+      code_hash: codeHash,
+      claim_token: claimToken,
+      claim_expires_at: claimExpiresAt,
+    };
+    return Promise.resolve({ ...this.loginRow });
   }
 
-  completeLoginAndWriteSession(row: IBrowserSessionRow): void {
-    this.writeSession(row);
-    if (this.loginRow) this.loginRow = { ...this.loginRow, status: 'complete', verifier: null };
+  completeLoginAndWriteSession(claimToken: string, session: IBrowserSessionRow): Promise<boolean> {
+    if (!this.loginRow || this.loginRow.status !== 'uncertain' || this.loginRow.claim_token !== claimToken) {
+      return Promise.resolve(false);
+    }
+    this.sessionRow = { ...session, status: 'ready', claim_token: null, claim_expires_at: null };
+    this.loginRow = { ...this.loginRow, status: 'complete', verifier: null, claim_token: null, claim_expires_at: null };
+    return Promise.resolve(true);
   }
 
-  deleteLogin(): void {
+  settleLoginUncertain(claimToken: string): Promise<boolean> {
+    if (!this.loginRow || this.loginRow.status !== 'uncertain' || this.loginRow.claim_token !== claimToken) {
+      return Promise.resolve(false);
+    }
+    this.loginRow = { ...this.loginRow, claim_token: null, claim_expires_at: null };
+    return Promise.resolve(true);
+  }
+
+  expireLoginClaim(claimToken: string, nowMs: number): Promise<boolean> {
+    if (!this.loginRow || this.loginRow.status !== 'uncertain'
+      || this.loginRow.claim_token !== claimToken
+      || this.loginRow.claim_expires_at === null
+      || this.loginRow.claim_expires_at > nowMs) {
+      return Promise.resolve(false);
+    }
+    this.loginRow = { ...this.loginRow, claim_token: null, claim_expires_at: null };
+    return Promise.resolve(true);
+  }
+
+  deleteSessionAndLogin(): Promise<void> {
+    this.sessionRow = null;
     this.loginRow = null;
+    return Promise.resolve();
   }
 }
 
-/** Portable browser-session state machine shared across Cloudflare DOs, VPS, and tests. */
+/** Portable stateless CAS browser-session controller shared across Cloudflare, VPS, Lambda, and tests. */
 export class BrowserSessionController implements IBrowserSessionBinding {
+  private readonly nowMs: () => number;
+
+  private readonly leaseMs: number;
+
+  private readonly waitTimeoutMs: number;
+
+  private readonly pollIntervalMs: number;
+
   constructor(
     private readonly slot: IBrowserSessionSlotStorage,
     private readonly runtimeOf: () => IIdentityRuntime,
     private readonly issuerOriginOf: () => string,
-  ) {}
+    options: IBrowserSessionControllerOptions = {},
+  ) {
+    this.nowMs = options.nowMs ?? Date.now;
+    this.leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
+    this.waitTimeoutMs = options.waitTimeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
+    this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+  }
+
+  private nowSeconds(): number {
+    return Math.floor(this.nowMs() / 1000);
+  }
 
   private async verified(tokens: IIdentityTokens, runtime: IIdentityRuntime, previous?: IBrowserSessionRow) {
     const proof = await runtime.verifier.verify(tokens?.accessToken);
@@ -194,7 +435,7 @@ export class BrowserSessionController implements IBrowserSessionBinding {
     return proof;
   }
 
-  private sessionRowFor(tokens: IIdentityTokens, personId: string): IBrowserSessionRow {
+  private sessionRowFor(tokens: IIdentityTokens, personId: string, revision: number): IBrowserSessionRow {
     return {
       access: tokens.accessToken,
       refresh: tokens.refreshToken,
@@ -203,18 +444,51 @@ export class BrowserSessionController implements IBrowserSessionBinding {
       access_expires: tokens.expiresAt,
       session_expires: tokens.sessionExpiresAt,
       status: 'ready',
+      revision,
+      claim_token: null,
+      claim_expires_at: null,
     };
   }
 
+  private async replayCompletedLogin(row: IBrowserLoginRow, codeHash: string): Promise<IBrowserLoginComplete> {
+    const session = await this.slot.readSession();
+    if (row.code_hash !== codeHash || !session) throw new IdentityError('INVALID_PASS');
+    const runtime = this.runtimeOf();
+    await runtime.identity.read(await runtime.verifier.verify(session.access));
+    return { returnTo: row.return_to, sessionExpiresAt: session.session_expires };
+  }
+
+  private async waitForLoginCompletion(initial: IBrowserLoginRow, stateHash: string, codeHash: string): Promise<IBrowserLoginComplete> {
+    const deadline = this.nowMs() + this.waitTimeoutMs;
+    let pollDelay = this.pollIntervalMs;
+    let row: IBrowserLoginRow | null = initial;
+    while (true) {
+      if (!row || row.expires_at <= this.nowSeconds() || row.state_hash !== stateHash) throw new IdentityError('INVALID_PASS');
+      if (row.status === 'complete') return this.replayCompletedLogin(row, codeHash);
+      const nowMs = this.nowMs();
+      if (row.status !== 'uncertain' || row.claim_expires_at === null) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      if (row.claim_expires_at <= nowMs) {
+        if (row.claim_token !== null) await this.slot.expireLoginClaim(row.claim_token, nowMs);
+        throw new IdentityError('IDENTITY_UNAVAILABLE');
+      }
+      const remaining = Math.min(deadline, row.claim_expires_at) - nowMs;
+      if (remaining <= 0) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      await sleep(Math.min(pollDelay, remaining));
+      pollDelay = Math.min(pollDelay * 2, MAX_POLL_INTERVAL_MS);
+      row = await this.slot.readLogin();
+    }
+  }
+
   prepare(input: IBrowserLoginInput): Promise<TIdentityReply<IBrowserLoginPrepared>> {
-    return this.slot.runExclusive(() => IdentityReplies.capture(async () => {
+    return IdentityReplies.capture(async () => {
       if (!input || typeof input !== 'object' || Array.isArray(input)
         || Object.keys(input).some((key) => !['origin', 'projectId', 'returnTo'].includes(key))
         || !IdentityRedirects.valid(input.origin) || new URL(input.origin).origin !== input.origin
         || typeof input.returnTo !== 'string' || input.returnTo.length > 4096) throw new IdentityError('INVALID_REQUEST');
       const back = new URL(input.returnTo, input.origin);
       if (back.origin !== input.origin || back.pathname.startsWith('/__mosetta__/identity/')) throw new IdentityError('INVALID_REQUEST');
-      if (this.slot.readSession() || this.slot.readLogin()) throw new IdentityError('INVALID_REQUEST');
+      const [existingSession, existingLogin] = await Promise.all([this.slot.readSession(), this.slot.readLogin()]);
+      if (existingSession || existingLogin) throw new IdentityError('INVALID_REQUEST');
       const verifier = IdentitySecrets.random();
       const state = IdentitySecrets.random();
       const prepared = await this.runtimeOf().authorization.browserRequest({
@@ -223,7 +497,7 @@ export class BrowserSessionController implements IBrowserSessionBinding {
         challenge: await IdentityAuthorizationCodes.challenge(verifier),
         state,
       });
-      this.slot.writeLogin({
+      const inserted = await this.slot.createLoginIfEmpty({
         origin: input.origin,
         verifier,
         state_hash: await IdentitySecrets.hash(state),
@@ -231,133 +505,220 @@ export class BrowserSessionController implements IBrowserSessionBinding {
         expires_at: prepared.expiresAt,
         status: 'pending',
         code_hash: null,
+        claim_token: null,
+        claim_expires_at: null,
       });
+      if (!inserted) throw new IdentityError('INVALID_REQUEST');
       return { ...prepared, state };
-    }));
+    });
   }
 
   complete(state: string, code: string): Promise<TIdentityReply<IBrowserLoginComplete>> {
-    return this.slot.runExclusive(() => IdentityReplies.capture(async () => {
-      if (typeof state !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(state) || typeof code !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(code)) throw new IdentityError('INVALID_PASS');
-      const row = this.slot.readLogin();
-      if (!row || row.expires_at <= Math.floor(Date.now() / 1000) || row.state_hash !== await IdentitySecrets.hash(state)) throw new IdentityError('INVALID_PASS');
-      const codeHash = await IdentitySecrets.hash(code);
-      if (row.status === 'complete') {
-        const session = this.slot.readSession();
-        if (row.code_hash !== codeHash || !session) throw new IdentityError('INVALID_PASS');
-        const runtime = this.runtimeOf();
-        await runtime.identity.read(await runtime.verifier.verify(session.access));
-        return { returnTo: row.return_to, sessionExpiresAt: session.session_expires };
+    return IdentityReplies.capture(async () => {
+      if (typeof state !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(state) || typeof code !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(code)) {
+        throw new IdentityError('INVALID_PASS');
       }
-      if (row.status !== 'pending' || !row.verifier) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      this.slot.markLoginUncertain(codeHash);
-      const runtime = this.runtimeOf();
-      const tokens = await runtime.exchange.browser({
-        code,
-        clientId: 'browser:' + row.origin,
-        redirectUri: row.origin + '/__mosetta__/identity/callback',
-        verifier: row.verifier,
-      });
-      const proof = await this.verified(tokens, runtime);
-      this.slot.completeLoginAndWriteSession(this.sessionRowFor(tokens, proof.personId));
-      return { returnTo: row.return_to, sessionExpiresAt: tokens.sessionExpiresAt };
-    }));
+      const [stateHash, codeHash, initial] = await Promise.all([
+        IdentitySecrets.hash(state),
+        IdentitySecrets.hash(code),
+        this.slot.readLogin(),
+      ]);
+      if (!initial || initial.expires_at <= this.nowSeconds() || initial.state_hash !== stateHash) {
+        throw new IdentityError('INVALID_PASS');
+      }
+      if (initial.status === 'complete') return this.replayCompletedLogin(initial, codeHash);
+      if (initial.status === 'pending' && initial.verifier) {
+        const claimToken = IdentitySecrets.random();
+        const claimed = await this.slot.claimLogin(stateHash, codeHash, claimToken, this.nowMs() + this.leaseMs);
+        if (claimed && claimed.verifier) {
+          const runtime = this.runtimeOf();
+          try {
+            const tokens = await runtime.exchange.browser({
+              code,
+              clientId: 'browser:' + claimed.origin,
+              redirectUri: claimed.origin + '/__mosetta__/identity/callback',
+              verifier: claimed.verifier,
+            });
+            const proof = await this.verified(tokens, runtime);
+            const committed = await this.slot.completeLoginAndWriteSession(claimToken, this.sessionRowFor(tokens, proof.personId, 1));
+            if (!committed) throw new IdentityError('IDENTITY_UNAVAILABLE');
+            return { returnTo: claimed.return_to, sessionExpiresAt: tokens.sessionExpiresAt };
+          } catch (error) {
+            await this.slot.settleLoginUncertain(claimToken).catch(() => undefined);
+            throw error;
+          }
+        }
+        const latest = await this.slot.readLogin();
+        if (!latest) throw new IdentityError('INVALID_PASS');
+        return this.waitForLoginCompletion(latest, stateHash, codeHash);
+      }
+      return this.waitForLoginCompletion(initial, stateHash, codeHash);
+    });
   }
 
   install(tokens: IIdentityTokens): Promise<TIdentityReply<void>> {
-    return this.slot.runExclusive(() => IdentityReplies.capture(async () => {
-      if (this.slot.readSession()) throw new IdentityError('INVALID_ISSUANCE');
+    return IdentityReplies.capture(async () => {
+      if (await this.slot.readSession()) throw new IdentityError('INVALID_ISSUANCE');
       const proof = await this.verified(tokens, this.runtimeOf());
-      this.slot.writeSession(this.sessionRowFor(tokens, proof.personId));
-    }));
+      const inserted = await this.slot.insertSessionIfEmpty(this.sessionRowFor(tokens, proof.personId, 1));
+      if (!inserted) throw new IdentityError('INVALID_ISSUANCE');
+    });
+  }
+
+  private async runRefreshClaim(claimed: IBrowserSessionRow, claimToken: string): Promise<string> {
+    const runtime = this.runtimeOf();
+    try {
+      const next = await runtime.service.refresh(claimed.refresh);
+      const proof = await this.verified(next, runtime, claimed);
+      const committed = await this.slot.commitSessionRefresh(
+        claimToken,
+        this.sessionRowFor(next, proof.personId, claimed.revision + 1),
+      );
+      if (!committed) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      return next.accessToken;
+    } catch (error) {
+      if (error instanceof IdentityError && error.code === 'INVALID_PASS') {
+        await this.slot.deleteSessionIfClaimed(claimToken).catch(() => undefined);
+      } else {
+        // Persist settled uncertainty: a lost response or restart must never retry the old refresh.
+        await this.slot.settleSessionUncertain(claimToken).catch(() => undefined);
+      }
+      throw error;
+    }
   }
 
   access(): Promise<TIdentityReply<string>> {
-    return this.slot.runExclusive(() => IdentityReplies.capture(async () => {
-      const row = this.slot.readSession();
-      const now = Math.floor(Date.now() / 1000);
-      if (!row || row.session_expires <= now) throw new IdentityError('INVALID_PASS');
-      if (row.status !== 'ready') throw new IdentityError('IDENTITY_UNAVAILABLE');
-      if (row.access_expires > now + 15) return row.access;
-      // Persist before sending: a lost response or object restart must never retry the old refresh.
-      this.slot.markSessionUncertain();
-      const runtime = this.runtimeOf();
-      try {
-        const next = await runtime.service.refresh(row.refresh);
-        const proof = await this.verified(next, runtime, row);
-        this.slot.writeSession(this.sessionRowFor(next, proof.personId));
-        return next.accessToken;
-      } catch (error) {
-        if (error instanceof IdentityError && error.code === 'INVALID_PASS') this.slot.deleteSession();
-        throw error;
+    return IdentityReplies.capture(async () => {
+      const deadline = this.nowMs() + this.waitTimeoutMs;
+      let pollDelay = this.pollIntervalMs;
+      while (true) {
+        const row = await this.slot.readSession();
+        const nowMs = this.nowMs();
+        const now = Math.floor(nowMs / 1000);
+        if (!row || row.session_expires <= now) throw new IdentityError('INVALID_PASS');
+        if (row.status === 'ready') {
+          if (row.access_expires > now + 15) return row.access;
+          const claimToken = IdentitySecrets.random();
+          const claimed = await this.slot.claimSessionRefresh(row.revision, claimToken, nowMs + this.leaseMs);
+          if (claimed) return this.runRefreshClaim(claimed, claimToken);
+          continue;
+        }
+        if (row.claim_expires_at === null) throw new IdentityError('IDENTITY_UNAVAILABLE');
+        if (row.claim_expires_at <= nowMs) {
+          if (row.claim_token !== null) await this.slot.expireSessionClaim(row.claim_token, nowMs);
+          throw new IdentityError('IDENTITY_UNAVAILABLE');
+        }
+        const remaining = Math.min(deadline, row.claim_expires_at) - nowMs;
+        if (remaining <= 0) throw new IdentityError('IDENTITY_UNAVAILABLE');
+        await sleep(Math.min(pollDelay, remaining));
+        pollDelay = Math.min(pollDelay * 2, MAX_POLL_INTERVAL_MS);
       }
-    }));
+    });
   }
 
   prepareProgram(label: string, actorAccess: string): Promise<TIdentityReply<{ authorizationUrl: string }>> {
-    return this.slot.runExclusive(() => IdentityReplies.capture(async () => {
+    return IdentityReplies.capture(async () => {
       if (!this.slot.programStorage) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      const row = this.slot.readSession();
+      const row = await this.slot.readSession();
       if (!row || row.status !== 'ready') throw new IdentityError('INVALID_PASS');
       const runtime = this.runtimeOf();
       const proof = await runtime.verifier.verify(actorAccess);
       if (proof.kind !== 'session' || proof.personId !== row.person_id || proof.sessionId !== row.session_id) throw new IdentityError('INVALID_PASS');
-      return new IdentityAccountProgramAttempts(this.slot.programStorage, runtime, this.issuerOriginOf()).prepare(actorAccess, label);
-    }));
+      return new IdentityAccountProgramAttempts(
+        this.slot.programStorage, runtime, this.issuerOriginOf(), () => this.nowSeconds(), this.slot.slotId,
+      ).prepare(actorAccess, label);
+    });
   }
 
   completeProgram(state: string, code: string | null, actorAccess: string): Promise<TIdentityReply<TAccountProgramResult>> {
-    return this.slot.runExclusive(() => IdentityReplies.capture(async () => {
+    return IdentityReplies.capture(async () => {
       if (!this.slot.programStorage) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      const row = this.slot.readSession();
+      const row = await this.slot.readSession();
       if (!row || row.status !== 'ready') throw new IdentityError('INVALID_PASS');
       const runtime = this.runtimeOf();
       const proof = await runtime.verifier.verify(actorAccess);
       if (proof.kind !== 'session' || proof.personId !== row.person_id || proof.sessionId !== row.session_id) throw new IdentityError('INVALID_PASS');
-      return new IdentityAccountProgramAttempts(this.slot.programStorage, runtime, this.issuerOriginOf()).complete(actorAccess, state, code);
-    }));
+      return new IdentityAccountProgramAttempts(
+        this.slot.programStorage, runtime, this.issuerOriginOf(), () => this.nowSeconds(), this.slot.slotId,
+      ).complete(actorAccess, state, code);
+    });
   }
 
   revoke(): Promise<TIdentityReply<boolean>> {
-    return this.slot.runExclusive(() => IdentityReplies.capture(async () => {
-      const row = this.slot.readSession();
+    return IdentityReplies.capture(async () => {
+      const row = await this.slot.readSession();
       if (!row) return false;
       const revoked = await this.runtimeOf().manager.revoke(row.session_id, row.person_id);
-      this.slot.deleteSession();
-      this.slot.deleteLogin();
+      await this.slot.deleteSessionAndLogin();
       return revoked;
-    }));
+    });
   }
 }
 
-/** Pure in-memory namespace of browser sessions (zero Cloudflare dependencies). */
-export class MemoryBrowserSessionNamespace implements IBrowserSessionNamespace {
+/** Portable multi-slot SQL CAS browser session store backed by ISqlDatabase (VPS, Lambda, D1, Node SQLite). */
+export class SqlBrowserSessionStore implements IBrowserSessionStore {
+  private schemaReady: Promise<void> | null = null;
+
+  private readonly programStorage: SqlAccountAttemptStorage;
+
+  constructor(
+    private readonly db: ISqlDatabase,
+    private readonly runtimeOf: () => IIdentityRuntime,
+    private readonly issuerOriginOf: () => string,
+    private readonly options: IBrowserSessionControllerOptions = {},
+  ) {
+    this.programStorage = new SqlAccountAttemptStorage(db);
+  }
+
+  ensureSchema(): Promise<void> {
+    this.schemaReady ??= (async () => {
+      await this.db.prepare(BROWSER_SESSION_SCHEMA).run();
+      await this.db.prepare(BROWSER_LOGIN_SCHEMA).run();
+      await this.programStorage.ensureSchema();
+    })().catch((error) => {
+      this.schemaReady = null;
+      throw error;
+    });
+    return this.schemaReady;
+  }
+
+  open(slotId: string): IBrowserSessionBinding {
+    const slot = new SqlBrowserSessionSlot(this.db, slotId, () => this.ensureSchema(), this.programStorage);
+    return new BrowserSessionController(slot, this.runtimeOf, this.issuerOriginOf, this.options);
+  }
+}
+
+/** Pure in-memory store of browser sessions (zero host or SQL dependencies). */
+export class MemoryBrowserSessionStore implements IBrowserSessionStore {
   private readonly slots = new Map<string, BrowserSessionController>();
+
+  private readonly programStorage = new MemoryAccountAttemptStorage();
 
   constructor(
     private readonly runtimeOf: () => IIdentityRuntime,
     private readonly issuerOriginOf: () => string,
+    private readonly options: IBrowserSessionControllerOptions = {},
   ) {}
 
-  idFromName(name: string): string {
-    return name;
-  }
-
-  get(id: unknown): IBrowserSessionBinding {
-    const key = String(id);
-    let held = this.slots.get(key);
+  open(slotId: string): IBrowserSessionBinding {
+    let held = this.slots.get(slotId);
     if (!held) {
-      held = new BrowserSessionController(new MemoryBrowserSessionSlotStorage(), this.runtimeOf, this.issuerOriginOf);
-      this.slots.set(key, held);
+      held = new BrowserSessionController(
+        new MemoryBrowserSessionSlotStorage(slotId, this.programStorage),
+        this.runtimeOf,
+        this.issuerOriginOf,
+        this.options,
+      );
+      this.slots.set(slotId, held);
     }
     return held;
   }
 }
 
-/** Trusted hosts select a private object by exact origin and cookie; its name contains no raw cookie. */
-export async function browserSession(namespace: IBrowserSessionNamespace, origin: string, cookie: string): Promise<IBrowserSessionBinding> {
+/** Trusted hosts select a private slot by exact origin and cookie; its slot ID contains no raw cookie. */
+export async function browserSession(store: IBrowserSessionStore, origin: string, cookie: string): Promise<IBrowserSessionBinding> {
   if (!IdentityRedirects.valid(origin) || new URL(origin).origin !== origin
     || typeof cookie !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(cookie)) throw new IdentityError('INVALID_PASS');
-  const id = await IdentitySecrets.hash(JSON.stringify([new URL(origin).origin, cookie]));
-  return namespace.get(namespace.idFromName(id));
+  const slotId = await IdentitySecrets.hash(JSON.stringify([new URL(origin).origin, cookie]));
+  return store.open(slotId);
 }

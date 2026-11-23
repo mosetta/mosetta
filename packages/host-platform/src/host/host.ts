@@ -13,7 +13,7 @@ import { ProjectAccess } from '@mosetta/server-action/access';
 // cabinet, GitHub, interview or assistant: the platform plugs its routes in (project.ts), a host of
 // its own (hostWorker.ts) has none. A host module never imports a platform one.
 import { DISABLED_DISTRIBUTIONS_HEADER } from '@mosetta/server/factoryGate';
-import type { FactoryGate, TDatabaseGrant, TRequestExecution } from '@mosetta/server/factoryGate';
+import type { FactoryGate, TRequestExecution } from '@mosetta/server/factoryGate';
 import type { IResponseCache } from '@mosetta/server/types';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import { PUBLIC_ORIGIN_HEADER } from '@mosetta/server/seo';
@@ -36,13 +36,6 @@ import { handleHostSecrets, SECRETS_PATH, secretsThrough } from './hostSecrets';
 import { IdentityError } from '@mosetta/identity';
 import { hostSessionOf } from './hostIdentity';
 import type { IHostSession } from './hostIdentity';
-
-function databaseThrough(ctx: IHostContext | undefined, projectId: string | null | undefined): TDatabaseGrant | undefined {
-  const entrypoint = ctx?.exports?.DatabaseCapability as ((options: { props: { readonly project: string } }) => unknown) | undefined;
-  if (typeof entrypoint !== 'function' || !projectId) return undefined;
-  return () => entrypoint({ props: { project: projectId } });
-}
-
 import { withDefaultIcon } from './siteIcon';
 import { readSiteIcon, siteIconAddress } from '@mosetta/content/siteIcon';
 import { asLooked, lookOf, PREVIEW_DRAFTS_PATH, PREVIEW_OVERRIDE_PARAM, serveDrafts, withLook } from './previewOverride';
@@ -238,13 +231,24 @@ async function sharePreview(request: Request, config: IHostConfig, session: ISes
   const url = new URL(path, request.url);
   // one key for whatever the link shows — a page's draft, a look with any drafts, or both
   const expiresAtMs = now.getTime() + (hours as number) * 3_600_000;
-  const resource = typeof previewToken === 'string' ? await checkedPreviewGrant(config, previewToken, expiresAtMs) : null;
-  if (typeof previewToken === 'string' && !resource) return jsonError(404, 'NOT_FOUND');
+  let resource: Awaited<ReturnType<typeof checkedPreviewGrant>> = null;
+  let mediaGrant: string | null = null;
+  if (typeof previewToken === 'string') {
+    const [resourceResult, mediaResult] = await Promise.allSettled([
+      checkedPreviewGrant(config, previewToken, expiresAtMs),
+      previewMediaGrant(request, config, previewToken, expiresAtMs, keepAlive),
+    ]);
+    if (resourceResult.status === 'rejected') throw resourceResult.reason;
+    if (!resourceResult.value) return jsonError(404, 'NOT_FOUND');
+    resource = resourceResult.value;
+    if (mediaResult.status === 'rejected') throw mediaResult.reason;
+    mediaGrant = mediaResult.value;
+  }
   const viewed = { previewToken: typeof previewToken === 'string' ? previewToken : null, override: look ? ANY_LOOK : null, resource: resource ?? null };
   if (viewed.previewToken) url.searchParams.set('previewToken', viewed.previewToken);
   if (look) url.searchParams.set(PREVIEW_OVERRIDE_PARAM, override?.key ?? '');
-  url.searchParams.set(PREVIEW_GRANT_PARAM, await signViewGrant(session, url.hostname, viewed, config.sessionSecret, now, (hours as number) * 3600, await previewMediaGrant(request, config, viewed.previewToken, now.getTime() + (hours as number) * 3_600_000, keepAlive)));
-  return answer(200, { url: url.toString(), expiresAt: new Date(now.getTime() + (hours as number) * 3_600_000).toISOString() });
+  url.searchParams.set(PREVIEW_GRANT_PARAM, await signViewGrant(session, url.hostname, viewed, config.sessionSecret, now, (hours as number) * 3600, mediaGrant));
+  return answer(200, { url: url.toString(), expiresAt: new Date(expiresAtMs).toISOString() });
 }
 
 // OPENING A PREVIEW from the workbench (@mosetta/content/preview): a preview opens by its key
@@ -280,11 +284,23 @@ async function openPreview(request: Request, config: IHostConfig, now = new Date
   const target = previewOpenTarget(url);
   if (!target) return jsonError(400, 'BAD_PREVIEW');
   const selected = target.searchParams.get('previewToken');
-  const resource = selected ? await checkedPreviewGrant(config, selected, now.getTime() + OPEN_HOURS * 3_600_000) : null;
-  if (selected && !resource) return jsonError(404, 'NOT_FOUND');
+  const expiresAtMs = now.getTime() + OPEN_HOURS * 3_600_000;
+  let resource: Awaited<ReturnType<typeof checkedPreviewGrant>> = null;
+  let mediaGrant: string | null = null;
+  if (selected) {
+    const [resourceResult, mediaResult] = await Promise.allSettled([
+      checkedPreviewGrant(config, selected, expiresAtMs),
+      previewMediaGrant(request, config, selected, expiresAtMs, keepAlive),
+    ]);
+    if (resourceResult.status === 'rejected') throw resourceResult.reason;
+    if (!resourceResult.value) return jsonError(404, 'NOT_FOUND');
+    resource = resourceResult.value;
+    if (mediaResult.status === 'rejected') throw mediaResult.reason;
+    mediaGrant = mediaResult.value;
+  }
   const viewed = { previewToken: selected, override: target.searchParams.has(PREVIEW_OVERRIDE_PARAM) ? ANY_LOOK : null, resource: resource ?? null };
   if (viewed.override && !mayHere(config, session.sub, 'code.edit')) return jsonError(403, 'NOT_ALLOWED');
-  target.searchParams.set(PREVIEW_GRANT_PARAM, await signViewGrant(session, url.hostname, viewed, config.sessionSecret, now, OPEN_HOURS * 3600, await previewMediaGrant(request, config, viewed.previewToken, now.getTime() + OPEN_HOURS * 3_600_000, keepAlive)));
+  target.searchParams.set(PREVIEW_GRANT_PARAM, await signViewGrant(session, url.hostname, viewed, config.sessionSecret, now, OPEN_HOURS * 3600, mediaGrant));
   return new Response(null, { status: 302, headers: { location: target.toString(), 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
 }
 
@@ -370,7 +386,7 @@ async function visitorBounds(request: Request, config: IHostConfig): Promise<Res
   if (limiter) {
     const url = new URL(request.url);
     const module = ACTION_PATH_RE.exec(url.pathname)?.[1] ?? 'unknown';
-    const address = request.headers.get('cf-connecting-ip') ?? 'unknown';
+    const address = config.clientIp?.(request) ?? 'unknown';
     const { success } = await limiter.limit({ key: `${url.host}|${module}|${address}` });
     if (!success) return json(429, 'RATE_LIMITED', 'too many calls from this address — try again in a minute', { 'retry-after': '60' });
   }
@@ -445,7 +461,7 @@ async function serveHostRequest<C extends IHostConfig>(request: Request, config:
   // A cached WorkerCode has no request-created globalOutbound. Privileged callbacks use only
   // fresh execution.callerOutbound; ordinary global fetch remains the runtime's network fetch.
   const run = async (inward: Request, executionOverride?: TRequestExecution) => runner.fetch(inward, undefined, hostGrantThrough(ctx, undefined, await config.preview?.held() ?? undefined), waitUntil,
-    secretsThrough(ctx, config.projectId), undefined, undefined, databaseThrough(ctx, config.projectId), executionOverride ?? execution);
+    secretsThrough(ctx, config.projectId), undefined, undefined, config.projectId ? config.databaseGrant?.(config.projectId, ctx) : undefined, executionOverride ?? execution);
   if (config.serviceCall && (hostNeedsEditors(pathname) || pathname === INSTALLATIONS_PATH
     || pathname.startsWith(INSTALLATIONS_PATH + '/') || pathname.startsWith('/api/server-action/'))) {
     const served = await config.serviceCall(request, run);

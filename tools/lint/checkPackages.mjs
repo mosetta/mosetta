@@ -39,6 +39,16 @@ function walk(dir) {
       } else if (pkg.exports && '.' in pkg.exports && typeof pkg.exports['.'] !== 'string') {
         errors.push(`${rel}: "exports['.']" must be a string`);
       }
+      const isCloudflareAllowed = rel === 'packages/cloudflare/package.json'
+        || rel === 'packages/unit-tests/package.json'
+        || rel === 'packages/integration-tests/package.json';
+      if (!isCloudflareAllowed) {
+        for (const section of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+          if (pkg[section] && '@mosetta/cloudflare' in pkg[section]) {
+            errors.push(`${rel}: non-Layer-1 package must not depend on "@mosetta/cloudflare" in "${section}"`);
+          }
+        }
+      }
     }
   }
 }

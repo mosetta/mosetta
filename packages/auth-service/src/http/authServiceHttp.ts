@@ -1,6 +1,6 @@
 import { IdentityError } from '@mosetta/identity';
 import type { SqlProjectInvitations } from '@mosetta/tenancy';
-import type { IBrowserSessionNamespace } from '../browser/browserSessionStore';
+import type { IBrowserSessionStore } from '../browser/browserSessionStore';
 import { IdentityAccountHttp } from './accountHttp';
 import { AuthInternalHttp } from './authInternalHttp';
 import { IdentityAuthorizeHttp } from './authorizeHttp';
@@ -14,7 +14,7 @@ export interface IAuthServiceHttpDependencies {
   readonly origin: string;
   readonly internalSecret: string | undefined;
   readonly runtime: () => IIdentityRuntime;
-  readonly sessions: () => IBrowserSessionNamespace;
+  readonly sessions: () => IBrowserSessionStore;
   readonly invitations: (token: string) => SqlProjectInvitations;
   readonly signInConfig: (runtime: IIdentityRuntime) => IIdentitySignInConfig;
 }

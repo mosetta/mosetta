@@ -26,6 +26,20 @@ export interface IPortableProjectMemoryRuntime {
   readonly repositories?: IProjectMemoryRepositoriesPort | null;
 }
 
+const MAX_MIGRATED_PROJECT_CACHE = 2048;
+// Primitive project IDs only (never share Promises across workerd request contexts).
+const migratedProjectMemory = new Set<string>();
+
+async function ensureProjectMemoryMigrated(projectId: string, internal: IDatabaseRpc): Promise<void> {
+  if (migratedProjectMemory.has(projectId)) return;
+  await internal.migrate(PROJECT_MEMORY_MIGRATIONS);
+  if (migratedProjectMemory.size >= MAX_MIGRATED_PROJECT_CACHE) {
+    const oldest = migratedProjectMemory.values().next().value;
+    if (oldest !== undefined) migratedProjectMemory.delete(oldest);
+  }
+  migratedProjectMemory.add(projectId);
+}
+
 async function openProjectMemory(projectId: string, originalPass: string, config: IPortableProjectMemoryRuntime, bound: IRootSourceAdmission): Promise<RootProjectMemory> {
   if (bound.slot !== 'content' && bound.slot !== 'platform') throw new IdentityError('FORBIDDEN');
   if (!Number.isSafeInteger(config.ttlMs) || config.ttlMs < 0) throw new IdentityError('INVALID_CONFIG');
@@ -45,7 +59,7 @@ async function openProjectMemory(projectId: string, originalPass: string, config
   if (!person) throw new IdentityError('FORBIDDEN');
   const internal = config.internalDatabase(projectId);
   if (!internal) throw new IdentityError('IDENTITY_UNAVAILABLE');
-  await internal.migrate(PROJECT_MEMORY_MIGRATIONS);
+  await ensureProjectMemoryMigrated(projectId, internal);
   authority.checkpoint();
   const repository = new SqlProjectMemoryRepository(databaseOf(internal));
   return new RootProjectMemory({ database: config.database, authority, repository, actor: person,

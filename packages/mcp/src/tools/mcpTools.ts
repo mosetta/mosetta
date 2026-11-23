@@ -438,7 +438,7 @@ function contentToolsOn(reach: ISiteReach, caller: IPerson, onSite: TSiteCall): 
   /** a page as a tool reads it: a draft (with the seq a change names) or a published revision */
   /** the root a new page (or prefab) gets — as the editor does: the site's own kind of root before the editor's generic one */
   async function pageRootOf(site: string): Promise<string> {
-    const { components } = await content(site, 'listComponents', {}) as { components: ICatalogEntry[] };
+    const components = await componentsOf(site);
     const roots = latestBy(components.filter((c) => c.isRoot), (c) => `${c.reference.namespace}/${c.reference.name}`, (c) => c.reference.version);
     const root = (roots.find((c) => c.reference.namespace !== EDITOR_NAMESPACE) ?? roots[0])?.id ?? null;
     if (!root) throw new McpToolError('the site offers no page root — name one (root)');
@@ -593,19 +593,23 @@ function contentToolsOn(reach: ISiteReach, caller: IPerson, onSite: TSiteCall): 
         ...(args.meta !== undefined ? { meta: objectArg(args, 'meta') } : {}),
       };
       // the site's own rule for a new page — its preset — is the editor's: the same as its Create
-      const { draftId, target, started } = await content(site, 'createPage', { name, scopeId, page, preset: args.preset !== false }) as { draftId: string; target: IContentMutationTarget; started?: string };
-      const made = started ? (await draftOf(site, 'pages', name, draftId)).doc as unknown as IPageDoc : page;
+      const { draftId, target, started, doc } = await content(site, 'createPage', { name, scopeId, page, preset: args.preset !== false }) as { draftId: string; target: IContentMutationTarget; started?: string; doc?: IPageDoc };
+      const made = doc ?? (started ? (await draftOf(site, 'pages', name, draftId)).doc as unknown as IPageDoc : page);
+      const [preview, issues] = await Promise.all([
+        previewLink(site, 'pages', name, draftId, pattern),
+        newSettingsIssues(site, null, made),
+      ]);
       return {
         name,
         scopeId,
         target,
         draftId,
         seq: 1,
-        preview: await previewLink(site, 'pages', name, draftId, pattern),
+        preview,
         ...(started ? { started: started === 'pagePreset'
           ? 'from the site\'s page preset (prefab pagePreset): your blocks are in its outlet — read_page shows the whole page'
           : 'the site has no page preset: the page starts in the frame of its home page, your blocks inside it' } : {}),
-        ...await newSettingsIssues(site, null, made),
+        ...issues,
       };
     },
   };
@@ -636,6 +640,10 @@ function contentToolsOn(reach: ISiteReach, caller: IPerson, onSite: TSiteCall): 
       const prefab: IPageDoc = fields.length ? { ...tree, fields } : tree;
       const { draftId, target } = await content(site, 'createPage', { name, scopeId, page: prefab, kind: 'prefabs' }) as { draftId: string; target: IContentMutationTarget };
       const reference = prefabReference(record.namespace, name);
+      const [preview, issues] = await Promise.all([
+        previewLink(site, 'prefabs', name, draftId, PREFAB_CANVAS_PATTERN),
+        newSettingsIssues(site, null, prefab),
+      ]);
       return {
         name,
         scopeId,
@@ -643,10 +651,10 @@ function contentToolsOn(reach: ISiteReach, caller: IPerson, onSite: TSiteCall): 
         draftId,
         seq: 1,
         reference,
-        preview: await previewLink(site, 'prefabs', name, draftId, PREFAB_CANVAS_PATTERN),
+        preview,
         outline: outlineOf(prefab),
         placing: `once published: insert {"reference":"${reference}"${fields.length ? ',"settings":{"fields":{"<block id>":{"<setting>":value}}}' : ''}} on a page draft`,
-        ...await newSettingsIssues(site, null, prefab),
+        ...issues,
       };
     },
   };
@@ -704,11 +712,15 @@ function contentToolsOn(reach: ISiteReach, caller: IPerson, onSite: TSiteCall): 
       if (stored.seq !== seq) throw new McpToolError(`CONFLICT: the draft is at seq ${String(stored.seq)} — somebody saved after seq ${seq}; read it again`);
       const { page, done } = applyEdits(stored as unknown as IPageDoc, args.ops, kind);
       const { warnings } = await content(site, 'savePageDraft', { name, target, draftId, page: { ...page, seq: seq + 1 }, kind }) as { warnings: string[] };
+      const [preview, issues] = await Promise.all([
+        previewLink(site, kind, name, draftId, page.pattern),
+        newSettingsIssues(site, stored as unknown as IPageDoc, page),
+      ]);
       return {
         name, target, draftId, seq: seq + 1, done,
-        preview: await previewLink(site, kind, name, draftId, page.pattern),
+        preview,
         ...(warnings.length ? { warnings } : {}),
-        ...await newSettingsIssues(site, stored as unknown as IPageDoc, page),
+        ...issues,
       };
     },
   };
@@ -738,11 +750,15 @@ function contentToolsOn(reach: ISiteReach, caller: IPerson, onSite: TSiteCall): 
       } as unknown as IPageDoc;
       const page = { ...replacedPage(stored as unknown as IPageDoc, next), seq: seq + 1 };
       const { warnings } = await content(site, 'savePageDraft', { name, target, draftId, page, kind }) as { warnings: string[] };
+      const [preview, issues] = await Promise.all([
+        previewLink(site, kind, name, draftId, page.pattern),
+        newSettingsIssues(site, stored as unknown as IPageDoc, page),
+      ]);
       return {
         name, target, draftId, seq: seq + 1,
-        preview: await previewLink(site, kind, name, draftId, page.pattern),
+        preview,
         ...(warnings.length ? { warnings } : {}),
-        ...await newSettingsIssues(site, stored as unknown as IPageDoc, page),
+        ...issues,
       };
     },
   };

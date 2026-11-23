@@ -48,17 +48,29 @@ export class IdentityApiAccess implements IApiIdentity {
   async sites(registry: IProjectRegistry, user: IUserRef): Promise<readonly IMembership[]> {
     const person = await this.person();
     if (person.id !== user.id) throw new IdentityError('FORBIDDEN');
-    const visible: IMembership[] = [];
-    for (const listed of await registry.listFor(person)) {
+    const memberships = await registry.listFor(person);
+    const evaluated = await Promise.all(memberships.map(async (listed): Promise<IMembership | null> => {
+      if (listed.project.status !== 'active' || listed.project.ready !== true || listed.project.mode !== 'shared') return null;
       const project = await registry.byId(listed.project.id);
-      if (!project || project.status !== 'active' || project.ready !== true || project.mode !== 'shared') continue;
+      if (!project || project.status !== 'active' || project.ready !== true || project.mode !== 'shared') return null;
       const { current } = await this.caller(project.id);
       const policy = new AccessPolicy(project.id, current.scopeIds);
-      if (!current.may.some(({ permission, scopeId }) => policy.can(current, permission === '*' ? 'content.read' : permission, scopeId))) continue;
+      if (!current.may.some(({ permission, scopeId }) => policy.can(current, permission === '*' ? 'content.read' : permission, scopeId))) return null;
       // Newly added human roles never become a program's authority or a template to expand.
-      visible.push({ ...listed, project, grants: [] });
-    }
-    return visible;
+      return { ...listed, project, grants: [] };
+    }));
+    return evaluated.filter((entry): entry is IMembership => entry !== null);
+  }
+
+  /** Targeted single-site access check without enumerating all projects of the caller. */
+  async hasSiteAccess(registry: IProjectRegistry, user: IUserRef, subdomain: string): Promise<boolean> {
+    const person = await this.person();
+    if (person.id !== user.id) throw new IdentityError('FORBIDDEN');
+    const project = await registry.bySubdomain(subdomain);
+    if (!project || project.status !== 'active' || project.ready !== true || project.mode !== 'shared') return false;
+    const { current } = await this.caller(project.id);
+    const policy = new AccessPolicy(project.id, current.scopeIds);
+    return current.may.some(({ permission, scopeId }) => policy.can(current, permission === '*' ? 'content.read' : permission, scopeId));
   }
 
   forward(request: Request, send: (request: Request) => Promise<Response>): Promise<Response> {

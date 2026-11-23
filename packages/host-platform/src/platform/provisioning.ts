@@ -214,10 +214,24 @@ export async function accountOf(p: IProvisioning, person: IPerson, access?: (pro
   const candidates = memberships.filter(({ project })=>project.status === 'active' && project.ready === true && !project.retired);
   const bounds = access ? new Map(await Promise.all(candidates.map(async ({ project }) => [project.id, await access(project)] as const))) : null;
   const shown = bounds ? candidates.filter(({ project }) => bounds.get(project.id) !== null) : candidates;
-  // each site's own icon, as its content keeps it — the address the site serves it at
-  const icons = await Promise.all(shown.map(({ project }) => siteIconOf(p, project)));
-  // what the person may do on each: the roles they hold there, opened
-  const mays = await Promise.all(shown.map(async ({ project, grants }) => bounds?.get(project.id) ?? mayOn(p.registry, project.id, grants, await operationsOf(p, project))));
+  const opCache = new Map<string, Promise<readonly IOperationDefinition[]>>();
+  const cachedOperationsOf = (project: IProjectRecord): Promise<readonly IOperationDefinition[]> => {
+    if (!p.permissions) return Promise.resolve(SITE_PERMISSIONS);
+    const key = JSON.stringify([project.palettes ?? [], project.servedPalettes ?? [], [...(project.disabledDistributions ?? [])].sort()]);
+    let held = opCache.get(key);
+    if (!held) {
+      held = operationsOf(p, project);
+      opCache.set(key, held);
+    }
+    return held;
+  };
+  // each site's own icon and permissions, fetched in parallel
+  const [icons, mays] = await Promise.all([
+    Promise.all(shown.map(({ project }) => siteIconOf(p, project))),
+    bounds
+      ? Promise.resolve(shown.map(({ project }) => bounds.get(project.id)!))
+      : Promise.all(shown.map(async ({ project, grants }) => mayOn(p.registry, project.id, grants, await cachedOperationsOf(project)))),
+  ]);
   return {
     id: person.id,
     login: person.login,
@@ -448,8 +462,8 @@ export const palettesKeyOf = (project: IProjectRecord): string => {
 };
 
 /** a project's content store as the platform reaches it — with the template's credentials */
-export function contentStoreOf(template: readonly unknown[], project: IProjectRecord): IContentStore {
-  const handle = new StoreConnectors(providersFor(template, project)).pick('content', 'list', 'get', 'put');
+export function contentStoreOf(template: readonly unknown[], project: IProjectRecord, fetchImpl?: typeof fetch): IContentStore {
+  const handle = new StoreConnectors(providersFor(template, project), fetchImpl).pick('content', 'list', 'get', 'put');
   if (!handle) throw new StoreTemplateError('PLATFORM_PROVIDERS names no writable, listable content store');
   return handle;
 }

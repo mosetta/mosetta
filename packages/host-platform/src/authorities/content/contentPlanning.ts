@@ -19,6 +19,8 @@ export async function contentRequestDigest(method: string, key: string, bodyDige
 export class ContentPlanningTransport implements IContentTransport {
   readonly #cache = new Map<string, { readonly body: string | null; readonly etag: string | null }>();
 
+  readonly #listCache = new Map<string, readonly string[]>();
+
   readonly #changes = new Map<string, { readonly method: 'put' | 'delete'; readonly body: string | null }>();
 
   #tail: Promise<unknown> = Promise.resolve();
@@ -38,6 +40,13 @@ export class ContentPlanningTransport implements IContentTransport {
     if (this.#failed) throw new ContentTransportError(503, 'Content planning I/O is uncertain');
   }
 
+  private knownAbsent(key: string): boolean {
+    for (const [prefix, listed] of this.#listCache) {
+      if (key.startsWith(prefix) && !listed.includes(key)) return true;
+    }
+    return false;
+  }
+
   private io<T>(send: (store: IStoreCapability) => Promise<T>): Promise<T> {
     const run = async () => {
       this.healthy();
@@ -55,6 +64,10 @@ export class ContentPlanningTransport implements IContentTransport {
 
   async bytes(key: string): Promise<string | null> {
     if (this.#cache.has(key)) return this.#cache.get(key)!.body;
+    if (this.knownAbsent(key)) {
+      this.#cache.set(key, { body: null, etag: null });
+      return null;
+    }
     const held = await this.io(async (store) => {
       const response = await store.get(key);
       if (response.status === 404) {
@@ -99,8 +112,13 @@ export class ContentPlanningTransport implements IContentTransport {
   }
 
   async keys(prefix: string): Promise<string[]> {
-    const listed = await this.io((store) => store.list(prefix));
-    const keys = new Set(listed.filter((one) => one.key.startsWith(prefix)).map((one) => one.key));
+    let base = this.#listCache.get(prefix);
+    if (!base) {
+      const listed = await this.io((store) => store.list(prefix));
+      base = listed.filter((one) => one.key.startsWith(prefix)).map((one) => one.key);
+      this.#listCache.set(prefix, base);
+    }
+    const keys = new Set(base);
     for (const [key, change] of this.#changes) if (key.startsWith(prefix)) {
       if (change.method === 'delete') keys.delete(key); else keys.add(key);
     }

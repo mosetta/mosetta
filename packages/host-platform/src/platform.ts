@@ -84,3 +84,4 @@ export {
 export type { IApiHost, IPublishTarget } from './platform/apiHost';
 export { defaultFastModelOf, logTelemetry, safeErrorOf } from './platform/telemetry';
 export type { ISafeErrorDetails } from './platform/telemetry';
+export type { IBuildCoordinator, IBuilderJob } from './platform/buildCoordinator';

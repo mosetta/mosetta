@@ -1,12 +1,20 @@
 import { AccessPassPolicy, IdentityError } from '@mosetta/identity';
 import type { ISqlDatabase } from '../sql';
-import type { IResourceAuthorityCheck, IResourceMutation, IResourceContentPlanSeal } from './model';
+import type { IResourceAuthorityCheck, IResourceMutation, IResourceContentPlanSeal, IResourceOwnership } from './model';
 import { ResourceReservationAuthority } from './authority';
 import { SqlResourceReservations } from './sqlReservations';
 import { SqlResourceOwnership } from './sqlOwnership';
 import { RESOURCE_AUTHORITY_CTE, RESOURCE_AUTHORITY_FROM, RESOURCE_AUTHORITY_GUARD, RESOURCE_CLOCK_SKEW_MS } from './reserveSql';
 
-interface IExecution { readonly operation: IResourceMutation; readonly claimNonce: string }
+export interface ISqlResourceExecutionOptions {
+  /**
+   * Reuse a claimed, cacheable authority check across steps within its bounded decision/source/proof window.
+   * Every SQL step still enforces the full live RESOURCE_AUTHORITY_GUARD and bindingGuard in SQLite.
+   */
+  readonly reuseClaimedCheck?: boolean;
+}
+
+interface IExecution { readonly operation: IResourceMutation; readonly claimNonce: string; ownership: IResourceOwnership | null; check: IResourceAuthorityCheck }
 const bindingGuard = ` AND m.operation_id = json_extract(i.intent, '$.operationId') AND m.nonce = ? AND m.state = 'reserved'
  AND r.active_operation_id = m.operation_id AND m.intent_json = i.intent AND m.credential_key = i.credential_key
  AND json_extract(m.authority_json, '$.accessRevision') = json_extract(i.authority, '$.accessRevision')
@@ -26,15 +34,36 @@ export class SqlResourceExecution {
 
   private readonly reservations: SqlResourceReservations;
 
-  constructor(private readonly db: ISqlDatabase, private readonly authority: ResourceReservationAuthority, private readonly now: () => number = Date.now) {
+  private readonly reuseClaimedCheck: boolean;
+
+  constructor(private readonly db: ISqlDatabase, private readonly authority: ResourceReservationAuthority, private readonly now: () => number = Date.now, options?: ISqlResourceExecutionOptions) {
     this.reservations = new SqlResourceReservations(db, authority);
+    this.reuseClaimedCheck = Boolean(options?.reuseClaimedCheck);
   }
 
-  private async fresh(operation: IResourceMutation): Promise<IResourceAuthorityCheck> {
-    const ownership = await new SqlResourceOwnership(this.db).read(operation.intent.projectId, operation.intent.resourceId);
+  private validReusable(check: IResourceAuthorityCheck): boolean {
+    if (!this.reuseClaimedCheck || !check.cacheable) return false;
+    const at = this.now();
+    return Number.isSafeInteger(at) && at >= 0
+      && check.checkedAtMs <= at + RESOURCE_CLOCK_SKEW_MS
+      && check.decisionDeadlineMs > at
+      && check.sourceDeadlineMs > at
+      && check.proof.expiresAt * 1000 > at;
+  }
+
+  private async fresh(operation: IResourceMutation, knownOwnership?: IResourceOwnership | null): Promise<{ readonly check: IResourceAuthorityCheck; readonly ownership: IResourceOwnership }> {
+    const ownership = knownOwnership ?? await new SqlResourceOwnership(this.db).read(operation.intent.projectId, operation.intent.resourceId);
     if (!ownership || ownership.state !== 'live') throw new IdentityError('FORBIDDEN');
     const challenge = { intent: operation.intent, ownership };
-    return this.authority.consume(await this.authority.prepare(challenge), challenge);
+    return { check: this.authority.consume(await this.authority.prepare(challenge), challenge), ownership };
+  }
+
+  private async checkForStep(held: IExecution): Promise<IResourceAuthorityCheck> {
+    if (this.validReusable(held.check)) return held.check;
+    const { check, ownership } = await this.fresh(held.operation, this.reuseClaimedCheck ? held.ownership : null);
+    held.ownership = ownership;
+    held.check = check;
+    return check;
   }
 
   private static bindings(check: IResourceAuthorityCheck, operation: IResourceMutation, nonce: string): unknown[] {
@@ -50,10 +79,20 @@ export class SqlResourceExecution {
     }
   }
 
-  async claim(operationId: string, operationNonce: string): Promise<object | null> {
-    const operation = await this.reservations.inspect(operationId);
+  async claim(operationId: string, operationNonce: string, knownOperation?: IResourceMutation): Promise<object | null> {
+    const operation = knownOperation && knownOperation.operationId === operationId && knownOperation.nonce === operationNonce && knownOperation.state === 'reserved'
+      ? knownOperation
+      : await this.reservations.inspect(operationId);
     if (!operation || operation.nonce !== operationNonce || operation.state !== 'reserved') return null;
-    const check = await this.fresh(operation);
+    let ownership: IResourceOwnership | null = null;
+    let check: IResourceAuthorityCheck;
+    if (this.validReusable(operation.authority)) {
+      check = operation.authority;
+    } else {
+      const refreshed = await this.fresh(operation);
+      check = refreshed.check;
+      ownership = refreshed.ownership;
+    }
     const claimNonce = crypto.randomUUID();
     try {
       const result = await this.db.prepare(`${RESOURCE_AUTHORITY_CTE}INSERT INTO resource_execution (operation_id, claim_nonce, state, claimed_at_ms)
@@ -62,7 +101,7 @@ ON CONFLICT (operation_id) DO NOTHING`).bind(...SqlResourceExecution.bindings(ch
       if (result.meta.changes === 0) return null;
       if (result.meta.changes !== 1) throw new IdentityError('IDENTITY_UNAVAILABLE');
       const handle = Object.freeze({});
-      this.handles.set(handle, { operation, claimNonce });
+      this.handles.set(handle, { operation, claimNonce, ownership, check });
       return handle;
     } catch {
       await this.uncertain(operation);
@@ -94,7 +133,8 @@ ON CONFLICT (operation_id) DO NOTHING`).bind(...SqlResourceExecution.bindings(ch
     const { operation, claimNonce } = held;
     const stepNonce = crypto.randomUUID();
     try {
-      const check = await this.fresh(operation);
+      const reused = this.validReusable(held.check);
+      const check = reused ? held.check : await this.checkForStep(held);
       const planGate = !plan ? '' : plan.index === -1
         ? ' AND EXISTS (SELECT 1 FROM resource_content_plans p WHERE p.operation_id = m.operation_id AND p.claim_nonce = e.claim_nonce AND p.plan_digest = ? AND p.stage_request_digest = ?)'
         : ` AND EXISTS (SELECT 1 FROM resource_content_plans p WHERE p.operation_id = m.operation_id AND p.claim_nonce = e.claim_nonce AND p.plan_digest = ? AND json_extract(p.steps_json, ?) = ?)
@@ -113,7 +153,11 @@ AND NOT EXISTS (SELECT 1 FROM resource_execution_steps x WHERE x.operation_id = 
         this.db.prepare('UPDATE resource_execution SET step_count = step_count + 1 WHERE operation_id = ? AND claim_nonce = ? AND state = \'owned\' '
           + 'AND EXISTS (SELECT 1 FROM resource_execution_steps WHERE operation_id = ? AND step_nonce = ?)').bind(operation.operationId, claimNonce, operation.operationId, stepNonce),
       ]);
-      if (result[0].meta.changes !== 1 || result[1].meta.changes !== 1) throw new IdentityError('FORBIDDEN');
+      if (result[0].meta.changes !== 1 || result[1].meta.changes !== 1) {
+        // Surface exact 401 vs 403 reason when SQL guard rejected a reused check (e.g. mid-mutation session revocation).
+        if (reused) await this.fresh(operation);
+        throw new IdentityError('FORBIDDEN');
+      }
       const checkpoint = () => {
         const at = this.now();
         if (!Number.isSafeInteger(at) || at < 0 || operation.authority.checkedAtMs > at + RESOURCE_CLOCK_SKEW_MS || operation.authority.proof.expiresAt * 1000 <= at
@@ -148,7 +192,7 @@ AND NOT EXISTS (SELECT 1 FROM resource_execution_steps x WHERE x.operation_id = 
         || !/^[a-f0-9]{64}$/.test(one.requestDigest) || (one.method === 'put' ? !one.bodyDigest || !/^[a-f0-9]{64}$/.test(one.bodyDigest) : one.method !== 'delete' || one.bodyDigest !== null))) throw new IdentityError('INVALID_REQUEST');
     const { operation, claimNonce } = held;
     try {
-      const check = await this.fresh(operation);
+      const check = await this.checkForStep(held);
       const result = await this.db.prepare(`${RESOURCE_AUTHORITY_CTE}INSERT INTO resource_content_plans
 (operation_id,claim_nonce,command_digest,plan_digest,staging_ref,stage_request_digest,steps_json,created_at_ms)
 SELECT m.operation_id,e.claim_nonce,?,?,?,?,?,t.now_ms ${RESOURCE_AUTHORITY_FROM}${joinMutation}

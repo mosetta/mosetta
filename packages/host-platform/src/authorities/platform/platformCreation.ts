@@ -1,32 +1,73 @@
 import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
-import { createProjectMemorySchemas } from '@mosetta/content';
-import type { ContentSchemas, IModuleDescriptor } from '@mosetta/content';
-import { metaPath } from '@mosetta/content/paths';
+import {
+  MAX_PUBLISHED_BYTES,
+  createProjectMemorySchemas,
+  endpointIssues,
+  endpointSpecOf,
+  isEndpointDoc,
+  pageReferences,
+  prefabAsPage,
+  publishedFormOf,
+  referenceIssues,
+  unitOf,
+} from '@mosetta/content';
+import type { ContentSchemas, IContentMeta, IModuleDescriptor, IPageDoc, IPrefabDoc } from '@mosetta/content';
+import { GENERATION_PATH, PUBLISHED_PREFIX, metaPath, publishedKey, versionPath } from '@mosetta/content/paths';
+import { EMPTY_ROOTS, ROOTS_PATH, rootsEntryOf, withRootsEntry } from '@mosetta/content/roots';
 import { mergeTileHosts } from '@mosetta/core';
+import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
 import { serverSchemaBuilder } from '@mosetta/server-action/server';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import { StoreConnectors, tileHostsOf } from '@mosetta/stores';
-import type { IStoreConnector } from '@mosetta/stores';
-import { SqlPersonalTaskSeeds, SqlProjectCreations, SqlProjectTemplateSources, projectPrefix, subdomainIssue } from '@mosetta/tenancy';
+import type { IStoreCapability, IStoreConnector } from '@mosetta/stores';
+import {
+  SqlPersonalTaskSeeds,
+  SqlProjectCreations,
+  SqlProjectTemplateSources,
+  SqlResourceOwnership,
+  projectPrefix,
+  subdomainIssue,
+} from '@mosetta/tenancy';
 import type {
   IPerson,
   IProjectCreationReceipt,
-  IProjectCreationResource,
   IProjectMediaStorageBinding,
   IProjectRecord,
   IProjectTemplateEntry,
+  IResourceCatalogueSource,
+  IResourceSeed,
   ISqlDatabase,
   ISqlStatement,
 } from '@mosetta/tenancy';
 import type { IRootSourceAdmission } from '../../bridges/sourcePolicyPort';
 import { ProjectPermissionCatalogues } from '../../permissions/projectPermissions';
-import { RootContentExecutor } from '../content/contentExecutor';
 import { contentStoreBinding } from '../content/contentStore';
 import { portableProjectMemoryForPlatformInitialization } from '../projectMemory/projectMemoryRuntime';
 import type { IPortableProjectMemoryRuntime } from '../projectMemory/projectMemoryRuntime';
-import { rootResourceRuntime } from '../resourceRuntime';
 import { PlatformActor } from './platformActor';
 import { readProjectTemplate, remapTemplateDocument } from './platformTemplate';
+
+const BOOTSTRAP_PUT_CONCURRENCY = 8;
+
+async function putWave(store: IStoreCapability, items: readonly { readonly key: string; readonly body: string }[], concurrency = BOOTSTRAP_PUT_CONCURRENCY): Promise<void> {
+  if (!items.length) return;
+  let cursor = 0;
+  let failed = false;
+  const worker = async (): Promise<void> => {
+    while (!failed && cursor < items.length) {
+      const item = items[cursor++];
+      try {
+        const response = await store.put(item.key, item.body, { contentType: 'application/json; charset=utf-8', ifNoneMatch: '*' });
+        await response.arrayBuffer();
+        if (!response.ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+}
 
 export interface IRootProjectInitializationPlan {
   readonly notes?: string;
@@ -173,13 +214,11 @@ export class PortableRootProjectCreation {
     const id = crypto.randomUUID(); const createdAt = new Date().toISOString();
     const project: IProjectRecord = { id, namespace: wanted.subdomain, subdomain: wanted.subdomain, status: 'active', ready: false, mode: 'shared', storage: { bucket: this.runtime.storageBucket, prefix: projectPrefix(id) }, createdAt };
     const mediaBinding = await this.runtime.createMediaBinding(project, this.runtime.providers(project));
-    await this.#actor.identity(true);
     const sourceKey = await ProjectCataloguePolicy.hash(canonical([mediaBinding.physicalFingerprint, this.runtime.configurationId, template.source.sourceKey, template.source.sourceGeneration, this.runtime.templateEntities, project]));
     const creationId = crypto.randomUUID();
     const context: IRootProjectCreationContext = Object.freeze({ createdAt, projectId: id, creationId, person: Object.freeze({ id: person.id, via: person.via, login: person.login }) });
     const prepared = typeof initialization === 'function' ? await this.#actor.io(() => initialization(context), true) : initialization;
     // The builder can await Root-owned read/preflight ports. No target writes or quota claim exist yet.
-    await this.#actor.identity(true);
     const plan = normalized({ requestId: wanted.requestId, subdomain: wanted.subdomain, ...(prepared ? { initialization: prepared } : {}) }).initialization;
     const allocation = await this.#ledger.allocate({ mediaBinding, id: creationId, requestId: wanted.requestId, requestDigest: digest, request: { ...wanted, context, ...(plan ? { initialization: plan } : {}) }, project, template, sourceKey, newcomerLimit: this.runtime.newcomerLimit });
     if (!allocation.ok) {
@@ -189,10 +228,6 @@ export class PortableRootProjectCreation {
     }
     const handle = allocation.handle;
     const step = <T>(name: string, operation: () => Promise<T>, result: (value: T) => unknown = () => null) => this.#ledger.step(handle, name, digest, operation, result);
-    // Post-sign sends consume the response while the step is claimed, including uncertain stream outcomes.
-    const send: typeof fetch = (request, init) => step('http:' + String(init?.method ?? 'GET'), async () => {
-      return buffered(await this.runtime.fetch(request, init));
-    }, (response) => ({ status: response.status }));
     const readFetch: typeof fetch = async (request, init) => {
       this.#actor.checkpoint();
       return buffered(await this.runtime.fetch(request, init));
@@ -203,62 +238,137 @@ export class PortableRootProjectCreation {
       const snapshot = await step('read-template', () => readProjectTemplate(template, this.runtime.schemas, this.runtime.providers, readFetch));
       phase = 'seal-template';
       await this.#ledger.sealTemplate(handle, snapshot.entities.map(({ document: _document, ...entity }) => entity), snapshot.digest);
-      phase = 'resource-runtime';
+      phase = 'read-catalogue';
+      const source: IResourceCatalogueSource = { project, sourceKey, sourceGeneration: 2, revision: 0 };
+      const providers = this.runtime.providers(project);
+      const descriptors = await step('read-catalogue', async () => {
+        const stores = new StoreConnectors(providers, readFetch);
+        const hosts = await Promise.all(tileHostsOf(providers).map(async (key) => {
+          const selected = stores.pickIn(key, 'public-code', 'get'); if (!selected) throw new IdentityError('IDENTITY_UNAVAILABLE');
+          const response = await selected.get('modules.json');
+          if (!response.ok) {
+            await response.body?.cancel(); throw new IdentityError('IDENTITY_UNAVAILABLE');
+          }
+          const value: unknown = await response.json(); if (!Array.isArray(value)) throw new IdentityError('IDENTITY_UNAVAILABLE');
+          return { key, public: value as IModuleDescriptor[], private: [] };
+        }));
+        return [...mergeTileHosts(hosts).public.entities];
+      });
+      phase = 'validate-template';
+      const knownDescriptors = new Set(descriptors.map((descriptor) => descriptor.id));
+      const compiledSchemas = blockSchemas(descriptors);
+      const templatePrefabs = new Set(snapshot.entities.filter((entity) => entity.kind === 'prefabs').map((entity) => entity.name));
+      const seenPatterns = new Set<string>();
+      const seeds: IResourceSeed[] = [];
+      const prefabWrites: { readonly key: string; readonly body: string }[] = [];
+      const pageWrites: { readonly key: string; readonly body: string }[] = [];
+      let roots = EMPTY_ROOTS;
+      const forbiddenDocKeys = ['scopeId', 'accessVersion', 'locked', 'live', 'versions'];
+      for (const entity of snapshot.entities) {
+        phase = `validate:${entity.kind}/${entity.name}`;
+        const remapped = remapTemplateDocument(entity.kind, entity.document, template.source.project.namespace, project.namespace);
+        if (!remapped || typeof remapped !== 'object' || forbiddenDocKeys.some((key) => Object.hasOwn(remapped, key))) {
+          throw new IdentityError('IDENTITY_UNAVAILABLE');
+        }
+        const valid = (entity.kind === 'pages' ? this.runtime.schemas.pageDoc : this.runtime.schemas.prefabDoc).safeParse(remapped);
+        if (!valid.success) {
+          console.error('RootProjectCreation entity schema invalid', phase);
+          throw new IdentityError('IDENTITY_UNAVAILABLE');
+        }
+        const published = publishedFormOf(JSON.parse(JSON.stringify(valid.data)) as object);
+        const publishedBody = JSON.stringify(published);
+        if (new TextEncoder().encode(publishedBody).length > MAX_PUBLISHED_BYTES) {
+          console.error('RootProjectCreation entity exceeds MAX_PUBLISHED_BYTES', phase);
+          throw new IdentityError('IDENTITY_UNAVAILABLE');
+        }
+        try {
+          await this.runtime.assertPublishedMedia(database, id, published);
+        } catch (error) {
+          if (error instanceof IdentityError && ['FORBIDDEN', 'INVALID_REQUEST'].includes(error.code)) {
+            throw new IdentityError('IDENTITY_UNAVAILABLE');
+          }
+          throw error;
+        }
+        const edited: IPageDoc = entity.kind === 'prefabs' ? prefabAsPage(published as IPrefabDoc) : published as IPageDoc;
+        const address = entity.kind === 'pages' && isEndpointDoc(published);
+        const issues: string[] = [];
+        if (address) {
+          issues.push(...endpointIssues(edited));
+        } else {
+          const refs = pageReferences(edited);
+          issues.push(...referenceIssues(refs, knownDescriptors, entity.kind, entity.name));
+          issues.push(...treeSettingsIssues(edited, compiledSchemas).map(settingsIssueLine));
+          if (entity.kind === 'pages') {
+            const missingPrefabs = refs
+              .map(unitOf)
+              .filter((unit) => unit !== null && unit.namespace === project.namespace && !templatePrefabs.has(unit.name))
+              .map((unit) => `the prefab ${unit!.name} is not published`);
+            issues.push(...missingPrefabs);
+          }
+        }
+        if ((published as IPageDoc).previewOverride) {
+          issues.push('previewOverride is not allowed in published content');
+        }
+        const pattern = entity.kind === 'pages' ? (published as { pattern?: unknown }).pattern : undefined;
+        if (entity.kind === 'pages' && typeof pattern === 'string') {
+          if (seenPatterns.has(pattern)) issues.push(`pattern ${pattern} is already live`);
+          seenPatterns.add(pattern);
+        }
+        if (issues.length) {
+          console.error('RootProjectCreation entity validation failed', phase, JSON.stringify(issues));
+          throw new IdentityError('IDENTITY_UNAVAILABLE');
+        }
+        const type = entity.type ?? (entity.kind === 'prefabs' ? 'unit' : undefined);
+        const endpoint = entity.kind === 'pages' ? endpointSpecOf(published)?.kind : undefined;
+        const meta: IContentMeta = {
+          scopeId: 'common',
+          accessVersion: 1,
+          live: 1,
+          versions: { 1: 'published' },
+          ...(type ? { type } : {}),
+          ...(endpoint ? { endpoint } : {}),
+          ...(entity.locked ? { locked: true } : {}),
+        };
+        seeds.push({
+          projectId: project.id,
+          resourceId: crypto.randomUUID(),
+          incarnation: crypto.randomUUID(),
+          kind: entity.kind,
+          lookupKey: `${entity.kind}/${entity.name}`,
+          scopeId: 'common',
+          accessVersion: 1,
+        });
+        const targetWrites = entity.kind === 'prefabs' ? prefabWrites : pageWrites;
+        targetWrites.push(
+          { key: versionPath(entity.kind, entity.name, 1), body: publishedBody },
+          { key: metaPath(entity.kind, entity.name), body: JSON.stringify(meta) },
+        );
+        if (entity.kind === 'pages' && typeof pattern === 'string') {
+          targetWrites.push({ key: `${PUBLISHED_PREFIX}${publishedKey({ pattern, name: entity.name, rev: 1 })}`, body: '{}' });
+        }
+        roots = withRootsEntry(roots, entity.kind, entity.name, rootsEntryOf(entity.kind, published));
+      }
+      const store = contentStoreBinding(source, this.runtime.providers, readFetch).open((_request, _init, operation) => operation());
+      phase = 'config-put';
+      await step('config-put', async () => {
+        const configured = await store.put('config.json', JSON.stringify({ namespace: project.namespace }), { contentType: 'application/json', ifNoneMatch: '*' });
+        await configured.arrayBuffer();
+        if (!configured.ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      });
+      phase = 'bootstrap-content';
+      await step('bootstrap-content', async () => {
+        // Brand-new ready=0 project is invisible to external traffic and editors: seed ownership in 1 SQL batch and write final artifacts in parallel waves.
+        await new SqlResourceOwnership(database).seedInitial(project.id, seeds);
+        await putWave(store, prefabWrites);
+        await putWave(store, pageWrites);
+        await putWave(store, [
+          { key: ROOTS_PATH, body: JSON.stringify(roots) },
+          { key: GENERATION_PATH, body: JSON.stringify({ at: new Date().toISOString(), id: crypto.randomUUID() }) },
+        ]);
+      }, () => ({ entities: seeds.length }));
       const permissions = new ProjectPermissionCatalogues(readFetch, Date.now, 0);
       // Bootstrap mutations never cache authorization decisions; ttlMs: 0 avoids a 10s decisionDeadlineMs cliff on multi-entity templates.
       const config: IPortableProjectMemoryRuntime = { ...this.runtime, database, permissions, ttlMs: 0 };
-      let policyVerified = false;
-      const resource = await rootResourceRuntime(config, id, this.#token, {
-        reuseMaterializedSnapshot: true,
-        sourcePolicy: async () => {
-          if (!policyVerified) {
-            await this.runtime.sourcePolicy.check(this.source);
-            policyVerified = true;
-          }
-          return { slot: 'platform', ...this.source.seal };
-        },
-      });
-      phase = 'config-put';
-      const configBinding = contentStoreBinding(resource.source, this.runtime.providers, send);
-      const store = configBinding.open((_request, _init, operation) => operation());
-      const configured = await store.put('config.json', JSON.stringify({ namespace: project.namespace }), { contentType: 'application/json', ifNoneMatch: '*' });
-      if (!configured.ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      const binding = contentStoreBinding(resource.source, this.runtime.providers, readFetch);
-      let cachedDescriptors: Promise<readonly IModuleDescriptor[]> | null = null;
-      const executor = new RootContentExecutor({ database, authority: resource.authority, binding, schemas: this.runtime.schemas, catalogue: { descriptors: () => {
-        cachedDescriptors ??= step('read-catalogue', async () => {
-          const stores = new StoreConnectors(resource.providers, readFetch);
-          const hosts = await Promise.all(tileHostsOf(resource.providers).map(async (key) => {
-            const selected = stores.pickIn(key, 'public-code', 'get'); if (!selected) throw new IdentityError('IDENTITY_UNAVAILABLE');
-            const response = await selected.get('modules.json'); if (!response.ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
-            const value: unknown = await response.json(); if (!Array.isArray(value)) throw new IdentityError('IDENTITY_UNAVAILABLE');
-            return { key, public: value as IModuleDescriptor[], private: [] };
-          })); return [...mergeTileHosts(hosts).public.entities];
-        });
-        return cachedDescriptors;
-      } }, assertPublishedMedia: (document) => this.runtime.assertPublishedMedia(database, id, document) });
-      const toLock: IProjectCreationResource[] = [];
-      for (const entity of snapshot.entities) {
-        const document = remapTemplateDocument(entity.kind, entity.document, template.source.project.namespace, project.namespace);
-        phase = `create:${entity.kind}/${entity.name}`;
-        const made = await step('content-create', () => executor.create({ kind: entity.kind, name: entity.name, scopeId: 'common', document, ...(entity.type ? { type: entity.type } : {}) }), (value) => value);
-        if (!made.ok) {
-          console.error('RootProjectCreation entity create failed', phase, JSON.stringify(made));
-          throw new IdentityError('IDENTITY_UNAVAILABLE');
-        }
-        phase = `publish:${entity.kind}/${entity.name}`;
-        const published = await step('content-publish', () => executor.publish({ target: made.target, draftId: made.draftId }), (value) => value);
-        if (!published.ok) {
-          console.error('RootProjectCreation entity publish failed', phase, JSON.stringify(published));
-          throw new IdentityError('IDENTITY_UNAVAILABLE');
-        }
-        if (entity.locked) toLock.push({ ...made.target, kind: entity.kind, lookupKey: entity.kind + '/' + entity.name });
-      }
-      // Lock pinned system entries only after all template routes are published so catch-all locked routes (e.g. /workbench/{...rest}) do not block sibling locked routes (/workbench/{kind}).
-      for (const target of toLock) {
-        phase = `lock:${target.lookupKey}`;
-        await this.lockTemplateEntry(handle, digest, resource.source, target);
-      }
       phase = 'initialize';
       await this.initialize(project, creationId, createdAt, person.id, plan, config, step);
       phase = 'complete';
@@ -269,18 +379,6 @@ export class PortableRootProjectCreation {
       console.error('RootProjectCreation failed', phase, error instanceof IdentityError ? error.code : error instanceof Error ? `${error.name}: ${error.message}` : String(error));
       await this.#ledger.uncertain(handle); throw error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
     }
-  }
-
-  /** Only trusted manifest-pinned locked system entries, while this new project is held. */
-  private async lockTemplateEntry(handle: object, digest: string, source: Parameters<typeof contentStoreBinding>[0], target: IProjectCreationResource): Promise<void> {
-    const binding = contentStoreBinding(source, this.runtime.providers, (request, init) => this.#ledger.step(handle, 'system-lock-http', digest, async () => {
-      return buffered(await this.runtime.fetch(request, init));
-    }, (response) => ({ status: response.status, target }), target));
-    const store = binding.open((_request, _init, run) => run()); const name = target.lookupKey.slice(target.kind.length + 1); const path = metaPath(target.kind, name);
-    const response = await store.get(path); const etag = response.headers.get('etag'); if (!response.ok || !etag) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    const parsed = this.runtime.schemas.meta.safeParse(await response.json());
-    if (!parsed.success || parsed.data.accessVersion !== target.accessVersion || parsed.data.scopeId !== 'common' || parsed.data.live === null || parsed.data.locked) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    const locked = await store.put(path, JSON.stringify({ ...parsed.data, locked: true }), { ifMatch: etag, contentType: 'application/json' }); if (!locked.ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
   }
 
   private guardedDatabase(): ISqlDatabase {

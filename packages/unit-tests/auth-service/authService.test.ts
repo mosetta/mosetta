@@ -11,7 +11,7 @@ import {
   AuthHttpClient,
   AuthServiceHttp,
   IdentityReplies,
-  MemoryBrowserSessionNamespace,
+  MemoryBrowserSessionStore,
   createIdentityRuntime,
   createInvitationRuntime,
   createSignInConfig,
@@ -82,7 +82,7 @@ describe('@mosetta/auth-service portable HTTP service (no Cloudflare)', () => {
     };
 
     const runtimeOf = () => createIdentityRuntime(config);
-    const sessions = new MemoryBrowserSessionNamespace(runtimeOf, () => issuer);
+    const sessions = new MemoryBrowserSessionStore(runtimeOf, () => issuer);
     const server = new AuthServiceHttp({
       origin: issuer,
       internalSecret: options.serverInternalSecret === null ? undefined : (options.serverInternalSecret ?? internalSecret),

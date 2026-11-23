@@ -38,7 +38,6 @@ export async function readProjectTemplate(snapshot: IProjectTemplateSource, sche
   providers: (project: IProjectTemplateSource['source']['project']) => readonly IStoreConnector[], send: typeof fetch): Promise<IProjectTemplateSnapshot> {
   const binding = contentStoreBinding(snapshot.source, providers, send);
   const store = binding.open((_request, _init, operation)=>operation());
-  const entities: IProjectTemplateEntity[] = [];
   let total = 0;
   const read = async (key: string): Promise<string>=>{
     const response = await store.get(key);
@@ -50,7 +49,7 @@ export async function readProjectTemplate(snapshot: IProjectTemplateSource, sche
   };
   // Prefabs must be published before pages referring to them.
   const rows = [...snapshot.ownership].sort((a, b)=>Number(a.kind === 'pages') - Number(b.kind === 'pages') || a.lookupKey.localeCompare(b.lookupKey));
-  for (const one of rows) {
+  const entities = await Promise.all(rows.map(async (one): Promise<IProjectTemplateEntity> => {
     const [kind, name, extra] = one.lookupKey.split('/');
     if (extra !== undefined || kind !== 'pages' && kind !== 'prefabs' || one.kind !== kind || !schemas.entityName.safeParse(name).success) throw new IdentityError('IDENTITY_UNAVAILABLE');
     const rawMeta = await read(metaPath(kind, name)); const meta = schemas.meta.safeParse(JSON.parse(rawMeta));
@@ -66,8 +65,9 @@ export async function readProjectTemplate(snapshot: IProjectTemplateSource, sche
     if (mediaReferences(parsed.data).length) throw new IdentityError('FORBIDDEN');
     // Read the live pointer again; a concurrent publication is never silently combined with old bytes.
     if (await read(metaPath(kind, name)) !== rawMeta) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    entities.push({ locked: Boolean(expected.locked), kind, name, ...(meta.data.type ? { type: meta.data.type } : {}), revision, resourceId: one.resourceId, incarnation: one.incarnation,
-      accessVersion: one.accessVersion, metaDigest: await ProjectCataloguePolicy.hash(rawMeta), documentDigest: await ProjectCataloguePolicy.hash(raw), document: parsed.data });
-  }
+    const [metaDigest, documentDigest] = await Promise.all([ProjectCataloguePolicy.hash(rawMeta), ProjectCataloguePolicy.hash(raw)]);
+    return { locked: Boolean(expected.locked), kind, name, ...(meta.data.type ? { type: meta.data.type } : {}), revision, resourceId: one.resourceId, incarnation: one.incarnation,
+      accessVersion: one.accessVersion, metaDigest, documentDigest, document: parsed.data };
+  }));
   return { entities, digest: await ProjectCataloguePolicy.hash(JSON.stringify(entities)) };
 }

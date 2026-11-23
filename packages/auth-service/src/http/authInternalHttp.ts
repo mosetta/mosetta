@@ -3,7 +3,7 @@ import type { IIdentityCodeExchange, IIdentityDelegationRequest } from '@mosetta
 import { InternalSecretGuard } from '@mosetta/host-platform';
 import type { SqlProjectInvitations } from '@mosetta/tenancy';
 import { browserSession } from '../browser/browserSessionStore';
-import type { IBrowserSessionBinding, IBrowserSessionNamespace } from '../browser/browserSessionStore';
+import type { IBrowserSessionBinding, IBrowserSessionStore } from '../browser/browserSessionStore';
 import { AUTH_INTERNAL_PREFIX, IdentityReplies } from '../transport/transport';
 import type { IBrowserLoginInput, IIdentityBrowserCallback } from '../transport/transport';
 import { invitationCommand } from './invitationCommands';
@@ -21,7 +21,7 @@ function errorResponse(error: unknown): Response {
 export interface IAuthInternalDependencies {
   readonly origin: string;
   readonly runtime: () => IIdentityRuntime;
-  readonly sessions: () => IBrowserSessionNamespace;
+  readonly sessions: () => IBrowserSessionStore;
   readonly invitations: (token: string) => SqlProjectInvitations;
   readonly revokeUpstream?: (personId: string) => Promise<void>;
 }

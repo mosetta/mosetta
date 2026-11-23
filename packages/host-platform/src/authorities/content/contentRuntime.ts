@@ -62,19 +62,29 @@ export function rootContentController(projectId: string, config: IRootContentRun
   const bound = source ? JSON.parse(JSON.stringify(source)) as IRootSourceAdmission : undefined;
   return new RootContentController(projectId, async (actualProjectId, originalPass): Promise<IContentMutationPort> => {
     if (actualProjectId !== projectId) throw new IdentityError('INVALID_CONFIG');
-    const sourcePolicy = bound ? async () => {
+    let sourcePolicyChecked: Promise<IResourceSourcePolicy> | null = null;
+    const sourcePolicy = bound ? () => {
       if (bound.slot !== 'content' || !config.sourcePolicy) throw new IdentityError('FORBIDDEN');
-      await config.sourcePolicy.check(bound);
-      return { slot: bound.slot, ...bound.seal };
+      sourcePolicyChecked ??= config.sourcePolicy.check(bound)
+        .then(() => ({ slot: bound.slot, ...bound.seal }))
+        .catch((error) => {
+          sourcePolicyChecked = null;
+          throw error;
+        });
+      return sourcePolicyChecked;
     } : undefined;
     const scopedConfig = { ...config, permissions: requestScopedPermissions(config.permissions) };
-    const { source, authority, providers, current, sessions } = await rootResourceRuntime(scopedConfig, projectId, originalPass, { sourcePolicy });
+    const { source, authority, providers, current, sessions } = await rootResourceRuntime(scopedConfig, projectId, originalPass, {
+      sourcePolicy,
+      reuseMaterializedSnapshot: true,
+    });
     if (source.project.ready !== true) throw new IdentityError('FORBIDDEN');
     const send = config.fetch ?? fetch.bind(globalThis);
     const reconciler = new ContentMutationReconciler({
       database: config.database,
       openStore: contentReconcilerStoreOpener(config.database, config.providers, send),
     });
+    let cachedDescriptors: Promise<readonly IModuleDescriptor[]> | null = null;
     return new RootContentExecutor({ database: config.database, authority, binding: contentStoreBinding(source, config.providers, send), schemas: config.schemas,
       reconcileStale: async () => (await reconciler.reconcile({ projectId: actualProjectId })).reconciled,
       ...(config.assertPublishedMedia ? { assertPublishedMedia: (document) => config.assertPublishedMedia!(config.database, actualProjectId, document) } : {}),
@@ -116,20 +126,26 @@ export function rootContentController(projectId: string, config: IRootContentRun
         lease.checkpoint(); checkpoint();
         return issues;
       },
-      catalogue: { descriptors: async () => {
-        const stores = new StoreConnectors(providers, send);
-        const hosts = await Promise.all(tileHostsOf(providers).map(async (key) => {
-          const handle = stores.pickIn(key, 'public-code', 'get');
-          if (!handle) throw new IdentityError('IDENTITY_UNAVAILABLE');
-          const response = await handle.get('modules.json');
-          if (!response.ok) {
-            await response.body?.cancel(); throw new IdentityError('IDENTITY_UNAVAILABLE');
-          }
-          const descriptors = await response.json() as unknown;
-          if (!Array.isArray(descriptors)) throw new IdentityError('IDENTITY_UNAVAILABLE');
-          return { key, public: descriptors as IModuleDescriptor[], private: [] };
-        }));
-        return [...mergeTileHosts(hosts).public.entities];
+      catalogue: { descriptors: () => {
+        cachedDescriptors ??= (async () => {
+          const stores = new StoreConnectors(providers, send);
+          const hosts = await Promise.all(tileHostsOf(providers).map(async (key) => {
+            const handle = stores.pickIn(key, 'public-code', 'get');
+            if (!handle) throw new IdentityError('IDENTITY_UNAVAILABLE');
+            const response = await handle.get('modules.json');
+            if (!response.ok) {
+              await response.body?.cancel(); throw new IdentityError('IDENTITY_UNAVAILABLE');
+            }
+            const descriptors = await response.json() as unknown;
+            if (!Array.isArray(descriptors)) throw new IdentityError('IDENTITY_UNAVAILABLE');
+            return { key, public: descriptors as IModuleDescriptor[], private: [] };
+          }));
+          return [...mergeTileHosts(hosts).public.entities];
+        })().catch((error) => {
+          cachedDescriptors = null;
+          throw error;
+        });
+        return cachedDescriptors;
       } } });
   }, async (actualProjectId, originalPass, input) => {
     if (actualProjectId !== projectId) throw new IdentityError('INVALID_CONFIG');

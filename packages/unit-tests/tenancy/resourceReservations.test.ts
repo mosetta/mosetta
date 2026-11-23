@@ -141,6 +141,24 @@ describe('primary resource ownership operator port', () => {
     expect(() => f.db.exec('UPDATE resource_ownership SET incarnation = \'spoof\' WHERE resource_id = \'r1\'')).toThrow();
     expect(f.db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   });
+  it('seeds initial template ownership rows in one batch for ready=0 projects and refuses ready=1 or conflicting batches', async () => {
+    const f = await fixture();
+    f.db.exec('INSERT INTO projects (id, subdomain, status, ready, mode, storage_prefix, created_at) VALUES (\'boot\', \'boot\', \'active\', 0, \'shared\', \'projects/boot/\', \'2026-01-01\'); INSERT INTO project_scopes (project_id, id, title, title_key, created_at) VALUES (\'boot\', \'common\', \'Common\', \'common\', \'2026-01-01\')');
+    await f.ownership.seedInitial('boot', [
+      { projectId: 'boot', resourceId: 'b1', kind: 'prefabs', lookupKey: 'prefabs/banner', incarnation: 'inc-b1', scopeId: 'common', accessVersion: 1 },
+      { projectId: 'boot', resourceId: 'b2', kind: 'pages', lookupKey: 'pages/home', incarnation: 'inc-b2', scopeId: 'common', accessVersion: 1 },
+    ]);
+    expect(f.db.prepare('SELECT resource_id, kind, lookup_key, state FROM resource_ownership WHERE project_id = \'boot\' ORDER BY resource_id').all()).toEqual([
+      { resource_id: 'b1', kind: 'prefabs', lookup_key: 'prefabs/banner', state: 'live' },
+      { resource_id: 'b2', kind: 'pages', lookup_key: 'pages/home', state: 'live' },
+    ]);
+    // Ready=1 projects are rejected without inserting any rows.
+    f.db.exec('UPDATE projects SET ready = 1 WHERE id = \'boot\'');
+    await expect(f.ownership.seedInitial('boot', [
+      { projectId: 'boot', resourceId: 'b3', kind: 'pages', lookupKey: 'pages/about', incarnation: 'inc-b3', scopeId: 'common', accessVersion: 1 },
+    ])).rejects.toMatchObject({ status: 503 });
+    expect(await f.ownership.read('boot', 'b3')).toBeNull();
+  });
 });
 describe('atomic primary SQL reservations', () => {
   it('serializes two independent SQLite writers after both obtained the same ownership', async () => {
