@@ -1,8 +1,8 @@
-import { DevIconObjects } from '../../server/src/devIconObjects';
+import { DevIconObjects } from '../../workerd/src/devIconObjects';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
-import { DevContentCommands } from '../../server/src/devContentCommands';
-import type { IDevContentPersistence } from '../../server/src/devContentCommands';
+import { DevContentCommands } from '../../workerd/src/devContentCommands';
+import type { IDevContentPersistence } from '../../workerd/src/devContentCommands';
 import { createContentSchemas } from '../../content/src/content';
 import { serverSchemaBuilder } from '../../server-action/src/server/server';
 import type { TContentMutationResult } from '../../content/src/mutations';

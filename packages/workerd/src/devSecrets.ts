@@ -10,8 +10,8 @@
 // The file is read on every ask: an edit is seen at once, without a restart. The dev host re-exports
 // `DevSecrets` and hands `devSecretsThrough(ctx)` to the runner, as the platform does its own.
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import type { TSecretsGrant } from './FactoryGate';
-import type { IHostContext } from './storeCapability';
+import type { TSecretsGrant } from '@mosetta/server/factoryGate';
+import type { IHostContext } from '@mosetta/server/storeCapability';
 
 interface IFetcher {
   fetch(input: string | Request, init?: RequestInit): Promise<Response>;

@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLInputValue } from 'node:sqlite';
-import { DevProjectMemory } from '../../server/src/devProjectMemory';
-import { DevContentProject, DEV_CONTENT_PROFILE } from '../../server/src/devContentCommands';
-import type { IDevContentEnv } from '../../server/src/devContentCommands';
-import worker from '../../server/src/devWorker';
+import { DevProjectMemory } from '../../workerd/src/devProjectMemory';
+import { DevContentProject, DEV_CONTENT_PROFILE } from '../../workerd/src/devContentCommands';
+import type { IDevContentEnv } from '../../workerd/src/devContentCommands';
+import worker from '../../workerd/src/devWorker';
 import { signRequest } from '../../stores/src/sigv4';
 import type { IProjectMemoryTarget } from '../../content/src/projectMemory';
 

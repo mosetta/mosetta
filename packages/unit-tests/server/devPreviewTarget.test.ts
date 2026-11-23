@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLInputValue } from 'node:sqlite';
-import { DevContentProject, DEV_CONTENT_PROFILE } from '../../server/src/devContentCommands';
-import type { IDevContentEnv } from '../../server/src/devContentCommands';
+import { DevContentProject, DEV_CONTENT_PROFILE } from '../../workerd/src/devContentCommands';
+import type { IDevContentEnv } from '../../workerd/src/devContentCommands';
 const databases: DatabaseSync[] = [];
 afterEach(() => {
   for (const db of databases.splice(0)) {

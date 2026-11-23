@@ -7,24 +7,24 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import { DEV_CONTENT_PROFILE, devContentContext, handleDevContentBootstrap, handleDevContentCommands, handleDevSiteIcon, handleDevContentInfo, devContentExecution, devContentCallbackRequest, verifyDevContentPrincipal, devContentFailure, devManagedRead, devManagedList, devPublicPublished } from './devContentCommands';
 import type { IDevContentEnv, IDevContentPrincipal, IDevContentCallbackProps } from './devContentCommands';
 import { ProjectAccess } from '@mosetta/server-action/access';
-import { FactoryGate } from './FactoryGate';
-import { contentObject, devPathOf, handleContent, listContentKeys } from './devContent';
-import type { IContentEnv } from './devContent';
-import type { IRenderEnv } from './types';
+import { FactoryGate } from '@mosetta/server/factoryGate';
+import { contentObject, devPathOf, handleContent, listContentKeys } from '@mosetta/server/devContent';
+import type { IContentEnv } from '@mosetta/server/devContent';
+import type { IRenderEnv } from '@mosetta/server/types';
 import { parseStoreConnectors, connectorsFromSingleOrigin, verifyPresigned, verifyRequest } from '@mosetta/stores';
-import { grantThrough, useCapabilityFetch } from './storeCapability';
+import { grantThrough, useCapabilityFetch } from '@mosetta/server/storeCapability';
 import { devSecretsThrough } from './devSecrets';
-import { databaseThrough } from './database/projectDatabase';
+import { databaseThrough } from '@mosetta/server/database';
 
 /** the one project a dev host serves — its database's name in `.mosetta/database/` */
 const DEV_PROJECT = 'dev';
-import type { IHostContext } from './storeCapability';
+import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { IStoreConnector } from '@mosetta/stores';
 import { MEDIA_PREFIX } from '@mosetta/content/media';
 import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n';
 import { BLOCK_GIVEN_HEADER, DRAFT_ACCESS_HEADER, IDENTITY_HEADER, SERVICE_CALL_HEADER } from '@mosetta/server-action/core';
 import { PREVIEW_OPEN_PATH, previewOpenTarget } from '@mosetta/content/preview';
-import { handleMediaUpload, MEDIA_UPLOAD_PATH, MEDIA_COMPLETE_PATH } from './mediaUpload';
+import { handleMediaUpload, MEDIA_UPLOAD_PATH, MEDIA_COMPLETE_PATH } from '@mosetta/server/mediaUpload';
 
 /**
  * Workerd DEV entry: rendering AND static serving on ONE port.
@@ -495,7 +495,7 @@ export { StoreCapability } from './storeCapability';
 // the project's dev secrets (`.mosetta/secrets.json`) a server module asks for — the stub behind its `SECRETS`
 export { DevSecrets } from './devSecrets';
 // the project's database (`.mosetta/database/`, a SQLite-backed Durable Object) — the stub behind an action's `DATABASE`
-export { DatabaseCapability, ProjectDatabase } from './database/projectDatabase';
+export { DatabaseCapability, ProjectDatabase } from './database';
 export { DevProjectDatabase } from './devProjectDatabase';
 // …and it reaches our own origin the way the runner does: from disk, no loopback socket
 useCapabilityFetch(localFetch());

@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
-import { DevContentCommands, DevContentProject, DEV_CONTENT_PROFILE, handleDevContentBootstrap, devContentContext, devContentCallbackRequest, devContentExecution } from '../../server/src/devContentCommands';
-import type { IDevContentPersistence, IDevContentEnv } from '../../server/src/devContentCommands';
+import { DevContentCommands, DevContentProject, DEV_CONTENT_PROFILE, handleDevContentBootstrap, devContentContext, devContentCallbackRequest, devContentExecution } from '../../workerd/src/devContentCommands';
+import type { IDevContentPersistence, IDevContentEnv } from '../../workerd/src/devContentCommands';
 import { createContentSchemas } from '../../content/src/content';
 import { serverSchemaBuilder } from '../../server-action/src/server/server';
-import worker from '../../server/src/devWorker';
+import worker from '../../workerd/src/devWorker';
 import { signRequest } from '../../stores/src/sigv4';
 import type { IContentMutationTarget, TContentMutationResult } from '../../content/src/mutations';
 import type { IHostContext } from '../../server/src/storeCapability';

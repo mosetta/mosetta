@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLInputValue } from 'node:sqlite';
-import worker from '../../server/src/devWorker';
+import worker from '../../workerd/src/devWorker';
 import { FactoryGate } from '../../server/src/FactoryGate';
-import { DevContentProject, DEV_CONTENT_COOKIE, DEV_CONTENT_PROFILE } from '../../server/src/devContentCommands';
-import type { IDevContentEnv, IDevContentCallbackProps } from '../../server/src/devContentCommands';
-import { DevStoreRead } from '../../server/src/devStoreReads';
+import { DevContentProject, DEV_CONTENT_COOKIE, DEV_CONTENT_PROFILE } from '../../workerd/src/devContentCommands';
+import type { IDevContentEnv, IDevContentCallbackProps } from '../../workerd/src/devContentCommands';
+import { DevStoreRead } from '../../workerd/src/devStoreReads';
 import { createStoreCapability } from '../../server/src/storeGrant';
 import type { IHostStoreGrant } from '../../server/src/storeGrant';
 import type { IHostContext } from '../../server/src/storeCapability';

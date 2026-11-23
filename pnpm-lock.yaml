@@ -519,6 +519,9 @@ importers:
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores
+      '@mosetta/workerd':
+        specifier: workspace:*
+        version: link:../workerd
       '@rollup/browser':
         specifier: 4.62.3
         version: 4.62.3
@@ -585,6 +588,9 @@ importers:
       '@mosetta/web-scout':
         specifier: workspace:*
         version: link:../web-scout
+      '@mosetta/workerd':
+        specifier: workspace:*
+        version: link:../workerd
 
   packages/content:
     dependencies:
@@ -825,6 +831,9 @@ importers:
       '@mosetta/ui-kit-react':
         specifier: workspace:*
         version: link:../ui-kit-react
+      '@mosetta/workerd':
+        specifier: workspace:*
+        version: link:../workerd
       '@rollup/browser':
         specifier: 4.62.3
         version: 4.62.3
@@ -1164,6 +1173,9 @@ importers:
       '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@mosetta/workerd':
+        specifier: workspace:*
+        version: link:../workerd
     devDependencies:
       '@mosetta/core':
         specifier: workspace:*
@@ -1182,6 +1194,24 @@ importers:
         version: 3.25.76
 
   packages/web-scout: {}
+
+  packages/workerd:
+    dependencies:
+      '@mosetta/content':
+        specifier: workspace:*
+        version: link:../content
+      '@mosetta/server':
+        specifier: workspace:*
+        version: link:../server
+      '@mosetta/server-action':
+        specifier: workspace:*
+        version: link:../server-action
+      '@mosetta/settings':
+        specifier: workspace:*
+        version: link:../settings
+      '@mosetta/stores':
+        specifier: workspace:*
+        version: link:../stores
 
 packages:
 

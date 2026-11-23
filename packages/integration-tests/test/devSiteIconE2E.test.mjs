@@ -36,7 +36,7 @@ it('runs typed icon through the real local worker, SITE and persistent domain fe
         fs.writeFileSync(path.join(directory, ICON + '.js'), code);
         fs.writeFileSync(path.join(tmp, 'static/current/private/modules.json'), JSON.stringify([{ id: ICON, dependencies: [], integrity }]));
         fs.writeFileSync(path.join(tmp, 'static/current/public/modules.json'), JSON.stringify([{ id: REF, reference: { namespace: 'local', type: 'component', name: 'Page', version: '1.0.0' } }]));
-        const built = await esbuild.build({ ...options, entryPoints: [actual + 'packages/server/src/devWorker.ts'], platform: 'browser', external: ['cloudflare:workers'] });
+        const built = await esbuild.build({ ...options, entryPoints: [actual + 'packages/workerd/src/devWorker.ts'], platform: 'browser', external: ['cloudflare:workers'] });
         const helper = await esbuild.build({ ...options, stdin: { contents: 'export {signRequest} from ' + JSON.stringify(actual + 'packages/stores/src/sigv4.ts'), resolveDir: actual }, platform: 'node' });
         const helperFile = path.join(tmp, 'sign.mjs');
         fs.writeFileSync(helperFile, helper.outputFiles[0].text);

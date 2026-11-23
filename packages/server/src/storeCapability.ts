@@ -1,18 +1,9 @@
-// the runtime module's types come from a local shim (no @cloudflare/workers-types in the repo);
-// the reference makes it visible to every program that compiles this file, not only this package's
-// eslint-disable-next-line @typescript-eslint/triple-slash-reference
-/// <reference path="./cloudflareWorkers.d.ts" />
-// The HOST's store capability — the RPC entrypoint behind every stub an isolate gets instead of a
-// key (ADR-0046). A host worker module RE-EXPORTS `StoreCapability` (a named export is what
-// `ctx.exports` offers), and hands `grantThrough(ctx)` to the runner: a grant becomes
-// `ctx.exports.StoreCapability({ props: grant })`. The props — the provider with its keys and the
-// granted mode — stay on the host's side; the isolate sees five methods, no more.
-import { WorkerEntrypoint } from 'cloudflare:workers';
-import { createStoreCapability, storeGrantFor } from './storeGrant';
+// Portable store capability contracts and host-side grant helpers.
+// The runtime-specific `StoreCapability` WorkerEntrypoint lives in `@mosetta/workerd/storeCapability`.
+import { storeGrantFor } from './storeGrant';
 import type { IPreviewReadView } from './previewGrant';
 import type { IManagedStoreReadPort } from './storeBoundary';
 import type { IHostStoreGrant } from './storeGrant';
-import type { IListedObject, IPutMeta, IStoreCapability } from '@mosetta/stores';
 import type { TRequestStoreGrant } from './factory/shared';
 
 // how the capability reaches the store: the host may route it (the dev worker serves its own
@@ -24,30 +15,9 @@ export function useCapabilityFetch(fetchImpl: typeof fetch): void {
   capabilityFetch = fetchImpl;
 }
 
-export class StoreCapability extends WorkerEntrypoint<unknown, IHostStoreGrant> implements IStoreCapability {
-  private core(): IStoreCapability {
-    return createStoreCapability(this.ctx.props, capabilityFetch);
-  }
-
-  get(key: string): Promise<Response> {
-    return this.core().get(key);
-  }
-
-  conditionalGet(key: string, etag: string | null): Promise<Response> {
-    return this.core().conditionalGet(key, etag);
-  }
-
-  list(prefix: string): Promise<IListedObject[]> {
-    return this.core().list(prefix);
-  }
-
-  put(key: string, body: string | Uint8Array, meta?: IPutMeta): Promise<Response> {
-    return this.core().put(key, body, meta);
-  }
-
-  delete(key: string): Promise<Response> {
-    return this.core().delete(key);
-  }
+/** reads the host-configured fetch implementation for store capability adapters */
+export function capabilityFetchOf(): typeof fetch | undefined {
+  return capabilityFetch;
 }
 
 /** the per-request execution context a host's fetch handler receives — only `exports` is used */

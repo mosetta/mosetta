@@ -1,4 +1,4 @@
-import { ProjectDatabase } from './database/projectDatabase';
+import { ProjectDatabase } from './database';
 import type { IDatabaseQuery, IDatabaseStatement, IMigration } from '@mosetta/server-action/server';
 
 // Exact legacy INTERNAL inventory. This is a plane admission check, never a SQL parser/filter.

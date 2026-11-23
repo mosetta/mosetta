@@ -21,6 +21,7 @@
     "@mosetta/tar": "workspace:*",
     "@mosetta/ui": "workspace:*",
     "@mosetta/ui-kit-react": "workspace:*",
+    "@mosetta/workerd": "workspace:*",
     "@rollup/browser": "4.62.3",
     "esbuild-wasm": "0.24.2",
     "preact": "^10",

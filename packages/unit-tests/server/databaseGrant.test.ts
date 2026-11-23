@@ -3,8 +3,8 @@
 // project's own object by name, and says so where no namespace is bound.
 import { describe, expect, it } from 'vitest';
 import { databaseEnv } from '../../server/src/factory/shared';
-import { DatabaseCapability, databaseThrough } from '../../server/src/database/projectDatabase';
-import type { IDatabaseGrantProps } from '../../server/src/database/projectDatabase';
+import { DatabaseCapability, databaseThrough } from '../../workerd/src/database';
+import type { IDatabaseGrantProps } from '../../workerd/src/database';
 
 const iso = (cacheId: string) => ({ cacheId } as unknown as Parameters<typeof databaseEnv>[0]);
 

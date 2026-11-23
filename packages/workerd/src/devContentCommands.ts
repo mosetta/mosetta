@@ -21,10 +21,10 @@ import { serverSchemaBuilder } from '@mosetta/server-action/server';
 import { IDENTITY_HEADER, SERVICE_CALL_HEADER, SITE_HEADER, BLOCK_GIVEN_HEADER, BLOCK_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, PUBLISH_TARGET_HEADER } from '@mosetta/server-action/core';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
 import type { ICatalogSettingsEntry } from '@mosetta/settings/check';
-import { contentObject, listContentKeys } from './devContent';
-import type { IContentEnv } from './devContent';
-import type { IHostContext } from './storeCapability';
-import type { TRequestExecution } from './FactoryGate';
+import { contentObject, listContentKeys } from '@mosetta/server/devContent';
+import type { IContentEnv } from '@mosetta/server/devContent';
+import type { IHostContext } from '@mosetta/server/storeCapability';
+import type { TRequestExecution } from '@mosetta/server/factoryGate';
 
 export const DEV_CONTENT_PROFILE = 'managed-local-v1';
 export const DEV_CONTENT_BOOTSTRAP_PATH = '/__mosetta__/dev/session';

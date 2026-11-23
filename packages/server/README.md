@@ -1,16 +1,18 @@
 # @mosetta/server
 
-The factory of mosetta for workerd: the factory gate — where a request goes, which tiles it needs,
+The portable server runtime of mosetta: the factory gate — where a request goes, which tiles it needs,
 the mosaics kept at the edge — the site lines that route and render a project's pages on the
-server, the action lines that run server actions, and the development worker `mosetta dev` runs.
-Consumed as TypeScript source by the hosts that embed it.
+server, and the action lines that run server actions. Consumed as TypeScript source by the hosts
+that embed it. The Cloudflare `workerd` Worker entries and Durable Object shells live in
+`@mosetta/workerd`.
 
 | Entry | What it holds |
 |---|---|
 | `@mosetta/server/factoryGate` | `FactoryGate` |
-| `@mosetta/server/worker`, `./devWorker` | the Worker entries |
+| `@mosetta/server/worker` | portable fetch handler entry |
 | `@mosetta/server/ssr`, `./render`, `./routes`, `./seo` | server rendering, routes, canonical addresses and sitemaps |
-| `@mosetta/server/storeCapability` | stores handed to a line as capabilities, never as keys |
+| `@mosetta/server/storeCapability`, `./storeGrant` | portable store capability contracts and grant helpers |
+| `@mosetta/server/database` | portable project database grant helpers |
 | `@mosetta/server/types`, `./serverTiming`, `./browserCaching`, `./mediaUpload` | the rest of the host's contract |
 
 Hosts may supply a `TRequestExecution` callback as the final argument to `FactoryGate.fetch`.

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLInputValue } from 'node:sqlite';
-import { DevProjectDatabase } from '../../server/src/devProjectDatabase';
+import { DevProjectDatabase } from '../../workerd/src/devProjectDatabase';
 
 const databases: DatabaseSync[] = [];
 afterEach(() => {

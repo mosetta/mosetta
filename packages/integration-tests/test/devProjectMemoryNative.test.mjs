@@ -39,7 +39,7 @@ describe('native explicit local project metadata', () => {
       catalogue.push({ id, dependencies: [], integrity });
     }
     fs.writeFileSync(path.join(temporary, 'static/current/private/modules.json'), JSON.stringify(catalogue));
-    const worker = await esbuild.build({ entryPoints: [path.join(codeRoot, 'packages/server/src/devWorker.ts')], bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022', external: ['cloudflare:workers'], tsconfigRaw: { compilerOptions: { experimentalDecorators: true } }, logLevel: 'silent', metafile: true });
+    const worker = await esbuild.build({ entryPoints: [path.join(codeRoot, 'packages/workerd/src/devWorker.ts')], bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022', external: ['cloudflare:workers'], tsconfigRaw: { compilerOptions: { experimentalDecorators: true } }, logLevel: 'silent', metafile: true });
     fs.writeFileSync(path.join(temporary, 'worker-metafile.json'), JSON.stringify(worker.metafile));
     const signer = await esbuild.build({ stdin: { contents: 'export {signRequest} from "' + path.join(codeRoot, 'packages/stores/src/sigv4.ts') + '"', resolveDir: codeRoot }, bundle: true, write: false, platform: 'node', format: 'esm', target: 'es2022', logLevel: 'silent' });
     const signerPath = path.join(temporary, 'sign.mjs'); fs.writeFileSync(signerPath, signer.outputFiles[0].text); ({ signRequest } = await import(pathToFileURL(signerPath).href));

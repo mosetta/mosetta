@@ -261,18 +261,7 @@
         "packages/cloudflare/**/*.{ts,tsx}",
         "packages/workerd/**/*.{ts,tsx}",
         "packages/unit-tests/**/*.{ts,tsx}",
-        "packages/integration-tests/**/*.{ts,tsx}",
-        "packages/server/src/cloudflareWorkers.d.ts",
-        "packages/server/src/database/projectDatabase.ts",
-        "packages/server/src/devWorker.ts",
-        "packages/server/src/devContentCommands.ts",
-        "packages/server/src/devProjectDatabase.ts",
-        "packages/server/src/devProjectMemory.ts",
-        "packages/server/src/devProjectMemoryRoute.ts",
-        "packages/server/src/devIconObjects.ts",
-        "packages/server/src/storeCapability.ts",
-        "packages/server/src/devSecrets.ts",
-        "packages/server/src/devStoreReads.ts"
+        "packages/integration-tests/**/*.{ts,tsx}"
       ],
       "rules": {
         "no-restricted-imports": "off",

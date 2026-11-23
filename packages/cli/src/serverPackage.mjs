@@ -17,19 +17,20 @@ const require = createRequire(import.meta.url);
 // now, because the package isn't yet symlinked into node_modules (nothing declares it as a dependency).
 const CLI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SIBLING_SERVER_DIR = path.resolve(CLI_ROOT, '..', 'server');
+const SIBLING_WORKERD_DIR = path.resolve(CLI_ROOT, '..', 'workerd');
 
-function resolveServerEntry(subpath, siblingFile) {
+function resolveEntry(pkgName, siblingDir, subpath, siblingFile) {
   try {
-    return require.resolve(`@mosetta/server/${subpath}`);
+    return require.resolve(`${pkgName}/${subpath}`);
   } catch {
-    return path.join(SIBLING_SERVER_DIR, 'src', siblingFile);
+    return path.join(siblingDir, 'src', siblingFile);
   }
 }
 
-export const SERVER_WORKER_ENTRY = resolveServerEntry('worker', 'worker.ts');
+export const SERVER_WORKER_ENTRY = resolveEntry('@mosetta/workerd', SIBLING_WORKERD_DIR, 'worker', 'worker.ts');
 // dev entry: render + static serving from a Durable Object on a single port
-export const SERVER_DEV_WORKER_ENTRY = resolveServerEntry('devWorker', 'devWorker.ts');
-export const SERVER_RENDER_ENTRY = resolveServerEntry('render', 'renderNode.ts');
+export const SERVER_DEV_WORKER_ENTRY = resolveEntry('@mosetta/workerd', SIBLING_WORKERD_DIR, 'devWorker', 'devWorker.ts');
+export const SERVER_RENDER_ENTRY = resolveEntry('@mosetta/server', SIBLING_SERVER_DIR, 'render', 'renderNode.ts');
 
 // Bundle a server entry to a single ESM string. platform 'neutral' = Web API (workerd); 'node' = in-process.
 // In-process (node) execution of a server entry — tests, the static render: workerd's own

@@ -4,15 +4,15 @@ import { FactoryGate } from '../../../server/src/FactoryGate';
 import { grantThrough } from '../../../server/src/storeCapability';
 import type { IHostContext } from '../../../server/src/storeCapability';
 import type { IRenderEnv } from '../../../server/src/types';
-import { devContentContext, handleDevContentBootstrap } from '../../../server/src/devContentCommands';
-import type { IDevContentEnv } from '../../../server/src/devContentCommands';
-import { devPreviewReadsThrough } from '../../../server/src/devStoreReads';
-import { handleDevProjectMemory } from '../../../server/src/devProjectMemoryRoute';
+import { devContentContext, handleDevContentBootstrap } from '../../../workerd/src/devContentCommands';
+import type { IDevContentEnv } from '../../../workerd/src/devContentCommands';
+import { devPreviewReadsThrough } from '../../../workerd/src/devStoreReads';
+import { handleDevProjectMemory } from '../../../workerd/src/devProjectMemoryRoute';
 import { DRAFT_ACCESS_HEADER } from '../../../server-action/src/core/core';
-export { StoreCapability } from '../../../server/src/storeCapability';
-export { DevContentProject } from '../../../server/src/devContentCommands';
-export { DevStoreRead } from '../../../server/src/devStoreReads';
-export { DevProjectDatabase } from '../../../server/src/devProjectDatabase';
+export { StoreCapability } from '../../../workerd/src/storeCapability';
+export { DevContentProject } from '../../../workerd/src/devContentCommands';
+export { DevStoreRead } from '../../../workerd/src/devStoreReads';
+export { DevProjectDatabase } from '../../../workerd/src/devProjectDatabase';
 
 let worker: FactoryGate | null = null;
 export default {

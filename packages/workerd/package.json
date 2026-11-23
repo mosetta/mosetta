@@ -1,0 +1,36 @@
+{
+  "name": "@mosetta/workerd",
+  "version": "0.0.36",
+  "license": "MIT",
+  "description": "Cloudflare workerd runtime adapter for mosetta: DurableObject and WorkerEntrypoint shells for project databases, store capabilities, and the local development worker. Consumed as TS source.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    "./worker": "./src/worker.ts",
+    "./devWorker": "./src/devWorker.ts",
+    "./storeCapability": "./src/storeCapability.ts",
+    "./database": "./src/database.ts",
+    "./devContentCommands": "./src/devContentCommands.ts",
+    "./devProjectDatabase": "./src/devProjectDatabase.ts",
+    "./devProjectMemory": "./src/devProjectMemory.ts",
+    "./devProjectMemoryRoute": "./src/devProjectMemoryRoute.ts",
+    "./devIconObjects": "./src/devIconObjects.ts",
+    "./devSecrets": "./src/devSecrets.ts",
+    "./devStoreReads": "./src/devStoreReads.ts"
+  },
+  "dependencies": {
+    "@mosetta/content": "workspace:*",
+    "@mosetta/server": "workspace:*",
+    "@mosetta/server-action": "workspace:*",
+    "@mosetta/settings": "workspace:*",
+    "@mosetta/stores": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

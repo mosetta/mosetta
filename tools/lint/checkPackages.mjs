@@ -49,6 +49,18 @@ function walk(dir) {
           }
         }
       }
+      const isWorkerdAllowed = rel === 'packages/workerd/package.json'
+        || rel === 'packages/cloudflare/package.json'
+        || rel === 'packages/cli/package.json'
+        || rel === 'packages/unit-tests/package.json'
+        || rel === 'packages/integration-tests/package.json';
+      if (!isWorkerdAllowed) {
+        for (const section of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+          if (pkg[section] && '@mosetta/workerd' in pkg[section]) {
+            errors.push(`${rel}: non-Layer-1 package must not depend on "@mosetta/workerd" in "${section}"`);
+          }
+        }
+      }
     }
   }
 }

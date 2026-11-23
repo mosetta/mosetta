@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import worker from '../../server/src/devWorker';
+import worker from '../../workerd/src/devWorker';
 import { FactoryGate } from '../../server/src/FactoryGate';
 import { signRequest } from '../../stores/src/stores';
 
