@@ -1,9 +1,10 @@
 import { CapabilityError, safeStoreKey } from '@mosetta/stores';
 import type { IStoreCapability, IListedObject } from '@mosetta/stores';
+import { isBlobPath } from './manifest';
 import { parseContentPath } from './policy';
 import { PublishedContentCapability } from './publishedCapability';
 
-/** A preview adds exactly one selected document to the ordinary published content view. */
+/** A preview adds exactly one selected immutable blob (or dev draft/version path) to the published view. */
 export class PreviewContentCapability extends PublishedContentCapability {
   readonly #raw: IStoreCapability;
 
@@ -12,9 +13,11 @@ export class PreviewContentCapability extends PublishedContentCapability {
   constructor(store: IStoreCapability, key: string) {
     super(store);
     safeStoreKey(key);
-    const target = parseContentPath(key);
-    if (target?.kind !== 'draft' && target?.kind !== 'version') throw new CapabilityError('A preview grants one draft or revision document');
-    if (target.kind === 'version' && !Number.isSafeInteger(target.rev)) throw new CapabilityError('A preview revision must be a safe integer');
+    if (!isBlobPath(key)) {
+      const target = parseContentPath(key);
+      if (target?.kind !== 'draft' && target?.kind !== 'version') throw new CapabilityError('A preview grants one draft or revision document');
+      if (target.kind === 'version' && !Number.isSafeInteger(target.rev)) throw new CapabilityError('A preview revision must be a safe integer');
+    }
     this.#raw = store;
     this.#key = key;
   }
@@ -32,7 +35,6 @@ export class PreviewContentCapability extends PublishedContentCapability {
   override async list(prefix: string): Promise<IListedObject[]> {
     const published = await super.list(prefix);
     if (!this.#key.startsWith(prefix) || published.some(({ key }) => key === this.#key)) return published;
-    // A prefix on the exact key may return similarly named objects: only equality grants one.
     const selected = (await this.#raw.list(this.#key)).filter(({ key }) => key === this.#key);
     return [...published, ...selected];
   }

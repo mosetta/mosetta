@@ -98,11 +98,11 @@ export class ProjectMemoryAuthority {
 
   createScope(scopeId: string): Promise<IProjectMemoryLease> {
     return this.authorize({ projectId: this.projectId, resourceId: 'unallocated', incarnation: 'unallocated', accessVersion: 1,
-      kind: 'project-resource', lookupKey: 'unallocated', scopeId, state: 'live', activeOperationId: null }, [{ permission: 'content.edit', scopeId }]);
+      kind: 'project-resource', lookupKey: 'unallocated', scopeId, state: 'live' }, [{ permission: 'content.edit', scopeId }]);
   }
 
   async read(ownership: IResourceOwnership, primary: IProjectMemoryPrimaryRead): Promise<IProjectMemoryLease> {
-    if (ownership.activeOperationId !== null || ownership.scopeId === null) throw new ProjectMemoryScopeDenied();
+    if (ownership.scopeId === null) throw new ProjectMemoryScopeDenied();
     const lease = await this.authorize(ownership, [{ permission: 'content.read', scopeId: ownership.scopeId }]);
     const allowed = await primary.confirm(ownership, lease.check);
     lease.checkpoint();

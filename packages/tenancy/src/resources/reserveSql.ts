@@ -3,7 +3,7 @@ export const RESOURCE_SQL_NOW = '(CAST(strftime(\'%s\', \'now\') AS INTEGER) * 1
 /** Bounded cross-isolate clock skew tolerance for checkedAtMs (matches SqlProjectResourceCatalogues and MAX_CLOCK_SKEW_MS). */
 export const RESOURCE_CLOCK_SKEW_MS = 5_000;
 
-/** Shared primary snapshot and guards for reservation and every new external I/O step. */
+/** Shared primary snapshot and guards for lock-free resource and project lifecycle CAS statements. */
 export const RESOURCE_AUTHORITY_CTE = `WITH RECURSIVE
 input(authority, intent, nonce, credential_key) AS (VALUES (?, ?, ?, ?)),
 clock(now_ms) AS (SELECT ${RESOURCE_SQL_NOW}),
@@ -56,36 +56,3 @@ JOIN project_resource_catalogues c ON c.project_id = r.project_id
 `;
 export const RESOURCE_AUTHORITY_FROM = `FROM input i, clock t, resource_ownership r
 ${RESOURCE_AUTHORITY_JOINS}`;
-/** Operations that mutate project-wide projections (published routes, roots, generation, site icon). */
-const RESOURCE_PROJECTION_OP = '(json_extract(i.intent, \'$.operation\') IN (\'publish\', \'delete\', \'move\')'
-  + ' OR (json_extract(i.intent, \'$.operation\') = \'metadata\' AND json_extract(i.intent, \'$.recovery.stagingRef\') IS NOT NULL))';
-
-export const RESOURCE_AUTHORITY_GUARD = `WHERE r.project_id = json_extract(i.intent, '$.projectId') AND r.resource_id = json_extract(i.intent, '$.resourceId')
- AND r.incarnation = json_extract(i.intent, '$.incarnation') AND r.access_version = json_extract(i.intent, '$.accessVersion')
- AND (json_extract(i.intent, '$.operation') NOT IN ('move', 'delete') OR r.access_version < 9007199254740991)
- AND r.state = 'live' AND (r.active_operation_id IS NULL OR r.active_operation_id = json_extract(i.intent, '$.operationId'))
-${RESOURCE_CURRENT_GUARD}
- AND (NOT ${RESOURCE_PROJECTION_OP} OR NOT EXISTS (SELECT 1 FROM resource_projection_locks WHERE project_id = r.project_id AND operation_id <> json_extract(i.intent, '$.operationId')))
- AND (json_extract(i.intent, '$.operation') <> 'move' OR EXISTS (SELECT 1 FROM project_scopes
-   WHERE project_id = r.project_id AND id = json_extract(i.intent, '$.move.scopeId')))
- AND (json_extract(i.intent, '$.operation') <> 'move' OR (NOT EXISTS (SELECT 1 FROM resource_ownership target
-   WHERE target.project_id = r.project_id AND target.kind = r.kind AND target.lookup_key = json_extract(i.intent, '$.move.lookupKey')
-     AND target.resource_id <> r.resource_id AND target.state = 'live')
-   AND NOT EXISTS (SELECT 1 FROM resource_lookup_locks l WHERE l.project_id = r.project_id AND l.kind = r.kind
-     AND l.lookup_key = json_extract(i.intent, '$.move.lookupKey') AND l.operation_id <> json_extract(i.intent, '$.operationId'))))
-${RESOURCE_FAMILY_GUARD}
-`;
-
-export const RESOURCE_RESERVATION_INSERT = `INSERT INTO resource_mutations
-(operation_id, nonce, project_id, resource_id, incarnation, access_version, operation, intent_json, authority_json,
- credential_key, payload_digest, recovery_payload, staging_ref, projection, state, created_at_ms)
-SELECT json_extract(i.intent, '$.operationId'), i.nonce, r.project_id, r.resource_id, r.incarnation, r.access_version,
- json_extract(i.intent, '$.operation'), i.intent, i.authority, i.credential_key, json_extract(i.intent, '$.payloadDigest'),
- json_extract(i.intent, '$.recovery.payload'), json_extract(i.intent, '$.recovery.stagingRef'),
- CASE WHEN ${RESOURCE_PROJECTION_OP} THEN 1 ELSE 0 END, 'reserved', t.now_ms
-`;
-export const RESOURCE_RESERVATION_CONFLICT = `ON CONFLICT (operation_id) DO UPDATE SET state = resource_mutations.state
-WHERE resource_mutations.intent_json = excluded.intent_json AND resource_mutations.credential_key = excluded.credential_key`;
-export const RESOURCE_RESERVE_SQL = `${RESOURCE_AUTHORITY_CTE}${RESOURCE_RESERVATION_INSERT}${RESOURCE_AUTHORITY_FROM}${RESOURCE_AUTHORITY_GUARD}${RESOURCE_RESERVATION_CONFLICT}`;
-export const RESOURCE_NEW_RESERVE_SQL = `${RESOURCE_AUTHORITY_CTE}${RESOURCE_RESERVATION_INSERT}${RESOURCE_AUTHORITY_FROM}${RESOURCE_AUTHORITY_GUARD} AND changes() = 1
-${RESOURCE_RESERVATION_CONFLICT}`;

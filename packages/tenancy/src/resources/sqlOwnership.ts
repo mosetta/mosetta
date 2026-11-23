@@ -4,7 +4,7 @@ import type { IResourceOwnership, IResourceSeed } from './model';
 
 export interface IResourceOwnershipRow {
   project_id: string; resource_id: string; kind: string; lookup_key: string; incarnation: string;
-  scope_id: string | null; access_version: number; state: 'live' | 'tombstone'; active_operation_id: string | null;
+  scope_id: string | null; access_version: number; state: 'live' | 'tombstone';
 }
 
 /** Read-only at runtime; seed is a private operator/import port, never an application capability. */
@@ -13,7 +13,7 @@ export class SqlResourceOwnership {
 
   static of(row: IResourceOwnershipRow): IResourceOwnership {
     return { projectId: row.project_id, resourceId: row.resource_id, kind: row.kind, lookupKey: row.lookup_key,
-      incarnation: row.incarnation, scopeId: row.scope_id, accessVersion: row.access_version, state: row.state, activeOperationId: row.active_operation_id };
+      incarnation: row.incarnation, scopeId: row.scope_id, accessVersion: row.access_version, state: row.state };
   }
 
   async read(projectId: string, resourceId: string): Promise<IResourceOwnership | null> {

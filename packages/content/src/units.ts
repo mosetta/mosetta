@@ -17,6 +17,7 @@
 // FIELDS the prefab declares — a button's text and address — kept in the node's `fields`. One
 // level only: a prefab inside a prefab is left as it is. Pure data in, pure data out.
 import type { IBlueprintNodeDoc, IPageDoc, IPrefabDoc, IPrefabField } from './model';
+import type { ISiteManifest } from './manifest';
 
 export type { IBlueprintNodeDoc, IPageDoc, IPrefabDoc, IPrefabField } from './model';
 
@@ -309,6 +310,28 @@ export function contentPrefabLoader(get: (key: string) => Promise<Response>): (n
     return {
       root: doc.root ?? doc,
       rev: meta.live,
+      ...(Array.isArray(doc.fields) ? { fields: doc.fields as IPrefabField[] } : {}),
+    };
+  };
+}
+
+/** Load a live prefab directly from the site manifest's immutable blob key (1 read instead of meta + version). */
+export function manifestPrefabLoader(
+  manifest: ISiteManifest,
+  get: (key: string) => Promise<Response>,
+): (name: string) => Promise<IUnitSource | null> {
+  return async (name) => {
+    const entry = manifest.prefabs[name];
+    if (!entry) return null;
+    const docRes = await get(entry.blob);
+    if (!docRes.ok) {
+      await docRes.body?.cancel();
+      return null;
+    }
+    const doc = (await docRes.json()) as IBlueprintNodeDoc & { root?: IBlueprintNodeDoc; fields?: unknown };
+    return {
+      root: doc.root ?? doc,
+      rev: entry.rev,
       ...(Array.isArray(doc.fields) ? { fields: doc.fields as IPrefabField[] } : {}),
     };
   };

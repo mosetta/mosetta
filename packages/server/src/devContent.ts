@@ -1,6 +1,13 @@
 import { parseContentPath, metaRejection, draftRejection, statusOf, publishedKeysFrom, IMMUTABLE } from '@mosetta/content/policy';
-import { GONE_PREFIX, PUBLISHED_PREFIX } from '@mosetta/content/paths';
+import { GONE_PREFIX, ICON_PATH, PUBLISHED_PREFIX, versionPath } from '@mosetta/content/paths';
 import { EMPTY_ROOTS, ROOTS_PATH, rootsEntryOf, withRootsEntry } from '@mosetta/content/roots';
+import { contentBlobDigest, MANIFEST_PATH, sortManifestRoutes } from '@mosetta/content/manifest';
+import type { ISiteManifest, ISiteManifestConfig, ISiteManifestIcon, ISiteManifestPrefab, ISiteManifestRoute } from '@mosetta/content/manifest';
+import { parseLanguages } from '@mosetta/content/i18n';
+import { ignoredQueryOf } from '@mosetta/content/queryPolicy';
+import { projectNamespaceOf } from '@mosetta/content/units';
+import { endpointSpecOf } from '@mosetta/content/endpoints';
+import { siteIconPointerOf } from '@mosetta/content/siteIcon';
 import type { ContentKind, IContentMeta } from '@mosetta/content';
 
 /**
@@ -113,12 +120,116 @@ async function derivedRoots(env: IContentEnv): Promise<unknown> {
   return file;
 }
 
+async function readEntityJson<T>(env: IContentEnv, collection: ContentKind, rel: string): Promise<T | null> {
+  if (env.managedRead) {
+    const key = `${collection}/${rel}`;
+    const res = await env.managedRead(new Request(`http://content/${key}`), key);
+    if (!res.ok) {
+      await res.body?.cancel();
+      return null;
+    }
+    try {
+      return (await res.json()) as T;
+    } catch {
+      return null;
+    }
+  }
+  return readJson<T>(bindingFor(env, collection), rel);
+}
+
+/**
+ * Synthesizes `manifest.json` on the fly from the dev workspace (`pages/`, `prefabs/`, `config.json`,
+ * and managed icon state). Keeps repositories on human-readable disk files while serving the exact
+ * native `ISiteManifest` contract.
+ */
+async function synthesizeManifest(env: IContentEnv): Promise<{ readonly body: string; readonly etag: string }> {
+  const rawConfig = await readJson<Record<string, unknown>>(env.APP, 'config.json');
+  const langs = rawConfig && rawConfig.languages !== undefined ? parseLanguages(rawConfig).languages : undefined;
+  const namespace = projectNamespaceOf(rawConfig);
+  const rawCache = (rawConfig as { cache?: { ignoreQuery?: unknown } } | null)?.cache;
+  const ignoredQueryParams = Array.isArray(rawCache?.ignoreQuery) ? ignoredQueryOf(rawConfig) : undefined;
+  const config: ISiteManifestConfig = {
+    ...(langs !== undefined ? { languages: langs } : {}),
+    ...(namespace !== null ? { namespace } : {}),
+    ...(ignoredQueryParams !== undefined ? { ignoredQueryParams } : {}),
+  };
+
+  let icon: ISiteManifestIcon | null = null;
+  if (env.managedRead) {
+    const iconRes = await env.managedRead(new Request(`http://content/${ICON_PATH}`), ICON_PATH);
+    if (iconRes.ok) {
+      icon = siteIconPointerOf(await iconRes.json().catch(() => null));
+    } else {
+      await iconRes.body?.cancel();
+    }
+  }
+
+  let roots = EMPTY_ROOTS;
+  const routes: ISiteManifestRoute[] = [];
+  for (const name of await entityNames(env, 'pages')) {
+    const meta = await readEntityJson<IContentMeta>(env, 'pages', `${name}/page.json`);
+    if (!meta || typeof meta.live !== 'number') continue;
+    if (meta.versions && statusOf(meta, meta.live) !== 'published') continue;
+    const doc = await readEntityJson<Record<string, unknown>>(env, 'pages', `${name}/versions/${meta.live}.json`);
+    if (!doc) continue;
+    roots = withRootsEntry(roots, 'pages', name, rootsEntryOf('pages', doc));
+    if (typeof doc.pattern === 'string' && doc.pattern.startsWith('/')) {
+      const spec = endpointSpecOf(doc);
+      routes.push({
+        pattern: doc.pattern,
+        name,
+        rev: meta.live,
+        blob: versionPath('pages', name, meta.live),
+        ...(spec ? { endpoint: spec.kind } : {}),
+      });
+    }
+  }
+
+  const prefabs: Record<string, ISiteManifestPrefab> = {};
+  for (const name of await entityNames(env, 'prefabs')) {
+    const meta = await readEntityJson<IContentMeta>(env, 'prefabs', `${name}/prefab.json`);
+    if (!meta || typeof meta.live !== 'number') continue;
+    if (meta.versions && statusOf(meta, meta.live) !== 'published') continue;
+    const doc = await readEntityJson<Record<string, unknown>>(env, 'prefabs', `${name}/versions/${meta.live}.json`);
+    if (!doc) continue;
+    roots = withRootsEntry(roots, 'prefabs', name, rootsEntryOf('prefabs', doc));
+    prefabs[name] = { rev: meta.live, blob: versionPath('prefabs', name, meta.live) };
+  }
+
+  const sortedRoutes = sortManifestRoutes(routes);
+  const generation = contentBlobDigest(JSON.stringify({ config, icon, routes: sortedRoutes, prefabs, roots }));
+  const manifest: ISiteManifest = {
+    version: 1,
+    revision: 1,
+    generation,
+    config,
+    icon,
+    routes: sortedRoutes,
+    gone: [],
+    prefabs,
+    roots,
+  };
+  const body = JSON.stringify(manifest);
+  const etag = `"${generation.slice(0, 16)}"`;
+  return { body, etag };
+}
+
 /**
  * A single object of the `content` store: GET/PUT/DELETE with the revision policy. One shared
  * implementation for TWO URL surfaces — the legacy content channel `/__mosetta__/content/<rel>`
  * and the S3 entry `/__mosetta_s3__/content/<rel>`.
  */
 export async function contentObject(request: Request, rel: string, env: IContentEnv): Promise<Response> {
+  if (rel === MANIFEST_PATH) {
+    if (request.method === 'PUT' || request.method === 'DELETE') return json({ derived: rel });
+    if (request.method !== 'GET') return text(405, 'method not allowed');
+    const { body, etag } = await synthesizeManifest(env);
+    if (request.headers.get('if-none-match') === etag) {
+      return new Response(null, { status: 304, headers: { ...CORS, ETag: etag, 'Cache-Control': 'no-cache' } });
+    }
+    return new Response(body, { headers: { ...JSON_HEADERS, ETag: etag, 'Cache-Control': 'no-cache' } });
+  }
+
   // the app's runtime config is a REGULAR object of the content store; its source is read-only
   // (the app root): the coder edits it in the repository, not the editor
   if (rel === 'config.json') {
@@ -267,6 +378,10 @@ export async function listContentKeys(env: IContentEnv, prefix: string): Promise
       const key = `${PUBLISHED_PREFIX}${bare}`;
       if (key.startsWith(prefix)) out.push({ Key: key, Size: 0, ETag: `"${key}"` });
     }
+  }
+  if (MANIFEST_PATH.startsWith(prefix)) {
+    const { body, etag } = await synthesizeManifest(env);
+    out.push({ Key: MANIFEST_PATH, Size: new TextEncoder().encode(body).byteLength, ETag: etag });
   }
   if (env.APP && 'config.json'.startsWith(prefix)) {
     const res = await env.APP.fetch('http://app/config.json');

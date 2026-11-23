@@ -23,9 +23,17 @@ import { draftSourceOf, overlayOf, overridesOf } from '../previewOverride';
 import type { IPreviewOverride } from '../previewOverride';
 import { tileHostsOf, StoreConnectors, publicBaseOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
-import { CONFIG_PATH, GENERATION_PATH, ICON_PATH, iconDataPath } from '@mosetta/content/paths';
-import { siteIconPictureOf, siteIconPointerOf } from '@mosetta/content/siteIcon';
+import { iconDataPath } from '@mosetta/content/paths';
+import { EMPTY_SITE_MANIFEST, MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
+import type { ISiteManifest } from '@mosetta/content/manifest';
+import { siteIconPictureOf } from '@mosetta/content/siteIcon';
 import type { ISiteIconPointer } from '@mosetta/content/siteIcon';
+
+/** the project's ignored query parameters as declared in its manifest (absent → defaults) */
+export function ignoredQueryOfManifest(manifest: ISiteManifest | null): readonly string[] {
+  const list = manifest?.config.ignoredQueryParams;
+  return ignoredQueryOf(list !== undefined ? { cache: { ignoreQuery: list } } : null);
+}
 
 
 /** how long a site's icon is believed where the store keeps no generation marker */
@@ -45,17 +53,11 @@ export class SiteKnowledge {
   // the generation as last asked, and when — reused within `epochTtlMs` (0: asked every request)
   private lastEpoch: { at: number; epoch: string } | null = null;
 
-  // the content generation marker's ETag as last seen, per selector (see blueprintGenerationFor)
-  private readonly generations = new Map<string, string>();
+  // the site's atomic manifest as last seen, per selector (ETag / generation + parsed manifest)
+  private readonly manifests = new Map<string, { readonly etag: string | null; readonly generation: string | null; readonly at: number; readonly manifest: ISiteManifest }>();
 
   /** the public catalog parsed, per selector, for the code epoch it was read at */
   private readonly siteTileDescriptors = new Map<string, { epoch: string; snap: IFactoryTileDescriptor }>();
-
-  /** the project's roots, per selector, for the content generation they were read at */
-  private readonly siteManifests = new Map<string, { generation: string; roots: IBlueprintManifest }>();
-
-  /** the query parameters the project's pages do not see (its content config), per generation */
-  private readonly siteIgnoredQuery = new Map<string, { generation: string; ignored: readonly string[] }>();
 
   /**
    * The blocks a page draft takes from drafts of the site's palettes (ADR-0076) — of the draft a
@@ -147,94 +149,105 @@ export class SiteKnowledge {
   }
 
   /**
-   * The project's roots, kept for the content generation they were read at (none known — read
-   * anew). A store that FAILED is not "nothing published": the roots read before serve, nothing is
-   * kept; with none read before — null (the request is answered 503, the next one reads again).
+   * Reads the site's atomic `manifest.json` once per request (conditionally when `useConditional`
+   * is true). `304` reuses the cached manifest; `404` answers an empty site; a store failure
+   * (5xx / network error / malformed JSON) serves the previously cached manifest if one exists or
+   * `null` (so the caller returns 503 rather than caching a failure as truth).
    */
-  async blueprintManifestFor(manager: StoreConnectors, selector: string, generation: string | null): Promise<IBlueprintManifest | null> {
-    const kept = this.siteManifests.get(selector);
-    if (generation && kept && kept.generation === generation) return kept.roots;
-    const get = manager.pick('content', 'get');
-    const list = manager.pick('content', 'list');
-    if (!get || !list) return { v: 1, pages: {}, prefabs: {} };
-    let roots: IBlueprintManifest;
+  async siteManifestFor(
+    manager: StoreConnectors,
+    selector: string,
+    useConditional: boolean,
+    now = Date.now(),
+  ): Promise<{ readonly generation: string | null; readonly manifest: ISiteManifest | null }> {
+    const kept = this.manifests.get(selector);
+    const cget = useConditional ? manager.pick('content', 'conditionalGet') : null;
+    const get = cget ? null : manager.pick('content', 'get');
+    if (!cget && !get) return { generation: null, manifest: EMPTY_SITE_MANIFEST };
+    let res: Response;
     try {
-      roots = await blueprintManifestOf({ get: (key) => get.get(key), list: (prefix) => list.list(prefix) });
-    } catch (e) {
-      if (!(e instanceof BlueprintManifestUnreadable)) throw e;
-      console.warn(`[mosetta factory gate] blueprint manifest unreadable (${e.message}) — ${kept ? 'the previous ones serve' : 'nothing to serve from'}`);
-      return kept?.roots ?? null;
+      res = cget ? await cget.conditionalGet(MANIFEST_PATH, kept?.etag ?? null) : await get!.get(MANIFEST_PATH);
+    } catch {
+      return { generation: null, manifest: kept?.manifest ?? null };
     }
-    if (generation) {
-      this.siteManifests.set(selector, { generation, roots });
-      if (this.siteManifests.size > 8) this.siteManifests.delete(this.siteManifests.keys().next().value!);
+    if (res.status === 304 && kept) {
+      await res.body?.cancel();
+      return { generation: kept.generation, manifest: kept.manifest };
     }
-    return roots;
+    if (res.status === 404) {
+      await res.body?.cancel();
+      if (useConditional) this.manifests.delete(selector);
+      return { generation: null, manifest: EMPTY_SITE_MANIFEST };
+    }
+    if (!res.ok) {
+      await res.body?.cancel();
+      console.warn(`[mosetta factory gate] manifest unreadable (${MANIFEST_PATH}: ${res.status}) — ${kept ? 'the previous one serves' : 'nothing to serve from'}`);
+      return { generation: null, manifest: kept?.manifest ?? null };
+    }
+    const etag = res.headers.get('ETag');
+    let raw: unknown;
+    try {
+      raw = await res.json();
+    } catch {
+      console.warn(`[mosetta factory gate] manifest unreadable (malformed json) — ${kept ? 'the previous one serves' : 'nothing to serve from'}`);
+      return { generation: null, manifest: kept?.manifest ?? null };
+    }
+    const parsed = parseSiteManifest(raw);
+    if (!parsed) {
+      console.warn(`[mosetta factory gate] manifest unreadable (invalid schema) — ${kept ? 'the previous one serves' : 'nothing to serve from'}`);
+      return { generation: null, manifest: kept?.manifest ?? null };
+    }
+    const generation = useConditional ? (etag ?? (parsed.generation || null)) : null;
+    if (generation !== null) {
+      this.manifests.set(selector, { etag, generation, at: now, manifest: parsed });
+      if (this.manifests.size > 8) this.manifests.delete(this.manifests.keys().next().value!);
+    }
+    return { generation, manifest: parsed };
   }
 
   /**
-   * The query parameters the project's pages do not see — its content config (`config.json`),
-   * read once per content generation (none known — read anew). Unreadable → the defaults.
+   * The project's roots from `manifest.json`, kept for the content generation they were read at.
+   * A store that FAILED serves the previous roots if available, else `null` (503).
    */
-  async ignoredQueryFor(manager: StoreConnectors, selector: string, generation: string | null): Promise<readonly string[]> {
-    const kept = this.siteIgnoredQuery.get(selector);
-    if (generation && kept && kept.generation === generation) return kept.ignored;
-    let config: unknown = null;
-    let unreadable = false;
+  async blueprintManifestFor(manager: StoreConnectors, selector: string, generation: string | null): Promise<IBlueprintManifest | null> {
+    const kept = this.manifests.get(selector);
+    if (generation && kept && kept.generation === generation) return kept.manifest.roots;
     const get = manager.pick('content', 'get');
+    if (!get) return { v: 1, pages: {}, prefabs: {} };
     try {
-      const res = get ? await get.get(CONFIG_PATH) : null;
-      if (res?.ok) {
-        config = await res.json();
-      } else {
-        await res?.body?.cancel();
-        unreadable = res !== null && res.status !== 404;
-      }
-    } catch {
-      unreadable = true;
+      return await blueprintManifestOf({ get: (key) => get.get(key) });
+    } catch (e) {
+      if (!(e instanceof BlueprintManifestUnreadable)) throw e;
+      console.warn(`[mosetta factory gate] blueprint manifest unreadable (${e.message}) — ${kept ? 'the previous ones serve' : 'nothing to serve from'}`);
+      return kept?.manifest.roots ?? null;
     }
-    // a store that failed: the list read before (or the defaults), and nothing kept
-    if (unreadable) return kept?.ignored ?? ignoredQueryOf(null);
-    const ignored = ignoredQueryOf(config);
-    if (generation) {
-      this.siteIgnoredQuery.set(selector, { generation, ignored });
-      if (this.siteIgnoredQuery.size > 8) this.siteIgnoredQuery.delete(this.siteIgnoredQuery.keys().next().value!);
-    }
-    return ignored;
   }
 
-  // the site's own icon as its content says it, per selector: for the generation it was read at —
-  // or, where the store keeps no generation marker, for a short while
-  private readonly siteIcons = new Map<string, { generation: string | null; at: number; icon: ISiteIconPointer | null }>();
+  /**
+   * The query parameters the project's pages do not see — from `manifest.json` config, read once
+   * per content generation. Unreadable → the defaults.
+   */
+  async ignoredQueryFor(manager: StoreConnectors, selector: string, generation: string | null): Promise<readonly string[]> {
+    const kept = this.manifests.get(selector);
+    if (generation && kept && kept.generation === generation) return ignoredQueryOfManifest(kept.manifest);
+    const { manifest } = await this.siteManifestFor(manager, selector, false);
+    return ignoredQueryOfManifest(manifest);
+  }
 
   // the icons' pictures, by site and tag — a tag names its picture for good
   private readonly iconPictures = new Map<string, { type: string; body: string | Uint8Array }>();
 
   /**
-   * The site's own icon (`icon.json` of its content — siteIcon.ts): which picture its pages wear.
-   * Read once per content generation; no generation known — once in ICON_TTL_MS. Null — the site
-   * has none of its own. An unreadable store: the one read before, else none.
+   * The site's own icon from `manifest.json`: which picture its pages wear.
+   * Read once per content generation; no generation known — once in ICON_TTL_MS.
    */
   async siteIconFor(manager: StoreConnectors, selector: string, generation: string | null, now = Date.now()): Promise<ISiteIconPointer | null> {
-    const kept = this.siteIcons.get(selector);
-    if (kept && (generation ? kept.generation === generation : kept.generation === null && now - kept.at < ICON_TTL_MS)) return kept.icon;
-    const get = manager.pick('content', 'get');
-    if (!get) return null;
-    let icon: ISiteIconPointer | null = null;
-    try {
-      const res = await get.get(ICON_PATH);
-      if (res.ok) {
-        icon = siteIconPointerOf(await res.json().catch(() => null));
-      } else {
-        await res.body?.cancel();
-        if (res.status !== 404) return kept?.icon ?? null;
-      }
-    } catch {
-      return kept?.icon ?? null;
+    const kept = this.manifests.get(selector);
+    if (kept && (generation ? kept.generation === generation : kept.generation === null && now - kept.at < ICON_TTL_MS)) {
+      return kept.manifest.icon;
     }
-    this.siteIcons.set(selector, { generation, at: now, icon });
-    if (this.siteIcons.size > 8) this.siteIcons.delete(this.siteIcons.keys().next().value!);
-    return icon;
+    const { manifest } = await this.siteManifestFor(manager, selector, false, now);
+    return manifest?.icon ?? null;
   }
 
   /** the picture of a site's icon, by its tag — null: the site keeps none under it */
@@ -276,24 +289,11 @@ export class SiteKnowledge {
   }
 
   /**
-   * The content's GENERATION MARKER (`generation.json`, rewritten by every publish and deletion),
-   * conditionally: its ETag, or null when the store keeps none (dev) or cannot be read — then no
-   * answer is kept or reused.
+   * The content's generation tag from a conditional GET of `manifest.json`: its ETag (or
+   * `manifest.generation`), or null when the store keeps none or cannot be read.
    */
   async blueprintGenerationFor(manager: StoreConnectors, selector: string): Promise<string | null> {
-    const handle = manager.pick('content', 'conditionalGet');
-    if (!handle) return null;
-    const known = this.generations.get(selector) ?? null;
-    try {
-      const res = await handle.conditionalGet(GENERATION_PATH, known);
-      const tag = res.status === 304 && known ? known : res.ok ? res.headers.get('ETag') : null;
-      await res.body?.cancel();
-      if (tag) this.generations.set(selector, tag);
-      else this.generations.delete(selector);
-      return tag;
-    } catch {
-      return null;
-    }
+    return (await this.siteManifestFor(manager, selector, true)).generation;
   }
 
   /**

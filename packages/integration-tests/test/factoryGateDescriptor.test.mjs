@@ -59,7 +59,7 @@ describe('the factory gate lays lines from the private tile host descriptor', ()
   beforeAll(async () => {
     const bundled = await esbuild.build({
       entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'FactoryGate.ts')],
-      bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'silent',
+      bundle: true, format: 'esm', platform: 'neutral', mainFields: ['module', 'main'], target: 'es2022', write: false, logLevel: 'silent',
     });
     ({ FactoryGate } = await importCode(bundled.outputFiles[0].text));
 

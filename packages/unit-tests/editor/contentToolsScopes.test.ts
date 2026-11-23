@@ -135,10 +135,10 @@ describe('the embedded assistant\'s scope contract', () => {
     expect(await backend.ownership.lookup(projectId, 'prefabs', 'prefabs/deniedPrefab')).toBeNull();
     expect(await call('toolCreatePage', { scopeId: blog, name: 'about', route: '/about', root: ROOT })).toMatchObject({ ok: true, scopeId: blog });
     expect(await call('toolCreatePrefab', { scopeId: blog, name: 'contact', children: [] })).toMatchObject({ ok: true, scopeId: blog });
-    expect(backend.stored('pages/about/page.json')).toMatchObject({ scopeId: blog, accessVersion: 1 });
-    expect(backend.stored('prefabs/contact/prefab.json')).toMatchObject({ scopeId: blog, accessVersion: 1 });
-    expect(await backend.ownership.lookup(projectId, 'pages', 'pages/about')).toMatchObject({ scopeId: blog, state: 'live', activeOperationId: null });
-    expect(await backend.ownership.lookup(projectId, 'prefabs', 'prefabs/contact')).toMatchObject({ scopeId: blog, state: 'live', activeOperationId: null });
+    expect((await backend.manifests.readEntity(projectId, 'pages', 'about'))?.meta).toMatchObject({ scopeId: blog, accessVersion: 1 });
+    expect((await backend.manifests.readEntity(projectId, 'prefabs', 'contact'))?.meta).toMatchObject({ scopeId: blog, accessVersion: 1 });
+    expect(await backend.ownership.lookup(projectId, 'pages', 'pages/about')).toMatchObject({ scopeId: blog, state: 'live' });
+    expect(await backend.ownership.lookup(projectId, 'prefabs', 'prefabs/contact')).toMatchObject({ scopeId: blog, state: 'live' });
     expect(backend.commands).toHaveLength(4);
     expect(outbound).not.toHaveBeenCalled();
   });

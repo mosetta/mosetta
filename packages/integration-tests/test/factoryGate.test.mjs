@@ -39,6 +39,7 @@ const state = {
   icon: null, // the site's own icon: { pointer, pictures: { <tag>: picture } }; null → 404 → none of its own
   fail: {}, // path → how many next reads answer 503 (a store that fails)
   hits: {}, // path → reads served
+  manifestFullReads: 0, // full 200 reads of manifest.json (not 304)
   helloIntegrity: null, // the catalog's integrity of the hello block; null — none named
   helloCode: "export default 'hello';", // what the store serves as the hello block
   granted: null, // what an action wrote into a store granted to actions only
@@ -142,19 +143,43 @@ describe('the factory gate', () => {
   beforeAll(async () => {
     const bundled = await esbuild.build({
       entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'FactoryGate.ts')],
-      bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'silent',
+      bundle: true, format: 'esm', platform: 'neutral', mainFields: ['module', 'main'], target: 'es2022', write: false, logLevel: 'silent',
     });
     ({ FactoryGate } = await importCode(bundled.outputFiles[0].text));
 
     server = http.createServer((req, res) => {
       const url = new URL(req.url, 'http://x');
       const p = url.pathname;
+      const S3 = '/__mosetta_s3__/content/';
       state.hits[p] = (state.hits[p] ?? 0) + 1;
-      if (state.fail[p] > 0 && !req.headers['if-none-match']) {
+      if (state.fail[p] > 0 && (p === `${S3}manifest.json` || !req.headers['if-none-match'])) {
         state.fail[p] -= 1;
         return res.writeHead(503).end('the store is down');
       }
-      const S3 = '/__mosetta_s3__/content/';
+      if (p === `${S3}manifest.json`) {
+        if (!state.roots) return res.writeHead(404).end('NoSuchKey');
+        const etag = state.generation ? `"g-${state.generation}"` : null;
+        if (etag && req.headers['if-none-match'] === etag) return res.writeHead(304, { ETag: etag }).end();
+        state.manifestFullReads += 1;
+        const cfg = state.config ?? {};
+        const manifestConfig = {
+          ...(cfg.languages !== undefined ? { languages: cfg.languages } : {}),
+          ...(cfg.namespace !== undefined ? { namespace: cfg.namespace } : {}),
+          ...(Array.isArray(cfg.cache?.ignoreQuery) ? { ignoredQueryParams: cfg.cache.ignoreQuery } : {}),
+        };
+        const manifest = {
+          version: 1,
+          revision: 1,
+          generation: state.generation ?? '',
+          config: manifestConfig,
+          icon: state.icon?.pointer ?? null,
+          routes: [],
+          gone: [],
+          prefabs: {},
+          roots: state.roots,
+        };
+        return res.writeHead(200, { 'content-type': 'application/json', ...(etag ? { ETag: etag } : {}) }).end(JSON.stringify(manifest));
+      }
       if (p === `${S3}roots.json`) {
         if (!state.roots) return res.writeHead(404).end('NoSuchKey');
         return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(state.roots));
@@ -498,15 +523,13 @@ describe('the factory gate', () => {
     expect(await (await call('/learn')).json(), 'the next request finds it from the start').toEqual({ composed: true, extra: 'extra-code', replayed: false });
   });
 
-  it('roots missing from the store are derived from the live site; nothing published is a 404, a preview takes its draft\'s engine', async () => {
+  it('missing or empty manifest means nothing published (404), while a preview takes its draft\'s engine', async () => {
     state.roots = null;
-    state.published = [`${encodeURIComponent('/')}~home~1`];
-    state.docs = { 'pages/home/versions/1.json': { reference: MAIN, ssr: true, children: [{ id: 'h', reference: HELLO, children: [] }] } };
-    state.metas = { 'pages/home/page.json': { live: 1, versions: { 1: 'published' } } };
-    expect(await (await call('/derived')).text(), 'the set from the live revisions').toBe(`echo:${MAIN_ENGINE}:live:none:hello:/derived:`);
-    // a roots file that names no page is read again from the live site: nothing published there either
+    const missing = await call('/');
+    expect(missing.status).toBe(404);
+    expect(await missing.text()).toMatch(/nothing is published/);
+    expect(await (await call('/p?previewToken=home.draft-one1')).text(), 'the draft\'s own root names the engine when manifest is absent').toMatch(new RegExp(`^echo:${MAIN_ENGINE}:preview:`));
     state.roots = { v: 1, pages: {}, prefabs: {} };
-    state.published = [];
     const nothing = await call('/');
     expect(nothing.status).toBe(404);
     expect(await nothing.text()).toMatch(/nothing is published/);
@@ -600,18 +623,19 @@ describe('the factory gate', () => {
     // its own: an SVG kept in its content, served as it is — made safe again on the way out
     state.icon = { pointer: { tag: '0123456789ab', type: 'image/svg+xml' }, pictures: { '0123456789ab': { type: 'image/svg+xml', svg: SVG }, 'ffffffffffff': { type: 'image/png', base64: Buffer.from([137, 80, 78, 71]).toString('base64') } } };
     state.generation = 'i2';
-    state.hits[ICON] = 0;
+    state.manifestFullReads = 0;
     const named = await hit('/favicon.ico?i=0123456789ab', { headers: { 'x-mosetta-site-icon': 'https://cdn.example/icons/host.png' } });
     expect([named.status, named.headers.get('content-type'), await named.text()], 'its own, not the host\'s default').toEqual([200, 'image/svg+xml', SVG]);
     expect(named.headers.get('cache-control'), 'an address that names the picture may be kept — within what a browser may keep of a host').toBe('public, max-age=172800, immutable');
     expect(named.headers.get('content-security-policy')).toContain("default-src 'none'");
+    const afterFirst = state.manifestFullReads;
     const plain = await hit('/favicon.ico');
     expect([plain.status, plain.headers.get('cache-control'), await plain.text()], 'asked by a browser on its own').toEqual([200, 'public, max-age=3600', SVG]);
     expect((await hit('/favicon.ico', { method: 'HEAD' })).headers.get('content-type')).toBe('image/svg+xml');
     await (await hit('/page')).text();
     await (await hit('/page')).text();
     await settle();
-    expect(state.hits[ICON], 'which icon the site has: read once a generation').toBe(1);
+    expect(state.manifestFullReads, 'manifest (with icon) not re-read in full within the same generation').toBe(afterFirst);
     const underI2 = [...store.keys()].filter((k) => k.includes('%22g-i2%22'));
     expect(underI2, 'the page kept under the icon it was rendered with').toHaveLength(1);
     expect(before).toBe(1);
@@ -700,16 +724,16 @@ describe('the factory gate', () => {
     const fresh = new FactoryGate(fakeLoader(), origin);
     const hit = (w, p) => w.fetch(new Request(`http://render:3000${p}`));
     try {
-      // the roots fail with nothing read before: a 503 for this request, and nothing kept
-      state.fail['/__mosetta_s3__/content/roots.json'] = 1;
+      // the manifest fails with nothing read before: a 503 for this request, and nothing kept
+      state.fail['/__mosetta_s3__/content/manifest.json'] = 1;
       expect((await hit(fresh, '/r1')).status).toBe(503);
       expect(await (await hit(fresh, '/r2')).text(), 'the next request reads again').toMatch(/^echo:.*:hello:\/r2:$/);
-      // roots read for one generation, then the store fails under the next: the previous ones serve
+      // manifest read for one generation, then the store fails under the next: the previous one serves
       const kept = new FactoryGate(fakeLoader(), origin, undefined, null, edgeCache());
       state.generation = 'rf1';
       expect((await hit(kept, '/r3')).status).toBe(200);
       state.generation = 'rf2';
-      state.fail['/__mosetta_s3__/content/roots.json'] = 1;
+      state.fail['/__mosetta_s3__/content/manifest.json'] = 1;
       expect((await hit(kept, '/r4')).status, 'the previous roots serve').toBe(200);
       // the catalog fails under a new code epoch: the previous snapshot serves, nothing is kept
       state.generation = null;

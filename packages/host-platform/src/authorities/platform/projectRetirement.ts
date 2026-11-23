@@ -1,13 +1,12 @@
 import { CurrentIdentity, GrantCeilings, IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import { AccessPolicy } from '@mosetta/identity/authorization';
 import type { IAccessProof } from '@mosetta/identity';
-import { SqlIdentitySessions, SqlProjectRetirements, SqlRegistry } from '@mosetta/tenancy';
+import { SqlIdentitySessions, SqlProjectRetirements, SqlRegistry, SqlResourceReconciler } from '@mosetta/tenancy';
 import type { IProjectRecord, IProjectRetirementReceipt, IProjectRetirementRecord, IResourceAuthorityCheck } from '@mosetta/tenancy';
 import type { IRootSourceAdmission, IRootSourcePolicyPort } from '../../bridges/sourcePolicyPort';
 import { ProjectPermissionCatalogues } from '../../permissions/projectPermissions';
 import { rootResourceRuntime } from '../resourceRuntime';
 import type { IRootResourceRuntimeConfig } from '../resourceRuntime';
-import { ContentMutationReconciler, contentReconcilerStoreOpener } from '../content/contentReconciler';
 import { logTelemetry } from '../../platform/telemetry';
 import { PlatformActor } from './platformActor';
 import { PlatformControlFailure } from './platformControl';
@@ -57,13 +56,9 @@ export class RootProjectRetirement {
     logTelemetry('warn', 'project.retirement.busy', { projectId: project.id, ready: project.ready, ...(reasons ?? {}) });
   }
 
-  private async reconcileStale(projectId: string): Promise<number> {
+  private async abandonStaleCreations(projectId: string): Promise<number> {
     try {
-      const reconciler = new ContentMutationReconciler({
-        database: this.config.database,
-        openStore: contentReconcilerStoreOpener(this.config.database, this.config.providers, this.config.fetch),
-      });
-      return (await this.#actor.io(() => reconciler.reconcile({ projectId }))).reconciled;
+      return await this.#actor.io(() => new SqlResourceReconciler(this.config.database).abandonStaleCreations({ projectId }));
     } catch {
       return 0;
     }
@@ -84,7 +79,7 @@ export class RootProjectRetirement {
       throw new PlatformControlFailure('BUSY');
     }
     if (await this.#actor.io(() => this.#store.busy(project.id))) {
-      const healed = await this.reconcileStale(project.id);
+      const healed = await this.abandonStaleCreations(project.id);
       if (healed === 0 || await this.#actor.io(() => this.#store.busy(project.id))) {
         await this.logBusy(project);
         throw new PlatformControlFailure('BUSY');

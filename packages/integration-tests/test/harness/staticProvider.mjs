@@ -6,15 +6,52 @@ import esbuild from 'esbuild';
 import { fileURLToPath } from 'node:url';
 import { startDevBuilder } from '../../../cli/src/devBuilder.mjs';
 
-// revision rules and key grammar come from the PACKAGE (one source per repo), not duplicated here;
-// node does not import TS directly — bundle on the fly, like the rest of the tests
-const policySrc = path.resolve(fileURLToPath(import.meta.url), '..', '..', '..', '..', 'content', 'src', 'policy.ts');
+// revision rules, key grammar and manifest helpers come from `@mosetta/content` (one source per repo),
+// not duplicated here; node does not import TS directly — bundle on the fly, like the rest of the tests
+const contentSrcDir = path.resolve(fileURLToPath(import.meta.url), '..', '..', '..', '..', 'content', 'src');
 const bundled = await esbuild.build({
-  entryPoints: [policySrc], bundle: true, format: 'esm', platform: 'neutral',
-  target: 'es2022', write: false, logLevel: 'silent',
+  stdin: {
+    contents: [
+      `export { publishedKeysFrom, statusOf, IMMUTABLE } from './policy';`,
+      `export { parseGoneKey, versionPath } from './paths';`,
+      `export { contentBlobDigest, MANIFEST_PATH, sortManifestRoutes } from './manifest';`,
+      `export { EMPTY_ROOTS, parseRoots, rootsEntryOf, withRootsEntry } from './roots';`,
+      `export { parseLanguages } from './i18n';`,
+      `export { ignoredQueryOf } from './queryPolicy';`,
+      `export { projectNamespaceOf } from './units';`,
+      `export { endpointSpecOf } from './endpoints';`,
+      `export { siteIconPointerOf } from './siteIcon';`,
+    ].join('\n'),
+    resolveDir: contentSrcDir,
+    loader: 'ts',
+  },
+  bundle: true,
+  format: 'esm',
+  platform: 'neutral',
+  mainFields: ['module', 'main'],
+  target: 'es2022',
+  write: false,
+  logLevel: 'silent',
 });
-const { publishedKeysFrom, statusOf, IMMUTABLE } = await import(
-  `data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
+const {
+  publishedKeysFrom,
+  statusOf,
+  IMMUTABLE,
+  parseGoneKey,
+  versionPath,
+  contentBlobDigest,
+  MANIFEST_PATH,
+  sortManifestRoutes,
+  EMPTY_ROOTS,
+  parseRoots,
+  rootsEntryOf,
+  withRootsEntry,
+  parseLanguages,
+  ignoredQueryOf,
+  projectNamespaceOf,
+  endpointSpecOf,
+  siteIconPointerOf,
+} = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
 
 /**
  * Provider FOR TESTS: build a fixture and serve its artifacts over URLs.
@@ -28,11 +65,11 @@ const { publishedKeysFrom, statusOf, IMMUTABLE } = await import(
  * `staticServer.mjs` is a need of the TESTS, not the product, so it lives in the tests package.
  *
  * It can do exactly what a CDN + read-only content store can: zone bytes by URL (ETag, sourcemap
- * pairing), legacy published endpoints and the S3 form of the content store (publication markers
- * via listing, documents by source keys, config.json — this is how the runner and the projected
- * router strategy read content). WRITES and revision rules are deliberately NOT implemented:
- * that surface has one real implementation — the worker's content channel (`devContent.ts`) —
- * and tests that need it start the real dev (`startDev`), not a stand-in.
+ * pairing), legacy published endpoints and the S3 form of the content store (synthesized
+ * `manifest.json`, documents by source keys, config.json — this is how the runner and site line
+ * read content). WRITES and revision rules are deliberately NOT implemented: that surface has one
+ * real implementation — the worker's content channel (`devContent.ts`) — and tests that need it
+ * start the real dev (`startDev`), not a stand-in.
  */
 
 const CTYPES = {
@@ -69,8 +106,8 @@ export async function startStaticProvider({ root, port, contentRoot, fileSystem,
   const builder = await startDevBuilder({ root, quiet: true, fileSystem, engine, frameworkDir, onRebuild });
   const sourceRoot = contentRoot || root;
 
-  // READS of the content zone: published pages and the runtime config. Writes and revision
-  // rules do NOT move here — that is the real worker content channel's job.
+  // READS of the content zone: published pages, prefabs, synthesized manifest.json and runtime
+  // config. Writes and revision rules do NOT move here — that is the real worker content channel's job.
   const readJson = (file) => {
     try {
       return JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -78,19 +115,96 @@ export async function startStaticProvider({ root, port, contentRoot, fileSystem,
       return null;
     }
   };
-  const pageEntities = () => {
-    const dir = path.join(sourceRoot, 'pages');
+  const collectionEntities = (collection, metaFile) => {
+    const dir = path.join(sourceRoot, collection);
     if (!fs.existsSync(dir)) return [];
     return fs.readdirSync(dir, { withFileTypes: true })
       .filter((e) => e.isDirectory())
       .map((e) => {
-        const meta = readJson(path.join(dir, e.name, 'page.json'));
+        const meta = readJson(path.join(dir, e.name, metaFile));
         const doc = meta && typeof meta.live === 'number'
           ? readJson(path.join(dir, e.name, 'versions', `${meta.live}.json`))
           : null;
         return { name: e.name, meta, doc };
       });
   };
+  const pageEntities = () => collectionEntities('pages', 'page.json');
+  const prefabEntities = () => collectionEntities('prefabs', 'prefab.json');
+
+  const synthesizeManifest = () => {
+    const rawConfig = readJson(path.join(root, 'config.json')) ?? readJson(path.join(sourceRoot, 'config.json'));
+    const langs = rawConfig && rawConfig.languages !== undefined ? parseLanguages(rawConfig).languages : undefined;
+    const namespace = projectNamespaceOf(rawConfig);
+    const rawCache = rawConfig && typeof rawConfig === 'object' ? rawConfig.cache : null;
+    const ignoredQueryParams = Array.isArray(rawCache?.ignoreQuery) ? ignoredQueryOf(rawConfig) : undefined;
+    const config = {
+      ...(langs !== undefined ? { languages: langs } : {}),
+      ...(namespace !== null ? { namespace } : {}),
+      ...(ignoredQueryParams !== undefined ? { ignoredQueryParams } : {}),
+    };
+
+    const rawIcon = readJson(path.join(sourceRoot, 'icon.json'));
+    const icon = rawIcon ? siteIconPointerOf(rawIcon) : null;
+
+    let derivedRoots = EMPTY_ROOTS;
+    const routes = [];
+    for (const { name, meta, doc } of pageEntities()) {
+      if (!meta || typeof meta.live !== 'number' || !doc) continue;
+      if (meta.versions && statusOf(meta, meta.live) !== 'published') continue;
+      derivedRoots = withRootsEntry(derivedRoots, 'pages', name, rootsEntryOf('pages', doc));
+      if (typeof doc.pattern === 'string' && doc.pattern.startsWith('/')) {
+        const spec = endpointSpecOf(doc);
+        routes.push({
+          pattern: doc.pattern,
+          name,
+          rev: meta.live,
+          blob: versionPath('pages', name, meta.live),
+          ...(spec ? { endpoint: spec.kind } : {}),
+        });
+      }
+    }
+
+    const prefabs = {};
+    for (const { name, meta, doc } of prefabEntities()) {
+      if (!meta || typeof meta.live !== 'number' || !doc) continue;
+      if (meta.versions && statusOf(meta, meta.live) !== 'published') continue;
+      derivedRoots = withRootsEntry(derivedRoots, 'prefabs', name, rootsEntryOf('prefabs', doc));
+      prefabs[name] = { rev: meta.live, blob: versionPath('prefabs', name, meta.live) };
+    }
+
+    const gone = [];
+    const goneDir = path.join(sourceRoot, 'pages', 'gone');
+    if (fs.existsSync(goneDir)) {
+      for (const entry of fs.readdirSync(goneDir, { withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const pattern = parseGoneKey(entry.name);
+        if (pattern) gone.push(pattern);
+      }
+    }
+
+    const storedRootsRaw = readJson(path.join(sourceRoot, 'roots.json'));
+    const storedRoots = storedRootsRaw ? parseRoots(storedRootsRaw) : null;
+    const roots = storedRoots && Object.keys(storedRoots.pages).length ? storedRoots : derivedRoots;
+
+    const sortedRoutes = sortManifestRoutes(routes);
+    const sortedGone = [...new Set(gone)].sort();
+    const generation = contentBlobDigest(JSON.stringify({ config, icon, routes: sortedRoutes, gone: sortedGone, prefabs, roots }));
+    const manifest = {
+      version: 1,
+      revision: 1,
+      generation,
+      config,
+      icon,
+      routes: sortedRoutes,
+      gone: sortedGone,
+      prefabs,
+      roots,
+    };
+    const body = JSON.stringify(manifest);
+    const etag = `"${generation.slice(0, 16)}"`;
+    return { body, etag };
+  };
+
   const etags = new WeakMap();
   const etagOf = (key, bytes) => {
     const state = builder.getState();
@@ -109,9 +223,8 @@ export async function startStaticProvider({ root, port, contentRoot, fileSystem,
     const send = (code, headers, body) => { res.writeHead(code, { ...CORS, ...headers }); res.end(body); };
     if (req.method === 'OPTIONS') return send(204, {}, '');
 
-    // S3 form of the content store: the runner reads config.json; the projected router strategy
-    // reads publication markers via listing and documents (including preview drafts) by source
-    // keys. Writes and revision rules still do NOT move here.
+    // S3 form of the content store: synthesized manifest.json, documents (including preview drafts)
+    // by source keys, prefabs, icons, and config.json. Writes and revision rules still do NOT move here.
     if (p.startsWith('/__mosetta_s3__/content/')) {
       const rest = p.slice('/__mosetta_s3__/content/'.length);
       const query = new URL(req.url, 'http://localhost').searchParams;
@@ -121,22 +234,38 @@ export async function startStaticProvider({ root, port, contentRoot, fileSystem,
           .map((bare) => `pages/published/${bare}`)
           .filter((key) => key.startsWith(prefix))
           .map((key) => ({ Key: key, Size: 0, ETag: `"${key}"` }));
+        if (MANIFEST_PATH.startsWith(prefix)) {
+          const { body, etag } = synthesizeManifest();
+          contents.unshift({ Key: MANIFEST_PATH, Size: Buffer.byteLength(body), ETag: etag });
+        }
         return send(200, { 'Content-Type': CTYPES['.json'] },
           JSON.stringify({ Name: 'content', Prefix: prefix, IsTruncated: false, Contents: contents }));
+      }
+      if (rest === MANIFEST_PATH) {
+        const { body, etag } = synthesizeManifest();
+        if (req.headers['if-none-match'] === etag) {
+          return send(304, { ETag: etag, 'Cache-Control': 'no-cache' }, '');
+        }
+        return send(200, { 'Content-Type': CTYPES['.json'], ETag: etag, 'Cache-Control': 'no-cache' }, body);
       }
       if (rest === 'config.json') {
         const cfg = readJson(path.join(root, 'config.json'));
         return cfg ? send(200, { 'Content-Type': CTYPES['.json'] }, JSON.stringify(cfg)) : send(404, { 'Content-Type': 'text/plain' }, 'no app config');
       }
-      const version = /^pages\/([a-z][A-Za-z0-9]*)\/versions\/([1-9][0-9]*)\.json$/.exec(rest);
+      const iconData = /^icons\/([A-Za-z0-9_-]{1,128})\.json$/.exec(rest);
+      if (iconData) {
+        const pic = readJson(path.join(sourceRoot, 'icons', `${iconData[1]}.json`));
+        return pic ? send(200, { 'Content-Type': CTYPES['.json'] }, JSON.stringify(pic)) : send(404, { 'Content-Type': 'text/plain' }, 'NoSuchKey');
+      }
+      const version = /^(pages|prefabs)\/([a-z][A-Za-z0-9]*)\/versions\/([1-9][0-9]*)\.json$/.exec(rest);
       if (version) {
-        const doc = readJson(path.join(sourceRoot, 'pages', version[1], 'versions', `${version[2]}.json`));
+        const doc = readJson(path.join(sourceRoot, version[1], version[2], 'versions', `${version[3]}.json`));
         return doc ? send(200, { 'Content-Type': CTYPES['.json'] }, JSON.stringify(doc)) : send(404, { 'Content-Type': 'text/plain' }, 'NoSuchKey');
       }
-      // a page's record (its live revision) and its drafts, by their source keys
-      const own = /^pages\/([a-z][A-Za-z0-9]*)\/(page\.json|drafts\/[a-z0-9][a-z0-9-]{5,63}\.json)$/.exec(rest);
+      // an entity's record (its live revision) and its drafts, by their source keys
+      const own = /^(pages|prefabs)\/([a-z][A-Za-z0-9]*)\/(page\.json|prefab\.json|drafts\/[a-z0-9][a-z0-9-]{5,63}\.json)$/.exec(rest);
       if (own) {
-        const doc = readJson(path.join(sourceRoot, 'pages', own[1], ...own[2].split('/')));
+        const doc = readJson(path.join(sourceRoot, own[1], own[2], ...own[3].split('/')));
         return doc ? send(200, { 'Content-Type': CTYPES['.json'] }, JSON.stringify(doc)) : send(404, { 'Content-Type': 'text/plain' }, 'NoSuchKey');
       }
       return send(404, { 'Content-Type': 'text/plain' }, 'NoSuchKey');

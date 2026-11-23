@@ -1,6 +1,6 @@
 import { CurrentIdentity, IdentityError } from '@mosetta/identity';
 import type { IProjectMutationAccess } from '@mosetta/identity';
-import { SqlIdentitySessions, SqlResourceReadGuard } from '@mosetta/tenancy';
+import { SqlContentManifest, SqlIdentitySessions, SqlResourceReadGuard } from '@mosetta/tenancy';
 import { tileHostOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { IResourceReadInvocationProps } from '../bridges/internalProps';
@@ -134,7 +134,7 @@ async function resourceReadWithinWindow(config: IRootResourceRuntimeConfig, prop
   const authority = await FixedCredentialStoreReadAuthority.resume(props.projectId, props.originalPass, config.verifier, current, primary, resolved.fresh, new CurrentIdentity(sessions, sessions));
   const provider = resolved.providers.find((one) => one.store === 'content' && tileHostOf(one) === input.providerKey);
   if (!provider) throw new IdentityError('FORBIDDEN');
-  const capability = new ResourceStoreCapability({ provider, mode: 'read' }, authority, primary, fetchImpl);
+  const capability = new ResourceStoreCapability({ provider, mode: 'read' }, authority, primary, fetchImpl, new SqlContentManifest(config.database));
   if (path === '/get') {
     if (typeof input.key !== 'string' || input.etag !== null && typeof input.etag !== 'string') throw new IdentityError('INVALID_REQUEST');
     return capability.conditionalGet(input.key, input.etag);

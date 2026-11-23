@@ -12,6 +12,7 @@ import { ACTION_ROUTE_PREFIX, actionLineInstruction, CACHE_KEY_PARAM, pageCaller
 // the header a host names a project's disconnected distributions in (ADR-0059) — read per request
 export { DISABLED_DISTRIBUTIONS_HEADER } from './siteComposition';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
+import type { ISiteManifest } from '@mosetta/content/manifest';
 import { BLOCK_GIVEN_HEADER, BLOCK_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, encodeBlock, encodeEndpoint, ENDPOINT_HEADER, IDENTITY_HEADER, parseBlock, serverActionRoute, SERVICE_CALL_HEADER, SITE_HEADER, parseEndpoint } from '@mosetta/server-action/core';
 import type { IBlock } from '@mosetta/server-action/core';
 import { actionCallOf, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf, servicesOffered } from './siteEndpoints';
@@ -33,7 +34,7 @@ import { ARTIFACT_LRU, BLOCK_WORD_MAX, CACHEABLE_ID_RE, CACHE_STORE_CONTROL, EMP
 import type { IGrants, TDatabaseGrant, TRequestStoreGrant, TSecretsGrant } from './factory/shared';
 export { CACHEABLE_ID_RE } from './factory/shared';
 export type { TDatabaseGrant, TRequestStoreGrant, TSecretsGrant, TStoreView } from './factory/shared';
-import { SiteKnowledge } from './factory/siteKnowledge';
+import { ignoredQueryOfManifest, SiteKnowledge } from './factory/siteKnowledge';
 import { LineRunner } from './factory/lineRunner';
 
 /** what every browser asks a site for, and what its pages link to as their icon */
@@ -64,6 +65,8 @@ interface ISiteAsked {
   /** the code's epoch, the content's generation (null: none known — nothing is kept) */
   readonly epoch: string;
   readonly generation: string | null;
+  /** the site's atomic manifest read once for this request (undefined when skipped; null when store failed) */
+  readonly manifest?: ISiteManifest | null;
 }
 
 /** STAGE 2's answer: where the request goes */
@@ -218,7 +221,9 @@ export class FactoryGate {
     const { pathname } = new URL(request.url);
     let asked = request;
     if (!pathname.startsWith(ACTION_ROUTE_PREFIX)) {
-      const own = await timing.measure('icon', () => this.knowledge.siteIconFor(site.manager, site.selector, site.generation));
+      const own = site.manifest !== undefined
+        ? (site.manifest?.icon ?? null)
+        : await timing.measure('icon', () => this.knowledge.siteIconFor(site.manager, site.selector, site.generation));
       if (pathname === FAVICON_PATH && (request.method === 'GET' || request.method === 'HEAD')) return this.favicon(request, site, own);
       if (own) {
         const headers = new Headers(request.headers);
@@ -321,16 +326,21 @@ export class FactoryGate {
     if (!this.loader) return text(501, 'mosetta factory gate: no Worker Loader binding (LOADER)');
 
     // freshness epoch: dev probes the provider's version counter (bumps on every rebuild);
-    // no probe (prod S3) → a 30s time bucket as the TTL. Beside it, where answers are kept (an
-    // edge cache), the content's generation — what a kept answer of the live site is valid for
+    // no probe (prod S3) → a 30s time bucket as the TTL. Beside it, one read of `manifest.json`
+    // yields the content generation, icon pointer, query policy, endpoints and roots together
     const selector = withSlash(origin);
-    const [epoch, generation] = await Promise.all([
+    const action = new URL(request.url).pathname.startsWith(ACTION_ROUTE_PREFIX);
+    const needManifest = !action || this.mosaicCache !== null;
+    const [epoch, content] = await Promise.all([
       timing.measure('epoch', () => this.knowledge.tileGenerationFor(manager, ownSources)),
-      this.mosaicCache ? timing.measure('generation', () => this.knowledge.blueprintGenerationFor(manager, selector)) : Promise.resolve(null),
+      needManifest
+        ? timing.measure('generation', () => this.knowledge.siteManifestFor(manager, selector, this.mosaicCache !== null))
+        : Promise.resolve({ generation: null, manifest: undefined }),
     ]);
+    const generation = this.mosaicCache ? content.generation : null;
     // which versions answered — what to compare with the store when an answer looks stale
     timing.add('versions', 0, `code=${shortTag(epoch)} content=${generation ? shortTag(generation) : 'none'}`);
-    return { selector, registry, manager, resolver, override, tab, epoch, generation };
+    return { selector, registry, manager, resolver, override, tab, epoch, generation, manifest: content.manifest };
   }
 
   /**
@@ -345,7 +355,10 @@ export class FactoryGate {
     const action = asked.pathname.startsWith(ACTION_ROUTE_PREFIX);
     // a page's address as the site renders it and the edge keeps it: the parameters the project
     // ignores taken off, the rest in one order — one page, one render, one kept copy
-    const url = action ? asked : normalizedSiteUrl(asked, await this.knowledge.ignoredQueryFor(manager, selector, generation));
+    const ignored = site.manifest !== undefined
+      ? ignoredQueryOfManifest(site.manifest)
+      : await this.knowledge.ignoredQueryFor(manager, selector, generation);
+    const url = action ? asked : normalizedSiteUrl(asked, ignored);
     const preview = url.searchParams.has('previewToken');
     const address = `${this.scope}|${selector}:${epoch}:${preview ? 'preview' : 'live'}:${url.pathname}`;
     // the distributions this project disconnected — the platform's Worker says, per request
@@ -365,8 +378,12 @@ export class FactoryGate {
     }
     // read once for both: an address is looked for in them, the site is composed from them (undefined
     // — not read here; null — the store failed, and is not asked twice in one request)
-    const written = !action && !preview ? await this.knowledge.blueprintManifestFor(manager, selector, generation) : undefined;
-    const matched = written ? matchEndpoint(written, url) : null;
+    const written = !action
+      ? (site.manifest !== undefined
+        ? (site.manifest ? site.manifest.roots : null)
+        : (!preview ? await this.knowledge.blueprintManifestFor(manager, selector, generation) : undefined))
+      : undefined;
+    const matched = !preview && written ? matchEndpoint(written, url) : null;
     if (matched) {
       // an ADDRESS of the site: the handler it points at answers the request whole — the editor's own
       // modules at their latest, the site's as published
@@ -476,7 +493,7 @@ export class FactoryGate {
       if (!isEngineId(next)) return text(502, `mosetta factory gate: bad engine hand-over (${next})`);
       this.engines.set(address, next);
       if (this.engines.size > ARTIFACT_LRU * 8) this.engines.delete(this.engines.keys().next().value!);
-      const handed = await this.siteFor(manager, selector, epoch, generation, registry, preview, next, url, disabledDistributionsOf(request.headers), override, tab?.key ?? null);
+      const handed = await this.siteFor(manager, selector, epoch, generation, registry, preview, next, url, disabledDistributionsOf(request.headers), override, tab?.key ?? null, site.manifest !== undefined ? (site.manifest ? site.manifest.roots : null) : undefined);
       if (handed instanceof Response) return handed;
       iso = handed;
       engine = next;

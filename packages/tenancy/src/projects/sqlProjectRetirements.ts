@@ -7,10 +7,6 @@ import { SERVICE_TECHNICAL_PENDING_GUARD } from '../projectIo/sqlServiceTechnica
 import type { IProjectRetirementIntent, IProjectRetirementRecord, TProjectRetirementResult } from './retirementModel';
 
 export interface IProjectRetirementBusyReasons {
-  readonly ownership: boolean;
-  readonly mutations: boolean;
-  readonly execution: boolean;
-  readonly initializations: boolean;
   readonly creations: boolean;
   readonly projectIo: boolean;
   readonly catalogues: boolean;
@@ -20,10 +16,6 @@ export interface IProjectRetirementBusyReasons {
 /** A status change also invalidates every project consuming this project's palette. */
 const affected = '(SELECT p.id UNION SELECT a.project_id FROM palette_attachments a JOIN tile_palettes own ON own.brand=a.brand WHERE own.project_id=p.id)';
 export const PROJECT_RETIREMENT_IDLE_GUARD = `
- AND NOT EXISTS(SELECT 1 FROM resource_ownership r WHERE r.project_id IN ${affected} AND r.active_operation_id IS NOT NULL)
- AND NOT EXISTS(SELECT 1 FROM resource_mutations m WHERE m.project_id IN ${affected} AND m.state IN ('reserved','uncertain'))
- AND NOT EXISTS(SELECT 1 FROM resource_execution e JOIN resource_mutations m ON m.operation_id=e.operation_id WHERE m.project_id IN ${affected} AND e.state IN ('owned','uncertain'))
- AND NOT EXISTS(SELECT 1 FROM resource_initializations x WHERE x.project_id IN ${affected} AND x.state='pending')
  AND NOT EXISTS(SELECT 1 FROM project_creations creation WHERE creation.state<>'completed' AND (creation.project_id IN ${affected} OR creation.template_project_id IN ${affected}))
  AND NOT EXISTS(SELECT 1 FROM projects candidate WHERE candidate.id IN ${affected} AND NOT(1=1 ${PROJECT_IO_PENDING_GUARD.replaceAll('p.id', 'candidate.id')} ${SERVICE_TECHNICAL_PENDING_GUARD.replaceAll('p.id', 'candidate.id')}))`;
 
@@ -46,10 +38,6 @@ export class SqlProjectRetirements {
   /** Diagnostic breakdown of which idle-guard clauses currently block retirement (booleans only). */
   async busyReasons(projectId: string): Promise<IProjectRetirementBusyReasons | null> {
     const row = await this.database.prepare(`SELECT
- EXISTS(SELECT 1 FROM resource_ownership r WHERE r.project_id IN ${affected} AND r.active_operation_id IS NOT NULL) AS ownership,
- EXISTS(SELECT 1 FROM resource_mutations m WHERE m.project_id IN ${affected} AND m.state IN ('reserved','uncertain')) AS mutations,
- EXISTS(SELECT 1 FROM resource_execution e JOIN resource_mutations m ON m.operation_id=e.operation_id WHERE m.project_id IN ${affected} AND e.state IN ('owned','uncertain')) AS execution,
- EXISTS(SELECT 1 FROM resource_initializations x WHERE x.project_id IN ${affected} AND x.state='pending') AS initializations,
  EXISTS(SELECT 1 FROM project_creations creation WHERE creation.state<>'completed' AND (creation.project_id IN ${affected} OR creation.template_project_id IN ${affected})) AS creations,
  EXISTS(SELECT 1 FROM project_io_operations io WHERE io.project_id IN ${affected} AND io.state<>'completed') AS projectIo,
  EXISTS(SELECT 1 FROM projects candidate WHERE candidate.id IN ${affected} AND NOT(1=1 ${RESOURCE_CATALOGUE_TRANSITION_GUARD.replaceAll('p.id', 'candidate.id')})) AS catalogues,
@@ -57,10 +45,6 @@ export class SqlProjectRetirements {
 FROM projects p WHERE p.id=?`).bind(projectId).first<Record<keyof IProjectRetirementBusyReasons, number>>();
     if (!row) return null;
     return {
-      ownership: row.ownership === 1,
-      mutations: row.mutations === 1,
-      execution: row.execution === 1,
-      initializations: row.initializations === 1,
       creations: row.creations === 1,
       projectIo: row.projectIo === 1,
       catalogues: row.catalogues === 1,

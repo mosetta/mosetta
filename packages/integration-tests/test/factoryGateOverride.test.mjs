@@ -70,7 +70,7 @@ describe('a look with draft blocks', () => {
   beforeAll(async () => {
     const bundled = await esbuild.build({
       entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'FactoryGate.ts')],
-      bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'silent',
+      bundle: true, format: 'esm', platform: 'neutral', mainFields: ['module', 'main'], target: 'es2022', write: false, logLevel: 'silent',
     });
     const { FactoryGate } = await importCode(bundled.outputFiles[0].text);
     const json = (res, value, etag) => res.writeHead(200, { 'content-type': 'application/json', ...(etag ? { ETag: etag } : {}) }).end(JSON.stringify(value));
@@ -102,7 +102,9 @@ describe('a look with draft blocks', () => {
     };
     server = http.createServer((req, res) => {
       const p = new URL(req.url, 'http://x').pathname;
-      if (p === '/__mosetta_s3__/content/roots.json') return json(res, ROOTS);
+      if (p === '/__mosetta_s3__/content/manifest.json') {
+        return json(res, { version: 1, revision: 1, generation: 'g1', config: {}, icon: null, routes: [], gone: [], prefabs: {}, roots: ROOTS });
+      }
       const file = files[p];
       if (file === undefined) return res.writeHead(404).end('nope');
       if (typeof file === 'string') return res.writeHead(200).end(file);

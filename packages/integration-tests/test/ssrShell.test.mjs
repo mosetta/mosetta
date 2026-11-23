@@ -220,16 +220,24 @@ describe('shell as a degenerate ssr module', () => {
     // a sitemap names the pages the server renders
     const HOME = { id: 'home', reference: '_ns_renderfx_t_component_n_main_v_0_0_1', pattern: '/', ssr: true, meta: { date: '2026-10-01' }, children: [] };
     const SIDE = { id: 'side', reference: '_ns_other_t_component_n_root_v_1', pattern: '/side', children: [] };
-    const docs = { 'pages/home/versions/1.json': HOME, 'pages/side/versions/1.json': SIDE };
-    const keys = [`pages/published/${encodeURIComponent('/')}~home~1`, `pages/published/${encodeURIComponent('/side')}~side~1`, `pages/gone/${encodeURIComponent('/old/post')}`];
+    const manifest = {
+      version: 1,
+      revision: 1,
+      generation: 'g1',
+      config: {},
+      icon: null,
+      routes: [
+        { pattern: '/', name: 'home', rev: 1, blob: 'pages/home/versions/1.json' },
+        { pattern: '/side', name: 'side', rev: 1, blob: 'pages/side/versions/1.json' },
+      ],
+      gone: ['/old/post'],
+      prefabs: {},
+      roots: { v: 1, pages: {}, prefabs: {} },
+    };
+    const docs = { 'manifest.json': manifest, 'pages/home/versions/1.json': HOME, 'pages/side/versions/1.json': SIDE };
     const store = http.createServer((req, res) => {
       const url = new URL(req.url, 'http://x');
       const key = url.pathname.replace(/^\/content\//, '');
-      if (url.searchParams.has('prefix')) {
-        const prefix = url.searchParams.get('prefix') ?? '';
-        const Contents = keys.filter((k) => k.startsWith(prefix)).map((Key) => ({ Key, Size: 0, ETag: `"${Key}"` }));
-        return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ Name: 'content', Prefix: prefix, IsTruncated: false, Contents }));
-      }
       if (docs[key]) return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(docs[key]));
       res.writeHead(404).end('NoSuchKey');
     });
@@ -270,18 +278,24 @@ describe('shell as a degenerate ssr module', () => {
     const { default: isolate } = await importCode(`${dflt.jsCode}\n// a fresh isolate`);
     const page = (rev, title) => ({ id: 'home', reference: '_ns_renderfx_t_component_n_main_v_0_0_1', pattern: '/', meta: { title }, children: [] });
     const docs = { 'pages/home/versions/1.json': page(1, 'first-version'), 'pages/home/versions/2.json': page(2, 'second-version') };
-    let keys = [`pages/published/${encodeURIComponent('/')}~home~1`];
+    let liveRev = 1;
+    const currentManifest = () => ({
+      version: 1,
+      revision: liveRev,
+      generation: `g${liveRev}`,
+      config: {},
+      icon: null,
+      routes: [{ pattern: '/', name: 'home', rev: liveRev, blob: `pages/home/versions/${liveRev}.json` }],
+      gone: [],
+      prefabs: {},
+      roots: { v: 1, pages: {}, prefabs: {} },
+    });
     const asked = [];
     const store = http.createServer((req, res) => {
       const url = new URL(req.url, 'http://x');
       const key = url.pathname.replace(/^\/content\//, '');
-      if (url.searchParams.has('prefix')) {
-        const prefix = url.searchParams.get('prefix') ?? '';
-        asked.push(`list ${prefix}`);
-        const Contents = keys.filter((k) => k.startsWith(prefix)).map((Key) => ({ Key, Size: 0, ETag: `"${Key}"` }));
-        return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ Name: 'content', Prefix: prefix, IsTruncated: false, Contents }));
-      }
       asked.push(key);
+      if (key === 'manifest.json') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(currentManifest()));
       if (docs[key]) return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(docs[key]));
       res.writeHead(404).end('NoSuchKey');
     });
@@ -296,13 +310,12 @@ describe('shell as a degenerate ssr module', () => {
     const home = async (generation) => (await isolate.fetch(new Request('http://render:3000/', { headers: { 'x-mosetta-content-generation': generation } }), env)).text();
     try {
       expect(await home('"g1"')).toContain('first-version');
-      keys = [`pages/published/${encodeURIComponent('/')}~home~2`]; // published again
+      liveRev = 2; // published again
       asked.length = 0;
       expect(await home('"g1"'), 'the same generation: what was read').toContain('first-version');
       expect(asked, 'nothing asked of the store').toEqual([]);
       expect(await home('"g2"'), 'another generation: read anew').toContain('second-version');
-      expect(asked, 'the new route table and the new revision').toEqual(expect.arrayContaining(['list pages/published/', 'pages/home/versions/2.json']));
-      expect(asked.some((a) => a.includes('generation.json')), 'the marker is the runner\'s to read').toBe(false);
+      expect(asked, 'the new manifest and the new revision').toEqual(['manifest.json', 'pages/home/versions/2.json']);
     } finally {
       store.close();
     }

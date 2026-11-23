@@ -27,7 +27,7 @@ export class SqlResourceReadGuard {
 WHERE r.project_id = json_extract(i.intent, '$.projectId') AND r.resource_id = json_extract(i.intent, '$.resourceId')
  AND r.kind = json_extract(i.intent, '$.kind') AND r.lookup_key = json_extract(i.intent, '$.lookupKey')
  AND r.incarnation = json_extract(i.intent, '$.incarnation') AND r.access_version = json_extract(i.intent, '$.accessVersion')
- AND r.scope_id = json_extract(i.intent, '$.scopeId') AND r.state = 'live' AND r.active_operation_id IS NULL
+ AND r.scope_id = json_extract(i.intent, '$.scopeId') AND r.state = 'live'
 ${RESOURCE_CURRENT_GUARD}${RESOURCE_FAMILY_GUARD}`).bind(JSON.stringify(authority), JSON.stringify(ownership), '', JSON.stringify(check.proof)).first<{ allowed: number }>();
     return result?.allowed === 1;
   }

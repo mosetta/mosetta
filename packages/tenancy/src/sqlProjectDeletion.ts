@@ -42,13 +42,13 @@ ${RESOURCE_CURRENT_GUARD}${RESOURCE_FAMILY_GUARD}
  AND NOT EXISTS (SELECT 1 FROM project_journal a WHERE a.project_id = p.id)
  AND NOT EXISTS (SELECT 1 FROM project_invitations invitation WHERE invitation.project_id = p.id)
  AND NOT EXISTS (SELECT 1 FROM resource_ownership r WHERE r.project_id = p.id)
- AND NOT EXISTS (SELECT 1 FROM resource_mutations m WHERE m.project_id = p.id)
+ AND NOT EXISTS (SELECT 1 FROM project_content_heads h WHERE h.project_id = p.id)
+ AND NOT EXISTS (SELECT 1 FROM project_content_entities e WHERE e.project_id = p.id)
+ AND NOT EXISTS (SELECT 1 FROM project_content_gone g WHERE g.project_id = p.id)
  AND NOT EXISTS (SELECT 1 FROM media_upload_tickets m WHERE m.project_id = p.id)
- AND NOT EXISTS (SELECT 1 FROM media_upload_publications m JOIN media_upload_tickets t ON t.ticket_digest = m.ticket_digest WHERE t.project_id = p.id)
  AND NOT EXISTS (SELECT 1 FROM media_saved_resources m WHERE m.project_id = p.id)
  AND NOT EXISTS (SELECT 1 FROM media_resource_publications m WHERE m.project_id = p.id)
  AND NOT EXISTS (SELECT 1 FROM media_preview_leases m WHERE m.project_id = p.id)
- AND NOT EXISTS (SELECT 1 FROM media_resource_completions m JOIN media_upload_tickets t ON t.ticket_digest = m.ticket_digest WHERE t.project_id = p.id)
  AND (${PROJECT_DELETION_SCHEMA_SQL}) = ?
  AND (SELECT json_group_array(name) FROM (SELECT name FROM _mosetta_migrations ORDER BY name)) = ?`)
         .bind(JSON.stringify(check), JSON.stringify({ projectId }), crypto.randomUUID(), JSON.stringify(check.proof), this.trustedSchema,

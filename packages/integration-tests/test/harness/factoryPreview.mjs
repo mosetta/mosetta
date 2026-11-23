@@ -9,7 +9,7 @@ const api = () => bundled ??= esbuild.build({
     export { StoreCapabilityCore } from './packages/stores/src/stores';
     export { parsePreviewToken, previewDocPath } from './packages/server/src/previewToken';`,
   resolveDir: root, sourcefile: 'factory-preview-fixture.ts', loader: 'ts' },
-  bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'silent',
+  bundle: true, format: 'esm', platform: 'neutral', mainFields: ['module', 'main'], target: 'es2022', write: false, logLevel: 'silent',
 }).then(result => import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64')));
 
 export async function factoryStoreGrant(onGrant) {

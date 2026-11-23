@@ -133,7 +133,7 @@ export class SqlProjectCreations {
       AND EXISTS(SELECT 1 FROM project_creations c JOIN projects p ON p.id=c.project_id JOIN project_resource_catalogues s ON s.project_id=p.id JOIN project_access_versions v ON v.project_id=p.id
       WHERE c.id=? AND c.nonce=? AND c.state='${state}' AND p.status='active' AND p.ready=${ready} AND p.namespace=? AND p.storage_prefix=? AND p.storage_bucket IS ?
       AND s.source_key=? AND s.source_generation=2 AND v.revision=1
-      AND EXISTS(SELECT 1 FROM grants g WHERE g.project_id=p.id AND g.user_id=c.person_id AND g.role_id='owner'))${resource ? ' AND EXISTS(SELECT 1 FROM resource_ownership r WHERE r.project_id=? AND r.resource_id=? AND r.incarnation=? AND r.access_version=? AND r.kind=? AND r.lookup_key=? AND r.scope_id=\'common\' AND r.state=\'live\' AND r.active_operation_id IS NULL)' : ''}`,
+      AND EXISTS(SELECT 1 FROM grants g WHERE g.project_id=p.id AND g.user_id=c.person_id AND g.role_id='owner'))${resource ? ' AND EXISTS(SELECT 1 FROM resource_ownership r WHERE r.project_id=? AND r.resource_id=? AND r.incarnation=? AND r.access_version=? AND r.kind=? AND r.lookup_key=? AND r.scope_id=\'common\' AND r.state=\'live\')' : ''}`,
     values: [...platformInteractiveValues(context.actor), ...templateSourceValues(context.intent.template), context.intent.id, context.nonce, p.namespace, p.storage.prefix, p.storage.bucket, context.intent.sourceKey, ...(resource ? [p.id, resource.resourceId, resource.incarnation, resource.accessVersion, resource.kind, resource.lookupKey] : [])] };
   }
 

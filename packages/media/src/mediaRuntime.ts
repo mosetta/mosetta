@@ -1,6 +1,7 @@
 import { CurrentIdentity, CurrentProjectAccess, IdentityContinuations, IdentityError } from '@mosetta/identity';
 import type { AccessPassVerifier } from '@mosetta/identity';
 import {
+  SqlContentManifest,
   SqlIdentitySessions,
   SqlMediaStorageBindings,
   SqlProjectResourceCatalogues,
@@ -15,13 +16,12 @@ import type {
   IResourceOwnership,
   ISqlDatabase,
 } from '@mosetta/tenancy';
+import { StoreCapabilityCore } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { IPreviewTarget } from '@mosetta/server/previewToken';
 import type { IRootSourceAdmission, IRootSourcePolicyPort } from '@mosetta/host-platform/bridges';
 import type { ProjectPermissionCatalogues } from '@mosetta/host-platform/permissions';
 import {
-  ContentMutationReconciler,
-  contentReconcilerStoreOpener,
   FixedCredentialResourceAuthority,
   FixedCredentialStoreReadAuthority,
   MaterializedProjectAuthorization,
@@ -30,11 +30,11 @@ import {
 import { RootMediaResources } from './mediaResources';
 import { RootMediaController } from './mediaController';
 import { MediaPreviewGrants } from './mediaPreviewGrants';
-import type { IMediaExecutionIo, IMediaStorageBinding } from './storageModel';
+import type { IMediaStorageBinding } from './storageModel';
 
 export interface IMediaBackendOpen {
   readonly storage: IMediaStorageBinding;
-  readonly readPreview: (target: IPreviewTarget, ownership: IResourceOwnership, io: IMediaExecutionIo) => Promise<unknown>;
+  readonly readPreview?: (target: IPreviewTarget, ownership: IResourceOwnership) => Promise<unknown>;
 }
 
 /** Provider-agnostic storage port implemented by Cloudflare R2, S3/MinIO, or local storage adapters. */
@@ -99,21 +99,48 @@ export function portableRootMediaController(
     const authority = originalPass
       ? new FixedCredentialResourceAuthority(originalPass, verify(), current, ({ ownership }) => ({ permission: 'content.read', scopeId: ownership.scopeId! }), sourcePolicy).authority
       : null;
-    const reconciler = new ContentMutationReconciler({
-      database: config.database,
-      openStore: contentReconcilerStoreOpener(config.database, config.providers),
-    });
+    const projectProviders = config.providers(source.project);
+    const readPreview = async (target: IPreviewTarget, ownership: IResourceOwnership): Promise<unknown> => {
+      const manifests = new SqlContentManifest(config.database);
+      const entity = await manifests.readEntityById(projectId, ownership.resourceId);
+      if (entity) {
+        if (entity.deleted || entity.ownership.state !== 'live'
+          || entity.ownership.incarnation !== ownership.incarnation
+          || entity.ownership.accessVersion !== ownership.accessVersion
+          || entity.kind !== target.kind || entity.name !== target.page) {
+          throw new IdentityError('FORBIDDEN');
+        }
+        const blobKey = target.rev !== undefined
+          ? entity.versions.find((version) => version.rev === target.rev)?.blobKey ?? null
+          : entity.drafts.find((draft) => draft.draftId === target.draftId)?.blobKey ?? null;
+        if (!blobKey) throw new IdentityError('FORBIDDEN');
+        const contentProvider = projectProviders.find((one) => one.store === 'content');
+        if (!contentProvider) throw new IdentityError('IDENTITY_UNAVAILABLE');
+        const store = new StoreCapabilityCore({ provider: contentProvider, mode: 'read' }, fetch.bind(globalThis));
+        const res = await store.get(blobKey);
+        if (!res.ok) {
+          await res.body?.cancel();
+          throw new IdentityError('FORBIDDEN');
+        }
+        const document = await res.json() as unknown;
+        if (!document || typeof document !== 'object' || Array.isArray(document)) {
+          throw new IdentityError('FORBIDDEN');
+        }
+        return document;
+      }
+      if (!opened.readPreview) throw new IdentityError('FORBIDDEN');
+      return opened.readPreview(target, ownership);
+    };
     return new RootMediaResources({
       database: config.database,
       projectId,
       storage: opened.storage,
       authority,
       continuations: new IdentityContinuations(new CurrentIdentity(sessions, sessions), current),
-      reconcileStale: async () => (await reconciler.reconcile({ projectId })).reconciled,
       reads: originalPass ? () => FixedCredentialStoreReadAuthority.bind(projectId, originalPass, verify(), current, readPrimary, new CurrentIdentity(sessions, sessions)) : undefined,
       preview: {
         grants: new MediaPreviewGrants(config.database, projectId, config.previewKey, { sourceKey: source.sourceKey, sourceGeneration: source.sourceGeneration }),
-        read: opened.readPreview,
+        read: readPreview,
       },
     });
   });

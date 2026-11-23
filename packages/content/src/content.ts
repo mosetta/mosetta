@@ -3,6 +3,7 @@
 // the revision state-machine repository. Web-API clean: safe to import from an isolate, node, or the browser.
 export * from './model';
 export * from './paths';
+export * from './manifest';
 export * from './schemas';
 export * from './transport';
 export * from './repository';

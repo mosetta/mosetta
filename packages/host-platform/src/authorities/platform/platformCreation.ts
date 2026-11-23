@@ -1,6 +1,7 @@
 import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import {
   MAX_PUBLISHED_BYTES,
+  contentBlobOf,
   createProjectMemorySchemas,
   endpointIssues,
   endpointSpecOf,
@@ -11,9 +12,9 @@ import {
   referenceIssues,
   unitOf,
 } from '@mosetta/content';
-import type { ContentSchemas, IContentMeta, IModuleDescriptor, IPageDoc, IPrefabDoc } from '@mosetta/content';
-import { GENERATION_PATH, PUBLISHED_PREFIX, metaPath, publishedKey, versionPath } from '@mosetta/content/paths';
-import { EMPTY_ROOTS, ROOTS_PATH, rootsEntryOf, withRootsEntry } from '@mosetta/content/roots';
+import type { ContentSchemas, IModuleDescriptor, IPageDoc, IPrefabDoc } from '@mosetta/content';
+import { MANIFEST_PATH } from '@mosetta/content/manifest';
+import { rootsEntryOf } from '@mosetta/content/roots';
 import { mergeTileHosts } from '@mosetta/core';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
 import { serverSchemaBuilder } from '@mosetta/server-action/server';
@@ -21,21 +22,21 @@ import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import { StoreConnectors, tileHostsOf } from '@mosetta/stores';
 import type { IStoreCapability, IStoreConnector } from '@mosetta/stores';
 import {
+  SqlContentManifest,
   SqlPersonalTaskSeeds,
   SqlProjectCreations,
   SqlProjectTemplateSources,
-  SqlResourceOwnership,
   projectPrefix,
   subdomainIssue,
 } from '@mosetta/tenancy';
 import type {
+  IContentSeedEntity,
   IPerson,
   IProjectCreationReceipt,
   IProjectMediaStorageBinding,
   IProjectRecord,
   IProjectTemplateEntry,
   IResourceCatalogueSource,
-  IResourceSeed,
   ISqlDatabase,
   ISqlStatement,
 } from '@mosetta/tenancy';
@@ -49,7 +50,11 @@ import { readProjectTemplate, remapTemplateDocument } from './platformTemplate';
 
 const BOOTSTRAP_PUT_CONCURRENCY = 8;
 
-async function putWave(store: IStoreCapability, items: readonly { readonly key: string; readonly body: string }[], concurrency = BOOTSTRAP_PUT_CONCURRENCY): Promise<void> {
+async function putBlobWave(
+  store: IStoreCapability,
+  items: readonly { readonly key: string; readonly bytes: Uint8Array }[],
+  concurrency = BOOTSTRAP_PUT_CONCURRENCY,
+): Promise<void> {
   if (!items.length) return;
   let cursor = 0;
   let failed = false;
@@ -57,16 +62,23 @@ async function putWave(store: IStoreCapability, items: readonly { readonly key: 
     while (!failed && cursor < items.length) {
       const item = items[cursor++];
       try {
-        const response = await store.put(item.key, item.body, { contentType: 'application/json; charset=utf-8', ifNoneMatch: '*' });
+        const response = await store.put(item.key, item.bytes, {
+          contentType: 'application/json; charset=utf-8',
+          cacheControl: 'public, max-age=31536000, immutable',
+          ifNoneMatch: '*',
+        });
         await response.arrayBuffer();
-        if (!response.ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
+        if (!response.ok && response.status !== 412) throw new IdentityError('IDENTITY_UNAVAILABLE');
       } catch (error) {
         failed = true;
         throw error;
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+  const outcomes = await Promise.allSettled(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+  for (const outcome of outcomes) {
+    if (outcome.status === 'rejected') throw outcome.reason;
+  }
 }
 
 export interface IRootProjectInitializationPlan {
@@ -259,10 +271,8 @@ export class PortableRootProjectCreation {
       const compiledSchemas = blockSchemas(descriptors);
       const templatePrefabs = new Set(snapshot.entities.filter((entity) => entity.kind === 'prefabs').map((entity) => entity.name));
       const seenPatterns = new Set<string>();
-      const seeds: IResourceSeed[] = [];
-      const prefabWrites: { readonly key: string; readonly body: string }[] = [];
-      const pageWrites: { readonly key: string; readonly body: string }[] = [];
-      let roots = EMPTY_ROOTS;
+      const seedEntities: IContentSeedEntity[] = [];
+      const blobs = new Map<string, Uint8Array>();
       const forbiddenDocKeys = ['scopeId', 'accessVersion', 'locked', 'live', 'versions'];
       for (const entity of snapshot.entities) {
         phase = `validate:${entity.kind}/${entity.name}`;
@@ -276,8 +286,8 @@ export class PortableRootProjectCreation {
           throw new IdentityError('IDENTITY_UNAVAILABLE');
         }
         const published = publishedFormOf(JSON.parse(JSON.stringify(valid.data)) as object);
-        const publishedBody = JSON.stringify(published);
-        if (new TextEncoder().encode(publishedBody).length > MAX_PUBLISHED_BYTES) {
+        const blob = contentBlobOf(published);
+        if (blob.bytes.byteLength > MAX_PUBLISHED_BYTES) {
           console.error('RootProjectCreation entity exceeds MAX_PUBLISHED_BYTES', phase);
           throw new IdentityError('IDENTITY_UNAVAILABLE');
         }
@@ -320,52 +330,53 @@ export class PortableRootProjectCreation {
         }
         const type = entity.type ?? (entity.kind === 'prefabs' ? 'unit' : undefined);
         const endpoint = entity.kind === 'pages' ? endpointSpecOf(published)?.kind : undefined;
-        const meta: IContentMeta = {
-          scopeId: 'common',
-          accessVersion: 1,
-          live: 1,
-          versions: { 1: 'published' },
-          ...(type ? { type } : {}),
-          ...(endpoint ? { endpoint } : {}),
-          ...(entity.locked ? { locked: true } : {}),
-        };
-        seeds.push({
-          projectId: project.id,
+        blobs.set(blob.key, blob.bytes);
+        seedEntities.push({
           resourceId: crypto.randomUUID(),
           incarnation: crypto.randomUUID(),
-          kind: entity.kind,
-          lookupKey: `${entity.kind}/${entity.name}`,
           scopeId: 'common',
-          accessVersion: 1,
+          kind: entity.kind,
+          name: entity.name,
+          liveRev: 1,
+          nextRev: 2,
+          locked: Boolean(entity.locked),
+          type: type ?? null,
+          endpoint: endpoint ?? null,
+          versions: [{
+            rev: 1,
+            status: 'published',
+            blobKey: blob.key,
+            blobSha256: blob.sha256,
+            pattern: typeof pattern === 'string' ? pattern : null,
+            rootsEntry: rootsEntryOf(entity.kind, published),
+          }],
         });
-        const targetWrites = entity.kind === 'prefabs' ? prefabWrites : pageWrites;
-        targetWrites.push(
-          { key: versionPath(entity.kind, entity.name, 1), body: publishedBody },
-          { key: metaPath(entity.kind, entity.name), body: JSON.stringify(meta) },
-        );
-        if (entity.kind === 'pages' && typeof pattern === 'string') {
-          targetWrites.push({ key: `${PUBLISHED_PREFIX}${publishedKey({ pattern, name: entity.name, rev: 1 })}`, body: '{}' });
-        }
-        roots = withRootsEntry(roots, entity.kind, entity.name, rootsEntryOf(entity.kind, published));
       }
       const store = contentStoreBinding(source, this.runtime.providers, readFetch).open((_request, _init, operation) => operation());
-      phase = 'config-put';
-      await step('config-put', async () => {
-        const configured = await store.put('config.json', JSON.stringify({ namespace: project.namespace }), { contentType: 'application/json', ifNoneMatch: '*' });
-        await configured.arrayBuffer();
-        if (!configured.ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      });
+      phase = 'bootstrap-blobs';
+      await step('bootstrap-blobs', () => putBlobWave(store, [...blobs.entries()].map(([key, bytes]) => ({ key, bytes }))));
       phase = 'bootstrap-content';
       await step('bootstrap-content', async () => {
-        // Brand-new ready=0 project is invisible to external traffic and editors: seed ownership in 1 SQL batch and write final artifacts in parallel waves.
-        await new SqlResourceOwnership(database).seedInitial(project.id, seeds);
-        await putWave(store, prefabWrites);
-        await putWave(store, pageWrites);
-        await putWave(store, [
-          { key: ROOTS_PATH, body: JSON.stringify(roots) },
-          { key: GENERATION_PATH, body: JSON.stringify({ at: new Date().toISOString(), id: crypto.randomUUID() }) },
-        ]);
-      }, () => ({ entities: seeds.length }));
+        // Brand-new ready=0 project is invisible to external traffic and editors: seed SQLite in 1 batch and publish manifest.json once.
+        const manifests = new SqlContentManifest(database);
+        const manifest = await manifests.seedInitial({
+          projectId: project.id,
+          generation: crypto.randomUUID(),
+          revision: 1,
+          config: { namespace: project.namespace },
+          entities: seedEntities,
+        });
+        const putRes = await store.put(MANIFEST_PATH, JSON.stringify(manifest), {
+          contentType: 'application/json; charset=utf-8',
+          cacheControl: 'no-cache',
+          ifNoneMatch: '*',
+        });
+        const ok = putRes.ok;
+        const etag = putRes.headers.get('etag');
+        await putRes.arrayBuffer();
+        if (!ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
+        await manifests.markManifestSynced(project.id, manifest.revision, etag);
+      }, () => ({ entities: seedEntities.length }));
       const permissions = new ProjectPermissionCatalogues(readFetch, Date.now, 0);
       // Bootstrap mutations never cache authorization decisions; ttlMs: 0 avoids a 10s decisionDeadlineMs cliff on multi-entity templates.
       const config: IPortableProjectMemoryRuntime = { ...this.runtime, database, permissions, ttlMs: 0 };

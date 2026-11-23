@@ -28,7 +28,7 @@ it('runs typed icon through the real local worker, SITE and persistent domain fe
         const providers = [read, write].map((credentials, index) => ({ name: 'dev', store: 'content', intent: index ? 'read-write' : 'read', connector: { transport: 's3', endpoint: origin + '/__mosetta_s3__/', bucket: 'content', credentials } }));
         providers.push({ name: 'dev', store: 'public-code', intent: 'read', connector: { transport: 'web', url: origin + '/' } }, { name: 'dev', store: 'private-code', intent: 'read', connector: { transport: 'web', url: origin + '/private/' } });
         const options = { bundle: true, write: false, format: 'esm', target: 'es2022', tsconfigRaw: { compilerOptions: { experimentalDecorators: true, useDefineForClassFields: false } }, logLevel: 'silent' };
-        const module = await esbuild.build({ ...options, entryPoints: [actual + 'packages/integration-tests/test/fixtures/siteIconDev/icon.server.ts'], platform: 'neutral' });
+        const module = await esbuild.build({ ...options, entryPoints: [actual + 'packages/integration-tests/test/fixtures/siteIconDev/icon.server.ts'], platform: 'neutral', mainFields: ['module', 'main'] });
         const code = module.outputFiles[0].text;
         const integrity = 'sha256-' + Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code))).toString('base64');
         const directory = path.join(tmp, 'static/current/private/modules', ICON);

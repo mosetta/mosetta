@@ -18,13 +18,13 @@ describe('physical private service invocation and callbacks', () => {
   beforeAll(async () => {
     testTraceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-service-bridge-native-'));
     const action = await esbuild.build({ entryPoints: [path.join(fixtures, 'probe.server.ts')], bundle: true, write: false,
-      format: 'esm', platform: 'neutral', target: 'es2022', conditions: ['workerd', 'worker', 'import', 'default'],
+      format: 'esm', platform: 'neutral', mainFields: ['module', 'main'], target: 'es2022', conditions: ['workerd', 'worker', 'import', 'default'],
       tsconfigRaw: { compilerOptions: { experimentalDecorators: true } }, logLevel: 'silent' });
     const privateKey = { ...await exportJWK((await generateKeyPair('ES256', { extractable: true })).privateKey), kid: 'native-service-fixture' };
     const source = fs.readFileSync(path.join(fixtures, 'worker.template.txt'), 'utf8')
       .replace('__ACTION_SOURCE__', () => JSON.stringify(action.outputFiles[0].text)).replace('__PRIVATE_JWK__', () => JSON.stringify(privateKey));
     const worker = await esbuild.build({ stdin: { contents: source, resolveDir: here, sourcefile: 'native-service-bridge-fixture.ts', loader: 'ts' }, bundle: true, write: false,
-      format: 'esm', platform: 'neutral', target: 'es2022', external: ['cloudflare:*'], conditions: ['workerd', 'worker', 'import', 'default'],
+      format: 'esm', platform: 'neutral', mainFields: ['module', 'main'], target: 'es2022', external: ['cloudflare:*'], conditions: ['workerd', 'worker', 'import', 'default'],
       metafile: true, tsconfigRaw: { compilerOptions: { experimentalDecorators: true } }, logLevel: 'silent' });
     fs.writeFileSync(path.join(testTraceDir, 'bundle-meta.json'), JSON.stringify(worker.metafile, null, 2));
     const port = await freePort();

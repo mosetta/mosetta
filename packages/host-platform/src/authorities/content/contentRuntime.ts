@@ -1,7 +1,7 @@
 import { CurrentIdentity, IdentityError } from '@mosetta/identity';
-import type { ContentSchemas, IContentMutationPort, IContentTransport, IModuleDescriptor } from '@mosetta/content';
-import { publishedPrefabProjection } from '@mosetta/content';
-import { SqlProjectResourceCatalogues, SqlResourceReadGuard } from '@mosetta/tenancy';
+import { ContentTransportError, requireContentReuseInput } from '@mosetta/content';
+import type { ContentSchemas, IContentMutationPort, IContentPublishedPrefab, IContentReuseResult, IModuleDescriptor, IPrefabDoc } from '@mosetta/content';
+import { SqlContentManifest, SqlProjectResourceCatalogues, SqlResourceReadGuard } from '@mosetta/tenancy';
 import type { IResourceAuthorityCheck, IResourceSourcePolicy, ISqlDatabase } from '@mosetta/tenancy';
 import { StoreCapabilityCore, StoreConnectors, tileHostsOf } from '@mosetta/stores';
 import { mergeTileHosts } from '@mosetta/core';
@@ -12,7 +12,6 @@ import { rootResourceRuntime } from '../resourceRuntime';
 import type { IRootResourceRuntimeConfig } from '../resourceRuntime';
 import type { IPermissionCatalogueSnapshot, ProjectPermissionCatalogues } from '../../permissions/projectPermissions';
 import { RootContentExecutor } from './contentExecutor';
-import { ContentMutationReconciler, contentReconcilerStoreOpener } from './contentReconciler';
 import { contentStoreBinding } from './contentStore';
 import { RootContentController } from './contentController';
 
@@ -83,21 +82,20 @@ export function rootContentController(projectId: string, config: IRootContentRun
     });
     if (source.project.ready !== true) throw new IdentityError('FORBIDDEN');
     const send = config.fetch ?? fetch.bind(globalThis);
-    const reconciler = new ContentMutationReconciler({
-      database: config.database,
-      openStore: contentReconcilerStoreOpener(config.database, config.providers, send),
-    });
     let cachedDescriptors: Promise<readonly IModuleDescriptor[]> | null = null;
-    return new RootContentExecutor({ database: config.database, authority, binding: contentStoreBinding(source, config.providers, send), schemas: config.schemas,
-      reconcileStale: async () => (await reconciler.reconcile({ projectId: actualProjectId })).reconciled,
+    return new RootContentExecutor({
+      database: config.database,
+      authority,
+      binding: contentStoreBinding(source, config.providers, send),
+      schemas: config.schemas,
       ...(config.assertPublishedMedia ? { assertPublishedMedia: (document) => config.assertPublishedMedia!(config.database, actualProjectId, document) } : {}),
       validationDetails: async (ownership, original, issues) => {
         if (!sourcePolicy || !original.sourcePolicy) return undefined;
         const checkpoint = (check: IResourceAuthorityCheck = original) => {
           const now = Date.now();
           if (original.proof.expiresAt * 1000 <= now || original.sourceDeadlineMs <= now
-            || original.cacheable && original.decisionDeadlineMs <= now || check.sourceDeadlineMs <= now
-            || check.cacheable && check.decisionDeadlineMs <= now) throw new IdentityError('FORBIDDEN');
+            || (original.cacheable && original.decisionDeadlineMs <= now) || check.sourceDeadlineMs <= now
+            || (check.cacheable && check.decisionDeadlineMs <= now)) throw new IdentityError('FORBIDDEN');
         };
         checkpoint();
         const freshSource = async (): Promise<IResourceSourcePolicy> => {
@@ -109,16 +107,21 @@ export function rootContentController(projectId: string, config: IRootContentRun
         };
         const primary = new SqlResourceReadGuard(config.database, freshSource);
         const guarded: IResourceStorePrimary = {
-          lookup: (projectId, kind, lookupKey) => primary.lookup(projectId, kind, lookupKey),
-          list: (projectId, kind) => primary.list(projectId, kind),
+          lookup: (targetProjectId, kind, lookupKey) => primary.lookup(targetProjectId, kind, lookupKey),
+          list: (targetProjectId, kind) => primary.list(targetProjectId, kind),
           confirm: async (saved, check) => {
             checkpoint(check);
             if (!sameMetadata(check.proof, original.proof) || !sameMetadata(check.catalogue, original.catalogue)
               || check.ceilingDigest !== original.ceilingDigest) throw new IdentityError('FORBIDDEN');
-            const limited = { ...check, sourceDeadlineMs: Math.min(check.sourceDeadlineMs, original.sourceDeadlineMs),
+            const limited = {
+              ...check,
+              sourceDeadlineMs: Math.min(check.sourceDeadlineMs, original.sourceDeadlineMs),
               cacheable: check.cacheable || original.cacheable,
-              decisionDeadlineMs: Math.min(check.cacheable ? check.decisionDeadlineMs : Number.MAX_SAFE_INTEGER,
-                original.cacheable ? original.decisionDeadlineMs : Number.MAX_SAFE_INTEGER) };
+              decisionDeadlineMs: Math.min(
+                check.cacheable ? check.decisionDeadlineMs : Number.MAX_SAFE_INTEGER,
+                original.cacheable ? original.decisionDeadlineMs : Number.MAX_SAFE_INTEGER,
+              ),
+            };
             const allowed = await primary.confirm(saved, limited);
             checkpoint(limited);
             return allowed;
@@ -126,31 +129,36 @@ export function rootContentController(projectId: string, config: IRootContentRun
         };
         const read = await FixedCredentialStoreReadAuthority.bind(projectId, originalPass, config.verifier, current, guarded, new CurrentIdentity(sessions, sessions));
         const lease = await read.read(ownership);
-        lease.checkpoint(); checkpoint();
+        lease.checkpoint();
+        checkpoint();
         return issues;
       },
-      catalogue: { descriptors: () => {
-        cachedDescriptors ??= (async () => {
-          const stores = new StoreConnectors(providers, send);
-          const hosts = await Promise.all(tileHostsOf(providers).map(async (key) => {
-            const handle = stores.pickIn(key, 'public-code', 'get');
-            if (!handle) throw new IdentityError('IDENTITY_UNAVAILABLE');
-            const response = await handle.get('modules.json');
-            if (!response.ok) {
-              await response.body?.cancel(); throw new IdentityError('IDENTITY_UNAVAILABLE');
-            }
-            const descriptors = await response.json() as unknown;
-            if (!Array.isArray(descriptors)) throw new IdentityError('IDENTITY_UNAVAILABLE');
-            return { key, public: descriptors as IModuleDescriptor[], private: [] };
-          }));
-          return [...mergeTileHosts(hosts).public.entities];
-        })().catch((error) => {
-          cachedDescriptors = null;
-          throw error;
-        });
-        return cachedDescriptors;
-      } } });
-  }, async (actualProjectId, originalPass, input) => {
+      catalogue: {
+        descriptors: () => {
+          cachedDescriptors ??= (async () => {
+            const stores = new StoreConnectors(providers, send);
+            const hosts = await Promise.all(tileHostsOf(providers).map(async (key) => {
+              const handle = stores.pickIn(key, 'public-code', 'get');
+              if (!handle) throw new IdentityError('IDENTITY_UNAVAILABLE');
+              const response = await handle.get('modules.json');
+              if (!response.ok) {
+                await response.body?.cancel();
+                throw new IdentityError('IDENTITY_UNAVAILABLE');
+              }
+              const descriptors = await response.json() as unknown;
+              if (!Array.isArray(descriptors)) throw new IdentityError('IDENTITY_UNAVAILABLE');
+              return { key, public: descriptors as IModuleDescriptor[], private: [] };
+            }));
+            return [...mergeTileHosts(hosts).public.entities];
+          })().catch((error) => {
+            cachedDescriptors = null;
+            throw error;
+          });
+          return cachedDescriptors;
+        },
+      },
+    });
+  }, async (actualProjectId, originalPass, input): Promise<IContentReuseResult> => {
     if (actualProjectId !== projectId) throw new IdentityError('INVALID_CONFIG');
     await config.verifier.verify(originalPass);
     if (bound) {
@@ -162,24 +170,37 @@ export function rootContentController(projectId: string, config: IRootContentRun
     const providers = config.providers(source.project);
     const provider = providers.find((one) => one.store === 'content');
     if (!provider) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    const raw = new StoreCapabilityCore({ provider, mode: 'read' }, config.fetch ?? fetch.bind(globalThis));
-    const transport: IContentTransport = {
-      read: async (key) => {
-        const response = await raw.get(key);
+    const validated = requireContentReuseInput(input);
+    const manifests = new SqlContentManifest(config.database);
+    const entities = await manifests.listEntities(actualProjectId, 'prefabs');
+    const byName = new Map(entities.map((entity) => [entity.name, entity]));
+    const names = validated.names ?? entities.map((entity) => entity.name);
+    const raw = validated.names ? new StoreCapabilityCore({ provider, mode: 'read' }, config.fetch ?? fetch.bind(globalThis)) : null;
+    const prefabs: IContentPublishedPrefab[] = [];
+    for (const name of names) {
+      const entity = byName.get(name);
+      if (!entity || entity.liveRev === null) continue;
+      const liveVersion = entity.versions.find((version) => version.rev === entity.liveRev && version.status === 'published');
+      if (!liveVersion) continue;
+      let doc: IPrefabDoc | undefined;
+      if (raw) {
+        const response = await raw.get(liveVersion.blobKey);
         if (response.status === 404) {
           await response.body?.cancel();
-          return null;
+          continue;
         }
         if (!response.ok) {
           await response.body?.cancel();
           throw new IdentityError('IDENTITY_UNAVAILABLE');
         }
-        return response.json() as Promise<unknown>;
-      },
-      list: async (prefix) => [...new Set((await raw.list(prefix)).map((one) => one.key.slice(prefix.length).split('/')[0]))],
-      keys: async (prefix) => (await raw.list(prefix)).map((one) => one.key),
-      write: () => Promise.reject(new IdentityError('FORBIDDEN')), delete: () => Promise.reject(new IdentityError('FORBIDDEN')),
-    };
-    return publishedPrefabProjection(transport, source.project.namespace, input);
+        doc = await response.json() as IPrefabDoc;
+      }
+      prefabs.push({ name, rev: entity.liveRev, ...(doc ? { doc } : {}) });
+    }
+    const result: IContentReuseResult = { ok: true, namespace: source.project.namespace, prefabs };
+    if (new TextEncoder().encode(JSON.stringify(result)).byteLength > 16 * 1024 * 1024) {
+      throw new ContentTransportError(413, 'Published prefab selection is too large');
+    }
+    return result;
   });
 }

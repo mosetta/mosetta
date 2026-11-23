@@ -32,7 +32,7 @@ describe('native explicit local project metadata', () => {
     providers.push({ name: 'dev', store: 'public-code', intent: 'read', connector: { transport: 'web', url: origin + '/' } }, { name: 'dev', store: 'private-code', intent: 'read', connector: { transport: 'web', url: origin + '/private/' } });
     const catalogue = [];
     for (const [id, entry] of [[MEMORY, path.join(codeRoot, 'packages/editor/tiles/memory/memory.server.ts')], [PROBE, path.join(fixtureDir, 'probe.server.ts')]]) {
-      const result = await esbuild.build({ entryPoints: [entry], bundle: true, write: false, platform: 'neutral', format: 'esm', target: 'es2022', tsconfigRaw: { compilerOptions: { experimentalDecorators: true } }, logLevel: 'silent' });
+      const result = await esbuild.build({ entryPoints: [entry], bundle: true, write: false, platform: 'neutral', mainFields: ['module', 'main'], format: 'esm', target: 'es2022', tsconfigRaw: { compilerOptions: { experimentalDecorators: true } }, logLevel: 'silent' });
       const code = result.outputFiles[0].text;
       const integrity = 'sha256-' + Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code))).toString('base64');
       const directory = path.join(temporary, 'static/current/private/modules', id); fs.mkdirSync(directory, { recursive: true }); fs.writeFileSync(path.join(directory, id + '.js'), code);

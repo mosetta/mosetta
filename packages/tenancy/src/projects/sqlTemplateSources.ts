@@ -25,10 +25,10 @@ export class SqlProjectTemplateSources {
       + '(SELECT brand, served_by FROM palette_attachments WHERE project_id = p.id ORDER BY attached_at, brand)) AS attachments, '
       + '(SELECT json_group_array(json_object(\'project_id\', project_id, \'resource_id\', resource_id, \'kind\', kind, '
       + '\'lookup_key\', lookup_key, \'incarnation\', incarnation, \'scope_id\', scope_id, \'access_version\', access_version, '
-      + '\'state\', state, \'active_operation_id\', active_operation_id)) FROM '
-      + '(SELECT project_id, resource_id, kind, lookup_key, incarnation, scope_id, access_version, state, active_operation_id '
+      + '\'state\', state)) FROM '
+      + '(SELECT project_id, resource_id, kind, lookup_key, incarnation, scope_id, access_version, state '
       + 'FROM resource_ownership WHERE project_id = p.id AND kind IN (\'pages\',\'prefabs\') '
-      + 'AND state = \'live\' AND scope_id IS NOT NULL AND active_operation_id IS NULL ORDER BY kind, lookup_key, resource_id)) AS ownership_rows '
+      + 'AND state = \'live\' AND scope_id IS NOT NULL ORDER BY kind, lookup_key, resource_id)) AS ownership_rows '
       + 'FROM projects p JOIN project_resource_catalogues c ON c.project_id = p.id WHERE p.subdomain = ?',
     ).bind(subdomain).first<ITemplateSourceRow>());
     if (!row) throw new IdentityError('IDENTITY_UNAVAILABLE');
@@ -70,5 +70,5 @@ export const TEMPLATE_SOURCE_GUARD = `EXISTS(SELECT 1 FROM projects tp JOIN proj
    AND r.resource_id=json_extract(expected.value,'$.resourceId') AND r.incarnation=json_extract(expected.value,'$.incarnation')
    AND r.kind=json_extract(expected.value,'$.kind') AND r.lookup_key=json_extract(expected.value,'$.lookupKey')
    AND r.scope_id=json_extract(expected.value,'$.scopeId') AND r.access_version=json_extract(expected.value,'$.accessVersion')
-   AND r.state='live' AND r.active_operation_id IS NULL))`;
+   AND r.state='live'))`;
 export const templateSourceValues = (snapshot: IProjectTemplateSource): readonly unknown[]=>Array(7).fill(JSON.stringify(snapshot));

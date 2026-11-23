@@ -1,6 +1,6 @@
-import { IdentityError } from '@mosetta/identity';
+import { AccessPassPolicy, IdentityError } from '@mosetta/identity';
 import type { ISqlDatabase } from '../sql';
-import type { IResourceAuthorityCheck, IResourceMutation, IResourceOwnership } from './model';
+import type { IResourceAuthorityCheck, IResourceOwnership } from './model';
 import { SqlResourceOwnership } from './sqlOwnership';
 import { RESOURCE_AUTHORITY_CTE, RESOURCE_AUTHORITY_FROM, RESOURCE_CURRENT_GUARD, RESOURCE_FAMILY_GUARD, RESOURCE_SQL_NOW } from './reserveSql';
 import { ROOT_SOURCE_POLICY_GUARD, rootSourceGuardValues } from '../identity/sqlSourcePolicies';
@@ -8,6 +8,17 @@ import type { IRootSourcePolicySeal } from '../identity/sqlSourcePolicies';
 
 export const PROJECT_MEMORY_KINDS = { notes: 'project-notes', resource: 'project-resource', journal: 'project-journal' } as const;
 export interface IProjectMemorySqlCheck extends IResourceAuthorityCheck { readonly sourcePolicy: IRootSourcePolicySeal & { readonly slot: 'content' | 'platform' } }
+export interface IProjectMemoryCreateInput {
+  readonly projectId: string;
+  readonly resourceId: string;
+  readonly incarnation: string;
+  readonly kind: string;
+  readonly lookupKey: string;
+  readonly scopeId: string;
+}
+
+const VALID_KINDS = new Set<string>(Object.values(PROJECT_MEMORY_KINDS));
+const MAX_ACCESS_VERSION = 9007199254740991;
 const tuple = `r.project_id = json_extract(i.intent, '$.projectId') AND r.resource_id = json_extract(i.intent, '$.resourceId')
  AND r.incarnation = json_extract(i.intent, '$.incarnation') AND r.access_version = json_extract(i.intent, '$.accessVersion')
  AND r.state = 'live' AND r.kind IN ('project-notes','project-resource','project-journal')`;
@@ -43,58 +54,94 @@ export class SqlProjectMemoryPrimary {
   async confirm(ownership: IResourceOwnership, check: IProjectMemorySqlCheck): Promise<boolean> {
     const result = await this.db.prepare(`${RESOURCE_AUTHORITY_CTE}SELECT 1 AS allowed ${RESOURCE_AUTHORITY_FROM}
 WHERE ${tuple} AND r.kind = json_extract(i.intent, '$.kind') AND r.lookup_key = json_extract(i.intent, '$.lookupKey')
- AND r.scope_id = json_extract(i.intent, '$.scopeId') AND r.active_operation_id IS NULL ${fence}`)
+ AND r.scope_id = json_extract(i.intent, '$.scopeId') ${fence}`)
       .bind(...bindings(check, ownership), ...rootSourceGuardValues(check.sourcePolicy.slot, check.sourcePolicy)).first<{ allowed: number }>();
     return result?.allowed === 1;
   }
 
-  /** Protected PRIMARY ownership change and settlement share the current SQL fence and transaction. */
-  complete(operation: IResourceMutation, check: IProjectMemorySqlCheck): Promise<void> {
-    return this.settle(operation, check, true);
+  /** Single-statement atomic CAS insert of a new project-memory ownership row under the live authority fence. */
+  async createDirect(ownership: IProjectMemoryCreateInput, check: IProjectMemorySqlCheck): Promise<boolean> {
+    if (!ownership || !VALID_KINDS.has(ownership.kind)
+      || ![ownership.projectId, ownership.resourceId, ownership.incarnation, ownership.lookupKey, ownership.scopeId].every((value) => AccessPassPolicy.text(value, 512))) {
+      throw new IdentityError('INVALID_REQUEST');
+    }
+    try {
+      const result = await this.db.prepare(`${RESOURCE_AUTHORITY_CTE}
+INSERT INTO resource_ownership (project_id, resource_id, kind, lookup_key, incarnation, scope_id, access_version, state)
+SELECT p.id, json_extract(i.intent, '$.resourceId'), json_extract(i.intent, '$.kind'),
+ json_extract(i.intent, '$.lookupKey'), json_extract(i.intent, '$.incarnation'),
+ json_extract(i.intent, '$.scopeId'), 1, 'live'
+FROM input i, clock t
+JOIN projects p ON p.id = json_extract(i.intent, '$.projectId')
+JOIN project_access_versions v ON v.project_id = p.id
+JOIN project_resource_catalogues c ON c.project_id = p.id
+JOIN identity_sessions s ON s.id = json_extract(i.authority, '$.proof.sessionId')
+WHERE json_extract(i.intent, '$.kind') IN ('project-notes','project-resource','project-journal')
+ AND EXISTS (SELECT 1 FROM project_scopes sc WHERE sc.project_id = p.id AND sc.id = json_extract(i.intent, '$.scopeId'))
+ AND NOT EXISTS (SELECT 1 FROM resource_ownership existing WHERE existing.project_id = p.id AND existing.resource_id = json_extract(i.intent, '$.resourceId'))
+ AND NOT EXISTS (SELECT 1 FROM resource_ownership existing WHERE existing.project_id = p.id AND existing.incarnation = json_extract(i.intent, '$.incarnation'))
+ AND NOT EXISTS (SELECT 1 FROM resource_ownership existing WHERE existing.project_id = p.id AND existing.kind = json_extract(i.intent, '$.kind') AND existing.lookup_key = json_extract(i.intent, '$.lookupKey') AND existing.state = 'live')
+${fence}`)
+        .bind(...bindings(check, ownership), ...rootSourceGuardValues(check.sourcePolicy.slot, check.sourcePolicy)).run();
+      return result.meta.changes === 1;
+    } catch {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
   }
 
-  cancelBeforeWrite(operation: IResourceMutation, check: IProjectMemorySqlCheck): Promise<void> {
-    return this.settle(operation, check, false);
+  /** Single-statement atomic CAS scope move under the live authority fence; bumps access_version by 1. */
+  async moveDirect(ownership: IResourceOwnership, newScopeId: string, check: IProjectMemorySqlCheck): Promise<{ readonly ok: true; readonly accessVersion: number } | { readonly ok: false }> {
+    if (!ownership || !AccessPassPolicy.text(newScopeId, 512) || !VALID_KINDS.has(ownership.kind)
+      || ownership.scopeId === null || ownership.state !== 'live'
+      || !Number.isSafeInteger(ownership.accessVersion) || ownership.accessVersion < 1 || ownership.accessVersion >= MAX_ACCESS_VERSION) {
+      return { ok: false };
+    }
+    try {
+      const result = await this.db.prepare(`${RESOURCE_AUTHORITY_CTE}
+UPDATE resource_ownership SET scope_id = ?, access_version = access_version + 1
+WHERE project_id = ? AND resource_id = ? AND access_version < ${MAX_ACCESS_VERSION}
+ AND EXISTS (SELECT 1 FROM project_scopes sc WHERE sc.project_id = resource_ownership.project_id AND sc.id = ?)
+ AND resource_id IN (
+   SELECT r.resource_id ${RESOURCE_AUTHORITY_FROM}
+   WHERE ${tuple} AND r.kind = json_extract(i.intent, '$.kind') AND r.lookup_key = json_extract(i.intent, '$.lookupKey')
+    AND r.scope_id = json_extract(i.intent, '$.scopeId') ${fence}
+ )`)
+        .bind(
+          ...bindings(check, ownership),
+          newScopeId, ownership.projectId, ownership.resourceId, newScopeId,
+          ...rootSourceGuardValues(check.sourcePolicy.slot, check.sourcePolicy),
+        ).run();
+      return result.meta.changes === 1 ? { ok: true, accessVersion: ownership.accessVersion + 1 } : { ok: false };
+    } catch {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
   }
 
-  private async settle(operation: IResourceMutation, check: IProjectMemorySqlCheck, applied: boolean): Promise<void> {
-    const { intent } = operation;
-    const state = applied ? 'completed' : 'cancelled';
-    const transition = applied ? intent.operation : 'save';
-    const sourceValues = rootSourceGuardValues(check.sourcePolicy.slot, check.sourcePolicy);
-    const guard = `${RESOURCE_AUTHORITY_CTE}SELECT r.resource_id ${RESOURCE_AUTHORITY_FROM}
-JOIN resource_mutations m ON m.operation_id = r.active_operation_id
-JOIN resource_execution e ON e.operation_id = m.operation_id
-WHERE ${tuple} AND r.active_operation_id = json_extract(i.intent, '$.operationId')
- AND m.nonce = ? AND m.intent_json = i.intent AND m.credential_key = i.credential_key AND m.state = ?
- AND e.state = 'finished' AND e.step_count > 0
- ${applied ? '' : 'AND NOT EXISTS (SELECT 1 FROM resource_execution_steps x WHERE x.operation_id = m.operation_id AND x.step_id = \'internal-write\') AND NOT EXISTS (SELECT 1 FROM resource_initializations x WHERE x.operation_id = m.operation_id)'}
- AND NOT EXISTS (SELECT 1 FROM resource_execution_steps x WHERE x.operation_id = m.operation_id AND x.state <> 'completed')
- AND json_extract(m.authority_json, '$.accessRevision') = json_extract(i.authority, '$.accessRevision')
- AND json_extract(m.authority_json, '$.sourceDeadlineMs') > t.now_ms
- AND json_extract(m.authority_json, '$.proof.expiresAt') * 1000 > t.now_ms
- AND (json_extract(m.authority_json, '$.cacheable') = 0 OR json_extract(m.authority_json, '$.decisionDeadlineMs') > t.now_ms)
- ${fence}`;
-    const scoped = [...bindings(check, intent), operation.nonce];
-    const terminal = 'EXISTS (SELECT 1 FROM resource_mutations WHERE operation_id = ? AND nonce = ? AND state = ?)';
-    const result = await this.db.batch([
-      this.db.prepare(`UPDATE resource_mutations SET state = ?, result_json = ? WHERE operation_id = ? AND nonce = ? AND state = 'reserved'
- AND resource_id IN (${guard})`).bind(state, JSON.stringify({ applied }), intent.operationId, operation.nonce, ...scoped, 'reserved', ...sourceValues),
-      this.db.prepare(`UPDATE resource_ownership SET
- scope_id = CASE WHEN ? = 'delete' THEN NULL WHEN ? = 'move' THEN ? ELSE scope_id END,
- access_version = access_version + CASE WHEN ? IN ('delete','move') THEN 1 ELSE 0 END,
- state = CASE WHEN ? = 'delete' THEN 'tombstone' ELSE state END,
- active_operation_id = NULL
- WHERE project_id = ? AND resource_id = ? AND resource_id IN (${guard})`)
-        .bind(transition, transition, intent.move?.scopeId ?? null, transition, transition, intent.projectId, intent.resourceId,
-          ...scoped, state, ...sourceValues),
-      // Abort the entire transaction when an original deadline/revocation/source CAS loses either write.
-      this.db.prepare('INSERT INTO resource_projection_locks(project_id, operation_id) SELECT NULL, NULL WHERE changes() <> 1'),
-      this.db.prepare(`UPDATE resource_initializations SET state = 'committed' WHERE operation_id = ? AND state = 'pending' AND ${terminal}`).bind(intent.operationId, intent.operationId, operation.nonce, state),
-      this.db.prepare(`DELETE FROM resource_lookup_locks WHERE operation_id = ? AND ${terminal}`).bind(intent.operationId, intent.operationId, operation.nonce, state),
-      this.db.prepare(`DELETE FROM resource_projection_locks WHERE operation_id = ? AND ${terminal}`).bind(intent.operationId, intent.operationId, operation.nonce, state),
-    ]);
-    if (result[0].meta.changes !== 1 || result[1].meta.changes !== 1) throw new IdentityError('IDENTITY_UNAVAILABLE');
+  /** Single-statement atomic CAS tombstone delete under the live authority fence; bumps access_version by 1. */
+  async deleteDirect(ownership: IResourceOwnership, check: IProjectMemorySqlCheck): Promise<boolean> {
+    if (!ownership || !VALID_KINDS.has(ownership.kind)
+      || ownership.scopeId === null || ownership.state !== 'live'
+      || !Number.isSafeInteger(ownership.accessVersion) || ownership.accessVersion < 1 || ownership.accessVersion >= MAX_ACCESS_VERSION) {
+      return false;
+    }
+    try {
+      const result = await this.db.prepare(`${RESOURCE_AUTHORITY_CTE}
+UPDATE resource_ownership SET scope_id = NULL, state = 'tombstone', access_version = access_version + 1
+WHERE project_id = ? AND resource_id = ? AND access_version < ${MAX_ACCESS_VERSION}
+ AND resource_id IN (
+   SELECT r.resource_id ${RESOURCE_AUTHORITY_FROM}
+   WHERE ${tuple} AND r.kind = json_extract(i.intent, '$.kind') AND r.lookup_key = json_extract(i.intent, '$.lookupKey')
+    AND r.scope_id = json_extract(i.intent, '$.scopeId') ${fence}
+ )`)
+        .bind(
+          ...bindings(check, ownership),
+          ownership.projectId, ownership.resourceId,
+          ...rootSourceGuardValues(check.sourcePolicy.slot, check.sourcePolicy),
+        ).run();
+      return result.meta.changes === 1;
+    } catch {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
   }
 }
 

@@ -9,9 +9,9 @@ import type { IStoreConnector } from '@mosetta/stores';
 import { CATALOG_MODULE, CATALOG_MODULE_ENV, ISOLATE_ENTRY_MODULE } from '@mosetta/router/core';
 import type { ILineInstruction, IArtifactRef } from '@mosetta/router/core';
 import type { IModuleDescription } from '@mosetta/server-action/core';
-import { EMPTY_ROOTS, parseRoots, referencesOfRoots, ROOTS_PATH, rootsEntryOf, withRootsEntry } from '@mosetta/content/roots';
+import { EMPTY_ROOTS, referencesOfRoots } from '@mosetta/content/roots';
 import type { IRootsEntry, IBlueprintManifest } from '@mosetta/content/roots';
-import { parsePublishedKey, PUBLISHED_PREFIX } from '@mosetta/content/paths';
+import { MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
 import { isIgnoredQuery } from '@mosetta/content/queryPolicy';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
 import { artifactPath, closureHash, isCssEntityId, isRuntimeSubstitutedId, resolveClosure, ssrFullIdOf } from './router/closure';
@@ -104,10 +104,10 @@ export interface ITileHostBase {
   readonly overlay?: true;
 }
 
-/** the store a site reads through: a key read, a listing */
+/** the store a site reads through: a key read */
 export interface IBlueprintManifestSource {
   get(key: string): Promise<Response>;
-  list(prefix: string): Promise<readonly { key: string }[]>;
+  list?(prefix: string): Promise<readonly { key: string }[]>;
 }
 
 /** a private module's ref, read from its source (the host's when it is the host's or unknown) */
@@ -125,61 +125,34 @@ export class BlueprintManifestUnreadable extends Error {}
 const failed = (res: Response): boolean => !res.ok && res.status !== 404;
 
 /**
- * The project's roots: the file every publish keeps, or — a store that has none (a project from
- * before the file, a write that failed), or a file that names no page — derived from the live site
- * itself: the publish markers name every live page and its revision, the prefab metas their live
- * revisions. A store that FAILS (unreachable, a 5xx) throws BlueprintManifestUnreadable: an answer made of a
- * failure must not be kept as the site's truth.
+ * The project's roots from the atomic site manifest (`manifest.json`). A missing manifest (`404`)
+ * means nothing is published yet (`EMPTY_ROOTS`); a store failure (unreachable, 5xx, malformed
+ * manifest) throws `BlueprintManifestUnreadable` so a failure is never kept as the site's truth.
  */
 export async function blueprintManifestOf(source: IBlueprintManifestSource): Promise<IBlueprintManifest> {
-  const read = async (key: string): Promise<Response> => {
-    let res: Response;
-    try {
-      res = await source.get(key);
-    } catch (e) {
-      throw new BlueprintManifestUnreadable(`${key}: ${(e as Error).message ?? e}`);
-    }
-    if (failed(res)) {
-      await res.body?.cancel();
-      throw new BlueprintManifestUnreadable(`${key}: ${res.status}`);
-    }
-    return res;
-  };
-  const list = async (prefix: string) => {
-    try {
-      return await source.list(prefix);
-    } catch (e) {
-      throw new BlueprintManifestUnreadable(`list ${prefix}: ${(e as Error).message ?? e}`);
-    }
-  };
-  const stored = await read(ROOTS_PATH);
-  if (stored.ok) {
-    const parsed = parseRoots(await stored.json());
-    if (Object.keys(parsed.pages).length) return parsed;
-  } else {
-    await stored.body?.cancel();
+  let res: Response;
+  try {
+    res = await source.get(MANIFEST_PATH);
+  } catch (e) {
+    throw new BlueprintManifestUnreadable(`${MANIFEST_PATH}: ${(e as Error).message ?? e}`);
   }
-  let file = EMPTY_ROOTS;
-  const live = (await list(PUBLISHED_PREFIX))
-    .map((o) => parsePublishedKey(o.key.slice(PUBLISHED_PREFIX.length)))
-    .filter((r): r is NonNullable<typeof r> => r !== null);
-  for (const route of live) {
-    const res = await read(`pages/${route.name}/versions/${route.rev}.json`);
-    if (res.ok) file = withRootsEntry(file, 'pages', route.name, rootsEntryOf('pages', await res.json()));
-    else await res.body?.cancel();
+  if (failed(res)) {
+    await res.body?.cancel();
+    throw new BlueprintManifestUnreadable(`${MANIFEST_PATH}: ${res.status}`);
   }
-  const metas = (await list('prefabs/')).map((o) => o.key).filter((key) => /^prefabs\/[^/]+\/prefab\.json$/.test(key));
-  for (const key of metas) {
-    const name = key.split('/')[1];
-    const metaRes = await read(key);
-    const meta = metaRes.ok ? await metaRes.json() as { live?: unknown } : null;
-    if (!metaRes.ok) await metaRes.body?.cancel();
-    if (typeof meta?.live !== 'number') continue;
-    const res = await read(`prefabs/${name}/versions/${meta.live}.json`);
-    if (res.ok) file = withRootsEntry(file, 'prefabs', name, rootsEntryOf('prefabs', await res.json()));
-    else await res.body?.cancel();
+  if (res.status === 404) {
+    await res.body?.cancel();
+    return EMPTY_ROOTS;
   }
-  return file;
+  let raw: unknown;
+  try {
+    raw = await res.json();
+  } catch (e) {
+    throw new BlueprintManifestUnreadable(`${MANIFEST_PATH}: ${(e as Error).message ?? e}`);
+  }
+  const manifest = parseSiteManifest(raw);
+  if (!manifest) throw new BlueprintManifestUnreadable(`${MANIFEST_PATH}: malformed manifest`);
+  return manifest.roots;
 }
 
 /**

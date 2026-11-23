@@ -28,7 +28,7 @@ const root = path.join(here, 'fixtures', 'renderapp');
 // node does not import package TS sources directly — bundle on the fly, like the other tests
 async function importTs(entry) {
   const out = await esbuild.build({
-    entryPoints: [entry], bundle: true, format: 'esm', platform: 'neutral',
+    entryPoints: [entry], bundle: true, format: 'esm', platform: 'neutral', mainFields: ['module', 'main'],
     target: 'es2022', write: false, logLevel: 'silent',
   });
   return import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`);

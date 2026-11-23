@@ -63,7 +63,7 @@ describe('a site of two tile hosts', () => {
   beforeAll(async () => {
     const bundled = await esbuild.build({
       entryPoints: [path.resolve(here, '..', '..', 'server', 'src', 'FactoryGate.ts')],
-      bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false, logLevel: 'silent',
+      bundle: true, format: 'esm', platform: 'neutral', mainFields: ['module', 'main'], target: 'es2022', write: false, logLevel: 'silent',
     });
     const { FactoryGate } = await importCode(bundled.outputFiles[0].text);
 
@@ -72,7 +72,9 @@ describe('a site of two tile hosts', () => {
     server = http.createServer((req, res) => {
       const p = new URL(req.url, 'http://x').pathname;
       const S3 = '/__mosetta_s3__/content/';
-      if (p === `${S3}roots.json`) return json(res, ROOTS);
+      if (p === `${S3}manifest.json`) {
+        return json(res, { version: 1, revision: 1, generation: 'g1', config: {}, icon: null, routes: [], gone: [], prefabs: {}, roots: ROOTS });
+      }
       // the host
       if (p === '/modules.json') return catalogAt(req, res, '"host-pub-1"', [{ id: MAIN, dependencies: [] }, { id: DAYJS, dependencies: [], integrity: sri(DAYJS_CODE) }]);
       if (p === '/private/modules.json') return catalogAt(req, res, '"host-priv-1"', [{ id: ENGINE, dependencies: [] }, { id: HOST_ACTION, dependencies: [] }]);

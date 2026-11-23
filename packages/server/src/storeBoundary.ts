@@ -1,5 +1,4 @@
 import { PublishedContentCapability } from '@mosetta/content/publishedCapability';
-import { PUBLISHED_PREFIX, parsePublishedKey } from '@mosetta/content/paths';
 import type { IPreviewReadView } from './previewGrant';
 import { CapabilityError, ConnectorHandle, safeStoreKey, StoreCapabilityCore, tileHostOf } from '@mosetta/stores';
 import type { ICapabilityGrant, IListedObject, IPutMeta, IStoreCapability } from '@mosetta/stores';
@@ -94,17 +93,10 @@ export class MaterializedAssetCapability extends ClosedStoreCapability {
 }
 
 
-/** Known public route-marker listing is needed by the Factory's public routing pre-read. */
+/** Public factory view: strictly enforces `manifest.json` and referenced immutable blobs/icon. */
 export class FactoryPublishedCapability extends PublishedContentCapability {
-  readonly #raw: IStoreCapability;
-
   constructor(raw: IStoreCapability) {
-    super(raw); this.#raw = raw;
-  }
-
-  override async list(prefix: string): Promise<IListedObject[]> {
-    if (prefix !== PUBLISHED_PREFIX) return super.list(prefix);
-    return (await this.#raw.list(prefix)).filter((one) => parsePublishedKey(one.key.slice(prefix.length)) !== null);
+    super(raw);
   }
 }
 

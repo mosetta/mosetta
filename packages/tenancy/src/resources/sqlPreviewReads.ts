@@ -22,7 +22,7 @@ export class SqlPreviewReads {
     const row = await this.db.prepare(`SELECT 1 AS allowed FROM resource_ownership r JOIN projects p ON p.id=r.project_id
 JOIN project_resource_catalogues c ON c.project_id=p.id
 WHERE r.project_id=? AND r.resource_id=? AND r.incarnation=? AND r.access_version=? AND r.kind=? AND r.lookup_key=?
-AND r.state='live' AND r.scope_id IS NOT NULL AND r.active_operation_id IS NULL AND p.status='active'
+AND r.state='live' AND r.scope_id IS NOT NULL AND p.status='active'
 AND c.source_key=? AND c.source_generation=? AND ? > ${RESOURCE_SQL_NOW}`)
       .bind(value.projectId, value.resourceId, value.incarnation, value.accessVersion, value.kind, value.lookupKey,
         value.sourceKey, value.sourceGeneration, value.expiresAtMs).first<{ allowed: number }>();

@@ -181,7 +181,10 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(created.body.ok, JSON.stringify(created.body)).toBe(true);
     const published = await act(CONTENT, 'publishPage', { target: created.body.target, name: 'about', draftId: created.body.draftId });
     expect(published.body, JSON.stringify(published.body)).toMatchObject({ ok: true, live: 1 });
-    expect(s3.keys('site', 'pages/about/'), 'the page is in the site\'s own store').toContain('pages/about/versions/1.json');
+    const manifest = JSON.parse(s3.text('site', 'manifest.json'));
+    const aboutRoute = manifest.routes.find((r) => r.name === 'about' && r.rev === 1);
+    expect(aboutRoute, 'the page is in the site\'s manifest').toMatchObject({ pattern: '/about', name: 'about', rev: 1 });
+    expect(s3.keys('site', 'blobs/'), 'the immutable blob is in the site\'s own store').toContain(aboutRoute.blob);
 
     const res = await ask('/about', { headers: { accept: 'text/html' } });
     expect(res.status).toBe(200);
@@ -199,7 +202,8 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(set.body, JSON.stringify(set.body)).toMatchObject({ ok: true, icon: expect.stringMatching(/^\/favicon\.ico\?i=[0-9a-f]{12}$/) });
     const address = set.body.icon;
     expect(await described()).toBe(address);
-    expect(s3.keys('site', 'icon'), 'kept in the site\'s own content').toEqual(expect.arrayContaining(['icon.json', `icons/${address.slice(-12)}.json`]));
+    expect(s3.keys('site', 'icons/'), 'kept in the site\'s own content').toContain(`icons/${address.slice(-12)}.json`);
+    expect(JSON.parse(s3.text('site', 'manifest.json')).icon).toEqual({ tag: address.slice(-12), type: 'image/svg+xml' });
     const served = await ask(address);
     expect([served.status, served.headers.get('content-type')]).toEqual([200, 'image/svg+xml']);
     expect(await served.text()).toBe(SVG.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"'));
@@ -210,9 +214,8 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect(journal.body.entries.map((e) => e.summary)).toContain('set the site\'s icon');
     expect((await act(CONTENT, 'toolSetSiteIcon', { remove: true })).body).toMatchObject({ ok: true, icon: null });
     expect(await described()).toBeNull();
-    expect(s3.keys('site', 'icon').sort()).toEqual(['icon.json', `icons/${address.slice(-12)}.json`]);
-    expect(s3.text('site', 'icon.json'), 'the typed Root command clears the pointer with JSON null').toBe('null');
-    expect((await ask(address)).status, 'the archived immutable icon remains readable').toBe(200);
+    expect(s3.keys('site', 'icons/')).toContain(`icons/${address.slice(-12)}.json`);
+    expect(JSON.parse(s3.text('site', 'manifest.json')).icon, 'the typed Root command clears the pointer in manifest.json').toBeNull();
     expect((await (await ask('/about', { headers: { accept: 'text/html' } })).text()).includes(`rel="icon" href="${address}"`), 'no page wears it any more').toBe(false);
   });
 

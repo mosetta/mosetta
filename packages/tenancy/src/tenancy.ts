@@ -61,19 +61,23 @@ export type { IIdentityBootstrapReference, IIdentityBootstrapMapping } from './i
 
 export { ResourceReservationAuthority } from './resources/authority';
 export { SqlResourceOwnership } from './resources/sqlOwnership';
-export { SqlResourceReservations } from './resources/sqlReservations';
-export type { IResourceOwnership, IResourceSeed, IResourceMutationIntent, IResourceAuthorityChallenge, IResourceAuthorityCheck, TReadFreshResourceAuthority, IResourceMutation, TResourceOperation, TResourceReserveResult } from './resources/model';
+export type {
+  IResourceOwnership,
+  IResourceSeed,
+  IResourceMutationIntent,
+  IResourceAuthorityChallenge,
+  IResourceAuthorityCheck,
+  IResourceSourcePolicy,
+  TReadFreshResourceAuthority,
+  TResourceOperation,
+} from './resources/model';
 
 export { SqlProjectResourceCatalogues } from './resources/sqlCatalogue';
 export type { IResourceCatalogueSource, IMaterializedResourceCatalogue } from './resources/sqlCatalogue';
-export { SqlResourceExecution } from './resources/sqlExecution';
 
 export { SqlIdentityDevices } from './identity/sqlDevices';
 
-export { SqlResourceInitializations } from './resources/sqlInitializations';
-export { SqlResourceReconciler, DEFAULT_UNCERTAIN_WITHOUT_PLAN_MS, DEFAULT_RESERVED_WITHOUT_PLAN_MS, DEFAULT_WITH_PLAN_MS } from './resources/sqlReconciler';
-export type { IStaleContentMutation, IStaleContentPlan, IStaleContentPlanStep, IReconcileTimingPolicy } from './resources/sqlReconciler';
-export type { IResourceContentPlanSeal } from './resources/model';
+export { SqlResourceReconciler, DEFAULT_ABANDONED_CREATION_MS } from './resources/sqlReconciler';
 export { SqlProjectDeletion, PROJECT_DELETION_SCHEMA_SQL } from './sqlProjectDeletion';
 export type { IProjectDeletion } from './sqlProjectDeletion';
 
@@ -92,8 +96,6 @@ export { InvitationAuthority } from './invitations/authority';
 export { SqlProjectInvitations } from './invitations/sqlInvitations';
 export type { IInvitationAccept, IInvitationAuthorityCheck, IInvitationChallenge, IInvitationList, IInvitationShown, IInvitationView, TInvitationCommand } from './invitations/model';
 
-export type { IResourceSourcePolicy } from './resources/model';
-
 export * from './resources/sqlProjectMemory';
 
 export { SqlProjectCreations } from './projects/sqlProjectCreations';
@@ -104,15 +106,21 @@ export { SqlPlatformIdentity } from './identity/sqlPlatformIdentity';
 export { SqlPlatformGithub } from './identity/sqlPlatformGithub';
 
 export { SqlMediaUploads } from './resources/sqlMediaUploads';
-export type { IMediaTicketRecord } from './resources/sqlMediaUploads';
+export type { IMediaTicketRecord, TMediaIssueDirectResult } from './resources/sqlMediaUploads';
 export { SqlMediaResources } from './resources/sqlMediaResources';
-export type { IMediaSavedRecord } from './resources/mediaResourceModel';
+export type {
+  IMediaCompleteDirectInput,
+  IMediaPublicationRecord32,
+  IMediaPublishDirectInput,
+  IMediaSavedRecord,
+  TMediaCompleteDirectResult,
+  TMediaPublishDirectResult,
+} from './resources/mediaResourceModel';
 
 export { SqlResourceReadGuard } from './resources/sqlReadGuard';
 
 export { SqlProjectIo } from './projectIo/sqlProjectIo';
 export type { IProjectIoCheck, IProjectIoTarget, IProjectIoOperation, IProjectIoLease, IProjectIoStep, TProjectIoPermission, TReadProjectIo } from './projectIo/model';
-
 
 export { SqlProjectCataloguePublish } from './projectIo/sqlCataloguePublish';
 
@@ -134,3 +142,38 @@ export type { IPrimaryPreviewTarget } from './resources/sqlPreviewReads';
 
 export { SqlMediaStorageBindings, mediaStorageFingerprint, MEDIA_BINDING_COLUMNS, mediaBindingValues } from './resources/sqlMediaStorageBindings';
 export type { IManagedMediaProfile, IProjectMediaStorageBinding } from './resources/sqlMediaStorageBindings';
+
+export { SqlContentManifest } from './resources/sqlContentManifest';
+export type {
+  IContentBumpGenerationInput,
+  IContentCreateInput,
+  IContentDeleteEntityInput,
+  IContentDiscardDraftInput,
+  IContentDraftRecord,
+  IContentEntityRecord,
+  IContentForkDraftInput,
+  IContentHeadRecord,
+  IContentManifestPublishInput,
+  IContentMoveEntityInput,
+  IContentPreviewLeaseAsset,
+  IContentRemoveIconInput,
+  IContentSaveDraftInput,
+  IContentSeedDraft,
+  IContentSeedEntity,
+  IContentSeedInitialInput,
+  IContentSeedVersion,
+  IContentSetIconInput,
+  IContentUpdateConfigInput,
+  IContentVersionRecord,
+  ICreatePreviewLeaseDirectInput,
+  TContentCreateResult,
+  TContentDeleteEntityResult,
+  TContentDiscardDraftResult,
+  TContentForkDraftResult,
+  TContentHeadMutationResult,
+  TContentManifestFailure,
+  TContentMoveEntityResult,
+  TContentPublishResult,
+  TContentSaveDraftResult,
+  TCreatePreviewLeaseDirectResult,
+} from './resources/sqlContentManifest';

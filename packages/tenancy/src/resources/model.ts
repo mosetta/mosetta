@@ -10,9 +10,8 @@ export interface IResourceOwnership {
   readonly scopeId: string | null;
   readonly accessVersion: number;
   readonly state: 'live' | 'tombstone';
-  readonly activeOperationId: string | null;
 }
-export interface IResourceSeed extends Omit<IResourceOwnership, 'state' | 'activeOperationId' | 'scopeId'> {
+export interface IResourceSeed extends Omit<IResourceOwnership, 'state' | 'scopeId'> {
   readonly scopeId: string;
 }
 export interface IResourceMutationIntent {
@@ -50,24 +49,3 @@ export interface IResourceAuthorityCheck {
 }
 /** Must verify the fixed original credential and authorize this exact operation/scopes freshly. */
 export type TReadFreshResourceAuthority = (challenge: IResourceAuthorityChallenge, options: { readonly fresh: true }) => Promise<IResourceAuthorityCheck>;
-export interface IResourceMutation {
-  readonly operationId: string;
-  /** Private executor metadata. Neither this nonce nor the operation record is a palette API. */
-  readonly nonce: string;
-  readonly intent: IResourceMutationIntent;
-  readonly authority: IResourceAuthorityCheck;
-  readonly state: 'reserved' | 'uncertain' | 'completed' | 'cancelled';
-  readonly createdAtMs: number;
-  readonly result: { readonly applied: boolean } | null;
-  readonly recoveryEvidence: string | null;
-}
-export type TResourceReserveResult = { readonly ok: true; readonly mutation: IResourceMutation; readonly repeated: boolean }
-  | { readonly ok: false; readonly code: 'CONFLICT' };
-
-export interface IResourceContentPlanSeal {
-  readonly commandDigest: string;
-  readonly planDigest: string;
-  readonly stagingRef: string;
-  readonly stageRequestDigest: string;
-  readonly steps: readonly { readonly method: 'put' | 'delete'; readonly key: string; readonly bodyDigest: string | null; readonly requestDigest: string }[];
-}

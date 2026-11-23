@@ -1,11 +1,10 @@
 import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
-import { SqlResourceExecution, SqlResourceInitializations, SqlResourceReservations } from '@mosetta/tenancy';
-import type { IResourceMutation, IResourceOwnership, ISqlDatabase } from '@mosetta/tenancy';
+import type { IResourceMutationIntent, IResourceOwnership, ISqlDatabase } from '@mosetta/tenancy';
 import { NOTES_MAX, createProjectMemorySchemas } from '@mosetta/content';
 import { serverSchemaBuilder } from '@mosetta/server-action/server';
 import type { IProjectMemory, IProjectMemoryActor, IProjectMemoryTarget, IProjectNotesEdit, IProjectResource, IProjectJournalEntry, TProjectMemoryKind, TProjectMemoryResult, TProjectResourceLink } from '@mosetta/content';
 import { PROJECT_MEMORY_KINDS, SqlProjectMemoryPrimary, SqlProjectMemoryRepository } from '@mosetta/tenancy';
-import type { IProjectMemoryStored, IProjectMemoryWrite, TProjectMemoryIoGuard } from '@mosetta/tenancy';
+import type { IProjectMemoryStored, TProjectMemoryIoGuard } from '@mosetta/tenancy';
 import { ProjectMemoryAuthority, ProjectMemoryScopeDenied } from './projectMemoryAuthority';
 
 const { inputs: schemas, notes: notesSchema, resource: resourceSchema, journal: journalSchema } = createProjectMemorySchemas(serverSchemaBuilder);
@@ -27,18 +26,9 @@ export interface IRootProjectMemoryInput {
 export class RootProjectMemory implements IProjectMemory {
   private readonly primary: SqlProjectMemoryPrimary;
 
-  private readonly reservations: SqlResourceReservations;
-
-  private readonly initializations: SqlResourceInitializations;
-
-  private readonly execution: SqlResourceExecution;
-
   constructor(private readonly input: IRootProjectMemoryInput) {
     if (input.actor.id !== input.authority.personId) throw new IdentityError('FORBIDDEN');
     this.primary = new SqlProjectMemoryPrimary(input.database);
-    this.reservations = new SqlResourceReservations(input.database, input.authority.mutations);
-    this.initializations = new SqlResourceInitializations(input.database, input.authority.mutations);
-    this.execution = new SqlResourceExecution(input.database, input.authority.mutations);
   }
 
   private async target(kind: TProjectMemoryKind, target: IProjectMemoryTarget): Promise<IResourceOwnership> {
@@ -46,7 +36,7 @@ export class RootProjectMemory implements IProjectMemory {
     const saved = await this.primary.read(this.input.authority.projectId, target.resourceId);
     admission.checkpoint();
     if (!saved || saved.kind !== PROJECT_MEMORY_KINDS[kind] || saved.incarnation !== target.incarnation || saved.accessVersion !== target.accessVersion
-      || saved.state !== 'live' || saved.scopeId === null || saved.activeOperationId !== null) throw new MemoryConflict();
+      || saved.state !== 'live' || saved.scopeId === null) throw new MemoryConflict();
     return saved;
   }
 
@@ -86,7 +76,7 @@ export class RootProjectMemory implements IProjectMemory {
   async saveNotes(given: Parameters<IProjectMemory['saveNotes']>[0]): Promise<TProjectMemoryResult> {
     const parsed = schemas.saveNotes.safeParse(given); if (!parsed.success) return invalid();
     const value = parsed.data;
-    return this.existing('notes', value.target, 'save', value, (held) => {
+    return this.save('notes', value.target, value, (held) => {
       if (held.rev !== value.rev) throw new MemoryConflict();
       return { text: value.text.trim(), at: new Date().toISOString(), by: value.byAssistant ? `${this.input.actor.login} (assistant)` : this.input.actor.login };
     });
@@ -96,7 +86,7 @@ export class RootProjectMemory implements IProjectMemory {
     const parsed = schemas.editNotes.safeParse(given); if (!parsed.success) return invalid();
     const value = parsed.data;
     if (value.text === undefined && value.append === undefined && !value.edits || value.text !== undefined && (value.append !== undefined || value.edits || value.rev === undefined)) return invalid();
-    return this.existing('notes', value.target, 'save', value, (held) => {
+    return this.save('notes', value.target, value, (held) => {
       if (value.rev !== undefined && held.rev !== value.rev) throw new MemoryConflict();
       let text = notesSchema.parse(held.payload).text;
       if (value.text !== undefined) text = value.text;
@@ -109,7 +99,7 @@ export class RootProjectMemory implements IProjectMemory {
       text = text.trim();
       if (text.length > NOTES_MAX) throw new MemoryConflict();
       return { text, at: new Date().toISOString(), by: `${this.input.actor.login} (assistant)` };
-    }, undefined, (value.edits?.length ?? 0) > 0);
+    }, (value.edits?.length ?? 0) > 0);
   }
 
   async listResources(): ReturnType<IProjectMemory['listResources']> {
@@ -184,12 +174,92 @@ export class RootProjectMemory implements IProjectMemory {
 
   async move(given: Parameters<IProjectMemory['move']>[0]): Promise<TProjectMemoryResult> {
     const parsed = schemas.move.safeParse(given); if (!parsed.success) return invalid();
-    return this.existing(parsed.data.kind, parsed.data.target, 'move', parsed.data, (held) => held.payload, parsed.data.scopeId);
+    const { kind, target, scopeId: newScopeId } = parsed.data;
+    try {
+      const saved = await this.target(kind, target);
+      const operationId = crypto.randomUUID();
+      const commandDigest = await ProjectCataloguePolicy.hash(JSON.stringify({ kind, action: 'move', target: targetOf(saved), command: parsed.data }));
+      const intent: IResourceMutationIntent = {
+        projectId: saved.projectId,
+        resourceId: saved.resourceId,
+        incarnation: saved.incarnation,
+        accessVersion: saved.accessVersion,
+        operationId,
+        operation: 'move',
+        payloadDigest: commandDigest,
+        recovery: { payload: JSON.stringify({ domain: 'project-memory', commandDigest, requireRead: false }) },
+        move: { lookupKey: saved.lookupKey, scopeId: newScopeId },
+      };
+      const check = await this.input.authority.settlement({ intent, ownership: saved });
+      const moved = await this.primary.moveDirect(saved, newScopeId, check);
+      if (!moved.ok) {
+        await this.input.authority.mutation({ intent, ownership: saved });
+        const latest = await this.primary.read(saved.projectId, saved.resourceId);
+        if (!latest || latest.state !== 'live' || latest.incarnation !== saved.incarnation || latest.accessVersion !== saved.accessVersion || latest.scopeId !== saved.scopeId) {
+          return conflict();
+        }
+        throw new IdentityError('IDENTITY_UNAVAILABLE');
+      }
+      return { ok: true, target: { ...targetOf(saved), accessVersion: moved.accessVersion } };
+    } catch (error) {
+      if (error instanceof MemoryConflict) return conflict();
+      throw error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
+    }
   }
 
   async delete(given: Parameters<IProjectMemory['delete']>[0]): Promise<TProjectMemoryResult> {
     const parsed = schemas.delete.safeParse(given); if (!parsed.success) return invalid();
-    return this.existing(parsed.data.kind, parsed.data.target, 'delete', parsed.data, (held) => held.payload);
+    const { kind, target } = parsed.data;
+    try {
+      const saved = await this.target(kind, target);
+      const operationId = crypto.randomUUID();
+      const commandDigest = await ProjectCataloguePolicy.hash(JSON.stringify({ kind, action: 'delete', target: targetOf(saved), command: parsed.data }));
+      const intent: IResourceMutationIntent = {
+        projectId: saved.projectId,
+        resourceId: saved.resourceId,
+        incarnation: saved.incarnation,
+        accessVersion: saved.accessVersion,
+        operationId,
+        operation: 'delete',
+        payloadDigest: commandDigest,
+        recovery: { payload: JSON.stringify({ domain: 'project-memory', commandDigest, requireRead: false }) },
+      };
+      const check = await this.input.authority.settlement({ intent, ownership: saved });
+      const deleted = await this.primary.deleteDirect(saved, check);
+      if (!deleted) {
+        await this.input.authority.mutation({ intent, ownership: saved });
+        const latest = await this.primary.read(saved.projectId, saved.resourceId);
+        if (!latest || latest.state !== 'live' || latest.incarnation !== saved.incarnation || latest.accessVersion !== saved.accessVersion || latest.scopeId !== saved.scopeId) {
+          return conflict();
+        }
+        throw new IdentityError('IDENTITY_UNAVAILABLE');
+      }
+      // Best-effort cleanup of internal payload: tombstoned ownership already makes it permanently unreadable.
+      try {
+        const cleanupGuard: TProjectMemoryIoGuard = async () => {
+          const lease = await this.input.authority.mutation({ intent, ownership: saved });
+          lease.checkpoint();
+          return { deadlineMs: lease.deadlineMs, checkpoint: () => lease.checkpoint() };
+        };
+        const held = await this.input.repository.read(saved.resourceId, saved.incarnation, kind, cleanupGuard);
+        if (held) {
+          await this.input.repository.apply({
+            operationId,
+            commandDigest,
+            resourceId: saved.resourceId,
+            incarnation: saved.incarnation,
+            kind,
+            action: 'delete',
+            expectedRev: held.rev,
+            payload: held.payload,
+          }, cleanupGuard);
+        }
+      } catch { /* Ownership is already tombstoned; orphaned internal row is unreachable. */ }
+      return { ok: true, target: { ...targetOf(saved), accessVersion: saved.accessVersion + 1 } };
+    } catch (error) {
+      if (error instanceof MemoryConflict) return conflict();
+      throw error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
+    }
   }
 
   private actor(): IProjectMemoryActor {
@@ -201,70 +271,108 @@ export class RootProjectMemory implements IProjectMemory {
     const held = await this.primary.lookup(this.input.authority.projectId, PROJECT_MEMORY_KINDS[kind], lookupKey);
     admission.checkpoint();
     if (held) return conflict();
-    const ownership: IResourceOwnership = { projectId: this.input.authority.projectId, resourceId: crypto.randomUUID(), incarnation: crypto.randomUUID(), accessVersion: 1,
-      kind: PROJECT_MEMORY_KINDS[kind], lookupKey, scopeId, state: 'live', activeOperationId: null };
-    return this.mutate(kind, ownership, 'create', command, () => payload());
-  }
-
-  private async existing(kind: TProjectMemoryKind, target: IProjectMemoryTarget, action: 'save' | 'delete' | 'move', command: object,
-    payload: (held: IProjectMemoryStored) => unknown, scopeId?: string, requireRead = false): Promise<TProjectMemoryResult> {
+    const ownership: IResourceOwnership = {
+      projectId: this.input.authority.projectId,
+      resourceId: crypto.randomUUID(),
+      incarnation: crypto.randomUUID(),
+      accessVersion: 1,
+      kind: PROJECT_MEMORY_KINDS[kind],
+      lookupKey,
+      scopeId,
+      state: 'live',
+    };
+    const operationId = crypto.randomUUID();
+    const commandDigest = await ProjectCataloguePolicy.hash(JSON.stringify({ kind, action: 'create', target: targetOf(ownership), command }));
+    const intent: IResourceMutationIntent = {
+      projectId: ownership.projectId,
+      resourceId: ownership.resourceId,
+      incarnation: ownership.incarnation,
+      accessVersion: ownership.accessVersion,
+      operationId,
+      operation: 'save',
+      payloadDigest: commandDigest,
+      recovery: { payload: JSON.stringify({ domain: 'project-memory', commandDigest, requireRead: false }) },
+    };
     try {
-      return await this.mutate(kind, await this.target(kind, target), action, command, payload, scopeId, requireRead);
+      const guard: TProjectMemoryIoGuard = async () => {
+        const lease = await this.input.authority.mutation({ intent, ownership });
+        lease.checkpoint();
+        return { deadlineMs: lease.deadlineMs, checkpoint: () => lease.checkpoint() };
+      };
+      const rev = await this.input.repository.apply({
+        operationId,
+        commandDigest,
+        resourceId: ownership.resourceId,
+        incarnation: ownership.incarnation,
+        kind,
+        action: 'create',
+        expectedRev: 0,
+        payload: payload(),
+      }, guard);
+      const check = await this.input.authority.settlement({ intent, ownership });
+      const created = await this.primary.createDirect({
+        projectId: ownership.projectId,
+        resourceId: ownership.resourceId,
+        incarnation: ownership.incarnation,
+        kind: ownership.kind,
+        lookupKey: ownership.lookupKey,
+        scopeId,
+      }, check);
+      if (!created) {
+        await this.input.authority.mutation({ intent, ownership });
+        if (await this.primary.lookup(ownership.projectId, ownership.kind, ownership.lookupKey)) return conflict();
+        throw new IdentityError('IDENTITY_UNAVAILABLE');
+      }
+      return { ok: true, target: targetOf(ownership), ...(kind === 'notes' ? { rev } : {}) };
     } catch (error) {
-      if (error instanceof MemoryConflict) return conflict(); throw error;
+      throw error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
     }
   }
 
-  private async mutate(kind: TProjectMemoryKind, saved: IResourceOwnership, action: IProjectMemoryWrite['action'], command: object,
-    payload: (held: IProjectMemoryStored) => unknown, scopeId?: string, requireRead = false): Promise<TProjectMemoryResult> {
-    let operation: IResourceMutation | null = null; let handle: object | null = null; let writing = false;
-    const commandDigest = await ProjectCataloguePolicy.hash(JSON.stringify({ kind, action, target: targetOf(saved), command }));
-    const intent = { projectId: saved.projectId, resourceId: saved.resourceId, incarnation: saved.incarnation, accessVersion: saved.accessVersion,
-      operationId: crypto.randomUUID(), operation: action === 'move' ? 'move' as const : action === 'delete' ? 'delete' as const : 'save' as const,
-      payloadDigest: commandDigest, recovery: { payload: JSON.stringify({ domain: 'project-memory', commandDigest, requireRead }) },
-      ...(action === 'move' ? { move: { lookupKey: saved.lookupKey, scopeId: scopeId! } } : {}) };
+  private async save(
+    kind: TProjectMemoryKind,
+    target: IProjectMemoryTarget,
+    command: object,
+    payload: (held: IProjectMemoryStored) => unknown,
+    requireRead = false,
+  ): Promise<TProjectMemoryResult> {
     try {
-      const reserved = action === 'create' ? await this.initializations.reserveNew({ ...saved, scopeId: saved.scopeId! }, intent) : await this.reservations.reserve(intent);
-      if (!reserved.ok) return conflict();
-      if (reserved.repeated) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      operation = reserved.mutation;
-      handle = await this.execution.claim(operation.operationId, operation.nonce);
-      if (!handle) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      const physical = async <T>(step: string, run: (guard: TProjectMemoryIoGuard) => Promise<T>): Promise<T> => this.execution.step(handle!, step,
-        await ProjectCataloguePolicy.hash(JSON.stringify({ commandDigest, step })), async (checkpoint) => {
-          const guard: TProjectMemoryIoGuard = async () => {
-            const lease = await this.input.authority.mutation({ intent, ownership: saved });
-            checkpoint(); lease.checkpoint();
-            return { deadlineMs: lease.deadlineMs, checkpoint: () => {
-              lease.checkpoint(); checkpoint();
-            } };
-          };
-          const value = await run(guard);
-          checkpoint();
-          return { confirmed: true, value };
-        });
-      const held = action === 'create' ? { rev: 0, payload: null } : await physical('internal-read', (guard) => this.input.repository.read(saved.resourceId, saved.incarnation, kind, guard));
+      const saved = await this.target(kind, target);
+      const operationId = crypto.randomUUID();
+      const commandDigest = await ProjectCataloguePolicy.hash(JSON.stringify({ kind, action: 'save', target: targetOf(saved), command }));
+      const intent: IResourceMutationIntent = {
+        projectId: saved.projectId,
+        resourceId: saved.resourceId,
+        incarnation: saved.incarnation,
+        accessVersion: saved.accessVersion,
+        operationId,
+        operation: 'save',
+        payloadDigest: commandDigest,
+        recovery: { payload: JSON.stringify({ domain: 'project-memory', commandDigest, requireRead }) },
+      };
+      const guard: TProjectMemoryIoGuard = async () => {
+        const lease = await this.input.authority.mutation({ intent, ownership: saved });
+        const allowed = await this.primary.confirm(saved, lease.check);
+        lease.checkpoint();
+        if (!allowed) throw new IdentityError('FORBIDDEN');
+        return { deadlineMs: lease.deadlineMs, checkpoint: () => lease.checkpoint() };
+      };
+      const held = await this.input.repository.read(saved.resourceId, saved.incarnation, kind, guard);
       if (!held) throw new IdentityError('IDENTITY_UNAVAILABLE');
       const next = payload(held);
-      writing = true;
-      const rev = await physical('internal-write', (guard) => this.input.repository.apply({ operationId: operation!.operationId, commandDigest,
-        resourceId: saved.resourceId, incarnation: saved.incarnation, kind, action, expectedRev: held.rev, payload: next }, guard));
-      await this.execution.finish(handle); handle = null;
-      const check = await this.input.authority.settlement({ intent, ownership: saved });
-      await this.primary.complete(operation, check);
-      return { ok: true, target: { ...targetOf(saved), accessVersion: saved.accessVersion + (action === 'delete' || action === 'move' ? 1 : 0) }, ...(kind === 'notes' ? { rev } : {}) };
+      const rev = await this.input.repository.apply({
+        operationId,
+        commandDigest,
+        resourceId: saved.resourceId,
+        incarnation: saved.incarnation,
+        kind,
+        action: 'save',
+        expectedRev: held.rev,
+        payload: next,
+      }, guard);
+      return { ok: true, target: targetOf(saved), ...(kind === 'notes' ? { rev } : {}) };
     } catch (error) {
-      if (error instanceof MemoryConflict && operation && handle && !writing) {
-        await this.execution.finish(handle);
-        const check = await this.input.authority.settlement({ intent, ownership: saved });
-        await this.primary.cancelBeforeWrite(operation, check);
-        return conflict();
-      }
-      if (operation) {
-        try {
-          await this.reservations.markUncertain(operation.operationId, operation.nonce);
-        } catch { /* A lost reply retains the primary lock. */ }
-      }
+      if (error instanceof MemoryConflict) return conflict();
       throw error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
     }
   }

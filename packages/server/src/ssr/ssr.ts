@@ -18,7 +18,9 @@
 // Any server-render failure degrades to the shell too — SSR is an optimization, never a 500.
 import { editorStandIn, requestedEditorBridge, withEditorBridge } from '../editorBridge';
 import { parsePreviewToken, previewDocPath, previewTargetLabel } from '../previewToken';
-import { CONFIG_PATH, versionPath } from '@mosetta/content/paths';
+import { versionPath } from '@mosetta/content/paths';
+import { EMPTY_SITE_MANIFEST, MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
+import type { ISiteManifest, ISiteManifestConfig } from '@mosetta/content/manifest';
 import { DEFAULT_LANGUAGES, languageOfPath, metaInLanguage, parseLanguages } from '@mosetta/content/i18n';
 import type { ILanguages } from '@mosetta/content/i18n';
 import { matchPattern, parsePattern, PatternRouter } from '../Router';
@@ -26,11 +28,10 @@ import { PublishedBlueprintCache, PublishedBlueprints } from '../PagesRepository
 import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
 import type { IRouteMatch } from '@mosetta/core';
-import { contentPrefabLoader, expandUnits, prefabAsPage, prefabLoader, projectNamespaceOf, withoutDistributions } from '@mosetta/content/units';
+import { expandUnits, manifestPrefabLoader, prefabAsPage, prefabLoader, projectNamespaceOf, withoutDistributions } from '@mosetta/content/units';
 import { enrichArticleLists } from '@mosetta/content/articleLists';
 import { isEndpointDoc } from '@mosetta/content/endpoints';
 import type { IPageMeta } from '@mosetta/content/articleLists';
-import { parsePublishedKey, PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import type { IBlueprintNodeDoc, IPrefabDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
 import { brandOfId } from '../tileHosts';
 import { bootUrl, collectBrowserBoot, tileDescriptorsOf, mosaicTileSlice, graphOf } from '../scriptEntries';
@@ -659,33 +660,40 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
         if (!target) {
           return new Response('preview: expected ?previewToken=<page>.<draftId> or <page>.r<rev>', { status: 400 });
         }
-        // the config is read alongside the draft — the address's languages and the project's namespace
-        const configRead: Promise<unknown> = content.get(CONFIG_PATH).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+        // the manifest is read alongside the draft — languages, namespace, live prefabs and routes
+        const manifestRead: Promise<ISiteManifest> = content.get(MANIFEST_PATH)
+          .then(async (r) => {
+            if (!r.ok) {
+              await r.body?.cancel();
+              return EMPTY_SITE_MANIFEST;
+            }
+            return parseSiteManifest(await r.json().catch(() => null)) ?? EMPTY_SITE_MANIFEST;
+          })
+          .catch(() => EMPTY_SITE_MANIFEST);
         const res = await content.get(previewDocPath(target));
         if (!res.ok) {
+          await res.body?.cancel();
           return new Response(`preview: ${previewTargetLabel(target)} not found`, { status: 404 });
         }
-        const ownPrefab = contentPrefabLoader((key) => content.get(key));
+        const manifest = await manifestRead;
+        const ownPrefab = manifestPrefabLoader(manifest, (key) => content.get(key));
+        const routeBlob = new Map(manifest.routes.map((r) => [`${r.name}@${r.rev}`, r.blob]));
         const articles = {
-          routes: async () => {
-            try {
-              return (await content.list(PUBLISHED_PREFIX))
-                .map((o) => parsePublishedKey(o.key.slice(PUBLISHED_PREFIX.length)))
-                .filter((r): r is NonNullable<typeof r> => r !== null);
-            } catch {
-              return [];
-            }
-          },
+          routes: () => Promise.resolve(manifest.routes),
           meta: async (name: string, rev: number) => {
-            const docRes = await content.get(versionPath('pages', name, rev));
-            if (!docRes.ok) return null;
+            const blob = routeBlob.get(`${name}@${rev}`) ?? versionPath('pages', name, rev);
+            const docRes = await content.get(blob);
+            if (!docRes.ok) {
+              await docRes.body?.cancel();
+              return null;
+            }
             const meta = ((await docRes.json()) as { meta?: unknown }).meta;
             return meta && typeof meta === 'object' ? meta as Record<string, string> : null;
           },
         };
-        const config = await configRead;
-        const languages = config ? parseLanguages(config) : DEFAULT_LANGUAGES;
-        const namespace = projectNamespaceOf(config);
+        const cfg: ISiteManifestConfig = manifest.config;
+        const languages = Array.isArray(cfg.languages) ? parseLanguages(cfg) : parseLanguages(cfg.languages);
+        const namespace = projectNamespaceOf(cfg);
         const prefabs = prefabLoader((ns) => baseOfNamespace(ns) ?? base);
         const liveUnit = (unit: IUnitRef): Promise<IUnitSource | null> => (unit.namespace === namespace ? ownPrefab(unit.name) : prefabs(unit));
         // a prefab previews as a page whose root is its own

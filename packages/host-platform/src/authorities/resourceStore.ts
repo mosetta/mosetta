@@ -1,13 +1,18 @@
 import { AccessPassPolicy, IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import { AccessPolicy } from '@mosetta/identity/authorization';
 import type { AccessPassVerifier, CurrentIdentity, CurrentProjectAccess, IAccessProof, IProjectMutationAccess } from '@mosetta/identity';
-import type { IResourceAuthorityCheck, IResourceOwnership } from '@mosetta/tenancy';
+import { SqlContentManifest } from '@mosetta/tenancy';
+import type { IContentEntityRecord, IResourceAuthorityCheck, IResourceOwnership } from '@mosetta/tenancy';
 import { CapabilityError, ConnectorHandle, safeStoreKey, StoreCapabilityCore, tileHostOf } from '@mosetta/stores';
 import type { ICapabilityGrant, IListedObject, IPutMeta, IStoreCapability, IStoreConnector } from '@mosetta/stores';
 import { PublishedContentCapability } from '@mosetta/content/publishedCapability';
 import { PreviewContentCapability } from '@mosetta/content/previewCapability';
 import { parseContentPath } from '@mosetta/content/policy';
+import { ENTITY_NAME_RE } from '@mosetta/content';
 import type { ContentKind } from '@mosetta/content';
+import { MANIFEST_PATH } from '@mosetta/content/manifest';
+import { CONFIG_PATH, draftPath, ICON_PATH, iconDataPath, metaPath, PUBLISHED_PREFIX, publishedKey, versionPath } from '@mosetta/content/paths';
+import { ROOTS_PATH } from '@mosetta/content/roots';
 
 export interface IResourceReadLease {
   /** Fresh current/family and primary ownership confirmation; never a module-supplied boolean. */
@@ -34,15 +39,28 @@ async function available<T>(read: () => Promise<T>): Promise<T> {
 export class FixedCredentialStoreReadAuthority {
   readonly #token: string;
 
-  private constructor(readonly projectId: string, token: string, private readonly verifier: AccessPassVerifier,
-    private readonly current: Pick<CurrentProjectAccess, 'readForMutation'>, private readonly primary: IResourceStorePrimary,
-    private readonly proof: IAccessProof, private readonly original: IProjectMutationAccess, private readonly family: Pick<CurrentIdentity, 'read'>) {
+  private constructor(
+    readonly projectId: string,
+    token: string,
+    private readonly verifier: AccessPassVerifier,
+    private readonly current: Pick<CurrentProjectAccess, 'readForMutation'>,
+    private readonly primary: IResourceStorePrimary,
+    private readonly proof: IAccessProof,
+    private readonly original: IProjectMutationAccess,
+    private readonly family: Pick<CurrentIdentity, 'read'>,
+  ) {
     this.#token = token;
   }
 
   /** Eager invocation binding fixes the original bounded window before any module storage call. */
-  static async bind(projectId: string, token: string, verifier: AccessPassVerifier,
-    current: Pick<CurrentProjectAccess, 'readForMutation'>, primary: IResourceStorePrimary, family: Pick<CurrentIdentity, 'read'>): Promise<FixedCredentialStoreReadAuthority> {
+  static async bind(
+    projectId: string,
+    token: string,
+    verifier: AccessPassVerifier,
+    current: Pick<CurrentProjectAccess, 'readForMutation'>,
+    primary: IResourceStorePrimary,
+    family: Pick<CurrentIdentity, 'read'>,
+  ): Promise<FixedCredentialStoreReadAuthority> {
     const proof = await available(() => verifier.verify(token));
     const original = await available(() => current.readForMutation(proof, projectId));
     const authority = new FixedCredentialStoreReadAuthority(projectId, token, verifier, current, primary, proof, original, family);
@@ -51,20 +69,29 @@ export class FixedCredentialStoreReadAuthority {
   }
 
   /** Restore a Root-created window; every operation repeats fresh family and primary SQL fences. */
-  static async resume(projectId: string, token: string, verifier: AccessPassVerifier,
-    current: Pick<CurrentProjectAccess, 'readForMutation'>, primary: IResourceStorePrimary,
-    original: IProjectMutationAccess, family: Pick<CurrentIdentity, 'read'>): Promise<FixedCredentialStoreReadAuthority> {
+  static async resume(
+    projectId: string,
+    token: string,
+    verifier: AccessPassVerifier,
+    current: Pick<CurrentProjectAccess, 'readForMutation'>,
+    primary: IResourceStorePrimary,
+    original: IProjectMutationAccess,
+    family: Pick<CurrentIdentity, 'read'>,
+  ): Promise<FixedCredentialStoreReadAuthority> {
     const proof = await available(() => verifier.verify(token));
     if (original.current.projectId !== projectId || original.current.personId !== proof.personId
       || original.current.sessionId !== proof.sessionId || original.current.tokenId !== proof.tokenId
       || original.current.kind !== proof.kind) throw new IdentityError('INVALID_PASS');
     const held = new FixedCredentialStoreReadAuthority(projectId, token, verifier, current, primary, proof, original, family);
-    held.checkpoint(); return held;
+    held.checkpoint();
+    return held;
   }
 
   checkpoint(): void {
     if (this.proof.expiresAt * 1000 <= Date.now()) throw new IdentityError('INVALID_PASS');
-    if (this.original.sourceExpiresAtMs <= Date.now() || this.original.current.cacheable && this.original.current.expiresAtMs <= Date.now()) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    if (this.original.sourceExpiresAtMs <= Date.now() || (this.original.current.cacheable && this.original.current.expiresAtMs <= Date.now())) {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
   }
 
   async read(ownership: IResourceOwnership): Promise<IResourceReadLease> {
@@ -72,7 +99,9 @@ export class FixedCredentialStoreReadAuthority {
     let latest: IResourceAuthorityCheck | null = null;
     const checkpoint = () => {
       this.checkpoint();
-      if (latest && (latest.sourceDeadlineMs <= Date.now() || latest.cacheable && latest.decisionDeadlineMs <= Date.now())) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      if (latest && (latest.sourceDeadlineMs <= Date.now() || (latest.cacheable && latest.decisionDeadlineMs <= Date.now()))) {
+        throw new IdentityError('IDENTITY_UNAVAILABLE');
+      }
     };
     const confirm = async () => {
       try {
@@ -80,22 +109,29 @@ export class FixedCredentialStoreReadAuthority {
         const proof = await this.verifier.verify(this.#token);
         checkpoint();
         if (JSON.stringify(proof) !== JSON.stringify(this.proof)) throw new IdentityError('INVALID_PASS');
-        if (held.projectId !== this.projectId || held.state !== 'live' || held.scopeId === null || held.activeOperationId !== null
-        || !AccessPassPolicy.text(held.resourceId, 512) || !AccessPassPolicy.text(held.incarnation, 512)
-        || !Number.isSafeInteger(held.accessVersion) || held.accessVersion < 1) throw new IdentityError('FORBIDDEN');
+        if (held.projectId !== this.projectId || held.state !== 'live' || held.scopeId === null
+          || !AccessPassPolicy.text(held.resourceId, 512) || !AccessPassPolicy.text(held.incarnation, 512)
+          || !Number.isSafeInteger(held.accessVersion) || held.accessVersion < 1) throw new IdentityError('FORBIDDEN');
         const result = this.original.current.cacheable ? this.original : await this.current.readForMutation(proof, this.projectId);
         checkpoint();
         if (JSON.stringify(result.catalogue) !== JSON.stringify(this.original.catalogue)
-        || !new AccessPolicy(this.projectId, result.current.scopeIds).can(result.current, 'content.read', held.scopeId)) {
+          || !new AccessPolicy(this.projectId, result.current.scopeIds).can(result.current, 'content.read', held.scopeId)) {
           if (this.original.current.cacheable) {
-            await this.family.read(proof); checkpoint();
+            await this.family.read(proof);
+            checkpoint();
           }
           throw new IdentityError('FORBIDDEN');
         }
-        latest = { proof, catalogue: result.catalogue, accessRevision: result.current.accessRevision, checkedAtMs: result.current.checkedAtMs,
-          cacheable: result.current.cacheable, decisionDeadlineMs: result.current.expiresAtMs,
+        latest = {
+          proof,
+          catalogue: result.catalogue,
+          accessRevision: result.current.accessRevision,
+          checkedAtMs: result.current.checkedAtMs,
+          cacheable: result.current.cacheable,
+          decisionDeadlineMs: result.current.expiresAtMs,
           sourceDeadlineMs: Math.min(result.sourceExpiresAtMs, this.original.sourceExpiresAtMs),
-          ceilingDigest: await ProjectCataloguePolicy.hash(JSON.stringify(result.current.may)) };
+          ceilingDigest: await ProjectCataloguePolicy.hash(JSON.stringify(result.current.may)),
+        };
         checkpoint();
         let allowed: boolean;
         if (this.original.current.cacheable) {
@@ -129,16 +165,25 @@ export interface IScopedListedObject extends IListedObject {
   readonly target: IResourceStoreTarget;
 }
 
+const ICON_DATA_RE = /^icons\/([A-Za-z0-9_-]{1,128})\.json$/;
 const missing = () => new Response(null, { status: 404 });
 const targetOf = ({ resourceId, incarnation, accessVersion }: IResourceOwnership): IResourceStoreTarget => ({ resourceId, incarnation, accessVersion });
 const headerOf = (ownership: IResourceOwnership): string => JSON.stringify(targetOf(ownership)).replace(/[\u007f-\uffff]/g, (letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 function readable(key: string) {
   const parsed = parseContentPath(key);
-  return parsed && (parsed.kind === 'meta' || parsed.kind === 'draft' || parsed.kind === 'version' && Number.isSafeInteger(parsed.rev)) ? parsed : null;
+  return parsed && (parsed.kind === 'meta' || parsed.kind === 'draft' || (parsed.kind === 'version' && Number.isSafeInteger(parsed.rev))) ? parsed : null;
 }
 
-/** Action-private content has no generic write path, including for a first-party/Owner module. */
+function synthesizedJson(value: unknown, computedEtag: string, requestedEtag?: string | null, extraHeaders?: Record<string, string>): Response {
+  const headers = new Headers({ 'content-type': 'application/json; charset=utf-8', etag: computedEtag, ...extraHeaders });
+  if (requestedEtag && requestedEtag === computedEtag) {
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(JSON.stringify(value), { status: 200, headers });
+}
+
+/** Action-private content reads over SqlContentManifest + immutable R2 blobs. No generic write path. */
 export class ResourceStoreCapability implements IStoreCapability {
   readonly #grant: ICapabilityGrant;
 
@@ -148,10 +193,21 @@ export class ResourceStoreCapability implements IStoreCapability {
 
   readonly #fetchImpl: typeof fetch;
 
-  constructor(grant: ICapabilityGrant, authority: FixedCredentialStoreReadAuthority,
-    primary: IResourceStorePrimary, fetchImpl: typeof fetch) {
+  readonly #manifests: SqlContentManifest;
+
+  constructor(
+    grant: ICapabilityGrant,
+    authority: FixedCredentialStoreReadAuthority,
+    primary: IResourceStorePrimary,
+    fetchImpl: typeof fetch,
+    manifests: SqlContentManifest,
+  ) {
     if (grant.provider.store !== 'content' || grant.provider.connector.transport === 'capability') throw new IdentityError('INVALID_CONFIG');
-    this.#grant = grant; this.#authority = authority; this.#primary = primary; this.#fetchImpl = fetchImpl.bind(globalThis);
+    this.#grant = grant;
+    this.#authority = authority;
+    this.#primary = primary;
+    this.#fetchImpl = fetchImpl.bind(globalThis);
+    this.#manifests = manifests;
   }
 
   private raw(lease: IResourceReadLease): IStoreCapability {
@@ -165,36 +221,117 @@ export class ResourceStoreCapability implements IStoreCapability {
 
   private async ownership(kind: ContentKind, name: string): Promise<IResourceOwnership | null> {
     this.#authority.checkpoint();
-    const held = await available(() => this.#primary.lookup(this.#authority.projectId, kind, kind + '/' + name));
+    const held = await available(() => this.#primary.lookup(this.#authority.projectId, kind, `${kind}/${name}`));
     this.#authority.checkpoint();
-    return held?.projectId === this.#authority.projectId && held.kind === kind && held.lookupKey === kind + '/' + name
-      && held.state === 'live' && held.scopeId !== null && held.activeOperationId === null ? held : null;
+    return held?.projectId === this.#authority.projectId && held.kind === kind && held.lookupKey === `${kind}/${name}`
+      && held.state === 'live' && held.scopeId !== null ? held : null;
+  }
+
+  private async getProjectFile(key: string, etag?: string | null): Promise<Response | null> {
+    if (key !== CONFIG_PATH && key !== ICON_PATH && key !== ROOTS_PATH && key !== MANIFEST_PATH && !ICON_DATA_RE.test(key)) {
+      return null;
+    }
+    this.#authority.checkpoint();
+    const head = await available(() => this.#manifests.readHead(this.#authority.projectId));
+    this.#authority.checkpoint();
+    if (!head) return missing();
+    if (key === CONFIG_PATH) {
+      return synthesizedJson(head.config, `"config-${head.revision}"`, etag);
+    }
+    if (key === ICON_PATH) {
+      if (!head.icon) return missing();
+      return synthesizedJson(head.icon, `"icon-${head.icon.tag}"`, etag);
+    }
+    if (key === ROOTS_PATH) {
+      const manifest = await available(() => this.#manifests.buildManifest(this.#authority.projectId));
+      this.#authority.checkpoint();
+      return synthesizedJson(manifest.roots, `"roots-${manifest.revision}"`, etag);
+    }
+    if (key === MANIFEST_PATH) {
+      const manifest = await available(() => this.#manifests.buildManifest(this.#authority.projectId));
+      this.#authority.checkpoint();
+      return synthesizedJson(manifest, `"manifest-${manifest.revision}"`, etag);
+    }
+    const iconMatch = ICON_DATA_RE.exec(key);
+    if (!iconMatch || !head.icon || head.icon.tag !== iconMatch[1]) return missing();
+    const raw = new StoreCapabilityCore({ ...this.#grant, mode: 'read' }, async (input, init) => {
+      this.#authority.checkpoint();
+      return this.#fetchImpl(input, init);
+    });
+    const iconKey = iconDataPath(head.icon.tag);
+    const response = etag === undefined ? await raw.get(iconKey) : await raw.conditionalGet(iconKey, etag);
+    const reader = response.body?.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    if (reader) {
+      for (let next = await reader.read(); !next.done; next = await reader.read()) {
+        size += next.value.byteLength;
+        if (size > 16 * 1024 * 1024) {
+          await reader.cancel();
+          throw new IdentityError('IDENTITY_UNAVAILABLE');
+        }
+        chunks.push(next.value);
+      }
+    }
+    this.#authority.checkpoint();
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new Response(reader ? bytes : null, { status: response.status, statusText: response.statusText, headers: response.headers });
   }
 
   private async getThrough(key: string, etag?: string | null): Promise<Response> {
     safeStoreKey(key);
+    const projectFile = await this.getProjectFile(key, etag);
+    if (projectFile !== null) return projectFile;
+
     const target = readable(key);
     if (!target) return missing();
     const ownership = await this.ownership(target.collection, target.name);
     if (!ownership) return missing();
     try {
       const lease = await this.#authority.read(ownership);
-      const raw = this.raw(lease);
-      const response = etag === undefined ? await raw.get(key) : await raw.conditionalGet(key, etag);
-      // No body crosses the native boundary until its original ownership still holds after R2.
-      // A delayed GET may otherwise observe a different incarnation recreated under this key.
-      const reader = response.body?.getReader(); const chunks: Uint8Array[] = []; let size = 0;
-      if (reader) for (let next = await reader.read(); !next.done; next = await reader.read()) {
-        size += next.value.byteLength;
-        if (size > 16 * 1024 * 1024) {
-          await reader.cancel(); throw new IdentityError('IDENTITY_UNAVAILABLE');
-        }
-        chunks.push(next.value);
+      const entity = await available(() => this.#manifests.readEntityById(this.#authority.projectId, ownership.resourceId));
+      if (!entity || entity.deleted || entity.kind !== target.collection || entity.name !== target.name) {
+        return missing();
       }
-      await lease.confirm(); lease.checkpoint();
-      const bytes = new Uint8Array(size); let offset = 0;
+      if (target.kind === 'meta') {
+        await lease.confirm();
+        lease.checkpoint();
+        const metaEtag = `"meta-${ownership.incarnation}-${ownership.accessVersion}-${entity.liveRev ?? 0}-${entity.nextRev}"`;
+        return synthesizedJson(entity.meta, metaEtag, etag, { 'x-mosetta-resource-target': headerOf(ownership) });
+      }
+      const blobKey = target.kind === 'draft'
+        ? entity.drafts.find((draft) => draft.draftId === target.draftId)?.blobKey ?? null
+        : entity.versions.find((version) => version.rev === target.rev)?.blobKey ?? null;
+      if (!blobKey) return missing();
+
+      const raw = this.raw(lease);
+      const response = etag === undefined ? await raw.get(blobKey) : await raw.conditionalGet(blobKey, etag);
+      // No body crosses the native boundary until its original ownership still holds after R2.
+      const reader = response.body?.getReader();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      if (reader) {
+        for (let next = await reader.read(); !next.done; next = await reader.read()) {
+          size += next.value.byteLength;
+          if (size > 16 * 1024 * 1024) {
+            await reader.cancel();
+            throw new IdentityError('IDENTITY_UNAVAILABLE');
+          }
+          chunks.push(next.value);
+        }
+      }
+      await lease.confirm();
+      lease.checkpoint();
+      const bytes = new Uint8Array(size);
+      let offset = 0;
       for (const chunk of chunks) {
-        bytes.set(chunk, offset); offset += chunk.byteLength;
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
       }
       const headers = new Headers(response.headers);
       headers.set('x-mosetta-resource-target', headerOf(ownership));
@@ -213,47 +350,84 @@ export class ResourceStoreCapability implements IStoreCapability {
     return this.getThrough(key, etag);
   }
 
+  private entityKeys(entity: IContentEntityRecord, prefix: string): string[] {
+    const keys: string[] = [];
+    const meta = metaPath(entity.kind, entity.name);
+    if (meta.startsWith(prefix)) keys.push(meta);
+    for (const version of entity.versions) {
+      const key = versionPath(entity.kind, entity.name, version.rev);
+      if (key.startsWith(prefix)) keys.push(key);
+    }
+    for (const draft of entity.drafts) {
+      const key = draftPath(entity.kind, entity.name, draft.draftId);
+      if (key.startsWith(prefix)) keys.push(key);
+    }
+    return keys;
+  }
+
   async list(prefix: string): Promise<IScopedListedObject[]> {
     safeStoreKey(prefix, { allowEmpty: true, allowTrailingSlash: true });
+    if (prefix === PUBLISHED_PREFIX) {
+      this.#authority.checkpoint();
+      const entities = await available(() => this.#manifests.listEntities(this.#authority.projectId, 'pages'));
+      this.#authority.checkpoint();
+      const out: IScopedListedObject[] = [];
+      for (let offset = 0; offset < entities.length; offset += 6) {
+        const batch = await Promise.allSettled(entities.slice(offset, offset + 6).map(async (entity) => {
+          const held = entity.ownership;
+          if (entity.deleted || entity.liveRev === null || held.projectId !== this.#authority.projectId
+            || held.state !== 'live' || held.scopeId === null) return null;
+          const live = entity.versions.find((version) => version.rev === entity.liveRev);
+          if (!live?.pattern) return null;
+          try {
+            const lease = await this.#authority.read(held);
+            lease.checkpoint();
+            return {
+              key: `${PUBLISHED_PREFIX}${publishedKey({ pattern: live.pattern, name: entity.name, rev: entity.liveRev })}`,
+              size: 0,
+              etag: '',
+              target: targetOf(held),
+            };
+          } catch (error) {
+            if (!(error instanceof IdentityError && error.code === 'FORBIDDEN')) throw error;
+            return null;
+          }
+        }));
+        for (const outcome of batch) {
+          if (outcome.status === 'rejected') throw outcome.reason;
+          if (outcome.value) out.push(outcome.value);
+        }
+      }
+      return out.sort((a, b) => a.key.localeCompare(b.key));
+    }
+
     const collections: ContentKind[] = prefix === '' ? ['pages', 'prefabs'] : prefix.startsWith('pages/') ? ['pages'] : prefix.startsWith('prefabs/') ? ['prefabs'] : [];
     const result: IScopedListedObject[] = [];
     for (const kind of collections) {
       this.#authority.checkpoint();
-      const ownerships = await available(() => this.#primary.list(this.#authority.projectId, kind));
+      const rest = prefix.startsWith(`${kind}/`) ? prefix.slice(kind.length + 1) : '';
+      const seg = rest.split('/')[0] ?? '';
+      let entities: readonly IContentEntityRecord[];
+      if (seg) {
+        if (!ENTITY_NAME_RE.test(seg)) continue;
+        const one = await available(() => this.#manifests.readEntity(this.#authority.projectId, kind, seg));
+        entities = one ? [one] : [];
+      } else {
+        entities = await available(() => this.#manifests.listEntities(this.#authority.projectId, kind));
+      }
       this.#authority.checkpoint();
-      for (let offset = 0; offset < ownerships.length; offset += 6) {
-        const batch = await Promise.allSettled(ownerships.slice(offset, offset + 6).map(async (initial) => {
-          const entity = parseContentPath(initial.lookupKey);
-          if (entity?.kind !== 'entity' || entity.collection !== kind || initial.projectId !== this.#authority.projectId
-            || initial.kind !== kind || initial.state !== 'live' || initial.scopeId === null) return [];
-          const entityPrefix = initial.lookupKey + '/';
-          if (prefix && !entityPrefix.startsWith(prefix) && !prefix.startsWith(entityPrefix)) return [];
-          const asked = prefix.length > entityPrefix.length ? prefix : entityPrefix;
-          if (![entityPrefix, entityPrefix + 'drafts/', entityPrefix + 'versions/'].includes(asked) && readable(asked) === null) return [];
-          let held = initial;
-          if (held.activeOperationId !== null) {
-            // A short-lived operation (such as media.share on canvas preview open) may briefly hold
-            // activeOperationId; wait boundedly for it to finish instead of hiding a live page.
-            for (const delayMs of [150, 300, 450]) {
-              await new Promise((resolve) => setTimeout(resolve, delayMs));
-              this.#authority.checkpoint();
-              const next = await available(() => this.#primary.lookup(this.#authority.projectId, kind, initial.lookupKey));
-              this.#authority.checkpoint();
-              if (!next || next.projectId !== this.#authority.projectId || next.kind !== kind || next.state !== 'live' || next.scopeId === null) return [];
-              held = next;
-              if (held.activeOperationId === null) break;
-            }
-            if (held.activeOperationId !== null) return [];
-          }
+
+      for (let offset = 0; offset < entities.length; offset += 6) {
+        const batch = await Promise.allSettled(entities.slice(offset, offset + 6).map(async (entity) => {
+          const held = entity.ownership;
+          if (entity.deleted || held.projectId !== this.#authority.projectId || held.kind !== kind
+            || held.state !== 'live' || held.scopeId === null) return [];
+          const matching = this.entityKeys(entity, prefix);
+          if (!matching.length) return [];
           try {
             const lease = await this.#authority.read(held);
-            const entries = await this.raw(lease).list(asked);
-            await lease.confirm(); lease.checkpoint();
-            const visible = entries.filter((entry) => {
-              const key = readable(entry.key);
-              return key && key.collection === kind && key.name === entity.name && entry.key.startsWith(asked);
-            });
-            return visible.map((entry) => ({ key: entry.key, etag: entry.etag, size: entry.size, target: targetOf(held) }));
+            lease.checkpoint();
+            return matching.map((key) => ({ key, etag: '', size: 0, target: targetOf(held) }));
           } catch (error) {
             if (!(error instanceof IdentityError && error.code === 'FORBIDDEN')) throw error;
             return [];
@@ -301,7 +475,9 @@ export class SourcePinnedStoreCapability implements IStoreCapability {
 
   constructor(grant: ICapabilityGrant, assets: ISourcePinnedStoreAssets | null, fetchImpl: typeof fetch) {
     if (!['public-code', 'private-code'].includes(grant.provider.store) || grant.provider.connector.transport === 'capability') throw new IdentityError('INVALID_CONFIG');
-    this.#grant = grant; this.#assets = assets; this.#fetchImpl = fetchImpl.bind(globalThis);
+    this.#grant = grant;
+    this.#assets = assets;
+    this.#fetchImpl = fetchImpl.bind(globalThis);
   }
 
   async get(key: string): Promise<Response> {
@@ -313,7 +489,9 @@ export class SourcePinnedStoreCapability implements IStoreCapability {
     if (!pin || !this.#assets) return missing();
     const lease = await this.#assets.admit(Object.freeze({ ...pin }), this.#grant.provider);
     const raw = new StoreCapabilityCore({ ...this.#grant, mode: 'read' }, async (input, init) => {
-      await lease.confirm(); lease.checkpoint(); return this.#fetchImpl(input, init);
+      await lease.confirm();
+      lease.checkpoint();
+      return this.#fetchImpl(input, init);
     });
     const response = await raw.get(key);
     if (!response.ok) return response;

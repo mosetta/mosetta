@@ -23,7 +23,7 @@ import { handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n';
 import { StoreConnectors } from '@mosetta/stores';
 import { BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, IDENTITY_HEADER, parseCaller, encodeSite, SITE_HEADER } from '@mosetta/server-action/core';
 import type { ISiteCode } from '@mosetta/server-action/core';
-import { parsePublishedKey, PUBLISHED_PREFIX } from '@mosetta/content/paths';
+import { MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
 import { PROJECT_INFO_PATH } from '@mosetta/content/host';
 import type { THostCapabilities } from '@mosetta/content/host';
 import { PREVIEW_OPEN_PATH, previewOpenTarget } from '@mosetta/content/preview';
@@ -37,7 +37,7 @@ import { IdentityError } from '@mosetta/identity';
 import { hostSessionOf } from './hostIdentity';
 import type { IHostSession } from './hostIdentity';
 import { withDefaultIcon } from './siteIcon';
-import { readSiteIcon, siteIconAddress } from '@mosetta/content/siteIcon';
+import { siteIconAddress } from '@mosetta/content/siteIcon';
 import { asLooked, lookOf, PREVIEW_DRAFTS_PATH, PREVIEW_OVERRIDE_PARAM, serveDrafts, withLook } from './previewOverride';
 
 export const edgeCache = (): IResponseCache | null => {
@@ -82,21 +82,22 @@ async function describeProject<C extends IHostConfig>(request: Request, config: 
   const url = new URL(request.url);
   const session = await callerOf(request, config);
   let pages: { pattern: string; name: string; rev: number }[] = [];
+  let icon: string | null = null;
   try {
-    const handle = new StoreConnectors(config.providers).pick('content', 'list');
-    pages = handle
-      ? (await handle.list(PUBLISHED_PREFIX))
-        .map((o) => parsePublishedKey(o.key.slice(PUBLISHED_PREFIX.length)))
-        .filter((r): r is NonNullable<typeof r> => r !== null)
-        .sort((a, b) => a.pattern.localeCompare(b.pattern))
-      : [];
+    const content = new StoreConnectors(config.providers).pick('content', 'get');
+    if (content) {
+      const response = await content.get(MANIFEST_PATH);
+      if (response.ok) {
+        const manifest = parseSiteManifest(await response.json());
+        if (manifest) {
+          pages = manifest.routes.map(({ pattern, name, rev }) => ({ pattern, name, rev }));
+          icon = manifest.icon ? siteIconAddress(manifest.icon.tag) : null;
+        }
+      } else {
+        await response.body?.cancel();
+      }
+    }
   } catch { /* the store is unreachable — the description stays honest about it below */ }
-  // the site's own icon, as its content keeps it — its address on the site
-  const content = new StoreConnectors(config.providers).pick('content', 'get');
-  const own = content
-    ? await readSiteIcon({ read: (path) => content.get(path).then((res) => (res.ok ? res.json() : res.body?.cancel().then(() => null))) }).catch(() => null)
-    : null;
-  const icon = own ? siteIconAddress(own.tag) : null;
   const capabilities = { ...hostCapabilitiesOf(config), ...extension?.capabilities(config) };
   return new Response(JSON.stringify({
     host: url.host,
@@ -234,8 +235,6 @@ async function sharePreview(request: Request, config: IHostConfig, session: ISes
   let resource: Awaited<ReturnType<typeof checkedPreviewGrant>> = null;
   let mediaGrant: string | null = null;
   if (typeof previewToken === 'string') {
-    // Run sequentially: previewMediaGrant reserves active_operation_id on the page resource when
-    // private media exists, which would race with checkedPreviewGrant's active_operation_id IS NULL guard.
     resource = await checkedPreviewGrant(config, previewToken, expiresAtMs);
     if (!resource) return jsonError(404, 'NOT_FOUND');
     mediaGrant = await previewMediaGrant(request, config, previewToken, expiresAtMs, keepAlive);
@@ -284,8 +283,6 @@ async function openPreview(request: Request, config: IHostConfig, now = new Date
   let resource: Awaited<ReturnType<typeof checkedPreviewGrant>> = null;
   let mediaGrant: string | null = null;
   if (selected) {
-    // Run sequentially: previewMediaGrant reserves active_operation_id on the page resource when
-    // private media exists, which would race with checkedPreviewGrant's active_operation_id IS NULL guard.
     resource = await checkedPreviewGrant(config, selected, expiresAtMs);
     if (!resource) return jsonError(404, 'NOT_FOUND');
     mediaGrant = await previewMediaGrant(request, config, selected, expiresAtMs, keepAlive);

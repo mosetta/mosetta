@@ -15,7 +15,6 @@ import type { IHostContentReply } from '../bridges/hostContent';
 import type { IRootPersonalInvocationProps } from '../bridges/personalAuthorityPort';
 import type { IRootPlatformInvocationProps } from '../bridges/platformAuthorityPort';
 import type { IRootSourceAdmission } from '../bridges/sourcePolicyPort';
-import type { IReconcileSummary } from './content/contentReconciler';
 import { PLATFORM_INTERNAL_PREFIX } from '../bridges/internalProps';
 import type { IMediaAuthorityProps, IOpenedPreviewProps, IPreviewInvocationProps, IResourceReadInvocationProps } from '../bridges/internalProps';
 
@@ -28,7 +27,6 @@ export interface IPlatformInternalHandlers {
     bindContent(target: IExecutionTarget): Promise<IRootSourceAdmission | null>;
     command(projectId: string, originalPass: string | null, body: string, source?: IRootSourceAdmission): Promise<IHostContentReply>;
     siteIcon(projectId: string, originalPass: string | null, body: string, source?: IRootSourceAdmission): Promise<IHostContentReply>;
-    reconcile?(input: { readonly projectId?: string; readonly limit?: number }): Promise<IReconcileSummary>;
   };
   readonly projectMemory?: {
     bindProjectMemory(target: IExecutionTarget): Promise<IRootSourceAdmission | null>;
@@ -170,18 +168,6 @@ export class PlatformInternalHttp {
           throw new IdentityError('INVALID_REQUEST');
         }
         return json(200, await this.handlers.content.siteIcon(input.projectId, input.originalPass, input.body, input.source as IRootSourceAdmission | undefined));
-      }
-      if (sub === '/content/reconcile') {
-        if (!this.handlers.content?.reconcile) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const input = await jsonObject(request, 16_384);
-        if (input.projectId !== undefined && typeof input.projectId !== 'string'
-          || input.limit !== undefined && (typeof input.limit !== 'number' || !Number.isSafeInteger(input.limit))) {
-          throw new IdentityError('INVALID_REQUEST');
-        }
-        return json(200, await this.handlers.content.reconcile({
-          ...(typeof input.projectId === 'string' ? { projectId: input.projectId } : {}),
-          ...(typeof input.limit === 'number' ? { limit: input.limit } : {}),
-        }));
       }
       if (sub === '/project-memory/bind') {
         if (!this.handlers.projectMemory) throw new IdentityError('IDENTITY_UNAVAILABLE');

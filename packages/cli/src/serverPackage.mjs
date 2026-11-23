@@ -55,6 +55,7 @@ export async function bundleServer(entry, { platform = 'neutral', mode = 'develo
     bundle: true,
     format: 'esm',
     platform,
+    ...(platform === 'neutral' ? { mainFields: ['module', 'main'] } : {}),
     target: 'es2022',
     write: false,
     minify: mode === 'production',

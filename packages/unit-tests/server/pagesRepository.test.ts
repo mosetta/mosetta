@@ -1,29 +1,33 @@
-// The render repository keeps what it read of the live site while the content's generation marker
-// stays the same: a request then costs one conditional read. A new marker, a store without one
-// (dev) or a minute's age — and everything is read anew.
+// The render repository reads one atomic `manifest.json` and keeps what it read while the
+// manifest's ETag stays the same: a warm request costs one conditional read (`304`). A new ETag,
+// a store without ETags (dev) or a minute's age — and the manifest + prefabs are read anew while
+// immutable page blobs remain cached within the byte budget.
 import { describe, expect, it } from 'vitest';
+import { contentBlobOf } from '../../content/src/manifest';
+import type { ISiteManifest } from '../../content/src/manifest';
 import { parseStoreConnectors } from '../../stores/src/stores';
 import { DOCS_BUDGET_BYTES, PublishedBlueprintCache, PublishedBlueprints } from '../../server/src/PagesRepository';
 
-function store(objects: Record<string, string>) {
+function store(objects: Record<string, string>, { etags = true }: { etags?: boolean } = {}) {
   const calls: string[] = [];
   const etagOf = (key: string) => {
     let hash = 0;
     for (const c of objects[key] ?? '') hash = (Math.imul(hash, 31) + c.charCodeAt(0)) >>> 0;
     return `"${hash.toString(16)}"`;
   };
+  const headersFor = (key: string): Record<string, string> => (etags ? { etag: etagOf(key) } : {});
   const stub = {
     get(key: string) {
       calls.push(`get ${key}`);
       return Promise.resolve(key in objects
-        ? new Response(objects[key], { status: 200, headers: { etag: etagOf(key) } })
+        ? new Response(objects[key], { status: 200, headers: headersFor(key) })
         : new Response('missing', { status: 404 }));
     },
     conditionalGet(key: string, etag: string | null) {
       calls.push(`cget ${key}`);
       if (!(key in objects)) return Promise.resolve(new Response('missing', { status: 404 }));
-      if (etag === etagOf(key)) return Promise.resolve(new Response(null, { status: 304, headers: { etag } }));
-      return Promise.resolve(new Response(objects[key], { status: 200, headers: { etag: etagOf(key) } }));
+      if (etags && etag === etagOf(key)) return Promise.resolve(new Response(null, { status: 304, headers: { etag } }));
+      return Promise.resolve(new Response(objects[key], { status: 200, headers: headersFor(key) }));
     },
     list(prefix: string) {
       calls.push(`list ${prefix}`);
@@ -34,11 +38,26 @@ function store(objects: Record<string, string>) {
   return { calls, providers };
 }
 
-const site = (): Record<string, string> => ({
-  'config.json': JSON.stringify({ languages: ['en', 'ru'], namespace: 'acme' }),
-  'pages/published/%2F~home~2': '{}',
-  'prefabs/frame/prefab.json': JSON.stringify({ scopeId: 'common', accessVersion: 1, live: 3, versions: { 3: 'published' } }),
-  'prefabs/frame/versions/3.json': JSON.stringify({ root: { id: 'f', reference: 'r', children: [] } }),
+const homeBlob = contentBlobOf({ id: 'home' });
+const frameBlob = contentBlobOf({ root: { id: 'f', reference: 'r', children: [] } });
+
+const makeManifest = (overrides: Partial<ISiteManifest> = {}): ISiteManifest => ({
+  version: 1,
+  revision: 1,
+  generation: 'gen-1',
+  config: { languages: ['en', 'ru'], namespace: 'acme' },
+  icon: null,
+  routes: [{ pattern: '/', name: 'home', rev: 2, blob: homeBlob.key }],
+  gone: [],
+  prefabs: { frame: { rev: 3, blob: frameBlob.key } },
+  roots: { v: 1, pages: {}, prefabs: {} },
+  ...overrides,
+});
+
+const site = (manifest: ISiteManifest = makeManifest()): Record<string, string> => ({
+  'manifest.json': JSON.stringify(manifest),
+  [homeBlob.key]: homeBlob.json,
+  [frameBlob.key]: frameBlob.json,
 });
 
 /** what one page request asks of the repository */
@@ -50,7 +69,7 @@ async function request(repo: PublishedBlueprints, now: number) {
 describe('PublishedBlueprints', () => {
   it('shares cached public values across requests while every uncached read uses its own capability', async () => {
     const cache = new PublishedBlueprintCache();
-    const first = store({ ...site(), 'pages/home/versions/2.json': '{"id":"home"}' });
+    const first = store(site());
     const before = new PublishedBlueprints({ providers: first.providers, cache });
     before.vouch('same-generation', 0);
     await before.routes(0);
@@ -67,56 +86,72 @@ describe('PublishedBlueprints', () => {
     expect(first.calls).toHaveLength(firstReads);
   });
 
-  it('with an unchanged marker, a request costs one conditional read', async () => {
-    const { calls, providers } = store({ ...site(), 'generation.json': '{"id":"a"}' });
-    const repo = new PublishedBlueprints({ providers });
-    await request(repo, 0);
-    expect(calls.length, 'the first request reads it all').toBeGreaterThan(3);
-    calls.length = 0;
-    await request(repo, 1_000);
-    expect(calls).toEqual(['cget generation.json']);
-  });
-
-  it('a new marker drops what was kept', async () => {
-    const objects: Record<string, string> = { ...site(), 'generation.json': '{"id":"a"}' };
-    const { calls, providers } = store(objects);
-    const repo = new PublishedBlueprints({ providers });
-    await request(repo, 0);
-    objects['pages/published/%2Fabout~about~1'] = '{}';
-    objects['generation.json'] = '{"id":"b"}';
-    calls.length = 0;
-    await request(repo, 1_000);
-    expect(calls).toContain('list pages/published/');
-    expect((await repo.routes(1_000)).map((r) => r.name).sort()).toEqual(['about', 'home']);
-  });
-
-  it('without a marker (dev) every request reads anew', async () => {
+  it('with an unchanged manifest ETag, a request costs one conditional read', async () => {
     const { calls, providers } = store(site());
     const repo = new PublishedBlueprints({ providers });
     await request(repo, 0);
+    expect(calls, 'first request reads manifest once and the prefab blob').toEqual(['cget manifest.json', `get ${frameBlob.key}`]);
     calls.length = 0;
     await request(repo, 1_000);
-    expect(calls).toEqual(expect.arrayContaining(['list pages/published/', 'get config.json', 'get prefabs/frame/prefab.json']));
+    expect(calls).toEqual(['cget manifest.json']);
   });
 
-  it('a generation the caller vouches for is never asked: the same one keeps everything, another drops all but the documents', async () => {
-    const objects: Record<string, string> = { ...site(), 'pages/home/versions/2.json': JSON.stringify({ id: 'home' }) };
+  it('a new manifest ETag drops cached routes and prefabs', async () => {
+    const aboutBlob = contentBlobOf({ id: 'about' });
+    const objects: Record<string, string> = { ...site(), [aboutBlob.key]: aboutBlob.json };
+    const { calls, providers } = store(objects);
+    const repo = new PublishedBlueprints({ providers });
+    await request(repo, 0);
+    objects['manifest.json'] = JSON.stringify(makeManifest({
+      revision: 2,
+      generation: 'gen-2',
+      routes: [
+        { pattern: '/', name: 'home', rev: 2, blob: homeBlob.key },
+        { pattern: '/about', name: 'about', rev: 1, blob: aboutBlob.key },
+      ],
+    }));
+    calls.length = 0;
+    await request(repo, 1_000);
+    expect(calls).toEqual(['cget manifest.json', `get ${frameBlob.key}`]);
+    expect((await repo.routes(1_000)).map((r) => r.name).sort()).toEqual(['about', 'home']);
+  });
+
+  it('without an ETag every request reads anew', async () => {
+    const { calls, providers } = store(site(), { etags: false });
+    const repo = new PublishedBlueprints({ providers });
+    await request(repo, 0);
+    calls.length = 0;
+    await request(repo, 1_000);
+    expect(calls).toEqual(['cget manifest.json', `get ${frameBlob.key}`]);
+  });
+
+  it('a generation the caller vouches for is never asked: the same one keeps everything, another drops all but immutable blobs', async () => {
+    const aboutBlob = contentBlobOf({ id: 'about' });
+    const objects: Record<string, string> = { ...site(), [aboutBlob.key]: aboutBlob.json };
     const { calls, providers } = store(objects);
     const repo = new PublishedBlueprints({ providers });
     const vouched = async (tag: string, now: number) => {
       const dropped = repo.vouch(tag, now);
-      await Promise.all([repo.routes(now), repo.languages(now), repo.prefab('frame'), repo.doc('home', 2)]);
+      await Promise.all([repo.routes(now), repo.languages(now), repo.prefab('frame')]);
+      await repo.doc('home', 2);
       return dropped;
     };
     expect(await vouched('"g1"', 0), 'a first generation').toBe(true);
+    expect(calls, 'one manifest read + prefab + home blob').toEqual(['get manifest.json', `get ${frameBlob.key}`, `get ${homeBlob.key}`]);
     calls.length = 0;
     expect(await vouched('"g1"', 120_000), 'the same one, minutes later').toBe(false);
-    expect(calls, 'nothing asked, not even the marker').toEqual([]);
-    objects['pages/published/%2Fabout~about~1'] = '{}';
+    expect(calls, 'nothing asked, not even manifest.json').toEqual([]);
+    objects['manifest.json'] = JSON.stringify(makeManifest({
+      revision: 2,
+      generation: 'gen-2',
+      routes: [
+        { pattern: '/', name: 'home', rev: 2, blob: homeBlob.key },
+        { pattern: '/about', name: 'about', rev: 1, blob: aboutBlob.key },
+      ],
+    }));
     expect(await vouched('"g2"', 121_000)).toBe(true);
-    expect(calls).toEqual(expect.arrayContaining(['list pages/published/', 'get config.json', 'get prefabs/frame/prefab.json']));
-    expect(calls, 'a revision document never changes: kept').not.toContain('get pages/home/versions/2.json');
-    expect(calls.some((c) => c.includes('generation.json')), 'the marker is the caller\'s to read').toBe(false);
+    expect(calls).toEqual(['get manifest.json', `get ${frameBlob.key}`]);
+    expect(calls, 'an immutable blob never changes: kept').not.toContain(`get ${homeBlob.key}`);
     expect((await repo.routes(121_000)).map((r) => r.name).sort()).toEqual(['about', 'home']);
   });
 
@@ -152,43 +187,50 @@ describe('PublishedBlueprints', () => {
   it('a read started before a new generation does not land after it; a vouched generation is kept ten minutes at most', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => {
-      release = r; 
+      release = r;
     });
-    const objects: Record<string, string> = { ...site() };
+    const aboutBlob = contentBlobOf({ id: 'about' });
+    const objects: Record<string, string> = { ...site(), [aboutBlob.key]: aboutBlob.json };
     const { calls, providers } = store(objects);
     const repo = new PublishedBlueprints({ providers });
     repo.vouch('"g1"', 0);
-    // hold the first listing until the generation has moved on
-    const original = (repo as unknown as { manager: { pick: (s: string, op: string) => { list: (p: string) => Promise<unknown> } } }).manager;
+    // hold the first manifest read until the generation has moved on
+    const original = (repo as unknown as { manager: { pick: (s: string, op: string) => { get: (k: string) => Promise<Response> } } }).manager;
     const pick = original.pick.bind(original);
     (original as unknown as { pick: unknown }).pick = (storeName: string, op: string) => {
       const handle = pick(storeName, op);
-      if (op !== 'list') return handle;
-      // the listing as the store had it WHEN ASKED, delivered only after the generation moved on
-      return { ...handle, list: async (prefix: string) => {
-        const early = await handle.list(prefix); await gate; return early; 
+      if (op !== 'get') return handle;
+      return { ...handle, get: async (key: string) => {
+        const early = await handle.get(key); await gate; return early;
       } };
     };
     const stale = repo.routes(1);
-    objects['pages/published/%2Fabout~about~1'] = '{}';
+    objects['manifest.json'] = JSON.stringify(makeManifest({
+      revision: 2,
+      generation: 'gen-2',
+      routes: [
+        { pattern: '/', name: 'home', rev: 2, blob: homeBlob.key },
+        { pattern: '/about', name: 'about', rev: 1, blob: aboutBlob.key },
+      ],
+    }));
     repo.vouch('"g2"', 2);
     (original as unknown as { pick: unknown }).pick = pick;
     const fresh = await repo.routes(3);
     release();
     await stale;
     expect(fresh.map((r) => r.name).sort()).toEqual(['about', 'home']);
-    expect((await repo.routes(4)).map((r) => r.name).sort(), 'the late g1 listing did not overwrite g2').toEqual(['about', 'home']);
+    expect((await repo.routes(4)).map((r) => r.name).sort(), 'the late g1 manifest did not overwrite g2').toEqual(['about', 'home']);
     calls.length = 0;
     expect(repo.vouch('"g2"', 300_000), 'the same generation, five minutes on').toBe(false);
     expect(repo.vouch('"g2"', 700_000), 'ten minutes on — read anew, a store edited by hand is seen').toBe(true);
   });
 
-  it('keeps nothing longer than a minute on the marker\'s word', async () => {
-    const { calls, providers } = store({ ...site(), 'generation.json': '{"id":"a"}' });
+  it('keeps nothing longer than a minute on the manifest ETag alone', async () => {
+    const { calls, providers } = store(site());
     const repo = new PublishedBlueprints({ providers });
     await request(repo, 0);
     calls.length = 0;
     await request(repo, 61_000);
-    expect(calls).toContain('list pages/published/');
+    expect(calls).toEqual(['cget manifest.json', `get ${frameBlob.key}`]);
   });
 });

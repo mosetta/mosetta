@@ -5,6 +5,7 @@ import type { TContentPhysicalGate } from '../../cloudflare/src/content/contentE
 import { RootContentController } from '../../cloudflare/src/content/contentController';
 import { FixedCredentialResourceAuthority } from '../../cloudflare/src/identity/resourceAuthority';
 import { FixedCredentialStoreReadAuthority, ResourceStoreCapability } from '../../cloudflare/src/identity/resourceStore';
+import { SqlContentManifest } from '../../tenancy/src/resources/sqlContentManifest';
 import { SqlResourceReadGuard } from '../../tenancy/src/resources/sqlReadGuard';
 import { SqlResourceOwnership } from '../../tenancy/src/resources/sqlOwnership';
 import { CurrentIdentity, IdentitySessionManager } from '../../identity/src/identity';
@@ -106,7 +107,7 @@ export async function scopeContentFixture(permissions: readonly string[]) {
     if (url.searchParams.get('list-type') === '2') return Response.json({ Contents: (await store.list(url.searchParams.get('prefix') ?? '')).map(({ key, size, etag }) => ({ Key: key, Size: size, ETag: etag })) });
     return store.get(url.pathname.split('/').slice(2).map(decodeURIComponent).join('/'));
   };
-  const cap = new ResourceStoreCapability({ provider, mode: 'read-write' }, readAuthority, primary, physicalFetch);
+  const cap = new ResourceStoreCapability({ provider, mode: 'read-write' }, readAuthority, primary, physicalFetch, new SqlContentManifest(f.sql));
   const read = async (key: string) => {
     const response = await cap.get(key);
     if (response.status === 404) return null;
@@ -128,6 +129,6 @@ export async function scopeContentFixture(permissions: readonly string[]) {
     return result;
   };
   return { projectId: f.projectId, blog, caller, transport, content: new ContentRepository(transport), site, seed, commands, commandStatuses,
-    writes: store.writes, ownership: new SqlResourceOwnership(f.sql),
+    writes: store.writes, ownership: new SqlResourceOwnership(f.sql), manifests: new SqlContentManifest(f.sql),
     stored: (key: string): unknown => JSON.parse(store.data.get(key)?.body ?? 'null') };
 }

@@ -9,6 +9,7 @@
   ],
   "exports": {
     ".": "./src/content.ts",
+    "./manifest": "./src/manifest.ts",
     "./paths": "./src/paths.ts",
     "./policy": "./src/policy.ts",
     "./publishedCapability": "./src/publishedCapability.ts",

@@ -1,11 +1,13 @@
 // The block a server action is called from is read by the runner, never taken from the browser:
 // the call names a page (or a draft's preview) and a node, the runner finds that node where the
-// page is published — or in the draft, for a caller the host lets read drafts — and hands over its
-// settings as they are stored. What is pinned: a block of the action's own palette and release is
-// found (inside a prefab too, the instance's fields filled); anything else is no block; a draft is
-// read only with the host's leave; a page's live revision is kept for as long as the content's
-// generation stays.
+// page is published (via `manifest.json` → immutable blob) — or in the draft, for a caller the
+// host lets read drafts — and hands over its settings as they are stored. What is pinned: a block
+// of the action's own palette and release is found (inside a prefab too, the instance's fields
+// filled); anything else is no block; a draft is read only with the host's leave; the manifest and
+// immutable blobs are kept for as long as the content's generation stays.
 import { describe, expect, it } from 'vitest';
+import { contentBlobOf } from '../../content/src/manifest';
+import type { ISiteManifest } from '../../content/src/manifest';
 import { BlockReader } from '../../server/src/blockReader';
 
 const ACTION = '_ns_shop_t_server_n_booking_v_0_0_3';
@@ -30,6 +32,22 @@ const contactsPrefab = {
   fields: [{ node: 'inner', setting: 'hours' }],
 };
 
+const homeV1Blob = contentBlobOf(homeV1);
+const homeV2Blob = contentBlobOf(homeV2);
+const contactsBlob = contentBlobOf(contactsPrefab);
+
+const manifestOf = (rev: 1 | 2): ISiteManifest => ({
+  version: 1,
+  revision: rev,
+  generation: `g${rev}`,
+  config: { namespace: 'site' },
+  icon: null,
+  routes: [{ pattern: '/', name: 'home', rev, blob: rev === 1 ? homeV1Blob.key : homeV2Blob.key }],
+  gone: [],
+  prefabs: { contacts: { rev: 1, blob: contactsBlob.key } },
+  roots: { v: 1, pages: {}, prefabs: {} },
+});
+
 function store(files: Record<string, unknown>) {
   const reads: string[] = [];
   const get = (key: string) => {
@@ -40,13 +58,12 @@ function store(files: Record<string, unknown>) {
 }
 
 const site = () => store({
-  'config.json': { namespace: 'site' },
-  'pages/home/page.json': { live: 1 },
-  'pages/home/versions/1.json': homeV1,
+  'manifest.json': manifestOf(1),
+  [homeV1Blob.key]: homeV1,
+  [homeV2Blob.key]: homeV2,
   'pages/home/versions/2.json': homeV2,
   'pages/home/drafts/d00dfeed-1.json': draft,
-  'prefabs/contacts/prefab.json': { live: 1 },
-  'prefabs/contacts/versions/1.json': contactsPrefab,
+  [contactsBlob.key]: contactsPrefab,
 });
 
 const live = { store: 'https://site/', draftAccess: false, generation: null };
@@ -93,7 +110,7 @@ describe('the calling block', () => {
     const reader = new BlockReader();
     const at = (generation: string) => ({ ...live, generation });
     expect(await reader.read('page=home&node=form', ACTION, get, at('g1'))).toMatchObject({ settings: { hours: ['10:00', '11:00'] } });
-    files['pages/home/page.json'] = { live: 2 };
+    files['manifest.json'] = manifestOf(2);
     const before = reads.length;
     expect(await reader.read('page=home&node=form', ACTION, get, at('g1')), 'the same generation').toMatchObject({ settings: { hours: ['10:00', '11:00'] } });
     expect(reads.length, 'nothing read again').toBe(before);
