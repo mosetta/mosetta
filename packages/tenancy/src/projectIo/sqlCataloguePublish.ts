@@ -49,7 +49,8 @@ export class SqlProjectCataloguePublish {
     // Global platform catalogues only own the platform target's generation and invalidate active caches on finish.
     const affected = brand === null ? 'c.project_id=?' : '(c.project_id=? OR c.project_id IN(SELECT project_id FROM palette_attachments WHERE brand=?))';
     const affectedValues = brand === null ? [targetId] : [targetId, brand];
-    const busySql = `SELECT 1 AS busy FROM project_io_operations other WHERE other.operation_id<>? AND other.state<>'completed' AND other.project_id=?
+    const busySql = `SELECT 1 AS busy FROM project_io_operations other WHERE other.operation_id<>? AND other.project_id=?
+ AND (other.state='uncertain' OR (other.state='active' AND EXISTS(SELECT 1 FROM project_io_steps s WHERE s.operation_id=other.operation_id AND s.state<>'confirmed')))
 UNION ALL SELECT 1 FROM service_technical_attempts technical WHERE technical.state<>'completed' AND (technical.consumer_project_id=? OR technical.publisher_project_id=?) LIMIT 1`;
     if (await this.db.prepare(busySql).bind(this.operation.id, targetId, targetId, targetId).first()) throw new IdentityError('IDENTITY_UNAVAILABLE');
     try {
@@ -71,7 +72,7 @@ AND NOT EXISTS(SELECT 1 FROM project_io_catalogue_projects a JOIN project_io_cat
         this.db.prepare('INSERT INTO project_io_assert(required) SELECT NULL WHERE NOT EXISTS(SELECT 1 FROM project_io_catalogue_projects WHERE operation_id=? AND project_id=?) '
           + 'OR EXISTS(SELECT 1 FROM project_resource_catalogues c JOIN projects p ON p.id=c.project_id WHERE p.status=\'active\' AND ' + affected + ' AND NOT EXISTS(SELECT 1 FROM project_io_catalogue_projects a WHERE a.operation_id=? AND a.project_id=c.project_id))')
           .bind(this.operation.id, targetId, ...affectedValues, this.operation.id),
-        this.db.prepare(`INSERT INTO project_io_assert(required) SELECT NULL WHERE EXISTS(SELECT 1 FROM project_io_operations other WHERE other.project_id=? AND other.operation_id<>? AND other.state<>'completed')
+        this.db.prepare(`INSERT INTO project_io_assert(required) SELECT NULL WHERE EXISTS(SELECT 1 FROM project_io_operations other WHERE other.project_id=? AND other.operation_id<>? AND (other.state='uncertain' OR (other.state='active' AND EXISTS(SELECT 1 FROM project_io_steps s WHERE s.operation_id=other.operation_id AND s.state<>'confirmed'))))
 OR EXISTS(SELECT 1 FROM service_technical_attempts technical WHERE (technical.consumer_project_id=? OR technical.publisher_project_id=?) AND technical.state<>'completed')`)
           .bind(targetId, this.operation.id, targetId, targetId),
         this.db.prepare('UPDATE project_resource_catalogues SET source_generation=source_generation+1 WHERE project_id IN(SELECT project_id FROM project_io_catalogue_projects WHERE operation_id=?)').bind(this.operation.id),
