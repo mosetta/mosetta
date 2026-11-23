@@ -44,14 +44,14 @@ export class SqlProjectCataloguePublish {
     this.lease(check, deadline).checkpoint();
     const guard = projectIoGuard(check, this.operation.target.projectId), secret = await this.secret();
     const brand = this.operation.target.name.startsWith('palettes/') ? this.operation.target.name.slice(9) : null;
-    // Non-palette platform catalogues conservatively affect every operator-bound project.
-    const affected = brand === null ? '1=1' : '(c.project_id=? OR c.project_id IN(SELECT project_id FROM palette_attachments WHERE brand=?))';
-    const affectedValues = brand === null ? [] : [this.operation.target.projectId, brand];
-    const busySql = `SELECT 1 AS busy FROM project_io_operations other WHERE other.operation_id<>? AND other.state<>'completed' AND other.project_id IN(SELECT c.project_id FROM project_resource_catalogues c WHERE ${affected})
-UNION ALL SELECT 1 FROM resource_mutations mutation WHERE mutation.state IN('reserved','uncertain') AND mutation.project_id IN(SELECT c.project_id FROM project_resource_catalogues c WHERE ${affected})
-UNION ALL SELECT 1 FROM project_creations creation WHERE creation.state<>'completed' AND (creation.project_id IN(SELECT c.project_id FROM project_resource_catalogues c WHERE ${affected}) OR creation.template_project_id IN(SELECT c.project_id FROM project_resource_catalogues c WHERE ${affected}))
-UNION ALL SELECT 1 FROM service_technical_attempts technical WHERE technical.state<>'completed' AND (technical.consumer_project_id IN(SELECT c.project_id FROM project_resource_catalogues c WHERE ${affected}) OR technical.publisher_project_id IN(SELECT c.project_id FROM project_resource_catalogues c WHERE ${affected})) LIMIT 1`;
-    if (await this.db.prepare(busySql).bind(this.operation.id, ...affectedValues, ...affectedValues, ...affectedValues, ...affectedValues, ...affectedValues, ...affectedValues).first()) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    const targetId = this.operation.target.projectId;
+    // Palette catalogues own the source generation of the owner and its active attached consumers.
+    // Global platform catalogues only own the platform target's generation and invalidate active caches on finish.
+    const affected = brand === null ? 'c.project_id=?' : '(c.project_id=? OR c.project_id IN(SELECT project_id FROM palette_attachments WHERE brand=?))';
+    const affectedValues = brand === null ? [targetId] : [targetId, brand];
+    const busySql = `SELECT 1 AS busy FROM project_io_operations other WHERE other.operation_id<>? AND other.state<>'completed' AND other.project_id=?
+UNION ALL SELECT 1 FROM service_technical_attempts technical WHERE technical.state<>'completed' AND (technical.consumer_project_id=? OR technical.publisher_project_id=?) LIMIT 1`;
+    if (await this.db.prepare(busySql).bind(this.operation.id, targetId, targetId, targetId).first()) throw new IdentityError('IDENTITY_UNAVAILABLE');
     try {
       await this.db.batch([
         this.db.prepare(`${guard.cte}INSERT INTO project_io_catalogues(operation_id,brand,authority_json,deadline_ms,state)
@@ -64,18 +64,16 @@ AND NOT EXISTS(SELECT 1 FROM project_io_steps st WHERE st.operation_id=? AND st.
         this.db.prepare('INSERT INTO project_io_assert(required) SELECT NULL WHERE changes()<>1'),
         this.db.prepare(`INSERT INTO project_io_catalogue_projects(operation_id,project_id,source_key,previous_generation,next_generation)
 SELECT ?,c.project_id,c.source_key,c.source_generation,c.source_generation+1 FROM project_resource_catalogues c JOIN projects p ON p.id=c.project_id
-WHERE ${affected}
+WHERE p.status='active' AND ${affected}
 AND NOT EXISTS(SELECT 1 FROM project_io_catalogue_projects a JOIN project_io_catalogues t USING(operation_id)
  WHERE a.project_id=c.project_id AND t.operation_id<>? AND t.state<>'completed')`)
           .bind(this.operation.id, ...affectedValues, this.operation.id),
         this.db.prepare('INSERT INTO project_io_assert(required) SELECT NULL WHERE NOT EXISTS(SELECT 1 FROM project_io_catalogue_projects WHERE operation_id=? AND project_id=?) '
-          + 'OR EXISTS(SELECT 1 FROM project_resource_catalogues c WHERE ' + affected + ' AND NOT EXISTS(SELECT 1 FROM project_io_catalogue_projects a WHERE a.operation_id=? AND a.project_id=c.project_id))')
-          .bind(this.operation.id, this.operation.target.projectId, ...affectedValues, this.operation.id),
-        this.db.prepare(`INSERT INTO project_io_assert(required) SELECT NULL WHERE EXISTS(SELECT 1 FROM project_io_operations other JOIN project_io_catalogue_projects a ON a.project_id=other.project_id WHERE a.operation_id=? AND other.operation_id<>? AND other.state<>'completed')
-OR EXISTS(SELECT 1 FROM resource_mutations mutation JOIN project_io_catalogue_projects a ON a.project_id=mutation.project_id WHERE a.operation_id=? AND mutation.state IN('reserved','uncertain'))
-OR EXISTS(SELECT 1 FROM project_creations creation JOIN project_io_catalogue_projects a ON a.project_id IN(creation.project_id,creation.template_project_id) WHERE a.operation_id=? AND creation.state<>'completed')
-OR EXISTS(SELECT 1 FROM service_technical_attempts technical JOIN project_io_catalogue_projects a ON a.project_id IN(technical.consumer_project_id,technical.publisher_project_id) WHERE a.operation_id=? AND technical.state<>'completed')`)
-          .bind(this.operation.id, this.operation.id, this.operation.id, this.operation.id, this.operation.id),
+          + 'OR EXISTS(SELECT 1 FROM project_resource_catalogues c JOIN projects p ON p.id=c.project_id WHERE p.status=\'active\' AND ' + affected + ' AND NOT EXISTS(SELECT 1 FROM project_io_catalogue_projects a WHERE a.operation_id=? AND a.project_id=c.project_id))')
+          .bind(this.operation.id, targetId, ...affectedValues, this.operation.id),
+        this.db.prepare(`INSERT INTO project_io_assert(required) SELECT NULL WHERE EXISTS(SELECT 1 FROM project_io_operations other WHERE other.project_id=? AND other.operation_id<>? AND other.state<>'completed')
+OR EXISTS(SELECT 1 FROM service_technical_attempts technical WHERE (technical.consumer_project_id=? OR technical.publisher_project_id=?) AND technical.state<>'completed')`)
+          .bind(targetId, this.operation.id, targetId, targetId),
         this.db.prepare('UPDATE project_resource_catalogues SET source_generation=source_generation+1 WHERE project_id IN(SELECT project_id FROM project_io_catalogue_projects WHERE operation_id=?)').bind(this.operation.id),
       ]);
       this.lease(check, deadline).checkpoint();
@@ -127,6 +125,7 @@ AND NOT EXISTS(SELECT 1 FROM project_io_catalogue_projects a JOIN project_resour
   /** Settlement releases the block and invalidates old data; it never sends external I/O. */
   async finish(): Promise<void> {
     const secret = await this.secret();
+    const isGlobal = !this.operation.target.name.startsWith('palettes/');
     try {
       await this.db.batch([
         this.db.prepare('UPDATE project_io_catalogues SET state=\'completed\' WHERE operation_id=? AND state=\'pending\' '
@@ -135,7 +134,9 @@ AND NOT EXISTS(SELECT 1 FROM project_io_catalogue_projects a JOIN project_resour
           + 'AND NOT EXISTS(SELECT 1 FROM project_io_catalogue_projects a JOIN project_resource_catalogues c ON c.project_id=a.project_id WHERE a.operation_id=project_io_catalogues.operation_id AND (c.source_key IS NOT a.source_key OR c.source_generation<>a.next_generation))')
           .bind(this.operation.id, this.operation.nonce, secret),
         this.db.prepare('INSERT INTO project_io_assert(required) SELECT NULL WHERE changes()<>1'),
-        this.db.prepare('UPDATE project_resource_catalogues SET operations_hash=NULL,operations_json=NULL,checked_at_ms=NULL,expires_at_ms=NULL WHERE project_id IN(SELECT project_id FROM project_io_catalogue_projects WHERE operation_id=?)').bind(this.operation.id),
+        isGlobal
+          ? this.db.prepare('UPDATE project_resource_catalogues SET operations_hash=NULL,operations_json=NULL,checked_at_ms=NULL,expires_at_ms=NULL WHERE project_id IN(SELECT id FROM projects WHERE status=\'active\')')
+          : this.db.prepare('UPDATE project_resource_catalogues SET operations_hash=NULL,operations_json=NULL,checked_at_ms=NULL,expires_at_ms=NULL WHERE project_id IN(SELECT project_id FROM project_io_catalogue_projects WHERE operation_id=?)').bind(this.operation.id),
       ]);
     } catch (error) {
       await this.uncertain(); throw error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
