@@ -44,8 +44,11 @@ export class SqlResourceExecution {
   private validReusable(check: IResourceAuthorityCheck): boolean {
     if (!this.reuseClaimedCheck || !check.cacheable) return false;
     const at = this.now();
+    const ttl = check.decisionDeadlineMs - check.checkedAtMs;
+    const reuseHorizonMs = Math.min(2_000, Math.floor(ttl / 4));
     return Number.isSafeInteger(at) && at >= 0
       && check.checkedAtMs <= at + RESOURCE_CLOCK_SKEW_MS
+      && at - check.checkedAtMs < reuseHorizonMs
       && check.decisionDeadlineMs > at
       && check.sourceDeadlineMs > at
       && check.proof.expiresAt * 1000 > at;

@@ -45,7 +45,10 @@ function invocationScopedPermissions(permissions: Pick<ProjectPermissionCatalogu
       const key = JSON.stringify([sources, [...new Set(disabled)].sort()]);
       const now = Date.now();
       const held = kept.get(key);
-      if (held && (held.expiresAtMs === null ? now >= held.checkedAtMs && now - held.checkedAtMs < SNAPSHOT_REUSE_MAX_MS : held.expiresAtMs > now)) {
+      const reuseUntil = held
+        ? (held.expiresAtMs === null ? held.checkedAtMs + SNAPSHOT_REUSE_MAX_MS : Math.min(held.expiresAtMs, held.checkedAtMs + SNAPSHOT_REUSE_MAX_MS))
+        : 0;
+      if (held && now >= held.checkedAtMs && now < reuseUntil) {
         return { entries: held.entries.map((entry) => ({ ...entry })), checkedAtMs: held.checkedAtMs, expiresAtMs: held.expiresAtMs };
       }
       const loaded = await permissions.snapshot(providers, disabled, fresh);

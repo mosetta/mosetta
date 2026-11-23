@@ -35,13 +35,16 @@ export async function rootResourceRuntime(config: IRootResourceRuntimeConfig, pr
     ? {
       async read(personId: string, targetProjectId: string, fresh: boolean): Promise<IProjectAuthorizationSnapshot> {
         const key = `${personId}\0${targetProjectId}`;
-        if (heldSnapshot && heldSnapshot.key === key && heldSnapshot.value.expiresAtMs > Date.now()) {
+        const now = Date.now();
+        const reuseHorizonMs = Math.min(2_000, Math.floor(config.ttlMs / 4));
+        if (heldSnapshot && heldSnapshot.key === key && reuseHorizonMs > 0
+          && heldSnapshot.value.expiresAtMs > now && now - heldSnapshot.value.checkedAtMs < reuseHorizonMs) {
           return {
             ...heldSnapshot.value,
             scopeIds: [...heldSnapshot.value.scopeIds],
             operations: [...heldSnapshot.value.operations],
             may: heldSnapshot.value.may.map((one) => ({ ...one })),
-            checkedAtMs: Math.min(Date.now(), heldSnapshot.value.checkedAtMs),
+            checkedAtMs: Math.min(now, heldSnapshot.value.checkedAtMs),
           };
         }
         const value = await materialized.read(personId, targetProjectId, fresh);

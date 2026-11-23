@@ -16,7 +16,7 @@ import { ContentMutationReconciler, contentReconcilerStoreOpener } from './conte
 import { contentStoreBinding } from './contentStore';
 import { RootContentController } from './contentController';
 
-const REQUEST_CATALOGUE_REUSE_MS = 10_000;
+const REQUEST_CATALOGUE_REUSE_MS = 2_000;
 
 /**
  * Request-local permission snapshot reuse for multi-step content mutations.
@@ -33,7 +33,10 @@ export function requestScopedPermissions(permissions: Pick<ProjectPermissionCata
       const key = JSON.stringify([sources, [...new Set(disabled)].sort()]);
       const now = Date.now();
       const held = kept.get(key);
-      if (held && (held.expiresAtMs === null ? now >= held.checkedAtMs && now - held.checkedAtMs < REQUEST_CATALOGUE_REUSE_MS : held.expiresAtMs > now)) {
+      const reuseUntil = held
+        ? (held.expiresAtMs === null ? held.checkedAtMs + REQUEST_CATALOGUE_REUSE_MS : Math.min(held.expiresAtMs, held.checkedAtMs + REQUEST_CATALOGUE_REUSE_MS))
+        : 0;
+      if (held && now >= held.checkedAtMs && now < reuseUntil) {
         return { entries: held.entries.map((entry) => ({ ...entry })), checkedAtMs: held.checkedAtMs, expiresAtMs: held.expiresAtMs };
       }
       const loaded = await permissions.snapshot(providers, disabled, fresh);
