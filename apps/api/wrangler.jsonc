@@ -9,7 +9,7 @@
   "compatibility_date": "2026-09-15",
   "compatibility_flags": ["nodejs_compat"],
   // Run near the primary ProjectDatabase DO instead of crossing oceans on multi-step API/MCP calls.
-  "placement": { "mode": "smart" },
+  "placement": { "region": "gcp:europe-central2" },
   "routes": [
     { "pattern": "api.mosetta.org/*", "zone_name": "mosetta.org" }
   ],
@@ -74,7 +74,7 @@
   "env": {
     "stage": {
       "name": "mosetta-api-stage",
-      "placement": { "mode": "smart" },
+      "placement": { "region": "gcp:europe-central2" },
       // routes on proxied records, not Custom Domains: a custom domain's certificate also names
       // the bare domain, and a browser reusing such a connection for another host of the zone
       // gets Cloudflare's 403 — a route is reachable on any connection of the zone
