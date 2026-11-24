@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AccessKeyRepository, AccessPassPolicy, AccessPassVerifier } from '../../identity/src/identity.ts';
-import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from '../../cli/src/workerd.mjs';
+import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from './harness/workerd.mjs';
 import { freePort } from './harness/freePort.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');

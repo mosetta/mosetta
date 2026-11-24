@@ -8,7 +8,7 @@ import { describe, it } from 'vitest';
 import { AccessKeyRepository, AccessPassIssuer, AccessPassPolicy } from '../../identity/src/identity.ts';
 import { freePort } from './harness/freePort.mjs';
 import { nativeFixtureFetch } from './harness/nativeFixtureFetch.mjs';
-import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd, killWorkerd } from '../../cli/src/workerd.mjs';
+import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd, killWorkerd } from './harness/workerd.mjs';
 
 describe('native concurrent cold public key cache', () => {
   it('verifies two independent entrypoint events from one public-data load without borrowing a request promise', async () => {

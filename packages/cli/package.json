@@ -9,15 +9,14 @@
   },
   "dependencies": {
     "@mosetta/build": "workspace:*",
+    "@mosetta/dev-runtime": "workspace:*",
     "@mosetta/stores": "workspace:*",
     "@mosetta/runtime": "workspace:*",
     "@mosetta/server": "workspace:*",
-    "@mosetta/workerd": "workspace:*",
     "@rollup/browser": "4.62.3",
     "chokidar": "^4.0.3",
     "esbuild-wasm": "0.24.2",
-    "systemjs": "^6.15.1",
-    "workerd": "^1.20260630.1"
+    "systemjs": "^6.15.1"
   },
   "publishConfig": {
     "access": "public"

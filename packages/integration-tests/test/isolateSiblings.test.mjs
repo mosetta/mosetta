@@ -6,7 +6,7 @@
 // import.meta.url shape of siblings, and that a missing sibling REJECTS (catchable) instead of
 // killing the isolate. Re-run on every workerd bump.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from '../../cli/src/workerd.mjs';
+import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from './harness/workerd.mjs';
 import { freePort } from './harness/freePort.mjs';
 
 // module.js — the aspect-carrying entry (what defineSsrSide will be); exercises every import shape

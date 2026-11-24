@@ -7,7 +7,7 @@ import esbuild from 'esbuild';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { AccessKeyRepository, AccessPassPolicy, AccessPassVerifier, IdentityClient, IdentityHttpTransport, RemoteAccessKeys } from '../../identity/src/identity.ts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from '../../cli/src/workerd.mjs';
+import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from './harness/workerd.mjs';
 import { freePort } from './harness/freePort.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');

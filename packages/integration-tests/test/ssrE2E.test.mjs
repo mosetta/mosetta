@@ -10,8 +10,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startStaticProvider } from './harness/staticProvider.mjs';
-import { buildRenderWorker } from '../../cli/src/buildWorker.mjs';
-import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from '../../cli/src/workerd.mjs';
+import { buildRenderWorker } from './harness/buildWorker.mjs';
+import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from './harness/workerd.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { freePort } from './harness/freePort.mjs';
 

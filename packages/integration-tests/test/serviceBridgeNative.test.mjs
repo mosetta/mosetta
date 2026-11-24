@@ -8,7 +8,7 @@ import esbuild from 'esbuild';
 import { exportJWK, generateKeyPair } from 'jose';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { freePort } from './harness/freePort.mjs';
-import { killWorkerd, resolveWorkerdBin, spawnWorkerd, writeWorkerdConfig } from '../../cli/src/workerd.mjs';
+import { killWorkerd, resolveWorkerdBin, spawnWorkerd, writeWorkerdConfig } from './harness/workerd.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.join(here, 'fixtures/serviceBridgeNative');

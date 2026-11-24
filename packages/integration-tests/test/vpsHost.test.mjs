@@ -24,7 +24,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createLocalJWKSet, jwtVerify } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { resolveWorkerdBin, spawnWorkerd } from '../../cli/src/workerd.mjs';
+import { resolveWorkerdBin, spawnWorkerd } from './harness/workerd.mjs';
 import { freePort } from './harness/freePort.mjs';
 import { startS3Fake } from './harness/s3Fake.mjs';
 import { bundleHostWorker } from './harness/hostWorker.mjs';

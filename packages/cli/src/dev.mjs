@@ -2,63 +2,66 @@
  * @doc mosetta dev
  *
  * `mosetta dev [--root <dir>] [--port <n>] [--write] [--no-typecheck]` — the development server
- * of a tile palette or a site. One process owns one port: the factory runs in workerd and serves
- * the rendered pages, the tile artifacts, the content write channel the editor saves through and
- * live reload; node only builds, watches the files and writes generations of the build to disk —
- * it opens no socket. Every build is all or nothing: a failed build keeps the previous one
- * serving, and the page shows the error in an overlay. A type check runs beside it (`tsc --watch`),
- * its errors shown in the same overlay; `--no-typecheck` turns it off. `--write` mirrors the build
- * to `<root>/dist` for inspection.
+ * of a tile palette or a site. Runs in pure JS on Node 22+/24 (`@mosetta/dev-runtime`): one port
+ * serves rendered pages, tile artifacts, the content write channel the editor saves through, and
+ * SSE live reload, while user tiles execute in isolated `worker_threads` enforcing strict
+ * Cloudflare Workers ∩ VPS limits. Every build is all or nothing: a failed build keeps the
+ * previous one serving, and the page shows the error in an overlay. A type check runs beside it
+ * (`tsc --watch`), its errors shown in the same overlay; `--no-typecheck` turns it off. `--write`
+ * mirrors the build to `<root>/dist` for inspection.
  */
 
 /**
  * @pitfall The port is already taken
  *
- * A busy port is almost always a workerd left over from a previous run. The server says so at
- * start instead of waiting for a readiness that never comes: stop the old one, or pick another
- * port with `--port`.
+ * A busy port means another `mosetta dev` or local server is already listening on it. Stop the
+ * old one, or pick another port with `--port`.
  */
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import net from 'node:net';
 import crypto from 'node:crypto';
 import { startDevBuilder } from './devBuilder.mjs';
-import { buildRenderWorker } from './buildWorker.mjs';
-import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd, killWorkerd, probePort } from './workerd.mjs';
+import { DEV_RUNTIME_ENTRY, importServer } from './serverPackage.mjs';
 import { createStaticDir } from './devStaticDir.mjs';
 import { loadDevKeys, devRegistry } from './devKeys.mjs';
 import { startTypecheckWatch } from './typecheck.mjs';
 import { sectionLog, silentLog, renderBuildReport } from './log.mjs';
 
-// Dev orchestration: ONE process owns the network.
-//
-//   workerd (:port) — render, static assets (disk service over the generations dir), the content
-//                     channel (writable disk services on pages/ and prefabs/) and SSE reload
-//   node            — builds, watches files, writes generations. OPENS NO SOCKETS.
-//
-// The dev environment is exposed via a tunnel (cloudflared/ngrok) so code on the developer's
-// machine joins the prod app as a regular provider — a single address gets tunneled. There used
-// to be two ports, then node stayed on loopback only for disk writes; now the worker can write
-// too (`disk (writable = true)`), so the node server is gone entirely.
-//
-// Coordination between them is FILE-based, in the generations dir: `lock` (build in progress),
-// `current` (generation pointer), `reload` (counter, bumped only on CODE edits). The worker polls
-// them, node only writes — there is no back channel.
+let cachedRuntimePromise = null;
+
+async function loadDevRuntime() {
+  if (!cachedRuntimePromise) {
+    cachedRuntimePromise = importServer(DEV_RUNTIME_ENTRY, { platform: 'node' }).then(({ module }) => module);
+  }
+  return cachedRuntimePromise;
+}
+
+function probePort(port, host = '127.0.0.1') {
+  return new Promise((resolve) => {
+    const socket = net.connect({ port, host });
+    const done = (busy) => {
+      socket.destroy();
+      resolve(busy);
+    };
+    socket.once('connect', () => done(true));
+    socket.once('error', () => done(false));
+    socket.setTimeout(500, () => done(false));
+  });
+}
+
 export async function startDev({
   root, port, write = false, typecheck = true, quiet = false, contentRoot,
-  fileSystem, engine, frameworkDir,
+  fileSystem, engine, frameworkDir, limits,
 }) {
   // NO port default here: 3000 is the DEVELOPER's port, and the human-facing default lives in
   // the CLI bin alone. Every other caller — tests, harnesses, tooling — states its port, and
   // takes a dynamic one (freePort). A library default would let any of them land on 3000 by
   // simply forgetting the field.
   if (!Number.isInteger(port)) throw new Error('startDev: an explicit port is required (the CLI default lives in bin/mosetta.mjs)');
-  // quiet (tests): mute summaries — [assets], static counters, the dev address; warnings
-  // ([cli] warnings, [workerd], [esbuild]) stay loud
   const clog = sectionLog('cli');
-  // port busy — almost always a workerd copy that survived a previous run. Saying so directly
-  // is cheaper than leaving the user with a bare "readiness timed out"
   if (await probePort(port)) {
     const stale = await fetch(`http://127.0.0.1:${port}/__mosetta_ping__`).then((r) => r.status === 204).catch(() => false);
     throw new Error(stale
@@ -84,7 +87,7 @@ export async function startDev({
     fileSystem,
     engine,
     frameworkDir,
-    // lock for the whole rebuild: while the file exists the worker serves neither static nor render
+    // lock for the whole rebuild: while the file exists the server serves neither static nor render
     onRebuildStart: () => store.lock(),
     onRebuild: (state, { codeChange }) => {
       const { written, linked } = store.publish(state.fs.files);
@@ -102,7 +105,7 @@ export async function startDev({
   // and INTO STATUS, where the overlay picks them up (typecheck runs its own cycle, decoupled from builds)
   const tsWatch = typecheck ? startTypecheckWatch({ root, onResult: (errors) => store.report('typescript', errors) }) : null;
 
-  // initial tree — before the worker starts: it resolves its directory at startup
+  // initial tree — before the server starts: it resolves its directory at startup
   const first = store.publish(builder.getState().fs.files);
   plog(`static: ${first.written} written`);
   const report = renderBuildReport(builder.getState().report);
@@ -149,67 +152,49 @@ export async function startDev({
     try { if (fs.readFileSync(browserLinkPath, 'utf8').trim() === browserLink.toString()) fs.unlinkSync(browserLinkPath); } catch { /* Already removed. */ }
   };
 
-  let dir; let configPath;
-  try {
-    const workerCode = await buildRenderWorker({ mode: 'development', dev: true });
-    ({ dir, configPath } = writeWorkerdConfig({
-    workerCode,
-    port,
-    // the provider for both browser and runner is the worker ITSELF (one origin, no cross-origin)
-    providerOrigin: `${origin}/`,
-    staticDir,
-    appRoot,
-    contentRoot: contentSource,
-    providersJson: JSON.stringify(registry),
-    contentProfile,
-    }));
-  } catch (error) {
-    releaseProfile(); tsWatch?.stop(); builder.close(); fs.rmSync(staticDir, { recursive: true, force: true }); throw error;
-  }
-
-  const binPath = resolveWorkerdBin();
-  let child;
-  const cleanup = (release = true) => {
+  let server;
+  const cleanup = () => {
     tsWatch?.stop();
     builder.close();
-    if (release) {
-      fs.rmSync(dir, { recursive: true, force: true });
-      fs.rmSync(staticDir, { recursive: true, force: true });
-      releaseProfile();
-    }
+    fs.rmSync(staticDir, { recursive: true, force: true });
+    releaseProfile();
   };
   try {
-    child = await spawnWorkerd({ binPath, configPath, port, log: sectionLog('workerd') });
-    fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, childPid: child.pid, id: lockId }), { mode: 0o600 });
+    const devRuntime = await loadDevRuntime();
+    server = await devRuntime.startDevServer({
+      port,
+      providerOrigin: `${origin}/`,
+      staticDir,
+      appRoot,
+      contentRoot: contentSource,
+      providersJson: JSON.stringify(registry),
+      contentProfile,
+      limits,
+      log: sectionLog('runtime'),
+    });
   } catch (e) {
-    cleanup(await killWorkerd(child));
+    cleanup();
     throw e;
   }
 
-  if (!quiet) clog(`dev: ${origin}  (single port: render, static, content; node holds no sockets)`);
+  if (!quiet) clog(`dev: ${origin}  (pure-JS runtime: render, static, content; strict CF ∩ VPS limits)`);
   if (!quiet) clog(`developer access: open the local URL kept in ${browserLinkPath}`);
 
   let down = false;
-  // GUARANTEED kill: SIGTERM → wait → SIGKILL. A surviving workerd holds the port and the next
-  // `mosetta dev` fails to start; so exiting waits for the child to actually die.
+  const bye = () => { shutdown().finally(() => process.exit(0)); };
   const shutdown = async () => {
     if (down) return;
     down = true;
-    const dead = await killWorkerd(child);
-    if (!dead) clog(`workerd (pid ${child.pid}) did not exit — port ${port} may stay taken`);
-    cleanup(dead);
+    process.off('SIGINT', bye);
+    process.off('SIGTERM', bye);
+    try {
+      await server.close();
+    } finally {
+      cleanup();
+    }
   };
-  const bye = () => { shutdown().finally(() => process.exit(0)); };
   process.on('SIGINT', bye);
   process.on('SIGTERM', bye);
-  // last safety net: synchronous SIGKILL on process exit — this also covers crashes where the
-  // async shutdown never gets to finish
-  process.on('exit', () => {
-    try { if (child.exitCode === null && child.signalCode === null) process.kill(child.pid, 'SIGKILL'); } catch { /* ignore */ }
-  });
-  child.on('exit', (code, signal) => {
-    if (!down) clog(`workerd exited (code=${code} signal=${signal})`);
-  });
 
-  return { builder, child, dir, origin, staticDir, keys, registry, browserLinkPath, shutdown };
+  return { builder, server, origin, staticDir, keys, registry, browserLinkPath, shutdown };
 }

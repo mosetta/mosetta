@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import esbuild from 'esbuild';
 import { it } from 'vitest';
 import { fileURLToPath } from 'node:url';
-import { writeWorkerdConfig, resolveWorkerdBin, spawnWorkerd, killWorkerd } from '../../cli/src/workerd.mjs';
+import { writeWorkerdConfig, resolveWorkerdBin, spawnWorkerd, killWorkerd } from './harness/workerd.mjs';
 const actual = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..') + '/';
 it('runs typed icon through the real local worker, SITE and persistent domain fences', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-site-icon-native-'));

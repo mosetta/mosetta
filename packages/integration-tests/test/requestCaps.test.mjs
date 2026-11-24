@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { freePort } from './harness/freePort.mjs';
-import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from '../../cli/src/workerd.mjs';
+import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from './harness/workerd.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FULL = '_ns_caps_t_server_n_requestCaps_v_0_0_1';

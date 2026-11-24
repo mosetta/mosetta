@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { UNIVERSAL_GLUE_SOURCE } from '../../router/src/core/universalGlue.ts';
-import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from '../../cli/src/workerd.mjs';
+import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from './harness/workerd.mjs';
 import { freePort } from './harness/freePort.mjs';
 
 const moduleCode = `let callbacks = 0; export default {

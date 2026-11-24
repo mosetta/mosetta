@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { freePort } from './harness/freePort.mjs';
 import { startStaticProvider } from './harness/staticProvider.mjs';
-import { importServer, SERVER_WORKER_ENTRY } from '../../cli/src/serverPackage.mjs';
+import { importServer } from '../../cli/src/serverPackage.mjs';
+import { SERVER_WORKER_ENTRY } from './harness/buildWorker.mjs';
 import { fakeWorkerLoader } from './fakeWorkerLoader.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 

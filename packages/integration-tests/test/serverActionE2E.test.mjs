@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startStaticProvider } from './harness/staticProvider.mjs';
 import { bundleServer } from '../../cli/src/serverPackage.mjs';
-import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd, killWorkerd } from '../../cli/src/workerd.mjs';
+import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd, killWorkerd } from './harness/workerd.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { freePort } from './harness/freePort.mjs';
 import { devEditorSession } from './harness/devEditorSession.mjs';

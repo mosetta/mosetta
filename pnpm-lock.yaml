@@ -287,9 +287,6 @@ importers:
       '@mosetta/blog-kit':
         specifier: workspace:*
         version: link:../../packages/blog-kit
-      '@mosetta/cloudflare':
-        specifier: workspace:*
-        version: link:../../packages/cloudflare
       '@mosetta/content':
         specifier: workspace:*
         version: link:../../packages/content
@@ -510,6 +507,9 @@ importers:
       '@mosetta/build':
         specifier: workspace:*
         version: link:../build
+      '@mosetta/dev-runtime':
+        specifier: workspace:*
+        version: link:../dev-runtime
       '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
@@ -519,9 +519,6 @@ importers:
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores
-      '@mosetta/workerd':
-        specifier: workspace:*
-        version: link:../workerd
       '@rollup/browser':
         specifier: 4.62.3
         version: 4.62.3
@@ -534,9 +531,6 @@ importers:
       systemjs:
         specifier: ^6.15.1
         version: 6.15.1
-      workerd:
-        specifier: ^1.20260630.1
-        version: 1.20260921.1
 
   packages/cloudflare:
     dependencies:
@@ -622,6 +616,24 @@ importers:
       typescript:
         specifier: '*'
         version: 5.9.3
+
+  packages/dev-runtime:
+    dependencies:
+      '@mosetta/content':
+        specifier: workspace:*
+        version: link:../content
+      '@mosetta/server':
+        specifier: workspace:*
+        version: link:../server
+      '@mosetta/server-action':
+        specifier: workspace:*
+        version: link:../server-action
+      '@mosetta/settings':
+        specifier: workspace:*
+        version: link:../settings
+      '@mosetta/stores':
+        specifier: workspace:*
+        version: link:../stores
 
   packages/di:
     dependencies:
@@ -883,6 +895,9 @@ importers:
       vitest:
         specifier: ^3.2.0
         version: 3.2.7(@types/node@26.1.1)(jiti@2.7.0)(jsdom@29.1.1)(lightningcss@1.32.0)(yaml@2.9.0)
+      workerd:
+        specifier: ^1.20260630.1
+        version: 1.20260921.1
 
   packages/mcp:
     dependencies:
@@ -998,6 +1013,30 @@ importers:
         specifier: workspace:*
         version: link:../di
 
+  packages/s3-media:
+    dependencies:
+      '@mosetta/content':
+        specifier: workspace:*
+        version: link:../content
+      '@mosetta/host-platform':
+        specifier: workspace:*
+        version: link:../host-platform
+      '@mosetta/identity':
+        specifier: workspace:*
+        version: link:../identity
+      '@mosetta/media':
+        specifier: workspace:*
+        version: link:../media
+      '@mosetta/server':
+        specifier: workspace:*
+        version: link:../server
+      '@mosetta/stores':
+        specifier: workspace:*
+        version: link:../stores
+      '@mosetta/tenancy':
+        specifier: workspace:*
+        version: link:../tenancy
+
   packages/server:
     dependencies:
       '@mosetta/content':
@@ -1092,6 +1131,12 @@ importers:
       typescript:
         specifier: '*'
         version: 5.9.3
+
+  packages/sqlite-http:
+    devDependencies:
+      '@types/node':
+        specifier: '*'
+        version: 26.1.1
 
   packages/stores: {}
 
@@ -1192,6 +1237,55 @@ importers:
       zod:
         specifier: ^3
         version: 3.25.76
+
+  packages/vps:
+    dependencies:
+      '@mosetta/auth-service':
+        specifier: workspace:*
+        version: link:../auth-service
+      '@mosetta/content':
+        specifier: workspace:*
+        version: link:../content
+      '@mosetta/host-platform':
+        specifier: workspace:*
+        version: link:../host-platform
+      '@mosetta/identity':
+        specifier: workspace:*
+        version: link:../identity
+      '@mosetta/mcp':
+        specifier: workspace:*
+        version: link:../mcp
+      '@mosetta/media':
+        specifier: workspace:*
+        version: link:../media
+      '@mosetta/router':
+        specifier: workspace:*
+        version: link:../router
+      '@mosetta/s3-media':
+        specifier: workspace:*
+        version: link:../s3-media
+      '@mosetta/server':
+        specifier: workspace:*
+        version: link:../server
+      '@mosetta/server-action':
+        specifier: workspace:*
+        version: link:../server-action
+      '@mosetta/services':
+        specifier: workspace:*
+        version: link:../services
+      '@mosetta/sqlite-http':
+        specifier: workspace:*
+        version: link:../sqlite-http
+      '@mosetta/stores':
+        specifier: workspace:*
+        version: link:../stores
+      '@mosetta/tenancy':
+        specifier: workspace:*
+        version: link:../tenancy
+    devDependencies:
+      esbuild:
+        specifier: ^0.24
+        version: 0.24.2
 
   packages/web-scout: {}
 

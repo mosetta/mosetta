@@ -22,7 +22,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDev } from '../../../cli/src/dev.mjs';
-import { probePort } from '../../../cli/src/workerd.mjs';
+import { probePort } from '../harness/workerd.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
 import { freePort } from '../harness/freePort.mjs';
 import { signedFetch } from '../harness/sign.mjs';
@@ -312,12 +312,10 @@ describe('dev single port', () => {
     sse = null;
   });
 
-  it('shutdown frees the port and kills workerd', async () => {
+  it('shutdown frees the port and cleans up temp artifacts', async () => {
     // shutdown must free the port — otherwise the next `mosetta dev` will not start
-    const workerdPid = dev.child.pid;
     await dev.shutdown();
-    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-    expect(alive(workerdPid), 'workerd is dead after shutdown (SIGTERM → SIGKILL, with waiting)').toBe(false);
     expect(await probePort(port), 'the port is free right after shutdown').toBe(false);
+    expect(fs.existsSync(dev.staticDir), 'temporary static dir is cleaned up on shutdown').toBe(false);
   });
 });

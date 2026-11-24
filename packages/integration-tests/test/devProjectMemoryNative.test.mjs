@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { freePort } from './harness/freePort.mjs';
-import { killWorkerd, resolveWorkerdBin, spawnWorkerd, writeWorkerdConfig } from '../../cli/src/workerd.mjs';
+import { killWorkerd, resolveWorkerdBin, spawnWorkerd, writeWorkerdConfig } from './harness/workerd.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const codeRoot = path.resolve(here, '../../..');

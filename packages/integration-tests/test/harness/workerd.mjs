@@ -7,16 +7,27 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 
+function tryResolveWorkerd(req) {
+  try {
+    const p = req('workerd');
+    if (typeof p === 'string') return p;
+    if (p && typeof p.default === 'string') return p.default;
+  } catch { /* not installed here */ }
+  try {
+    return req.resolve('workerd/bin/workerd');
+  } catch { /* ignore */ }
+  return null;
+}
+
 // Locate the workerd binary. The `workerd` npm package's default export is the path to the platform
 // binary (like esbuild); fall back to its bin shim, then PATH.
 export function resolveWorkerdBin() {
+  const direct = tryResolveWorkerd(require);
+  if (direct) return direct;
   try {
-    const p = require('workerd');
-    if (typeof p === 'string') return p;
-    if (p && typeof p.default === 'string') return p.default;
-  } catch { /* not installed yet */ }
-  try {
-    return require.resolve('workerd/bin/workerd');
+    const cliReq = createRequire(new URL('../../../cli/package.json', import.meta.url));
+    const fromCli = tryResolveWorkerd(cliReq);
+    if (fromCli) return fromCli;
   } catch { /* ignore */ }
   return 'workerd'; // assume on PATH
 }
