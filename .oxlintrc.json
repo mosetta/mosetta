@@ -216,8 +216,8 @@
       "rules": {
         "no-restricted-imports": ["error", {
           "patterns": [{
-            "group": ["cloudflare:*", "@mosetta/cloudflare", "@mosetta/cloudflare/*", "@mosetta/workerd", "@mosetta/workerd/*"],
-            "message": "Cloudflare and workerd runtime APIs belong strictly in Layer 1 adapters behind portable ports."
+            "group": ["cloudflare:*", "@mosetta/cloudflare", "@mosetta/cloudflare/*", "@mosetta/workerd", "@mosetta/workerd/*", "@mosetta/vps", "@mosetta/vps/*"],
+            "message": "Cloudflare, workerd, and VPS runtime APIs belong strictly in Layer 1 adapters behind portable ports."
           }]
         }],
         "mosetta/no-durable-object-api": "error"
@@ -238,8 +238,8 @@
               "message": "core/runtime are framework-agnostic: react lives in @mosetta/react."
             },
             {
-              "group": ["cloudflare:*", "@mosetta/cloudflare", "@mosetta/cloudflare/*", "@mosetta/workerd", "@mosetta/workerd/*"],
-              "message": "Cloudflare and workerd runtime APIs belong strictly in Layer 1 adapters behind portable ports."
+              "group": ["cloudflare:*", "@mosetta/cloudflare", "@mosetta/cloudflare/*", "@mosetta/workerd", "@mosetta/workerd/*", "@mosetta/vps", "@mosetta/vps/*"],
+              "message": "Cloudflare, workerd, and VPS runtime APIs belong strictly in Layer 1 adapters behind portable ports."
             }
           ]
         }]
@@ -254,6 +254,18 @@
             "message": "@mosetta/build is environment-agnostic: I/O and resolution go through the BuildHost port, the pure standard library through src/nodeApi.mjs."
           }]
         }]
+      }
+    },
+    {
+      "files": ["packages/vps/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": ["error", {
+          "patterns": [{
+            "group": ["cloudflare:*", "@mosetta/cloudflare", "@mosetta/cloudflare/*", "@mosetta/workerd", "@mosetta/workerd/*"],
+            "message": "@mosetta/vps must not import Cloudflare or workerd runtime APIs."
+          }]
+        }],
+        "mosetta/no-durable-object-api": "error"
       }
     },
     {

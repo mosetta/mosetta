@@ -1,0 +1,38 @@
+{
+  "name": "@mosetta/vps",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Layer 1 VPS runtime adapter for Mosetta on supabase/edge-runtime: dynamic isolate loader with HTTP capability bridge, unified multi-host main worker, in-memory rate limiter, and opt-in local OIDC dev identity provider.",
+  "type": "module",
+  "files": [
+    "src",
+    "scripts"
+  ],
+  "exports": {
+    ".": "./src/vps.ts"
+  },
+  "dependencies": {
+    "@mosetta/auth-service": "workspace:*",
+    "@mosetta/content": "workspace:*",
+    "@mosetta/host-platform": "workspace:*",
+    "@mosetta/identity": "workspace:*",
+    "@mosetta/mcp": "workspace:*",
+    "@mosetta/media": "workspace:*",
+    "@mosetta/router": "workspace:*",
+    "@mosetta/s3-media": "workspace:*",
+    "@mosetta/server": "workspace:*",
+    "@mosetta/server-action": "workspace:*",
+    "@mosetta/services": "workspace:*",
+    "@mosetta/sqlite-http": "workspace:*",
+    "@mosetta/stores": "workspace:*",
+    "@mosetta/tenancy": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "bundle": "node scripts/bundle.mjs"
+  }
+}

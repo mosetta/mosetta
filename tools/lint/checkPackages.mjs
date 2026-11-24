@@ -61,6 +61,16 @@ function walk(dir) {
           }
         }
       }
+      const isVpsAllowed = rel === 'packages/vps/package.json'
+        || rel === 'packages/unit-tests/package.json'
+        || rel === 'packages/integration-tests/package.json';
+      if (!isVpsAllowed) {
+        for (const section of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+          if (pkg[section] && '@mosetta/vps' in pkg[section]) {
+            errors.push(`${rel}: non-Layer-1 package must not depend on "@mosetta/vps" in "${section}"`);
+          }
+        }
+      }
     }
   }
 }
