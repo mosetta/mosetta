@@ -74,6 +74,7 @@ import type {
   IPortablePlatformEnv,
   IPortableProjectEnv,
   IPrivateServiceAdmission,
+  IRootProjectTemplateData,
 } from '@mosetta/host-platform/wiring';
 import { IdentityError } from '@mosetta/identity';
 import {
@@ -97,7 +98,7 @@ import {
   serveMediaInternal,
 } from '@mosetta/media';
 import type { IPortableMediaRuntime } from '@mosetta/media';
-import { S3MediaStorageBackend } from '@mosetta/s3-media';
+import { EMPTY_SHA256_HEX, S3Client, S3MediaStorageBackend, signS3Request } from '@mosetta/s3-media';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import type { TDatabaseGrant } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
@@ -131,10 +132,11 @@ export interface IVpsEnv {
   readonly PLATFORM_DOMAIN?: string;
   readonly PROJECTS_DOMAIN?: string;
   readonly SQLD_URL?: string;
+  readonly SQLD_NAMESPACE_URL?: string;
   readonly SQLD_AUTH_TOKEN?: string;
   readonly SQLD_ADMIN_URL?: string;
   readonly SQLD_ADMIN_AUTH_TOKEN?: string;
-  readonly SQLD_NAMESPACE_MODE?: 'header' | 'subdomain';
+  readonly SQLD_NAMESPACE_MODE?: 'header' | 'subdomain' | 'path';
   readonly S3_INTERNAL_ENDPOINT?: string;
   readonly S3_PUBLIC_ENDPOINT?: string;
   readonly S3_ACCESS_KEY_ID?: string;
@@ -142,7 +144,10 @@ export interface IVpsEnv {
   readonly S3_REGION?: string;
   readonly S3_BUCKET_PROJECTS?: string;
   readonly S3_BUCKET_CODE?: string;
+  readonly S3_BUCKET_CODE_PRIVATE?: string;
   readonly S3_BUCKET_CDN?: string;
+  readonly GARAGE_WEB_ENDPOINT?: string;
+  readonly GARAGE_WEB_DOMAIN?: string;
   readonly CODE_PUBLIC_ORIGIN?: string;
   readonly CDN_PUBLIC_ORIGIN?: string;
   readonly SECRETS_KEY?: string;
@@ -180,6 +185,7 @@ export interface IVpsEnv {
   readonly EDIT_PAGES?: string;
   readonly ALLOWED_IPS?: string;
   readonly ROOT_SOURCE_MODE?: string;
+  readonly ROOT_PROJECT_TEMPLATE?: string | IRootProjectTemplateData;
   readonly OPERATOR_PERMISSION?: string;
   readonly NPM_REGISTRY?: string;
   readonly GITHUB_APP_ID?: string;
@@ -191,6 +197,7 @@ export interface IVpsEnv {
 
 export interface IVpsNamespaceDatabasePool {
   rpcFor(projectId: string): IDatabaseRpc;
+  ensureRpcFor?(projectId: string): Promise<IDatabaseRpc>;
 }
 
 /** Injectable runtime overrides for testing or custom embeddings of `createVpsMainHandler`. */
@@ -210,6 +217,7 @@ export interface IVpsRuntime {
 export type TVpsMainHandler = ((request: Request) => Promise<Response>) & {
   readonly loader: EdgeRuntimeWorkerLoader;
   readonly devIdp: IDevIdp | null;
+  readonly internalFetch: typeof fetch;
   dispose(): void;
 };
 
@@ -220,6 +228,70 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 function normalizeOrigin(raw: string | undefined, fallback: string): string {
   const chosen = (raw ?? '').trim() || fallback;
   return chosen.replace(/\/+$/, '');
+}
+
+function normalizeHostname(raw: string | undefined, fallback: string): string {
+  const value = (raw ?? '').trim();
+  if (!value) return fallback;
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      return new URL(value).hostname.toLowerCase();
+    } catch {
+      return fallback;
+    }
+  }
+  return value.replace(/\/+$/, '').toLowerCase();
+}
+
+function resolveRootProjectTemplate(
+  raw: string | IRootProjectTemplateData | undefined,
+  devIdpEnabled: boolean,
+): IRootProjectTemplateData {
+  if (raw && typeof raw === 'object') return raw;
+  if (typeof raw === 'string' && raw.trim()) {
+    return JSON.parse(raw) as IRootProjectTemplateData;
+  }
+  return {
+    templateSubdomain: 'template',
+    templateEntities: [
+      { kind: 'prefabs', name: 'theme' },
+      { kind: 'pages', name: 'home' },
+      { kind: 'pages', name: 'mcp' },
+      { kind: 'pages', name: 'workbench', locked: true },
+      { kind: 'pages', name: 'workbenchEditor', locked: true },
+      { kind: 'pages', name: 'workbenchList', locked: true },
+    ],
+    configurationId: 'mosetta-template-v1',
+    storageBucket: null,
+    newcomerLimit: devIdpEnabled ? 10 : 1,
+  };
+}
+
+function matchPublicOriginKey(url: URL, originBase: string): string | null {
+  if (!originBase) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(originBase);
+  } catch {
+    return null;
+  }
+  if (url.origin !== parsed.origin) return null;
+  const basePath = parsed.pathname.replace(/\/+$/, '');
+  let rel: string;
+  if (basePath) {
+    if (!url.pathname.startsWith(`${basePath}/`)) return null;
+    rel = url.pathname.slice(basePath.length + 1);
+  } else {
+    rel = url.pathname.replace(/^\/+/, '');
+  }
+  if (!rel) return null;
+  return rel.split('/').map((segment) => {
+    try {
+      return decodeURIComponent(segment);
+    } catch {
+      return segment;
+    }
+  }).join('/');
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
@@ -250,14 +322,28 @@ function s3CredentialsOf(env: IVpsEnv): IS3Credentials | null {
   return { accessKeyId, secretAccessKey };
 }
 
+function s3ProviderEndpointOf(internalEndpoint: string): string {
+  // AWS SigV4 signs the Host header, never the scheme. Using an https:// virtual
+  // origin for container-internal http:// S3 sidecars (e.g. http://garage:3900)
+  // satisfies strict HTTPS source-policy validation in OriginSourcePolicies /
+  // PersonalMemoryReleases while internalLoopbackFetch rewrites only the scheme
+  // back to http:// before reaching the private sidecar network.
+  if (internalEndpoint.startsWith('http://')) {
+    return `https://${internalEndpoint.slice('http://'.length)}`;
+  }
+  return internalEndpoint;
+}
+
 function buildDefaultPlatformProviders(env: IVpsEnv, scheme: 'http' | 'https'): string | undefined {
   const internalEndpoint = env.S3_INTERNAL_ENDPOINT?.trim().replace(/\/+$/, '');
   const publicEndpoint = env.S3_PUBLIC_ENDPOINT?.trim().replace(/\/+$/, '');
   const credentials = s3CredentialsOf(env);
   if (!internalEndpoint || !credentials) return undefined;
+  const providerEndpoint = s3ProviderEndpointOf(internalEndpoint);
 
   const projectsBucket = env.S3_BUCKET_PROJECTS?.trim() || 'mosetta-projects';
   const codeBucket = env.S3_BUCKET_CODE?.trim() || 'mosetta-code';
+  const codePrivateBucket = env.S3_BUCKET_CODE_PRIVATE?.trim() || 'mosetta-code-private';
   const cdnBucket = env.S3_BUCKET_CDN?.trim() || 'mosetta-cdn';
   const platformDomain = (env.PLATFORM_DOMAIN ?? '').trim().toLowerCase();
   const codeOrigin = normalizeOrigin(
@@ -282,8 +368,8 @@ function buildDefaultPlatformProviders(env: IVpsEnv, scheme: 'http' | 'https'): 
       intent: 'read',
       connector: {
         transport: 's3',
-        endpoint: `${internalEndpoint}/`,
-        bucket: codeBucket,
+        endpoint: `${providerEndpoint}/`,
+        bucket: codePrivateBucket,
         prefix: 'platform/',
         credentials,
       },
@@ -294,7 +380,7 @@ function buildDefaultPlatformProviders(env: IVpsEnv, scheme: 'http' | 'https'): 
       intent: 'read-write',
       connector: {
         transport: 's3',
-        endpoint: `${internalEndpoint}/`,
+        endpoint: `${providerEndpoint}/`,
         bucket: projectsBucket,
         prefix: '{contentPrefix}',
         credentials,
@@ -306,7 +392,7 @@ function buildDefaultPlatformProviders(env: IVpsEnv, scheme: 'http' | 'https'): 
       intent: 'read-write',
       connector: {
         transport: 's3',
-        endpoint: `${internalEndpoint}/`,
+        endpoint: `${providerEndpoint}/`,
         bucket: cdnBucket,
         prefix: 'projects/{projectId}/',
         credentials,
@@ -330,8 +416,8 @@ function buildDefaultPlatformProviders(env: IVpsEnv, scheme: 'http' | 'https'): 
       intent: 'read',
       connector: {
         transport: 's3',
-        endpoint: `${internalEndpoint}/`,
-        bucket: codeBucket,
+        endpoint: `${providerEndpoint}/`,
+        bucket: codePrivateBucket,
         prefix: 'palettes/{palette}/',
         credentials,
       },
@@ -344,8 +430,10 @@ function buildDefaultApiProviders(env: IVpsEnv, scheme: 'http' | 'https'): strin
   const publicEndpoint = env.S3_PUBLIC_ENDPOINT?.trim().replace(/\/+$/, '');
   const credentials = s3CredentialsOf(env);
   if (!internalEndpoint || !credentials) return undefined;
+  const providerEndpoint = s3ProviderEndpointOf(internalEndpoint);
 
   const codeBucket = env.S3_BUCKET_CODE?.trim() || 'mosetta-code';
+  const codePrivateBucket = env.S3_BUCKET_CODE_PRIVATE?.trim() || 'mosetta-code-private';
   const platformDomain = (env.PLATFORM_DOMAIN ?? '').trim().toLowerCase();
   const codeOrigin = normalizeOrigin(
     env.CODE_PUBLIC_ORIGIN,
@@ -364,8 +452,8 @@ function buildDefaultApiProviders(env: IVpsEnv, scheme: 'http' | 'https'): strin
       intent: 'read',
       connector: {
         transport: 's3',
-        endpoint: `${internalEndpoint}/`,
-        bucket: codeBucket,
+        endpoint: `${providerEndpoint}/`,
+        bucket: codePrivateBucket,
         prefix: 'api/',
         credentials,
       },
@@ -378,8 +466,10 @@ function buildDefaultPublishTargets(env: IVpsEnv, scheme: 'http' | 'https'): str
   const publicEndpoint = env.S3_PUBLIC_ENDPOINT?.trim().replace(/\/+$/, '');
   const credentials = s3CredentialsOf(env);
   if (!internalEndpoint || !credentials) return undefined;
+  const providerEndpoint = s3ProviderEndpointOf(internalEndpoint);
 
   const codeBucket = env.S3_BUCKET_CODE?.trim() || 'mosetta-code';
+  const codePrivateBucket = env.S3_BUCKET_CODE_PRIVATE?.trim() || 'mosetta-code-private';
   const platformDomain = (env.PLATFORM_DOMAIN ?? '').trim().toLowerCase();
   const codeOrigin = normalizeOrigin(
     env.CODE_PUBLIC_ORIGIN,
@@ -392,7 +482,7 @@ function buildDefaultPublishTargets(env: IVpsEnv, scheme: 'http' | 'https'): str
       intent: 'read-write',
       connector: {
         transport: 's3',
-        endpoint: `${internalEndpoint}/`,
+        endpoint: `${providerEndpoint}/`,
         bucket: codeBucket,
         prefix,
         credentials,
@@ -404,8 +494,8 @@ function buildDefaultPublishTargets(env: IVpsEnv, scheme: 'http' | 'https'): str
       intent: 'read-write',
       connector: {
         transport: 's3',
-        endpoint: `${internalEndpoint}/`,
-        bucket: codeBucket,
+        endpoint: `${providerEndpoint}/`,
+        bucket: codePrivateBucket,
         prefix,
         credentials,
       },
@@ -428,7 +518,8 @@ function buildDefaultPublishTargets(env: IVpsEnv, scheme: 'http' | 'https'): str
 function buildMediaProfile(env: IVpsEnv, scheme: 'http' | 'https'): IManagedMediaProfile | null {
   const internalEndpoint = env.S3_INTERNAL_ENDPOINT?.trim().replace(/\/+$/, '');
   const publicEndpoint = env.S3_PUBLIC_ENDPOINT?.trim().replace(/\/+$/, '') || internalEndpoint;
-  if (!publicEndpoint) return null;
+  const providerEndpoint = internalEndpoint ? s3ProviderEndpointOf(internalEndpoint) : publicEndpoint;
+  if (!providerEndpoint) return null;
   const privateBucket = env.S3_BUCKET_PROJECTS?.trim() || 'mosetta-projects';
   const publicBucket = env.S3_BUCKET_CDN?.trim() || 'mosetta-cdn';
   const platformDomain = (env.PLATFORM_DOMAIN ?? '').trim().toLowerCase();
@@ -438,7 +529,7 @@ function buildMediaProfile(env: IVpsEnv, scheme: 'http' | 'https'): IManagedMedi
   );
   return {
     id: 'vps-s3',
-    endpoint: `${publicEndpoint}/`,
+    endpoint: `${providerEndpoint}/`,
     privateBucket,
     publicBucket,
     publicBase: `${cdnOrigin}/`,
@@ -502,49 +593,40 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
     : '';
 
   const internalSecret = env.IDENTITY_INTERNAL_SECRET?.trim() || env.PLATFORM_INTERNAL_SECRET?.trim() || undefined;
-  const fetchImpl = runtime.fetchImpl ?? fetch.bind(globalThis);
+  const baseFetch = runtime.fetchImpl ?? fetch.bind(globalThis);
+  const nowFn = runtime.now ?? Date.now;
 
-  const loader = runtime.loader ?? new EdgeRuntimeWorkerLoader(runtime.edgeHost, {
-    isolatesDir: env.EDGE_ISOLATES_DIR?.trim() || '/tmp/mosetta-isolates',
-    maxWarmIsolates: parsePositiveInt(env.EDGE_MAX_WARM_ISOLATES, 64),
-    capPort: parsePositiveInt(env.EDGE_CAP_PORT, parsePositiveInt(env.PORT, 9000)),
-    now: runtime.now,
-  });
+  const s3InternalEndpoint = env.S3_INTERNAL_ENDPOINT?.trim().replace(/\/+$/, '') || '';
+  const s3PublicEndpoint = env.S3_PUBLIC_ENDPOINT?.trim().replace(/\/+$/, '') || '';
+  const s3Credentials = s3CredentialsOf(env);
+  const s3Region = env.S3_REGION?.trim() || 'auto';
+  const codeBucket = env.S3_BUCKET_CODE?.trim() || 'mosetta-code';
+  const cdnBucket = env.S3_BUCKET_CDN?.trim() || 'mosetta-cdn';
+  const garageWebEndpoint = env.GARAGE_WEB_ENDPOINT?.trim().replace(/\/+$/, '') || '';
+  const garageWebDomain = env.GARAGE_WEB_DOMAIN?.trim().toLowerCase() || 'web.garage.internal';
 
-  const rateLimiter = runtime.rateLimiter ?? new InMemoryRateLimiter({ now: runtime.now });
+  const codeOrigin = normalizeOrigin(
+    env.CODE_PUBLIC_ORIGIN,
+    s3PublicEndpoint
+      ? `${s3PublicEndpoint}/${codeBucket}`
+      : (platformDomain ? `${scheme}://code.${platformDomain}` : (s3InternalEndpoint ? `${s3InternalEndpoint}/${codeBucket}` : '')),
+  );
+  const cdnOrigin = normalizeOrigin(
+    env.CDN_PUBLIC_ORIGIN,
+    s3PublicEndpoint
+      ? `${s3PublicEndpoint}/${cdnBucket}`
+      : (platformDomain ? `${scheme}://cdn.${platformDomain}` : (s3InternalEndpoint ? `${s3InternalEndpoint}/${cdnBucket}` : '')),
+  );
 
-  // Registry SQLite database + per-project business/internal namespace pools over sqld Hrana HTTP.
-  const sqldUrl = env.SQLD_URL?.trim();
-  const sqldToken = env.SQLD_AUTH_TOKEN?.trim() || undefined;
-  const registryDb: ISqlDatabase | null = runtime.registryDb
-    ?? (sqldUrl ? new HranaSqlDatabase({ url: sqldUrl, authToken: sqldToken, fetchImpl }) : null);
-  const registryRpc: IDatabaseRpc | null = runtime.registryRpc
-    ?? (sqldUrl ? new HranaDatabaseRpc({ url: sqldUrl, authToken: sqldToken, fetchImpl }) : null);
-
-  const appDbPool: IVpsNamespaceDatabasePool | null = runtime.appDbPool
-    ?? (sqldUrl ? new HranaNamespacePool({
-      baseUrl: sqldUrl,
-      authToken: sqldToken,
-      namespaceMode: env.SQLD_NAMESPACE_MODE ?? 'header',
-      namespacePrefix: 'app-',
-      adminUrl: env.SQLD_ADMIN_URL?.trim() || undefined,
-      adminAuthToken: env.SQLD_ADMIN_AUTH_TOKEN?.trim() || undefined,
-      fetchImpl,
-    }) : null);
-
-  const internalDbPool: IVpsNamespaceDatabasePool | null = runtime.internalDbPool
-    ?? (sqldUrl ? new HranaNamespacePool({
-      baseUrl: sqldUrl,
-      authToken: sqldToken,
-      namespaceMode: env.SQLD_NAMESPACE_MODE ?? 'header',
-      namespacePrefix: 'internal-',
-      adminUrl: env.SQLD_ADMIN_URL?.trim() || undefined,
-      adminAuthToken: env.SQLD_ADMIN_AUTH_TOKEN?.trim() || undefined,
-      fetchImpl,
-    }) : null);
-
-  const openAppDatabase = (projectId: string): IDatabaseRpc | null => (appDbPool ? appDbPool.rpcFor(projectId) : null);
-  const openInternalDatabase = (projectId: string): IDatabaseRpc | null => (internalDbPool ? internalDbPool.rpcFor(projectId) : null);
+  const internalS3Client = s3InternalEndpoint && s3Credentials
+    ? new S3Client({
+      internalEndpoint: `${s3InternalEndpoint}/`,
+      credentials: s3Credentials,
+      region: s3Region,
+      fetch: baseFetch,
+      now: nowFn,
+    })
+    : null;
 
   // Opt-in local Dev OIDC Provider (never constructed when DEV_IDP_ENABLED !== '1').
   const devIdp: IDevIdp | null = devIdpEnabled
@@ -557,29 +639,200 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
     })
     : null;
 
+  // Forward-declared unified main handler reference for zero-TLS in-process container loopback fetches.
+  let dispatchInternal: (request: Request) => Promise<Response> = () => Promise.resolve(new Response('Service unavailable', { status: 503 }));
+
+  const fetchInternalBucketObject = async (bucket: string, key: string, req: Request): Promise<Response | null> => {
+    const method = req.method.toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD') return null;
+    if (internalS3Client && s3Credentials) {
+      const s3Url = internalS3Client.objectUrl(bucket, key, 'internal');
+      const signed = await signS3Request({
+        method,
+        url: s3Url,
+        credentials: s3Credentials,
+        region: s3Region,
+        payloadHash: EMPTY_SHA256_HEX,
+        now: new Date(nowFn()),
+      });
+      const headers: Record<string, string> = { ...signed };
+      const ifNoneMatch = req.headers.get('if-none-match');
+      if (ifNoneMatch) headers['if-none-match'] = ifNoneMatch;
+      const ifMatch = req.headers.get('if-match');
+      if (ifMatch) headers['if-match'] = ifMatch;
+      const range = req.headers.get('range');
+      if (range) headers.range = range;
+      return baseFetch(s3Url, { method, headers });
+    }
+    if (garageWebEndpoint) {
+      const headers = new Headers();
+      headers.set('host', `${bucket}.${garageWebDomain}`);
+      const ifNoneMatch = req.headers.get('if-none-match');
+      if (ifNoneMatch) headers.set('if-none-match', ifNoneMatch);
+      const ifMatch = req.headers.get('if-match');
+      if (ifMatch) headers.set('if-match', ifMatch);
+      const range = req.headers.get('range');
+      if (range) headers.set('range', range);
+      return baseFetch(`${garageWebEndpoint}/${key}`, { method, headers });
+    }
+    return null;
+  };
+
+  const s3InternalVirtualOrigin = s3InternalEndpoint.startsWith('http://')
+    ? new URL(s3ProviderEndpointOf(s3InternalEndpoint)).origin
+    : '';
+
+  const internalLoopbackFetch: typeof fetch = async (input, init) => {
+    const req = input instanceof Request ? (init ? new Request(input, init) : input) : new Request(input, init);
+    let url: URL;
+    try {
+      url = new URL(req.url);
+    } catch {
+      return baseFetch(input, init);
+    }
+
+    if (s3InternalVirtualOrigin && url.origin === s3InternalVirtualOrigin) {
+      const target = new URL(url.href);
+      target.protocol = 'http:';
+      const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
+      return baseFetch(new Request(target.href, {
+        method: req.method,
+        headers: req.headers,
+        ...(hasBody ? { body: req.body } : {}),
+      }));
+    }
+
+    const method = req.method.toUpperCase();
+    if (method === 'GET' || method === 'HEAD') {
+      const codeKey = matchPublicOriginKey(url, codeOrigin);
+      if (codeKey) {
+        const res = await fetchInternalBucketObject(codeBucket, codeKey, req);
+        if (res) return res;
+      }
+      const cdnKey = matchPublicOriginKey(url, cdnOrigin);
+      if (cdnKey) {
+        const res = await fetchInternalBucketObject(cdnBucket, cdnKey, req);
+        if (res) return res;
+      }
+    }
+
+    const host = url.hostname.toLowerCase();
+    if (devIdp && (url.origin === devIdp.issuer || (idpHost && host === idpHost))) {
+      return devIdp.fetch(req);
+    }
+
+    const isInternalPlatformHost = Boolean(
+      (authHost && host === authHost)
+      || (apiHost && host === apiHost)
+      || (cabinetHost && host === cabinetHost)
+      || (platformDomain && host === platformDomain)
+      || (projectsDomain && (host === projectsDomain || host.endsWith(`.${projectsDomain}`))),
+    );
+    if (isInternalPlatformHost) {
+      return dispatchInternal(req);
+    }
+
+    return baseFetch(input, init);
+  };
+
+  const fetchImpl: typeof fetch = internalLoopbackFetch;
+
+  const publicReadOrigins = [codeOrigin, cdnOrigin].filter(Boolean);
+  const publicReadFetch = async (req: Request): Promise<Response> => {
+    const url = new URL(req.url);
+    const codeKey = matchPublicOriginKey(url, codeOrigin);
+    if (codeKey) {
+      const res = await fetchInternalBucketObject(codeBucket, codeKey, req);
+      if (res) return res;
+    }
+    const cdnKey = matchPublicOriginKey(url, cdnOrigin);
+    if (cdnKey) {
+      const res = await fetchInternalBucketObject(cdnBucket, cdnKey, req);
+      if (res) return res;
+    }
+    return new Response('Forbidden', { status: 403, headers: { 'cache-control': 'no-store' } });
+  };
+
+  const loader = runtime.loader ?? new EdgeRuntimeWorkerLoader(runtime.edgeHost, {
+    isolatesDir: env.EDGE_ISOLATES_DIR?.trim() || '/var/lib/mosetta/isolates',
+    maxWarmIsolates: parsePositiveInt(env.EDGE_MAX_WARM_ISOLATES, 64),
+    capPort: parsePositiveInt(env.EDGE_CAP_PORT, parsePositiveInt(env.PORT, 9000)),
+    now: runtime.now,
+    publicReadOrigins,
+    publicReadFetch,
+  });
+
+  const rateLimiter = runtime.rateLimiter ?? new InMemoryRateLimiter({ now: runtime.now });
+
+  // Registry SQLite database + per-project business/internal namespace pools over sqld Hrana HTTP.
+  const sqldUrl = env.SQLD_URL?.trim();
+  const sqldNamespaceUrl = env.SQLD_NAMESPACE_URL?.trim() || sqldUrl;
+  const sqldNamespaceMode = env.SQLD_NAMESPACE_MODE ?? (env.SQLD_NAMESPACE_URL?.trim() ? 'path' : 'header');
+  const sqldToken = env.SQLD_AUTH_TOKEN?.trim() || undefined;
+  const sqldAdminUrl = env.SQLD_ADMIN_URL?.trim() || undefined;
+  const sqldAdminToken = env.SQLD_ADMIN_AUTH_TOKEN?.trim() || undefined;
+
+  const registryDb: ISqlDatabase | null = runtime.registryDb
+    ?? (sqldUrl ? new HranaSqlDatabase({ url: sqldUrl, authToken: sqldToken, fetchImpl: baseFetch }) : null);
+  const registryRpc: IDatabaseRpc | null = runtime.registryRpc
+    ?? (sqldUrl ? new HranaDatabaseRpc({ url: sqldUrl, authToken: sqldToken, fetchImpl: baseFetch }) : null);
+
+  const appDbPool: IVpsNamespaceDatabasePool | null = runtime.appDbPool
+    ?? (sqldUrl || sqldNamespaceUrl ? new HranaNamespacePool({
+      baseUrl: sqldUrl,
+      namespaceBaseUrl: sqldNamespaceUrl,
+      authToken: sqldToken,
+      namespaceMode: sqldNamespaceMode,
+      namespacePrefix: 'app-',
+      adminUrl: sqldAdminUrl,
+      adminAuthToken: sqldAdminToken,
+      fetchImpl: baseFetch,
+    }) : null);
+
+  const internalDbPool: IVpsNamespaceDatabasePool | null = runtime.internalDbPool
+    ?? (sqldUrl || sqldNamespaceUrl ? new HranaNamespacePool({
+      baseUrl: sqldUrl,
+      namespaceBaseUrl: sqldNamespaceUrl,
+      authToken: sqldToken,
+      namespaceMode: sqldNamespaceMode,
+      namespacePrefix: 'internal-',
+      adminUrl: sqldAdminUrl,
+      adminAuthToken: sqldAdminToken,
+      fetchImpl: baseFetch,
+    }) : null);
+
+  const lazyRpcFor = (pool: IVpsNamespaceDatabasePool | null, projectId: string): IDatabaseRpc | null => {
+    if (!pool) return null;
+    if (typeof pool.ensureRpcFor !== 'function') return pool.rpcFor(projectId);
+    const ensure = () => pool.ensureRpcFor!(projectId);
+    return {
+      query: async (sql, params) => (await ensure()).query(sql, params),
+      batch: async (statements) => (await ensure()).batch(statements),
+      migrate: async (migrations) => (await ensure()).migrate(migrations),
+    };
+  };
+
+  const openAppDatabase = (projectId: string): IDatabaseRpc | null => lazyRpcFor(appDbPool, projectId);
+  const openInternalDatabase = (projectId: string): IDatabaseRpc | null => lazyRpcFor(internalDbPool, projectId);
+
+  const templateData = resolveRootProjectTemplate(env.ROOT_PROJECT_TEMPLATE, devIdpEnabled);
+
   const platformProvidersRaw = env.PLATFORM_PROVIDERS?.trim() || buildDefaultPlatformProviders(env, scheme);
   const apiProvidersRaw = env.API_PROVIDERS?.trim() || buildDefaultApiProviders(env, scheme);
   const publishTargetsRaw = env.PUBLISH_TARGETS?.trim() || buildDefaultPublishTargets(env, scheme);
 
-  const platformCodeBase = (() => {
-    const codeBucket = env.S3_BUCKET_CODE?.trim() || 'mosetta-code';
-    const publicEndpoint = env.S3_PUBLIC_ENDPOINT?.trim().replace(/\/+$/, '');
-    const codeOrigin = normalizeOrigin(
-      env.CODE_PUBLIC_ORIGIN,
-      publicEndpoint ? `${publicEndpoint}/${codeBucket}` : (platformDomain ? `${scheme}://code.${platformDomain}` : ''),
-    );
-    return codeOrigin ? `${codeOrigin}/platform/` : '';
-  })();
+  const platformCodeBase = codeOrigin ? `${codeOrigin}/platform/` : '';
 
   const mediaProfile = buildMediaProfile(env, scheme);
   const s3MediaBackend = mediaProfile
     ? new S3MediaStorageBackend({
       profile: mediaProfile,
       internalEndpoint: env.S3_INTERNAL_ENDPOINT?.trim() || undefined,
-      region: env.S3_REGION?.trim() || 'auto',
-      credentials: s3CredentialsOf(env) ?? undefined,
+      presignEndpoint: env.S3_PUBLIC_ENDPOINT?.trim() || undefined,
+      region: s3Region,
+      credentials: s3Credentials ?? undefined,
       allowInsecureEndpoints: allowInsecure,
-      fetch: fetchImpl,
+      fetch: baseFetch,
       now: runtime.now,
     })
     : null;
@@ -627,6 +880,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
 
   const platformEnvOf = (): IPortablePlatformEnv => ({
     CABINET_PROJECT: currentCabinetProjectIdSync(),
+    ROOT_PROJECT_TEMPLATE: templateData,
     LOADER: loader,
     ALLOWED_IPS: env.ALLOWED_IPS,
     PLATFORM_PROVIDERS: platformProvidersRaw,
@@ -707,7 +961,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
     contentFetch: () => fetchImpl,
     internalDatabase: openInternalDatabase,
     hasInternalDatabase: Boolean(internalDbPool),
-    templateData: undefined,
+    templateData,
     createMediaBinding: (project, providers) => createManagedMediaBinding(
       mediaProfile,
       project,
@@ -906,7 +1160,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
       builder: builderUrl
         ? {
           version: builderVersion,
-          coordinator: () => new HttpBuildCoordinator({ baseUrl: builderUrl, fetchImpl }),
+          coordinator: () => new HttpBuildCoordinator({ baseUrl: builderUrl, fetchImpl: baseFetch }),
         }
         : null,
     });
@@ -1122,15 +1376,18 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
   let cabinetCtx: IHostContext;
   const serveCabinet = async (request: Request, contentSource?: IRootSourceAdmission): Promise<Response> => {
     const cabinetId = await resolveCabinetProjectId();
-    const cabinetSite = env.CABINET_SITE?.trim()
-      || (projectsDomain ? `${scheme}://cabinet.${projectsDomain}` : '');
+    const cabinetSite = normalizeHostname(env.CABINET_SITE, projectsDomain ? `cabinet.${projectsDomain}` : '');
+    const landingSite = normalizeHostname(env.LANDING_SITE, projectsDomain ? `landing.${projectsDomain}` : '');
     const cabinetEnv: IPortableProjectEnv = {
       ALLOWED_IPS: env.ALLOWED_IPS,
+      PROJECT_ID: cabinetId,
       CABINET_PROJECT: cabinetId,
       CABINET_ORIGIN: cabinetOrigin || undefined,
       CABINET_SITE: cabinetSite || undefined,
       FRONT_HOST: platformDomain || undefined,
-      LANDING_SITE: env.LANDING_SITE?.trim() || (projectsDomain ? `${scheme}://landing.${projectsDomain}` : undefined),
+      LANDING_SITE: landingSite || undefined,
+      TEMPLATE_PROJECT: templateData.templateSubdomain,
+      NEWCOMER_PROJECT_LIMIT: String(templateData.newcomerLimit),
       PLATFORM: platformFetcher,
       PLATFORM_ORIGIN: `${scheme}://${projectsDomain || platformDomain || 'platform.internal'}`,
       PLATFORM_PROVIDERS: platformProvidersRaw,
@@ -1140,6 +1397,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
       AUTH_ORIGIN: authOrigin || undefined,
       IDENTITY_ISSUER: authOrigin || undefined,
       IDENTITY_INTERNAL_SECRET: internalSecret,
+      ROOT_SOURCE_POLICIES: platformSourcePoliciesOf(platformEnvOf()),
       SESSION_SECRET: env.PREVIEW_SIGNING_KEY?.trim() || env.COOKIE_SIGNING_KEY?.trim() || undefined,
       SECRETS_KEY: env.SECRETS_KEY,
       EDIT_PAGES: env.EDIT_PAGES,
@@ -1223,7 +1481,23 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
     runtime.waitUntil,
   );
 
-  const handler = async (request: Request): Promise<Response> => {
+  const normalizeExternalProto = (request: Request): Request => {
+    const url = new URL(request.url);
+    if (LOOPBACK_HOSTS.has(url.hostname.toLowerCase())) return request;
+    const forwardedProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+    const targetProto = forwardedProto === 'https' || (forwardedProto !== 'http' && scheme === 'https') ? 'https:' : url.protocol;
+    if (url.protocol === targetProto) return request;
+    url.protocol = targetProto;
+    const hasBody = request.method !== 'GET' && request.method !== 'HEAD';
+    return new Request(url.toString(), {
+      method: request.method,
+      headers: request.headers,
+      ...(hasBody ? { body: request.body } : {}),
+    });
+  };
+
+  const handler = async (rawRequest: Request): Promise<Response> => {
+    const request = normalizeExternalProto(rawRequest);
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === VPS_HEALTH_PATH) {
       return Response.json(
@@ -1270,9 +1544,12 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
     return new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } });
   };
 
+  dispatchInternal = handler;
+
   return Object.assign(handler, {
     loader,
     devIdp,
+    internalFetch: internalLoopbackFetch,
     dispose: () => loader.dispose(),
   });
 }

@@ -1,3 +1,4 @@
+import { runWithRootRequest } from './edgeRuntimeLoader';
 import { createVpsMainHandler } from './vpsMainWorker';
 import type { IVpsEnv } from './vpsMainWorker';
 
@@ -29,4 +30,8 @@ const handler = createVpsMainHandler(env, {
   },
 });
 
-denoRuntime.serve({ port }, handler);
+// Route bare host-side fetch() calls (e.g. modules.json, OIDC, internal hosts) through the
+// zero-TLS loopback/S3 wrapper while keeping the underlying raw fetch captured inside the handler.
+globalThis.fetch = handler.internalFetch;
+
+denoRuntime.serve({ port }, (request) => runWithRootRequest(request, () => handler(request)));

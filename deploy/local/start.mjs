@@ -8,6 +8,7 @@
  *   3. Auto-generation of gitignored `deploy/local/.env.local` on first run
  *   4. `docker compose up -d` using deploy/vps/docker-compose.yml + deploy/local/docker-compose.local.yml
  *   5. Idempotent `deploy/vps/bootstrap.mjs` (Garage layout/buckets/keys + sqld migrations + system projects + health check)
+ *   6. Idempotent `deploy/vps/seed.mjs` (platform/cabinet/api code bundles + cabinet/template/landing content manifests)
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -22,10 +23,13 @@ const LOCAL_COMPOSE = path.join(LOCAL_DIR, 'docker-compose.local.yml');
 const ENV_LOCAL_PATH = path.join(LOCAL_DIR, '.env.local');
 const BUNDLE_SCRIPT = path.join(REPO_ROOT, 'packages', 'vps', 'scripts', 'bundle.mjs');
 const BOOTSTRAP_SCRIPT = path.join(REPO_ROOT, 'deploy', 'vps', 'bootstrap.mjs');
+const SEED_SCRIPT = path.join(REPO_ROOT, 'deploy', 'vps', 'seed.mjs');
 
 const args = process.argv.slice(2);
 const withBuilder = args.includes('--builder') || args.includes('--with-builder');
 const skipBundle = args.includes('--skip-bundle');
+const skipSeed = args.includes('--skip-seed');
+const forceSeed = args.includes('--force-seed');
 
 function fail(message) {
   console.error(`\ndev:platform: ${message}`);
@@ -96,9 +100,13 @@ function ensureLocalEnv() {
     'LOCAL_HTTPS_PORT=443',
     'LOCAL_EDGE_PORT=9090',
     'LOCAL_SQLD_PORT=8088',
+    'LOCAL_GARAGE_S3_PORT=13900',
     '',
     'SQLD_URL=http://sqld:8080',
     'SQLD_AUTH_TOKEN=',
+    'SQLD_NAMESPACE_URL=http://caddy:8082',
+    'SQLD_NAMESPACE_MODE=path',
+    'SQLD_ADMIN_URL=http://sqld:8081',
     '',
     'S3_INTERNAL_ENDPOINT=http://garage:3900',
     'S3_PUBLIC_ENDPOINT=https://s3.mosetta.localhost',
@@ -107,6 +115,7 @@ function ensureLocalEnv() {
     'S3_REGION=auto',
     'S3_BUCKET_PROJECTS=mosetta-projects',
     'S3_BUCKET_CODE=mosetta-code',
+    'S3_BUCKET_CODE_PRIVATE=mosetta-code-private',
     'S3_BUCKET_CDN=mosetta-cdn',
     'CODE_PUBLIC_ORIGIN=https://code.mosetta.localhost',
     'CDN_PUBLIC_ORIGIN=https://cdn.mosetta.localhost',
@@ -132,7 +141,7 @@ function ensureLocalEnv() {
     '',
     'BUILDER_URL=http://builder:8080',
     'BUILDER_VERSION=0.0.11',
-    'EDGE_ISOLATES_DIR=/tmp/mosetta-isolates',
+    'EDGE_ISOLATES_DIR=/var/lib/mosetta/isolates',
     'EDGE_MAX_WARM_ISOLATES=64',
     'EDGE_CAP_PORT=9000',
     `CABINET_PROJECT=${crypto.randomUUID()}`,
@@ -160,6 +169,7 @@ function main() {
   const env = ensureLocalEnv();
   const edgePort = process.env.LOCAL_EDGE_PORT || env.get('LOCAL_EDGE_PORT') || '9090';
   const sqldPort = process.env.LOCAL_SQLD_PORT || env.get('LOCAL_SQLD_PORT') || '8088';
+  const garageS3Port = process.env.LOCAL_GARAGE_S3_PORT || env.get('LOCAL_GARAGE_S3_PORT') || '13900';
   const httpsPort = process.env.LOCAL_HTTPS_PORT || env.get('LOCAL_HTTPS_PORT') || '443';
   const portSuffix = httpsPort === '443' ? '' : `:${httpsPort}`;
 
@@ -184,6 +194,17 @@ function main() {
     '--sqld-url', `http://localhost:${sqldPort}`,
     '--health-url', `http://127.0.0.1:${edgePort}/__mosetta_vps_health__`,
   ]);
+
+  if (!skipSeed) {
+    console.log('dev:platform: seeding system code bundles and site content...');
+    run(process.execPath, [
+      SEED_SCRIPT,
+      '--env', ENV_LOCAL_PATH,
+      '--s3-endpoint', `http://127.0.0.1:${garageS3Port}`,
+      '--sqld-url', `http://localhost:${sqldPort}`,
+      ...(forceSeed ? ['--force'] : []),
+    ]);
+  }
 
   console.log(`
 ================================================================================

@@ -4,6 +4,7 @@
 #   - Platform & tenant apps -> edge-runtime:9000
 #   - S3 API (presigned PUTs) -> garage:3900 (original Host preserved for SigV4)
 #   - Public tile palettes (code.*) & media CDN (cdn.*) -> garage:3902 (Garage s3_web)
+#   - Internal sqld namespace router (:8082, never published on host ports) -> sqld:8080
 #
 # Wildcard TLS note:
 #   Automatic Let's Encrypt certificates for `*.{$PROJECTS_DOMAIN}` require either a Caddy DNS-01
@@ -77,4 +78,16 @@ cdn.{$PLATFORM_DOMAIN} {
 	reverse_proxy garage:3902 {
 		header_up Host {$S3_BUCKET_CDN:mosetta-cdn}.web.garage.internal
 	}
+}
+
+# Internal-only sqld namespace router (Docker bridge network only; never publish :8082 on host).
+:8082 {
+	@ns path_regexp ns ^/ns/([a-zA-Z0-9_-]+)(/.*)$
+	handle @ns {
+		rewrite * {re.ns.2}
+		reverse_proxy sqld:8080 {
+			header_up Host {re.ns.1}.sqld
+		}
+	}
+	respond 404
 }

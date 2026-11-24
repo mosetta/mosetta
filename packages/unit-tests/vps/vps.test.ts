@@ -26,6 +26,7 @@ import {
   createDevIdp,
   createVpsHostExports,
   createVpsMainHandler,
+  isBlockedInternalUrl,
 } from '../../vps/src/vps';
 import type { IEdgeRuntimeCreateOptions, IEdgeRuntimeHost, IEdgeRuntimeWorker } from '../../vps/src/vps';
 
@@ -157,10 +158,20 @@ describe('EdgeRuntimeWorkerLoader', () => {
     const importMap = JSON.parse(harness.files.get(`${servicePath}/import_map.json`) as string);
     expect(importMap.imports['./engine.wasm']).toBe('./engine.wasm.mjs');
 
-    // Deno entrypoint references the configured capPort and glue.
+    // Guard module locks globalThis.fetch before glue/user code runs and owns CAP_URL.
+    const guardSource = harness.files.get(`${servicePath}/__mosetta_guard.ts`) as string;
+    expect(guardSource).toContain('http://127.0.0.1:9123/__mosetta_vps_cap__');
+    expect(guardSource).toContain('Object.defineProperty(globalThis, \'fetch\'');
+    expect(guardSource).toContain('writable: false');
+    expect(guardSource).toContain('configurable: false');
+    expect(guardSource).toContain('isBlockedInternalUrl');
+
+    // Deno entrypoint imports ./__mosetta_guard.ts FIRST (before static ESM hoisting of glue/user modules).
     const denoEntry = harness.files.get(`${servicePath}/index.ts`) as string;
-    expect(denoEntry).toContain('import glue from \'./mosetta_glue.js\'');
-    expect(denoEntry).toContain('http://127.0.0.1:9123/__mosetta_vps_cap__');
+    const guardImportIdx = denoEntry.indexOf('import { capFetch } from \'./__mosetta_guard.ts\'');
+    const glueImportIdx = denoEntry.indexOf('import glue from \'./mosetta_glue.js\'');
+    expect(guardImportIdx).toBe(0);
+    expect(glueImportIdx).toBeGreaterThan(guardImportIdx);
     expect(denoEntry).toContain('SITE_ENGINE');
 
     // applySupabaseTag called with original + inner Request.
@@ -578,6 +589,162 @@ describe('EdgeRuntimeWorkerLoader', () => {
     expect(recovered.status).toBe(200);
     expect(badCalls).toBe(3);
   });
+
+  it('blocks internal network, loopback, RFC 1918, metadata, IPv6 private, Docker service, and non-HTTP URLs via isBlockedInternalUrl', () => {
+    const blocked = [
+      'http://sqld:8080',
+      'http://sqld:8080/v2/pipeline',
+      'http://garage:3900',
+      'http://caddy:8082/ns/app-1/v2/pipeline',
+      'http://builder:8080/build',
+      'http://edge-runtime:9000/',
+      'http://127.0.0.1:9000',
+      'http://127.0.1.1:8080',
+      'http://0.0.0.0:9000',
+      'http://localhost:8080',
+      'https://sub.localhost/secret',
+      'http://[::1]:9000/',
+      'http://[::]:9000/',
+      'http://[::ffff:127.0.0.1]:9000/',
+      'http://[::ffff:169.254.169.254]/latest/meta-data',
+      'http://169.254.169.254/latest/meta-data',
+      'http://[fe80::1]/',
+      'http://[fc00::1]/',
+      'http://[fd00::1]/',
+      'http://10.0.0.5',
+      'http://172.16.0.1',
+      'http://172.31.255.254',
+      'http://192.168.1.1',
+      'http://foo.internal',
+      'http://foo.local',
+      'http://host.docker.internal:9000',
+      'file:///etc/passwd',
+      'ftp://example.com/file',
+      'not-a-valid-url',
+    ];
+    for (const url of blocked) {
+      expect(isBlockedInternalUrl(url), `expected blocked: ${url}`).toBe(true);
+    }
+
+    const allowed = [
+      'https://example.com/api',
+      'https://api.openai.com/v1/chat',
+      'http://example.org/data',
+      'https://172.15.0.1/public',
+      'https://172.32.0.1/public',
+      'https://1.1.1.1/dns-query',
+      'https://[2606:4700:4700::1111]/',
+    ];
+    for (const url of allowed) {
+      expect(isBlockedInternalUrl(url), `expected allowed: ${url}`).toBe(false);
+    }
+  });
+
+  it('auto-respawns idle-evicted warm isolates on stale worker errors and preserves POST bodies', async () => {
+    let instanceCount = 0;
+    const harness = createMemoryEdgeHost(() => {
+      const id = ++instanceCount;
+      let calls = 0;
+      return {
+        fetch: async (req) => {
+          calls += 1;
+          if (id === 1 && calls === 2) {
+            throw new Error('user worker not available');
+          }
+          const body = req.method === 'POST' ? await req.text() : '';
+          return Response.json({ instance: id, method: req.method, body });
+        },
+      };
+    });
+
+    const loader = new EdgeRuntimeWorkerLoader(harness.host);
+    const code: IWorkerCode = { mainModule: 'index.js', modules: { 'index.js': UNIVERSAL_GLUE_SOURCE } };
+    const invoke = (req: Request) => loader.get('iso:respawn|site:1', () => code)
+      .getEntrypoint(undefined, { props: { bindings: {} } })
+      .fetch(req);
+
+    // First call warms instance 1.
+    const r1 = await invoke(new Request('https://site.mosetta.localhost/'));
+    expect(await r1.json()).toEqual({ instance: 1, method: 'GET', body: '' });
+    expect(harness.createCalls).toHaveLength(1);
+
+    // Second call (POST with JSON body) hits stale instance 1 -> auto-respawns instance 2 with forceCreate:true and preserves body.
+    const r2 = await invoke(new Request('https://site.mosetta.localhost/api/server-action/a/b', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ hello: 'world' }),
+    }));
+    expect(await r2.json()).toEqual({ instance: 2, method: 'POST', body: '{"hello":"world"}' });
+    expect(harness.createCalls).toHaveLength(2);
+    expect(harness.createCalls[1].forceCreate).toBe(true);
+    expect(loader.warmIsolateCount).toBe(1);
+    loader.dispose();
+  });
+
+  it('routes GET/HEAD for configured publicReadOrigins via public-read capability and rejects POST or unlisted origins', async () => {
+    const harness = createMemoryEdgeHost(() => ({
+      fetch: () => Promise.resolve(new Response('ok')),
+    }));
+    const seen: Array<{ method: string; url: string }> = [];
+    const loader = new EdgeRuntimeWorkerLoader(harness.host, {
+      publicReadOrigins: ['https://code.mosetta.localhost'],
+      publicReadFetch: (req) => {
+        seen.push({ method: req.method, url: req.url });
+        return Promise.resolve(Response.json([{ id: 'block-1' }]));
+      },
+    });
+    await loader.get('iso:pubread|site:1', () => ({
+      mainModule: 'index.js',
+      modules: { 'index.js': UNIVERSAL_GLUE_SOURCE },
+    })).getEntrypoint(undefined, { props: { bindings: {} } }).fetch(new Request('https://site.mosetta.localhost/'));
+
+    const guardEntry = [...harness.files.entries()].find(([k]) => k.endsWith('/__mosetta_guard.ts'));
+    expect(guardEntry).toBeDefined();
+    const guardSource = String(guardEntry![1]);
+    expect(guardSource).toContain('https://code.mosetta.localhost');
+    const tokenMatch = /const PUBLIC_READ_TOKEN = "([^"]+)";/.exec(guardSource);
+    expect(tokenMatch?.[1]).toBeTruthy();
+    const pubToken = tokenMatch![1];
+
+    // Allowed GET on publicReadOrigins succeeds.
+    const okRes = await loader.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
+      method: 'POST',
+      headers: {
+        [VPS_CAP_TOKEN_HEADER]: pubToken,
+        [VPS_CAP_OP_HEADER]: 'public-read',
+        [VPS_CAP_FETCH_METHOD_HEADER]: 'GET',
+        [VPS_CAP_FETCH_URL_HEADER]: 'https://code.mosetta.localhost/platform/modules.json',
+      },
+    }));
+    expect(okRes.status).toBe(200);
+    expect(await okRes.json()).toEqual([{ id: 'block-1' }]);
+    expect(seen).toEqual([{ method: 'GET', url: 'https://code.mosetta.localhost/platform/modules.json' }]);
+
+    // POST method is rejected (403).
+    const postRes = await loader.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
+      method: 'POST',
+      headers: {
+        [VPS_CAP_TOKEN_HEADER]: pubToken,
+        [VPS_CAP_OP_HEADER]: 'public-read',
+        [VPS_CAP_FETCH_METHOD_HEADER]: 'POST',
+        [VPS_CAP_FETCH_URL_HEADER]: 'https://code.mosetta.localhost/platform/modules.json',
+      },
+    }));
+    expect(postRes.status).toBe(403);
+
+    // Unlisted internal origin is rejected (403).
+    const internalRes = await loader.handleCapabilityRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
+      method: 'POST',
+      headers: {
+        [VPS_CAP_TOKEN_HEADER]: pubToken,
+        [VPS_CAP_OP_HEADER]: 'public-read',
+        [VPS_CAP_FETCH_METHOD_HEADER]: 'GET',
+        [VPS_CAP_FETCH_URL_HEADER]: 'http://sqld:8080/v2/pipeline',
+      },
+    }));
+    expect(internalRes.status).toBe(403);
+    loader.dispose();
+  });
 });
 
 describe('createDevIdp with @mosetta/identity OidcProvider', () => {
@@ -779,6 +946,81 @@ describe('createVpsMainHandler host routing', () => {
     // Unrecognized host returns 404.
     const unknownRes = await handler(new Request('https://unrelated.example.com/'));
     expect(unknownRes.status).toBe(404);
+
+    handler.dispose();
+  });
+
+  it('routes internal code.*, cdn.*, idp.*, and platform/api fetches without self-signed TLS hops', async () => {
+    const upstreamCalls: Array<{ readonly url: string; readonly method: string; readonly headers: Record<string, string> }> = [];
+    const mockFetch: typeof fetch = (input, init) => {
+      const req = input instanceof Request ? (init ? new Request(input, init) : input) : new Request(input, init);
+      upstreamCalls.push({
+        url: req.url,
+        method: req.method,
+        headers: Object.fromEntries(req.headers.entries()),
+      });
+      return Promise.resolve(new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } }));
+    };
+
+    const handler = createVpsMainHandler(
+      {
+        ...baseEnv,
+        CODE_PUBLIC_ORIGIN: 'https://code.mosetta.localhost',
+        CDN_PUBLIC_ORIGIN: 'https://cdn.mosetta.localhost',
+        DEV_IDP_ENABLED: '1',
+      },
+      { fetchImpl: mockFetch },
+    );
+
+    // 1. code.* GET -> signed S3 GET to http://garage:3900/mosetta-code/...
+    const codeRes = await handler.internalFetch('https://code.mosetta.localhost/platform/modules.json', {
+      headers: { 'if-none-match': '"etag-1"' },
+    });
+    expect(codeRes.status).toBe(200);
+    expect(upstreamCalls).toHaveLength(1);
+    expect(upstreamCalls[0].url).toBe('http://garage:3900/mosetta-code/platform/modules.json');
+    expect(upstreamCalls[0].method).toBe('GET');
+    expect(upstreamCalls[0].headers.authorization).toContain('AWS4-HMAC-SHA256');
+    expect(upstreamCalls[0].headers['if-none-match']).toBe('"etag-1"');
+
+    // 2. cdn.* GET -> signed S3 GET to http://garage:3900/mosetta-cdn/...
+    const cdnRes = await handler.internalFetch('https://cdn.mosetta.localhost/projects/p1/logo.png');
+    expect(cdnRes.status).toBe(200);
+    expect(upstreamCalls).toHaveLength(2);
+    expect(upstreamCalls[1].url).toBe('http://garage:3900/mosetta-cdn/projects/p1/logo.png');
+    expect(upstreamCalls[1].headers.authorization).toContain('AWS4-HMAC-SHA256');
+
+    // 3. idp.* -> in-process devIdp.fetch (no upstream network call)
+    const idpRes = await handler.internalFetch('https://idp.mosetta.localhost/.well-known/openid-configuration');
+    expect(idpRes.status).toBe(200);
+    expect((await idpRes.json()).issuer).toBe('https://idp.mosetta.localhost');
+    expect(upstreamCalls).toHaveLength(2);
+
+    // 4. api.* & platform.* -> in-process unified handler (no upstream network call)
+    const apiRes = await handler.internalFetch('https://api.mosetta.localhost/.well-known/oauth-protected-resource');
+    expect(apiRes.status).toBe(200);
+    const platRes = await handler.internalFetch('https://platform.mosetta.localhost/.well-known/oauth-protected-resource');
+    expect(platRes.status).toBe(200);
+    expect(upstreamCalls).toHaveLength(2);
+
+    // 5. External URL passes through to base fetch
+    const extRes = await handler.internalFetch('https://example.com/health');
+    expect(extRes.status).toBe(200);
+    expect(upstreamCalls).toHaveLength(3);
+    expect(upstreamCalls[2].url).toBe('https://example.com/health');
+
+    handler.dispose();
+  });
+
+  it('redirects apex cabinet paths (mosetta.localhost/sites) to platform.mosetta.localhost via frontDoor', async () => {
+    const handler = createVpsMainHandler({
+      ...baseEnv,
+      CABINET_PROJECT: '11111111-1111-4111-8111-111111111111',
+    });
+
+    const redirectRes = await handler(new Request('https://mosetta.localhost/sites'));
+    expect(redirectRes.status).toBe(308);
+    expect(redirectRes.headers.get('location')).toBe('https://platform.mosetta.localhost/sites');
 
     handler.dispose();
   });

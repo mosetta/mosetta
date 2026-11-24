@@ -159,6 +159,8 @@ class MockSqldServer {
   }
 
   private resolveNamespace(url: URL, headers: Headers): string {
+    const pathMatch = /^\/ns\/([^/]+)\/v2\/pipeline$/.exec(url.pathname);
+    if (pathMatch) return decodeURIComponent(pathMatch[1]);
     const fromHeader = headers.get('x-namespace');
     if (fromHeader) return fromHeader;
     if (this.options.baseHost && url.hostname.endsWith(`.${this.options.baseHost}`)) {
@@ -234,7 +236,7 @@ class MockSqldServer {
       return Promise.resolve(Response.json({ status: 'ok', namespace: ns }, { status: 200 }));
     }
 
-    if (url.pathname === '/v2/pipeline' && method === 'POST') {
+    if ((url.pathname === '/v2/pipeline' || /^\/ns\/[^/]+\/v2\/pipeline$/.test(url.pathname)) && method === 'POST') {
       const ns = this.resolveNamespace(url, headers);
       const db = this.dbForNamespace(ns);
       const req = parsedBody as IHranaPipelineRequest;
@@ -556,6 +558,48 @@ describe('@mosetta/sqlite-http', () => {
       // Verify subdomain URL routing reached `proj-alpha-01.db.internal:8080/v2/pipeline`
       expect(server.calls.some((call) => call.url === 'http://proj-alpha-01.db.internal:8080/v2/pipeline')).toBe(true);
       expect(server.calls.some((call) => call.url === 'http://proj-beta-02.db.internal:8080/v2/pipeline')).toBe(true);
+    });
+
+    it('supports path namespaceMode (/ns/<ns>/v2/pipeline) and separate namespaceBaseUrl + adminUrl on HranaNamespacePool', async () => {
+      const server = new MockSqldServer();
+      openServers.push(server);
+
+      const directClient = new HranaDatabaseRpc({
+        url: 'http://caddy:8082',
+        namespace: 'proj-1',
+        namespaceMode: 'path',
+        fetchImpl: server.fetchImpl,
+      });
+      await directClient.query('CREATE TABLE direct_kv (k TEXT PRIMARY KEY, v TEXT); INSERT INTO direct_kv VALUES (\'k\', \'direct\');', []);
+      expect((await directClient.query('SELECT v FROM direct_kv WHERE k = ?', ['k'])).rows).toEqual([['direct']]);
+
+      const directCalls = server.calls.filter((call) => call.url === 'http://caddy:8082/ns/proj-1/v2/pipeline');
+      expect(directCalls.length).toBeGreaterThanOrEqual(2);
+      expect(directCalls[0].headers['x-namespace']).toBeUndefined();
+
+      const pool = new HranaNamespacePool({
+        baseUrl: 'http://sqld:8080',
+        namespaceBaseUrl: 'http://caddy:8082',
+        namespaceMode: 'path',
+        namespacePrefix: 'proj-',
+        adminUrl: 'http://sqld:8081',
+        fetchImpl: server.fetchImpl,
+      });
+
+      const rpc1 = await pool.ensureRpcFor('1');
+      const rpc2 = await pool.ensureRpcFor('2');
+
+      await rpc1.query('CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT); INSERT INTO kv VALUES (\'x\', \'one\');', []);
+      await rpc2.query('CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT); INSERT INTO kv VALUES (\'x\', \'two\');', []);
+
+      expect((await rpc1.query('SELECT v FROM kv WHERE k = ?', ['x'])).rows).toEqual([['one']]);
+      expect((await rpc2.query('SELECT v FROM kv WHERE k = ?', ['x'])).rows).toEqual([['two']]);
+
+      expect(server.calls.some((call) => call.url === 'http://sqld:8081/v1/namespaces/proj-1/create' && call.method === 'POST')).toBe(true);
+      expect(server.calls.some((call) => call.url === 'http://sqld:8081/v1/namespaces/proj-2/create' && call.method === 'POST')).toBe(true);
+      expect(server.calls.some((call) => call.url === 'http://caddy:8082/ns/proj-1/v2/pipeline' && call.headers['x-namespace'] === undefined)).toBe(true);
+      expect(server.calls.some((call) => call.url === 'http://caddy:8082/ns/proj-2/v2/pipeline' && call.headers['x-namespace'] === undefined)).toBe(true);
+      expect(server.calls.some((call) => call.url.startsWith('http://sqld:8080/'))).toBe(false);
     });
 
     it('applies all 44 REGISTRY_MIGRATIONS over Hrana /v2/pipeline and passes PRAGMA foreign_key_check', async () => {

@@ -86,10 +86,10 @@ export interface IHranaClientConfig {
   readonly url: string;
   /** Optional Bearer token sent via `Authorization: Bearer <token>`. */
   readonly authToken?: string;
-  /** Optional tenant namespace routed via header or subdomain. */
+  /** Optional tenant namespace routed via header, subdomain, or path prefix. */
   readonly namespace?: string;
-  /** How `namespace` is routed when provided (`header` default, or `subdomain`). */
-  readonly namespaceMode?: 'header' | 'subdomain';
+  /** How `namespace` is routed when provided (`header` default, `subdomain`, or `path`). */
+  readonly namespaceMode?: 'header' | 'subdomain' | 'path';
   /** Header name used when `namespaceMode === 'header'` (defaults to `x-namespace`). */
   readonly namespaceHeader?: string;
   /** Additional HTTP headers attached to every pipeline request. */
@@ -101,12 +101,14 @@ export interface IHranaClientConfig {
 }
 
 export interface IHranaNamespacePoolConfig {
-  /** Base URL of the sqld Hrana endpoint (required unless `urlForNamespace` is provided). */
+  /** Base URL of the sqld Hrana endpoint (required unless `namespaceBaseUrl` or `urlForNamespace` is provided). */
   readonly baseUrl?: string;
+  /** Optional separate base URL for tenant namespaces (e.g. `http://caddy:8082` in `path` mode); falls back to `baseUrl`. */
+  readonly namespaceBaseUrl?: string;
   /** Custom URL builder per normalized namespace. */
   readonly urlForNamespace?: (namespace: string) => string;
-  /** Namespace routing mode when using `baseUrl` (`header` default, or `subdomain`). */
-  readonly namespaceMode?: 'header' | 'subdomain';
+  /** Namespace routing mode when using `baseUrl` / `namespaceBaseUrl` (`header` default, `subdomain`, or `path`). */
+  readonly namespaceMode?: 'header' | 'subdomain' | 'path';
   /** Header name when `namespaceMode === 'header'` (defaults to `x-namespace`). */
   readonly namespaceHeader?: string;
   /** Optional prefix prepended to normalized project IDs when deriving sqld namespace names. */
@@ -243,6 +245,9 @@ function buildPipelineUrl(config: IHranaClientConfig): string {
     const basePath = parsed.pathname.replace(/\/+$/, '');
     parsed.pathname = `${basePath}/v2/pipeline`;
     return parsed.toString();
+  }
+  if (config.namespace && config.namespaceMode === 'path') {
+    return `${base}/ns/${encodeURIComponent(config.namespace)}/v2/pipeline`;
   }
   return `${base}/v2/pipeline`;
 }
@@ -568,8 +573,8 @@ export class HranaNamespacePool {
   private readonly fetchImpl: typeof fetch;
 
   constructor(private readonly config: IHranaNamespacePoolConfig) {
-    if (!config.baseUrl && !config.urlForNamespace) {
-      throw new HranaError('HranaNamespacePool requires either baseUrl or urlForNamespace');
+    if (!config.baseUrl?.trim() && !config.namespaceBaseUrl?.trim() && !config.urlForNamespace) {
+      throw new HranaError('HranaNamespacePool requires baseUrl, namespaceBaseUrl, or urlForNamespace');
     }
     this.fetchImpl = config.fetchImpl ?? globalThis.fetch.bind(globalThis);
   }
@@ -594,7 +599,7 @@ export class HranaNamespacePool {
     }
 
     return {
-      url: this.config.baseUrl!,
+      url: this.config.namespaceBaseUrl?.trim() || this.config.baseUrl!,
       namespace,
       namespaceMode: this.config.namespaceMode ?? 'header',
       namespaceHeader: this.config.namespaceHeader,

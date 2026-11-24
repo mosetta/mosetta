@@ -19,6 +19,7 @@ export {
   VPS_CAP_PUT_META_HEADER,
   VPS_CAP_TOKEN_HEADER,
   denoEdgeRuntimeHost,
+  isBlockedInternalUrl,
 } from './edgeRuntimeLoader';
 export type {
   IEdgeRuntimeCreateOptions,

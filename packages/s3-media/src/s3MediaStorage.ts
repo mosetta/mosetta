@@ -51,6 +51,8 @@ export interface IS3MediaBackendConfig {
   readonly profile: IManagedMediaProfile;
   /** Optional internal server-to-S3 endpoint (e.g. `http://garage:3900/`); defaults to `profile.endpoint`. */
   readonly internalEndpoint?: string;
+  /** Optional public HTTPS S3 endpoint for browser presigned PUT URLs; defaults to `profile.endpoint`. */
+  readonly presignEndpoint?: string;
   /** Optional SigV4 signing region (defaults to `'auto'`). */
   readonly region?: string;
   /** Optional fallback S3 credentials if not supplied on the provider connector. */
@@ -598,6 +600,8 @@ export class S3MediaStorageBackend implements IMediaStorageBackend {
 
   readonly #internalEndpoint: string;
 
+  readonly #presignEndpoint: string;
+
   readonly #region?: string;
 
   readonly #fallbackCredentials?: IS3Credentials;
@@ -613,6 +617,9 @@ export class S3MediaStorageBackend implements IMediaStorageBackend {
     this.#profile = validateProfile(config.profile, allowHttp);
     this.#internalEndpoint = config.internalEndpoint !== undefined
       ? normalizeEndpointUrl(config.internalEndpoint, true)
+      : this.#profile.endpoint;
+    this.#presignEndpoint = config.presignEndpoint !== undefined
+      ? normalizeEndpointUrl(config.presignEndpoint, allowHttp)
       : this.#profile.endpoint;
     this.#region = config.region;
     this.#fallbackCredentials = config.credentials;
@@ -692,7 +699,7 @@ export class S3MediaStorageBackend implements IMediaStorageBackend {
     const { credentials } = await this.#resolve(source, providers, binding);
     const client = new S3Client({
       internalEndpoint: this.#internalEndpoint,
-      presignEndpoint: this.#profile.endpoint,
+      presignEndpoint: this.#presignEndpoint,
       credentials,
       region: this.#region,
       fetch: this.#fetch,

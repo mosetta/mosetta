@@ -4,11 +4,14 @@
  *
  * Responsibilities:
  *   1. (--init-env) Generate missing cryptographic secrets into the target .env file.
- *   2. Initialize single-node Garage v2 layout, create buckets (projects/code/cdn), mint/persist
- *      S3 credentials into .env, grant bucket permissions, and enable s3_web public read on code/cdn.
+ *   2. Initialize single-node Garage v2 layout, create buckets (projects/code/code-private/cdn),
+ *      mint/persist S3 credentials into .env, grant bucket permissions, and enable s3_web public
+ *      read strictly on code and cdn (never projects or code-private).
  *   3. Wait for sqld and apply all SQL migrations from packages/tenancy/migrations/ into
  *      _mosetta_migrations via Hrana HTTP v2 (/v2/pipeline).
- *   4. Ensure system `cabinet` and `template` projects (and their `common` scopes) exist.
+ *   4. Ensure system `cabinet`, `template`, and `landing` projects (with `common` scopes, default
+ *      roles, `cabinet` palette registration, `origin-policy-v1`, and local `dev-owner` grants
+ *      when `DEV_IDP_ENABLED=1`) exist idempotently.
  *   5. Wait for edge-runtime `/__mosetta_vps_health__` to report `{ ok: true, mode: "vps" }`.
  */
 import crypto from 'node:crypto';
@@ -263,8 +266,9 @@ async function bootstrapGarage(opts, env) {
 
   const projectsBucket = env.get('S3_BUCKET_PROJECTS') || 'mosetta-projects';
   const codeBucket = env.get('S3_BUCKET_CODE') || 'mosetta-code';
+  const codePrivateBucket = env.get('S3_BUCKET_CODE_PRIVATE') || 'mosetta-code-private';
   const cdnBucket = env.get('S3_BUCKET_CDN') || 'mosetta-cdn';
-  const allBuckets = [projectsBucket, codeBucket, cdnBucket];
+  const allBuckets = [projectsBucket, codeBucket, codePrivateBucket, cdnBucket];
 
   for (const bucket of allBuckets) {
     const probe = garageExec(opts, ['bucket', 'info', bucket], { allowFailure: true });
@@ -310,7 +314,10 @@ async function bootstrapGarage(opts, env) {
     console.log(`bootstrap: saved Garage S3 credentials into ${path.relative(REPO_ROOT, opts.envFile)}`);
   }
 
-  console.log(`bootstrap: Garage buckets ready (${allBuckets.join(', ')}; public web: ${codeBucket}, ${cdnBucket})`);
+  console.log(
+    `bootstrap: Garage buckets ready (${allBuckets.join(', ')}; `
+    + `public web: ${codeBucket}, ${cdnBucket}; private: ${projectsBucket}, ${codePrivateBucket})`,
+  );
   return { credentialsUpdated };
 }
 
@@ -564,54 +571,227 @@ async function applyRegistryMigrations(db) {
   );
 }
 
+const DEFAULT_SYSTEM_ROLES = [
+  {
+    id: 'owner',
+    title: 'Owner',
+    allowances: JSON.stringify([{ permission: '*', scopeId: '*' }]),
+  },
+  {
+    id: 'editor',
+    title: 'Editor',
+    allowances: JSON.stringify([
+      { permission: 'content.read', scopeId: 'common' },
+      { permission: 'content.edit', scopeId: 'common' },
+      { permission: 'content.publish', scopeId: 'common' },
+    ]),
+  },
+  {
+    id: 'viewer',
+    title: 'Viewer',
+    allowances: JSON.stringify([{ permission: 'content.read', scopeId: 'common' }]),
+  },
+];
+
+function deterministicSourceKey(projectId) {
+  return crypto.createHash('sha256').update(`vps-seed:${projectId}`).digest('hex');
+}
+
+async function ensureSingleSystemProject(db, { subdomain, preferredId, publicOrigin, now }) {
+  const existing = await db.query('SELECT id FROM projects WHERE subdomain = ?', [subdomain]);
+  let projectId;
+  let created = false;
+  if (existing.length > 0) {
+    projectId = String(existing[0].id);
+  } else {
+    projectId = preferredId || crypto.randomUUID();
+    created = true;
+  }
+
+  const stmts = [];
+  if (created) {
+    stmts.push({
+      sql: 'INSERT INTO projects (id, subdomain, status, mode, storage_bucket, storage_prefix, created_at, public_origin, namespace, ready) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, 1)',
+      params: [projectId, subdomain, 'active', 'shared', `projects/${projectId}/`, now, publicOrigin, subdomain],
+    });
+  }
+  stmts.push(
+    {
+      sql: 'INSERT OR IGNORE INTO project_scopes (project_id, id, title, title_key, description, revision, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)',
+      params: [projectId, 'common', 'Common', 'common', '', now],
+    },
+    {
+      sql: 'INSERT OR IGNORE INTO project_access_versions (project_id, revision) VALUES (?, 1)',
+      params: [projectId],
+    },
+    {
+      sql: 'UPDATE project_resource_catalogues SET source_key = ? WHERE project_id = ? AND source_key IS NULL',
+      params: [deterministicSourceKey(projectId), projectId],
+    },
+  );
+  for (const role of DEFAULT_SYSTEM_ROLES) {
+    stmts.push({
+      sql: 'INSERT OR IGNORE INTO project_roles (project_id, id, title, allowances, includes) VALUES (?, ?, ?, ?, ?)',
+      params: [projectId, role.id, role.title, role.allowances, '[]'],
+    });
+  }
+
+  await db.batch(stmts);
+  if (created) {
+    console.log(`bootstrap: seeded system project "${subdomain}" (${projectId})`);
+  }
+  return projectId;
+}
+
+async function ensureOriginSourcePolicy(db) {
+  const tables = await db.query(
+    'SELECT name FROM sqlite_master WHERE type = \'table\' AND name = \'root_source_deployments\'',
+  );
+  if (tables.length === 0) return;
+
+  await db.batch([
+    {
+      sql: 'INSERT OR IGNORE INTO root_source_deployments (deployment_id, revision, enabled) VALUES (?, 1, 1)',
+      params: ['origin-policy-v1'],
+    },
+    {
+      sql: 'INSERT OR IGNORE INTO root_source_pins (deployment_id, slot, pin_id, module_id, path, provider, integrity, source_url, enabled) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 1)',
+      params: [
+        'origin-policy-v1',
+        'content',
+        '0000000000000000000000000000000000000000000000000000000000000001',
+        'origin:content',
+        'modules/origin/content.js',
+        'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+        'https://origin-policy.invalid/content',
+      ],
+    },
+    {
+      sql: 'INSERT OR IGNORE INTO root_source_pins (deployment_id, slot, pin_id, module_id, path, provider, integrity, source_url, enabled) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 1)',
+      params: [
+        'origin-policy-v1',
+        'personal',
+        '0000000000000000000000000000000000000000000000000000000000000002',
+        'origin:personal',
+        'modules/origin/personal.js',
+        'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+        'https://origin-policy.invalid/personal',
+      ],
+    },
+    {
+      sql: 'INSERT OR IGNORE INTO root_source_pins (deployment_id, slot, pin_id, module_id, path, provider, integrity, source_url, enabled) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 1)',
+      params: [
+        'origin-policy-v1',
+        'platform',
+        '0000000000000000000000000000000000000000000000000000000000000003',
+        'origin:platform',
+        'modules/origin/platform.js',
+        'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+        'https://origin-policy.invalid/platform',
+      ],
+    },
+  ]);
+}
+
+async function ensureDevOwnerUser(db, env, projectIds, now) {
+  const devIdpEnabled = (process.env.DEV_IDP_ENABLED || env.get('DEV_IDP_ENABLED') || '0').trim() === '1';
+  if (!devIdpEnabled) return;
+
+  const platformDomain = env.get('PLATFORM_DOMAIN') || 'mosetta.localhost';
+  const issuer = (
+    env.get('OIDC_ISSUER')
+    || env.get('DEV_IDP_ORIGIN')
+    || `https://idp.${platformDomain}`
+  ).trim().replace(/\/+$/, '');
+  const subject = 'dev-owner';
+  const email = 'owner@mosetta.localhost';
+
+  const existing = await db.query(
+    'SELECT user_id FROM identities WHERE issuer = ? AND subject = ?',
+    [issuer, subject],
+  );
+  const userId = existing.length > 0 ? String(existing[0].user_id) : 'u_dev_owner';
+
+  const stmts = [];
+  if (existing.length === 0) {
+    stmts.push(
+      {
+        sql: 'INSERT OR IGNORE INTO users (id, via, login, project_limit, created_at) VALUES (?, ?, ?, 50, ?)',
+        params: [userId, issuer, email, now],
+      },
+      {
+        sql: 'INSERT INTO identities (user_id, issuer, subject, login, created_at, seen_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (issuer, subject) DO NOTHING',
+        params: [userId, issuer, subject, email, now, now],
+      },
+    );
+  } else {
+    stmts.push({
+      sql: 'UPDATE users SET project_limit = 50 WHERE id = ? AND project_limit IS NULL',
+      params: [userId],
+    });
+  }
+
+  // The `owner` role carries `[{"permission":"*","scopeId":"*"}]`, which grants full ownership
+  // on every seeded project including `cabinet.operate` on `cabinet`.
+  for (const projectId of projectIds) {
+    stmts.push({
+      sql: 'INSERT OR IGNORE INTO grants (project_id, user_id, role_id) VALUES (?, ?, ?)',
+      params: [projectId, userId, 'owner'],
+    });
+  }
+
+  await db.batch(stmts);
+  console.log(`bootstrap: dev-owner (${userId}, ${email}, iss=${issuer}) granted owner on cabinet, template, landing`);
+}
+
 async function ensureSystemProjects(opts, db, env) {
   const platformDomain = env.get('PLATFORM_DOMAIN') || 'mosetta.localhost';
   const now = new Date().toISOString();
 
-  let cabinetId = env.get('CABINET_PROJECT') || '';
-  const existingCabinet = await db.query('SELECT id FROM projects WHERE subdomain = ?', ['cabinet']);
-  if (existingCabinet.length > 0) {
-    cabinetId = String(existingCabinet[0].id);
-    if (env.get('CABINET_PROJECT') !== cabinetId) {
-      upsertEnvFile(opts.envFile, { CABINET_PROJECT: cabinetId });
-      env.set('CABINET_PROJECT', cabinetId);
-    }
-  } else {
-    if (!cabinetId) {
-      cabinetId = crypto.randomUUID();
-      upsertEnvFile(opts.envFile, { CABINET_PROJECT: cabinetId });
-      env.set('CABINET_PROJECT', cabinetId);
-    }
-    await db.batch([
-      {
-        sql: 'INSERT INTO projects (id, subdomain, status, mode, storage_bucket, storage_prefix, created_at, public_origin, namespace, ready) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, 1)',
-        params: [cabinetId, 'cabinet', 'active', 'shared', `projects/${cabinetId}/`, now, `https://platform.${platformDomain}`, 'cabinet'],
-      },
-      {
-        sql: 'INSERT OR IGNORE INTO project_scopes (project_id, id, title, title_key, description, revision, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)',
-        params: [cabinetId, 'common', 'Common', 'common', '', now],
-      },
-    ]);
-    console.log(`bootstrap: seeded system project "cabinet" (${cabinetId})`);
+  const cabinetId = await ensureSingleSystemProject(db, {
+    subdomain: 'cabinet',
+    preferredId: env.get('CABINET_PROJECT') || '',
+    publicOrigin: `https://platform.${platformDomain}`,
+    now,
+  });
+  let envUpdated = false;
+  if (env.get('CABINET_PROJECT') !== cabinetId) {
+    upsertEnvFile(opts.envFile, { CABINET_PROJECT: cabinetId });
+    env.set('CABINET_PROJECT', cabinetId);
+    envUpdated = true;
   }
 
-  const existingTemplate = await db.query('SELECT id FROM projects WHERE subdomain = ?', ['template']);
-  if (existingTemplate.length === 0) {
-    const templateId = crypto.randomUUID();
-    await db.batch([
-      {
-        sql: 'INSERT INTO projects (id, subdomain, status, mode, storage_bucket, storage_prefix, created_at, public_origin, namespace, ready) VALUES (?, ?, ?, ?, NULL, ?, ?, NULL, ?, 1)',
-        params: [templateId, 'template', 'active', 'shared', `projects/${templateId}/`, now, 'template'],
-      },
-      {
-        sql: 'INSERT OR IGNORE INTO project_scopes (project_id, id, title, title_key, description, revision, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)',
-        params: [templateId, 'common', 'Common', 'common', '', now],
-      },
-    ]);
-    console.log(`bootstrap: seeded system project "template" (${templateId})`);
-  }
+  // Register and attach the `cabinet` tile palette to the `cabinet` project idempotently.
+  await db.batch([
+    {
+      sql: 'INSERT INTO tile_palettes (brand, project_id, created_at) VALUES (?, ?, ?) ON CONFLICT (brand) DO NOTHING',
+      params: ['cabinet', cabinetId, now],
+    },
+    {
+      sql: 'INSERT INTO palette_attachments (project_id, brand, attached_at) VALUES (?, ?, ?) ON CONFLICT (project_id, brand) DO NOTHING',
+      params: [cabinetId, 'cabinet', now],
+    },
+  ]);
 
-  console.log(`bootstrap: system projects ready (cabinet=${cabinetId}, template=present)`);
+  const templateId = await ensureSingleSystemProject(db, {
+    subdomain: 'template',
+    preferredId: '',
+    publicOrigin: null,
+    now,
+  });
+
+  const landingId = await ensureSingleSystemProject(db, {
+    subdomain: 'landing',
+    preferredId: '',
+    publicOrigin: `https://${platformDomain}`,
+    now,
+  });
+
+  await ensureOriginSourcePolicy(db);
+  await ensureDevOwnerUser(db, env, [cabinetId, templateId, landingId], now);
+
+  console.log(`bootstrap: system projects ready (cabinet=${cabinetId}, template=${templateId}, landing=${landingId})`);
+  return { envUpdated };
 }
 
 // ---------------------------------------------------------------------------
@@ -674,10 +854,10 @@ async function main() {
 
   const db = createHranaClient(opts, env);
   await applyRegistryMigrations(db);
-  await ensureSystemProjects(opts, db, env);
+  const { envUpdated } = await ensureSystemProjects(opts, db, env);
 
-  if (credentialsUpdated) {
-    console.log('bootstrap: recreating edge-runtime to pick up newly saved S3 credentials...');
+  if (credentialsUpdated || envUpdated) {
+    console.log('bootstrap: recreating edge-runtime to pick up updated env configuration...');
     runCompose(opts, ['up', '-d', '--force-recreate', 'edge-runtime']);
   }
 

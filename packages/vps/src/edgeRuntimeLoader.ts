@@ -1,7 +1,15 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ICallerFetch } from '@mosetta/server-action/core';
 import type { IDatabaseRpc, IDatabaseStatement, IMigration } from '@mosetta/server-action/server';
 import type { IWorkerCode, IWorkerLoader, IWorkerStub, IWasmModule, TWorkerModule } from '@mosetta/server/types';
 import type { IPutMeta, IStoreCapability } from '@mosetta/stores';
+
+const rootRequestStorage = new AsyncLocalStorage<Request>();
+
+/** Preserves the original edge-runtime incoming Request (with its native supabaseTag) across cloned/in-process Requests. */
+export function runWithRootRequest<T>(request: Request, fn: () => T): T {
+  return rootRequestStorage.run(request, fn);
+}
 
 export const VPS_CAPABILITY_PATH = '/__mosetta_vps_cap__';
 export const VPS_CAP_TOKEN_HEADER = 'x-mosetta-vps-cap-token';
@@ -64,6 +72,13 @@ export interface IEdgeRuntimeLoaderOptions {
   readonly circuitCooldownMs?: number;
   /** Injectable clock in milliseconds (default: `Date.now`). */
   readonly now?: () => number;
+  /**
+   * Optional list of read-only public static origins (e.g. public code/CDN buckets) that user
+   * isolates may read via `GET`/`HEAD` through the host capability endpoint.
+   */
+  readonly publicReadOrigins?: readonly string[];
+  /** Handler serving `GET`/`HEAD` requests matching `publicReadOrigins`. */
+  readonly publicReadFetch?: (request: Request) => Promise<Response>;
 }
 
 type TCapabilityKind = 'store' | 'secrets' | 'database' | 'fetch';
@@ -88,6 +103,7 @@ interface IActiveCapabilityEntry {
 interface IWarmIsolate {
   readonly key: string;
   readonly dir: string;
+  readonly importMapPath?: string;
   readonly worker: IEdgeRuntimeWorker;
 }
 
@@ -114,7 +130,7 @@ interface IEdgeRuntimeGlobal {
   applySupabaseTag?(origReq: Request, innerReq: Request): void;
 }
 
-const DEFAULT_ISOLATES_DIR = '/tmp/mosetta-isolates';
+const DEFAULT_ISOLATES_DIR = '/var/lib/mosetta/isolates';
 const DEFAULT_MAX_WARM = 64;
 const DEFAULT_CAP_PORT = 9000;
 const DEFAULT_MEMORY_LIMIT_MB = 128;
@@ -125,6 +141,7 @@ const DEFAULT_CIRCUIT_WINDOW_MS = 60_000;
 const DEFAULT_CIRCUIT_COOLDOWN_MS = 30_000;
 const MAX_META_HEADER_BYTES = 16_384;
 const SUPERVISOR_KILL_RE = /\b546\b|cancelled by supervisor|worker.*killed|cpu.*limit|memory.*limit/i;
+const STALE_WORKER_RE = /user worker not available|worker.*terminated|channel closed|broken pipe/i;
 
 const FETCH_CAPABILITY_NAMES = new Set([
   'CALLER_OUTBOUND',
@@ -274,6 +291,12 @@ function isSupervisorKillError(error: unknown): boolean {
   return SUPERVISOR_KILL_RE.test(message);
 }
 
+function isStaleWorkerError(error: unknown): boolean {
+  if (isSupervisorKillError(error)) return false;
+  const message = error instanceof Error ? error.message : String(error);
+  return STALE_WORKER_RE.test(message);
+}
+
 function capErrorResponse(status: number, error: unknown): Response {
   const name = error instanceof Error ? error.name : 'Error';
   const message = error instanceof Error ? error.message : String(error);
@@ -289,13 +312,178 @@ function capErrorResponse(status: number, error: unknown): Response {
   );
 }
 
-function renderDenoEntrySource(staticEnv: Record<string, unknown>, capPort: number): string {
-  const serializedEnv = JSON.stringify(staticEnv);
+const RESERVED_HARNESS_FILES = new Set([
+  '__mosetta_guard.ts',
+  'index.ts',
+  'mosetta_glue.js',
+  'import_map.json',
+]);
+
+function isBlockedIpv4(a: number, b: number): boolean {
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  return false;
+}
+
+/**
+ * Returns `true` when `rawUrl` targets a non-HTTP(S) scheme, loopback, RFC 1918 private network,
+ * link-local / cloud metadata address, IPv6 ULA/link-local/loopback, single-label Docker service
+ * hostname, or `*.internal` / `*.local` / `*.localhost` / `*.docker.internal` domain.
+ */
+export function isBlockedInternalUrl(rawUrl: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return true;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return true;
+
+  const rawHost = url.hostname.toLowerCase();
+  if (!rawHost) return true;
+
+  if (rawHost.startsWith('[') && rawHost.endsWith(']')) {
+    const ipv6 = rawHost.slice(1, -1);
+    if (ipv6 === '::' || ipv6 === '::1') return true;
+    if (/^fe[89ab][0-9a-f]:/i.test(ipv6) || /^f[cd][0-9a-f]{2}:/i.test(ipv6)) return true;
+    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(ipv6);
+    if (mappedHex) {
+      const hi = Number.parseInt(mappedHex[1], 16);
+      return isBlockedIpv4((hi >> 8) & 0xff, hi & 0xff);
+    }
+    const mappedDot = /^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ipv6);
+    if (mappedDot) {
+      return isBlockedIpv4(Number(mappedDot[1]), Number(mappedDot[2]));
+    }
+    if (/^(?:0+:)*0*(?::0*)?[01]$/.test(ipv6)) return true;
+    return false;
+  }
+
+  const host = rawHost.replace(/\.+$/, '');
+  if (!host) return true;
+  if (host === 'localhost' || host.endsWith('.localhost')) return true;
+  if (host.endsWith('.internal') || host.endsWith('.local') || host.endsWith('.docker.internal')) return true;
+  if (!host.includes('.')) return true;
+
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4) {
+    return isBlockedIpv4(Number(ipv4[1]), Number(ipv4[2]));
+  }
+  return false;
+}
+
+function renderDenoGuardSource(
+  capPort: number,
+  publicReadOrigins: readonly string[],
+  publicReadToken: string,
+): string {
   const capEndpoint = `http://127.0.0.1:${capPort}${VPS_CAPABILITY_PATH}`;
-  return `import glue from './mosetta_glue.js';
+  return `const rawFetch = globalThis.fetch.bind(globalThis);
+const CAP_URL = ${JSON.stringify(capEndpoint)};
+const PUBLIC_READ_ORIGINS = new Set<string>(${JSON.stringify(publicReadOrigins)});
+const PUBLIC_READ_TOKEN = ${JSON.stringify(publicReadToken)};
+
+function isBlockedIpv4(a: number, b: number): boolean {
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  return false;
+}
+
+export function isBlockedInternalUrl(rawUrl: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return true;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return true;
+
+  const rawHost = url.hostname.toLowerCase();
+  if (!rawHost) return true;
+
+  if (rawHost.startsWith('[') && rawHost.endsWith(']')) {
+    const ipv6 = rawHost.slice(1, -1);
+    if (ipv6 === '::' || ipv6 === '::1') return true;
+    if (/^fe[89ab][0-9a-f]:/i.test(ipv6) || /^f[cd][0-9a-f]{2}:/i.test(ipv6)) return true;
+    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(ipv6);
+    if (mappedHex) {
+      const hi = Number.parseInt(mappedHex[1], 16);
+      return isBlockedIpv4((hi >> 8) & 0xff, hi & 0xff);
+    }
+    const mappedDot = /^::ffff:(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$/.exec(ipv6);
+    if (mappedDot) {
+      return isBlockedIpv4(Number(mappedDot[1]), Number(mappedDot[2]));
+    }
+    if (/^(?:0+:)*0*(?::0*)?[01]$/.test(ipv6)) return true;
+    return false;
+  }
+
+  const host = rawHost.replace(/\\.+$/, '');
+  if (!host) return true;
+  if (host === 'localhost' || host.endsWith('.localhost')) return true;
+  if (host.endsWith('.internal') || host.endsWith('.local') || host.endsWith('.docker.internal')) return true;
+  if (!host.includes('.')) return true;
+
+  const ipv4 = /^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$/.exec(host);
+  if (ipv4) {
+    return isBlockedIpv4(Number(ipv4[1]), Number(ipv4[2]));
+  }
+  return false;
+}
+
+function isPublicReadOriginUrl(rawUrl: string): boolean {
+  if (PUBLIC_READ_ORIGINS.size === 0) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    return PUBLIC_READ_ORIGINS.has(parsed.origin);
+  } catch {
+    return false;
+  }
+}
+
+function guardedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const rawUrl = typeof input === 'string'
+    ? input
+    : input instanceof URL
+      ? input.href
+      : input.url;
+  const method = ((init?.method ?? (input instanceof Request ? input.method : undefined)) || 'GET').toUpperCase();
+  if ((method === 'GET' || method === 'HEAD') && isPublicReadOriginUrl(rawUrl)) {
+    const capHeaders = new Headers();
+    capHeaders.set(${JSON.stringify(VPS_CAP_TOKEN_HEADER)}, PUBLIC_READ_TOKEN);
+    capHeaders.set(${JSON.stringify(VPS_CAP_OP_HEADER)}, 'public-read');
+    capHeaders.set(${JSON.stringify(VPS_CAP_FETCH_METHOD_HEADER)}, method);
+    capHeaders.set(${JSON.stringify(VPS_CAP_FETCH_URL_HEADER)}, rawUrl);
+    return rawFetch(CAP_URL, { method: 'POST', headers: capHeaders });
+  }
+  if (isBlockedInternalUrl(rawUrl)) {
+    return Promise.reject(new TypeError('Blocked internal network fetch: ' + rawUrl));
+  }
+  return rawFetch(input, init);
+}
+
+Object.defineProperty(globalThis, 'fetch', {
+  value: guardedFetch,
+  writable: false,
+  configurable: false,
+});
+
+export function capFetch(init?: RequestInit): Promise<Response> {
+  return rawFetch(CAP_URL, init);
+}
+`;
+}
+
+function renderDenoEntrySource(staticEnv: Record<string, unknown>): string {
+  const serializedEnv = JSON.stringify(staticEnv);
+  return `import { capFetch } from './__mosetta_guard.ts';
+import glue from './mosetta_glue.js';
 
 const STATIC_ENV = ${serializedEnv};
-const CAP_URL = ${JSON.stringify(capEndpoint)};
 
 function b64ToBytes(b64) {
   const bin = atob(b64);
@@ -359,7 +547,7 @@ function makeStoreProxy(token, binding) {
   });
   return {
     async get(key) {
-      const res = await fetch(CAP_URL, {
+      const res = await capFetch({
         method: 'POST',
         headers: { ...baseHeaders('get'), ${JSON.stringify(VPS_CAP_KEY_HEADER)}: key },
       });
@@ -368,11 +556,11 @@ function makeStoreProxy(token, binding) {
     async conditionalGet(key, etag) {
       const headers = { ...baseHeaders('conditionalGet'), ${JSON.stringify(VPS_CAP_KEY_HEADER)}: key };
       if (etag !== null && etag !== undefined) headers[${JSON.stringify(VPS_CAP_ETAG_HEADER)}] = etag;
-      const res = await fetch(CAP_URL, { method: 'POST', headers });
+      const res = await capFetch({ method: 'POST', headers });
       return assertNotCapError(res);
     },
     async list(prefix) {
-      const res = await assertNotCapError(await fetch(CAP_URL, {
+      const res = await assertNotCapError(await capFetch({
         method: 'POST',
         headers: { ...baseHeaders('list'), ${JSON.stringify(VPS_CAP_KEY_HEADER)}: prefix },
       }));
@@ -386,11 +574,11 @@ function makeStoreProxy(token, binding) {
         ${JSON.stringify(VPS_CAP_BODY_TYPE_HEADER)}: isText ? 'text' : 'binary',
       };
       if (meta !== undefined) headers[${JSON.stringify(VPS_CAP_PUT_META_HEADER)}] = JSON.stringify(meta);
-      const res = await fetch(CAP_URL, { method: 'POST', headers, body });
+      const res = await capFetch({ method: 'POST', headers, body });
       return assertNotCapError(res);
     },
     async delete(key) {
-      const res = await fetch(CAP_URL, {
+      const res = await capFetch({
         method: 'POST',
         headers: { ...baseHeaders('delete'), ${JSON.stringify(VPS_CAP_KEY_HEADER)}: key },
       });
@@ -402,7 +590,7 @@ function makeStoreProxy(token, binding) {
 function makeSecretsProxy(token, binding) {
   return {
     async get(name) {
-      const res = await assertNotCapError(await fetch(CAP_URL, {
+      const res = await assertNotCapError(await capFetch({
         method: 'POST',
         headers: {
           ${JSON.stringify(VPS_CAP_TOKEN_HEADER)}: token,
@@ -420,7 +608,7 @@ function makeSecretsProxy(token, binding) {
 
 function makeDatabaseProxy(token, binding) {
   const call = async (op, payload) => {
-    const res = await assertNotCapError(await fetch(CAP_URL, {
+    const res = await assertNotCapError(await capFetch({
       method: 'POST',
       headers: {
         ${JSON.stringify(VPS_CAP_TOKEN_HEADER)}: token,
@@ -445,7 +633,7 @@ function makeFetchProxy(token, binding) {
       const req = input instanceof Request ? (init ? new Request(input, init) : input) : new Request(input, init);
       const hasBody = req.method !== 'GET' && req.method !== 'HEAD' && req.body !== null;
       const body = hasBody ? await req.arrayBuffer() : undefined;
-      const res = await fetch(CAP_URL, {
+      const res = await capFetch({
         method: 'POST',
         headers: {
           ${JSON.stringify(VPS_CAP_TOKEN_HEADER)}: token,
@@ -490,7 +678,7 @@ Deno.serve(async (request) => {
   if (metaHeader) {
     manifest = decodeBase64UrlJson(metaHeader);
   } else if (token) {
-    const res = await assertNotCapError(await fetch(CAP_URL, {
+    const res = await assertNotCapError(await capFetch({
       method: 'POST',
       headers: {
         ${JSON.stringify(VPS_CAP_TOKEN_HEADER)}: token,
@@ -575,6 +763,14 @@ export class EdgeRuntimeWorkerLoader implements IWorkerLoader {
 
   private readonly now: () => number;
 
+  private readonly publicReadOrigins: readonly string[];
+
+  private readonly publicReadOriginSet: ReadonlySet<string>;
+
+  private readonly publicReadFetch?: (request: Request) => Promise<Response>;
+
+  private readonly publicReadToken: string;
+
   private readonly warm = new Map<string, IWarmIsolate>();
 
   private readonly activeCapabilities = new Map<string, IActiveCapabilityEntry>();
@@ -595,6 +791,19 @@ export class EdgeRuntimeWorkerLoader implements IWorkerLoader {
     this.circuitWindowMs = Math.max(1_000, options.circuitWindowMs ?? DEFAULT_CIRCUIT_WINDOW_MS);
     this.circuitCooldownMs = Math.max(1_000, options.circuitCooldownMs ?? DEFAULT_CIRCUIT_COOLDOWN_MS);
     this.now = options.now ?? Date.now;
+    const normalizedOrigins: string[] = [];
+    for (const raw of options.publicReadOrigins ?? []) {
+      try {
+        const origin = new URL(raw).origin;
+        if (!normalizedOrigins.includes(origin)) normalizedOrigins.push(origin);
+      } catch {
+        // Ignore invalid origin entries.
+      }
+    }
+    this.publicReadOrigins = normalizedOrigins;
+    this.publicReadOriginSet = new Set(normalizedOrigins);
+    this.publicReadFetch = options.publicReadFetch;
+    this.publicReadToken = randomCapToken();
   }
 
   /** Number of currently cached warm isolates. */
@@ -632,12 +841,35 @@ export class EdgeRuntimeWorkerLoader implements IWorkerLoader {
     if (!token) {
       return capErrorResponse(403, new Error('Missing capability token'));
     }
+
+    const op = request.headers.get(VPS_CAP_OP_HEADER) ?? '';
+    if (op === 'public-read' && token === this.publicReadToken && this.publicReadFetch) {
+      const method = (request.headers.get(VPS_CAP_FETCH_METHOD_HEADER) ?? 'GET').toUpperCase();
+      const targetUrl = request.headers.get(VPS_CAP_FETCH_URL_HEADER) ?? '';
+      if (method !== 'GET' && method !== 'HEAD') {
+        return capErrorResponse(403, new Error('Public read only allows GET or HEAD'));
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(targetUrl);
+      } catch {
+        return capErrorResponse(400, new Error('Invalid public read URL'));
+      }
+      if (!this.publicReadOriginSet.has(parsed.origin)) {
+        return capErrorResponse(403, new Error('Origin is not allowed for public read'));
+      }
+      try {
+        return await this.publicReadFetch(new Request(parsed.href, { method }));
+      } catch (error) {
+        return capErrorResponse(502, error);
+      }
+    }
+
     const entry = this.activeCapabilities.get(token);
     if (!entry) {
       return capErrorResponse(403, new Error('Invalid or expired capability token'));
     }
 
-    const op = request.headers.get(VPS_CAP_OP_HEADER) ?? '';
     if (op === 'init') {
       return Response.json(entry.manifest, { headers: { 'cache-control': 'no-store' } });
     }
@@ -690,7 +922,8 @@ export class EdgeRuntimeWorkerLoader implements IWorkerLoader {
             ? bindingsRaw as Record<string, unknown>
             : {};
 
-          const isolate = await this.getOrCreateWorker(name, factory, ephemeral);
+          const wasWarm = !ephemeral && this.warm.has(name);
+          let isolate = await this.getOrCreateWorker(name, factory, ephemeral);
           const token = randomCapToken();
           const manifest = buildCapabilityManifest(bindings);
           const release = this.registerCapability(token, bindings, manifest);
@@ -706,25 +939,53 @@ export class EdgeRuntimeWorkerLoader implements IWorkerLoader {
           }
 
           const hasBody = origReq.method !== 'GET' && origReq.method !== 'HEAD';
-          const innerReq = new Request(origReq.url, {
-            method: origReq.method,
-            headers,
-            ...(hasBody ? { body: origReq.body } : {}),
-          });
-          this.host.applySupabaseTag(origReq, innerReq);
+          // Buffer body bytes when hitting a cached warm isolate so an idle-expired
+          // edge-runtime worker can be transparently respawned and retried once.
+          const bufferedBody = hasBody && wasWarm && origReq.body
+            ? new Uint8Array(await origReq.arrayBuffer())
+            : undefined;
+          const buildInnerReq = (): Request => {
+            const innerReq = new Request(origReq.url, {
+              method: origReq.method,
+              headers: new Headers(headers),
+              ...(hasBody ? { body: bufferedBody ?? origReq.body } : {}),
+            });
+            const tagSource = rootRequestStorage.getStore() ?? origReq;
+            this.host.applySupabaseTag(tagSource, innerReq);
+            return innerReq;
+          };
 
           let response: Response;
           try {
-            response = await isolate.worker.fetch(innerReq);
+            response = await isolate.worker.fetch(buildInnerReq());
           } catch (error) {
-            release();
-            if (isSupervisorKillError(error)) {
-              this.recordSupervisorKill(siteKey);
+            if (wasWarm && isStaleWorkerError(error)) {
+              // The supervisor evicted an idle user worker; respawn and retry once.
+              this.warm.delete(name);
+              try {
+                isolate = await this.respawnWarmWorker(isolate, name, factory);
+                response = await isolate.worker.fetch(buildInnerReq());
+              } catch (retryError) {
+                this.warm.delete(name);
+                release();
+                if (isSupervisorKillError(retryError)) {
+                  this.recordSupervisorKill(siteKey);
+                }
+                throw retryError;
+              }
+            } else {
+              if (!ephemeral && isStaleWorkerError(error)) {
+                this.warm.delete(name);
+              }
+              release();
+              if (isSupervisorKillError(error)) {
+                this.recordSupervisorKill(siteKey);
+              }
+              if (ephemeral) {
+                await this.host.rm(isolate.dir, { recursive: true, force: true }).catch(() => undefined);
+              }
+              throw error;
             }
-            if (ephemeral) {
-              await this.host.rm(isolate.dir, { recursive: true, force: true }).catch(() => undefined);
-            }
-            throw error;
           }
 
           if (response.status === 546) {
@@ -865,7 +1126,7 @@ export class EdgeRuntimeWorkerLoader implements IWorkerLoader {
       ...(importMapPath ? { importMapPath } : {}),
     });
 
-    const entry: IWarmIsolate = { key: name, dir, worker };
+    const entry: IWarmIsolate = { key: name, dir, importMapPath, worker };
     if (!ephemeral) {
       this.warm.set(name, entry);
       while (this.warm.size > this.maxWarmIsolates) {
@@ -879,6 +1140,33 @@ export class EdgeRuntimeWorkerLoader implements IWorkerLoader {
       }
     }
     return entry;
+  }
+
+  private async respawnWarmWorker(
+    previous: IWarmIsolate,
+    name: string,
+    factory: () => IWorkerCode | Promise<IWorkerCode>,
+  ): Promise<IWarmIsolate> {
+    try {
+      const worker = await this.host.createUserWorker({
+        servicePath: previous.dir,
+        memoryLimitMb: this.memoryLimitMb,
+        workerTimeoutMs: this.workerTimeoutMs,
+        noModuleCache: false,
+        forceCreate: true,
+        ...(previous.importMapPath ? { importMapPath: previous.importMapPath } : {}),
+      });
+      const respawned: IWarmIsolate = {
+        key: name,
+        dir: previous.dir,
+        importMapPath: previous.importMapPath,
+        worker,
+      };
+      this.warm.set(name, respawned);
+      return respawned;
+    } catch {
+      return this.getOrCreateWorker(name, factory, false);
+    }
   }
 
   private async materializeIsolate(dir: string, code: IWorkerCode): Promise<string | undefined> {
@@ -906,6 +1194,9 @@ export class EdgeRuntimeWorkerLoader implements IWorkerLoader {
         await this.host.writeFile(`${dir}/mosetta_glue.js`, mod);
         continue;
       }
+      if (RESERVED_HARNESS_FILES.has(safeName)) {
+        throw new Error(`Isolate module collides with reserved harness file: ${safeName}`);
+      }
 
       await ensureParent(safeName);
       if (isWasmModule(mod)) {
@@ -928,7 +1219,11 @@ export class EdgeRuntimeWorkerLoader implements IWorkerLoader {
     }
 
     const staticEnv = code.env && typeof code.env === 'object' ? code.env : {};
-    await this.host.writeFile(`${dir}/index.ts`, renderDenoEntrySource(staticEnv, this.capPort));
+    await this.host.writeFile(
+      `${dir}/__mosetta_guard.ts`,
+      renderDenoGuardSource(this.capPort, this.publicReadOrigins, this.publicReadToken),
+    );
+    await this.host.writeFile(`${dir}/index.ts`, renderDenoEntrySource(staticEnv));
     return importMapPath;
   }
 

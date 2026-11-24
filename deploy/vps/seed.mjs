@@ -1,0 +1,1137 @@
+#!/usr/bin/env node
+/**
+ * Idempotent system palette and content seeder for Mosetta self-hosted VPS and local Docker stacks.
+ *
+ * Step A (Code bundles):
+ *   Builds `apps/platform`, `apps/cabinet`, and `apps/api` into a temporary directory (always
+ *   cleaned up in `finally`) and uploads:
+ *     - `public/**`  -> S3_BUCKET_CODE (`mosetta-code`) under `platform/`, `palettes/cabinet/`, `api/`
+ *     - `private/**` -> S3_BUCKET_CODE_PRIVATE (`mosetta-code-private`) under the same prefixes
+ *
+ * Step B (Site content manifests + immutable blobs + SQLite registry metadata):
+ *   Publishes initial `ISiteManifest` + `blobs/<sha256>.json` to S3_BUCKET_PROJECTS
+ *   (`mosetta-projects`) and synchronizes `project_content_heads`, `resource_ownership`,
+ *   `project_content_entities`, and `project_content_versions` in `sqld` for:
+ *     - `cabinet`  (real pages from `apps/cabinet/pages/*` aligned to built module versions)
+ *     - `template` (6 starter entities: `prefabs/theme`, `pages/home`, `pages/mcp`,
+ *                   locked `pages/workbench`, `pages/workbenchEditor`, `pages/workbenchList`)
+ *     - `landing`  (SSR `pages/home` at `/` using built `mosetta-editor` + `mosetta-ui`)
+ */
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
+const CLI_BIN = path.join(REPO_ROOT, 'packages', 'cli', 'bin', 'mosetta.mjs');
+
+const SHARED_RUNTIME_VERSIONS = {
+  shared: {
+    react: { singleton: true },
+    'react-dom': { singleton: true },
+    scheduler: { singleton: true },
+    '@mosetta/di': { singleton: true },
+    '@mosetta/runtime': { singleton: true },
+  },
+};
+
+const CODE_TARGETS = [
+  { name: 'platform', appDir: path.join(REPO_ROOT, 'apps', 'platform'), prefix: 'platform/' },
+  { name: 'cabinet', appDir: path.join(REPO_ROOT, 'apps', 'cabinet'), prefix: 'palettes/cabinet/' },
+  { name: 'api', appDir: path.join(REPO_ROOT, 'apps', 'api'), prefix: 'api/' },
+];
+
+// ---------------------------------------------------------------------------
+// CLI argument parsing
+// ---------------------------------------------------------------------------
+function parseArgs(argv) {
+  const opts = {
+    envFile: path.join(SCRIPT_DIR, '.env'),
+    composeFiles: [],
+    s3Endpoint: null,
+    sqldUrl: null,
+    force: false,
+    concurrency: 16,
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--env' || arg === '--env-file') opts.envFile = path.resolve(argv[++i]);
+    else if (arg === '--s3-endpoint') opts.s3Endpoint = argv[++i];
+    else if (arg === '--sqld-url') opts.sqldUrl = argv[++i];
+    else if (arg === '--compose-file' || arg === '-f') opts.composeFiles.push(path.resolve(argv[++i]));
+    else if (arg === '--force') opts.force = true;
+    else if (arg === '--concurrency') {
+      const parsed = Number(argv[++i]);
+      if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 64) {
+        throw new Error('--concurrency must be an integer between 1 and 64');
+      }
+      opts.concurrency = parsed;
+    } else if (arg === '--help' || arg === '-h') {
+      console.log(`Usage: node deploy/vps/seed.mjs [options]
+
+Options:
+  --env <path>              Path to .env file (default: deploy/vps/.env)
+  --s3-endpoint <url>       S3 endpoint URL (default: http://127.0.0.1:\${LOCAL_GARAGE_S3_PORT} or S3_INTERNAL_ENDPOINT)
+  --sqld-url <url>          sqld Hrana HTTP endpoint URL (default: http://127.0.0.1:\${LOCAL_SQLD_PORT} or SQLD_URL)
+  --compose-file, -f <path> Docker Compose file for internal sqld proxy fallback (repeatable)
+  --force                   Rebuild and re-seed bundles and site manifests even if already seeded
+  --concurrency <n>         Parallel S3 upload concurrency (default: 16)`);
+      process.exit(0);
+    } else {
+      throw new Error(`Unknown argument: ${arg}`);
+    }
+  }
+
+  if (opts.composeFiles.length === 0) {
+    opts.composeFiles.push(path.join(SCRIPT_DIR, 'docker-compose.yml'));
+  }
+  return opts;
+}
+
+// ---------------------------------------------------------------------------
+// .env reader
+// ---------------------------------------------------------------------------
+function readEnvFile(filePath) {
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Missing env file ${path.relative(REPO_ROOT, filePath)}. Run bootstrap.mjs first.`);
+  }
+  const map = new Map();
+  for (const rawLine of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    let value = line.slice(eq + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith('\'') && value.endsWith('\''))) {
+      value = value.slice(1, -1);
+    }
+    map.set(key, value);
+  }
+  return map;
+}
+
+// ---------------------------------------------------------------------------
+// Self-contained AWS SigV4 S3 client (path-style, Garage v2 / S3 compatible)
+// ---------------------------------------------------------------------------
+const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+
+function sha256Hex(data) {
+  return crypto.createHash('sha256').update(data).digest('hex');
+}
+
+function hmac(key, data) {
+  return crypto.createHmac('sha256', key).update(data).digest();
+}
+
+function encodeRfc3986Segment(segment) {
+  return encodeURIComponent(segment).replace(/[!'()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+function encodeS3Path(bucket, key) {
+  const cleanKey = key.replace(/^\/+/, '');
+  const segments = [bucket, ...cleanKey.split('/').filter((s) => s.length > 0)];
+  return `/${segments.map(encodeRfc3986Segment).join('/')}`;
+}
+
+function createS3Client({ endpoint, region, accessKeyId, secretAccessKey }) {
+  const baseUrl = new URL(endpoint.replace(/\/+$/, ''));
+  const basePath = baseUrl.pathname.replace(/\/+$/, '');
+
+  async function request(method, bucket, key, { body = null, contentType = null, cacheControl = null } = {}) {
+    const objectPath = encodeS3Path(bucket, key);
+    const canonicalUri = `${basePath}${objectPath}`;
+    const targetUrl = `${baseUrl.origin}${canonicalUri}`;
+    const payloadBuf = body === null ? null : (Buffer.isBuffer(body) ? body : Buffer.from(body));
+    const payloadHash = payloadBuf ? sha256Hex(payloadBuf) : EMPTY_SHA256;
+
+    const now = new Date();
+    const amzDate = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+    const dateStamp = amzDate.slice(0, 8);
+    const credentialScope = `${dateStamp}/${region}/s3/aws4_request`;
+
+    const canonicalHeaders = `host:${baseUrl.host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`;
+    const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
+    const canonicalRequest = [
+      method,
+      canonicalUri,
+      '',
+      canonicalHeaders,
+      signedHeaders,
+      payloadHash,
+    ].join('\n');
+
+    const stringToSign = [
+      'AWS4-HMAC-SHA256',
+      amzDate,
+      credentialScope,
+      sha256Hex(canonicalRequest),
+    ].join('\n');
+
+    const kDate = hmac(`AWS4${secretAccessKey}`, dateStamp);
+    const kRegion = hmac(kDate, region);
+    const kService = hmac(kRegion, 's3');
+    const kSigning = hmac(kService, 'aws4_request');
+    const signature = crypto.createHmac('sha256', kSigning).update(stringToSign).digest('hex');
+
+    const headers = {
+      'x-amz-content-sha256': payloadHash,
+      'x-amz-date': amzDate,
+      authorization: `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
+    };
+    if (contentType) headers['content-type'] = contentType;
+    if (cacheControl) headers['cache-control'] = cacheControl;
+
+    return fetch(targetUrl, {
+      method,
+      headers,
+      body: payloadBuf,
+    });
+  }
+
+  async function headObject(bucket, key) {
+    const res = await request('HEAD', bucket, key);
+    await res.arrayBuffer();
+    return { ok: res.ok, status: res.status, etag: res.headers.get('etag') };
+  }
+
+  async function getObject(bucket, key) {
+    const res = await request('GET', bucket, key);
+    const text = await res.text();
+    return { ok: res.ok, status: res.status, text, etag: res.headers.get('etag') };
+  }
+
+  async function putObject(bucket, key, body, opts = {}) {
+    const res = await request('PUT', bucket, key, { body, ...opts });
+    const text = await res.text();
+    if (!res.ok) {
+      throw new Error(`S3 PUT ${bucket}/${key} failed with HTTP ${res.status}: ${text.slice(0, 300)}`);
+    }
+    return { etag: res.headers.get('etag') };
+  }
+
+  return { headObject, getObject, putObject };
+}
+
+// ---------------------------------------------------------------------------
+// Hrana HTTP v2 (/v2/pipeline) client for sqld
+// ---------------------------------------------------------------------------
+function encodeHranaValue(value) {
+  if (value === null || value === undefined) return { type: 'null' };
+  if (typeof value === 'boolean') return { type: 'integer', value: value ? '1' : '0' };
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value)
+      ? { type: 'integer', value: String(value) }
+      : { type: 'float', value };
+  }
+  return { type: 'text', value: String(value) };
+}
+
+function decodeHranaValue(val) {
+  if (!val || val.type === 'null') return null;
+  if (val.type === 'integer' || val.type === 'float') return Number(val.value);
+  return val.value ?? null;
+}
+
+function isInternalDockerHost(urlString) {
+  try {
+    const { hostname } = new URL(urlString);
+    return hostname === 'sqld' || hostname === 'edge-runtime' || hostname === 'garage' || hostname === 'caddy';
+  } catch {
+    return false;
+  }
+}
+
+function createHranaClient(opts, env, rawSqldUrl) {
+  const cleanUrl = rawSqldUrl.replace(/\/+$/, '');
+  const pipelineUrl = `${cleanUrl.startsWith('libsql://') ? `https://${cleanUrl.slice(9)}` : cleanUrl}/v2/pipeline`;
+  const authToken = env.get('SQLD_AUTH_TOKEN') || '';
+  const useDockerProxy = !opts.sqldUrl && isInternalDockerHost(pipelineUrl);
+
+  async function sendPipeline(requests) {
+    const payload = JSON.stringify({ baton: null, requests });
+    let rawText;
+
+    if (!useDockerProxy) {
+      const headers = { 'content-type': 'application/json' };
+      if (authToken) headers.authorization = `Bearer ${authToken}`;
+      const res = await fetch(pipelineUrl, { method: 'POST', headers, body: payload });
+      rawText = await res.text();
+      if (!res.ok) {
+        throw new Error(`sqld Hrana HTTP ${res.status}: ${rawText.slice(0, 400)}`);
+      }
+    } else {
+      const composeArgs = ['compose'];
+      for (const file of opts.composeFiles) composeArgs.push('-f', file);
+      if (fs.existsSync(opts.envFile)) composeArgs.push('--env-file', opts.envFile);
+      const authFlag = authToken ? ` --header="Authorization: Bearer ${authToken}"` : '';
+      const cmd = `BODY=$(cat); wget -qO- --header="Content-Type: application/json"${authFlag} --post-data="$BODY" "${pipelineUrl}"`;
+      composeArgs.push('exec', '-T', 'caddy', 'sh', '-c', cmd);
+      const res = spawnSync('docker', composeArgs, {
+        cwd: REPO_ROOT,
+        input: payload,
+        encoding: 'utf8',
+        maxBuffer: 32 * 1024 * 1024,
+      });
+      if (res.error || res.status !== 0) {
+        throw new Error(`sqld proxy failed: ${(res.stderr || res.error?.message || '').trim()}`);
+      }
+      rawText = res.stdout;
+    }
+
+    const data = JSON.parse(rawText);
+    for (const item of data.results ?? []) {
+      if (item.type === 'error') {
+        throw new Error(`sqld Hrana error: ${item.error?.message ?? JSON.stringify(item.error)}`);
+      }
+      if (item.type === 'ok' && item.response?.type === 'batch') {
+        const err = (item.response.result?.step_errors ?? []).find(Boolean);
+        if (err) throw new Error(`sqld Hrana batch error: ${err.message ?? JSON.stringify(err)}`);
+      }
+    }
+    return data;
+  }
+
+  async function query(sql, params = []) {
+    const data = await sendPipeline([
+      { type: 'execute', stmt: { sql: 'PRAGMA foreign_keys = ON', want_rows: false } },
+      {
+        type: 'execute',
+        stmt: { sql, args: params.map(encodeHranaValue), want_rows: true },
+      },
+      { type: 'close' },
+    ]);
+    const execResult = data.results[1]?.response?.result;
+    const cols = (execResult?.cols ?? []).map((c, idx) => c.name ?? `col_${idx}`);
+    return (execResult?.rows ?? []).map((row) => {
+      const obj = {};
+      for (let i = 0; i < cols.length; i += 1) obj[cols[i]] = decodeHranaValue(row[i]);
+      return obj;
+    });
+  }
+
+  async function batch(statements) {
+    const steps = statements.map((stmt, idx) => ({
+      ...(idx > 0 ? { condition: { type: 'ok', step: idx - 1 } } : {}),
+      stmt: {
+        sql: stmt.sql,
+        args: (stmt.params ?? []).map(encodeHranaValue),
+        want_rows: false,
+      },
+    }));
+    await sendPipeline([
+      { type: 'execute', stmt: { sql: 'PRAGMA foreign_keys = ON', want_rows: false } },
+      { type: 'batch', batch: { steps } },
+      { type: 'close' },
+    ]);
+  }
+
+  return { query, batch };
+}
+
+// ---------------------------------------------------------------------------
+// File walking, MIME types & parallel worker pool
+// ---------------------------------------------------------------------------
+function contentTypeFor(filePath) {
+  const ext = path.extname(filePath).toLowerCase();
+  switch (ext) {
+    case '.js':
+    case '.mjs':
+      return 'application/javascript; charset=utf-8';
+    case '.json':
+    case '.map':
+      return 'application/json; charset=utf-8';
+    case '.css':
+      return 'text/css; charset=utf-8';
+    case '.html':
+    case '.htm':
+      return 'text/html; charset=utf-8';
+    case '.svg':
+      return 'image/svg+xml';
+    case '.png':
+      return 'image/png';
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg';
+    case '.webp':
+      return 'image/webp';
+    case '.ico':
+      return 'image/x-icon';
+    case '.woff2':
+      return 'font/woff2';
+    case '.woff':
+      return 'font/woff';
+    case '.wasm':
+      return 'application/wasm';
+    case '.txt':
+      return 'text/plain; charset=utf-8';
+    default:
+      return 'application/octet-stream';
+  }
+}
+
+function listFilesRecursive(rootDir) {
+  if (!fs.existsSync(rootDir)) return [];
+  const results = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+      } else if (entry.isFile()) {
+        const relPath = path.relative(rootDir, fullPath).split(path.sep).join('/');
+        results.push({ fullPath, relPath });
+      }
+    }
+  };
+  walk(rootDir);
+  return results;
+}
+
+async function runPool(items, concurrency, worker) {
+  let cursor = 0;
+  const count = Math.min(concurrency, items.length);
+  const workers = Array.from({ length: count }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor;
+      cursor += 1;
+      await worker(items[idx], idx);
+    }
+  });
+  await Promise.all(workers);
+}
+
+async function uploadDirectory(s3, bucket, prefix, dirPath, concurrency) {
+  const files = listFilesRecursive(dirPath);
+  if (files.length === 0) return 0;
+
+  // Upload non-catalog files first, then `modules.json` last as an atomic availability marker.
+  const regular = files.filter((f) => f.relPath !== 'modules.json');
+  const markers = files.filter((f) => f.relPath === 'modules.json');
+
+  const putFile = async (file) => {
+    const body = fs.readFileSync(file.fullPath);
+    const key = `${prefix}${file.relPath}`;
+    const isCatalog = file.relPath === 'modules.json' || file.relPath.endsWith('/modules.json');
+    await s3.putObject(bucket, key, body, {
+      contentType: contentTypeFor(file.fullPath),
+      cacheControl: isCatalog ? 'no-cache' : 'public, max-age=31536000, immutable',
+    });
+  };
+
+  await runPool(regular, concurrency, putFile);
+  for (const marker of markers) {
+    await putFile(marker);
+  }
+  return files.length;
+}
+
+// ---------------------------------------------------------------------------
+// Step A: Build & upload code bundles
+// ---------------------------------------------------------------------------
+async function seedCodeBundles({ s3, codeBucket, codePrivateBucket, force, concurrency }) {
+  const catalogs = {
+    platformPublic: null,
+    platformPrivate: null,
+    cabinetPublic: null,
+    cabinetPrivate: null,
+  };
+
+  const toBuild = [];
+  for (const target of CODE_TARGETS) {
+    if (force) {
+      toBuild.push(target);
+      continue;
+    }
+    const probe = await s3.headObject(codeBucket, `${target.prefix}modules.json`);
+    if (probe.ok) {
+      console.log(`seed: code bundle "${target.name}" already present (${codeBucket}/${target.prefix}modules.json), skipping`);
+    } else {
+      toBuild.push(target);
+    }
+  }
+
+  if (toBuild.length === 0) {
+    return catalogs;
+  }
+
+  const tmpRoot = path.join(os.tmpdir(), `mosetta-vps-seed-${process.pid}`);
+  fs.mkdirSync(tmpRoot, { recursive: true });
+  try {
+    for (const target of toBuild) {
+      const outDir = path.join(tmpRoot, target.name);
+      const started = Date.now();
+      console.log(`seed: building ${path.relative(REPO_ROOT, target.appDir)}...`);
+      const res = spawnSync(
+        process.execPath,
+        [CLI_BIN, 'build', '--root', target.appDir, '--out', outDir, '--no-typecheck'],
+        { cwd: REPO_ROOT, stdio: 'inherit' },
+      );
+      if (res.error) {
+        throw new Error(`Failed to execute mosetta build for ${target.name}: ${res.error.message}`);
+      }
+      if (res.status !== 0) {
+        throw new Error(`mosetta build for ${target.name} exited with code ${res.status}`);
+      }
+
+      const publicDir = path.join(outDir, 'public');
+      const privateDir = path.join(outDir, 'private');
+      const [pubCount, privCount] = await Promise.all([
+        uploadDirectory(s3, codeBucket, target.prefix, publicDir, concurrency),
+        uploadDirectory(s3, codePrivateBucket, target.prefix, privateDir, concurrency),
+      ]);
+
+      const readCatalog = (dir) => {
+        const file = path.join(dir, 'modules.json');
+        return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
+      };
+      if (target.name === 'platform') {
+        catalogs.platformPublic = readCatalog(publicDir);
+        catalogs.platformPrivate = readCatalog(privateDir);
+      } else if (target.name === 'cabinet') {
+        catalogs.cabinetPublic = readCatalog(publicDir);
+        catalogs.cabinetPrivate = readCatalog(privateDir);
+      }
+
+      const elapsed = ((Date.now() - started) / 1000).toFixed(1);
+      console.log(
+        `seed: uploaded "${target.name}" (${pubCount} public -> ${codeBucket}/${target.prefix}, `
+        + `${privCount} private -> ${codePrivateBucket}/${target.prefix}) in ${elapsed}s`,
+      );
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  return catalogs;
+}
+
+// ---------------------------------------------------------------------------
+// Module catalog index & reference alignment
+// ---------------------------------------------------------------------------
+const MODULE_ID_RE = /^_ns_([A-Za-z0-9._-]+)_t_([A-Za-z0-9._-]+)_n_([A-Za-z0-9._-]+)_v_([A-Za-z0-9_]+)$/;
+
+function compareVersionStrings(a, b) {
+  const pa = a.split('_').map((n) => Number(n));
+  const pb = b.split('_').map((n) => Number(n));
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i += 1) {
+    const na = Number.isFinite(pa[i]) ? pa[i] : 0;
+    const nb = Number.isFinite(pb[i]) ? pb[i] : 0;
+    if (na !== nb) return na - nb;
+  }
+  return a.localeCompare(b);
+}
+
+async function ensureCatalogsLoaded(s3, codeBucket, codePrivateBucket, catalogs) {
+  const fetchJson = async (bucket, key) => {
+    const res = await s3.getObject(bucket, key);
+    if (!res.ok) return [];
+    return JSON.parse(res.text);
+  };
+
+  const [platformPublic, platformPrivate, cabinetPublic, cabinetPrivate] = await Promise.all([
+    catalogs.platformPublic ?? fetchJson(codeBucket, 'platform/modules.json'),
+    catalogs.platformPrivate ?? fetchJson(codePrivateBucket, 'platform/modules.json'),
+    catalogs.cabinetPublic ?? fetchJson(codeBucket, 'palettes/cabinet/modules.json'),
+    catalogs.cabinetPrivate ?? fetchJson(codePrivateBucket, 'palettes/cabinet/modules.json'),
+  ]);
+
+  const byKey = new Map();
+  const ingest = (list) => {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      const id = item?.id;
+      if (typeof id !== 'string') continue;
+      const match = MODULE_ID_RE.exec(id);
+      if (!match) continue;
+      const [, ns, type, name, ver] = match;
+      const lookup = `${ns}\0${type}\0${name}`;
+      const existing = byKey.get(lookup);
+      if (!existing || compareVersionStrings(ver, existing.ver) > 0) {
+        byKey.set(lookup, { id, ver });
+      }
+    }
+  };
+
+  ingest(platformPublic);
+  ingest(platformPrivate);
+  ingest(cabinetPublic);
+  ingest(cabinetPrivate);
+
+  return {
+    require(ns, type, name) {
+      const found = byKey.get(`${ns}\0${type}\0${name}`);
+      if (!found) {
+        throw new Error(`seed: required built module not found in modules.json: ${ns}/${type}/${name}`);
+      }
+      return found.id;
+    },
+    resolveRef(ref, { legacyNamespace = null } = {}) {
+      if (typeof ref !== 'string') return ref;
+      const match = MODULE_ID_RE.exec(ref);
+      if (!match) return ref;
+      const [, rawNs, type, name] = match;
+      if (type === 'prefab') return ref;
+      const ns = rawNs === 'mosetta' && legacyNamespace ? legacyNamespace : rawNs;
+      const found = byKey.get(`${ns}\0${type}\0${name}`);
+      if (!found) {
+        throw new Error(`seed: cannot resolve built version for module reference "${ref}" (looked up ${ns}/${type}/${name})`);
+      }
+      return found.id;
+    },
+  };
+}
+
+function alignTreeRefs(node, resolver, opts) {
+  if (!node || typeof node !== 'object') return node;
+  if (typeof node.reference === 'string') {
+    node.reference = resolver.resolveRef(node.reference, opts);
+  }
+  if (typeof node.fallback === 'string') {
+    node.fallback = resolver.resolveRef(node.fallback, opts);
+  }
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) {
+      alignTreeRefs(child, resolver, opts);
+    }
+  }
+  return node;
+}
+
+function alignDocumentRefs(kind, doc, resolver, opts) {
+  const copy = structuredClone(doc);
+  if (kind === 'prefabs') {
+    if (copy.root) alignTreeRefs(copy.root, resolver, opts);
+  } else {
+    alignTreeRefs(copy, resolver, opts);
+  }
+  return copy;
+}
+
+// ---------------------------------------------------------------------------
+// Content manifest & roots helpers (matches @mosetta/content/manifest & roots)
+// ---------------------------------------------------------------------------
+const isLinkableComponent = (ref) => typeof ref === 'string' && /_t_component_/.test(ref);
+const SERVER_MODULE_RE = /^_ns_[A-Za-z0-9._-]+_t_server_n_[A-Za-z0-9._-]+_v_[A-Za-z0-9_]+$/;
+const HANDLER_RE = /^[A-Za-z][A-Za-z0-9_]*$/;
+
+function serverRefsOf(node, refs) {
+  if (!node || typeof node !== 'object') return;
+  if (node.ssr === false || node.lazy === true) return;
+  if (isLinkableComponent(node.reference)) refs.add(node.reference);
+  if (isLinkableComponent(node.fallback)) refs.add(node.fallback);
+  for (const child of node.children ?? []) {
+    serverRefsOf(child, refs);
+  }
+}
+
+function endpointSpecOf(doc) {
+  const spec = doc?.endpoint;
+  if (spec?.kind === 'handler' && typeof spec.handler === 'string') {
+    return { kind: 'handler', handler: spec.handler };
+  }
+  if (spec?.kind === 'action' && typeof spec.action === 'string') {
+    return { kind: 'action', action: spec.action };
+  }
+  return null;
+}
+
+function endpointEntryOf(doc) {
+  const spec = endpointSpecOf(doc);
+  if (!spec || typeof doc?.pattern !== 'string' || !doc.pattern.startsWith('/')) return null;
+  const targetName = spec.kind === 'handler' ? spec.handler : spec.action;
+  if (typeof doc.reference !== 'string' || !SERVER_MODULE_RE.test(doc.reference) || !HANDLER_RE.test(targetName)) {
+    return null;
+  }
+  if (spec.kind === 'action') {
+    return { pattern: doc.pattern, kind: 'action', module: doc.reference, action: spec.action };
+  }
+  const settings = doc.settings && typeof doc.settings === 'object' && !Array.isArray(doc.settings)
+    ? doc.settings
+    : {};
+  return {
+    pattern: doc.pattern,
+    kind: 'handler',
+    module: doc.reference,
+    handler: spec.handler,
+    ...(Object.keys(settings).length > 0 ? { settings } : {}),
+  };
+}
+
+function rootsEntryOf(kind, doc) {
+  const refs = new Set();
+  if (kind === 'prefabs') {
+    const root = doc?.root;
+    for (const child of root?.children ?? []) serverRefsOf(child, refs);
+    if (root && isLinkableComponent(root.fallback)) refs.add(root.fallback);
+    return { refs: [...refs].sort() };
+  }
+  if (doc?.endpoint !== undefined && doc?.endpoint !== null) {
+    const endpoint = endpointEntryOf(doc);
+    return { refs: [], ...(endpoint ? { endpoint } : {}) };
+  }
+  const root = isLinkableComponent(doc?.reference) ? doc.reference : undefined;
+  if (doc?.ssr === true) serverRefsOf(doc, refs);
+  else if (isLinkableComponent(doc?.fallback)) refs.add(doc.fallback);
+  return { ...(root ? { root } : {}), refs: [...refs].sort() };
+}
+
+function sortManifestRoutes(routes) {
+  return [...routes].sort((a, b) => (
+    a.pattern === b.pattern ? a.name.localeCompare(b.name) : a.pattern.localeCompare(b.pattern)
+  ));
+}
+
+// ---------------------------------------------------------------------------
+// Site entity builders (cabinet, template, landing)
+// ---------------------------------------------------------------------------
+function readDiskEntities(appDir, kind, resolver, alignOpts) {
+  const baseDir = path.join(appDir, kind);
+  if (!fs.existsSync(baseDir)) return [];
+  const metaFileName = kind === 'pages' ? 'page.json' : 'prefab.json';
+  const entities = [];
+
+  for (const entry of fs.readdirSync(baseDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isDirectory()) continue;
+    const entityDir = path.join(baseDir, entry.name);
+    const metaPath = path.join(entityDir, metaFileName);
+    if (!fs.existsSync(metaPath)) continue;
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    const liveRev = Number.isSafeInteger(meta.live) && meta.live > 0 ? meta.live : 1;
+    const versionPath = path.join(entityDir, 'versions', `${liveRev}.json`);
+    if (!fs.existsSync(versionPath)) continue;
+
+    const rawDoc = JSON.parse(fs.readFileSync(versionPath, 'utf8'));
+    const doc = alignDocumentRefs(kind, rawDoc, resolver, alignOpts);
+    const spec = kind === 'pages' ? endpointSpecOf(doc) : null;
+    entities.push({
+      kind,
+      name: entry.name,
+      locked: Boolean(meta.locked),
+      type: kind === 'prefabs' ? (meta.type ?? 'unit') : null,
+      endpoint: spec ? spec.kind : (meta.endpoint ?? null),
+      doc,
+    });
+  }
+  return entities;
+}
+
+function buildCabinetEntities(resolver) {
+  const cabinetDir = path.join(REPO_ROOT, 'apps', 'cabinet');
+  const alignOpts = { legacyNamespace: 'cabinet' };
+  const prefabs = readDiskEntities(cabinetDir, 'prefabs', resolver, alignOpts);
+  const pages = readDiskEntities(cabinetDir, 'pages', resolver, alignOpts);
+  return [...prefabs, ...pages];
+}
+
+function buildTemplateEntities(resolver) {
+  const playgroundDir = path.join(REPO_ROOT, 'apps', 'playground');
+  const pageRootRef = resolver.require('mosetta-editor', 'component', 'page');
+  const hostFallbackRef = resolver.require('mosetta-editor', 'component', 'hostFallback');
+  const mcpServerRef = resolver.require('mosetta-editor', 'server', 'mcp');
+  const headingRef = resolver.require('mosetta-ui', 'component', 'heading');
+  const textRef = resolver.require('mosetta-ui', 'component', 'text');
+
+  const loadPlaygroundDoc = (relPath, kind) => {
+    const raw = JSON.parse(fs.readFileSync(path.join(playgroundDir, relPath), 'utf8'));
+    return alignDocumentRefs(kind, raw, resolver, {});
+  };
+
+  return [
+    {
+      kind: 'prefabs',
+      name: 'theme',
+      locked: false,
+      type: 'unit',
+      endpoint: null,
+      doc: loadPlaygroundDoc('prefabs/theme/versions/1.json', 'prefabs'),
+    },
+    {
+      kind: 'pages',
+      name: 'home',
+      locked: false,
+      type: null,
+      endpoint: null,
+      doc: {
+        id: 'home',
+        reference: pageRootRef,
+        pattern: '/',
+        fallback: hostFallbackRef,
+        ssr: true,
+        meta: {
+          title: 'New site',
+          description: 'Built with Mosetta.',
+        },
+        settings: { versions: SHARED_RUNTIME_VERSIONS },
+        children: [
+          {
+            id: 'site',
+            reference: '_ns_template_t_prefab_n_theme_v_live',
+            children: [
+              {
+                id: 'home-title',
+                reference: headingRef,
+                children: [],
+                settings: { text: 'Welcome', level: 1 },
+              },
+              {
+                id: 'home-note',
+                reference: textRef,
+                children: [],
+                settings: {
+                  text: 'Edit this site in the workbench at /workbench.',
+                  tone: 'muted',
+                  size: 'default',
+                },
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      kind: 'pages',
+      name: 'mcp',
+      locked: false,
+      type: null,
+      endpoint: 'handler',
+      doc: {
+        id: 'mcp',
+        reference: mcpServerRef,
+        pattern: '/mcp',
+        endpoint: { kind: 'handler', handler: 'mcp' },
+        settings: {},
+        children: [],
+      },
+    },
+    {
+      kind: 'pages',
+      name: 'workbench',
+      locked: true,
+      type: null,
+      endpoint: null,
+      doc: loadPlaygroundDoc('pages/workbench/versions/1.json', 'pages'),
+    },
+    {
+      kind: 'pages',
+      name: 'workbenchEditor',
+      locked: true,
+      type: null,
+      endpoint: null,
+      doc: loadPlaygroundDoc('pages/workbenchEditor/versions/1.json', 'pages'),
+    },
+    {
+      kind: 'pages',
+      name: 'workbenchList',
+      locked: true,
+      type: null,
+      endpoint: null,
+      doc: loadPlaygroundDoc('pages/workbenchList/versions/1.json', 'pages'),
+    },
+  ];
+}
+
+function buildLandingEntities(resolver) {
+  const pageRootRef = resolver.require('mosetta-editor', 'component', 'page');
+  const hostFallbackRef = resolver.require('mosetta-editor', 'component', 'hostFallback');
+  const headingRef = resolver.require('mosetta-ui', 'component', 'heading');
+  const textRef = resolver.require('mosetta-ui', 'component', 'text');
+
+  return [
+    {
+      kind: 'pages',
+      name: 'home',
+      locked: false,
+      type: null,
+      endpoint: null,
+      doc: {
+        id: 'home',
+        reference: pageRootRef,
+        pattern: '/',
+        fallback: hostFallbackRef,
+        ssr: true,
+        meta: {
+          title: 'Mosetta',
+          description: 'Self-hosted Mosetta platform.',
+        },
+        settings: { versions: SHARED_RUNTIME_VERSIONS },
+        children: [
+          {
+            id: 'landing-title',
+            reference: headingRef,
+            children: [],
+            settings: { text: 'Mosetta', level: 1 },
+          },
+          {
+            id: 'landing-note',
+            reference: textRef,
+            children: [],
+            settings: {
+              text: 'Self-hosted Mosetta platform is running. Open the cabinet to manage your sites.',
+              tone: 'muted',
+              size: 'default',
+            },
+          },
+        ],
+      },
+    },
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// Step B: Seed site content manifests + blobs + SQLite registry rows
+// ---------------------------------------------------------------------------
+async function seedSiteContent({ s3, db, projectsBucket, project, entities, force, concurrency }) {
+  const prefix = project.storage_prefix.endsWith('/') ? project.storage_prefix : `${project.storage_prefix}/`;
+  if (!force) {
+    const [headRows, manifestProbe] = await Promise.all([
+      db.query('SELECT revision FROM project_content_heads WHERE project_id = ?', [project.id]),
+      s3.headObject(projectsBucket, `${prefix}manifest.json`),
+    ]);
+    if (headRows.length > 0 && Number(headRows[0].revision) >= 1 && manifestProbe.ok) {
+      console.log(`seed: site "${project.subdomain}" (${project.id}) already seeded, skipping`);
+      return;
+    }
+  }
+
+  const nowMs = Date.now();
+  const generation = crypto.randomUUID();
+  const config = { namespace: project.namespace || project.subdomain };
+  const routes = [];
+  const prefabs = {};
+  const pageRoots = {};
+  const prefabRoots = {};
+  const blobsToUpload = new Map();
+  const preparedEntities = [];
+
+  for (const entity of entities) {
+    const json = JSON.stringify(entity.doc);
+    const bytes = Buffer.from(json, 'utf8');
+    const digest = sha256Hex(bytes);
+    const blobKey = `blobs/${digest}.json`;
+    blobsToUpload.set(blobKey, bytes);
+
+    const rootsEntry = rootsEntryOf(entity.kind, entity.doc);
+    const pattern = entity.kind === 'pages' && typeof entity.doc.pattern === 'string'
+      ? entity.doc.pattern
+      : null;
+
+    if (entity.kind === 'pages') {
+      if (pattern && pattern.startsWith('/')) {
+        routes.push({
+          pattern,
+          name: entity.name,
+          rev: 1,
+          blob: blobKey,
+          ...(entity.endpoint ? { endpoint: entity.endpoint } : {}),
+        });
+      }
+      pageRoots[entity.name] = rootsEntry;
+    } else {
+      prefabs[entity.name] = {
+        rev: 1,
+        blob: blobKey,
+        ...(entity.type ? { type: entity.type } : {}),
+        ...(entity.endpoint ? { endpoint: entity.endpoint } : {}),
+      };
+      prefabRoots[entity.name] = rootsEntry;
+    }
+
+    preparedEntities.push({
+      resourceId: crypto.randomUUID(),
+      incarnation: crypto.randomUUID(),
+      kind: entity.kind,
+      name: entity.name,
+      locked: entity.locked ? 1 : 0,
+      type: entity.type ?? null,
+      endpoint: entity.endpoint ?? null,
+      blobKey,
+      blobSha256: digest,
+      pattern,
+      rootsEntryJson: JSON.stringify(rootsEntry),
+    });
+  }
+
+  const manifest = {
+    version: 1,
+    revision: 1,
+    generation,
+    config,
+    icon: null,
+    routes: sortManifestRoutes(routes),
+    gone: [],
+    prefabs,
+    roots: {
+      v: 1,
+      pages: pageRoots,
+      prefabs: prefabRoots,
+    },
+  };
+
+  // Upload immutable blobs first, then manifest.json last.
+  const blobItems = [...blobsToUpload.entries()];
+  await runPool(blobItems, concurrency, async ([blobKey, bytes]) => {
+    await s3.putObject(projectsBucket, `${prefix}${blobKey}`, bytes, {
+      contentType: 'application/json; charset=utf-8',
+      cacheControl: 'public, max-age=31536000, immutable',
+    });
+  });
+
+  const manifestJson = JSON.stringify(manifest);
+  const { etag } = await s3.putObject(projectsBucket, `${prefix}manifest.json`, Buffer.from(manifestJson, 'utf8'), {
+    contentType: 'application/json; charset=utf-8',
+    cacheControl: 'no-cache',
+  });
+
+  // Atomically replace SQL content manifest state for this system project.
+  const stmts = [
+    { sql: 'DELETE FROM project_content_drafts WHERE project_id = ?', params: [project.id] },
+    { sql: 'DELETE FROM project_content_versions WHERE project_id = ?', params: [project.id] },
+    { sql: 'DELETE FROM project_content_entities WHERE project_id = ?', params: [project.id] },
+    { sql: 'DELETE FROM project_content_gone WHERE project_id = ?', params: [project.id] },
+    { sql: 'DELETE FROM project_content_heads WHERE project_id = ?', params: [project.id] },
+    { sql: 'DELETE FROM resource_ownership WHERE project_id = ? AND kind IN (\'pages\', \'prefabs\')', params: [project.id] },
+    {
+      sql: 'INSERT INTO project_content_heads (project_id, revision, generation, config_json, icon_tag, icon_type, synced_revision, manifest_etag, updated_at_ms) VALUES (?, 1, ?, ?, NULL, NULL, 1, ?, ?)',
+      params: [project.id, generation, JSON.stringify(config), etag ?? null, nowMs],
+    },
+  ];
+
+  for (const item of preparedEntities) {
+    stmts.push(
+      {
+        sql: 'INSERT INTO resource_ownership (project_id, resource_id, kind, lookup_key, incarnation, scope_id, access_version, state) VALUES (?, ?, ?, ?, ?, ?, 1, \'live\')',
+        params: [project.id, item.resourceId, item.kind, `${item.kind}/${item.name}`, item.incarnation, 'common'],
+      },
+      {
+        sql: 'INSERT INTO project_content_entities (project_id, resource_id, kind, name, live_rev, next_rev, locked, type, endpoint, names_json, deleted) VALUES (?, ?, ?, ?, 1, 2, ?, ?, ?, NULL, 0)',
+        params: [project.id, item.resourceId, item.kind, item.name, item.locked, item.type, item.endpoint],
+      },
+      {
+        sql: 'INSERT INTO project_content_versions (project_id, resource_id, rev, status, blob_key, blob_sha256, pattern, roots_entry_json, created_at_ms) VALUES (?, ?, 1, \'published\', ?, ?, ?, ?, ?)',
+        params: [project.id, item.resourceId, item.blobKey, item.blobSha256, item.pattern, item.rootsEntryJson, nowMs],
+      },
+    );
+  }
+
+  await db.batch(stmts);
+  console.log(
+    `seed: seeded site "${project.subdomain}" (${project.id}): `
+    + `${preparedEntities.length} entities, ${blobItems.length} blobs -> ${projectsBucket}/${prefix}manifest.json`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  const env = readEnvFile(opts.envFile);
+
+  const accessKeyId = process.env.S3_ACCESS_KEY_ID || env.get('S3_ACCESS_KEY_ID') || '';
+  const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY || env.get('S3_SECRET_ACCESS_KEY') || '';
+  if (!accessKeyId || !secretAccessKey) {
+    throw new Error('Missing S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY in env file. Run bootstrap.mjs first.');
+  }
+
+  const localGaragePort = process.env.LOCAL_GARAGE_S3_PORT || env.get('LOCAL_GARAGE_S3_PORT');
+  const s3Endpoint = opts.s3Endpoint
+    || (localGaragePort ? `http://127.0.0.1:${localGaragePort}` : null)
+    || env.get('S3_INTERNAL_ENDPOINT')
+    || 'http://127.0.0.1:13900';
+
+  const localSqldPort = process.env.LOCAL_SQLD_PORT || env.get('LOCAL_SQLD_PORT');
+  const sqldUrl = opts.sqldUrl
+    || (localSqldPort ? `http://127.0.0.1:${localSqldPort}` : null)
+    || env.get('SQLD_URL')
+    || 'http://sqld:8080';
+
+  const region = env.get('S3_REGION') || 'auto';
+  const projectsBucket = env.get('S3_BUCKET_PROJECTS') || 'mosetta-projects';
+  const codeBucket = env.get('S3_BUCKET_CODE') || 'mosetta-code';
+  const codePrivateBucket = env.get('S3_BUCKET_CODE_PRIVATE') || 'mosetta-code-private';
+
+  const s3 = createS3Client({ endpoint: s3Endpoint, region, accessKeyId, secretAccessKey });
+  const db = createHranaClient(opts, env, sqldUrl);
+
+  // Step A: Code bundles
+  const catalogs = await seedCodeBundles({
+    s3,
+    codeBucket,
+    codePrivateBucket,
+    force: opts.force,
+    concurrency: opts.concurrency,
+  });
+
+  // Step B: Site content manifests + blobs + SQLite rows
+  const projectRows = await db.query(
+    'SELECT id, subdomain, namespace, storage_prefix FROM projects WHERE subdomain IN (\'cabinet\', \'template\', \'landing\')',
+  );
+  const bySubdomain = new Map(projectRows.map((row) => [String(row.subdomain), {
+    id: String(row.id),
+    subdomain: String(row.subdomain),
+    namespace: row.namespace ? String(row.namespace) : String(row.subdomain),
+    storage_prefix: String(row.storage_prefix),
+  }]));
+
+  for (const required of ['cabinet', 'template', 'landing']) {
+    if (!bySubdomain.has(required)) {
+      throw new Error(`System project "${required}" not found in sqld. Run bootstrap.mjs first.`);
+    }
+  }
+
+  // Only load module catalogs when at least one site needs seeding.
+  const siteNeedMap = new Map();
+  for (const subdomain of ['cabinet', 'template', 'landing']) {
+    const project = bySubdomain.get(subdomain);
+    if (opts.force) {
+      siteNeedMap.set(subdomain, true);
+      continue;
+    }
+    const prefix = project.storage_prefix.endsWith('/') ? project.storage_prefix : `${project.storage_prefix}/`;
+    const [headRows, manifestProbe] = await Promise.all([
+      db.query('SELECT revision FROM project_content_heads WHERE project_id = ?', [project.id]),
+      s3.headObject(projectsBucket, `${prefix}manifest.json`),
+    ]);
+    const seeded = headRows.length > 0 && Number(headRows[0].revision) >= 1 && manifestProbe.ok;
+    siteNeedMap.set(subdomain, !seeded);
+    if (seeded) {
+      console.log(`seed: site "${subdomain}" (${project.id}) already seeded, skipping`);
+    }
+  }
+
+  if ([...siteNeedMap.values()].some(Boolean)) {
+    const resolver = await ensureCatalogsLoaded(s3, codeBucket, codePrivateBucket, catalogs);
+
+    const builders = {
+      cabinet: () => buildCabinetEntities(resolver),
+      template: () => buildTemplateEntities(resolver),
+      landing: () => buildLandingEntities(resolver),
+    };
+
+    for (const subdomain of ['cabinet', 'template', 'landing']) {
+      if (!siteNeedMap.get(subdomain)) continue;
+      await seedSiteContent({
+        s3,
+        db,
+        projectsBucket,
+        project: bySubdomain.get(subdomain),
+        entities: builders[subdomain](),
+        force: true,
+        concurrency: opts.concurrency,
+      });
+    }
+  }
+
+  console.log('seed: complete');
+}
+
+main().catch((err) => {
+  console.error(`seed: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+});
