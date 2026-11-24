@@ -1,0 +1,26 @@
+{
+  "name": "@mosetta/s3-media",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Portable S3-compatible media storage backend for Mosetta over standard Web Fetch, SigV4, and incremental streaming SHA-256.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/s3Media.ts"
+  },
+  "dependencies": {
+    "@mosetta/content": "workspace:*",
+    "@mosetta/host-platform": "workspace:*",
+    "@mosetta/identity": "workspace:*",
+    "@mosetta/media": "workspace:*",
+    "@mosetta/server": "workspace:*",
+    "@mosetta/stores": "workspace:*",
+    "@mosetta/tenancy": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}
