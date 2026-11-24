@@ -1,0 +1,80 @@
+# Mosetta self-hosted VPS reverse proxy (Caddy v2).
+#
+# Routes:
+#   - Platform & tenant apps -> edge-runtime:9000
+#   - S3 API (presigned PUTs) -> garage:3900 (original Host preserved for SigV4)
+#   - Public tile palettes (code.*) & media CDN (cdn.*) -> garage:3902 (Garage s3_web)
+#
+# Wildcard TLS note:
+#   Automatic Let's Encrypt certificates for `*.{$PROJECTS_DOMAIN}` require either a Caddy DNS-01
+#   plugin or on-demand TLS. See deploy/vps/README.md for DNS-01 / on-demand TLS setup.
+
+{$PLATFORM_DOMAIN},
+platform.{$PLATFORM_DOMAIN},
+auth.{$PLATFORM_DOMAIN},
+api.{$PLATFORM_DOMAIN},
+*.{$PROJECTS_DOMAIN} {
+	reverse_proxy edge-runtime:9000 {
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+	}
+}
+
+s3.{$PLATFORM_DOMAIN} {
+	@options method OPTIONS
+	handle @options {
+		header Access-Control-Allow-Origin "*"
+		header Access-Control-Allow-Methods "GET, PUT, HEAD, DELETE, OPTIONS"
+		header Access-Control-Allow-Headers "*"
+		header Access-Control-Expose-Headers "ETag"
+		header Access-Control-Max-Age "86400"
+		respond 204
+	}
+
+	header Access-Control-Allow-Origin "*"
+	header Access-Control-Expose-Headers "ETag"
+
+	# Preserve the incoming Host header so AWS SigV4 presigned URLs verify cleanly.
+	reverse_proxy garage:3900
+}
+
+code.{$PLATFORM_DOMAIN} {
+	@options method OPTIONS
+	handle @options {
+		header Access-Control-Allow-Origin "*"
+		header Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+		header Access-Control-Allow-Headers "Origin, Content-Type, Accept, Range"
+		respond 204
+	}
+
+	@catalog path /modules.json */modules.json
+	header @catalog Cache-Control "no-cache"
+
+	@artifact not path /modules.json */modules.json
+	header @artifact Cache-Control "public, max-age=31536000, immutable"
+
+	header Access-Control-Allow-Origin "*"
+	header Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+
+	reverse_proxy garage:3902 {
+		header_up Host {$S3_BUCKET_CODE:mosetta-code}.web.garage.internal
+	}
+}
+
+cdn.{$PLATFORM_DOMAIN} {
+	@options method OPTIONS
+	handle @options {
+		header Access-Control-Allow-Origin "*"
+		header Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+		header Access-Control-Allow-Headers "Origin, Content-Type, Accept, Range"
+		respond 204
+	}
+
+	header Access-Control-Allow-Origin "*"
+	header Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+	header Cache-Control "public, max-age=31536000, immutable"
+
+	reverse_proxy garage:3902 {
+		header_up Host {$S3_BUCKET_CDN:mosetta-cdn}.web.garage.internal
+	}
+}

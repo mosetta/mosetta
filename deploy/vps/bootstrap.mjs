@@ -1,0 +1,694 @@
+#!/usr/bin/env node
+/**
+ * Idempotent bootstrap script for Mosetta self-hosted VPS and local Docker Compose stacks.
+ *
+ * Responsibilities:
+ *   1. (--init-env) Generate missing cryptographic secrets into the target .env file.
+ *   2. Initialize single-node Garage v2 layout, create buckets (projects/code/cdn), mint/persist
+ *      S3 credentials into .env, grant bucket permissions, and enable s3_web public read on code/cdn.
+ *   3. Wait for sqld and apply all SQL migrations from packages/tenancy/migrations/ into
+ *      _mosetta_migrations via Hrana HTTP v2 (/v2/pipeline).
+ *   4. Ensure system `cabinet` and `template` projects (and their `common` scopes) exist.
+ *   5. Wait for edge-runtime `/__mosetta_vps_health__` to report `{ ok: true, mode: "vps" }`.
+ */
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
+const MIGRATIONS_DIR = path.join(REPO_ROOT, 'packages', 'tenancy', 'migrations');
+const ENV_EXAMPLE_PATH = path.join(SCRIPT_DIR, '.env.example');
+
+// ---------------------------------------------------------------------------
+// CLI argument parsing
+// ---------------------------------------------------------------------------
+function parseArgs(argv) {
+  const opts = {
+    envFile: path.join(SCRIPT_DIR, '.env'),
+    composeFiles: [],
+    initEnv: false,
+    onlyInitEnv: false,
+    skipGarage: false,
+    skipHealth: false,
+    sqldUrl: null,
+    healthUrl: null,
+    garageCapacity: '10G',
+    garageZone: 'dc1',
+    keyName: 'mosetta-platform',
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--init-env') opts.initEnv = true;
+    else if (arg === '--only-init-env') {
+      opts.initEnv = true;
+      opts.onlyInitEnv = true;
+    } else if (arg === '--skip-garage') opts.skipGarage = true;
+    else if (arg === '--skip-health') opts.skipHealth = true;
+    else if (arg === '--env' || arg === '--env-file') opts.envFile = path.resolve(argv[++i]);
+    else if (arg === '--compose-file' || arg === '-f') opts.composeFiles.push(path.resolve(argv[++i]));
+    else if (arg === '--sqld-url') opts.sqldUrl = argv[++i];
+    else if (arg === '--health-url') opts.healthUrl = argv[++i];
+    else if (arg === '--garage-capacity') opts.garageCapacity = argv[++i];
+    else if (arg === '--garage-zone') opts.garageZone = argv[++i];
+    else if (arg === '--key-name') opts.keyName = argv[++i];
+    else if (arg === '--help' || arg === '-h') {
+      console.log(`Usage: node deploy/vps/bootstrap.mjs [options]
+
+Options:
+  --env <path>              Path to .env file (default: deploy/vps/.env)
+  --compose-file, -f <path> Docker Compose file (repeatable; default: deploy/vps/docker-compose.yml)
+  --init-env                Generate missing secrets into --env
+  --only-init-env           Generate missing secrets and exit without touching Docker
+  --skip-garage             Skip Garage v2 initialization (use when pointing at external S3)
+  --skip-health             Skip waiting for edge-runtime /__mosetta_vps_health__
+  --sqld-url <url>          Direct host URL for sqld Hrana HTTP endpoint
+  --health-url <url>        Direct host URL for edge-runtime /__mosetta_vps_health__
+  --garage-capacity <size>  Garage single-node layout capacity (default: 10G)
+  --garage-zone <name>      Garage zone name (default: dc1)
+  --key-name <name>         Garage S3 access key name (default: mosetta-platform)`);
+      process.exit(0);
+    } else {
+      throw new Error(`Unknown argument: ${arg}`);
+    }
+  }
+
+  if (opts.composeFiles.length === 0) {
+    opts.composeFiles.push(path.join(SCRIPT_DIR, 'docker-compose.yml'));
+  }
+  return opts;
+}
+
+// ---------------------------------------------------------------------------
+// .env file reader / writer (preserves comments and unrelated variables)
+// ---------------------------------------------------------------------------
+function parseEnvText(text) {
+  const map = new Map();
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    let value = line.slice(eq + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith('\'') && value.endsWith('\''))) {
+      value = value.slice(1, -1);
+    }
+    map.set(key, value);
+  }
+  return map;
+}
+
+function readEnvFile(filePath) {
+  if (!fs.existsSync(filePath)) return new Map();
+  return parseEnvText(fs.readFileSync(filePath, 'utf8'));
+}
+
+function upsertEnvFile(filePath, updates) {
+  const entries = Object.entries(updates).filter(([, value]) => value !== undefined && value !== null);
+  if (entries.length === 0) return;
+
+  let text = '';
+  if (fs.existsSync(filePath)) {
+    text = fs.readFileSync(filePath, 'utf8');
+  } else if (fs.existsSync(ENV_EXAMPLE_PATH)) {
+    text = fs.readFileSync(ENV_EXAMPLE_PATH, 'utf8');
+  }
+
+  const lines = text ? text.split(/\r?\n/) : [];
+  const remaining = new Map(entries);
+  const nextLines = lines.map((line) => {
+    const match = /^(\s*)([A-Za-z_][A-Za-z0-9_]*)=/.exec(line);
+    if (!match) return line;
+    const key = match[2];
+    if (!remaining.has(key)) return line;
+    const value = remaining.get(key);
+    remaining.delete(key);
+    return `${match[1]}${key}=${value}`;
+  });
+
+  if (remaining.size > 0) {
+    if (nextLines.length > 0 && nextLines[nextLines.length - 1] !== '') nextLines.push('');
+    for (const [key, value] of remaining.entries()) {
+      nextLines.push(`${key}=${value}`);
+    }
+  }
+
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const output = `${nextLines.join('\n').replace(/\n+$/, '')}\n`;
+  fs.writeFileSync(filePath, output, { mode: 0o600 });
+  fs.chmodSync(filePath, 0o600);
+}
+
+function ensureSecretsInEnv(envFile) {
+  const current = readEnvFile(envFile);
+  const generated = {};
+  const need = (key, make) => {
+    if (!current.get(key)) {
+      const value = make();
+      generated[key] = value;
+      current.set(key, value);
+    }
+  };
+
+  need('SECRETS_KEY', () => crypto.randomBytes(32).toString('base64'));
+  need('PLATFORM_INTERNAL_SECRET', () => crypto.randomBytes(32).toString('base64url'));
+  need('IDENTITY_INTERNAL_SECRET', () => crypto.randomBytes(32).toString('base64url'));
+  need('IDENTITY_ACTIVE_KID', () => 'vps-k1');
+  need('IDENTITY_SIGNING_KEYS', () => {
+    const kid = current.get('IDENTITY_ACTIVE_KID') || 'vps-k1';
+    const { privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const jwk = privateKey.export({ format: 'jwk' });
+    return JSON.stringify({ keys: [{ kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y, d: jwk.d, kid, alg: 'ES256', use: 'sig' }] });
+  });
+  need('IDENTITY_AUDIENCE', () => 'mosetta:vps');
+  need('PREVIEW_SIGNING_KEY', () => crypto.randomBytes(32).toString('base64url'));
+  need('COOKIE_SIGNING_KEY', () => crypto.randomBytes(32).toString('base64url'));
+  need('GARAGE_RPC_SECRET', () => crypto.randomBytes(32).toString('hex'));
+  need('GARAGE_ADMIN_TOKEN', () => crypto.randomBytes(32).toString('base64url'));
+  need('CABINET_PROJECT', () => crypto.randomUUID());
+
+  if (!fs.existsSync(envFile) || Object.keys(generated).length > 0) {
+    upsertEnvFile(envFile, generated);
+    console.log(
+      `bootstrap: populated ${Object.keys(generated).length} secret(s) in ${path.relative(REPO_ROOT, envFile)} `
+      + `(${Object.keys(generated).join(', ')})`,
+    );
+  } else {
+    console.log(`bootstrap: all required secrets already present in ${path.relative(REPO_ROOT, envFile)}`);
+  }
+  return current;
+}
+
+// ---------------------------------------------------------------------------
+// Docker Compose runner
+// ---------------------------------------------------------------------------
+function composeBaseArgs(opts) {
+  const args = ['compose'];
+  for (const file of opts.composeFiles) {
+    args.push('-f', file);
+  }
+  if (fs.existsSync(opts.envFile)) {
+    args.push('--env-file', opts.envFile);
+  }
+  return args;
+}
+
+function runCompose(opts, extraArgs, { input = undefined, allowFailure = false } = {}) {
+  const args = [...composeBaseArgs(opts), ...extraArgs];
+  const res = spawnSync('docker', args, {
+    cwd: REPO_ROOT,
+    input,
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  if (res.error) {
+    throw new Error(`Failed to execute docker ${args.join(' ')}: ${res.error.message}`);
+  }
+  if (!allowFailure && res.status !== 0) {
+    const detail = `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim();
+    throw new Error(`docker ${extraArgs.join(' ')} exited with ${res.status}: ${detail}`);
+  }
+  return res;
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function retry(label, fn, { attempts = 30, delayMs = 1_000 } = {}) {
+  let lastErr;
+  for (let i = 1; i <= attempts; i += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (i < attempts) await sleep(delayMs);
+    }
+  }
+  throw new Error(`${label} failed after ${attempts} attempts: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`);
+}
+
+// ---------------------------------------------------------------------------
+// Garage v2 initialization (layout, buckets, key, s3_web public buckets)
+// ---------------------------------------------------------------------------
+function garageExec(opts, args, execOpts = {}) {
+  return runCompose(opts, ['exec', '-T', 'garage', '/garage', ...args], execOpts);
+}
+
+async function bootstrapGarage(opts, env) {
+  console.log('bootstrap: waiting for Garage v2...');
+  const statusOut = await retry('Garage status', () => {
+    const res = garageExec(opts, ['status']);
+    return res.stdout;
+  }, { attempts: 30, delayMs: 1_000 });
+
+  const nodeMatch = /^\s*([0-9a-f]{16,})\s+/m.exec(statusOut);
+  if (!nodeMatch) {
+    throw new Error(`Could not parse Garage node ID from status output:\n${statusOut}`);
+  }
+  const nodeId = nodeMatch[1];
+
+  const layoutOut = garageExec(opts, ['layout', 'show']).stdout;
+  const needsLayout = /Current cluster layout version:\s*0\b/i.test(layoutOut)
+    || /No nodes currently have a role/i.test(layoutOut);
+  if (needsLayout) {
+    console.log(`bootstrap: initializing single-node Garage layout for ${nodeId} (${opts.garageZone}, ${opts.garageCapacity})...`);
+    garageExec(opts, ['layout', 'assign', '-z', opts.garageZone, '-c', opts.garageCapacity, nodeId]);
+    garageExec(opts, ['layout', 'apply', '--version', '1']);
+  } else {
+    console.log(`bootstrap: Garage layout already active (node ${nodeId})`);
+  }
+
+  const projectsBucket = env.get('S3_BUCKET_PROJECTS') || 'mosetta-projects';
+  const codeBucket = env.get('S3_BUCKET_CODE') || 'mosetta-code';
+  const cdnBucket = env.get('S3_BUCKET_CDN') || 'mosetta-cdn';
+  const allBuckets = [projectsBucket, codeBucket, cdnBucket];
+
+  for (const bucket of allBuckets) {
+    const probe = garageExec(opts, ['bucket', 'info', bucket], { allowFailure: true });
+    if (probe.status !== 0) {
+      console.log(`bootstrap: creating Garage bucket "${bucket}"...`);
+      garageExec(opts, ['bucket', 'create', bucket]);
+    }
+  }
+
+  let keyOut;
+  const existingKey = garageExec(opts, ['key', 'info', opts.keyName, '--show-secret'], { allowFailure: true });
+  if (existingKey.status === 0) {
+    keyOut = existingKey.stdout;
+  } else {
+    console.log(`bootstrap: creating Garage S3 access key "${opts.keyName}"...`);
+    keyOut = garageExec(opts, ['key', 'create', opts.keyName]).stdout;
+  }
+
+  const keyIdMatch = /Key ID:\s*(\S+)/i.exec(keyOut);
+  const secretMatch = /Secret key:\s*(\S+)/i.exec(keyOut);
+  if (!keyIdMatch || !secretMatch) {
+    throw new Error(`Could not parse Garage key credentials from output for "${opts.keyName}"`);
+  }
+  const accessKeyId = keyIdMatch[1].trim();
+  const secretAccessKey = secretMatch[1].trim();
+
+  for (const bucket of allBuckets) {
+    garageExec(opts, ['bucket', 'allow', '--read', '--write', '--owner', bucket, '--key', accessKeyId]);
+  }
+  for (const publicBucket of [codeBucket, cdnBucket]) {
+    garageExec(opts, ['bucket', 'website', '--allow', publicBucket]);
+  }
+
+  let credentialsUpdated = false;
+  if (env.get('S3_ACCESS_KEY_ID') !== accessKeyId || env.get('S3_SECRET_ACCESS_KEY') !== secretAccessKey) {
+    upsertEnvFile(opts.envFile, {
+      S3_ACCESS_KEY_ID: accessKeyId,
+      S3_SECRET_ACCESS_KEY: secretAccessKey,
+    });
+    env.set('S3_ACCESS_KEY_ID', accessKeyId);
+    env.set('S3_SECRET_ACCESS_KEY', secretAccessKey);
+    credentialsUpdated = true;
+    console.log(`bootstrap: saved Garage S3 credentials into ${path.relative(REPO_ROOT, opts.envFile)}`);
+  }
+
+  console.log(`bootstrap: Garage buckets ready (${allBuckets.join(', ')}; public web: ${codeBucket}, ${cdnBucket})`);
+  return { credentialsUpdated };
+}
+
+// ---------------------------------------------------------------------------
+// Portable SQLite script splitter (matches @mosetta/sqlite-http)
+// ---------------------------------------------------------------------------
+const isWordChar = (ch) => {
+  const code = ch.charCodeAt(0);
+  return (code >= 48 && code <= 57)
+    || (code >= 65 && code <= 90)
+    || (code >= 97 && code <= 122)
+    || code === 95;
+};
+
+const isWhitespace = (ch) => ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
+
+function skipQuoted(sql, start, closeChar, doubledEscape) {
+  let i = start + 1;
+  while (i < sql.length) {
+    if (sql[i] === closeChar) {
+      if (doubledEscape && sql[i + 1] === closeChar) {
+        i += 2;
+        continue;
+      }
+      return i + 1;
+    }
+    i += 1;
+  }
+  return sql.length;
+}
+
+function splitSqlStatements(sql) {
+  const statements = [];
+  let stmtStart = 0;
+  let hasToken = false;
+  let headWords = [];
+  let isTrigger = false;
+  let blockDepth = 0;
+
+  const pushStatement = (endIndex) => {
+    if (hasToken) {
+      const trimmed = sql.slice(stmtStart, endIndex).trim();
+      if (trimmed.length > 0) statements.push(trimmed);
+    }
+    stmtStart = endIndex + 1;
+    hasToken = false;
+    headWords = [];
+    isTrigger = false;
+    blockDepth = 0;
+  };
+
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+
+    if (isWhitespace(ch)) {
+      i += 1;
+      continue;
+    }
+    if (ch === '-' && next === '-') {
+      i += 2;
+      while (i < sql.length && sql[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i += 1;
+      i = i < sql.length ? i + 2 : sql.length;
+      continue;
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      hasToken = true;
+      i = skipQuoted(sql, i, ch, true);
+      continue;
+    }
+    if (ch === '[') {
+      hasToken = true;
+      i = skipQuoted(sql, i, ']', false);
+      continue;
+    }
+    if (ch === ';') {
+      if (blockDepth === 0) pushStatement(i);
+      i += 1;
+      continue;
+    }
+    if (isWordChar(ch)) {
+      const wordStart = i;
+      while (i < sql.length && isWordChar(sql[i])) i += 1;
+      const word = sql.slice(wordStart, i).toUpperCase();
+      hasToken = true;
+
+      if (headWords.length < 3) {
+        headWords.push(word);
+        if (
+          headWords[0] === 'CREATE'
+          && (headWords[1] === 'TRIGGER'
+            || ((headWords[1] === 'TEMP' || headWords[1] === 'TEMPORARY') && headWords[2] === 'TRIGGER'))
+        ) {
+          isTrigger = true;
+        }
+      }
+
+      if (isTrigger) {
+        if (word === 'BEGIN' && blockDepth === 0) blockDepth = 1;
+        else if (word === 'CASE' && blockDepth > 0) blockDepth += 1;
+        else if (word === 'END' && blockDepth > 0) blockDepth -= 1;
+      }
+      continue;
+    }
+
+    hasToken = true;
+    i += 1;
+  }
+
+  pushStatement(sql.length);
+  return statements;
+}
+
+// ---------------------------------------------------------------------------
+// Hrana HTTP v2 (/v2/pipeline) client for sqld (direct fetch or via Caddy container)
+// ---------------------------------------------------------------------------
+function encodeHranaValue(value) {
+  if (value === null || value === undefined) return { type: 'null' };
+  if (typeof value === 'boolean') return { type: 'integer', value: value ? '1' : '0' };
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value)
+      ? { type: 'integer', value: String(value) }
+      : { type: 'float', value };
+  }
+  return { type: 'text', value: String(value) };
+}
+
+function decodeHranaValue(val) {
+  if (!val || val.type === 'null') return null;
+  if (val.type === 'integer' || val.type === 'float') return Number(val.value);
+  return val.value ?? null;
+}
+
+function isInternalDockerHost(urlString) {
+  try {
+    const { hostname } = new URL(urlString);
+    return hostname === 'sqld' || hostname === 'edge-runtime' || hostname === 'garage';
+  } catch {
+    return false;
+  }
+}
+
+function createHranaClient(opts, env) {
+  const rawUrl = (opts.sqldUrl || env.get('SQLD_URL') || 'http://sqld:8080').replace(/\/+$/, '');
+  const pipelineUrl = `${rawUrl.startsWith('libsql://') ? `https://${rawUrl.slice(9)}` : rawUrl}/v2/pipeline`;
+  const authToken = env.get('SQLD_AUTH_TOKEN') || '';
+  const useDockerProxy = !opts.sqldUrl && isInternalDockerHost(pipelineUrl);
+
+  async function sendPipeline(requests) {
+    const payload = JSON.stringify({ baton: null, requests });
+    let rawText;
+
+    if (!useDockerProxy) {
+      const headers = { 'content-type': 'application/json' };
+      if (authToken) headers.authorization = `Bearer ${authToken}`;
+      const res = await fetch(pipelineUrl, { method: 'POST', headers, body: payload });
+      rawText = await res.text();
+      if (!res.ok) {
+        throw new Error(`sqld Hrana HTTP ${res.status}: ${rawText.slice(0, 400)}`);
+      }
+    } else {
+      const authFlag = authToken ? ` --header="Authorization: Bearer ${authToken}"` : '';
+      const cmd = `BODY=$(cat); wget -qO- --header="Content-Type: application/json"${authFlag} --post-data="$BODY" "${pipelineUrl}"`;
+      const res = runCompose(opts, ['exec', '-T', 'caddy', 'sh', '-c', cmd], { input: payload });
+      rawText = res.stdout;
+    }
+
+    const data = JSON.parse(rawText);
+    for (const item of data.results ?? []) {
+      if (item.type === 'error') {
+        throw new Error(`sqld Hrana error: ${item.error?.message ?? JSON.stringify(item.error)}`);
+      }
+      if (item.type === 'ok' && item.response?.type === 'batch') {
+        const err = (item.response.result?.step_errors ?? []).find(Boolean);
+        if (err) throw new Error(`sqld Hrana batch error: ${err.message ?? JSON.stringify(err)}`);
+      }
+    }
+    return data;
+  }
+
+  async function query(sql, params = []) {
+    const data = await sendPipeline([
+      { type: 'execute', stmt: { sql: 'PRAGMA foreign_keys = ON', want_rows: false } },
+      {
+        type: 'execute',
+        stmt: { sql, args: params.map(encodeHranaValue), want_rows: true },
+      },
+      { type: 'close' },
+    ]);
+    const execResult = data.results[1]?.response?.result;
+    const cols = (execResult?.cols ?? []).map((c, idx) => c.name ?? `col_${idx}`);
+    return (execResult?.rows ?? []).map((row) => {
+      const obj = {};
+      for (let i = 0; i < cols.length; i += 1) obj[cols[i]] = decodeHranaValue(row[i]);
+      return obj;
+    });
+  }
+
+  async function batch(statements) {
+    const steps = statements.map((stmt, idx) => ({
+      ...(idx > 0 ? { condition: { type: 'ok', step: idx - 1 } } : {}),
+      stmt: {
+        sql: stmt.sql,
+        args: (stmt.params ?? []).map(encodeHranaValue),
+        want_rows: false,
+      },
+    }));
+    await sendPipeline([
+      { type: 'execute', stmt: { sql: 'PRAGMA foreign_keys = ON', want_rows: false } },
+      { type: 'batch', batch: { steps } },
+      { type: 'close' },
+    ]);
+  }
+
+  return { query, batch, pipelineUrl, useDockerProxy };
+}
+
+async function applyRegistryMigrations(db) {
+  console.log(`bootstrap: waiting for sqld (${db.pipelineUrl}${db.useDockerProxy ? ' via caddy' : ''})...`);
+  await retry('sqld readiness', () => db.query('SELECT 1 AS ok'), { attempts: 30, delayMs: 1_000 });
+
+  await db.query('CREATE TABLE IF NOT EXISTS _mosetta_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
+  const existingRows = await db.query('SELECT name FROM _mosetta_migrations');
+  const appliedSet = new Set(existingRows.map((row) => String(row.name)));
+
+  const files = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
+  const newlyApplied = [];
+
+  for (const file of files) {
+    const name = file.replace(/\.sql$/, '');
+    if (appliedSet.has(name)) continue;
+
+    const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');
+    const stmts = splitSqlStatements(sql).map((statement) => ({ sql: statement, params: [] }));
+    stmts.push({
+      sql: 'INSERT INTO _mosetta_migrations (name, applied_at) VALUES (?, ?)',
+      params: [name, new Date().toISOString()],
+    });
+    await db.batch(stmts);
+    newlyApplied.push(name);
+  }
+
+  console.log(
+    `bootstrap: sqld migrations up to date (${newlyApplied.length} newly applied, ${files.length} total)`,
+  );
+}
+
+async function ensureSystemProjects(opts, db, env) {
+  const platformDomain = env.get('PLATFORM_DOMAIN') || 'mosetta.localhost';
+  const now = new Date().toISOString();
+
+  let cabinetId = env.get('CABINET_PROJECT') || '';
+  const existingCabinet = await db.query('SELECT id FROM projects WHERE subdomain = ?', ['cabinet']);
+  if (existingCabinet.length > 0) {
+    cabinetId = String(existingCabinet[0].id);
+    if (env.get('CABINET_PROJECT') !== cabinetId) {
+      upsertEnvFile(opts.envFile, { CABINET_PROJECT: cabinetId });
+      env.set('CABINET_PROJECT', cabinetId);
+    }
+  } else {
+    if (!cabinetId) {
+      cabinetId = crypto.randomUUID();
+      upsertEnvFile(opts.envFile, { CABINET_PROJECT: cabinetId });
+      env.set('CABINET_PROJECT', cabinetId);
+    }
+    await db.batch([
+      {
+        sql: 'INSERT INTO projects (id, subdomain, status, mode, storage_bucket, storage_prefix, created_at, public_origin, namespace, ready) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, 1)',
+        params: [cabinetId, 'cabinet', 'active', 'shared', `projects/${cabinetId}/`, now, `https://platform.${platformDomain}`, 'cabinet'],
+      },
+      {
+        sql: 'INSERT OR IGNORE INTO project_scopes (project_id, id, title, title_key, description, revision, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)',
+        params: [cabinetId, 'common', 'Common', 'common', '', now],
+      },
+    ]);
+    console.log(`bootstrap: seeded system project "cabinet" (${cabinetId})`);
+  }
+
+  const existingTemplate = await db.query('SELECT id FROM projects WHERE subdomain = ?', ['template']);
+  if (existingTemplate.length === 0) {
+    const templateId = crypto.randomUUID();
+    await db.batch([
+      {
+        sql: 'INSERT INTO projects (id, subdomain, status, mode, storage_bucket, storage_prefix, created_at, public_origin, namespace, ready) VALUES (?, ?, ?, ?, NULL, ?, ?, NULL, ?, 1)',
+        params: [templateId, 'template', 'active', 'shared', `projects/${templateId}/`, now, 'template'],
+      },
+      {
+        sql: 'INSERT OR IGNORE INTO project_scopes (project_id, id, title, title_key, description, revision, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)',
+        params: [templateId, 'common', 'Common', 'common', '', now],
+      },
+    ]);
+    console.log(`bootstrap: seeded system project "template" (${templateId})`);
+  }
+
+  console.log(`bootstrap: system projects ready (cabinet=${cabinetId}, template=present)`);
+}
+
+// ---------------------------------------------------------------------------
+// edge-runtime health verification
+// ---------------------------------------------------------------------------
+async function waitForEdgeHealth(opts) {
+  const target = opts.healthUrl || 'http://edge-runtime:9000/__mosetta_vps_health__';
+  const useDockerProxy = !opts.healthUrl && isInternalDockerHost(target);
+  console.log(`bootstrap: waiting for edge-runtime health (${target}${useDockerProxy ? ' via caddy' : ''})...`);
+
+  const payload = await retry('edge-runtime health', async () => {
+    let text;
+    if (!useDockerProxy) {
+      const res = await fetch(target);
+      text = await res.text();
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${text.slice(0, 200)}`);
+    } else {
+      const res = runCompose(opts, ['exec', '-T', 'caddy', 'wget', '-qO-', target]);
+      text = res.stdout;
+    }
+    const json = JSON.parse(text);
+    if (!json?.ok || json?.mode !== 'vps') {
+      throw new Error(`Unexpected health payload: ${text.slice(0, 200)}`);
+    }
+    return json;
+  }, { attempts: 30, delayMs: 1_000 });
+
+  console.log(`bootstrap: edge-runtime healthy (${JSON.stringify(payload)})`);
+  return payload;
+}
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+
+  let env;
+  if (opts.initEnv) {
+    env = ensureSecretsInEnv(opts.envFile);
+    if (opts.onlyInitEnv) {
+      console.log('bootstrap: --only-init-env complete');
+      return;
+    }
+  } else {
+    if (!fs.existsSync(opts.envFile)) {
+      throw new Error(
+        `Missing env file ${path.relative(REPO_ROOT, opts.envFile)}. `
+        + 'Run with --init-env first or copy deploy/vps/.env.example.',
+      );
+    }
+    env = readEnvFile(opts.envFile);
+  }
+
+  let credentialsUpdated = false;
+  if (!opts.skipGarage) {
+    const garage = await bootstrapGarage(opts, env);
+    credentialsUpdated = garage.credentialsUpdated;
+  }
+
+  const db = createHranaClient(opts, env);
+  await applyRegistryMigrations(db);
+  await ensureSystemProjects(opts, db, env);
+
+  if (credentialsUpdated) {
+    console.log('bootstrap: recreating edge-runtime to pick up newly saved S3 credentials...');
+    runCompose(opts, ['up', '-d', '--force-recreate', 'edge-runtime']);
+  }
+
+  if (!opts.skipHealth) {
+    await waitForEdgeHealth(opts);
+  }
+
+  console.log('bootstrap: complete');
+}
+
+main().catch((err) => {
+  console.error(`bootstrap: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+});

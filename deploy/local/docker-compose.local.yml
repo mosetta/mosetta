@@ -1,0 +1,40 @@
+# Local development overlay on top of deploy/vps/docker-compose.yml.
+# Enables https://*.mosetta.localhost (Caddy internal CA), built-in dev-idp, and loopback health ports.
+#
+# Start with:
+#   pnpm dev:platform
+
+services:
+  caddy:
+    ports: !override
+      - "${LOCAL_HTTP_PORT:-80}:80"
+      - "${LOCAL_HTTPS_PORT:-443}:443"
+      - "${LOCAL_HTTPS_PORT:-443}:443/udp"
+    environment:
+      PLATFORM_DOMAIN: mosetta.localhost
+      PROJECTS_DOMAIN: mosetta.localhost
+    volumes:
+      - ../local/Caddyfile.local:/etc/caddy/Caddyfile:ro
+
+  edge-runtime:
+    env_file: !override
+      - path: ${MOSETTA_ENV_FILE:-../local/.env.local}
+        required: false
+    ports:
+      - "127.0.0.1:${LOCAL_EDGE_PORT:-9090}:9000"
+    environment:
+      PLATFORM_DOMAIN: mosetta.localhost
+      PROJECTS_DOMAIN: mosetta.localhost
+      S3_PUBLIC_ENDPOINT: https://s3.mosetta.localhost
+      CODE_PUBLIC_ORIGIN: https://code.mosetta.localhost
+      CDN_PUBLIC_ORIGIN: https://cdn.mosetta.localhost
+      OIDC_ISSUER: https://idp.mosetta.localhost
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-mosetta-local}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-mosetta-local-secret}
+      OIDC_IDENTITY_ADAPTER: none
+      DEV_IDP_ENABLED: "1"
+      DEV_IDP_ORIGIN: https://idp.mosetta.localhost
+
+  sqld:
+    ports:
+      - "127.0.0.1:${LOCAL_SQLD_PORT:-8088}:8080"

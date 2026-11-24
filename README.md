@@ -161,8 +161,19 @@ Requirements: Node 22+ and pnpm 9 (pinned through `packageManager`).
 
 ```sh
 pnpm install
-pnpm start:playground:dev        # the playground with the editor on http://127.0.0.1:3000
+pnpm dev:playground              # fast single-app dev server with editor on http://127.0.0.1:3000 (no Docker)
 ```
+
+## Local Development & Deployment Targets
+
+Mosetta separates portable application code from infrastructure adapters under `deploy/`:
+
+| Mode | Command / Directory | When to use |
+|---|---|---|
+| **Single-app dev** | `pnpm dev:playground` | Fast tile and page iteration directly on `workerd` — zero Docker required. |
+| **Full local platform** | `pnpm dev:platform` (`deploy/local/`) | Full multi-tenant stack (`supabase/edge-runtime` + `sqld` + `Garage v2` + `Caddy` + built-in `dev-idp`) at `https://*.mosetta.localhost`. Stop with `pnpm dev:platform:down`, reset with `pnpm dev:platform:reset`. |
+| **Self-hosted VPS** | [`deploy/vps/`](deploy/vps/README.md) | Production Docker Compose stack on any Linux VPS (with bundled `sqld` & `Garage v2`, or external S3 & OIDC). |
+| **Cloudflare Workers** | [`deploy/cloudflare/`](deploy/cloudflare/README.md) | Cloudflare Workers, D1, R2, and Durable Objects deployment manifests (`*.wrangler.jsonc`). |
 
 A site is a folder with `mosetta.json` (its tile brand + the tile palettes it uses), `tiles/` and
 `pages/`:

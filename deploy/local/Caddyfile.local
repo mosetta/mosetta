@@ -1,0 +1,81 @@
+# Local Mosetta platform reverse proxy (Caddy v2 with internal self-signed CA).
+# Zero /etc/hosts edits required: modern OSes and browsers resolve *.localhost to 127.0.0.1.
+
+mosetta.localhost,
+platform.mosetta.localhost,
+auth.mosetta.localhost,
+api.mosetta.localhost,
+idp.mosetta.localhost,
+*.mosetta.localhost {
+	tls internal
+
+	reverse_proxy edge-runtime:9000 {
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+	}
+}
+
+s3.mosetta.localhost {
+	tls internal
+
+	@options method OPTIONS
+	handle @options {
+		header Access-Control-Allow-Origin "*"
+		header Access-Control-Allow-Methods "GET, PUT, HEAD, DELETE, OPTIONS"
+		header Access-Control-Allow-Headers "*"
+		header Access-Control-Expose-Headers "ETag"
+		header Access-Control-Max-Age "86400"
+		respond 204
+	}
+
+	header Access-Control-Allow-Origin "*"
+	header Access-Control-Expose-Headers "ETag"
+
+	# Preserve the incoming Host header so AWS SigV4 presigned URLs verify cleanly.
+	reverse_proxy garage:3900
+}
+
+code.mosetta.localhost {
+	tls internal
+
+	@options method OPTIONS
+	handle @options {
+		header Access-Control-Allow-Origin "*"
+		header Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+		header Access-Control-Allow-Headers "Origin, Content-Type, Accept, Range"
+		respond 204
+	}
+
+	@catalog path /modules.json */modules.json
+	header @catalog Cache-Control "no-cache"
+
+	@artifact not path /modules.json */modules.json
+	header @artifact Cache-Control "public, max-age=31536000, immutable"
+
+	header Access-Control-Allow-Origin "*"
+	header Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+
+	reverse_proxy garage:3902 {
+		header_up Host {$S3_BUCKET_CODE:mosetta-code}.web.garage.internal
+	}
+}
+
+cdn.mosetta.localhost {
+	tls internal
+
+	@options method OPTIONS
+	handle @options {
+		header Access-Control-Allow-Origin "*"
+		header Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+		header Access-Control-Allow-Headers "Origin, Content-Type, Accept, Range"
+		respond 204
+	}
+
+	header Access-Control-Allow-Origin "*"
+	header Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+	header Cache-Control "public, max-age=31536000, immutable"
+
+	reverse_proxy garage:3902 {
+		header_up Host {$S3_BUCKET_CDN:mosetta-cdn}.web.garage.internal
+	}
+}

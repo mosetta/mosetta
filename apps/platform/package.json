@@ -12,7 +12,6 @@
   },
   "dependencies": {
     "@mosetta/blog-kit": "workspace:*",
-    "@mosetta/cloudflare": "workspace:*",
     "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",
     "@mosetta/di": "workspace:*",

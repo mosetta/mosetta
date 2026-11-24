@@ -1,0 +1,155 @@
+# Mosetta self-hosted VPS stack (Layer 1 — supabase/edge-runtime + sqld + Garage v2 + Caddy).
+#
+# Quick start:
+#   node packages/vps/scripts/bundle.mjs
+#   node deploy/vps/bootstrap.mjs --init-env
+#   docker compose -f deploy/vps/docker-compose.yml up -d
+#   node deploy/vps/bootstrap.mjs
+#
+# Optional Cloud Forge builder container:
+#   docker compose -f deploy/vps/docker-compose.yml --profile builder up -d
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    environment:
+      PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:?Set PLATFORM_DOMAIN in .env}
+      PROJECTS_DOMAIN: ${PROJECTS_DOMAIN:?Set PROJECTS_DOMAIN in .env}
+      S3_BUCKET_CODE: ${S3_BUCKET_CODE:-mosetta-code}
+      S3_BUCKET_CDN: ${S3_BUCKET_CDN:-mosetta-cdn}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - edge-runtime
+      - garage
+    networks:
+      - mosetta
+
+  edge-runtime:
+    image: public.ecr.aws/supabase/edge-runtime:v1.79.5
+    restart: unless-stopped
+    command:
+      - start
+      - --main-service
+      - /app/main
+      - --port
+      - "9000"
+    env_file:
+      - path: ${MOSETTA_ENV_FILE:-.env}
+        required: false
+    environment:
+      PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:?Set PLATFORM_DOMAIN in .env}
+      PROJECTS_DOMAIN: ${PROJECTS_DOMAIN:?Set PROJECTS_DOMAIN in .env}
+      SQLD_URL: ${SQLD_URL:-http://sqld:8080}
+      SQLD_AUTH_TOKEN: ${SQLD_AUTH_TOKEN:-}
+      S3_INTERNAL_ENDPOINT: ${S3_INTERNAL_ENDPOINT:-http://garage:3900}
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-https://s3.${PLATFORM_DOMAIN}}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_REGION: ${S3_REGION:-auto}
+      S3_BUCKET_PROJECTS: ${S3_BUCKET_PROJECTS:-mosetta-projects}
+      S3_BUCKET_CODE: ${S3_BUCKET_CODE:-mosetta-code}
+      S3_BUCKET_CDN: ${S3_BUCKET_CDN:-mosetta-cdn}
+      CODE_PUBLIC_ORIGIN: ${CODE_PUBLIC_ORIGIN:-https://code.${PLATFORM_DOMAIN}}
+      CDN_PUBLIC_ORIGIN: ${CDN_PUBLIC_ORIGIN:-https://cdn.${PLATFORM_DOMAIN}}
+      SECRETS_KEY: ${SECRETS_KEY:?Set SECRETS_KEY in .env (32-byte base64)}
+      PLATFORM_INTERNAL_SECRET: ${PLATFORM_INTERNAL_SECRET:?Set PLATFORM_INTERNAL_SECRET in .env}
+      IDENTITY_INTERNAL_SECRET: ${IDENTITY_INTERNAL_SECRET:?Set IDENTITY_INTERNAL_SECRET in .env}
+      IDENTITY_SIGNING_KEYS: ${IDENTITY_SIGNING_KEYS:?Set IDENTITY_SIGNING_KEYS in .env (private ES256 JWKS JSON)}
+      IDENTITY_ACTIVE_KID: ${IDENTITY_ACTIVE_KID:-vps-k1}
+      IDENTITY_AUDIENCE: ${IDENTITY_AUDIENCE:-mosetta:vps}
+      PREVIEW_SIGNING_KEY: ${PREVIEW_SIGNING_KEY:?Set PREVIEW_SIGNING_KEY in .env}
+      COOKIE_SIGNING_KEY: ${COOKIE_SIGNING_KEY:?Set COOKIE_SIGNING_KEY in .env}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_IDENTITY_ADAPTER: ${OIDC_IDENTITY_ADAPTER:-none}
+      DEV_IDP_ENABLED: "0"
+      DEV_IDP_ORIGIN: ""
+      BUILDER_URL: ${BUILDER_URL:-http://builder:8080}
+      BUILDER_VERSION: ${BUILDER_VERSION:-0.0.11}
+      EDGE_ISOLATES_DIR: ${EDGE_ISOLATES_DIR:-/tmp/mosetta-isolates}
+      EDGE_MAX_WARM_ISOLATES: ${EDGE_MAX_WARM_ISOLATES:-64}
+      EDGE_CAP_PORT: ${EDGE_CAP_PORT:-9000}
+      CABINET_PROJECT: ${CABINET_PROJECT:-}
+    volumes:
+      - ../../packages/vps/dist/main:/app/main:ro
+    tmpfs:
+      - /tmp/mosetta-isolates:rw,nosuid,nodev,size=512m
+    depends_on:
+      - sqld
+      - garage
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "curl -fsS http://127.0.0.1:9000/__mosetta_vps_health__ || wget -qO- http://127.0.0.1:9000/__mosetta_vps_health__"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - mosetta
+
+  sqld:
+    image: ghcr.io/tursodatabase/libsql-server:latest
+    restart: unless-stopped
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/mosetta.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --admin-listen-addr
+      - 0.0.0.0:8081
+      - --enable-namespaces
+    environment:
+      SQLD_NODE: primary
+      RUST_LOG: ${SQLD_LOG_LEVEL:-info}
+    volumes:
+      - sqld_data:/var/lib/sqld
+    networks:
+      - mosetta
+
+  garage:
+    image: dxflrs/garage:v2.0.0
+    restart: unless-stopped
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:?Set GARAGE_RPC_SECRET in .env (64 hex chars)}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN:?Set GARAGE_ADMIN_TOKEN in .env}
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+      - garage_meta:/var/lib/garage/meta
+      - garage_data:/var/lib/garage/data
+    networks:
+      - mosetta
+
+  builder:
+    profiles:
+      - builder
+    restart: unless-stopped
+    build:
+      context: ../../apps/builder
+      dockerfile: Dockerfile
+    environment:
+      PORT: "8080"
+      BUILDER_VERSION: ${BUILDER_VERSION:-0.0.11}
+    networks:
+      - mosetta
+
+volumes:
+  caddy_data:
+  caddy_config:
+  sqld_data:
+  garage_meta:
+  garage_data:
+
+networks:
+  mosetta:
+    driver: bridge
