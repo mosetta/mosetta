@@ -1,0 +1,23 @@
+{
+  "name": "@mosetta/sqlite-http",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Portable SQLite clients over Hrana HTTP v2 (sqld / libsql-server) and Node.js node:sqlite, implementing ISqlDatabase and IDatabaseRpc with atomic transactions, namespace pools, and idempotent SQL migrations.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./hrana": "./src/hrana.ts",
+    "./node": "./src/nodeSqlite.ts",
+    "./migrations": "./src/migrations.ts"
+  },
+  "devDependencies": {
+    "@types/node": "*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}
