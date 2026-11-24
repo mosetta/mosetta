@@ -5,3 +5,6 @@ export * from './mediaPreviewGrants';
 export * from './mediaResources';
 export * from './mediaController';
 export * from './mediaRuntime';
+export * from './streamDigests';
+export * from './mediaBindings';
+export * from './mediaAuthority';

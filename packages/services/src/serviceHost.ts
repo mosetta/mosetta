@@ -50,6 +50,8 @@ export interface IServiceHostRuntime {
   /** Fresh API binding or private platform reentry. The request already carries the same child. */
   forward(request: Request, content?: IRootSourceAdmission): Promise<Response>;
   resources?(publisher: IProjectRecord, target: IExecutionTarget): Promise<Pick<IRequestExecution, 'store' | 'secrets' | 'database'>>;
+  /** Header name used to forward the host-supplied client IP address (default: `'cf-connecting-ip'`). */
+  readonly clientIpHeader?: string;
 }
 
 interface IServiceDelegator {
@@ -153,7 +155,7 @@ export class ServiceHost {
     return guard.callback(request, { fetch: async (clean) => {
       checkProps(this.props);
       const routed = callerOutboundRequest(clean, { credential: this.props.credential, expiresAtMs: this.props.expiresAtMs,
-        destinations, ...(this.props.clientAddress ? { clientAddress: this.props.clientAddress } : {}) });
+        destinations, ...(this.props.clientAddress ? { clientAddress: this.props.clientAddress } : {}) }, Date.now(), this.runtime.clientIpHeader);
       if (routed instanceof Response) return routed;
       return this.runtime.forward(routed, this.props.content);
     } });
@@ -203,7 +205,12 @@ export function serviceInstallRun(run: TServiceRun, publisherOrigin: string, pub
 
 /** The host's one serviceCall attachment: public technical management or bounded private human handoff. */
 export function serviceCallFor(identity: IHostCallbackIdentity, ctx: IHostContext | undefined,
-  config: { readonly projectId: string; readonly origin: string; readonly services: IServicesHost }): (
+  config: {
+    readonly projectId: string;
+    readonly origin: string;
+    readonly services: IServicesHost;
+    readonly clientIp?: (request: Request) => string | undefined;
+  }): (
   request: Request,
   run: TServiceRun,
   options?: { readonly defaultsBootstrap?: boolean },
@@ -247,7 +254,8 @@ export function serviceCallFor(identity: IHostCallbackIdentity, ctx: IHostContex
     const action = actionOfPath(url.pathname);
     const connection = action ? await services.connections?.get(action.brand) : null;
     if (!connection) return null;
-    const invocation = serviceConsumerOf(identity, ctx, origin, projectId, services.connections!, request.headers.get('cf-connecting-ip') ?? undefined);
+    const ip = config.clientIp ? config.clientIp(request) : (request.headers.get('cf-connecting-ip') ?? undefined);
+    const invocation = serviceConsumerOf(identity, ctx, origin, projectId, services.connections!, ip);
     if (!invocation) return forwardToService(request, connection, { ...host, invocation });
     const caller = await identity.callbackCaller();
     if (!caller) throw new IdentityError('INVALID_PASS');

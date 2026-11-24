@@ -4,7 +4,11 @@ import { escapeIdentityHtml, identityPage } from '../ui/identityPage';
 
 /** Public code entry and Root-owned completion; all consent remains on /authorize. */
 export class IdentityDeviceHttp {
-  constructor(private readonly origin: string, private readonly devices: IdentityDeviceAuthorizations) {}
+  constructor(
+    private readonly origin: string,
+    private readonly devices: IdentityDeviceAuthorizations,
+    private readonly clientIp?: (request: Request) => string | undefined,
+  ) {}
 
   async handle(request: Request): Promise<Response | null> {
     const url = new URL(request.url);
@@ -35,7 +39,7 @@ export class IdentityDeviceHttp {
       const input = await IdentityBodies.form(request, 1024);
       if (Object.keys(input).some((one) => one !== 'user_code')) throw new IdentityError('INVALID_REQUEST');
       return new Response(null, { status: 302, headers: { location: await this.devices.verification(input.user_code,
-        request.headers.get('cf-connecting-ip') ?? 'unknown'), 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
+        (this.clientIp ? this.clientIp(request) : request.headers.get('cf-connecting-ip')) ?? 'unknown'), 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
     } catch (error) {
       const failed = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
       return identityPage('Device connection did not finish', '<p class="lead">Return to the terminal and start a new login.</p>', { status: failed.status });

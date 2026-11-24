@@ -40,8 +40,13 @@ async function boundedPersonalBody(request: Request): Promise<Request | Response
 
 
 /** Runs after actual routing and before any generic project-role or visitor classification. */
-export function personalExecutionOf(identity: IPersonalInvocationIdentity, projectId: string, policies: IRootSourcePolicyPort,
-  ctx: IHostContext | undefined): TPersonalExecution {
+export function personalExecutionOf(
+  identity: IPersonalInvocationIdentity,
+  projectId: string,
+  policies: IRootSourcePolicyPort,
+  ctx: IHostContext | undefined,
+  clientIp?: (request: Request) => string | undefined,
+): TPersonalExecution {
   return async (request, target)=>{
     if (target.endpoint !== null || !actions.has(new URL(request.url).pathname.split('/').pop() ?? '')) return null;
     const bound = await policies.bind(target, 'personal');
@@ -55,7 +60,8 @@ export function personalExecutionOf(identity: IPersonalInvocationIdentity, proje
       await policies.check(bound);
       const props: IRootPersonalInvocationProps = { credential: selected.credential, expiresAtMs: selected.proof.expiresAt * 1000,
         projectId, personId: selected.person.id, sessionId: selected.proof.sessionId, tokenId: selected.proof.tokenId,
-        admission: bound.admission, sourcePolicy: bound, clientAddress: request.headers.get('cf-connecting-ip') };
+        admission: bound.admission, sourcePolicy: bound,
+        clientAddress: clientIp ? clientIp(request) ?? null : request.headers.get('cf-connecting-ip') };
       // Safe metadata is informational; every personal I/O independently checks the real pass.
       inward = ProjectAccess.withContext(withIdentity(request, hostSessionOf(selected), []), { projectId, scopeIds: [] });
       return (create as (options: { props: IRootPersonalInvocationProps }) => IIdentityPrivatePort)({ props });

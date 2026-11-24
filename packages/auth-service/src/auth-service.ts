@@ -76,6 +76,16 @@ export { invitationCommand } from './http/invitationCommands';
 export { IdentityInvitationHttp } from './http/invitationHttp';
 export { AuthInternalHttp } from './http/authInternalHttp';
 export type { IAuthInternalDependencies } from './http/authInternalHttp';
+export {
+  identityAddressListOf,
+  identityBrowserConfigOf,
+  identityConfigOf,
+  identityInternalSecretOf,
+  identityInvitationTtlOf,
+  identitySignInConfigOf,
+  projectAuthorizationOf,
+} from './http/identityConfig';
+export type { IPortableIdentityEnv } from './http/identityConfig';
 export { AuthServiceHttp } from './http/authServiceHttp';
 export type { IAuthServiceHttpDependencies } from './http/authServiceHttp';
 

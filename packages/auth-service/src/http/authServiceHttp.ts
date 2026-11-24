@@ -17,6 +17,7 @@ export interface IAuthServiceHttpDependencies {
   readonly sessions: () => IBrowserSessionStore;
   readonly invitations: (token: string) => SqlProjectInvitations;
   readonly signInConfig: (runtime: IIdentityRuntime) => IIdentitySignInConfig;
+  readonly clientIp?: (request: Request) => string | undefined;
 }
 
 /** Unified portable HTTP server for the Mosetta identity authority (public OAuth/UI + secret-guarded /internal/*). */
@@ -51,7 +52,7 @@ export class AuthServiceHttp {
       if (status) return status;
       const oauth = await runtime.oauth.handle(request);
       if (oauth) return oauth;
-      const device = await new IdentityDeviceHttp(runtime.devices.originOf(), runtime.devices).handle(request);
+      const device = await new IdentityDeviceHttp(runtime.devices.originOf(), runtime.devices, this.deps.clientIp).handle(request);
       if (device) return device;
       if (new URL(request.url).pathname === '/v1/invitations') {
         return await new IdentityInvitationHttp(runtime.devices.originOf(), (token) => this.deps.invitations(token)).handle(request)

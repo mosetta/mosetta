@@ -35,8 +35,13 @@ export async function boundedPlatformBody(request: Request): Promise<Request | R
 export type TPlatformExecution = (request: Request, target: IExecutionTarget) => Promise<IRequestExecution | Response | null>;
 
 /** A trusted cabinet source uses global identity, independently of cabinet project membership. */
-export function platformAttachmentOf(identity: IPersonalInvocationIdentity, actualHostProjectId: string,
-  authority: IRootPlatformAuthorityBinding | undefined, ctx: IHostContext | undefined): TPlatformExecution | undefined {
+export function platformAttachmentOf(
+  identity: IPersonalInvocationIdentity,
+  actualHostProjectId: string,
+  authority: IRootPlatformAuthorityBinding | undefined,
+  ctx: IHostContext | undefined,
+  clientIp?: (request: Request) => string | undefined,
+): TPlatformExecution | undefined {
   if (!authority) return undefined;
   const policies: IRootSourcePolicyPort = {
     bind: async (target, slot) => slot === 'platform' ? IdentityReplies.value(await authority.admit(target)) : null,
@@ -61,7 +66,8 @@ export function platformAttachmentOf(identity: IPersonalInvocationIdentity, actu
       const props: IRootPlatformInvocationProps = { credential: selected.credential,
         expiresAtMs: selected.proof.expiresAt * 1000, projectId: actualHostProjectId,
         personId: selected.person.id, sessionId: selected.proof.sessionId, tokenId: selected.proof.tokenId,
-        admission: bound.admission, sourcePolicy: bound, clientAddress: request.headers.get('cf-connecting-ip') };
+        admission: bound.admission, sourcePolicy: bound,
+        clientAddress: clientIp ? clientIp(request) ?? null : request.headers.get('cf-connecting-ip') };
       inward = ProjectAccess.withContext(withIdentity(request, hostSessionOf(selected), []), { projectId: actualHostProjectId, scopeIds: [] });
       return (create as (options: { props: IRootPlatformInvocationProps }) => IIdentityPrivatePort)({ props });
     });

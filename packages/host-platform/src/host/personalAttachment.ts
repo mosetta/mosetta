@@ -8,7 +8,13 @@ import type { IRootPersonalAuthorityBinding } from '../bridges/personalAuthority
 import type { IRootSourcePolicyPort } from '../bridges/sourcePolicyPort';
 
 /** Pure-host adapter: Root policy and identity calls stay on private installation bindings. */
-export function personalAttachmentOf(identity: IPersonalInvocationIdentity, projectId: string, authority: IRootPersonalAuthorityBinding | undefined, ctx: IHostContext | undefined) {
+export function personalAttachmentOf(
+  identity: IPersonalInvocationIdentity,
+  projectId: string,
+  authority: IRootPersonalAuthorityBinding | undefined,
+  ctx: IHostContext | undefined,
+  clientIp?: (request: Request) => string | undefined,
+) {
   if (!authority) return undefined;
   const policies: IRootSourcePolicyPort = {
     bind: async (target, slot)=>slot === 'personal' ? IdentityReplies.value(await authority.admit(target)) : null,
@@ -21,7 +27,7 @@ export function personalAttachmentOf(identity: IPersonalInvocationIdentity, proj
         ...(source.provider === undefined ? {} : { provider: source.provider }), integrity: source.integrity, sourceUrl: checked.admission.sourceUrl }]);
     },
   };
-  return personalExecutionOf(identity, projectId, policies, ctx);
+  return personalExecutionOf(identity, projectId, policies, ctx, clientIp);
 }
 export function personalAuthorityFetch(request: Request, authority: IRootPersonalAuthorityBinding | undefined, props: IRootPersonalInvocationProps): Promise<Response> {
   if (!authority) throw new IdentityError('IDENTITY_UNAVAILABLE');

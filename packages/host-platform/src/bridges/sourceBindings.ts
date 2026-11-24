@@ -44,8 +44,13 @@ export function admissionForSource(target: IExecutionTarget, policy?: () => Pers
 }
 
 /** Compose after the ordinary host execution. No policy/entrypoint means explicit null bindings. */
-export function sourceBindingsOf(identity: IHostInvocationIdentity, projectId: string, policies: IRootSourcePolicies,
-  ctx: IHostContext | undefined): TRequestExecution {
+export function sourceBindingsOf(
+  identity: IHostInvocationIdentity,
+  projectId: string,
+  policies: IRootSourcePolicies,
+  ctx: IHostContext | undefined,
+  clientIp?: (request: Request) => string | undefined,
+): TRequestExecution {
   return async (request, target) => {
     const bind = async (name: 'PersonalMemory' | 'PlatformControl', policy: (() => PersonalMemoryReleases) | undefined, sessionOnly: boolean) => {
       const create = ctx?.exports?.[name];
@@ -60,7 +65,8 @@ export function sourceBindingsOf(identity: IHostInvocationIdentity, projectId: s
         const current = admissionForSource(target, policy);
         if (!current || current.mode !== admission.mode) throw new IdentityError('FORBIDDEN');
         const props: IRootSourceInvocationProps = { credential: selected.credential, expiresAtMs: selected.proof.expiresAt * 1000,
-          projectId, personId: selected.person.id, sessionId: selected.proof.sessionId, tokenId: selected.proof.tokenId, admission: current, clientAddress: request.headers.get('cf-connecting-ip') };
+          projectId, personId: selected.person.id, sessionId: selected.proof.sessionId, tokenId: selected.proof.tokenId, admission: current,
+          clientAddress: clientIp ? clientIp(request) ?? null : request.headers.get('cf-connecting-ip') };
         return (create as (options: { props: IRootSourceInvocationProps }) => ICallerFetch)({ props });
       });
     };

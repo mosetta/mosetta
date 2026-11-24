@@ -84,4 +84,31 @@ export {
 export type { IApiHost, IPublishTarget } from './platform/apiHost';
 export { defaultFastModelOf, logTelemetry, safeErrorOf } from './platform/telemetry';
 export type { ISafeErrorDetails } from './platform/telemetry';
-export type { IBuildCoordinator, IBuilderJob } from './platform/buildCoordinator';
+export {
+  BUILDER_VERSION_HEADER,
+  HttpBuildCoordinator,
+  runBuildRequest,
+} from './platform/buildCoordinator';
+export type {
+  IBuildCoordinator,
+  IBuilderJob,
+  IHttpBuildCoordinatorOptions,
+} from './platform/buildCoordinator';
+export {
+  RegistrySchemaNotReady,
+  applyRegistrySchema,
+  isolateSchemaCacheFor,
+  sqlDatabaseRpc,
+  withSchemaReady,
+} from './platform/registryDatabase';
+export type { IIsolateSchemaCache } from './platform/registryDatabase';
+export {
+  asNativeObjectStore,
+  objectStoreFetch,
+  privateBucketTargetOf,
+} from './platform/objectStoreFetch';
+export type {
+  IObjectStore,
+  IObjectStoreListResult,
+  IObjectStoreObject,
+} from './platform/objectStoreFetch';

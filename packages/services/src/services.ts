@@ -5,3 +5,4 @@ export * from './serviceSecretsIo';
 export * from './serviceTechnicalIo';
 export * from './serviceManagementIo';
 export * from './serviceHost';
+export * from './platformServices';

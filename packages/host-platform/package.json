@@ -20,7 +20,8 @@
     "./authorities": "./src/authorities.ts",
     "./platform": "./src/platform.ts",
     "./ai": "./src/ai.ts",
-    "./orchestrators": "./src/orchestrators.ts"
+    "./orchestrators": "./src/orchestrators.ts",
+    "./wiring": "./src/wiring.ts"
   },
   "dependencies": {
     "@mosetta/browser-forge": "workspace:*",

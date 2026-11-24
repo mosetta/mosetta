@@ -27,7 +27,7 @@ export interface ICallerOutboundProps {
 const stripped = [IDENTITY_HEADER, SERVICE_CALL_HEADER, SITE_HEADER, BLOCK_GIVEN_HEADER, BLOCK_HEADER,
   BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, PUBLISH_TARGET_HEADER,
   'x-mosetta-project-access', 'x-mosetta-vouched', 'x-mosetta-service-site', 'x-mosetta-service-person',
-  'x-mosetta-service-block', 'x-mosetta-service-code', 'cf-connecting-ip'];
+  'x-mosetta-service-block', 'x-mosetta-service-code', 'cf-connecting-ip', 'x-forwarded-for', 'x-real-ip'];
 const methods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 
 function validate(props: ICallerOutboundProps): void {
@@ -57,7 +57,12 @@ function validate(props: ICallerOutboundProps): void {
 }
 
 /** Used only inside a trusted entrypoint, before its private installation transport runs. */
-export function callerOutboundRequest(request: Request, props: ICallerOutboundProps, now = Date.now()): Request | Response {
+export function callerOutboundRequest(
+  request: Request,
+  props: ICallerOutboundProps,
+  now = Date.now(),
+  clientIpHeader = 'cf-connecting-ip',
+): Request | Response {
   validate(props);
   if (!Number.isSafeInteger(now) || now < 0) throw new IdentityError('INVALID_CONFIG');
   if (props.expiresAtMs !== null && props.expiresAtMs <= now) throw new IdentityError('INVALID_PASS');
@@ -70,8 +75,9 @@ export function callerOutboundRequest(request: Request, props: ICallerOutboundPr
   }
   const headers = new Headers(request.headers);
   for (const name of stripped) headers.delete(name);
+  headers.delete(clientIpHeader);
   if (props.credential !== null) headers.set('authorization', 'Bearer ' + props.credential);
-  if (props.clientAddress) headers.set('cf-connecting-ip', props.clientAddress);
+  if (props.clientAddress) headers.set(clientIpHeader, props.clientAddress);
   return new Request(request, { headers, redirect: 'manual' });
 }
 

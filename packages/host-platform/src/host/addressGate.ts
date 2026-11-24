@@ -88,7 +88,11 @@ const closed = (status: number, body: string) => new Response(body, { status, he
  * The answer for a request this installation does not serve — null lets it through. No list → open.
  * A list the installation cannot read closes everything: a mistake must not open a test site.
  */
-export function closedTo(request: Request, raw: string | undefined): Response | null {
+export function closedTo(
+  request: Request,
+  raw: string | undefined,
+  clientIp?: (request: Request) => string | undefined,
+): Response | null {
   let list: readonly IRange[] | null;
   try {
     list = parseAllowList(raw);
@@ -96,6 +100,6 @@ export function closedTo(request: Request, raw: string | undefined): Response | 
     return closed(500, `mosetta: ${(e as Error).message}`);
   }
   if (!list) return null;
-  const ip = request.headers.get('cf-connecting-ip') ?? '';
+  const ip = (clientIp ? clientIp(request) : request.headers.get('cf-connecting-ip')) ?? '';
   return addressAllowed(ip, list) ? null : closed(403, 'This installation is closed to your address.');
 }
