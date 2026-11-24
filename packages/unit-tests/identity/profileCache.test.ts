@@ -6,10 +6,10 @@ import type { IIdentityProfile } from '../../identity/src/identity';
 import { MemoryRegistry } from '../../tenancy/src/tenancy';
 import { SITE_PERMISSIONS } from '../../content/src/permissionCatalogue';
 import { RolePolicy } from '../../server-action/src/access/access';
-import { IdentityReplies } from '../../cloudflare/src/identity/transport';
-import type { IIdentityServiceBinding } from '../../cloudflare/src/identity/transport';
-import { identityConsumerOf } from '../../cloudflare/src/identity/consumer';
-import { IdentityApiAccess } from '../../cloudflare/src/identity/apiAccess';
+import { IdentityReplies } from '../../auth-service/src/consumerEntry';
+import type { IIdentityServiceBinding } from '../../auth-service/src/consumerEntry';
+import { identityConsumerOf } from '../../auth-service/src/consumerEntry';
+import { IdentityApiAccess } from '../../auth-service/src/consumerEntry';
 
 let keys: AccessKeyRepository;
 const policy = new AccessPassPolicy({ issuer: 'https://root.test', audience: 'mosetta:profile-cache' });

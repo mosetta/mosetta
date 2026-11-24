@@ -590,7 +590,7 @@ const SERVICE_GRANT_RE = /^(?:@(?:previews|media|code|repositories)|[a-z][a-z0-9
 /** an action of the palette named for a workbench: `<tile>.<action>` */
 const WORKBENCH_ACTION_RE = /^[a-z][A-Za-z0-9]{0,63}\.[A-Za-z][A-Za-z0-9_]{0,63}$/;
 /** the parts a palette may play in a workbench (@mosetta/content/workbench) */
-const WORKBENCH_ROLES = ['assistant', 'transcribe', 'tools', 'icon'];
+const WORKBENCH_ROLES = ['assistant', 'transcribe', 'translate', 'tools', 'icon'];
 
 /**
  * A distribution's offer of itself as a service (mosetta.json `service: { grant: [...] }`): what it

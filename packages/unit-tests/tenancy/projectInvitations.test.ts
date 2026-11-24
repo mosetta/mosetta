@@ -21,7 +21,7 @@ import { identityRuntimeOf } from '../../cloudflare/src/identity/runtime';
 import { invitationRuntimeOf } from '../../cloudflare/src/identity/invitationRuntime';
 import type { IIdentityEnv } from '../../cloudflare/src/identity/identityConfig';
 import authWorker from '../../cloudflare/src/authWorker';
-import { IdentityInvitationHttp } from '../../cloudflare/src/identity/invitationHttp';
+import { IdentityInvitationHttp } from '../../auth-service/src/auth-service';
 import { d1Like } from './sqlite';
 
 const dbs: DatabaseSync[] = [];

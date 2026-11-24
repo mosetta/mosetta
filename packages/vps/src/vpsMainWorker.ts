@@ -28,6 +28,7 @@ import type { IRootSourceAdmission, IRootSourcePolicyPort } from '@mosetta/host-
 import { closedTo, platformAuthorityFetch } from '@mosetta/host-platform/host';
 import type { IRateLimiter } from '@mosetta/host-platform/host';
 import type { IHttpFetcher } from '@mosetta/host-platform/internal';
+import { portableStartServices } from '@mosetta/host-platform/orchestrators';
 import { projectPermissions } from '@mosetta/host-platform/permissions';
 import { HttpBuildCoordinator, providersFor } from '@mosetta/host-platform/platform';
 import {
@@ -190,6 +191,10 @@ export interface IVpsEnv {
   readonly NPM_REGISTRY?: string;
   readonly GITHUB_APP_ID?: string;
   readonly GITHUB_APP_PRIVATE_KEY?: string;
+  readonly SCREENSHOT_SERVICE_URL?: string;
+  readonly SCREENSHOT_SERVICE_TOKEN?: string;
+  readonly CLOUDFLARE_API_TOKEN?: string;
+  readonly CLOUDFLARE_ACCOUNT_ID?: string;
   readonly PUBLIC_SCHEME?: 'http' | 'https';
   readonly ALLOW_INSECURE_ENDPOINTS?: string;
   readonly PORT?: string;
@@ -973,6 +978,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
     ),
     assertPublishedMedia: (database, projectId, document) => assertPublishedMedia(database, projectId, document),
     internalMigrations: [...SERVICE_IO_INTERNAL_MIGRATIONS, ...SERVICE_TECHNICAL_INTERNAL_MIGRATIONS],
+    startServices: portableStartServices,
   });
 
   const resourceReadConfigOf = () => portablePlatformResourceReadConfig(platformAuthorityCtx(platformConfigOf()));
@@ -1140,6 +1146,10 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
     IDENTITY_ISSUER: authOrigin || undefined,
     IDENTITY_INTERNAL_SECRET: internalSecret,
     ALLOWED_IPS: env.ALLOWED_IPS,
+    SCREENSHOT_SERVICE_URL: env.SCREENSHOT_SERVICE_URL?.trim() || undefined,
+    SCREENSHOT_SERVICE_TOKEN: env.SCREENSHOT_SERVICE_TOKEN?.trim() || undefined,
+    CLOUDFLARE_API_TOKEN: env.CLOUDFLARE_API_TOKEN?.trim() || undefined,
+    CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID?.trim() || undefined,
     LOADER: loader,
   });
 

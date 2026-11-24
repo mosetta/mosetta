@@ -12,6 +12,11 @@ import { ConnectorHandle } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import { SqlRegistry, SqlResourceReconciler, SqlRootSourcePolicies } from '@mosetta/tenancy';
 import type { IMembership, IProjectRecord, IProjectRegistry, ISqlDatabase, IUserRef } from '@mosetta/tenancy';
+import {
+  browserBindingPhotographer,
+  cloudflareBrowserPhotographer,
+  httpBrowserPhotographer,
+} from '@mosetta/web-scout';
 import type { IBrowserBinding, IPagePhotographer } from '@mosetta/web-scout';
 import { apiCodeIoPort, apiEnsurePalette } from '../authorities/apiCodeIo';
 import type { IApiCodeIoConfig } from '../authorities/apiCodeIo';
@@ -63,6 +68,10 @@ export interface IPortableApiEnv extends IPortableProjectEnv {
   /** Optional internal base URL for PLATFORM calls (default: `https://platform.internal`). */
   readonly PLATFORM_ORIGIN?: string;
   readonly BROWSER?: IBrowserBinding;
+  readonly SCREENSHOT_SERVICE_URL?: string;
+  readonly SCREENSHOT_SERVICE_TOKEN?: string;
+  readonly CLOUDFLARE_API_TOKEN?: string;
+  readonly CLOUDFLARE_ACCOUNT_ID?: string;
   readonly BUILDER_VERSION?: string;
   readonly NPM_REGISTRY?: string;
   readonly OPERATOR_PERMISSION?: string;
@@ -74,7 +83,31 @@ export interface IPortableSitesConfig {
   readonly platformCode: string;
   readonly registry: IProjectRegistry;
   readonly platform: IServiceBinding | null;
-  readonly browser: IBrowserBinding | null;
+  readonly browser: IPagePhotographer | IBrowserBinding | null;
+}
+
+/** Resolves a provider-neutral screenshot photographer for API MCP tools from portable env settings. */
+export function apiPhotographerOf(env: IPortableApiEnv, fetchImpl?: typeof fetch): IPagePhotographer | null {
+  const endpoint = env.SCREENSHOT_SERVICE_URL?.trim();
+  if (endpoint) {
+    const token = env.SCREENSHOT_SERVICE_TOKEN?.trim() || undefined;
+    return httpBrowserPhotographer({
+      endpoint,
+      ...(token ? { token } : {}),
+      ...(fetchImpl ? { fetchImpl } : {}),
+    });
+  }
+  const cfToken = env.CLOUDFLARE_API_TOKEN?.trim();
+  const cfAccountId = env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  if (cfToken && cfAccountId) {
+    return cloudflareBrowserPhotographer({
+      accountId: cfAccountId,
+      token: cfToken,
+      ...(fetchImpl ? { fetchImpl } : {}),
+    });
+  }
+  if (env.BROWSER) return browserBindingPhotographer(env.BROWSER);
+  return null;
 }
 
 /** Portable builder port used by API builds (Cloudflare Builder DO or HttpBuildCoordinator). */
@@ -175,7 +208,7 @@ export function portableApiConfigOf(env: IPortableApiEnv, ports: IApiPorts): IPo
   const projectsDomain = (env.PROJECTS_DOMAIN ?? '').trim().toLowerCase();
   const platformCode = (env.PLATFORM_CODE ?? '').trim();
   const sites: IPortableSitesConfig | null = projectsDomain && platformCode && projectRegistry
-    ? { projectsDomain, platformCode, registry: projectRegistry, platform: env.PLATFORM ?? null, browser: env.BROWSER ?? null }
+    ? { projectsDomain, platformCode, registry: projectRegistry, platform: env.PLATFORM ?? null, browser: apiPhotographerOf(env) }
     : null;
   return {
     project,

@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { MemoryGithubInstallations, MemoryRegistry } from '../../tenancy/src/tenancy';
 import type { IProjectRecord } from '../../tenancy/src/tenancy';
-import type { IContentStore, IProvisioning } from '../../cloudflare/src/provisioning';
+import type { IContentStore, IProvisioning } from '../../host-platform/src/platform';
 import { moveIn, RESOURCES_SEED_KEY } from '../../../apps/cabinet/tiles/start/moveInLogic';
 import type { IIconBrief } from '../../../apps/cabinet/tiles/start/moveInLogic';
 

@@ -11,7 +11,7 @@ import type { ICaller, ISiteOfCall } from '../../server-action/src/core/core';
 import { __createSyntheticServerActionToken, DATABASE_TOKEN, REQUEST_TOKEN, SITE_TOKEN } from '../../server-action/src/server/server';
 import { ProjectAccess } from '../../server-action/src/access/access';
 import { MemoryRegistry } from '../../tenancy/src/tenancy';
-import { handleScopes } from '../../cloudflare/src/scopes';
+import { handleScopes } from '../../host-platform/src/host-platform';
 import { SITE_PERMISSIONS } from '../../content/src/permissionCatalogue';
 import { CONTENT_TOOLS } from '../../editor/tiles/content/contentTools';
 import { CATALOG_TOKEN, CatalogService } from '../../editor/tiles/content/contentBase';

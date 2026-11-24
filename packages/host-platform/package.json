@@ -21,6 +21,7 @@
     "./platform": "./src/platform.ts",
     "./ai": "./src/ai.ts",
     "./orchestrators": "./src/orchestrators.ts",
+    "./host-wiring": "./src/wiring/hostWiring.ts",
     "./wiring": "./src/wiring.ts"
   },
   "dependencies": {

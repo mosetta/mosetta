@@ -18,12 +18,15 @@ export {
   browserOverRest,
   cloudflareBrowserPhotographer,
   firstScreen,
+  httpBrowserPhotographer,
   jpegSize,
   photograph,
+  photographerOfSettings,
 } from './screenshots/screenshots';
 export type {
   IBrowserBinding,
   ICloudflareBrowserRest,
+  IHttpBrowserOptions,
   IPagePhotographer,
   IScreenshotClip,
   IScreenshotRequest,

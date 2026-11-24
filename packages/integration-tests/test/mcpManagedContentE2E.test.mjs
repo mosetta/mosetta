@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDev } from '../../cli/src/dev.mjs';
-import { contentTools, latestEditorContent } from '../../cloudflare/src/mcpTools';
+import { contentTools, latestEditorContent } from '../../mcp/src/mcp';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { devEditorSession } from './harness/devEditorSession.mjs';
 import { freePort } from './harness/freePort.mjs';

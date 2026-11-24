@@ -289,13 +289,11 @@
     {
       "files": [
         "packages/cloudflare/src/hostConfig.ts",
-        "packages/cloudflare/src/workersAi.ts",
         "packages/cloudflare/src/projectConfig.ts",
         "packages/cloudflare/src/platformConfig.ts",
         "packages/cloudflare/src/apiConfig.ts",
         "packages/cloudflare/src/registryDatabase.ts",
-        "packages/cloudflare/src/identity/identityConfig.ts",
-        "packages/cloudflare/src/identity/consumerConfig.ts"
+        "packages/cloudflare/src/identity/identityConfig.ts"
       ],
       "rules": {
         "mosetta/no-worker-env": "off"

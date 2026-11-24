@@ -105,9 +105,47 @@ interface IWork {
   readonly role?: string;
 }
 
-async function translateBatch(from: string, to: string, work: readonly IWork[], context: ITranslateContext): Promise<string[]> {
+const SERVICES_PATH = '/__mosetta__/services';
+const BRAND_RE = /^[a-z][a-z0-9-]*$/;
+const VERSION_RE = /^\d+\.\d+\.\d+$/;
+const ACTION_RE = /^([a-z][A-Za-z0-9]*)\.([A-Za-z][A-Za-z0-9_]*)$/;
+
+interface IServiceWithWorkbench {
+  readonly brand?: unknown;
+  readonly version?: unknown;
+  readonly workbench?: { readonly translate?: unknown };
+}
+
+async function resolveTranslateRoute(): Promise<string> {
+  try {
+    const res = await fetch(SERVICES_PATH, { credentials: 'same-origin', headers: { accept: 'application/json' } });
+    if (res.ok) {
+      const body = (await res.json().catch(() => null)) as { services?: unknown } | null;
+      const services = Array.isArray(body?.services) ? (body.services as readonly IServiceWithWorkbench[]) : [];
+      for (const service of services) {
+        const brand = typeof service?.brand === 'string' ? service.brand : '';
+        const version = typeof service?.version === 'string' ? service.version : '';
+        const action = typeof service?.workbench?.translate === 'string' ? ACTION_RE.exec(service.workbench.translate) : null;
+        if (action && BRAND_RE.test(brand) && VERSION_RE.test(version)) {
+          return `/api/server-action/_ns_${brand}_t_server_n_${action[1]}_v_${version.replaceAll('.', '_')}/${action[2]}`;
+        }
+      }
+    }
+  } catch {
+    // Fall back to the host's local dev translator endpoint when no service palette is connected.
+  }
+  return TRANSLATE_PATH;
+}
+
+async function translateBatch(
+  route: string,
+  from: string,
+  to: string,
+  work: readonly IWork[],
+  context: ITranslateContext,
+): Promise<string[]> {
   const items: ITranslateItem[] = work.map(({ text, role }, i) => ({ id: String(i), text, ...(role ? { role } : {}) }));
-  const res = await fetch(TRANSLATE_PATH, {
+  const res = await fetch(route, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
@@ -261,10 +299,11 @@ function I18nForm() {
         for (let at = 0; at < work.length; at += BATCH) jobs.push({ lang, batch: work.slice(at, at + BATCH) });
       }
       let finished = 0;
+      const route = jobs.length ? await resolveTranslateRoute() : TRANSLATE_PATH;
       setProgress({ done: 0, of: jobs.length });
       const failures = await pooled(jobs, AT_ONCE, async ({ lang, batch }) => {
         try {
-          const texts = await translateBatch(settings.defaultLanguage, lang, batch, context);
+          const texts = await translateBatch(route, settings.defaultLanguage, lang, batch, context);
           batch.forEach(({ target }, i) => {
             if (!texts[i].trim()) return;
             if ('key' in target) filled[target.key] = { ...filled[target.key], [lang]: texts[i] };

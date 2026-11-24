@@ -40,7 +40,7 @@ describe('scope screens with the project registry', () => {
         export { act, createElement } from 'react';
         export { windowEvents } from '@mosetta/runtime/dom';
         export { MemoryRegistry, ProjectScopeRegistry } from '${source}/tenancy/src/tenancy.ts';
-        export { handleScopes } from '${source}/cloudflare/src/scopes.ts';
+        export { handleScopes } from '${source}/host-platform/src/host-platform.ts';
         export { SITE_PERMISSIONS } from '${source}/content/src/permissionCatalogue.ts';
         export { DiContainer } from '${source}/di/src/di.ts';
       `, resolveDir: here, loader: 'tsx' }, bundle: true, write: false, format: 'esm', platform: 'node', target: 'es2022',

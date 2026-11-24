@@ -6,7 +6,7 @@ import { AccessKeyRepository, AccessPassPolicy, AccessPassVerifier, CurrentIdent
   MemoryIdentityAuthorizationRequests, MemoryIdentityCodes, MemoryIdentityDevices, MemoryIdentityOAuthClients, MemoryIdentitySessions } from '../../identity/src/identity';
 import { REGISTRY_MIGRATIONS, SqlIdentityAuthorizationRequests, SqlIdentityCodes, SqlIdentityDevices, SqlIdentityOAuthClients,
   SqlIdentitySessions, SqlRegistry } from '../../tenancy/src/tenancy';
-import { IdentityDeviceHttp } from '../../cloudflare/src/identity/deviceHttp';
+import { IdentityDeviceHttp } from '../../auth-service/src/auth-service';
 import { d1Like } from '../tenancy/sqlite';
 
 export async function deviceFixture(sql = false, origin = 'https://root.test') {

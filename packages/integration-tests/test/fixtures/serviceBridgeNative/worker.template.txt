@@ -2,12 +2,12 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import { AccessKeyRepository, AccessPassPolicy, AccessPassVerifier, CurrentIdentity, CurrentProjectAccess, IdentityDelegation,
   IdentityError, IdentityService, IdentitySessionManager, MemoryIdentitySessions } from '../../identity/src/identity';
 import { SITE_PERMISSIONS } from '../../content/src/permissionCatalogue';
-import { IdentityReplies } from '../../cloudflare/src/identity/transport';
-import { identityConsumerOf } from '../../cloudflare/src/identity/consumer';
-import { serviceCallbackFetch, serviceInvocationFetch, serviceConsumerOf } from '../../cloudflare/src/identity/serviceHost';
+import { IdentityReplies } from '../../auth-service/src/consumerEntry';
+import { identityConsumerOf } from '../../auth-service/src/consumerEntry';
+import { serviceCallbackFetch, serviceInvocationFetch, serviceConsumerOf } from '../../services/src/services';
 import { AccessPolicy } from '../../server-action/src/access/access';
 import { fullServerTileId, IDENTITY_HEADER, SITE_HEADER } from '../../server-action/src/core/core';
-import { CODE_GRANT } from '../../cloudflare/src/services';
+import { CODE_GRANT } from '../../services/src/protocolEntry';
 import { LineRunner } from '../../server/src/factory/lineRunner';
 import { SiteKnowledge } from '../../server/src/factory/siteKnowledge';
 import { StoreResolver } from '../../server/src/factory/shared';

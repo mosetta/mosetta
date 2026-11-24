@@ -1,8 +1,8 @@
 import { IdentityError } from '@mosetta/identity';
-import { providerOf, RECORDING_MAX } from '@mosetta/models';
+import { providerOf, RECORDING_MAX, transcriberOfSettings } from '@mosetta/models';
 import type { ITranscriber } from '@mosetta/models';
 import type { IPlatformStartSchemas, TPlatformStartCommand, TPlatformStartInput } from '@mosetta/server-action/server';
-import { firstScreen, scoutSite, siteAddress } from '@mosetta/web-scout';
+import { firstScreen, photographerOfSettings, scoutSite, siteAddress } from '@mosetta/web-scout';
 import type { IPagePhotographer, IScoutFacts } from '@mosetta/web-scout';
 import type { PlatformActor } from '../authorities/platform/platformActor';
 import { nextQuestion, readWish } from '../platform/interview';
@@ -16,6 +16,20 @@ export interface IPlatformStartServices {
   readonly photographer?: (setting: (name: string) => Promise<string | null>, transport: typeof fetch) => Promise<IPagePhotographer>;
   readonly transcriber?: (setting: (name: string) => Promise<string | null>, transport: typeof fetch) => Promise<ITranscriber>;
 }
+
+/** Provider-neutral default onboarding services resolved from cabinet start settings. */
+export const portableStartServices: IPlatformStartServices = {
+  photographer: async (setting, transport) => {
+    const resolved = await photographerOfSettings(setting, transport);
+    if (!resolved) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    return resolved;
+  },
+  transcriber: async (setting, transport) => {
+    const resolved = await transcriberOfSettings(setting, transport);
+    if (!resolved) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    return resolved;
+  },
+};
 
 const words = (value: string | null | undefined, max: number): string | null => typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null;
 const base64 = (bytes: ArrayBuffer): string => {
@@ -32,7 +46,7 @@ export class PlatformStart {
 
   constructor(private readonly actor: PlatformActor, private readonly schemas: IPlatformStartSchemas,
     private readonly setting: (name: string) => Promise<string | null>, transport: typeof fetch = fetch,
-    private readonly services: IPlatformStartServices = {}) {
+    private readonly services: IPlatformStartServices = portableStartServices) {
     // Providers call this only after their asynchronous signing/preparation has finished.
     this.#fetch = (input, init) => this.actor.io(() => transport(input, init), true);
     this.#setting = (name) => this.actor.io(() => this.setting(name), true);

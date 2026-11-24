@@ -37,6 +37,12 @@ export interface ICloudflareBrowserRest {
   readonly fetchImpl?: typeof fetch;
 }
 
+export interface IHttpBrowserOptions {
+  readonly endpoint: string;
+  readonly token?: string;
+  readonly fetchImpl?: typeof fetch;
+}
+
 export type TDevice = 'desktop' | 'mobile';
 
 interface IScreen {
@@ -104,34 +110,42 @@ export function jpegSize(bytes: ArrayBuffer): { width: number; height: number } 
   return null;
 }
 
+function buildScreenshotPayload(request: IScreenshotRequest): Record<string, unknown> {
+  const screenshotOptions: Record<string, unknown> = { type: 'jpeg', quality: request.quality };
+  if (request.fullPage !== undefined) screenshotOptions.fullPage = request.fullPage;
+  if (request.captureBeyondViewport !== undefined) screenshotOptions.captureBeyondViewport = request.captureBeyondViewport;
+  if (request.clip !== undefined) screenshotOptions.clip = request.clip;
+  return {
+    url: request.url,
+    viewport: { ...request.viewport },
+    gotoOptions: { waitUntil: 'networkidle2', timeout: request.loadMs },
+    // a page still busy when the time is up is photographed as it stands — without this the
+    // browser answers with a timeout and no picture
+    bestAttempt: true,
+    screenshotOptions,
+  };
+}
+
+async function readScreenshotResponse(res: Response, url: string): Promise<ArrayBuffer> {
+  const type = res.headers.get('content-type') ?? '';
+  if (!res.ok || !type.startsWith('image/')) {
+    const said = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
+    throw new ScreenshotError(`the browser could not photograph ${url}: ${res.status}${said ? ` ${said}` : ''}`);
+  }
+  return res.arrayBuffer();
+}
+
 /** Adapt an `IBrowserBinding` (e.g. Cloudflare Browser Rendering) to the provider-neutral `IPagePhotographer` port. */
 export function browserBindingPhotographer(browser: IBrowserBinding): IPagePhotographer {
   return {
     captureJpeg: async (request) => {
-      const screenshotOptions: Record<string, unknown> = { type: 'jpeg', quality: request.quality };
-      if (request.fullPage !== undefined) screenshotOptions.fullPage = request.fullPage;
-      if (request.captureBeyondViewport !== undefined) screenshotOptions.captureBeyondViewport = request.captureBeyondViewport;
-      if (request.clip !== undefined) screenshotOptions.clip = request.clip;
       let res: Response;
       try {
-        res = await browser.quickAction('screenshot', {
-          url: request.url,
-          viewport: { ...request.viewport },
-          gotoOptions: { waitUntil: 'networkidle2', timeout: request.loadMs },
-          // a page still busy when the time is up is photographed as it stands — without this the
-          // browser answers with a timeout and no picture
-          bestAttempt: true,
-          screenshotOptions,
-        });
+        res = await browser.quickAction('screenshot', buildScreenshotPayload(request));
       } catch (e) {
         throw new ScreenshotError(`the browser could not open ${request.url}: ${(e as Error).message}`);
       }
-      const type = res.headers.get('content-type') ?? '';
-      if (!res.ok || !type.startsWith('image/')) {
-        const said = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
-        throw new ScreenshotError(`the browser could not photograph ${request.url}: ${res.status}${said ? ` ${said}` : ''}`);
-      }
-      return res.arrayBuffer();
+      return readScreenshotResponse(res, request.url);
     },
   };
 }
@@ -151,6 +165,71 @@ export function browserOverRest(rest: ICloudflareBrowserRest): IBrowserBinding {
 /** Optional pure-fetch Cloudflare Browser Rendering photographer implementing `IPagePhotographer`. */
 export function cloudflareBrowserPhotographer(rest: ICloudflareBrowserRest): IPagePhotographer {
   return browserBindingPhotographer(browserOverRest(rest));
+}
+
+/**
+ * Pure-fetch HTTP screenshot photographer compatible with Browserless `/screenshot` and
+ * lightweight Playwright HTTP sidecars.
+ */
+export function httpBrowserPhotographer(options: IHttpBrowserOptions): IPagePhotographer {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  return {
+    captureJpeg: async (request) => {
+      const headers: Record<string, string> = { 'content-type': 'application/json' };
+      if (options.token) headers.authorization = `Bearer ${options.token}`;
+      let res: Response;
+      try {
+        res = await fetchImpl(options.endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(buildScreenshotPayload(request)),
+        });
+      } catch (e) {
+        throw new ScreenshotError(`the browser could not open ${request.url}: ${(e as Error).message}`);
+      }
+      return readScreenshotResponse(res, request.url);
+    },
+  };
+}
+
+async function readSetting(setting: (name: string) => Promise<string | null>, name: string): Promise<string | null> {
+  const value = (await setting(name))?.trim();
+  return value ? value : null;
+}
+
+/**
+ * Resolve an `IPagePhotographer` from settings in deterministic priority order:
+ * 1. `SCREENSHOT_SERVICE_URL` (+ optional `SCREENSHOT_SERVICE_TOKEN`)
+ * 2. `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`
+ * 3. `null` when no screenshot provider is configured.
+ */
+export async function photographerOfSettings(
+  setting: (name: string) => Promise<string | null>,
+  fetchImpl?: typeof fetch,
+): Promise<IPagePhotographer | null> {
+  const endpoint = await readSetting(setting, 'SCREENSHOT_SERVICE_URL');
+  if (endpoint) {
+    const token = await readSetting(setting, 'SCREENSHOT_SERVICE_TOKEN');
+    return httpBrowserPhotographer({
+      endpoint,
+      ...(token ? { token } : {}),
+      ...(fetchImpl ? { fetchImpl } : {}),
+    });
+  }
+
+  const [cfToken, cfAccountId] = await Promise.all([
+    readSetting(setting, 'CLOUDFLARE_API_TOKEN'),
+    readSetting(setting, 'CLOUDFLARE_ACCOUNT_ID'),
+  ]);
+  if (cfToken && cfAccountId) {
+    return cloudflareBrowserPhotographer({
+      accountId: cfAccountId,
+      token: cfToken,
+      ...(fetchImpl ? { fetchImpl } : {}),
+    });
+  }
+
+  return null;
 }
 
 function asPhotographer(target: IPagePhotographer | IBrowserBinding): IPagePhotographer {

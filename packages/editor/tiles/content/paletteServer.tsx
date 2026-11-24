@@ -236,6 +236,7 @@ const DOORS: Record<string, { readonly title: string; readonly about: string }> 
 const ROLE_WORDS: Record<TWorkbenchRole, string> = {
   assistant: 'The workbench\'s assistant: the chat and the assistant\'s room talk to it',
   transcribe: 'Dictation: what you say into the workbench\'s fields is written out by it',
+  translate: 'Translation: missing languages in a page\'s i18n block are translated by it',
   tools: 'Tools for assistants: a program you let into the site (its connector) works with the palette\'s own tools too',
   icon: 'The site\'s icon: it draws one from the site\'s name and notes when you ask',
 };
@@ -244,6 +245,7 @@ const ROLE_WORDS: Record<TWorkbenchRole, string> = {
 const ROLE_CHIPS: Record<TWorkbenchRole, string> = {
   assistant: 'The workbench\'s assistant',
   transcribe: 'Dictation',
+  translate: 'Translation',
   tools: 'Tools for assistants',
   icon: 'Draws the icon',
 };

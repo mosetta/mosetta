@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { authorityFixture } from '../cloudflare/contentExecutorFixture';
-import { RootContentExecutor } from '../../cloudflare/src/content/contentExecutor';
-import type { TContentPhysicalGate } from '../../cloudflare/src/content/contentExecutor';
-import { RootContentController } from '../../cloudflare/src/content/contentController';
-import { FixedCredentialResourceAuthority } from '../../cloudflare/src/identity/resourceAuthority';
-import { FixedCredentialStoreReadAuthority, ResourceStoreCapability } from '../../cloudflare/src/identity/resourceStore';
+import { RootContentExecutor } from '../../host-platform/src/authorities';
+import type { TContentPhysicalGate } from '../../host-platform/src/authorities';
+import { RootContentController } from '../../host-platform/src/authorities';
+import { FixedCredentialResourceAuthority } from '../../host-platform/src/authorities';
+import { FixedCredentialStoreReadAuthority, ResourceStoreCapability } from '../../host-platform/src/authorities';
 import { SqlContentManifest } from '../../tenancy/src/resources/sqlContentManifest';
 import { SqlResourceReadGuard } from '../../tenancy/src/resources/sqlReadGuard';
 import { SqlResourceOwnership } from '../../tenancy/src/resources/sqlOwnership';

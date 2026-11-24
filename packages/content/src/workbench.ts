@@ -11,6 +11,8 @@ export const WORKBENCH_ROLES = [
   'assistant',
   /** dictation written out: the recording (base64) in, `{text, language}` out */
   'transcribe',
+  /** page strings translated into another language: `ITranslateRequest` in, `ITranslateResponse` out */
+  'translate',
   /**
    * the palette's own tools for the site's connector (MCP): nothing asked — `{instructions?, tools}`;
    * `{call: {name, args}}` — `{result}`, the tool's answer as MCP carries it (words, pictures)

@@ -29,7 +29,7 @@ describe('people and role pages with current project authority', () => {
         export { act, createElement } from 'react';
         export { windowEvents } from '@mosetta/runtime/dom';
         export { MemoryRegistry } from '${source}/tenancy/src/tenancy.ts';
-        export { handleMembers } from '${source}/cloudflare/src/members.ts';
+        export { handleMembers } from '${source}/host-platform/src/host-platform.ts';
         export { SITE_PERMISSIONS } from '${source}/content/src/permissionCatalogue.ts';
         export { DiContainer } from '${source}/di/src/di.ts';
       `, resolveDir: here, loader: 'tsx' }, bundle: true, write: false, format: 'esm', platform: 'node', target: 'es2022',
