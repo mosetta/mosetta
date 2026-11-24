@@ -1,0 +1,24 @@
+{
+  "name": "@mosetta/dev-runtime",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Pure-JS local development runtime for Mosetta on Node 22+/24: worker_threads isolate loader enforcing strict Cloudflare Workers ∩ VPS limits, node:sqlite local storage, and single-port HTTP dev server.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/dev-runtime.ts"
+  },
+  "dependencies": {
+    "@mosetta/content": "workspace:*",
+    "@mosetta/server": "workspace:*",
+    "@mosetta/server-action": "workspace:*",
+    "@mosetta/settings": "workspace:*",
+    "@mosetta/stores": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}

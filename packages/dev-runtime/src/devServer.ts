@@ -1,0 +1,973 @@
+// Pure-JS Node 22+/24 single-port dev server with 100% functional parity with `devWorker.ts`.
+// Zero `cloudflare:workers`, zero `DurableObject`, zero `WorkerEntrypoint`, zero `workerd`.
+import fs from 'node:fs';
+import http from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { PROJECT_MEMORY_PATH } from '@mosetta/content';
+import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n';
+import { MEDIA_PREFIX } from '@mosetta/content/media';
+import { PUBLISHED_PREFIX } from '@mosetta/content/paths';
+import { PREVIEW_OPEN_PATH, previewOpenTarget } from '@mosetta/content/preview';
+import { ProjectAccess } from '@mosetta/server-action/access';
+import { BLOCK_GIVEN_HEADER, DRAFT_ACCESS_HEADER, IDENTITY_HEADER, SERVICE_CALL_HEADER } from '@mosetta/server-action/core';
+import { databaseThrough } from '@mosetta/server/database';
+import { contentObject, devPathOf, handleContent, listContentKeys } from '@mosetta/server/devContent';
+import type { IContentEnv } from '@mosetta/server/devContent';
+import { FactoryGate } from '@mosetta/server/factoryGate';
+import { handleMediaUpload, MEDIA_COMPLETE_PATH, MEDIA_UPLOAD_PATH } from '@mosetta/server/mediaUpload';
+import { grantThrough } from '@mosetta/server/storeCapability';
+import type { IHostContext } from '@mosetta/server/storeCapability';
+import { createStoreCapability } from '@mosetta/server/storeGrant';
+import type { IHostStoreGrant } from '@mosetta/server/storeGrant';
+import type { IRenderEnv, IWorkerLoader } from '@mosetta/server/types';
+import { connectorsFromSingleOrigin, parseStoreConnectors, verifyPresigned, verifyRequest } from '@mosetta/stores';
+import type { IStoreConnector } from '@mosetta/stores';
+import {
+  DEV_CONTENT_PROFILE,
+  devContentCallbackRequest,
+  devContentContext,
+  devContentExecution,
+  devContentFailure,
+  DevContentProject,
+  devManagedList,
+  devManagedRead,
+  devPublicPublished,
+  handleDevContentBootstrap,
+  handleDevContentCommands,
+  handleDevContentInfo,
+  handleDevSiteIcon,
+  verifyDevContentPrincipal,
+} from './devContent';
+import type { IDevContentCallbackProps, IDevContentEnv, IDevContentPrincipal } from './devContent';
+import { DEV_MEMORY_REVOKE_PATH, handleDevProjectMemory } from './devMemory';
+import { createDevSecretsFactory, devSecretsThrough } from './devSecrets';
+import type { IDevSecretsEnv } from './devSecrets';
+import { createDevStoreReadFactory, devPreviewReadsThrough, devStoreReadsThrough } from './devStoreReads';
+import { createDiskFetcher } from './diskFetcher';
+import type { IFetcher } from './diskFetcher';
+import { NodeProjectDatabase, openNodeSqlStorage } from './nodeSqlStorage';
+
+/** The one project a dev host serves — its database's name in `.mosetta/database/`. */
+const DEV_PROJECT = 'dev';
+
+const PING_PATH = '/__mosetta_ping__';
+const S3_PREFIX = '/__mosetta_s3__/';
+const CONTENT_PUBLIC_PREFIX = '/__mosetta__/';
+const CONTENT_PRIVATE_PREFIX = '/__mosetta__/content/';
+const RELOAD_PATH = '/__mosetta__/reload';
+const STATUS_PATH = '/__mosetta_dev__/status.json';
+const PROVIDERS_PATH = '/__mosetta__/providers';
+const PRIVATE_PREFIX = '/private/';
+const CODE_BUCKETS: Record<string, string> = { 'public-code': 'public', 'private-code': 'private' };
+const LOCK_TIMEOUT_MS = 5000;
+const LOCK_POLL_MS = 40;
+const RELOAD_POLL_MS = 200;
+const CURRENT = 'current';
+
+const CTYPES: Record<string, string> = {
+  js: 'text/javascript; charset=utf-8',
+  mjs: 'text/javascript; charset=utf-8',
+  json: 'application/json; charset=utf-8',
+  map: 'application/json; charset=utf-8',
+  css: 'text/css; charset=utf-8',
+  html: 'text/html; charset=utf-8',
+  svg: 'image/svg+xml',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  ico: 'image/x-icon',
+  woff: 'font/woff',
+  woff2: 'font/woff2',
+  ttf: 'font/ttf',
+  otf: 'font/otf',
+  wasm: 'application/wasm',
+  txt: 'text/plain; charset=utf-8',
+};
+
+const MEDIA_TYPES: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+};
+
+const ctypeOf = (key: string) => CTYPES[key.slice(key.lastIndexOf('.') + 1).toLowerCase()] ?? 'application/octet-stream';
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
+const DEV_CALLER = JSON.stringify({
+  id: 'developer',
+  via: 'dev',
+  login: 'developer',
+  may: [{ projectId: 'dev', permission: '*', scopeId: 'common' }],
+});
+
+export interface IDevEnv extends IRenderEnv, IContentEnv, IDevContentEnv, IDevSecretsEnv {
+  readonly FILES?: IFetcher;
+  readonly PROVIDERS?: string;
+  readonly MEDIA?: IFetcher;
+}
+
+export interface IDevContentProfileConfig {
+  readonly root: string;
+  readonly bootstrap: string;
+  readonly expiresAtMs: number;
+  readonly stateDir: string;
+}
+
+export interface IDevServerOptions {
+  readonly port: number;
+  readonly host?: string;
+  readonly providerOrigin?: string;
+  readonly staticDir: string;
+  readonly appRoot: string;
+  readonly contentRoot?: string;
+  readonly providersJson?: string;
+  readonly contentProfile?: IDevContentProfileConfig | null;
+  readonly loader: IWorkerLoader;
+  readonly log?: (line: string) => void;
+}
+
+export interface IDevServerHandle {
+  readonly port: number;
+  readonly origin: string;
+  close(): Promise<void>;
+}
+
+interface IDevKey {
+  readonly secret: string;
+  readonly write: boolean;
+}
+
+interface IParsedRegistry {
+  readonly raw: string;
+  readonly providers: IStoreConnector[];
+  readonly keys: Map<string, IDevKey>;
+}
+
+interface IDevRuntimeState {
+  worker: FactoryGate | null;
+  registry: IParsedRegistry | null;
+  localFetch: typeof fetch;
+}
+
+const runtimeStates = new WeakMap<IDevEnv, IDevRuntimeState>();
+
+function parseRegistry(raw: string): IParsedRegistry {
+  let value: unknown = null;
+  try {
+    value = raw ? JSON.parse(raw) : null;
+  } catch {
+    // Malformed env — treat as no registry.
+  }
+  const providers = parseStoreConnectors(value);
+  const keys = new Map<string, IDevKey>();
+  for (const p of providers) {
+    const { connector } = p;
+    if (connector.transport !== 's3' || !connector.credentials) continue;
+    try {
+      if (new URL(connector.endpoint).pathname !== S3_PREFIX) continue;
+    } catch {
+      continue;
+    }
+    keys.set(connector.credentials.accessKeyId, {
+      secret: connector.credentials.secretAccessKey,
+      write: p.intent === 'read-write',
+    });
+  }
+  return { raw, providers, keys };
+}
+
+function registryOf(env: IDevEnv, state: IDevRuntimeState): IParsedRegistry {
+  const raw = env.PROVIDERS ?? '';
+  if (state.registry?.raw === raw) return state.registry;
+  state.registry = parseRegistry(raw);
+  return state.registry;
+}
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+const isLoopback = (url: URL) => LOOPBACK_HOSTS.has(url.hostname);
+const isWriteMethod = (method: string) => method === 'PUT' || method === 'DELETE' || method === 'POST';
+
+function requiredAccess(request: Request, url: URL, path: string): 'read' | 'write' | null {
+  if (path.startsWith(S3_PREFIX)) {
+    const bucket = path.slice(S3_PREFIX.length).split('/')[0];
+    if (bucket !== 'content' && bucket !== 'private-code') return isWriteMethod(request.method) ? 'write' : null;
+    return isWriteMethod(request.method) ? 'write' : 'read';
+  }
+  if (path.startsWith(PRIVATE_PREFIX)) {
+    if (path.endsWith('.map') && isLoopback(url)) return null;
+    return 'read';
+  }
+  if (path.startsWith(CONTENT_PRIVATE_PREFIX)) return isWriteMethod(request.method) ? 'write' : 'read';
+  if (path === STATUS_PATH) return isLoopback(url) ? null : 'read';
+  return null;
+}
+
+async function authorize(
+  request: Request,
+  url: URL,
+  env: IDevEnv,
+  state: IDevRuntimeState,
+  path: string,
+): Promise<Response | null> {
+  const access = requiredAccess(request, url, path);
+  if (!access) return null;
+  const { keys } = registryOf(env, state);
+  if (keys.size === 0) return null;
+  const lookup = (id: string) => keys.get(id)?.secret ?? null;
+  const verified = url.searchParams.has('X-Amz-Signature')
+    ? await verifyPresigned(request, lookup)
+    : await verifyRequest(request, lookup);
+  const key = verified ? keys.get(verified.accessKeyId) : null;
+  if (!key || (access === 'write' && !key.write)) {
+    return new Response('signature required (dev is closed by default)', { status: 403, headers: CORS });
+  }
+  return null;
+}
+
+function rawContentWrite(request: Request, path: string): boolean {
+  return isWriteMethod(request.method)
+    && (path.startsWith(CONTENT_PRIVATE_PREFIX) || path === S3_PREFIX + 'content' || path.startsWith(S3_PREFIX + 'content/'));
+}
+
+async function verifiedDevWrite(request: Request, url: URL, env: IDevEnv, state: IDevRuntimeState): Promise<boolean> {
+  const { keys } = registryOf(env, state);
+  if (!keys.size) return false;
+  const lookup = (id: string) => keys.get(id)?.secret ?? null;
+  const verified = url.searchParams.has('X-Amz-Signature')
+    ? await verifyPresigned(request, lookup)
+    : await verifyRequest(request, lookup);
+  return Boolean(verified) && keys.get(verified!.accessKeyId)?.write === true;
+}
+
+function managedContentEnv(env: IDevEnv): IContentEnv {
+  return env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE
+    ? { ...env, managedRead: (request, key) => devManagedRead(request, env, key).catch(devContentFailure) }
+    : env;
+}
+
+const diskGet = (env: IDevEnv, filePath: string) => env.FILES!.fetch(`http://files/${filePath.split('/').map(encodeURIComponent).join('/')}`);
+
+function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      resolve();
+    };
+    timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function waitUnlocked(env: IDevEnv, signal?: AbortSignal): Promise<void> {
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  for (;;) {
+    if (signal?.aborted) return;
+    const res = await diskGet(env, 'lock');
+    if (res.status === 404) return;
+    await res.arrayBuffer();
+    if (Date.now() >= deadline) {
+      console.warn('[mosetta dev] lock held longer than the timeout — serving the previous generation');
+      return;
+    }
+    await abortableDelay(LOCK_POLL_MS, signal);
+  }
+}
+
+function keyFor(pathname: string): string | null {
+  if (pathname.startsWith(PRIVATE_PREFIX)) return `private/${pathname.slice(PRIVATE_PREFIX.length)}`;
+  if (pathname.startsWith(CONTENT_PRIVATE_PREFIX)) return `content-private/${pathname.slice(CONTENT_PRIVATE_PREFIX.length)}`;
+  if (pathname.startsWith(CONTENT_PUBLIC_PREFIX)) return `content-public/${pathname.slice(CONTENT_PUBLIC_PREFIX.length)}`;
+  if (pathname.startsWith('/')) return `public/${pathname.slice(1)}`;
+  return null;
+}
+
+async function serveObject(
+  env: IDevEnv,
+  key: string,
+  request: Request,
+  extraHeaders: Record<string, string> = {},
+): Promise<Response | null> {
+  const res = await diskGet(env, `${CURRENT}/${key}`);
+  if (!res.ok) return null;
+  if ((res.headers.get('content-type') ?? '').startsWith('application/json')) {
+    await res.arrayBuffer();
+    return null;
+  }
+  const etag = `"${res.headers.get('last-modified') ?? ''}-${res.headers.get('content-length') ?? ''}"`;
+  const headers: Record<string, string> = {
+    ...CORS,
+    ...extraHeaders,
+    'Content-Type': ctypeOf(key),
+    ETag: etag,
+  };
+  if (request.headers.get('if-none-match') === etag) {
+    await res.arrayBuffer();
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(res.body, { headers });
+}
+
+async function listKeys(env: IDevEnv, prefix: string): Promise<{ Key: string; Size: number; ETag: string }[]> {
+  const out: { Key: string; Size: number; ETag: string }[] = [];
+  const walk = async (rel: string) => {
+    const res = await diskGet(env, `${CURRENT}/${rel}`);
+    if (!res.ok) return;
+    const entries = (await res.json()) as { name: string; type: string }[];
+    if (!Array.isArray(entries)) return;
+    for (const entry of entries) {
+      const child = `${rel}${entry.name}`;
+      if (entry.type === 'directory') {
+        await walk(`${child}/`);
+      } else if (child.startsWith(prefix)) {
+        const head = await diskGet(env, `${CURRENT}/${child}`);
+        out.push({
+          Key: child,
+          Size: Number(head.headers.get('content-length') ?? 0),
+          ETag: `"${head.headers.get('last-modified') ?? ''}-${head.headers.get('content-length') ?? ''}"`,
+        });
+        await head.arrayBuffer();
+      }
+    }
+  };
+  await walk(prefix.slice(0, prefix.lastIndexOf('/') + 1));
+  return out.sort((a, b) => a.Key.localeCompare(b.Key));
+}
+
+async function serveMedia(env: IDevEnv, rel: string): Promise<Response | null> {
+  if (!env.MEDIA || rel.includes('..')) return null;
+  const res = await env.MEDIA.fetch(`http://media/${rel}`);
+  if (!res.ok || (res.headers.get('content-type') ?? '').startsWith('application/json')) {
+    await res.arrayBuffer();
+    return null;
+  }
+  const type = MEDIA_TYPES[rel.slice(rel.lastIndexOf('.') + 1).toLowerCase()] ?? 'application/octet-stream';
+  return new Response(res.body, {
+    headers: { ...CORS, 'Content-Type': type, 'Cache-Control': 'public, max-age=31536000, immutable' },
+  });
+}
+
+async function mediaObject(request: Request, rel: string, env: IDevEnv): Promise<Response> {
+  if (rel.includes('..') || !/^[A-Za-z0-9._/-]+$/.test(rel)) {
+    return new Response('bad media key', { status: 400, headers: CORS });
+  }
+  const target = `http://media/${rel}`;
+  if (request.method === 'PUT') {
+    const body = await request.arrayBuffer();
+    const res = await env.MEDIA!.fetch(new Request(target, { method: 'PUT', body, headers: request.headers }));
+    if (!res.ok) return new Response(`media: put failed (${res.status})`, { status: 500, headers: CORS });
+    await res.arrayBuffer();
+    return new Response(null, { status: 200, headers: CORS });
+  }
+  if (request.method === 'DELETE') {
+    const res = await env.MEDIA!.fetch(new Request(target, { method: 'DELETE' }));
+    await res.arrayBuffer();
+    return new Response(null, { status: res.ok || res.status === 404 ? 204 : 500, headers: CORS });
+  }
+  const hit = await serveMedia(env, rel);
+  return hit ?? new Response('NoSuchKey', { status: 404, headers: CORS });
+}
+
+async function serveS3(request: Request, url: URL, env: IDevEnv, path: string): Promise<Response | null> {
+  if (!env.FILES || !path.startsWith(S3_PREFIX)) return null;
+  const rest = path.slice(S3_PREFIX.length);
+  const slash = rest.indexOf('/');
+  const bucket = slash === -1 ? rest : rest.slice(0, slash);
+  const keyPart = slash === -1 ? '' : rest.slice(slash + 1);
+  const wantList = !keyPart || keyPart.endsWith('/') || url.searchParams.has('prefix');
+  const prefix = url.searchParams.get('prefix') ?? keyPart;
+  const listing = (contents: { Key: string; Size: number; ETag: string }[]) => new Response(
+    JSON.stringify({ Name: bucket, Prefix: prefix, IsTruncated: false, Contents: contents }),
+    { headers: { ...CORS, 'Content-Type': 'application/json' } },
+  );
+
+  if (bucket === 'content') {
+    if (rawContentWrite(request, path)) return new Response('Use typed content commands', { status: 403, headers: CORS });
+    if (wantList) {
+      if (env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE && prefix === PUBLISHED_PREFIX) {
+        return listing((await devPublicPublished(env)).map((bare) => {
+          const Key = PUBLISHED_PREFIX + bare;
+          return { Key, Size: 0, ETag: `"${Key}"` };
+        }));
+      }
+      return listing(
+        env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE && /^(pages|prefabs)\//.test(prefix)
+          ? await devManagedList(env, prefix)
+          : await listContentKeys(env, prefix),
+      );
+    }
+    return contentObject(request, keyPart, managedContentEnv(env));
+  }
+  const zone = CODE_BUCKETS[bucket];
+  if (!zone) return new Response('unknown bucket', { status: 404, headers: CORS });
+  if (bucket === 'public-code' && keyPart.startsWith(MEDIA_PREFIX) && !wantList) {
+    if (!env.MEDIA) return new Response('media folder not configured', { status: 501, headers: CORS });
+    return mediaObject(request, keyPart.slice(MEDIA_PREFIX.length), env);
+  }
+  if (request.method !== 'GET') return new Response('read-only bucket', { status: 405, headers: CORS });
+  if (wantList) {
+    const contents = await listKeys(env, `${zone}/${prefix}`);
+    return listing(contents.map((c) => ({ ...c, Key: c.Key.slice(zone.length + 1) })));
+  }
+  const hit = await serveObject(env, `${zone}/${keyPart}`, request);
+  return hit ?? new Response('NoSuchKey', { status: 404, headers: CORS });
+}
+
+async function reloadStamp(env: IDevEnv): Promise<string> {
+  const res = await diskGet(env, 'reload');
+  if (!res.ok) return '';
+  return (await res.text()).trim();
+}
+
+async function statusLine(env: IDevEnv): Promise<string> {
+  const res = await diskGet(env, 'dev.json');
+  if (!res.ok) return '{"ok":true}';
+  try {
+    return JSON.stringify(JSON.parse(await res.text()));
+  } catch {
+    return '{"ok":true}';
+  }
+}
+
+function sseReload(env: IDevEnv, signal?: AbortSignal): Response {
+  const encoder = new TextEncoder();
+  const stop = new AbortController();
+  const abortStream = () => stop.abort();
+  signal?.addEventListener('abort', abortStream, { once: true });
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode('retry: 1000\n\n'));
+      const pump = async () => {
+        try {
+          let last = await reloadStamp(env);
+          let status = '';
+          while (!stop.signal.aborted) {
+            const nowStatus = await statusLine(env);
+            const now = await reloadStamp(env);
+            const frames = (nowStatus === status ? '' : `event: status\ndata: ${nowStatus}\n\n`)
+              + (now === last ? '' : 'data: reload\n\n');
+            status = nowStatus;
+            last = now;
+            if (frames) {
+              try {
+                controller.enqueue(encoder.encode(frames));
+              } catch {
+                return;
+              }
+            }
+            await abortableDelay(RELOAD_POLL_MS, stop.signal);
+          }
+        } finally {
+          signal?.removeEventListener('abort', abortStream);
+          try {
+            controller.close();
+          } catch {
+            // Already closed or cancelled.
+          }
+        }
+      };
+      void pump();
+    },
+    cancel() {
+      stop.abort();
+      signal?.removeEventListener('abort', abortStream);
+    },
+  });
+  return new Response(stream, {
+    headers: { ...CORS, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' },
+  });
+}
+
+function createLocalFetch(env: IDevEnv): typeof fetch {
+  const real = fetch.bind(globalThis);
+  return async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    if (!env.FILES) return real(request);
+    const own = env.DEFAULT_PROVIDER_ORIGIN ?? '';
+    if (!own || !request.url.startsWith(own)) return real(request);
+    const requestUrl = new URL(request.url);
+    const reqPath = devPathOf(requestUrl);
+    if (reqPath === null) return new Response('bad request path', { status: 400 });
+    if (rawContentWrite(request, reqPath)) return new Response('Use the private typed callback', { status: 403 });
+    const s3 = await serveS3(request, requestUrl, env, reqPath);
+    if (s3) return s3;
+    const key = keyFor(reqPath);
+    if (key) {
+      const hit = await serveObject(env, key, request);
+      if (hit) return hit;
+    }
+    const inside = await handleContent(request, requestUrl, env, reqPath);
+    if (inside) return inside;
+    console.warn(`[mosetta dev] self-fetch not served locally: ${request.url}`);
+    return real(request);
+  };
+}
+
+function stateFor(env: IDevEnv): IDevRuntimeState {
+  let state = runtimeStates.get(env);
+  if (!state) {
+    state = {
+      worker: null,
+      registry: null,
+      localFetch: createLocalFetch(env),
+    };
+    runtimeStates.set(env, state);
+  }
+  return state;
+}
+
+export async function serveDev(
+  request: Request,
+  env: IDevEnv,
+  ctx?: IHostContext,
+  privatePrincipal?: IDevContentPrincipal,
+  shutdownSignal?: AbortSignal,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const reqPath = devPathOf(url);
+  if (reqPath === null) return new Response('bad request path', { status: 400, headers: CORS });
+
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+  if (reqPath === PING_PATH) return new Response(null, { status: 204, headers: CORS });
+
+  const state = stateFor(env);
+
+  const bootstrap = await handleDevContentBootstrap(request, env, reqPath);
+  if (bootstrap) return bootstrap;
+
+  const protectedCall = [PROJECT_MEMORY_PATH, DEV_MEMORY_REVOKE_PATH, '/__mosetta__/site/icon'].includes(reqPath)
+    || reqPath.startsWith('/api/server-action')
+    || reqPath === '/__mosetta__/content/commands'
+    || reqPath === '/__mosetta__/project';
+  const previewNavigation = request.method === 'GET'
+    && (reqPath === PREVIEW_OPEN_PATH || url.searchParams.has('previewToken'));
+  const principal = privatePrincipal ?? (
+    protectedCall
+      ? await devContentContext(request, env, await verifiedDevWrite(request, url, env, state))
+      : previewNavigation
+        ? await devContentContext(request, env, false)
+        : null
+  );
+
+  const memory = await handleDevProjectMemory(request, env, principal, reqPath);
+  if (memory) return memory;
+  const icon = await handleDevSiteIcon(request, env, principal, reqPath);
+  if (icon) return icon;
+  const command = await handleDevContentCommands(request, env, principal, reqPath);
+  if (command) return command;
+  const information = handleDevContentInfo(request, env, principal, reqPath);
+  if (information) return information;
+  if (rawContentWrite(request, reqPath)) return new Response('Use typed content commands', { status: 403, headers: CORS });
+  const denied = await authorize(request, url, env, state, reqPath);
+  if (denied) return denied;
+
+  if (env.FILES) {
+    if (reqPath === RELOAD_PATH) {
+      const combined = shutdownSignal && request.signal
+        ? AbortSignal.any([shutdownSignal, request.signal])
+        : (shutdownSignal ?? request.signal);
+      return sseReload(env, combined);
+    }
+    if (reqPath === STATUS_PATH) {
+      const res = await diskGet(env, 'dev.json');
+      return new Response(res.ok ? res.body : '{"ok":true}', {
+        headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' },
+      });
+    }
+    await waitUnlocked(env, shutdownSignal);
+    if (reqPath === PROVIDERS_PATH) {
+      return new Response(JSON.stringify(connectorsFromSingleOrigin(url.origin)), {
+        headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' },
+      });
+    }
+  }
+
+  const s3 = await serveS3(request, url, env, reqPath);
+  if (s3) return s3;
+
+  if (reqPath === TRANSLATE_PATH) {
+    const answered = await handleTranslate(request, echoTranslator);
+    return new Response(answered.body, {
+      status: answered.status,
+      headers: { ...CORS, ...Object.fromEntries(answered.headers) },
+    });
+  }
+
+  if (reqPath === PREVIEW_OPEN_PATH) {
+    if (env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE && !principal) {
+      return new Response('Local session required', { status: 403 });
+    }
+    const target = previewOpenTarget(url);
+    return target ? Response.redirect(target.toString(), 302) : new Response('preview: previewToken and path, please', { status: 400 });
+  }
+
+  if (url.pathname === MEDIA_UPLOAD_PATH || url.pathname === MEDIA_COMPLETE_PATH) {
+    const answered = await handleMediaUpload(request, null);
+    return new Response(answered.body, {
+      status: answered.status,
+      headers: { ...CORS, ...Object.fromEntries(answered.headers) },
+    });
+  }
+
+  if (request.method === 'GET' && reqPath.startsWith(`/${MEDIA_PREFIX}`)) {
+    const media = await serveMedia(env, reqPath.slice(MEDIA_PREFIX.length + 1));
+    if (media) return media;
+  }
+
+  const key = env.FILES ? keyFor(reqPath) : null;
+  if (env.FILES && key && request.method === 'GET') {
+    const extra: Record<string, string> = {};
+    if (key.startsWith('public/') && key.endsWith('.js')) {
+      const rel = key.slice('public/'.length);
+      const map = await diskGet(env, `${CURRENT}/private/${rel}.map`);
+      if (map.ok) extra.SourceMap = `/private/${rel.split('/').map(encodeURIComponent).join('/')}.map`;
+      await map.arrayBuffer();
+    }
+    const hit = await serveObject(env, key, request, extra);
+    if (hit) return hit;
+  }
+
+  if (env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE && reqPath === CONTENT_PUBLIC_PREFIX + PUBLISHED_PREFIX && request.method === 'GET') {
+    const body = JSON.stringify(await devPublicPublished(env));
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body)));
+    const etag = '"' + [...digest].map((one) => one.toString(16).padStart(2, '0')).join('') + '"';
+    const headers = { ...CORS, ETag: etag, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' };
+    return new Response(request.headers.get('if-none-match') === etag ? null : body, {
+      status: request.headers.get('if-none-match') === etag ? 304 : 200,
+      headers,
+    });
+  }
+  const content = await handleContent(request, url, managedContentEnv(env), reqPath);
+  if (content) return content;
+
+  {
+    const headers = new Headers(request.headers);
+    headers.delete(IDENTITY_HEADER);
+    headers.delete(DRAFT_ACCESS_HEADER);
+    if (principal) {
+      headers.delete('authorization');
+      headers.delete('x-amz-security-token');
+      headers.set(IDENTITY_HEADER, DEV_CALLER);
+      headers.set(DRAFT_ACCESS_HEADER, '1');
+    }
+    headers.delete(SERVICE_CALL_HEADER);
+    headers.delete(BLOCK_GIVEN_HEADER);
+    const safeUrl = new URL(request.url);
+    if (principal) {
+      for (const name of [...safeUrl.searchParams.keys()]) {
+        if (name.toLowerCase().startsWith('x-amz-')) safeUrl.searchParams.delete(name);
+      }
+    }
+    const init: RequestInit & { duplex?: 'half' } = { headers };
+    if (request.body !== null && request.method !== 'GET' && request.method !== 'HEAD') {
+      init.duplex = 'half';
+    }
+    request = ProjectAccess.withContext(
+      new Request(safeUrl, new Request(request, init)),
+      { projectId: 'dev', scopeIds: principal ? ['common'] : [] },
+    );
+  }
+
+  if (!state.worker) {
+    state.worker = env.FILES
+      ? new FactoryGate(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '', state.localFetch, registryOf(env, state).providers)
+      : FactoryGate.fromEnv(env);
+  }
+
+  return state.worker.fetch(
+    request,
+    env,
+    grantThrough(ctx, devStoreReadsThrough(ctx, principal), await devPreviewReadsThrough(request, env, ctx, principal)),
+    undefined,
+    devSecretsThrough(ctx),
+    undefined,
+    undefined,
+    databaseThrough(ctx, DEV_PROJECT),
+    devContentExecution(principal, env, ctx, url.origin),
+  );
+}
+
+async function readIncomingBody(req: IncomingMessage): Promise<Uint8Array> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer));
+  }
+  const merged = Buffer.concat(chunks);
+  return new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength);
+}
+
+async function toWebRequest(
+  req: IncomingMessage,
+  defaultHost: string,
+  signal: AbortSignal,
+): Promise<Request> {
+  const hostHeader = req.headers.host ?? defaultHost;
+  const url = `http://${hostHeader}${req.url ?? '/'}`;
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (value === undefined) continue;
+    if (Array.isArray(value)) {
+      for (const one of value) headers.append(name, one);
+    } else {
+      headers.set(name, value);
+    }
+  }
+  const method = (req.method ?? 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD') {
+    return new Request(url, { method, headers, signal });
+  }
+  const body = await readIncomingBody(req);
+  const payload = body.byteLength > 0 ? new Uint8Array(body) : undefined;
+  return new Request(url, { method, headers, body: payload, signal });
+}
+
+function waitDrainOrClose(res: ServerResponse): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      res.off('drain', done);
+      res.off('close', done);
+      res.off('error', done);
+      resolve();
+    };
+    res.once('drain', done);
+    res.once('close', done);
+    res.once('error', done);
+  });
+}
+
+async function writeWebResponse(
+  response: Response,
+  res: ServerResponse,
+  shutdownSignal: AbortSignal,
+): Promise<void> {
+  if (res.destroyed || res.writableEnded) {
+    await response.body?.cancel().catch(() => undefined);
+    return;
+  }
+  res.statusCode = response.status;
+  const setCookies = typeof response.headers.getSetCookie === 'function'
+    ? response.headers.getSetCookie()
+    : [];
+  for (const [key, value] of response.headers.entries()) {
+    if (key.toLowerCase() === 'set-cookie') continue;
+    res.setHeader(key, value);
+  }
+  if (setCookies.length > 0) {
+    res.setHeader('set-cookie', setCookies);
+  }
+
+  if (!response.body) {
+    res.end();
+    return;
+  }
+
+  const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+  if (contentType.includes('text/event-stream')) {
+    res.flushHeaders();
+  }
+
+  const reader = response.body.getReader();
+  const cancelReader = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  res.once('close', cancelReader);
+  shutdownSignal.addEventListener('abort', cancelReader, { once: true });
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done || res.destroyed || res.writableEnded || shutdownSignal.aborted) break;
+      if (value && value.byteLength > 0) {
+        const ok = res.write(value);
+        if (!ok) await waitDrainOrClose(res);
+      }
+    }
+  } catch {
+    // Client disconnected or stream aborted during shutdown.
+  } finally {
+    res.off('close', cancelReader);
+    shutdownSignal.removeEventListener('abort', cancelReader);
+    await reader.cancel().catch(() => undefined);
+    if (!res.destroyed && !res.writableEnded) {
+      res.end();
+    }
+  }
+}
+
+/**
+ * Starts the pure-JS Node single-port dev server (`node:http` + `node:sqlite` + `diskFetcher`).
+ * Supports `port: 0` (ephemeral port) and clean `close()` without hanging SSE or SQLite handles.
+ */
+export async function startNodeDevServer(options: IDevServerOptions): Promise<IDevServerHandle> {
+  const host = options.host ?? '127.0.0.1';
+  const contentBase = options.contentRoot ?? options.appRoot;
+  const contentProfile = options.contentProfile ?? null;
+
+  if (
+    contentProfile
+    && (!/^[a-f0-9]{64}$/.test(contentProfile.root)
+      || !/^[a-f0-9]{96}$/.test(contentProfile.bootstrap)
+      || !Number.isSafeInteger(contentProfile.expiresAtMs))
+  ) {
+    throw new Error('invalid managed local content profile');
+  }
+
+  const databaseDir = path.join(options.appRoot, '.mosetta', 'database');
+  const projectDatabase = new NodeProjectDatabase(databaseDir, { businessOnly: Boolean(contentProfile) });
+  const shutdownController = new AbortController();
+
+  let devContentProject: DevContentProject | null = null;
+  let env!: IDevEnv;
+  let ctx!: IHostContext;
+  let boundPort = options.port;
+
+  const server = http.createServer((req, res) => {
+    const reqAbort = new AbortController();
+    const onDisconnect = () => {
+      if (!res.writableEnded) reqAbort.abort();
+    };
+    const onShutdown = () => reqAbort.abort();
+    req.on('aborted', onDisconnect);
+    res.on('close', onDisconnect);
+    shutdownController.signal.addEventListener('abort', onShutdown, { once: true });
+
+    const cleanupListeners = () => {
+      req.off('aborted', onDisconnect);
+      res.off('close', onDisconnect);
+      shutdownController.signal.removeEventListener('abort', onShutdown);
+    };
+
+    void (async () => {
+      try {
+        const webReq = await toWebRequest(req, `${host}:${boundPort}`, reqAbort.signal);
+        const response = await serveDev(webReq, env, ctx, undefined, shutdownController.signal).catch(devContentFailure);
+        await writeWebResponse(response, res, shutdownController.signal);
+      } catch (error) {
+        options.log?.(`[dev-server] request error: ${error instanceof Error ? error.message : String(error)}`);
+        if (!res.headersSent && !res.destroyed) {
+          res.statusCode = 500;
+          res.setHeader('content-type', 'text/plain; charset=utf-8');
+          res.end('Internal Server Error');
+        } else if (!res.destroyed && !res.writableEnded) {
+          res.end();
+        }
+      } finally {
+        cleanupListeners();
+      }
+    })();
+  });
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(options.port, host, () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+
+    const address = server.address() as AddressInfo | null;
+    if (!address || typeof address === 'string') {
+      throw new Error('Failed to determine bound dev server port');
+    }
+    boundPort = address.port;
+    const origin = `http://${host}:${boundPort}`;
+    const providerOrigin = options.providerOrigin ?? `${origin}/`;
+
+    const filesFetcher = createDiskFetcher(options.staticDir, { writable: false });
+    const pagesFetcher = createDiskFetcher(path.join(contentBase, 'pages'), { writable: true });
+    const prefabsFetcher = createDiskFetcher(path.join(contentBase, 'prefabs'), { writable: true });
+    const mediaFetcher = createDiskFetcher(path.join(contentBase, 'media'), { writable: true });
+    const appFetcher = createDiskFetcher(options.appRoot, { writable: false });
+    const secretsFetcher = createDiskFetcher(path.join(options.appRoot, '.mosetta'), { writable: false });
+
+    const baseEnv: IDevEnv = {
+      DEFAULT_PROVIDER_ORIGIN: providerOrigin,
+      PROVIDERS: options.providersJson,
+      LOADER: options.loader,
+      FILES: filesFetcher,
+      PAGES: pagesFetcher,
+      PREFABS: prefabsFetcher,
+      MEDIA: mediaFetcher,
+      APP: appFetcher,
+      DEV_SECRETS: secretsFetcher,
+      ...(contentProfile
+        ? {
+          DEV_CONTENT_PROFILE,
+          DEV_CONTENT_ROOT: contentProfile.root,
+          DEV_CONTENT_BOOTSTRAP: contentProfile.bootstrap,
+          DEV_CONTENT_BOOTSTRAP_EXPIRES: String(contentProfile.expiresAtMs),
+        }
+        : {}),
+    };
+
+    if (contentProfile) {
+      fs.mkdirSync(contentProfile.stateDir, { recursive: true, mode: 0o700 });
+      const contentStorage = openNodeSqlStorage(path.join(contentProfile.stateDir, 'content-profile.sqlite'));
+      devContentProject = new DevContentProject(contentStorage, baseEnv);
+    }
+
+    env = devContentProject ? { ...baseEnv, DEV_CONTENT_PROJECT: devContentProject } : baseEnv;
+    const state = stateFor(env);
+
+    ctx = {
+      exports: {
+        StoreCapability: ({ props }: { readonly props: IHostStoreGrant }) => createStoreCapability(props, state.localFetch),
+        DevSecrets: createDevSecretsFactory(secretsFetcher),
+        DevStoreRead: createDevStoreReadFactory(env),
+        DatabaseCapability: () => projectDatabase,
+        DevCallerOutbound: ({ props }: { readonly props: IDevContentCallbackProps }) => ({
+          fetch: async (callbackRequest: Request): Promise<Response> => {
+            try {
+              const forwarded = devContentCallbackRequest(callbackRequest, props);
+              if (!(await verifyDevContentPrincipal(env, props.principal))) {
+                return new Response('Local principal expired', { status: 403 });
+              }
+              return await serveDev(forwarded, env, ctx, props.principal, shutdownController.signal);
+            } catch (error) {
+              return devContentFailure(error);
+            }
+          },
+        }),
+      },
+    };
+
+    let closePromise: Promise<void> | null = null;
+    const close = (): Promise<void> => {
+      if (closePromise) return closePromise;
+      closePromise = (async () => {
+        shutdownController.abort();
+        await new Promise<void>((resolve) => {
+          server.close(() => resolve());
+          server.closeIdleConnections?.();
+          server.closeAllConnections?.();
+        });
+        devContentProject?.close();
+        projectDatabase.close();
+      })();
+      return closePromise;
+    };
+
+    return { port: boundPort, origin, close };
+  } catch (error) {
+    shutdownController.abort();
+    server.close();
+    devContentProject?.close();
+    projectDatabase.close();
+    throw error;
+  }
+}
