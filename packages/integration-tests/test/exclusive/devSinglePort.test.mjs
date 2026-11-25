@@ -123,7 +123,7 @@ describe('dev single port', () => {
 
   afterAll(async () => {
     sse?.destroy();
-    if (dev) fs.rmSync(path.join(dev.staticDir, 'lock'), { force: true });
+    dev?.buildStore.unlock();
     if (cssOriginal !== null) fs.writeFileSync(cssFile, cssOriginal);
     if (componentOriginal !== null) fs.writeFileSync(componentFile, componentOriginal);
     await dev?.shutdown();
@@ -234,10 +234,10 @@ describe('dev single port', () => {
       'the old capabilities crutch is gone').toBe(false);
   });
 
-  it('catalog layout: current/ is served, next/ is gone, status clean', async () => {
-    expect(fs.existsSync(path.join(dev.staticDir, 'current', 'public', 'modules.json')),
-      'the `current/` tree is served').toBe(true);
-    expect(fs.existsSync(path.join(dev.staticDir, 'next')), 'no `next/` remains after the swap').toBe(false);
+  it('catalog layout: in-RAM buildStore serves current/, no temp staticDir, status clean', async () => {
+    expect(dev.staticDir, 'no temporary static directory on disk').toBeUndefined();
+    expect(dev.buildStore.files.has('current/public/modules.json'),
+      'the `current/` tree is served from RAM').toBe(true);
     expect(await (await get('/__mosetta_dev__/status.json')).json(),
       'status: build and types are clean').toEqual({ ok: true, build: null, typescript: null, stamp: '' });
     // the error overlay lives in the dev prolog (it ships with the LAST SUCCESSFUL build and thus
@@ -276,10 +276,8 @@ describe('dev single port', () => {
     await waitFor('status cleared after the fix', async () => (await (await get('/__mosetta_dev__/status.json')).json()).ok === true);
   });
 
-  it('lock file: static and render wait under the lock, answer after removal', async () => {
-    // the LOCK is a file; node creates it, the worker polls it itself
-    const lockFile = path.join(dev.staticDir, 'lock');
-    fs.writeFileSync(lockFile, String(Date.now()));
+  it('lock gate: static and render wait under the lock, answer immediately after unlock', async () => {
+    dev.buildStore.lock();
     let staticDone = false;
     let renderDone = false;
     const pendingStatic = get('/modules.json').then(() => { staticDone = true; });
@@ -287,7 +285,7 @@ describe('dev single port', () => {
     await new Promise((r) => setTimeout(r, 400));
     expect(staticDone, 'under the lock static is NOT served (build in progress)').toBe(false);
     expect(renderDone, 'under the lock render waits too — otherwise the shell is new but modules are old').toBe(false);
-    fs.rmSync(lockFile, { force: true });
+    dev.buildStore.unlock();
     await Promise.all([pendingStatic, pendingRender]);
   });
 
@@ -312,10 +310,9 @@ describe('dev single port', () => {
     sse = null;
   });
 
-  it('shutdown frees the port and cleans up temp artifacts', async () => {
+  it('shutdown frees the port cleanly', async () => {
     // shutdown must free the port — otherwise the next `mosetta dev` will not start
     await dev.shutdown();
     expect(await probePort(port), 'the port is free right after shutdown').toBe(false);
-    expect(fs.existsSync(dev.staticDir), 'temporary static dir is cleaned up on shutdown').toBe(false);
   });
 });

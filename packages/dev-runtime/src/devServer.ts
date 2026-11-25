@@ -49,6 +49,8 @@ import { createDiskFetcher } from './diskFetcher';
 import type { IFetcher } from './diskFetcher';
 import { NodeWorkerLoader } from './isolateLoader';
 import type { IIntersectionLimits } from './limits';
+import { createMemoryBuildStore } from './memoryBuildStore';
+import type { IMemoryBuildStore } from './memoryBuildStore';
 import { createMemoryFetcher, createPrefixedMemoryFetcher, toMemoryFileMap } from './memoryFetcher';
 import type { TMemoryFileInit } from './memoryFetcher';
 import { NodeProjectDatabase, openNodeSqlStorage } from './nodeSqlStorage';
@@ -115,6 +117,7 @@ const DEV_CALLER = JSON.stringify({
 
 export interface IDevEnv extends IRenderEnv, IContentEnv, IDevContentEnv, IDevSecretsEnv {
   readonly FILES?: IFetcher;
+  readonly BUILD_STORE?: IMemoryBuildStore;
   readonly PROVIDERS?: string;
   readonly MEDIA?: IFetcher;
 }
@@ -131,7 +134,8 @@ export interface IDevContentProfileConfig {
 export interface IDevRuntimeOptions {
   readonly origin?: string;
   readonly providerOrigin?: string;
-  readonly staticDir: string;
+  readonly staticDir?: string;
+  readonly buildStore?: IMemoryBuildStore;
   readonly appRoot: string;
   readonly contentRoot?: string;
   readonly databaseDir?: string;
@@ -149,6 +153,7 @@ export interface IDevRuntimeHandle {
 
 export interface IMemoryDevRuntimeOptions {
   readonly files?: TMemoryFileInit;
+  readonly buildStore?: IMemoryBuildStore;
   readonly content?: TMemoryFileInit;
   readonly origin?: string;
   readonly providerOrigin?: string;
@@ -161,7 +166,8 @@ export interface IMemoryDevRuntimeOptions {
 }
 
 export interface IMemoryDevRuntimeHandle extends IDevRuntimeHandle {
-  readonly files: Map<string, Uint8Array>;
+  readonly buildStore: IMemoryBuildStore;
+  readonly files: ReadonlyMap<string, Uint8Array>;
   readonly content: Map<string, Uint8Array>;
 }
 
@@ -312,6 +318,14 @@ function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 async function waitUnlocked(env: IDevEnv, signal?: AbortSignal): Promise<void> {
+  if (env.BUILD_STORE) {
+    if (!env.BUILD_STORE.isLocked() || signal?.aborted) return;
+    await env.BUILD_STORE.waitUnlocked(signal, LOCK_TIMEOUT_MS);
+    if (env.BUILD_STORE.isLocked() && !signal?.aborted) {
+      console.warn('[mosetta dev] lock held longer than the timeout — serving the previous generation');
+    }
+    return;
+  }
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   for (;;) {
     if (signal?.aborted) return;
@@ -481,7 +495,76 @@ async function statusLine(env: IDevEnv): Promise<string> {
   }
 }
 
+function sseReloadPush(store: IMemoryBuildStore, signal?: AbortSignal): Response {
+  const encoder = new TextEncoder();
+  let unsubscribe: (() => void) | null = null;
+  let onAbort: (() => void) | null = null;
+
+  const cleanup = () => {
+    unsubscribe?.();
+    unsubscribe = null;
+    if (onAbort) {
+      signal?.removeEventListener('abort', onAbort);
+      onAbort = null;
+    }
+  };
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = (chunk: string): boolean => {
+        try {
+          controller.enqueue(encoder.encode(chunk));
+          return true;
+        } catch {
+          cleanup();
+          return false;
+        }
+      };
+
+      let lastStatus = store.statusJson();
+      if (!send(`retry: 1000\n\nevent: status\ndata: ${lastStatus}\n\n`)) return;
+
+      const close = () => {
+        cleanup();
+        try {
+          controller.close();
+        } catch {
+          // Already closed or cancelled.
+        }
+      };
+
+      if (signal?.aborted) {
+        close();
+        return;
+      }
+
+      onAbort = close;
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      unsubscribe = store.subscribe((event) => {
+        if (event === 'status') {
+          const nextStatus = store.statusJson();
+          if (nextStatus !== lastStatus) {
+            lastStatus = nextStatus;
+            send(`event: status\ndata: ${nextStatus}\n\n`);
+          }
+        } else if (event === 'reload') {
+          send('data: reload\n\n');
+        }
+      });
+    },
+    cancel() {
+      cleanup();
+    },
+  });
+
+  return new Response(stream, {
+    headers: { ...CORS, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' },
+  });
+}
+
 function sseReload(env: IDevEnv, signal?: AbortSignal): Response {
+  if (env.BUILD_STORE) return sseReloadPush(env.BUILD_STORE, signal);
   const encoder = new TextEncoder();
   const stop = new AbortController();
   const abortStream = () => stop.abort();
@@ -653,6 +736,11 @@ export async function serveDev(
       return sseReload(env, combined);
     }
     if (reqPath === STATUS_PATH) {
+      if (env.BUILD_STORE) {
+        return new Response(env.BUILD_STORE.statusJson(), {
+          headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' },
+        });
+      }
       const res = await diskGet(env, 'dev.json');
       return new Response(res.ok ? res.body : '{"ok":true}', {
         headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' },
@@ -904,19 +992,8 @@ interface IInternalDevRuntimeOptions {
   readonly ownsLoader?: boolean;
   readonly databaseDir: string;
   readonly fetchers: IDevRuntimeFetchers;
+  readonly buildStore?: IMemoryBuildStore;
   readonly log?: (line: string) => void;
-}
-
-function normalizeMemoryBuildFiles(init?: TMemoryFileInit): Map<string, Uint8Array> {
-  const raw = toMemoryFileMap(init);
-  const out = new Map<string, Uint8Array>();
-  for (const [key, value] of raw.entries()) {
-    const mapped = key.startsWith('public/') || key.startsWith('private/')
-      ? `${CURRENT}/${key}`
-      : key;
-    out.set(mapped, value);
-  }
-  return out;
 }
 
 async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promise<IDevRuntimeHandle> {
@@ -950,6 +1027,7 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
       PROVIDERS: options.providersJson,
       LOADER: loader,
       FILES: files,
+      ...(options.buildStore ? { BUILD_STORE: options.buildStore } : {}),
       PAGES: pages,
       PREFABS: prefabs,
       MEDIA: media,
@@ -1048,6 +1126,12 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
 export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise<IDevRuntimeHandle> {
   const contentBase = options.contentRoot ?? options.appRoot;
   const databaseDir = options.databaseDir ?? path.join(options.appRoot, '.mosetta', 'database');
+  if (!options.buildStore && !options.staticDir) {
+    throw new Error('createNodeDevRuntime requires either buildStore or staticDir');
+  }
+  const filesFetcher = options.buildStore
+    ? options.buildStore.fetcher
+    : createDiskFetcher(options.staticDir!, { writable: false });
 
   return createDevRuntimeCore({
     origin: options.origin,
@@ -1056,9 +1140,10 @@ export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise
     contentProfile: options.contentProfile,
     loader: options.loader,
     databaseDir,
+    buildStore: options.buildStore,
     log: options.log,
     fetchers: {
-      files: createDiskFetcher(options.staticDir, { writable: false }),
+      files: filesFetcher,
       pages: createDiskFetcher(path.join(contentBase, 'pages'), { writable: true }),
       prefabs: createDiskFetcher(path.join(contentBase, 'prefabs'), { writable: true }),
       media: createDiskFetcher(path.join(contentBase, 'media'), { writable: true }),
@@ -1076,7 +1161,7 @@ export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise
 export async function createMemoryDevRuntime(
   options: IMemoryDevRuntimeOptions = {},
 ): Promise<IMemoryDevRuntimeHandle> {
-  const files = normalizeMemoryBuildFiles(options.files);
+  const buildStore = options.buildStore ?? createMemoryBuildStore(options.files);
   const content = toMemoryFileMap(options.content);
   const contentProfile: IDevContentProfileConfig | null = options.contentProfile
     ? {
@@ -1102,9 +1187,10 @@ export async function createMemoryDevRuntime(
     loader,
     ownsLoader,
     databaseDir: ':memory:',
+    buildStore,
     log: options.log,
     fetchers: {
-      files: createMemoryFetcher(files, { writable: false }),
+      files: buildStore.fetcher,
       pages: createPrefixedMemoryFetcher(content, 'pages', { writable: true }),
       prefabs: createPrefixedMemoryFetcher(content, 'prefabs', { writable: true }),
       media: createPrefixedMemoryFetcher(content, 'media', { writable: true }),
@@ -1115,7 +1201,10 @@ export async function createMemoryDevRuntime(
 
   return {
     origin: handle.origin,
-    files,
+    buildStore,
+    get files() {
+      return buildStore.files;
+    },
     content,
     fetch: (input, init) => handle.fetch(input, init),
     close: () => handle.close(),
@@ -1196,6 +1285,7 @@ export async function startNodeDevServer(options: IDevServerOptions): Promise<ID
       origin,
       providerOrigin: options.providerOrigin,
       staticDir: options.staticDir,
+      buildStore: options.buildStore,
       appRoot: options.appRoot,
       contentRoot: options.contentRoot,
       providersJson: options.providersJson,

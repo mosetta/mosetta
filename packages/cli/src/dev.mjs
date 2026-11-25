@@ -19,13 +19,11 @@
  */
 
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import { startDevBuilder } from './devBuilder.mjs';
 import { DEV_RUNTIME_ENTRY, importServer } from './serverPackage.mjs';
-import { createStaticDir } from './devStaticDir.mjs';
 import { loadDevKeys, devRegistry } from './devKeys.mjs';
 import { startTypecheckWatch } from './typecheck.mjs';
 import { sectionLog, silentLog, renderBuildReport } from './log.mjs';
@@ -74,8 +72,8 @@ export async function startDev({
   // where content writes land: the app's source folders by default; tests substitute a temp
   // dir so writes don't mutate the fixture
   const contentSource = contentRoot ? fs.realpathSync(contentRoot) : appRoot;
-  const staticDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-static-')));
-  const store = createStaticDir(staticDir);
+  const devRuntime = await loadDevRuntime();
+  const buildStore = devRuntime.createMemoryBuildStore();
   // content bindings point at specific folders — they must exist even if the app has not created them yet
   // media: pictures uploaded from the workbench — the dev's stand-in for the CDN folder
   for (const dir of ['pages', 'prefabs', 'media']) fs.mkdirSync(path.join(contentSource, dir), { recursive: true });
@@ -87,27 +85,27 @@ export async function startDev({
     fileSystem,
     engine,
     frameworkDir,
-    // lock for the whole rebuild: while the file exists the server serves neither static nor render
-    onRebuildStart: () => store.lock(),
+    // lock for the whole rebuild: while active the server pauses static and render via Promise gate
+    onRebuildStart: () => buildStore.lock(),
     onRebuild: (state, { codeChange }) => {
-      const { written, linked } = store.publish(state.fs.files);
-      if (codeChange) store.bumpReload(); // content edits come from the editor — do not reload it
-      plog(`static: ${written} written, ${linked} linked`);
+      const { written, unchanged } = buildStore.publish(state.fs.files);
+      if (codeChange) buildStore.bumpReload(); // content edits come from the editor — do not reload it
+      plog(`static: ${written} updated, ${unchanged} cached in RAM`);
     },
     // ALWAYS: the lock is released here, and a build error goes into status — the overlay shows it
     onRebuildEnd: ({ error }) => {
-      store.report('build', error);
-      store.unlock();
+      buildStore.report('build', error);
+      buildStore.unlock();
     },
   });
 
   // live typecheck companion: types never gate the dev loop — errors land in this log as [types]
   // and INTO STATUS, where the overlay picks them up (typecheck runs its own cycle, decoupled from builds)
-  const tsWatch = typecheck ? startTypecheckWatch({ root, onResult: (errors) => store.report('typescript', errors) }) : null;
+  const tsWatch = typecheck ? startTypecheckWatch({ root, onResult: (errors) => buildStore.report('typescript', errors) }) : null;
 
-  // initial tree — before the server starts: it resolves its directory at startup
-  const first = store.publish(builder.getState().fs.files);
-  plog(`static: ${first.written} written`);
+  // initial tree — published in RAM before the server starts
+  const first = buildStore.publish(builder.getState().fs.files);
+  plog(`static: ${first.written} artifacts ready in RAM`);
   const report = renderBuildReport(builder.getState().report);
   if (report && !quiet) sectionLog('assets')(report);
 
@@ -138,7 +136,7 @@ export async function startDev({
     fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, id: lockId }));
     fs.closeSync(lock);
   } catch (error) {
-    tsWatch?.stop(); builder.close(); fs.rmSync(staticDir, { recursive: true, force: true }); throw error;
+    tsWatch?.stop(); builder.close(); throw error;
   }
   const browserKey = crypto.randomBytes(48).toString('hex');
   const browserLink = new URL('/__mosetta__/dev/session', origin); browserLink.searchParams.set('key', browserKey);
@@ -156,15 +154,13 @@ export async function startDev({
   const cleanup = () => {
     tsWatch?.stop();
     builder.close();
-    fs.rmSync(staticDir, { recursive: true, force: true });
     releaseProfile();
   };
   try {
-    const devRuntime = await loadDevRuntime();
     server = await devRuntime.startDevServer({
       port,
       providerOrigin: `${origin}/`,
-      staticDir,
+      buildStore,
       appRoot,
       contentRoot: contentSource,
       providersJson: JSON.stringify(registry),
@@ -196,5 +192,5 @@ export async function startDev({
   process.on('SIGINT', bye);
   process.on('SIGTERM', bye);
 
-  return { builder, server, origin, staticDir, keys, registry, browserLinkPath, shutdown };
+  return { builder, buildStore, server, origin, keys, registry, browserLinkPath, shutdown };
 }

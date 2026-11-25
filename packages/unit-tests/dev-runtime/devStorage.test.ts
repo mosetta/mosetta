@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  createMemoryBuildStore,
   createMemoryDevRuntime,
   createMemoryFetcher,
   createPrefixedMemoryFetcher,
@@ -572,4 +573,73 @@ describe('createMemoryDevRuntime', () => {
       mkdirSpy.mockRestore();
     }
   }, 30_000);
+});
+
+describe('createMemoryBuildStore', () => {
+  it('swaps build trees atomically, preserves unchanged last-modified, and wakes lock/SSE listeners immediately', async () => {
+    const store = createMemoryBuildStore({
+      'public/a.js': 'console.log("v1");',
+      'public/keep.js': 'export const stable = 1;',
+    });
+
+    expect(store.files.has('current/public/a.js')).toBe(true);
+    const keepHead1 = await store.fetcher.fetch('http://mem/current/public/keep.js', { method: 'HEAD' });
+    const keepMtime1 = keepHead1.headers.get('last-modified');
+    expect(keepMtime1).toBeTruthy();
+
+    const second = store.publish({
+      'public/a.js': 'console.log("v2");',
+      'public/keep.js': 'export const stable = 1;',
+    });
+    expect(second).toEqual({ written: 1, unchanged: 1 });
+    const keepHead2 = await store.fetcher.fetch('http://mem/current/public/keep.js', { method: 'HEAD' });
+    expect(keepHead2.headers.get('last-modified')).toBe(keepMtime1);
+    expect(await (await store.fetcher.fetch('http://mem/current/public/a.js')).text()).toBe('console.log("v2");');
+
+    // Instant Promise lock gate (no polling delay).
+    store.lock();
+    expect(store.isLocked()).toBe(true);
+    let unlocked = false;
+    const waiting = store.waitUnlocked().then(() => {
+      unlocked = true;
+    });
+    await Promise.resolve();
+    expect(unlocked).toBe(false);
+    store.unlock();
+    await waiting;
+    expect(unlocked).toBe(true);
+
+    // Instant SSE push on status and reload events through createMemoryDevRuntime.
+    const runtime = await createMemoryDevRuntime({ buildStore: store });
+    try {
+      const sseController = new AbortController();
+      const sseRes = await runtime.fetch('/__mosetta__/reload', { signal: sseController.signal });
+      expect(sseRes.status).toBe(200);
+      const reader = sseRes.body!.getReader();
+      const decoder = new TextDecoder();
+
+      const firstChunk = await reader.read();
+      expect(decoder.decode(firstChunk.value)).toContain('event: status\ndata: {"ok":true');
+
+      store.report('build', 'missing ./foo');
+      const errChunk = await reader.read();
+      const errText = decoder.decode(errChunk.value);
+      expect(errText).toContain('missing ./foo');
+      expect(store.status().ok).toBe(false);
+      expect(store.status().stamp).toMatch(/^[a-f0-9]{12}$/);
+
+      store.report('build', null);
+      const okChunk = await reader.read();
+      expect(decoder.decode(okChunk.value)).toContain('"ok":true');
+
+      store.bumpReload();
+      const reloadChunk = await reader.read();
+      expect(decoder.decode(reloadChunk.value)).toContain('data: reload');
+
+      sseController.abort();
+      await reader.cancel();
+    } finally {
+      await runtime.close();
+    }
+  });
 });

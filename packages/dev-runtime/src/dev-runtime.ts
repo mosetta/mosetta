@@ -37,6 +37,14 @@ export { NodeProjectDatabase, openNodeSqlStorage, splitSqlStatements } from './n
 export type { ISqlCursor, ISqlStorage } from './nodeSqlStorage';
 export { createDiskFetcher } from './diskFetcher';
 export type { IFetcher } from './diskFetcher';
+export { createMemoryBuildStore } from './memoryBuildStore';
+export type {
+  IDevBuildStatus,
+  IMemoryBuildStore,
+  IPublishResult,
+  TDevBuildStoreEvent,
+  TDevBuildStoreListener,
+} from './memoryBuildStore';
 export { createMemoryFetcher, createPrefixedMemoryFetcher, toMemoryFileMap } from './memoryFetcher';
 export type { IMemoryFetcherOptions, TMemoryFileInit, TMemoryFileValue } from './memoryFetcher';
 export { createDevSecrets, createDevSecretsFactory, devSecretOf, devSecretsThrough } from './devSecrets';
@@ -159,7 +167,10 @@ export async function createMemoryDevRuntime(
     });
     return {
       origin: runtime.origin,
-      files: runtime.files,
+      buildStore: runtime.buildStore,
+      get files() {
+        return runtime.files;
+      },
       content: runtime.content,
       fetch: (input, init) => runtime.fetch(input, init),
       async close() {
