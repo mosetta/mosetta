@@ -1,0 +1,20 @@
+{
+  "name": "@mosetta/scaffold",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "Pure project, tile, and workbench scaffolding templates for Mosetta apps with an atomic filesystem writer.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/scaffold.ts"
+  },
+  "dependencies": {},
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
