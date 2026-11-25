@@ -8,8 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { freePort } from './harness/freePort.mjs';
 import { startStaticProvider } from './harness/staticProvider.mjs';
-import { importServer } from '../../cli/src/serverPackage.mjs';
-import { SERVER_WORKER_ENTRY } from './harness/buildWorker.mjs';
+import { FactoryGate } from '../../server/src/FactoryGate.ts';
 import { fakeWorkerLoader } from './fakeWorkerLoader.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
@@ -18,22 +17,16 @@ const root = path.join(here, 'fixtures', 'renderapp');
 
 describe('render worker (node execution of the Workers handler)', () => {
   let provider = null;
-  let cleanup = null;
   let worker = null;
   let env = null;
 
   beforeAll(async () => {
     provider = await startStaticProvider({ ...nodeBinding, root, port: await freePort() });
     env = { DEFAULT_PROVIDER_ORIGIN: `${provider.origin}/`, LOADER: fakeWorkerLoader() };
-
-    // the same @mosetta/server worker bundled for workerd, here imported + driven in node (Web API)
-    const imported = await importServer(SERVER_WORKER_ENTRY);
-    cleanup = imported.cleanup;
-    worker = imported.module.default;
+    worker = FactoryGate.fromEnv(env);
   }, COLD_BUILD_TIMEOUT);
 
   afterAll(() => {
-    cleanup?.();
     provider?.watcher.close();
     provider?.server.close();
   });

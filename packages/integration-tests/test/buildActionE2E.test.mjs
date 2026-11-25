@@ -12,8 +12,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startStaticProvider } from './harness/staticProvider.mjs';
-import { buildRenderWorker } from './harness/buildWorker.mjs';
-import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from './harness/workerd.mjs';
+import { startNodeRunnerServer } from './harness/nodeRunner.mjs';
+import { DEFAULT_INTERSECTION_LIMITS } from '../../dev-runtime/src/dev-runtime.ts';
 import { packBuildArchive } from '../../cli/src/buildArchivePacker.mjs';
 import { build } from '../../build/src/build.mjs';
 import { loadBuildConfig } from '../../cli/src/buildConfigLoader.mjs';
@@ -27,7 +27,7 @@ const FULL = '_ns_platform_t_server_n_builder_v_0_0_1';
 describe('build action e2e', () => {
   let port = 0;
   let provider = null;
-  let child = null;
+  let runner = null;
 
   let expected = null;
   let expectedHashes = null;
@@ -44,17 +44,32 @@ describe('build action e2e', () => {
   }
 
   beforeAll(async () => {
-    port = await freePort();
     // the PLATFORM distribution: the builder action gets bundled, wasm engines ship as assets
     provider = await startStaticProvider({ ...nodeBinding, root: platformRoot, port: await freePort() });
-    // real workerd: the runner composes the action from the catalog and receives the container as the body
-    const workerCode = await buildRenderWorker({ mode: 'development' });
-    const { configPath } = writeWorkerdConfig({ workerCode, port, providerOrigin: `${provider.origin}/` });
-    child = await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath, port });
+    // pure Node runner: composes the action from the catalog and runs esbuild/rollup/lightningcss wasm in a worker thread
+    runner = await startNodeRunnerServer({
+      providerOrigin: `${provider.origin}/`,
+      limits: {
+        enforceSsrf: false,
+        enforceProcessEnv: false,
+        maxMemoryMb: 512,
+        maxCpuMs: 120_000,
+        maxWallMs: 120_000,
+        maxSubrequests: 500,
+        // The platform builder bundles `@mosetta/build` (`node:module` for `builtinModules`)
+        // and PostCSS/CJS compat shims (`node:fs` static re-export), which workerd provides under `nodejs_compat`.
+        allowedNodeBuiltins: [
+          ...DEFAULT_INTERSECTION_LIMITS.allowedNodeBuiltins,
+          'node:fs',
+          'node:module',
+        ],
+      },
+    });
+    port = runner.port;
   }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
-    child?.kill('SIGKILL');
+    await runner?.close();
     provider?.watcher.close();
     provider?.server.close();
   });

@@ -18,6 +18,7 @@ export interface IIntersectionLimits {
   readonly allowedNodeBuiltins: readonly string[];
   readonly allowedFetchOrigins: readonly string[];
   readonly enforceSsrf: boolean;
+  readonly enforceProcessEnv: boolean;
 }
 
 export const DEFAULT_ALLOWED_NODE_BUILTINS: readonly string[] = Object.freeze([
@@ -115,6 +116,7 @@ export const DEFAULT_INTERSECTION_LIMITS: IIntersectionLimits = Object.freeze({
   allowedNodeBuiltins: DEFAULT_ALLOWED_NODE_BUILTINS,
   allowedFetchOrigins: Object.freeze([]),
   enforceSsrf: true,
+  enforceProcessEnv: true,
 });
 
 /**
@@ -176,6 +178,7 @@ export function resolveIntersectionLimits(
     allowedNodeBuiltins: overrides?.allowedNodeBuiltins ?? DEFAULT_INTERSECTION_LIMITS.allowedNodeBuiltins,
     allowedFetchOrigins,
     enforceSsrf: overrides?.enforceSsrf ?? DEFAULT_INTERSECTION_LIMITS.enforceSsrf,
+    enforceProcessEnv: overrides?.enforceProcessEnv ?? DEFAULT_INTERSECTION_LIMITS.enforceProcessEnv,
   };
 }
 

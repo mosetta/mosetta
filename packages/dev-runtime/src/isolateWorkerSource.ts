@@ -400,7 +400,7 @@ const envProxy = new Proxy(envTarget, {
     if (prop === 'NODE_ENV') {
       return 'development';
     }
-    if (isNodeInternalCaller()) {
+    if (isNodeInternalCaller() || limits.enforceProcessEnv === false) {
       return undefined;
     }
     throw makeLimitError(
@@ -457,6 +457,14 @@ Object.defineProperty(globalThis, 'Deno', {
   writable: false,
   configurable: false,
 });
+
+if (typeof globalThis.self === 'undefined') {
+  Object.defineProperty(globalThis, 'self', {
+    value: globalThis,
+    writable: true,
+    configurable: true,
+  });
+}
 
 // 4. Capability RPC helpers over parentPort.
 function sendCapRpc(reqId, binding, kind, op, args) {

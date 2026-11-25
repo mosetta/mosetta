@@ -1,8 +1,7 @@
-// A server action executes END-TO-END through the render worker on REAL workerd.
-//   browser → POST /api/server-action/<full-id>/<action> → workerd (FactoryGate)
-//     → fetch monolith + glue from the PRIVATE provider → env.LOADER isolate → DI-resolve → Zod → run
-//     → serialized result. Proves Worker Loader execution, private-namespace read, and the DI/Zod glue.
-// Needs real workerd (Worker Loader is workerd-only) — spawns it, so this test is NOT in the node-only run.
+// A server action executes END-TO-END through the render runner on pure Node.js (`@mosetta/dev-runtime`).
+//   browser → POST /api/server-action/<full-id>/<action> → Node HTTP (FactoryGate)
+//     → fetch monolith + glue from the PRIVATE provider → NodeWorkerLoader isolate → DI-resolve → Zod → run
+//     → serialized result. Proves isolate execution, private-namespace read, and the DI/Zod glue.
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -12,22 +11,29 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startStaticProvider } from './harness/staticProvider.mjs';
-import { bundleServer } from '../../cli/src/serverPackage.mjs';
-import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd, killWorkerd } from './harness/workerd.mjs';
+import { serveWebFetch } from './harness/nodeRunner.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { freePort } from './harness/freePort.mjs';
 import { devEditorSession } from './harness/devEditorSession.mjs';
-import { encodeBlock, parseBlock, readServerActionStream } from '../../server-action/src/core/core.ts';
+import { DRAFT_ACCESS_HEADER, encodeBlock, parseBlock, readServerActionStream } from '../../server-action/src/core/core.ts';
+import { FactoryGate } from '../../server/src/FactoryGate.ts';
+import { grantThrough } from '../../server/src/storeCapability.ts';
+import { createStoreCapability } from '../../server/src/storeGrant.ts';
+import { createDiskFetcher, NodeWorkerLoader, openNodeSqlStorage } from '../../dev-runtime/src/dev-runtime.ts';
+import { DEV_CONTENT_PROFILE, DevContentProject, devContentContext, handleDevContentBootstrap } from '../../dev-runtime/src/devContent.ts';
+import { createDevStoreReadFactory, devPreviewReadsThrough } from '../../dev-runtime/src/devStoreReads.ts';
+import { handleDevProjectMemory } from '../../dev-runtime/src/devMemory.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'saframework');
 const FULL = '_ns_sa_t_server_n_echo_v_0_0_1';
 
-describe('server-action E2E through workerd (stage 3/4)', () => {
+describe('server-action E2E through Node worker runner (stage 3/4)', () => {
   let port = 0;
   let provider = null;
-  let dir = '';
-  let child = null;
+  let server = null;
+  let loader = null;
+  let devContentProject = null;
   let contentRoot = '';
   let session = null;
 
@@ -55,19 +61,57 @@ describe('server-action E2E through workerd (stage 3/4)', () => {
       { name: 'fixture', store: 'public-code', intent: 'read', connector: { transport: 'web', url: `${provider.origin}/` } },
       { name: 'fixture', store: 'private-code', intent: 'read', connector: { transport: 'web', url: `${provider.origin}/private/` } },
     ];
-    const workerCode = await bundleServer(path.join(here, 'harness', 'serverActionHost.ts'));
-    const config = writeWorkerdConfig({ workerCode, port, providerOrigin: `${origin}/`, providersJson: JSON.stringify(providers), appRoot: contentRoot, contentRoot, staticDir: path.join(contentRoot, 'static'),
-      contentProfile: { root: crypto.createHash('sha256').update(contentRoot).digest('hex'), bootstrap, expiresAtMs: Date.now() + 60_000, stateDir: path.join(contentRoot, '.mosetta', 'state') } });
-    dir = config.dir;
-    child = await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: config.configPath, port });
+    const stateDir = path.join(contentRoot, '.mosetta', 'state');
+    fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    loader = new NodeWorkerLoader({ limits: { enforceSsrf: false, maxCpuMs: 5_000 } });
+    const baseEnv = {
+      DEFAULT_PROVIDER_ORIGIN: `${origin}/`,
+      PROVIDERS: JSON.stringify(providers),
+      LOADER: loader,
+      PAGES: createDiskFetcher(path.join(contentRoot, 'pages'), { writable: true }),
+      PREFABS: createDiskFetcher(path.join(contentRoot, 'prefabs'), { writable: true }),
+      APP: createDiskFetcher(contentRoot, { writable: false }),
+      DEV_CONTENT_PROFILE,
+      DEV_CONTENT_ROOT: crypto.createHash('sha256').update(contentRoot).digest('hex'),
+      DEV_CONTENT_BOOTSTRAP: bootstrap,
+      DEV_CONTENT_BOOTSTRAP_EXPIRES: String(Date.now() + 60_000),
+    };
+    const contentStorage = openNodeSqlStorage(path.join(stateDir, 'content-profile.sqlite'));
+    devContentProject = new DevContentProject(contentStorage, baseEnv);
+    const env = { ...baseEnv, DEV_CONTENT_PROJECT: devContentProject };
+    const ctx = {
+      exports: {
+        StoreCapability: ({ props }) => createStoreCapability(props, fetch.bind(globalThis)),
+        DevStoreRead: createDevStoreReadFactory(env),
+      },
+    };
+    const gate = FactoryGate.fromEnv(env);
+    server = await serveWebFetch(async (request) => {
+      const reqPath = new URL(request.url).pathname;
+      const bootstrapRes = await handleDevContentBootstrap(request, env, reqPath);
+      if (bootstrapRes) return bootstrapRes;
+      const principal = await devContentContext(request, env, false);
+      const memory = await handleDevProjectMemory(request, env, principal, reqPath);
+      if (memory) return memory;
+      const preview = await devPreviewReadsThrough(request, env, ctx, principal);
+      const headers = new Headers(request.headers);
+      headers.delete(DRAFT_ACCESS_HEADER);
+      if (preview) headers.set(DRAFT_ACCESS_HEADER, '1');
+      const init = { headers, signal: request.signal };
+      if (request.body !== null && request.method !== 'GET' && request.method !== 'HEAD') {
+        init.duplex = 'half';
+      }
+      return gate.fetch(new Request(request, init), env, grantThrough(ctx, undefined, preview));
+    }, { port });
     session = await devEditorSession({ origin, browserLinkPath });
   }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
-    await killWorkerd(child);
+    await server?.close();
+    await loader?.dispose();
+    devContentProject?.close();
     provider?.watcher.close();
     provider?.server.close();
-    if (dir) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ } }
     if (contentRoot) fs.rmSync(contentRoot, { recursive: true, force: true });
   });
 

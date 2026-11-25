@@ -1,11 +1,10 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AccessKeyRepository, AccessPassPolicy, AccessPassVerifier } from '../../identity/src/identity.ts';
-import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from './harness/workerd.mjs';
-import { freePort } from './harness/freePort.mjs';
+import { NodeWorkerLoader } from '../../dev-runtime/src/dev-runtime.ts';
+import { serveWebFetch } from './harness/nodeRunner.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const source = `import { AccessKeyRepository, AccessPassIssuer, AccessPassPolicy, AccessPassVerifier, IdentityError }
@@ -39,25 +38,27 @@ export default {
   }
 };`;
 
-describe('identity passes across Web Crypto runtimes', () => {
+describe('identity passes across Web Crypto isolates', () => {
   let origin = '';
-  let child = null;
-  let dir = '';
+  let loader = null;
+  let server = null;
   beforeAll(async () => {
     const { outputFiles } = await esbuild.build({ stdin: { contents: source, resolveDir: root, sourcefile: 'identity-worker.ts', loader: 'ts' },
       bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022', logLevel: 'silent' });
-    const port = await freePort();
-    const config = writeWorkerdConfig({ workerCode: outputFiles[0].text, port, providerOrigin: 'http://unused/', compatibilityDate: '2026-07-01' });
-    dir = config.dir;
-    origin = `http://127.0.0.1:${port}`;
-    child = await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: config.configPath, port });
+    loader = new NodeWorkerLoader({ limits: { maxCpuMs: 5_000 } });
+    const entry = loader.get('identity-pass-worker', () => ({
+      mainModule: 'index.js',
+      modules: { 'index.js': outputFiles[0].text },
+    })).getEntrypoint();
+    server = await serveWebFetch((request) => entry.fetch(request));
+    origin = server.origin;
   }, 120_000);
-  afterAll(() => {
-    child?.kill('SIGKILL');
-    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  afterAll(async () => {
+    await server?.close();
+    await loader?.dispose();
   });
 
-  it('verifies a workerd-issued pass in Node using only its public JWKS', async () => {
+  it('verifies an isolate-issued pass in Node using only its public JWKS', async () => {
     const { token } = await (await fetch(`${origin}/issue`)).json();
     const jwks = await (await fetch(`${origin}/keys`)).json();
     expect(jwks.keys).toHaveLength(1);

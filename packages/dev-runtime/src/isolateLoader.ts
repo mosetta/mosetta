@@ -519,6 +519,7 @@ export class NodeWorkerLoader implements IWorkerLoader {
           maxSubrequests: this.limits.maxSubrequests,
           allowedNodeBuiltins: this.limits.allowedNodeBuiltins,
           enforceSsrf: this.limits.enforceSsrf,
+          enforceProcessEnv: this.limits.enforceProcessEnv,
         },
         allowedOrigins: this.limits.allowedFetchOrigins,
         hasGlobalOutbound: globalOutbound !== null,

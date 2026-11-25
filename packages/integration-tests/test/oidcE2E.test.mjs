@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,15 +6,16 @@ import esbuild from 'esbuild';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { AccessKeyRepository, AccessPassPolicy, AccessPassVerifier, IdentityClient, IdentityHttpTransport, RemoteAccessKeys } from '../../identity/src/identity.ts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from './harness/workerd.mjs';
+import { NodeWorkerLoader } from '../../dev-runtime/src/dev-runtime.ts';
+import { serveWebFetch } from './harness/nodeRunner.mjs';
 import { freePort } from './harness/freePort.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
-describe('OIDC code flow over HTTP and workerd', () => {
+describe('OIDC code flow over HTTP and Node worker isolate', () => {
   let upstream;
-  let child;
-  let dir = '';
+  let loader = null;
+  let server = null;
   let origin = '';
   let provider = '';
   let privateKey;
@@ -156,13 +156,16 @@ export default { async fetch(request) {
 }};`;
     const { outputFiles } = await esbuild.build({ stdin: { contents: source, resolveDir: root, sourcefile: 'oidc-worker.ts', loader: 'ts' },
       bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022', logLevel: 'silent' });
-    const config = writeWorkerdConfig({ workerCode: outputFiles[0].text, port, providerOrigin: provider, compatibilityDate: '2026-07-01' });
-    dir = config.dir;
-    child = await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: config.configPath, port });
+    loader = new NodeWorkerLoader({ limits: { enforceSsrf: false, maxCpuMs: 5_000 } });
+    const entry = loader.get('oidc-worker', () => ({
+      mainModule: 'index.js',
+      modules: { 'index.js': outputFiles[0].text },
+    })).getEntrypoint();
+    server = await serveWebFetch((request) => entry.fetch(request), { port });
   }, 120_000);
   afterAll(async () => {
-    child?.kill('SIGKILL');
-    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    await server?.close();
+    await loader?.dispose();
     upstream?.closeAllConnections();
     if (upstream) await new Promise((resolve) => upstream.close(resolve));
   });

@@ -1,13 +1,14 @@
-// Native local devWorker, real Factory/WorkerLoader, SDK SITE and one private persistent actor.
+// Native local dev-runtime server, real Factory/WorkerLoader, SDK SITE and one private persistent actor.
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startDevServer } from '../../dev-runtime/src/dev-runtime.ts';
+import { signRequest } from '../../stores/src/sigv4.ts';
 import { freePort } from './harness/freePort.mjs';
-import { killWorkerd, resolveWorkerdBin, spawnWorkerd, writeWorkerdConfig } from './harness/workerd.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const codeRoot = path.resolve(here, '../../..');
@@ -15,10 +16,19 @@ const fixtureDir = path.join(here, 'fixtures/devProjectMemoryNative');
 const MEMORY = '_ns_local_t_server_n_memory_v_1_0_0';
 const PROBE = '_ns_local_t_server_n_probe_v_1_0_0';
 describe('native explicit local project metadata', () => {
-  let child, temporary, configuration, origin, signRequest, cookie, notes;
+  let server, temporary, origin, providersJson, contentProfile, cookie, notes;
   const read = { accessKeyId: 'SYNTHETICREAD', secretAccessKey: 'synthetic-read' };
   const write = { accessKeyId: 'SYNTHETICWRITE', secretAccessKey: 'synthetic-write' };
-  const launch = () => spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: configuration.configPath, port: Number(new URL(origin).port), log: (line) => fs.appendFileSync(path.join(temporary, 'workerd.log'), line + '\n') });
+  const launch = () => startDevServer({
+    port: Number(new URL(origin).port),
+    providerOrigin: origin + '/',
+    staticDir: path.join(temporary, 'static'),
+    appRoot: temporary,
+    contentRoot: temporary,
+    providersJson,
+    contentProfile,
+    log: (line) => fs.appendFileSync(path.join(temporary, 'dev-runtime.log'), line + '\n'),
+  });
   beforeAll(async () => {
     temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-dev-project-memory-'));
     for (const name of ['pages', 'prefabs', 'media', '.mosetta', 'static/current/public', 'static/current/private']) fs.mkdirSync(path.join(temporary, name), { recursive: true });
@@ -30,6 +40,7 @@ describe('native explicit local project metadata', () => {
     origin = 'http://127.0.0.1:' + await freePort();
     const providers = [read, write].map((credentials, index) => ({ name: 'dev', store: 'content', intent: index ? 'read-write' : 'read', connector: { transport: 's3', endpoint: origin + '/__mosetta_s3__/', bucket: 'content', credentials } }));
     providers.push({ name: 'dev', store: 'public-code', intent: 'read', connector: { transport: 'web', url: origin + '/' } }, { name: 'dev', store: 'private-code', intent: 'read', connector: { transport: 'web', url: origin + '/private/' } });
+    providersJson = JSON.stringify(providers);
     const catalogue = [];
     for (const [id, entry] of [[MEMORY, path.join(codeRoot, 'packages/editor/tiles/memory/memory.server.ts')], [PROBE, path.join(fixtureDir, 'probe.server.ts')]]) {
       const result = await esbuild.build({ entryPoints: [entry], bundle: true, write: false, platform: 'neutral', mainFields: ['module', 'main'], format: 'esm', target: 'es2022', tsconfigRaw: { compilerOptions: { experimentalDecorators: true } }, logLevel: 'silent' });
@@ -39,26 +50,19 @@ describe('native explicit local project metadata', () => {
       catalogue.push({ id, dependencies: [], integrity });
     }
     fs.writeFileSync(path.join(temporary, 'static/current/private/modules.json'), JSON.stringify(catalogue));
-    const worker = await esbuild.build({ entryPoints: [path.join(codeRoot, 'packages/workerd/src/devWorker.ts')], bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022', external: ['cloudflare:workers'], tsconfigRaw: { compilerOptions: { experimentalDecorators: true } }, logLevel: 'silent', metafile: true });
-    fs.writeFileSync(path.join(temporary, 'worker-metafile.json'), JSON.stringify(worker.metafile));
-    const signer = await esbuild.build({ stdin: { contents: 'export {signRequest} from "' + path.join(codeRoot, 'packages/stores/src/sigv4.ts') + '"', resolveDir: codeRoot }, bundle: true, write: false, platform: 'node', format: 'esm', target: 'es2022', logLevel: 'silent' });
-    const signerPath = path.join(temporary, 'sign.mjs'); fs.writeFileSync(signerPath, signer.outputFiles[0].text); ({ signRequest } = await import(pathToFileURL(signerPath).href));
-    configuration = writeWorkerdConfig({ workerCode: worker.outputFiles[0].text, port: Number(new URL(origin).port), providerOrigin: origin + '/', staticDir: path.join(temporary, 'static'), appRoot: temporary, contentRoot: temporary, providersJson: JSON.stringify(providers),
-      contentProfile: { root: 'a'.repeat(64), bootstrap: 'b'.repeat(96), expiresAtMs: Date.now() + 60_000, stateDir: path.join(temporary, '.mosetta/content-profile/state') } });
-    const guardedConfig = fs.readFileSync(configuration.configPath, 'utf8');
-    fs.writeFileSync(configuration.configPath, guardedConfig.replaceAll('DevProjectDatabase', 'ProjectDatabase'));
-    child = await launch();
+    contentProfile = { root: 'a'.repeat(64), bootstrap: 'b'.repeat(96), expiresAtMs: Date.now() + 60_000, stateDir: path.join(temporary, '.mosetta/content-profile/state') };
+    server = await launch();
     const login = await fetch(origin + '/__mosetta__/dev/session?key=' + 'b'.repeat(96), { redirect: 'manual' }); expect(login.status).toBe(303);
     cookie = login.headers.get('set-cookie').split(';')[0];
     const businessEndpoint = origin + '/api/server-action/' + PROBE + '/business';
     const seeded = await fetch(businessEndpoint, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: '{"seed":true}' });
     expect(seeded.status).toBe(200); expect(await seeded.json()).toEqual({ row: { value: 'Conserved native business' } });
-    await killWorkerd(child); fs.writeFileSync(configuration.configPath, guardedConfig); child = await launch();
+    await server.close(); server = null; server = await launch();
     const conserved = await fetch(businessEndpoint, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: '{"seed":false}' });
     expect(conserved.status).toBe(200); expect(await conserved.json()).toEqual({ row: { value: 'Conserved native business' } });
   }, 60_000);
   afterAll(async () => {
-    await killWorkerd(child); if (configuration) fs.rmSync(configuration.dir, { recursive: true, force: true }); if (temporary) fs.rmSync(temporary, { recursive: true, force: true });
+    if (server) await server.close(); if (temporary) fs.rmSync(temporary, { recursive: true, force: true });
   });
   const direct = async (action, input, headers = { cookie }) => fetch(origin + '/__mosetta__/project-memory', { method: 'POST', headers: { 'content-type': 'application/json', origin, ...headers }, body: JSON.stringify({ action, input }) });
   const action = async (name, input, headers = { cookie }, module = MEMORY) => {
@@ -99,8 +103,8 @@ describe('native explicit local project metadata', () => {
     const signed = await signRequest({ method: 'POST', url: endpoint, body, credentials: write });
     const next = await action('inspect', {}, { ...signed }, PROBE); expect(next.authorization).toBeNull(); expect(next.cookie).toBeNull(); expect(next.calls).toBeGreaterThan(probe.calls);
   });
-  it('conserves targets, local sessions and revision CAS after a real workerd restart', async () => {
-    await killWorkerd(child); child = await launch();
+  it('conserves targets, local sessions and revision CAS after a real dev server restart', async () => {
+    await server.close(); server = null; server = await launch();
     expect(await action('readNotes', {})).toMatchObject({ notes: { target: notes.target, text: 'Native saved', rev: 2 } });
     expect(await action('business', { seed: false }, { cookie }, PROBE)).toEqual({ row: { value: 'Conserved native business' } });
     expect(await action('writeNotes', { target: notes.target, rev: 1, text: 'Old revision' })).toMatchObject({ ok: false, code: 'CONFLICT' });
@@ -123,7 +127,7 @@ describe('native explicit local project metadata', () => {
     expect(await fresh.json()).toMatchObject({ notes: { text: 'Native saved', rev: 2 } });
   });
   it('keeps unknown metadata locks and mixed legacy app SQL closed after restart without replay or deleting history', async () => {
-    await killWorkerd(child);
+    await server.close(); server = null;
     const sqliteFiles = (directory) => fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? sqliteFiles(path.join(directory, entry.name)) : entry.name.endsWith('.sqlite') ? [path.join(directory, entry.name)] : []);
     let heldMemory = false; let heldBusiness = false;
     for (const file of sqliteFiles(path.join(temporary, '.mosetta'))) {
@@ -140,13 +144,13 @@ describe('native explicit local project metadata', () => {
         }
       } finally { db.close(); }
     }
-    expect(heldMemory).toBe(true); expect(heldBusiness).toBe(true); child = await launch();
+    expect(heldMemory).toBe(true); expect(heldBusiness).toBe(true); server = await launch();
     const signedPost = async (path, body) => { const url = origin + path; return fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/json', ...await signRequest({ method: 'POST', url, body, credentials: write }) } }); };
     expect((await signedPost('/__mosetta__/project-memory', JSON.stringify({ action: 'readNotes', input: {} }))).status).toBe(503);
     expect((await signedPost('/__mosetta__/project-memory', JSON.stringify({ action: 'addJournal', input: { scopeId: 'common', source: 'editor', action: 'retry', summary: 'Must not replay' } }))).status).toBe(503);
     expect((await signedPost('/__mosetta__/content/commands', JSON.stringify({ action: 'create', input: { kind: 'pages', name: 'blocked', scopeId: 'common', document: {} } }))).status).toBe(503);
     const business = await signedPost('/api/server-action/' + PROBE + '/business', JSON.stringify({ seed: false })); expect(business.status).toBe(500); expect(await business.text()).toContain('LOCAL_DATABASE_INVENTORY_REQUIRED');
-    await killWorkerd(child);
+    await server.close(); server = null;
     for (const file of sqliteFiles(path.join(temporary, '.mosetta/database'))) {
       const db = new DatabaseSync(file);
       try {

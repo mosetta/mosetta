@@ -4,15 +4,15 @@ import os from 'node:os';
 import net from 'node:net';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { pathToFileURL } from 'node:url';
 import esbuild from 'esbuild';
 import { it } from 'vitest';
 import { fileURLToPath } from 'node:url';
-import { writeWorkerdConfig, resolveWorkerdBin, spawnWorkerd, killWorkerd } from './harness/workerd.mjs';
+import { startDevServer } from '../../dev-runtime/src/dev-runtime.ts';
+import { signRequest } from '../../stores/src/sigv4.ts';
 const actual = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..') + '/';
-it('runs typed icon through the real local worker, SITE and persistent domain fences', async () => {
+it('runs typed icon through the real local dev server, SITE and persistent domain fences', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-site-icon-native-'));
-    let child, cfg;
+    let server;
     const checks = [];
     const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="red"/></svg>';
     const ICON = '_ns_local_t_server_n_icon_v_1_0_0';
@@ -22,7 +22,7 @@ it('runs typed icon through the real local worker, SITE and persistent domain fe
             fs.mkdirSync(path.join(tmp, rel), { recursive: true });
         fs.writeFileSync(path.join(tmp, 'config.json'), '{"namespace":"local"}');
         fs.writeFileSync(path.join(tmp, 'icon.json'), 'LEGACY ICON CONSERVED');
-        const port = await new Promise(resolve => { const server = net.createServer(); server.listen(0, '127.0.0.1', () => { const value = server.address().port; server.close(() => resolve(value)); }); });
+        const port = await new Promise(resolve => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const value = s.address().port; s.close(() => resolve(value)); }); });
         const origin = 'http://127.0.0.1:' + port;
         const read = { accessKeyId: 'SYNTHETICREAD', secretAccessKey: 'synthetic-read' }, write = { accessKeyId: 'SYNTHETICWRITE', secretAccessKey: 'synthetic-write' };
         const providers = [read, write].map((credentials, index) => ({ name: 'dev', store: 'content', intent: index ? 'read-write' : 'read', connector: { transport: 's3', endpoint: origin + '/__mosetta_s3__/', bucket: 'content', credentials } }));
@@ -36,14 +36,9 @@ it('runs typed icon through the real local worker, SITE and persistent domain fe
         fs.writeFileSync(path.join(directory, ICON + '.js'), code);
         fs.writeFileSync(path.join(tmp, 'static/current/private/modules.json'), JSON.stringify([{ id: ICON, dependencies: [], integrity }]));
         fs.writeFileSync(path.join(tmp, 'static/current/public/modules.json'), JSON.stringify([{ id: REF, reference: { namespace: 'local', type: 'component', name: 'Page', version: '1.0.0' } }]));
-        const built = await esbuild.build({ ...options, entryPoints: [actual + 'packages/workerd/src/devWorker.ts'], platform: 'browser', external: ['cloudflare:workers'] });
-        const helper = await esbuild.build({ ...options, stdin: { contents: 'export {signRequest} from ' + JSON.stringify(actual + 'packages/stores/src/sigv4.ts'), resolveDir: actual }, platform: 'node' });
-        const helperFile = path.join(tmp, 'sign.mjs');
-        fs.writeFileSync(helperFile, helper.outputFiles[0].text);
-        const { signRequest } = await import(pathToFileURL(helperFile).href);
-        cfg = writeWorkerdConfig({ workerCode: built.outputFiles[0].text, port, providerOrigin: origin + '/', staticDir: path.join(tmp, 'static'), appRoot: tmp, contentRoot: tmp, providersJson: JSON.stringify(providers), contentProfile: { root: 'a'.repeat(64), bootstrap: 'b'.repeat(96), expiresAtMs: Date.now() + 60000, stateDir: path.join(tmp, '.mosetta/content-profile/state') } });
-        const launch = () => spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: cfg.configPath, port, log: line => fs.appendFileSync(path.join(tmp, 'workerd.log'), line + '\n') });
-        child = await launch();
+        const contentProfile = { root: 'a'.repeat(64), bootstrap: 'b'.repeat(96), expiresAtMs: Date.now() + 60000, stateDir: path.join(tmp, '.mosetta/content-profile/state') };
+        const launch = () => startDevServer({ port, providerOrigin: origin + '/', staticDir: path.join(tmp, 'static'), appRoot: tmp, contentRoot: tmp, providersJson: JSON.stringify(providers), contentProfile, log: line => fs.appendFileSync(path.join(tmp, 'dev-runtime.log'), line + '\n') });
+        server = await launch();
         const signed = async (pathname, body, credentials = write, method = 'POST') => { const url = origin + pathname; return fetch(url, { method, ...(body === undefined ? {} : { body }), headers: { 'content-type': 'application/json', ...await signRequest({ method, url, body, credentials }) } }); };
         const iconPath = '/__mosetta__/site/icon', body = JSON.stringify({ svg: SVG });
         assert.equal((await fetch(origin + iconPath, { method: 'POST', body })).status, 403);
@@ -84,14 +79,16 @@ it('runs typed icon through the real local worker, SITE and persistent domain fe
         assert.equal(memoryResponse.status, 200);
         const notes = await memoryResponse.json();
         assert.equal(notes.ok, true);
-        await killWorkerd(child);
-        child = await launch();
+        await server.close();
+        server = null;
+        server = await launch();
         assert.equal(await (await get('icons/' + tag + '.json')).text(), archive);
         assert.equal(fs.readFileSync(path.join(tmp, 'icon.json'), 'utf8'), 'LEGACY ICON CONSERVED');
         assert.equal((await fetch(origin + '/__mosetta__/dev/session?key=' + 'b'.repeat(96), { redirect: 'manual' })).status, 403);
         checks.push('restart conserves archive/bootstrap/legacy APP bytes');
         // Offline fixture injects the same persistent uncertain state produced by lost write replies in the real SQLite unit cases.
-        await killWorkerd(child);
+        await server.close();
+        server = null;
         const sqliteFiles = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? sqliteFiles(path.join(dir, entry.name)) : entry.name.endsWith('.sqlite') ? [path.join(dir, entry.name)] : []);
         let database;
         for (const file of sqliteFiles(path.join(tmp, '.mosetta'))) {
@@ -112,12 +109,13 @@ it('runs typed icon through the real local worker, SITE and persistent domain fe
             }
         }
         assert.ok(database);
-        child = await launch();
+        server = await launch();
         assert.equal((await signed(iconPath, body)).status, 503);
         assert.equal((await signed('/__mosetta__/project-memory', JSON.stringify({ action: 'readNotes', input: {} }))).status, 503);
         assert.equal((await fetch(origin + '/__mosetta__/dev/session/revoke', { method: 'POST', headers: { cookie, origin } })).status, 200);
         checks.push('persisted uncertain icon holds metadata and icon after restart; session revoke remains available');
-        await killWorkerd(child);
+        await server.close();
+        server = null;
         {
             const db = new DatabaseSync(database);
             try {
@@ -136,16 +134,15 @@ it('runs typed icon through the real local worker, SITE and persistent domain fe
                 db.close();
             }
         }
-        child = await launch();
+        server = await launch();
         assert.equal((await signed(iconPath, body)).status, 503);
         assert.equal((await signed('/__mosetta__/content/commands', JSON.stringify({ action: 'create', input: { kind: 'pages', name: 'denied', scopeId: 'common', document: {} } }))).status, 503);
         checks.push('persisted uncertain metadata holds icon/content after restart');
         assert.equal(checks.length, 7);
     }
     finally {
-        await killWorkerd(child);
-        if (cfg)
-            fs.rmSync(cfg.dir, { recursive: true, force: true });
+        if (server)
+            await server.close();
         fs.rmSync(tmp, { recursive: true, force: true });
     }
 }, 60000);

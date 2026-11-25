@@ -1,17 +1,16 @@
-// SSR epic stage 5 — the WHOLE chain on REAL workerd:
+// SSR epic stage 5 — the WHOLE chain on pure Node.js (`@mosetta/dev-runtime` + `FactoryGate`):
 //   browser → runner (thin) → router isolate (PageRenderStrategy: effective-ssr walk +
 //   dependencies.json closure) → verdict with sibling refs → runner composes the ssr isolate
 //   (universal glue + closure) → MiniSystem links → Component streamed into #root → browser.
 // Pins: real server markup on the wire (settings, provider-absolute assets), the ssrRendered
 // envelope stamp, holes excluded, isolate caching across requests, and the non-ssr page keeping
-// the empty-#root shell. Needs real workerd — NOT in the node-only run.
+// the empty-#root shell.
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startStaticProvider } from './harness/staticProvider.mjs';
-import { buildRenderWorker } from './harness/buildWorker.mjs';
-import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from './harness/workerd.mjs';
+import { startNodeRunnerServer } from './harness/nodeRunner.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { freePort } from './harness/freePort.mjs';
 
@@ -19,21 +18,22 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
 const HELLO = '_ns_renderfx_t_component_n_hello_v_0_0_1';
 
-describe('SSR E2E through workerd (stage 5)', () => {
+describe('SSR E2E through Node worker runner (stage 5)', () => {
   let port = 0;
   let provider = null;
-  let child = null;
+  let runner = null;
 
   beforeAll(async () => {
-    port = await freePort();
     provider = await startStaticProvider({ ...nodeBinding, root, port: await freePort() });
-    const workerCode = await buildRenderWorker({ mode: 'development' });
-    const { configPath } = writeWorkerdConfig({ workerCode, port, providerOrigin: `${provider.origin}/` });
-    child = await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath, port });
+    runner = await startNodeRunnerServer({
+      providerOrigin: `${provider.origin}/`,
+      limits: { enforceSsrf: false, maxCpuMs: 5_000 },
+    });
+    port = runner.port;
   }, COLD_BUILD_TIMEOUT);
 
-  afterAll(() => {
-    if (child) child.kill('SIGKILL');
+  afterAll(async () => {
+    await runner?.close();
     provider?.watcher.close();
     provider?.server.close();
   });

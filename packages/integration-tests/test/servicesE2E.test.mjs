@@ -1,4 +1,4 @@
-// A PALETTE TAKEN AS A SERVICE, on real workerd: two trusted host configurations share one
+// A PALETTE TAKEN AS A SERVICE, on pure Node.js: two trusted host configurations share one
 // private Root/runtime, each with its own stores. `helper` publishes its palette; `shop` takes it as a service. What is pinned:
 //   - connecting is the two hosts' handshake over the network: the shop's owner asks, the helper's
 //     own code (`service.install`) decides, the shop confirms the request was its own; the helper
@@ -8,7 +8,7 @@
 //     what was granted, and nothing else;
 //   - a streaming action's events come through both hosts as they are sent;
 //   - the shop's owner ends it: the call is the shop's own code's again (none), the helper is told.
-// Real workerd (the Worker Loader is workerd's) — spawned, so not in the node-only run.
+// Pure Node.js runtime (`node:http` + `NodeProjectDatabase` + `NodeWorkerLoader`).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,10 +17,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { resolveWorkerdBin, spawnWorkerd } from './harness/workerd.mjs';
 import { startS3Fake } from './harness/s3Fake.mjs';
-import { bundleHostWorker } from './harness/hostWorker.mjs';
-import { writeIdentityHostsConfig } from './harness/identityHosts.mjs';
+import { startNodeIdentityHosts } from './harness/nodeIdentityHosts.mjs';
 import { readServerActionStream } from '../../server-action/src/core/core.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -32,14 +30,13 @@ const ORDERS = '_ns_shop_t_server_n_orders_v_0_0_1';
 const run = promisify(execFile);
 
 
-describe('a palette taken as a service: two sites on workerd', () => {
+describe('a palette taken as a service: two sites on pure Node.js', () => {
   let s3 = null;
+  let hosts = null;
   let tmp = '';
   const sites = {};
-  const children = [];
-  const dirs = [];
 
-  /** a site of its own: its palette built and deployed into its own buckets, its host on workerd */
+  /** a site of its own: its palette built and deployed into its own buckets, its host on pure Node.js */
   async function prepareSite(name, { owner }) {
     const credentials = { accessKeyId: `${name}-key`, secretAccessKey: crypto.randomBytes(24).toString('hex') };
     const s3Of = (bucket) => ({ transport: 's3', endpoint: `${s3.origin}/`, bucket, credentials });
@@ -63,23 +60,18 @@ describe('a palette taken as a service: two sites on workerd', () => {
   beforeAll(async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-services-'));
     s3 = await startS3Fake({ publicBuckets: ['shop-code', 'helper-code'] });
-    const workerCode = (await bundleHostWorker()).code;
     const definitions = await Promise.all([
       prepareSite('helper', { owner: 'hana' }),
       prepareSite('shop', { owner: 'ann' }),
     ]);
-    const config = await writeIdentityHostsConfig({ workerCode, sites: definitions, people: ['hana', 'ann', 'stranger'], shared: true });
-    dirs.push(config.dir);
-    await config.bootstrapServiceIo(resolveWorkerdBin());
-    children.push(await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: config.configPath, port: config.rootPort }));
-    Object.assign(sites, config.sites);
+    hosts = await startNodeIdentityHosts({ sites: definitions, people: ['hana', 'ann', 'stranger'], shared: true });
+    Object.assign(sites, hosts.sites);
   }, 300_000);
 
   afterAll(async () => {
-    // SIGKILL: workerd occasionally survives SIGTERM and its stdio pipes then keep node alive forever
-    for (const child of children) { try { child.kill('SIGKILL'); } catch { /* ignore */ } }
+    await hosts?.close();
     await s3?.close();
-    for (const d of [...dirs, tmp]) if (d) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* ignore */ } }
+    if (tmp) { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ } }
   });
 
   const connect = async (login) => sites.shop.ask('/__mosetta__/services', {

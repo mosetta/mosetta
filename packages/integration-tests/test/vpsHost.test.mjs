@@ -1,6 +1,6 @@
 // THE VPS PROFILE: an installation of mosetta with nothing of Cloudflare's — a site deployed by
 // `mosetta deploy` into an S3-compatible store of its own, served by a host of its own
-// (hostWorker.ts — no platform registry in it) with native Root identity and callback bindings.
+// (portable Layer 3 standalone host — no platform registry in it) with native Root identity and callback bindings.
 // No D1, no R2 binding, no KV, no Secrets Store, no Workers AI. While this stays green, code
 // written over mosetta has not grown into the platform or into Cloudflare:
 //   - the site opens, rendered on the server;
@@ -14,7 +14,7 @@
 //   - an editor makes an MCP address of the site's actions, and an assistant calls them as the
 //     person it signed in as — signed in on the host itself (OAuth: the person agrees on the
 //     Root consent page, the program gets a signed pass with a frozen site ceiling).
-// Real workerd (the Worker Loader is workerd's) — spawned, so not in the node-only run.
+// Pure Node.js runtime (`node:http` + `NodeProjectDatabase` + `NodeWorkerLoader`).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -24,11 +24,9 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createLocalJWKSet, jwtVerify } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { resolveWorkerdBin, spawnWorkerd } from './harness/workerd.mjs';
 import { freePort } from './harness/freePort.mjs';
 import { startS3Fake } from './harness/s3Fake.mjs';
-import { bundleHostWorker } from './harness/hostWorker.mjs';
-import { writeIdentityHostsConfig } from './harness/identityHosts.mjs';
+import { startNodeIdentityHosts } from './harness/nodeIdentityHosts.mjs';
 import { editorId } from './harness/editorVersion.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -46,8 +44,6 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
   const SESSION_SECRET = crypto.randomBytes(32).toString('base64');
   const SECRETS_KEY = crypto.randomBytes(32).toString('base64');
   let s3 = null;
-  let child = null;
-  let dir = '';
   let tmp = '';
   let origin = '';
   let editor = '';
@@ -91,16 +87,12 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
 
     const port = await freePort();
     origin = `http://127.0.0.1:${port}`;
-    const config = await writeIdentityHostsConfig({
-      workerCode: (await bundleHostWorker()).code,
+    const config = await startNodeIdentityHosts({
       people: ['octocat', 'somebody'],
       sites: [{ name: 'vps', projectId: 'site', owner: 'octocat', port, fixture: { root, contentSeeds: ['pages/home'] },
         text: { PROVIDERS: JSON.stringify(registry), SESSION_SECRET, SECRETS_KEY } }],
     });
     identity = config;
-    dir = config.dir;
-    await config.bootstrapServiceIo(resolveWorkerdBin());
-    child = await spawnWorkerd({ binPath: resolveWorkerdBin(), configPath: config.configPath, port: config.rootPort });
     editor = await config.sites.vps.cookieOf('octocat');
     stranger = await config.sites.vps.cookieOf('somebody');
     rootEditor = await config.cookieOf('octocat', config.rootOrigin);
@@ -108,10 +100,9 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
   }, 240_000);
 
   afterAll(async () => {
-    // SIGKILL: workerd occasionally survives SIGTERM and its stdio pipes then keep node alive forever
-    if (child) { try { child.kill('SIGKILL'); } catch { /* ignore */ } }
+    await identity?.close();
     await s3?.close();
-    for (const d of [dir, tmp]) if (d) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* ignore */ } }
+    if (tmp) { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ } }
   });
 
   it('the site opens, rendered on the server', async () => {
