@@ -88,7 +88,8 @@ import { contentStoreOf, palettesKeyOf, providersFor } from '../platform/provisi
 import type { IPlatformDistribution } from '../platform/provisioning';
 import { RegistrySchemaNotReady } from '../platform/registryDatabase';
 import type { IRepositoryReach } from '../platform/resources';
-import { identityAccountUrlOf } from './hostWiring';
+import { apiOriginOf, identityAccountUrlOf, subdomainOf, withApiInternalSecret } from './hostWiring';
+export { apiOriginOf, subdomainOf, withApiInternalSecret } from './hostWiring';
 import type { IStandaloneHostIdentity } from './hostWiring';
 import { platformDistributions } from './projectWiring';
 
@@ -335,16 +336,6 @@ function palettesOf(
   };
 }
 
-/** Public origin of the platform's API (`${scheme}://api.<platformDomain>` or explicit `apiOrigin`). */
-export function apiOriginOf(
-  platform: Pick<IPortablePlatformConfig, 'platformDomain' | 'api' | 'apiOrigin'>,
-  scheme: 'http' | 'https' = 'https',
-): string | null {
-  if (!platform.api) return null;
-  if (platform.apiOrigin) return platform.apiOrigin;
-  return platform.platformDomain ? `${scheme}://api.${platform.platformDomain}` : null;
-}
-
 /** Derives a project's runtime config from the shared platform config and project record. */
 export function projectConfigFor(
   platform: IPortablePlatformConfig,
@@ -397,14 +388,6 @@ export function projectConfigFor(
     databaseGrant: ports?.databaseGrant,
     clientIp: ports?.clientIp,
   };
-}
-
-/** `<site>` of `<site>.<projectsDomain>`, or null for any other host (including deeper subdomains). */
-export function subdomainOf(host: string, projectsDomain: string): string | null {
-  const h = host.toLowerCase();
-  if (!h.endsWith(`.${projectsDomain}`)) return null;
-  const sub = h.slice(0, -(projectsDomain.length + 1));
-  return sub && !sub.includes('.') ? sub : null;
 }
 
 /** Redirect descriptor for a project moved from `<site>.<platformDomain>` to `<site>.<projectsDomain>`. */
@@ -723,13 +706,6 @@ export class PlatformRunnerPool {
     this.runners.set(key, runner);
     return runner;
   }
-}
-
-export function withApiInternalSecret(request: Request, secret: string | undefined): Request {
-  if (!secret) return request;
-  const headers = new Headers(request.headers);
-  headers.set(INTERNAL_SECRET_HEADER, secret);
-  return new Request(request, { headers });
 }
 
 export interface IPlatformInternalHttpOptions {

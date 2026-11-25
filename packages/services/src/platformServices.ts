@@ -3,7 +3,7 @@ import type { AccessPassVerifier } from '@mosetta/identity';
 import type { IHostInvocationIdentity, IRootSourceAdmission, IRootSourcePolicies, IRootSourcePolicyPort } from '@mosetta/host-platform/bridges';
 import { ProjectPermissionCatalogues } from '@mosetta/host-platform/permissions';
 import { providersFor } from '@mosetta/host-platform/platform';
-import { apiOriginOf, subdomainOf, withApiInternalSecret } from '@mosetta/host-platform/wiring';
+import { apiOriginOf, subdomainOf, withApiInternalSecret } from '@mosetta/host-platform/host-wiring';
 import type { IPortablePlatformConfig } from '@mosetta/host-platform/wiring';
 import { databaseOf } from '@mosetta/server-action/server';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';

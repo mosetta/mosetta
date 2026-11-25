@@ -35,7 +35,7 @@ import type { IHostIdentity } from '../host/hostIdentity';
 import { personalAttachmentOf } from '../host/personalAttachment';
 import type { IPersonalInvocationIdentity } from '../host/personalExecution';
 import { platformAttachmentOf } from '../host/platformExecution';
-import { identityFailureResponse } from '../internal/internalAuth';
+import { INTERNAL_SECRET_HEADER, identityFailureResponse } from '../internal/internalAuth';
 import type { IHttpFetcher } from '../internal/internalAuth';
 
 /** Portable standalone-host environment fields (zero Cloudflare/DO dependencies). */
@@ -270,6 +270,32 @@ export async function serveStandaloneHost(request: Request, options: IStandalone
     if (error instanceof ProjectConfigError) return new Response(`mosetta: ${error.message}`, { status: 500 });
     return fail(error);
   }
+}
+
+/** Public origin of the platform's API (`${scheme}://api.<platformDomain>` or explicit `apiOrigin`). */
+export function apiOriginOf(
+  platform: { readonly platformDomain: string | null; readonly api: IHttpFetcher | null; readonly apiOrigin?: string | null },
+  scheme: 'http' | 'https' = 'https',
+): string | null {
+  if (!platform.api) return null;
+  if (platform.apiOrigin) return platform.apiOrigin;
+  return platform.platformDomain ? `${scheme}://api.${platform.platformDomain}` : null;
+}
+
+/** `<site>` of `<site>.<projectsDomain>`, or null for any other host (including deeper subdomains). */
+export function subdomainOf(host: string, projectsDomain: string): string | null {
+  const h = host.toLowerCase();
+  if (!h.endsWith(`.${projectsDomain}`)) return null;
+  const sub = h.slice(0, -(projectsDomain.length + 1));
+  return sub && !sub.includes('.') ? sub : null;
+}
+
+/** Clones `request` with the platform's internal shared-secret header when configured. */
+export function withApiInternalSecret(request: Request, secret: string | undefined): Request {
+  if (!secret) return request;
+  const headers = new Headers(request.headers);
+  headers.set(INTERNAL_SECRET_HEADER, secret);
+  return new Request(request, { headers });
 }
 
 /** Validates a CallerOutbound callback request, enforces content source admission, and delegates to `serveInner`. */
