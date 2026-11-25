@@ -18,6 +18,7 @@ const require = createRequire(import.meta.url);
 const CLI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SIBLING_SERVER_DIR = path.resolve(CLI_ROOT, '..', 'server');
 const SIBLING_DEV_RUNTIME_DIR = path.resolve(CLI_ROOT, '..', 'dev-runtime');
+const SIBLING_SCAFFOLD_DIR = path.resolve(CLI_ROOT, '..', 'scaffold');
 
 function resolveEntry(pkgName, siblingDir, subpath, siblingFile) {
   try {
@@ -29,6 +30,7 @@ function resolveEntry(pkgName, siblingDir, subpath, siblingFile) {
 
 export const SERVER_RENDER_ENTRY = resolveEntry('@mosetta/server', SIBLING_SERVER_DIR, 'render', 'renderNode.ts');
 export const DEV_RUNTIME_ENTRY = resolveEntry('@mosetta/dev-runtime', SIBLING_DEV_RUNTIME_DIR, '', 'dev-runtime.ts');
+export const SCAFFOLD_ENTRY = resolveEntry('@mosetta/scaffold', SIBLING_SCAFFOLD_DIR, '', 'scaffold.ts');
 
 // Bundle a server entry to a single ESM string. platform 'neutral' = Web API (workerd); 'node' = in-process.
 // In-process (node) execution of a server entry — tests, the static render: workerd's own
@@ -72,4 +74,18 @@ export async function importServer(entry, { platform = 'node' } = {}) {
   fs.writeFileSync(file, code);
   const module = await import(pathToFileURL(file).href);
   return { module, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+let cachedScaffoldPromise = null;
+
+export async function loadScaffold() {
+  if (!cachedScaffoldPromise) {
+    cachedScaffoldPromise = importServer(SCAFFOLD_ENTRY, { platform: 'node' })
+      .then(({ module }) => module)
+      .catch((error) => {
+        cachedScaffoldPromise = null;
+        throw error;
+      });
+  }
+  return cachedScaffoldPromise;
 }

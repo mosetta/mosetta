@@ -7,6 +7,7 @@ import {
   createMemoryBuildStore,
   createMemoryDevRuntime,
   createMemoryFetcher,
+  createNodeDevRuntime,
   createPrefixedMemoryFetcher,
   toMemoryFileMap,
 } from '../../dev-runtime/src/dev-runtime';
@@ -638,6 +639,348 @@ describe('createMemoryBuildStore', () => {
 
       sseController.abort();
       await reader.cancel();
+    } finally {
+      await runtime.close();
+    }
+  });
+});
+
+describe('virtual locked /workbench, login guide, and devTools tile creator', () => {
+  it('synthesizes virtual locked /workbench via S3, manifest, and published routes, and lets user eject override it', async () => {
+    const store = createMemoryBuildStore({
+      'public/modules.json': JSON.stringify([
+        { id: '_ns_mosetta-editor_t_component_n_page_v_0_2_5', dependencies: [] },
+      ]),
+      'private/modules.json': '[]',
+    });
+    const bootstrap = 'c'.repeat(96);
+    const runtime = await createMemoryDevRuntime({
+      buildStore: store,
+      content: {
+        'config.json': '{"namespace":"vwbtest"}',
+      },
+      contentProfile: {
+        root: 'd'.repeat(64),
+        bootstrap,
+        expiresAtMs: Date.now() + 60_000,
+      },
+    });
+    try {
+      // S3 content: meta & doc synthesized without writing to content map.
+      const metaRes = await runtime.fetch('/__mosetta_s3__/content/pages/workbench/page.json');
+      expect(metaRes.status).toBe(200);
+      expect(await metaRes.json()).toEqual({
+        scopeId: 'common',
+        accessVersion: 1,
+        locked: true,
+        live: 1,
+        versions: { 1: 'published' },
+      });
+      const virtualTargetHeader = metaRes.headers.get('x-mosetta-resource-target');
+      expect(virtualTargetHeader).toBeTruthy();
+
+      const docRes = await runtime.fetch('/__mosetta_s3__/content/pages/workbench/versions/1.json');
+      expect(docRes.status).toBe(200);
+      const doc = (await docRes.json()) as { id: string; pattern: string; reference: string };
+      expect(doc.id).toBe('workbench');
+      expect(doc.pattern).toBe('/workbench/{...rest}');
+      expect(doc.reference).toBe('_ns_mosetta-editor_t_component_n_page_v_0_2_5');
+
+      // Public published listing & immutable doc endpoint include virtual workbench.
+      const published = (await (await runtime.fetch('/__mosetta__/pages/published/')).json()) as string[];
+      expect(published).toContain('%2Fworkbench%2F%7B...rest%7D~workbench~1');
+
+      const s3Published = (await (await runtime.fetch('/__mosetta_s3__/content/?prefix=pages/published/')).json()) as {
+        Contents: { Key: string }[];
+      };
+      expect(s3Published.Contents.map((c) => c.Key)).toContain('pages/published/%2Fworkbench%2F%7B...rest%7D~workbench~1');
+
+      const publicDocRes = await runtime.fetch('/__mosetta__/pages/workbench/1.json');
+      expect(publicDocRes.status).toBe(200);
+      expect(publicDocRes.headers.get('cache-control')).toContain('immutable');
+      expect((await publicDocRes.json() as { reference: string }).reference).toBe('_ns_mosetta-editor_t_component_n_page_v_0_2_5');
+
+      // Manifest includes virtual workbench route & roots.
+      const manifestRes = await runtime.fetch('/__mosetta_s3__/content/manifest.json');
+      expect(manifestRes.status).toBe(200);
+      const manifest = (await manifestRes.json()) as {
+        routes: { name: string; pattern: string; rev: number; blob: string }[];
+        roots: { pages?: Record<string, unknown> };
+      };
+      expect(manifest.routes).toContainEqual({
+        name: 'workbench',
+        pattern: '/workbench/{...rest}',
+        rev: 1,
+        blob: 'pages/workbench/versions/1.json',
+      });
+      expect(manifest.roots.pages?.workbench).toBeTruthy();
+      expect(runtime.content.has('pages/workbench/page.json')).toBe(false);
+
+      // Rebuilding modules.json with a newer editor version refreshes virtual workbench automatically.
+      store.publish({
+        'public/modules.json': JSON.stringify([
+          { id: '_ns_mosetta-editor_t_component_n_page_v_0_3_0', dependencies: [] },
+        ]),
+        'private/modules.json': '[]',
+      });
+      const updatedDoc = (await (await runtime.fetch('/__mosetta_s3__/content/pages/workbench/versions/1.json')).json()) as {
+        reference: string;
+      };
+      expect(updatedDoc.reference).toBe('_ns_mosetta-editor_t_component_n_page_v_0_3_0');
+
+      // Typed content mutations reject create & delete on virtual workbench with LOCKED.
+      const login = await runtime.fetch(`/__mosetta__/dev/session?key=${bootstrap}`, { redirect: 'manual' });
+      const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? '';
+      const createRes = await runtime.fetch('/__mosetta__/content/commands', {
+        method: 'POST',
+        headers: { cookie, origin: runtime.origin, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          action: 'create',
+          input: {
+            kind: 'pages',
+            name: 'workbench',
+            scopeId: 'common',
+            document: { id: 'workbench', reference: '_ns_app_t_component_n_main_v_0_0_1', pattern: '/workbench', children: [] },
+          },
+        }),
+      });
+      expect(createRes.status).toBe(200);
+      expect(await createRes.json()).toEqual({ ok: false, code: 'LOCKED' });
+
+      const deleteRes = await runtime.fetch('/__mosetta__/content/commands', {
+        method: 'POST',
+        headers: { cookie, origin: runtime.origin, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          action: 'delete',
+          input: { target: JSON.parse(virtualTargetHeader!) },
+        }),
+      });
+      expect(deleteRes.status).toBe(200);
+      expect(await deleteRes.json()).toEqual({ ok: false, code: 'LOCKED' });
+
+      // User-provided pages/workbench/ overrides virtual workbench completely (non-managed runtime check).
+      const customRuntime = await createMemoryDevRuntime({
+        files: {
+          'public/modules.json': JSON.stringify([
+            { id: '_ns_mosetta-editor_t_component_n_page_v_0_2_5', dependencies: [] },
+          ]),
+          'private/modules.json': '[]',
+        },
+        content: {
+          'config.json': '{"namespace":"customwb"}',
+          'pages/workbench/page.json': JSON.stringify({ scopeId: 'common', accessVersion: 1, locked: false, live: 1, versions: { 1: 'published' } }),
+          'pages/workbench/versions/1.json': JSON.stringify({
+            id: 'workbench',
+            reference: '_ns_custom_t_component_n_wb_v_0_0_1',
+            pattern: '/custom-wb/{...rest}',
+            children: [],
+          }),
+        },
+      });
+      try {
+        const userMeta = (await (await customRuntime.fetch('/__mosetta_s3__/content/pages/workbench/page.json')).json()) as {
+          locked: boolean;
+        };
+        expect(userMeta.locked).toBe(false);
+        const userDoc = (await (await customRuntime.fetch('/__mosetta_s3__/content/pages/workbench/versions/1.json')).json()) as {
+          pattern: string;
+          reference: string;
+        };
+        expect(userDoc.pattern).toBe('/custom-wb/{...rest}');
+        expect(userDoc.reference).toBe('_ns_custom_t_component_n_wb_v_0_0_1');
+        const userManifest = (await (await customRuntime.fetch('/__mosetta_s3__/content/manifest.json')).json()) as {
+          routes: { name: string; pattern: string }[];
+        };
+        expect(userManifest.routes.find((r) => r.name === 'workbench')?.pattern).toBe('/custom-wb/{...rest}');
+      } finally {
+        await customRuntime.close();
+      }
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('returns 401 HTML login guide for unauthenticated browser requests to /workbench', async () => {
+    const bootstrap = 'e'.repeat(96);
+    const runtime = await createMemoryDevRuntime({
+      files: {
+        'public/modules.json': '[]',
+        'private/modules.json': '[]',
+      },
+      content: { 'config.json': '{"namespace":"guidetest"}' },
+      contentProfile: {
+        root: 'f'.repeat(64),
+        bootstrap,
+        expiresAtMs: Date.now() + 60_000,
+      },
+    });
+    try {
+      const unauth = await runtime.fetch('/workbench', {
+        headers: { accept: 'text/html,application/xhtml+xml' },
+      });
+      expect(unauth.status).toBe(401);
+      expect(unauth.headers.get('content-type')).toContain('text/html');
+      const html = await unauth.text();
+      expect(html).toContain('Mosetta Local Workbench');
+      expect(html).toContain('.mosetta/content-profile/developer-login.url');
+      expect(html).toContain('mosetta dev --open');
+
+      const nested = await runtime.fetch('/workbench/palettes', {
+        headers: { accept: 'text/html', cookie: 'mosetta_dev_session=forged' },
+      });
+      expect(nested.status).toBe(401);
+      expect(nested.headers.get('content-type')).toContain('text/html');
+
+      // Once signed in, the login guide is bypassed even on top-level navigation (`Sec-Fetch-Site: none`).
+      const login = await runtime.fetch(`/__mosetta__/dev/session?key=${bootstrap}`, { redirect: 'manual' });
+      const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? '';
+      const authed = await runtime.fetch('/workbench', {
+        headers: { accept: 'text/html', cookie, 'sec-fetch-site': 'none' },
+      });
+      expect(authed.status).not.toBe(401);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('exposes devTools in /__mosetta__/dev/info only when authenticated with appRoot and creates tiles via POST /__mosetta_dev__/tiles', async () => {
+    const appRoot = makeTempDir('mosetta-dev-tiles-');
+    fs.writeFileSync(path.join(appRoot, 'mosetta.json'), JSON.stringify({ brand: 'acme-demo' }), 'utf8');
+    fs.writeFileSync(path.join(appRoot, 'config.json'), JSON.stringify({ namespace: 'acme-demo' }), 'utf8');
+
+    const bootstrap = '1'.repeat(96);
+    const buildStore = createMemoryBuildStore({
+      'public/modules.json': '[]',
+      'private/modules.json': '[]',
+    });
+
+    // In-memory runtime without appRoot never exposes devTools even when authenticated.
+    const memRuntime = await createMemoryDevRuntime({
+      origin: 'http://127.0.0.1:4100',
+      files: { 'public/modules.json': '[]', 'private/modules.json': '[]' },
+      content: { 'config.json': '{"namespace":"mem"}' },
+      contentProfile: {
+        root: '2'.repeat(64),
+        bootstrap: '3'.repeat(96),
+        expiresAtMs: Date.now() + 60_000,
+      },
+    });
+    try {
+      const memLogin = await memRuntime.fetch(`/__mosetta__/dev/session?key=${'3'.repeat(96)}`, { redirect: 'manual' });
+      const memCookie = memLogin.headers.get('set-cookie')?.split(';')[0] ?? '';
+      const memInfo = await memRuntime.fetch('/__mosetta__/dev/info', {
+        headers: { cookie: memCookie, 'sec-fetch-site': 'same-origin' },
+      });
+      expect(memInfo.status).toBe(200);
+      expect(await memInfo.json()).toEqual({});
+    } finally {
+      await memRuntime.close();
+    }
+
+    // Disk-backed Node dev runtime on loopback advertises devTools only when authenticated.
+    const runtime = await createNodeDevRuntime({
+      origin: 'http://127.0.0.1:4101',
+      appRoot,
+      buildStore,
+      contentProfile: {
+        root: '4'.repeat(64),
+        bootstrap,
+        expiresAtMs: Date.now() + 60_000,
+        stateDir: ':memory:',
+      },
+    });
+    try {
+      // Unauthenticated GET /__mosetta__/dev/info omits devTools.
+      const unauthInfo = await runtime.fetch('/__mosetta__/dev/info');
+      expect(unauthInfo.status).toBe(200);
+      expect(await unauthInfo.json()).toEqual({});
+
+      // Unauthenticated POST /__mosetta_dev__/tiles -> 403.
+      const unauthPost = await runtime.fetch('/__mosetta_dev__/tiles', {
+        method: 'POST',
+        headers: { origin: runtime.origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'pricingCard' }),
+      });
+      expect(unauthPost.status).toBe(403);
+      expect(await unauthPost.json()).toMatchObject({ error: { code: 'FORBIDDEN' } });
+
+      // Authenticate developer session.
+      const login = await runtime.fetch(`/__mosetta__/dev/session?key=${bootstrap}`, { redirect: 'manual' });
+      expect(login.status).toBe(303);
+      const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? '';
+
+      // Authenticated GET /__mosetta__/dev/info exposes devTools.
+      const authedInfo = await runtime.fetch('/__mosetta__/dev/info', {
+        headers: { cookie, 'sec-fetch-site': 'same-origin' },
+      });
+      expect(authedInfo.status).toBe(200);
+      expect(await authedInfo.json()).toEqual({
+        devTools: {
+          createTile: '/__mosetta_dev__/tiles',
+          projectRoot: appRoot,
+        },
+      });
+
+      // Cross-origin CSRF attempt (missing/foreign Origin) -> 403 even with valid cookie.
+      const csrfPost = await runtime.fetch('/__mosetta_dev__/tiles', {
+        method: 'POST',
+        headers: { cookie, origin: 'https://evil.example', 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'pricingCard' }),
+      });
+      expect(csrfPost.status).toBe(403);
+
+      // Invalid tile name -> 400.
+      const badName = await runtime.fetch('/__mosetta_dev__/tiles', {
+        method: 'POST',
+        headers: { cookie, origin: runtime.origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Pricing-Card' }),
+      });
+      expect(badName.status).toBe(400);
+      expect(await badName.json()).toMatchObject({ error: { code: 'INVALID_INPUT' } });
+
+      // Valid tile creation -> 201 and files written to disk.
+      const created = await runtime.fetch('/__mosetta_dev__/tiles', {
+        method: 'POST',
+        headers: { cookie, origin: runtime.origin, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: 'pricingCard',
+          ui: true,
+          settings: true,
+          server: true,
+          styles: true,
+          description: 'Pricing comparison card',
+        }),
+      });
+      expect(created.status).toBe(201);
+      const createdBody = (await created.json()) as {
+        ok: boolean;
+        name: string;
+        files: string[];
+        absolutePaths: string[];
+      };
+      expect(createdBody.ok).toBe(true);
+      expect(createdBody.name).toBe('pricingCard');
+      expect(createdBody.files).toEqual(expect.arrayContaining([
+        'tiles/pricingCard/pricingCard.component.tsx',
+        'tiles/pricingCard/pricingCard.settings.ts',
+        'tiles/pricingCard/pricingCardCommon.ts',
+        'tiles/pricingCard/pricingCard.server.ts',
+        'tiles/pricingCard/pricingCard.styles.css',
+      ]));
+      for (const absPath of createdBody.absolutePaths) {
+        expect(fs.existsSync(absPath)).toBe(true);
+      }
+
+      // Duplicate tile -> 409 ALREADY_EXISTS.
+      const duplicate = await runtime.fetch('/__mosetta_dev__/tiles', {
+        method: 'POST',
+        headers: { cookie, origin: runtime.origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'pricingCard' }),
+      });
+      expect(duplicate.status).toBe(409);
+      const dupBody = (await duplicate.json()) as { error: { code: string; existing: string[] } };
+      expect(dupBody.error.code).toBe('ALREADY_EXISTS');
+      expect(dupBody.error.existing.length).toBeGreaterThan(0);
     } finally {
       await runtime.close();
     }

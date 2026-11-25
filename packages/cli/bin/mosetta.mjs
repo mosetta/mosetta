@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import { startDev } from '../src/dev.mjs';
+import { initProject, parseInitArgs } from '../src/init.mjs';
+import { addTile, parseAddArgs } from '../src/add.mjs';
+import { ejectWorkbench } from '../src/eject.mjs';
+import { contentPull, contentPush, contentSummaryLines, parseContentArgs } from '../src/contentSync.mjs';
 import { releasedIdsOf, staticBuild } from '../src/staticBuild.mjs';
 import { deploy } from '../src/deploy.mjs';
 import { raiseVersion } from '../src/version.mjs';
-import { forget, login, publishTargetOf, tokenFor } from '../src/login.mjs';
+import { forget, linkPublishTarget, login, publishTargetOf, tokenFor } from '../src/login.mjs';
 import { apiOfCabinet, bridgeMcp } from '../src/mcp.mjs';
 import { push } from '../src/push.mjs';
 import { secretArgsOf, secretCommand, secretLinesOf } from '../src/secrets.mjs';
@@ -49,6 +53,52 @@ const engine = cmd === 'build' || cmd === 'dev'
   : null;
 
 switch (cmd) {
+  case 'init': {
+    try {
+      const parsed = parseInitArgs(args);
+      await initProject({ ...parsed, cwd: root });
+    } catch (e) {
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
+    break;
+  }
+  case 'add': {
+    try {
+      const parsed = parseAddArgs(args);
+      await addTile(root, parsed);
+    } catch (e) {
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
+    break;
+  }
+  case 'eject': {
+    try {
+      await ejectWorkbench(root, { target: args[1], overwrite: flag('--overwrite') });
+    } catch (e) {
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
+    break;
+  }
+  case 'content': {
+    try {
+      const parsed = parseContentArgs(args);
+      if (parsed.sub !== 'push' && parsed.sub !== 'pull') {
+        throw new Error('content: use `mosetta content push` or `mosetta content pull`');
+      }
+      const log = sectionLog('content');
+      const summary = parsed.sub === 'push'
+        ? await contentPush(root, { ...parsed, log })
+        : await contentPull(root, { ...parsed, log });
+      for (const line of contentSummaryLines(parsed.sub, summary)) log(line);
+    } catch (e) {
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
+    break;
+  }
   case 'build':
     // types gate the PROD build only (dev stays fast): tsc --noEmit against the app tsconfig
     if (!flag('--no-typecheck') && !(await runTypecheck({ root }))) {
@@ -73,7 +123,7 @@ switch (cmd) {
     // in-memory build by default; --write (or --emit) mirrors the raw build to <root>/dist for inspection.
     const write = flag('--write') || flag('--emit');
     const port = Number(opt('--port', 3000));
-    await startDev({ root, port, write, typecheck: !flag('--no-typecheck'), fileSystem, engine, frameworkDir });
+    await startDev({ root, port, write, open: flag('--open'), typecheck: !flag('--no-typecheck'), fileSystem, engine, frameworkDir });
     break;
   }
   case 'deploy': {
@@ -117,13 +167,36 @@ switch (cmd) {
   }
   case 'login':
   case 'logout': {
-    // a platform's token for this CLI: approved in the browser (a code, like `gh auth login`),
-    // kept in the person's config folder per installation; --target picks mosetta.json's
-    // publish.<name> (default: publish.default), --cabinet <origin> names one outright
+    // a platform's token for this CLI: defaults to Mosetta Cloud (`https://platform.mosetta.org`),
+    // or uses `--cabinet <origin>` / `mosetta.json`'s `publish.<target>`. After sign-in, discovers
+    // available sites and links `publish.<target>` in `mosetta.json` unless `--no-link` is passed.
     try {
-      const { cabinet, api, authOrigins } = publishTargetOf(root, opt('--target', 'default'), { cabinet: opt('--cabinet', undefined) });
-      if (cmd === 'login') await login(cabinet, { api: opt('--api', api), authOrigins, allowOrigins: values('--allow-origin'), open: flag('--no-browser') ? () => undefined : undefined });
-      else sectionLog('cli')((await forget(cabinet)) ? `signed out of ${cabinet} here — revoke the program connection in Root to end it everywhere` : `not signed in to ${cabinet}`);
+      const target = opt('--target', 'default');
+      const { cabinet, api, authOrigins } = publishTargetOf(root, target, {
+        cabinet: opt('--cabinet', undefined),
+        defaultToCloud: true,
+      });
+      const resolvedApi = opt('--api', api);
+      if (cmd === 'login') {
+        await login(cabinet, {
+          api: resolvedApi,
+          authOrigins,
+          allowOrigins: values('--allow-origin'),
+          open: flag('--no-browser') ? () => undefined : undefined,
+        });
+        if (!flag('--no-link')) {
+          await linkPublishTarget({
+            root,
+            target,
+            cabinet,
+            api: resolvedApi,
+            site: opt('--site', undefined),
+            log: sectionLog('cli'),
+          });
+        }
+      } else {
+        sectionLog('cli')((await forget(cabinet)) ? `signed out of ${cabinet} here — revoke the program connection in Root to end it everywhere` : `not signed in to ${cabinet}`);
+      }
     } catch (e) {
       sectionLog('cli')(e.message);
       process.exitCode = 1;
@@ -167,5 +240,34 @@ switch (cmd) {
     }
     break;
   default:
-    sectionLog('cli')('usage: mosetta <dev|build|deploy|push|login|logout|mcp|version> [--root <dir>] [--port <n>] [--write] [--out <dir>] [--no-typecheck] [--released <descriptor url|file>] [--registry <file> | --target <name>] [--content|--force-content|--content-only] [--dry-run] [--draft [--note <words>]]; mosetta version <patch|minor|major> [--package <brand|name>]; mosetta login [--target <name> | --cabinet <origin>] [--api <origin>] [--allow-origin <origin>] [--no-browser]');
+    sectionLog('cli')([
+      'usage: mosetta <command> [options]',
+      '',
+      '  init [dir] [--template starter|blank|blog] [--brand <name>] [--yes]',
+      '      Scaffold a new Mosetta project.',
+      '  dev [--root <dir>] [--port <n>] [--open] [--write] [--no-typecheck]',
+      '      Start the local dev server with SSR, SQLite, and /workbench.',
+      '  add tile <name> [--server] [--no-settings] [--no-ui] [--no-styles]',
+      '      Generate a new portable tile under tiles/<name>/.',
+      '  eject workbench [--overwrite]',
+      '      Materialize an editable pages/workbench/ copy (locked: false).',
+      '  build [--root <dir>] [--out <dir>] [--no-typecheck] [--released <url|file>]',
+      '      Build client and server tile distributions.',
+      '  push [--target <name>] [--draft [--note <words>]] [--dry-run]',
+      '      Publish a tile palette release or draft through the platform API.',
+      '  content <push|pull> [--site <name>] [--target <name>] [--publish] [--overwrite] [--dry-run]',
+      '      Sync local pages/ and prefabs/ with a remote site via MCP.',
+      '  login [--cabinet <origin>] [--api <origin>] [--target <name>] [--site <name>] [--no-link] [--no-browser]',
+      '      Sign in (defaults to Mosetta Cloud) and link mosetta.json.',
+      '  logout [--cabinet <origin> | --target <name>]',
+      '      Remove the saved local CLI credential.',
+      '  deploy [--registry <file> | --target <name>] [--content|--force-content|--content-only] [--dry-run]',
+      '      Deploy directly to S3-compatible stores.',
+      '  mcp [--cabinet <origin> | --target <name>] [--api <origin>]',
+      '      Bridge the platform MCP server over stdio.',
+      '  secret <put|list|remove> [NAME] [--site <name>] [--tile <name> | --scope <path>] [--setting]',
+      '      Manage site secrets and settings (value read from stdin).',
+      '  version <patch|minor|major> [--package <brand|name>]',
+      '      Bump the distribution version before a new release.',
+    ].join('\n'));
 }

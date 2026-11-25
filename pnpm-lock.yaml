@@ -513,6 +513,9 @@ importers:
       '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@mosetta/scaffold':
+        specifier: workspace:*
+        version: link:../scaffold
       '@mosetta/server':
         specifier: workspace:*
         version: link:../server
@@ -622,6 +625,9 @@ importers:
       '@mosetta/content':
         specifier: workspace:*
         version: link:../content
+      '@mosetta/scaffold':
+        specifier: workspace:*
+        version: link:../scaffold
       '@mosetta/server':
         specifier: workspace:*
         version: link:../server
@@ -1036,6 +1042,8 @@ importers:
       '@mosetta/tenancy':
         specifier: workspace:*
         version: link:../tenancy
+
+  packages/scaffold: {}
 
   packages/server:
     dependencies:

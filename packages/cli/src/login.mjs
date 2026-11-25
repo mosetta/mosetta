@@ -7,11 +7,29 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline/promises';
 import { spawn } from 'node:child_process';
 import { credentialPath, forgetCredential, withCredentialLock, writeCredential } from './oauthCredentials.mjs';
 import { currentToken, deviceLogin, discover, originOf } from './oauthClient.mjs';
+import { answersOf } from './mcp.mjs';
 
-export function publishTargetOf(root, name = 'default', { cabinet } = {}) {
+export const DEFAULT_CLOUD_CABINET = 'https://platform.mosetta.org';
+export const DEFAULT_CLOUD_API = 'https://api.mosetta.org';
+
+const KNOWN_CABINET_APIS = {
+  'https://platform.mosetta.org': 'https://api.mosetta.org',
+  'https://platform.mosetta.dev': 'https://api.mosetta.dev',
+};
+
+function knownApiForCabinet(cabinet) {
+  try {
+    return KNOWN_CABINET_APIS[originOf(cabinet)] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function publishTargetOf(root, name = 'default', { cabinet, defaultToCloud = false } = {}) {
   let entry = null;
   try {
     const manifest = JSON.parse(fs.readFileSync(path.join(root, 'mosetta.json'), 'utf8'));
@@ -19,11 +37,205 @@ export function publishTargetOf(root, name = 'default', { cabinet } = {}) {
   } catch { /* no manifest — the flags must say it */ }
   const chosen = { ...(entry ?? {}), ...(cabinet ? { cabinet } : {}) };
   if (!chosen.cabinet) {
-    throw new Error(`no installation to sign in to: ${path.join(root, 'mosetta.json')} has no publish.${name}.cabinet — or name one with --cabinet <origin>`);
+    if (defaultToCloud) {
+      chosen.cabinet = DEFAULT_CLOUD_CABINET;
+      if (!chosen.api) chosen.api = DEFAULT_CLOUD_API;
+    } else {
+      throw new Error(`no installation to sign in to: ${path.join(root, 'mosetta.json')} has no publish.${name}.cabinet — or name one with --cabinet <origin>`);
+    }
+  } else if (defaultToCloud && !chosen.api) {
+    const inferredApi = knownApiForCabinet(chosen.cabinet);
+    if (inferredApi) chosen.api = inferredApi;
   }
   if (chosen.authOrigins !== undefined && (!Array.isArray(chosen.authOrigins) || chosen.authOrigins.length > 16
     || chosen.authOrigins.some((origin) => originOf(origin) !== origin))) throw new Error('login: publish target.authOrigins must list exact HTTPS origins');
   return chosen;
+}
+
+/**
+ * Call a single MCP tool over Streamable HTTP JSON-RPC (`POST <api>/mcp`).
+ * Handles both plain JSON and SSE (`text/event-stream` `data:` frames) responses.
+ */
+export async function callMcpTool({ api, token, name, args = {}, fetchImpl = fetch }) {
+  if (!api) throw new Error(`mcp ${name}: missing API origin`);
+  if (!token) throw new Error(`mcp ${name}: missing Bearer token`);
+  const base = String(api).replace(/\/+$/, '');
+  const res = await fetchImpl(`${base}/mcp`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name, arguments: args },
+    }),
+  });
+  const text = await res.text();
+  if (res.status === 401) {
+    throw new Error(`mcp ${name}: ${base} refused the sign-in (expired or revoked) — run: mosetta login`);
+  }
+  let answers;
+  try {
+    answers = answersOf(text);
+  } catch {
+    throw new Error(`mcp ${name}: ${base} answered ${res.status}, not JSON-RPC: ${text.slice(0, 200)}`);
+  }
+  const rpc = answers.find((entry) => entry && typeof entry === 'object' && entry.id === 1) ?? answers[0];
+  if (!rpc) {
+    throw new Error(`mcp ${name}: ${base} answered ${res.status} with an empty JSON-RPC response`);
+  }
+  if (rpc.error) {
+    throw new Error(`mcp ${name}: ${rpc.error.message ?? `JSON-RPC error ${rpc.error.code}`}`);
+  }
+  const result = rpc.result ?? {};
+  let payload;
+  if (result.structuredContent !== undefined) {
+    payload = result.structuredContent;
+  } else {
+    const textItem = Array.isArray(result.content)
+      ? result.content.find((item) => item?.type === 'text' && typeof item.text === 'string')
+      : null;
+    if (textItem) {
+      try {
+        payload = JSON.parse(textItem.text);
+      } catch {
+        payload = textItem.text;
+      }
+    } else {
+      payload = result;
+    }
+  }
+  if (result.isError) {
+    const detail = typeof payload === 'string'
+      ? payload
+      : typeof payload?.error === 'string'
+        ? payload.error
+        : JSON.stringify(payload);
+    throw new Error(`mcp ${name}: ${detail}`);
+  }
+  return payload;
+}
+
+async function promptSiteFromTty(sites, { stdin, stdout }) {
+  const rl = readline.createInterface({ input: stdin, output: stdout });
+  try {
+    stdout.write('Select a site to link in mosetta.json:\n');
+    sites.forEach((entry, index) => {
+      const addr = entry.address ? ` (${entry.address})` : '';
+      stdout.write(`  ${index + 1}) ${entry.site}${addr}\n`);
+    });
+    const raw = (await rl.question('Site [1] (or "skip"): ')).trim();
+    if (raw.toLowerCase() === 'skip') return null;
+    if (!raw) return sites[0]?.site ?? null;
+    const byIndex = Number.parseInt(raw, 10);
+    if (Number.isInteger(byIndex) && byIndex >= 1 && byIndex <= sites.length) {
+      return sites[byIndex - 1].site;
+    }
+    const byName = sites.find((entry) => entry.site === raw);
+    return byName ? byName.site : null;
+  } finally {
+    rl.close();
+  }
+}
+
+/**
+ * Post-login best-effort discovery & linking of `publish.<target>` in `<root>/mosetta.json`.
+ * Never throws when MCP discovery is offline or unavailable.
+ */
+export async function linkPublishTarget({
+  root,
+  target = 'default',
+  cabinet,
+  api,
+  site,
+  token,
+  fetchImpl = fetch,
+  promptSelect,
+  log = () => undefined,
+  env = process.env,
+  dir = configDir(env),
+  stdin = process.stdin,
+  stdout = process.stdout,
+} = {}) {
+  const manifestPath = path.join(root, 'mosetta.json');
+  if (!fs.existsSync(manifestPath)) {
+    return { linked: false, reason: 'no-manifest' };
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  } catch {
+    return { linked: false, reason: 'invalid-manifest' };
+  }
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    return { linked: false, reason: 'invalid-manifest' };
+  }
+
+  const existing = manifest.publish?.[target];
+  if (existing && !site) {
+    return { linked: false, reason: 'already-linked', entry: existing };
+  }
+
+  const resolvedCabinet = originOf(cabinet ?? existing?.cabinet ?? DEFAULT_CLOUD_CABINET);
+  const resolvedApi = api
+    ? originOf(api)
+    : existing?.api
+      ? originOf(existing.api)
+      : knownApiForCabinet(resolvedCabinet);
+
+  let chosenSite = site ?? null;
+  if (!chosenSite) {
+    if (!resolvedApi) {
+      return { linked: false, reason: 'no-api' };
+    }
+    let sites = null;
+    try {
+      const bearer = token ?? (await tokenFor(resolvedCabinet, { env, dir, fetchImpl, destination: resolvedApi }))?.token ?? null;
+      if (!bearer) return { linked: false, reason: 'no-token' };
+      const discovered = await callMcpTool({ api: resolvedApi, token: bearer, name: 'list_sites', args: {}, fetchImpl });
+      sites = Array.isArray(discovered) ? discovered.filter((item) => typeof item?.site === 'string' && item.site) : [];
+    } catch {
+      return { linked: false, reason: 'discovery-unavailable' };
+    }
+
+    if (sites.length === 0) {
+      return { linked: false, reason: 'no-sites' };
+    }
+    if (sites.length === 1) {
+      chosenSite = sites[0].site;
+    } else if (typeof promptSelect === 'function') {
+      chosenSite = await promptSelect(sites);
+    } else if (stdin?.isTTY) {
+      chosenSite = await promptSiteFromTty(sites, { stdin, stdout });
+    } else {
+      return { linked: false, reason: 'multiple-sites', sites };
+    }
+    if (!chosenSite) {
+      return { linked: false, reason: 'skipped' };
+    }
+  }
+
+  const nextEntry = {
+    ...(existing ?? {}),
+    cabinet: resolvedCabinet,
+    ...(resolvedApi ? { api: resolvedApi } : {}),
+    site: chosenSite,
+  };
+  const nextManifest = {
+    ...manifest,
+    publish: {
+      ...(manifest.publish ?? {}),
+      [target]: nextEntry,
+    },
+  };
+  fs.writeFileSync(manifestPath, `${JSON.stringify(nextManifest, null, 2)}\n`, 'utf8');
+  log(`Linked publish.${target} in mosetta.json -> site "${chosenSite}" (${resolvedCabinet})`);
+  return { linked: true, target, site: chosenSite, entry: nextEntry };
 }
 
 /** where the CLI keeps what is the person's: `$MOSETTA_CONFIG_DIR`, or `~/.config/mosetta` */

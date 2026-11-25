@@ -472,6 +472,218 @@
   gap: 24px;
 }
 
+.distributions__header-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.distributions__header-actions:empty {
+  display: none;
+}
+
+/* dev-only "+ New tile" creation dialog (newTileModal.tsx) */
+.new-tile-modal__overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 10vh 16px 24px;
+  background: rgb(24 24 27 / 35%);
+  overflow-y: auto;
+}
+
+.new-tile-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(460px, calc(100vw - 32px));
+  padding: 18px 20px;
+  border: 1px solid #e4e4e7;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #18181b;
+  font: var(--mosetta-wb-font, 14px)/1.45 ui-sans-serif, system-ui, sans-serif;
+  box-shadow: 0 14px 36px rgb(0 0 0 / 22%);
+}
+
+.new-tile-modal__form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.new-tile-modal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.new-tile-modal__title {
+  margin: 0;
+  font-size: calc(var(--mosetta-wb-font, 14px) + 3px);
+  font-weight: 650;
+  color: #18181b;
+}
+
+.new-tile-modal__text {
+  margin: 0;
+  color: #52525b;
+  line-height: 1.45;
+}
+
+.new-tile-modal__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.new-tile-modal__label,
+.new-tile-modal__section-label {
+  font-size: var(--mosetta-wb-font-xs, 12px);
+  font-weight: 560;
+  color: #52525b;
+}
+
+.new-tile-modal__input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid #d4d4d8;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #18181b;
+  font: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.new-tile-modal__input:focus {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgb(37 99 235 / 15%);
+}
+
+.new-tile-modal__validation {
+  font-size: var(--mosetta-wb-font-xs, 12px);
+  color: #b91c1c;
+}
+
+.new-tile-modal__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.new-tile-modal__preset {
+  padding: 5px 10px;
+  border: 1px solid #d4d4d8;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #3f3f46;
+  font: inherit;
+  font-size: var(--mosetta-wb-font-xs, 12px);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.new-tile-modal__preset:hover {
+  background: #f4f4f5;
+}
+
+.new-tile-modal__preset--active {
+  border-color: #18181b;
+  background: #18181b;
+  color: #ffffff;
+}
+
+.new-tile-modal__preset--active:hover {
+  background: #27272a;
+}
+
+.new-tile-modal__preset:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+
+.new-tile-modal__checks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+.new-tile-modal__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #27272a;
+  font-size: var(--mosetta-wb-font-sm, 13px);
+  cursor: pointer;
+}
+
+.new-tile-modal__check--disabled {
+  color: #a1a1aa;
+  cursor: default;
+}
+
+.new-tile-modal__files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid #e4e4e7;
+  border-radius: 8px;
+  background: #fafafa;
+}
+
+.new-tile-modal__file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.new-tile-modal__file-item {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--mosetta-wb-font-xs, 12px);
+  color: #27272a;
+  overflow-wrap: anywhere;
+}
+
+.new-tile-modal__empty {
+  font-size: var(--mosetta-wb-font-xs, 12px);
+  color: #71717a;
+}
+
+.new-tile-modal__error {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: var(--mosetta-wb-font-sm, 13px);
+  white-space: pre-wrap;
+}
+
+.new-tile-modal__success-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.new-tile-modal__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
 /* where an opened palette's server runs (paletteServer.tsx) */
 .distributions__server {
   max-width: 860px;

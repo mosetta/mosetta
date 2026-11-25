@@ -10,9 +10,11 @@
 // released ones. Where a palette's SERVER runs (paletteServer.tsx, ADR-0090) — on this site as its
 // code, or at the site that publishes it — its card says, and its page tells the rest; a palette
 // from another site is added here too (`/workbench/palettes/new`).
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useServerAction } from '@mosetta/react/server-action';
-import { useComponent } from '@mosetta/react';
+import { useComponent, useDi } from '@mosetta/react';
+import { DI_CONTAINER_TOKEN } from '@mosetta/di';
+import { SERVER_DATA_MANAGER } from '@mosetta/server-action/client';
 import { compareVersions } from '@mosetta/content';
 import type { ICatalogEntry, IDistributionEntry } from '@mosetta/content';
 import { listComponentsToken, paletteDraftsToken } from './contentCommon';
@@ -30,6 +32,7 @@ import { PaletteToggle, usePalettesSwitch } from './palettesSwitch';
 import { PaletteOffers } from './apiView';
 import { AddPaletteButton, PalettesNotAdded, PaletteServer, servedFrom, takenPalettes, usePaletteServers } from './paletteServer';
 import type { IPaletteServers } from './paletteServer';
+import { NewTileAction } from './newTileModal';
 import './distributions.css';
 
 const NO_ENTRIES: readonly ICatalogEntry[] = [];
@@ -188,8 +191,14 @@ function withServedOnly(listed: readonly IDistributionEntry[], servers: IPalette
 }
 
 function Distributions() {
+  const di = useDi(DI_CONTAINER_TOKEN);
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const drafted = useServerAction({ token: paletteDraftsToken, input: {} });
+  const reloadCatalog = useCallback(() => {
+    if (di.hasByToken(SERVER_DATA_MANAGER)) {
+      di.getByToken(SERVER_DATA_MANAGER).invalidate(['catalog']);
+    }
+  }, [di]);
   const palettes: readonly IPaletteDrafts[] = drafted.isSuccess() && drafted.serverData.ok ? drafted.serverData.palettes : NO_DRAFTS;
   const draftsOf = (namespace: string) => palettes.find((p) => p.palette === namespace)?.drafts ?? [];
   const [opened, open] = useOpened();
@@ -345,7 +354,10 @@ function Distributions() {
           <h1 className="distributions__heading">Tile palettes</h1>
           <p className="distributions__lead">Where this site's blocks come from — open one to see its blocks and where its server runs.</p>
         </div>
-        <AddPaletteButton servers={servers} />
+        <div className="distributions__header-actions">
+          <NewTileAction onCreated={reloadCatalog} />
+          <AddPaletteButton servers={servers} />
+        </div>
       </div>
       <div className="distributions__cards">
         {distributions.map((d) => (

@@ -35,12 +35,13 @@ import type {
   TContentMutationResult,
 } from '@mosetta/content';
 import { replacedPage } from '@mosetta/content/pageEdits';
-import { GENERATION_PATH, ICON_PATH, iconDataPath, metaPath, PUBLISHED_PREFIX } from '@mosetta/content/paths';
+import { GENERATION_PATH, ICON_PATH, iconDataPath, metaPath, PUBLISHED_PREFIX, publishedKey } from '@mosetta/content/paths';
 import { metaRejection, parseContentPath, publishedKeysFrom } from '@mosetta/content/policy';
 import { ROOTS_PATH } from '@mosetta/content/roots';
 import { ICON_BYTES_MAX, pictureIcon, siteIconAddress, SiteIconError, svgIcon } from '@mosetta/content/siteIcon';
 import { SITE_ICON_COMMAND_PATH, siteIconAskOf } from '@mosetta/content/siteIconMutations';
 import type { ISiteIconAsk, ISiteIconResult } from '@mosetta/content/siteIconMutations';
+import { editorVersionFromCatalog, workbenchPageDocument, workbenchPageMeta } from '@mosetta/scaffold';
 import {
   BLOCK_GIVEN_HEADER,
   BLOCK_HEADER,
@@ -68,7 +69,83 @@ import type { ISqlStorage } from './nodeSqlStorage';
 
 export const DEV_CONTENT_PROFILE = 'managed-local-v1';
 export const DEV_CONTENT_BOOTSTRAP_PATH = '/__mosetta__/dev/session';
+export const DEV_INFO_PATH = '/__mosetta__/dev/info';
+export const DEV_TILES_PATH = '/__mosetta_dev__/tiles';
 export const DEV_CONTENT_COOKIE = DEV_SESSION_COOKIE;
+
+export interface IVirtualWorkbench {
+  readonly meta: IContentMeta;
+  readonly doc: Record<string, unknown>;
+  readonly editorVersion: string;
+  readonly pattern: string;
+  readonly metaJson: string;
+  readonly docJson: string;
+}
+
+const VIRTUAL_WORKBENCH_TARGET: IContentMutationTarget = Object.freeze({
+  resourceId: 'virtual-workbench',
+  incarnation: 'virtual-workbench',
+  accessVersion: 1,
+});
+
+const virtualWorkbenchCache = new WeakMap<IFetcher, { readonly raw: string; readonly value: IVirtualWorkbench | null }>();
+
+/**
+ * Detects whether a virtual locked `/workbench` page should be synthesized for this dev runtime.
+ * Returns `null` if the user already owns `pages/workbench/page.json` on disk (e.g. via eject),
+ * or if `@mosetta/editor` is not present in `current/public/modules.json`.
+ */
+export async function detectVirtualWorkbench(env: IDevContentEnv): Promise<IVirtualWorkbench | null> {
+  if (env.PAGES) {
+    try {
+      const existing = await env.PAGES.fetch('http://pages/workbench/page.json');
+      const hasUserWorkbench = existing.status === 200;
+      await existing.body?.cancel();
+      if (hasUserWorkbench) return null;
+    } catch {
+      // Fall through to catalog detection if checking pages fails transiently.
+    }
+  }
+  if (!env.FILES) return null;
+  let res: Response;
+  try {
+    res = await env.FILES.fetch('http://files/current/public/modules.json');
+  } catch {
+    return null;
+  }
+  if (!res.ok) {
+    await res.body?.cancel();
+    return null;
+  }
+  const raw = await res.text();
+  const cached = virtualWorkbenchCache.get(env.FILES);
+  if (cached && cached.raw === raw) return cached.value;
+
+  let value: IVirtualWorkbench | null = null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) {
+      const editorVersion = editorVersionFromCatalog(parsed as readonly { readonly id?: string }[]);
+      if (editorVersion !== null) {
+        const meta = workbenchPageMeta(true) as unknown as IContentMeta;
+        const doc = workbenchPageDocument(editorVersion);
+        const pattern = typeof doc.pattern === 'string' ? doc.pattern : '/workbench/{...rest}';
+        value = {
+          meta,
+          doc,
+          editorVersion,
+          pattern,
+          metaJson: JSON.stringify(meta),
+          docJson: JSON.stringify(doc),
+        };
+      }
+    }
+  } catch {
+    value = null;
+  }
+  virtualWorkbenchCache.set(env.FILES, { raw, value });
+  return value;
+}
 
 type TDevContentCommand = TContentCommand | { readonly action: 'publishedPrefabs'; readonly input: IContentReuseInput };
 
@@ -345,7 +422,7 @@ export class DevContentCommands implements IContentMutationPort {
   constructor(
     private readonly persistence: IDevContentPersistence,
     private readonly root: string,
-    private readonly env: IContentEnv & { readonly iconObjects?: Pick<DevIconObjects, 'fetch'> },
+    private readonly env: IDevContentEnv & { readonly iconObjects?: Pick<DevIconObjects, 'fetch'> },
     private readonly schemas: ContentSchemas,
     private readonly catalogue: IContentPublicationCatalog,
     private readonly check: () => void,
@@ -740,6 +817,9 @@ export class DevContentCommands implements IContentMutationPort {
       throw new ContentError('CONFLICT', 'Local profile has one scope');
     }
     const destination = (input.name as string | undefined) ?? name;
+    if (kind === 'pages' && destination === 'workbench' && destination !== name && await detectVirtualWorkbench(this.env)) {
+      throw new ContentError('LOCKED', 'Platform resource');
+    }
     if (destination !== name && state.resources.some((one) => one.state === 'live' && one.kind === kind && one.name === destination)) {
       throw new ContentError('ALREADY_EXISTS', 'Destination exists');
     }
@@ -791,6 +871,9 @@ export class DevContentCommands implements IContentMutationPort {
           ) {
             return { ok: false, code: 'INVALID_INPUT' };
           }
+          if (input.kind === 'pages' && input.name === 'workbench' && await detectVirtualWorkbench(this.env)) {
+            throw new ContentError('LOCKED', 'Platform resource');
+          }
           if (state.resources.some((one) => one.state === 'live' && one.kind === input.kind && one.name === input.name)) {
             throw new ContentError('ALREADY_EXISTS', 'Resource exists');
           }
@@ -807,6 +890,9 @@ export class DevContentCommands implements IContentMutationPort {
           const target = input.target as IContentMutationTarget | undefined;
           if (!target || Object.keys(target).some((key) => !['resourceId', 'incarnation', 'accessVersion'].includes(key))) {
             return { ok: false, code: 'INVALID_INPUT' };
+          }
+          if (target.resourceId === VIRTUAL_WORKBENCH_TARGET.resourceId && await detectVirtualWorkbench(this.env)) {
+            throw new ContentError('LOCKED', 'Platform resource');
           }
           const found = state.resources.find((one) => one.resourceId === target.resourceId && one.state === 'live');
           if (!found) throw new ContentError('NOT_FOUND', 'Unknown resource');
@@ -897,6 +983,7 @@ export interface IDevContentEnv extends IContentEnv {
   readonly DEV_CONTENT_PROJECT?: DevContentProject;
   readonly DEFAULT_PROVIDER_ORIGIN?: string;
   readonly FILES?: IFetcher;
+  readonly DEV_APP_ROOT?: string;
 }
 
 export interface IDevContentCallbackProps {
@@ -1178,7 +1265,27 @@ export class DevContentProject {
         throw new DevContentFailure(403, 'UNMANAGED_CONTENT');
       }
       const target = await this.commands.target(parsed.collection, parsed.name);
-      if (!target || (expected && JSON.stringify(target) !== JSON.stringify(expected))) {
+      if (!target) {
+        if (parsed.collection === 'pages' && parsed.name === 'workbench') {
+          const vw = await detectVirtualWorkbench(this.env);
+          if (vw) {
+            if (expected && JSON.stringify(VIRTUAL_WORKBENCH_TARGET) !== JSON.stringify(expected)) {
+              return { status: 404, body: null };
+            }
+            const body = parsed.kind === 'meta'
+              ? vw.metaJson
+              : parsed.kind === 'version' && parsed.rev === 1
+                ? vw.docJson
+                : null;
+            if (body !== null) {
+              const actual = '"' + await hash(body) + '"';
+              return { status: etag === actual ? 304 : 200, body: etag === actual ? null : body, etag: actual, target: VIRTUAL_WORKBENCH_TARGET };
+            }
+          }
+        }
+        return { status: 404, body: null };
+      }
+      if (expected && JSON.stringify(target) !== JSON.stringify(expected)) {
         return { status: 404, body: null };
       }
       const body = await new DevDiskTransport({ env: this.env, check: () => this.check() }).bytes(key);
@@ -1243,6 +1350,31 @@ export function devContentContext(request: Request, env: IDevContentEnv, verifie
   const cookie = values.length === 1 ? values[0].slice(DEV_CONTENT_COOKIE.length + 1) : null;
   if (!verifiedWrite && !cookie) return Promise.resolve(null);
   return project(env).context(cookie, verifiedWrite);
+}
+
+/**
+ * Checks whether a safe browser navigation (`GET`/`HEAD`) carries a valid local developer session
+ * cookie. Unlike `devContentContext`, this accepts top-level navigations (`Sec-Fetch-Site: none`
+ * or absent) so the browser redirect from `/__mosetta__/dev/session` to `/workbench` succeeds.
+ * Never grants write authority to any isolate.
+ */
+export async function hasDevSessionCookie(request: Request, env: IDevContentEnv): Promise<boolean> {
+  if (env.DEV_CONTENT_PROFILE !== DEV_CONTENT_PROFILE) return false;
+  if ((await devContentContext(request, env, false)) !== null) return true;
+  if (!['GET', 'HEAD'].includes(request.method)) return false;
+  const url = new URL(request.url);
+  if (request.headers.has('authorization') || url.searchParams.has('X-Amz-Signature')) return false;
+  const origin = request.headers.get('origin');
+  if (origin !== null && origin !== url.origin) return false;
+  const fetchSite = request.headers.get('sec-fetch-site');
+  if (fetchSite !== null && fetchSite !== 'same-origin' && fetchSite !== 'none') return false;
+  const values = (request.headers.get('cookie') ?? '')
+    .split(';')
+    .map((one) => one.trim())
+    .filter((one) => one.startsWith(DEV_CONTENT_COOKIE + '='));
+  const cookie = values.length === 1 ? values[0].slice(DEV_CONTENT_COOKIE.length + 1) : null;
+  if (!cookie) return false;
+  return (await project(env).context(cookie, false)) !== null;
 }
 
 export async function handleDevContentBootstrap(request: Request, env: IDevContentEnv, path: string): Promise<Response | null> {
@@ -1386,8 +1518,12 @@ export async function devManagedRead(request: Request, env: IDevContentEnv, key:
   });
 }
 
-export function devPublicPublished(env: IDevContentEnv): Promise<string[]> {
-  return project(env).publicPublished();
+export async function devPublicPublished(env: IDevContentEnv): Promise<string[]> {
+  const keys = await project(env).publicPublished();
+  const vw = await detectVirtualWorkbench(env);
+  if (!vw) return keys;
+  const virtualKey = publishedKey({ pattern: vw.pattern, name: 'workbench', rev: 1 });
+  return keys.includes(virtualKey) ? keys : [...keys, virtualKey].sort();
 }
 
 export function devManagedList(env: IDevContentEnv, prefix: string) {
@@ -1400,10 +1536,15 @@ export function handleDevContentInfo(
   principal: IDevContentPrincipal | null,
   path: string,
 ): Response | null {
-  if (env.DEV_CONTENT_PROFILE !== DEV_CONTENT_PROFILE || !['/__mosetta__/project', '/__mosetta__/scopes'].includes(path)) {
+  if (env.DEV_CONTENT_PROFILE !== DEV_CONTENT_PROFILE || !['/__mosetta__/project', '/__mosetta__/scopes', DEV_INFO_PATH].includes(path)) {
     return null;
   }
   if (request.method !== 'GET') return json(405, { error: { code: 'METHOD' } });
+  if (path === DEV_INFO_PATH) {
+    return json(200, principal && env.DEV_APP_ROOT
+      ? { devTools: { createTile: DEV_TILES_PATH, projectRoot: env.DEV_APP_ROOT } }
+      : {});
+  }
   if (path.endsWith('/scopes')) {
     return json(200, {
       revision: 0,

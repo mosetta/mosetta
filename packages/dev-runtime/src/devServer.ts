@@ -7,9 +7,14 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { PROJECT_MEMORY_PATH } from '@mosetta/content';
 import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n';
+import { contentBlobDigest, MANIFEST_PATH, sortManifestRoutes } from '@mosetta/content/manifest';
+import type { ISiteManifest, ISiteManifestRoute } from '@mosetta/content/manifest';
 import { MEDIA_PREFIX } from '@mosetta/content/media';
-import { PUBLISHED_PREFIX } from '@mosetta/content/paths';
+import { PUBLISHED_PREFIX, publishedKey, versionPath } from '@mosetta/content/paths';
 import { PREVIEW_OPEN_PATH, previewOpenTarget } from '@mosetta/content/preview';
+import { ROOTS_PATH, rootsEntryOf, withRootsEntry } from '@mosetta/content/roots';
+import type { IBlueprintManifest } from '@mosetta/content/roots';
+import { ScaffoldConflictError, scaffoldTile, validateBrandName, validateTileName, writeScaffoldFiles } from '@mosetta/scaffold';
 import { ProjectAccess } from '@mosetta/server-action/access';
 import { BLOCK_GIVEN_HEADER, DRAFT_ACCESS_HEADER, IDENTITY_HEADER, SERVICE_CALL_HEADER } from '@mosetta/server-action/core';
 import { databaseThrough } from '@mosetta/server/database';
@@ -25,7 +30,10 @@ import type { IRenderEnv, IWorkerLoader } from '@mosetta/server/types';
 import { connectorsFromSingleOrigin, parseStoreConnectors, verifyPresigned, verifyRequest } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import {
+  detectVirtualWorkbench,
   DEV_CONTENT_PROFILE,
+  DEV_INFO_PATH,
+  DEV_TILES_PATH,
   devContentCallbackRequest,
   devContentContext,
   devContentExecution,
@@ -38,9 +46,10 @@ import {
   handleDevContentCommands,
   handleDevContentInfo,
   handleDevSiteIcon,
+  hasDevSessionCookie,
   verifyDevContentPrincipal,
 } from './devContent';
-import type { IDevContentCallbackProps, IDevContentEnv, IDevContentPrincipal } from './devContent';
+import type { IDevContentCallbackProps, IDevContentEnv, IDevContentPrincipal, IVirtualWorkbench } from './devContent';
 import { DEV_MEMORY_REVOKE_PATH, handleDevProjectMemory } from './devMemory';
 import { createDevSecretsFactory, devSecretsThrough } from './devSecrets';
 import type { IDevSecretsEnv } from './devSecrets';
@@ -66,6 +75,10 @@ const RELOAD_PATH = '/__mosetta__/reload';
 const STATUS_PATH = '/__mosetta_dev__/status.json';
 const PROVIDERS_PATH = '/__mosetta__/providers';
 const PRIVATE_PREFIX = '/private/';
+const VIRTUAL_WORKBENCH_META_KEY = 'pages/workbench/page.json';
+const VIRTUAL_WORKBENCH_DOC_KEY = 'pages/workbench/versions/1.json';
+const VIRTUAL_WORKBENCH_PUBLIC_DOC_PATH = '/__mosetta__/pages/workbench/1.json';
+const DEV_TILES_MAX_BYTES = 64 * 1024;
 const CODE_BUCKETS: Record<string, string> = { 'public-code': 'public', 'private-code': 'private' };
 const LOCK_TIMEOUT_MS = 5000;
 const LOCK_POLL_MS = 40;
@@ -155,6 +168,7 @@ export interface IMemoryDevRuntimeOptions {
   readonly files?: TMemoryFileInit;
   readonly buildStore?: IMemoryBuildStore;
   readonly content?: TMemoryFileInit;
+  readonly appRoot?: string;
   readonly origin?: string;
   readonly providerOrigin?: string;
   readonly providersJson?: string;
@@ -297,6 +311,319 @@ function managedContentEnv(env: IDevEnv): IContentEnv {
   return env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE
     ? { ...env, managedRead: (request, key) => devManagedRead(request, env, key).catch(devContentFailure) }
     : env;
+}
+
+async function augmentManifestWithVirtualWorkbench(
+  env: IDevEnv,
+  vw: IVirtualWorkbench,
+): Promise<{ readonly body: string; readonly etag: string }> {
+  const baseRes = await contentObject(new Request(`http://content/${MANIFEST_PATH}`), MANIFEST_PATH, managedContentEnv(env));
+  const manifest = (await baseRes.json()) as ISiteManifest;
+  if (manifest.routes.some((route) => route.name === 'workbench')) {
+    const body = JSON.stringify(manifest);
+    return { body, etag: `"${manifest.generation.slice(0, 16)}"` };
+  }
+  const workbenchRoute: ISiteManifestRoute = {
+    pattern: vw.pattern,
+    name: 'workbench',
+    rev: 1,
+    blob: versionPath('pages', 'workbench', 1),
+  };
+  const routes = sortManifestRoutes([...manifest.routes, workbenchRoute]);
+  const roots = withRootsEntry(manifest.roots, 'pages', 'workbench', rootsEntryOf('pages', vw.doc));
+  const generation = contentBlobDigest(JSON.stringify({
+    config: manifest.config,
+    icon: manifest.icon,
+    routes,
+    prefabs: manifest.prefabs,
+    roots,
+  }));
+  const augmented: ISiteManifest = { ...manifest, routes, roots, generation };
+  return {
+    body: JSON.stringify(augmented),
+    etag: `"${generation.slice(0, 16)}"`,
+  };
+}
+
+async function listS3ContentWithVirtualWorkbench(
+  env: IDevEnv,
+  prefix: string,
+): Promise<{ Key: string; Size: number; ETag: string }[]> {
+  const keys = await listContentKeys(env, prefix);
+  const vw = await detectVirtualWorkbench(env);
+  if (!vw) return keys;
+  if (PUBLISHED_PREFIX.startsWith(prefix) || prefix.startsWith(PUBLISHED_PREFIX)) {
+    const vKey = PUBLISHED_PREFIX + publishedKey({ pattern: vw.pattern, name: 'workbench', rev: 1 });
+    if (vKey.startsWith(prefix) && !keys.some((k) => k.Key === vKey)) {
+      keys.push({ Key: vKey, Size: 0, ETag: `"${vKey}"` });
+    }
+  }
+  if (MANIFEST_PATH.startsWith(prefix)) {
+    const augmented = await augmentManifestWithVirtualWorkbench(env, vw);
+    const manifestEntry = {
+      Key: MANIFEST_PATH,
+      Size: new TextEncoder().encode(augmented.body).byteLength,
+      ETag: augmented.etag,
+    };
+    const idx = keys.findIndex((k) => k.Key === MANIFEST_PATH);
+    if (idx >= 0) keys[idx] = manifestEntry;
+    else keys.push(manifestEntry);
+  }
+  return keys.sort((a, b) => a.Key.localeCompare(b.Key));
+}
+
+async function serveVirtualWorkbenchObject(request: Request, env: IDevEnv, keyPart: string): Promise<Response | null> {
+  if (request.method !== 'GET') return null;
+  if (
+    keyPart !== VIRTUAL_WORKBENCH_META_KEY
+    && keyPart !== VIRTUAL_WORKBENCH_DOC_KEY
+    && keyPart !== MANIFEST_PATH
+    && keyPart !== ROOTS_PATH
+  ) {
+    return null;
+  }
+  const vw = await detectVirtualWorkbench(env);
+  if (!vw) return null;
+
+  if (keyPart === MANIFEST_PATH) {
+    const { body, etag } = await augmentManifestWithVirtualWorkbench(env, vw);
+    if (request.headers.get('if-none-match') === etag) {
+      return new Response(null, { status: 304, headers: { ...CORS, ETag: etag, 'Cache-Control': 'no-cache' } });
+    }
+    return new Response(body, {
+      headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', ETag: etag, 'Cache-Control': 'no-cache' },
+    });
+  }
+
+  if (keyPart === ROOTS_PATH) {
+    const baseRes = await contentObject(new Request(`http://content/${ROOTS_PATH}`), ROOTS_PATH, managedContentEnv(env));
+    const baseRoots = (await baseRes.json()) as IBlueprintManifest;
+    const roots = withRootsEntry(baseRoots, 'pages', 'workbench', rootsEntryOf('pages', vw.doc));
+    return new Response(JSON.stringify(roots), {
+      headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8' },
+    });
+  }
+
+  // Under managed profile, let `contentObject` delegate to `devManagedRead` (which serves virtual
+  // workbench with the authoritative `x-mosetta-resource-target` and ETag headers).
+  if (env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE) return null;
+
+  const body = keyPart === VIRTUAL_WORKBENCH_META_KEY ? vw.metaJson : vw.docJson;
+  const etag = `"${contentBlobDigest(body).slice(0, 16)}"`;
+  if (request.headers.get('if-none-match') === etag) {
+    return new Response(null, { status: 304, headers: { ...CORS, ETag: etag, 'Cache-Control': 'no-cache' } });
+  }
+  return new Response(body, {
+    headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', ETag: etag, 'Cache-Control': 'no-cache' },
+  });
+}
+
+async function handleVirtualPublicContent(request: Request, env: IDevEnv, reqPath: string): Promise<Response | null> {
+  if (request.method !== 'GET') return null;
+  if (reqPath === VIRTUAL_WORKBENCH_PUBLIC_DOC_PATH) {
+    const vw = await detectVirtualWorkbench(env);
+    if (!vw) return null;
+    return new Response(vw.docJson, {
+      headers: {
+        ...CORS,
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=31536000, immutable',
+      },
+    });
+  }
+  if (reqPath === CONTENT_PUBLIC_PREFIX + PUBLISHED_PREFIX && env.DEV_CONTENT_PROFILE !== DEV_CONTENT_PROFILE) {
+    const vw = await detectVirtualWorkbench(env);
+    if (!vw) return null;
+    const baseRes = await handleContent(new Request(request.url, { method: 'GET' }), new URL(request.url), managedContentEnv(env), reqPath);
+    const baseKeys = baseRes?.ok ? ((await baseRes.json()) as string[]) : [];
+    const virtualKey = publishedKey({ pattern: vw.pattern, name: 'workbench', rev: 1 });
+    const keys = baseKeys.includes(virtualKey) ? baseKeys : [...baseKeys, virtualKey].sort();
+    const body = JSON.stringify(keys);
+    const etag = `"${contentBlobDigest(body).slice(0, 16)}"`;
+    const headers = { ...CORS, ETag: etag, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' };
+    if (request.headers.get('if-none-match') === etag) {
+      return new Response(null, { status: 304, headers });
+    }
+    return new Response(body, { headers });
+  }
+  if (reqPath.startsWith(CONTENT_PRIVATE_PREFIX)) {
+    return serveVirtualWorkbenchObject(request, env, reqPath.slice(CONTENT_PRIVATE_PREFIX.length));
+  }
+  return null;
+}
+
+function renderWorkbenchLoginGuideHtml(): Response {
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Mosetta Local Workbench</title>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #0b0f17;
+      color: #e2e8f0;
+      font: 15px/1.6 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      padding: 1.5rem;
+    }
+    main {
+      max-width: 34rem;
+      width: 100%;
+      background: #111827;
+      border: 1px solid #1f2937;
+      border-radius: 0.75rem;
+      padding: 1.75rem 2rem;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    h1 {
+      margin: 0 0 0.75rem;
+      font-size: 1.25rem;
+      font-weight: 600;
+      color: #f8fafc;
+    }
+    p { margin: 0 0 1rem; color: #cbd5e1; }
+    ol { margin: 0; padding-left: 1.25rem; color: #94a3b8; }
+    li { margin: 0.45rem 0; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.9em;
+      background: #1e293b;
+      color: #38bdf8;
+      padding: 0.12rem 0.38rem;
+      border-radius: 0.3rem;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Mosetta Local Workbench</h1>
+    <p>Your local dev session is not signed in yet. Open the one-time developer login link printed in your <code>mosetta dev</code> terminal (or stored in <code>.mosetta/content-profile/developer-login.url</code>), or restart with <code>mosetta dev --open</code>.</p>
+    <ol>
+      <li>Click the developer login link printed in your <code>mosetta dev</code> output.</li>
+      <li>Or copy it from <code>.mosetta/content-profile/developer-login.url</code>.</li>
+      <li>Or restart the dev server with <code>mosetta dev --open</code> to sign in automatically.</li>
+    </ol>
+  </main>
+</body>
+</html>`;
+  return new Response(html, {
+    status: 401,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+function readProjectBrand(appRoot: string): string {
+  try {
+    const raw = fs.readFileSync(path.join(appRoot, 'mosetta.json'), 'utf8');
+    const parsed = JSON.parse(raw) as { brand?: unknown } | null;
+    if (typeof parsed?.brand === 'string' && validateBrandName(parsed.brand).ok) {
+      return parsed.brand;
+    }
+  } catch {
+    // Missing or unreadable mosetta.json — fall back to default brand.
+  }
+  return 'app';
+}
+
+async function handleDevTiles(request: Request, url: URL, env: IDevEnv, reqPath: string): Promise<Response | null> {
+  if (reqPath !== DEV_TILES_PATH) return null;
+  const noStoreJson = (status: number, body: unknown) => Response.json(body, {
+    status,
+    headers: { 'cache-control': 'no-store' },
+  });
+  if (request.method !== 'POST') {
+    return noStoreJson(405, { error: { code: 'METHOD', message: 'Method not allowed.' } });
+  }
+  if (!isLoopback(url) || !env.DEV_APP_ROOT || env.DEV_CONTENT_PROFILE !== DEV_CONTENT_PROFILE) {
+    return noStoreJson(403, { error: { code: 'FORBIDDEN', message: 'Local dev tile creation is not available.' } });
+  }
+  const fetchSite = request.headers.get('sec-fetch-site');
+  if (fetchSite !== null && fetchSite !== 'same-origin') {
+    return noStoreJson(403, { error: { code: 'FORBIDDEN', message: 'Cross-origin request rejected.' } });
+  }
+  const tilePrincipal = await devContentContext(request, env, false);
+  if (!tilePrincipal) {
+    return noStoreJson(403, { error: { code: 'FORBIDDEN', message: 'Authenticated local developer session required.' } });
+  }
+
+  let rawText: string;
+  try {
+    rawText = await request.text();
+  } catch {
+    return noStoreJson(400, { error: { code: 'INVALID_INPUT', message: 'Failed to read request body.' } });
+  }
+  if (new TextEncoder().encode(rawText).byteLength > DEV_TILES_MAX_BYTES) {
+    return noStoreJson(413, { error: { code: 'TOO_LARGE', message: 'Request payload is too large.' } });
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText) as unknown;
+  } catch {
+    return noStoreJson(400, { error: { code: 'INVALID_INPUT', message: 'Request body must be valid JSON.' } });
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return noStoreJson(400, { error: { code: 'INVALID_INPUT', message: 'Request body must be a JSON object.' } });
+  }
+  const body = parsed as Record<string, unknown>;
+  const nameCheck = validateTileName(typeof body.name === 'string' ? body.name : '');
+  if (!nameCheck.ok) {
+    return noStoreJson(400, { error: { code: 'INVALID_INPUT', message: nameCheck.error } });
+  }
+  for (const flag of ['ui', 'settings', 'server', 'styles'] as const) {
+    if (body[flag] !== undefined && typeof body[flag] !== 'boolean') {
+      return noStoreJson(400, { error: { code: 'INVALID_INPUT', message: `Field "${flag}" must be a boolean.` } });
+    }
+  }
+  if (body.description !== undefined && typeof body.description !== 'string') {
+    return noStoreJson(400, { error: { code: 'INVALID_INPUT', message: 'Field "description" must be a string.' } });
+  }
+
+  const brand = readProjectBrand(env.DEV_APP_ROOT);
+  let files: Map<string, string>;
+  try {
+    files = scaffoldTile({
+      name: nameCheck.name,
+      brand,
+      ui: body.ui as boolean | undefined,
+      settings: body.settings as boolean | undefined,
+      server: body.server as boolean | undefined,
+      styles: body.styles as boolean | undefined,
+      description: body.description,
+    });
+  } catch (error) {
+    return noStoreJson(400, {
+      error: { code: 'INVALID_INPUT', message: error instanceof Error ? error.message : 'Invalid tile options.' },
+    });
+  }
+
+  try {
+    const result = writeScaffoldFiles(env.DEV_APP_ROOT, files, { overwrite: false });
+    return noStoreJson(201, {
+      ok: true,
+      name: nameCheck.name,
+      files: result.created,
+      absolutePaths: result.absolutePaths,
+    });
+  } catch (error) {
+    if (error instanceof ScaffoldConflictError) {
+      return noStoreJson(409, {
+        error: { code: 'ALREADY_EXISTS', message: error.message, existing: error.existing },
+      });
+    }
+    return noStoreJson(500, {
+      error: { code: 'INTERNAL_ERROR', message: error instanceof Error ? error.message : 'Failed to write tile files.' },
+    });
+  }
 }
 
 const diskGet = (env: IDevEnv, filePath: string) => env.FILES!.fetch(`http://files/${filePath.split('/').map(encodeURIComponent).join('/')}`);
@@ -456,12 +783,13 @@ async function serveS3(request: Request, url: URL, env: IDevEnv, path: string): 
           return { Key, Size: 0, ETag: `"${Key}"` };
         }));
       }
-      return listing(
-        env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE && /^(pages|prefabs)\//.test(prefix)
-          ? await devManagedList(env, prefix)
-          : await listContentKeys(env, prefix),
-      );
+      if (env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE && /^(pages|prefabs)\//.test(prefix)) {
+        return listing(await devManagedList(env, prefix));
+      }
+      return listing(await listS3ContentWithVirtualWorkbench(env, prefix));
     }
+    const virtualHit = await serveVirtualWorkbenchObject(request, env, keyPart);
+    if (virtualHit) return virtualHit;
     return contentObject(request, keyPart, managedContentEnv(env));
   }
   const zone = CODE_BUCKETS[bucket];
@@ -647,6 +975,8 @@ function createLocalFetch(env: IDevEnv, state: IDevRuntimeState): typeof fetch {
       const hit = await serveObject(env, key, request);
       if (hit) return hit;
     }
+    const virtualInside = await handleVirtualPublicContent(request, env, reqPath);
+    if (virtualInside) return virtualInside;
     const inside = await handleContent(request, requestUrl, managedContentEnv(env), reqPath);
     if (inside) return inside;
     if (
@@ -705,7 +1035,8 @@ export async function serveDev(
   const protectedCall = [PROJECT_MEMORY_PATH, DEV_MEMORY_REVOKE_PATH, '/__mosetta__/site/icon'].includes(reqPath)
     || reqPath.startsWith('/api/server-action')
     || reqPath === '/__mosetta__/content/commands'
-    || reqPath === '/__mosetta__/project';
+    || reqPath === '/__mosetta__/project'
+    || reqPath === DEV_INFO_PATH;
   const previewNavigation = request.method === 'GET'
     && (reqPath === PREVIEW_OPEN_PATH || url.searchParams.has('previewToken'));
   const principal = privatePrincipal ?? (
@@ -724,6 +1055,8 @@ export async function serveDev(
   if (command) return command;
   const information = handleDevContentInfo(request, env, principal, reqPath);
   if (information) return information;
+  const devTiles = await handleDevTiles(request, url, env, reqPath);
+  if (devTiles) return devTiles;
   if (rawContentWrite(request, reqPath)) return new Response('Use typed content commands', { status: 403, headers: CORS });
   const denied = await authorize(request, url, env, state, reqPath);
   if (denied) return denied;
@@ -809,8 +1142,22 @@ export async function serveDev(
       headers,
     });
   }
+  const virtualContent = await handleVirtualPublicContent(request, env, reqPath);
+  if (virtualContent) return virtualContent;
   const content = await handleContent(request, url, managedContentEnv(env), reqPath);
   if (content) return content;
+
+  if (
+    request.method === 'GET'
+    && (reqPath === '/workbench' || reqPath.startsWith('/workbench/'))
+    && env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE
+    && (request.headers.get('accept') ?? '').includes('text/html')
+    && !url.searchParams.has('__mosetta_doc')
+  ) {
+    if (!(await hasDevSessionCookie(request, env))) {
+      return renderWorkbenchLoginGuideHtml();
+    }
+  }
 
   {
     const headers = new Headers(request.headers);
@@ -987,6 +1334,7 @@ interface IInternalDevRuntimeOptions {
   readonly origin?: string;
   readonly providerOrigin?: string;
   readonly providersJson?: string;
+  readonly appRoot?: string;
   readonly contentProfile?: IDevContentProfileConfig | null;
   readonly loader?: IWorkerLoader;
   readonly ownsLoader?: boolean;
@@ -1033,6 +1381,7 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
       MEDIA: media,
       APP: app,
       DEV_SECRETS: secrets,
+      ...(options.appRoot ? { DEV_APP_ROOT: options.appRoot } : {}),
       ...(contentProfile
         ? {
           DEV_CONTENT_PROFILE,
@@ -1137,6 +1486,7 @@ export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise
     origin: options.origin,
     providerOrigin: options.providerOrigin,
     providersJson: options.providersJson,
+    appRoot: options.appRoot,
     contentProfile: options.contentProfile,
     loader: options.loader,
     databaseDir,
@@ -1183,6 +1533,7 @@ export async function createMemoryDevRuntime(
     origin: options.origin,
     providerOrigin: options.providerOrigin,
     providersJson: options.providersJson,
+    appRoot: options.appRoot,
     contentProfile,
     loader,
     ownsLoader,

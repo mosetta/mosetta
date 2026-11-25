@@ -10,6 +10,7 @@
   "dependencies": {
     "@mosetta/build": "workspace:*",
     "@mosetta/dev-runtime": "workspace:*",
+    "@mosetta/scaffold": "workspace:*",
     "@mosetta/stores": "workspace:*",
     "@mosetta/runtime": "workspace:*",
     "@mosetta/server": "workspace:*",

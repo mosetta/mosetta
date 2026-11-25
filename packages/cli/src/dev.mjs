@@ -25,6 +25,7 @@ import crypto from 'node:crypto';
 import { startDevBuilder } from './devBuilder.mjs';
 import { DEV_RUNTIME_ENTRY, importServer } from './serverPackage.mjs';
 import { loadDevKeys, devRegistry } from './devKeys.mjs';
+import { openInBrowser } from './login.mjs';
 import { startTypecheckWatch } from './typecheck.mjs';
 import { sectionLog, silentLog, renderBuildReport } from './log.mjs';
 
@@ -51,7 +52,7 @@ function probePort(port, host = '127.0.0.1') {
 }
 
 export async function startDev({
-  root, port, write = false, typecheck = true, quiet = false, contentRoot,
+  root, port, write = false, open = false, typecheck = true, quiet = false, contentRoot,
   fileSystem, engine, frameworkDir, limits,
 }) {
   // NO port default here: 3000 is the DEVELOPER's port, and the human-facing default lives in
@@ -174,7 +175,12 @@ export async function startDev({
   }
 
   if (!quiet) clog(`dev: ${origin}  (pure-JS runtime: render, static, content; strict CF ∩ VPS limits)`);
-  if (!quiet) clog(`developer access: open the local URL kept in ${browserLinkPath}`);
+  if (!quiet) clog(`workbench: ${browserLink.toString()}  (one-time login; also saved in ${browserLinkPath})`);
+  if (open === true) {
+    openInBrowser(browserLink.toString());
+  } else if (typeof open === 'function') {
+    open(browserLink.toString());
+  }
 
   let down = false;
   const bye = () => { shutdown().finally(() => process.exit(0)); };
@@ -192,5 +198,5 @@ export async function startDev({
   process.on('SIGINT', bye);
   process.on('SIGTERM', bye);
 
-  return { builder, buildStore, server, origin, keys, registry, browserLinkPath, shutdown };
+  return { builder, buildStore, server, origin, keys, registry, browserLink: browserLink.toString(), browserLinkPath, shutdown };
 }

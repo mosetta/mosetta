@@ -1,0 +1,743 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { initProject } from '../../cli/src/init.mjs';
+import { addTile } from '../../cli/src/add.mjs';
+import { ejectWorkbench } from '../../cli/src/eject.mjs';
+import {
+  DEFAULT_CLOUD_API,
+  DEFAULT_CLOUD_CABINET,
+  linkPublishTarget,
+  publishTargetOf,
+} from '../../cli/src/login.mjs';
+import { contentPull, contentPush } from '../../cli/src/contentSync.mjs';
+import { createMemoryDevRuntime } from '../../dev-runtime/src/dev-runtime.ts';
+import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
+import { buildInMemory } from './harness/memoryApp.mjs';
+
+const tempDirs = [];
+
+function makeTempDir(prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function readTreeToMap(rootDir) {
+  const files = new Map();
+  function walk(rel) {
+    const abs = rel ? path.join(rootDir, rel) : rootDir;
+    for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
+      const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) walk(nextRel);
+      else files.set(nextRel, fs.readFileSync(path.join(rootDir, nextRel), 'utf8'));
+    }
+  }
+  walk('');
+  return files;
+}
+
+function contentMapFromFiles(files, brand) {
+  const content = new Map();
+  for (const [key, value] of files) {
+    if (
+      key === 'config.json'
+      || key.startsWith('pages/')
+      || key.startsWith('prefabs/')
+      || key.startsWith('media/')
+      || key.startsWith('.mosetta/')
+    ) {
+      content.set(key, value);
+    }
+  }
+  if (!content.has('config.json')) {
+    content.set('config.json', JSON.stringify({ namespace: brand }));
+  }
+  return content;
+}
+
+function mcpJsonResponse(id, payload, { sse = false } = {}) {
+  const rpc = {
+    jsonrpc: '2.0',
+    id,
+    result: {
+      content: [{ type: 'text', text: JSON.stringify(payload) }],
+    },
+  };
+  if (sse) {
+    return new Response(`event: message\ndata: ${JSON.stringify(rpc)}\n\n`, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    });
+  }
+  return new Response(JSON.stringify(rpc), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+function createMockMcpServer({ sites = [], initialPages = {}, initialPrefabs = {} } = {}) {
+  const calls = [];
+  let nextDraftNum = 1;
+  const store = {
+    pages: new Map(Object.entries(initialPages)),
+    prefabs: new Map(Object.entries(initialPrefabs)),
+  };
+
+  function makeTarget(kind, name, accessVersion = 1) {
+    return { resourceId: `${kind}:${name}`, incarnation: 'inc-1', accessVersion };
+  }
+
+  const fetchImpl = async (input, init) => {
+    const req = new Request(input, init);
+    expect(req.headers.get('authorization')).toMatch(/^Bearer /);
+    const body = await req.json();
+    const { id, method, params } = body;
+    expect(method).toBe('tools/call');
+    const toolName = params.name;
+    const args = params.arguments ?? {};
+    calls.push({ name: toolName, args });
+
+    if (toolName === 'list_sites') {
+      return mcpJsonResponse(id, sites);
+    }
+
+    if (toolName === 'list_pages') {
+      const kind = args.kind ?? 'pages';
+      const list = [...store[kind].values()].map((item) => ({
+        name: item.name,
+        target: item.target,
+        scopeId: item.scopeId,
+        live: item.live,
+        ...(item.locked ? { locked: true } : {}),
+        drafts: [...item.drafts.entries()].map(([draftId, d]) => ({
+          draftId,
+          seq: d.seq,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        })),
+      }));
+      return mcpJsonResponse(id, list);
+    }
+
+    if (toolName === 'read_page') {
+      const kind = args.kind ?? 'pages';
+      const item = store[kind].get(args.name);
+      if (!item) {
+        return new Response(JSON.stringify({
+          jsonrpc: '2.0',
+          id,
+          result: { content: [{ type: 'text', text: `not found: ${kind}/${args.name}` }], isError: true },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (args.draftId) {
+        const draft = item.drafts.get(args.draftId);
+        return mcpJsonResponse(id, {
+          name: item.name,
+          target: item.target,
+          draftId: args.draftId,
+          seq: draft.seq,
+          ...(args.format === 'full' ? { page: draft.doc } : {}),
+        });
+      }
+      return mcpJsonResponse(id, {
+        name: item.name,
+        target: item.target,
+        rev: item.live,
+        live: true,
+        page: item.liveDoc,
+      });
+    }
+
+    if (toolName === 'create_page' || toolName === 'create_prefab') {
+      const kind = toolName === 'create_prefab' ? 'prefabs' : 'pages';
+      const draftId = `draft-${String(nextDraftNum++).padStart(6, '0')}`;
+      const target = makeTarget(kind, args.name, 1);
+      const doc = kind === 'prefabs'
+        ? {
+          id: args.name,
+          reference: '_ns_test_t_component_n_main_v_0_0_1',
+          pattern: '/__prefab__',
+          children: args.children ?? [],
+          ...(args.fields ? { fields: args.fields } : {}),
+        }
+        : {
+          id: args.name,
+          reference: args.root ?? '_ns_test_t_component_n_main_v_0_0_1',
+          pattern: args.pattern,
+          ssr: true,
+          children: args.children ?? [],
+          ...(args.meta ? { meta: args.meta } : {}),
+        };
+      const entry = {
+        name: args.name,
+        scopeId: args.scopeId ?? 'common',
+        target,
+        live: null,
+        liveDoc: null,
+        locked: false,
+        drafts: new Map([[draftId, { seq: 1, doc }]]),
+      };
+      store[kind].set(args.name, entry);
+      return mcpJsonResponse(id, {
+        name: args.name,
+        scopeId: entry.scopeId,
+        target,
+        draftId,
+        seq: 1,
+      });
+    }
+
+    if (toolName === 'create_draft') {
+      const kind = args.kind ?? 'pages';
+      const item = store[kind].get(args.name);
+      const draftId = `draft-${String(nextDraftNum++).padStart(6, '0')}`;
+      item.drafts.set(draftId, { seq: 1, doc: structuredClone(item.liveDoc) });
+      return mcpJsonResponse(id, {
+        name: item.name,
+        target: item.target,
+        draftId,
+      });
+    }
+
+    if (toolName === 'save_draft') {
+      const kind = args.kind ?? 'pages';
+      const item = store[kind].get(args.name);
+      const draft = item.drafts.get(args.draftId);
+      expect(args.seq).toBe(draft.seq);
+      draft.doc = structuredClone(args.page);
+      draft.seq += 1;
+      return mcpJsonResponse(id, {
+        name: item.name,
+        target: item.target,
+        draftId: args.draftId,
+        seq: draft.seq,
+      });
+    }
+
+    if (toolName === 'publish_page') {
+      const kind = args.kind ?? 'pages';
+      const item = store[kind].get(args.name);
+      const draft = item.drafts.get(args.draftId);
+      item.live = (item.live ?? 0) + 1;
+      item.liveDoc = structuredClone(draft.doc);
+      item.drafts.delete(args.draftId);
+      return mcpJsonResponse(id, {
+        name: item.name,
+        target: item.target,
+        live: item.live,
+      });
+    }
+
+    throw new Error(`Unexpected MCP tool call: ${toolName}`);
+  };
+
+  return { fetchImpl, calls, store };
+}
+
+afterAll(() => {
+  for (const dir of tempDirs) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
+  it('scaffolds, builds in memory, and renders all 3 initProject templates (starter, blank, blog)', async () => {
+    const baseDir = makeTempDir('mosetta-onboarding-init-');
+
+    // 1. starter template: Hero SSR + SQLite Counter server action
+    {
+      const dir = path.join(baseDir, 'starter-app');
+      const initResult = await initProject({
+        dir,
+        template: 'starter',
+        brand: 'starter-demo',
+        yes: true,
+        quiet: true,
+      });
+      expect(initResult.template).toBe('starter');
+      expect(initResult.brand).toBe('starter-demo');
+
+      const files = readTreeToMap(dir);
+      const built = await buildInMemory(files, { brand: 'starter-demo', version: '0.0.1' });
+      const runtime = await createMemoryDevRuntime({
+        files: built.fs.files,
+        content: contentMapFromFiles(files, 'starter-demo'),
+        limits: { maxCpuMs: 5_000 },
+      });
+      try {
+        const pageRes = await runtime.fetch('/');
+        expect(pageRes.status).toBe(200);
+        const html = await pageRes.text();
+        expect(html).toContain('Welcome to starter-demo');
+        expect(html).toContain('Clicks');
+        expect(html).toContain('"ssrRendered":true');
+
+        const counterSrv = '_ns_starter-demo_t_server_n_counter_v_0_0_1';
+        const read1 = await runtime.fetch(`/api/server-action/${counterSrv}/read`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ key: 'home' }),
+        });
+        expect(read1.status).toBe(200);
+        expect(await read1.json()).toEqual({ key: 'home', count: 0 });
+
+        const bump = await runtime.fetch(`/api/server-action/${counterSrv}/bump`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ key: 'home', step: 3 }),
+        });
+        expect(bump.status).toBe(200);
+        expect(await bump.json()).toEqual({ key: 'home', count: 3 });
+
+        const read2 = await runtime.fetch(`/api/server-action/${counterSrv}/read`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ key: 'home' }),
+        });
+        expect(read2.status).toBe(200);
+        expect(await read2.json()).toEqual({ key: 'home', count: 3 });
+      } finally {
+        await runtime.close();
+      }
+    }
+
+    // 2. blank template: minimal welcome SSR
+    {
+      const dir = path.join(baseDir, 'blank-app');
+      const initResult = await initProject({
+        dir,
+        template: 'blank',
+        brand: 'blank-demo',
+        yes: true,
+        quiet: true,
+      });
+      expect(initResult.template).toBe('blank');
+
+      const files = readTreeToMap(dir);
+      const built = await buildInMemory(files, { brand: 'blank-demo', version: '0.0.1' });
+      const runtime = await createMemoryDevRuntime({
+        files: built.fs.files,
+        content: contentMapFromFiles(files, 'blank-demo'),
+        limits: { maxCpuMs: 5_000 },
+      });
+      try {
+        const pageRes = await runtime.fetch('/');
+        expect(pageRes.status).toBe(200);
+        const html = await pageRes.text();
+        expect(html).toContain('blank-demo');
+        expect(html).toContain('/workbench');
+        expect(html).toContain('"ssrRendered":true');
+      } finally {
+        await runtime.close();
+      }
+    }
+
+    // 3. blog template: Post Header + SQLite Post List on / and /post/{slug}
+    {
+      const dir = path.join(baseDir, 'blog-app');
+      const initResult = await initProject({
+        dir,
+        template: 'blog',
+        brand: 'blog-demo',
+        yes: true,
+        quiet: true,
+      });
+      expect(initResult.template).toBe('blog');
+
+      const files = readTreeToMap(dir);
+      const built = await buildInMemory(files, { brand: 'blog-demo', version: '0.0.1' });
+      const runtime = await createMemoryDevRuntime({
+        files: built.fs.files,
+        content: contentMapFromFiles(files, 'blog-demo'),
+        limits: { maxCpuMs: 5_000 },
+      });
+      try {
+        const indexRes = await runtime.fetch('/');
+        expect(indexRes.status).toBe(200);
+        const indexHtml = await indexRes.text();
+        expect(indexHtml).toContain('blog-demo Blog');
+        expect(indexHtml).toContain('data-mosetta-node="blog-posts"');
+        expect(indexHtml).toContain('"ssrRendered":true');
+
+        const detailRes = await runtime.fetch('/post/hello-world');
+        expect(detailRes.status).toBe(200);
+        const detailHtml = await detailRes.text();
+        expect(detailHtml).toContain('/post/hello-world');
+        expect(detailHtml).toContain('blog-demo Blog');
+        expect(detailHtml).toContain('"ssrRendered":true');
+
+        const postListSrv = '_ns_blog-demo_t_server_n_postList_v_0_0_1';
+        const listRes = await runtime.fetch(`/api/server-action/${postListSrv}/list`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ limit: 10 }),
+        });
+        expect(listRes.status).toBe(200);
+        const listed = await listRes.json();
+        expect(listed.posts).toHaveLength(1);
+        expect(listed.posts[0]).toMatchObject({ slug: 'hello-world', title: 'Hello, World' });
+
+        const slugRes = await runtime.fetch(`/api/server-action/${postListSrv}/list`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ limit: 1, slug: 'hello-world' }),
+        });
+        expect(slugRes.status).toBe(200);
+        const bySlug = await slugRes.json();
+        expect(bySlug.posts).toHaveLength(1);
+        expect(bySlug.posts[0]).toMatchObject({ slug: 'hello-world', title: 'Hello, World' });
+      } finally {
+        await runtime.close();
+      }
+    }
+  }, COLD_BUILD_TIMEOUT * 2);
+
+  it('adds a full-stack tile, refuses duplicates with ALREADY_EXISTS, and ejects an editable workbench', async () => {
+    const dir = makeTempDir('mosetta-onboarding-add-');
+    await initProject({
+      dir,
+      template: 'blank',
+      brand: 'tile-demo',
+      yes: true,
+      quiet: true,
+    });
+
+    const added = await addTile(dir, {
+      name: 'pricingCard',
+      server: true,
+      quiet: true,
+    });
+    expect(added.brand).toBe('tile-demo');
+    expect(added.created).toEqual(expect.arrayContaining([
+      'tiles/pricingCard/pricingCard.settings.ts',
+      'tiles/pricingCard/pricingCardCommon.ts',
+      'tiles/pricingCard/pricingCard.server.ts',
+      'tiles/pricingCard/pricingCard.component.tsx',
+      'tiles/pricingCard/pricingCard.styles.css',
+    ]));
+
+    // Duplicate tile must fail atomically with code ALREADY_EXISTS
+    await expect(
+      addTile(dir, { name: 'pricingCard', server: true, quiet: true }),
+    ).rejects.toMatchObject({ code: 'ALREADY_EXISTS' });
+
+    // Verify the added full-stack tile builds and runs its SQLite server action
+    const files = readTreeToMap(dir);
+    const built = await buildInMemory(files, { brand: 'tile-demo', version: '0.0.1' });
+    const runtime = await createMemoryDevRuntime({
+      files: built.fs.files,
+      content: contentMapFromFiles(files, 'tile-demo'),
+      limits: { maxCpuMs: 5_000 },
+    });
+    try {
+      const actionRes = await runtime.fetch('/api/server-action/_ns_tile-demo_t_server_n_pricingCard_v_0_0_1/run', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ key: 'pro', delta: 5 }),
+      });
+      expect(actionRes.status).toBe(200);
+      expect(await actionRes.json()).toEqual({ key: 'pro', total: 5 });
+    } finally {
+      await runtime.close();
+    }
+
+    // Eject workbench with locked: false
+    const ejected = await ejectWorkbench(dir, { quiet: true });
+    expect(ejected.locked).toBe(false);
+    expect(ejected.created).toEqual([
+      'pages/workbench/page.json',
+      'pages/workbench/versions/1.json',
+    ]);
+
+    const wbMeta = JSON.parse(fs.readFileSync(path.join(dir, 'pages/workbench/page.json'), 'utf8'));
+    const wbDoc = JSON.parse(fs.readFileSync(path.join(dir, 'pages/workbench/versions/1.json'), 'utf8'));
+    expect(wbMeta).toMatchObject({ scopeId: 'common', locked: false, live: 1 });
+    expect(wbDoc).toMatchObject({ id: 'workbench', pattern: '/workbench/{...rest}' });
+  }, COLD_BUILD_TIMEOUT);
+
+  it('defaults login to Mosetta Cloud, supports --cabinet override, and links publish.default via MCP list_sites', async () => {
+    const dir = makeTempDir('mosetta-onboarding-login-');
+    fs.writeFileSync(path.join(dir, 'mosetta.json'), JSON.stringify({
+      type: 'library',
+      brand: 'acme-site',
+    }, null, 2));
+
+    // Strict mode (push/secret) still requires explicit config or --cabinet
+    expect(() => publishTargetOf(dir, 'default')).toThrow(/no installation to sign in to/);
+
+    // Smart login mode defaults to Mosetta Cloud
+    expect(publishTargetOf(dir, 'default', { defaultToCloud: true })).toEqual({
+      cabinet: DEFAULT_CLOUD_CABINET,
+      api: DEFAULT_CLOUD_API,
+    });
+
+    // Self-hosted VPS override via --cabinet
+    expect(publishTargetOf(dir, 'default', {
+      cabinet: 'https://vps.acme.test',
+      defaultToCloud: true,
+    })).toEqual({
+      cabinet: 'https://vps.acme.test',
+    });
+
+    // Post-login site discovery & linking (multi-site with promptSelect + SSE response support)
+    const sseFetch = async (input, init) => {
+      const req = new Request(input, init);
+      const body = await req.json();
+      expect(body.params.name).toBe('list_sites');
+      return mcpJsonResponse(body.id, [
+        { site: 'staging-site', address: 'https://staging-site.mosetta.site' },
+        { site: 'acme-prod', address: 'https://acme-prod.mosetta.site' },
+      ], { sse: true });
+    };
+
+    const linked = await linkPublishTarget({
+      root: dir,
+      cabinet: DEFAULT_CLOUD_CABINET,
+      api: DEFAULT_CLOUD_API,
+      token: 'test-token',
+      fetchImpl: sseFetch,
+      promptSelect: (sites) => sites.find((s) => s.site === 'acme-prod')?.site ?? null,
+    });
+    expect(linked).toEqual({
+      linked: true,
+      target: 'default',
+      site: 'acme-prod',
+      entry: {
+        cabinet: DEFAULT_CLOUD_CABINET,
+        api: DEFAULT_CLOUD_API,
+        site: 'acme-prod',
+      },
+    });
+
+    const savedManifest = JSON.parse(fs.readFileSync(path.join(dir, 'mosetta.json'), 'utf8'));
+    expect(savedManifest.publish.default).toEqual({
+      cabinet: DEFAULT_CLOUD_CABINET,
+      api: DEFAULT_CLOUD_API,
+      site: 'acme-prod',
+    });
+
+    // Already linked: does not overwrite unless --site is explicitly provided
+    const skippedLink = await linkPublishTarget({
+      root: dir,
+      cabinet: DEFAULT_CLOUD_CABINET,
+      api: DEFAULT_CLOUD_API,
+      token: 'test-token',
+      fetchImpl: () => {
+        throw new Error('should not query MCP when already linked');
+      },
+    });
+    expect(skippedLink).toMatchObject({ linked: false, reason: 'already-linked' });
+  });
+
+  it('pushes and pulls pages & prefabs via MCP while respecting locked pages, overwrite, and publish flags', async () => {
+    const pushDir = makeTempDir('mosetta-onboarding-push-');
+    await initProject({
+      dir: pushDir,
+      template: 'starter',
+      brand: 'sync-demo',
+      yes: true,
+      quiet: true,
+    });
+
+    // Link publish.default in mosetta.json
+    const manifestPath = path.join(pushDir, 'mosetta.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    manifest.publish = {
+      default: {
+        cabinet: 'https://platform.mosetta.org',
+        api: 'https://api.mosetta.org',
+        site: 'sync-site',
+      },
+    };
+    fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+
+    // Add a locked page (must be skipped)
+    fs.mkdirSync(path.join(pushDir, 'pages/workbench/versions'), { recursive: true });
+    fs.writeFileSync(path.join(pushDir, 'pages/workbench/page.json'), JSON.stringify({
+      scopeId: 'common', accessVersion: 1, locked: true, live: 1, versions: { 1: 'published' },
+    }));
+    fs.writeFileSync(path.join(pushDir, 'pages/workbench/versions/1.json'), JSON.stringify({
+      id: 'workbench', reference: '_ns_mosetta-editor_t_component_n_page_v_0_0_1', pattern: '/workbench/{...rest}', children: [],
+    }));
+
+    // Add a draft-only page with live: null (must be skipped)
+    fs.mkdirSync(path.join(pushDir, 'pages/draftOnly'), { recursive: true });
+    fs.writeFileSync(path.join(pushDir, 'pages/draftOnly/page.json'), JSON.stringify({
+      scopeId: 'common', accessVersion: 1, live: null, versions: {},
+    }));
+
+    // Add a prefab (must be created before pages)
+    fs.mkdirSync(path.join(pushDir, 'prefabs/siteHeader/versions'), { recursive: true });
+    fs.writeFileSync(path.join(pushDir, 'prefabs/siteHeader/prefab.json'), JSON.stringify({
+      scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' },
+    }));
+    fs.writeFileSync(path.join(pushDir, 'prefabs/siteHeader/versions/1.json'), JSON.stringify({
+      id: 'siteHeader',
+      reference: '_ns_sync-demo_t_component_n_main_v_0_0_1',
+      pattern: '/__prefab__',
+      children: [
+        {
+          id: 'header-hero',
+          reference: '_ns_sync-demo_t_component_n_hero_v_0_0_1',
+          settings: { heading: 'Header' },
+          children: [],
+        },
+      ],
+    }));
+
+    const mcp = createMockMcpServer();
+
+    // 1. Initial push (draft only, no publish)
+    const firstPush = await contentPush(pushDir, {
+      token: 'test-token',
+      fetchImpl: mcp.fetchImpl,
+    });
+    expect(firstPush.site).toBe('sync-site');
+    expect(firstPush.created.map((e) => `${e.kind}/${e.name}`)).toEqual([
+      'prefabs/siteHeader',
+      'pages/home',
+    ]);
+    expect(firstPush.updated).toEqual([]);
+    expect(firstPush.published).toEqual([]);
+    expect(firstPush.skipped).toEqual(expect.arrayContaining([
+      { kind: 'pages', name: 'workbench', reason: 'locked' },
+      { kind: 'pages', name: 'draftOnly', reason: 'no-live' },
+    ]));
+
+    // Verify prefab was created before page
+    const createOrder = mcp.calls
+      .filter((c) => c.name === 'create_prefab' || c.name === 'create_page')
+      .map((c) => `${c.name}:${c.args.name}`);
+    expect(createOrder).toEqual(['create_prefab:siteHeader', 'create_page:home']);
+
+    // 2. Second push without --overwrite skips existing remote entities
+    const callsBeforeSkip = mcp.calls.length;
+    const secondPush = await contentPush(pushDir, {
+      token: 'test-token',
+      fetchImpl: mcp.fetchImpl,
+    });
+    expect(secondPush.created).toEqual([]);
+    expect(secondPush.updated).toEqual([]);
+    expect(secondPush.skipped).toEqual(expect.arrayContaining([
+      { kind: 'prefabs', name: 'siteHeader', reason: 'exists' },
+      { kind: 'pages', name: 'home', reason: 'exists' },
+      { kind: 'pages', name: 'workbench', reason: 'locked' },
+      { kind: 'pages', name: 'draftOnly', reason: 'no-live' },
+    ]));
+    // Only list_pages calls should have happened
+    expect(mcp.calls.slice(callsBeforeSkip).every((c) => c.name === 'list_pages')).toBe(true);
+
+    // 3. Third push with --overwrite and --publish updates & publishes both
+    const thirdPush = await contentPush(pushDir, {
+      overwrite: true,
+      publish: true,
+      token: 'test-token',
+      fetchImpl: mcp.fetchImpl,
+    });
+    expect(thirdPush.created).toEqual([]);
+    expect(thirdPush.updated.map((e) => `${e.kind}/${e.name}`)).toEqual([
+      'prefabs/siteHeader',
+      'pages/home',
+    ]);
+    expect(thirdPush.published.map((e) => `${e.kind}/${e.name}`)).toEqual([
+      'prefabs/siteHeader',
+      'pages/home',
+    ]);
+    expect(mcp.store.pages.get('home').live).toBe(1);
+    expect(mcp.store.prefabs.get('siteHeader').live).toBe(1);
+
+    // 4. Add a locked remote page and an extra remote page, then test contentPull
+    mcp.store.pages.set('workbench', {
+      name: 'workbench',
+      scopeId: 'common',
+      target: { resourceId: 'pages:workbench', incarnation: 'inc-1', accessVersion: 1 },
+      live: 1,
+      liveDoc: { id: 'workbench', pattern: '/workbench/{...rest}', children: [] },
+      locked: true,
+      drafts: new Map(),
+    });
+    mcp.store.pages.set('about', {
+      name: 'about',
+      scopeId: 'marketing',
+      target: { resourceId: 'pages:about', incarnation: 'inc-1', accessVersion: 1 },
+      live: 2,
+      liveDoc: {
+        id: 'about',
+        reference: '_ns_sync-demo_t_component_n_main_v_0_0_1',
+        pattern: '/about',
+        ssr: true,
+        children: [],
+      },
+      locked: false,
+      drafts: new Map(),
+    });
+
+    const pullDir = makeTempDir('mosetta-onboarding-pull-');
+    fs.writeFileSync(path.join(pullDir, 'mosetta.json'), JSON.stringify({
+      type: 'library',
+      brand: 'sync-demo',
+      publish: {
+        default: {
+          cabinet: 'https://platform.mosetta.org',
+          api: 'https://api.mosetta.org',
+          site: 'sync-site',
+        },
+      },
+    }, null, 2));
+
+    // Seed local pages/home so pull without --overwrite preserves it
+    fs.mkdirSync(path.join(pullDir, 'pages/home/versions'), { recursive: true });
+    fs.writeFileSync(path.join(pullDir, 'pages/home/page.json'), JSON.stringify({
+      scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' },
+    }));
+    fs.writeFileSync(path.join(pullDir, 'pages/home/versions/1.json'), JSON.stringify({
+      id: 'home', pattern: '/local-custom', children: [],
+    }));
+
+    const firstPull = await contentPull(pullDir, {
+      token: 'test-token',
+      fetchImpl: mcp.fetchImpl,
+    });
+    expect(firstPull.site).toBe('sync-site');
+    expect(firstPull.pulled.map((e) => `${e.kind}/${e.name}`)).toEqual([
+      'prefabs/siteHeader',
+      'pages/about',
+    ]);
+    expect(firstPull.skipped).toEqual(expect.arrayContaining([
+      { kind: 'pages', name: 'home', reason: 'exists' },
+      { kind: 'pages', name: 'workbench', reason: 'locked' },
+    ]));
+
+    // Local home stayed untouched; about and siteHeader were written
+    expect(JSON.parse(fs.readFileSync(path.join(pullDir, 'pages/home/versions/1.json'), 'utf8')).pattern).toBe('/local-custom');
+    expect(JSON.parse(fs.readFileSync(path.join(pullDir, 'pages/about/page.json'), 'utf8'))).toEqual({
+      scopeId: 'marketing',
+      accessVersion: 1,
+      live: 1,
+      versions: { 1: 'published' },
+    });
+    expect(JSON.parse(fs.readFileSync(path.join(pullDir, 'pages/about/versions/1.json'), 'utf8'))).toMatchObject({
+      id: 'about',
+      pattern: '/about',
+    });
+    expect(JSON.parse(fs.readFileSync(path.join(pullDir, 'prefabs/siteHeader/prefab.json'), 'utf8'))).toMatchObject({
+      scopeId: 'common',
+      live: 1,
+    });
+    expect(fs.existsSync(path.join(pullDir, 'pages/workbench'))).toBe(false);
+
+    // Pull with --overwrite replaces local pages/home with remote version
+    const secondPull = await contentPull(pullDir, {
+      overwrite: true,
+      token: 'test-token',
+      fetchImpl: mcp.fetchImpl,
+    });
+    expect(secondPull.pulled.map((e) => `${e.kind}/${e.name}`)).toEqual([
+      'prefabs/siteHeader',
+      'pages/home',
+      'pages/about',
+    ]);
+    expect(JSON.parse(fs.readFileSync(path.join(pullDir, 'pages/home/versions/1.json'), 'utf8')).pattern).toBe('/');
+  });
+});
