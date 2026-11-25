@@ -1,4 +1,4 @@
-// Native local dev-runtime server, real Factory/WorkerLoader, SDK SITE and one private persistent actor.
+// Native local dev-runtime (portless Request -> Response), real Factory/WorkerLoader, SDK SITE and one private persistent actor.
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -6,9 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startDevServer } from '../../dev-runtime/src/dev-runtime.ts';
+import { createDevRuntime } from '../../dev-runtime/src/dev-runtime.ts';
 import { signRequest } from '../../stores/src/sigv4.ts';
-import { freePort } from './harness/freePort.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const codeRoot = path.resolve(here, '../../..');
@@ -16,11 +15,11 @@ const fixtureDir = path.join(here, 'fixtures/devProjectMemoryNative');
 const MEMORY = '_ns_local_t_server_n_memory_v_1_0_0';
 const PROBE = '_ns_local_t_server_n_probe_v_1_0_0';
 describe('native explicit local project metadata', () => {
-  let server, temporary, origin, providersJson, contentProfile, cookie, notes;
+  let runtime, temporary, origin, providersJson, contentProfile, cookie, notes;
   const read = { accessKeyId: 'SYNTHETICREAD', secretAccessKey: 'synthetic-read' };
   const write = { accessKeyId: 'SYNTHETICWRITE', secretAccessKey: 'synthetic-write' };
-  const launch = () => startDevServer({
-    port: Number(new URL(origin).port),
+  const launch = () => createDevRuntime({
+    origin,
     providerOrigin: origin + '/',
     staticDir: path.join(temporary, 'static'),
     appRoot: temporary,
@@ -37,7 +36,7 @@ describe('native explicit local project metadata', () => {
     fs.writeFileSync(path.join(temporary, 'notes.json'), '{"text":"legacy conserved"}');
     fs.writeFileSync(path.join(temporary, 'resources.seed.json'), '[{"id":"legacy"}]');
     fs.writeFileSync(path.join(temporary, 'static/current/public/modules.json'), '[]');
-    origin = 'http://127.0.0.1:' + await freePort();
+    origin = 'http://dev.mosetta.local';
     const providers = [read, write].map((credentials, index) => ({ name: 'dev', store: 'content', intent: index ? 'read-write' : 'read', connector: { transport: 's3', endpoint: origin + '/__mosetta_s3__/', bucket: 'content', credentials } }));
     providers.push({ name: 'dev', store: 'public-code', intent: 'read', connector: { transport: 'web', url: origin + '/' } }, { name: 'dev', store: 'private-code', intent: 'read', connector: { transport: 'web', url: origin + '/private/' } });
     providersJson = JSON.stringify(providers);
@@ -51,37 +50,37 @@ describe('native explicit local project metadata', () => {
     }
     fs.writeFileSync(path.join(temporary, 'static/current/private/modules.json'), JSON.stringify(catalogue));
     contentProfile = { root: 'a'.repeat(64), bootstrap: 'b'.repeat(96), expiresAtMs: Date.now() + 60_000, stateDir: path.join(temporary, '.mosetta/content-profile/state') };
-    server = await launch();
-    const login = await fetch(origin + '/__mosetta__/dev/session?key=' + 'b'.repeat(96), { redirect: 'manual' }); expect(login.status).toBe(303);
+    runtime = await launch();
+    const login = await runtime.fetch(origin + '/__mosetta__/dev/session?key=' + 'b'.repeat(96), { redirect: 'manual' }); expect(login.status).toBe(303);
     cookie = login.headers.get('set-cookie').split(';')[0];
     const businessEndpoint = origin + '/api/server-action/' + PROBE + '/business';
-    const seeded = await fetch(businessEndpoint, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: '{"seed":true}' });
+    const seeded = await runtime.fetch(businessEndpoint, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: '{"seed":true}' });
     expect(seeded.status).toBe(200); expect(await seeded.json()).toEqual({ row: { value: 'Conserved native business' } });
-    await server.close(); server = null; server = await launch();
-    const conserved = await fetch(businessEndpoint, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: '{"seed":false}' });
+    await runtime.close(); runtime = null; runtime = await launch();
+    const conserved = await runtime.fetch(businessEndpoint, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: '{"seed":false}' });
     expect(conserved.status).toBe(200); expect(await conserved.json()).toEqual({ row: { value: 'Conserved native business' } });
   }, 60_000);
   afterAll(async () => {
-    if (server) await server.close(); if (temporary) fs.rmSync(temporary, { recursive: true, force: true });
+    if (runtime) await runtime.close(); if (temporary) fs.rmSync(temporary, { recursive: true, force: true });
   });
-  const direct = async (action, input, headers = { cookie }) => fetch(origin + '/__mosetta__/project-memory', { method: 'POST', headers: { 'content-type': 'application/json', origin, ...headers }, body: JSON.stringify({ action, input }) });
+  const direct = async (action, input, headers = { cookie }) => runtime.fetch(origin + '/__mosetta__/project-memory', { method: 'POST', headers: { 'content-type': 'application/json', origin, ...headers }, body: JSON.stringify({ action, input }) });
   const action = async (name, input, headers = { cookie }, module = MEMORY) => {
-    const response = await fetch(origin + '/api/server-action/' + module + '/' + name, { method: 'POST', headers: { 'content-type': 'application/json', origin, ...headers }, body: JSON.stringify(input) });
+    const response = await runtime.fetch(origin + '/api/server-action/' + module + '/' + name, { method: 'POST', headers: { 'content-type': 'application/json', origin, ...headers }, body: JSON.stringify(input) });
     const value = await response.json(); expect(response.status, JSON.stringify(value)).toBe(200); return value;
   };
   it('admits WRITE and one-use cookie, rejects READ/forged identity and preserves legacy local files', async () => {
     expect((await direct('readNotes', {}, { 'x-mosetta-identity': '{"kind":"session","may":["*"]}', 'x-mosetta-project-access': '{"projectId":"dev"}' })).status).toBe(403);
     const url = origin + '/__mosetta__/project-memory'; const body = JSON.stringify({ action: 'createNotes', input: { scopeId: 'common', text: 'Native local notes' } });
     const signedRead = await signRequest({ method: 'POST', url, body, credentials: read });
-    expect((await fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/json', origin, ...signedRead, cookie } })).status).toBe(403);
+    expect((await runtime.fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/json', origin, ...signedRead, cookie } })).status).toBe(403);
     const signedWrite = await signRequest({ method: 'POST', url, body, credentials: write });
-    const response = await fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/json', ...signedWrite } }); expect(response.status).toBe(200); notes = await response.json(); expect(notes.ok).toBe(true);
-    expect((await fetch(origin + '/__mosetta__/dev/session?key=' + 'b'.repeat(96), { redirect: 'manual' })).status).toBe(403);
-    const csrf = await fetch(origin + '/api/server-action/' + MEMORY + '/createNotes', { method: 'POST', headers: { cookie, origin: 'https://other.invalid', 'content-type': 'text/plain' }, body: JSON.stringify({ scopeId: 'common', text: 'Cross-origin replacement' }) });
+    const response = await runtime.fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/json', ...signedWrite } }); expect(response.status).toBe(200); notes = await response.json(); expect(notes.ok).toBe(true);
+    expect((await runtime.fetch(origin + '/__mosetta__/dev/session?key=' + 'b'.repeat(96), { redirect: 'manual' })).status).toBe(403);
+    const csrf = await runtime.fetch(origin + '/api/server-action/' + MEMORY + '/createNotes', { method: 'POST', headers: { cookie, origin: 'https://other.invalid', 'content-type': 'text/plain' }, body: JSON.stringify({ scopeId: 'common', text: 'Cross-origin replacement' }) });
     expect(csrf.status).toBe(401);
-    const getCsrf = await fetch(origin + '/api/server-action/' + PROBE + '/createOnGet', { headers: { cookie, 'sec-fetch-site': 'cross-site' } });
+    const getCsrf = await runtime.fetch(origin + '/api/server-action/' + PROBE + '/createOnGet', { headers: { cookie, 'sec-fetch-site': 'cross-site' } });
     expect(getCsrf.status).toBe(401);
-    const browserRead = await fetch(origin + '/api/server-action/' + PROBE + '/inspect', { headers: { cookie, 'sec-fetch-site': 'same-origin' } });
+    const browserRead = await runtime.fetch(origin + '/api/server-action/' + PROBE + '/inspect', { headers: { cookie, 'sec-fetch-site': 'same-origin' } });
     expect(browserRead.status).toBe(200); expect(await browserRead.json()).toMatchObject({ notes: { notes: { text: 'Native local notes' } } });
     expect(fs.readFileSync(path.join(temporary, 'notes.json'), 'utf8')).toBe('{"text":"legacy conserved"}');
     expect(fs.readFileSync(path.join(temporary, 'resources.seed.json'), 'utf8')).toBe('[{"id":"legacy"}]');
@@ -103,8 +102,8 @@ describe('native explicit local project metadata', () => {
     const signed = await signRequest({ method: 'POST', url: endpoint, body, credentials: write });
     const next = await action('inspect', {}, { ...signed }, PROBE); expect(next.authorization).toBeNull(); expect(next.cookie).toBeNull(); expect(next.calls).toBeGreaterThan(probe.calls);
   });
-  it('conserves targets, local sessions and revision CAS after a real dev server restart', async () => {
-    await server.close(); server = null; server = await launch();
+  it('conserves targets, local sessions and revision CAS after a real dev runtime restart', async () => {
+    await runtime.close(); runtime = null; runtime = await launch();
     expect(await action('readNotes', {})).toMatchObject({ notes: { target: notes.target, text: 'Native saved', rev: 2 } });
     expect(await action('business', { seed: false }, { cookie }, PROBE)).toEqual({ row: { value: 'Conserved native business' } });
     expect(await action('writeNotes', { target: notes.target, rev: 1, text: 'Old revision' })).toMatchObject({ ok: false, code: 'CONFLICT' });
@@ -112,9 +111,9 @@ describe('native explicit local project metadata', () => {
     expect(await action('writeNotes', { target: notes.target, rev: 2, text: 'Old target' })).toMatchObject({ ok: false, code: 'CONFLICT' }); notes = moved;
   });
   it('revokes the same session while a warm SDK call awaits preparation, before its later private callback writes', async () => {
-    const response = await fetch(origin + '/api/server-action/' + PROBE + '/waitSave', { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify({ target: notes.target, rev: 2, text: 'Must not commit' }) });
+    const response = await runtime.fetch(origin + '/api/server-action/' + PROBE + '/waitSave', { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify({ target: notes.target, rev: 2, text: 'Must not commit' }) });
     expect(response.status).toBe(200); const reader = response.body.getReader(); const started = await reader.read(); expect(new TextDecoder().decode(started.value)).toContain('started');
-    expect((await fetch(origin + '/__mosetta__/dev/session/revoke', { method: 'POST', headers: { cookie, origin } })).status).toBe(200);
+    expect((await runtime.fetch(origin + '/__mosetta__/dev/session/revoke', { method: 'POST', headers: { cookie, origin } })).status).toBe(200);
     let tail = ''; while (true) { const chunk = await reader.read(); if (chunk.done) break; tail += new TextDecoder().decode(chunk.value); }
     const errorFrame = tail.split('\n\n').find(frame => frame.startsWith('event: error\n'));
     expect(errorFrame).toBeDefined();
@@ -123,11 +122,11 @@ describe('native explicit local project metadata', () => {
     expect(tail).not.toContain('"ok":true');
     expect((await direct('readNotes', {})).status).toBe(403);
     const url = origin + '/__mosetta__/project-memory'; const body = JSON.stringify({ action: 'readNotes', input: {} });
-    const fresh = await fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/json', ...await signRequest({ method: 'POST', url, body, credentials: write }) } });
+    const fresh = await runtime.fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/json', ...await signRequest({ method: 'POST', url, body, credentials: write }) } });
     expect(await fresh.json()).toMatchObject({ notes: { text: 'Native saved', rev: 2 } });
   });
   it('keeps unknown metadata locks and mixed legacy app SQL closed after restart without replay or deleting history', async () => {
-    await server.close(); server = null;
+    await runtime.close(); runtime = null;
     const sqliteFiles = (directory) => fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? sqliteFiles(path.join(directory, entry.name)) : entry.name.endsWith('.sqlite') ? [path.join(directory, entry.name)] : []);
     let heldMemory = false; let heldBusiness = false;
     for (const file of sqliteFiles(path.join(temporary, '.mosetta'))) {
@@ -144,13 +143,13 @@ describe('native explicit local project metadata', () => {
         }
       } finally { db.close(); }
     }
-    expect(heldMemory).toBe(true); expect(heldBusiness).toBe(true); server = await launch();
-    const signedPost = async (path, body) => { const url = origin + path; return fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/json', ...await signRequest({ method: 'POST', url, body, credentials: write }) } }); };
+    expect(heldMemory).toBe(true); expect(heldBusiness).toBe(true); runtime = await launch();
+    const signedPost = async (path, body) => { const url = origin + path; return runtime.fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/json', ...await signRequest({ method: 'POST', url, body, credentials: write }) } }); };
     expect((await signedPost('/__mosetta__/project-memory', JSON.stringify({ action: 'readNotes', input: {} }))).status).toBe(503);
     expect((await signedPost('/__mosetta__/project-memory', JSON.stringify({ action: 'addJournal', input: { scopeId: 'common', source: 'editor', action: 'retry', summary: 'Must not replay' } }))).status).toBe(503);
     expect((await signedPost('/__mosetta__/content/commands', JSON.stringify({ action: 'create', input: { kind: 'pages', name: 'blocked', scopeId: 'common', document: {} } }))).status).toBe(503);
     const business = await signedPost('/api/server-action/' + PROBE + '/business', JSON.stringify({ seed: false })); expect(business.status).toBe(500); expect(await business.text()).toContain('LOCAL_DATABASE_INVENTORY_REQUIRED');
-    await server.close(); server = null;
+    await runtime.close(); runtime = null;
     for (const file of sqliteFiles(path.join(temporary, '.mosetta/database'))) {
       const db = new DatabaseSync(file);
       try {

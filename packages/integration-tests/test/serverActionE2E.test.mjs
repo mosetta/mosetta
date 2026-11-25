@@ -7,18 +7,17 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startStaticProvider } from './harness/staticProvider.mjs';
-import { serveWebFetch } from './harness/nodeRunner.mjs';
+import { createStaticProviderHandler } from './harness/staticProvider.mjs';
+import { createPortlessLoader } from './harness/nodeRunner.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
-import { freePort } from './harness/freePort.mjs';
 import { devEditorSession } from './harness/devEditorSession.mjs';
 import { DRAFT_ACCESS_HEADER, encodeBlock, parseBlock, readServerActionStream } from '../../server-action/src/core/core.ts';
 import { FactoryGate } from '../../server/src/FactoryGate.ts';
 import { grantThrough } from '../../server/src/storeCapability.ts';
 import { createStoreCapability } from '../../server/src/storeGrant.ts';
+import { parseStoreConnectors } from '../../stores/src/stores.ts';
 import { createDiskFetcher, NodeWorkerLoader, openNodeSqlStorage } from '../../dev-runtime/src/dev-runtime.ts';
 import { DEV_CONTENT_PROFILE, DevContentProject, devContentContext, handleDevContentBootstrap } from '../../dev-runtime/src/devContent.ts';
 import { createDevStoreReadFactory, devPreviewReadsThrough } from '../../dev-runtime/src/devStoreReads.ts';
@@ -27,18 +26,18 @@ import { handleDevProjectMemory } from '../../dev-runtime/src/devMemory.ts';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'saframework');
 const FULL = '_ns_sa_t_server_n_echo_v_0_0_1';
+const APP_ORIGIN = 'http://app.mosetta.local';
 
 describe('server-action E2E through Node worker runner (stage 3/4)', () => {
-  let port = 0;
   let provider = null;
-  let server = null;
+  let handlerFetch = null;
   let loader = null;
   let devContentProject = null;
   let contentRoot = '';
   let session = null;
 
-  function post(route, body, headers = {}, signal = undefined, fetcher = fetch) {
-    return fetcher(`http://127.0.0.1:${port}/api/server-action/${route}`, {
+  function post(route, body, headers = {}, signal = undefined, fetcher = handlerFetch) {
+    return fetcher(`${APP_ORIGIN}/api/server-action/${route}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),
@@ -47,12 +46,11 @@ describe('server-action E2E through Node worker runner (stage 3/4)', () => {
   }
 
   beforeAll(async () => {
-    port = await freePort();
-    provider = await startStaticProvider({ ...nodeBinding, root, port: await freePort() });
+    provider = await createStaticProviderHandler({ ...nodeBinding, root });
     contentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-action-content-'));
     fs.cpSync(path.join(root, 'pages'), path.join(contentRoot, 'pages'), { recursive: true });
     for (const name of ['prefabs', 'media', '.mosetta', 'static']) fs.mkdirSync(path.join(contentRoot, name), { recursive: true });
-    const origin = `http://127.0.0.1:${port}`;
+    const origin = APP_ORIGIN;
     const bootstrap = crypto.randomBytes(48).toString('hex');
     const browserLinkPath = path.join(contentRoot, '.mosetta', 'developer-login.url');
     fs.writeFileSync(browserLinkPath, `${origin}/__mosetta__/dev/session?key=${bootstrap}\n`, { mode: 0o600 });
@@ -61,9 +59,20 @@ describe('server-action E2E through Node worker runner (stage 3/4)', () => {
       { name: 'fixture', store: 'public-code', intent: 'read', connector: { transport: 'web', url: `${provider.origin}/` } },
       { name: 'fixture', store: 'private-code', intent: 'read', connector: { transport: 'web', url: `${provider.origin}/private/` } },
     ];
+    const explicitRegistry = parseStoreConnectors(providers);
     const stateDir = path.join(contentRoot, '.mosetta', 'state');
     fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-    loader = new NodeWorkerLoader({ limits: { enforceSsrf: false, maxCpuMs: 5_000 } });
+    const inMemoryFetch = async (input, init) => {
+      const req = input instanceof Request
+        ? (init ? new Request(input, init) : input)
+        : new Request(new URL(String(input), origin), init);
+      const reqOrigin = new URL(req.url).origin;
+      if (reqOrigin === provider.origin) return provider.fetch(req);
+      if (reqOrigin === origin && handlerFetch) return handlerFetch(req);
+      return globalThis.fetch(req);
+    };
+    const baseLoader = new NodeWorkerLoader({ limits: { enforceSsrf: false, maxCpuMs: 5_000 } });
+    loader = createPortlessLoader(baseLoader, inMemoryFetch);
     const baseEnv = {
       DEFAULT_PROVIDER_ORIGIN: `${origin}/`,
       PROVIDERS: JSON.stringify(providers),
@@ -81,12 +90,15 @@ describe('server-action E2E through Node worker runner (stage 3/4)', () => {
     const env = { ...baseEnv, DEV_CONTENT_PROJECT: devContentProject };
     const ctx = {
       exports: {
-        StoreCapability: ({ props }) => createStoreCapability(props, fetch.bind(globalThis)),
+        StoreCapability: ({ props }) => createStoreCapability(props, inMemoryFetch),
         DevStoreRead: createDevStoreReadFactory(env),
       },
     };
-    const gate = FactoryGate.fromEnv(env);
-    server = await serveWebFetch(async (request) => {
+    const gate = new FactoryGate(loader, `${origin}/`, inMemoryFetch, explicitRegistry);
+    handlerFetch = async (input, init) => {
+      const request = input instanceof Request
+        ? (init ? new Request(input, init) : input)
+        : new Request(new URL(String(input), origin), init);
       const reqPath = new URL(request.url).pathname;
       const bootstrapRes = await handleDevContentBootstrap(request, env, reqPath);
       if (bootstrapRes) return bootstrapRes;
@@ -97,21 +109,19 @@ describe('server-action E2E through Node worker runner (stage 3/4)', () => {
       const headers = new Headers(request.headers);
       headers.delete(DRAFT_ACCESS_HEADER);
       if (preview) headers.set(DRAFT_ACCESS_HEADER, '1');
-      const init = { headers, signal: request.signal };
+      const reqInit = { headers, signal: request.signal };
       if (request.body !== null && request.method !== 'GET' && request.method !== 'HEAD') {
-        init.duplex = 'half';
+        reqInit.duplex = 'half';
       }
-      return gate.fetch(new Request(request, init), env, grantThrough(ctx, undefined, preview));
-    }, { port });
-    session = await devEditorSession({ origin, browserLinkPath });
+      return gate.fetch(new Request(request, reqInit), env, grantThrough(ctx, undefined, preview));
+    };
+    session = await devEditorSession({ origin, browserLinkPath }, handlerFetch);
   }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
-    await server?.close();
     await loader?.dispose();
     devContentProject?.close();
-    provider?.watcher.close();
-    provider?.server.close();
+    await provider?.close();
     if (contentRoot) fs.rmSync(contentRoot, { recursive: true, force: true });
   });
 
@@ -139,7 +149,7 @@ describe('server-action E2E through Node worker runner (stage 3/4)', () => {
   // 4) the calling block: the runner reads the node off the page itself — the browser only says
   // where the call comes from; a block forged from outside never reaches the action
   it('hands the action the block it is called from, read off the page by the runner', async () => {
-    const whence = async (headers, fetcher = fetch) => {
+    const whence = async (headers, fetcher = handlerFetch) => {
       const response = await post(`${FULL}/whence`, {}, headers, undefined, fetcher);
       expect(response.status).toBe(200); return (await response.json()).block;
     };
@@ -189,22 +199,25 @@ describe('server-action E2E through Node worker runner (stage 3/4)', () => {
     expect(seen[3].at - seen[0].at).toBeGreaterThanOrEqual(60);
   });
 
-  // 4c) a reader that goes away stops the action in the isolate: its signal aborts. The socket is
-  // closed outright (node:http) — a fetch's abort may keep the connection for the pool
+  // 4c) a reader that goes away stops the action in the isolate: its signal aborts.
   it('tells the streaming action its reader went away', async () => {
     const id = `w-${Date.now()}`;
-    const first = await new Promise((resolve, reject) => {
-      const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: `/api/server-action/${FULL}/wait`, headers: { 'content-type': 'application/json', accept: 'text/event-stream' } }, (res) => {
-        res.once('data', (chunk) => {
-          resolve(String(chunk));
-          req.destroy();
-        });
-      });
-      req.on('error', () => undefined);
-      req.end(JSON.stringify({ id }));
-      setTimeout(() => reject(new Error('no first event')), 5000);
-    });
+    const ac = new AbortController();
+    const res = await post(`${FULL}/wait`, { id }, { accept: 'text/event-stream' }, ac.signal);
+    expect(res.status).toBe(200);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let first = '';
+    const deadline = Date.now() + 5_000;
+    while (!first.includes('data: {"n":1}')) {
+      if (Date.now() > deadline) throw new Error('no first event');
+      const { value, done } = await reader.read();
+      if (done) break;
+      first += decoder.decode(value, { stream: true });
+    }
     expect(first).toContain('data: {"n":1}');
+    ac.abort();
+    await reader.cancel();
     let stopped = false;
     // the action is quiet: the reader's leaving is noticed at the stream's next beat (every 5 s)
     for (let i = 0; i < 90 && !stopped; i++) {

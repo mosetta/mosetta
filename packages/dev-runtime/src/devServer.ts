@@ -47,6 +47,7 @@ import type { IDevSecretsEnv } from './devSecrets';
 import { createDevStoreReadFactory, devPreviewReadsThrough, devStoreReadsThrough } from './devStoreReads';
 import { createDiskFetcher } from './diskFetcher';
 import type { IFetcher } from './diskFetcher';
+import { NodeWorkerLoader } from './isolateLoader';
 import { NodeProjectDatabase, openNodeSqlStorage } from './nodeSqlStorage';
 
 /** The one project a dev host serves — its database's name in `.mosetta/database/`. */
@@ -115,6 +116,8 @@ export interface IDevEnv extends IRenderEnv, IContentEnv, IDevContentEnv, IDevSe
   readonly MEDIA?: IFetcher;
 }
 
+export const DEFAULT_DEV_RUNTIME_ORIGIN = 'http://dev.mosetta.local';
+
 export interface IDevContentProfileConfig {
   readonly root: string;
   readonly bootstrap: string;
@@ -122,17 +125,28 @@ export interface IDevContentProfileConfig {
   readonly stateDir: string;
 }
 
-export interface IDevServerOptions {
-  readonly port: number;
-  readonly host?: string;
+export interface IDevRuntimeOptions {
+  readonly origin?: string;
   readonly providerOrigin?: string;
   readonly staticDir: string;
   readonly appRoot: string;
   readonly contentRoot?: string;
   readonly providersJson?: string;
   readonly contentProfile?: IDevContentProfileConfig | null;
-  readonly loader: IWorkerLoader;
+  readonly loader?: IWorkerLoader;
   readonly log?: (line: string) => void;
+}
+
+export interface IDevRuntimeHandle {
+  readonly origin: string;
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+  close(): Promise<void>;
+}
+
+export interface IDevServerOptions extends Omit<IDevRuntimeOptions, 'origin' | 'loader'> {
+  readonly port: number;
+  readonly host?: string;
+  readonly loader: IWorkerLoader;
 }
 
 export interface IDevServerHandle {
@@ -156,6 +170,9 @@ interface IDevRuntimeState {
   worker: FactoryGate | null;
   registry: IParsedRegistry | null;
   localFetch: typeof fetch;
+  ctx?: IHostContext;
+  shutdownSignal?: AbortSignal;
+  dispatch?: (request: Request) => Promise<Response>;
 }
 
 const runtimeStates = new WeakMap<IDevEnv, IDevRuntimeState>();
@@ -492,28 +509,53 @@ function sseReload(env: IDevEnv, signal?: AbortSignal): Response {
   });
 }
 
-function createLocalFetch(env: IDevEnv): typeof fetch {
+function createLocalFetch(env: IDevEnv, state: IDevRuntimeState): typeof fetch {
   const real = fetch.bind(globalThis);
+  let ownOrigin: string | null = null;
+  if (env.DEFAULT_PROVIDER_ORIGIN) {
+    try {
+      ownOrigin = new URL(env.DEFAULT_PROVIDER_ORIGIN).origin;
+    } catch {
+      ownOrigin = null;
+    }
+  }
   return async (input: RequestInfo | URL, init?: RequestInit) => {
-    const request = input instanceof Request ? input : new Request(input, init);
-    if (!env.FILES) return real(request);
-    const own = env.DEFAULT_PROVIDER_ORIGIN ?? '';
-    if (!own || !request.url.startsWith(own)) return real(request);
+    const request = input instanceof Request ? (init ? new Request(input, init) : input) : new Request(input, init);
+    if (!env.FILES || !ownOrigin) return real(request);
     const requestUrl = new URL(request.url);
+    if (requestUrl.origin !== ownOrigin) return real(request);
     const reqPath = devPathOf(requestUrl);
     if (reqPath === null) return new Response('bad request path', { status: 400 });
     if (rawContentWrite(request, reqPath)) return new Response('Use the private typed callback', { status: 403 });
     const s3 = await serveS3(request, requestUrl, env, reqPath);
     if (s3) return s3;
+    if (request.method === 'GET' && reqPath.startsWith(`/${MEDIA_PREFIX}`)) {
+      const media = await serveMedia(env, reqPath.slice(MEDIA_PREFIX.length + 1));
+      return media ?? new Response('not found', { status: 404 });
+    }
+    const dispatch = (req: Request): Promise<Response> => (state.dispatch ? state.dispatch(req) : real(req));
+    if (reqPath === CONTENT_PUBLIC_PREFIX + PUBLISHED_PREFIX && env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE) {
+      return dispatch(request);
+    }
     const key = keyFor(reqPath);
-    if (key) {
+    if (key && (request.method === 'GET' || request.method === 'HEAD')) {
       const hit = await serveObject(env, key, request);
       if (hit) return hit;
     }
-    const inside = await handleContent(request, requestUrl, env, reqPath);
+    const inside = await handleContent(request, requestUrl, managedContentEnv(env), reqPath);
     if (inside) return inside;
-    console.warn(`[mosetta dev] self-fetch not served locally: ${request.url}`);
-    return real(request);
+    if (
+      reqPath.startsWith('/api/server-action')
+      || reqPath.startsWith(CONTENT_PUBLIC_PREFIX)
+      || reqPath === STATUS_PATH
+      || reqPath === PING_PATH
+    ) {
+      return dispatch(request);
+    }
+    if (key) {
+      return new Response('not found', { status: 404 });
+    }
+    return dispatch(request);
   };
 }
 
@@ -523,8 +565,9 @@ function stateFor(env: IDevEnv): IDevRuntimeState {
     state = {
       worker: null,
       registry: null,
-      localFetch: createLocalFetch(env),
+      localFetch: fetch.bind(globalThis),
     };
+    state.localFetch = createLocalFetch(env, state);
     runtimeStates.set(env, state);
   }
   return state;
@@ -545,6 +588,11 @@ export async function serveDev(
   if (reqPath === PING_PATH) return new Response(null, { status: 204, headers: CORS });
 
   const state = stateFor(env);
+  if (ctx && !state.ctx) state.ctx = ctx;
+  if (shutdownSignal && !state.shutdownSignal) state.shutdownSignal = shutdownSignal;
+  if (!state.dispatch) {
+    state.dispatch = (req) => serveDev(req, env, state.ctx, undefined, state.shutdownSignal).catch(devContentFailure);
+  }
 
   const bootstrap = await handleDevContentBootstrap(request, env, reqPath);
   if (bootstrap) return bootstrap;
@@ -808,12 +856,22 @@ async function writeWebResponse(
   }
 }
 
+function toRuntimeRequest(input: RequestInfo | URL, init: RequestInit | undefined, origin: string): Request {
+  if (input instanceof Request) {
+    return init ? new Request(input, init) : input;
+  }
+  const target = typeof input === 'string' ? new URL(input, origin) : input;
+  return new Request(target, init);
+}
+
 /**
- * Starts the pure-JS Node single-port dev server (`node:http` + `node:sqlite` + `diskFetcher`).
- * Supports `port: 0` (ephemeral port) and clean `close()` without hanging SSE or SQLite handles.
+ * Creates a completely portless pure-JS Node dev runtime (`Request -> Response`, zero bound TCP
+ * ports). Uses `node:sqlite`, `diskFetcher`, and `IWorkerLoader` (defaulting to an owned
+ * `NodeWorkerLoader` with `enforceSsrf: false` that is disposed on `close()`).
  */
-export async function startNodeDevServer(options: IDevServerOptions): Promise<IDevServerHandle> {
-  const host = options.host ?? '127.0.0.1';
+export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise<IDevRuntimeHandle> {
+  const origin = new URL(options.origin ?? DEFAULT_DEV_RUNTIME_ORIGIN).origin;
+  const providerOrigin = options.providerOrigin ?? `${origin}/`;
   const contentBase = options.contentRoot ?? options.appRoot;
   const contentProfile = options.contentProfile ?? null;
 
@@ -826,14 +884,129 @@ export async function startNodeDevServer(options: IDevServerOptions): Promise<ID
     throw new Error('invalid managed local content profile');
   }
 
+  const ownsLoader = !options.loader;
+  const loader = options.loader ?? new NodeWorkerLoader({ limits: { enforceSsrf: false } });
   const databaseDir = path.join(options.appRoot, '.mosetta', 'database');
-  const projectDatabase = new NodeProjectDatabase(databaseDir, { businessOnly: Boolean(contentProfile) });
   const shutdownController = new AbortController();
 
+  let projectDatabase: NodeProjectDatabase | null = null;
   let devContentProject: DevContentProject | null = null;
-  let env!: IDevEnv;
-  let ctx!: IHostContext;
+
+  try {
+    projectDatabase = new NodeProjectDatabase(databaseDir, { businessOnly: Boolean(contentProfile) });
+
+    const filesFetcher = createDiskFetcher(options.staticDir, { writable: false });
+    const pagesFetcher = createDiskFetcher(path.join(contentBase, 'pages'), { writable: true });
+    const prefabsFetcher = createDiskFetcher(path.join(contentBase, 'prefabs'), { writable: true });
+    const mediaFetcher = createDiskFetcher(path.join(contentBase, 'media'), { writable: true });
+    const appFetcher = createDiskFetcher(options.appRoot, { writable: false });
+    const secretsFetcher = createDiskFetcher(path.join(options.appRoot, '.mosetta'), { writable: false });
+
+    const baseEnv: IDevEnv = {
+      DEFAULT_PROVIDER_ORIGIN: providerOrigin,
+      PROVIDERS: options.providersJson,
+      LOADER: loader,
+      FILES: filesFetcher,
+      PAGES: pagesFetcher,
+      PREFABS: prefabsFetcher,
+      MEDIA: mediaFetcher,
+      APP: appFetcher,
+      DEV_SECRETS: secretsFetcher,
+      ...(contentProfile
+        ? {
+          DEV_CONTENT_PROFILE,
+          DEV_CONTENT_ROOT: contentProfile.root,
+          DEV_CONTENT_BOOTSTRAP: contentProfile.bootstrap,
+          DEV_CONTENT_BOOTSTRAP_EXPIRES: String(contentProfile.expiresAtMs),
+        }
+        : {}),
+    };
+
+    if (contentProfile) {
+      fs.mkdirSync(contentProfile.stateDir, { recursive: true, mode: 0o700 });
+      const contentStorage = openNodeSqlStorage(path.join(contentProfile.stateDir, 'content-profile.sqlite'));
+      devContentProject = new DevContentProject(contentStorage, baseEnv);
+    }
+
+    const env: IDevEnv = devContentProject ? { ...baseEnv, DEV_CONTENT_PROJECT: devContentProject } : baseEnv;
+    const state = stateFor(env);
+    state.dispatch = (req) => serveDev(req, env, state.ctx, undefined, state.shutdownSignal).catch(devContentFailure);
+    const db = projectDatabase;
+
+    const ctx: IHostContext = {
+      exports: {
+        StoreCapability: ({ props }: { readonly props: IHostStoreGrant }) => createStoreCapability(props, state.localFetch),
+        DevSecrets: createDevSecretsFactory(secretsFetcher),
+        DevStoreRead: createDevStoreReadFactory(env),
+        DatabaseCapability: () => db,
+        DevCallerOutbound: ({ props }: { readonly props: IDevContentCallbackProps }) => ({
+          fetch: async (callbackRequest: Request): Promise<Response> => {
+            try {
+              const forwarded = devContentCallbackRequest(callbackRequest, props);
+              if (!(await verifyDevContentPrincipal(env, props.principal))) {
+                return new Response('Local principal expired', { status: 403 });
+              }
+              return await serveDev(forwarded, env, ctx, props.principal, shutdownController.signal);
+            } catch (error) {
+              return devContentFailure(error);
+            }
+          },
+        }),
+      },
+    };
+
+    state.ctx = ctx;
+    state.shutdownSignal = shutdownController.signal;
+
+    let closePromise: Promise<void> | null = null;
+    const close = (): Promise<void> => {
+      if (closePromise) return closePromise;
+      closePromise = (async () => {
+        shutdownController.abort();
+        devContentProject?.close();
+        db.close();
+        if (ownsLoader && loader instanceof NodeWorkerLoader) {
+          await loader.dispose();
+        }
+      })();
+      return closePromise;
+    };
+
+    return {
+      origin,
+      fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+        const webReq = toRuntimeRequest(input, init, origin);
+        return serveDev(webReq, env, ctx, undefined, shutdownController.signal).catch(devContentFailure);
+      },
+      close,
+    };
+  } catch (error) {
+    shutdownController.abort();
+    devContentProject?.close();
+    projectDatabase?.close();
+    if (ownsLoader && loader instanceof NodeWorkerLoader) {
+      await loader.dispose();
+    }
+    throw error;
+  }
+}
+
+/**
+ * Starts the pure-JS Node single-port dev server (`node:http` + `node:sqlite` + `diskFetcher`).
+ * Supports `port: 0` (ephemeral port) and clean `close()` without hanging SSE or SQLite handles.
+ */
+export async function startNodeDevServer(options: IDevServerOptions): Promise<IDevServerHandle> {
+  const host = options.host ?? '127.0.0.1';
+  const shutdownController = new AbortController();
+
   let boundPort = options.port;
+  let resolveRuntime!: (handle: IDevRuntimeHandle) => void;
+  let rejectRuntime!: (error: unknown) => void;
+  const runtimeReady = new Promise<IDevRuntimeHandle>((resolve, reject) => {
+    resolveRuntime = resolve;
+    rejectRuntime = reject;
+  });
+  let runtime: IDevRuntimeHandle | null = null;
 
   const server = http.createServer((req, res) => {
     const reqAbort = new AbortController();
@@ -853,8 +1026,9 @@ export async function startNodeDevServer(options: IDevServerOptions): Promise<ID
 
     void (async () => {
       try {
+        const activeRuntime = runtime ?? await runtimeReady;
         const webReq = await toWebRequest(req, `${host}:${boundPort}`, reqAbort.signal);
-        const response = await serveDev(webReq, env, ctx, undefined, shutdownController.signal).catch(devContentFailure);
+        const response = await activeRuntime.fetch(webReq);
         await writeWebResponse(response, res, shutdownController.signal);
       } catch (error) {
         options.log?.(`[dev-server] request error: ${error instanceof Error ? error.message : String(error)}`);
@@ -886,65 +1060,19 @@ export async function startNodeDevServer(options: IDevServerOptions): Promise<ID
     }
     boundPort = address.port;
     const origin = `http://${host}:${boundPort}`;
-    const providerOrigin = options.providerOrigin ?? `${origin}/`;
 
-    const filesFetcher = createDiskFetcher(options.staticDir, { writable: false });
-    const pagesFetcher = createDiskFetcher(path.join(contentBase, 'pages'), { writable: true });
-    const prefabsFetcher = createDiskFetcher(path.join(contentBase, 'prefabs'), { writable: true });
-    const mediaFetcher = createDiskFetcher(path.join(contentBase, 'media'), { writable: true });
-    const appFetcher = createDiskFetcher(options.appRoot, { writable: false });
-    const secretsFetcher = createDiskFetcher(path.join(options.appRoot, '.mosetta'), { writable: false });
-
-    const baseEnv: IDevEnv = {
-      DEFAULT_PROVIDER_ORIGIN: providerOrigin,
-      PROVIDERS: options.providersJson,
-      LOADER: options.loader,
-      FILES: filesFetcher,
-      PAGES: pagesFetcher,
-      PREFABS: prefabsFetcher,
-      MEDIA: mediaFetcher,
-      APP: appFetcher,
-      DEV_SECRETS: secretsFetcher,
-      ...(contentProfile
-        ? {
-          DEV_CONTENT_PROFILE,
-          DEV_CONTENT_ROOT: contentProfile.root,
-          DEV_CONTENT_BOOTSTRAP: contentProfile.bootstrap,
-          DEV_CONTENT_BOOTSTRAP_EXPIRES: String(contentProfile.expiresAtMs),
-        }
-        : {}),
-    };
-
-    if (contentProfile) {
-      fs.mkdirSync(contentProfile.stateDir, { recursive: true, mode: 0o700 });
-      const contentStorage = openNodeSqlStorage(path.join(contentProfile.stateDir, 'content-profile.sqlite'));
-      devContentProject = new DevContentProject(contentStorage, baseEnv);
-    }
-
-    env = devContentProject ? { ...baseEnv, DEV_CONTENT_PROJECT: devContentProject } : baseEnv;
-    const state = stateFor(env);
-
-    ctx = {
-      exports: {
-        StoreCapability: ({ props }: { readonly props: IHostStoreGrant }) => createStoreCapability(props, state.localFetch),
-        DevSecrets: createDevSecretsFactory(secretsFetcher),
-        DevStoreRead: createDevStoreReadFactory(env),
-        DatabaseCapability: () => projectDatabase,
-        DevCallerOutbound: ({ props }: { readonly props: IDevContentCallbackProps }) => ({
-          fetch: async (callbackRequest: Request): Promise<Response> => {
-            try {
-              const forwarded = devContentCallbackRequest(callbackRequest, props);
-              if (!(await verifyDevContentPrincipal(env, props.principal))) {
-                return new Response('Local principal expired', { status: 403 });
-              }
-              return await serveDev(forwarded, env, ctx, props.principal, shutdownController.signal);
-            } catch (error) {
-              return devContentFailure(error);
-            }
-          },
-        }),
-      },
-    };
+    runtime = await createNodeDevRuntime({
+      origin,
+      providerOrigin: options.providerOrigin,
+      staticDir: options.staticDir,
+      appRoot: options.appRoot,
+      contentRoot: options.contentRoot,
+      providersJson: options.providersJson,
+      contentProfile: options.contentProfile,
+      loader: options.loader,
+      log: options.log,
+    });
+    resolveRuntime(runtime);
 
     let closePromise: Promise<void> | null = null;
     const close = (): Promise<void> => {
@@ -956,18 +1084,18 @@ export async function startNodeDevServer(options: IDevServerOptions): Promise<ID
           server.closeIdleConnections?.();
           server.closeAllConnections?.();
         });
-        devContentProject?.close();
-        projectDatabase.close();
+        await runtime?.close();
       })();
       return closePromise;
     };
 
     return { port: boundPort, origin, close };
   } catch (error) {
+    rejectRuntime(error);
+    void runtimeReady.catch(() => undefined);
     shutdownController.abort();
     server.close();
-    devContentProject?.close();
-    projectDatabase.close();
+    await runtime?.close();
     throw error;
   }
 }

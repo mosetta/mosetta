@@ -1,7 +1,12 @@
 import net from 'node:net';
 import type { IWorkerLoader } from '@mosetta/server/types';
-import { startNodeDevServer } from './devServer';
-import type { IDevServerHandle, IDevServerOptions } from './devServer';
+import { createNodeDevRuntime, DEFAULT_DEV_RUNTIME_ORIGIN, startNodeDevServer } from './devServer';
+import type {
+  IDevRuntimeHandle,
+  IDevRuntimeOptions,
+  IDevServerHandle,
+  IDevServerOptions,
+} from './devServer';
 import { NodeWorkerLoader } from './isolateLoader';
 import type { INodeWorkerLoaderOptions } from './isolateLoader';
 import type { IIntersectionLimits } from './limits';
@@ -26,13 +31,81 @@ export type { ISqlCursor, ISqlStorage } from './nodeSqlStorage';
 export { createDiskFetcher } from './diskFetcher';
 export type { IFetcher } from './diskFetcher';
 export { createDevSecrets, createDevSecretsFactory, devSecretOf, devSecretsThrough } from './devSecrets';
-export { startNodeDevServer, serveDev } from './devServer';
-export type { IDevServerHandle, IDevServerOptions } from './devServer';
+export { createNodeDevRuntime, DEFAULT_DEV_RUNTIME_ORIGIN, startNodeDevServer, serveDev } from './devServer';
+export type {
+  IDevContentProfileConfig,
+  IDevEnv,
+  IDevRuntimeHandle,
+  IDevRuntimeOptions,
+  IDevServerHandle,
+  IDevServerOptions,
+} from './devServer';
+
+export interface ICreateDevRuntimeOptions extends Omit<IDevRuntimeOptions, 'loader'> {
+  readonly loader?: IWorkerLoader;
+  readonly limits?: Partial<IIntersectionLimits>;
+  readonly loaderOptions?: Omit<INodeWorkerLoaderOptions, 'limits'>;
+}
 
 export interface IStartDevServerOptions extends Omit<IDevServerOptions, 'loader'> {
   readonly loader?: IWorkerLoader;
   readonly limits?: Partial<IIntersectionLimits>;
   readonly loaderOptions?: Omit<INodeWorkerLoaderOptions, 'limits'>;
+}
+
+/**
+ * Creates a completely portless pure-JS Node dev runtime (`Request -> Response`, zero bound TCP
+ * ports) with a `NodeWorkerLoader` enforcing strict Cloudflare Workers ∩ VPS intersection limits.
+ * Disposing the returned handle closes SQLite handles, aborts active streams, and disposes owned
+ * worker threads.
+ */
+export async function createDevRuntime(options: ICreateDevRuntimeOptions): Promise<IDevRuntimeHandle> {
+  const origin = new URL(options.origin ?? DEFAULT_DEV_RUNTIME_ORIGIN).origin;
+  const expectedOrigins = new Set<string>(options.limits?.allowedFetchOrigins ?? []);
+  expectedOrigins.add(origin);
+  if (options.providerOrigin) {
+    try {
+      expectedOrigins.add(new URL(options.providerOrigin).origin);
+    } catch {
+      // Ignore malformed providerOrigin.
+    }
+  }
+
+  const ownsLoader = !options.loader;
+  const loader = options.loader ?? new NodeWorkerLoader({
+    ...options.loaderOptions,
+    limits: {
+      ...options.limits,
+      allowedFetchOrigins: [...expectedOrigins],
+    },
+    onLimitViolation: (error, isolateName) => {
+      options.loaderOptions?.onLimitViolation?.(error, isolateName);
+      options.log?.(`[limit:${error.code}] (${isolateName}) ${error.message}`);
+    },
+  });
+
+  try {
+    const runtime = await createNodeDevRuntime({
+      ...options,
+      origin,
+      loader,
+    });
+    return {
+      origin: runtime.origin,
+      fetch: (input, init) => runtime.fetch(input, init),
+      async close() {
+        await runtime.close();
+        if (ownsLoader && loader instanceof NodeWorkerLoader) {
+          await loader.dispose();
+        }
+      },
+    };
+  } catch (error) {
+    if (ownsLoader && loader instanceof NodeWorkerLoader) {
+      await loader.dispose();
+    }
+    throw error;
+  }
 }
 
 /** Checks whether a TCP port on `host` is currently accepting connections. */

@@ -3,6 +3,7 @@
 // `FactoryGate` + `NodeWorkerLoader` (`@mosetta/dev-runtime`) without `workerd`.
 import http from 'node:http';
 import { FactoryGate } from '../../../server/src/FactoryGate.ts';
+import { parseStoreConnectors } from '../../../stores/src/stores.ts';
 import { NodeWorkerLoader } from '../../../dev-runtime/src/dev-runtime.ts';
 
 async function readIncomingBody(req) {
@@ -227,4 +228,101 @@ export async function startNodeRunnerServer({
     }
     throw error;
   }
+}
+
+/**
+ * Wraps an `IWorkerLoader` so every isolate without an explicit `globalOutbound` gets
+ * `{ fetch: defaultGlobalOutbound }`, routing isolate `fetch()` calls in-memory over
+ * MessagePort without opening any TCP socket.
+ */
+export function createPortlessLoader(baseLoader, defaultGlobalOutbound) {
+  const outbound = typeof defaultGlobalOutbound === 'function'
+    ? { fetch: defaultGlobalOutbound }
+    : defaultGlobalOutbound;
+  const patchCode = (code) => (code.globalOutbound == null ? { ...code, globalOutbound: outbound } : code);
+  const wrapped = {
+    get(name, getCode) {
+      return baseLoader.get(name, async () => patchCode(await getCode()));
+    },
+  };
+  if (typeof baseLoader.load === 'function') {
+    wrapped.load = (code) => baseLoader.load(patchCode(code));
+  }
+  if (typeof baseLoader.dispose === 'function') {
+    wrapped.dispose = () => baseLoader.dispose();
+  }
+  return wrapped;
+}
+
+/**
+ * Creates a completely portless in-memory `FactoryGate` + `NodeWorkerLoader` runner
+ * (zero TCP ports: provider reads and SSR loopback fetches are routed in-memory).
+ */
+export async function createNodeRunner({
+  providerOrigin,
+  providersJson,
+  providerFetch,
+  origin = 'http://app.mosetta.local',
+  loader,
+  limits,
+} = {}) {
+  const normalizedOrigin = new URL(origin).origin;
+  const normalizedProviderOrigin = providerOrigin ? new URL(providerOrigin).origin : null;
+  const ownsLoader = !loader;
+  const baseLoader = loader ?? new NodeWorkerLoader({
+    limits: {
+      enforceSsrf: false,
+      ...limits,
+    },
+  });
+
+  const toRequest = (input, init) => (
+    input instanceof Request
+      ? (init ? new Request(input, init) : input)
+      : new Request(new URL(String(input), normalizedOrigin), init)
+  );
+
+  let runnerFetch = null;
+  const inMemoryFetch = async (input, init) => {
+    const req = toRequest(input, init);
+    const reqOrigin = new URL(req.url).origin;
+    if (providerFetch && normalizedProviderOrigin && reqOrigin === normalizedProviderOrigin) {
+      return providerFetch(req);
+    }
+    if (reqOrigin === normalizedOrigin && runnerFetch) {
+      return runnerFetch(req);
+    }
+    return globalThis.fetch(req);
+  };
+
+  const wrappedLoader = createPortlessLoader(baseLoader, inMemoryFetch);
+
+  let explicitRegistry = null;
+  if (providersJson) {
+    try {
+      const parsed = parseStoreConnectors(JSON.parse(providersJson));
+      if (parsed.length > 0) explicitRegistry = parsed;
+    } catch {
+      // Malformed PROVIDERS JSON — fall back to single-origin derivation like FactoryGate.fromEnv.
+    }
+  }
+
+  const env = {
+    DEFAULT_PROVIDER_ORIGIN: providerOrigin,
+    ...(providersJson !== undefined ? { PROVIDERS: providersJson } : {}),
+    LOADER: wrappedLoader,
+  };
+  const gate = new FactoryGate(wrappedLoader, providerOrigin ?? '', inMemoryFetch, explicitRegistry);
+  runnerFetch = (input, init) => gate.fetch(toRequest(input, init), env);
+
+  return {
+    origin: normalizedOrigin,
+    loader: wrappedLoader,
+    fetch: runnerFetch,
+    async close() {
+      if (ownsLoader && typeof baseLoader.dispose === 'function') {
+        await baseLoader.dispose();
+      }
+    },
+  };
 }

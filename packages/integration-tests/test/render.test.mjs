@@ -6,8 +6,7 @@ import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { freePort } from './harness/freePort.mjs';
-import { startStaticProvider } from './harness/staticProvider.mjs';
+import { createStaticProviderHandler } from './harness/staticProvider.mjs';
 import { FactoryGate } from '../../server/src/FactoryGate.ts';
 import { fakeWorkerLoader } from './fakeWorkerLoader.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
@@ -21,14 +20,14 @@ describe('render worker (node execution of the Workers handler)', () => {
   let env = null;
 
   beforeAll(async () => {
-    provider = await startStaticProvider({ ...nodeBinding, root, port: await freePort() });
-    env = { DEFAULT_PROVIDER_ORIGIN: `${provider.origin}/`, LOADER: fakeWorkerLoader() };
-    worker = FactoryGate.fromEnv(env);
+    provider = await createStaticProviderHandler({ ...nodeBinding, root });
+    const loader = fakeWorkerLoader();
+    env = { DEFAULT_PROVIDER_ORIGIN: `${provider.origin}/`, LOADER: loader };
+    worker = new FactoryGate(loader, `${provider.origin}/`, provider.fetch);
   }, COLD_BUILD_TIMEOUT);
 
-  afterAll(() => {
-    provider?.watcher.close();
-    provider?.server.close();
+  afterAll(async () => {
+    await provider?.close();
   });
 
   it('renders "/" into a shell HTML with the page tree embedded and hostBase stamped', async () => {
@@ -57,7 +56,7 @@ describe('render worker (node execution of the Workers handler)', () => {
     expect(html.includes('id="pageContent"'), 'page content script present').toBe(true);
     expect(html.includes('_ns_renderfx_t_component_n_main_v_0_0_1'), 'page tree (app ref) embedded').toBe(true);
     expect(html.includes('__mosetta__/reload'), 'shell carries NO livereload (the dev prolog listens to SSE itself)').toBe(false);
-    const loaderJs = await (await fetch(`${provider.origin}/modules/${SCRIPT_MAIN}/system.js`)).text();
+    const loaderJs = await (await provider.fetch(`${provider.origin}/modules/${SCRIPT_MAIN}/system.js`)).text();
     expect(loaderJs.includes('__mosetta__/reload'), 'dev loader prolog carries the SSE listener').toBe(true);
   });
 

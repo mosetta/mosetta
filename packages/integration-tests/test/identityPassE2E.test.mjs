@@ -4,7 +4,6 @@ import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AccessKeyRepository, AccessPassPolicy, AccessPassVerifier } from '../../identity/src/identity.ts';
 import { NodeWorkerLoader } from '../../dev-runtime/src/dev-runtime.ts';
-import { serveWebFetch } from './harness/nodeRunner.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const source = `import { AccessKeyRepository, AccessPassIssuer, AccessPassPolicy, AccessPassVerifier, IdentityError }
@@ -39,43 +38,43 @@ export default {
 };`;
 
 describe('identity passes across Web Crypto isolates', () => {
-  let origin = '';
+  const origin = 'https://identity.test';
   let loader = null;
-  let server = null;
+  let entry = null;
+
+  const workerFetch = (pathname, init) => entry.fetch(new Request(new URL(pathname, origin), init));
+
   beforeAll(async () => {
     const { outputFiles } = await esbuild.build({ stdin: { contents: source, resolveDir: root, sourcefile: 'identity-worker.ts', loader: 'ts' },
       bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022', logLevel: 'silent' });
     loader = new NodeWorkerLoader({ limits: { maxCpuMs: 5_000 } });
-    const entry = loader.get('identity-pass-worker', () => ({
+    entry = loader.get('identity-pass-worker', () => ({
       mainModule: 'index.js',
       modules: { 'index.js': outputFiles[0].text },
     })).getEntrypoint();
-    server = await serveWebFetch((request) => entry.fetch(request));
-    origin = server.origin;
   }, 120_000);
   afterAll(async () => {
-    await server?.close();
     await loader?.dispose();
   });
 
   it('verifies an isolate-issued pass in Node using only its public JWKS', async () => {
-    const { token } = await (await fetch(`${origin}/issue`)).json();
-    const jwks = await (await fetch(`${origin}/keys`)).json();
+    const { token } = await (await workerFetch('/issue')).json();
+    const jwks = await (await workerFetch('/keys')).json();
     expect(jwks.keys).toHaveLength(1);
     expect(jwks.keys[0]).not.toHaveProperty('d');
     const verifier = new AccessPassVerifier(new AccessPassPolicy({ issuer: 'https://identity.test', audience: 'mosetta:test' }), new AccessKeyRepository(jwks));
     expect(await verifier.verify(token)).toMatchObject({ personId: 'alice', sessionId: 'worker-session', kind: 'session' });
-    const response = await fetch(`${origin}/verify`, { method: 'POST', body: JSON.stringify({ token }) });
+    const response = await workerFetch('/verify', { method: 'POST', body: JSON.stringify({ token }) });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ personId: 'alice', audience: 'mosetta:test' });
   });
 
   it('rejects a changed payload in workerd without returning any token material', async () => {
-    const { token } = await (await fetch(`${origin}/issue`)).json();
+    const { token } = await (await workerFetch('/issue')).json();
     const parts = token.split('.');
     const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
     parts[1] = Buffer.from(JSON.stringify({ ...payload, sub: 'bob' })).toString('base64url');
-    const response = await fetch(`${origin}/verify`, { method: 'POST', body: JSON.stringify({ token: parts.join('.') }) });
+    const response = await workerFetch('/verify', { method: 'POST', body: JSON.stringify({ token: parts.join('.') }) });
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ code: 'INVALID_PASS', message: 'The access pass is invalid or expired' });
   });

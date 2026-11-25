@@ -6,13 +6,12 @@
 //   → isolate: unpack into a memory FS → scan lock+code → build() on wasm engines
 //   → response: a sha256 manifest — and it MUST MATCH a direct local build.
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
-import { freePort } from './harness/freePort.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startStaticProvider } from './harness/staticProvider.mjs';
-import { startNodeRunnerServer } from './harness/nodeRunner.mjs';
+import { createStaticProviderHandler } from './harness/staticProvider.mjs';
+import { createNodeRunner } from './harness/nodeRunner.mjs';
 import { DEFAULT_INTERSECTION_LIMITS } from '../../dev-runtime/src/dev-runtime.ts';
 import { packBuildArchive } from '../../cli/src/buildArchivePacker.mjs';
 import { build } from '../../build/src/build.mjs';
@@ -25,7 +24,6 @@ const tenantRoot = path.join(here, 'fixtures', 'renderapp');
 const FULL = '_ns_platform_t_server_n_builder_v_0_0_1';
 
 describe('build action e2e', () => {
-  let port = 0;
   let provider = null;
   let runner = null;
 
@@ -34,21 +32,20 @@ describe('build action e2e', () => {
   let out = null;
 
   function postBuild(body) {
-    // Do not pool the outer test connection across CPU-heavy archive/local builds.
-    // Worker Loader keeps the composed isolate warm independently of this HTTP connection.
-    return fetch(`http://127.0.0.1:${port}/api/server-action/${FULL}/build`, {
+    return runner.fetch(`/api/server-action/${FULL}/build`, {
       method: 'POST',
-      headers: { 'content-type': 'application/octet-stream', connection: 'close' },
+      headers: { 'content-type': 'application/octet-stream' },
       body,
     });
   }
 
   beforeAll(async () => {
     // the PLATFORM distribution: the builder action gets bundled, wasm engines ship as assets
-    provider = await startStaticProvider({ ...nodeBinding, root: platformRoot, port: await freePort() });
+    provider = await createStaticProviderHandler({ ...nodeBinding, root: platformRoot });
     // pure Node runner: composes the action from the catalog and runs esbuild/rollup/lightningcss wasm in a worker thread
-    runner = await startNodeRunnerServer({
+    runner = await createNodeRunner({
       providerOrigin: `${provider.origin}/`,
+      providerFetch: provider.fetch,
       limits: {
         enforceSsrf: false,
         enforceProcessEnv: false,
@@ -65,13 +62,11 @@ describe('build action e2e', () => {
         ],
       },
     });
-    port = runner.port;
   }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
     await runner?.close();
-    provider?.watcher.close();
-    provider?.server.close();
+    await provider?.close();
   });
 
   it('bundles the platform: monolith + wasm engines as descriptor assets', () => {

@@ -1,18 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import net from 'node:net';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import esbuild from 'esbuild';
 import { it } from 'vitest';
 import { fileURLToPath } from 'node:url';
-import { startDevServer } from '../../dev-runtime/src/dev-runtime.ts';
+import { createDevRuntime } from '../../dev-runtime/src/dev-runtime.ts';
 import { signRequest } from '../../stores/src/sigv4.ts';
 const actual = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..') + '/';
-it('runs typed icon through the real local dev server, SITE and persistent domain fences', async () => {
+it('runs typed icon through the real local dev runtime, SITE and persistent domain fences', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-site-icon-native-'));
-    let server;
+    let runtime;
     const checks = [];
     const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="red"/></svg>';
     const ICON = '_ns_local_t_server_n_icon_v_1_0_0';
@@ -22,8 +21,7 @@ it('runs typed icon through the real local dev server, SITE and persistent domai
             fs.mkdirSync(path.join(tmp, rel), { recursive: true });
         fs.writeFileSync(path.join(tmp, 'config.json'), '{"namespace":"local"}');
         fs.writeFileSync(path.join(tmp, 'icon.json'), 'LEGACY ICON CONSERVED');
-        const port = await new Promise(resolve => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const value = s.address().port; s.close(() => resolve(value)); }); });
-        const origin = 'http://127.0.0.1:' + port;
+        const origin = 'http://dev.mosetta.local';
         const read = { accessKeyId: 'SYNTHETICREAD', secretAccessKey: 'synthetic-read' }, write = { accessKeyId: 'SYNTHETICWRITE', secretAccessKey: 'synthetic-write' };
         const providers = [read, write].map((credentials, index) => ({ name: 'dev', store: 'content', intent: index ? 'read-write' : 'read', connector: { transport: 's3', endpoint: origin + '/__mosetta_s3__/', bucket: 'content', credentials } }));
         providers.push({ name: 'dev', store: 'public-code', intent: 'read', connector: { transport: 'web', url: origin + '/' } }, { name: 'dev', store: 'private-code', intent: 'read', connector: { transport: 'web', url: origin + '/private/' } });
@@ -37,18 +35,18 @@ it('runs typed icon through the real local dev server, SITE and persistent domai
         fs.writeFileSync(path.join(tmp, 'static/current/private/modules.json'), JSON.stringify([{ id: ICON, dependencies: [], integrity }]));
         fs.writeFileSync(path.join(tmp, 'static/current/public/modules.json'), JSON.stringify([{ id: REF, reference: { namespace: 'local', type: 'component', name: 'Page', version: '1.0.0' } }]));
         const contentProfile = { root: 'a'.repeat(64), bootstrap: 'b'.repeat(96), expiresAtMs: Date.now() + 60000, stateDir: path.join(tmp, '.mosetta/content-profile/state') };
-        const launch = () => startDevServer({ port, providerOrigin: origin + '/', staticDir: path.join(tmp, 'static'), appRoot: tmp, contentRoot: tmp, providersJson: JSON.stringify(providers), contentProfile, log: line => fs.appendFileSync(path.join(tmp, 'dev-runtime.log'), line + '\n') });
-        server = await launch();
-        const signed = async (pathname, body, credentials = write, method = 'POST') => { const url = origin + pathname; return fetch(url, { method, ...(body === undefined ? {} : { body }), headers: { 'content-type': 'application/json', ...await signRequest({ method, url, body, credentials }) } }); };
+        const launch = () => createDevRuntime({ origin, providerOrigin: origin + '/', staticDir: path.join(tmp, 'static'), appRoot: tmp, contentRoot: tmp, providersJson: JSON.stringify(providers), contentProfile, log: line => fs.appendFileSync(path.join(tmp, 'dev-runtime.log'), line + '\n') });
+        runtime = await launch();
+        const signed = async (pathname, body, credentials = write, method = 'POST') => { const url = origin + pathname; return runtime.fetch(url, { method, ...(body === undefined ? {} : { body }), headers: { 'content-type': 'application/json', ...await signRequest({ method, url, body, credentials }) } }); };
         const iconPath = '/__mosetta__/site/icon', body = JSON.stringify({ svg: SVG });
-        assert.equal((await fetch(origin + iconPath, { method: 'POST', body })).status, 403);
+        assert.equal((await runtime.fetch(origin + iconPath, { method: 'POST', body })).status, 403);
         assert.equal((await signed(iconPath, body, read)).status, 403);
-        assert.equal((await fetch(origin + iconPath, { method: 'POST', headers: { 'x-mosetta-identity': '{"kind":"session","may":["*"]}' }, body })).status, 403);
+        assert.equal((await runtime.fetch(origin + iconPath, { method: 'POST', headers: { 'x-mosetta-identity': '{"kind":"session","may":["*"]}' }, body })).status, 403);
         checks.push('closed/READ/forged-header denied');
-        const opened = await fetch(origin + '/__mosetta__/dev/session?key=' + 'b'.repeat(96), { redirect: 'manual' });
+        const opened = await runtime.fetch(origin + '/__mosetta__/dev/session?key=' + 'b'.repeat(96), { redirect: 'manual' });
         assert.equal(opened.status, 303);
         const cookie = opened.headers.get('set-cookie').split(';')[0];
-        assert.equal((await fetch(origin + iconPath, { method: 'POST', headers: { cookie, origin: 'https://other.invalid', 'content-type': 'application/json' }, body })).status, 403);
+        assert.equal((await runtime.fetch(origin + iconPath, { method: 'POST', headers: { cookie, origin: 'https://other.invalid', 'content-type': 'application/json' }, body })).status, 403);
         const first = await signed(iconPath, body);
         assert.equal(first.status, 200);
         const result = await first.json();
@@ -62,13 +60,13 @@ it('runs typed icon through the real local dev server, SITE and persistent domai
         const archive = await (await get('icons/' + tag + '.json')).text();
         assert.ok(archive.includes('<svg'));
         assert.equal((await signed('/__mosetta_s3__/content/icon.json', 'null', write, 'PUT')).status, 403);
-        const favicon = await fetch(origin + result.icon);
+        const favicon = await runtime.fetch(origin + result.icon);
         assert.equal(favicon.status, 200);
         assert.equal(favicon.headers.get('content-type'), 'image/svg+xml');
         assert.match(await favicon.text(), /<svg/);
         checks.push('fixed managed public icon/archive/favicon visible; raw PUT denied');
         const endpoint = origin + '/api/server-action/' + ICON + '/setIcon';
-        const called = await fetch(endpoint, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify({ remove: true }) });
+        const called = await runtime.fetch(endpoint, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify({ remove: true }) });
         const actualResult = await called.json();
         assert.equal(called.status, 200, JSON.stringify(actualResult));
         assert.deepEqual(actualResult, { result: { icon: null }, authorization: null, cookie: null });
@@ -79,16 +77,16 @@ it('runs typed icon through the real local dev server, SITE and persistent domai
         assert.equal(memoryResponse.status, 200);
         const notes = await memoryResponse.json();
         assert.equal(notes.ok, true);
-        await server.close();
-        server = null;
-        server = await launch();
+        await runtime.close();
+        runtime = null;
+        runtime = await launch();
         assert.equal(await (await get('icons/' + tag + '.json')).text(), archive);
         assert.equal(fs.readFileSync(path.join(tmp, 'icon.json'), 'utf8'), 'LEGACY ICON CONSERVED');
-        assert.equal((await fetch(origin + '/__mosetta__/dev/session?key=' + 'b'.repeat(96), { redirect: 'manual' })).status, 403);
+        assert.equal((await runtime.fetch(origin + '/__mosetta__/dev/session?key=' + 'b'.repeat(96), { redirect: 'manual' })).status, 403);
         checks.push('restart conserves archive/bootstrap/legacy APP bytes');
         // Offline fixture injects the same persistent uncertain state produced by lost write replies in the real SQLite unit cases.
-        await server.close();
-        server = null;
+        await runtime.close();
+        runtime = null;
         const sqliteFiles = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? sqliteFiles(path.join(dir, entry.name)) : entry.name.endsWith('.sqlite') ? [path.join(dir, entry.name)] : []);
         let database;
         for (const file of sqliteFiles(path.join(tmp, '.mosetta'))) {
@@ -109,13 +107,13 @@ it('runs typed icon through the real local dev server, SITE and persistent domai
             }
         }
         assert.ok(database);
-        server = await launch();
+        runtime = await launch();
         assert.equal((await signed(iconPath, body)).status, 503);
         assert.equal((await signed('/__mosetta__/project-memory', JSON.stringify({ action: 'readNotes', input: {} }))).status, 503);
-        assert.equal((await fetch(origin + '/__mosetta__/dev/session/revoke', { method: 'POST', headers: { cookie, origin } })).status, 200);
+        assert.equal((await runtime.fetch(origin + '/__mosetta__/dev/session/revoke', { method: 'POST', headers: { cookie, origin } })).status, 200);
         checks.push('persisted uncertain icon holds metadata and icon after restart; session revoke remains available');
-        await server.close();
-        server = null;
+        await runtime.close();
+        runtime = null;
         {
             const db = new DatabaseSync(database);
             try {
@@ -134,15 +132,15 @@ it('runs typed icon through the real local dev server, SITE and persistent domai
                 db.close();
             }
         }
-        server = await launch();
+        runtime = await launch();
         assert.equal((await signed(iconPath, body)).status, 503);
         assert.equal((await signed('/__mosetta__/content/commands', JSON.stringify({ action: 'create', input: { kind: 'pages', name: 'denied', scopeId: 'common', document: {} } }))).status, 503);
         checks.push('persisted uncertain metadata holds icon/content after restart');
         assert.equal(checks.length, 7);
     }
     finally {
-        if (server)
-            await server.close();
+        if (runtime)
+            await runtime.close();
         fs.rmSync(tmp, { recursive: true, force: true });
     }
 }, 60000);

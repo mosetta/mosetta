@@ -9,38 +9,35 @@ import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startStaticProvider } from './harness/staticProvider.mjs';
-import { startNodeRunnerServer } from './harness/nodeRunner.mjs';
+import { createStaticProviderHandler } from './harness/staticProvider.mjs';
+import { createNodeRunner } from './harness/nodeRunner.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
-import { freePort } from './harness/freePort.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
 const HELLO = '_ns_renderfx_t_component_n_hello_v_0_0_1';
 
 describe('SSR E2E through Node worker runner (stage 5)', () => {
-  let port = 0;
   let provider = null;
   let runner = null;
 
   beforeAll(async () => {
-    provider = await startStaticProvider({ ...nodeBinding, root, port: await freePort() });
-    runner = await startNodeRunnerServer({
+    provider = await createStaticProviderHandler({ ...nodeBinding, root });
+    runner = await createNodeRunner({
       providerOrigin: `${provider.origin}/`,
+      providerFetch: provider.fetch,
       limits: { enforceSsrf: false, maxCpuMs: 5_000 },
     });
-    port = runner.port;
   }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
     await runner?.close();
-    provider?.watcher.close();
-    provider?.server.close();
+    await provider?.close();
   });
 
   // 1) the effective-ssr page: server markup INSIDE #root, holes excluded
   it('/ssrdemo: runner → router closure verdict → ssr isolate (+real action loop) → markup in #root', async () => {
-    const res = await fetch(`http://127.0.0.1:${port}/ssrdemo`);
+    const res = await runner.fetch('/ssrdemo');
     expect(res.status).toBe(200);
     const html = await res.text();
     const rootStart = html.indexOf('<div id="root"');
@@ -79,13 +76,13 @@ describe('SSR E2E through Node worker runner (stage 5)', () => {
 
   // 2) isolate caching: the second request runs through the CACHED isolate (same markup)
   it('second request → cached ssr isolate, same markup', async () => {
-    const again = await (await fetch(`http://127.0.0.1:${port}/ssrdemo`)).text();
+    const again = await (await runner.fetch('/ssrdemo')).text();
     expect(again.includes('ssr-e2e-greeting'), 'cached isolate serves the same server render').toBe(true);
   });
 
   // 3) the non-ssr page: single-entry verdict → the degenerate empty-#root shell, as ever
   it('non-ssr page keeps the empty-#root shell', async () => {
-    const home = await (await fetch(`http://127.0.0.1:${port}/`)).text();
+    const home = await (await runner.fetch('/')).text();
     expect(home.includes('<div id="root"></div>'), 'no root ssr:true → empty shell (client renders)').toBe(true);
     expect(home.includes('"ssrRendered":false'), 'envelope honest about not rendering').toBe(true);
   });

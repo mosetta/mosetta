@@ -102,9 +102,18 @@ function keyFor(p) {
   return `public/${p.slice(1)}`;
 }
 
-export async function startStaticProvider({ root, port, contentRoot, fileSystem, engine, frameworkDir, onRebuild }) {
+export async function createStaticProviderHandler({
+  root,
+  contentRoot,
+  fileSystem,
+  engine,
+  frameworkDir,
+  onRebuild,
+  origin = 'http://provider.mosetta.local',
+}) {
   const builder = await startDevBuilder({ root, quiet: true, fileSystem, engine, frameworkDir, onRebuild });
   const sourceRoot = contentRoot || root;
+  const normalizedOrigin = new URL(origin).origin;
 
   // READS of the content zone: published pages, prefabs, synthesized manifest.json and runtime
   // config. Writes and revision rules do NOT move here — that is the real worker content channel's job.
@@ -218,16 +227,24 @@ export async function startStaticProvider({ root, port, contentRoot, fileSystem,
     return etag;
   };
 
-  const server = http.createServer((req, res) => {
-    const p = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
-    const send = (code, headers, body) => { res.writeHead(code, { ...CORS, ...headers }); res.end(body); };
-    if (req.method === 'OPTIONS') return send(204, {}, '');
+  const send = (code, headers, body) => new Response(
+    code === 204 || code === 304 ? null : body,
+    { status: code, headers: { ...CORS, ...headers } },
+  );
+
+  const fetchHandler = async (input, init) => {
+    const req = input instanceof Request
+      ? (init ? new Request(input, init) : input)
+      : new Request(new URL(String(input), normalizedOrigin), init);
+    const url = new URL(req.url);
+    const p = decodeURIComponent(url.pathname);
+    if (req.method === 'OPTIONS') return send(204, {}, null);
 
     // S3 form of the content store: synthesized manifest.json, documents (including preview drafts)
     // by source keys, prefabs, icons, and config.json. Writes and revision rules still do NOT move here.
     if (p.startsWith('/__mosetta_s3__/content/')) {
       const rest = p.slice('/__mosetta_s3__/content/'.length);
-      const query = new URL(req.url, 'http://localhost').searchParams;
+      const query = url.searchParams;
       if (!rest || rest.endsWith('/') || query.has('prefix')) {
         const prefix = query.get('prefix') ?? rest;
         const contents = publishedKeysFrom(pageEntities())
@@ -243,8 +260,8 @@ export async function startStaticProvider({ root, port, contentRoot, fileSystem,
       }
       if (rest === MANIFEST_PATH) {
         const { body, etag } = synthesizeManifest();
-        if (req.headers['if-none-match'] === etag) {
-          return send(304, { ETag: etag, 'Cache-Control': 'no-cache' }, '');
+        if (req.headers.get('if-none-match') === etag) {
+          return send(304, { ETag: etag, 'Cache-Control': 'no-cache' }, null);
         }
         return send(200, { 'Content-Type': CTYPES['.json'], ETag: etag, 'Cache-Control': 'no-cache' }, body);
       }
@@ -306,22 +323,75 @@ export async function startStaticProvider({ root, port, contentRoot, fileSystem,
     }
     const etag = etagOf(key, file);
     headers.ETag = etag;
-    if (req.headers['if-none-match'] === etag) {
-      res.writeHead(304, { ...CORS, ETag: etag });
-      return res.end();
+    if (req.headers.get('if-none-match') === etag) {
+      return send(304, { ETag: etag }, null);
     }
     return send(200, headers, file);
+  };
+
+  return {
+    fetch: fetchHandler,
+    origin: normalizedOrigin,
+    watcher: builder.watcher,
+    getState: builder.getState,
+    close: () => builder.close(),
+  };
+}
+
+export async function startStaticProvider({ root, port, contentRoot, fileSystem, engine, frameworkDir, onRebuild }) {
+  const handler = await createStaticProviderHandler({ root, contentRoot, fileSystem, engine, frameworkDir, onRebuild });
+  let boundPort = port;
+
+  const server = http.createServer((req, res) => {
+    void (async () => {
+      try {
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(req.headers)) {
+          if (value === undefined) continue;
+          if (Array.isArray(value)) {
+            for (const one of value) headers.append(name, one);
+          } else {
+            headers.set(name, value);
+          }
+        }
+        const webReq = new Request(`http://127.0.0.1:${boundPort}${req.url ?? '/'}`, {
+          method: req.method ?? 'GET',
+          headers,
+        });
+        const response = await handler.fetch(webReq);
+        const outHeaders = {};
+        for (const [name, value] of response.headers.entries()) {
+          outHeaders[name] = value;
+        }
+        res.writeHead(response.status, outHeaders);
+        if (response.status === 204 || response.status === 304 || response.body === null) {
+          res.end();
+          return;
+        }
+        res.end(Buffer.from(await response.arrayBuffer()));
+      } catch (error) {
+        if (!res.headersSent) {
+          res.writeHead(500, { ...CORS, 'Content-Type': 'text/plain' });
+        }
+        res.end(error instanceof Error ? error.message : String(error));
+      }
+    })();
   });
 
   await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
+  const address = server.address();
+  if (address && typeof address === 'object') {
+    boundPort = address.port;
+  }
   return {
     server,
-    watcher: builder.watcher,
-    origin: `http://127.0.0.1:${port}`,
-    getState: builder.getState,
+    watcher: handler.watcher,
+    origin: `http://127.0.0.1:${boundPort}`,
+    getState: handler.getState,
+    fetch: handler.fetch,
     close: () => {
       server.close();
-      return builder.close();
+      return handler.close();
     },
   };
 }
