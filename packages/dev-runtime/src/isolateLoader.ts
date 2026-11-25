@@ -1,7 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { ICallerFetch } from '@mosetta/server-action/core';
 import type { IDatabaseRpc, IDatabaseStatement, IMigration } from '@mosetta/server-action/server';
@@ -19,6 +16,7 @@ import { renderIsolateWorkerSource } from './isolateWorkerSource';
 export interface INodeWorkerLoaderOptions {
   readonly limits?: Partial<IIntersectionLimits>;
   readonly maxWarmIsolates?: number;
+  /** @deprecated No-op; isolates are loaded 100% in-RAM via virtual URLs without writing temp files to disk. */
   readonly isolatesDir?: string;
   readonly onLimitViolation?: (error: IntersectionLimitError, isolateName: string) => void;
 }
@@ -53,7 +51,6 @@ interface IPendingRequest {
 
 interface IWarmIsolate {
   readonly key: string;
-  readonly dir: string;
   readonly worker: Worker;
   readonly globalOutbound: ICallerFetch | null;
   readonly ephemeral: boolean;
@@ -158,7 +155,7 @@ function isWasmModule(mod: TWorkerModule): mod is IWasmModule {
   return typeof mod === 'object' && mod !== null && 'wasm' in mod && mod.wasm instanceof ArrayBuffer;
 }
 
-function validateModuleFilename(name: string): string {
+function normalizeModuleRelPath(name: string): string {
   if (!name || name.startsWith('/') || name.includes('\\') || name.includes('\0')) {
     throw new IntersectionLimitError('DISALLOWED_IMPORT', `Unsafe isolate module path: ${name}`);
   }
@@ -225,10 +222,6 @@ function sanitizeStaticEnv(env: Record<string, unknown> | undefined): Record<str
   return out;
 }
 
-function hashName(name: string): string {
-  return crypto.createHash('sha256').update(name).digest('hex').slice(0, 24);
-}
-
 function isOutOfMemoryWorkerError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
   const code = (error as { code?: unknown }).code;
@@ -281,15 +274,14 @@ async function serializeResponseForCap(response: Response): Promise<{
 }
 
 /**
- * Pure-JS `IWorkerLoader` over `node:worker_threads` + `module.registerHooks` enforcing strict
- * Cloudflare Workers ∩ VPS (`supabase/edge-runtime`) intersection limits.
+ * Pure-JS in-RAM `IWorkerLoader` over `node:worker_threads` + `module.registerHooks` enforcing
+ * strict Cloudflare Workers ∩ VPS (`supabase/edge-runtime`) intersection limits with zero temp
+ * files on disk.
  */
 export class NodeWorkerLoader implements IWorkerLoader {
   private readonly limits: IIntersectionLimits;
 
   private readonly maxWarmIsolates: number;
-
-  private readonly explicitIsolatesDir: string | null;
 
   private readonly onLimitViolation?: (error: IntersectionLimitError, isolateName: string) => void;
 
@@ -299,22 +291,13 @@ export class NodeWorkerLoader implements IWorkerLoader {
 
   private readonly allIsolates = new Set<IWarmIsolate>();
 
-  private readonly createdDirs = new Set<string>();
-
-  private resolvedIsolatesDir: string | null = null;
-
-  private isolatesDirPromise: Promise<string> | null = null;
-
   private nextRequestId = 1;
-
-  private nextSpawnSeq = 1;
 
   private disposed = false;
 
   constructor(options: INodeWorkerLoaderOptions = {}) {
     this.limits = resolveIntersectionLimits(options.limits);
     this.maxWarmIsolates = Math.max(1, options.maxWarmIsolates ?? DEFAULT_MAX_WARM_ISOLATES);
-    this.explicitIsolatesDir = options.isolatesDir ? path.resolve(options.isolatesDir) : null;
     this.onLimitViolation = options.onLimitViolation;
   }
 
@@ -337,7 +320,7 @@ export class NodeWorkerLoader implements IWorkerLoader {
     return this.createStub(ephemeralName, () => code, true);
   }
 
-  /** Terminates all warm and active worker threads and deletes materialized isolate directories. */
+  /** Terminates all warm and active worker threads. */
   async dispose(): Promise<void> {
     this.disposed = true;
     const isolates = [...this.allIsolates];
@@ -348,17 +331,6 @@ export class NodeWorkerLoader implements IWorkerLoader {
     await Promise.all(
       isolates.map((isolate) => this.teardownIsolate(isolate, new Error('NodeWorkerLoader disposed'))),
     );
-
-    if (!this.explicitIsolatesDir && this.resolvedIsolatesDir) {
-      await fs.rm(this.resolvedIsolatesDir, { recursive: true, force: true }).catch(() => undefined);
-      this.resolvedIsolatesDir = null;
-      this.isolatesDirPromise = null;
-    } else {
-      await Promise.all(
-        [...this.createdDirs].map((dir) => fs.rm(dir, { recursive: true, force: true }).catch(() => undefined)),
-      );
-    }
-    this.createdDirs.clear();
   }
 
   private createStub(
@@ -390,22 +362,6 @@ export class NodeWorkerLoader implements IWorkerLoader {
         },
       }),
     };
-  }
-
-  private async ensureIsolatesDir(): Promise<string> {
-    if (this.resolvedIsolatesDir) return this.resolvedIsolatesDir;
-    if (!this.isolatesDirPromise) {
-      this.isolatesDirPromise = (async () => {
-        const root = this.explicitIsolatesDir
-          ?? await fs.mkdtemp(path.join(os.tmpdir(), 'mosetta-dev-isolates-'));
-        await fs.mkdir(root, { recursive: true });
-        // Ensure every `.js` file inside isolate subdirectories is treated strictly as ESM.
-        await fs.writeFile(path.join(root, 'package.json'), '{"type":"module"}\n', 'utf8');
-        this.resolvedIsolatesDir = root;
-        return root;
-      })();
-    }
-    return this.isolatesDirPromise;
   }
 
   private async getOrCreateIsolate(
@@ -464,32 +420,32 @@ export class NodeWorkerLoader implements IWorkerLoader {
     }
   }
 
-  private async materializeIsolate(dir: string, code: IWorkerCode): Promise<{
+  private prepareVirtualModules(code: IWorkerCode): {
     readonly mainModule: string;
-    readonly declaredWasmFiles: readonly string[];
-  }> {
-    await fs.mkdir(dir, { recursive: true });
-    this.createdDirs.add(dir);
-
-    const mainModule = validateModuleFilename(code.mainModule || 'index.js');
-    const declaredWasmFiles: string[] = [];
+    readonly jsModules: Record<string, string>;
+    readonly wasmModules: Record<string, Uint8Array>;
+  } {
+    const mainModule = normalizeModuleRelPath(code.mainModule || 'index.js');
+    const jsModules: Record<string, string> = {};
+    const wasmModules: Record<string, Uint8Array> = {};
 
     for (const [rawName, mod] of Object.entries(code.modules)) {
-      const safeName = validateModuleFilename(rawName);
-      const targetPath = path.join(dir, safeName);
-      await fs.mkdir(path.dirname(targetPath), { recursive: true });
+      const safeName = normalizeModuleRelPath(rawName);
       if (isWasmModule(mod)) {
         if (safeName === mainModule) {
           throw new Error(`Main module "${mainModule}" must be JavaScript source`);
         }
-        await fs.writeFile(targetPath, new Uint8Array(mod.wasm));
-        declaredWasmFiles.push(safeName);
+        wasmModules[safeName] = new Uint8Array(mod.wasm).slice();
       } else {
-        await fs.writeFile(targetPath, mod, 'utf8');
+        jsModules[safeName] = mod;
       }
     }
 
-    return { mainModule, declaredWasmFiles };
+    if (!Object.prototype.hasOwnProperty.call(jsModules, mainModule)) {
+      throw new Error(`Isolate main module "${mainModule}" is missing from IWorkerCode.modules`);
+    }
+
+    return { mainModule, jsModules, wasmModules };
   }
 
   private async spawnIsolate(
@@ -498,19 +454,15 @@ export class NodeWorkerLoader implements IWorkerLoader {
     ephemeral: boolean,
   ): Promise<IWarmIsolate> {
     const code = await factory();
-    const rootDir = await this.ensureIsolatesDir();
-    const seq = this.nextSpawnSeq++;
-    const dir = path.join(rootDir, `${hashName(name)}-${seq}`);
-
-    const { mainModule, declaredWasmFiles } = await this.materializeIsolate(dir, code);
+    const { mainModule, jsModules, wasmModules } = this.prepareVirtualModules(code);
     const globalOutbound = normalizeGlobalOutbound(code.globalOutbound);
 
     const worker = new Worker(WORKER_SOURCE, {
       eval: true,
       workerData: {
-        isolateDir: dir,
         mainModule,
-        declaredWasmFiles,
+        jsModules,
+        wasmModules,
         staticEnv: sanitizeStaticEnv(code.env),
         limits: {
           maxMemoryMb: this.limits.maxMemoryMb,
@@ -532,7 +484,6 @@ export class NodeWorkerLoader implements IWorkerLoader {
 
     const isolate: IWarmIsolate = {
       key: name,
-      dir,
       worker,
       globalOutbound,
       ephemeral,
@@ -1062,8 +1013,6 @@ export class NodeWorkerLoader implements IWorkerLoader {
   private async teardownIsolate(isolate: IWarmIsolate, reason?: Error): Promise<void> {
     this.markDead(isolate, reason ?? new Error('Isolate terminated'));
     await isolate.worker.terminate().catch(() => undefined);
-    await fs.rm(isolate.dir, { recursive: true, force: true }).catch(() => undefined);
-    this.createdDirs.delete(isolate.dir);
   }
 }
 

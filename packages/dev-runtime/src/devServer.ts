@@ -48,6 +48,9 @@ import { createDevStoreReadFactory, devPreviewReadsThrough, devStoreReadsThrough
 import { createDiskFetcher } from './diskFetcher';
 import type { IFetcher } from './diskFetcher';
 import { NodeWorkerLoader } from './isolateLoader';
+import type { IIntersectionLimits } from './limits';
+import { createMemoryFetcher, createPrefixedMemoryFetcher, toMemoryFileMap } from './memoryFetcher';
+import type { TMemoryFileInit } from './memoryFetcher';
 import { NodeProjectDatabase, openNodeSqlStorage } from './nodeSqlStorage';
 
 /** The one project a dev host serves — its database's name in `.mosetta/database/`. */
@@ -131,6 +134,7 @@ export interface IDevRuntimeOptions {
   readonly staticDir: string;
   readonly appRoot: string;
   readonly contentRoot?: string;
+  readonly databaseDir?: string;
   readonly providersJson?: string;
   readonly contentProfile?: IDevContentProfileConfig | null;
   readonly loader?: IWorkerLoader;
@@ -141,6 +145,24 @@ export interface IDevRuntimeHandle {
   readonly origin: string;
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
   close(): Promise<void>;
+}
+
+export interface IMemoryDevRuntimeOptions {
+  readonly files?: TMemoryFileInit;
+  readonly content?: TMemoryFileInit;
+  readonly origin?: string;
+  readonly providerOrigin?: string;
+  readonly providersJson?: string;
+  readonly contentProfile?: (Omit<IDevContentProfileConfig, 'stateDir'> & { readonly stateDir?: string }) | null;
+  readonly loader?: IWorkerLoader;
+  readonly limits?: Partial<IIntersectionLimits>;
+  readonly maxWarmIsolates?: number;
+  readonly log?: (line: string) => void;
+}
+
+export interface IMemoryDevRuntimeHandle extends IDevRuntimeHandle {
+  readonly files: Map<string, Uint8Array>;
+  readonly content: Map<string, Uint8Array>;
 }
 
 export interface IDevServerOptions extends Omit<IDevRuntimeOptions, 'origin' | 'loader'> {
@@ -864,15 +886,42 @@ function toRuntimeRequest(input: RequestInfo | URL, init: RequestInit | undefine
   return new Request(target, init);
 }
 
-/**
- * Creates a completely portless pure-JS Node dev runtime (`Request -> Response`, zero bound TCP
- * ports). Uses `node:sqlite`, `diskFetcher`, and `IWorkerLoader` (defaulting to an owned
- * `NodeWorkerLoader` with `enforceSsrf: false` that is disposed on `close()`).
- */
-export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise<IDevRuntimeHandle> {
+interface IDevRuntimeFetchers {
+  readonly files: IFetcher;
+  readonly pages: IFetcher;
+  readonly prefabs: IFetcher;
+  readonly media: IFetcher;
+  readonly app: IFetcher;
+  readonly secrets: IFetcher;
+}
+
+interface IInternalDevRuntimeOptions {
+  readonly origin?: string;
+  readonly providerOrigin?: string;
+  readonly providersJson?: string;
+  readonly contentProfile?: IDevContentProfileConfig | null;
+  readonly loader?: IWorkerLoader;
+  readonly ownsLoader?: boolean;
+  readonly databaseDir: string;
+  readonly fetchers: IDevRuntimeFetchers;
+  readonly log?: (line: string) => void;
+}
+
+function normalizeMemoryBuildFiles(init?: TMemoryFileInit): Map<string, Uint8Array> {
+  const raw = toMemoryFileMap(init);
+  const out = new Map<string, Uint8Array>();
+  for (const [key, value] of raw.entries()) {
+    const mapped = key.startsWith('public/') || key.startsWith('private/')
+      ? `${CURRENT}/${key}`
+      : key;
+    out.set(mapped, value);
+  }
+  return out;
+}
+
+async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promise<IDevRuntimeHandle> {
   const origin = new URL(options.origin ?? DEFAULT_DEV_RUNTIME_ORIGIN).origin;
   const providerOrigin = options.providerOrigin ?? `${origin}/`;
-  const contentBase = options.contentRoot ?? options.appRoot;
   const contentProfile = options.contentProfile ?? null;
 
   if (
@@ -884,34 +933,28 @@ export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise
     throw new Error('invalid managed local content profile');
   }
 
-  const ownsLoader = !options.loader;
+  const ownsLoader = options.ownsLoader ?? !options.loader;
   const loader = options.loader ?? new NodeWorkerLoader({ limits: { enforceSsrf: false } });
-  const databaseDir = path.join(options.appRoot, '.mosetta', 'database');
   const shutdownController = new AbortController();
 
   let projectDatabase: NodeProjectDatabase | null = null;
   let devContentProject: DevContentProject | null = null;
 
   try {
-    projectDatabase = new NodeProjectDatabase(databaseDir, { businessOnly: Boolean(contentProfile) });
+    projectDatabase = new NodeProjectDatabase(options.databaseDir, { businessOnly: Boolean(contentProfile) });
 
-    const filesFetcher = createDiskFetcher(options.staticDir, { writable: false });
-    const pagesFetcher = createDiskFetcher(path.join(contentBase, 'pages'), { writable: true });
-    const prefabsFetcher = createDiskFetcher(path.join(contentBase, 'prefabs'), { writable: true });
-    const mediaFetcher = createDiskFetcher(path.join(contentBase, 'media'), { writable: true });
-    const appFetcher = createDiskFetcher(options.appRoot, { writable: false });
-    const secretsFetcher = createDiskFetcher(path.join(options.appRoot, '.mosetta'), { writable: false });
+    const { files, pages, prefabs, media, app, secrets } = options.fetchers;
 
     const baseEnv: IDevEnv = {
       DEFAULT_PROVIDER_ORIGIN: providerOrigin,
       PROVIDERS: options.providersJson,
       LOADER: loader,
-      FILES: filesFetcher,
-      PAGES: pagesFetcher,
-      PREFABS: prefabsFetcher,
-      MEDIA: mediaFetcher,
-      APP: appFetcher,
-      DEV_SECRETS: secretsFetcher,
+      FILES: files,
+      PAGES: pages,
+      PREFABS: prefabs,
+      MEDIA: media,
+      APP: app,
+      DEV_SECRETS: secrets,
       ...(contentProfile
         ? {
           DEV_CONTENT_PROFILE,
@@ -923,8 +966,14 @@ export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise
     };
 
     if (contentProfile) {
-      fs.mkdirSync(contentProfile.stateDir, { recursive: true, mode: 0o700 });
-      const contentStorage = openNodeSqlStorage(path.join(contentProfile.stateDir, 'content-profile.sqlite'));
+      let contentDbPath: string;
+      if (contentProfile.stateDir === ':memory:') {
+        contentDbPath = ':memory:';
+      } else {
+        fs.mkdirSync(contentProfile.stateDir, { recursive: true, mode: 0o700 });
+        contentDbPath = path.join(contentProfile.stateDir, 'content-profile.sqlite');
+      }
+      const contentStorage = openNodeSqlStorage(contentDbPath);
       devContentProject = new DevContentProject(contentStorage, baseEnv);
     }
 
@@ -936,7 +985,7 @@ export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise
     const ctx: IHostContext = {
       exports: {
         StoreCapability: ({ props }: { readonly props: IHostStoreGrant }) => createStoreCapability(props, state.localFetch),
-        DevSecrets: createDevSecretsFactory(secretsFetcher),
+        DevSecrets: createDevSecretsFactory(secrets),
         DevStoreRead: createDevStoreReadFactory(env),
         DatabaseCapability: () => db,
         DevCallerOutbound: ({ props }: { readonly props: IDevContentCallbackProps }) => ({
@@ -989,6 +1038,88 @@ export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise
     }
     throw error;
   }
+}
+
+/**
+ * Creates a completely portless pure-JS Node dev runtime (`Request -> Response`, zero bound TCP
+ * ports). Uses `node:sqlite`, `diskFetcher`, and `IWorkerLoader` (defaulting to an owned
+ * `NodeWorkerLoader` with `enforceSsrf: false` that is disposed on `close()`).
+ */
+export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise<IDevRuntimeHandle> {
+  const contentBase = options.contentRoot ?? options.appRoot;
+  const databaseDir = options.databaseDir ?? path.join(options.appRoot, '.mosetta', 'database');
+
+  return createDevRuntimeCore({
+    origin: options.origin,
+    providerOrigin: options.providerOrigin,
+    providersJson: options.providersJson,
+    contentProfile: options.contentProfile,
+    loader: options.loader,
+    databaseDir,
+    log: options.log,
+    fetchers: {
+      files: createDiskFetcher(options.staticDir, { writable: false }),
+      pages: createDiskFetcher(path.join(contentBase, 'pages'), { writable: true }),
+      prefabs: createDiskFetcher(path.join(contentBase, 'prefabs'), { writable: true }),
+      media: createDiskFetcher(path.join(contentBase, 'media'), { writable: true }),
+      app: createDiskFetcher(options.appRoot, { writable: false }),
+      secrets: createDiskFetcher(path.join(options.appRoot, '.mosetta'), { writable: false }),
+    },
+  });
+}
+
+/**
+ * Creates a pure in-RAM, portless Node dev runtime (`Request -> Response`, zero disk I/O, zero
+ * bound TCP ports). All build artifacts, content files, secrets, and SQLite databases live solely
+ * in memory.
+ */
+export async function createMemoryDevRuntime(
+  options: IMemoryDevRuntimeOptions = {},
+): Promise<IMemoryDevRuntimeHandle> {
+  const files = normalizeMemoryBuildFiles(options.files);
+  const content = toMemoryFileMap(options.content);
+  const contentProfile: IDevContentProfileConfig | null = options.contentProfile
+    ? {
+      ...options.contentProfile,
+      stateDir: options.contentProfile.stateDir ?? ':memory:',
+    }
+    : null;
+
+  const ownsLoader = !options.loader;
+  const loader = options.loader ?? new NodeWorkerLoader({
+    maxWarmIsolates: options.maxWarmIsolates,
+    limits: {
+      enforceSsrf: false,
+      ...options.limits,
+    },
+  });
+
+  const handle = await createDevRuntimeCore({
+    origin: options.origin,
+    providerOrigin: options.providerOrigin,
+    providersJson: options.providersJson,
+    contentProfile,
+    loader,
+    ownsLoader,
+    databaseDir: ':memory:',
+    log: options.log,
+    fetchers: {
+      files: createMemoryFetcher(files, { writable: false }),
+      pages: createPrefixedMemoryFetcher(content, 'pages', { writable: true }),
+      prefabs: createPrefixedMemoryFetcher(content, 'prefabs', { writable: true }),
+      media: createPrefixedMemoryFetcher(content, 'media', { writable: true }),
+      app: createMemoryFetcher(content, { writable: false }),
+      secrets: createPrefixedMemoryFetcher(content, '.mosetta', { writable: false }),
+    },
+  });
+
+  return {
+    origin: handle.origin,
+    files,
+    content,
+    fetch: (input, init) => handle.fetch(input, init),
+    close: () => handle.close(),
+  };
 }
 
 /**

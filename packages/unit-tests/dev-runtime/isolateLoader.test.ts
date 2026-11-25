@@ -1,5 +1,9 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { UNIVERSAL_GLUE_SOURCE } from '../../router/src/core/universalGlue';
 import type { IDatabaseRpc } from '../../server-action/src/server/database';
@@ -695,5 +699,109 @@ describe('NodeWorkerLoader (worker_threads CF ∩ VPS intersection)', () => {
     const eph = await loader.load(makeCode('ephemeral')).getEntrypoint().fetch(new Request('https://example.test/'));
     expect(await eph.json()).toEqual({ label: 'ephemeral' });
     expect(loader.warmIsolateCount).toBe(2);
+  });
+
+  it('12. runs multi-module JS + declared .wasm 100% in-RAM with ZERO temp directories on disk and blocks file:// and ../ escapes', async () => {
+    const tmpRoot = os.tmpdir();
+    const beforeTmpEntries = new Set(
+      (await fs.readdir(tmpRoot)).filter((entry) => entry.startsWith('mosetta-dev-isolates-')),
+    );
+    const nonExistentIsolatesDir = path.join(tmpRoot, `mosetta-no-disk-${crypto.randomUUID()}`);
+
+    const loader = trackLoader(new NodeWorkerLoader({
+      isolatesDir: nonExistentIsolatesDir,
+    }));
+
+    const multiCode: IWorkerCode = {
+      mainModule: 'entry/index.js',
+      modules: {
+        'entry/index.js': `
+          import { double } from '../lib/math.js';
+          import bareSibling from 'shared/tag.js';
+          import addWasm from '../wasm/add.wasm';
+          export default {
+            async fetch(request) {
+              const mode = new URL(request.url).searchParams.get('mode');
+              if (mode === 'escape-root') {
+                await import('../../escape.js');
+                return new Response('should-not-happen');
+              }
+              if (mode === 'escape-file') {
+                await import('file:///etc/hosts');
+                return new Response('should-not-happen');
+              }
+              if (mode === 'unknown-bare') {
+                await import('lodash');
+                return new Response('should-not-happen');
+              }
+              const resolvedViaMeta = new URL('../lib/math.js', import.meta.url).href;
+              const dyn = await import(resolvedViaMeta);
+              const inst = await WebAssembly.instantiate(addWasm);
+              return Response.json({
+                metaUrl: import.meta.url,
+                doubled: double(6),
+                dynDoubled: dyn.double(7),
+                tag: bareSibling,
+                sum: inst.exports.add(20, 22),
+              });
+            },
+          };
+        `,
+        'lib/math.js': 'export function double(n) { return n * 2; }\n',
+        'shared/tag.js': 'export default "in-ram-ok";\n',
+        'wasm/add.wasm': { wasm: wasmCopy() },
+      },
+    };
+
+    const stub = loader.get('in-ram-multi', () => multiCode).getEntrypoint();
+    const okRes = await stub.fetch(new Request('https://example.test/'));
+    expect(okRes.status).toBe(200);
+    expect(await okRes.json()).toEqual({
+      metaUrl: 'mosetta-isolate:///entry/index.js',
+      doubled: 12,
+      dynDoubled: 14,
+      tag: 'in-ram-ok',
+      sum: 42,
+    });
+
+    // Verify traversal past root, file://, and unknown bare package all fail with DISALLOWED_IMPORT.
+    const rootEscapeErr = await expectLimitError(
+      stub.fetch(new Request('https://example.test/?mode=escape-root')),
+      'DISALLOWED_IMPORT',
+    );
+    expect(rootEscapeErr.message).toContain('escapes isolate directory');
+
+    const fileEscapeErr = await expectLimitError(
+      stub.fetch(new Request('https://example.test/?mode=escape-file')),
+      'DISALLOWED_IMPORT',
+    );
+    expect(fileEscapeErr.message).toContain('escapes isolate directory');
+
+    await expectLimitError(
+      stub.fetch(new Request('https://example.test/?mode=unknown-bare')),
+      'DISALLOWED_IMPORT',
+    );
+
+    // Also verify top-level root escape from root module (`../escape.js`).
+    const rootModuleEscape: IWorkerCode = {
+      mainModule: 'index.js',
+      modules: {
+        'index.js': `
+          import '../escape.js';
+          export default { fetch() { return new Response('nope'); } };
+        `,
+      },
+    };
+    const topEscapeErr = await expectLimitError(
+      loader.get('top-escape', () => rootModuleEscape).getEntrypoint().fetch(new Request('https://example.test/')),
+      'DISALLOWED_IMPORT',
+    );
+    expect(topEscapeErr.message).toContain('escapes isolate directory');
+
+    // Confirm ZERO directories or files were created on disk (neither nonExistentIsolatesDir nor tmpdir entries).
+    await expect(fs.access(nonExistentIsolatesDir)).rejects.toThrow();
+    const afterTmpEntries = (await fs.readdir(tmpRoot)).filter((entry) => entry.startsWith('mosetta-dev-isolates-'));
+    const newlyCreated = afterTmpEntries.filter((entry) => !beforeTmpEntries.has(entry));
+    expect(newlyCreated).toEqual([]);
   });
 });

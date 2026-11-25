@@ -9,18 +9,17 @@ import { DISALLOWED_BARE_NODE_BUILTINS } from './limits';
  */
 export function renderIsolateWorkerSource(): string {
   const disallowedBareJson = JSON.stringify(DISALLOWED_BARE_NODE_BUILTINS);
-  return `import fs from 'node:fs';
-import path from 'node:path';
+  return `import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isBuiltin, registerHooks } from 'node:module';
 import { performance } from 'node:perf_hooks';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
 
 if (!parentPort) {
   throw new Error('Isolate worker must run inside a worker_threads Worker');
 }
 
+const ISOLATE_SCHEME = 'mosetta-isolate:///';
 const port = parentPort;
 const limits = workerData.limits;
 const allowedNodeBuiltins = new Set(limits.allowedNodeBuiltins);
@@ -166,15 +165,16 @@ const RealWasmInstantiate = WebAssembly.instantiate;
 const RealWasmCompile = WebAssembly.compile;
 const RealWasmCompileStreaming = WebAssembly.compileStreaming;
 const RealWasmInstantiateStreaming = WebAssembly.instantiateStreaming;
-const isolateRoot = fs.realpathSync(workerData.isolateDir);
-const isolateRootPrefix = isolateRoot.endsWith(path.sep) ? isolateRoot : isolateRoot + path.sep;
-const declaredWasmByUrl = new Map();
 
-for (const relPath of workerData.declaredWasmFiles) {
-  const absPath = path.resolve(isolateRoot, relPath);
-  const bytes = fs.readFileSync(absPath);
+const virtualSourceByUrl = new Map();
+for (const [relPath, source] of Object.entries(workerData.jsModules ?? {})) {
+  virtualSourceByUrl.set(ISOLATE_SCHEME + relPath, source);
+}
+
+const declaredWasmByUrl = new Map();
+for (const [relPath, bytes] of Object.entries(workerData.wasmModules ?? {})) {
   const compiled = new RealWasmModule(bytes);
-  declaredWasmByUrl.set(pathToFileURL(absPath).href, compiled);
+  declaredWasmByUrl.set(ISOLATE_SCHEME + relPath, compiled);
 }
 
 const DECLARED_WASM_SYMBOL = Symbol.for('mosetta.dev.declaredWasm');
@@ -262,14 +262,88 @@ Object.defineProperty(WebAssembly, 'instantiateStreaming', {
   configurable: false,
 });
 
-// 2. Register module.registerHooks({ resolve, load }) to enforce strict CF ∩ VPS imports & declared .wasm.
-function isInsideIsolate(absPath) {
-  const normalized = path.resolve(absPath);
-  return normalized === isolateRoot || normalized.startsWith(isolateRootPrefix);
+// 2. Register module.registerHooks({ resolve, load }) to serve virtual in-RAM isolate modules & declared .wasm.
+function stripQueryAndHash(raw) {
+  const qIdx = raw.indexOf('?');
+  const hIdx = raw.indexOf('#');
+  let cut = raw.length;
+  if (qIdx !== -1 && qIdx < cut) cut = qIdx;
+  if (hIdx !== -1 && hIdx < cut) cut = hIdx;
+  return raw.slice(0, cut);
+}
+
+function validateIsolateUrl(url) {
+  const rel = stripQueryAndHash(url.slice(ISOLATE_SCHEME.length));
+  if (!rel || rel.startsWith('/') || rel.includes('\\\\') || rel.includes('\\0')) {
+    throw makeLimitError(
+      'DISALLOWED_IMPORT',
+      'Import "' + url + '" escapes isolate directory (CF ∩ VPS intersection)',
+      500,
+      { specifier: url },
+    );
+  }
+  for (const seg of rel.split('/')) {
+    if (!seg || seg === '.' || seg === '..') {
+      throw makeLimitError(
+        'DISALLOWED_IMPORT',
+        'Import "' + url + '" escapes isolate directory (CF ∩ VPS intersection)',
+        500,
+        { specifier: url },
+      );
+    }
+  }
+}
+
+function resolveVirtualRelative(specifier, parentUrl) {
+  if (specifier.includes('\\\\') || specifier.includes('\\0')) {
+    throw makeLimitError(
+      'DISALLOWED_IMPORT',
+      'Import "' + specifier + '" escapes isolate directory (CF ∩ VPS intersection)',
+      500,
+      { specifier },
+    );
+  }
+  const rawPath = stripQueryAndHash(specifier);
+  const parentRel = stripQueryAndHash(parentUrl.slice(ISOLATE_SCHEME.length));
+  const parentDir = path.posix.dirname(parentRel);
+  const stack = parentDir === '.' || parentDir === '' ? [] : parentDir.split('/').filter(Boolean);
+
+  for (const seg of rawPath.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (stack.length === 0) {
+        throw makeLimitError(
+          'DISALLOWED_IMPORT',
+          'Import "' + specifier + '" escapes isolate directory (CF ∩ VPS intersection)',
+          500,
+          { specifier },
+        );
+      }
+      stack.pop();
+    } else {
+      stack.push(seg);
+    }
+  }
+
+  if (stack.length === 0) {
+    throw makeLimitError(
+      'DISALLOWED_IMPORT',
+      'Import "' + specifier + '" escapes isolate directory (CF ∩ VPS intersection)',
+      500,
+      { specifier },
+    );
+  }
+
+  return ISOLATE_SCHEME + stack.join('/');
 }
 
 function isDisallowedSpecifier(specifier) {
-  if (specifier.startsWith('./') || specifier.startsWith('../') || specifier.startsWith('file://')) {
+  if (
+    specifier.startsWith('./')
+    || specifier.startsWith('../')
+    || specifier.startsWith('file://')
+    || specifier.startsWith(ISOLATE_SCHEME)
+  ) {
     return false;
   }
   if (
@@ -305,77 +379,50 @@ registerHooks({
       );
     }
 
+    if (specifier.startsWith('file://')) {
+      throw makeLimitError(
+        'DISALLOWED_IMPORT',
+        'Import "' + specifier + '" escapes isolate directory (CF ∩ VPS intersection)',
+        500,
+        { specifier },
+      );
+    }
+
     if (specifier.startsWith('node:') && allowedNodeBuiltins.has(specifier)) {
       return nextResolve(specifier, context);
     }
 
-    if (specifier.startsWith('file://')) {
-      const targetPath = path.resolve(fileURLToPath(specifier));
-      if (!isInsideIsolate(targetPath)) {
-        throw makeLimitError(
-          'DISALLOWED_IMPORT',
-          'Import "' + specifier + '" escapes isolate directory (CF ∩ VPS intersection)',
-          500,
-          { specifier },
-        );
+    if (specifier.startsWith(ISOLATE_SCHEME)) {
+      validateIsolateUrl(specifier);
+      if (virtualSourceByUrl.has(specifier) || declaredWasmByUrl.has(specifier)) {
+        return { url: specifier, shortCircuit: true, format: 'module' };
       }
-      const targetUrl = pathToFileURL(targetPath).href;
-      if (declaredWasmByUrl.has(targetUrl)) {
-        return { url: targetUrl, shortCircuit: true };
-      }
-    } else if ((specifier.startsWith('./') || specifier.startsWith('../')) && context.parentURL && context.parentURL.startsWith('file://')) {
-      const parentDir = path.dirname(fileURLToPath(context.parentURL));
-      const candidatePath = path.resolve(parentDir, specifier);
-      if (!isInsideIsolate(candidatePath)) {
-        throw makeLimitError(
-          'DISALLOWED_IMPORT',
-          'Import "' + specifier + '" escapes isolate directory (CF ∩ VPS intersection)',
-          500,
-          { specifier },
-        );
-      }
-      const candidateUrl = pathToFileURL(candidatePath).href;
-      if (declaredWasmByUrl.has(candidateUrl)) {
-        return { url: candidateUrl, shortCircuit: true };
-      }
+      const notFound = new Error('Cannot find module "' + specifier + '"');
+      notFound.code = 'ERR_MODULE_NOT_FOUND';
+      throw notFound;
     }
 
-    const resolved = nextResolve(specifier, context);
-    if (resolved.url.startsWith('node:')) {
-      if (!allowedNodeBuiltins.has(resolved.url)) {
-        throw makeLimitError(
-          'DISALLOWED_IMPORT',
-          'Import "' + specifier + '" resolved to disallowed built-in "' + resolved.url + '" (CF ∩ VPS intersection)',
-          500,
-          { specifier, resolvedUrl: resolved.url },
-        );
+    if ((specifier.startsWith('./') || specifier.startsWith('../')) && context.parentURL && context.parentURL.startsWith(ISOLATE_SCHEME)) {
+      const candidateUrl = resolveVirtualRelative(specifier, context.parentURL);
+      if (virtualSourceByUrl.has(candidateUrl) || declaredWasmByUrl.has(candidateUrl)) {
+        return { url: candidateUrl, shortCircuit: true, format: 'module' };
       }
-      return resolved;
+      const notFound = new Error('Cannot find isolate module "' + specifier + '"');
+      notFound.code = 'ERR_MODULE_NOT_FOUND';
+      throw notFound;
     }
 
-    if (resolved.url.startsWith('file://')) {
-      const resolvedPath = path.resolve(fileURLToPath(resolved.url));
-      let effectivePath = resolvedPath;
-      try {
-        effectivePath = fs.realpathSync(resolvedPath);
-      } catch {
-        // Keep resolvedPath when file does not exist yet.
-      }
-      if (!isInsideIsolate(effectivePath)) {
-        throw makeLimitError(
-          'DISALLOWED_IMPORT',
-          'Import "' + specifier + '" resolved outside isolate directory (CF ∩ VPS intersection)',
-          500,
-          { specifier },
-        );
-      }
-      const effectiveUrl = pathToFileURL(effectivePath).href;
-      if (declaredWasmByUrl.has(effectiveUrl)) {
-        return { url: effectiveUrl, shortCircuit: true };
-      }
+    const bareUrl = ISOLATE_SCHEME + specifier;
+    if (virtualSourceByUrl.has(bareUrl) || declaredWasmByUrl.has(bareUrl)) {
+      return { url: bareUrl, shortCircuit: true, format: 'module' };
     }
 
-    return resolved;
+    throw makeLimitError(
+      'DISALLOWED_IMPORT',
+      'Import "' + specifier + '" is disallowed (CF ∩ VPS intersection): only relative isolate modules and allowed node:* built-ins may be imported',
+      500,
+      { specifier },
+    );
   },
 
   load(url, context, nextLoad) {
@@ -384,6 +431,13 @@ registerHooks({
         format: 'module',
         shortCircuit: true,
         source: 'export default globalThis[Symbol.for("mosetta.dev.declaredWasm")](' + JSON.stringify(url) + ');\\n',
+      };
+    }
+    if (virtualSourceByUrl.has(url)) {
+      return {
+        format: 'module',
+        shortCircuit: true,
+        source: virtualSourceByUrl.get(url),
       };
     }
     return nextLoad(url, context);
@@ -874,14 +928,12 @@ port.on('message', (msg) => {
 
 // 7. Import the isolate entry module ONCE during warm-up (before request ELU metering starts).
 try {
-  const entryPath = path.resolve(isolateRoot, workerData.mainModule);
-  if (!isInsideIsolate(entryPath)) {
-    throw makeLimitError(
-      'DISALLOWED_IMPORT',
-      'Main module "' + workerData.mainModule + '" escapes isolate directory',
-    );
+  const entryUrl = ISOLATE_SCHEME + workerData.mainModule;
+  validateIsolateUrl(entryUrl);
+  if (!virtualSourceByUrl.has(entryUrl)) {
+    throw new Error('Isolate main module "' + workerData.mainModule + '" is missing');
   }
-  const userMod = await import(pathToFileURL(entryPath).href);
+  const userMod = await import(entryUrl);
   const defaultExport = userMod.default;
   entryFetch = typeof defaultExport?.fetch === 'function'
     ? defaultExport.fetch.bind(defaultExport)

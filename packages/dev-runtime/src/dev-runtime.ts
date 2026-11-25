@@ -1,11 +1,18 @@
 import net from 'node:net';
 import type { IWorkerLoader } from '@mosetta/server/types';
-import { createNodeDevRuntime, DEFAULT_DEV_RUNTIME_ORIGIN, startNodeDevServer } from './devServer';
+import {
+  createMemoryDevRuntime as createNodeMemoryDevRuntime,
+  createNodeDevRuntime,
+  DEFAULT_DEV_RUNTIME_ORIGIN,
+  startNodeDevServer,
+} from './devServer';
 import type {
   IDevRuntimeHandle,
   IDevRuntimeOptions,
   IDevServerHandle,
   IDevServerOptions,
+  IMemoryDevRuntimeHandle,
+  IMemoryDevRuntimeOptions,
 } from './devServer';
 import { NodeWorkerLoader } from './isolateLoader';
 import type { INodeWorkerLoaderOptions } from './isolateLoader';
@@ -30,6 +37,8 @@ export { NodeProjectDatabase, openNodeSqlStorage, splitSqlStatements } from './n
 export type { ISqlCursor, ISqlStorage } from './nodeSqlStorage';
 export { createDiskFetcher } from './diskFetcher';
 export type { IFetcher } from './diskFetcher';
+export { createMemoryFetcher, createPrefixedMemoryFetcher, toMemoryFileMap } from './memoryFetcher';
+export type { IMemoryFetcherOptions, TMemoryFileInit, TMemoryFileValue } from './memoryFetcher';
 export { createDevSecrets, createDevSecretsFactory, devSecretOf, devSecretsThrough } from './devSecrets';
 export { createNodeDevRuntime, DEFAULT_DEV_RUNTIME_ORIGIN, startNodeDevServer, serveDev } from './devServer';
 export type {
@@ -39,6 +48,8 @@ export type {
   IDevRuntimeOptions,
   IDevServerHandle,
   IDevServerOptions,
+  IMemoryDevRuntimeHandle,
+  IMemoryDevRuntimeOptions,
 } from './devServer';
 
 export interface ICreateDevRuntimeOptions extends Omit<IDevRuntimeOptions, 'loader'> {
@@ -92,6 +103,64 @@ export async function createDevRuntime(options: ICreateDevRuntimeOptions): Promi
     });
     return {
       origin: runtime.origin,
+      fetch: (input, init) => runtime.fetch(input, init),
+      async close() {
+        await runtime.close();
+        if (ownsLoader && loader instanceof NodeWorkerLoader) {
+          await loader.dispose();
+        }
+      },
+    };
+  } catch (error) {
+    if (ownsLoader && loader instanceof NodeWorkerLoader) {
+      await loader.dispose();
+    }
+    throw error;
+  }
+}
+
+/**
+ * Creates a pure in-RAM, portless Node dev runtime (`Request -> Response`, zero disk I/O, zero
+ * bound TCP ports) with a `NodeWorkerLoader` enforcing strict Cloudflare Workers ∩ VPS
+ * intersection limits. Disposing the returned handle closes `:memory:` SQLite handles, aborts
+ * active streams, and disposes owned worker threads.
+ */
+export async function createMemoryDevRuntime(
+  options: IMemoryDevRuntimeOptions = {},
+): Promise<IMemoryDevRuntimeHandle> {
+  const origin = new URL(options.origin ?? DEFAULT_DEV_RUNTIME_ORIGIN).origin;
+  const expectedOrigins = new Set<string>(options.limits?.allowedFetchOrigins ?? []);
+  expectedOrigins.add(origin);
+  if (options.providerOrigin) {
+    try {
+      expectedOrigins.add(new URL(options.providerOrigin).origin);
+    } catch {
+      // Ignore malformed providerOrigin.
+    }
+  }
+
+  const ownsLoader = !options.loader;
+  const loader = options.loader ?? new NodeWorkerLoader({
+    maxWarmIsolates: options.maxWarmIsolates,
+    limits: {
+      ...options.limits,
+      allowedFetchOrigins: [...expectedOrigins],
+    },
+    onLimitViolation: (error, isolateName) => {
+      options.log?.(`[limit:${error.code}] (${isolateName}) ${error.message}`);
+    },
+  });
+
+  try {
+    const runtime = await createNodeMemoryDevRuntime({
+      ...options,
+      origin,
+      loader,
+    });
+    return {
+      origin: runtime.origin,
+      files: runtime.files,
+      content: runtime.content,
       fetch: (input, init) => runtime.fetch(input, init),
       async close() {
         await runtime.close();

@@ -1,7 +1,14 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createMemoryDevRuntime,
+  createMemoryFetcher,
+  createPrefixedMemoryFetcher,
+  toMemoryFileMap,
+} from '../../dev-runtime/src/dev-runtime';
 import { createDevSecrets, devSecretOf } from '../../dev-runtime/src/devSecrets';
 import { createDiskFetcher } from '../../dev-runtime/src/diskFetcher';
 import { NodeProjectDatabase, openNodeSqlStorage } from '../../dev-runtime/src/nodeSqlStorage';
@@ -298,4 +305,271 @@ describe('createDevSecrets', () => {
     fs.writeFileSync(secretsFile, JSON.stringify({ '/': { A: 'updated' } }));
     expect(await reader.get('A')).toBe('updated');
   });
+});
+
+describe('createMemoryFetcher & createPrefixedMemoryFetcher', () => {
+  it('supports GET/HEAD file & directory JSON, PUT, recursive DELETE, and shared backing Map', async () => {
+    const rawBytes = new Uint8Array([1, 2, 3]);
+    const normalized = toMemoryFileMap({
+      '/a\\b/': rawBytes,
+      '///hello.txt': 'world',
+    });
+    rawBytes[0] = 99;
+    expect(Array.from(normalized.get('a/b') ?? [])).toEqual([1, 2, 3]);
+    expect(new TextDecoder().decode(normalized.get('hello.txt'))).toBe('world');
+
+    const store = new Map<string, Uint8Array>();
+    const root = createMemoryFetcher(store, { writable: true });
+    const pages = createPrefixedMemoryFetcher(store, 'pages', { writable: true });
+    const prefabs = createPrefixedMemoryFetcher(store, '/prefabs/', { writable: true });
+
+    // Empty root directory always exists and lists [].
+    const emptyRoot = await root.fetch('http://mem/');
+    expect(emptyRoot.status).toBe(200);
+    expect(emptyRoot.headers.get('content-type')).toContain('application/json');
+    expect(await emptyRoot.json()).toEqual([]);
+
+    const emptyPages = await pages.fetch('http://mem/');
+    expect(emptyPages.status).toBe(200);
+    expect(await emptyPages.json()).toEqual([]);
+
+    // Missing file -> 404.
+    expect((await pages.fetch('http://mem/missing.json')).status).toBe(404);
+
+    // PUT via prefixed fetcher writes into shared backing Map at prefixed key.
+    const pageBody = JSON.stringify({ live: 1 });
+    const putRes = await pages.fetch('http://mem/home/page.json', {
+      method: 'PUT',
+      body: pageBody,
+    });
+    expect(putRes.status).toBe(200);
+    expect(store.has('pages/home/page.json')).toBe(true);
+
+    // GET file returns application/octet-stream with content-length & last-modified.
+    const getRes = await pages.fetch('http://mem/home/page.json');
+    expect(getRes.status).toBe(200);
+    expect(getRes.headers.get('content-type')).toBe('application/octet-stream');
+    expect(Number(getRes.headers.get('content-length'))).toBe(pageBody.length);
+    expect(getRes.headers.get('last-modified')).toBeTruthy();
+    expect(await getRes.json()).toEqual({ live: 1 });
+
+    // HEAD returns metadata with empty body.
+    const headRes = await pages.fetch('http://mem/home/page.json', { method: 'HEAD' });
+    expect(headRes.status).toBe(200);
+    expect(Number(headRes.headers.get('content-length'))).toBe(pageBody.length);
+    expect(await headRes.text()).toBe('');
+
+    // Directory listing returns sorted immediate children matching createDiskFetcher.
+    await pages.fetch('http://mem/readme.txt', { method: 'PUT', body: 'hello' });
+    await prefabs.fetch('http://mem/hero/prefab.json', { method: 'PUT', body: '{}' });
+
+    const pagesDir = await pages.fetch('http://mem/');
+    expect(pagesDir.status).toBe(200);
+    expect(pagesDir.headers.get('content-type')).toContain('application/json');
+    expect(await pagesDir.json()).toEqual([
+      { name: 'home', type: 'directory' },
+      { name: 'readme.txt', type: 'file' },
+    ]);
+
+    const headDir = await root.fetch('http://mem/pages', { method: 'HEAD' });
+    expect(headDir.status).toBe(200);
+    expect(headDir.headers.get('content-type')).toContain('application/json');
+    expect(Number(headDir.headers.get('content-length'))).toBeGreaterThan(0);
+    expect(await headDir.text()).toBe('');
+
+    // Root view sees both prefixes as top-level directories.
+    const rootDir = await root.fetch('http://mem/');
+    expect(await rootDir.json()).toEqual([
+      { name: 'pages', type: 'directory' },
+      { name: 'prefabs', type: 'directory' },
+    ]);
+
+    // DELETE single file -> 204, second DELETE -> 404.
+    expect((await pages.fetch('http://mem/readme.txt', { method: 'DELETE' })).status).toBe(204);
+    expect((await pages.fetch('http://mem/readme.txt', { method: 'DELETE' })).status).toBe(404);
+
+    // Recursive directory DELETE removes subtree without touching sibling prefixes.
+    await pages.fetch('http://mem/home/versions/1.json', { method: 'PUT', body: '{"v":1}' });
+    expect((await pages.fetch('http://mem/home', { method: 'DELETE' })).status).toBe(204);
+    expect((await pages.fetch('http://mem/home/page.json')).status).toBe(404);
+    expect((await pages.fetch('http://mem/home/versions/1.json')).status).toBe(404);
+    expect(store.has('prefabs/hero/prefab.json')).toBe(true);
+  });
+
+  it('rejects traversal paths, root overwrite/delete, and writes on read-only fetcher', async () => {
+    const ro = createMemoryFetcher({ 'ok.txt': 'hello' }, { writable: false });
+    expect((await ro.fetch('http://mem/../etc/passwd')).status).toBe(400);
+    expect((await ro.fetch('http://mem/%2e%2e/secret.txt')).status).toBe(400);
+    expect((await ro.fetch('http://mem/foo%00bar')).status).toBe(400);
+    expect((await ro.fetch('http://mem/./ok.txt')).status).toBe(400);
+    expect((await ro.fetch('http://mem/a%5cb')).status).toBe(400);
+    expect((await ro.fetch('http://mem/a.txt', { method: 'PUT', body: 'x' })).status).toBe(405);
+    expect((await ro.fetch('http://mem/ok.txt', { method: 'DELETE' })).status).toBe(405);
+
+    const rw = createMemoryFetcher(new Map<string, Uint8Array>(), { writable: true });
+    expect((await rw.fetch('http://mem/', { method: 'PUT', body: 'x' })).status).toBe(400);
+    expect((await rw.fetch('http://mem/', { method: 'DELETE' })).status).toBe(403);
+  });
+});
+
+describe('createMemoryDevRuntime', () => {
+  it('serves ping, normalized build artifacts, and in-memory S3 content/media with 0 disk I/O and 0 ports', async () => {
+    const mkdirSpy = vi.spyOn(fs, 'mkdirSync');
+    const runtime = await createMemoryDevRuntime({
+      files: {
+        'public/app.js': 'console.log("hello-ram");',
+        'private/secret.json': '{"ok":true}',
+        'current/public/already-prefixed.txt': 'kept',
+        'public/modules.json': '[]',
+        'private/modules.json': '[]',
+      },
+      content: {
+        'config.json': '{"namespace":"memtest"}',
+        'pages/home/page.json': JSON.stringify({ live: 1, revisions: { 1: 'published' } }),
+        'pages/home/versions/1.json': JSON.stringify({ pattern: '/', title: 'Home' }),
+      },
+    });
+    try {
+      expect(mkdirSpy).not.toHaveBeenCalled();
+
+      // Health ping -> 204.
+      const ping = await runtime.fetch('/__mosetta_ping__');
+      expect(ping.status).toBe(204);
+
+      // Build artifacts normalized from raw `public/...` & `private/...` to `current/...`,
+      // while already-prefixed `current/...` keys stay intact.
+      expect(runtime.files.has('current/public/app.js')).toBe(true);
+      expect(runtime.files.has('current/private/secret.json')).toBe(true);
+      expect(runtime.files.has('current/public/already-prefixed.txt')).toBe(true);
+
+      const jsRes = await runtime.fetch('/app.js');
+      expect(jsRes.status).toBe(200);
+      expect(jsRes.headers.get('content-type')).toContain('text/javascript');
+      expect(await jsRes.text()).toBe('console.log("hello-ram");');
+
+      const keptRes = await runtime.fetch('/already-prefixed.txt');
+      expect(keptRes.status).toBe(200);
+      expect(await keptRes.text()).toBe('kept');
+
+      const privRes = await runtime.fetch('/private/secret.json');
+      expect(privRes.status).toBe(200);
+      expect(await privRes.json()).toEqual({ ok: true });
+
+      // S3 content LIST & GET from in-memory content Map.
+      const listRes = await runtime.fetch('/__mosetta_s3__/content/?prefix=pages/');
+      expect(listRes.status).toBe(200);
+      const listed = (await listRes.json()) as { Contents: { Key: string }[] };
+      expect(listed.Contents.map((c) => c.Key)).toContain('pages/home/page.json');
+
+      const pageRes = await runtime.fetch('/__mosetta_s3__/content/pages/home/page.json');
+      expect(pageRes.status).toBe(200);
+      expect(await pageRes.json()).toEqual({ live: 1, revisions: { 1: 'published' } });
+
+      // S3 media PUT writes into in-memory content Map and serves via GET /media/...
+      const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+      const putMedia = await runtime.fetch('/__mosetta_s3__/public-code/media/hero.png', {
+        method: 'PUT',
+        body: pngBytes,
+      });
+      expect(putMedia.status).toBe(200);
+      expect(Array.from(runtime.content.get('media/hero.png') ?? [])).toEqual([0x89, 0x50, 0x4e, 0x47]);
+
+      const getMedia = await runtime.fetch('/media/hero.png');
+      expect(getMedia.status).toBe(200);
+      expect(getMedia.headers.get('content-type')).toBe('image/png');
+      expect(Array.from(new Uint8Array(await getMedia.arrayBuffer()))).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    } finally {
+      await runtime.close();
+      mkdirSpy.mockRestore();
+    }
+  });
+
+  it('supports managed contentProfile defaulting stateDir to :memory: with 0 disk I/O', async () => {
+    const mkdirSpy = vi.spyOn(fs, 'mkdirSync');
+    const bootstrap = 'b'.repeat(96);
+    const runtime = await createMemoryDevRuntime({
+      files: {
+        'public/modules.json': '[]',
+        'private/modules.json': '[]',
+      },
+      content: {
+        'config.json': '{"namespace":"memtest"}',
+      },
+      contentProfile: {
+        root: 'a'.repeat(64),
+        bootstrap,
+        expiresAtMs: Date.now() + 60_000,
+      },
+    });
+    try {
+      expect(mkdirSpy).not.toHaveBeenCalled();
+
+      const login = await runtime.fetch(`/__mosetta__/dev/session?key=${bootstrap}`, { redirect: 'manual' });
+      expect(login.status).toBe(303);
+      const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? '';
+      expect(cookie).toBeTruthy();
+
+      const info = await runtime.fetch('/__mosetta__/project', {
+        headers: { cookie, origin: runtime.origin },
+      });
+      expect(info.status).toBe(200);
+      expect(mkdirSpy).not.toHaveBeenCalled();
+    } finally {
+      await runtime.close();
+      mkdirSpy.mockRestore();
+    }
+  });
+
+  it('executes a real server action inside NodeWorkerLoader backed by :memory: SQLite with 0 ports', async () => {
+    const moduleId = '_ns_memtest_t_server_n_counter_v_1_0_0';
+    const actionCode = `export default {
+      async fetch(request, env) {
+        const body = await request.json();
+        await env.DATABASE.migrate([
+          { name: '001_items', sql: 'CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT NOT NULL);' },
+        ]);
+        await env.DATABASE.query('INSERT INTO items (label) VALUES (?)', [body.label]);
+        const res = await env.DATABASE.query('SELECT id, label FROM items ORDER BY id', []);
+        return Response.json({ rows: res.rows, count: res.rows.length });
+      },
+    };`;
+    const integrity = `sha256-${crypto.createHash('sha256').update(actionCode, 'utf8').digest('base64')}`;
+
+    const mkdirSpy = vi.spyOn(fs, 'mkdirSync');
+    const runtime = await createMemoryDevRuntime({
+      files: {
+        'public/modules.json': '[]',
+        'private/modules.json': JSON.stringify([{ id: moduleId, dependencies: [], integrity }]),
+        [`private/modules/${moduleId}/${moduleId}.js`]: actionCode,
+      },
+      content: {
+        'config.json': '{"namespace":"memtest"}',
+      },
+    });
+    try {
+      expect(mkdirSpy).not.toHaveBeenCalled();
+
+      const first = await runtime.fetch(`/api/server-action/${moduleId}/add`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ label: 'alpha' }),
+      });
+      expect(first.status).toBe(200);
+      expect(await first.json()).toEqual({ rows: [[1, 'alpha']], count: 1 });
+
+      const second = await runtime.fetch(`/api/server-action/${moduleId}/add`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ label: 'beta' }),
+      });
+      expect(second.status).toBe(200);
+      expect(await second.json()).toEqual({
+        rows: [[1, 'alpha'], [2, 'beta']],
+        count: 2,
+      });
+    } finally {
+      await runtime.close();
+      mkdirSpy.mockRestore();
+    }
+  }, 30_000);
 });
