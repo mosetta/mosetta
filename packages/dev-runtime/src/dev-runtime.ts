@@ -16,11 +16,14 @@ import type {
 } from './devServer';
 import { NodeWorkerLoader } from './isolateLoader';
 import type { INodeWorkerLoaderOptions } from './isolateLoader';
-import type { IIntersectionLimits } from './limits';
+import { formatLimitDiagnostic } from './limits';
+import type { IIntersectionLimits, IntersectionLimitError } from './limits';
+import { createMemoryBuildStore } from './memoryBuildStore';
 
 export {
   DEFAULT_INTERSECTION_LIMITS,
   DISALLOWED_BARE_NODE_BUILTINS,
+  formatLimitDiagnostic,
   IntersectionLimitError,
   isAllowedBuiltinImport,
   isBlockedInternalUrl,
@@ -90,17 +93,23 @@ export async function createDevRuntime(options: ICreateDevRuntimeOptions): Promi
     }
   }
 
+  const effectiveLimits: Partial<IIntersectionLimits> = {
+    ...options.limits,
+    allowedFetchOrigins: [...expectedOrigins],
+  };
+  const handleLimitViolation = (error: IntersectionLimitError, isolateName: string): void => {
+    const diagnostic = formatLimitDiagnostic(error, isolateName);
+    options.buildStore?.report('runtime', diagnostic);
+    options.loaderOptions?.onLimitViolation?.(error, isolateName);
+    options.onLimitViolation?.(error, isolateName);
+    options.log?.(diagnostic);
+  };
+
   const ownsLoader = !options.loader;
   const loader = options.loader ?? new NodeWorkerLoader({
     ...options.loaderOptions,
-    limits: {
-      ...options.limits,
-      allowedFetchOrigins: [...expectedOrigins],
-    },
-    onLimitViolation: (error, isolateName) => {
-      options.loaderOptions?.onLimitViolation?.(error, isolateName);
-      options.log?.(`[limit:${error.code}] (${isolateName}) ${error.message}`);
-    },
+    limits: effectiveLimits,
+    onLimitViolation: handleLimitViolation,
   });
 
   try {
@@ -108,6 +117,8 @@ export async function createDevRuntime(options: ICreateDevRuntimeOptions): Promi
       ...options,
       origin,
       loader,
+      limits: effectiveLimits,
+      onLimitViolation: handleLimitViolation,
     });
     return {
       origin: runtime.origin,
@@ -147,23 +158,35 @@ export async function createMemoryDevRuntime(
     }
   }
 
+  const buildStore = options.buildStore ?? createMemoryBuildStore(options.files);
+  const effectiveLimits: Partial<IIntersectionLimits> = {
+    ...options.limits,
+    allowedFetchOrigins: [...expectedOrigins],
+  };
+  const handleLimitViolation = (error: IntersectionLimitError, isolateName: string): void => {
+    const diagnostic = formatLimitDiagnostic(error, isolateName);
+    buildStore.report('runtime', diagnostic);
+    options.loaderOptions?.onLimitViolation?.(error, isolateName);
+    options.onLimitViolation?.(error, isolateName);
+    options.log?.(diagnostic);
+  };
+
   const ownsLoader = !options.loader;
   const loader = options.loader ?? new NodeWorkerLoader({
-    maxWarmIsolates: options.maxWarmIsolates,
-    limits: {
-      ...options.limits,
-      allowedFetchOrigins: [...expectedOrigins],
-    },
-    onLimitViolation: (error, isolateName) => {
-      options.log?.(`[limit:${error.code}] (${isolateName}) ${error.message}`);
-    },
+    ...options.loaderOptions,
+    maxWarmIsolates: options.maxWarmIsolates ?? options.loaderOptions?.maxWarmIsolates,
+    limits: effectiveLimits,
+    onLimitViolation: handleLimitViolation,
   });
 
   try {
     const runtime = await createNodeMemoryDevRuntime({
       ...options,
+      buildStore,
       origin,
       loader,
+      limits: effectiveLimits,
+      onLimitViolation: handleLimitViolation,
     });
     return {
       origin: runtime.origin,
@@ -222,6 +245,13 @@ export async function startDevServer(options: IStartDevServerOptions): Promise<I
     }
   }
 
+  const handleLimitViolation = (error: IntersectionLimitError, isolateName: string): void => {
+    const diagnostic = formatLimitDiagnostic(error, isolateName);
+    options.buildStore?.report('runtime', diagnostic);
+    options.loaderOptions?.onLimitViolation?.(error, isolateName);
+    options.log?.(diagnostic);
+  };
+
   const ownsLoader = !options.loader;
   const loader = options.loader ?? new NodeWorkerLoader({
     ...options.loaderOptions,
@@ -229,10 +259,7 @@ export async function startDevServer(options: IStartDevServerOptions): Promise<I
       ...options.limits,
       allowedFetchOrigins: [...expectedOrigins],
     },
-    onLimitViolation: (error, isolateName) => {
-      options.loaderOptions?.onLimitViolation?.(error, isolateName);
-      options.log?.(`[limit:${error.code}] (${isolateName}) ${error.message}`);
-    },
+    onLimitViolation: handleLimitViolation,
   });
 
   try {

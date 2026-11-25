@@ -9,8 +9,10 @@ import {
   createMemoryFetcher,
   createNodeDevRuntime,
   createPrefixedMemoryFetcher,
+  IntersectionLimitError,
   toMemoryFileMap,
 } from '../../dev-runtime/src/dev-runtime';
+import { devContentFailure } from '../../dev-runtime/src/devContent';
 import { createDevSecrets, devSecretOf } from '../../dev-runtime/src/devSecrets';
 import { createDiskFetcher } from '../../dev-runtime/src/diskFetcher';
 import { NodeProjectDatabase, openNodeSqlStorage } from '../../dev-runtime/src/nodeSqlStorage';
@@ -643,6 +645,171 @@ describe('createMemoryBuildStore', () => {
       await runtime.close();
     }
   });
+
+  it('reports runtime limit errors into status().build with build precedence and auto-clears on publish()', () => {
+    const store = createMemoryBuildStore({ 'public/a.js': 'export const a = 1;' });
+    const events: string[] = [];
+    const unsubscribe = store.subscribe((ev) => events.push(ev));
+
+    expect(store.status()).toEqual({
+      ok: true,
+      build: null,
+      typescript: null,
+      runtime: null,
+      stamp: '',
+    });
+
+    // Runtime error falls back into `build` so the dev overlay shows it immediately.
+    store.report('runtime', 'CF ∩ VPS runtime limit violation [DISALLOWED_PROCESS_ENV]');
+    expect(store.status().ok).toBe(false);
+    expect(store.status().runtime).toBe('CF ∩ VPS runtime limit violation [DISALLOWED_PROCESS_ENV]');
+    expect(store.status().build).toBe('CF ∩ VPS runtime limit violation [DISALLOWED_PROCESS_ENV]');
+    const runtimeStamp = store.status().stamp;
+    expect(runtimeStamp).toMatch(/^[a-f0-9]{12}$/);
+
+    // Explicit build error takes precedence over runtime error in `status().build`.
+    store.report('build', 'syntax error in app.ts');
+    expect(store.status().ok).toBe(false);
+    expect(store.status().build).toBe('syntax error in app.ts');
+    expect(store.status().runtime).toBe('CF ∩ VPS runtime limit violation [DISALLOWED_PROCESS_ENV]');
+    expect(store.status().stamp).not.toBe(runtimeStamp);
+
+    // Clearing build error while runtime error remains restores runtime error in `status().build`.
+    store.report('build', null);
+    expect(store.status().ok).toBe(false);
+    expect(store.status().build).toBe('CF ∩ VPS runtime limit violation [DISALLOWED_PROCESS_ENV]');
+    expect(store.status().runtime).toBe('CF ∩ VPS runtime limit violation [DISALLOWED_PROCESS_ENV]');
+
+    // Publishing a new build automatically clears runtime errors and notifies SSE listeners.
+    const statusCountBeforePublish = events.filter((e) => e === 'status').length;
+    store.publish({ 'public/a.js': 'export const a = 2;' });
+    expect(store.status()).toEqual({
+      ok: true,
+      build: null,
+      typescript: null,
+      runtime: null,
+      stamp: '',
+    });
+    expect(events.filter((e) => e === 'status').length).toBe(statusCountBeforePublish + 1);
+    unsubscribe();
+  });
+
+  it('pushes CF ∩ VPS limit diagnostics into /__mosetta_dev__/status.json and supports in-RAM localOutbound loopback', async () => {
+    // Verify devContentFailure formats IntersectionLimitError directly with x-mosetta-limit-code.
+    const directRes = devContentFailure(new IntersectionLimitError('WALL_TIMEOUT', 'timed out'));
+    expect(directRes.status).toBe(504);
+    expect(directRes.headers.get('x-mosetta-limit-code')).toBe('WALL_TIMEOUT');
+    expect(directRes.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(directRes.headers.get('cache-control')).toBe('no-store');
+    const directBody = await directRes.text();
+    expect(directBody).toContain('CF ∩ VPS runtime limit violation [WALL_TIMEOUT]');
+    expect(directBody).toContain('How to fix:');
+
+    const targetId = '_ns_memtest_t_server_n_callee_v_1_0_0';
+    const targetCode = `export default {
+      async fetch(request) {
+        const body = await request.json();
+        return Response.json({ echoed: body.msg, from: 'in-ram-callee' });
+      },
+    };`;
+    const targetIntegrity = `sha256-${crypto.createHash('sha256').update(targetCode, 'utf8').digest('base64')}`;
+
+    const callerId = '_ns_memtest_t_server_n_caller_v_1_0_0';
+    const callerCode = `export default {
+      async fetch(request) {
+        const url = new URL(request.url);
+        if (url.pathname.endsWith('/env')) {
+          return new Response(String(process.env.SECRET_API_KEY));
+        }
+        if (url.pathname.endsWith('/ssrf')) {
+          const res = await fetch('http://169.254.169.254/latest/meta-data');
+          return new Response(await res.text());
+        }
+        const loopbackRes = await fetch(url.origin + '/api/server-action/${targetId}/echo', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ msg: 'hello-loopback' }),
+        });
+        return Response.json({ status: loopbackRes.status, data: await loopbackRes.json() });
+      },
+    };`;
+    const callerIntegrity = `sha256-${crypto.createHash('sha256').update(callerCode, 'utf8').digest('base64')}`;
+
+    const logged: string[] = [];
+    const runtime = await createMemoryDevRuntime({
+      files: {
+        'public/modules.json': '[]',
+        'private/modules.json': JSON.stringify([
+          { id: targetId, dependencies: [], integrity: targetIntegrity },
+          { id: callerId, dependencies: [], integrity: callerIntegrity },
+        ]),
+        [`private/modules/${targetId}/${targetId}.js`]: targetCode,
+        [`private/modules/${callerId}/${callerId}.js`]: callerCode,
+      },
+      content: {
+        'config.json': '{"namespace":"memtest"}',
+      },
+      log: (line) => logged.push(line),
+    });
+
+    try {
+      // 1. P1.3: in-RAM globalOutbound routes same-origin fetch() directly into state.localFetch (0 TCP ports).
+      const loopbackRes = await runtime.fetch(`/api/server-action/${callerId}/call`, { method: 'POST' });
+      expect(loopbackRes.status).toBe(200);
+      expect(await loopbackRes.json()).toEqual({
+        status: 200,
+        data: { echoed: 'hello-loopback', from: 'in-ram-callee' },
+      });
+
+      // 2. P1.2: DISALLOWED_PROCESS_ENV pushes actionable diagnostic into /__mosetta_dev__/status.json.
+      await runtime.fetch(`/api/server-action/${callerId}/env`, { method: 'POST' });
+      const statusRes = await runtime.fetch('/__mosetta_dev__/status.json');
+      expect(statusRes.status).toBe(200);
+      const statusJson = (await statusRes.json()) as {
+        ok: boolean;
+        build: string | null;
+        runtime: string | null;
+        stamp: string;
+      };
+      expect(statusJson.ok).toBe(false);
+      expect(statusJson.runtime).toContain('CF ∩ VPS runtime limit violation [DISALLOWED_PROCESS_ENV]');
+      expect(statusJson.runtime).toContain('How to fix:');
+      expect(statusJson.runtime).toContain('SECRETS_TOKEN');
+      expect(statusJson.build).toBe(statusJson.runtime);
+      expect(logged.some((line) => line.includes('[DISALLOWED_PROCESS_ENV]'))).toBe(true);
+
+      // Publishing clears the runtime overlay error.
+      runtime.buildStore.publish({
+        'public/modules.json': '[]',
+        'private/modules.json': JSON.stringify([
+          { id: targetId, dependencies: [], integrity: targetIntegrity },
+          { id: callerId, dependencies: [], integrity: callerIntegrity },
+        ]),
+        [`private/modules/${targetId}/${targetId}.js`]: targetCode,
+        [`private/modules/${callerId}/${callerId}.js`]: callerCode,
+      });
+      const cleared = (await (await runtime.fetch('/__mosetta_dev__/status.json')).json()) as {
+        ok: boolean;
+        build: string | null;
+        runtime: string | null;
+      };
+      expect(cleared.ok).toBe(true);
+      expect(cleared.build).toBeNull();
+      expect(cleared.runtime).toBeNull();
+
+      // 3. P1.3 SSRF guard inside localOutbound rejects cloud metadata fetch & reports BLOCKED_INTERNAL_FETCH.
+      await runtime.fetch(`/api/server-action/${callerId}/ssrf`, { method: 'POST' });
+      const ssrfStatus = (await (await runtime.fetch('/__mosetta_dev__/status.json')).json()) as {
+        ok: boolean;
+        runtime: string | null;
+      };
+      expect(ssrfStatus.ok).toBe(false);
+      expect(ssrfStatus.runtime).toContain('CF ∩ VPS runtime limit violation [BLOCKED_INTERNAL_FETCH]');
+      expect(ssrfStatus.runtime).toContain('169.254.169.254');
+    } finally {
+      await runtime.close();
+    }
+  }, 30_000);
 });
 
 describe('virtual locked /workbench, login guide, and devTools tile creator', () => {

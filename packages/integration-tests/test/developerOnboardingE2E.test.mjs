@@ -12,6 +12,7 @@ import {
   publishTargetOf,
 } from '../../cli/src/login.mjs';
 import { contentPull, contentPush } from '../../cli/src/contentSync.mjs';
+import { parseSiteArgs, siteCommand, siteSummaryLines } from '../../cli/src/site.mjs';
 import { createMemoryDevRuntime } from '../../dev-runtime/src/dev-runtime.ts';
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import { buildInMemory } from './harness/memoryApp.mjs';
@@ -358,6 +359,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
         const indexHtml = await indexRes.text();
         expect(indexHtml).toContain('blog-demo Blog');
         expect(indexHtml).toContain('data-mosetta-node="blog-posts"');
+        expect(indexHtml).toContain('Hello, World');
         expect(indexHtml).toContain('"ssrRendered":true');
 
         const detailRes = await runtime.fetch('/post/hello-world');
@@ -365,6 +367,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
         const detailHtml = await detailRes.text();
         expect(detailHtml).toContain('/post/hello-world');
         expect(detailHtml).toContain('blog-demo Blog');
+        expect(detailHtml).toContain('Hello, World');
         expect(detailHtml).toContain('"ssrRendered":true');
 
         const postListSrv = '_ns_blog-demo_t_server_n_postList_v_0_0_1';
@@ -507,6 +510,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
         cabinet: DEFAULT_CLOUD_CABINET,
         api: DEFAULT_CLOUD_API,
         site: 'acme-prod',
+        target: 'palettes/acme-prod',
       },
     });
 
@@ -515,6 +519,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
       cabinet: DEFAULT_CLOUD_CABINET,
       api: DEFAULT_CLOUD_API,
       site: 'acme-prod',
+      target: 'palettes/acme-prod',
     });
 
     // Already linked: does not overwrite unless --site is explicitly provided
@@ -739,5 +744,258 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
       'pages/about',
     ]);
     expect(JSON.parse(fs.readFileSync(path.join(pullDir, 'pages/home/versions/1.json'), 'utf8')).pattern).toBe('/');
+  });
+
+  it('creates and lists sites via Cabinet server-action API and handles login zero-sites flow', async () => {
+    const dir = makeTempDir('mosetta-onboarding-site-');
+    fs.writeFileSync(path.join(dir, 'mosetta.json'), JSON.stringify({
+      type: 'library',
+      brand: 'acme-blog',
+    }, null, 2));
+
+    expect(parseSiteArgs(['site', 'create', 'my-blog', '--cabinet', 'https://platform.mosetta.dev', '--target', 'stage', '--no-link'])).toEqual({
+      sub: 'create',
+      name: 'my-blog',
+      cabinet: 'https://platform.mosetta.dev',
+      api: undefined,
+      target: 'stage',
+      link: false,
+    });
+    expect(parseSiteArgs(['site', 'list', '--root', dir, '--api', 'https://api.mosetta.dev'])).toEqual({
+      sub: 'list',
+      name: null,
+      cabinet: undefined,
+      api: 'https://api.mosetta.dev',
+      target: 'default',
+      link: true,
+    });
+
+    const projectsModuleId = '_ns_cabinet_t_server_n_projects_v_0_0_1';
+    const createdSites = [];
+    const takenSubdomains = new Set(['taken-site']);
+
+    const cabinetFetch = async (input, init) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      const auth = req.headers.get('authorization');
+
+      if (auth === 'Bearer expired-token') {
+        return new Response(JSON.stringify({ error: 'unauthorized' }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      expect(auth).toBe('Bearer valid-token');
+
+      if (url.pathname === '/api/server-action/' && req.method === 'GET') {
+        return Response.json({
+          modules: [
+            { module: '_ns_cabinet_t_server_n_other_v_0_0_1', actions: ['ping'] },
+            { module: projectsModuleId, actions: [{ name: 'myAccount' }, { name: 'createSite' }, { name: 'removeSite' }] },
+          ],
+        });
+      }
+
+      if (url.pathname === `/api/server-action/${encodeURIComponent(projectsModuleId)}/createSite` && req.method === 'POST') {
+        expect(req.headers.get('origin')).toBe(DEFAULT_CLOUD_CABINET);
+        const body = await req.json();
+        expect(body.requestId).toMatch(/^[0-9a-f-]{36}$/i);
+        if (takenSubdomains.has(body.subdomain)) {
+          return Response.json({
+            ok: false,
+            code: 'SUBDOMAIN_TAKEN',
+            message: `Subdomain "${body.subdomain}" is already in use.`,
+          });
+        }
+        takenSubdomains.add(body.subdomain);
+        const record = {
+          id: `site-${createdSites.length + 1}`,
+          subdomain: body.subdomain,
+          host: `${body.subdomain}.mosetta.site`,
+          status: 'active',
+        };
+        createdSites.push(record);
+        return Response.json({ ok: true, ...record });
+      }
+
+      if (url.pathname === `/api/server-action/${encodeURIComponent(projectsModuleId)}/myAccount` && req.method === 'POST') {
+        expect(req.headers.get('origin')).toBe(DEFAULT_CLOUD_CABINET);
+        return Response.json({
+          ok: true,
+          account: {
+            id: 'acct-1',
+            login: 'dev@acme.test',
+            owned: createdSites.length,
+            limit: 5,
+            projects: createdSites,
+          },
+        });
+      }
+
+      return new Response('not found', { status: 404 });
+    };
+
+    // 1. Invalid subdomain fails validation before network
+    await expect(siteCommand(dir, {
+      sub: 'create',
+      name: '-Invalid_Name',
+      token: 'valid-token',
+      fetchImpl: () => {
+        throw new Error('must not hit network for invalid subdomain');
+      },
+    })).rejects.toThrow(/invalid site name/i);
+
+    await expect(siteCommand(dir, {
+      sub: 'create',
+      name: 'a',
+      token: 'valid-token',
+      fetchImpl: () => {
+        throw new Error('must not hit network for 1-char subdomain');
+      },
+    })).rejects.toThrow(/invalid site name/i);
+
+    // 2. SUBDOMAIN_TAKEN error propagates code & message
+    await expect(siteCommand(dir, {
+      sub: 'create',
+      name: 'taken-site',
+      token: 'valid-token',
+      fetchImpl: cabinetFetch,
+    })).rejects.toMatchObject({
+      code: 'SUBDOMAIN_TAKEN',
+      message: expect.stringContaining('SUBDOMAIN_TAKEN'),
+    });
+
+    // 3. 401 surfaces clear re-login instruction
+    await expect(siteCommand(dir, {
+      sub: 'create',
+      name: 'fresh-site',
+      token: 'expired-token',
+      fetchImpl: cabinetFetch,
+    })).rejects.toThrow(/mosetta login/);
+
+    // 4. Successful site create writes publish.default with target: 'palettes/<name>'
+    const created = await siteCommand(dir, {
+      sub: 'create',
+      name: 'my-first-site',
+      token: 'valid-token',
+      fetchImpl: cabinetFetch,
+    });
+    expect(created).toMatchObject({
+      sub: 'create',
+      cabinet: DEFAULT_CLOUD_CABINET,
+      api: DEFAULT_CLOUD_API,
+      target: 'default',
+      site: {
+        id: 'site-1',
+        subdomain: 'my-first-site',
+        namespace: 'my-first-site',
+      },
+      linked: {
+        linked: true,
+        target: 'default',
+        site: 'my-first-site',
+      },
+    });
+
+    const manifestAfterCreate = JSON.parse(fs.readFileSync(path.join(dir, 'mosetta.json'), 'utf8'));
+    expect(manifestAfterCreate.publish.default).toEqual({
+      cabinet: DEFAULT_CLOUD_CABINET,
+      api: DEFAULT_CLOUD_API,
+      site: 'my-first-site',
+      target: 'palettes/my-first-site',
+    });
+
+    const createSummary = siteSummaryLines(created).join('\n');
+    expect(createSummary).toContain('my-first-site');
+    expect(createSummary).toContain('palettes/my-first-site');
+    expect(createSummary).toContain('mosetta build && mosetta push --draft');
+
+    // 5. site list queries myAccount and formats sites + quota
+    const listed = await siteCommand(dir, {
+      sub: 'list',
+      token: 'valid-token',
+      fetchImpl: cabinetFetch,
+    });
+    expect(listed).toMatchObject({
+      sub: 'list',
+      cabinet: DEFAULT_CLOUD_CABINET,
+      account: {
+        login: 'dev@acme.test',
+        owned: 1,
+        limit: 5,
+      },
+    });
+    const listSummary = siteSummaryLines(listed).join('\n');
+    expect(listSummary).toContain('1/5');
+    expect(listSummary).toContain('my-first-site');
+
+    // 6. linkPublishTarget zero-sites flow: non-interactive logs hint & returns no-sites
+    const zeroDir = makeTempDir('mosetta-onboarding-zero-');
+    fs.writeFileSync(path.join(zeroDir, 'mosetta.json'), JSON.stringify({
+      type: 'library',
+      brand: 'brand-site',
+    }, null, 2));
+
+    const combinedFetch = async (input, init) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      if (url.origin === DEFAULT_CLOUD_API && url.pathname === '/mcp') {
+        const body = await req.json();
+        expect(body.params.name).toBe('list_sites');
+        return mcpJsonResponse(body.id, []);
+      }
+      return cabinetFetch(input, init);
+    };
+
+    const logs = [];
+    const nonInteractive = await linkPublishTarget({
+      root: zeroDir,
+      cabinet: DEFAULT_CLOUD_CABINET,
+      api: DEFAULT_CLOUD_API,
+      token: 'valid-token',
+      fetchImpl: combinedFetch,
+      stdin: { isTTY: false },
+      log: (line) => logs.push(line),
+    });
+    expect(nonInteractive).toEqual({ linked: false, reason: 'no-sites' });
+    expect(logs.join('\n')).toContain('mosetta site create');
+
+    // 7. linkPublishTarget zero-sites flow: interactive promptCreate creates site & links publish.default
+    let seenDefaultName = null;
+    const interactive = await linkPublishTarget({
+      root: zeroDir,
+      cabinet: DEFAULT_CLOUD_CABINET,
+      api: DEFAULT_CLOUD_API,
+      token: 'valid-token',
+      fetchImpl: combinedFetch,
+      promptCreate: async ({ defaultName }) => {
+        seenDefaultName = defaultName;
+        return defaultName;
+      },
+    });
+    expect(seenDefaultName).toBe('brand-site');
+    expect(interactive).toMatchObject({
+      linked: true,
+      target: 'default',
+      site: 'brand-site',
+      entry: {
+        cabinet: DEFAULT_CLOUD_CABINET,
+        api: DEFAULT_CLOUD_API,
+        site: 'brand-site',
+        target: 'palettes/brand-site',
+      },
+      created: {
+        subdomain: 'brand-site',
+        namespace: 'brand-site',
+      },
+    });
+
+    const zeroManifest = JSON.parse(fs.readFileSync(path.join(zeroDir, 'mosetta.json'), 'utf8'));
+    expect(zeroManifest.publish.default).toEqual({
+      cabinet: DEFAULT_CLOUD_CABINET,
+      api: DEFAULT_CLOUD_API,
+      site: 'brand-site',
+      target: 'palettes/brand-site',
+    });
   });
 });

@@ -26,7 +26,7 @@ import { grantThrough } from '@mosetta/server/storeCapability';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import { createStoreCapability } from '@mosetta/server/storeGrant';
 import type { IHostStoreGrant } from '@mosetta/server/storeGrant';
-import type { IRenderEnv, IWorkerLoader } from '@mosetta/server/types';
+import type { IRenderEnv, IWorkerCode, IWorkerLoader } from '@mosetta/server/types';
 import { connectorsFromSingleOrigin, parseStoreConnectors, verifyPresigned, verifyRequest } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import {
@@ -57,6 +57,12 @@ import { createDevStoreReadFactory, devPreviewReadsThrough, devStoreReadsThrough
 import { createDiskFetcher } from './diskFetcher';
 import type { IFetcher } from './diskFetcher';
 import { NodeWorkerLoader } from './isolateLoader';
+import type { INodeWorkerLoaderOptions } from './isolateLoader';
+import {
+  IntersectionLimitError,
+  isBlockedInternalUrl,
+  resolveIntersectionLimits,
+} from './limits';
 import type { IIntersectionLimits } from './limits';
 import { createMemoryBuildStore } from './memoryBuildStore';
 import type { IMemoryBuildStore } from './memoryBuildStore';
@@ -155,6 +161,8 @@ export interface IDevRuntimeOptions {
   readonly providersJson?: string;
   readonly contentProfile?: IDevContentProfileConfig | null;
   readonly loader?: IWorkerLoader;
+  readonly limits?: Partial<IIntersectionLimits>;
+  readonly onLimitViolation?: (error: IntersectionLimitError, isolateName: string) => void;
   readonly log?: (line: string) => void;
 }
 
@@ -174,7 +182,9 @@ export interface IMemoryDevRuntimeOptions {
   readonly providersJson?: string;
   readonly contentProfile?: (Omit<IDevContentProfileConfig, 'stateDir'> & { readonly stateDir?: string }) | null;
   readonly loader?: IWorkerLoader;
+  readonly loaderOptions?: Omit<INodeWorkerLoaderOptions, 'limits'>;
   readonly limits?: Partial<IIntersectionLimits>;
+  readonly onLimitViolation?: (error: IntersectionLimitError, isolateName: string) => void;
   readonly maxWarmIsolates?: number;
   readonly log?: (line: string) => void;
 }
@@ -942,21 +952,29 @@ function sseReload(env: IDevEnv, signal?: AbortSignal): Response {
   });
 }
 
-function createLocalFetch(env: IDevEnv, state: IDevRuntimeState): typeof fetch {
+function createLocalFetch(
+  env: IDevEnv,
+  state: IDevRuntimeState,
+  extraOrigins: readonly string[] = [],
+): typeof fetch {
   const real = fetch.bind(globalThis);
-  let ownOrigin: string | null = null;
-  if (env.DEFAULT_PROVIDER_ORIGIN) {
+  const ownOrigins = new Set<string>();
+  const addOrigin = (raw: string | undefined): void => {
+    if (!raw) return;
     try {
-      ownOrigin = new URL(env.DEFAULT_PROVIDER_ORIGIN).origin;
+      ownOrigins.add(new URL(raw).origin);
     } catch {
-      ownOrigin = null;
+      // Ignore malformed origin.
     }
-  }
+  };
+  addOrigin(env.DEFAULT_PROVIDER_ORIGIN);
+  for (const candidate of extraOrigins) addOrigin(candidate);
+
   return async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? (init ? new Request(input, init) : input) : new Request(input, init);
-    if (!env.FILES || !ownOrigin) return real(request);
+    if (!env.FILES || ownOrigins.size === 0) return real(request);
     const requestUrl = new URL(request.url);
-    if (requestUrl.origin !== ownOrigin) return real(request);
+    if (!ownOrigins.has(requestUrl.origin)) return real(request);
     const reqPath = devPathOf(requestUrl);
     if (reqPath === null) return new Response('bad request path', { status: 400 });
     if (rawContentWrite(request, reqPath)) return new Response('Use the private typed callback', { status: 403 });
@@ -994,7 +1012,7 @@ function createLocalFetch(env: IDevEnv, state: IDevRuntimeState): typeof fetch {
   };
 }
 
-function stateFor(env: IDevEnv): IDevRuntimeState {
+function stateFor(env: IDevEnv, extraOrigins: readonly string[] = []): IDevRuntimeState {
   let state = runtimeStates.get(env);
   if (!state) {
     state = {
@@ -1002,7 +1020,7 @@ function stateFor(env: IDevEnv): IDevRuntimeState {
       registry: null,
       localFetch: fetch.bind(globalThis),
     };
-    state.localFetch = createLocalFetch(env, state);
+    state.localFetch = createLocalFetch(env, state, extraOrigins);
     runtimeStates.set(env, state);
   }
   return state;
@@ -1338,6 +1356,9 @@ interface IInternalDevRuntimeOptions {
   readonly contentProfile?: IDevContentProfileConfig | null;
   readonly loader?: IWorkerLoader;
   readonly ownsLoader?: boolean;
+  readonly localOutbound?: boolean;
+  readonly limits?: Partial<IIntersectionLimits>;
+  readonly onLimitViolation?: (error: IntersectionLimitError, isolateName: string) => void;
   readonly databaseDir: string;
   readonly fetchers: IDevRuntimeFetchers;
   readonly buildStore?: IMemoryBuildStore;
@@ -1359,7 +1380,71 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
   }
 
   const ownsLoader = options.ownsLoader ?? !options.loader;
-  const loader = options.loader ?? new NodeWorkerLoader({ limits: { enforceSsrf: false } });
+  const loader = options.loader ?? new NodeWorkerLoader({
+    limits: {
+      enforceSsrf: false,
+      ...options.limits,
+    },
+    onLimitViolation: options.onLimitViolation,
+  });
+
+  const localOrigins = new Set<string>([origin]);
+  try {
+    localOrigins.add(new URL(providerOrigin).origin);
+  } catch {
+    // Ignore malformed providerOrigin.
+  }
+
+  let stateRef: IDevRuntimeState | null = null;
+  const resolvedLimits = resolveIntersectionLimits(options.limits);
+  const allowedOriginsSet = new Set<string>(resolvedLimits.allowedFetchOrigins);
+  const realFetch = fetch.bind(globalThis);
+
+  const makeLocalOutbound = (isolateName: string) => ({
+    async fetch(req: Request): Promise<Response> {
+      let reqOrigin: string | null = null;
+      try {
+        reqOrigin = new URL(req.url).origin;
+      } catch {
+        reqOrigin = null;
+      }
+      if (reqOrigin && localOrigins.has(reqOrigin)) {
+        return stateRef!.localFetch(req);
+      }
+      if (resolvedLimits.enforceSsrf && isBlockedInternalUrl(req.url, allowedOriginsSet)) {
+        const err = new IntersectionLimitError(
+          'BLOCKED_INTERNAL_FETCH',
+          `Blocked internal network fetch (SSRF guard, CF ∩ VPS intersection): ${req.url}`,
+          { url: req.url },
+        );
+        options.onLimitViolation?.(err, isolateName);
+        throw err;
+      }
+      return realFetch(req);
+    },
+  });
+
+  const attachLocalOutbound = (code: IWorkerCode, isolateName: string): IWorkerCode => (
+    code.globalOutbound == null
+      ? { ...code, globalOutbound: makeLocalOutbound(isolateName) }
+      : code
+  );
+
+  const effectiveLoader: IWorkerLoader = options.localOutbound
+    ? {
+      get(name, factory) {
+        return loader.get(name, async () => attachLocalOutbound(await factory(), name));
+      },
+      ...(loader.load
+        ? {
+          load(code) {
+            return loader.load!(attachLocalOutbound(code, 'once'));
+          },
+        }
+        : {}),
+    }
+    : loader;
+
   const shutdownController = new AbortController();
 
   let projectDatabase: NodeProjectDatabase | null = null;
@@ -1373,7 +1458,7 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
     const baseEnv: IDevEnv = {
       DEFAULT_PROVIDER_ORIGIN: providerOrigin,
       PROVIDERS: options.providersJson,
-      LOADER: loader,
+      LOADER: effectiveLoader,
       FILES: files,
       ...(options.buildStore ? { BUILD_STORE: options.buildStore } : {}),
       PAGES: pages,
@@ -1405,7 +1490,8 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
     }
 
     const env: IDevEnv = devContentProject ? { ...baseEnv, DEV_CONTENT_PROJECT: devContentProject } : baseEnv;
-    const state = stateFor(env);
+    const state = stateFor(env, [origin, providerOrigin]);
+    stateRef = state;
     state.dispatch = (req) => serveDev(req, env, state.ctx, undefined, state.shutdownSignal).catch(devContentFailure);
     const db = projectDatabase;
 
@@ -1467,12 +1553,10 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
   }
 }
 
-/**
- * Creates a completely portless pure-JS Node dev runtime (`Request -> Response`, zero bound TCP
- * ports). Uses `node:sqlite`, `diskFetcher`, and `IWorkerLoader` (defaulting to an owned
- * `NodeWorkerLoader` with `enforceSsrf: false` that is disposed on `close()`).
- */
-export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise<IDevRuntimeHandle> {
+function createNodeDevRuntimeWithOutbound(
+  options: IDevRuntimeOptions,
+  localOutbound: boolean,
+): Promise<IDevRuntimeHandle> {
   const contentBase = options.contentRoot ?? options.appRoot;
   const databaseDir = options.databaseDir ?? path.join(options.appRoot, '.mosetta', 'database');
   if (!options.buildStore && !options.staticDir) {
@@ -1489,6 +1573,9 @@ export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise
     appRoot: options.appRoot,
     contentProfile: options.contentProfile,
     loader: options.loader,
+    localOutbound,
+    limits: options.limits,
+    onLimitViolation: options.onLimitViolation,
     databaseDir,
     buildStore: options.buildStore,
     log: options.log,
@@ -1501,6 +1588,15 @@ export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise
       secrets: createDiskFetcher(path.join(options.appRoot, '.mosetta'), { writable: false }),
     },
   });
+}
+
+/**
+ * Creates a completely portless pure-JS Node dev runtime (`Request -> Response`, zero bound TCP
+ * ports). Uses `node:sqlite`, `diskFetcher`, and `IWorkerLoader` (defaulting to an owned
+ * `NodeWorkerLoader` with `enforceSsrf: false` that is disposed on `close()`).
+ */
+export async function createNodeDevRuntime(options: IDevRuntimeOptions): Promise<IDevRuntimeHandle> {
+  return createNodeDevRuntimeWithOutbound(options, true);
 }
 
 /**
@@ -1522,11 +1618,13 @@ export async function createMemoryDevRuntime(
 
   const ownsLoader = !options.loader;
   const loader = options.loader ?? new NodeWorkerLoader({
-    maxWarmIsolates: options.maxWarmIsolates,
+    ...options.loaderOptions,
+    maxWarmIsolates: options.maxWarmIsolates ?? options.loaderOptions?.maxWarmIsolates,
     limits: {
       enforceSsrf: false,
       ...options.limits,
     },
+    onLimitViolation: options.onLimitViolation ?? options.loaderOptions?.onLimitViolation,
   });
 
   const handle = await createDevRuntimeCore({
@@ -1537,6 +1635,9 @@ export async function createMemoryDevRuntime(
     contentProfile,
     loader,
     ownsLoader,
+    localOutbound: true,
+    limits: options.limits,
+    onLimitViolation: options.onLimitViolation ?? options.loaderOptions?.onLimitViolation,
     databaseDir: ':memory:',
     buildStore,
     log: options.log,
@@ -1632,7 +1733,7 @@ export async function startNodeDevServer(options: IDevServerOptions): Promise<ID
     boundPort = address.port;
     const origin = `http://${host}:${boundPort}`;
 
-    runtime = await createNodeDevRuntime({
+    runtime = await createNodeDevRuntimeWithOutbound({
       origin,
       providerOrigin: options.providerOrigin,
       staticDir: options.staticDir,
@@ -1643,7 +1744,7 @@ export async function startNodeDevServer(options: IDevServerOptions): Promise<ID
       contentProfile: options.contentProfile,
       loader: options.loader,
       log: options.log,
-    });
+    }, false);
     resolveRuntime(runtime);
 
     let closePromise: Promise<void> | null = null;

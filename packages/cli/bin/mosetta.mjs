@@ -12,6 +12,7 @@ import { forget, linkPublishTarget, login, publishTargetOf, tokenFor } from '../
 import { apiOfCabinet, bridgeMcp } from '../src/mcp.mjs';
 import { push } from '../src/push.mjs';
 import { secretArgsOf, secretCommand, secretLinesOf } from '../src/secrets.mjs';
+import { parseSiteArgs, siteCommand, siteSummaryLines } from '../src/site.mjs';
 import { runTypecheck } from '../src/typecheck.mjs';
 import { NodeFileSystem } from '../src/host/nodeFileSystem.mjs';
 import { frameworkFileOf } from '../src/scanner.mjs';
@@ -215,6 +216,17 @@ switch (cmd) {
     await bridgeMcp({ api, token: async () => (await tokenFor(cabinet, { destination: api }))?.token ?? null, signIn: `mosetta login --cabinet ${cabinet}` });
     break;
   }
+  case 'site': {
+    try {
+      const parsed = parseSiteArgs(args);
+      const result = await siteCommand(root, parsed);
+      for (const line of siteSummaryLines(result)) sectionLog('site')(line);
+    } catch (e) {
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
+    break;
+  }
   case 'secret': {
     // a site's secrets and settings from here, as its Secrets tab sets them: the value from standard
     // input (`< file`), never an argument; who sets is the token `mosetta login` kept — the site's
@@ -261,6 +273,8 @@ switch (cmd) {
       '      Sign in (defaults to Mosetta Cloud) and link mosetta.json.',
       '  logout [--cabinet <origin> | --target <name>]',
       '      Remove the saved local CLI credential.',
+      '  site <create <name>|list> [--cabinet <origin>] [--target <name>] [--no-link]',
+      '      Create or list sites on your Mosetta installation.',
       '  deploy [--registry <file> | --target <name>] [--content|--force-content|--content-only] [--dry-run]',
       '      Deploy directly to S3-compatible stores.',
       '  mcp [--cabinet <origin> | --target <name>] [--api <origin>]',

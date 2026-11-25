@@ -12,6 +12,7 @@ import { spawn } from 'node:child_process';
 import { credentialPath, forgetCredential, withCredentialLock, writeCredential } from './oauthCredentials.mjs';
 import { currentToken, deviceLogin, discover, originOf } from './oauthClient.mjs';
 import { answersOf } from './mcp.mjs';
+import { createSiteOnCabinet, isValidSiteName } from './site.mjs';
 
 export const DEFAULT_CLOUD_CABINET = 'https://platform.mosetta.org';
 export const DEFAULT_CLOUD_API = 'https://api.mosetta.org';
@@ -121,7 +122,20 @@ export async function callMcpTool({ api, token, name, args = {}, fetchImpl = fet
   return payload;
 }
 
-async function promptSiteFromTty(sites, { stdin, stdout }) {
+async function promptCreateSiteFromTty({ defaultName = '', stdin, stdout }) {
+  const rl = readline.createInterface({ input: stdin, output: stdout });
+  try {
+    const hint = defaultName ? ` [${defaultName}]` : '';
+    const raw = (await rl.question(`No sites found yet. Enter a new site name${hint} (or "skip"): `)).trim();
+    if (raw.toLowerCase() === 'skip') return null;
+    if (!raw) return defaultName || null;
+    return raw;
+  } finally {
+    rl.close();
+  }
+}
+
+async function promptSiteFromTty(sites, { defaultName = '', stdin, stdout }) {
   const rl = readline.createInterface({ input: stdin, output: stdout });
   try {
     stdout.write('Select a site to link in mosetta.json:\n');
@@ -129,9 +143,18 @@ async function promptSiteFromTty(sites, { stdin, stdout }) {
       const addr = entry.address ? ` (${entry.address})` : '';
       stdout.write(`  ${index + 1}) ${entry.site}${addr}\n`);
     });
-    const raw = (await rl.question('Site [1] (or "skip"): ')).trim();
+    const raw = (await rl.question('Site [1], "new [name]" to create, or "skip": ')).trim();
     if (raw.toLowerCase() === 'skip') return null;
     if (!raw) return sites[0]?.site ?? null;
+    if (/^new(?:\s+(.+))?$/i.test(raw)) {
+      const inlineName = raw.replace(/^new\s*/i, '').trim();
+      if (inlineName) return { create: inlineName };
+      const hint = defaultName ? ` [${defaultName}]` : '';
+      const entered = (await rl.question(`New site name${hint} (or "skip"): `)).trim();
+      if (entered.toLowerCase() === 'skip') return null;
+      const name = entered || defaultName;
+      return name ? { create: name } : null;
+    }
     const byIndex = Number.parseInt(raw, 10);
     if (Number.isInteger(byIndex) && byIndex >= 1 && byIndex <= sites.length) {
       return sites[byIndex - 1].site;
@@ -153,9 +176,13 @@ export async function linkPublishTarget({
   cabinet,
   api,
   site,
+  namespace,
+  force = false,
   token,
   fetchImpl = fetch,
   promptSelect,
+  promptCreate,
+  createSite = createSiteOnCabinet,
   log = () => undefined,
   env = process.env,
   dir = configDir(env),
@@ -177,7 +204,7 @@ export async function linkPublishTarget({
   }
 
   const existing = manifest.publish?.[target];
-  if (existing && !site) {
+  if (existing && !site && !force) {
     return { linked: false, reason: 'already-linked', entry: existing };
   }
 
@@ -188,7 +215,37 @@ export async function linkPublishTarget({
       ? originOf(existing.api)
       : knownApiForCabinet(resolvedCabinet);
 
+  const defaultName = typeof manifest.brand === 'string' && isValidSiteName(manifest.brand)
+    ? manifest.brand
+    : '';
+
+  const resolveCabinetAuth = async () => {
+    if (token) return { token, destinations: [resolvedCabinet] };
+    const held = await tokenFor(resolvedCabinet, { env, dir, fetchImpl, destination: resolvedCabinet });
+    return held ? { token: held.token, destinations: held.destinations ?? [resolvedCabinet] } : null;
+  };
+
   let chosenSite = site ?? null;
+  let selectedEntry = null;
+  let resolvedNamespace = namespace ?? null;
+  let createdSite = null;
+
+  const provisionSite = async (subdomain) => {
+    const auth = await resolveCabinetAuth();
+    if (!auth) return { error: 'no-token' };
+    const created = await createSite({
+      origin: resolvedCabinet,
+      token: auth.token,
+      subdomain,
+      destinations: auth.destinations,
+      fetchImpl,
+    });
+    createdSite = created;
+    chosenSite = created.subdomain;
+    resolvedNamespace = namespace ?? created.namespace ?? created.subdomain;
+    return { created };
+  };
+
   if (!chosenSite) {
     if (!resolvedApi) {
       return { linked: false, reason: 'no-api' };
@@ -204,27 +261,63 @@ export async function linkPublishTarget({
     }
 
     if (sites.length === 0) {
-      return { linked: false, reason: 'no-sites' };
-    }
-    if (sites.length === 1) {
-      chosenSite = sites[0].site;
-    } else if (typeof promptSelect === 'function') {
-      chosenSite = await promptSelect(sites);
-    } else if (stdin?.isTTY) {
-      chosenSite = await promptSiteFromTty(sites, { stdin, stdout });
+      if (typeof promptCreate === 'function' || stdin?.isTTY) {
+        const wanted = typeof promptCreate === 'function'
+          ? await promptCreate({ defaultName })
+          : await promptCreateSiteFromTty({ defaultName, stdin, stdout });
+        const trimmed = typeof wanted === 'string' ? wanted.trim() : '';
+        if (!trimmed) {
+          return { linked: false, reason: 'skipped' };
+        }
+        const made = await provisionSite(trimmed);
+        if (made.error) return { linked: false, reason: made.error };
+      } else {
+        log(`No sites found on ${resolvedCabinet} yet — create one with: mosetta site create <name>`);
+        return { linked: false, reason: 'no-sites' };
+      }
     } else {
-      return { linked: false, reason: 'multiple-sites', sites };
-    }
-    if (!chosenSite) {
-      return { linked: false, reason: 'skipped' };
+      let selection = null;
+      if (sites.length === 1) {
+        selection = sites[0].site;
+      } else if (typeof promptSelect === 'function') {
+        selection = await promptSelect(sites);
+      } else if (stdin?.isTTY) {
+        selection = await promptSiteFromTty(sites, { defaultName, stdin, stdout });
+      } else {
+        return { linked: false, reason: 'multiple-sites', sites };
+      }
+
+      if (selection && typeof selection === 'object' && typeof selection.create === 'string') {
+        const trimmed = selection.create.trim();
+        if (!trimmed) return { linked: false, reason: 'skipped' };
+        const made = await provisionSite(trimmed);
+        if (made.error) return { linked: false, reason: made.error };
+      } else if (typeof selection === 'string' && /^new\s+(.+)$/i.test(selection.trim())) {
+        const trimmed = selection.trim().replace(/^new\s+/i, '').trim();
+        const made = await provisionSite(trimmed);
+        if (made.error) return { linked: false, reason: made.error };
+      } else if (typeof selection === 'string' && selection) {
+        chosenSite = selection;
+        selectedEntry = sites.find((entry) => entry.site === chosenSite) ?? null;
+      }
+
+      if (!chosenSite) {
+        return { linked: false, reason: 'skipped' };
+      }
     }
   }
+
+  const finalNamespace = resolvedNamespace ?? selectedEntry?.namespace ?? chosenSite;
+  const nextTarget = (force && namespace) || (existing?.site && existing.site !== chosenSite)
+    ? `palettes/${finalNamespace}`
+    : (existing?.target ?? `palettes/${finalNamespace}`);
 
   const nextEntry = {
     ...(existing ?? {}),
     cabinet: resolvedCabinet,
     ...(resolvedApi ? { api: resolvedApi } : {}),
     site: chosenSite,
+    target: nextTarget,
   };
   const nextManifest = {
     ...manifest,
@@ -235,7 +328,13 @@ export async function linkPublishTarget({
   };
   fs.writeFileSync(manifestPath, `${JSON.stringify(nextManifest, null, 2)}\n`, 'utf8');
   log(`Linked publish.${target} in mosetta.json -> site "${chosenSite}" (${resolvedCabinet})`);
-  return { linked: true, target, site: chosenSite, entry: nextEntry };
+  return {
+    linked: true,
+    target,
+    site: chosenSite,
+    entry: nextEntry,
+    ...(createdSite ? { created: createdSite } : {}),
+  };
 }
 
 /** where the CLI keeps what is the person's: `$MOSETTA_CONFIG_DIR`, or `~/.config/mosetta` */

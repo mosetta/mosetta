@@ -12,11 +12,13 @@ import type { IStoreCapability } from '../../stores/src/capability';
 import { NodeWorkerLoader } from '../../dev-runtime/src/isolateLoader';
 import {
   DEFAULT_INTERSECTION_LIMITS,
+  formatLimitDiagnostic,
   IntersectionLimitError,
   isAllowedBuiltinImport,
   isBlockedInternalUrl,
   isDisallowedExternalImport,
 } from '../../dev-runtime/src/limits';
+import type { TIntersectionLimitCode } from '../../dev-runtime/src/limits';
 
 // Minimal valid WebAssembly module exporting `add(a: i32, b: i32) -> i32`.
 const ADD_WASM_BYTES = new Uint8Array([
@@ -108,6 +110,32 @@ describe('limits helpers (CF ∩ VPS intersection)', () => {
     const allowed = new Set(['http://127.0.0.1:4321']);
     expect(isBlockedInternalUrl('http://127.0.0.1:4321/api', allowed)).toBe(false);
     expect(isBlockedInternalUrl('http://127.0.0.1:9999/api', allowed)).toBe(true);
+  });
+
+  it('formats actionable diagnostics for all 8 TIntersectionLimitCode values', () => {
+    const expectedGuidance: Record<TIntersectionLimitCode, string> = {
+      DISALLOWED_IMPORT: 'node:crypto',
+      DISALLOWED_PROCESS_ENV: 'SECRETS_TOKEN',
+      DISALLOWED_RUNTIME_WASM: 'precompiled .wasm',
+      CPU_LIMIT_EXCEEDED: '50 ms CPU budget',
+      WALL_TIMEOUT: 'AbortSignal.timeout',
+      SUBREQUEST_LIMIT_EXCEEDED: '50 outbound fetch()',
+      MEMORY_LIMIT_EXCEEDED: '128 MB heap limit',
+      BLOCKED_INTERNAL_FETCH: '169.254.169.254',
+    };
+
+    for (const [code, snippet] of Object.entries(expectedGuidance) as [TIntersectionLimitCode, string][]) {
+      const err = new IntersectionLimitError(code, `Synthetic violation for ${code}`);
+      const withIsolate = formatLimitDiagnostic(err, 'sa:demo');
+      const lines = withIsolate.split('\n');
+      expect(lines[0]).toBe(`CF ∩ VPS runtime limit violation [${code}] (sa:demo)`);
+      expect(lines[1]).toBe(`Synthetic violation for ${code}`);
+      expect(lines[2]).toContain('How to fix:');
+      expect(lines[2]).toContain(snippet);
+
+      const withoutIsolate = formatLimitDiagnostic(err);
+      expect(withoutIsolate.split('\n')[0]).toBe(`CF ∩ VPS runtime limit violation [${code}]`);
+    }
   });
 });
 

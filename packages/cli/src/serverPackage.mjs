@@ -57,6 +57,7 @@ export async function bundleServer(entry, { platform = 'neutral', mode = 'develo
     platform,
     ...(platform === 'neutral' ? { mainFields: ['module', 'main'] } : {}),
     target: 'es2022',
+    tsconfigRaw: '{"compilerOptions":{"experimentalDecorators":true}}',
     write: false,
     minify: mode === 'production',
     // the Workers runtime's own modules (WorkerEntrypoint for the store capability) — workerd

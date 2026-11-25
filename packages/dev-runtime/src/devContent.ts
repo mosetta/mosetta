@@ -65,6 +65,7 @@ import { DevIconObjects } from './devIconObjects';
 import { DevProjectMemory, DevProjectMemoryFailure } from './devMemory';
 import type { TDevProjectMemoryCommand } from './devMemory';
 import type { IFetcher } from './diskFetcher';
+import { formatLimitDiagnostic, IntersectionLimitError } from './limits';
 import type { ISqlStorage } from './nodeSqlStorage';
 
 export const DEV_CONTENT_PROFILE = 'managed-local-v1';
@@ -188,6 +189,16 @@ export class DevContentFailure extends Error {
 }
 
 export function devContentFailure(error: unknown): Response {
+  if (error instanceof IntersectionLimitError) {
+    return new Response(formatLimitDiagnostic(error), {
+      status: error.status,
+      headers: {
+        'content-type': 'text/plain; charset=utf-8',
+        'x-mosetta-limit-code': error.code,
+        'cache-control': 'no-store',
+      },
+    });
+  }
   return error instanceof DevContentFailure
     ? json(error.status, { error: { code: error.code } })
     : json(503, { error: { code: 'LOCAL_CONTENT_UNAVAILABLE' } });

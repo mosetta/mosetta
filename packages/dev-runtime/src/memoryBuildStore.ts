@@ -10,6 +10,7 @@ export interface IDevBuildStatus {
   readonly ok: boolean;
   readonly build: string | null;
   readonly typescript: string | null;
+  readonly runtime: string | null;
   readonly stamp: string;
 }
 
@@ -36,8 +37,8 @@ export interface IMemoryBuildStore {
   isLocked(): boolean;
   /** Resolves immediately if unlocked, or as soon as `unlock()`, `signal`, or `timeoutMs` fires. */
   waitUnlocked(signal?: AbortSignal, timeoutMs?: number): Promise<void>;
-  /** Records a build or TypeScript error (or clears it with null/empty) and pushes status immediately. */
-  report(section: 'build' | 'typescript', message: string | null | undefined): void;
+  /** Records a build, TypeScript, or runtime error (or clears it with null/empty) and pushes status immediately. */
+  report(section: 'build' | 'typescript' | 'runtime', message: string | null | undefined): void;
   /** Increments the code-edit reload counter and pushes reload immediately to all SSE listeners. */
   bumpReload(): void;
   /** Current build/typecheck status snapshot. */
@@ -93,7 +94,8 @@ export function createMemoryBuildStore(initialFiles?: TMemoryFileInit): IMemoryB
   let reloads = 0;
   let buildError: string | null = null;
   let typescriptError: string | null = null;
-  let currentStatus: IDevBuildStatus = { ok: true, build: null, typescript: null, stamp: '' };
+  let runtimeError: string | null = null;
+  let currentStatus: IDevBuildStatus = { ok: true, build: null, typescript: null, runtime: null, stamp: '' };
   let currentStatusJson = JSON.stringify(currentStatus);
 
   const listeners = new Set<TDevBuildStoreListener>();
@@ -109,9 +111,18 @@ export function createMemoryBuildStore(initialFiles?: TMemoryFileInit): IMemoryB
   };
 
   const recomputeStatus = (): void => {
-    const ok = !buildError && !typescriptError;
-    const stamp = ok ? '' : sha1Hex(`${buildError ?? ''}\u0000${typescriptError ?? ''}`).slice(0, 12);
-    const next: IDevBuildStatus = { ok, build: buildError, typescript: typescriptError, stamp };
+    const ok = !buildError && !typescriptError && !runtimeError;
+    const effectiveBuild = buildError ?? runtimeError;
+    const stamp = ok
+      ? ''
+      : sha1Hex(`${buildError ?? ''}\u0000${typescriptError ?? ''}\u0000${runtimeError ?? ''}`).slice(0, 12);
+    const next: IDevBuildStatus = {
+      ok,
+      build: effectiveBuild,
+      typescript: typescriptError,
+      runtime: runtimeError,
+      stamp,
+    };
     const nextJson = JSON.stringify(next);
     if (nextJson === currentStatusJson) return;
     currentStatus = next;
@@ -151,6 +162,8 @@ export function createMemoryBuildStore(initialFiles?: TMemoryFileInit): IMemoryB
     tracked = nextTracked;
     currentFiles = nextFiles;
     innerFetcher = createMemoryFetcher(currentFiles, { writable: false });
+    runtimeError = null;
+    recomputeStatus();
     return { written, unchanged };
   };
 
@@ -242,12 +255,14 @@ export function createMemoryBuildStore(initialFiles?: TMemoryFileInit): IMemoryB
         signal?.addEventListener('abort', done, { once: true });
       });
     },
-    report(section: 'build' | 'typescript', message: string | null | undefined): void {
+    report(section: 'build' | 'typescript' | 'runtime', message: string | null | undefined): void {
       const value = message ? String(message) : null;
       if (section === 'build') {
         buildError = value;
-      } else {
+      } else if (section === 'typescript') {
         typescriptError = value;
+      } else {
+        runtimeError = value;
       }
       recomputeStatus();
     },
