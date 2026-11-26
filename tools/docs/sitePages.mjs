@@ -161,15 +161,26 @@ const NAV_MODULE = {
   },
 };
 
+/** a guide's address on the site (`/why-mosetta`) */
+export const guideRouteOf = (guide) => `/${guide.slug.replace(/^\/+/, '')}`;
+
+/** a guide's page name in lowerCamel (`whyMosetta`) */
+export const guidePageNameOf = (guide) => guideRouteOf(guide).slice(1).replace(/[^a-zA-Z0-9]+([a-zA-Z0-9])/g, (m, c) => c.toUpperCase());
+
+/** a slug anchor for a Markdown heading inside a conceptual guide */
+const headingAnchorOf = (text) => plainOf(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
 /**
- * The docs site's pages out of the gathered documentation: `home` and a page per documented
- * package. `schemaOf(module)` — a tile's settings schema (its page gets a Settings table), null
- * where none is known; `generated` — what the home page says the pages come from.
+ * The docs site's pages out of the gathered documentation: `home`, optional conceptual `guides`,
+ * and a page per documented package. `schemaOf(module)` — a tile's settings schema (its page gets
+ * a Settings table), null where none is known; `generated` — what the home page says the pages
+ * come from.
  * @param {{ documented: TDocPackage[], index: any, refs: TReferences,
+ *   guides?: { slug: string, title: string, description?: string, markdown: string }[],
  *   schemaOf?: (module: any) => unknown, generated?: string }} input
  * @returns {TDocPage[]}
  */
-export function docsSitePages({ documented, index, refs, schemaOf = () => null, generated = '' }) {
+export function docsSitePages({ documented, index, refs, guides = [], schemaOf = () => null, generated = '' }) {
   const ownerPackage = new Map();
   for (const p of documented) for (const owner of p.owners) ownerPackage.set(owner, p);
 
@@ -182,10 +193,35 @@ export function docsSitePages({ documented, index, refs, schemaOf = () => null, 
     return `${pkg === page ? '' : routeOf(pkg)}#${anchorOf(found.module, found.section)}`;
   };
 
-  /** the column every page shows on the left: home, the packages, the open one's modules */
-  // on a phone the column stands above the page: the packages wrap in rows, the modules stay out
+  /** extract H2 sections of a guide so the sidebar links straight to them when that guide is open */
+  const guideSectionsOf = (guide) => {
+    const out = [];
+    const seen = new Set();
+    for (const block of markdownBlocks(guide.markdown)) {
+      if (block.type !== 'heading' || block.level !== 2) continue;
+      const base = headingAnchorOf(block.text) || 'section';
+      let id = base;
+      let n = 2;
+      while (seen.has(id)) { id = `${base}-${n}`; n += 1; }
+      seen.add(id);
+      out.push({ title: plainOf(block.text), anchor: id });
+    }
+    return out;
+  };
+
+  /** the column every page shows on the left: home, optional guides, the packages, the open one's sub-items */
+  // on a phone the column stands above the page: the top links wrap in rows, nested links stay out
   const navOf = (b, open) => {
     const items = [b.link('mosetta docs', '/', { root: { base: { color: 'var(--theme-text)', textDecoration: 'none', fontWeight: '700', fontSize: '1rem', margin: '0 0 8px 0' }, mobile: { width: '100%', margin: '0' } } })];
+    for (const g of guides) {
+      items.push(b.link(plainOf(g.title), guideRouteOf(g), NAV_LINK));
+      if (g === open) {
+        const sections = guideSectionsOf(g);
+        if (sections.length) {
+          items.push(b.stack(sections.map((sec) => b.link(sec.title, `#${sec.anchor}`, NAV_MODULE, 'never')), { gap: 'none', styles: { root: { mobile: { display: 'none' } } } }));
+        }
+      }
+    }
     for (const p of documented) {
       items.push(b.link(p.name, routeOf(p), NAV_LINK));
       if (p === open) {
@@ -243,12 +279,64 @@ export function docsSitePages({ documented, index, refs, schemaOf = () => null, 
     };
   };
 
+  const guidePage = (guide) => {
+    const b = new PageBlocks(refs);
+    const seen = new Set();
+    const content = [];
+    for (const block of markdownBlocks(guide.markdown)) {
+      if (block.type === 'heading') {
+        let anchor = '';
+        if (block.level === 2) {
+          const base = headingAnchorOf(block.text) || 'section';
+          anchor = base;
+          let n = 2;
+          while (seen.has(anchor)) { anchor = `${base}-${n}`; n += 1; }
+          seen.add(anchor);
+        }
+        content.push(b.heading(toInline(block.text), block.level, anchor));
+      } else {
+        content.push(...b.markdown(
+          block.type === 'code'
+            ? `\`\`\`${block.language || ''}\n${block.code}\n\`\`\``
+            : block.type === 'paragraph'
+              ? block.text
+              : block.type === 'quote'
+                ? block.markdown.split('\n').map((l) => `> ${l}`).join('\n')
+                : block.type === 'list'
+                  ? block.items.map((item, idx) => `${block.ordered ? `${idx + 1}.` : '-'} ${item}`).join('\n')
+                  : block.type === 'table'
+                    ? [block.head.join(' | '), block.head.map(() => '---').join(' | '), ...block.rows.map((r) => r.join(' | '))].join('\n')
+                    : '',
+          0,
+        ));
+      }
+    }
+    if (!content.some((n) => n.reference === refs.docs('anchorHeading') && n.settings?.level === 1)) {
+      content.unshift(b.heading(toInline(guide.title), 1));
+    }
+    return {
+      name: guidePageNameOf(guide),
+      route: guideRouteOf(guide),
+      meta: { title: `${plainOf(guide.title)} — mosetta documentation`, description: plainOf(guide.description || guide.title) },
+      layout: layoutOf(b, guide, content),
+    };
+  };
+
   const homePage = () => {
     const b = new PageBlocks(refs);
     const rows = documented.map((p) => `[${escapeMarks(p.name)}](${routeOf(p)}) | ${toInline(p.description).replace(/\|/g, '\\|')} | ${p.modules.length}`);
+    const guideBlocks = guides.length ? [
+      b.heading('Start here', 2, 'start-here'),
+      b.node(refs.ui('table'), {
+        text: ['Guide | What you will learn', ...guides.map((g) => `[${escapeMarks(plainOf(g.title))}](${guideRouteOf(g)}) | ${toInline(g.description || '').replace(/\|/g, '\\|')}`)].join('\n'),
+        header: true,
+      }),
+      b.heading('Package reference', 2, 'package-reference'),
+    ] : [];
     const content = [
       b.heading('mosetta documentation', 1),
       b.text('What the framework\'s packages and tile palettes say about themselves — written in their code, next to what it describes, and gathered from there.', { tone: 'muted', size: 'lg' }),
+      ...guideBlocks,
       b.node(refs.ui('table'), { text: ['Package | What it is | Modules', ...rows].join('\n'), header: true }),
       b.heading('How to read it', 2, 'how-to-read-it'),
       b.text('A package\'s page has its modules, and under each module its topics, how-tos, examples and pitfalls. A block of a tile palette is a module too: its page says what it shows, how to use it and the settings it keeps.'),
@@ -263,5 +351,5 @@ export function docsSitePages({ documented, index, refs, schemaOf = () => null, 
     };
   };
 
-  return [homePage(), ...documented.map(packagePage)];
+  return [homePage(), ...guides.map(guidePage), ...documented.map(packagePage)];
 }

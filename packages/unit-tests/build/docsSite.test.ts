@@ -4,7 +4,8 @@
 // the kit's inline grammar.
 import { describe, expect, it } from 'vitest';
 import { DocIndex, docModuleOf } from '../../build/src/docs.mjs';
-import { docsSitePages, pageNameOf, plainOf, routeOf, toInline } from '../../../tools/docs/sitePages.mjs';
+import { docsSitePages, guidePageNameOf, guideRouteOf, pageNameOf, plainOf, routeOf, toInline } from '../../../tools/docs/sitePages.mjs';
+import { gatherGuides } from '../../../tools/docs/guides.mjs';
 
 interface INode {
   id: string;
@@ -150,5 +151,28 @@ describe('the docs site lays the documentation out as pages', () => {
     const two = docModuleOf([{ file: 'tiles/a/a.component.tsx', text: '/**\n * @doc A\n */\n' }], { owner: 'x-ui', slug: 'a', kind: 'tile' })!;
     const documented = [{ name: '@mosetta/x', description: '', palette: { brand: 'x-ui' }, owners: ['@mosetta/x', 'x-ui'], modules: [one, two] }];
     expect(() => docsSitePages({ documented, index, refs })).toThrow('@mosetta/x: two parts of its page land on #a');
+  });
+
+  it('lays out conceptual guides alongside package reference with sidebar section anchors', () => {
+    const { documented, index } = fixture();
+    const guides = gatherGuides();
+    expect(guides.map((g) => g.slug)).toEqual(['why-mosetta', 'how-it-works', 'quick-start', 'compare', 'self-hosting-and-platform']);
+    expect(guideRouteOf(guides[0])).toBe('/why-mosetta');
+    expect(guidePageNameOf(guides[0])).toBe('whyMosetta');
+
+    const pages = docsSitePages({ documented, index, refs, guides });
+    expect(pages.slice(0, 6).map((p) => [p.name, p.route])).toEqual([
+      ['home', '/'],
+      ['whyMosetta', '/why-mosetta'],
+      ['howItWorks', '/how-it-works'],
+      ['quickStart', '/quick-start'],
+      ['compare', '/compare'],
+      ['selfHostingAndPlatform', '/self-hosting-and-platform'],
+    ]);
+
+    const whyNodes = flat(pages[1].layout);
+    expect(whyNodes.some((n) => n.reference === 'docs:anchorHeading' && n.settings?.anchor === 'the-hidden-tax-of-monolithic-websites')).toBe(true);
+    const homeNodes = flat(pages[0].layout);
+    expect(homeNodes.some((n) => n.reference === 'docs:anchorHeading' && n.settings?.anchor === 'start-here')).toBe(true);
   });
 });

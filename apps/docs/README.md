@@ -1,20 +1,32 @@
 # mosetta documentation site
 
-The blocks of mosetta's documentation site. The site is an ordinary site on the platform: its
-pages are made of the tile kit's blocks (headings, texts, lists, tables, quotes, links, columns)
-and of these two, and the words on them come from the doc comments in the framework's code.
+The blocks and conceptual guides of mosetta's documentation site (`brand: docs`). The site is an
+ordinary site on the platform: its pages are composed from the tile kit's blocks, these site-palette
+blocks, the conceptual guides in `guides/`, and the reference gathered from doc comments in the
+framework's code.
 
-- `anchorHeading` — a heading a link can land on: its words, an anchor (`#routing--specificity`),
-  a `#` to copy the link, and a badge for the kind of part it opens (How to, Example, Pitfall).
-- `code` — lines of code as written, with the language above them and a button that copies them.
+## Blocks
 
-The blocks are the site's tile palette (`brand: docs`). They are built over the platform's
-released code and published through its API:
+- `anchorHeading` — a heading a link can land on (`#anchor`), with a permalink `#` and an optional
+  badge (`How to`, `Example`, `Pitfall`).
+- `code` — lines of code as written, with the language bar and a copy button.
+- `callout` — highlighted takeaway box (`why`, `tip`, `note`, `warning`) for architectural insights
+  and honest trade-offs.
+
+## Conceptual guides (`guides/`)
+
+- `why-mosetta.md` — why mosaic beats monolith on Day 2 and how it saves time, effort, and money.
+- `how-it-works.md` — the four-concept mental model (Tiles, Palettes, Blueprints, Factory).
+- `quick-start.md` — two paths: 5-minute Cloud Studio start and building a full-stack React + SQLite tile.
+- `compare.md` — honest comparison against AI monolith builders, visual editors, micro-frontends, and PaaS.
+- `self-hosting-and-platform.md` — open-source protocol freedom vs managed Mosetta Cloud convenience.
+
+## Building and publishing
 
 ```bash
 node ../../packages/cli/bin/mosetta.mjs build --root . --released https://code.mosetta.dev/platform/modules.json
 node ../../packages/cli/bin/mosetta.mjs push --root . --target stage
 ```
 
-The pages are laid out by `tools/docs/compose.mjs` from the documentation gathered over the
-repository's packages, through the installation's MCP server.
+Pages are laid out by `tools/docs/compose.mjs` from `apps/docs/guides/` and the repository's
+packages, through the installation's MCP server.

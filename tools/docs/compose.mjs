@@ -16,6 +16,7 @@
 import { execFileSync } from 'node:child_process';
 import { mcpClient, tokenFor } from '../assistant-bench/platform.mjs';
 import { gatherDocs } from './gather.mjs';
+import { gatherGuides } from './guides.mjs';
 import { docsSitePages } from './sitePages.mjs';
 
 const SITE = 'docs';
@@ -55,10 +56,12 @@ for (const pkg of documented) {
   }
 }
 
+const guides = gatherGuides();
 const pages = docsSitePages({
   documented,
   index,
   refs,
+  guides,
   schemaOf: (module) => schemas.get(module) ?? null,
   generated: `Made from the code at commit \`${commit}\`${dirty ? ' with changes not committed yet' : ''} on ${new Date().toISOString().slice(0, 10)}.`,
 });
