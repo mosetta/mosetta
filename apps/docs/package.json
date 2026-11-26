@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/docs-site",
-  "version": "0.0.7",
+  "version": "0.0.8",
   "private": true,
   "description": "The blocks of mosetta's documentation site: a site on the platform whose pages are made from the doc comments in the framework's code",
   "scripts": {

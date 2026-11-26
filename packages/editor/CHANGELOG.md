@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.90
+
+- Add client-side embedded editor (`@mosetta/editor/embedded`), dark studio theme, rich JSON Schema settings form, and `+ New tile` modal in local dev workbench.
+- Support `workbench.translate` service role badges in palette server views.
+
 ## 0.0.87
 
 - Match the exact `pushBodyOf` tar layout (`public/` and `private/` paths with `{ catalogs, files, provenance }`) when uploading browser-built drafts to `/__mosetta__/forge/draft`.

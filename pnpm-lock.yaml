@@ -629,6 +629,12 @@ importers:
         specifier: '*'
         version: 5.9.3
 
+  packages/create-mosetta:
+    dependencies:
+      '@mosetta/cli':
+        specifier: workspace:*
+        version: link:../cli
+
   packages/dev-runtime:
     dependencies:
       '@mosetta/content':

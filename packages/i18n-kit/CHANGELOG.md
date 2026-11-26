@@ -1,5 +1,9 @@
 # @mosetta/i18n-kit
 
+## 0.0.7
+
+- Resolve `workbench.translate` service routes from `/__mosetta__/services` with a local dev fallback instead of relying on provider-specific AI bindings.
+
 ## 0.0.5
 
 - Ship the existing blocks with the identity and scoped content framework under a new immutable release.

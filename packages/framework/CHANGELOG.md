@@ -1,5 +1,13 @@
 # @mosetta/framework
 
+## 0.0.37
+
+### Patch Changes
+
+- Polish developer onboarding DX across @mosetta/cli (init, add tile, eject workbench, dev --open, smart login with RFC 9728 sibling API discovery, site create/list, auto-released builds, brand/target mismatch guard, local secrets --local, content push/pull, doctor), expose @mosetta/dev-runtime and @mosetta/scaffold, and update runtime/build portability.
+  - @mosetta/react@0.0.37
+  - @mosetta/ui@0.0.37
+
 ## 0.0.36
 
 ### Patch Changes

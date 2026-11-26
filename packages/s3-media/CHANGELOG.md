@@ -1,0 +1,13 @@
+# @mosetta/s3-media
+
+## 0.0.2
+
+### Patch Changes
+
+- @mosetta/content@0.0.37
+- @mosetta/identity@0.0.37
+- @mosetta/stores@0.0.37
+- @mosetta/server@0.0.37
+- @mosetta/tenancy@0.0.37
+- @mosetta/host-platform@0.0.3
+- @mosetta/media@0.0.3

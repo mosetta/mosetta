@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/s3-media",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "license": "MIT",
   "description": "Portable S3-compatible media storage backend for Mosetta over standard Web Fetch, SigV4, and incremental streaming SHA-256.",
