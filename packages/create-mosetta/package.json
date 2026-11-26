@@ -1,0 +1,24 @@
+{
+  "name": "create-mosetta",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "Create a new Mosetta project with npm create mosetta@latest.",
+  "type": "module",
+  "bin": {
+    "create-mosetta": "./bin/create-mosetta.mjs"
+  },
+  "exports": {
+    ".": "./src/createMosetta.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md"
+  ],
+  "dependencies": {
+    "@mosetta/cli": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

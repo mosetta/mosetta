@@ -25,7 +25,8 @@ function walk(dir) {
         continue;
       }
       if ('main' in pkg) errors.push(`${rel}: "main" is disallowed (use "exports")`);
-      if (typeof pkg.name !== 'string' || !NAME_RE.test(pkg.name)) {
+      const isCreateMosetta = rel === 'packages/create-mosetta/package.json' && pkg.name === 'create-mosetta';
+      if (!isCreateMosetta && (typeof pkg.name !== 'string' || !NAME_RE.test(pkg.name))) {
         errors.push(`${rel}: "name" must match ^@mosetta\\/[^/]+$ (got ${JSON.stringify(pkg.name)})`);
       }
       if (typeof pkg.description !== 'string' || !pkg.description.length) {
