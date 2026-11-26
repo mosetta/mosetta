@@ -117,7 +117,7 @@ for (const page of pages) {
     issues = edited.settingsIssues;
   } else {
     // a new page starts in the frame of the home page (the site has no page preset)
-    const made = await call('create_page', { name: page.name, pattern: page.route, meta: page.meta, children: [page.layout] });
+    const made = await call('create_page', { name: page.name, scopeId: 'common', pattern: page.route, meta: page.meta, children: [page.layout] });
     ({ draftId, seq, preview } = made);
     target = made.target ?? target;
     issues = made.settingsIssues;
