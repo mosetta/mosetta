@@ -256,12 +256,21 @@ importers:
 
   apps/landing:
     dependencies:
+      '@mosetta/content':
+        specifier: workspace:*
+        version: link:../../packages/content
       '@mosetta/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@mosetta/editor':
+        specifier: workspace:*
+        version: link:../../packages/editor
       '@mosetta/react':
         specifier: workspace:*
         version: link:../../packages/react
+      '@mosetta/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
       '@mosetta/settings':
         specifier: workspace:*
         version: link:../../packages/settings
