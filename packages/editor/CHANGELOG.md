@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.91
+
+- Auto-detect the host page's installed `@mosetta/editor` version in `@mosetta/editor/embedded` so dynamically loaded editor tiles always share the host's React/DI context across releases.
+
 ## 0.0.90
 
 - Add client-side embedded editor (`@mosetta/editor/embedded`), dark studio theme, rich JSON Schema settings form, and `+ New tile` modal in local dev workbench.
