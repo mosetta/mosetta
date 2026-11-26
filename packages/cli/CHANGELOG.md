@@ -1,5 +1,18 @@
 # @mosetta/cli
 
+## 0.0.38
+
+### Patch Changes
+
+- Add CI/CD delivery templates (GitHub Actions & GitLab CI), palette GUID identity with multi-brand palettes per project, and named draft channels with automatic revision cleanup.
+- Updated dependencies
+  - @mosetta/server@0.0.38
+  - @mosetta/scaffold@0.0.2
+  - @mosetta/dev-runtime@0.0.3
+  - @mosetta/build@0.0.38
+  - @mosetta/stores@0.0.38
+  - @mosetta/runtime@0.0.38
+
 ## 0.0.37
 
 ### Patch Changes

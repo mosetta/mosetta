@@ -1,5 +1,15 @@
 # @mosetta/tenancy
 
+## 0.0.38
+
+### Patch Changes
+
+- Add CI/CD delivery templates (GitHub Actions & GitLab CI), palette GUID identity with multi-brand palettes per project, and named draft channels with automatic revision cleanup.
+- Updated dependencies
+  - @mosetta/content@0.0.38
+  - @mosetta/identity@0.0.38
+  - @mosetta/server-action@0.0.38
+
 ## 0.0.37
 
 ### Patch Changes

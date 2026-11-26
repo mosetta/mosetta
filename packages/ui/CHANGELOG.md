@@ -1,5 +1,12 @@
 # @mosetta/ui
 
+## 0.0.38
+
+### Patch Changes
+
+- @mosetta/core@0.0.38
+- @mosetta/di@0.0.38
+
 ## 0.0.37
 
 ### Patch Changes

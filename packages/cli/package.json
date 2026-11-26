@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/cli",
-  "version": "0.0.37",
+  "version": "0.0.38",
   "license": "MIT",
   "description": "mosetta CLI: development server (single port, live reload, type-check companion), building a deployable tile palette and publishing it.",
   "type": "module",

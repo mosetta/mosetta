@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.92
+
+- Display named draft channels, source badges (`PR`, `MR`, `Agent`, `Local`, `CI`), and external source links across distributions, drafts, canvas block version pickers, and browser forge uploads.
+
 ## 0.0.91
 
 - Auto-detect the host page's installed `@mosetta/editor` version in `@mosetta/editor/embedded` so dynamically loaded editor tiles always share the host's React/DI context across releases.

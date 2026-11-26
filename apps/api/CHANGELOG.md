@@ -1,5 +1,9 @@
 # @mosetta/api
 
+## 0.0.17
+
+- Replace unnamed FIFO draft queue with named draft channels (`<channel>-v<rev>`, `POOL_CHANNELS_MAX = 50`), source metadata (`github-pr`, `gitlab-mr`, `agent`, `local`, `ci`), and automatic cleanup of replaced revisions and tail channels.
+
 ## 0.0.16
 
 - Build against framework 0.0.37 and portable host wiring.
