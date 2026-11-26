@@ -1,8 +1,11 @@
 // Verifies the client-only InMemoryEditorBackend powering @mosetta/editor/embedded:
 // catalog listing, draft loading/saving, revision publishing with onPublish callback, and reset.
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import type { IPageDoc } from '../../content/src/model';
-import { InMemoryEditorBackend, embeddedTileRef } from '../../editor/src/embedded';
+import { InMemoryEditorBackend, detectEmbeddedEditorVersion, embeddedTileRef } from '../../editor/src/embedded';
 
 const INITIAL_DOC: IPageDoc = {
   id: 'home',
@@ -63,5 +66,29 @@ describe('InMemoryEditorBackend', () => {
 
     backend.reset(INITIAL_DOC);
     expect(backend.getLiveDoc().children[0].settings).toEqual({ title: 'Original title' });
+  });
+
+  it('detects the live host editor version from the SSR envelope or stylesheets and matches package.json fallback', () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const pkg = JSON.parse(readFileSync(resolve(here, '../../editor/package.json'), 'utf8')) as { version: string };
+    expect(detectEmbeddedEditorVersion(null)).toBe(pkg.version);
+
+    const envelopeDoc = {
+      getElementById: (id: string) => (id === 'pageContent'
+        ? { textContent: '{"fallback":"_ns_mosetta-editor_t_component_n_hostFallback_v_0_0_95"}' }
+        : null),
+      querySelectorAll: () => [],
+    } as unknown as Document;
+    expect(detectEmbeddedEditorVersion(envelopeDoc)).toBe('0.0.95');
+
+    const linkDoc = {
+      getElementById: () => null,
+      querySelectorAll: () => [
+        {
+          getAttribute: () => 'https://code.mosetta.org/palettes/landing/modules/_ns_package_t_package_n_a_mosetta_editor_src_embedded_embeddedEditor.css_v_0_1_2/file.css',
+        },
+      ],
+    } as unknown as Document;
+    expect(detectEmbeddedEditorVersion(linkDoc)).toBe('0.1.2');
   });
 });

@@ -49,7 +49,44 @@ import { InMemoryEditorBackend } from './inMemoryBackend';
 import { LocalTilesHolder } from './localTilesHolder';
 import { ClientPreviewFrameHost } from './clientPreviewHost';
 
-const DEFAULT_EDITOR_VERSION = '0.0.89';
+const DEFAULT_EDITOR_VERSION = '0.0.91';
+const EDITOR_VERSION_PATTERNS = [
+  /_ns_mosetta-editor_t_[a-zA-Z]+_n_[a-zA-Z0-9_-]+_v_(\d+_\d+_\d+)/,
+  /_ns_package_t_package_n_a_mosetta_editor_[^"'\s/]*_v_(\d+_\d+_\d+)/,
+];
+
+function parseEditorVersionFromText(text: string): string | null {
+  for (const pattern of EDITOR_VERSION_PATTERNS) {
+    const match = pattern.exec(text);
+    if (match?.[1]) return match[1].replace(/_/g, '.');
+  }
+  return null;
+}
+
+/**
+ * Detects the exact `@mosetta/editor` version served by the current host page so dynamically
+ * loaded editor tiles (`treeView`, `canvas`, `previewBridge`) always share the same `@mosetta/react`
+ * and `@mosetta/di` instances as the host page.
+ */
+export function detectEmbeddedEditorVersion(doc?: Document | null): string {
+  const targetDoc = doc ?? (typeof document !== 'undefined' ? document : null);
+  if (!targetDoc) return DEFAULT_EDITOR_VERSION;
+
+  const envelopeText = targetDoc.getElementById('pageContent')?.textContent;
+  if (envelopeText) {
+    const found = parseEditorVersionFromText(envelopeText);
+    if (found) return found;
+  }
+
+  for (const link of targetDoc.querySelectorAll('link[href]')) {
+    const href = link.getAttribute('href');
+    if (!href) continue;
+    const found = parseEditorVersionFromText(href);
+    if (found) return found;
+  }
+
+  return DEFAULT_EDITOR_VERSION;
+}
 
 export interface IEmbeddedTileSpec {
   readonly name: string;
@@ -138,7 +175,7 @@ export function EmbeddedEditor({
   palette,
   tiles,
   initialDoc,
-  editorVersion = DEFAULT_EDITOR_VERSION,
+  editorVersion,
   editorModules,
   onPublish,
   onReset,
@@ -151,11 +188,16 @@ export function EmbeddedEditor({
   const [mobilePane, setMobilePane] = useState<'canvas' | 'tree'>('canvas');
   const [ready, setReady] = useState(Boolean(editorModules));
 
+  const resolvedEditorVersion = useMemo(
+    () => editorVersion ?? detectEmbeddedEditorVersion(),
+    [editorVersion],
+  );
+
   const editorRefs = useMemo(() => ({
-    canvas: embeddedTileRef('mosetta-editor', 'canvas', editorVersion),
-    tree: embeddedTileRef('mosetta-editor', 'treeView', editorVersion),
-    bridge: embeddedTileRef('mosetta-editor', 'previewBridge', editorVersion),
-  }), [editorVersion]);
+    canvas: embeddedTileRef('mosetta-editor', 'canvas', resolvedEditorVersion),
+    tree: embeddedTileRef('mosetta-editor', 'treeView', resolvedEditorVersion),
+    bridge: embeddedTileRef('mosetta-editor', 'previewBridge', resolvedEditorVersion),
+  }), [resolvedEditorVersion]);
 
   const runtime = useMemo(() => {
     const { catalog, distributions, modules } = buildCatalog(palette, tiles, editorRefs, editorModules);

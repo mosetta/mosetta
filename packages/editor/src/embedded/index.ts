@@ -1,4 +1,4 @@
-export { EmbeddedEditor, embeddedTileRef } from './embeddedEditor';
+export { EmbeddedEditor, detectEmbeddedEditorVersion, embeddedTileRef } from './embeddedEditor';
 export type { IEmbeddedEditorModules, IEmbeddedEditorProps, IEmbeddedTileSpec } from './embeddedEditor';
 export { InMemoryEditorBackend } from './inMemoryBackend';
 export type { IInMemoryBackendOptions } from './inMemoryBackend';
