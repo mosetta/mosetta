@@ -5,8 +5,9 @@ import { initProject, parseInitArgs } from '../src/init.mjs';
 import { addTile, parseAddArgs } from '../src/add.mjs';
 import { ejectWorkbench } from '../src/eject.mjs';
 import { contentPull, contentPush, contentSummaryLines, parseContentArgs } from '../src/contentSync.mjs';
-import { releasedIdsOf, staticBuild } from '../src/staticBuild.mjs';
+import { releasedIdsOf, resolveAutoReleased, staticBuild } from '../src/staticBuild.mjs';
 import { deploy } from '../src/deploy.mjs';
+import { doctorLinesOf, parseDoctorArgs, runDoctor } from '../src/doctor.mjs';
 import { raiseVersion } from '../src/version.mjs';
 import { forget, linkPublishTarget, login, publishTargetOf, tokenFor } from '../src/login.mjs';
 import { apiOfCabinet, bridgeMcp } from '../src/mcp.mjs';
@@ -100,7 +101,7 @@ switch (cmd) {
     }
     break;
   }
-  case 'build':
+  case 'build': {
     // types gate the PROD build only (dev stays fast): tsc --noEmit against the app tsconfig
     if (!flag('--no-typecheck') && !(await runTypecheck({ root }))) {
       sectionLog('cli')('build: type errors above — nothing emitted (--no-typecheck to bypass)');
@@ -109,14 +110,29 @@ switch (cmd) {
     // build the deployable tile palette → <root>/dist (artifacts + pages→HTML + pages.json);
     // --released <descriptor url|file>: what is there already is not built (a project's palette
     // over the platform's tiles)
+    const releasedFlag = opt('--released', undefined);
+    let released = null;
+    if (releasedFlag) {
+      released = await releasedIdsOf(releasedFlag);
+    } else if (!flag('--standalone') && !flag('--no-released')) {
+      const auto = await resolveAutoReleased(root, {
+        target: opt('--target', 'default'),
+        log: sectionLog('cli'),
+      });
+      if (auto) {
+        sectionLog('cli')(`build: reusing ${auto.ids.size} released id(s) from ${auto.source}`);
+        released = auto.ids;
+      }
+    }
     await staticBuild(root, {
       outDir: opt('--out', undefined),
       fileSystem,
       engine,
       frameworkDir,
-      released: opt('--released', undefined) ? await releasedIdsOf(opt('--released', undefined)) : null,
+      released,
     });
     break;
+  }
   case 'dev': {
     // one public port: workerd holds render, static assets and the content channel; node builds
     // and watches files, opening no sockets. `--port` picks the address; a busy port is
@@ -179,7 +195,7 @@ switch (cmd) {
       });
       const resolvedApi = opt('--api', api);
       if (cmd === 'login') {
-        await login(cabinet, {
+        const signedIn = await login(cabinet, {
           api: resolvedApi,
           authOrigins,
           allowOrigins: values('--allow-origin'),
@@ -190,7 +206,7 @@ switch (cmd) {
             root,
             target,
             cabinet,
-            api: resolvedApi,
+            api: resolvedApi ?? signedIn.api,
             site: opt('--site', undefined),
             log: sectionLog('cli'),
           });
@@ -232,9 +248,35 @@ switch (cmd) {
     // input (`< file`), never an argument; who sets is the token `mosetta login` kept — the site's
     // owner only
     try {
-      const { sub, name, site, tile, scope, setting } = secretArgsOf(args);
-      const done = await secretCommand(root, { sub, name, site, tile, scope, setting: Boolean(setting), target: opt('--target', 'default'), cabinet: opt('--cabinet', undefined) });
+      const { sub, name, site, tile, scope, setting, local } = secretArgsOf(args);
+      const done = await secretCommand(root, {
+        sub,
+        name,
+        site,
+        tile,
+        scope,
+        setting: Boolean(setting),
+        local: Boolean(local),
+        target: opt('--target', 'default'),
+        cabinet: opt('--cabinet', undefined),
+      });
       for (const line of secretLinesOf(done)) sectionLog('secret')(line);
+    } catch (e) {
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
+    break;
+  }
+  case 'doctor': {
+    try {
+      const parsed = parseDoctorArgs(args);
+      const report = await runDoctor(root, parsed);
+      if (parsed.json) {
+        console.log(JSON.stringify(report, null, 2));
+      } else {
+        for (const line of doctorLinesOf(report)) sectionLog('doctor')(line);
+      }
+      if (!report.ok) process.exitCode = 1;
     } catch (e) {
       sectionLog('cli')(e.message);
       process.exitCode = 1;
@@ -263,7 +305,7 @@ switch (cmd) {
       '      Generate a new portable tile under tiles/<name>/.',
       '  eject workbench [--overwrite]',
       '      Materialize an editable pages/workbench/ copy (locked: false).',
-      '  build [--root <dir>] [--out <dir>] [--no-typecheck] [--released <url|file>]',
+      '  build [--root <dir>] [--out <dir>] [--no-typecheck] [--target <name>] [--released <url|file> | --standalone]',
       '      Build client and server tile distributions.',
       '  push [--target <name>] [--draft [--note <words>]] [--dry-run]',
       '      Publish a tile palette release or draft through the platform API.',
@@ -279,8 +321,10 @@ switch (cmd) {
       '      Deploy directly to S3-compatible stores.',
       '  mcp [--cabinet <origin> | --target <name>] [--api <origin>]',
       '      Bridge the platform MCP server over stdio.',
-      '  secret <put|list|remove> [NAME] [--site <name>] [--tile <name> | --scope <path>] [--setting]',
-      '      Manage site secrets and settings (value read from stdin).',
+      '  secret <put|list|remove> [NAME] [--local] [--site <name>] [--tile <name> | --scope <path>] [--setting]',
+      '      Manage site or local dev secrets and settings (value read from stdin).',
+      '  doctor [--root <dir>] [--target <name>] [--offline] [--json]',
+      '      Check project config, auth, connectivity, secrets, and build readiness.',
       '  version <patch|minor|major> [--package <brand|name>]',
       '      Bump the distribution version before a new release.',
     ].join('\n'));

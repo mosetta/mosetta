@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { spawn } from 'node:child_process';
-import { credentialPath, forgetCredential, withCredentialLock, writeCredential } from './oauthCredentials.mjs';
+import { credentialPath, forgetCredential, readCredential, withCredentialLock, writeCredential } from './oauthCredentials.mjs';
 import { currentToken, deviceLogin, discover, originOf } from './oauthClient.mjs';
 import { answersOf } from './mcp.mjs';
 import { createSiteOnCabinet, isValidSiteName } from './site.mjs';
@@ -28,6 +28,57 @@ function knownApiForCabinet(cabinet) {
   } catch {
     return null;
   }
+}
+
+export function siblingApiCandidate(cabinet) {
+  try {
+    const url = new URL(cabinet);
+    if (!url.hostname.startsWith('platform.')) return null;
+    const suffix = url.hostname.slice('platform.'.length);
+    if (!suffix) return null;
+    return `${url.protocol}//api.${suffix}${url.port ? `:${url.port}` : ''}`;
+  } catch {
+    return null;
+  }
+}
+
+export async function discoverSiblingApi(cabinet, expectedIssuer, fetchImpl = fetch) {
+  const known = knownApiForCabinet(cabinet);
+  if (known) return known;
+  const candidate = siblingApiCandidate(cabinet);
+  if (!candidate) return null;
+  try {
+    const expectedOrigin = originOf(expectedIssuer);
+    const res = await fetchImpl(`${candidate}/.well-known/oauth-protected-resource/mcp`, {
+      redirect: 'manual',
+      credentials: 'omit',
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.status !== 200) return null;
+    const value = await res.json();
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    if (value.resource !== `${candidate}/mcp`) return null;
+    if (!Array.isArray(value.authorization_servers) || value.authorization_servers.length !== 1) return null;
+    if (originOf(value.authorization_servers[0]) !== expectedOrigin) return null;
+    return candidate;
+  } catch {
+    return null;
+  }
+}
+
+export function pinnedSiblingApi(cabinet, destinations) {
+  const candidate = siblingApiCandidate(cabinet);
+  return candidate && Array.isArray(destinations) && destinations.includes(candidate) ? candidate : null;
+}
+
+export function brandTargetMismatch(manifest, publishEntry) {
+  const palette = /^palettes\/([a-z0-9][a-z0-9-]*)$/.exec(publishEntry?.target ?? '')?.[1] ?? null;
+  const brand = typeof manifest?.brand === 'string' && manifest.brand ? manifest.brand : null;
+  return palette && brand && brand !== palette ? { brand, palette } : null;
+}
+
+export function brandMismatchWarning(mismatch) {
+  return `Warning: mosetta.json "brand" ("${mismatch.brand}") does not match linked site palette "palettes/${mismatch.palette}". Update "brand" in mosetta.json (and page tile references) to "${mismatch.palette}", or create a site named "${mismatch.brand}", before running mosetta push.`;
 }
 
 export function publishTargetOf(root, name = 'default', { cabinet, defaultToCloud = false } = {}) {
@@ -169,6 +220,25 @@ async function promptSiteFromTty(sites, { defaultName = '', stdin, stdout }) {
 /**
  * Post-login best-effort discovery & linking of `publish.<target>` in `<root>/mosetta.json`.
  * Never throws when MCP discovery is offline or unavailable.
+ * @param {{
+ *   root: string,
+ *   target?: string,
+ *   cabinet?: string,
+ *   api?: string,
+ *   site?: string,
+ *   namespace?: string,
+ *   force?: boolean,
+ *   token?: string,
+ *   fetchImpl?: typeof fetch,
+ *   promptSelect?: (sites: any[]) => unknown,
+ *   promptCreate?: (ctx: { defaultName: string }) => unknown,
+ *   createSite?: typeof createSiteOnCabinet,
+ *   log?: (line: string) => unknown,
+ *   env?: NodeJS.ProcessEnv,
+ *   dir?: string,
+ *   stdin?: import('node:stream').Readable & { isTTY?: boolean },
+ *   stdout?: import('node:stream').Writable,
+ * }} [options]
  */
 export async function linkPublishTarget({
   root,
@@ -209,11 +279,15 @@ export async function linkPublishTarget({
   }
 
   const resolvedCabinet = originOf(cabinet ?? existing?.cabinet ?? DEFAULT_CLOUD_CABINET);
+  let savedDestinations = null;
+  try {
+    savedDestinations = readCredential(credentialPath(dir, resolvedCabinet))?.destinations ?? null;
+  } catch { /* ignore unreadable or missing saved credential */ }
   const resolvedApi = api
     ? originOf(api)
     : existing?.api
       ? originOf(existing.api)
-      : knownApiForCabinet(resolvedCabinet);
+      : knownApiForCabinet(resolvedCabinet) ?? pinnedSiblingApi(resolvedCabinet, savedDestinations);
 
   const defaultName = typeof manifest.brand === 'string' && isValidSiteName(manifest.brand)
     ? manifest.brand
@@ -328,12 +402,17 @@ export async function linkPublishTarget({
   };
   fs.writeFileSync(manifestPath, `${JSON.stringify(nextManifest, null, 2)}\n`, 'utf8');
   log(`Linked publish.${target} in mosetta.json -> site "${chosenSite}" (${resolvedCabinet})`);
+  const mismatch = brandTargetMismatch(nextManifest, nextEntry);
+  if (mismatch) {
+    log(brandMismatchWarning(mismatch));
+  }
   return {
     linked: true,
     target,
     site: chosenSite,
     entry: nextEntry,
     ...(createdSite ? { created: createdSite } : {}),
+    ...(mismatch ? { brandMismatch: mismatch } : {}),
   };
 }
 
@@ -372,7 +451,8 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export async function login(cabinet, { label = `Mosetta CLI on ${os.hostname()}`, fetchImpl = fetch, sleep = pause,
   open = openInBrowser, log = (line) => console.log(line), dir = configDir(), now = () => Date.now(), api = '', authOrigins = /** @type {string[]} */ ([]), allowOrigins = /** @type {string[]} */ ([]) } = {}) {
   const metadata = await discover(cabinet, fetchImpl);
-  const destinations = [...new Set([metadata.installation, ...(api ? [originOf(api)] : []), ...authOrigins.map(originOf), ...allowOrigins.map(originOf)])];
+  const resolvedApi = api ? originOf(api) : await discoverSiblingApi(metadata.installation, metadata.issuer, fetchImpl);
+  const destinations = [...new Set([metadata.installation, ...(resolvedApi ? [resolvedApi] : []), ...authOrigins.map(originOf), ...allowOrigins.map(originOf)])];
   log('Allowed destinations: ' + destinations.join(', '));
   const record = await deviceLogin(metadata, { label, fetchImpl, log, open, sleep, now,
     destinations });
@@ -380,5 +460,9 @@ export async function login(cabinet, { label = `Mosetta CLI on ${os.hostname()}`
   await withCredentialLock(file, () => writeCredential(file, record));
   log(`Connected to ${metadata.issuer}. This program connection ends on ${new Date(record.sessionExpiresAt).toISOString().slice(0, 10)}.`);
   log(`Manage or revoke this connection at ${metadata.issuer}/account`);
-  return { issuer: metadata.issuer, expiresAt: new Date(record.sessionExpiresAt).toISOString() };
+  return {
+    issuer: metadata.issuer,
+    expiresAt: new Date(record.sessionExpiresAt).toISOString(),
+    ...(resolvedApi ? { api: resolvedApi } : {}),
+  };
 }

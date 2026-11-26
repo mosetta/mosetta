@@ -30,12 +30,13 @@
  * version it placed until its author updates the block.
  */
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { manifestOf } from '@mosetta/build/release';
 import { writeTar } from '@mosetta/build/archive';
 import { builtDistribution } from './deploy.mjs';
-import { publishTargetOf, tokenFor } from './login.mjs';
+import { brandTargetMismatch, publishTargetOf, tokenFor } from './login.mjs';
 import { sectionLog } from './log.mjs';
 
 // `mosetta push`: the built distribution released THROUGH a platform — no store key on this machine.
@@ -103,6 +104,14 @@ export async function push(root, {
 } = {}) {
   const where = publishTargetOf(root, target);
   if (!where.api || !where.target) throw new Error(`push: publish.${target} in ${path.join(root, 'mosetta.json')} names no "api" and "target"`);
+  let manifestJson = null;
+  try {
+    manifestJson = JSON.parse(fs.readFileSync(path.join(root, 'mosetta.json'), 'utf8'));
+  } catch { /* no manifest or invalid json */ }
+  const mismatch = brandTargetMismatch(manifestJson, where);
+  if (mismatch) {
+    throw new Error(`push: mosetta.json "brand" ("${mismatch.brand}") does not match publish.${target}.target ("palettes/${mismatch.palette}"). Set "brand": "${mismatch.palette}" in mosetta.json and rebuild, or link a site named "${mismatch.brand}" (mosetta site create ${mismatch.brand}).`);
+  }
   const held = await tokenFor(where.cabinet, { env, fetchImpl, destination: new URL(where.api).origin, ...(dir ? { dir } : {}) });
   if (!held) throw new Error(`push: not signed in to ${where.cabinet} — mosetta login${target === 'default' ? '' : ` --target ${target}`}`);
   const build = builtDistribution(path.join(root, 'dist'));

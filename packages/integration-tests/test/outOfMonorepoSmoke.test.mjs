@@ -185,6 +185,8 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
     });
     expect(fs.existsSync(path.join(appDir, 'mosetta.json'))).toBe(true);
     expect(fs.existsSync(path.join(appDir, 'package.json'))).toBe(true);
+    expect(fs.existsSync(path.join(appDir, 'README.md'))).toBe(true);
+    expect(fs.existsSync(path.join(appDir, 'AGENTS.md'))).toBe(true);
 
     // 2. Point the generated project's @mosetta/* dependencies at the packed tarballs and install
     const appPkgPath = path.join(appDir, 'package.json');

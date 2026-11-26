@@ -21,6 +21,8 @@ import { frameworkResolutions } from './scanner.mjs';
 import { importServer, SERVER_RENDER_ENTRY } from './serverPackage.mjs';
 import { sectionLog, silentLog, renderBuildReport } from './log.mjs';
 import { evaluateModule } from './evaluate.mjs';
+import { tokenFor } from './login.mjs';
+import { originOf } from './oauthClient.mjs';
 
 const isAbstractRoute = (pattern) => typeof pattern === 'string' && pattern.includes('{');
 
@@ -39,17 +41,128 @@ const isAbstractRoute = (pattern) => typeof pattern === 'string' && pattern.incl
  * them for `released`: a tile palette built for a platform skips the palettes and published
  * packages the platform already holds.
  */
-export async function releasedIdsOf(where) {
+export async function releasedIdsOf(where, { fetchImpl = fetch, headers, signal } = {}) {
   const text = /^https?:\/\//.test(where)
     ? await (async () => {
-      const res = await fetch(where);
+      const res = await fetchImpl(where, {
+        ...(headers ? { headers } : {}),
+        ...(signal ? { signal } : {}),
+      });
       if (!res.ok) throw new Error(`build: --released ${where} answered ${res.status}`);
       return res.text();
     })()
     : fs.readFileSync(where, 'utf8');
-  const entries = JSON.parse(text);
-  if (!Array.isArray(entries)) throw new Error(`build: --released ${where} is not a tile host descriptor (an array)`);
-  return new Set(entries.map((entry) => entry?.id).filter((id) => typeof id === 'string'));
+  const parsed = JSON.parse(text);
+  if (Array.isArray(parsed)) {
+    return new Set(parsed.map((entry) => entry?.id).filter((id) => typeof id === 'string'));
+  }
+  if (parsed && typeof parsed === 'object' && Array.isArray(parsed.released)) {
+    return new Set(parsed.released.filter((id) => typeof id === 'string'));
+  }
+  throw new Error(`build: --released ${where} is not a tile host descriptor (an array)`);
+}
+
+export function siblingCodeModulesUrl(cabinet, api) {
+  for (const [origin, prefix] of [[cabinet, 'platform.'], [api, 'api.']]) {
+    if (typeof origin !== 'string' || !origin) continue;
+    try {
+      const url = new URL(origin);
+      if (url.hostname.startsWith(prefix)) {
+        const domain = url.hostname.slice(prefix.length);
+        if (domain) {
+          return `${url.protocol}//code.${domain}${url.port ? `:${url.port}` : ''}/platform/modules.json`;
+        }
+      }
+    } catch { /* ignore invalid origin */ }
+  }
+  return null;
+}
+
+/**
+ * Automatically resolve released module IDs for palette builds from `mosetta.json`'s `publish.<target>`.
+ * @param {string} root
+ * @param {{
+ *   target?: string,
+ *   fetchImpl?: typeof fetch,
+ *   env?: NodeJS.ProcessEnv,
+ *   dir?: string,
+ *   log?: (line: string) => unknown,
+ * }} [options]
+ */
+export async function resolveAutoReleased(root, {
+  target = 'default',
+  fetchImpl = fetch,
+  env = process.env,
+  dir,
+  log = silentLog,
+} = {}) {
+  let manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(path.join(root, 'mosetta.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+  const entry = manifest?.publish?.[target];
+  if (!entry || typeof entry !== 'object') return null;
+  const paletteMatch = /^palettes\/([a-z0-9][a-z0-9-]*)$/.exec(entry.target ?? '');
+  if (!paletteMatch) return null;
+  const brand = paletteMatch[1];
+
+  let lastReason = null;
+
+  if (typeof entry.released === 'string' && entry.released) {
+    try {
+      const ids = await releasedIdsOf(entry.released, { fetchImpl, signal: AbortSignal.timeout(10_000) });
+      return { ids, source: entry.released };
+    } catch (err) {
+      lastReason = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  if (entry.cabinet && entry.api) {
+    try {
+      const apiOrigin = originOf(entry.api);
+      const held = await tokenFor(entry.cabinet, {
+        env,
+        ...(dir ? { dir } : {}),
+        fetchImpl,
+        destination: apiOrigin,
+      });
+      if (held?.token) {
+        const url = `${apiOrigin}/v1/palettes/${encodeURIComponent(brand)}/released`;
+        const res = await fetchImpl(url, {
+          headers: { authorization: `Bearer ${held.token}`, accept: 'application/json' },
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (res.ok) {
+          const body = await res.json();
+          if (body && typeof body === 'object' && Array.isArray(body.released)) {
+            const ids = new Set(body.released.filter((id) => typeof id === 'string'));
+            return { ids, source: `${apiOrigin}/v1/palettes/${brand}/released` };
+          }
+          lastReason = `${url} returned unexpected JSON`;
+        } else {
+          lastReason = `${url} answered ${res.status}`;
+        }
+      }
+    } catch (err) {
+      lastReason = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  const codeUrl = siblingCodeModulesUrl(entry.cabinet, entry.api);
+  if (codeUrl) {
+    try {
+      const ids = await releasedIdsOf(codeUrl, { fetchImpl, signal: AbortSignal.timeout(10_000) });
+      return { ids, source: codeUrl };
+    } catch (err) {
+      lastReason = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  const reason = lastReason ?? 'no reachable release catalog';
+  log(`build: could not load platform released ids (${reason}); building standalone — pass --standalone to skip this lookup`);
+  return null;
 }
 
 /** `released` — the ids already where the build goes (releasedIdsOf): not built again */

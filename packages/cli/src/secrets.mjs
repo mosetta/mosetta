@@ -29,6 +29,7 @@
  * person, a script, an assistant — never has to read the value.
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { installationOf, publishTargetOf, tokenFor } from './login.mjs';
@@ -41,7 +42,26 @@ import { installationOf, publishTargetOf, tokenFor } from './login.mjs';
 // the cabinet's own host (308): it is followed within the installation's domain only, the token
 // going along; anywhere else the call stops.
 
-const BOOLEAN_FLAGS = new Set(['--setting']);
+const BOOLEAN_FLAGS = new Set(['--setting', '--local']);
+const NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+function writeLocalSecrets(filePath, store) {
+  const dirPath = path.dirname(filePath);
+  fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
+  const tmpPath = `${filePath}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+  let fd;
+  try {
+    fd = fs.openSync(tmpPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
+    fs.writeFileSync(fd, `${JSON.stringify(store, null, 2)}\n`, 'utf8');
+    fs.fchmodSync(fd, 0o600);
+    fs.closeSync(fd);
+    fd = undefined;
+    fs.renameSync(tmpPath, filePath);
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+    try { fs.unlinkSync(tmpPath); } catch (err) { if (err?.code !== 'ENOENT') throw err; }
+  }
+}
 
 /** `secret <put|list|remove> [NAME] [--flag value] [--setting]` — the words of the command, by name */
 export function secretArgsOf(args) {
@@ -125,7 +145,7 @@ async function answerOf(res) {
  * @param {string} root the app's folder — its mosetta.json names the installation and, by its brand, the site
  * @param {{
  *   sub?: string | null, name?: string | null, site?: string, tile?: string, scope?: string, setting?: boolean,
- *   target?: string, cabinet?: string, fetchImpl?: typeof fetch,
+ *   local?: boolean, target?: string, cabinet?: string, fetchImpl?: typeof fetch,
  *   stdin?: import('node:stream').Readable & { isTTY?: boolean }, env?: NodeJS.ProcessEnv, dir?: string,
  * }} [options]
  */
@@ -136,6 +156,7 @@ export async function secretCommand(root, {
   tile,
   scope,
   setting = false,
+  local = false,
   target = 'default',
   cabinet,
   fetchImpl = fetch,
@@ -146,6 +167,79 @@ export async function secretCommand(root, {
   if (sub !== 'put' && sub !== 'list' && sub !== 'remove') throw new Error('secret: put <NAME> (the value on standard input), list, or remove <NAME>');
   if (sub !== 'list' && !name) throw new Error(`secret: ${sub} needs the NAME — UPPER_SNAKE_CASE`);
   if (tile && scope) throw new Error('secret: --tile or --scope, not both');
+
+  if (local) {
+    if (sub !== 'list' && !NAME_RE.test(name)) {
+      throw new Error(`secret: invalid NAME "${name}" — use UPPER_SNAKE_CASE (1-64 chars, starting with A-Z)`);
+    }
+    const filePath = path.join(root, '.mosetta', 'secrets.json');
+    const brand = brandOf(root) ?? site ?? null;
+    let given;
+    if (scope) {
+      given = scope;
+    } else if (tile) {
+      if (!brand) throw new Error('secret: --tile needs mosetta.json "brand" or --site <name> (or pass --scope /<ns>/<tile>)');
+      given = `/${brand}/${tile}`;
+    } else {
+      given = brand ? `/${brand}` : '/';
+    }
+
+    let existed = false;
+    let store = {};
+    try {
+      const raw = fs.readFileSync(filePath, 'utf8');
+      existed = true;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error(`secret: ${filePath} must contain a JSON object`);
+      }
+      store = parsed;
+    } catch (err) {
+      if (err?.code !== 'ENOENT') {
+        if (err instanceof Error && err.message.startsWith('secret:')) throw err;
+        throw new Error(`secret: invalid JSON in ${filePath}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    if (sub === 'put') {
+      const value = await valueFromStdin(stdin);
+      if (!store[given] || typeof store[given] !== 'object' || Array.isArray(store[given])) {
+        store[given] = {};
+      }
+      store[given][name] = value;
+      writeLocalSecrets(filePath, store);
+    } else if (sub === 'remove') {
+      let changed = false;
+      if (store[given] && typeof store[given] === 'object' && !Array.isArray(store[given]) && Object.prototype.hasOwnProperty.call(store[given], name)) {
+        delete store[given][name];
+        if (Object.keys(store[given]).length === 0) {
+          delete store[given];
+        }
+        changed = true;
+      }
+      if (changed || existed) {
+        writeLocalSecrets(filePath, store);
+      }
+    }
+
+    const secrets = [];
+    for (const scopeKey of Object.keys(store).sort()) {
+      const entries = store[scopeKey];
+      if (!entries || typeof entries !== 'object' || Array.isArray(entries)) continue;
+      for (const keyName of Object.keys(entries).sort()) {
+        secrets.push({ scope: scopeKey, name: keyName, secret: true });
+      }
+    }
+
+    return {
+      sub,
+      site: 'local (.mosetta/secrets.json)',
+      local: true,
+      ...(sub === 'list' ? {} : { scope: given, name, ...(sub === 'put' ? { secret: true } : {}) }),
+      secrets,
+    };
+  }
+
   const where = publishTargetOf(root, target, { cabinet });
   const origin = installationOf(where.cabinet);
   const held = await tokenFor(origin, { env, fetchImpl, destination: origin, ...(dir ? { dir } : {}) });

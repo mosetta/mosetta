@@ -105,9 +105,120 @@ describe('mosetta secret', () => {
     await expect(run(signedOut, ['list', '--site', 'acme'])).rejects.toThrow(/401 SIGN_IN_REQUIRED/);
   });
 
-  it('reads the command\'s words: the verb, the name, the flags — a value flag with its value, --setting alone', () => {
+  it('reads the command\'s words: the verb, the name, the flags — a value flag with its value, --setting and --local alone', () => {
     expect(secretArgsOf(['secret', 'put', 'D1_TOKEN', '--site', 'acme', '--setting', '--root', '/x'])).toEqual({ sub: 'put', name: 'D1_TOKEN', site: 'acme', setting: true, root: '/x' });
+    expect(secretArgsOf(['secret', 'put', 'API_KEY', '--local', '--tile', 'hero'])).toEqual({ sub: 'put', name: 'API_KEY', local: true, tile: 'hero' });
     expect(secretArgsOf(['secret', 'list', '--tile', 'booking'])).toEqual({ sub: 'list', name: null, tile: 'booking' });
     expect(secretArgsOf(['secret'])).toEqual({ sub: null, name: null });
+  });
+
+  it('manages local dev secrets in .mosetta/secrets.json with 0o600 mode and never leaks values', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-local-secrets-'));
+    try {
+      fs.writeFileSync(path.join(root, 'mosetta.json'), JSON.stringify({ brand: 'acme' }));
+
+      // put default scope (/acme) from stdin
+      const putBrand = await secretCommand(root, {
+        sub: 'put',
+        name: 'API_KEY',
+        local: true,
+        stdin: Readable.from(['super-secret-value\n']),
+      });
+      expect(putBrand).toEqual({
+        sub: 'put',
+        site: 'local (.mosetta/secrets.json)',
+        local: true,
+        scope: '/acme',
+        name: 'API_KEY',
+        secret: true,
+        secrets: [{ scope: '/acme', name: 'API_KEY', secret: true }],
+      });
+      const secretsFile = path.join(root, '.mosetta', 'secrets.json');
+      expect(fs.statSync(secretsFile).mode & 0o777).toBe(0o600);
+      expect(JSON.parse(fs.readFileSync(secretsFile, 'utf8'))).toEqual({
+        '/acme': { API_KEY: 'super-secret-value' },
+      });
+      expect(secretLinesOf(putBrand).join('\n')).not.toContain('super-secret-value');
+
+      // put with --tile and --scope
+      await secretCommand(root, {
+        sub: 'put',
+        name: 'STRIPE_KEY',
+        tile: 'checkout',
+        local: true,
+        stdin: Readable.from(['sk_live_123\r\n']),
+      });
+      await secretCommand(root, {
+        sub: 'put',
+        name: 'GLOBAL_TOKEN',
+        scope: '/',
+        local: true,
+        stdin: Readable.from(['global-val']),
+      });
+
+      const listed = await secretCommand(root, { sub: 'list', local: true });
+      expect(listed.secrets).toEqual([
+        { scope: '/', name: 'GLOBAL_TOKEN', secret: true },
+        { scope: '/acme', name: 'API_KEY', secret: true },
+        { scope: '/acme/checkout', name: 'STRIPE_KEY', secret: true },
+      ]);
+      const lines = secretLinesOf(listed).join('\n');
+      expect(lines).toContain('/acme/checkout  STRIPE_KEY  (secret)');
+      expect(lines).not.toContain('sk_live_123');
+      expect(lines).not.toContain('global-val');
+
+      // remove cleans empty scope
+      const removed = await secretCommand(root, {
+        sub: 'remove',
+        name: 'STRIPE_KEY',
+        tile: 'checkout',
+        local: true,
+      });
+      expect(removed.secrets).toEqual([
+        { scope: '/', name: 'GLOBAL_TOKEN', secret: true },
+        { scope: '/acme', name: 'API_KEY', secret: true },
+      ]);
+      expect(JSON.parse(fs.readFileSync(secretsFile, 'utf8'))).toEqual({
+        '/': { GLOBAL_TOKEN: 'global-val' },
+        '/acme': { API_KEY: 'super-secret-value' },
+      });
+
+      // rejects invalid names and TTY stdin
+      await expect(secretCommand(root, {
+        sub: 'put',
+        name: 'bad_name',
+        local: true,
+        stdin: Readable.from(['v']),
+      })).rejects.toThrow(/UPPER_SNAKE_CASE/);
+      await expect(secretCommand(root, {
+        sub: 'put',
+        name: 'OK_NAME',
+        local: true,
+        stdin: { isTTY: true } as unknown as Readable,
+      })).rejects.toThrow(/standard input/);
+
+      // without brand: --tile requires brand/site, default scope falls back to /
+      const noBrandRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-local-secrets-nobrand-'));
+      try {
+        await expect(secretCommand(noBrandRoot, {
+          sub: 'put',
+          name: 'TILE_KEY',
+          tile: 'hero',
+          local: true,
+          stdin: Readable.from(['v']),
+        })).rejects.toThrow(/--tile needs mosetta\.json "brand"/);
+        const rootPut = await secretCommand(noBrandRoot, {
+          sub: 'put',
+          name: 'ROOT_KEY',
+          local: true,
+          stdin: Readable.from(['v']),
+        });
+        expect(rootPut.scope).toBe('/');
+      } finally {
+        fs.rmSync(noBrandRoot, { recursive: true, force: true });
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

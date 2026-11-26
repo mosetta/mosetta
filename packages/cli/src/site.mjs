@@ -10,7 +10,14 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { installationOf, linkPublishTarget, publishTargetOf, tokenFor } from './login.mjs';
+import {
+  brandMismatchWarning,
+  installationOf,
+  linkPublishTarget,
+  pinnedSiblingApi,
+  publishTargetOf,
+  tokenFor,
+} from './login.mjs';
 import { silentLog } from './log.mjs';
 
 export const SITE_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -274,6 +281,20 @@ export async function listAccountSites({
 
 /**
  * Execute `mosetta site create <name>` or `mosetta site list`.
+ * @param {string} root
+ * @param {{
+ *   sub?: string | null,
+ *   name?: string | null,
+ *   target?: string,
+ *   cabinet?: string,
+ *   api?: string,
+ *   link?: boolean,
+ *   token?: string,
+ *   fetchImpl?: typeof fetch,
+ *   env?: NodeJS.ProcessEnv,
+ *   dir?: string,
+ *   log?: (line: string) => unknown,
+ * }} [options]
  */
 export async function siteCommand(root, {
   sub,
@@ -302,11 +323,6 @@ export async function siteCommand(root, {
 
   const where = publishTargetOf(root, target, { cabinet, defaultToCloud: true });
   const origin = installationOf(where.cabinet);
-  const resolvedApi = api
-    ? installationOf(api)
-    : where.api
-      ? installationOf(where.api)
-      : undefined;
 
   const held = token
     ? { token, destinations: [origin] }
@@ -314,6 +330,11 @@ export async function siteCommand(root, {
   if (!held) {
     throw new Error(`site ${sub}: not signed in to ${origin} — run: mosetta login${cabinet ? ` --cabinet ${cabinet}` : target === 'default' ? '' : ` --target ${target}`}`);
   }
+  const resolvedApi = api
+    ? installationOf(api)
+    : where.api
+      ? installationOf(where.api)
+      : pinnedSiblingApi(origin, held.destinations) ?? undefined;
 
   if (sub === 'create') {
     const created = await createSiteOnCabinet({
@@ -370,6 +391,9 @@ export function siteSummaryLines(result) {
     lines.push(`Created site "${result.site.subdomain}"${hostNote} on ${result.cabinet}`);
     if (result.linked?.linked) {
       lines.push(`Linked publish.${result.linked.target} in mosetta.json -> site "${result.linked.site}", target "${result.linked.entry.target}"`);
+    }
+    if (result.linked?.brandMismatch) {
+      lines.push(brandMismatchWarning(result.linked.brandMismatch));
     }
     lines.push('Next: mosetta build && mosetta push --draft');
     return lines;

@@ -250,7 +250,38 @@ describe('@mosetta/scaffold scaffoldProject', () => {
     expect(configJson).toEqual({ namespace: 'acme-web' });
 
     expect(files.get('.gitignore')).toContain('.mosetta/');
-    expect(files.get('AGENTS.md')).toContain('mosetta add tile');
+    const readme = files.get('README.md')!;
+    expect(readme).toContain('# acme-web');
+    expect(readme).toContain(`\`${template}\``);
+    expect(readme).toContain('pnpm install');
+    expect(readme).toContain('pnpm dev');
+    expect(readme).toContain('/workbench');
+    expect(readme).toContain('npx mosetta dev --open');
+    expect(readme).toContain('npx mosetta add tile');
+    expect(readme).toContain('/workbench/palettes');
+    expect(readme).toContain('+ New tile');
+    expect(readme).toContain('npx mosetta secret put API_KEY --local');
+    expect(readme).toContain('.mosetta/secrets.json');
+    expect(readme).toContain('npx mosetta login');
+    expect(readme).toContain('--cabinet');
+    expect(readme).toContain('npx mosetta site create');
+    expect(readme).toContain('npx mosetta build && npx mosetta push --draft');
+    expect(readme).toContain('npx mosetta push');
+    expect(readme).toContain('npx mosetta content push --publish');
+    expect(readme).toContain('npx mosetta version patch');
+    expect(readme).toContain('npx mosetta doctor');
+
+    const agentsMd = files.get('AGENTS.md')!;
+    expect(agentsMd).toContain('mosetta add tile');
+    expect(agentsMd).not.toContain('workerd');
+    expect(agentsMd).toContain('supabase/edge-runtime');
+    expect(agentsMd).toContain('mosetta login');
+    expect(agentsMd).toContain('--cabinet');
+    expect(agentsMd).toContain('mosetta site create');
+    expect(agentsMd).toContain('mosetta secret put');
+    expect(agentsMd).toContain('mosetta version patch');
+    expect(agentsMd).toContain('mosetta doctor');
+
     expect(files.get('tiles/main/main.component.tsx')).toContain('defineRootComponentSide(defaultReactRoot)');
     expect(files.get('tiles/main/main.script.tsx')).toContain('void startAndMount()');
 

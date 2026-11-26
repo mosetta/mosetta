@@ -512,6 +512,10 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
         site: 'acme-prod',
         target: 'palettes/acme-prod',
       },
+      brandMismatch: {
+        brand: 'acme-site',
+        palette: 'acme-prod',
+      },
     });
 
     const savedManifest = JSON.parse(fs.readFileSync(path.join(dir, 'mosetta.json'), 'utf8'));
