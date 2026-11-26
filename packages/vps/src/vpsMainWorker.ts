@@ -1140,7 +1140,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
     CABINET_PROJECT: currentCabinetProjectIdSync(),
     CABINET_ORIGIN: cabinetOrigin || undefined,
     OPERATOR_PERMISSION: env.OPERATOR_PERMISSION?.trim() || undefined,
-    BUILDER_VERSION: env.BUILDER_VERSION?.trim() || '0.0.11',
+    BUILDER_VERSION: env.BUILDER_VERSION?.trim() || '0.0.12',
     NPM_REGISTRY: env.NPM_REGISTRY?.trim() || undefined,
     ROOT_SOURCE_MODE: env.ROOT_SOURCE_MODE?.trim() || 'origin',
     IDENTITY_ISSUER: authOrigin || undefined,
@@ -1162,7 +1162,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
   const apiConfigOf = () => {
     const apiEnv = apiEnvOf();
     const builderUrl = env.BUILDER_URL?.trim();
-    const builderVersion = env.BUILDER_VERSION?.trim() || '0.0.11';
+    const builderVersion = env.BUILDER_VERSION?.trim() || '0.0.12';
     return portableApiConfigOf(apiEnv, {
       project: apiProjectConfigOf(),
       registryDb,

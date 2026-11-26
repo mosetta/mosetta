@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/browser-forge",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "license": "MIT",
   "description": "Browser-side tile forge: in-worker Mosetta palette builder, warm TypeScript language service, Cache API tarball store, null-origin sandbox evaluator, and portable pnpm-lock v9 resolver.",
   "type": "module",

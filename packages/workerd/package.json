@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/workerd",
-  "version": "0.0.38",
+  "version": "0.0.39",
   "license": "MIT",
   "description": "Cloudflare workerd runtime adapter for mosetta: DurableObject and WorkerEntrypoint shells for project databases, store capabilities, and the local development worker. Consumed as TS source.",
   "type": "module",

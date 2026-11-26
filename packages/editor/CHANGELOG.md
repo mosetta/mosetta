@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.93
+
+- Switch served-page loader detection from `system.js` to `loader.js` and rebuild against framework `0.0.39` and `@mosetta/browser-forge@0.0.5` (`esbuild` passive factory format).
+
 ## 0.0.92
 
 - Display named draft channels, source badges (`PR`, `MR`, `Agent`, `Local`, `CI`), and external source links across distributions, drafts, canvas block version pickers, and browser forge uploads.

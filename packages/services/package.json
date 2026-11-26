@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/services",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "private": true,
   "license": "MIT",
   "description": "Portable Mosetta cross-site services protocol: installation handshake, sealed connections, action forwarding, grant filtering, and SQL-guarded service IO.",

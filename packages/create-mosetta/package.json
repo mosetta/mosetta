@@ -1,6 +1,6 @@
 {
   "name": "create-mosetta",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "license": "MIT",
   "description": "Create a new Mosetta project with npm create mosetta@latest.",
   "type": "module",

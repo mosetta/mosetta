@@ -1,5 +1,12 @@
 # @mosetta/browser-forge
 
+## 0.0.5
+
+### Patch Changes
+
+- Replace Rollup and SystemJS with a unified esbuild build pipeline, passive factory artifacts (`globalThis.__mosetta__`), unified `@mosetta/runtime/loader` with native browser SRI, and AST-rewritten lazy dynamic `import()` (`__meta.import()` and `lazyDependencies`).
+  - @mosetta/tar@0.0.39
+
 ## 0.0.4
 
 ### Patch Changes
