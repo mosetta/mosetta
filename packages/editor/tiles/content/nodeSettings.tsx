@@ -680,6 +680,297 @@ function HostedForm({ session, state, node, spec, header, readOnly = false, issu
   );
 }
 
+interface ISchemaProp {
+  readonly type?: string;
+  readonly enum?: readonly unknown[];
+  readonly minimum?: number;
+  readonly maximum?: number;
+  readonly default?: unknown;
+  readonly description?: string;
+}
+
+type TSchemaFieldKind = 'color' | 'enum' | 'number' | 'boolean' | 'string';
+
+interface ISchemaField {
+  readonly key: string;
+  readonly label: string;
+  readonly kind: TSchemaFieldKind;
+  readonly options?: readonly string[];
+  readonly min?: number;
+  readonly max?: number;
+  readonly step?: number;
+  readonly fallback?: unknown;
+  readonly description?: string;
+}
+
+const COLOR_SWATCHES = ['#d8b47c', '#537eff', '#24bfa8', '#d96452', '#9a72e6', '#8f6327'] as const;
+
+function isHexColor(value: unknown): value is string {
+  return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value);
+}
+
+function schemaFieldsOf(schema: unknown): readonly ISchemaField[] {
+  if (!schema || typeof schema !== 'object') return [];
+  const props = (schema as { readonly properties?: Record<string, ISchemaProp> }).properties;
+  if (!props || typeof props !== 'object') return [];
+  const out: ISchemaField[] = [];
+  for (const [key, prop] of Object.entries(props)) {
+    if (!prop || typeof prop !== 'object') continue;
+    const label = key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
+    if (Array.isArray(prop.enum) && prop.enum.length > 0 && prop.enum.every((v) => typeof v === 'string')) {
+      out.push({
+        key,
+        label,
+        kind: 'enum',
+        options: prop.enum,
+        fallback: prop.default,
+        ...(prop.description ? { description: prop.description } : {}),
+      });
+      continue;
+    }
+    if (prop.type === 'boolean') {
+      out.push({
+        key,
+        label,
+        kind: 'boolean',
+        fallback: prop.default,
+        ...(prop.description ? { description: prop.description } : {}),
+      });
+      continue;
+    }
+    if (prop.type === 'number' || prop.type === 'integer') {
+      const min = typeof prop.minimum === 'number' ? prop.minimum : 0;
+      const max = typeof prop.maximum === 'number' ? prop.maximum : 100;
+      const step = prop.type === 'integer' ? 1 : (max - min <= 5 ? 0.1 : 1);
+      out.push({
+        key,
+        label,
+        kind: 'number',
+        min,
+        max,
+        step,
+        fallback: prop.default,
+        ...(prop.description ? { description: prop.description } : {}),
+      });
+      continue;
+    }
+    if (prop.type === 'string') {
+      const looksLikeColor = /color$/i.test(key) || isHexColor(prop.default);
+      out.push({
+        key,
+        label,
+        kind: looksLikeColor ? 'color' : 'string',
+        fallback: prop.default,
+        ...(prop.description ? { description: prop.description } : {}),
+      });
+    }
+  }
+  return out;
+}
+
+function SchemaSettingsForm({ session, node, schema, readOnly }: {
+  readonly session: EditingSession;
+  readonly node: { readonly id: string; readonly settings?: Record<string, unknown> };
+  readonly schema: unknown;
+  readonly readOnly: boolean;
+}) {
+  const fields = schemaFieldsOf(schema);
+  if (!fields.length) return <div className="settings__hint">The block has no settings form</div>;
+  const current = node.settings ?? {};
+  const patch = (key: string, value: unknown) => session.updateNodesSettings([{ nodeId: node.id, patch: { [key]: value } }]);
+  const styleFields = fields.filter((f) => f.kind !== 'string');
+  const textFields = fields.filter((f) => f.kind === 'string');
+
+  const renderField = (field: ISchemaField) => {
+    const raw = current[field.key] ?? field.fallback;
+    if (field.kind === 'enum') {
+      const val = typeof raw === 'string' ? raw : (field.options?.[0] ?? '');
+      const opts = field.options ?? [];
+      return (
+        <div key={field.key}
+             style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12px', color: 'var(--ed-muted, #3f3f46)' }}>
+          <span style={{ fontWeight: 600 }}>{field.label}</span>
+          {opts.length <= 4 ? (
+            <div style={{ display: 'grid', gridTemplateColumns: `repeat(${opts.length}, minmax(0, 1fr))`, gap: '4px' }}
+                 data-test-id={`settings-field-${field.key}`}>
+              {opts.map((opt) => {
+                const active = opt === val;
+                return (
+                  <button key={opt}
+                          type="button"
+                          disabled={readOnly}
+                          data-test-id={`settings-opt-${field.key}-${opt}`}
+                          onClick={() => patch(field.key, opt)}
+                          style={{
+                            padding: '6px 6px',
+                            border: `1px solid ${active ? 'var(--ed-active-bg, #18181b)' : 'var(--ed-border, #d4d4d8)'}`,
+                            borderRadius: '3px',
+                            background: active ? 'var(--ed-active-bg, #18181b)' : 'var(--ed-surface, #ffffff)',
+                            color: active ? 'var(--ed-active-ink, #ffffff)' : 'var(--ed-muted, #3f3f46)',
+                            font: '500 11px/1.1 inherit',
+                            cursor: readOnly ? 'default' : 'pointer',
+                            textTransform: 'capitalize',
+                          }}>
+                    {opt.replace(/-/g, ' ')}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <select name={field.key}
+                    data-test-id={`settings-field-${field.key}`}
+                    disabled={readOnly}
+                    value={val}
+                    style={{ padding: '6px 8px', border: '1px solid var(--ed-border, #d4d4d8)', borderRadius: '4px', font: 'inherit', color: 'var(--ed-ink, #18181b)', background: 'var(--ed-surface, #ffffff)' }}
+                    onChange={(e) => patch(field.key, e.target.value)}>
+              {opts.map((opt) => (
+                <option key={opt}
+                        value={opt}>{opt}</option>
+              ))}
+            </select>
+          )}
+        </div>
+      );
+    }
+
+    if (field.kind === 'color') {
+      const val = isHexColor(raw) ? raw : '#d8b47c';
+      return (
+        <div key={field.key}
+             style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px', color: 'var(--ed-muted, #3f3f46)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+            <span style={{ fontWeight: 600 }}>{field.label}</span>
+            <span style={{ fontFamily: 'monospace', fontSize: '11px', color: 'var(--ed-subtle, #71717a)' }}>{val}</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <input type="color"
+                   name={field.key}
+                   data-test-id={`settings-field-${field.key}`}
+                   disabled={readOnly}
+                   value={val}
+                   style={{ width: '30px', height: '26px', padding: '1px', border: '1px solid var(--ed-border, #d4d4d8)', borderRadius: '3px', background: 'var(--ed-surface, #ffffff)', cursor: 'pointer' }}
+                   onChange={(e) => patch(field.key, e.target.value)} />
+            <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+              {COLOR_SWATCHES.map((hex) => (
+                <button key={hex}
+                        type="button"
+                        disabled={readOnly}
+                        title={hex}
+                        data-test-id={`settings-swatch-${field.key}-${hex.slice(1)}`}
+                        onClick={() => patch(field.key, hex)}
+                        style={{
+                          width: '20px',
+                          height: '20px',
+                          borderRadius: '2px',
+                          border: val.toLowerCase() === hex ? '2px solid var(--ed-ink, #18181b)' : '1px solid var(--ed-border, rgba(0,0,0,0.18))',
+                          background: hex,
+                          cursor: readOnly ? 'default' : 'pointer',
+                          padding: 0,
+                        }} />
+              ))}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (field.kind === 'number') {
+      const min = field.min ?? 0;
+      const max = field.max ?? 100;
+      const step = field.step ?? 1;
+      const val = typeof raw === 'number' ? raw : min;
+      return (
+        <label key={field.key}
+               style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12px', color: 'var(--ed-muted, #3f3f46)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+            <span style={{ fontWeight: 600 }}>{field.label}</span>
+            <span style={{ fontFamily: 'monospace', fontSize: '11px', padding: '1px 6px', borderRadius: '3px', background: 'var(--ed-surface-alt, #f4f4f5)', color: 'var(--ed-ink, #18181b)' }}>
+              {Number.isInteger(step) ? Math.round(val) : val.toFixed(1)}
+            </span>
+          </div>
+          <input type="range"
+                 name={field.key}
+                 data-test-id={`settings-field-${field.key}`}
+                 disabled={readOnly}
+                 min={min}
+                 max={max}
+                 step={step}
+                 value={val}
+                 style={{ width: '100%', accentColor: 'var(--ed-active-bg, #18181b)', cursor: readOnly ? 'default' : 'pointer' }}
+                 onChange={(e) => patch(field.key, Number(e.target.value))} />
+        </label>
+      );
+    }
+
+    if (field.kind === 'boolean') {
+      const checked = typeof raw === 'boolean' ? raw : Boolean(field.fallback);
+      return (
+        <label key={field.key}
+               style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', fontSize: '12px', color: 'var(--ed-muted, #3f3f46)', padding: '4px 0', cursor: readOnly ? 'default' : 'pointer' }}>
+          <span style={{ fontWeight: 500 }}>{field.label}</span>
+          <input type="checkbox"
+                 name={field.key}
+                 data-test-id={`settings-field-${field.key}`}
+                 disabled={readOnly}
+                 checked={checked}
+                 style={{ width: '15px', height: '15px', accentColor: 'var(--ed-active-bg, #18181b)', cursor: readOnly ? 'default' : 'pointer' }}
+                 onChange={(e) => patch(field.key, e.target.checked)} />
+        </label>
+      );
+    }
+
+    const value = typeof raw === 'string' ? raw : '';
+    const multiline = value.length > 64 || field.key.endsWith('Lead') || field.key === 'lead' || field.key === 'body' || field.key === 'text';
+    return (
+      <label key={field.key}
+             style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: 'var(--ed-muted, #3f3f46)' }}>
+        <span style={{ fontWeight: 600 }}>{field.label}</span>
+        {multiline ? (
+          <textarea rows={3}
+                    name={field.key}
+                    data-test-id={`settings-field-${field.key}`}
+                    disabled={readOnly}
+                    value={value}
+                    style={{ padding: '7px 9px', border: '1px solid var(--ed-border, #d4d4d8)', borderRadius: '4px', font: 'inherit', color: 'var(--ed-ink, #18181b)', background: 'var(--ed-surface, #ffffff)', resize: 'vertical' }}
+                    onChange={(e) => patch(field.key, e.target.value)} />
+        ) : (
+          <input type="text"
+                 name={field.key}
+                 data-test-id={`settings-field-${field.key}`}
+                 disabled={readOnly}
+                 value={value}
+                 style={{ padding: '7px 9px', border: '1px solid var(--ed-border, #d4d4d8)', borderRadius: '4px', font: 'inherit', color: 'var(--ed-ink, #18181b)', background: 'var(--ed-surface, #ffffff)' }}
+                 onChange={(e) => patch(field.key, e.target.value)} />
+        )}
+      </label>
+    );
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', padding: '4px 0' }}
+         data-test-id="schema-settings-form">
+      {styleFields.length > 0 ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', paddingBottom: textFields.length ? '12px' : 0, borderBottom: textFields.length ? '1px solid var(--ed-border, #e4e4e7)' : 'none' }}>
+          <span style={{ fontSize: '10px', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--ed-subtle, #71717a)' }}>
+            Appearance &amp; Controls
+          </span>
+          {styleFields.map(renderField)}
+        </div>
+      ) : null}
+      {textFields.length > 0 ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          {styleFields.length > 0 ? (
+            <span style={{ fontSize: '10px', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--ed-subtle, #71717a)' }}>
+              Copy &amp; Content
+            </span>
+          ) : null}
+          {textFields.map(renderField)}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function NodeSettingsBody({ session, state }: { session: EditingSession; state: IEditingState }) {
   const di = useDi(DI_CONTAINER_TOKEN);
   // what the workbench EXPOSES to hosted forms, in its own container — the form's side of the
@@ -917,7 +1208,10 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
                         container={noForm}
                         onRemove={state.revision !== null ? undefined : (path) => session.updateNodesSettings([{ nodeId: node.id, patch: removalPatch(node.settings ?? {}, path) }])} />
         <Section tab="main">
-          <div className="settings__hint">The block has no settings form</div>
+          <SchemaSettingsForm session={session}
+                              node={node}
+                              schema={schemaOf(node.reference)?.schema}
+                              readOnly={state.revision !== null} />
         </Section>
         {openFields}
       </div>

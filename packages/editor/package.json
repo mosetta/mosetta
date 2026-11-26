@@ -9,7 +9,9 @@
     "directory": "packages/editor"
   },
   "exports": {
-    ".": "./mosetta.json"
+    ".": "./mosetta.json",
+    "./embedded": "./src/embedded/index.ts",
+    "./embedded.css": "./src/embedded/embeddedEditor.css"
   },
   "dependencies": {
     "@mosetta/browser-forge": "workspace:*",

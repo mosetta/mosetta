@@ -58,6 +58,7 @@ import { DOCK_TAB_TOKEN } from '@mosetta/ui';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
 import { useFeedPrefabTrees, useProjectPrefabs } from '../content/projectPrefabs';
 import { isPartId, prefabPartOf } from '../content/prefabParts';
+import { PREVIEW_FRAME_HOST_TOKEN, type IPreviewFrameHost } from './previewFrameHost';
 import {
   INodeBox,
   isPreviewHello,
@@ -216,6 +217,8 @@ function usePreviewLink(
   onPick: (nodeId: string | null, ctrl: boolean, part: string | null) => void,
   onHover: (nodeId: string | null, part: string | null) => void,
   onPointer: (x: number, y: number) => void,
+  previewHost: IPreviewFrameHost | null = null,
+  initialDocRef?: RefObject<IPageDoc | null>,
 ): IPreviewLink {
   const [boxes, setBoxes] = useState<readonly INodeBox[]>([]);
   const [parts, setParts] = useState<readonly INodeBox[]>([]);
@@ -313,6 +316,14 @@ function usePreviewLink(
         pointerRef.current(event.x + event.scroll.x - scrollBase.current.x, event.y + event.scroll.y - scrollBase.current.y);
       } else if (event.t === 'pick') pickRef.current(event.nodeId, event.ctrl ?? false, event.part ?? null);
     };
+    const attachPort = (port: MessagePort): void => {
+      portRef.current?.close();
+      port.onmessage = (message: MessageEvent) => onEvent(message.data as TPreviewEvent);
+      port.start();
+      portRef.current = port;
+      setConnected(true);
+    };
+
     const onGreeting = (event: MessageEvent): void => {
       if (!isPreviewHello(event.data) || !event.source) return;
       // ONLY a greeting from THIS canvas's own frame: hellos arrive on the shared window, and
@@ -323,11 +334,8 @@ function usePreviewLink(
       // reload without its src changing — moving it in the DOM is enough, which is exactly what a
       // dock re-layout does — and holding on to the previous port would leave the editor talking
       // to a realm that no longer exists.
-      portRef.current?.close();
       const channel = new MessageChannel();
-      channel.port1.onmessage = (message: MessageEvent) => onEvent(message.data as TPreviewEvent);
-      channel.port1.start();
-      portRef.current = channel.port1;
+      attachPort(channel.port1);
       // the greeting's own origin is the honest target; a sandboxed realm reports "null", which
       // is not a usable targetOrigin — those get the wildcard, and the port keeps the
       // conversation private either way
@@ -336,18 +344,23 @@ function usePreviewLink(
         { mosetta: PREVIEW_PORT, protocol: PREVIEW_PROTOCOL_VERSION },
         { targetOrigin, transfer: [channel.port2] },
       );
-      setConnected(true);
     };
 
-    window.addEventListener('message', onGreeting);
+    let unmountHost: (() => void) | null = null;
+    if (previewHost && frameRef.current && initialDocRef?.current) {
+      unmountHost = previewHost.mount(frameRef.current, initialDocRef.current, attachPort);
+    } else {
+      window.addEventListener('message', onGreeting);
+    }
     return () => {
+      unmountHost?.();
       window.removeEventListener('message', onGreeting);
       if (frameLoop) window.cancelAnimationFrame(frameLoop);
       scroll.dispose();
       portRef.current?.close();
       portRef.current = null;
     };
-  }, [frameKey]);
+  }, [frameKey, previewHost]);
 
   const command = useCallback((message: TPreviewCommand) => portRef.current?.postMessage(message), []);
   useRemeasureOnResize(stageRef, connected, command);
@@ -1278,12 +1291,15 @@ function Canvas() {
   // to attach — derived from this module's own reference, so the preview gets the agent of THIS
   // editor build. A preview opens by a KEY in its link, never by who is asking: the frame goes
   // through the host's open address, which makes the key for this editor and leads on to it.
+  const previewHost = useDiOptional(PREVIEW_FRAME_HOST_TOKEN);
+  const initialDocRef = useRef<IPageDoc | null>(state.doc);
+  initialDocRef.current = state.doc;
   const bridgeId = previewBridgeIdOf(useComponent().reference);
   // a draft token for editing, an `r<rev>` token for the read-only inspection of a published
   // revision; a prefab's behind `prefab.` (it previews as a page whose root is its own)
   const tokenEntity = state.kind === 'prefabs' ? `prefab.${state.pageName}` : state.pageName;
   const previewToken = state.revision != null ? `${tokenEntity}.r${state.revision}` : `${tokenEntity}.${state.draftId}`;
-  const src = previewOpenHref(previewToken, pattern, { editorBridge: bridgeId });
+  const src = previewHost ? `embedded://${previewToken}` : previewOpenHref(previewToken, pattern, { editorBridge: bridgeId });
   const frameKey = `${src}#${rebuilds}#${restarts}`;
   // the preview without the agent, for this editor in a tab of its own — opened the same way
   const previewHref = previewOpenHref(previewToken, pattern);
@@ -1297,7 +1313,7 @@ function Canvas() {
     if (!rect) return;
     setPointerAtEnd(axis === 'row' ? x >= rect.x + rect.width / 2 : y >= rect.y + rect.height / 2);
   }, []);
-  const { scrolling, boxes, parts, slots, units, viewport, hoveredId, hoveredPart, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick, onHover, onPointer);
+  const { scrolling, boxes, parts, slots, units, viewport, hoveredId, hoveredPart, hoveredCtrl, connected, command, stageRef, overlayRef, frameRef } = usePreviewLink(frameKey, onPick, onHover, onPointer, previewHost, initialDocRef);
   // the modifier is watched on BOTH sides of the boundary: the preview realm stamps it on its
   // events, and these listeners catch a press that never generates one (keyboard focus stays on
   // the editor side — the agent suppresses the mousedowns that would move it)
@@ -1324,8 +1340,9 @@ function Canvas() {
   const unitsKey = docUnits.join('|');
   const unitsRef = useRef(units);
   unitsRef.current = units;
-  const fitsRealm = (): boolean => docRefs.every((reference) => bootedRefs.current.has(reference))
-    && (unitsRef.current === null || docUnits.every((id) => unitsRef.current!.has(id)));
+  const fitsRealm = (): boolean => Boolean(previewHost)
+    || (docRefs.every((reference) => bootedRefs.current.has(reference))
+      && (unitsRef.current === null || docUnits.every((id) => unitsRef.current!.has(id))));
 
   /**
    * The place a block is about to go gets ROOM in the preview — the agent splices a little emptiness
@@ -1956,7 +1973,7 @@ function Canvas() {
                   /* which build of the frame this is: bumped only when the preview cannot be
                      updated in place, so a save that changes nothing structural leaves it alone */
                   data-frame-build={rebuilds}
-                  src={src} />
+                  src={previewHost ? undefined : src} />
           <div className="canvas-view__overlay"
                data-test-id="inspector"
                data-overlay-connected={connected || undefined}

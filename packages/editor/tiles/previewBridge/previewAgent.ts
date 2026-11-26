@@ -43,8 +43,13 @@ const SCROLL_SETTLE_MS = 150;
 // prefab node — hovering or picking the prefab's blocks addresses the prefab, never its insides
 const ownerOf = (id: string): string => unitOwnerOf(id) ?? id;
 
-function nodeIdOf(target: EventTarget | null): string | null {
-  const host = target instanceof Element ? target.closest(NODE_SELECTOR) : null;
+function asElement(target: EventTarget | null, win: Window): Element | null {
+  const ElementCtor = (win as unknown as { Element?: typeof Element }).Element ?? Element;
+  return target instanceof ElementCtor ? target : null;
+}
+
+function nodeIdOf(target: EventTarget | null, win: Window): string | null {
+  const host = asElement(target, win)?.closest(NODE_SELECTOR) ?? null;
   const id = host?.getAttribute(NODE_ID_ATTRIBUTE) ?? null;
   return id === null ? null : ownerOf(id);
 }
@@ -54,8 +59,8 @@ function nodeIdOf(target: EventTarget | null): string | null {
  * (read-only); null over the page's own block. A prefab's outlet is the page's place, not a block
  * of the prefab: the search goes on to the block around it.
  */
-function partOf(target: EventTarget | null): string | null {
-  let host = target instanceof Element ? target.closest(NODE_SELECTOR) : null;
+function partOf(target: EventTarget | null, win: Window): string | null {
+  let host = asElement(target, win)?.closest(NODE_SELECTOR) ?? null;
   while (host) {
     const id = host.getAttribute(NODE_ID_ATTRIBUTE) ?? '';
     if (unitOwnerOf(id) === null) return null;
@@ -124,9 +129,17 @@ export interface IPreviewAgentOptions {
   readonly applyLanding?: (at: ILandingPlace | null) => void;
   /** what new provider views do in this realm — in practice the application's views store */
   readonly applyViews?: (views: Readonly<Record<string, unknown>>) => void;
+  /** target preview window when mounted from an embedded client preview host (defaults to window) */
+  readonly win?: Window;
+  /** direct MessagePort handed over by an embedded preview host, skipping the postMessage handshake */
+  readonly port?: MessagePort;
 }
 
 export class PreviewAgent {
+  private readonly win: Window;
+
+  private readonly doc: Document;
+
   private port: MessagePort | null = null;
 
   private armed = true;
@@ -147,7 +160,7 @@ export class PreviewAgent {
 
   private pointerFrame: number | null = null;
 
-  private readonly range = document.createRange();
+  private readonly range: Range;
 
   private resizeObserver: ResizeObserver | null = null;
 
@@ -156,22 +169,32 @@ export class PreviewAgent {
 
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
 
-  private readonly mutationObserver = new MutationObserver(() => this.schedule());
+  private readonly mutationObserver: MutationObserver;
 
   private unwatchSlots: (() => void) | null = null;
 
-  constructor(private readonly options: IPreviewAgentOptions = {}) {}
+  constructor(private readonly options: IPreviewAgentOptions = {}) {
+    this.win = options.win ?? window;
+    this.doc = this.win.document;
+    this.range = this.doc.createRange();
+    const ObserverCtor = (this.win as unknown as { MutationObserver?: typeof MutationObserver }).MutationObserver ?? MutationObserver;
+    this.mutationObserver = new ObserverCtor(() => this.schedule());
+  }
 
   start(): void {
+    if (this.options.port) {
+      this.bindPort(this.options.port);
+      return;
+    }
     // not embedded → nobody to talk to (a preview URL opened directly, for instance)
-    if (window.parent === window) return;
-    window.addEventListener('message', this.onWindowMessage);
+    if (this.win.parent === this.win) return;
+    this.win.addEventListener('message', this.onWindowMessage);
     let attempts = 0;
     const greet = (): void => {
       if (this.port || attempts++ >= HELLO_ATTEMPTS) return this.stopGreeting();
       // the greeting carries no page data, so an unknown embedder learns nothing from it; the
       // channel that follows is what actually opens the conversation
-      window.parent.postMessage({ mosetta: PREVIEW_HELLO, protocol: PREVIEW_PROTOCOL_VERSION }, '*');
+      this.win.parent.postMessage({ mosetta: PREVIEW_HELLO, protocol: PREVIEW_PROTOCOL_VERSION }, '*');
     };
     greet();
     this.helloTimer = setInterval(greet, HELLO_INTERVAL_MS);
@@ -179,12 +202,12 @@ export class PreviewAgent {
 
   stop(): void {
     this.stopGreeting();
-    window.removeEventListener('message', this.onWindowMessage);
+    this.win.removeEventListener('message', this.onWindowMessage);
     this.unwatchSlots?.();
     this.unwatchSlots = null;
     this.detachDocument();
-    if (this.frame !== null) cancelAnimationFrame(this.frame);
-    if (this.pointerFrame !== null) cancelAnimationFrame(this.pointerFrame);
+    if (this.frame !== null) this.win.cancelAnimationFrame(this.frame);
+    if (this.pointerFrame !== null) this.win.cancelAnimationFrame(this.pointerFrame);
     this.port?.close();
     this.port = null;
   }
@@ -194,10 +217,7 @@ export class PreviewAgent {
     this.helloTimer = null;
   }
 
-  private readonly onWindowMessage = (event: MessageEvent): void => {
-    if (this.port || !isPreviewPortOffer(event.data)) return;
-    const port = event.ports[0];
-    if (!port) return;
+  private bindPort(port: MessagePort): void {
     this.port = port;
     this.stopGreeting();
     port.onmessage = (message: MessageEvent) => this.onCommand(message.data as TPreviewCommand);
@@ -209,6 +229,13 @@ export class PreviewAgent {
     this.unwatchSlots = previewSlots.subscribe(this.schedule);
     previewSlots.arm();
     this.schedule();
+  }
+
+  private readonly onWindowMessage = (event: MessageEvent): void => {
+    if (this.port || !isPreviewPortOffer(event.data)) return;
+    const port = event.ports[0];
+    if (!port) return;
+    this.bindPort(port);
   };
 
   private onCommand(command: TPreviewCommand): void {
@@ -228,7 +255,7 @@ export class PreviewAgent {
     } else if (command.t === 'reveal') {
       // scanned rather than selected: node ids come from a content document — any string at all,
       // and a selector built out of one is a quoting accident waiting to happen
-      for (const element of document.querySelectorAll(NODE_SELECTOR)) {
+      for (const element of this.doc.querySelectorAll(NODE_SELECTOR)) {
         if (element.getAttribute(NODE_ID_ATTRIBUTE) !== command.nodeId) continue;
         element.firstElementChild?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         break;
@@ -238,35 +265,36 @@ export class PreviewAgent {
 
   private attachDocument(): void {
     for (const type of SUPPRESSED_EVENTS) {
-      document.addEventListener(type, this.onSuppressed, true);
+      this.doc.addEventListener(type, this.onSuppressed, true);
     }
-    document.addEventListener('pointermove', this.onPointerMove, { capture: true, passive: true });
+    this.doc.addEventListener('pointermove', this.onPointerMove, { capture: true, passive: true });
     // on the ROOT element and without capture: leaving any nested element would otherwise read as
     // leaving the preview altogether
-    document.documentElement.addEventListener('pointerleave', this.onPointerLeave, { passive: true });
+    this.doc.documentElement.addEventListener('pointerleave', this.onPointerLeave, { passive: true });
     // anything that can move a box: the viewport, scrolling of ANY container (capture — scroll
     // does not bubble), layout changes, and late-arriving images and fonts
-    window.addEventListener('resize', this.schedule, { passive: true });
-    window.addEventListener('load', this.schedule, { passive: true });
-    document.addEventListener('scroll', this.onScroll, { capture: true, passive: true });
-    if (typeof ResizeObserver !== 'undefined') {
-      this.resizeObserver = new ResizeObserver(() => this.schedule());
-      this.resizeObserver.observe(document.documentElement);
+    this.win.addEventListener('resize', this.schedule, { passive: true });
+    this.win.addEventListener('load', this.schedule, { passive: true });
+    this.doc.addEventListener('scroll', this.onScroll, { capture: true, passive: true });
+    const ResizeCtor = (this.win as unknown as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver ?? (typeof ResizeObserver !== 'undefined' ? ResizeObserver : null);
+    if (ResizeCtor) {
+      this.resizeObserver = new ResizeCtor(() => this.schedule());
+      this.resizeObserver.observe(this.doc.documentElement);
     }
-    this.mutationObserver.observe(document.documentElement, {
+    this.mutationObserver.observe(this.doc.documentElement, {
       subtree: true, childList: true, attributes: true, characterData: true,
     });
   }
 
   private detachDocument(): void {
     for (const type of SUPPRESSED_EVENTS) {
-      document.removeEventListener(type, this.onSuppressed, true);
+      this.doc.removeEventListener(type, this.onSuppressed, true);
     }
-    document.removeEventListener('pointermove', this.onPointerMove, true);
-    document.documentElement.removeEventListener('pointerleave', this.onPointerLeave);
-    window.removeEventListener('resize', this.schedule);
-    window.removeEventListener('load', this.schedule);
-    document.removeEventListener('scroll', this.onScroll, true);
+    this.doc.removeEventListener('pointermove', this.onPointerMove, true);
+    this.doc.documentElement.removeEventListener('pointerleave', this.onPointerLeave);
+    this.win.removeEventListener('resize', this.schedule);
+    this.win.removeEventListener('load', this.schedule);
+    this.doc.removeEventListener('scroll', this.onScroll, true);
     if (this.settleTimer !== null) clearTimeout(this.settleTimer);
     this.settleTimer = null;
     this.resizeObserver?.disconnect();
@@ -281,7 +309,7 @@ export class PreviewAgent {
     event.stopPropagation();
     if (event.type === 'click') {
       const { ctrlKey, metaKey } = event as MouseEvent;
-      this.send({ t: 'pick', nodeId: nodeIdOf(event.target), part: partOf(event.target), ctrl: ctrlKey || metaKey });
+      this.send({ t: 'pick', nodeId: nodeIdOf(event.target, this.win), part: partOf(event.target, this.win), ctrl: ctrlKey || metaKey });
     }
   };
 
@@ -290,12 +318,12 @@ export class PreviewAgent {
     const { clientX, clientY } = event as PointerEvent;
     this.pointer = { x: clientX, y: clientY };
     // the position goes out once a frame, however many moves arrive in it
-    this.pointerFrame ??= requestAnimationFrame(() => {
+    this.pointerFrame ??= this.win.requestAnimationFrame(() => {
       this.pointerFrame = null;
-      if (this.pointer) this.send({ t: 'pointer', ...this.pointer, scroll: { x: window.scrollX, y: window.scrollY } });
+      if (this.pointer) this.send({ t: 'pointer', ...this.pointer, scroll: { x: this.win.scrollX, y: this.win.scrollY } });
     });
-    const nodeId = nodeIdOf(event.target);
-    const part = partOf(event.target);
+    const nodeId = nodeIdOf(event.target, this.win);
+    const part = partOf(event.target, this.win);
     const { ctrlKey, metaKey } = event as PointerEvent;
     const ctrl = ctrlKey || metaKey;
     // the modifier changing is worth a report too — the first move after Ctrl goes down re-sends
@@ -327,12 +355,12 @@ export class PreviewAgent {
    */
   private readonly onScroll = (event: Event): void => {
     const target = event.target;
-    const isPage = target === document || target === document.scrollingElement || target === document.documentElement;
+    const isPage = target === this.doc || target === this.doc.scrollingElement || target === this.doc.documentElement;
     if (!isPage) {
       this.schedule();
       return;
     }
-    this.send({ t: 'scroll', x: window.scrollX, y: window.scrollY });
+    this.send({ t: 'scroll', x: this.win.scrollX, y: this.win.scrollY });
     if (this.settleTimer !== null) clearTimeout(this.settleTimer);
     this.settleTimer = setTimeout(this.schedule, SCROLL_SETTLE_MS);
   };
@@ -340,7 +368,7 @@ export class PreviewAgent {
   /** one measurement per frame however many signals arrive */
   private readonly schedule = (): void => {
     if (this.frame !== null) return;
-    this.frame = requestAnimationFrame(() => {
+    this.frame = this.win.requestAnimationFrame(() => {
       this.frame = null;
       this.measure();
     });
@@ -350,7 +378,7 @@ export class PreviewAgent {
     // A measurement taken while the frame has no viewport is not a measurement: every rect comes
     // back zero, blocks vanish from the report and the editor's outlines go with them. That is
     // what a hidden or mid-relayout iframe looks like — the editor re-asks once it is on screen.
-    if (!window.innerWidth || !window.innerHeight) return;
+    if (!this.win.innerWidth || !this.win.innerHeight) return;
     const boxes: INodeBox[] = [];
     // a prefab's blocks report ONE box — their union — under the prefab node's id
     const unions = new Map<string, INodeBox>();
@@ -358,7 +386,7 @@ export class PreviewAgent {
     const units = new Set<string>();
     // …and each of those blocks on its own, for the editor to frame one picked to be seen
     const parts: INodeBox[] = [];
-    for (const element of document.querySelectorAll(NODE_SELECTOR)) {
+    for (const element of this.doc.querySelectorAll(NODE_SELECTOR)) {
       const shownOwner = unitOwnerOf(element.getAttribute(NODE_ID_ATTRIBUTE) ?? '');
       if (shownOwner !== null) units.add(shownOwner);
       const box = boxOf(element, this.range);
@@ -387,8 +415,8 @@ export class PreviewAgent {
       units: [...units],
       parts,
       slots: this.measureSlots(),
-      viewport: { width: window.innerWidth, height: window.innerHeight },
-      scroll: { x: window.scrollX, y: window.scrollY },
+      viewport: { width: this.win.innerWidth, height: this.win.innerHeight },
+      scroll: { x: this.win.scrollX, y: this.win.scrollY },
     });
   }
 
@@ -399,7 +427,7 @@ export class PreviewAgent {
    */
   private measureSlots(): ISlotBox[] {
     const markers = new Map<string, Element>();
-    for (const element of document.querySelectorAll(`[${SLOT_ATTRIBUTE}]`)) {
+    for (const element of this.doc.querySelectorAll(`[${SLOT_ATTRIBUTE}]`)) {
       markers.set(element.getAttribute(SLOT_ATTRIBUTE)!, element);
     }
     const slots: ISlotBox[] = [];

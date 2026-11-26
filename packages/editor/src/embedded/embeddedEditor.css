@@ -1,0 +1,427 @@
+.mosetta-embedded-editor {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 540px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #0d0f14;
+  color: #f2ede4;
+  overflow: hidden;
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+.mosetta-embedded-editor__chrome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  background: #0a0c10;
+}
+
+.mosetta-embedded-editor__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.mosetta-embedded-editor__pip {
+  width: 8px;
+  height: 8px;
+  background: #24bfa8;
+  box-shadow: 0 0 10px rgba(36, 191, 168, 0.85);
+}
+
+.mosetta-embedded-editor__meta {
+  color: #a39e93;
+  font: 400 11.5px/1 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.mosetta-embedded-editor__controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mosetta-embedded-editor__mobile-tabs {
+  display: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.mosetta-embedded-editor__mobile-tabs button {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: #a39e93;
+  font: 500 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  cursor: pointer;
+}
+
+.mosetta-embedded-editor__mobile-tabs button.is-on {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f2ede4;
+}
+
+.mosetta-embedded-editor__reset {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid rgba(216, 180, 124, 0.36);
+  background: rgba(216, 180, 124, 0.08);
+  color: #e8cfa4;
+  font: 500 11.5px/1 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.mosetta-embedded-editor__reset:hover {
+  border-color: rgba(216, 180, 124, 0.72);
+  background: rgba(216, 180, 124, 0.16);
+}
+
+.mosetta-embedded-editor__body {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  background: #ffffff;
+  color: #18181b;
+}
+
+.mosetta-embedded-editor__tree {
+  min-height: 0;
+  overflow: auto;
+  border-right: 1px solid #e4e4e7;
+  background: #fafafa;
+}
+
+.mosetta-embedded-editor__canvas {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.mosetta-embedded-editor__canvas > * {
+  flex: 1;
+  min-height: 0;
+}
+
+@media (max-width: 860px) {
+  .mosetta-embedded-editor__mobile-tabs {
+    display: inline-flex;
+  }
+
+  .mosetta-embedded-editor__body {
+    grid-template-columns: 1fr;
+  }
+
+  .mosetta-embedded-editor__body--canvas .mosetta-embedded-editor__tree {
+    display: none;
+  }
+
+  .mosetta-embedded-editor__body--tree .mosetta-embedded-editor__canvas {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   Dark Studio Theme (.mosetta-embedded-editor--dark)
+   Applies deep antique basalt & brass surfaces to the embedded workbench,
+   leaving the standalone light workbench completely untouched.
+   ========================================================================== */
+.mosetta-embedded-editor--dark {
+  --ed-ink: #f2ede4;
+  --ed-muted: #c2bbb0;
+  --ed-subtle: #8b8579;
+  --ed-surface: #0b0d13;
+  --ed-surface-alt: #171b26;
+  --ed-border: rgba(242, 237, 228, 0.16);
+  --ed-active-bg: #d8b47c;
+  --ed-active-ink: #090a0d;
+  border-color: rgba(242, 237, 228, 0.12);
+  background: #090a0d;
+  color: #f2ede4;
+}
+
+.mosetta-embedded-editor--dark .mosetta-embedded-editor__body {
+  background: #090a0d;
+  color: #f2ede4;
+}
+
+.mosetta-embedded-editor--dark .mosetta-embedded-editor__tree {
+  border-right: 1px solid rgba(242, 237, 228, 0.1);
+  background: #0d1017;
+  color: #d4cdc0;
+}
+
+/* TreeView dark overrides */
+.mosetta-embedded-editor--dark .tree-view {
+  color: #d4cdc0;
+}
+
+.mosetta-embedded-editor--dark .tree-view__header {
+  border-bottom-color: rgba(242, 237, 228, 0.1);
+  color: #f2ede4;
+  background: #0f121b;
+}
+
+.mosetta-embedded-editor--dark .tree-view__slot {
+  color: #777166;
+}
+
+.mosetta-embedded-editor--dark .tree-view__node {
+  border-radius: 2px;
+  color: #d4cdc0;
+}
+
+.mosetta-embedded-editor--dark .tree-view__node:hover {
+  background: rgba(242, 237, 228, 0.06);
+  color: #f2ede4;
+}
+
+.mosetta-embedded-editor--dark .tree-view__node--hovered {
+  background: rgba(83, 126, 255, 0.14);
+}
+
+.mosetta-embedded-editor--dark .tree-view__node--selected,
+.mosetta-embedded-editor--dark .tree-view__node--selected:hover {
+  background: rgba(216, 180, 124, 0.16);
+  box-shadow: inset 2px 0 0 #d8b47c;
+  color: #f2ede4;
+}
+
+.mosetta-embedded-editor--dark .tree-view__empty {
+  color: #8b8579;
+}
+
+/* Canvas & Toolbar dark overrides */
+.mosetta-embedded-editor--dark .canvas-view,
+.mosetta-embedded-editor--dark .canvas-view__stage,
+.mosetta-embedded-editor--dark .canvas-view__frame {
+  background: #090a0d;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__bar {
+  border-bottom: 1px solid rgba(242, 237, 228, 0.1);
+  background: #0f121b;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__action {
+  color: #a8a296;
+  border-radius: 2px;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__action:hover {
+  background: rgba(242, 237, 228, 0.09);
+  color: #f2ede4;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__action--on {
+  background: rgba(216, 180, 124, 0.18);
+  color: #d8b47c;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__action--play {
+  color: #4ad7c0;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__action--picker {
+  color: #7ea6ff;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__action--history {
+  color: #d8b47c;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__action--history:disabled {
+  color: rgba(242, 237, 228, 0.24);
+}
+
+.mosetta-embedded-editor--dark .canvas-view__divider {
+  background: rgba(242, 237, 228, 0.12);
+}
+
+.mosetta-embedded-editor--dark .canvas-view__readonly {
+  border-color: rgba(242, 237, 228, 0.16);
+  border-radius: 2px;
+  background: rgba(242, 237, 228, 0.05);
+  color: #c2bbb0;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__readonly--draft {
+  border-color: rgba(36, 191, 168, 0.36);
+  background: rgba(36, 191, 168, 0.12);
+  color: #66d9c6;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__readonly--saving {
+  border-color: rgba(216, 180, 124, 0.45);
+  background: rgba(216, 180, 124, 0.12);
+  color: #e5c694;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__publish {
+  border-color: #d8b47c;
+  border-radius: 2px;
+  background: #d8b47c;
+  color: #090a0d;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__publish:hover {
+  border-color: #e5c694;
+  background: #e5c694;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__publish:disabled {
+  border-color: rgba(242, 237, 228, 0.12);
+  background: rgba(242, 237, 228, 0.05);
+  color: rgba(242, 237, 228, 0.3);
+}
+
+.mosetta-embedded-editor--dark .canvas-view__new-draft {
+  border-color: rgba(216, 180, 124, 0.55);
+  border-radius: 2px;
+  background: transparent;
+  color: #d8b47c;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__new-draft:hover:not(:disabled) {
+  background: rgba(216, 180, 124, 0.14);
+}
+
+/* Settings & Insert popovers inside embedded dark editor */
+.mosetta-embedded-editor--dark .canvas-view__settings {
+  border: 1px solid rgba(216, 180, 124, 0.32);
+  border-radius: 3px;
+  background: #11141c;
+  color: #f2ede4;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+}
+
+.mosetta-embedded-editor--dark .canvas-view__settings-head {
+  border-bottom-color: rgba(242, 237, 228, 0.1);
+}
+
+.mosetta-embedded-editor--dark .canvas-view__settings-name {
+  color: #f2ede4;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__settings-id,
+.mosetta-embedded-editor--dark .canvas-view__settings-version {
+  color: #8b8579;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__settings-action {
+  color: #a8a296;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__settings-action:hover {
+  background: rgba(242, 237, 228, 0.1);
+  color: #f2ede4;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__settings-tabs {
+  border-bottom-color: rgba(242, 237, 228, 0.1);
+}
+
+.mosetta-embedded-editor--dark .canvas-view__settings-tab {
+  color: #8b8579;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__settings-tab:hover {
+  color: #f2ede4;
+}
+
+.mosetta-embedded-editor--dark .canvas-view__settings-tab--on {
+  border-bottom-color: #d8b47c;
+  color: #f2ede4;
+}
+
+.mosetta-embedded-editor--dark .settings__hint {
+  color: #8b8579;
+}
+
+.mosetta-embedded-editor--dark .block-picker,
+.mosetta-embedded-editor--dark .block-picker__list {
+  background: #11141c;
+  color: #f2ede4;
+}
+
+.mosetta-embedded-editor--dark .block-picker input {
+  border-color: rgba(242, 237, 228, 0.16);
+  background: #0b0d13;
+  color: #f2ede4;
+}
+
+.mosetta-embedded-editor--dark .block-picker__row:hover {
+  background: rgba(216, 180, 124, 0.14);
+}
+
+/* Body-portaled Publish modal when embedded dark editor is mounted */
+[data-mosetta-embedded-theme="dark"] .publish-modal__overlay {
+  background: rgba(5, 6, 9, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+[data-mosetta-embedded-theme="dark"] .publish-modal {
+  border: 1px solid rgba(216, 180, 124, 0.34);
+  border-radius: 3px;
+  background: #11141c;
+  color: #d4cdc0;
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.7);
+}
+
+[data-mosetta-embedded-theme="dark"] .publish-modal__title {
+  color: #f2ede4;
+}
+
+[data-mosetta-embedded-theme="dark"] .publish-modal__text,
+[data-mosetta-embedded-theme="dark"] .publish-modal__label {
+  color: #a8a296;
+}
+
+[data-mosetta-embedded-theme="dark"] .publish-modal__hint {
+  color: #777166;
+}
+
+[data-mosetta-embedded-theme="dark"] .publish-modal__input {
+  border-color: rgba(242, 237, 228, 0.18);
+  border-radius: 2px;
+  background: #0b0d13;
+  color: #f2ede4;
+}
+
+[data-mosetta-embedded-theme="dark"] .publish-modal__input:focus {
+  border-color: #d8b47c;
+}
+
+[data-mosetta-embedded-theme="dark"] .publish-modal__button {
+  border-color: rgba(242, 237, 228, 0.18);
+  border-radius: 2px;
+  background: transparent;
+  color: #d4cdc0;
+}
+
+[data-mosetta-embedded-theme="dark"] .publish-modal__button:hover {
+  background: rgba(242, 237, 228, 0.08);
+  color: #f2ede4;
+}
+
+[data-mosetta-embedded-theme="dark"] .publish-modal__button--primary {
+  border-color: #d8b47c;
+  background: #d8b47c;
+  color: #090a0d;
+  font-weight: 600;
+}
+
+[data-mosetta-embedded-theme="dark"] .publish-modal__button--primary:hover {
+  border-color: #e5c694;
+  background: #e5c694;
+}
