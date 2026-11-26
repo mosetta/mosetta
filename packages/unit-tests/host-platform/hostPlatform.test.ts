@@ -16,7 +16,10 @@ import {
 } from '../../host-platform/src/host-platform';
 import { PLATFORM_INTERNAL_PREFIX, PlatformInternalClient } from '../../host-platform/src/bridges';
 import { PlatformInternalHttp } from '../../host-platform/src/authorities';
+import { invalidatePublicProjectRecord, publicRegistryFor } from '../../host-platform/src/wiring/platformWiring';
 import { MemoryRegistry } from '../../tenancy/src/memory';
+import { SqlRegistry } from '../../tenancy/src/tenancy';
+import { d1Like, migrated } from '../tenancy/sqlite';
 import { ProjectScopeRegistry } from '../../tenancy/src/scopeRegistry';
 import { SITE_PERMISSIONS } from '../../content/src/access';
 
@@ -246,5 +249,26 @@ describe('@mosetta/host-platform portable host services (no Cloudflare)', () => 
       'personal:u1:https://personal-memory.invalid/v1/personal-memory',
       'control:u1:https://platform.internal/account',
     ]);
+  });
+
+  it('evicts cached public project records immediately when invalidatePublicProjectRecord is called', async () => {
+    const db = d1Like(migrated());
+    const sqlRegistry = new SqlRegistry(db);
+    const owner = await sqlRegistry.signIn({ issuer: 'https://oidc.example', subject: 'sub-cache', login: 'cache-owner' });
+    await sqlRegistry.setProjectLimit(owner, 5);
+    const created = await sqlRegistry.create({ subdomain: 'retire-me', owner });
+    if (!created.ok) throw new Error('expected project creation');
+    await sqlRegistry.setStatus(created.project.id, 'active');
+
+    const cacheBinding = {};
+    expect((await publicRegistryFor(db, cacheBinding, 'vps').bySubdomain('retire-me'))?.status).toBe('active');
+
+    // Mark deleting in SQL: a fresh request still sees the short-TTL cached entry until invalidated.
+    await sqlRegistry.setStatus(created.project.id, 'deleting');
+    expect((await publicRegistryFor(db, cacheBinding, 'vps').bySubdomain('retire-me'))?.status).toBe('active');
+
+    // Explicit invalidation clears the cached entry immediately for subsequent requests.
+    invalidatePublicProjectRecord(cacheBinding, 'retire-me', 'vps');
+    expect((await publicRegistryFor(db, cacheBinding, 'vps').bySubdomain('retire-me'))?.status).toBe('deleting');
   });
 });

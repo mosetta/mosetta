@@ -549,7 +549,7 @@ async function applyRegistryMigrations(db) {
   const existingRows = await db.query('SELECT name FROM _mosetta_migrations');
   const appliedSet = new Set(existingRows.map((row) => String(row.name)));
 
-  const files = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
+  const files = fs.readdirSync(MIGRATIONS_DIR).filter((f) => !f.startsWith('.') && f.endsWith('.sql')).sort();
   const newlyApplied = [];
 
   for (const file of files) {

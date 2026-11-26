@@ -151,6 +151,8 @@ export interface IPortablePlatformConfig {
   readonly api: IHttpFetcher | null;
   /** Optional explicit API origin override; defaults to `${scheme}://api.${platformDomain}`. */
   readonly apiOrigin?: string | null;
+  /** Invalidates any short-TTL public project cache entry for the given subdomain. */
+  readonly invalidatePublicProject?: (subdomain: string) => void;
 }
 
 export interface IPlatformPorts {
@@ -243,6 +245,24 @@ export function publicRegistryFor(
   });
 }
 
+export function invalidatePublicProjectRecord(
+  cacheBinding: object | null | undefined,
+  subdomain: string,
+  scopeKey?: string,
+): void {
+  if (!cacheBinding) return;
+  const records = publicProjectRecords.get(cacheBinding);
+  if (!records) return;
+  if (scopeKey !== undefined) {
+    records.delete(`${scopeKey}\0${subdomain}`);
+    return;
+  }
+  const suffix = `\0${subdomain}`;
+  for (const key of [...records.keys()]) {
+    if (key.endsWith(suffix)) records.delete(key);
+  }
+}
+
 /** Assembles a portable shared-platform config from env + Layer 1 ports. */
 export function portablePlatformConfigOf(
   env: IPortablePlatformEnv,
@@ -267,6 +287,9 @@ export function portablePlatformConfigOf(
     registry: options?.freshRegistry
       ? new CachedRegistry(new SqlRegistry(ports.registryDb))
       : publicRegistryFor(ports.registryDb, ports.cacheBinding, ports.cacheScopeKey),
+    invalidatePublicProject: ports.cacheBinding
+      ? (subdomain) => invalidatePublicProjectRecord(ports.cacheBinding, subdomain, ports.cacheScopeKey)
+      : undefined,
     githubInstallations: new SqlGithubInstallations(ports.registryDb),
     secrets: ports.secrets ?? null,
     storeTemplate,
@@ -630,11 +653,15 @@ export function portablePlatformControlAuthorityOf(options: IPortablePlatformCon
           schemas: createContentSchemas(serverSchemaBuilder),
         };
       },
-      removeProject: (originalPass, project, confirm, source) => rootProjectRetirement(project.id, originalPass, confirm, {
-        ...base,
-        cabinetProjectId,
-        templateSubdomain,
-      }, source),
+      removeProject: async (originalPass, project, confirm, source) => {
+        const result = await rootProjectRetirement(project.id, originalPass, confirm, {
+          ...base,
+          cabinetProjectId,
+          templateSubdomain,
+        }, source);
+        platform.invalidatePublicProject?.(project.subdomain);
+        return result;
+      },
     };
   });
 }

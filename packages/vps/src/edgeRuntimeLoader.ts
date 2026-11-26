@@ -929,6 +929,11 @@ export class EdgeRuntimeWorkerLoader implements IWorkerLoader {
           const release = this.registerCapability(token, bindings, manifest);
 
           const headers = new Headers(origReq.headers);
+          // Never negotiate response compression on the internal main->user worker hop:
+          // main-worker callers (e.g. withLook, releaseSources, MCP, serviceCall) parse
+          // response.json()/text() directly, while external HTTP compression is handled
+          // by the outer Deno/Caddy edge.
+          headers.set('accept-encoding', 'identity');
           headers.set(VPS_CAP_TOKEN_HEADER, token);
           const metaJson = JSON.stringify(manifest);
           const metaBytes = new TextEncoder().encode(metaJson);

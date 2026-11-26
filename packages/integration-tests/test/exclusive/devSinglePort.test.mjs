@@ -239,7 +239,7 @@ describe('dev single port', () => {
     expect(dev.buildStore.files.has('current/public/modules.json'),
       'the `current/` tree is served from RAM').toBe(true);
     expect(await (await get('/__mosetta_dev__/status.json')).json(),
-      'status: build and types are clean').toEqual({ ok: true, build: null, typescript: null, stamp: '' });
+      'status: build and types are clean').toEqual({ ok: true, build: null, typescript: null, runtime: null, stamp: '' });
     // the error overlay lives in the dev prolog (it ships with the LAST SUCCESSFUL build and thus
     // works when the build is broken); check that it is in the artifact and polls the status
     const prolog = await (await get(`/modules/${entities.find((e) => e.reference?.type === 'script').id}/system.js`)).text();

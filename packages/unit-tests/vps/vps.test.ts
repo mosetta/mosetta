@@ -136,7 +136,9 @@ describe('EdgeRuntimeWorkerLoader', () => {
       env: { SITE_ENGINE: 'ssr-v1' },
     };
 
-    const origReq = new Request('https://site.apps.mosetta.localhost/');
+    const origReq = new Request('https://site.apps.mosetta.localhost/', {
+      headers: { 'accept-encoding': 'gzip, deflate, br' },
+    });
     const res = await loader.get('iso:proj-1|site:main', () => code).getEntrypoint(undefined, { props: { bindings: {} } }).fetch(origReq);
     expect(res.status).toBe(200);
     expect(await res.text()).toBe('ok');
@@ -174,10 +176,12 @@ describe('EdgeRuntimeWorkerLoader', () => {
     expect(glueImportIdx).toBeGreaterThan(guardImportIdx);
     expect(denoEntry).toContain('SITE_ENGINE');
 
-    // applySupabaseTag called with original + inner Request.
+    // applySupabaseTag called with original + inner Request, and internal hop forces identity encoding
+    // so main-worker callers (e.g. withLook / MCP / serviceCall) can parse response.json() directly.
     expect(harness.taggedPairs).toHaveLength(1);
     expect(harness.taggedPairs[0].origReq).toBe(origReq);
     expect(harness.taggedPairs[0].innerReq.headers.get(VPS_CAP_TOKEN_HEADER)).toBeTruthy();
+    expect(harness.taggedPairs[0].innerReq.headers.get('accept-encoding')).toBe('identity');
 
     loader.dispose();
   });
