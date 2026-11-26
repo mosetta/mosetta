@@ -671,9 +671,17 @@ export function portableProjectAuthorizationSourceOf(options: {
   readonly database: () => ISqlDatabase | null;
   readonly platform: () => Pick<IPortablePlatformConfig, 'registry' | 'storeTemplate' | 'projectsDomain' | 'platformDomain' | 'cabinetOrigin'>;
 }): IProjectAuthorizationBinding {
+  const accountCreate = {
+    isHuman: async (personId: string): Promise<boolean> => {
+      const db = options.database();
+      if (!db) return false;
+      const row = await db.prepare('SELECT 1 AS ok FROM identities WHERE user_id = ? AND subject IS NOT NULL LIMIT 1').bind(personId).first<{ ok: number }>();
+      return row !== null;
+    },
+  };
   const consentOf = (): RegistryIdentityConsent => {
     const config = options.platform();
-    return new RegistryIdentityConsent(config.registry, (project) => providersFor(config.storeTemplate, project), projectPermissions, config);
+    return new RegistryIdentityConsent(config.registry, (project) => providersFor(config.storeTemplate, project), projectPermissions, config, accountCreate);
   };
   return {
     async mutationSnapshot(personId, projectId) {
@@ -708,6 +716,8 @@ export function portableProjectAuthorizationSourceOf(options: {
           config.registry,
           (project) => providersFor(config.storeTemplate, project),
           projectPermissions,
+          Date.now,
+          accountCreate,
         ).read(personId, projectId, fresh);
       } catch {
         throw new IdentityError('IDENTITY_UNAVAILABLE');

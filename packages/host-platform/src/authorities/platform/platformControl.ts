@@ -25,8 +25,10 @@ export interface IPlatformControlRuntime {
   readonly hostProjectId: string;
   readonly cabinetProjectId: string;
   readonly provisioning: IProvisioning;
-  /** Root event-local self quota; available only to actual interactive sessions. */
+  /** Root event-local self quota; available to interactive sessions or program grants with `site.create`. */
   interactiveQuota?(): Promise<{ readonly owned: number; readonly limit: number }>;
+  /** Returns true when the caller may create sites (interactive session or root program grant with `site.create`). */
+  canCreateSite?(): Promise<boolean>;
   identity(): Promise<IIdentityPersonAccess | null>;
   project(projectId: string): Promise<IIdentityRequestCaller | null>;
   readonly github?: Pick<PlatformGithub, 'status' | 'repositories' | 'go' | 'done'>;
@@ -93,7 +95,8 @@ export class PlatformControl {
       if (url.pathname === '/account') {
         if (Object.keys(input).length) return refusal(400, 'INVALID_REQUEST');
         // Listing candidates is private; no out-of-ceiling icon/store read or row leaves this port.
-        const quota = identity.proof.kind === 'session' && runtime.interactiveQuota ? await runtime.interactiveQuota() : undefined;
+        const quotaAllowed = identity.proof.kind === 'session' || Boolean(await runtime.canCreateSite?.());
+        const quota = quotaAllowed && runtime.interactiveQuota ? await runtime.interactiveQuota() : undefined;
         const account = await accountOf(runtime.provisioning, identity.person, async (target) => {
           const access = await this.#availableProject(identity, target);
           return access?.current.may.length ? access.current.may : null;
@@ -143,7 +146,7 @@ export class PlatformControl {
       }
       if (url.pathname === '/create') {
         if (Object.keys(input).length !== 2 || !uuid(input.requestId) || typeof input.subdomain !== 'string' || input.subdomain.length > 64) return refusal(400, 'INVALID_REQUEST');
-        if (identity.proof.kind !== 'session') return refusal(403, 'FORBIDDEN');
+        if (identity.proof.kind !== 'session' && !(await runtime.canCreateSite?.())) return refusal(403, 'FORBIDDEN');
         if (!runtime.create) return refusal(501, 'PLATFORM_UNAVAILABLE');
         return reply(200, await runtime.create(identity, input.requestId, input.subdomain));
       }

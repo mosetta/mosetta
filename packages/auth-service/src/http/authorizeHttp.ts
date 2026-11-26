@@ -32,7 +32,7 @@ export class IdentityAuthorizeHttp {
       + '<form method="post" action="/authorize"><input type="hidden" name="request" value="' + escape(nonce) + '">'
       + (missingSelection ? '<p class="notice notice--error" role="alert">Select a role or at least one operation to grant access.</p>' : '')
       + (templates.length ? consentChoices(templates) : '<p class="notice">You have no access you can grant for this resource.</p>')
-      + '<p class="hint">New projects, scopes and permissions will require new consent. You can revoke this connection later.</p>'
+      + '<p class="hint">New projects, scopes and permissions will require new consent, except sites created by this connection if you grant <code>site.create</code>. You can revoke this connection later.</p>'
       + '<div class="actions">' + (templates.length ? '<button class="button button--primary" type="submit" name="decision" value="approve" data-test-id="identity-consent-approve-button">Grant access</button>' : '')
       + '<button class="button" type="submit" name="decision" value="deny" data-test-id="identity-consent-deny-button">Deny</button></div></form>',
     { layout: 'consent', originCheckedForm: true, status: missingSelection ? 400 : 200, script: templates.length ? consentPickerScript : undefined });

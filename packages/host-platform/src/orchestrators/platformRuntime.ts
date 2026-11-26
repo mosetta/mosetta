@@ -7,7 +7,13 @@ import type { IOperationDefinition, IRoleDefinition } from '@mosetta/identity/au
 import { providerOf } from '@mosetta/models';
 import { createPlatformStartSchemas, serverSchemaBuilder } from '@mosetta/server-action/server';
 import type { IPlatformMoveIn, IPlatformSite } from '@mosetta/server-action/server';
-import { SqlIdentitySessions, SqlProjectCreations, limitOf } from '@mosetta/tenancy';
+import {
+  ACCOUNT_PROJECT_ID,
+  ACCOUNT_SITE_CREATE_PERMISSION,
+  SqlIdentitySessions,
+  SqlProjectCreations,
+  limitOf,
+} from '@mosetta/tenancy';
 import type { IProjectRecord, TProjectMode, TProjectStatus } from '@mosetta/tenancy';
 import { PlatformActor } from '../authorities/platform/platformActor';
 import { PlatformControl, PlatformControlFailure } from '../authorities/platform/platformControl';
@@ -244,17 +250,35 @@ export async function portablePlatformRuntimeOf(props: IRootPlatformInvocationPr
     },
   } });
   const createdSite = async (requestId: string, subdomain: string) => {
-    const creation = new PortableRootProjectCreation(props.credential, source, creationRuntime());
+    const creation = new PortableRootProjectCreation(props.credential, source, creationRuntime(), { allowProgramSiteCreate: true });
     const result = await creation.create({ requestId, subdomain });
     if (!result.ok) throw new PlatformControlFailure(result.code);
     const project = result.receipt.project;
     if (!project || project.status !== 'active' || project.ready !== true) throw new IdentityError('IDENTITY_UNAVAILABLE');
     return { result, project };
   };
+  const canCreateSite = async (): Promise<boolean> => {
+    const selected = await identity();
+    if (selected.proof.kind === 'session') return true;
+    if (selected.proof.kind !== 'program') return false;
+    const { grants: chain } = await currentIdentity.read(selected.proof);
+    if (chain.length !== 1 || chain[0].kind !== 'program' || chain[0].parentId !== undefined) return false;
+    return GrantCeilings.current(chain[0].ceiling, ACCOUNT_PROJECT_ID, [], [{ name: ACCOUNT_SITE_CREATE_PERMISSION, target: 'project' }])
+      .some((one) => one.permission === ACCOUNT_SITE_CREATE_PERMISSION && one.scopeId === '*');
+  };
   return {
     hostProjectId: props.projectId, cabinetProjectId: config.cabinetProjectId, provisioning: config.provisioning,
     identity,
-    interactiveQuota: async () => new SqlProjectCreations(config.database, { authorize: async () => ({ proof: (await actor.identity(true)).proof, sourcePolicy: source.seal }), io: (operation) => actor.io(operation, true) }).quota(limitOf(config.provisioning.newcomerLimit)),
+    canCreateSite,
+    interactiveQuota: async () => {
+      const selected = await identity();
+      const interactive = selected.proof.kind === 'session';
+      return new SqlProjectCreations(
+        config.database,
+        { authorize: async () => ({ proof: (await actor.identity(interactive)).proof, sourcePolicy: source.seal }), io: (operation) => actor.io(operation, interactive) },
+        { allowProgramSiteCreate: !interactive },
+      ).quota(limitOf(config.provisioning.newcomerLimit));
+    },
     project: (projectId) => new Promise<IIdentityRequestCaller | null>((resolve, reject) => {
       if (!pendingProjects) {
         pendingProjects = [];

@@ -1,7 +1,13 @@
 import { MEDIA_BINDING_COLUMNS, mediaBindingValues, mediaStorageFingerprint } from '../resources/sqlMediaStorageBindings';
 import { IdentityError } from '@mosetta/identity';
+import type { IProjectAllowance } from '@mosetta/identity/authorization';
 import type { ISqlDatabase } from '../sql';
-import { PLATFORM_INTERACTIVE_GUARD, platformInteractiveValues } from '../identity/sqlPlatformGuard';
+import {
+  PLATFORM_INTERACTIVE_GUARD,
+  PLATFORM_SITE_CREATE_GUARD,
+  platformInteractiveValues,
+  platformSiteCreateValues,
+} from '../identity/sqlPlatformGuard';
 import type { IPlatformInteractiveActor, TPlatformIo } from '../identity/sqlPlatformGuard';
 import { RESOURCE_SQL_NOW } from '../resources/reserveSql';
 import { SqlResourceReconciler } from '../resources/sqlReconciler';
@@ -11,6 +17,10 @@ import type { IProjectCreationResource, IProjectCreationIntent, IProjectCreation
 export interface IProjectCreationPorts {
   authorize(): Promise<IPlatformInteractiveActor>;
   readonly io: TPlatformIo;
+}
+export interface ISqlProjectCreationsOptions {
+  /** Allows a root `program` grant carrying `platform:account` / `site.create` in addition to browser sessions. */
+  readonly allowProgramSiteCreate?: boolean;
 }
 interface ICreationRow {
   id: string; request_id: string; person_id: string; project_id: string; request_digest: string; project_json: string;
@@ -32,10 +42,22 @@ const QUOTA_COUNT = `(WITH RECURSIVE held(project_id,role_id) AS (
 export class SqlProjectCreations {
   readonly #handles = new WeakMap<object, IHandle>();
 
-  constructor(private readonly db: ISqlDatabase, private readonly ports: IProjectCreationPorts) {}
+  readonly #allowProgramSiteCreate: boolean;
+
+  constructor(private readonly db: ISqlDatabase, private readonly ports: IProjectCreationPorts, options?: ISqlProjectCreationsOptions) {
+    this.#allowProgramSiteCreate = options?.allowProgramSiteCreate === true;
+  }
+
+  private get actorGuardSql(): string {
+    return this.#allowProgramSiteCreate ? PLATFORM_SITE_CREATE_GUARD : PLATFORM_INTERACTIVE_GUARD;
+  }
+
+  private actorGuardValues(actor: IPlatformInteractiveActor): readonly unknown[] {
+    return this.#allowProgramSiteCreate ? platformSiteCreateValues(actor) : platformInteractiveValues(actor);
+  }
 
   private async actor(): Promise<IPlatformInteractiveActor> {
-    const actor = await this.ports.authorize(); platformInteractiveValues(actor); return actor;
+    const actor = await this.ports.authorize(); this.actorGuardValues(actor); return actor;
   }
 
   private context(handle: object): IHandle {
@@ -55,8 +77,8 @@ export class SqlProjectCreations {
     const row = await this.db.prepare(`SELECT c.*, p.status AS project_status, p.ready AS project_ready,
       EXISTS(SELECT 1 FROM project_retirements tombstone WHERE tombstone.project_id=c.project_id) AS project_retired
       FROM project_creations c LEFT JOIN projects p ON p.id=c.project_id
-      WHERE c.person_id=? AND c.request_id=? AND ${PLATFORM_INTERACTIVE_GUARD}`)
-      .bind(actor.proof.personId, requestId, ...platformInteractiveValues(actor)).first<ICreationRow>();
+      WHERE c.person_id=? AND c.request_id=? AND ${this.actorGuardSql}`)
+      .bind(actor.proof.personId, requestId, ...this.actorGuardValues(actor)).first<ICreationRow>();
     if (!row) return null;
     // Historical self receipt must not disclose later owners' changed storage/palettes/namespaces.
     const project = row.project_status !== null ? { ...JSON.parse(row.project_json) as import('../model').IProjectRecord, status: row.project_status, ready: row.project_ready === 1, retired: row.project_retired === 1 } : null;
@@ -66,8 +88,8 @@ export class SqlProjectCreations {
   async quota(newcomerLimit: number): Promise<{ owned: number; limit: number }> {
     const actor = await this.actor();
     await new SqlResourceReconciler(this.db).abandonStaleCreations({ personId: actor.proof.personId }).catch(() => 0);
-    const row = await this.db.prepare(`SELECT ${QUOTA_COUNT} AS owned,COALESCE(project_limit,?) AS quota FROM users WHERE id=? AND ${PLATFORM_INTERACTIVE_GUARD}`)
-      .bind(actor.proof.personId, actor.proof.personId, newcomerLimit, actor.proof.personId, ...platformInteractiveValues(actor)).first<{ owned: number; quota: number }>();
+    const row = await this.db.prepare(`SELECT ${QUOTA_COUNT} AS owned,COALESCE(project_limit,?) AS quota FROM users WHERE id=? AND ${this.actorGuardSql}`)
+      .bind(actor.proof.personId, actor.proof.personId, newcomerLimit, actor.proof.personId, ...this.actorGuardValues(actor)).first<{ owned: number; quota: number }>();
     if (!row) throw new IdentityError('INVALID_PASS'); return { owned: row.owned, limit: row.quota };
   }
 
@@ -79,7 +101,9 @@ export class SqlProjectCreations {
     const nonce = crypto.randomUUID(); const p = intent.project;
     const own = 'EXISTS(SELECT 1 FROM project_creations c WHERE c.id=? AND c.nonce=? AND c.state=\'running\')';
     const ownerRole = { projectId: p.id, id: 'owner', title: 'Owner', allowances: [{ permission: '*', scopeId: '*' }], includes: [] };
-    const guard = `${PLATFORM_INTERACTIVE_GUARD} AND ${TEMPLATE_SOURCE_GUARD}
+    const actorSql = this.actorGuardSql;
+    const actorVals = this.actorGuardValues(actor);
+    const guard = `${actorSql} AND ${TEMPLATE_SOURCE_GUARD}
       AND ${QUOTA_COUNT}<COALESCE((SELECT project_limit FROM users WHERE id=?),?)
       AND NOT EXISTS(SELECT 1 FROM projects WHERE subdomain=? OR namespace=?)`;
     const ownValues = [intent.id, nonce];
@@ -88,7 +112,7 @@ export class SqlProjectCreations {
         this.db.prepare(`INSERT INTO project_creations(id,request_id,person_id,project_id,template_project_id,request_digest,request_json,project_json,template_json,source_key,source_generation,proof_json,source_policy_json,nonce,state,created_at_ms)
           SELECT ?,?,?,?,?,?,?,?,?,?,2,?,?,?,'running',${RESOURCE_SQL_NOW} WHERE ${guard} ON CONFLICT(person_id,request_id) DO NOTHING`)
           .bind(intent.id, intent.requestId, actor.proof.personId, p.id, intent.template.source.project.id, intent.requestDigest, JSON.stringify(intent.request), JSON.stringify(p), JSON.stringify(intent.template), intent.sourceKey,
-            JSON.stringify(actor.proof), JSON.stringify(actor.sourcePolicy), nonce, ...platformInteractiveValues(actor), ...templateSourceValues(intent.template), actor.proof.personId, actor.proof.personId, actor.proof.personId, intent.newcomerLimit, p.subdomain, p.namespace),
+            JSON.stringify(actor.proof), JSON.stringify(actor.sourcePolicy), nonce, ...actorVals, ...templateSourceValues(intent.template), actor.proof.personId, actor.proof.personId, actor.proof.personId, intent.newcomerLimit, p.subdomain, p.namespace),
         this.db.prepare(`INSERT INTO projects(id,subdomain,namespace,status,ready,mode,storage_bucket,storage_prefix,created_at) SELECT ?,?,?,'active',0,'shared',?,?,? WHERE ${own}`)
           .bind(p.id, p.subdomain, p.namespace, p.storage.bucket, p.storage.prefix, p.createdAt, ...ownValues),
         this.db.prepare(`INSERT INTO project_scopes(project_id,id,title,title_key,description,revision,created_at) SELECT ?,'common','Common','common','',1,? WHERE ${own}`)
@@ -103,13 +127,13 @@ export class SqlProjectCreations {
           .bind(...mediaBindingValues(intent.mediaBinding), ...ownValues),
         // A time/source loss at the final statement rolls back every allocation row and grant.
         this.db.prepare(`INSERT INTO project_creation_steps(creation_id,step_id,nonce,request_digest,state)
-          SELECT NULL,NULL,NULL,NULL,'claimed' WHERE ${own} AND NOT (${PLATFORM_INTERACTIVE_GUARD} AND ${TEMPLATE_SOURCE_GUARD}
+          SELECT NULL,NULL,NULL,NULL,'claimed' WHERE ${own} AND NOT (${actorSql} AND ${TEMPLATE_SOURCE_GUARD}
           AND EXISTS(SELECT 1 FROM projects p JOIN project_resource_catalogues s ON s.project_id=p.id WHERE p.id=? AND p.ready=0 AND p.status='active' AND s.source_key=? AND s.source_generation=2)
           AND EXISTS(SELECT 1 FROM project_media_storage_bindings WHERE project_id=? AND binding_id=? AND physical_fingerprint=?)
           AND EXISTS(SELECT 1 FROM project_scopes WHERE project_id=? AND id='common')
           AND EXISTS(SELECT 1 FROM grants WHERE project_id=? AND user_id=? AND role_id='owner')
           AND ${QUOTA_COUNT}<=COALESCE((SELECT project_limit FROM users WHERE id=?),?))`)
-          .bind(...ownValues, ...platformInteractiveValues(actor), ...templateSourceValues(intent.template), p.id, intent.sourceKey, p.id, intent.mediaBinding.bindingId, intent.mediaBinding.physicalFingerprint, p.id, p.id, actor.proof.personId, actor.proof.personId, actor.proof.personId, actor.proof.personId, intent.newcomerLimit),
+          .bind(...ownValues, ...actorVals, ...templateSourceValues(intent.template), p.id, intent.sourceKey, p.id, intent.mediaBinding.bindingId, intent.mediaBinding.physicalFingerprint, p.id, p.id, actor.proof.personId, actor.proof.personId, actor.proof.personId, actor.proof.personId, intent.newcomerLimit),
       ]);
       if (result[0].meta.changes !== 1) {
         if (await this.inspect(intent.requestId)) return { ok: false, code: 'REQUEST_EXISTS' };
@@ -129,12 +153,12 @@ export class SqlProjectCreations {
 
   private gate(context: IHandle, ready = 0, state: 'running' | 'completed' = 'running', resource?: IProjectCreationResource): { sql: string; values: readonly unknown[] } {
     const p = context.intent.project;
-    return { sql: `${PLATFORM_INTERACTIVE_GUARD} AND ${TEMPLATE_SOURCE_GUARD}
+    return { sql: `${this.actorGuardSql} AND ${TEMPLATE_SOURCE_GUARD}
       AND EXISTS(SELECT 1 FROM project_creations c JOIN projects p ON p.id=c.project_id JOIN project_resource_catalogues s ON s.project_id=p.id JOIN project_access_versions v ON v.project_id=p.id
       WHERE c.id=? AND c.nonce=? AND c.state='${state}' AND p.status='active' AND p.ready=${ready} AND p.namespace=? AND p.storage_prefix=? AND p.storage_bucket IS ?
       AND s.source_key=? AND s.source_generation=2 AND v.revision=1
       AND EXISTS(SELECT 1 FROM grants g WHERE g.project_id=p.id AND g.user_id=c.person_id AND g.role_id='owner'))${resource ? ' AND EXISTS(SELECT 1 FROM resource_ownership r WHERE r.project_id=? AND r.resource_id=? AND r.incarnation=? AND r.access_version=? AND r.kind=? AND r.lookup_key=? AND r.scope_id=\'common\' AND r.state=\'live\')' : ''}`,
-    values: [...platformInteractiveValues(context.actor), ...templateSourceValues(context.intent.template), context.intent.id, context.nonce, p.namespace, p.storage.prefix, p.storage.bucket, context.intent.sourceKey, ...(resource ? [p.id, resource.resourceId, resource.incarnation, resource.accessVersion, resource.kind, resource.lookupKey] : [])] };
+    values: [...this.actorGuardValues(context.actor), ...templateSourceValues(context.intent.template), context.intent.id, context.nonce, p.namespace, p.storage.prefix, p.storage.bucket, context.intent.sourceKey, ...(resource ? [p.id, resource.resourceId, resource.incarnation, resource.accessVersion, resource.kind, resource.lookupKey] : [])] };
   }
 
   async step<T>(handle: object, description: string, digest: string, use: () => Promise<T>, receipt: (value: T) => unknown = ()=>null, resource?: IProjectCreationResource): Promise<T> {
@@ -174,7 +198,7 @@ export class SqlProjectCreations {
     }
   }
 
-  async complete(handle: object): Promise<void> {
+  async complete(handle: object, programAllowances?: readonly IProjectAllowance[]): Promise<void> {
     const context = this.context(handle); this.deadline(context); const p = context.intent.project;
     const finished = (ready: number, state: 'running' | 'completed')=>{
       const gate = this.gate(context, ready, state);
@@ -184,14 +208,62 @@ export class SqlProjectCreations {
       values: [...gate.values, context.intent.id, context.intent.id, context.actor.proof.personId, context.actor.proof.personId, context.actor.proof.personId, context.intent.newcomerLimit] };
     };
     const before = finished(0, 'running'), after = finished(1, 'running'), committed = finished(1, 'completed');
+    const isProgram = context.actor.proof.kind === 'program';
+    let normalizedProgramJson: string | null = null;
+    if (isProgram) {
+      if (!context.actor.proof.grantId || !programAllowances?.length) {
+        throw new IdentityError('INVALID_CONFIG');
+      }
+      const seen = new Set<string>();
+      const unique: IProjectAllowance[] = [];
+      for (const one of programAllowances) {
+        if (!one || one.projectId !== p.id || !one.permission || one.permission === '*' || one.permission === 'site.remove' || !one.scopeId) {
+          throw new IdentityError('INVALID_CONFIG');
+        }
+        const key = JSON.stringify([one.projectId, one.permission, one.scopeId]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        unique.push({ projectId: one.projectId, permission: one.permission, scopeId: one.scopeId });
+      }
+      if (!unique.length) throw new IdentityError('INVALID_CONFIG');
+      normalizedProgramJson = JSON.stringify(unique);
+    }
     try {
-      await this.db.batch([
+      const statements = [
         this.db.prepare(`UPDATE projects SET ready=1 WHERE id=? AND ${before.sql}`).bind(p.id, ...before.values),
         this.db.prepare(`UPDATE project_creations SET state='completed',completed_at_ms=${RESOURCE_SQL_NOW},result_json=? WHERE id=? AND nonce=? AND ${after.sql}`)
           .bind(JSON.stringify({ projectId: p.id }), context.intent.id, context.nonce, ...after.values),
-        this.db.prepare(`INSERT INTO project_creation_steps(creation_id,step_id,nonce,request_digest,state) SELECT NULL,NULL,NULL,NULL,'claimed' WHERE NOT (${committed.sql})`)
-          .bind(...committed.values),
-      ]); context.stopped = true;
+      ];
+      if (isProgram && normalizedProgramJson && context.actor.proof.grantId) {
+        // Atomically extend the creating root program grant's ceiling with the new project's initial allowances (excluding site.remove).
+        statements.push(
+          this.db.prepare(`UPDATE identity_grants
+            SET ceiling = (
+              SELECT json_group_array(json(value)) FROM (
+                SELECT value FROM json_each(identity_grants.ceiling)
+                UNION
+                SELECT value FROM json_each(?)
+              )
+            )
+            WHERE id=? AND person_id=? AND session_id=? AND kind='program' AND parent_id IS NULL AND revoked_at IS NULL
+            AND (json_array_length(identity_grants.ceiling) + json_array_length(?)) <= 4096
+            AND NOT EXISTS (SELECT 1 FROM json_each(identity_grants.ceiling) existing WHERE json_extract(existing.value, '$.projectId') = ?)
+            AND ${committed.sql}`)
+            .bind(normalizedProgramJson, context.actor.proof.grantId, context.actor.proof.personId, context.actor.proof.sessionId, normalizedProgramJson, p.id, ...committed.values),
+        );
+      }
+      statements.push(
+        isProgram && context.actor.proof.grantId
+          ? this.db.prepare(`INSERT INTO project_creation_steps(creation_id,step_id,nonce,request_digest,state)
+              SELECT NULL,NULL,NULL,NULL,'claimed' WHERE NOT (${committed.sql}
+              AND EXISTS (SELECT 1 FROM identity_grants g WHERE g.id=? AND g.revoked_at IS NULL
+                AND EXISTS (SELECT 1 FROM json_each(g.ceiling) e WHERE json_extract(e.value, '$.projectId') = ?)))`)
+            .bind(...committed.values, context.actor.proof.grantId, p.id)
+          : this.db.prepare(`INSERT INTO project_creation_steps(creation_id,step_id,nonce,request_digest,state) SELECT NULL,NULL,NULL,NULL,'claimed' WHERE NOT (${committed.sql})`)
+            .bind(...committed.values),
+      );
+      await this.db.batch(statements);
+      context.stopped = true;
     } catch (error) {
       await this.uncertain(handle); throw error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
     }

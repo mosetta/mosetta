@@ -1,9 +1,15 @@
 import { IdentityError, IdentityRedirects, ProjectAccessRevisions } from '@mosetta/identity';
 import type { IIdentityConsentSource, IIdentityConsentTemplate, IProjectAuthorizationSnapshot, IProjectAuthorizationSource } from '@mosetta/identity';
 import { AccessPolicy, ProjectAllowances, RolePolicy } from '@mosetta/identity/authorization';
+import { ACCOUNT_PROJECT_ID, ACCOUNT_SITE_CREATE_PERMISSION } from '@mosetta/tenancy';
 import type { IProjectRecord, IProjectRegistry } from '@mosetta/tenancy';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { ProjectPermissionCatalogues } from '../permissions/projectPermissions';
+
+export interface IAccountCreatePolicy {
+  /** Returns true when the person has a confirmed external identity (`identities.subject IS NOT NULL`). */
+  isHuman(personId: string): Promise<boolean>;
+}
 
 export interface IIdentityConsentOrigins {
   readonly projectsDomain: string;
@@ -33,11 +39,24 @@ export class RegistryProjectAuthorization implements IProjectAuthorizationSource
     private readonly providers: (project: IProjectRecord) => readonly IStoreConnector[],
     private readonly catalogues: ProjectPermissionCatalogues,
     private readonly now: () => number = Date.now,
+    private readonly accountCreate?: IAccountCreatePolicy,
   ) {}
 
   async read(personId: string, projectId: string, fresh: boolean): Promise<IProjectAuthorizationSnapshot> {
     const started = this.now();
     try {
+      if (projectId === ACCOUNT_PROJECT_ID && this.accountCreate) {
+        const human = await this.accountCreate.isHuman(personId);
+        return {
+          projectId: ACCOUNT_PROJECT_ID,
+          accessRevision: 1,
+          scopeIds: [],
+          may: human ? [{ projectId: ACCOUNT_PROJECT_ID, permission: ACCOUNT_SITE_CREATE_PERMISSION, scopeId: '*' }] : [],
+          operations: [{ name: ACCOUNT_SITE_CREATE_PERMISSION, target: 'project' }],
+          checkedAtMs: started,
+          expiresAtMs: Number.MAX_SAFE_INTEGER,
+        };
+      }
       const [state, project] = await Promise.all([this.registry.roleState(projectId, [personId]), this.registry.byId(projectId)]);
       if (!state || !project || project.status !== 'active' || project.ready !== true) throw new IdentityError('IDENTITY_UNAVAILABLE');
       const accessRevision = ProjectAccessRevisions.require(state.revision);
@@ -67,6 +86,7 @@ export class RegistryIdentityConsent implements IIdentityConsentSource {
     private readonly providers: (project: IProjectRecord) => readonly IStoreConnector[],
     private readonly catalogues: ProjectPermissionCatalogues,
     private readonly origins: IIdentityConsentOrigins,
+    private readonly accountCreate?: IAccountCreatePolicy,
   ) {}
 
   private originsFor(project: IProjectRecord): readonly string[] {
@@ -104,8 +124,17 @@ export class RegistryIdentityConsent implements IIdentityConsentSource {
     if (!ProjectAllowances.isId(personId)) throw new IdentityError('INVALID_REQUEST');
     const origin = this.resourceOrigin(resource);
     try {
-      const memberships = await this.registry.listFor({ id: personId });
       const templates: IIdentityConsentTemplate[] = [];
+      if (this.accountCreate && this.globalResource(origin) && await this.accountCreate.isHuman(personId)) {
+        templates.push({
+          id: JSON.stringify([ACCOUNT_PROJECT_ID, 'site-create']),
+          name: 'Create sites',
+          projectId: ACCOUNT_PROJECT_ID,
+          projectName: 'Account',
+          may: [{ projectId: ACCOUNT_PROJECT_ID, permission: ACCOUNT_SITE_CREATE_PERMISSION, scopeId: '*' }],
+        });
+      }
+      const memberships = await this.registry.listFor({ id: personId });
       for (const membership of memberships) {
         // Membership lists discover projects only; current records and roles authorize the proposal.
         const project = await this.registry.byId(membership.project.id);

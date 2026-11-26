@@ -14,6 +14,7 @@ import {
 } from '@mosetta/content';
 import type { ContentSchemas, IModuleDescriptor, IPageDoc, IPrefabDoc } from '@mosetta/content';
 import { MANIFEST_PATH } from '@mosetta/content/manifest';
+import { PermissionCatalogue } from '@mosetta/content/access';
 import { rootsEntryOf } from '@mosetta/content/roots';
 import { mergeTileHosts } from '@mosetta/core';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
@@ -184,12 +185,25 @@ export class PortableRootProjectCreation {
 
   readonly #ledger: SqlProjectCreations;
 
-  constructor(originalPass: string, private readonly source: IRootSourceAdmission, private readonly runtime: IPortableProjectCreationRuntime) {
+  readonly #allowProgramSiteCreate: boolean;
+
+  constructor(
+    originalPass: string,
+    private readonly source: IRootSourceAdmission,
+    private readonly runtime: IPortableProjectCreationRuntime,
+    options?: { readonly allowProgramSiteCreate?: boolean },
+  ) {
     if (!Array.isArray(runtime.templateEntities) || !runtime.templateEntities.length) throw new IdentityError('INVALID_CONFIG');
     if (!runtime.configurationId || !runtime.templateSubdomain || !Number.isSafeInteger(runtime.newcomerLimit) || runtime.newcomerLimit < 0 || !Number.isSafeInteger(runtime.ttlMs) || runtime.ttlMs < 0) throw new IdentityError('INVALID_CONFIG');
+    this.#allowProgramSiteCreate = options?.allowProgramSiteCreate === true;
+    const interactive = !this.#allowProgramSiteCreate;
     this.source = structuredClone(source); this.runtime = { ...runtime, templateEntities: structuredClone(runtime.templateEntities) };
     this.#token = originalPass; this.#actor = new PlatformActor(originalPass, runtime.verifier, runtime.database, this.source, runtime.sourcePolicy);
-    this.#ledger = new SqlProjectCreations(runtime.database, { authorize: async () => ({ proof: (await this.#actor.identity(true)).proof, sourcePolicy: this.source.seal }), io: (operation) => this.#actor.io(operation, true) });
+    this.#ledger = new SqlProjectCreations(
+      runtime.database,
+      { authorize: async () => ({ proof: (await this.#actor.identity(interactive)).proof, sourcePolicy: this.source.seal }), io: (operation) => this.#actor.io(operation, interactive) },
+      { allowProgramSiteCreate: this.#allowProgramSiteCreate },
+    );
   }
 
   inspect(requestId: string): Promise<IProjectCreationReceipt | null> {
@@ -209,6 +223,7 @@ export class PortableRootProjectCreation {
 
   /** Root-only callback. Never a module RPC method, JSON authority or a cached invocation function. */
   async createInitialized(input: IRootProjectCreateInitializedRequest, builder: TProjectInitializationBuilder): Promise<TRootProjectCreationResult> {
+    await this.#actor.identity(true);
     if (!input || Object.keys(input).some((key) => !['requestId', 'subdomain', 'intent'].includes(key)) || typeof builder !== 'function'
       || !input.intent || typeof input.intent !== 'object' || Array.isArray(input.intent)) throw new IdentityError('INVALID_REQUEST');
     normalized({ requestId: input.requestId, subdomain: input.subdomain });
@@ -219,10 +234,11 @@ export class PortableRootProjectCreation {
 
   private async execute(wanted: IRootProjectCreateRequest | IRootProjectCreateInitializedRequest,
     initialization: IRootProjectInitializationPlan | TProjectInitializationBuilder | undefined): Promise<TRootProjectCreationResult> {
+    const interactive = !this.#allowProgramSiteCreate;
     const digest = await ProjectCataloguePolicy.hash(canonical(wanted));
-    const person = (await this.#actor.identity(true)).person;
+    const person = (await this.#actor.identity(interactive)).person;
     const previous = await this.#ledger.inspect(wanted.requestId); if (previous) return this.revisit(previous, digest);
-    const template = await new SqlProjectTemplateSources(this.runtime.database, (operation) => this.#actor.io(operation, true)).select(this.runtime.templateSubdomain, this.runtime.templateEntities);
+    const template = await new SqlProjectTemplateSources(this.runtime.database, (operation) => this.#actor.io(operation, interactive)).select(this.runtime.templateSubdomain, this.runtime.templateEntities);
     const id = crypto.randomUUID(); const createdAt = new Date().toISOString();
     const project: IProjectRecord = { id, namespace: wanted.subdomain, subdomain: wanted.subdomain, status: 'active', ready: false, mode: 'shared', storage: { bucket: this.runtime.storageBucket, prefix: projectPrefix(id) }, createdAt };
     const mediaBinding = await this.runtime.createMediaBinding(project, this.runtime.providers(project));
@@ -383,7 +399,16 @@ export class PortableRootProjectCreation {
       phase = 'initialize';
       await this.initialize(project, creationId, createdAt, person.id, plan, config, step);
       phase = 'complete';
-      await this.#ledger.complete(handle);
+      const programAllowances = this.#allowProgramSiteCreate
+        ? PermissionCatalogue.fromDescriptors(descriptors).entries()
+          .filter((entry) => entry.name !== 'site.remove')
+          .map((entry) => ({
+            projectId: project.id,
+            permission: entry.name,
+            scopeId: entry.target === 'project' ? '*' : 'common',
+          }))
+        : undefined;
+      await this.#ledger.complete(handle, programAllowances);
       phase = 'inspect';
       const receipt = await this.#ledger.inspect(wanted.requestId); if (!receipt) throw new IdentityError('IDENTITY_UNAVAILABLE'); return { ok: true, createdNow: true, receipt };
     } catch (error) {

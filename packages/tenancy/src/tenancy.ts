@@ -104,6 +104,7 @@ export type { IProjectTemplateEntry, IProjectCreationResource, IProjectTemplateS
 
 export { SqlPlatformIdentity } from './identity/sqlPlatformIdentity';
 export { SqlPlatformGithub } from './identity/sqlPlatformGithub';
+export { ACCOUNT_PROJECT_ID, ACCOUNT_SITE_CREATE_PERMISSION } from './identity/sqlPlatformGuard';
 
 export { SqlMediaUploads } from './resources/sqlMediaUploads';
 export type { IMediaTicketRecord, TMediaIssueDirectResult } from './resources/sqlMediaUploads';
