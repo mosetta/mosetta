@@ -10,8 +10,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { installResolver } from '@mosetta/runtime/resolver';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
+import { createFileModuleLoader } from './harness/fileLoader.mjs';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
@@ -32,6 +32,7 @@ describe('headless render (script-facet mount path)', () => {
   let distro = '';
   let page = null;
   let loader = null;
+  let moduleLoader = null;
 
   beforeAll(async () => {
     outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-dist-')); // own dist: tests run CONCURRENTLY
@@ -52,21 +53,15 @@ describe('headless render (script-facet mount path)', () => {
     globalThis.document = dom.window.document;
     if (!globalThis.MessageChannel) globalThis.MessageChannel = MessageChannel;
 
-    require('systemjs/dist/system-node.cjs');
-    require('systemjs/dist/extras/named-register.js'); // artifacts are NAMED registers (SSR stage 1)
-    const System = globalThis.System;
     const base = pathToFileURL(distro).href.replace(/\/?$/, '/');
-
-    // resolve hook configured from the app node's version-alignment settings (no import map, no packages)
-    installResolver(System, { base, config: page.settings && page.settings.versions });
+    moduleLoader = createFileModuleLoader({ base, config: page.settings && page.settings.versions });
 
     const refs = collectRefs(page, new Set());
     if (page.fallback) refs.add(page.fallback);
 
     const moduleUrl = (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href;
 
-    // same safe loader the runtime uses → holder exposes the unified getModule/loadModule (ILoadedTile shape)
-    loader = createTileLoader(System, (ref) => moduleUrl(ref));
+    loader = createTileLoader(moduleLoader, (ref) => moduleUrl(ref));
     await Promise.all([...refs].map((ref) => loader.load(ref)));
   }, COLD_BUILD_TIMEOUT);
 
@@ -86,7 +81,7 @@ describe('headless render (script-facet mount path)', () => {
 
     const app = loader.get(page.reference);
     expect(typeof app.module.Component, 'root is a component module exporting Component').toBe('function');
-    await mountRoot({ loader, distro, rootEl, page });
+    await mountRoot({ moduleLoader, loader, distro, rootEl, page });
 
     await new Promise((r) => setTimeout(r, 100)); // flush concurrent render
 

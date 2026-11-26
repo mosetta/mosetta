@@ -110,28 +110,27 @@ export function createResolver({ base, config, warn = (m) => console.warn(m), in
     get shared() {
       return shared;
     },
-    // returns a resolved URL for a dep full-id, or null if `id` is not ours (caller falls back)
-    resolveUrl(id, parentUrl) {
+    // returns `{ target, url, integrity }` for a dep full-id, or null if `id` is not ours
+    resolve(id, parentUrl) {
       if (!isDependencyFullId(id)) return null;
       const p = applyPolicy(id, shared);
       // where the catalog places the (canonical) id; else singleton → canonical HOST origin (base)
       // so cross-provider components dedup to one instance; isolated → co-located with the importer
       const root = (baseOf && baseOf(p.target)) || (p.singleton ? base : providerRootOf(parentUrl, base));
       if (p.singleton) maybeWarn(p, parentUrl);
+      const integrity = integrityOf ? integrityOf(p.target) : undefined;
       // content-addressed when the caller knows the artifact's integrity (the browser, from the
       // page's catalog); the server links by address and passes none
-      return versionedUrl(new URL(`modules/${p.target}/${p.target}.js`, root).href, integrityOf ? integrityOf(p.target) : undefined);
+      return {
+        target: p.target,
+        url: versionedUrl(new URL(`modules/${p.target}/${p.target}.js`, root).href, integrity),
+        integrity,
+      };
+    },
+    // returns a resolved URL for a dep full-id, or null if `id` is not ours (caller falls back)
+    resolveUrl(id, parentUrl) {
+      const hit = this.resolve(id, parentUrl);
+      return hit ? hit.url : null;
     },
   };
-}
-
-// Install the resolver as a SystemJS `resolve` hook (instance-level, leaves other instances alone).
-export function installResolver(System, opts = {}) {
-  const resolver = createResolver(opts);
-  const orig = System.resolve.bind(System);
-  System.resolve = (id, parentUrl) => {
-    const url = resolver.resolveUrl(id, parentUrl);
-    return url !== null ? url : orig(id, parentUrl);
-  };
-  return resolver;
 }

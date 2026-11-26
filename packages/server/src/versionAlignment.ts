@@ -14,7 +14,7 @@
 import { compareVersions } from '@mosetta/content/versions';
 import { normalizeSpecifier, normalizeVersion, parseDependencyFullId } from '@mosetta/runtime/naming';
 import type { TDependencyGraph } from './router/closure';
-import { mosaicTileSlice, graphOf } from './scriptEntries';
+import { mosaicTileSlice, fullGraphOf } from './scriptEntries';
 import type { ITileDescriptor, TTileDescriptors } from './scriptEntries';
 
 interface IRule {
@@ -107,9 +107,12 @@ function alignedCatalog(catalog: TTileDescriptors, remap: ReadonlyMap<string, st
   const led: Record<string, ITileDescriptor> = {};
   for (const [id, entity] of Object.entries(catalog)) {
     const dependencies = entity.dependencies?.map((dep) => remap.get(dep) ?? dep);
-    led[id] = dependencies ? { ...entity, dependencies } : entity;
+    const lazyDependencies = entity.lazyDependencies?.map((dep) => remap.get(dep) ?? dep);
+    led[id] = dependencies || lazyDependencies
+      ? { ...entity, ...(dependencies ? { dependencies } : {}), ...(lazyDependencies ? { lazyDependencies } : {}) }
+      : entity;
   }
-  const made = { catalog: led, graph: graphOf(led) };
+  const made = { catalog: led, graph: fullGraphOf(led) };
   byRemap.set(key, made);
   return made;
 }
@@ -178,7 +181,7 @@ export function withLatestTools<TDoc>(doc: TDoc, catalog: TTileDescriptors): TDo
  * catalog its closure is computed over, with the edges led by the rule. A page that needs no remap
  * keeps its catalog as it is.
  */
-export function alignPage<TDoc>(given: TDoc, catalog: TTileDescriptors, graph: TDependencyGraph = graphOf(catalog)): IAlignedPage<TDoc> {
+export function alignPage<TDoc>(given: TDoc, catalog: TTileDescriptors, graph: TDependencyGraph = fullGraphOf(catalog)): IAlignedPage<TDoc> {
   // the tools first: what they are at decides which packages the page's graphs name
   const doc = withLatestTools(given, catalog);
   const page = doc as unknown as IVersioned;

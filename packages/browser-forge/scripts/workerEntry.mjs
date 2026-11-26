@@ -1,7 +1,6 @@
 // Web Worker entry point bundled by scripts/buildAssets.mjs into `worker.bundle.mjs`.
-// Runs `@mosetta/build` (`@rollup/browser` + `esbuild-wasm` with dedicated worker), warm
-// `PaletteTypeChecker`, `PackageStore` (Cache API), and sandboxed `evaluate()` over MessagePort.
-import { rollup } from '@rollup/browser';
+// Runs `@mosetta/build` (`esbuild-wasm` with dedicated worker), warm `PaletteTypeChecker`,
+// `PackageStore` (Cache API), and sandboxed `evaluate()` over MessagePort.
 import * as esbuild from 'esbuild-wasm/esm/browser.min.js';
 import { build, INERT_BUILD_CONFIG } from '../../build/src/build.mjs';
 import { ArtifactCache } from '../../build/src/artifactCache.mjs';
@@ -44,7 +43,6 @@ async function initWorker(payload, port) {
     // Dedicated nested worker avoids Chrome's 4ms timer clamping on Go Wasm scheduling
     await esbuild.initialize({ wasmURL: payload.esbuildWasmUrl, worker: true });
     engine = {
-      rollup,
       transform: (code, options) => esbuild.transform(code, options),
       bundle: (options) => esbuild.build(options),
     };

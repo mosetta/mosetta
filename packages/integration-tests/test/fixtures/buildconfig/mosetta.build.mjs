@@ -1,18 +1,20 @@
-// Build-config fixture: a toy ".magic compiler" client plugin + a server-side banner hook.
+// Build-config fixture: a toy ".magic compiler" esbuild plugin + an ssr banner hook.
 import fs from 'node:fs';
 
 export default {
-  clientPlugins({ target }) {
+  plugins({ target }) {
     if (target !== 'module') return [];
     return [{
       name: 'magic-notes',
-      load(id) {
-        if (!id.endsWith('.magic')) return null;
-        return `export const NOTE = ${JSON.stringify(fs.readFileSync(id, 'utf8').trim().toUpperCase())};`;
+      setup(build) {
+        build.onLoad({ filter: /\.magic$/ }, (args) => ({
+          contents: `export const NOTE = ${JSON.stringify(fs.readFileSync(args.path, 'utf8').trim().toUpperCase())};`,
+          loader: 'js',
+        }));
       },
     }];
   },
-  serverEsbuild(options, { target }) {
+  esbuildOptions(options, { target }) {
     if (target !== 'ssr') return options;
     return { ...options, banner: { js: '// TAGGED-BY-HOOK' } };
   },

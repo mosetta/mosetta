@@ -1,8 +1,8 @@
-// Build extensibility — mosetta.build.mjs hooks.
-//  - clientPlugins: user rollup plugins run BEFORE the framework chain (a toy ".magic compiler");
+// Build extensibility — mosetta.build.mjs hooks (unified esbuild API).
+//  - plugins: user esbuild plugins run BEFORE the framework chain (a toy ".magic compiler");
 //  - assetExtensions (mosetta.json, data knob): a custom asset type without any plugin;
-//  - serverEsbuild: transforms the esbuild options of server-side monoliths (an ssr facet's banner);
-//  - invariant guard: a plugin breaking the named System.register form fails the build LOUDLY,
+//  - esbuildOptions: transforms the composed esbuild options (e.g. an ssr facet's banner);
+//  - invariant guard: a hook breaking the passive factory registration fails the build LOUDLY,
 //    pointing at mosetta.build.mjs; the second build() in the SAME process also proves the
 //    mtime cache-bust re-import of the config.
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
@@ -27,11 +27,10 @@ describe('mosetta.build.mjs extensibility', () => {
     fs.writeFileSync(cfgFile, cfgOriginal);
   });
 
-  it('runs clientPlugins (.magic) + assetExtensions (.txt) + serverEsbuild (banner) on a clean build', async () => {
-    // the CALLING side loads the config: the build itself does not execute it
+  it('runs plugins (.magic) + assetExtensions (.txt) + esbuildOptions (banner) on a clean build', async () => {
     const state = await build(root, { ...nodeBinding, buildConfig: await loadBuildConfig(root), log: () => {} });
     const art = state.fs.get(`public/modules/${FULL}/${FULL}.js`);
-    expect(art.includes('HELLO MAGIC'), 'clientPlugins toy compiler ran (load hook on .magic)').toBe(true);
+    expect(art.includes('HELLO MAGIC'), 'plugins toy compiler ran (onLoad hook on .magic)').toBe(true);
     expect(
       [...state.fs.files.keys()].some((k) => k.startsWith(`public/modules/${FULL}/`) && k.endsWith('.txt')),
       'assetExtensions (mosetta.json) co-located the .txt asset without any plugin',
@@ -39,23 +38,24 @@ describe('mosetta.build.mjs extensibility', () => {
     const SSR = '_ns_bcfg_t_ssr_n_main_v_0_0_1';
     expect(
       state.fs.get(`private/modules/${SSR}/${SSR}.js`).startsWith('// TAGGED-BY-HOOK'),
-      'serverEsbuild hook reached the ssr monolith (banner)',
+      'esbuildOptions hook reached the ssr monolith (banner)',
     ).toBe(true);
   }, COLD_BUILD_TIMEOUT);
 
   it('trips the invariant guard loudly and re-imports the config fresh (mtime cache-bust)', async () => {
     await new Promise((r) => setTimeout(r, 10)); // distinct mtime → distinct cache-bust URL
     fs.writeFileSync(cfgFile, 'export default {\n'
-      + '  clientPlugins: () => [\n'
-      + '    { name: \'magic\', load: (id) => (id.endsWith(\'.magic\') ? \'export const NOTE = "x";\' : null) },\n'
-      + '    { name: \'breaker\', renderChunk: (code) => code.replace(\'System.register\', \'System.busted\') },\n'
-      + '  ],\n'
+      + '  plugins: () => [{\n'
+      + '    name: \'magic\',\n'
+      + '    setup(build) { build.onLoad({ filter: /\\.magic$/ }, () => ({ contents: \'export const NOTE = "x";\', loader: \'js\' })); },\n'
+      + '  }],\n'
+      + '  esbuildOptions: (options, { target }) => (target === \'module\' ? { ...options, banner: { js: \'// busted\' } } : options),\n'
       + '};\n');
     try {
       await assert.rejects(
         async () => build(root, { ...nodeBinding, buildConfig: await loadBuildConfig(root), log: () => {} }),
-        (e) => /System\.register/.test(e.message) && e.message.includes('mosetta.build.mjs'),
-        'breaking the named-register invariant must fail the build and point at the config',
+        (e) => /passive factory registration/.test(e.message) && e.message.includes('mosetta.build.mjs'),
+        'breaking the passive factory invariant must fail the build and point at the config',
       );
     } finally {
       fs.writeFileSync(cfgFile, cfgOriginal);

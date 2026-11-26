@@ -24,22 +24,12 @@ import { buildSources } from './sources.mjs';
 const PORT = Number(process.env.PORT ?? 8080);
 const VERSION = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 
-// The engine — exactly the CLI's (packages/cli/src/wasmEngine.mjs): `@rollup/browser` pulls its wasm
-// through fetch from a file:// URL, which node's fetch does not serve — read from disk instead.
+// Native esbuild (same pinned version as esbuild-wasm in browser-forge/isolates — byte-identical).
 let engine = null;
 function engineOnce() {
   engine ??= (async () => {
-    const original = globalThis.fetch;
-    globalThis.fetch = async (input, init) => {
-      const url = String(input?.url ?? input);
-      if (url.startsWith('file://') && url.endsWith('.wasm')) {
-        return new Response(fs.readFileSync(new URL(url)), { headers: { 'content-type': 'application/wasm' } });
-      }
-      return original(input, init);
-    };
-    const [{ rollup }, esbuild] = await Promise.all([import('@rollup/browser'), import('esbuild-wasm')]);
-    await esbuild.initialize({ worker: false });
-    return { rollup, transform: (code, options) => esbuild.transform(code, options), bundle: (options) => esbuild.build(options) };
+    const esbuild = await import('esbuild');
+    return { transform: (code, options) => esbuild.transform(code, options), bundle: (options) => esbuild.build(options) };
   })();
   return engine;
 }

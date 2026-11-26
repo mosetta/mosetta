@@ -242,15 +242,15 @@ describe('dev single port', () => {
       'status: build and types are clean').toEqual({ ok: true, build: null, typescript: null, runtime: null, stamp: '' });
     // the error overlay lives in the dev prolog (it ships with the LAST SUCCESSFUL build and thus
     // works when the build is broken); check that it is in the artifact and polls the status
-    const prolog = await (await get(`/modules/${entities.find((e) => e.reference?.type === 'script').id}/system.js`)).text();
+    const prolog = await (await get(`/modules/${entities.find((e) => e.reference?.type === 'script').id}/loader.js`)).text();
     // the status rides the reload STREAM — the browser spends no socket and no second of latency
     // on polling (the endpoint above stays for tools and for this very test)
-    expect(prolog.includes("addEventListener('status'"), 'the dev prolog takes the status off the stream').toBe(true);
+    expect(/addEventListener\(['"]status['"]/.test(prolog), 'the dev prolog takes the status off the stream').toBe(true);
     expect(prolog.includes('status.json'), 'and polls nothing').toBe(false);
     // and ONE talker per origin: the lock elects it, the channel carries the news to the rest
     // (the editor alone is three realms per tab — a subscription each would drain the origin)
-    expect(prolog.includes("new BroadcastChannel('mosetta-dev')"), 'the dev news fans out over a channel').toBe(true);
-    expect(prolog.includes("locks.request('mosetta-dev-channel'"), 'and a web lock elects the single talker').toBe(true);
+    expect(/new BroadcastChannel\(['"]mosetta-dev['"]\)/.test(prolog), 'the dev news fans out over a channel').toBe(true);
+    expect(/locks\.request\(['"]mosetta-dev-channel['"]/.test(prolog), 'and a web lock elects the single talker').toBe(true);
   });
 
   it('build failure: previous tree intact, lock released, reason in status', async () => {

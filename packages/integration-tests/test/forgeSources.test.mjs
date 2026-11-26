@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { writeTar } from '../../tar/src/tar.mjs';
-import { createWasmEngine } from '../../cli/src/wasmEngine.mjs';
+import { createEsbuildEngine } from '../../cli/src/esbuildEngine.mjs';
 import { buildSources } from '../../../apps/builder/sources.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -44,7 +44,7 @@ describe('a build from a palette\'s sources', () => {
   let engine = null;
 
   beforeAll(async () => {
-    engine = await createWasmEngine();
+    engine = await createEsbuildEngine();
   }, 60_000);
 
   it('lays the palette out and builds it with the build its dependencies name', async () => {

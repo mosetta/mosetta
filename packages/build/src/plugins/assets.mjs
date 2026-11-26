@@ -4,38 +4,45 @@ import { hashedAssetName } from '../hash.mjs';
 export const ASSET_RE = /\.(png|jpe?g|gif|svg|webp|avif|ico|bmp|woff2?|ttf|eot|otf|mp4|webm|mp3|wav|ogg|pdf)$/i;
 
 /**
- * Rollup plugin: turn `import x from './img.png'` into a value resolved at runtime by
- * @mosetta/runtime's __asset(rel, import.meta.url). Records {src,out} so the asset file can be
- * copied co-located with the module. `collected` is a Map(out -> srcAbsPath) (dedup by out name).
+ * Esbuild plugin: turn `import x from './img.png'` into a value resolved at runtime by
+ * `@mosetta/runtime`'s `__asset(rel, import.meta.url)`. Records `{ out -> srcAbs }` so the asset
+ * file is copied co-located with the module.
+ *
+ * Uses a relative virtual path (via `pluginData.abs` for reading) so dev comments and sourcemaps
+ * in non-file namespaces never leak host-specific absolute paths.
  */
-export function assets(collected, extraExtensions, fileSystem) {
-  // data-level extensibility: `assetExtensions` from mosetta.json widens the built-in
-  // list — a custom asset type in the simple case needs no rollup plugin at all
+export function assets(collected, extraExtensions, fileSystem, baseDir, watched) {
   const extraRe = extraExtensions?.length
     ? new RegExp(`\\.(${extraExtensions.map((e) => e.replace(/^\./, '')).join('|')})$`, 'i')
     : null;
-  const isAsset = (source) => ASSET_RE.test(source) || (extraRe && extraRe.test(source));
+  const filter = extraRe
+    ? new RegExp(`(?:${ASSET_RE.source}|${extraRe.source})`, 'i')
+    : ASSET_RE;
+
   return {
     name: 'mosetta-assets',
-    async resolveId(source, importer) {
-      if (!isAsset(source)) return null;
-      const abs = importer ? path.resolve(path.dirname(importer), source) : path.resolve(source);
-      return { id: `${abs}?mosetta-asset`, external: false };
-    },
-    load(id) {
-      if (!id.endsWith('?mosetta-asset')) return null;
-      const abs = id.slice(0, -'?mosetta-asset'.length);
-      const buf = fileSystem.readFile(abs);
-      // the asset's name derives from its CONTENT: editing an image changes the name inside the
-      // artifact, so the file itself must be watched (the id carries a marker suffix, we watch
-      // the clean path)
-      this.addWatchFile(abs);
-      const out = hashedAssetName(abs, buf);
-      collected.set(out, abs);
-      return (
-        `import { __asset } from '@mosetta/runtime';\n` +
-        `export default __asset(${JSON.stringify('./' + out)}, import.meta.url);\n`
-      );
+    setup(build) {
+      build.onResolve({ filter }, (args) => {
+        const fromDir = args.resolveDir || baseDir;
+        const abs = path.isAbsolute(args.path) ? args.path : path.resolve(fromDir, args.path);
+        const rel = path.relative(baseDir, abs).split(path.sep).join('/');
+        return { path: rel, namespace: 'mosetta-asset', pluginData: { abs } };
+      });
+
+      build.onLoad({ filter: /.*/, namespace: 'mosetta-asset' }, (args) => {
+        const abs = args.pluginData?.abs ?? path.resolve(baseDir, args.path);
+        const buf = fileSystem.readFile(abs);
+        watched?.add(abs);
+        const out = hashedAssetName(abs, buf);
+        collected.set(out, abs);
+        return {
+          contents:
+            `import { __asset } from '@mosetta/runtime';\n` +
+            `export default __asset(${JSON.stringify('./' + out)}, import.meta.url);\n`,
+          loader: 'js',
+          resolveDir: baseDir,
+        };
+      });
     },
   };
 }

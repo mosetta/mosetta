@@ -20,8 +20,8 @@ import assert from 'node:assert';
 import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDev } from '../../../cli/src/dev.mjs';
-import { installResolver } from '@mosetta/runtime/resolver';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
+import { createFileModuleLoader } from '../harness/fileLoader.mjs';
 import { freePort } from '../harness/freePort.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
@@ -48,6 +48,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   let rootEl = null;
   let page = null;
   let loader = null;
+  let moduleLoader = null;
   let draftFile = '';
   let draftId = '';
   let otherId = '';
@@ -221,10 +222,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     globalThis.ResizeObserver = ResizeObserverShim;
     dom.window.ResizeObserver = ResizeObserverShim;
 
-    require('systemjs/dist/system-node.cjs');
-    require('systemjs/dist/extras/named-register.js'); // artifacts are NAMED registers (SSR stage 1)
-    const System = globalThis.System;
-    installResolver(System, { base: pathToFileURL(distro).href.replace(/\/?$/, '/'), config: page.settings && page.settings.versions });
+    moduleLoader = createFileModuleLoader({ base: pathToFileURL(distro).href.replace(/\/?$/, '/'), config: page.settings && page.settings.versions });
 
     const collect = (node, acc) => {
       if (node?.reference) acc.add(node.reference);
@@ -233,7 +231,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     };
     const refs = collect(page, new Set());
     if (page.fallback) refs.add(page.fallback);
-    loader = createTileLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
 
     // `prepare` makes the client router live (ADR-0051): a move fetches the next page's document
@@ -251,7 +249,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     dom.window.scrollTo = () => undefined;
     rootEl = globalThis.document.getElementById('root');
     rootEl.setAttribute('data-modules-holder', HOLDER);
-    await mountRoot({ loader, distro, rootEl, page });
+    await mountRoot({ moduleLoader, loader, distro, rootEl, page });
   }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
@@ -1237,7 +1235,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     const previewHtml = await (await fetch(`/sandbox?previewToken=sandbox.${draftId}`)).text();
     expect(previewHtml.includes('Hello Distro'), 'preview shell embeds the saved draft doc').toBe(true);
     expect(previewHtml.includes('__mosettaPreview'), 'preview shell carries the realm mark').toBe(true);
-    expect(previewHtml.includes('/system.js') && previewHtml.includes('systemjs-module'),
+    expect(previewHtml.includes('/loader.js') && previewHtml.includes('mosetta-module'),
       'preview shell boots the real runtime (script-facet loader + entries)').toBe(true);
     expect(previewHtml.includes('EventSource'), 'no livereload inside the preview shell').toBe(false);
     expect((await fetch('/sandbox?previewToken=sandbox.draft-nosuch')).status, 'unknown draft → 404').toBe(404);
@@ -1699,7 +1697,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     previewRootEl.id = 'preview-root';
     previewRootEl.setAttribute('data-modules-holder', HOLDER);
     globalThis.document.body.appendChild(previewRootEl);
-    await mountRoot({ loader, distro, rootEl: previewRootEl, page: {
+    await mountRoot({ moduleLoader, loader, distro, rootEl: previewRootEl, page: {
       id: 'meta',
       reference: page.reference,
       pattern: '/meta',

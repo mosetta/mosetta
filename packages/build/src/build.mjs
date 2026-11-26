@@ -1,12 +1,11 @@
 import { crypto, path } from './nodeApi.mjs';
 import { packageDirOf } from './packageMeta.mjs';
 import { discoverRoots, discoverModulesIn, discoverServerModulesIn, discoverRouterModulesIn, discoverPrefabsIn, discoverPagesIn, readConfig } from './discovery.mjs';
-import { buildModule, buildLoaderProlog } from './buildModules.mjs';
+import { buildModule, buildLoader } from './buildModules.mjs';
 import { fullTileName } from './moduleName.mjs';
 import { buildServerModule, buildSsrModule } from './buildServer.mjs';
 import { buildDependency } from './buildDependencies.mjs';
 import { resolveSpecifier, dependencyFullId } from './specifiers.mjs';
-import { cjsNamedExports } from './cjsExports.mjs';
 import { processCss } from './css.mjs';
 import { INERT_BUILD_CONFIG } from './buildConfig.mjs';
 import { formatBytes } from './format.mjs';
@@ -17,18 +16,6 @@ import { DocIndex, renderPaletteDocs, renderTileDocs, tileDocHref, tileDocModule
 // entry barrel `.`: exposes the build itself and the size formatter for the host's report
 export { formatBytes };
 export { INERT_BUILD_CONFIG } from './buildConfig.mjs';
-
-// core + the named-register extra: artifacts are NAMED System.register('<full-id>', …) bundles
-// (SSR epic stage 1) — the extra links a URL load to its name (one instance both ways).
-// Read THROUGH THE PORT and lazily: importing the build module must not touch the disk by itself.
-let systemjsCache = null;
-function readSystemjs(fileSystem, resolver) {
-  if (!systemjsCache) {
-    systemjsCache = `${fileSystem.readFile(resolver.resolveFramework('systemjs/dist/system.js'), 'utf8')}\n${
-      fileSystem.readFile(resolver.resolveFramework('systemjs/dist/extras/named-register.js'), 'utf8')}`;
-  }
-  return systemjsCache;
-}
 
 // Distributive layout: the in-memory FS (and any disk mirror) is split into two top-level
 // namespaces so nothing leaks across the trust boundary on deploy:
@@ -165,14 +152,15 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   // within an epoch artifacts live by the mtime of their graphs.
   cache?.epoch([mode, buildConfig?.stamp ?? 'none', resolver.stamp, mtimeStamp(fileSystem, [...watchFiles])].join('|'));
 
-  // the loader for script facets: systemjs + named-register + resolver prolog,
-  // co-located into EVERY script facet's folder — a System.register entry is not executable
-  // without the loader, and the module folder gives it a version-qualified (immutable) URL.
+  // the self-contained loader for script facets (`loader.js`), co-located into EVERY script
+  // facet's folder — installs the factory module loader (`@mosetta/runtime/loader`) from
+  // `#pageContent`, boots `<script type="mosetta-module">` entries with native SRI, and in dev
+  // attaches SSE livereload + error overlay.
   let loaderJs = null;
   if (mods.some((m) => m.type === 'script')) {
-    const prolog = await buildLoaderProlog(fileSystem, { resolver, mode, buildConfig, engine, sourceBase: root });
-    addWatch(prolog.watchFiles);
-    loaderJs = `${readSystemjs(fileSystem, resolver)}\n${prolog.jsCode}`;
+    const builtLoader = await buildLoader(fileSystem, { resolver, mode, buildConfig, engine, sourceBase: root });
+    addWatch(builtLoader.watchFiles);
+    loaderJs = builtLoader.jsCode;
   }
 
   // catalog of LOGICAL artifacts for the report (renderBuildReport): distributive → module → facets
@@ -260,7 +248,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
     }
     out.set(`${PUB}/modules/${r.full}/${r.full}.json`, JSON.stringify(r.descriptor, null, 2));
     if (r.css) out.set(`${PUB}/modules/${r.full}/${r.full}.css`, r.css);
-    if (m.type === 'script') out.set(`${PUB}/modules/${r.full}/system.js`, loaderJs);
+    if (m.type === 'script') out.set(`${PUB}/modules/${r.full}/loader.js`, loaderJs);
     let assetBytes = 0;
     for (const [outName, srcAbs] of r.assets) {
       const content = fileSystem.readFile(srcAbs);
@@ -313,12 +301,9 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
       continue;
     }
 
-    // a dependency artifact is cached together with its cjs-export scan: both read the same
-    // package files and only change together with them
-    const res = await memo(`dep:${full}`, async () => {
-      const namedExports = kind === 'builtin' ? null : await cjsNamedExports(fileSystem, resolver, resolvedFile, importerDir);
-      return buildDependency(fileSystem, { resolver, specifier, resolvedFile, full, namedExports, mode, buildConfig, engine, sourceBase: root });
-    });
+    const res = await memo(`dep:${full}`, () => buildDependency(fileSystem, {
+      resolver, resolvedFile, full, mode, buildConfig, engine, sourceBase: root,
+    }));
     addWatch(res.watchFiles);
     writeJs(`${PUB}/modules/${full}/${full}.js`, res.jsCode, res.map);
     const depVersion = version;
@@ -327,6 +312,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
       reference: { type: 'package', specifier, version: depVersion },
       assets: [],
       dependencies: res.imports,
+      ...(res.lazyImports?.length ? { lazyDependencies: res.lazyImports } : {}),
       integrity: sriOf(`${PUB}/modules/${full}/${full}.js`),
       // built from the distribution's OWN sources (a workspace package), not a published one: new
       // bytes under its version are a change that needs a new version — a published package's

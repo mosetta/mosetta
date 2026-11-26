@@ -1,97 +1,46 @@
-import commonjs from '@rollup/plugin-commonjs';
 import { path } from './nodeApi.mjs';
 import { packageDirOf } from './packageMeta.mjs';
-import { defineEnv } from './plugins/defineEnv.mjs';
-import { portResolve } from './plugins/portResolve.mjs';
 import { resolveSpecifier } from './specifiers.mjs';
-import { assertNamedRegister } from './buildConfig.mjs';
-import { userPluginsFor } from './buildModules.mjs';
-import { sourcemapPathTransformFor } from './sourcemap.mjs';
-import { transformTs, minifyChunk } from './plugins/transform.mjs';
-
-const isBareExternal = (id) =>
-  !id.startsWith('.') && !path.isAbsolute(id) && !id.startsWith('\0');
-
-const FACADE_ID = '\0mosetta-facade';
+import { generateFactory } from './buildModules.mjs';
 
 /**
- * Build one external dependency (npm or framework package) into a System artifact.
- * Internal/relative imports are bundled; cross-package bare imports stay external
- * (→ their own artifacts, resolved by the import map).
- * For CJS deps, `namedExports` (enumerated via Node) generates a facade so the artifact
- * exposes real named exports (needed for cross-artifact `import { x } from 'pkg'`).
- * Returns { full, code, imports } where imports = bare deps of this artifact.
+ * Build one external dependency (npm or framework package) into a passive factory artifact.
+ * Internal/relative imports are bundled; cross-package bare imports stay external (rewritten to
+ * version-qualified full-ids). CJS dependencies (react, react-dom, scheduler) are handled
+ * natively by esbuild with no `cjs-module-lexer` facade needed.
  */
-export async function buildDependency(fileSystem, { resolver, specifier, resolvedFile, full, namedExports, mode = 'development', buildConfig = null, engine, sourceBase }) {
+export async function buildDependency(fileSystem, { resolver, resolvedFile, full, mode = 'development', buildConfig = null, engine, sourceBase }) {
   // this dependency's OWN transitives resolve from ITS package — dockview finds
   // dockview-core in its .pnpm neighbourhood, no app-level declarations
   const baseDir = packageDirOf(fileSystem, resolvedFile) ?? path.dirname(resolvedFile);
   // maps are always EXTERNAL (placed into the private counterpart by writeJs); in dev,
   // heavy vendor deps (react) skip map generation entirely — nobody debugs their internals
   const isTS = /\.tsx?$/.test(resolvedFile);
-  const sourcemap = mode === 'production' || isTS;
-  const useFacade = Array.isArray(namedExports) && namedExports.length > 0;
-  const facadeCode = useFacade
-    ? `import __cjs from ${JSON.stringify(resolvedFile)};\n`
-      + `export default __cjs;\n`
-      + `export const { ${namedExports.join(', ')} } = __cjs;\n`
-    : null;
+  const wantSourcemap = mode === 'production' || isTS;
 
-  // the rollupOptions escape hatch transforms the composed INPUT options; user
-  // plugins land after the facade virtual entry (it must keep resolving first) and before the
-  // framework chain
-  const optionsHook = (o) => buildConfig?.rollupOptions?.(o, { target: 'dependency', mode }) ?? o;
-  const bundle = await engine.rollup(optionsHook({
-    input: useFacade ? FACADE_ID : resolvedFile,
-    external: isBareExternal,
-    plugins: [
-      {
-        name: 'mosetta-facade',
-        resolveId(id) {
-          return id === FACADE_ID ? id : null;
-        },
-        load(id) {
-          return id === FACADE_ID ? facadeCode : null;
-        },
-      },
-      ...userPluginsFor(buildConfig, 'dependency', mode),
-      defineEnv(mode),
-      portResolve(fileSystem, resolver, baseDir),
-      commonjs(),
-      transformTs(engine), // .js (CJS deps like react) is handled by @rollup/plugin-commonjs
-    ],
-    onwarn(w, warn) {
-      if (w.code === 'UNRESOLVED_IMPORT' || w.code === 'CIRCULAR_DEPENDENCY') return;
-      warn(w);
-    },
-  }));
-
-  // rewrite cross-package externals `bare` → version-qualified full-id
-  const externalMap = new Map();
-  const paths = (id) => {
-    const f = resolveSpecifier(fileSystem, resolver, id, baseDir)?.full || id;
-    externalMap.set(id, f);
-    return f;
-  };
-  // named register (SSR epic stage 1) — same rationale as buildModules.generateSystem; production
-  // minify mangles only artifact-internal scope (linkage names are string literals)
-  const { output } = await bundle.generate({
-    format: 'system', name: full, exports: 'named', sourcemap, paths,
-    sourcemapPathTransform: sourcemapPathTransformFor(sourceBase),
-    plugins: mode === 'production' ? [minifyChunk(engine)] : [],
+  const { code, map, imports, lazyImports, rawImports, watchFiles } = await generateFactory({
+    engine,
+    fileSystem,
+    resolver,
+    sourceBase,
+    baseDir,
+    input: resolvedFile,
+    name: full,
+    wantSourcemap,
+    resolveExternal: (id) => resolveSpecifier(fileSystem, resolver, id, baseDir)?.full,
+    minified: mode === 'production',
+    buildConfig,
+    target: 'dependency',
+    mode,
   });
-  const watchFiles = bundle.watchFiles.slice();
-  await bundle.close();
 
-  const chunk = output.find((o) => o.type === 'chunk');
-  assertNamedRegister(chunk.code, full, buildConfig); // protocol invariant
-  const map = sourcemap === true && chunk.map ? chunk.map.toString() : null;
   return {
     full,
-    jsCode: chunk.code,
+    jsCode: code,
     map,
-    imports: [...externalMap.values()], // full-ids
-    rawImports: [...externalMap.keys()], // bare specifiers (for closure traversal)
+    imports,
+    lazyImports,
+    rawImports,
     watchFiles,
   };
 }

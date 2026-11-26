@@ -12,8 +12,8 @@ import os from 'node:os';
 import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
-import { installResolver } from '@mosetta/runtime/resolver';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
+import { createFileModuleLoader } from './harness/fileLoader.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
@@ -39,6 +39,7 @@ describe('lazy dynamic module loading', () => {
   let distro = '';
   let dom = null;
   let loader = null;
+  let moduleLoader = null;
 
   beforeAll(async () => {
     // self-sufficient: build own dist into tmp (previously leaned on renderHeadless's dist — a
@@ -56,14 +57,11 @@ describe('lazy dynamic module loading', () => {
     globalThis.document = dom.window.document;
     if (!globalThis.MessageChannel) globalThis.MessageChannel = MessageChannel;
 
-    require('systemjs/dist/system-node.cjs');
-    require('systemjs/dist/extras/named-register.js'); // artifacts are NAMED registers (SSR stage 1)
-    const System = globalThis.System;
     const base = pathToFileURL(distro).href.replace(/\/?$/, '/');
-    installResolver(System, { base, config: page.settings.versions });
+    moduleLoader = createFileModuleLoader({ base, config: page.settings.versions });
 
     const moduleUrl = (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href;
-    loader = createTileLoader(System, (ref) => moduleUrl(ref));
+    loader = createTileLoader(moduleLoader, (ref) => moduleUrl(ref));
   }, COLD_BUILD_TIMEOUT);
 
   afterAll(() => {
@@ -87,7 +85,7 @@ describe('lazy dynamic module loading', () => {
 
     const rootEl = document.getElementById('root');
     rootEl.setAttribute('data-modules-holder', HOLDER);
-    await mountRoot({ loader, distro, rootEl, page });
+    await mountRoot({ moduleLoader, loader, distro, rootEl, page });
 
     // let the lazy load settle + the Suspense retry flush (headless: pump a few macrotasks)
     for (let i = 0; i < 20 && !rootEl.innerHTML.includes('Hello from mosetta'); i++) {

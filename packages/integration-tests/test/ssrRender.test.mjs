@@ -140,11 +140,11 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     const envelope = JSON.parse(html.slice(html.indexOf('>', html.indexOf('id="pageContent"')) + 1, html.indexOf('</script>', html.indexOf('id="pageContent"'))));
     expect(envelope.children.find((c) => c.id === 'n2').settings,
       'useShippedSettings: the envelope carries what the node declared, serialized after the render').toEqual({ content: 'ssr-meta-content' });
-    expect(html.indexOf('id="pageContent"') < html.indexOf('/system.js'),
+    expect(html.indexOf('id="pageContent"') < html.indexOf('/loader.js'),
       'the envelope still precedes the loader (read synchronously by it)').toBeTruthy();
     // new-style boot — the loader rides the root script facet's folder on the PROVIDER
     // (immutable URL, no ?v=), the content-store runtime files are gone from the shell
-    expect(html.includes(`${origin}modules/_ns_renderfx_t_script_n_main_v_0_0_1/system.js`),
+    expect(html.includes(`${origin}modules/_ns_renderfx_t_script_n_main_v_0_0_1/loader.js`),
       'loader from the root script facet folder (provider, version-qualified)').toBeTruthy();
     expect(!html.includes('http://content:9/'), 'no content-store runtime references on a new-style page').toBeTruthy();
     expect(!/\$R[CX]|<template|div hidden/.test(html),

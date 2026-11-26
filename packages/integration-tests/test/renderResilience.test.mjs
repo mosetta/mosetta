@@ -12,8 +12,8 @@ import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
 import { JSDOM } from 'jsdom';
-import { installResolver } from '@mosetta/runtime/resolver';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
+import { createFileModuleLoader } from './harness/fileLoader.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
@@ -42,6 +42,7 @@ describe('render resilience (broken module isolation)', () => {
   let outDir = '';
   let distro = '';
   let loader = null;
+  let moduleLoader = null;
 
   beforeAll(async () => {
     // self-sufficient: build own dist into tmp (previously leaned on renderHeadless's dist — a
@@ -59,14 +60,11 @@ describe('render resilience (broken module isolation)', () => {
     globalThis.document = dom.window.document;
     if (!globalThis.MessageChannel) globalThis.MessageChannel = MessageChannel;
 
-    require('systemjs/dist/system-node.cjs');
-    require('systemjs/dist/extras/named-register.js'); // artifacts are NAMED registers (SSR stage 1)
-    const System = globalThis.System;
     const base = pathToFileURL(distro).href.replace(/\/?$/, '/');
-    installResolver(System, { base, config: page.settings.versions });
+    moduleLoader = createFileModuleLoader({ base, config: page.settings.versions });
 
     const moduleUrl = (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href;
-    loader = createTileLoader(System, (ref) => moduleUrl(ref));
+    loader = createTileLoader(moduleLoader, (ref) => moduleUrl(ref));
   }, COLD_BUILD_TIMEOUT);
 
   afterAll(() => {
@@ -88,7 +86,7 @@ describe('render resilience (broken module isolation)', () => {
     const rootEl = document.getElementById('root');
     rootEl.setAttribute('data-modules-holder', HOLDER);
 
-    await mountRoot({ loader, distro, rootEl, page });
+    await mountRoot({ moduleLoader, loader, distro, rootEl, page });
     await new Promise((r) => setTimeout(r, 100));
 
     const html = rootEl.innerHTML;

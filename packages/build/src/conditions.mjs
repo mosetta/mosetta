@@ -10,7 +10,7 @@
  * That is why the policy lives here, apart from the mechanics, and is visible as a whole.
  */
 
-// Client artifacts execute in the browser (SystemJS) AND in ssr isolates (MiniSystem, workerd) —
+// Client artifacts execute in the browser AND in ssr isolates (`@mosetta/runtime/loader`, workerd) —
 // it is the same artifact set. The browser ESM branch suits both environments: it contains no
 // node specifics by construction.
 export const CLIENT_CONDITIONS = ['browser', 'import'];

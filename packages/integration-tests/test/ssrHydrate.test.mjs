@@ -14,8 +14,8 @@ import http from 'node:http';
 import esbuild from 'esbuild';
 import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { installResolver } from '@mosetta/runtime/resolver';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
+import { createFileModuleLoader } from './harness/fileLoader.mjs';
 import { build } from '../../build/src/build.mjs';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
@@ -76,31 +76,22 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
     // hydration semantics; strip the new-style entry tags or system-node's
     // processScripts would ALSO auto-import them over the mock origin — the real
     // boot-through-entries path is pinned by its own e2e (stage 5)
-    const dom = new JSDOM(html.replace(/<script type="systemjs-module"[^>]*><\/script>/g, ''),
+    const dom = new JSDOM(html.replace(/<script type="mosetta-module"[^>]*><\/script>/g, ''),
       { url: 'http://localhost/', pretendToBeVisual: true });
     globalThis.window = dom.window;
     globalThis.document = dom.window.document;
     if (!globalThis.MessageChannel) globalThis.MessageChannel = MessageChannel;
 
-    // fresh SystemJS per realm + the runtime wiring (resolver, safe loader, holder) — what bootstrap does
-    const sysPath = require.resolve('systemjs/dist/system-node.cjs');
-    const extraPath = require.resolve('systemjs/dist/extras/named-register.js');
-    delete require.cache[sysPath];
-    delete require.cache[extraPath];
-    delete globalThis.System;
-    require(sysPath);
-    require(extraPath);
-    const System = globalThis.System;
     const tree = JSON.parse(dom.window.document.getElementById('pageContent').textContent);
-    installResolver(System, { base: pathToFileURL(distro).href.replace(/\/?$/, '/'), config: tree.settings?.versions });
-    const loader = createTileLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    const moduleLoader = createFileModuleLoader({ base: pathToFileURL(distro).href.replace(/\/?$/, '/'), config: tree.settings?.versions });
+    const loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
     const refs = new Set();
     (function walk(n) { if (n.reference) refs.add(n.reference); (n.children ?? []).forEach(walk); })(tree);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
     globalThis.__mosettaModules__ = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
 
     const rootEl = dom.window.document.getElementById('root');
-    await mountRoot({ loader, distro, rootEl, page: tree });
+    await mountRoot({ moduleLoader, loader, distro, rootEl, page: tree });
     // settled: the hole filled in (the post-mount render ran, so hydration committed), no query
     // shows its Loading stub, and every fetch the client started has been answered
     await settle(() => {

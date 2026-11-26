@@ -4,6 +4,7 @@ import { portResolveEsbuild } from './plugins/portResolveEsbuild.mjs';
 import { monolithCompat, monolithCompatOptions } from './plugins/monolithCompat.mjs';
 import { MONOLITH_CONDITIONS } from './conditions.mjs';
 import { mtimeStamp } from './artifactCache.mjs';
+import { applyEsbuildOptions, userPluginsFor } from './buildConfig.mjs';
 
 // Private monoliths are built by esbuild (self-contained ESM, everything inside), but it no
 // longer resolves BY ITSELF — all I/O goes through the port via `portResolveEsbuild`, and the
@@ -16,12 +17,13 @@ import { mtimeStamp } from './artifactCache.mjs';
 // `@mosetta/server` and react). It used to be derived from `import.meta.url` — and that broke
 // exactly like the `fileSystem`/`engine` defaults did: the binding came from the CODE's location
 // instead of being supplied from outside, and did not survive bundling into an isolate.
-const portOptions = (fileSystem, resolver, sourceBase, frameworkDir, wasmAssets = null, watched = null) => ({
+const portOptions = (fileSystem, resolver, sourceBase, frameworkDir, wasmAssets = null, watched = null, userPlugins = []) => ({
   plugins: [
+    ...userPlugins,
     ...(wasmAssets ? [wasmAssetsPlugin(resolver, frameworkDir, wasmAssets)] : []),
     // workerd compatibility — BEFORE the port resolver: package substitutions and onLoad patches
     // must fire before the port resolves/reads the files itself
-    monolithCompat(fileSystem, resolver),
+    monolithCompat(),
     portResolveEsbuild(fileSystem, resolver, frameworkDir, MONOLITH_CONDITIONS, watched),
   ],
   ...monolithCompatOptions(),
@@ -71,15 +73,15 @@ const pickOutputs = (result) => ({
 // which the static Worker-Loader glue imports.
 // user hook: transforms the composed esbuild options of a server-side monolith build
 function applyServerHook(buildConfig, options, target, mode) {
-  return buildConfig?.serverEsbuild?.(options, { target, mode }) ?? options;
+  return applyEsbuildOptions(buildConfig, options, target, mode);
 }
 
 export async function buildServerModule(fileSystem, { file, name, type, namespace, version }, { resolver, mode = 'development', buildConfig = null, engine, sourceBase, frameworkDir } = {}) {
   const full = fullTileName({ namespace, type, name, version });
   const wasmAssets = new Map(); // asset name -> absolute source file
   const watched = new Set(); // the monolith's source graph — for invalidation and watching
-  const result = await engine.bundle(applyServerHook(buildConfig, {
-    ...portOptions(fileSystem, resolver, sourceBase, frameworkDir, wasmAssets, watched),
+  const result = await engine.bundle(await applyServerHook(buildConfig, {
+    ...portOptions(fileSystem, resolver, sourceBase, frameworkDir, wasmAssets, watched, userPluginsFor(buildConfig, 'server', mode)),
     entryPoints: [file],
     bundle: true,
     format: 'esm',
@@ -129,8 +131,8 @@ export async function buildSsrModule(fileSystem, { file, name, namespace, versio
     };
   }
   const watched = new Set();
-  const result = await engine.bundle(applyServerHook(buildConfig, {
-    ...portOptions(fileSystem, resolver, sourceBase, frameworkDir, null, watched),
+  const result = await engine.bundle(await applyServerHook(buildConfig, {
+    ...portOptions(fileSystem, resolver, sourceBase, frameworkDir, null, watched, userPluginsFor(buildConfig, 'ssr', mode)),
     ...(custom
       ? { entryPoints: [grain] }
       : { stdin: { contents: DEFAULT_SSR_SOURCE, resolveDir: sourceBase ?? frameworkDir, sourcefile: `${name}.ssr.default.ts`, loader: 'ts' } }),

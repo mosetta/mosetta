@@ -137,7 +137,7 @@ describe('collectBrowserBoot: links at the base of the entity\'s source', () => 
   const boot = collectBrowserBoot(page, catalog, { [SHOP]: 'https://code/projects/p1/shop/' });
 
   it('the host\'s stay relative (the renderer prepends its base); another source\'s are absolute', () => {
-    expect(boot.loaderPath?.startsWith(`modules/${ROOT_SCRIPT}/system.js`)).toBe(true);
+    expect(boot.loaderPath?.startsWith(`modules/${ROOT_SCRIPT}/loader.js`)).toBe(true);
     const preloads = boot.preloadPaths.map((l) => l.path);
     expect(preloads.some((p) => p.startsWith(`modules/${ROOT}/`))).toBe(true);
     expect(preloads.some((p) => p.startsWith(`https://code/projects/p1/shop/modules/${CARD}/${CARD}.js`))).toBe(true);

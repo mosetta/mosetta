@@ -69,15 +69,11 @@ describe('build action e2e', () => {
     await provider?.close();
   });
 
-  it('bundles the platform: monolith + wasm engines as descriptor assets', () => {
+  it('bundles the platform: monolith + esbuild.wasm as descriptor asset', () => {
     const state = provider.getState();
     const descriptor = JSON.parse(state.fs.get(`private/modules/${FULL}/${FULL}.json`));
     expect(descriptor.assets.includes('esbuild.wasm'), 'esbuild.wasm is a descriptor asset').toBe(true);
-    expect(descriptor.assets.includes('bindings_wasm_bg.wasm'), 'rollup wasm is a descriptor asset').toBe(true);
     expect(state.fs.get(`private/modules/${FULL}/esbuild.wasm`).length > 5_000_000, 'engine bytes are in place').toBe(true);
-    const monolith = state.fs.get(`private/modules/${FULL}/${FULL}.js`);
-    expect(monolith.includes('__ROLLUP_WASM__'), 'rollup URL patch applied by the mosetta.build.mjs hook').toBe(true);
-    expect(monolith.includes('bindings_wasm_bg.wasm",import.meta.url'), 'default wasm URL fetch cut out').toBe(false);
   });
 
   it('builds the tenant container inside the isolate', async () => {
@@ -124,12 +120,12 @@ describe('build action e2e', () => {
     expect(out2.ok, `build with hooks succeeded: ${out2.error ?? ''}`).toBe(true);
     expect(out2.hooked, 'phase 2 really executed the config from the archive').toBe(true);
     expect(out2.count, 'artifact set matches').toBe(hookedLocal.fs.files.size);
-    let hookedDiffs = 0;
+    const hookedDiverged = [];
     for (const [rel, c] of hookedLocal.fs.files) {
       const h = crypto.createHash('sha256').update(c).digest('hex');
-      if (out2.files[rel] !== h) hookedDiffs++;
+      if (out2.files[rel] !== h) hookedDiverged.push(rel);
     }
-    expect(hookedDiffs, `hooked tenant sha256 diverged in ${hookedDiffs} files`).toBe(0);
+    expect(hookedDiverged, `hooked tenant sha256 diverged in ${hookedDiverged.length} files`).toEqual([]);
     const stamped = [...hookedLocal.fs.files].find(([rel, c]) => rel.endsWith('.js') && String(c).includes('hooked:'));
     expect(stamped, 'the hook observably fired (marker in an artifact) — the comparison is not degenerate').toBeTruthy();
     expect(

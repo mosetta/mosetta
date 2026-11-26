@@ -28,8 +28,8 @@ const html = `<!doctype html><html><head>
 <img src="/media/cover.webp" loading="lazy" alt="">
 <img src="data:image/png;base64,AAAA" alt="">
 <script id="pageContent" type="application/json">{"id":"home","settings":{"versions":{"shared":{"react":{"singleton":true}}}}}</script>
-<script src="${CDN}/${ROOT_SCRIPT}/system.js?v=1"></script>
-<script type="systemjs-module" src="${at(HEADING)}"></script>
+<script src="${CDN}/${ROOT_SCRIPT}/loader.js?v=1"></script>
+<script type="mosetta-module" src="${at(HEADING)}"></script>
 </body></html>`;
 
 const catalog = new Map<string, ICatalogItem>([

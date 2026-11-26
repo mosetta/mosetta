@@ -34,7 +34,7 @@ import { isEndpointDoc } from '@mosetta/content/endpoints';
 import type { IPageMeta } from '@mosetta/content/articleLists';
 import type { IBlueprintNodeDoc, IPrefabDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
 import { brandOfId } from '../tileHosts';
-import { bootUrl, collectBrowserBoot, tileDescriptorsOf, mosaicTileSlice, graphOf } from '../scriptEntries';
+import { bootUrl, collectBrowserBoot, tileDescriptorsOf, mosaicTileSlice, fullGraphOf } from '../scriptEntries';
 import { alignPage } from '../versionAlignment';
 import { withOverrides } from '../previewOverride';
 import type { TOverrides } from '../previewOverride';
@@ -49,7 +49,8 @@ import { GONE_HTML, isIndexable, publicOriginOf, robotsTxt, SEO_CACHE_CONTROL, s
 import type { ISitemapPage } from '../seo';
 import type { IHeadTag } from '../seo';
 import type { IHeadEntry } from './headChannel';
-import { MiniSystem } from './miniSystem';
+import { createModuleLoader } from '@mosetta/runtime/loader';
+import type { IModuleLoader } from '@mosetta/runtime/loader';
 import { normalizeSpecifier } from '@mosetta/runtime/naming';
 import { parseStoreConnectors, ConnectorHandle } from '@mosetta/stores';
 
@@ -173,7 +174,7 @@ const withSlash = (u: string): string => (u && !u.endsWith('/') ? `${u}/` : u);
 /** the isolate's catalog, its graph, and where each entity's code lies (ADR-0070) */
 interface ILineTileDescriptor {
   readonly catalog: TTileDescriptors;
-  readonly graph: ReturnType<typeof graphOf>;
+  readonly graph: ReturnType<typeof fullGraphOf>;
   /** key → base of every code source but the host — the envelope's `providers` */
   readonly tileHostBases: Readonly<Record<string, string>>;
   /**
@@ -252,7 +253,7 @@ let warnedNoBoot = false; // once per isolate — dev-log noise, not a per-reque
 // imported and instantiated once. `versions` is the root's policy (the first page's, for a site:
 // one policy per project). Links run one after another (a site serves requests concurrently).
 class ClosureLinker {
-  private readonly system: MiniSystem;
+  private readonly loader: IModuleLoader;
 
   private readonly imported = new Set<string>();
 
@@ -267,8 +268,7 @@ class ClosureLinker {
     for (const [specifier, ns] of Object.entries(binding.substitutions)) {
       substitutions.set(normalizeSpecifier(specifier), (ns ?? {}) as Record<string, unknown>);
     }
-    this.system = new MiniSystem(base, versions, substitutions, baseOf);
-    (globalThis as Record<string, unknown>).System = this.system;
+    this.loader = createModuleLoader({ base, config: versions, substitutions, baseOf, warn: () => {} });
     (globalThis as Record<string, unknown>)[HOLDER] = {
       getModule: (ref: string) => this.held.get(ref),
     };
@@ -282,7 +282,7 @@ class ClosureLinker {
   }
 
   private async linkNow(ids: readonly string[], rootRef: unknown): Promise<ILinkedClosure> {
-    // the composed siblings register against the GLOBAL System on import (named registers).
+    // the composed siblings passively register factories on globalThis.__mosetta__ on import.
     // The specifier is built through a VARIABLE on purpose: a `./${name}` template would trigger
     // esbuild's glob-import transform at grain-build time (a bundle-local map that cannot see the
     // isolate's composed siblings) — an opaque expression stays a NATIVE runtime import, which the
@@ -298,7 +298,7 @@ class ClosureLinker {
     for (const id of ids) {
       if (id.startsWith(DEP_PREFIX) || this.held.has(id)) continue;
       try {
-        const ns = await this.system.import(id);
+        const ns = await this.loader.import(id);
         this.held.set(id, { reference: id, module: (ns as { default?: unknown }).default });
       } catch (e) {
         this.held.set(id, { reference: id, error: e as Error });
@@ -394,7 +394,10 @@ function bootTailHtml(envelope: TMosaicEnvelope, boot: IBrowserBoot): string {
     // with CORS, like the stylesheets: the copy the browser keeps answers a later CORS read.
     // A path of another code source is already absolute (its base, see collectBrowserBoot)
     tags.push(`<script src="${attr(bootUrl(base, boot.loaderPath))}" crossorigin="anonymous"></script>`);
-    for (const path of boot.entryPaths) tags.push(`<script type="systemjs-module" src="${attr(bootUrl(base, path))}"></script>`);
+    for (const link of boot.entryLinks) {
+      const sri = link.integrity ? ` integrity="${attr(link.integrity)}" crossorigin="anonymous"` : '';
+      tags.push(`<script type="mosetta-module" src="${attr(bootUrl(base, link.path))}"${sri}></script>`);
+    }
   }
   return tags.join('');
 }
@@ -432,7 +435,7 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
           if (Array.isArray(loaded.default)) entities = loaded.default;
         }
         const catalog = tileDescriptorsOf(entities);
-        return { catalog, graph: graphOf(catalog), ...tileHostBasesOf(env?.PROVIDERS ?? [], catalog) };
+        return { catalog, graph: fullGraphOf(catalog), ...tileHostBasesOf(env?.PROVIDERS ?? [], catalog) };
       })();
       catalogs.set(key, kept);
       kept.catch(() => catalogs.delete(key));

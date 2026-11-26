@@ -32,7 +32,6 @@ export const FORGE_PREFIX = '/__mosetta__/forge';
 
 const FORGE_ASSET_MIME: Readonly<Record<string, string>> = {
   'worker.bundle.mjs': 'text/javascript; charset=utf-8',
-  'bindings_wasm_bg.wasm': 'application/wasm',
   'esbuild.wasm': 'application/wasm',
   'typescript.esm.mjs': 'text/javascript; charset=utf-8',
   'ts-libs.tgz': 'application/gzip',

@@ -54,9 +54,9 @@ describe('boot-through-entries e2e', () => {
       fs.writeFileSync(path.join(dir, 'modules', id, `${id}.js`), js);
       fs.writeFileSync(path.join(dir, 'modules', id, `${id}.json`), JSON.stringify(descriptor));
     };
-    kept(distro, HOST_ONLY_DEP, `System.register(${JSON.stringify(HOST_ONLY_DEP)}, [], function (e) { return { execute: function () { e('answer', 42); } }; });`, { id: HOST_ONLY_DEP });
+    kept(distro, HOST_ONLY_DEP, `(globalThis.__mosetta__=globalThis.__mosetta__||{})[${JSON.stringify(HOST_ONLY_DEP)}]=[function(_r,e){e.__esModule=true;e.answer=42;},[]];`, { id: HOST_ONLY_DEP });
     kept(path.join(distro, 'palette'), PALETTE_BLOCK,
-      `System.register(${JSON.stringify(PALETTE_BLOCK)}, [${JSON.stringify(HOST_ONLY_DEP)}], function (e) { var dep; return { setters: [function (m) { dep = m; }], execute: function () { e('default', { answer: dep.answer }); } }; });`,
+      `(globalThis.__mosetta__=globalThis.__mosetta__||{})[${JSON.stringify(PALETTE_BLOCK)}]=[function(r,e){var dep=r(${JSON.stringify(HOST_ONLY_DEP)});e.__esModule=true;e.default={answer:dep.answer};},[${JSON.stringify(HOST_ONLY_DEP)}]];`,
       { id: PALETTE_BLOCK, dependencies: [HOST_ONLY_DEP] });
 
     // a plain static provider over the dist (correct content-types — jsdom executes by type)
@@ -92,10 +92,10 @@ describe('boot-through-entries e2e', () => {
   });
 
   it('ships the SSG shell boot tags in contract order: pageContent → loader → entries', () => {
-    assert.ok(html.indexOf('id="pageContent"') < html.indexOf(`modules/${SCRIPT_MAIN}/system.js`), '#pageContent precedes the loader');
+    assert.ok(html.indexOf('id="pageContent"') < html.indexOf(`modules/${SCRIPT_MAIN}/loader.js`), '#pageContent precedes the loader');
     // every boot url is content-addressed: the artifact's hash rides in the query
-    assert.ok(html.includes(`type="systemjs-module" src="modules/${SCRIPT_MAIN}/${SCRIPT_MAIN}.js?v=`), 'root entry tag shipped, content-addressed');
-    assert.ok(html.includes(`type="systemjs-module" src="modules/${SCRIPT_HELLO}/${SCRIPT_HELLO}.js?v=`), 'early-script entry tag shipped, content-addressed');
+    assert.ok(html.includes(`type="mosetta-module" src="modules/${SCRIPT_MAIN}/${SCRIPT_MAIN}.js?v=`), 'root entry tag shipped, content-addressed');
+    assert.ok(html.includes(`type="mosetta-module" src="modules/${SCRIPT_HELLO}/${SCRIPT_HELLO}.js?v=`), 'early-script entry tag shipped, content-addressed');
   });
 
   it('executes the early script facet (non-root module code ran at page load)', async () => {
@@ -119,7 +119,7 @@ describe('boot-through-entries e2e', () => {
     const startDep = fs.readdirSync(path.join(distro, 'modules')) // flat layout (all entities under modules/)
       .find((d) => d.includes('mosetta_react_start'));
     expect(startDep, '@mosetta/react/start dependency artifact shipped').toBeTruthy();
-    const ns = await window.System.import(`${origin}/modules/${startDep}/${startDep}.js`);
+    const ns = await window.__mosettaLoader__.import(`${origin}/modules/${startDep}/${startDep}.js`);
     const rootEl = window.document.getElementById('root');
     const before = rootEl.innerHTML;
     await ns.startAndMount();

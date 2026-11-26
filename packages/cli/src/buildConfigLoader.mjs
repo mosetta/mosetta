@@ -31,9 +31,8 @@ export async function loadBuildConfig(root) {
   return {
     file,
     stamp: String(mtimeMs),
-    clientPlugins: asFn(cfg.clientPlugins, 'clientPlugins', file),
-    serverEsbuild: asFn(cfg.serverEsbuild, 'serverEsbuild', file),
-    rollupOptions: asFn(cfg.rollupOptions, 'rollupOptions', file),
+    plugins: asFn(cfg.plugins, 'plugins', file),
+    esbuildOptions: asFn(cfg.esbuildOptions, 'esbuildOptions', file),
   };
 }
 

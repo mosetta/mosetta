@@ -70,7 +70,7 @@ describe('shell as a degenerate ssr module', () => {
     // an unreachable provider manifest → root facet unknown → NO boot scripts at all
     // (page data still embedded; the fetch path warns) — no root-level runtime files exist anymore
     expect(
-      !html.includes('system.js') && !html.includes('bootstrap.js'),
+      !html.includes('loader.js') && !html.includes('system.js') && !html.includes('bootstrap.js'),
       'no boot scripts when the root has no listed script facet',
     ).toBe(true);
     expect(
@@ -111,13 +111,13 @@ describe('shell as a degenerate ssr module', () => {
     });
     expect(res.status).toBe(200);
     const html = await res.text();
-    const loader = `${origin}modules/${SCRIPTS[0]}/system.js`;
+    const loader = `${origin}modules/${SCRIPTS[0]}/loader.js`;
     expect(html.includes(`<script src="${loader}" crossorigin="anonymous">`), 'loader from the ROOT script facet folder (immutable URL, no ?v=), fetched with CORS').toBe(true);
-    expect(html.includes(`type="systemjs-module" src="${origin}modules/${SCRIPTS[0]}/${SCRIPTS[0]}.js"`), 'root script facet entry tag').toBe(true);
-    expect(html.includes(`type="systemjs-module" src="${origin}modules/${SCRIPTS[1]}/${SCRIPTS[1]}.js"`), 'child script facet entry tag').toBe(true);
+    expect(html.includes(`type="mosetta-module" src="${origin}modules/${SCRIPTS[0]}/${SCRIPTS[0]}.js"`), 'root script facet entry tag').toBe(true);
+    expect(html.includes(`type="mosetta-module" src="${origin}modules/${SCRIPTS[1]}/${SCRIPTS[1]}.js"`), 'child script facet entry tag').toBe(true);
     expect(html.includes('_ns_x_t_script_n_hero_v_1'), 'module without a listed facet emits no entry').toBe(false);
     expect(html.indexOf('id="pageContent"') < html.indexOf(loader), '#pageContent precedes the loader (the prolog reads it)').toBe(true);
-    expect(html.indexOf(loader) < html.indexOf('systemjs-module'), 'loader precedes the entries').toBe(true);
+    expect(html.indexOf(loader) < html.indexOf('mosetta-module'), 'loader precedes the entries').toBe(true);
     expect(html.includes('bootstrap.js'), 'legacy runtime refs gone from the new-style shell').toBe(false);
     expect(html.includes('EventSource'), 'no livereload in the shell').toBe(false);
     // the DECLARED browser closure: preload hints walk the dependency graph…
@@ -164,8 +164,8 @@ describe('shell as a degenerate ssr module', () => {
       PROVIDERS: [{ key: 'host', publicBase: origin, modules: CATALOG }, { key: SHOP, publicBase: 'http://shop.example/code' }], PAGE: PAGE2,
     });
     const html = await res.text();
-    expect(html.includes(`<script src="${origin}modules/${ROOT_SCRIPT}/system.js"`), 'the host\'s loader at the host\'s base').toBe(true);
-    expect(html.includes(`type="systemjs-module" src="${shopBase}modules/${CARD_SCRIPT}/${CARD_SCRIPT}.js"`), 'an entry of shop at shop\'s base').toBe(true);
+    expect(html.includes(`<script src="${origin}modules/${ROOT_SCRIPT}/loader.js"`), 'the host\'s loader at the host\'s base').toBe(true);
+    expect(html.includes(`type="mosetta-module" src="${shopBase}modules/${CARD_SCRIPT}/${CARD_SCRIPT}.js"`), 'an entry of shop at shop\'s base').toBe(true);
     expect(html.includes(`<link rel="preload" as="script" href="${shopBase}modules/${CARD}/${CARD}.js"`), 'a block of shop preloaded from shop').toBe(true);
     expect(html.includes(`<link rel="stylesheet" href="${shopBase}modules/${CARD}/${CARD}.css"`), 'its stylesheet from shop').toBe(true);
     expect(html.includes(`${origin}${shopBase}`), 'an absolute address is never prefixed with the host\'s').toBe(false);

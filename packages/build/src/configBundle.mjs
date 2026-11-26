@@ -52,8 +52,7 @@ export function buildConfigFrom(ns) {
   return {
     file: 'mosetta.build.mjs',
     stamp: 'recomposed', // the composition's identity already includes the config module's hash
-    clientPlugins: asFn(cfg.clientPlugins, 'clientPlugins'),
-    serverEsbuild: asFn(cfg.serverEsbuild, 'serverEsbuild'),
-    rollupOptions: asFn(cfg.rollupOptions, 'rollupOptions'),
+    plugins: asFn(cfg.plugins, 'plugins'),
+    esbuildOptions: asFn(cfg.esbuildOptions, 'esbuildOptions'),
   };
 }

@@ -64,7 +64,7 @@ describe('monolith port-resolution parity', () => {
       engine: {
         ...nodeBinding.engine,
         bundle: (options) => {
-          sawPlugin.push((options.plugins ?? []).some((p) => p.name === 'mosetta-port-resolve-esbuild'));
+          sawPlugin.push((options.plugins ?? []).some((p) => p.name === 'mosetta-port-resolve-esbuild' || p.name === 'mosetta-port-resolve-client'));
           return nodeBinding.engine.bundle(options);
         },
       },

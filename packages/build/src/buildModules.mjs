@@ -1,117 +1,150 @@
-import commonjs from '@rollup/plugin-commonjs';
 import { path } from './nodeApi.mjs';
 import { packageDirOf } from './packageMeta.mjs';
 import { fullTileName } from './moduleName.mjs';
 import { cssIntercept } from './plugins/cssIntercept.mjs';
 import { assets } from './plugins/assets.mjs';
-import { defineEnv } from './plugins/defineEnv.mjs';
-import { portResolve } from './plugins/portResolve.mjs';
+import { portResolveClient } from './plugins/portResolveClient.mjs';
+import { rewriteDynamicImports } from './plugins/dynamicImport.mjs';
 import { processCss } from './css.mjs';
 import { resolveSpecifier } from './specifiers.mjs';
-import { assertNamedRegister } from './buildConfig.mjs';
-import { sourcemapPathTransformFor } from './sourcemap.mjs';
-import { transformTs, minifyChunk } from './plugins/transform.mjs';
+import { applyEsbuildOptions, assertFactoryArtifact, userPluginsFor } from './buildConfig.mjs';
+import { normalizeSourcemap } from './sourcemap.mjs';
 import { mtimeStamp } from './artifactCache.mjs';
 
-// Every bare specifier (npm AND framework packages) is external — they become
-// import-map-resolved System deps. Relative/absolute imports are bundled into the module.
-// css is NEVER external: rollup consults `external` BEFORE plugin resolveId hooks, and a bare
-// css import ('@mosetta/ui/ui.css') must reach cssIntercept, not the dep closure.
-const isExternal = (id) =>
-  !id.endsWith('.css') && !id.startsWith('.') && !path.isAbsolute(id) && !id.startsWith('\0');
+const CLIENT_TARGET = 'es2020';
+const CLIENT_TSCONFIG = { compilerOptions: { experimentalDecorators: true } };
 
-// external maps in EVERY mode: the map is a separate artifact the build places into
-// the store's private counterpart; dev DX comes from the dev server's SourceMap response header
-export const sourcemapFor = () => true;
+/**
+ * Bundle one client entry (tile side or external dependency) into a passive factory artifact:
+ *
+ *   (globalThis.__mosetta__=globalThis.__mosetta__||{})["<full-id>"]=[function(require,exports,module,__meta){
+ *     ...cjs output...
+ *   },["<eager-dep-1>",...]];
+ *
+ * - `banner` shifts sourcemap line numbers automatically; the trailing `},[deps]];` sits after
+ *   the body so sourcemap mappings remain intact.
+ * - Eager dependencies are sorted for byte-for-byte determinism between native esbuild and
+ *   esbuild-wasm.
+ * - Dynamic `import(...)` expressions are rewritten via AST (`acorn`) to `__meta.import(...)`,
+ *   keeping lazy external packages out of the eager `deps` array while still returning them in
+ *   `lazyImports` and `rawImports` so the build includes them in the distributive closure.
+ */
+export async function generateFactory({
+  engine,
+  fileSystem,
+  resolver,
+  sourceBase,
+  baseDir,
+  input,
+  name,
+  extraPlugins = [],
+  wantSourcemap = true,
+  resolveExternal,
+  minified = false,
+  buildConfig = null,
+  target = 'module',
+  mode = 'development',
+  watched = new Set(),
+}) {
+  const eagerExternalMap = new Map(); // rawSpecifier -> fullId
+  const lazyExternalMap = new Map(); // rawSpecifier -> fullId (from dynamic import())
+  const nodeEnv = mode === 'production' ? 'production' : 'development';
+  const banner = `(globalThis.__mosetta__=globalThis.__mosetta__||{})[${JSON.stringify(name)}]=[function(require,exports,module,__meta){`;
 
-// user hooks: plugins from mosetta.build.mjs land BEFORE the framework ones (React
-// Compiler wants original JSX, an scss plugin must run before cssIntercept), the rollupOptions
-// escape hatch transforms the composed INPUT options (output shape is protocol — not exposed)
-export function userPluginsFor(buildConfig, target, mode) {
-  return buildConfig?.clientPlugins?.({ target, mode }) ?? [];
-}
-function applyOptionsHook(buildConfig, options, target, mode) {
-  return buildConfig?.rollupOptions?.(options, { target, mode }) ?? options;
-}
-
-// production minify is a render-chunk post-pass — mangling touches only artifact-internal scope:
-// the System.register name, dep specifiers and export names are string literals, so the
-// cross-artifact runtime linkage survives untouched
-async function generateSystem({ engine, sourceBase, input, name, plugins, sourcemap = 'inline', resolveExternal, minified = false, buildConfig = null, target = 'module', mode = 'development' }) {
-  const bundle = await engine.rollup(applyOptionsHook(buildConfig, {
-    input,
-    external: isExternal,
-    plugins,
-    onwarn(w, warn) {
-      if (w.code === 'UNRESOLVED_IMPORT' || w.code === 'CIRCULAR_DEPENDENCY') return;
-      warn(w);
+  const options = await applyEsbuildOptions(buildConfig, {
+    entryPoints: [input],
+    bundle: true,
+    write: false,
+    format: 'cjs',
+    platform: 'browser',
+    target: CLIENT_TARGET,
+    jsx: 'automatic',
+    tsconfigRaw: CLIENT_TSCONFIG,
+    minify: minified,
+    sourcemap: wantSourcemap ? 'external' : false,
+    sourcesContent: wantSourcemap,
+    outdir: '.',
+    ...(sourceBase ? { absWorkingDir: sourceBase } : {}),
+    define: {
+      'process.env.NODE_ENV': JSON.stringify(nodeEnv),
+      'import.meta.url': '__meta.url',
     },
-  }, target, mode));
-  // output.paths rewrites every emitted external `bare` → version-qualified full-id,
-  // and records the (bare → full) of externals actually rendered into this artifact.
-  const externalMap = new Map();
-  const paths = (id) => {
-    const full = (resolveExternal && resolveExternal(id)) || id;
-    externalMap.set(id, full);
-    return full;
-  };
-  // NAMED register (SSR epic stage 1): `System.register('<full-id>', …)` — the artifact is
-  // self-identified, executable by the server mini-System AND concatenable into bundles later.
-  // The client keeps loading by URL: the named-register extra links the URL load to the name
-  // (one instance), so the browser path needs no changes.
-  const { output } = await bundle.generate({
-    format: 'system', name, exports: 'named', sourcemap, paths,
-    sourcemapPathTransform: sourcemapPathTransformFor(sourceBase),
-    plugins: minified ? [minifyChunk(engine)] : [],
-  });
-  const watchFiles = bundle.watchFiles.slice();
-  await bundle.close();
-  const chunk = output.find((o) => o.type === 'chunk');
-  assertNamedRegister(chunk.code, name, buildConfig); // protocol invariant
-  // sourcemap:'inline' embeds the map in chunk.code; true → external map returned separately
-  const map = sourcemap === true && chunk.map ? chunk.map.toString() : null;
+    banner: { js: banner },
+    plugins: [
+      ...userPluginsFor(buildConfig, target, mode),
+      ...extraPlugins,
+      portResolveClient(fileSystem, resolver, baseDir, {
+        externalizeBare: true,
+        resolveExternal,
+        eagerExternalMap,
+        lazyExternalMap,
+        watched,
+      }),
+    ],
+    logLevel: 'silent',
+  }, target, mode);
+
+  const result = await engine.bundle(options);
+  const jsFile = result.outputFiles.find((f) => !f.path.endsWith('.map'));
+  const mapFile = result.outputFiles.find((f) => f.path.endsWith('.map'));
+
+  // Any dependency imported both statically and dynamically is eager, not lazy.
+  const eagerSet = new Set(eagerExternalMap.values());
+  const eagerDeps = [...eagerSet].sort();
+  const lazyDeps = [...new Set(lazyExternalMap.values())].filter((id) => !eagerSet.has(id)).sort();
+  const rawImports = [...new Set([...eagerExternalMap.keys(), ...lazyExternalMap.keys()])].sort();
+
+  // Rewrite `import(...)` -> `__meta.import(...)` on the complete syntactically-valid script.
+  const wrapped = `${jsFile.text}\n},${JSON.stringify(eagerDeps)}];\n`;
+  const code = rewriteDynamicImports(wrapped);
+
+  assertFactoryArtifact(code, name, buildConfig);
+
+  const map = wantSourcemap && mapFile ? normalizeSourcemap(mapFile.text, sourceBase) : null;
   return {
-    code: chunk.code,
+    code,
     map,
-    imports: [...externalMap.values()], // full-ids (the artifact's resolved dependencies)
-    rawImports: [...externalMap.keys()], // bare specifiers (for closure traversal)
-    watchFiles,
+    imports: eagerDeps,
+    lazyImports: lazyDeps,
+    rawImports,
+    watchFiles: [...watched],
   };
 }
 
 /**
- * Build one module to a System artifact. Returns code + descriptor (no disk write).
+ * Build one client tile side to a factory artifact. Returns code + descriptor (no disk write).
  */
 export async function buildModule(fileSystem, mod, { resolver, mode = 'development', buildConfig = null, engine, sourceBase, assetExtensions = [] } = {}) {
   const full = fullTileName(mod);
-  // externals resolve from the MODULE's own package — the full-id rewritten into the
-  // artifact must match what the closure walk resolves and builds from the same context
   const baseDir = path.dirname(mod.file);
   const cssRefs = [];
   const jsAssets = new Map(); // out -> srcAbs (assets imported from JS)
-  const { code, map, imports, rawImports, watchFiles } = await generateSystem({
+  const watched = new Set();
+
+  const { code, map, imports, lazyImports, rawImports, watchFiles } = await generateFactory({
     engine,
+    fileSystem,
+    resolver,
     sourceBase,
+    baseDir,
     input: mod.file,
     name: full,
-    plugins: [
-      ...userPluginsFor(buildConfig, 'module', mode),
-      defineEnv(mode), assets(jsAssets, assetExtensions, fileSystem), cssIntercept(cssRefs, resolver, baseDir), transformTs(engine),
-      // LAST: rollup's built-in resolver used to work here, and it runs after all plugins —
-      // placing it earlier would intercept css, assets and the transpiler
-      portResolve(fileSystem, resolver, baseDir),
+    extraPlugins: [
+      assets(jsAssets, assetExtensions, fileSystem, baseDir, watched),
+      cssIntercept(cssRefs, resolver, baseDir, watched),
     ],
-    sourcemap: sourcemapFor(mode),
+    wantSourcemap: true,
     resolveExternal: (id) => resolveSpecifier(fileSystem, resolver, id, baseDir)?.full,
     minified: mode === 'production',
     buildConfig,
     target: 'module',
     mode,
+    watched,
   });
 
   // css partition: a file from the module's own package is authored styles (a scoped per-module
-  // artifact, as before); a file from a FOREIGN package is dependency css and leaves as one
-  // shared artifact per closure (emitted by build()). realpath — because of workspace symlinks.
+  // artifact); a file from a FOREIGN package is dependency css and leaves as one shared artifact
+  // per closure (emitted by build()). realpath — because of workspace symlinks.
   const ownPkg = packageDirOf(fileSystem, fileSystem.realPath(mod.file));
   const ownCss = [];
   const sharedCss = []; // {file, specifier: '<pkg>/<rel>', version}
@@ -149,17 +182,9 @@ export async function buildModule(fileSystem, mod, { resolver, mode = 'developme
       version: mod.version,
     },
     assets: [...(css ? [`${full}.css`] : []), ...allAssets.keys()],
-    dependencies: imports, // version-qualified full-ids (declared intent)
-    // A PAGE ROOT is a component facet only by file type: it takes the page's tree as a prop,
-    // it is what `page.reference` names, and it can never be someone's child — so the editor
-    // must not offer it as a block to place. Read off the import the facet actually made:
-    // the binding is emitted as a property access on the imported namespace, which survives
-    // minification (property names are not renamed), and merely importing the definer IS the
-    // declaration. Absent rather than false — descriptors stay free of noise.
+    dependencies: imports, // version-qualified full-ids (eager dependencies)
+    ...(lazyImports.length ? { lazyDependencies: lazyImports } : {}),
     ...(ROOT_DEFINER_RE.test(code) ? { isRoot: true } : {}),
-    // an INTERNAL block (a tool's own — an editor panel, the editor's fallback): placed by the
-    // platform's pages, never offered to an author. The same reading, off the marker the facet
-    // imported — a wrapper over any definer, so a fallback is marked the way a component is
     ...(INTERNAL_MARK_RE.test(code) ? { internal: true } : {}),
   };
 
@@ -171,38 +196,20 @@ const ROOT_DEFINER_RE = /\.defineRootComponentSide\b/;
 /** …and `markInternalTile(...)` — a block the picker leaves out */
 const INTERNAL_MARK_RE = /\.markInternalTile\b/;
 
-const VIRTUAL_PROLOG = '\0mosetta-loader-prolog-entry';
-
-// identical across modules, roots and rebuilds — built once per mode, but VALIDATED by the
-// mtimes of its own source graph: the dev server process is long-lived, and a checkout (or
-// framework-source edit in this repo) must not keep serving a stale prolog until restart
-let prologCache = null; // { mode, jsCode, watchFiles, stamp }
+// identical across modules, roots and rebuilds — built once per mode, validated by source mtimes
+let loaderCache = null; // { mode, configStamp, jsCode, watchFiles, stamp }
 
 /**
- * The loader PROLOG: the idempotent resolver installation
- * (`installResolverFromPage()`) bundled as a self-contained IIFE. build() concatenates it after
- * `systemjs + named-register` into the `system.js` co-located with every script facet — the
- * prolog runs before any `systemjs-module` entry is processed, so the resolve hook is always
- * installed first.
+ * The self-contained page LOADER (`loader.js`) co-located with every script facet: installs the
+ * factory module loader (`@mosetta/runtime/loader`) from `#pageContent`, boots all
+ * `<script type="mosetta-module">` entries with native SRI, and in dev attaches the SSE livereload
+ * + error overlay companion. Replaces `system.js + named-register.js + prolog`.
  */
-export async function buildLoaderProlog(fileSystem, { resolver, mode = 'development', buildConfig = null, engine } = {}) {
-  if (prologCache && prologCache.mode === mode
-    && prologCache.configStamp === (buildConfig?.stamp ?? 'none')
-    && mtimeStamp(fileSystem, prologCache.watchFiles) === prologCache.stamp) return prologCache;
-  // livereload is BUILD knowledge: the dev prolog itself listens to the provider's SSE
-  // (the dev provider's /__mosetta__/reload endpoint, base — from the envelope), prod is clean
-  // by construction; the cross-cutting machinery (runner/env/shells) knows nothing about dev
-  // mode. The guard — one subscription per realm (as many prologs as script facets).
-  // The page's dev companions: SSE reload and the ERROR OVERLAY. The overlay lives here rather
-  // than as a distributive module precisely because it is needed when the build is BROKEN: there
-  // are no new artifacts, yet the prolog arrived with the last successful build and keeps
-  // working. The status sits next to the artifact tree and survives a build failure.
-  // ONE connection per ORIGIN, not per realm. A browser gives an origin about six sockets and
-  // SHARES them across tabs; an EventSource holds one of them for its whole life. The editor
-  // alone is three realms (the page plus a preview frame per canvas), so two open tabs used to
-  // pin six permanent subscriptions and the origin ran dry — a sibling frame's document could
-  // then never load (a gray canvas, an eternal spinner). So: whoever wins the web lock talks to
-  // the server and fans the news out over a BroadcastChannel; every other realm only listens.
+export async function buildLoader(fileSystem, { resolver, mode = 'development', buildConfig = null, engine, sourceBase } = {}) {
+  if (loaderCache && loaderCache.mode === mode
+    && loaderCache.configStamp === (buildConfig?.stamp ?? 'none')
+    && mtimeStamp(fileSystem, loaderCache.watchFiles) === loaderCache.stamp) return loaderCache;
+
   const livereloadSnippet = mode === 'development'
     ? 'try {\n'
       + '  if (!globalThis.__mosettaReload) {\n'
@@ -227,9 +234,6 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
       + '      };\n'
       + '    };\n'
       + "    var esc = function (s) { return String(s).replace(/[&<>]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]; }); };\n"
-      // the fan-out: news reaches every realm of the origin over the channel, so only the realm
-      // holding the lock ever opens a socket. A late-arriving realm asks for the last status
-      // instead of fetching it (`ask`), and the leader answers off its own memory
       + "    var chan = typeof BroadcastChannel === 'function' ? new BroadcastChannel('mosetta-dev') : null;\n"
       + '    var leading = false;\n'
       + '    var last = null;\n'
@@ -250,9 +254,6 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
       + '      }\n'
       + '      apply(msg);\n'
       + '    };\n'
-      // ONE stream, no polling: the build status rides the same SSE (`event: status`, sent on
-      // connect and then on every change), so the browser never spends a second socket — and
-      // never learns about a broken build a whole second late either
       + '    var lead = function () {\n'
       + '      leading = true;\n'
       + "      var src = new EventSource(new URL('__mosetta__/reload', base).href);\n"
@@ -266,10 +267,6 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
       + '        tell({ status: status });\n'
       + '      });\n'
       + '    };\n'
-      // the lock is held for the life of the realm and released by the browser when the realm
-      // dies, so a closed (or reloaded) leader hands the connection to the next realm by itself.
-      // Without a channel there is nobody to fan out to, and without locks nobody to elect —
-      // then every realm speaks for itself, as it did before
       + "    var locks = typeof navigator === 'object' && navigator ? navigator.locks : null;\n"
       + '    if (chan && locks && typeof locks.request === "function") {\n'
       + "      locks.request('mosetta-dev-channel', function () {\n"
@@ -283,46 +280,49 @@ export async function buildLoaderProlog(fileSystem, { resolver, mode = 'developm
       + '  }\n'
       + '} catch (e) { /* dev-only, optional */ }\n'
     : '';
+
   const bootstrapEntry = resolver.resolveFramework('@mosetta/runtime/bootstrap');
   const source =
-    `import { installResolverFromPage } from ${JSON.stringify(bootstrapEntry)};\n`
-    + `const { base } = installResolverFromPage();\n${livereloadSnippet}`;
-  const bundle = await engine.rollup({
-    input: VIRTUAL_PROLOG,
-    plugins: [
-      {
-        name: 'mosetta-loader-prolog',
-        resolveId: (id) => (id === VIRTUAL_PROLOG ? id : null),
-        load: (id) => (id === VIRTUAL_PROLOG ? source : null),
-      },
-      ...userPluginsFor(buildConfig, 'prolog', mode),
-      defineEnv(mode),
-      portResolve(fileSystem, resolver, path.dirname(bootstrapEntry)),
-      commonjs(),
-      transformTs(engine),
-    ],
-    onwarn(w, warn) {
-      if (w.code === 'CIRCULAR_DEPENDENCY') return;
-      warn(w);
+    `import { bootPageLoader } from ${JSON.stringify(bootstrapEntry)};\n`
+    + `const { base } = bootPageLoader();\n${livereloadSnippet}`;
+  const watched = new Set();
+  const baseDir = path.dirname(bootstrapEntry);
+  const nodeEnv = mode === 'production' ? 'production' : 'development';
+
+  const result = await engine.bundle(await applyEsbuildOptions(buildConfig, {
+    stdin: {
+      contents: source,
+      resolveDir: baseDir,
+      sourcefile: 'mosetta-loader.entry.ts',
+      loader: 'ts',
     },
-  });
-  const { output } = await bundle.generate({
-    format: 'iife', name: 'mosettaLoaderProlog', plugins: mode === 'production' ? [minifyChunk(engine)] : [],
-  });
-  const watchFiles = bundle.watchFiles.slice();
-  // the GENERATOR is part of the prolog's graph: the livereload/overlay snippet is authored
-  // right here as a string, invisible to rollup — without this line an edit to it would keep
-  // serving stale cached prologs (in-memory AND on-disk) until the cache is wiped by hand.
-  // Non-file realms (an in-browser build) skip it: a missing path stamps as a constant.
+    bundle: true,
+    write: false,
+    format: 'iife',
+    platform: 'browser',
+    target: CLIENT_TARGET,
+    tsconfigRaw: CLIENT_TSCONFIG,
+    minify: mode === 'production',
+    ...(sourceBase ? { absWorkingDir: sourceBase } : {}),
+    define: { 'process.env.NODE_ENV': JSON.stringify(nodeEnv) },
+    plugins: [
+      ...userPluginsFor(buildConfig, 'loader', mode),
+      portResolveClient(fileSystem, resolver, baseDir, {
+        externalizeBare: false,
+        watched,
+      }),
+    ],
+    logLevel: 'silent',
+  }, 'loader', mode));
+
+  const watchFiles = [...watched];
   if (import.meta.url.startsWith('file:')) watchFiles.push(new URL(import.meta.url).pathname);
-  await bundle.close();
-  prologCache = {
+  loaderCache = {
     mode,
-    jsCode: output.find((o) => o.type === 'chunk').code,
+    configStamp: buildConfig?.stamp ?? 'none',
+    jsCode: result.outputFiles[0].text,
     watchFiles,
     stamp: mtimeStamp(fileSystem, watchFiles),
-    configStamp: buildConfig?.stamp ?? 'none',
   };
-  return prologCache;
+  return loaderCache;
 }
-

@@ -9,7 +9,14 @@
 // The HOST DISTRIBUTIVE ROOT is data: the shell stamps `hostBase` into the pageContent envelope
 // at render time (the STORED doc stays environment-agnostic). Absent → resolved relative to the
 // page's own URL ('.'), which covers SSG/static hosting where the page sits at the provider root.
-import { installResolver, versionedUrl } from './resolver.js';
+import { versionedUrl } from './resolver.js';
+import {
+  bootMosettaScripts,
+  createBrowserScriptLoader,
+  createModuleLoader,
+  LOADER_GLOBAL,
+} from './loader.js';
+import type { IModuleLoader } from './loader.js';
 import { createTileLoader } from './tileLoader.js';
 
 const HOLDER = '__mosettaModules__';
@@ -26,6 +33,8 @@ export interface ITileDescriptor {
   id?: string;
   assets?: string[];
   dependencies?: string[];
+  /** lazy dependencies from dynamic `import()` — loaded on demand via `__meta.import()` */
+  lazyDependencies?: string[];
   /** SRI of the entity's main artifact — also its content address (versionedUrl) */
   integrity?: string;
   /** the key of the code source it lives with (the page's `providers` names its base); absent — the host */
@@ -77,14 +86,22 @@ function addSources(into: Record<string, string>, table: Record<string, string> 
   }
 }
 
+export interface IPageBootContext {
+  tree: IMosaicEnvelope;
+  base: string;
+  catalog: Record<string, ITileDescriptor>;
+  sources: Record<string, string>;
+  placed: Record<string, string>;
+  moduleLoader: IModuleLoader;
+}
+
 /**
- * The resolver PROLOG: read the `#pageContent` envelope, derive the host base and
- * install the version resolver on the global System. Idempotent — the loader artifact executes it
- * before any entry resolves, and `start()` reuses the cached result: several script facets on one
- * page bootstrap once. `#pageContent` sits ABOVE the loader in head, so it is always parsed by
- * the time any caller runs.
+ * The loader PROLOG: read the `#pageContent` envelope, derive the host base and create the
+ * page's factory module loader (`globalThis.__mosettaLoader__`). Idempotent — `loader.js` executes
+ * it before any entry runs, and `start()` reuses the cached result: several script facets on one
+ * page bootstrap once. `#pageContent` sits ABOVE `loader.js`, so it is always parsed first.
  */
-export function installResolverFromPage(): { tree: IMosaicEnvelope; base: string; catalog: Record<string, ITileDescriptor>; sources: Record<string, string>; placed: Record<string, string> } {
+export function installLoaderFromPage(): IPageBootContext {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const g = globalThis as any;
   if (g[PAGE_BOOT]) return g[PAGE_BOOT];
@@ -121,9 +138,23 @@ export function installResolverFromPage(): { tree: IMosaicEnvelope; base: string
     if (!entry) return placed[id];
     return entry.provider ? sources[entry.provider] : base;
   };
-  installResolver(g.System, { base, config: tree.settings && tree.settings.versions, integrityOf: (id: string) => catalog[id]?.integrity, baseOf });
-  g[PAGE_BOOT] = { tree, base, catalog, sources, placed };
+  const moduleLoader = createModuleLoader({
+    base,
+    config: tree.settings && tree.settings.versions,
+    integrityOf: (id: string) => catalog[id]?.integrity,
+    baseOf,
+    loadScript: createBrowserScriptLoader(),
+  });
+  g[LOADER_GLOBAL] = moduleLoader;
+  g[PAGE_BOOT] = { tree, base, catalog, sources, placed, moduleLoader };
   return g[PAGE_BOOT];
+}
+
+/** Entry point invoked by `loader.js`: installs the loader from `#pageContent` and boots `<script type="mosetta-module">` entries. */
+export function bootPageLoader(): IPageBootContext {
+  const ctx = installLoaderFromPage();
+  bootMosettaScripts(ctx.moduleLoader);
+  return ctx;
 }
 
 // Walk the tree → fill `acc` Map(reference → base url to ask from) for ALL nodes (so the holder can
@@ -142,9 +173,7 @@ function collect(node: IPageNode, base: string, acc: Map<string, string>, lazy: 
 }
 
 async function run(): Promise<IStartResult> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const System = (globalThis as any).System;
-  const { tree, base, catalog: realmCatalog, sources, placed } = installResolverFromPage();
+  const { tree, base, catalog: realmCatalog, sources, placed, moduleLoader } = installLoaderFromPage();
 
   // every reference the realm has seen → its provider base; lazy refs are not preloaded
   const refBases = new Map<string, string>();
@@ -277,10 +306,25 @@ async function run(): Promise<IStartResult> {
     cssReady.set(ref, ready);
     return ready;
   };
+  // Ensure dynamic `import('external')` for an entity outside the initial catalog slice can still
+  // discover its descriptor (source base + integrity) before the script tag is injected.
+  moduleLoader.setBeforeLoad(async (id: string, parentUrl?: string) => {
+    if (catalog.has(id) || realmCatalog[id]) return;
+    const importerRoot = parentUrl && parentUrl.includes('/modules/')
+      ? parentUrl.slice(0, parentUrl.lastIndexOf('/modules/') + 1)
+      : base;
+    const entity = await entityOf(id, importerRoot);
+    if (entity) {
+      catalog.set(id, entity);
+      if (entity.integrity && !realmCatalog[id]) {
+        realmCatalog[id] = entity;
+      }
+    }
+  });
   // load every referenced module from ITS provider via the SAFE loader. load() never rejects, so
   // Promise.all can't blow up — a failed module lands as { error } inside its ILoadedTile and is isolated
   // later by the React error boundary (→ fallback for that subtree only).
-  const loader = createTileLoader(System, (ref: string, pb: string) => artifactUrl(ref, ref + '.js', pb));
+  const loader = createTileLoader(moduleLoader, (ref: string, pb: string) => artifactUrl(ref, ref + '.js', pb));
   // What the React layer may see: a module HANDED OVER — loaded, with its stylesheets in place. The
   // loader holds a module the moment its code is in, and a render in between (a Suspense boundary
   // retried because a neighbour's sheets arrived first) found it there and drew it raw: the

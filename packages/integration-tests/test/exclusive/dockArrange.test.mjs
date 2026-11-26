@@ -14,8 +14,8 @@ import { MessageChannel } from 'node:worker_threads';
 import path from 'node:path';
 import { JSDOM } from 'jsdom';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { installResolver } from '@mosetta/runtime/resolver';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
+import { createFileModuleLoader } from '../harness/fileLoader.mjs';
 import { parseArrangement } from '@mosetta/ui';
 import { mountRoot } from '../harness/mountRoot.mjs';
 
@@ -106,18 +106,15 @@ describe('dock arrange (the offered left/center/right arrangement)', () => {
     globalThis.ResizeObserver = ResizeObserverShim;
     dom.window.ResizeObserver = ResizeObserverShim;
 
-    require('systemjs/dist/system-node.cjs');
-    require('systemjs/dist/extras/named-register.js');
-    const System = globalThis.System;
-    installResolver(System, { base: pathToFileURL(distro).href.replace(/\/?$/, '/') });
+    const moduleLoader = createFileModuleLoader({ base: pathToFileURL(distro).href.replace(/\/?$/, '/') });
 
-    const loader = createTileLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    const loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
     await Promise.all([ROOT_REF, DOCK_REF, TEXT_REF].map((ref) => loader.load(ref)));
 
     globalThis[HOLDER] = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
     rootEl = globalThis.document.getElementById('root');
     rootEl.setAttribute('data-modules-holder', HOLDER);
-    await mountRoot({ loader, distro, rootEl, page });
+    await mountRoot({ moduleLoader, loader, distro, rootEl, page });
   }, COLD_BUILD_TIMEOUT);
 
   // NO global teardown: react's scheduler keeps flushing after the file ends, and tearing the

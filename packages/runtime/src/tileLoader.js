@@ -3,7 +3,7 @@
 // to an ILoadedTile: { reference, module } on success, { reference, module: undefined, error } on
 // failure — it NEVER rejects. So Promise.all over many loads can't blow up the app, and the React
 // layer consumes the very same ILoadedTile shape. Results are cached per reference (dedup + reuse).
-export function createTileLoader(System, urlOf) {
+export function createTileLoader(moduleLoader, urlOf) {
   const pending = new Map(); // ref -> Promise<ILoadedTile> (in flight)
   const resolved = new Map(); // ref -> ILoadedTile (settled)
 
@@ -14,7 +14,7 @@ export function createTileLoader(System, urlOf) {
     if (inflight) return inflight;
 
     const p = Promise.resolve()
-      .then(() => System.import(urlOf(ref, providerBase)))
+      .then(() => moduleLoader.import(urlOf(ref, providerBase)))
       .then(
         (ns) => ({ reference: ref, module: ns.default, error: undefined }),
         (error) => ({ reference: ref, module: undefined, error }),

@@ -49,9 +49,9 @@ describe('static publish (stage 4, SSG)', () => {
     // new-style boot: loader from the root script facet folder + systemjs-module entries,
     // #pageContent BEFORE the loader, no root-level system.js/bootstrap.js in the HTML
     const HOME_SCRIPT = '_ns_renderfx_t_script_n_main_v_0_0_1';
-    expect(home.includes(`src="modules/${HOME_SCRIPT}/system.js?v=`), 'loader referenced from the script facet folder (relative, content-addressed)').toBeTruthy();
-    expect(home.includes(`type="systemjs-module" src="modules/${HOME_SCRIPT}/${HOME_SCRIPT}.js?v=`), 'script facet entry emitted, content-addressed').toBeTruthy();
-    expect(home.indexOf('id="pageContent"') < home.indexOf(`modules/${HOME_SCRIPT}/system.js`), '#pageContent precedes the loader').toBeTruthy();
+    expect(home.includes(`src="modules/${HOME_SCRIPT}/loader.js?v=`), 'loader referenced from the script facet folder (relative, content-addressed)').toBeTruthy();
+    expect(home.includes(`type="mosetta-module" src="modules/${HOME_SCRIPT}/${HOME_SCRIPT}.js?v=`), 'script facet entry emitted, content-addressed').toBeTruthy();
+    expect(home.indexOf('id="pageContent"') < home.indexOf(`modules/${HOME_SCRIPT}/loader.js`), '#pageContent precedes the loader').toBeTruthy();
     expect(home.includes('bootstrap.js'), 'no legacy bootstrap in a new-style static shell').toBe(false);
     expect(home.includes('EventSource'), 'no livereload in static HTML').toBe(false);
     // declared browser closure: preload hints down to transitive deps + tree css
@@ -60,7 +60,7 @@ describe('static publish (stage 4, SSG)', () => {
     // the preload and the entry that uses it are ONE address — a mismatch would fetch twice and
     // leave the preload's integrity unchecked
     const preloaded = new RegExp(`href="(modules/${HOME_SCRIPT}/${HOME_SCRIPT}\\.js\\?v=[^"]+)"`).exec(home)?.[1];
-    expect(preloaded && home.includes(`type="systemjs-module" src="${preloaded}"`), 'the entry script uses the preloaded address').toBeTruthy();
+    expect(preloaded && home.includes(`type="mosetta-module" src="${preloaded}"`), 'the entry script uses the preloaded address').toBeTruthy();
     expect(/<link rel="preload" as="script" href="modules\/[^"]*react-dom_client[^"]*" integrity="sha256-[^"]+" crossorigin="anonymous">/.test(home),
       'transitive dependency (react-dom/client via runtime/react) preloaded (flat layout)').toBeTruthy();
     const HELLO_CMP = '_ns_renderfx_t_component_n_hello_v_0_0_1';
@@ -81,8 +81,8 @@ describe('static publish (stage 4, SSG)', () => {
   it('ships module artifacts; root-level runtime files gone', () => {
     // artifacts present under public/; the ROOT-LEVEL runtime files are gone — the loader
     // ships co-located with script facets, checked in the script-facets phase
-    expect(!exists('public/system.js') && !exists('public/bootstrap.js'),
-      'no root-level system.js/bootstrap.js in the dist').toBe(true);
+    expect(!exists('public/loader.js') && !exists('public/system.js') && !exists('public/bootstrap.js'),
+      'no root-level loader.js/system.js/bootstrap.js in the dist').toBe(true);
     expect(exists('public/modules/_ns_renderfx_t_component_n_main_v_0_0_1/_ns_renderfx_t_component_n_main_v_0_0_1.js'), 'module artifact shipped').toBeTruthy();
   });
 
@@ -97,12 +97,11 @@ describe('static publish (stage 4, SSG)', () => {
     const catalogIds = new Set(JSON.parse(read('public/modules.json')).map((e) => e.id));
     expect(catalogIds.has(SCRIPT_MAIN) && catalogIds.has(SCRIPT_HELLO), 'script facets are catalog entities').toBe(true);
     expect(fs.existsSync(path.join(outDir, 'public', 'scripts.json')), 'scripts.json is dead (superseded by the unified modules.json catalog)').toBe(false);
-    // quote-agnostic: production minify normalizes rollup's single quotes to double
-    expect(new RegExp(`System\\.register\\(["']${SCRIPT_MAIN}["']`).test(read(`public/modules/${SCRIPT_MAIN}/${SCRIPT_MAIN}.js`)),
-      'script facet artifact is a NAMED register module').toBeTruthy();
+    expect(new RegExp(`__mosetta__\\|\\|\\{\\}\\)\\[["']${SCRIPT_MAIN}["']\\]=\\[function`).test(read(`public/modules/${SCRIPT_MAIN}/${SCRIPT_MAIN}.js`)),
+      'script facet artifact is a passive factory registration module').toBeTruthy();
     for (const s of [SCRIPT_MAIN, SCRIPT_HELLO]) {
-      const loader = read(`public/modules/${s}/system.js`);
-      expect(loader.includes('systemjs-module'), 'co-located loader carries the systemjs core (script-type entries)').toBeTruthy();
+      const loader = read(`public/modules/${s}/loader.js`);
+      expect(loader.includes('mosetta-module'), 'co-located loader discovers mosetta-module entries').toBeTruthy();
       expect(loader.includes('pageContent'), 'co-located loader carries the resolver prolog (reads #pageContent)').toBeTruthy();
     }
     const deps = fs.readdirSync(path.join(outDir, 'public', 'modules')).filter((d) => d.startsWith('_ns_package_')); // flat layout

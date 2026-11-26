@@ -5,18 +5,27 @@
 
 /** Inert form: `mosetta.build.mjs` is absent or the caller did not load it. */
 export const INERT_BUILD_CONFIG = Object.freeze({
-  file: null, stamp: 'none', clientPlugins: null, serverEsbuild: null, rollupOptions: null,
+  file: null, stamp: 'none', plugins: null, esbuildOptions: null,
 });
 
+/** User esbuild plugins from `mosetta.build.mjs`, placed BEFORE framework plugins. */
+export function userPluginsFor(buildConfig, target, mode) {
+  return buildConfig?.plugins?.({ target, mode }) ?? [];
+}
 
-// The protocol invariant a user plugin must not break: a client artifact is a
-// NAMED System.register — the runtime links artifacts by these string names. Checked after every
-// generate; quote-agnostic (production minify normalizes quotes).
-export function assertNamedRegister(code, full, buildConfig) {
-  const re = new RegExp(`System\\.register\\(\\s*["']${full.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']`);
+/** User esbuild options escape hatch from `mosetta.build.mjs` (sync or async). */
+export async function applyEsbuildOptions(buildConfig, options, target, mode) {
+  return (await buildConfig?.esbuildOptions?.(options, { target, mode })) ?? options;
+}
+
+// The protocol invariant a user plugin must not break: a client artifact is a passive
+// factory registration on `globalThis.__mosetta__["<full-id>"] = [function(...), [...]]`.
+export function assertFactoryArtifact(code, full, buildConfig) {
+  const escaped = full.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`__mosetta__\\s*\\|\\|\\s*\\{\\}\\s*\\)\\s*\\[\\s*["']${escaped}["']\\s*\\]\\s*=\\s*\\[\\s*function`);
   if (re.test(code)) return;
   const hint = buildConfig?.file && buildConfig.stamp !== 'none'
     ? ` — check your plugins in ${buildConfig.file} (reproduce without them first)`
     : '';
-  throw new Error(`artifact ${full} lost its named System.register form${hint}`);
+  throw new Error(`artifact ${full} lost its passive factory registration form${hint}`);
 }

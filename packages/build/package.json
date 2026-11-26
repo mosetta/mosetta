@@ -22,16 +22,13 @@
     "@mosetta/server-action": "workspace:*",
     "@mosetta/tar": "workspace:*",
     "@pnpm/dependency-path": "^1000.0.9",
-    "@rollup/plugin-commonjs": "^28.0.9",
-    "@rollup/plugin-replace": "^6.0.3",
-    "cjs-module-lexer": "^2.2.0",
+    "acorn": "^8.17.0",
     "postcss": "^8.5.15",
     "postcss-value-parser": "^4.2.0",
     "react": "*",
     "react-dom": "*",
     "resolve.exports": "^2.0.3",
     "scheduler": "*",
-    "systemjs": "^6.15.1",
     "yaml": "^2.9.0"
   },
   "publishConfig": {

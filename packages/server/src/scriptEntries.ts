@@ -1,7 +1,7 @@
 // Script facet entries + the declared BROWSER CLOSURE of a page. The shell emits, into <head>:
-//   (1) the LOADER co-located with the ROOT's script facet (`modules/<script-id>/system.js`),
-//   (2) one `<script type="systemjs-module">` entry per tree module whose script facet exists,
-//   (3) `<link rel="preload" as="script">` per JS-artifact of the page's transitive closure,
+//   (1) the LOADER co-located with the ROOT's script facet (`modules/<script-id>/loader.js`),
+//   (2) one `<script type="mosetta-module">` entry per tree module whose script facet exists,
+//   (3) `<link rel="preload" as="script">` per JS-artifact of the page's eager transitive closure,
 //   (4) `<link rel="stylesheet">` per css asset of the closure's entities (cascade: dependency
 //       entities' css before the module layer; lazy modules get their css on load).
 // All of it comes from the SINGLE entity catalog: a script facet exists = a `_t_script_` entity
@@ -24,6 +24,8 @@ export interface ITileDescriptor {
   readonly reference?: { readonly type?: string };
   readonly assets?: readonly string[];
   readonly dependencies?: readonly string[];
+  /** lazy dependencies from dynamic `import()` — loaded on demand via `__meta.import()` */
+  readonly lazyDependencies?: readonly string[];
   // SRI hash of the entity's main artifact: <id>.js, or <id>.css for a css entity
   readonly integrity?: string;
   // the key of the CODE SOURCE it is read from (ADR-0070); absent — the host's
@@ -42,9 +44,17 @@ export function tileDescriptorsOf(raw: unknown): TTileDescriptors {
   return (raw ?? {}) as TTileDescriptors;
 }
 
-/** the catalog's edges in closure-graph form (the resolveClosure contract stays unchanged) */
+/** the catalog's eager edges in closure-graph form (used for preloads and stylesheets) */
 export function graphOf(catalog: TTileDescriptors): TDependencyGraph {
   return Object.fromEntries(Object.entries(catalog).map(([id, e]) => [id, e.dependencies ?? []]));
+}
+
+/** the catalog's full edges (eager + lazy dynamic-import deps, used for envelope slices & SSR isolates) */
+export function fullGraphOf(catalog: TTileDescriptors): TDependencyGraph {
+  return Object.fromEntries(Object.entries(catalog).map(([id, e]) => [
+    id,
+    e.lazyDependencies?.length ? [...(e.dependencies ?? []), ...e.lazyDependencies] : (e.dependencies ?? []),
+  ]));
 }
 
 // A css entity has no JS artifact; package entities (js and css) form the cascade's
@@ -63,8 +73,10 @@ export interface IBrowserBoot {
   readonly scriptEntries: IScriptEntries | null;
   /** the loader's store-relative path, content-addressed; null without a root script facet */
   readonly loaderPath: string | null;
-  /** the entries' store-relative paths, content-addressed — what `<script type=systemjs-module>` loads */
+  /** the entries' store-relative paths, content-addressed — what `<script type="mosetta-module">` loads */
   readonly entryPaths: readonly string[];
+  /** the entries with SRI metadata for `<script type="mosetta-module" integrity="...">` */
+  readonly entryLinks: readonly IBootLink[];
   readonly preloadPaths: readonly IBootLink[];
   readonly stylePaths: readonly IBootLink[];
 }
@@ -148,7 +160,7 @@ export function mosaicTileSlice(page: unknown, catalog: TTileDescriptors): TTile
     if (scriptId && scriptId in catalog) roots.add(scriptId);
   }
   const slice: Record<string, ITileDescriptor> = {};
-  for (const id of resolveClosure([...roots], graphOf(catalog))) {
+  for (const id of resolveClosure([...roots], fullGraphOf(catalog))) {
     if (catalog[id]) slice[id] = catalog[id];
   }
   return slice;
@@ -191,10 +203,15 @@ export function collectBrowserBoot(page: unknown, catalog: TTileDescriptors, sou
   // every url here is CONTENT-ADDRESSED (`?v=<hash>`, see versionedUrl in the runtime resolver):
   // the browser loader derives the same urls from the envelope's catalog slice, so a preload and
   // the script that uses it are one address — and new bytes are always a new address
+  const entryLinks: IBootLink[] = (scriptEntries?.entryIds ?? []).map((id) => ({
+    path: versionedUrl(at(id, artifactPath(id)), catalog[id]?.integrity),
+    integrity: catalog[id]?.integrity,
+  }));
   return {
     scriptEntries,
-    loaderPath: scriptEntries ? versionedUrl(at(scriptEntries.loaderId, `modules/${scriptEntries.loaderId}/system.js`), catalog[scriptEntries.loaderId]?.integrity) : null,
-    entryPaths: (scriptEntries?.entryIds ?? []).map((id) => versionedUrl(at(id, artifactPath(id)), catalog[id]?.integrity)),
+    loaderPath: scriptEntries ? versionedUrl(at(scriptEntries.loaderId, `modules/${scriptEntries.loaderId}/loader.js`), catalog[scriptEntries.loaderId]?.integrity) : null,
+    entryPaths: entryLinks.map((l) => l.path),
+    entryLinks,
     preloadPaths: closure.filter((id) => !isCssEntityId(id))
       .map((id) => ({ path: versionedUrl(at(id, artifactPath(id)), catalog[id]?.integrity), integrity: catalog[id]?.integrity })),
     stylePaths: stylePathsOf(closure, catalog, sources),

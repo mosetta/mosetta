@@ -53,7 +53,7 @@ describe('SSR E2E through Node worker runner (stage 5)', () => {
     ).toBe(true);
     expect(html.includes('"ssrRendered":true'), 'envelope stamped: the server actually rendered').toBe(true);
     expect(
-      html.includes(`${provider.origin}/modules/_ns_renderfx_t_script_n_main_v_0_0_1/system.js`),
+      html.includes(`${provider.origin}/modules/_ns_renderfx_t_script_n_main_v_0_0_1/loader.js`),
       'new-style boot: the loader rides the root script facet folder',
     ).toBe(true);
     // the ssr isolate executed the REAL action through the runner's own endpoint

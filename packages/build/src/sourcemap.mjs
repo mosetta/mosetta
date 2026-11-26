@@ -1,26 +1,25 @@
 import { path } from './nodeApi.mjs';
 
 /**
- * Unified `sources` form in sourcemaps.
- *
- * The engines relativize paths differently and both badly: native rollup — against
- * `process.cwd()` (the form depends on which directory the build runs from), `@rollup/browser` —
- * against `/`, because it has no `cwd` at all. We normalize to a path RELATIVE TO THE ROOT of
- * the distributive: the engines start to agree, and the form stops depending on the machine and
- * the launch directory.
- *
- * The engines can be told apart by what they put in `sourcemapPath`: the native one gives an
- * absolute path (and `rel` relative to it), the wasm one — a bare file name (and `rel` = an
- * absolute path without the leading slash). This contract is pinned by `sourcemapForm`.
- *
- * Changing the form is safe: `sourcesContent` is inlined into the maps, so `sources` acts as a
- * label in devtools, not as a load address.
+ * Normalize `sources` entries in an esbuild-emitted sourcemap so every path is relative to
+ * `sourceBase` with forward slashes, independent of `process.cwd()`, OS path separators, or
+ * virtual outdir. `sourcesContent` is inlined into the map, so `sources` serves as a stable
+ * devtools label and matches identically between native esbuild and esbuild-wasm.
  */
-export function sourcemapPathTransformFor(sourceBase) {
-  return (relativeSourcePath, sourcemapPath) => {
-    const absolute = sourcemapPath && path.isAbsolute(sourcemapPath)
-      ? path.resolve(path.dirname(sourcemapPath), relativeSourcePath)
-      : path.resolve('/', relativeSourcePath);
-    return path.relative(sourceBase, absolute).split(path.sep).join('/');
-  };
+export function normalizeSourcemap(mapText, sourceBase) {
+  if (!mapText || !sourceBase) return mapText;
+  try {
+    const parsed = JSON.parse(mapText);
+    if (!Array.isArray(parsed.sources)) return mapText;
+    parsed.sources = parsed.sources.map((src) => {
+      if (typeof src !== 'string' || !src) return src;
+      // Preserve virtual plugin namespaces (`mosetta-asset:...`, `<stdin>`)
+      if (src.startsWith('<') || /^[a-z][a-z0-9+.-]*:/i.test(src)) return src;
+      const abs = path.isAbsolute(src) ? src : path.resolve(sourceBase, src);
+      return path.relative(sourceBase, abs).split(path.sep).join('/');
+    });
+    return JSON.stringify(parsed);
+  } catch {
+    return mapText;
+  }
 }

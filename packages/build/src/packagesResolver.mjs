@@ -29,8 +29,6 @@ export const FRAMEWORK_RESOLUTIONS = [
   '@mosetta/build',
   '@mosetta/runtime',
   '@mosetta/runtime/bootstrap',
-  'systemjs/dist/system.js',
-  'systemjs/dist/extras/named-register.js',
 ];
 
 const MAX_WALK_UP = 50;

@@ -13,6 +13,6 @@ export interface ITileLoader {
 }
 
 export function createTileLoader(
-  System: { import(url: string): Promise<{ default?: { Component?: unknown } & Record<string, unknown> }> },
+  moduleLoader: { import(url: string): Promise<Record<string, unknown>> },
   urlOf: (ref: string, providerBase: string) => string,
 ): ITileLoader;

@@ -16,8 +16,8 @@ import os from 'node:os';
 import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
-import { installResolver } from '@mosetta/runtime/resolver';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
+import { createFileModuleLoader } from './harness/fileLoader.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
@@ -91,10 +91,7 @@ describe('mosetta-ui dock e2e', () => {
     globalThis.ResizeObserver = ResizeObserverShim;
     dom.window.ResizeObserver = ResizeObserverShim;
 
-    require('systemjs/dist/system-node.cjs');
-    require('systemjs/dist/extras/named-register.js'); // artifacts are NAMED registers (SSR stage 1)
-    const System = globalThis.System;
-    installResolver(System, { base: pathToFileURL(distro).href.replace(/\/?$/, '/'), config: page.settings && page.settings.versions });
+    const moduleLoader = createFileModuleLoader({ base: pathToFileURL(distro).href.replace(/\/?$/, '/'), config: page.settings && page.settings.versions });
 
     const refs = new Set();
     (function collect(node) {
@@ -104,13 +101,13 @@ describe('mosetta-ui dock e2e', () => {
     })(page);
     if (page.fallback) refs.add(page.fallback);
 
-    const loader = createTileLoader(System, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    const loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
     globalThis.__mosettaModules__ = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
 
     const rootEl = document.getElementById('root');
     rootEl.setAttribute('data-modules-holder', '__mosettaModules__');
-    await mountRoot({ loader, distro, rootEl, page });
+    await mountRoot({ moduleLoader, loader, distro, rootEl, page });
     // the dock builds its layout AFTER the mount and fills the panels asynchronously — wait for
     // the content rather than for the clock: a fixed pause loses the race on a busy machine
     const startedAt = Date.now();

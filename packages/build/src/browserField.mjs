@@ -88,3 +88,21 @@ export function applyBrowserEntry(fileSystem, specifier, file, conditions) {
   if (pkg.name && specifier !== pkg.name) return file; // subpath — the root entry does not apply
   return path.resolve(dir, pkg.browser);
 }
+
+/**
+ * Bare-specifier substitution inside a package's own `browser` map (e.g. `"crypto": false`).
+ * Returns `BROWSER_EMPTY`, a substituted absolute path, or `null` when untouched.
+ */
+export function applyBrowserBareMap(fileSystem, specifier, fromDir, conditions) {
+  if (!conditions?.includes('browser')) return null;
+  if (specifier.startsWith('.') || path.isAbsolute(specifier)) return null;
+  const dir = packageDirOf(fileSystem, path.join(fromDir, '_'));
+  if (!dir) return null;
+  const pkg = readPackage(fileSystem, dir);
+  const map = pkg?.browser;
+  if (!map || typeof map !== 'object' || !Object.hasOwn(map, specifier)) return null;
+  const hit = map[specifier];
+  if (hit === false) return BROWSER_EMPTY;
+  if (typeof hit === 'string' && hit.startsWith('.')) return path.resolve(dir, hit);
+  return null;
+}

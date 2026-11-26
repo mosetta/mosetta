@@ -14,10 +14,8 @@
     "@mosetta/stores": "workspace:*",
     "@mosetta/runtime": "workspace:*",
     "@mosetta/server": "workspace:*",
-    "@rollup/browser": "4.62.3",
     "chokidar": "^4.0.3",
-    "esbuild-wasm": "0.24.2",
-    "systemjs": "^6.15.1"
+    "esbuild": "0.24.2"
   },
   "publishConfig": {
     "access": "public"

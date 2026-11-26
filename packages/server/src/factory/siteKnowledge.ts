@@ -12,7 +12,7 @@ import { mergeTileHosts } from '../tileHosts';
 
 // the header a host names a project's disconnected distributions in (ADR-0059) — read per request
 export { DISABLED_DISTRIBUTIONS_HEADER } from '../siteComposition';
-import { tileDescriptorsOf, graphOf } from '../scriptEntries';
+import { tileDescriptorsOf, fullGraphOf } from '../scriptEntries';
 import type { ITileDescriptor, TTileDescriptors } from '../scriptEntries';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
 import { ignoredQueryOf } from '@mosetta/content/queryPolicy';
@@ -130,7 +130,7 @@ export class SiteKnowledge {
     const snap: IFactoryTileDescriptor = {
       entities: merged.public.entities,
       catalog,
-      graph: graphOf(catalog),
+      graph: fullGraphOf(catalog),
       sources: sources.map((key) => ({ key, publicBase: publicBaseOf(registry, key), ...(draftOf.has(key) ? { overlay: true } : {}) })),
       privateTileHostOf: merged.private.tileHostOf,
       privateCatalog: tileDescriptorsOf(merged.private.entities),

@@ -61,7 +61,7 @@ export class NodeFileSystem extends FileSystem {
 
 const buildRequire = createRequire(import.meta.url);
 
-/** a framework file (`systemjs/dist/system.js`, `@mosetta/runtime/bootstrap`) as this installation of the build resolves it */
+/** a framework file (`@mosetta/build`, `@mosetta/runtime/bootstrap`) as this installation of the build resolves it */
 export function frameworkFileOf(specifier) {
   return buildRequire.resolve(specifier);
 }

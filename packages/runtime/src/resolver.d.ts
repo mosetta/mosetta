@@ -2,7 +2,14 @@
 // untranspiled), so its types live beside it — a consumer in another package must not have to
 // declare them again. They used to be an ambient shim inside @mosetta/server, invisible to
 // everyone else.
+export interface IResolvedDependency {
+  readonly target: string;
+  readonly url: string;
+  readonly integrity: string | undefined;
+}
+
 export interface IRuntimeResolver {
+  resolve(id: string, parentUrl?: string): IResolvedDependency | null;
   resolveUrl(id: string, parentUrl?: string): string | null;
   setConfig(cfg: unknown): void;
   readonly shared: Record<string, unknown>;
@@ -19,8 +26,6 @@ export interface IResolverOptions {
 }
 
 export function createResolver(opts?: IResolverOptions): IRuntimeResolver;
-
-export function installResolver(system: unknown, opts?: IResolverOptions): IRuntimeResolver;
 
 /** the url-safe version token of an integrity (`sha256-…`); null without one */
 export function versionTokenOf(integrity: string | undefined | null): string | null;

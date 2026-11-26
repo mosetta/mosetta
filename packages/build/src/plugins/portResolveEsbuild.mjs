@@ -20,7 +20,7 @@ const toBase64 = (bytes) => {
   return btoa(binary);
 };
 
-function inlineInputSourcemap(fileSystem, file, contents) {
+export function inlineInputSourcemap(fileSystem, file, contents) {
   const hit = MAP_URL_RE.exec(contents);
   if (!hit) return contents;
   const url = hit[1];

@@ -23,6 +23,7 @@
     "yaml": "^2.9.0"
   },
   "devDependencies": {
+    "esbuild-wasm": "0.24.2",
     "typescript": "^5"
   },
   "scripts": {

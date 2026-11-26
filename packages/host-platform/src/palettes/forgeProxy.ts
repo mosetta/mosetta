@@ -287,13 +287,12 @@ export async function serveForgeFrameworkBundle(pathname: string, options: IForg
       { name: 'react-dom', version: react },
     ];
 
-    // Resolve matching @types/react, @types/react-dom, csstype, systemjs, and zod for runtime + TS
+    // Resolve matching @types/react, @types/react-dom, csstype, and zod for runtime + TS
     const reactMajor = parseSemver(react)?.major ?? 19;
     const extraRanges: [string, string][] = [
       ['@types/react', `^${reactMajor}`],
       ['@types/react-dom', `^${reactMajor}`],
       ['csstype', '^3'],
-      ['systemjs', '^6'],
       ['zod', '^3'],
     ];
     const resolvedExtras = await Promise.all(extraRanges.map(async ([name, range]) => {

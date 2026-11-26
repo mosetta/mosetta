@@ -55,11 +55,39 @@ describe('tree loading over several code sources', () => {
 
   beforeAll(async () => {
     const els = { pageContent: { textContent: JSON.stringify(tree) }, root: rootEl };
+    globalThis.__mosetta__ = {};
     globalThis.document = {
       readyState: 'complete',
       getElementById: (id) => els[id],
-      createElement: () => ({}),
-      head: { appendChild() {} },
+      querySelectorAll: () => [],
+      createElement: () => {
+        const listeners = {};
+        return {
+          addEventListener(ev, fn) { listeners[ev] = fn; },
+          removeEventListener() {},
+          remove() {},
+          _trigger(ev) { listeners[ev]?.(); },
+        };
+      },
+      head: {
+        appendChild(el) {
+          if (el.src) {
+            importedUrls.push(el.src);
+            if (el.src.includes(PLACED) && !el.src.startsWith(SHOP)) {
+              queueMicrotask(() => el._trigger('error'));
+              return;
+            }
+            const m = /\/modules\/([^/?#]+)\//.exec(el.src);
+            if (m) {
+              globalThis.__mosetta__[m[1]] = [
+                (_r, exp) => { exp.__esModule = true; exp.default = { Component() {} }; },
+                [],
+              ];
+            }
+            queueMicrotask(() => el._trigger('load'));
+          }
+        },
+      },
     };
     globalThis.location = { href: HOST };
 
@@ -68,16 +96,6 @@ describe('tree loading over several code sources', () => {
       fetchedUrls.push(u);
       const missing = String(u).includes(PLACED) && !String(u).startsWith(SHOP);
       return Promise.resolve({ ok: !missing, json: () => Promise.resolve({ id: PLACED, dependencies: [] }) });
-    };
-
-    globalThis.System = {
-      resolve(id) { return `ORIG:${id}`; },
-      import(url) {
-        importedUrls.push(url);
-        // the placed block is no module where it does not lie
-        if (url.includes(PLACED) && !url.startsWith(SHOP)) return Promise.reject(new Error('404'));
-        return Promise.resolve({ default: { Component() {} } }); // namespace stub: grains DEFAULT-export
-      },
     };
 
     // bundle start() straight from the runtime source — same shape a script facet consumes
@@ -115,21 +133,21 @@ describe('tree loading over several code sources', () => {
     const cardParent = `${SHOP}modules/${CARD}/${CARD}.js`;
     const helloParent = `${HOST}modules/${HELLO}/${HELLO}.js`;
     const lodash = '_ns_package_t_package_n_lodash_v_1_0_0';
-    expect(globalThis.System.resolve(DAYJS, helloParent), 'a package the catalog places with shop, imported by a host block').toBe(`${SHOP}modules/${DAYJS}/${DAYJS}.js`);
-    expect(globalThis.System.resolve(lodash, cardParent).startsWith(`${SHOP}modules/`), 'an id the catalog does not know co-locates with the importer').toBeTruthy();
-    expect(globalThis.System.resolve(lodash, helloParent).startsWith(`${HOST}modules/`), 'the same id imported by a host block stays with the host').toBeTruthy();
-    expect(globalThis.System.resolve(JSX, cardParent), 'a package the catalog places with the host, imported by shop\'s block').toBe(`${HOST}modules/${JSX}/${JSX}.js`);
+    expect(globalThis.__mosettaLoader__.resolve(DAYJS, helloParent), 'a package the catalog places with shop, imported by a host block').toBe(`${SHOP}modules/${DAYJS}/${DAYJS}.js`);
+    expect(globalThis.__mosettaLoader__.resolve(lodash, cardParent).startsWith(`${SHOP}modules/`), 'an id the catalog does not know co-locates with the importer').toBeTruthy();
+    expect(globalThis.__mosettaLoader__.resolve(lodash, helloParent).startsWith(`${HOST}modules/`), 'the same id imported by a host block stays with the host').toBeTruthy();
+    expect(globalThis.__mosettaLoader__.resolve(JSX, cardParent), 'a package the catalog places with the host, imported by shop\'s block').toBe(`${HOST}modules/${JSX}/${JSX}.js`);
   });
 
   it('resolver: a singleton goes where its aligned version lies, the host when nowhere', () => {
     const cardParent = `${SHOP}modules/${CARD}/${CARD}.js`;
     const helloParent = `${HOST}modules/${HELLO}/${HELLO}.js`;
     expect(
-      globalThis.System.resolve('_ns_package_t_package_n_react_v_18_0_0', cardParent),
+      globalThis.__mosettaLoader__.resolve('_ns_package_t_package_n_react_v_18_0_0', cardParent),
       'a singleton without an entry: the host base, collapsed to the pinned version',
     ).toBe(`${HOST}modules/_ns_package_t_package_n_react_v_19_2_0/_ns_package_t_package_n_react_v_19_2_0.js`);
     expect(
-      globalThis.System.resolve('_ns_package_t_package_n_zustand_v_3_0_0', helloParent),
+      globalThis.__mosettaLoader__.resolve('_ns_package_t_package_n_zustand_v_3_0_0', helloParent),
       'a singleton aligned to a version only shop has: shop, even from a host block',
     ).toBe(`${SHOP}modules/${ZUSTAND}/${ZUSTAND}.js`);
   });

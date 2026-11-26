@@ -113,7 +113,7 @@ describe('release plan', () => {
 
 describe('a rebuild for a new framework is no new version', () => {
   const button = '_ns_acme-ui_t_component_n_button_v_1_0_0';
-  const code = (framework) => `System.register(["_ns_package_t_package_n_a_mosetta_react_v_${framework}","_ns_package_t_package_n_react_v_19_2_0"], function(){ /* the button */ });`;
+  const code = (framework) => `(globalThis.__mosetta__=globalThis.__mosetta__||{})["${button}"]=[function(){ /* the button */ },["_ns_package_t_package_n_a_mosetta_react_v_${framework}","_ns_package_t_package_n_react_v_19_2_0"]];`;
 
   it('the framework\'s versions are left out of the shape; anything else stays', () => {
     expect(frameworkFreeShape(code('0_0_1'))).toBe(frameworkFreeShape(code('0_0_2')));

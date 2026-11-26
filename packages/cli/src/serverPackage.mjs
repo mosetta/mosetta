@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createWasmEngine } from './wasmEngine.mjs';
+import { createEsbuildEngine } from './esbuildEngine.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -48,8 +48,7 @@ const WORKERS_SHIM = {
 };
 
 export async function bundleServer(entry, { platform = 'neutral', mode = 'development' } = {}) {
-  // with the same wasm engine as the distributive: the CLI has no native binaries
-  const { bundle } = await createWasmEngine();
+  const { bundle } = await createEsbuildEngine();
   const result = await bundle({
     entryPoints: [entry],
     bundle: true,

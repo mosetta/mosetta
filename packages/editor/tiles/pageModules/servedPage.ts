@@ -265,8 +265,8 @@ export function pageModules(files: readonly IServedFile[], catalog: ReadonlyMap<
   const byModule = new Map<string, IServedFile[]>();
   const assets: IServedFile[] = [];
   for (const file of files) {
-    // the loader (system.js) sits in the root script's folder but is no module of it
-    if (file.moduleId && !/\/system(\.min)?\.js$/.test(new URL(file.url).pathname)) {
+    // the loader (loader.js) sits in the root script's folder but is no module of it
+    if (file.moduleId && !/\/loader\.js$/.test(new URL(file.url).pathname)) {
       byModule.set(file.moduleId, [...(byModule.get(file.moduleId) ?? []), file]);
     } else {
       assets.push(file);

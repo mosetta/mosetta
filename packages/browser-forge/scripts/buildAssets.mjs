@@ -1,6 +1,5 @@
 // Builds the static browser assets for `@mosetta/browser-forge` into an output folder:
-//   worker.bundle.mjs       — @mosetta/build + @rollup/browser + esbuild-wasm JS + PackageStore + TS host
-//   bindings_wasm_bg.wasm   — @rollup/browser WASM
+//   worker.bundle.mjs       — @mosetta/build + esbuild-wasm JS + PackageStore + TS host
 //   esbuild.wasm            — esbuild-wasm WASM
 //   typescript.esm.mjs      — TypeScript compiler/language-service ESM wrapper
 //   ts-libs.tgz             — minimal ESNext + DOM lib.*.d.ts archive
@@ -23,14 +22,11 @@ const outDir = outArgIdx >= 0 && process.argv[outArgIdx + 1]
 fs.mkdirSync(outDir, { recursive: true });
 
 const reqRoot = createRequire(path.join(REPO_ROOT, 'package.json'));
+const reqPkg = createRequire(path.join(PKG_ROOT, 'package.json'));
 const reqBuilder = createRequire(path.join(REPO_ROOT, 'apps/builder/package.json'));
-const reqTests = createRequire(path.join(REPO_ROOT, 'packages/integration-tests/package.json'));
 
-const esbuildNative = reqTests('esbuild');
-const rollupDir = path.dirname(reqBuilder.resolve('@rollup/browser'));
-const rollupEsmPath = path.join(rollupDir, 'es/rollup.browser.js');
-const rollupWasmPath = path.join(rollupDir, 'bindings_wasm_bg.wasm');
-const esbuildWasmDir = path.dirname(reqBuilder.resolve('esbuild-wasm/package.json'));
+const esbuildNative = reqBuilder('esbuild');
+const esbuildWasmDir = path.dirname(reqPkg.resolve('esbuild-wasm/package.json'));
 const esbuildWasmPath = path.join(esbuildWasmDir, 'esbuild.wasm');
 const esbuildBrowserMinPath = path.join(esbuildWasmDir, 'esm/browser.min.js');
 const tsJsPath = reqRoot.resolve('typescript');
@@ -47,7 +43,6 @@ const shimPlugin = {
       if (resolved === nodeApiTarget) return { path: nodeApiReplacement };
       return null;
     });
-    build.onResolve({ filter: /^@rollup\/browser$/ }, () => ({ path: rollupEsmPath }));
     build.onResolve({ filter: /^esbuild-wasm\/esm\/browser\.min\.js$/ }, () => ({ path: esbuildBrowserMinPath }));
     build.onResolve({ filter: /^(node:)?(path|path\/posix|path\/win32)$/ }, () => ({ path: 'browser-shim:path', namespace: 'browser-shim' }));
     build.onResolve({ filter: /^graceful-fs$/ }, () => ({ path: 'browser-shim:fs', namespace: 'browser-shim' }));
@@ -117,7 +112,6 @@ await esbuildNative.build({
   },
 });
 
-fs.copyFileSync(rollupWasmPath, path.join(outDir, 'bindings_wasm_bg.wasm'));
 fs.copyFileSync(esbuildWasmPath, path.join(outDir, 'esbuild.wasm'));
 
 const tsRaw = fs.readFileSync(tsJsPath, 'utf8');
