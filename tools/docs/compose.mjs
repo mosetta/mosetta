@@ -81,14 +81,17 @@ for (const page of pages) {
   let seq;
   let issues;
   let preview;
+  let target = held?.target ?? null;
   if (held) {
     // a published page gets a fresh draft of its live revision, its open drafts gone; one never
     // published has no revision to start from — its newest draft is the one filled, the rest go
     const drafts = [...held.drafts ?? []].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     const kept = held.live ? null : drafts.shift();
     if (!held.live && !kept) throw new Error(`${page.name} was never published and has no draft to fill — delete it in the workbench (Pages) and run again`);
-    for (const draft of drafts) await call('discard_draft', { name: page.name, draftId: draft.draftId });
-    ({ draftId, seq } = kept ?? await call('create_draft', { name: page.name }));
+    for (const draft of drafts) await call('discard_draft', { name: page.name, target, draftId: draft.draftId });
+    const opened = kept ?? await call('create_draft', { name: page.name, target });
+    ({ draftId, seq } = opened);
+    target = opened.target ?? target;
     const read = await call('read_page', { name: page.name, draftId, format: 'nodes' });
     // the frame: the prefab the page's root places (the site's theme), else the root itself —
     // what is inside it is the code's, all of it
@@ -97,6 +100,7 @@ for (const page of pages) {
     const inside = read.nodes.filter((n) => n.parent === frame.id);
     const edited = await call('edit_draft', {
       name: page.name,
+      target,
       draftId,
       seq: read.seq ?? seq,
       ops: [
@@ -109,11 +113,13 @@ for (const page of pages) {
       ],
     });
     ({ seq, preview } = edited);
+    target = edited.target ?? target;
     issues = edited.settingsIssues;
   } else {
     // a new page starts in the frame of the home page (the site has no page preset)
     const made = await call('create_page', { name: page.name, pattern: page.route, meta: page.meta, children: [page.layout] });
     ({ draftId, seq, preview } = made);
+    target = made.target ?? target;
     issues = made.settingsIssues;
   }
   console.log(`${page.name} ${page.route}: draft ${draftId} seq ${seq}${preview ? ` ${preview}` : ''}`);
@@ -123,7 +129,7 @@ for (const page of pages) {
     continue;
   }
   if (args.publish) {
-    const published = await call('publish_page', { name: page.name, draftId, title: `From the code at ${commit}` });
+    const published = await call('publish_page', { name: page.name, target, draftId, title: `From the code at ${commit}` });
     console.log(`  published: live ${published.live}${published.address ? ` ${published.address}` : ''}`);
   }
 }
