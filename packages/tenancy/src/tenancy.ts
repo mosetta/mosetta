@@ -5,6 +5,9 @@ export {
   holdsRole,
   limitOf,
   OWNER,
+  PALETTE_ID_RE,
+  paletteBrandIssue,
+  paletteIdOf,
   PLATFORM_PROJECT,
   PROJECT_STATUSES,
   projectPrefix,
@@ -28,7 +31,7 @@ export type {
   TProjectMode,
   TProjectStatus,
 } from './model';
-export type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
+export type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 export { ScopeFields } from './scopes';
 export type { IProjectScope, IScopeFields, TScopeWriteResult, IProjectScopesRegistry } from './scopes';
 export { ProjectScopeRegistry } from './scopeRegistry';
@@ -125,7 +128,8 @@ export type { IProjectIoCheck, IProjectIoTarget, IProjectIoOperation, IProjectIo
 
 export { SqlProjectCataloguePublish } from './projectIo/sqlCataloguePublish';
 
-export { ensureProjectPalette } from './projectIo/sqlEnsurePalette';
+export { ensureProjectPalette, PaletteEnsureConflictError } from './projectIo/sqlEnsurePalette';
+export type { IEnsuredProjectPalette } from './projectIo/sqlEnsurePalette';
 
 export { RESOURCE_SQL_NOW as PROJECT_IO_SQL_NOW } from './resources/reserveSql';
 

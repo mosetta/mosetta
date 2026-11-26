@@ -2,6 +2,7 @@
 import path from 'node:path';
 import { startDev } from '../src/dev.mjs';
 import { initProject, parseInitArgs } from '../src/init.mjs';
+import { initCi, parseCiArgs } from '../src/ci.mjs';
 import { addTile, parseAddArgs } from '../src/add.mjs';
 import { ejectWorkbench } from '../src/eject.mjs';
 import { contentPull, contentPush, contentSummaryLines, parseContentArgs } from '../src/contentSync.mjs';
@@ -50,8 +51,8 @@ const fileSystem = new NodeFileSystem();
 const frameworkDir = packageDirOf(fileSystem, frameworkFileOf('@mosetta/build'));
 // only the commands that build need the engine — a wasm service left running keeps the others
 // from exiting cleanly
-const engine = cmd === 'build' || cmd === 'dev'
-  ? await loadEngine(root, { mode: cmd === 'build' ? 'production' : 'development', log: sectionLog('cli') })
+const engine = cmd === 'build' || cmd === 'dev' || (cmd === 'push' && !flag('--no-build'))
+  ? await loadEngine(root, { mode: cmd === 'dev' ? 'development' : 'production', log: flag('--json') ? () => undefined : sectionLog('cli') })
   : null;
 
 switch (cmd) {
@@ -101,6 +102,19 @@ switch (cmd) {
     }
     break;
   }
+  case 'ci': {
+    try {
+      const parsed = parseCiArgs(args);
+      if (parsed.sub !== 'init') {
+        throw new Error('ci: use `mosetta ci init <github|gitlab>`');
+      }
+      await initCi(root, parsed);
+    } catch (e) {
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
+    break;
+  }
   case 'build': {
     // types gate the PROD build only (dev stays fast): tsc --noEmit against the app tsconfig
     if (!flag('--no-typecheck') && !(await runTypecheck({ root }))) {
@@ -112,10 +126,11 @@ switch (cmd) {
     // over the platform's tiles)
     const releasedFlag = opt('--released', undefined);
     let released = null;
+    let auto = null;
     if (releasedFlag) {
       released = await releasedIdsOf(releasedFlag);
     } else if (!flag('--standalone') && !flag('--no-released')) {
-      const auto = await resolveAutoReleased(root, {
+      auto = await resolveAutoReleased(root, {
         target: opt('--target', 'default'),
         log: sectionLog('cli'),
       });
@@ -124,12 +139,14 @@ switch (cmd) {
         released = auto.ids;
       }
     }
+    const versionOverride = opt('--version', undefined) ?? (flag('--next-version') ? (auto?.nextVersion ?? null) : null);
     await staticBuild(root, {
       outDir: opt('--out', undefined),
       fileSystem,
       engine,
       frameworkDir,
       released,
+      versionOverride,
     });
     break;
   }
@@ -173,11 +190,56 @@ switch (cmd) {
   case 'push': {
     // the built distribution released THROUGH the platform's API: no store key here — the token
     // `mosetta login` kept, the target from mosetta.json's publish.<--target|default>
+    const asJson = flag('--json');
+    const noBuild = flag('--no-build');
+    const target = opt('--target', 'default');
+    const buildFn = noBuild ? null : async ({ root: buildRoot, target: buildTarget, versionOverride, released: preResolved }) => {
+      if (!flag('--no-typecheck') && !(await runTypecheck({ root: buildRoot }))) {
+        throw new Error('push: type errors above — nothing pushed (--no-typecheck to bypass)');
+      }
+      let released = preResolved ?? null;
+      if (!released && !flag('--standalone') && !flag('--no-released')) {
+        const auto = await resolveAutoReleased(buildRoot, {
+          target: buildTarget,
+          log: asJson ? () => undefined : sectionLog('cli'),
+        });
+        if (auto) released = auto.ids;
+      }
+      await staticBuild(buildRoot, {
+        fileSystem,
+        engine,
+        frameworkDir,
+        released,
+        versionOverride,
+        quiet: asJson,
+      });
+    };
     try {
-      const release = await push(root, { target: opt('--target', 'default'), dryRun: flag('--dry-run'), draft: flag('--draft'), note: opt('--note', null) });
-      sectionLog('cli')(`push: ${JSON.stringify(release)}`);
+      const result = await push(root, {
+        target,
+        dryRun: flag('--dry-run'),
+        check: flag('--check'),
+        draft: flag('--draft'),
+        noBuild,
+        json: asJson,
+        note: opt('--note', null),
+        channel: opt('--channel', null),
+        source: opt('--source', null),
+        title: opt('--title', null),
+        url: opt('--url', null),
+        buildFn,
+      });
+      if (asJson) {
+        console.log(JSON.stringify(result));
+      } else {
+        sectionLog('cli')(`push: ${JSON.stringify(result)}`);
+      }
     } catch (e) {
-      sectionLog('cli')(e.message);
+      if (asJson) {
+        console.error(e.message);
+      } else {
+        sectionLog('cli')(e.message);
+      }
       process.exitCode = 1;
     }
     break;
@@ -207,7 +269,7 @@ switch (cmd) {
             target,
             cabinet,
             api: resolvedApi ?? signedIn.api,
-            site: opt('--site', undefined),
+            site: opt('--project', opt('--site', undefined)),
             log: sectionLog('cli'),
           });
         }
@@ -297,18 +359,20 @@ switch (cmd) {
     sectionLog('cli')([
       'usage: mosetta <command> [options]',
       '',
-      '  init [dir] [--template starter|blank|blog] [--brand <name>] [--yes]',
+      '  init [dir] [--template starter|blank|blog] [--brand <name>] [--ci github|gitlab|none] [--yes]',
       '      Scaffold a new Mosetta project.',
+      '  ci init <github|gitlab> [--branch <name>] [--pm pnpm|npm] [--overwrite]',
+      '      Generate GitHub Actions or GitLab CI/CD templates for drafts, version checks, and releases.',
       '  dev [--root <dir>] [--port <n>] [--open] [--write] [--no-typecheck]',
       '      Start the local dev server with SSR, SQLite, and /workbench.',
       '  add tile <name> [--server] [--no-settings] [--no-ui] [--no-styles]',
       '      Generate a new portable tile under tiles/<name>/.',
       '  eject workbench [--overwrite]',
       '      Materialize an editable pages/workbench/ copy (locked: false).',
-      '  build [--root <dir>] [--out <dir>] [--no-typecheck] [--target <name>] [--released <url|file> | --standalone]',
+      '  build [--root <dir>] [--out <dir>] [--no-typecheck] [--version <X.Y.Z> | --next-version] [--target <name>] [--released <url|file> | --standalone]',
       '      Build client and server tile distributions.',
-      '  push [--target <name>] [--draft [--note <words>]] [--dry-run]',
-      '      Publish a tile palette release or draft through the platform API.',
+      '  push [--target <name>] [--no-build] [--check] [--dry-run] [--json] [--draft [--channel <slug>] [--source <kind>] [--title <text>] [--url <https>] [--note <words>]]',
+      '      Build and publish a tile palette release or named draft channel through the platform API.',
       '  content <push|pull> [--site <name>] [--target <name>] [--publish] [--overwrite] [--dry-run]',
       '      Sync local pages/ and prefabs/ with a remote site via MCP.',
       '  login [--cabinet <origin>] [--api <origin>] [--target <name>] [--site <name>] [--no-link] [--no-browser]',

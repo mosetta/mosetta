@@ -31,11 +31,12 @@ export function sanitizeBrandName(raw, brandRe = /^[a-z][a-z0-9-]{1,47}$/) {
   return brandRe.test(cleaned) ? cleaned : 'mosetta-app';
 }
 
-/** Parse CLI arguments for `mosetta init [dir] [--template <t>] [--brand <name>] [--yes]`. */
+/** Parse CLI arguments for `mosetta init [dir] [--template <t>] [--brand <name>] [--ci github|gitlab|none] [--yes]`. */
 export function parseInitArgs(args) {
   let dir;
   let template;
   let brand;
+  let ci;
   let yes = false;
   let overwrite = false;
   for (let i = 1; i < args.length; i += 1) {
@@ -50,13 +51,16 @@ export function parseInitArgs(args) {
     } else if (word === '--brand') {
       brand = args[i + 1];
       i += 1;
+    } else if (word === '--ci') {
+      ci = args[i + 1]?.toLowerCase();
+      i += 1;
     } else if (word === '--root') {
       i += 1;
     } else if (!word.startsWith('-') && dir === undefined) {
       dir = word;
     }
   }
-  return { dir, template, brand, yes, overwrite };
+  return { dir, template, brand, ci, yes, overwrite };
 }
 
 async function promptInitChoices({ defaultBrand, stdin, stdout, validateBrandName }) {
@@ -88,6 +92,7 @@ export async function initProject({
   cwd = process.cwd(),
   template,
   brand,
+  ci,
   version,
   yes = false,
   overwrite = false,
@@ -103,6 +108,10 @@ export async function initProject({
 
   let chosenTemplate = template;
   let chosenBrand = brand;
+  const chosenCi = ci ?? 'none';
+  if (chosenCi !== 'none' && !scaffold.CI_PROVIDERS.includes(chosenCi)) {
+    throw new Error(`init: unknown --ci "${chosenCi}" — choose github, gitlab, or none`);
+  }
 
   if (!chosenTemplate && !yes && stdin?.isTTY) {
     const prompted = await promptInitChoices({
@@ -127,6 +136,7 @@ export async function initProject({
     name: projectName,
     brand: brandCheck.brand,
     template: chosenTemplate,
+    ...(chosenCi !== 'none' ? { ci: chosenCi } : {}),
     ...(version ? { version } : {}),
   });
   const result = scaffold.writeScaffoldFiles(targetDir, files, { overwrite });
@@ -138,14 +148,16 @@ export async function initProject({
     '  npx mosetta dev --open',
     '  npx mosetta add tile pricingCard --server',
     '  npx mosetta login && npx mosetta push --draft',
+    ...(chosenCi === 'none' ? ['  npx mosetta ci init github  # or gitlab'] : ['  # Add MOSETTA_TOKEN in your repository CI/CD secrets']),
   ];
-  log(`Created ${result.created.length} file(s) in ${targetDir} (template: ${chosenTemplate}, brand: ${brandCheck.brand}).\n\nNext steps:\n${steps.join('\n')}`);
+  log(`Created ${result.created.length} file(s) in ${targetDir} (template: ${chosenTemplate}, brand: ${brandCheck.brand}${chosenCi !== 'none' ? `, ci: ${chosenCi}` : ''}).\n\nNext steps:\n${steps.join('\n')}`);
 
   return {
     dir: targetDir,
     name: projectName,
     brand: brandCheck.brand,
     template: chosenTemplate,
+    ...(chosenCi !== 'none' ? { ci: chosenCi } : {}),
     created: result.created,
     absolutePaths: result.absolutePaths,
   };

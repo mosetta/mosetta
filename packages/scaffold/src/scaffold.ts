@@ -27,6 +27,7 @@ export {
 export type { IScaffoldWorkbenchOptions } from './workbench';
 
 export {
+  generatePaletteId,
   PROJECT_TEMPLATES,
   scaffoldProject,
 } from './project';
@@ -34,6 +35,16 @@ export type {
   IScaffoldProjectOptions,
   TProjectTemplate,
 } from './project';
+
+export {
+  CI_PROVIDERS,
+  scaffoldCi,
+} from './ci';
+export type {
+  IScaffoldCiOptions,
+  IScaffoldCiResult,
+  TCiProvider,
+} from './ci';
 
 export {
   ScaffoldConflictError,

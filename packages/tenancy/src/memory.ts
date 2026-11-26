@@ -1,8 +1,8 @@
 // The registry in memory — for unit tests and anything that needs a registry without a database.
 // Single-threaded JS makes every operation atomic by construction.
-import { asDisabledDistributions, asPublicOrigin, folded, limitOf, OWNER, projectPrefix, subdomainIssue, userIdOf } from './model';
+import { asDisabledDistributions, asPublicOrigin, folded, limitOf, OWNER, PALETTE_ID_RE, paletteBrandIssue, paletteIdOf, projectPrefix, subdomainIssue, userIdOf } from './model';
 import type { IIdentity, IMembership, IMember, IPaletteRecord, IPerson, IProjectRecord, IProjectRole, IRoleGrant, IUserRecord, IUserRef, TProjectStatus } from './model';
-import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
+import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 import { ScopeFields } from './scopes';
 import { PermissionCatalogue } from '@mosetta/content/access';
 import type { IOperationDefinition } from '@mosetta/server-action/access';
@@ -164,6 +164,10 @@ export class MemoryRegistry implements IProjectRegistry {
     return Promise.resolve(this.palettes.get(brand) ?? null);
   }
 
+  paletteById(id: string): Promise<IPaletteRecord | null> {
+    return Promise.resolve([...this.palettes.values()].find((p) => p.id === id) ?? null);
+  }
+
   scopes(projectId: string): Promise<IProjectScope[]> {
     return Promise.resolve(ScopeFields.sorted([...(this.scopeLists.get(projectId)?.values() ?? [])]));
   }
@@ -208,16 +212,47 @@ export class MemoryRegistry implements IProjectRegistry {
     return Promise.resolve({ ok: true, scope: { ...scope } });
   }
 
-  ensureOwnPalette(projectId: string): Promise<IPaletteRecord | null> {
+  ensurePalette(projectId: string, brand: string, paletteId?: string): Promise<TEnsurePaletteResult> {
+    if (paletteId !== undefined && !PALETTE_ID_RE.test(paletteId)) {
+      return Promise.resolve({ ok: false, code: 'INVALID_PALETTE_ID', message: `invalid palette id "${paletteId}"` });
+    }
     const project = this.projects.get(projectId);
-    if (!project) return Promise.resolve(null);
-    const known = this.palettes.get(project.namespace);
-    if (known && known.projectId !== projectId) return Promise.resolve(null);
-    const palette = known ?? { brand: project.namespace, projectId, createdAt: this.now() };
+    if (!project) return Promise.resolve({ ok: false, code: 'PROJECT_NOT_FOUND', message: `project "${projectId}" not found` });
+    const known = this.palettes.get(brand);
+    if (known) {
+      if (known.projectId !== projectId) {
+        return Promise.resolve({ ok: false, code: 'BRAND_TAKEN', message: `brand "${brand}" already belongs to another project` });
+      }
+      const attached = this.attachments.get(projectId) ?? [];
+      if (!attached.includes(known.brand)) this.attachments.set(projectId, [...attached, known.brand]);
+      return Promise.resolve({ ok: true, palette: known, synced: Boolean(paletteId && known.id !== paletteId) });
+    }
+    if (brand !== project.namespace) {
+      const issue = paletteBrandIssue(brand);
+      if (issue) return Promise.resolve({ ok: false, code: 'INVALID_BRAND', message: `brand "${brand}": ${issue}` });
+      const ownerOfNs = [...this.projects.values()].find((p) => p.namespace === brand && p.id !== projectId);
+      if (ownerOfNs) {
+        return Promise.resolve({ ok: false, code: 'BRAND_TAKEN', message: `brand "${brand}" is already reserved by another project` });
+      }
+    }
+    if (paletteId) {
+      const byId = [...this.palettes.values()].find((p) => p.id === paletteId);
+      if (byId && byId.brand !== brand) {
+        return Promise.resolve({ ok: false, code: 'PALETTE_ID_CONFLICT', message: `palette id "${paletteId}" already belongs to palette "${byId.brand}" — generate a new id in mosetta.json` });
+      }
+    }
+    const palette: IPaletteRecord = { id: paletteId ?? paletteIdOf(this.newId()), brand, projectId, createdAt: this.now() };
     this.palettes.set(palette.brand, palette);
     const attached = this.attachments.get(projectId) ?? [];
     if (!attached.includes(palette.brand)) this.attachments.set(projectId, [...attached, palette.brand]);
-    return Promise.resolve(palette);
+    return Promise.resolve({ ok: true, palette, synced: false });
+  }
+
+  async ensureOwnPalette(projectId: string): Promise<IPaletteRecord | null> {
+    const project = this.projects.get(projectId);
+    if (!project) return null;
+    const ensured = await this.ensurePalette(projectId, project.namespace);
+    return ensured.ok ? ensured.palette : null;
   }
 
   attachServed(projectId: string, brand: string, servedBy: string): Promise<boolean> {

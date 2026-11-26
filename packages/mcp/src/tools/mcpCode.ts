@@ -335,18 +335,27 @@ export function codeTools(reach: ICodeReach, caller: IPerson): IMcpTool[] {
   const buildDraft: IMcpTool = {
     name: 'build_draft',
     title: 'Build a draft',
-    description: 'Builds the latest snapshot as a DRAFT of the site\'s palette: built as a release would be, at the version the next release will take, but kept apart from the palette\'s versions — the site does not change and no version is spent. Say in `note` what it is for, in a few words: the person picks drafts by it. A look at any page with blocks taken from it: look_at_page with `override`; `look` is a link to give the person — it works for anybody who has it, for a week, no sign-in, and its corner menu switches drafts (share_preview with `override` makes one for another page). The site keeps its last 10 drafts. Run check_code first.',
-    inputSchema: schema({ site: SITE, note: { type: 'string', maxLength: 140, description: 'what this draft is for, a few words: "green booking title"' } }, ['site']),
+    description: 'Builds the latest snapshot as a DRAFT of the site\'s palette into a named channel: built as a release would be, at the version the next release will take, but kept apart from the palette\'s versions — the site does not change and no version is spent. Say in `note` what it is for, in a few words: the person picks drafts by it. A look at any page with blocks taken from it: look_at_page with `override`; `look` is a link to give the person — it works for anybody who has it, for a week, no sign-in, and its corner menu switches drafts (share_preview with `override` makes one for another page). Run check_code first.',
+    inputSchema: schema({
+      site: SITE,
+      note: { type: 'string', maxLength: 140, description: 'what this draft is for, a few words: "green booking title"' },
+      channel: { type: 'string', maxLength: 48, description: 'optional draft channel slug (defaults to agent-<user>)' },
+    }, ['site']),
     async call(args) {
       const site = siteArg(args);
-      const { status, answer } = await onPalette(site, 'draft', typeof args.note === 'string' && args.note.trim() ? { note: args.note.trim().slice(0, 140) } : {});
+      const body: Record<string, string> = {};
+      if (typeof args.note === 'string' && args.note.trim()) body.note = args.note.trim().slice(0, 140);
+      if (typeof args.channel === 'string' && args.channel.trim()) body.channel = args.channel.trim().slice(0, 48);
+      const { status, answer } = await onPalette(site, 'draft', body);
       if (status === 422) return { ok: false, stage: answer.stage, output: answer.output, times: answer.times };
-      const draft = answer.draft as { n?: unknown; version?: unknown; blocks?: unknown } | undefined;
-      if (typeof draft?.n !== 'number') return { ok: false, ...(answer.refused ? { refused: answer.refused } : { answer }) };
-      const override = `${await brandOf(site)}:${draft.n}`;
+      const draft = answer.draft as { id?: unknown; channel?: unknown; revision?: unknown; version?: unknown; blocks?: unknown } | undefined;
+      if (typeof draft?.id !== 'string' || !draft.id) return { ok: false, ...(answer.refused ? { refused: answer.refused } : { answer }) };
+      const override = `${await brandOf(site)}:${draft.id}`;
       return {
         ok: true,
-        draft: draft.n,
+        draft: draft.id,
+        channel: draft.channel,
+        revision: draft.revision,
         version: draft.version,
         blocks: draft.blocks,
         override,

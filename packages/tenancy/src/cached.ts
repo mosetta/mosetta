@@ -99,6 +99,16 @@ export class CachedRegistry implements IProjectRegistry {
     return this.inner.palette(brand);
   }
 
+  paletteById(id: string): Promise<IPaletteRecord | null> {
+    return this.inner.paletteById(id);
+  }
+
+  async ensurePalette(projectId: string, brand: string, paletteId?: string) {
+    const result = await this.inner.ensurePalette(projectId, brand, paletteId);
+    if (result.ok) this.cache.clear();
+    return result;
+  }
+
   async ensureOwnPalette(projectId: string): Promise<IPaletteRecord | null> {
     const result = await this.inner.ensureOwnPalette(projectId);
     this.cache.clear();

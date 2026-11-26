@@ -278,8 +278,8 @@ export function portableApiCodeIoConfigOf(options: {
     sources,
     target: (project, name) => {
       if (project.status !== 'active' || project.ready !== true) return null;
-      const target = name.startsWith('palettes/') && project.namespace === name.slice(9) && configured.palettes
-        ? paletteTarget(configured.palettes.template, project.namespace)
+      const target = name.startsWith('palettes/') && configured.palettes
+        ? paletteTarget(configured.palettes.template, name.slice(9), project.namespace)
         : project.id === configured.cabinetProjectId ? configured.targets.get(name) : null;
       if (!target || target.name !== name) return null;
       const pub = target.providers.find((one) => one.store === 'public-code');
@@ -463,9 +463,9 @@ export function createApiSiteReach(
   };
 }
 
-async function paletteTargetOf(palettes: NonNullable<IPortableApiReady['palettes']>, brand: string): Promise<IPublishTarget | null> {
-  const project = await apiPaletteProject(palettes.registry, brand);
-  return project ? paletteTarget(palettes.template, brand) : null;
+async function paletteTargetOf(palettes: NonNullable<IPortableApiReady['palettes']>, brand: string, projectHint?: string): Promise<IPublishTarget | null> {
+  const project = await apiPaletteProject(palettes.registry, brand, projectHint);
+  return project ? paletteTarget(palettes.template, brand, project.namespace) : null;
 }
 
 async function releasedIn(target: IPublishTarget): Promise<string[]> {
@@ -512,8 +512,9 @@ async function lookLinkOf(
     readonly clientIpHeader?: string;
     readonly scheme?: 'http' | 'https';
   },
+  projectHint?: string,
 ): Promise<string | null> {
-  const project = await apiPaletteProject(palettes.registry, brand);
+  const project = await apiPaletteProject(palettes.registry, brand, projectHint);
   if (!project) return null;
   const scheme = options?.scheme ?? 'https';
   const share = new Request(`${scheme}://${project.subdomain}.${sites.projectsDomain}${PREVIEW_SHARE_PATH}`, {
@@ -588,23 +589,23 @@ export function createApiHost(
         return { request: ProjectAccess.withContext(new Request(request, { headers }), { projectId: caller.current.projectId, scopeIds: caller.current.scopeIds }), code: port };
       });
     },
-    paletteTarget: ready.palettes ? (brand) => paletteTargetOf(ready.palettes!, brand) : null,
-    ensurePalette: ready.palettes ? (brand, permission) => apiEnsurePalette(ready.codeIo(), identity, brand, permission) : null,
+    paletteTarget: ready.palettes ? (brand, project) => paletteTargetOf(ready.palettes!, brand, project) : null,
+    ensurePalette: ready.palettes ? (brand, permission, ensureOpts) => apiEnsurePalette(ready.codeIo(), identity, brand, permission, ensureOpts) : null,
     sourcesOf: async (target, operation) => {
       const { port } = await apiCodeIoPort(ready.codeIo(), identity, target, operation, '0'.repeat(64));
       const session = new CodeIoSession(port);
       return Object.assign(session.private, { finish: () => session.finish(), abandon: () => session.abandon() });
     },
     templateOf: ready.sites ? (brand) => templateFor(ready.sites!.platformCode, brand) : null,
-    build: ready.builder ? async (name, build, permission) => {
-      const target = name.startsWith('palettes/') && ready.palettes ? await paletteTargetOf(ready.palettes, name.slice(9)) : ready.targets.get(name);
+    build: ready.builder ? async (name, build, permission, projectHint) => {
+      const target = name.startsWith('palettes/') && ready.palettes ? await paletteTargetOf(ready.palettes, name.slice(9), projectHint) : ready.targets.get(name);
       if (!target) throw new IdentityError('FORBIDDEN');
       const { port } = await apiCodeIoPort(ready.codeIo(), identity, target, permission === 'code.release' ? 'builder.release' : 'builder.edit', '0'.repeat(64));
       return runBuildRequest(ready.builder!.coordinator(name, ready.builder!.version), ready.builder!.version, build, port);
     } : null,
     releasedOf: (target) => releasedFor(target, ready.sites),
     lookLink: ready.palettes && ready.sites
-      ? (brand, override, request) => lookLinkOf(ready.palettes!, ready.sites!, brand, override, request, identity, options)
+      ? (brand, override, request, projectHint) => lookLinkOf(ready.palettes!, ready.sites!, brand, override, request, identity, options, projectHint)
       : null,
     ...(forgeCache ? { forge: { cache: forgeCache } } : {}),
   };

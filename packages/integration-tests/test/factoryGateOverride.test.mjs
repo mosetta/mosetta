@@ -84,20 +84,20 @@ describe('a look with draft blocks', () => {
       '/acme/private/modules.json': [{ id: ACTION, dependencies: [], integrity: sri(CODE.action) }],
       [`/acme/modules/${CARD}/${CARD}.js`]: CODE.card,
       [`/acme/private/modules/${ACTION}/${ACTION}.js`]: CODE.action,
-      // its draft #3: the card and a banner at the next version, a package of the palette's own
-      '/acme/drafts/3/modules.json': [
+      // its draft `pr-42-v3`: the card and a banner at the next version, a package of the palette's own
+      '/acme/drafts/pr-42-v3/modules.json': [
         { id: CARD_DRAFT, reference: { type: 'component' }, dependencies: [HELPER_DRAFT], integrity: sri(CODE.cardDraft) },
         { id: BANNER_DRAFT, reference: { type: 'component' }, dependencies: [], integrity: sri(CODE.bannerDraft) },
         { id: HELPER_DRAFT, reference: { type: 'package' }, dependencies: [], integrity: sri(CODE.helperDraft) },
         { id: '_ns_acme_t_distribution_n_acme_v_0_0_2', reference: { type: 'distribution' } },
       ],
-      '/acme/private/drafts/3/modules.json': [{ id: ACTION_DRAFT, dependencies: [], integrity: sri(CODE.actionDraft) }],
-      [`/acme/drafts/3/modules/${CARD_DRAFT}/${CARD_DRAFT}.js`]: CODE.cardDraft,
-      [`/acme/drafts/3/modules/${BANNER_DRAFT}/${BANNER_DRAFT}.js`]: CODE.bannerDraft,
-      [`/acme/drafts/3/modules/${HELPER_DRAFT}/${HELPER_DRAFT}.js`]: CODE.helperDraft,
-      [`/acme/private/drafts/3/modules/${ACTION_DRAFT}/${ACTION_DRAFT}.js`]: CODE.actionDraft,
-      // two drafts of the page: one takes the card from draft #3, one names nothing
-      '/__mosetta_s3__/content/pages/home/drafts/withdraft.json': pageDraft('acme.card:3'),
+      '/acme/private/drafts/pr-42-v3/modules.json': [{ id: ACTION_DRAFT, dependencies: [], integrity: sri(CODE.actionDraft) }],
+      [`/acme/drafts/pr-42-v3/modules/${CARD_DRAFT}/${CARD_DRAFT}.js`]: CODE.cardDraft,
+      [`/acme/drafts/pr-42-v3/modules/${BANNER_DRAFT}/${BANNER_DRAFT}.js`]: CODE.bannerDraft,
+      [`/acme/drafts/pr-42-v3/modules/${HELPER_DRAFT}/${HELPER_DRAFT}.js`]: CODE.helperDraft,
+      [`/acme/private/drafts/pr-42-v3/modules/${ACTION_DRAFT}/${ACTION_DRAFT}.js`]: CODE.actionDraft,
+      // two drafts of the page: one takes the card from draft `pr-42-v3`, one names nothing
+      '/__mosetta_s3__/content/pages/home/drafts/withdraft.json': pageDraft('acme.card:pr-42-v3'),
       '/__mosetta_s3__/content/pages/home/drafts/plaindraft.json': pageDraft(null),
     };
     server = http.createServer((req, res) => {
@@ -135,12 +135,12 @@ describe('a look with draft blocks', () => {
   });
 
   it('a block overridden: its draft laid over the palette with what it needs, the site told to lead it there', async () => {
-    const told = await look('acme.card:3');
+    const told = await look('acme.card:pr-42-v3');
     expect(told.overrides).toEqual({ 'acme/card': '0_0_2' });
-    expect(told.providers).toEqual(['host', 'acme', 'acme/drafts/3']);
-    expect(told.bases[2].endsWith('/acme/drafts/3/')).toBe(true);
-    expect(told.placed[CARD_DRAFT]).toBe('acme/drafts/3');
-    expect(told.placed[HELPER_DRAFT], 'the package it needs comes along').toBe('acme/drafts/3');
+    expect(told.providers).toEqual(['host', 'acme', 'acme/drafts/pr-42-v3']);
+    expect(told.bases[2].endsWith('/acme/drafts/pr-42-v3/')).toBe(true);
+    expect(told.placed[CARD_DRAFT]).toBe('acme/drafts/pr-42-v3');
+    expect(told.placed[HELPER_DRAFT], 'the package it needs comes along').toBe('acme/drafts/pr-42-v3');
     expect(told.placed[BANNER_DRAFT], 'a block not named stays out').toBeUndefined();
     expect(told.placed[CARD], 'the released one stays in the catalog').toBe('acme');
     expect(told.composed, 'the published page\'s card is composed at its draft').toContain(CARD_DRAFT);
@@ -148,32 +148,32 @@ describe('a look with draft blocks', () => {
   });
 
   it('a whole draft: every block of it', async () => {
-    const told = await look('acme:3');
+    const told = await look('acme:pr-42-v3');
     expect(told.overrides).toEqual({ 'acme/card': '0_0_2', 'acme/banner': '0_0_2' });
-    expect(told.placed[BANNER_DRAFT]).toBe('acme/drafts/3');
+    expect(told.placed[BANNER_DRAFT]).toBe('acme/drafts/pr-42-v3');
   });
 
   it('an overridden block\'s server side runs from the draft — for the look only', async () => {
-    expect(await (await call(`/api/server-action/${ACTION_DRAFT}/run`, 'acme.card:3', { method: 'POST' })).text()).toBe('action-of-draft-3');
+    expect(await (await call(`/api/server-action/${ACTION_DRAFT}/run`, 'acme.card:pr-42-v3', { method: 'POST' })).text()).toBe('action-of-draft-3');
     const outside = await call(`/api/server-action/${ACTION_DRAFT}/run`, null, { method: 'POST' });
     expect(outside.status).toBe(404);
-    expect(await (await call(`/api/server-action/${ACTION}/run`, 'acme.card:3', { method: 'POST' })).text(), 'the released one still answers').toBe('action-released');
+    expect(await (await call(`/api/server-action/${ACTION}/run`, 'acme.card:pr-42-v3', { method: 'POST' })).text(), 'the released one still answers').toBe('action-released');
   });
 
   it('a draft not there, or of no palette of the site, changes nothing', async () => {
-    expect(await look('acme.card:9')).toMatchObject({ overrides: {}, providers: ['host', 'acme', 'acme/drafts/9'] });
-    expect((await look('acme.card:9')).composed).toContain(CARD);
-    expect(await look('other.card:1')).toMatchObject({ overrides: {}, providers: ['host', 'acme'] });
-    expect(await look('acme.card:nope'), 'not an override at all').toMatchObject({ overrides: null });
+    expect(await look('acme.card:pr-99-v1')).toMatchObject({ overrides: {}, providers: ['host', 'acme', 'acme/drafts/pr-99-v1'] });
+    expect((await look('acme.card:pr-99-v1')).composed).toContain(CARD);
+    expect(await look('other.card:pr-1-v1')).toMatchObject({ overrides: {}, providers: ['host', 'acme'] });
+    expect(await look('acme.card:../bad'), 'not an override at all').toMatchObject({ overrides: null });
   });
 
   it('a look\'s isolate is not the live site\'s, nor another look\'s', async () => {
     await look(null);
-    await look('acme.card:3');
-    await look('acme:3');
+    await look('acme.card:pr-42-v3');
+    await look('acme:pr-42-v3');
     const names = new Set(loader.log.filter((n) => n.includes(':site:')));
-    expect([...names].filter((n) => n.includes('+o:acme.card:3'))).toHaveLength(1);
-    expect([...names].filter((n) => n.includes('+o:acme:3'))).toHaveLength(1);
+    expect([...names].filter((n) => n.includes('+o:acme.card:pr-42-v3'))).toHaveLength(1);
+    expect([...names].filter((n) => n.includes('+o:acme:pr-42-v3'))).toHaveLength(1);
     expect([...names].filter((n) => !n.includes('+o:')).length).toBeGreaterThanOrEqual(1);
   });
 
@@ -181,9 +181,9 @@ describe('a look with draft blocks', () => {
     const preview = async (token, override) => (await call(`/?previewToken=${token}`, override)).json();
     const told = await preview('home.withdraft', null);
     expect(told.overrides, 'no word from the host needed: the draft names them').toEqual({ 'acme/card': '0_0_2' });
-    expect(told.placed[CARD_DRAFT]).toBe('acme/drafts/3');
+    expect(told.placed[CARD_DRAFT]).toBe('acme/drafts/pr-42-v3');
     expect(told.placed[BANNER_DRAFT]).toBeUndefined();
-    expect((await preview('home.withdraft', 'acme:3')).overrides, 'the tab adds its own').toEqual({ 'acme/card': '0_0_2', 'acme/banner': '0_0_2' });
+    expect((await preview('home.withdraft', 'acme:pr-42-v3')).overrides, 'the tab adds its own').toEqual({ 'acme/card': '0_0_2', 'acme/banner': '0_0_2' });
     expect((await preview('home.plaindraft', null)).overrides).toBeNull();
     expect((await look(null)).overrides, 'the live site never').toBeNull();
   });

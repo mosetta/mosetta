@@ -130,15 +130,29 @@ export async function resolveAutoReleased(root, {
       });
       if (held?.token) {
         const url = `${apiOrigin}/v1/palettes/${encodeURIComponent(brand)}/released`;
+        const project = typeof (entry.project ?? entry.site) === 'string' && (entry.project ?? entry.site).trim()
+          ? (entry.project ?? entry.site).trim()
+          : null;
+        const paletteId = typeof manifest.id === 'string' && manifest.id.trim() ? manifest.id.trim() : null;
         const res = await fetchImpl(url, {
-          headers: { authorization: `Bearer ${held.token}`, accept: 'application/json' },
+          headers: {
+            authorization: `Bearer ${held.token}`,
+            accept: 'application/json',
+            ...(project ? { 'x-mosetta-project': project } : {}),
+            ...(paletteId ? { 'x-mosetta-palette-id': paletteId } : {}),
+          },
           signal: AbortSignal.timeout(10_000),
         });
         if (res.ok) {
           const body = await res.json();
           if (body && typeof body === 'object' && Array.isArray(body.released)) {
             const ids = new Set(body.released.filter((id) => typeof id === 'string'));
-            return { ids, source: `${apiOrigin}/v1/palettes/${brand}/released` };
+            return {
+              ids,
+              source: `${apiOrigin}/v1/palettes/${brand}/released`,
+              ...(typeof body.nextVersion === 'string' ? { nextVersion: body.nextVersion } : {}),
+              ...(typeof body.paletteId === 'string' ? { paletteId: body.paletteId } : {}),
+            };
           }
           lastReason = `${url} returned unexpected JSON`;
         } else {
@@ -165,19 +179,65 @@ export async function resolveAutoReleased(root, {
   return null;
 }
 
+const SEMVER_RE = /^\d+\.\d+\.\d+$/;
+
+/**
+ * Wraps `fileSystem` so reads of `<root>/package.json` see `versionOverride` in memory without
+ * touching `package.json` on disk (used by `mosetta build --version` and `mosetta push --draft`).
+ */
+export function withPackageVersionOverride(fileSystem, root, versionOverride) {
+  if (!versionOverride) return fileSystem;
+  if (!SEMVER_RE.test(versionOverride)) {
+    throw new Error(`build: invalid --version "${versionOverride}" — expected X.Y.Z`);
+  }
+  const targetPkg = path.resolve(root, 'package.json');
+  const targetReal = (() => {
+    try { return fs.realpathSync(targetPkg); } catch { return targetPkg; }
+  })();
+  const matches = (filePath) => {
+    const resolved = path.resolve(filePath);
+    if (resolved === targetPkg || resolved === targetReal) return true;
+    try { return fs.realpathSync(resolved) === targetReal; } catch { return false; }
+  };
+  return new Proxy(fileSystem, {
+    get(target, prop, receiver) {
+      if (prop === 'readFile') {
+        return (filePath, encoding) => {
+          const raw = target.readFile(filePath, encoding);
+          if (!matches(filePath)) return raw;
+          const text = typeof raw === 'string' ? raw : new TextDecoder().decode(raw);
+          const parsed = JSON.parse(text);
+          const updated = `${JSON.stringify({ ...parsed, version: versionOverride }, null, 2)}\n`;
+          return typeof raw === 'string' ? updated : new TextEncoder().encode(updated);
+        };
+      }
+      if (prop === 'readJson') {
+        return (filePath) => {
+          const parsed = target.readJson(filePath);
+          if (!matches(filePath) || !parsed || typeof parsed !== 'object') return parsed;
+          return { ...parsed, version: versionOverride };
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
 /** `released` — the ids already where the build goes (releasedIdsOf): not built again */
-export async function staticBuild(root, { outDir, log = sectionLog('cli'), quiet = false, fileSystem, engine, frameworkDir, released = null }) {
+export async function staticBuild(root, { outDir, log = sectionLog('cli'), quiet = false, fileSystem, engine, frameworkDir, released = null, versionOverride = null }) {
   // quiet (tests): summaries stay silent, build errors are still thrown as exceptions
   const out = quiet ? silentLog : log;
   const dist = outDir || path.join(root, 'dist');
+  const buildFs = withPackageVersionOverride(fileSystem, root, versionOverride);
   const buildConfig = await loadBuildConfig(root);
   // the package catalog is fresh per build iteration; the prod closure sees dependencies only:
   // importing a devDep fails with a "move it to dependencies" explanation
   const resolver = new PackagesResolver({
-    fileSystem,
-    catalog: { ...scanCatalog({ fileSystem, root, frameworkDir, includeDev: false }), framework: frameworkResolutions() },
+    fileSystem: buildFs,
+    catalog: { ...scanCatalog({ fileSystem: buildFs, root, frameworkDir, includeDev: false }), framework: frameworkResolutions() },
   });
-  const state = await build(root, { mode: 'production', log: out, fileSystem, resolver, engine, frameworkDir, buildConfig, evaluate: evaluateModule, released });
+  const state = await build(root, { mode: 'production', log: out, fileSystem: buildFs, resolver, engine, frameworkDir, buildConfig, evaluate: evaluateModule, released });
   const report = renderBuildReport(state.report);
   if (report && !quiet) sectionLog('assets')(report);
 

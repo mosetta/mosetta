@@ -1,14 +1,23 @@
 import { formatTileReference, RELEASE_VERSION_RE, validateBrandName } from './validation';
+import { scaffoldCi } from './ci';
+import type { TCiProvider } from './ci';
 
 export type TProjectTemplate = 'starter' | 'blank' | 'blog';
 
 export const PROJECT_TEMPLATES: readonly TProjectTemplate[] = ['starter', 'blank', 'blog'];
 
+/** Generates a fresh stable palette GUID (`pal_<hex>`). */
+export function generatePaletteId(unique: string = crypto.randomUUID()): string {
+  return `pal_${unique.replace(/-/g, '')}`;
+}
+
 export interface IScaffoldProjectOptions {
   readonly name: string;
   readonly brand?: string;
+  readonly paletteId?: string;
   readonly template?: TProjectTemplate;
   readonly version?: string;
+  readonly ci?: TCiProvider | 'none';
 }
 
 const SHARED_SINGLETONS = {
@@ -114,8 +123,9 @@ function renderTsconfigJson(): string {
   }, null, 2)}\n`;
 }
 
-function renderMosettaJson(brand: string): string {
+function renderMosettaJson(brand: string, paletteId: string): string {
   return `${JSON.stringify({
+    id: paletteId,
     type: 'library',
     brand,
     devLibraries: ['@mosetta/editor'],
@@ -1100,10 +1110,11 @@ export function scaffoldProject(options: IScaffoldProjectOptions): Map<string, s
     throw new Error(`Invalid project version "${version}": must match X.Y.Z (e.g. "0.0.1").`);
   }
 
+  const paletteId = options.paletteId?.trim() || generatePaletteId();
   const files = new Map<string, string>();
   files.set('package.json', renderPackageJson(name, version));
   files.set('tsconfig.json', renderTsconfigJson());
-  files.set('mosetta.json', renderMosettaJson(brandCheck.brand));
+  files.set('mosetta.json', renderMosettaJson(brandCheck.brand, paletteId));
   files.set('config.json', renderConfigJson(brandCheck.brand));
   files.set('.gitignore', renderGitignore());
   files.set('README.md', renderReadmeMd(brandCheck.brand, template));
@@ -1118,6 +1129,13 @@ export function scaffoldProject(options: IScaffoldProjectOptions): Map<string, s
     addBlankTemplate(files, brandCheck.brand, version);
   } else {
     addBlogTemplate(files, brandCheck.brand, version);
+  }
+
+  if (options.ci && options.ci !== 'none') {
+    const ci = scaffoldCi({ provider: options.ci });
+    for (const [rel, content] of ci.files) {
+      files.set(rel, content);
+    }
   }
 
   return files;

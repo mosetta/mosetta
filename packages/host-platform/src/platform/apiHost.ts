@@ -5,6 +5,7 @@ import { parseStoreConnectors, StoreConnectors } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import { BLOCK_GIVEN_HEADER, DRAFT_ACCESS_HEADER, IDENTITY_HEADER, PUBLISH_TARGET_HEADER, SERVICE_CALL_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
 import { writeTar } from '@mosetta/tar';
+import { PALETTE_ID_RE, paletteBrandIssue } from '@mosetta/tenancy';
 import type { IProjectRecord, IProjectRegistry } from '@mosetta/tenancy';
 import type { TCodeIoOperation } from '../authorities/codeIo';
 import {
@@ -25,11 +26,18 @@ import { ProjectPermissionsUnavailable } from '../permissions/projectPermissions
 import { apiCallerJson, apiIdentityFailure } from './apiAccess';
 import type { IApiIdentity } from './apiAccess';
 
+/** Header naming the target project (namespace or subdomain) when publishing a multi-brand palette. */
+export const PROJECT_HEADER = 'x-mosetta-project';
+/** Header carrying the palette's local GUID (`id` from `mosetta.json`) for verification and resync. */
+export const PALETTE_ID_HEADER = 'x-mosetta-palette-id';
+
 /** a store pair the API may publish into, and who may make it publish there */
 export interface IPublishTarget {
   readonly name: string;
   /** the brand of the tile palette this target is; absent — one of the platform's own */
   readonly palette?: string;
+  /** the owning project's namespace when the palette's brand differs from it (or explicitly named) */
+  readonly project?: string;
   /** public-code and private-code, write keys included — granted to the API's actions by name `<target>:<store>` */
   readonly providers: readonly IStoreConnector[];
   /** a build from a tree with uncommitted changes is refused */
@@ -105,9 +113,9 @@ export function parsePaletteTemplate(raw: string | undefined): readonly unknown[
 }
 
 /** A palette store pair. Authority belongs to the selected pass and actual project. */
-export function paletteTarget(template: readonly unknown[], brand: string): IPublishTarget {
+export function paletteTarget(template: readonly unknown[], brand: string, project?: string): IPublishTarget {
   const name = paletteTargetName(brand);
-  return { name, palette: brand, providers: storePair(name, parseStoreConnectors(withBrand(template, brand))), requireClean: false };
+  return { name, palette: brand, ...(project ? { project } : {}), providers: storePair(name, parseStoreConnectors(withBrand(template, brand))), requireClean: false };
 }
 
 /**
@@ -174,6 +182,11 @@ export class ApiModules {
   }
 }
 
+export type TEnsurePaletteOutcome
+  = | boolean
+  | { readonly ok: true; readonly paletteId?: string; readonly synced?: boolean }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
 /** what serving the API needs — the runner as a plain fetch, so the routing stands on its own */
 export interface IApiHost {
   readonly identity: IApiIdentity;
@@ -186,23 +199,23 @@ export interface IApiHost {
   captureTarget(target: IPublishTarget, permission: 'code.edit' | 'code.release'): Promise<void>;
   /** `grants` — the stores this request's action alone is granted (a palette's); absent — the host's own */
   run(request: Request, code?: { readonly target: IPublishTarget; readonly action: 'plan' | 'push' | 'draft' | 'drafts' }): Promise<Response>;
-  /** the tile palette `brand` as a target, or null where no project has that namespace; absent — no palettes here */
-  paletteTarget?: ((brand: string) => Promise<IPublishTarget | null>) | null;
+  /** the tile palette `brand` as a target, or null where no project owns or may claim it; absent — no palettes here */
+  paletteTarget?: ((brand: string, project?: string) => Promise<IPublishTarget | null>) | null;
   /** the palette made and attached to its project's site — before a release goes into it */
-  ensurePalette?: ((brand: string, permission: 'code.edit' | 'code.release') => Promise<boolean>) | null;
+  ensurePalette?: ((brand: string, permission: 'code.edit' | 'code.release', options?: { readonly project?: string; readonly paletteId?: string }) => Promise<TEnsurePaletteOutcome>) | null;
   /** where a palette's sources are kept (its private code store); absent — no sources here */
   sourcesOf?: ((target: IPublishTarget, operation: TCodeIoOperation) => Promise<ISourceStore & { finish(): Promise<void>; abandon(): Promise<void> }>) | null;
   /** the files a new palette of `brand` starts with; null — none can be made now */
   templateOf?: ((brand: string) => Promise<Record<string, string> | null>) | null;
   /** a build in the named build container; absent — nothing is built here */
-  build?: ((name: string, request: Request, permission: 'code.edit' | 'code.release') => Promise<Response>) | null;
+  build?: ((name: string, request: Request, permission: 'code.edit' | 'code.release', project?: string) => Promise<Response>) | null;
   /** the ids the target's catalog already holds — what a build into it need not build again */
   releasedOf?: ((target: IPublishTarget) => Promise<readonly string[]>) | null;
   /**
    * A link to the palette's site with draft blocks — the rules `override` and the key
    * the site signs for them, asked of the site as `request`'s caller; null — none could be made
    */
-  lookLink?: ((brand: string, override: string, request: Request) => Promise<string | null>) | null;
+  lookLink?: ((brand: string, override: string, request: Request, project?: string) => Promise<string | null>) | null;
   /** Optional cache/registry/fetch overrides for browser forge npm proxy, framework bundle, and lock resolver. */
   readonly forge?: IForgeProxyOptions | null;
 }
@@ -240,12 +253,29 @@ async function inward(request: Request, fullId: string, action: string, _identit
     { projectId: caller.current.projectId, scopeIds: caller.current.scopeIds });
 }
 
-/** A palette's namespace and registration must agree on the same active project. */
-export async function apiPaletteProject(registry: IProjectRegistry, brand: string): Promise<IProjectRecord | null> {
-  const named = await registry.byNamespace(brand);
+/** Resolves the active project owning `brand` (or authorized to claim a new multi-brand palette). */
+export async function apiPaletteProject(registry: IProjectRegistry, brand: string, projectHint?: string): Promise<IProjectRecord | null> {
   const palette = await registry.palette(brand);
+  if (palette) {
+    if (palette.brand !== brand) return null;
+    const named = await registry.byNamespace(brand);
+    if (named && named.id !== palette.projectId) return null;
+    const owner = await registry.byId(palette.projectId);
+    if (!owner || owner.status !== 'active' || owner.ready !== true) return null;
+    if (projectHint && owner.namespace !== projectHint && owner.subdomain !== projectHint) return null;
+    return owner;
+  }
+  if (projectHint && projectHint !== brand) {
+    if (paletteBrandIssue(brand)) return null;
+    const claimedNs = await registry.byNamespace(brand);
+    if (claimedNs && claimedNs.namespace !== projectHint && claimedNs.subdomain !== projectHint) return null;
+    const hinted = (await registry.byNamespace(projectHint)) ?? (await registry.bySubdomain(projectHint));
+    if (!hinted || hinted.status !== 'active' || hinted.ready !== true) return null;
+    const actual = await registry.byId(hinted.id);
+    return actual && actual.status === 'active' && actual.ready === true ? actual : null;
+  }
+  const named = await registry.byNamespace(brand);
   if (!named || named.status !== 'active' || named.ready !== true || named.namespace !== brand) return null;
-  if (palette && (palette.brand !== brand || palette.projectId !== named.id)) return null;
   const actual = await registry.byId(named.id);
   return actual && actual.status === 'active' && actual.ready === true && actual.namespace === brand ? actual : null;
 }
@@ -272,16 +302,40 @@ function operatorPermissionOf(host: IApiHost): string {
 async function intoTarget(host: IApiHost, target: IPublishTarget, operation: 'code.edit' | 'code.release'): Promise<ICallerOf> {
   if (!target.palette) return checked(host, await operatorProject(host), [operatorPermissionOf(host), operation]);
   if (target.name !== paletteTargetName(target.palette) || !host.registry) throw new IdentityError('FORBIDDEN');
-  const project = await apiPaletteProject(host.registry, target.palette);
+  const project = await apiPaletteProject(host.registry, target.palette, target.project);
   if (!project) throw new IdentityError('FORBIDDEN');
   return checked(host, project, [operation]);
 }
 
 /** the target an address names — a palette's asked of the registry — or null */
-async function targetNamed(host: IApiHost, name: string): Promise<IPublishTarget | null> {
+async function targetNamed(host: IApiHost, name: string, project?: string): Promise<IPublishTarget | null> {
   const target = !name.startsWith(`${PALETTES_KEY}/`) ? host.targets.get(name) ?? null
-    : host.paletteTarget ? await host.paletteTarget(name.slice(PALETTES_KEY.length + 1)) : null;
+    : host.paletteTarget ? await host.paletteTarget(name.slice(PALETTES_KEY.length + 1), project) : null;
   return target?.name === name ? target : null;
+}
+
+async function missingTargetFailure(host: IApiHost, targetName: string, requestedProject: string | undefined): Promise<Response> {
+  if (!targetName.startsWith(`${PALETTES_KEY}/`) || !host.registry) {
+    return fail(404, 'NO_SUCH_TARGET', `nothing is published as "${targetName}" here`);
+  }
+  const brand = targetName.slice(PALETTES_KEY.length + 1);
+  const existing = await host.registry.palette(brand);
+  if (existing) return fail(409, 'BRAND_TAKEN', `brand "${brand}" already belongs to another project`);
+  if (requestedProject && requestedProject !== brand) {
+    const issue = paletteBrandIssue(brand);
+    if (issue) return fail(400, 'INVALID_BRAND', `brand "${brand}": ${issue}`);
+    const claimedNs = await host.registry.byNamespace(brand);
+    if (claimedNs && claimedNs.namespace !== requestedProject && claimedNs.subdomain !== requestedProject) {
+      return fail(409, 'BRAND_TAKEN', `brand "${brand}" is already reserved by another project`);
+    }
+  }
+  return fail(404, 'NO_SUCH_TARGET', `nothing is published as "${targetName}" here`);
+}
+
+function normalizeEnsureOutcome(outcome: TEnsurePaletteOutcome | undefined, brand: string): { readonly ok: true; readonly paletteId?: string; readonly synced?: boolean } | { readonly ok: false; readonly code: string; readonly message: string } {
+  if (outcome === undefined || outcome === true) return { ok: true };
+  if (outcome === false) return { ok: false, code: 'NO_SUCH_PALETTE', message: `the palette ${brand} could not be made` };
+  return outcome;
 }
 
 interface ICallerOf {
@@ -393,7 +447,8 @@ async function releaseSources(request: Request, host: IApiHost, target: IPublish
     await settlement.finish();
     snapshot = written.snapshot.n;
   }
-  if (!(await host.ensurePalette?.(brand, 'code.release'))) return fail(409, 'NO_SUCH_PALETTE', `the palette ${brand} could not be made`);
+  const ensured = normalizeEnsureOutcome(await host.ensurePalette?.(brand, 'code.release', { project: target.project }), brand);
+  if (!ensured.ok) return fail(409, ensured.code, ensured.message);
   const push = new Request(new URL(`/v1/code/${target.name}/push`, request.url), {
     method: 'POST',
     headers: { 'content-type': 'application/x-tar' },
@@ -401,15 +456,24 @@ async function releaseSources(request: Request, host: IApiHost, target: IPublish
   });
   const pushed = await host.run(await inward(push, fullId, 'push', caller.user, target, caller.tokenId, caller.resolved), { target, action: 'push' });
   const outcome = await pushed.json().catch(() => null) as Record<string, unknown> | null;
-  return json(pushed.status, { ...(outcome ?? { ok: false }), version, snapshot, build: { ms: report.ms ?? null, times: report.times ?? {}, output: report.output ?? '' } });
+  return json(pushed.status, { ...(outcome ?? { ok: false }), ...(ensured.paletteId ? { paletteId: ensured.paletteId } : {}), version, snapshot, build: { ms: report.ms ?? null, times: report.times ?? {}, output: report.output ?? '' } });
 }
 
 /** a draft's answer with the link to look at the site with every block of it — a link of its own key */
-async function withLook(answer: Response, host: IApiHost, brand: string, request: Request): Promise<Response> {
-  const body = await answer.json().catch(() => null) as { draft?: { n?: unknown } } & Record<string, unknown> | null;
-  const n = body?.draft?.n;
-  const look = typeof n === 'number' && host.lookLink ? await host.lookLink(brand, `${brand}:${n}`, request).catch(() => null) : null;
-  return json(answer.status, { ...(body ?? {}), ...(look ? { look } : {}) });
+async function withLook(
+  answer: Response,
+  host: IApiHost,
+  brand: string,
+  request: Request,
+  extra: Record<string, unknown> = {},
+  project?: string,
+): Promise<Response> {
+  const body = await answer.json().catch(() => null) as { draft?: { id?: unknown } } & Record<string, unknown> | null;
+  const draftId = body?.draft?.id;
+  const look = typeof draftId === 'string' && draftId && host.lookLink
+    ? await host.lookLink(brand, `${brand}:${draftId}`, request, project).catch(() => null)
+    : null;
+  return json(answer.status, { ...(body ?? {}), ...extra, ...(look ? { look } : {}) });
 }
 
 /**
@@ -435,19 +499,32 @@ async function draftSources(request: Request, host: IApiHost, target: IPublishTa
     method: 'POST',
     headers: { 'content-type': 'application/x-tar' },
     body: forgeRequestOf(built, released),
-  }), 'code.edit');
+  }), 'code.edit', target.project);
   if (!answer.ok) return answer;
   const { report, files: artifacts } = forgeAnswerOf(new Uint8Array(await answer.arrayBuffer()));
   if (!report.ok) return stopped(report);
   caller = await intoTarget(host, target, 'code.edit');
-  if (!(await host.ensurePalette?.(brand, 'code.edit'))) return fail(409, 'NO_SUCH_PALETTE', `the palette ${brand} could not be made`);
+  const ensured = normalizeEnsureOutcome(await host.ensurePalette?.(brand, 'code.edit', { project: target.project }), brand);
+  if (!ensured.ok) return fail(409, ensured.code, ensured.message);
+  const defaultChannel = `agent-${caller.user.login.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'user'}`;
+  const channel = typeof asked.channel === 'string' && asked.channel.trim() ? asked.channel.trim() : defaultChannel;
+  const source = typeof asked.source === 'string' && asked.source.trim() ? asked.source.trim() : 'agent';
   const draft = new Request(new URL(`/v1/code/${target.name}/draft`, request.url), {
     method: 'POST',
     headers: { 'content-type': 'application/x-tar' },
-    body: await pushBodyOf(artifacts, { snapshot: head.snapshot.n, built: 'platform', dirty: false, ...(typeof asked.note === 'string' && asked.note ? { note: asked.note } : {}) }),
+    body: await pushBodyOf(artifacts, {
+      snapshot: head.snapshot.n,
+      built: 'platform',
+      dirty: false,
+      channel,
+      source,
+      actor: caller.user.login,
+      ...(typeof asked.title === 'string' && asked.title.trim() ? { title: asked.title.trim() } : {}),
+      ...(typeof asked.note === 'string' && asked.note ? { note: asked.note } : {}),
+    }),
   });
   const made = await host.run(await inward(draft, fullId, 'draft', caller.user, target, caller.tokenId, caller.resolved), { target, action: 'draft' });
-  const outcome = await (made.ok ? await withLook(made, host, brand, request) : made).json().catch(() => null) as Record<string, unknown> | null;
+  const outcome = await (made.ok ? await withLook(made, host, brand, request, ensured.paletteId ? { paletteId: ensured.paletteId } : {}, target.project) : made).json().catch(() => null) as Record<string, unknown> | null;
   return json(made.status, { ...(outcome ?? { ok: false }), version, snapshot: head.snapshot.n, build: { ms: report.ms ?? null, times: report.times ?? {}, output: report.output ?? '' } });
 }
 
@@ -532,9 +609,15 @@ async function serveAvailableApi(request: Request, host: IApiHost, _now: Date): 
   if (code) await codePublishPhase('VERIFY_PERSON', () => host.identity.person());
   else await host.identity.person();
 
+  const requestedProject = (request.headers.get(PROJECT_HEADER) ?? '').trim() || undefined;
+  const requestedPaletteId = (request.headers.get(PALETTE_ID_HEADER) ?? '').trim() || undefined;
+  if (requestedPaletteId && !PALETTE_ID_RE.test(requestedPaletteId)) {
+    return fail(400, 'INVALID_PALETTE_ID', `invalid palette id "${requestedPaletteId}"`);
+  }
+
   if (sources) {
     const [, brand, what] = sources;
-    const target = host.paletteTarget ? await host.paletteTarget(brand) : null;
+    const target = host.paletteTarget ? await host.paletteTarget(brand, requestedProject) : null;
     if (!target) return fail(404, 'NO_SUCH_TARGET', `no project's palette is called ${brand} here`);
     if (target.palette !== brand || target.name !== paletteTargetName(brand)) throw new IdentityError('FORBIDDEN');
     const identity = await intoTarget(host, target, what === 'release' ? 'code.release' : 'code.edit');
@@ -549,7 +632,11 @@ async function serveAvailableApi(request: Request, host: IApiHost, _now: Date): 
           currentVersion = versionOf(files['package.json']) ?? currentVersion;
         }
       }
-      return json(200, releasedMetadataOf(brand, released, nextVersion(brand, released, currentVersion)));
+      const existingPalette = host.registry ? await host.registry.palette(brand) : null;
+      return json(200, {
+        ...releasedMetadataOf(brand, released, nextVersion(brand, released, currentVersion)),
+        ...(existingPalette ? { paletteId: existingPalette.id } : {}),
+      });
     }
     if (!host.sourcesOf) return fail(501, 'NO_SOURCES_HERE', 'this API keeps no palette sources');
     const storeOp = what === 'release'
@@ -566,26 +653,56 @@ async function serveAvailableApi(request: Request, host: IApiHost, _now: Date): 
 
   if (code) {
     const [, targetName, action] = code;
-    const target = await codePublishPhase('RESOLVE_TARGET', () => targetNamed(host, targetName));
-    if (!target) return fail(404, 'NO_SUCH_TARGET', `nothing is published as "${targetName}" here`);
+    const target = await codePublishPhase('RESOLVE_TARGET', () => targetNamed(host, targetName, requestedProject));
+    if (!target) return missingTargetFailure(host, targetName, requestedProject);
     if (!['plan', 'push', 'draft', 'drafts'].includes(action)) return fail(404, 'NO_SUCH_ACTION', 'no such code action');
     const permission = action === 'push' || action === 'plan' ? 'code.release' : 'code.edit';
     const identity = await codePublishPhase('AUTHORIZE_TARGET', () => intoTarget(host, target, permission));
+    if (target.palette && requestedPaletteId && host.registry) {
+      const byId = await host.registry.paletteById(requestedPaletteId);
+      if (byId && byId.brand !== target.palette) {
+        return fail(409, 'PALETTE_ID_CONFLICT', `palette id "${requestedPaletteId}" already belongs to palette "${byId.brand}" — generate a new id in mosetta.json`);
+      }
+    }
     await codePublishPhase('CAPTURE_TARGET', () => host.captureTarget(target, permission));
     const fullId = await host.fullIdOf('code');
     if (!fullId) return fail(503, 'API_NOT_DEPLOYED', 'the API\'s code is not deployed here yet');
     // a palette is made on its first release (or draft): its site takes tiles from it from then on
-    if (target.palette && (action === 'push' || action === 'draft') && !(await codePublishPhase('ENSURE_PALETTE', async () => host.ensurePalette?.(target.palette!, permission)))) {
-      return fail(409, 'NO_SUCH_PALETTE', `the palette ${target.palette} could not be made`);
+    let ensuredPalette: { readonly paletteId?: string; readonly synced?: boolean } = {};
+    if (target.palette && (action === 'push' || action === 'draft')) {
+      const ensured = normalizeEnsureOutcome(
+        await codePublishPhase('ENSURE_PALETTE', async () => host.ensurePalette?.(target.palette!, permission, {
+          project: target.project ?? requestedProject,
+          paletteId: requestedPaletteId,
+        })),
+        target.palette,
+      );
+      if (!ensured.ok) return fail(409, ensured.code, ensured.message);
+      ensuredPalette = { ...(ensured.paletteId ? { paletteId: ensured.paletteId } : {}), ...(ensured.synced ? { synced: true } : {}) };
+    } else if (target.palette && host.registry) {
+      const existing = await host.registry.palette(target.palette);
+      if (existing) {
+        ensuredPalette = { paletteId: existing.id, ...(requestedPaletteId && existing.id !== requestedPaletteId ? { synced: true } : {}) };
+      }
     }
     const answered = await host.run(await inward(request, fullId, action, identity.user, target, identity.tokenId, identity.resolved), { target, action: action as 'plan' | 'push' | 'draft' | 'drafts' });
-    if (action !== 'draft' || !target.palette || !answered.ok) return answered;
-    return withLook(answered, host, target.palette, request);
+    const paletteExtra: Record<string, unknown> = {
+      ...(ensuredPalette.paletteId ? { paletteId: ensuredPalette.paletteId } : {}),
+      ...(ensuredPalette.synced ? { paletteIdSynced: true } : {}),
+    };
+    if (action === 'draft' && target.palette && answered.ok) {
+      return withLook(answered, host, target.palette, request, paletteExtra, target.project ?? requestedProject);
+    }
+    if (answered.ok && Object.keys(paletteExtra).length) {
+      const body = await answered.json().catch(() => null) as Record<string, unknown> | null;
+      if (body && typeof body === 'object') return json(answered.status, { ...body, ...paletteExtra });
+    }
+    return answered;
   }
 
   if (builds) {
     const [, targetName] = builds;
-    const target = await targetNamed(host, targetName);
+    const target = await targetNamed(host, targetName, requestedProject);
     if (!target) return fail(404, 'NO_SUCH_TARGET', `nothing is published as "${targetName}" here`);
     await intoTarget(host, target, 'code.edit');
     await host.captureTarget(target, 'code.edit');
@@ -601,7 +718,7 @@ async function serveAvailableApi(request: Request, host: IApiHost, _now: Date): 
       method: 'POST',
       headers: { 'content-type': 'application/x-tar' },
       body,
-    }), 'code.edit');
+    }), 'code.edit', target.project ?? requestedProject);
   }
 
   // Operator authority belongs to the configured cabinet project, not a role-name expansion.

@@ -231,10 +231,10 @@ function Distributions() {
   }
   // the distribution opened — at the version the address names, or its latest
   const card = opened.distribution ? distributions.find((d) => d.namespace === opened.distribution) : undefined;
-  // a draft picked in the version menu (`?version=draft-4`): the palette's latest beside it
-  const draftN = opened.version?.startsWith(DRAFT_VERSION_PREFIX) ? Number(opened.version.slice(DRAFT_VERSION_PREFIX.length)) : null;
-  const draft = card && draftN !== null ? draftsOf(card.namespace).find((d) => d.n === draftN) ?? null : null;
-  const shown = card && opened.version && draftN === null ? versions.distribution(card.namespace, opened.version) ?? card : card;
+  // a draft picked in the version menu (`?version=draft-pr-42-v2`): the palette's latest beside it
+  const draftId = opened.version?.startsWith(DRAFT_VERSION_PREFIX) ? opened.version.slice(DRAFT_VERSION_PREFIX.length) : null;
+  const draft = card && draftId ? draftsOf(card.namespace).find((d) => d.id === draftId) ?? null : null;
+  const shown = card && opened.version && !draftId ? versions.distribution(card.namespace, opened.version) ?? card : card;
   // the latest is the address without a version
   const atVersion = (version: string) => (card && compareVersions(version, card.version) !== 0 ? version : null);
   const block = shown && opened.block ? blocksOf(components, shown).find((c) => c.reference.name === opened.block) : undefined;
@@ -275,13 +275,13 @@ function Distributions() {
                   <select className="distributions__version"
                           data-test-id="distribution-version"
                           aria-label={`The version of ${shown.title} to show`}
-                          value={draft ? `${DRAFT_VERSION_PREFIX}${draft.n}` : shown.version}
+                          value={draft ? `${DRAFT_VERSION_PREFIX}${draft.id}` : shown.version}
                           onChange={(e) => open({ distribution: shown.namespace, version: e.target.value.startsWith(DRAFT_VERSION_PREFIX) ? e.target.value : atVersion(e.target.value), block: null })}>
                     {drafts.length ? (
                       <optgroup label="Drafts — not released">
                         {drafts.map((d) => (
-                          <option key={d.n}
-                                  value={`${DRAFT_VERSION_PREFIX}${d.n}`}>
+                          <option key={d.id}
+                                  value={`${DRAFT_VERSION_PREFIX}${d.id}`}>
                             {draftLabel(d)}
                           </option>
                         ))}

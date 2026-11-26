@@ -107,7 +107,9 @@ describe('create-mosetta', () => {
     expect(pkg.scripts.dev).toBe('mosetta dev');
 
     const mosettaJson = JSON.parse(fs.readFileSync(mosettaJsonPath, 'utf8'));
+    expect(mosettaJson.id).toMatch(/^pal_[0-9a-f]{32}$/);
     expect(mosettaJson).toEqual({
+      id: mosettaJson.id,
       type: 'library',
       brand: 'demo-app',
       devLibraries: ['@mosetta/editor'],

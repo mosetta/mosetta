@@ -71,9 +71,9 @@ async function resolveConnection(root, { site, target = 'default', cabinet, api,
   const where = publishTargetOf(root, target, { cabinet, defaultToCloud: true });
   const resolvedCabinet = installationOf(cabinet ?? where.cabinet);
   const resolvedApi = (api ?? where.api ?? apiOfCabinet(resolvedCabinet)).replace(/\/+$/, '');
-  const resolvedSite = site ?? where.site ?? null;
+  const resolvedSite = site ?? where.project ?? where.site ?? null;
   if (!resolvedSite) {
-    throw new Error(`content: no site specified — pass --site <name> or run mosetta login to link publish.${target}.site in mosetta.json`);
+    throw new Error(`content: no project specified — pass --site <name> or run mosetta login to link publish.${target}.project in mosetta.json`);
   }
   let bearer = token ?? null;
   if (!bearer) {

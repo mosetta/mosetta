@@ -183,9 +183,10 @@ export async function runDoctor(root, {
     ? manifest.publish[target]
     : null;
   if (entry) {
+    const linkedProject = entry.project ?? entry.site;
     const details = [
       entry.cabinet ? `cabinet: ${entry.cabinet}` : null,
-      entry.site ? `site: ${entry.site}` : null,
+      linkedProject ? `project: ${linkedProject}` : null,
       entry.target ? `target: ${entry.target}` : null,
     ].filter(Boolean).join(', ');
     checks.push({ id: 'publish', status: 'pass', message: `publish.${target} configured (${details || 'present'})` });

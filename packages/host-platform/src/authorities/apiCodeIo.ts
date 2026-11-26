@@ -1,10 +1,11 @@
 import { IdentityError, IdentitySecrets } from '@mosetta/identity';
 import type { IIdentityRequestCaller } from '@mosetta/identity';
-import { SqlProjectIo, SqlRegistry, ensureProjectPalette } from '@mosetta/tenancy';
+import { PaletteEnsureConflictError, SqlProjectIo, SqlRegistry, ensureProjectPalette } from '@mosetta/tenancy';
 import type { IProjectIoOperation, IProjectIoTarget } from '@mosetta/tenancy';
 import type { ICallerFetch } from '@mosetta/server-action/core';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { IApiIdentity } from '../platform/apiAccess';
+import { apiPaletteProject } from '../platform/apiHost';
 import type { IPublishTarget } from '../platform/apiHost';
 import { codeIoPermission, codeProviderGeneration, mutableCodeIo } from './codeIo';
 import type { TCodeIoOperation } from './codeIo';
@@ -29,8 +30,8 @@ export async function apiCodeIoPort(config: IApiCodeIoConfig, identity: IApiIden
   let caller: IIdentityRequestCaller | undefined;
   const port = await identity.bindInvocation(async (selected) => {
     const registry = new SqlRegistry(config.database);
-    const project = target.palette ? await registry.byNamespace(target.palette) : await registry.byId(config.cabinetProjectId);
-    if (!project || project.status !== 'active' || project.ready !== true || target.palette && (project.namespace !== target.palette || target.name !== 'palettes/' + target.palette)) throw new IdentityError('FORBIDDEN');
+    const project = target.palette ? await apiPaletteProject(registry, target.palette, target.project) : await registry.byId(config.cabinetProjectId);
+    if (!project || project.status !== 'active' || project.ready !== true || target.palette && target.name !== 'palettes/' + target.palette) throw new IdentityError('FORBIDDEN');
     const sourcePolicy = admission ? async () => {
       if (admission.slot !== 'platform') throw new IdentityError('FORBIDDEN');
       await config.sources.check(admission); return { slot: 'platform' as const, ...admission.seal };
@@ -70,21 +71,43 @@ export async function apiCodeIoPort(config: IApiCodeIoConfig, identity: IApiIden
   return { port, caller };
 }
 
+export type TApiEnsurePaletteResult
+  = | { readonly ok: true; readonly paletteId: string; readonly synced: boolean }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
 /** Record only the generation transition actually performed by the guarded SQL producer. */
-export async function apiEnsurePalette(config: IApiCodeIoConfig, identity: IApiIdentity, brand: string, permission: 'code.edit' | 'code.release'): Promise<boolean> {
+export async function apiEnsurePalette(
+  config: IApiCodeIoConfig,
+  identity: IApiIdentity,
+  brand: string,
+  permission: 'code.edit' | 'code.release',
+  options?: { readonly project?: string; readonly paletteId?: string },
+): Promise<TApiEnsurePaletteResult> {
+  let outcome: TApiEnsurePaletteResult = { ok: false, code: 'NO_SUCH_PALETTE', message: `the palette ${brand} could not be made` };
   const port = await identity.bindInvocation(async (selected) => {
-    const registry = new SqlRegistry(config.database), project = await registry.byNamespace(brand);
-    if (!project || project.status !== 'active' || project.ready !== true || project.namespace !== brand) throw new IdentityError('FORBIDDEN');
+    const registry = new SqlRegistry(config.database);
+    const project = await apiPaletteProject(registry, brand, options?.project);
+    if (!project || project.status !== 'active' || project.ready !== true) throw new IdentityError('FORBIDDEN');
     const runtime = await rootResourceRuntime(config, project.id, selected.credential);
     const authority = new FixedCredentialProjectAuthority(selected.credential, project.id, permission, config.verifier, runtime.current);
     const name = 'palettes/' + brand, captured = config.captures.get(name);
     if (captured && (captured.projectId !== project.id || captured.sourceKey !== runtime.source.sourceKey || captured.sourceGeneration !== runtime.source.sourceGeneration)) throw new IdentityError('FORBIDDEN');
-    const result = await ensureProjectPalette(config.database, () => authority.read(captured), project.id, brand, await IdentitySecrets.hash(selected.credential));
-    if (captured) {
-      if (result.previous !== captured.sourceGeneration || ![result.previous, result.previous + 1].includes(result.next)) throw new IdentityError('FORBIDDEN');
-      config.captures.set(name, Object.freeze({ ...captured, sourceGeneration: result.next }));
+    try {
+      const result = await ensureProjectPalette(config.database, () => authority.read(captured), project.id, brand, await IdentitySecrets.hash(selected.credential), Date.now, options?.paletteId);
+      if (captured) {
+        if (result.previous !== captured.sourceGeneration || ![result.previous, result.previous + 1].includes(result.next)) throw new IdentityError('FORBIDDEN');
+        config.captures.set(name, Object.freeze({ ...captured, sourceGeneration: result.next }));
+      }
+      outcome = { ok: true, paletteId: result.paletteId, synced: result.synced };
+    } catch (error) {
+      if (error instanceof PaletteEnsureConflictError) {
+        outcome = { ok: false, code: error.code, message: error.message };
+      } else {
+        throw error;
+      }
     }
     return { fetch: () => Promise.resolve(new Response(null, { status: 204 })) };
   });
-  if (!port) throw new IdentityError('INVALID_PASS'); return true;
+  if (!port) throw new IdentityError('INVALID_PASS');
+  return outcome;
 }

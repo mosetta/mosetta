@@ -174,7 +174,7 @@ describe('Item #3 — RFC 9728 sibling API discovery', () => {
       expect(written.publish.default).toEqual({
         cabinet,
         api,
-        site: 'new-vps-site',
+        project: 'new-vps-site',
         target: 'palettes/new-vps-site',
       });
     } finally {
@@ -312,12 +312,26 @@ describe('Item #5 — brand vs publish.<target>.target mismatch detection', () =
     const root = makeTempDir('mosetta-brand-mismatch-');
     fs.writeFileSync(path.join(root, 'mosetta.json'), JSON.stringify({ type: 'library', brand: 'my-local-brand' }));
 
+    // Multi-brand linking: linking a custom brand to project "other-site" targets palettes/my-local-brand cleanly
+    const linkedMulti = await linkPublishTarget({
+      root,
+      cabinet: DEFAULT_CLOUD_CABINET,
+      api: DEFAULT_CLOUD_API,
+      site: 'other-site',
+      log: () => undefined,
+    });
+    expect(linkedMulti.linked).toBe(true);
+    expect(linkedMulti.entry).toMatchObject({ project: 'other-site', target: 'palettes/my-local-brand' });
+
+    // Explicit forced mismatch (namespace !== brand): warns on link & site summary, and fails fast in push before network
     const logs: string[] = [];
     const linked = await linkPublishTarget({
       root,
       cabinet: DEFAULT_CLOUD_CABINET,
       api: DEFAULT_CLOUD_API,
       site: 'other-site',
+      namespace: 'other-site',
+      force: true,
       log: (line: string) => logs.push(line),
     });
     expect('brandMismatch' in linked ? linked.brandMismatch : undefined).toEqual({ brand: 'my-local-brand', palette: 'other-site' });

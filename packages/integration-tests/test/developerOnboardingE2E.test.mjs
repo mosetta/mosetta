@@ -505,25 +505,24 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
     expect(linked).toEqual({
       linked: true,
       target: 'default',
+      project: 'acme-prod',
       site: 'acme-prod',
+      paletteId: expect.stringMatching(/^pal_[0-9a-f]{32}$/),
       entry: {
         cabinet: DEFAULT_CLOUD_CABINET,
         api: DEFAULT_CLOUD_API,
-        site: 'acme-prod',
-        target: 'palettes/acme-prod',
-      },
-      brandMismatch: {
-        brand: 'acme-site',
-        palette: 'acme-prod',
+        project: 'acme-prod',
+        target: 'palettes/acme-site',
       },
     });
 
     const savedManifest = JSON.parse(fs.readFileSync(path.join(dir, 'mosetta.json'), 'utf8'));
+    expect(savedManifest.id).toBe(linked.paletteId);
     expect(savedManifest.publish.default).toEqual({
       cabinet: DEFAULT_CLOUD_CABINET,
       api: DEFAULT_CLOUD_API,
-      site: 'acme-prod',
-      target: 'palettes/acme-prod',
+      project: 'acme-prod',
+      target: 'palettes/acme-site',
     });
 
     // Already linked: does not overwrite unless --site is explicitly provided
@@ -905,7 +904,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
     expect(manifestAfterCreate.publish.default).toEqual({
       cabinet: DEFAULT_CLOUD_CABINET,
       api: DEFAULT_CLOUD_API,
-      site: 'my-first-site',
+      project: 'my-first-site',
       target: 'palettes/my-first-site',
     });
 
@@ -981,11 +980,12 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
     expect(interactive).toMatchObject({
       linked: true,
       target: 'default',
+      project: 'brand-site',
       site: 'brand-site',
       entry: {
         cabinet: DEFAULT_CLOUD_CABINET,
         api: DEFAULT_CLOUD_API,
-        site: 'brand-site',
+        project: 'brand-site',
         target: 'palettes/brand-site',
       },
       created: {
@@ -998,7 +998,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
     expect(zeroManifest.publish.default).toEqual({
       cabinet: DEFAULT_CLOUD_CABINET,
       api: DEFAULT_CLOUD_API,
-      site: 'brand-site',
+      project: 'brand-site',
       target: 'palettes/brand-site',
     });
   });

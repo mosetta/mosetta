@@ -390,7 +390,7 @@ export function siteSummaryLines(result) {
     const hostNote = host ? ` (${/^https?:\/\//.test(host) ? host : `https://${host}`})` : '';
     lines.push(`Created site "${result.site.subdomain}"${hostNote} on ${result.cabinet}`);
     if (result.linked?.linked) {
-      lines.push(`Linked publish.${result.linked.target} in mosetta.json -> site "${result.linked.site}", target "${result.linked.entry.target}"`);
+      lines.push(`Linked publish.${result.linked.target} in mosetta.json -> project "${result.linked.project ?? result.linked.site}", target "${result.linked.entry.target}"`);
     }
     if (result.linked?.brandMismatch) {
       lines.push(brandMismatchWarning(result.linked.brandMismatch));

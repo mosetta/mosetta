@@ -1,9 +1,8 @@
-// A tile palette's DRAFTS: builds that are no release, numbered, in a pool of the last ten. What is
-// pinned: a draft is written a folder down (`drafts/<n>/`, its catalogs last) and never into the
-// palette's own catalogs; numbers only grow, two at once take two; the eleventh takes the oldest's
-// place, its files gone; a draft at or below what is released is refused.
+// A tile palette's DRAFTS: named channel builds (`pr-42-v1/v2`, `agent-john-v1`) with metadata,
+// immutable folders per revision, automatic removal of the channel's previous revision and pool
+// tail on every publish.
 import { describe, expect, it } from 'vitest';
-import { addDraft, DraftRefused, draftsOf, POOL_SIZE } from '../../../apps/api/tiles/code/drafts';
+import { addDraft, DraftRefused, draftsOf, normalizeChannel } from '../../../apps/api/tiles/code/drafts';
 import type { IDraftStore } from '../../../apps/api/tiles/code/drafts';
 
 /** an object store as R2 answers: ETags, conditional writes, listings */
@@ -65,53 +64,146 @@ const buildAt = (version: string) => {
 const contentTypeOf = (key: string) => (key.endsWith('.json') ? 'application/json' : 'text/javascript');
 const options = { contentTypeOf, now: new Date('2026-10-31T10:00:00Z') };
 
-describe('a palette\'s drafts', () => {
-  it('a draft is written a folder down, its catalogs last — the palette\'s own catalogs untouched', async () => {
+describe('a palette\'s draft channels', () => {
+  it('writes a channel revision to drafts/<channel>-v1/, catalogs last, keeping main catalogs untouched', async () => {
     const pub = store({ 'modules.json': JSON.stringify(catalog('0.0.1')) });
     const priv = store();
-    const made = await addDraft({ public: pub.handle, private: priv.handle }, 'acme', buildAt('0.0.2'), { by: { login: 'octocat' }, provenance: { snapshot: 7 } }, options);
-    expect(made).toEqual({ draft: { n: 1, version: '0.0.2', at: '2026-10-31T10:00:00.000Z', by: { login: 'octocat' }, provenance: { snapshot: 7 }, blocks: ['card'] }, evicted: [] });
-    expect(pub.writes).toEqual(['drafts/1/modules/card/card.js', 'drafts/1/modules.json', 'drafts/pool.json']);
-    expect(JSON.parse(pub.objects.get('drafts/pool.json')!.body as string), 'what the workbench reads: no who, no from where').toEqual({ drafts: [{ n: 1, version: '0.0.2', at: '2026-10-31T10:00:00.000Z', blocks: ['card'] }] });
-    expect(pub.objects.get('drafts/1/modules.json')?.meta).toMatchObject({ contentType: 'application/json', cacheControl: expect.stringContaining('immutable') as string });
+    const made = await addDraft(
+      { public: pub.handle, private: priv.handle },
+      'acme',
+      buildAt('0.0.2'),
+      {
+        by: { login: 'octocat' },
+        provenance: {
+          channel: 'pr-42',
+          source: 'github-pr',
+          title: 'Fix hero spacing',
+          url: 'https://github.com/acme/web/pull/42',
+          branch: 'feat/hero',
+          actor: 'octocat',
+        },
+      },
+      options,
+    );
+    expect(made).toEqual({
+      draft: {
+        id: 'pr-42-v1',
+        channel: 'pr-42',
+        revision: 1,
+        version: '0.0.2',
+        at: '2026-10-31T10:00:00.000Z',
+        by: { login: 'octocat' },
+        source: 'github-pr',
+        title: 'Fix hero spacing',
+        url: 'https://github.com/acme/web/pull/42',
+        branch: 'feat/hero',
+        actor: 'octocat',
+        provenance: {
+          channel: 'pr-42',
+          source: 'github-pr',
+          title: 'Fix hero spacing',
+          url: 'https://github.com/acme/web/pull/42',
+          branch: 'feat/hero',
+          actor: 'octocat',
+        },
+        blocks: ['card'],
+      },
+      evicted: [],
+    });
+    expect(pub.writes).toEqual(['drafts/pr-42-v1/modules/card/card.js', 'drafts/pr-42-v1/modules.json', 'drafts/pool.json']);
+    expect(JSON.parse(pub.objects.get('drafts/pool.json')!.body as string)).toEqual({
+      drafts: [{
+        id: 'pr-42-v1',
+        channel: 'pr-42',
+        revision: 1,
+        version: '0.0.2',
+        at: '2026-10-31T10:00:00.000Z',
+        source: 'github-pr',
+        title: 'Fix hero spacing',
+        url: 'https://github.com/acme/web/pull/42',
+        branch: 'feat/hero',
+        actor: 'octocat',
+        blocks: ['card'],
+      }],
+    });
+    expect(pub.objects.get('drafts/pr-42-v1/modules.json')?.meta).toMatchObject({ contentType: 'application/json', cacheControl: expect.stringContaining('immutable') as string });
     expect(JSON.parse(pub.objects.get('modules.json')!.body as string)).toEqual(catalog('0.0.1'));
-    expect(priv.writes).toEqual(['drafts/pool.json', 'drafts/1/modules.json']);
-    expect(await draftsOf(priv.handle)).toMatchObject([{ n: 1, version: '0.0.2' }]);
+    expect(priv.writes).toEqual(['drafts/pool.json', 'drafts/pr-42-v1/modules.json']);
+    expect(await draftsOf(priv.handle)).toMatchObject([{ id: 'pr-42-v1', channel: 'pr-42', revision: 1, version: '0.0.2' }]);
   });
 
-  it('a draft says what it is for — one line, not too long — in the pool and its public copy', async () => {
+  it('replaces the previous revision of the same channel without evicting other channels', async () => {
     const pub = store();
     const priv = store();
-    const made = await addDraft({ public: pub.handle, private: priv.handle }, 'acme', buildAt('0.0.1'), { by: null, provenance: { note: `green booking title\nand more ${'x'.repeat(200)}` } }, options);
+    const stores = { public: pub.handle, private: priv.handle };
+    await addDraft(stores, 'acme', buildAt('0.0.1'), { by: null, provenance: { channel: 'pr-42', source: 'github-pr' } }, { contentTypeOf, now: new Date('2026-10-31T10:00:00Z') });
+    await addDraft(stores, 'acme', buildAt('0.0.1'), { by: null, provenance: { channel: 'agent-john', source: 'agent' } }, { contentTypeOf, now: new Date('2026-10-31T10:01:00Z') });
+    const v2 = await addDraft(stores, 'acme', buildAt('0.0.1'), { by: null, provenance: { channel: 'pr-42', source: 'github-pr' } }, { contentTypeOf, now: new Date('2026-10-31T10:02:00Z') });
+    expect(v2).toMatchObject({ draft: { id: 'pr-42-v2', channel: 'pr-42', revision: 2 }, replaced: 'pr-42-v1', evicted: [] });
+    expect([...pub.objects.keys()].some((k) => k.startsWith('drafts/pr-42-v1/'))).toBe(false);
+    expect([...priv.objects.keys()].some((k) => k.startsWith('drafts/pr-42-v1/'))).toBe(false);
+    expect(pub.objects.has('drafts/pr-42-v2/modules.json')).toBe(true);
+    expect(pub.objects.has('drafts/agent-john-v1/modules.json')).toBe(true);
+    expect((await draftsOf(priv.handle)).map((d) => d.id)).toEqual(['pr-42-v2', 'agent-john-v1']);
+  });
+
+  it('automatically removes tail channels beyond poolSize and never reuses evicted revision folders', async () => {
+    const pub = store();
+    const priv = store();
+    const stores = { public: pub.handle, private: priv.handle };
+    await addDraft(stores, 'acme', buildAt('0.0.1'), { by: null, provenance: { channel: 'pr-1' } }, { contentTypeOf, poolSize: 2, now: new Date('2026-10-31T10:00:00Z') });
+    await addDraft(stores, 'acme', buildAt('0.0.1'), { by: null, provenance: { channel: 'pr-2' } }, { contentTypeOf, poolSize: 2, now: new Date('2026-10-31T10:01:00Z') });
+    const third = await addDraft(stores, 'acme', buildAt('0.0.1'), { by: null, provenance: { channel: 'pr-3' } }, { contentTypeOf, poolSize: 2, now: new Date('2026-10-31T10:02:00Z') });
+    expect(third).toMatchObject({ draft: { id: 'pr-3-v1' }, evicted: ['pr-1-v1'] });
+    expect([...pub.objects.keys()].some((k) => k.startsWith('drafts/pr-1-v1/'))).toBe(false);
+    expect([...priv.objects.keys()].some((k) => k.startsWith('drafts/pr-1-v1/'))).toBe(false);
+    // Recreating evicted channel `pr-1` advances monotonically to `pr-1-v2` so immutable CDN cache is never stale.
+    const recreated = await addDraft(stores, 'acme', buildAt('0.0.1'), { by: null, provenance: { channel: 'pr-1' } }, { contentTypeOf, poolSize: 2, now: new Date('2026-10-31T10:03:00Z') });
+    expect(recreated).toMatchObject({ draft: { id: 'pr-1-v2', revision: 2 }, evicted: ['pr-2-v1'] });
+  });
+
+  it('sanitizes note and rejects non-https URLs in metadata', async () => {
+    const pub = store();
+    const priv = store();
+    const made = await addDraft(
+      { public: pub.handle, private: priv.handle },
+      'acme',
+      buildAt('0.0.1'),
+      { by: null, provenance: { channel: 'MR !17 / Fix', url: 'javascript:alert(1)', note: `green booking title\nand more ${'x'.repeat(200)}` } },
+      options,
+    );
+    expect(made.draft.channel).toBe('mr-17-fix');
+    expect(made.draft.id).toBe('mr-17-fix-v1');
+    expect(made.draft.url).toBeUndefined();
     expect(made.draft.note).toBe('green booking title');
-    expect(JSON.parse(pub.objects.get('drafts/pool.json')!.body as string).drafts[0].note).toBe('green booking title');
+    expect(normalizeChannel('  Feat/My_Branch!  ')).toBe('feat-my-branch');
   });
 
-  it('the eleventh takes the oldest\'s place, its files gone', async () => {
+  it('retries cleanly on concurrent pool updates (CAS 412)', async () => {
     const pub = store();
     const priv = store();
     const stores = { public: pub.handle, private: priv.handle };
-    for (let i = 0; i < POOL_SIZE; i++) await addDraft(stores, 'acme', buildAt('0.0.1'), { by: null, provenance: {} }, options);
-    const made = await addDraft(stores, 'acme', buildAt('0.0.1'), { by: null, provenance: {} }, options);
-    expect(made).toMatchObject({ draft: { n: 11 }, evicted: [1] });
-    expect((await draftsOf(priv.handle)).map((d) => d.n)).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
-    expect([...pub.objects.keys()].some((key) => key.startsWith('drafts/1/'))).toBe(false);
-    expect([...priv.objects.keys()].some((key) => key.startsWith('drafts/1/'))).toBe(false);
-    expect(pub.objects.has('drafts/2/modules.json')).toBe(true);
+    priv.raceOnce({
+      drafts: [{
+        id: 'pr-42-v1',
+        channel: 'pr-42',
+        revision: 1,
+        version: '0.0.1',
+        at: '2026-10-31T09:59:59.000Z',
+        by: 'other',
+        source: 'github-pr',
+        provenance: {},
+        blocks: ['card'],
+      }],
+      revisions: { 'pr-42': 1 },
+    });
+    const made = await addDraft(stores, 'acme', buildAt('0.0.1'), { by: 'me', provenance: { channel: 'pr-42', source: 'github-pr' } }, options);
+    expect(made.draft.id).toBe('pr-42-v2');
+    expect(made.replaced).toBe('pr-42-v1');
+    expect((await draftsOf(priv.handle)).map((d) => [d.id, d.by])).toEqual([['pr-42-v2', 'me']]);
   });
 
-  it('two at once take two numbers', async () => {
-    const pub = store();
-    const priv = store();
-    const stores = { public: pub.handle, private: priv.handle };
-    // another draft takes number 1 between this one's read of the pool and its write
-    priv.raceOnce({ drafts: [{ n: 1, version: '0.0.1', at: '2026-10-31T09:59:59.000Z', by: 'other', provenance: {}, blocks: ['card'] }] });
-    const made = await addDraft(stores, 'acme', buildAt('0.0.1'), { by: 'me', provenance: {} }, options);
-    expect(made.draft.n).toBe(2);
-    expect((await draftsOf(priv.handle)).map((d) => [d.n, d.by])).toEqual([[2, 'me'], [1, 'other']]);
-  });
-
-  it('a draft at or below the released version is refused — it would show nothing new', async () => {
+  it('refuses a draft at or below the released version', async () => {
     const pub = store({ 'modules.json': JSON.stringify(catalog('0.0.2')) });
     const priv = store();
     await expect(addDraft({ public: pub.handle, private: priv.handle }, 'acme', buildAt('0.0.2'), { by: null, provenance: {} }, options)).rejects.toThrow(DraftRefused);

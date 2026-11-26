@@ -139,12 +139,28 @@ export const movePageToken = new ServerActionToken<
 >({ actionName: 'movePage', serverModuleName: 'content', invalidates: ['pages'] });
 
 // ---- catalog ----
-/** a draft build of a tile palette (ADR-0076), as the workbench shows it */
+/** origin kind of a palette draft channel */
+export type TPaletteDraftSource = 'github-pr' | 'gitlab-mr' | 'agent' | 'local' | 'ci';
+
+/** a draft build of a tile palette (ADR-0076), organized by channel, as the workbench shows it */
 export interface IPaletteDraft {
-  readonly n: number;
+  /** immutable folder/override slug (e.g. `pr-42-v2`, `agent-john-v1`) */
+  readonly id: string;
+  /** logical channel name (e.g. `pr-42`, `mr-17`, `agent-john`, `local-feat-hero`) */
+  readonly channel: string;
+  /** monotonic revision inside the channel */
+  readonly revision: number;
   /** the version its blocks carry — the next release's */
   readonly version: string;
   readonly at: string;
+  /** where the draft came from — rendered as a source badge */
+  readonly source?: TPaletteDraftSource;
+  /** human-readable title (PR/MR title or summary) */
+  readonly title?: string;
+  /** optional https:// link to the PR or MR */
+  readonly url?: string;
+  readonly branch?: string;
+  readonly actor?: string;
   /** what it is for, as whoever built it said */
   readonly note?: string;
   /** the blocks it holds, by name */

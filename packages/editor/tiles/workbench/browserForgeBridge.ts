@@ -33,7 +33,7 @@ interface IForgeLockReply {
 interface IForgeDraftReply {
   readonly ok?: boolean;
   readonly refused?: string;
-  readonly draft?: { readonly n?: number; readonly version?: string; readonly blocks?: unknown };
+  readonly draft?: { readonly id?: string; readonly channel?: string; readonly revision?: number; readonly version?: string; readonly blocks?: unknown };
   readonly look?: string;
   readonly evicted?: readonly unknown[];
 }
@@ -89,7 +89,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 /** Builds the exact `pushBodyOf` tar format accepted by `POST /v1/code/palettes/<brand>/draft`. */
 async function packDraftTar(
   files: readonly IForgeBuildArtifact[],
-  meta: { readonly snapshot: number; readonly note?: string },
+  meta: { readonly snapshot: number; readonly note?: string; readonly source?: string; readonly channel?: string },
 ): Promise<Uint8Array> {
   const sides = {
     public: [] as { key: string; size: number; sha256: string }[],
@@ -113,6 +113,8 @@ async function packDraftTar(
       snapshot: meta.snapshot,
       built: 'browser',
       dirty: false,
+      ...(meta.source ? { source: meta.source } : {}),
+      ...(meta.channel ? { channel: meta.channel } : {}),
       ...(meta.note ? { note: meta.note } : {}),
     },
   };
@@ -255,7 +257,15 @@ export class WorkbenchForgeBridge {
       const rawNote = args && typeof args === 'object' && typeof (args as { note?: unknown }).note === 'string'
         ? (args as { note: string }).note.trim().slice(0, 140)
         : undefined;
-      const tarBody = await packDraftTar(out.files ?? [], { snapshot, ...(rawNote ? { note: rawNote } : {}) });
+      const rawChannel = args && typeof args === 'object' && typeof (args as { channel?: unknown }).channel === 'string'
+        ? (args as { channel: string }).channel.trim()
+        : undefined;
+      const tarBody = await packDraftTar(out.files ?? [], {
+        snapshot,
+        source: 'agent',
+        channel: rawChannel || 'agent',
+        ...(rawNote ? { note: rawNote } : {}),
+      });
       const copy = new Uint8Array(tarBody.byteLength);
       copy.set(tarBody);
       const draftRes = await fetch(`${this.baseUrl}/draft`, {
@@ -265,16 +275,18 @@ export class WorkbenchForgeBridge {
       });
       if (!draftRes.ok) return { handled: false, reason: `draft upload returned ${draftRes.status}` };
       const answer = await draftRes.json() as IForgeDraftReply;
-      if (typeof answer.draft?.n !== 'number') {
+      if (typeof answer.draft?.id !== 'string' || !answer.draft.id) {
         return { handled: true, ok: true, text: JSON.stringify({ ok: false, ...(answer.refused ? { refused: answer.refused } : { answer }) }) };
       }
-      const override = `${released.brand}:${answer.draft.n}`;
+      const override = `${released.brand}:${answer.draft.id}`;
       return {
         handled: true,
         ok: true,
         text: JSON.stringify({
           ok: true,
-          draft: answer.draft.n,
+          draft: answer.draft.id,
+          channel: answer.draft.channel,
+          revision: answer.draft.revision,
           version: answer.draft.version ?? version,
           blocks: answer.draft.blocks,
           override,

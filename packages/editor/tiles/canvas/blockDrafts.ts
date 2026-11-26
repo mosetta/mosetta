@@ -23,7 +23,7 @@ export function draftsOfBlock(palettes: readonly IPaletteDrafts[], reference: st
 }
 
 /** the draft the page's rules take a block from — its own rule, else its palette's whole draft — if any */
-export function draftOfBlock(overrides: string | undefined, reference: string): number | null {
+export function draftOfBlock(overrides: string | undefined, reference: string): string | null {
   const block = blockOf(reference);
   const rules = block ? parsePreviewOverride(overrides)?.rules ?? [] : [];
   return (rules.find((r) => r.namespace === block!.namespace && r.tile === block!.name)
@@ -31,7 +31,7 @@ export function draftOfBlock(overrides: string | undefined, reference: string): 
 }
 
 /** the page's rules with a block taken from a draft, or given back to the version the page names (null) */
-export function withBlockDraft(overrides: string | undefined, reference: string, draft: number | null): string | null {
+export function withBlockDraft(overrides: string | undefined, reference: string, draft: string | null): string | null {
   const block = blockOf(reference);
   if (!block) return overrides ?? null;
   const rules = (parsePreviewOverride(overrides)?.rules ?? []).filter((r) => !(r.namespace === block.namespace && r.tile === block.name));

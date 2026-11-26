@@ -117,8 +117,8 @@ export class CatalogService {
         }
         const pool = await res.json() as { drafts?: unknown };
         const drafts = (Array.isArray(pool.drafts) ? pool.drafts as IPaletteDraft[] : [])
-          .filter((d) => typeof d?.n === 'number' && typeof d.version === 'string' && Array.isArray(d.blocks))
-          .sort((a, b) => b.n - a.n);
+          .filter((d) => typeof d?.id === 'string' && d.id.length > 0 && typeof d.version === 'string' && Array.isArray(d.blocks))
+          .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
         return drafts.length ? { palette: key, drafts } : null;
       } catch {
         return null;

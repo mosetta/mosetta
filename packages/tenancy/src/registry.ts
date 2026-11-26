@@ -31,6 +31,14 @@ export type TCreateProjectResult
     readonly message: string;
   };
 
+export type TEnsurePaletteResult
+  = | { readonly ok: true; readonly palette: IPaletteRecord; readonly synced: boolean }
+  | {
+    readonly ok: false;
+    readonly code: 'PROJECT_NOT_FOUND' | 'INVALID_BRAND' | 'INVALID_PALETTE_ID' | 'BRAND_TAKEN' | 'PALETTE_ID_CONFLICT';
+    readonly message: string;
+  };
+
 export interface IProjectRegistry extends IProjectScopesRegistry, IProjectRolesRegistry {
   /** the project at `<subdomain>.<platform domain>`, or null */
   bySubdomain(subdomain: string): Promise<IProjectRecord | null>;
@@ -57,6 +65,15 @@ export interface IProjectRegistry extends IProjectScopesRegistry, IProjectRolesR
 
   /** the tile palette of this brand, or null */
   palette(brand: string): Promise<IPaletteRecord | null>;
+  /** the tile palette of this GUID (`tile_palettes.id`), or null */
+  paletteById(id: string): Promise<IPaletteRecord | null>;
+  /**
+   * ATOMIC: ensures a palette of `brand` owned by `projectId` exists and is attached to it.
+   * When `brand` already belongs to `projectId`, returns its canonical record (signalling `synced: true`
+   * if the caller passed a different `paletteId`). Refuses reserved brands, brands owned by another
+   * project (or matching another project's namespace), and a `paletteId` already used by another brand.
+   */
+  ensurePalette(projectId: string, brand: string, paletteId?: string): Promise<TEnsurePaletteResult>;
   /**
    * ATOMIC: the project's OWN tile palette — its brand is the project's namespace — exists and is
    * attached to the project's site, made on the first call. null — no such project.

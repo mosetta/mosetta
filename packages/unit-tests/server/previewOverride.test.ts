@@ -17,11 +17,14 @@ const DAYJS = '_ns_package_t_package_n_dayjs_v_1_0_0';
 
 describe('the rules of a look', () => {
   it('are read in one order and one spelling; a bad one refuses the whole', () => {
-    expect(parsePreviewOverride('acme.card:3, shop:12,acme.card:4')).toEqual({
-      rules: [{ namespace: 'acme', tile: 'card', draft: 4 }, { namespace: 'shop', tile: null, draft: 12 }],
-      key: 'acme.card:4,shop:12',
+    expect(parsePreviewOverride('acme.card:pr-42-v1, shop:agent-john-v2,acme.card:pr-42-v2')).toEqual({
+      rules: [
+        { namespace: 'acme', tile: 'card', draft: 'pr-42-v2' },
+        { namespace: 'shop', tile: null, draft: 'agent-john-v2' },
+      ],
+      key: 'acme.card:pr-42-v2,shop:agent-john-v2',
     });
-    for (const bad of ['', 'acme', 'acme.card', 'acme.card:0', 'Acme.card:1', 'acme.card:1,../x:2', 'acme.Card-x:1']) {
+    for (const bad of ['', 'acme', 'acme.card', 'acme.card:', 'acme.card:-v1', 'acme.card:PR-42', 'Acme.card:pr-1', 'acme.card:pr-1,../x:pr-2', 'acme.Card-x:pr-1']) {
       expect(parsePreviewOverride(bad), bad).toBeNull();
     }
   });
@@ -36,9 +39,9 @@ describe('a draft\'s stores', () => {
   ];
 
   it('are its palette\'s a folder down, a source of their own; a namespace of no palette here has none', () => {
-    expect(draftConnectorsOf(registry, parsePreviewOverride('acme.card:3,other:1,shop:2')!)).toEqual([
-      { name: 'palette-cdn:draft-3', source: 'acme/drafts/3', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.example/palettes/acme/drafts/3/' } },
-      { name: 'palette-private:draft-3', source: 'acme/drafts/3', store: 'private-code', intent: 'read', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'code-private', prefix: 'palettes/acme/drafts/3/' } },
+    expect(draftConnectorsOf(registry, parsePreviewOverride('acme.card:pr-42-v2,other:pr-1-v1,shop:mr-7-v1')!)).toEqual([
+      { name: 'palette-cdn:draft-pr-42-v2', source: 'acme/drafts/pr-42-v2', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.example/palettes/acme/drafts/pr-42-v2/' } },
+      { name: 'palette-private:draft-pr-42-v2', source: 'acme/drafts/pr-42-v2', store: 'private-code', intent: 'read', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'code-private', prefix: 'palettes/acme/drafts/pr-42-v2/' } },
     ]);
   });
 });
@@ -56,14 +59,14 @@ describe('what a draft brings', () => {
   };
 
   it('a block named: every side of it and what it needs from the draft', () => {
-    const brought = overlayOf(parsePreviewOverride('acme.card:3')!, 'acme', 3, draft);
+    const brought = overlayOf(parsePreviewOverride('acme.card:pr-42-v2')!, 'acme', 'pr-42-v2', draft);
     expect(brought.public.map((e) => e.id)).toEqual([CARD, CARD_EDITOR, HELPER]);
     expect(brought.private.map((e) => e.id)).toEqual([CARD_ACTION]);
     expect(overridesOf([brought])).toEqual({ 'acme/card': '0_0_2' });
   });
 
   it('a whole draft: every block of it', () => {
-    const brought = overlayOf(parsePreviewOverride('acme:3')!, 'acme', 3, draft);
+    const brought = overlayOf(parsePreviewOverride('acme:pr-42-v2')!, 'acme', 'pr-42-v2', draft);
     expect(brought.public.map((e) => e.id)).toEqual([CARD, CARD_EDITOR, BANNER, HELPER]);
     expect(overridesOf([brought])).toEqual({ 'acme/card': '0_0_2', 'acme/banner': '0_0_2' });
   });
@@ -72,17 +75,17 @@ describe('what a draft brings', () => {
     const merged = mergeTileHosts<{ id: string; integrity?: string; provider?: string }>([
       { key: 'host', public: [{ id: DAYJS }], private: [] },
       { key: 'acme', public: [{ id: '_ns_acme_t_component_n_card_v_0_0_1', integrity: 'sha256-old' }, { id: CARD, integrity: 'sha256-stale' }], private: [] },
-      { key: 'acme/drafts/3', over: 'acme', public: [{ id: CARD, integrity: 'sha256-c' }, { id: '_ns_mosetta-ui_t_component_n_text_v_9', integrity: 'sha256-x' }, { id: HELPER }], private: [] },
+      { key: 'acme/drafts/pr-42-v2', over: 'acme', public: [{ id: CARD, integrity: 'sha256-c' }, { id: '_ns_mosetta-ui_t_component_n_text_v_9', integrity: 'sha256-x' }, { id: HELPER }], private: [] },
     ]);
     const placed = Object.fromEntries(merged.public.entities.map((e) => [e.id, [e.provider ?? 'host', e.integrity ?? null]]));
     expect(placed).toEqual({
       [DAYJS]: ['host', null],
       _ns_acme_t_component_n_card_v_0_0_1: ['acme', 'sha256-old'],
-      [CARD]: ['acme/drafts/3', 'sha256-c'],
+      [CARD]: ['acme/drafts/pr-42-v2', 'sha256-c'],
     });
     expect(merged.warnings).toEqual([
-      'acme/drafts/3: _ns_mosetta-ui_t_component_n_text_v_9 is no tile of acme — not taken',
-      `acme/drafts/3: ${HELPER} names no integrity — not taken`,
+      'acme/drafts/pr-42-v2: _ns_mosetta-ui_t_component_n_text_v_9 is no tile of acme — not taken',
+      `acme/drafts/pr-42-v2: ${HELPER} names no integrity — not taken`,
     ]);
   });
 });

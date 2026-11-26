@@ -4,6 +4,7 @@
  * Connect this CLI to Root with a short device code and explicit program consent. Tokens are
  * refreshed once under a cross-process lock; an unknown rotation requires a new login.
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -382,18 +383,27 @@ export async function linkPublishTarget({
   }
 
   const finalNamespace = resolvedNamespace ?? selectedEntry?.namespace ?? chosenSite;
-  const nextTarget = (force && namespace) || (existing?.site && existing.site !== chosenSite)
+  const manifestBrand = typeof manifest.brand === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(manifest.brand) ? manifest.brand : null;
+  const existingProject = existing?.project ?? existing?.site;
+  const nextTarget = (force && namespace)
     ? `palettes/${finalNamespace}`
-    : (existing?.target ?? `palettes/${finalNamespace}`);
+    : (existing?.target && existingProject === chosenSite)
+      ? existing.target
+      : `palettes/${manifestBrand ?? finalNamespace}`;
 
+  const { site: _legacySite, ...keptExisting } = existing ?? {};
   const nextEntry = {
-    ...(existing ?? {}),
+    ...keptExisting,
     cabinet: resolvedCabinet,
     ...(resolvedApi ? { api: resolvedApi } : {}),
-    site: chosenSite,
+    project: chosenSite,
     target: nextTarget,
   };
+  const paletteId = typeof manifest.id === 'string' && manifest.id.trim()
+    ? manifest.id.trim()
+    : `pal_${crypto.randomUUID().replace(/-/g, '')}`;
   const nextManifest = {
+    id: paletteId,
     ...manifest,
     publish: {
       ...(manifest.publish ?? {}),
@@ -401,7 +411,7 @@ export async function linkPublishTarget({
     },
   };
   fs.writeFileSync(manifestPath, `${JSON.stringify(nextManifest, null, 2)}\n`, 'utf8');
-  log(`Linked publish.${target} in mosetta.json -> site "${chosenSite}" (${resolvedCabinet})`);
+  log(`Linked publish.${target} in mosetta.json -> project "${chosenSite}" (${resolvedCabinet})`);
   const mismatch = brandTargetMismatch(nextManifest, nextEntry);
   if (mismatch) {
     log(brandMismatchWarning(mismatch));
@@ -409,7 +419,9 @@ export async function linkPublishTarget({
   return {
     linked: true,
     target,
+    project: chosenSite,
     site: chosenSite,
+    paletteId,
     entry: nextEntry,
     ...(createdSite ? { created: createdSite } : {}),
     ...(mismatch ? { brandMismatch: mismatch } : {}),

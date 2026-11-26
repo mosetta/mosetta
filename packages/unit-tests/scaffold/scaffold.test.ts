@@ -240,7 +240,9 @@ describe('@mosetta/scaffold scaffoldProject', () => {
     expect(tsconfig.compilerOptions.strict).toBe(true);
 
     const mosettaJson = JSON.parse(files.get('mosetta.json')!);
+    expect(mosettaJson.id).toMatch(/^pal_[0-9a-f]{32}$/);
     expect(mosettaJson).toEqual({
+      id: mosettaJson.id,
       type: 'library',
       brand: 'acme-web',
       devLibraries: ['@mosetta/editor'],

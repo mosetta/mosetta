@@ -77,8 +77,8 @@ const RELEASED = 'released';
 function VersionHead({ placed, drafts, draft, onDraft }: {
   placed: IPlacedVersion;
   drafts: readonly IPaletteDraft[];
-  draft: number | null;
-  onDraft?(draft: number | null): void;
+  draft: string | null;
+  onDraft?(draft: string | null): void;
 }) {
   const named = `${placed.namespace}@${placed.version}`;
   const newer = placed.newer ? <span className="canvas-view__settings-newer">{`↑ ${placed.newer}`}</span> : null;
@@ -104,18 +104,18 @@ function VersionHead({ placed, drafts, draft, onDraft }: {
               data-test-id="canvas-settings-version-menu"
               aria-label="Version of this block"
               data-tooltip="The version this page names, or a draft of it: a draft shows in this page's previews only, and the page publishes once the draft is released"
-              value={draft === null ? RELEASED : String(draft)}
-              onChange={(e) => onDraft(e.target.value === RELEASED ? null : Number(e.target.value))}>
+              value={draft === null ? RELEASED : draft}
+              onChange={(e) => onDraft(e.target.value === RELEASED ? null : e.target.value)}>
         <option value={RELEASED}>{named}</option>
         <optgroup label="Drafts — not released">
           {drafts.map((d) => (
-            <option key={d.n}
-                    value={String(d.n)}>
+            <option key={d.id}
+                    value={d.id}>
               {draftLabel(d)}
             </option>
           ))}
-          {draft !== null && !drafts.some((d) => d.n === draft)
-            ? <option value={String(draft)}>{`draft ${draft} — no longer kept`}</option>
+          {draft !== null && !drafts.some((d) => d.id === draft)
+            ? <option value={draft}>{`draft ${draft} — no longer kept`}</option>
             : null}
         </optgroup>
       </select>
@@ -149,9 +149,9 @@ export function SettingsPopover({ session, state, hidden, placement, size, onRes
   /** the drafts of the block its palette keeps, newest first */
   drafts?: readonly IPaletteDraft[];
   /** the draft the page's draft takes the block from, if any */
-  draft?: number | null;
+  draft?: string | null;
   /** takes the block from a draft (null: the version the page names) — none where the page is not edited */
-  onDraft?(draft: number | null): void;
+  onDraft?(draft: string | null): void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);

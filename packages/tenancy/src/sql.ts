@@ -7,7 +7,7 @@
 // The SQL is the subset SQLite and Postgres share: `?` placeholders (a Postgres wrapper numbers
 // them), `INSERT … SELECT … WHERE`, `ON CONFLICT … DO UPDATE/NOTHING`, text timestamps, ids made
 // by the application. Nothing D1-specific. The schema is in ../migrations (plain SQL files).
-import { asDisabledDistributions, asPublicOrigin, folded, limitOf, projectPrefix, subdomainIssue, userIdOf } from './model';
+import { asDisabledDistributions, asPublicOrigin, folded, limitOf, PALETTE_ID_RE, paletteBrandIssue, paletteIdOf, projectPrefix, subdomainIssue, userIdOf } from './model';
 import type {
   IIdentity,
   IMember,
@@ -21,7 +21,7 @@ import type {
   TProjectMode,
   TProjectStatus,
 } from './model';
-import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
+import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 import type { IRegistryClock } from './memory';
 import { ScopeFields } from './scopes';
 import { PermissionCatalogue } from '@mosetta/content/access';
@@ -89,6 +89,7 @@ const PROJECT_WITH_PALETTES = `SELECT ${PROJECT_COLUMNS}, a.brand AS palette, a.
 const PALETTE_ORDER = 'ORDER BY a.attached_at, a.brand';
 
 interface IPaletteRow {
+  id: string;
   brand: string;
   project_id: string;
   created_at: string;
@@ -129,7 +130,7 @@ function projectWithPalettes(rows: (IProjectRow & { palette: string | null; serv
 const grantOf = (row: { role_id: string }): IRoleGrant => ({ roleId: row.role_id });
 
 
-const paletteOf = (row: IPaletteRow): IPaletteRecord => ({ brand: row.brand, projectId: row.project_id, createdAt: row.created_at });
+const paletteOf = (row: IPaletteRow): IPaletteRecord => ({ id: row.id, brand: row.brand, projectId: row.project_id, createdAt: row.created_at });
 
 const userOf = (row: IUserRow): IUserRecord => ({
   id: row.id,
@@ -242,31 +243,78 @@ export class SqlRegistry implements IProjectRegistry {
   }
 
   async palette(brand: string): Promise<IPaletteRecord | null> {
-    const row = await this.db.prepare('SELECT brand, project_id, created_at FROM tile_palettes WHERE brand = ?').bind(brand).first<IPaletteRow>();
+    const row = await this.db.prepare('SELECT id, brand, project_id, created_at FROM tile_palettes WHERE brand = ?').bind(brand).first<IPaletteRow>();
     return row ? paletteOf(row) : null;
   }
 
-  async ensureOwnPalette(projectId: string): Promise<IPaletteRecord | null> {
-    const at = this.now();
-    // ONE transaction: the palette named by the project's namespace, then its attachment to the
-    // project — each only where it is not yet (the WHEREs also keep SQLite from reading ON CONFLICT
-    // as a join constraint)
-    await this.db.batch([
-      this.db.prepare(
-        'INSERT INTO tile_palettes (brand, project_id, created_at) SELECT COALESCE(namespace, subdomain), id, ? FROM projects WHERE id = ? '
-        + 'ON CONFLICT (brand) DO NOTHING',
-      ).bind(at, projectId),
-      this.db.prepare(
-        'INSERT INTO palette_attachments (project_id, brand, attached_at) SELECT p.id, t.brand, ? FROM projects p '
-        + 'JOIN tile_palettes t ON t.project_id = p.id AND t.brand = COALESCE(p.namespace, p.subdomain) WHERE p.id = ? '
-        + 'ON CONFLICT (project_id, brand) DO NOTHING',
-      ).bind(at, projectId),
-    ]);
-    const row = await this.db.prepare(
-      'SELECT t.brand, t.project_id, t.created_at FROM tile_palettes t JOIN projects p ON p.id = t.project_id '
-      + 'WHERE p.id = ? AND t.brand = COALESCE(p.namespace, p.subdomain)',
-    ).bind(projectId).first<IPaletteRow>();
+  async paletteById(id: string): Promise<IPaletteRecord | null> {
+    const row = await this.db.prepare('SELECT id, brand, project_id, created_at FROM tile_palettes WHERE id = ?').bind(id).first<IPaletteRow>();
     return row ? paletteOf(row) : null;
+  }
+
+  async ensurePalette(projectId: string, brand: string, paletteId?: string): Promise<TEnsurePaletteResult> {
+    if (paletteId !== undefined && !PALETTE_ID_RE.test(paletteId)) {
+      return { ok: false, code: 'INVALID_PALETTE_ID', message: `invalid palette id "${paletteId}"` };
+    }
+    const project = await this.byId(projectId);
+    if (!project) return { ok: false, code: 'PROJECT_NOT_FOUND', message: `project "${projectId}" not found` };
+    const existing = await this.palette(brand);
+    if (existing) {
+      if (existing.projectId !== projectId) {
+        return { ok: false, code: 'BRAND_TAKEN', message: `brand "${brand}" already belongs to another project` };
+      }
+      await this.db.prepare('INSERT INTO palette_attachments (project_id, brand, attached_at) VALUES (?, ?, ?) ON CONFLICT (project_id, brand) DO NOTHING')
+        .bind(projectId, brand, this.now()).run();
+      return { ok: true, palette: existing, synced: Boolean(paletteId && existing.id !== paletteId) };
+    }
+    if (brand !== project.namespace) {
+      const issue = paletteBrandIssue(brand);
+      if (issue) return { ok: false, code: 'INVALID_BRAND', message: `brand "${brand}": ${issue}` };
+      const ownerOfNs = await this.byNamespace(brand);
+      if (ownerOfNs && ownerOfNs.id !== projectId) {
+        return { ok: false, code: 'BRAND_TAKEN', message: `brand "${brand}" is already reserved by another project` };
+      }
+    }
+    if (paletteId) {
+      const byId = await this.paletteById(paletteId);
+      if (byId && byId.brand !== brand) {
+        return { ok: false, code: 'PALETTE_ID_CONFLICT', message: `palette id "${paletteId}" already belongs to palette "${byId.brand}" — generate a new id in mosetta.json` };
+      }
+    }
+    const at = this.now();
+    const id = paletteId ?? paletteIdOf(this.newId());
+    try {
+      await this.db.batch([
+        this.db.prepare(
+          'INSERT INTO tile_palettes (id, brand, project_id, created_at) SELECT ?, ?, id, ? FROM projects WHERE id = ? '
+          + 'ON CONFLICT (brand) DO NOTHING',
+        ).bind(id, brand, at, projectId),
+        this.db.prepare(
+          'INSERT INTO palette_attachments (project_id, brand, attached_at) SELECT p.id, t.brand, ? FROM projects p '
+          + 'JOIN tile_palettes t ON t.project_id = p.id AND t.brand = ? WHERE p.id = ? '
+          + 'ON CONFLICT (project_id, brand) DO NOTHING',
+        ).bind(at, brand, projectId),
+      ]);
+    } catch {
+      const byId = paletteId ? await this.paletteById(paletteId) : null;
+      if (byId && byId.brand !== brand) {
+        return { ok: false, code: 'PALETTE_ID_CONFLICT', message: `palette id "${paletteId}" already belongs to palette "${byId.brand}" — generate a new id in mosetta.json` };
+      }
+      throw new Error(`ensuring palette "${brand}" failed`);
+    }
+    const row = await this.palette(brand);
+    if (!row) return { ok: false, code: 'PROJECT_NOT_FOUND', message: `project "${projectId}" not found` };
+    if (row.projectId !== projectId) {
+      return { ok: false, code: 'BRAND_TAKEN', message: `brand "${brand}" already belongs to another project` };
+    }
+    return { ok: true, palette: row, synced: Boolean(paletteId && row.id !== paletteId) };
+  }
+
+  async ensureOwnPalette(projectId: string): Promise<IPaletteRecord | null> {
+    const project = await this.byId(projectId);
+    if (!project) return null;
+    const ensured = await this.ensurePalette(projectId, project.namespace);
+    return ensured.ok ? ensured.palette : null;
   }
 
   async attachServed(projectId: string, brand: string, servedBy: string): Promise<boolean> {

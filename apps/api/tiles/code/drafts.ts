@@ -1,22 +1,23 @@
-// DRAFT BUILDS of a tile palette: a build that is no release. It lies in the palette's stores a
-// folder down — `drafts/<n>/` beside the released code, its own `modules.json` on both sides — and
-// never enters the palette's catalogs: the site does not see it, a page naming it is not published,
-// a release does not meet it. A look with overrides lays the blocks it is asked for over the
-// palette, for whoever looks so.
+// DRAFT BUILDS of a tile palette: a build that is no release, organized by named CHANNELS
+// (`pr-42`, `mr-17`, `agent-john`, `local-feat-hero`) instead of an unnamed FIFO queue.
 //
-// A draft is NUMBERED: the numbers only grow, a number is written once and never over. The palette
-// keeps the last POOL_SIZE of them — the next one takes the oldest's place, its files gone; what
-// pages or links name is not looked at. The pool's index is `drafts/pool.json` in the private store,
-// written over exactly the copy read (two drafts at once take two numbers); the public store keeps
-// a copy of what the workbench shows of it — numbers, versions, times, blocks; who and from where
-// stay private.
+// Each push into a channel writes to a fresh immutable folder `drafts/<channel>-v<revision>/`
+// (so CDN `immutable` caching and FactoryGate's per-epoch catalog cache never see stale bytes),
+// atomically updates the channel's entry in `drafts/pool.json`, and deletes both the channel's
+// previous revision and any tail channels beyond POOL_CHANNELS_MAX.
 //
-// A draft is built at the version the next release will take: it is not in the catalogs, so the
-// rule "a released version never changes" never meets it — but a draft at or below what is released
-// has nothing to show and is refused.
+// The private `drafts/pool.json` keeps full records plus a monotonic `revisions` map (`channel -> n`)
+// so even a removed and recreated channel never reuses an older CDN folder. The public mirror keeps
+// only safe display metadata for the workbench and corner preview menu.
 
-/** what the pool keeps of a palette */
-export const POOL_SIZE = 10;
+/** maximum number of active draft channels kept per palette */
+export const POOL_CHANNELS_MAX = 50;
+/** alias kept for callers/tests inspecting the pool capacity */
+export const POOL_SIZE = POOL_CHANNELS_MAX;
+
+export type TDraftSource = 'github-pr' | 'gitlab-mr' | 'agent' | 'local' | 'ci';
+
+const VALID_SOURCES: ReadonlySet<string> = new Set(['github-pr', 'gitlab-mr', 'agent', 'local', 'ci']);
 
 /** the store a draft is written to — a side of the palette, as the host granted it */
 export interface IDraftStore {
@@ -27,11 +28,24 @@ export interface IDraftStore {
 }
 
 export interface IDraftRecord {
-  readonly n: number;
+  /** immutable folder/override slug (`<channel>-v<revision>`, e.g. `pr-42-v2`) */
+  readonly id: string;
+  /** logical channel name (e.g. `pr-42`, `mr-17`, `agent-john`, `local-feat-hero`) */
+  readonly channel: string;
+  /** monotonic revision number inside `channel` (1, 2, 3, ...) */
+  readonly revision: number;
   /** the version its tiles carry — the next release's */
   readonly version: string;
   readonly at: string;
   readonly by: unknown;
+  /** origin kind used by the UI to render badges */
+  readonly source: TDraftSource;
+  /** human-readable title (e.g. PR title or task summary) */
+  readonly title?: string;
+  /** optional https:// link to the PR / MR */
+  readonly url?: string;
+  readonly branch?: string;
+  readonly actor?: string;
   /** where the build comes from: a snapshot of the palette's sources, a commit */
   readonly provenance: Readonly<Record<string, unknown>>;
   /** what it is for, as whoever built it said (the assistant's words, a commit's subject) */
@@ -42,6 +56,7 @@ export interface IDraftRecord {
 
 interface IPool {
   readonly drafts: readonly IDraftRecord[];
+  readonly revisions?: Readonly<Record<string, number>>;
 }
 
 const POOL_KEY = 'drafts/pool.json';
@@ -50,33 +65,98 @@ const ATTEMPTS = 4;
 /** why a draft is not taken — said to the one who sent it */
 export class DraftRefused extends Error {}
 
-const folderOf = (n: number): string => `drafts/${n}/`;
+const folderOf = (id: string): string => `drafts/${id}/`;
 
-/** the most a draft's note says */
-const NOTE_MAX = 140;
+const TEXT_MAX = 140;
+const CHANNEL_MAX = 48;
 
-/** a note as kept: one line, not too long — or none */
-const noteOf = (raw: unknown): string | undefined => {
+const cleanLine = (raw: unknown, max = TEXT_MAX): string | undefined => {
   if (typeof raw !== 'string') return undefined;
   const line = raw.split('\n')[0].trim();
-  return line ? line.slice(0, NOTE_MAX) : undefined;
+  return line ? line.slice(0, max) : undefined;
 };
+
+/** Normalizes any raw string into a valid lowercase slug for a draft channel. */
+export function normalizeChannel(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, CHANNEL_MAX);
+}
+
+function channelFromProvenance(provenance: Readonly<Record<string, unknown>>, source: TDraftSource): string {
+  const explicit = normalizeChannel(provenance.channel);
+  if (explicit) return explicit;
+  if (source === 'agent') {
+    const actor = normalizeChannel(provenance.actor);
+    return actor ? `agent-${actor}`.slice(0, CHANNEL_MAX) : 'agent';
+  }
+  const branch = normalizeChannel(provenance.branch);
+  if (branch) return `local-${branch}`.slice(0, CHANNEL_MAX);
+  return 'default';
+}
+
+function sourceFromProvenance(provenance: Readonly<Record<string, unknown>>): TDraftSource {
+  const raw = typeof provenance.source === 'string' ? provenance.source.trim().toLowerCase() : '';
+  if (VALID_SOURCES.has(raw)) return raw as TDraftSource;
+  if (provenance.built === 'platform' || provenance.built === 'browser') return 'agent';
+  return 'local';
+}
+
+function safeHttpsUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 async function readPool(store: IDraftStore): Promise<{ pool: IPool; etag: string | null }> {
   const res = await store.get(POOL_KEY);
   if (res.status === 404) {
     await res.arrayBuffer().catch(() => undefined);
-    return { pool: { drafts: [] }, etag: null };
+    return { pool: { drafts: [], revisions: {} }, etag: null };
   }
   if (!res.ok) throw new Error(`drafts: reading ${POOL_KEY} failed (${res.status})`);
   const etag = res.headers.get('etag')?.replace(/^W\//, '') ?? null;
   const value = await res.json() as Partial<IPool> | null;
-  return { pool: { drafts: Array.isArray(value?.drafts) ? value.drafts : [] }, etag };
+  const drafts = Array.isArray(value?.drafts)
+    ? value.drafts.filter((raw: unknown): raw is IDraftRecord => {
+      if (!raw || typeof raw !== 'object') return false;
+      const d = raw as Partial<IDraftRecord>;
+      return typeof d.id === 'string' && typeof d.channel === 'string' && typeof d.revision === 'number';
+    })
+    : [];
+  const revisions: Record<string, number> = {};
+  if (value?.revisions && typeof value.revisions === 'object' && !Array.isArray(value.revisions)) {
+    for (const [key, rev] of Object.entries(value.revisions)) {
+      if (typeof rev === 'number' && Number.isInteger(rev) && rev >= 0) revisions[key] = rev;
+    }
+  }
+  for (const d of drafts) {
+    revisions[d.channel] = Math.max(revisions[d.channel] ?? 0, d.revision);
+  }
+  return { pool: { drafts, revisions }, etag };
 }
 
-/** the drafts a palette keeps, newest first */
+const byNewest = (a: IDraftRecord, b: IDraftRecord): number => {
+  const diff = Date.parse(b.at) - Date.parse(a.at);
+  if (Number.isFinite(diff) && diff !== 0) return diff;
+  if (b.revision !== a.revision) return b.revision - a.revision;
+  return b.id.localeCompare(a.id);
+};
+
+/** the drafts a palette keeps, newest first (one active revision per channel) */
 export async function draftsOf(store: IDraftStore): Promise<IDraftRecord[]> {
-  return [...(await readPool(store)).pool.drafts].sort((a, b) => b.n - a.n);
+  return [...(await readPool(store)).pool.drafts].sort(byNewest);
 }
 
 const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)$/;
@@ -113,8 +193,8 @@ const blocksOf = (catalog: readonly IEntity[], brand: string): string[] => [...n
 export type TContentTypeOf = (key: string) => string;
 
 /** a draft's files gone — the catalogs first, so a half-gone draft is no draft */
-async function removeDraft(stores: { public: IDraftStore; private: IDraftStore }, n: number): Promise<void> {
-  const folder = folderOf(n);
+async function removeDraft(stores: { public: IDraftStore; private: IDraftStore }, id: string): Promise<void> {
+  const folder = folderOf(id);
   for (const side of ['public', 'private'] as const) {
     const keys = (await stores[side].list(folder)).map((o) => o.key)
       .sort((a, b) => Number(b.endsWith('/modules.json')) - Number(a.endsWith('/modules.json')));
@@ -125,25 +205,39 @@ async function removeDraft(stores: { public: IDraftStore; private: IDraftStore }
   }
 }
 
-/** what the workbench reads of a palette's pool — the private index's drafts, without who and from where */
+/** what the workbench reads of a palette's pool — safe display metadata without tokens or raw provenance */
 async function mirrorPool(stores: { public: IDraftStore; private: IDraftStore }): Promise<void> {
-  const drafts = (await draftsOf(stores.private)).map(({ n, version, at, note, blocks }) => ({ n, version, at, ...(note ? { note } : {}), blocks }));
+  const drafts = (await draftsOf(stores.private)).map(({ id, channel, revision, version, at, source, title, url, branch, actor, note, blocks }) => ({
+    id,
+    channel,
+    revision,
+    version,
+    at,
+    source,
+    ...(title ? { title } : {}),
+    ...(url ? { url } : {}),
+    ...(branch ? { branch } : {}),
+    ...(actor ? { actor } : {}),
+    ...(note ? { note } : {}),
+    blocks,
+  }));
   const res = await stores.public.put(POOL_KEY, JSON.stringify({ drafts }, null, 2), { contentType: 'application/json; charset=utf-8', cacheControl: 'no-cache' });
   await res.arrayBuffer().catch(() => undefined);
 }
 
 /**
- * A build of `brand` added to its pool as the next draft: its files written under the draft's
- * folder (the catalogs last — a draft whose catalog is there is whole), the pool's index over
- * exactly the copy read, the oldest beyond the pool's size gone with its files.
+ * A build of `brand` added to its channel: its files written under `drafts/<channel>-v<rev>/`
+ * (the catalogs last — a draft whose catalog is there is whole), the channel index updated over
+ * exactly the copy read, and both the channel's previous revision and any tail channels beyond
+ * `POOL_CHANNELS_MAX` removed with their files.
  */
 export async function addDraft(
   stores: { public: IDraftStore; private: IDraftStore },
   brand: string,
   build: { catalogs: { public: readonly IEntity[]; private: readonly IEntity[] }; files: { public: readonly string[]; private: readonly string[] }; read(side: 'public' | 'private', key: string): Promise<Uint8Array | null> },
   record: { by: unknown; provenance: Readonly<Record<string, unknown>> },
-  { contentTypeOf, now = new Date() }: { contentTypeOf: TContentTypeOf; now?: Date },
-): Promise<{ draft: IDraftRecord; evicted: number[] }> {
+  { contentTypeOf, now = new Date(), poolSize = POOL_CHANNELS_MAX }: { contentTypeOf: TContentTypeOf; now?: Date; poolSize?: number },
+): Promise<{ draft: IDraftRecord; replaced?: string; evicted: string[] }> {
   const version = versionOf(build.catalogs.public, brand);
   if (!version) throw new DraftRefused(`draft refused: the build names no version of ${brand}`);
   const released = await stores.public.get('modules.json');
@@ -151,25 +245,54 @@ export async function addDraft(
   if (releasedVersion && !newer(version, releasedVersion)) {
     throw new DraftRefused(`draft refused: ${brand} ${releasedVersion} is released — a draft is built at the next version, not ${version} (raise the version in package.json)`);
   }
-  // the number first: taken in the index over exactly the copy read, so two drafts at once never share one
+  const source = sourceFromProvenance(record.provenance);
+  const channel = channelFromProvenance(record.provenance, source);
+  const title = cleanLine(record.provenance.title);
+  const url = safeHttpsUrl(record.provenance.url);
+  const branch = cleanLine(record.provenance.branch, 120);
+  const actor = cleanLine(record.provenance.actor, 80);
+  const note = cleanLine(record.provenance.note);
+
   let draft: IDraftRecord | null = null;
+  let replaced: IDraftRecord | null = null;
   let evicted: IDraftRecord[] = [];
   for (let attempt = 0; attempt < ATTEMPTS && !draft; attempt++) {
     const { pool, etag } = await readPool(stores.private);
-    const n = pool.drafts.reduce((max, d) => Math.max(max, d.n), 0) + 1;
-    const note = noteOf(record.provenance.note);
-    const made: IDraftRecord = { n, version, at: now.toISOString(), by: record.by, provenance: record.provenance, blocks: blocksOf(build.catalogs.public, brand), ...(note ? { note } : {}) };
-    const kept = [...pool.drafts, made].sort((a, b) => b.n - a.n);
-    const next: IPool = { drafts: kept.slice(0, POOL_SIZE) };
+    const revisions: Record<string, number> = { ...(pool.revisions ?? {}) };
+    const revision = (revisions[channel] ?? 0) + 1;
+    revisions[channel] = revision;
+    const id = `${channel}-v${revision}`;
+    const prev = pool.drafts.find((d) => d.channel === channel) ?? null;
+    const made: IDraftRecord = {
+      id,
+      channel,
+      revision,
+      version,
+      at: now.toISOString(),
+      by: record.by,
+      source,
+      ...(title ? { title } : {}),
+      ...(url ? { url } : {}),
+      ...(branch ? { branch } : {}),
+      ...(actor ? { actor } : {}),
+      provenance: record.provenance,
+      blocks: blocksOf(build.catalogs.public, brand),
+      ...(note ? { note } : {}),
+    };
+    const others = pool.drafts.filter((d) => d.channel !== channel);
+    const ordered = [made, ...others].sort(byNewest);
+    const limit = Math.max(1, poolSize);
+    const next: IPool = { drafts: ordered.slice(0, limit), revisions };
     const res = await stores.private.put(POOL_KEY, JSON.stringify(next, null, 2), { contentType: 'application/json; charset=utf-8', ...(etag ? { ifMatch: etag } : { ifNoneMatch: '*' }) });
     await res.arrayBuffer().catch(() => undefined);
     if (res.status === 412) continue;
     if (!res.ok) throw new Error(`drafts: writing ${POOL_KEY} failed (${res.status})`);
     draft = made;
-    evicted = kept.slice(POOL_SIZE);
+    replaced = prev;
+    evicted = ordered.slice(limit);
   }
   if (!draft) throw new DraftRefused('draft refused: the pool kept changing under it — try again');
-  const folder = folderOf(draft.n);
+  const folder = folderOf(draft.id);
   for (const side of ['public', 'private'] as const) {
     // the catalog last: until it is there, the draft is not
     const keys = [...build.files[side]].sort((a, b) => Number(a === 'modules.json') - Number(b === 'modules.json'));
@@ -181,7 +304,8 @@ export async function addDraft(
       if (!res.ok) throw new Error(`drafts: writing ${side}/${folder}${key} failed (${res.status})`);
     }
   }
-  for (const old of evicted) await removeDraft(stores, old.n);
+  const toDelete = [...(replaced ? [replaced.id] : []), ...evicted.map((d) => d.id)];
+  for (const oldId of toDelete) await removeDraft(stores, oldId);
   await mirrorPool(stores);
-  return { draft, evicted: evicted.map((d) => d.n) };
+  return { draft, ...(replaced ? { replaced: replaced.id } : {}), evicted: evicted.map((d) => d.id) };
 }

@@ -72,7 +72,9 @@ export type { IProjectConfig } from './platform/project';
 export {
   ApiConfigError,
   ApiModules,
+  PALETTE_ID_HEADER,
   PALETTES_KEY,
+  PROJECT_HEADER,
   apiPaletteProject,
   codePublishPhase,
   paletteTarget,
@@ -81,7 +83,7 @@ export {
   parsePublishTargets,
   serveApi,
 } from './platform/apiHost';
-export type { IApiHost, IPublishTarget } from './platform/apiHost';
+export type { IApiHost, IPublishTarget, TEnsurePaletteOutcome } from './platform/apiHost';
 export { defaultFastModelOf, logTelemetry, safeErrorOf } from './platform/telemetry';
 export type { ISafeErrorDetails } from './platform/telemetry';
 export {

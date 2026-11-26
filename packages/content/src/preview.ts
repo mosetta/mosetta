@@ -41,23 +41,25 @@ export function previewOpenTarget(url: URL): URL | null {
 }
 
 // A LOOK WITH OVERRIDES (ADR-0076): some blocks of a site taken from DRAFT BUILDS of its tile
-// palettes — `acme.button:12` (the block `button` of the palette `acme` as draft #12 built it),
-// `acme:12` (every block of draft #12), several comma-separated. A block is overridden by its NAME:
-// a page may name it at any version, the look shows the draft's. The runner lays the drafts over
-// their palettes (@mosetta/server/previewOverride); the page's references are led here.
+// palettes — `acme.button:pr-42-v2` (the block `button` of the palette `acme` from draft `pr-42-v2`),
+// `acme:pr-42-v2` (every block of draft `pr-42-v2`), several comma-separated. A block is overridden
+// by its NAME: a page may name it at any version, the look shows the draft's. The runner lays the
+// drafts over their palettes (@mosetta/server/previewOverride); the page's references are led here.
 
 /** the address parameter that turns an override on (`off` turns it off) */
 export const PREVIEW_OVERRIDE_PARAM = 'previewOverride';
 
 const NAMESPACE = '[a-z0-9][a-z0-9-]{0,62}';
-const RULE_RE = new RegExp(`^(${NAMESPACE})(?:\\.([a-z][A-Za-z0-9]{0,63}))?:([1-9][0-9]{0,8})$`);
+/** a draft's immutable revision id (e.g. `pr-42-v2`, `agent-john-v1`, `local-main-v3`) */
+export const DRAFT_ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const RULE_RE = new RegExp(`^(${NAMESPACE})(?:\\.([a-z][A-Za-z0-9]{0,63}))?:([a-z0-9][a-z0-9-]{0,62})$`);
 const RULES_MAX = 32;
 
 /** one rule: a block (or every block, `tile` null) of a palette, from one of its drafts */
 export interface IOverrideRule {
   readonly namespace: string;
   readonly tile: string | null;
-  readonly draft: number;
+  readonly draft: string;
 }
 
 export interface IPreviewOverride {
@@ -77,7 +79,7 @@ export function parsePreviewOverride(text: string | null | undefined): IPreviewO
   for (const part of parts) {
     const match = RULE_RE.exec(part);
     if (!match) return null;
-    const rule = { namespace: match[1], tile: match[2] ?? null, draft: Number(match[3]) };
+    const rule = { namespace: match[1], tile: match[2] ?? null, draft: match[3] };
     rules.set(`${rule.namespace}.${rule.tile ?? '*'}`, rule);
   }
   const sorted = [...rules.values()].sort((a, b) => ruleText(a).localeCompare(ruleText(b)));

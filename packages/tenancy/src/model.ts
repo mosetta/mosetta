@@ -95,11 +95,19 @@ export interface IProjectRecord {
  * `palettes/<brand>/` of the platform's code stores).
  */
 export interface IPaletteRecord {
+  /** stable unique identifier (`pal_...`) shared between the platform and `mosetta.json` */
+  readonly id: string;
   readonly brand: string;
   /** the project whose members publish into it */
   readonly projectId: string;
   readonly createdAt: string;
 }
+
+/** a palette GUID stored in `mosetta.json` and `tile_palettes.id` */
+export const PALETTE_ID_RE = /^[a-z0-9][a-z0-9_-]{7,63}$/i;
+
+/** generates a fresh palette GUID (`pal_<uuid>`) */
+export const paletteIdOf = (unique: string = crypto.randomUUID()): string => `pal_${unique.replace(/-/g, '')}`;
 
 /** a distribution namespace as the catalog names it */
 const NAMESPACE_RE = /^[a-z][a-z0-9-]{0,62}$/;
@@ -171,6 +179,14 @@ export function subdomainIssue(subdomain: string): string | null {
   }
   if (subdomain.includes('--')) return 'no double hyphens';
   if (RESERVED_SUBDOMAINS.has(subdomain) || subdomain.startsWith('mosetta')) return 'reserved by the platform';
+  return null;
+}
+
+/** why a brand cannot be registered as a new tile palette, or null when it can */
+export function paletteBrandIssue(brand: string): string | null {
+  if (!NAMESPACE_RE.test(brand)) return 'lowercase letters, digits and hyphens, starting with a letter (1–63 chars)';
+  if (brand.includes('--')) return 'no double hyphens';
+  if (RESERVED_SUBDOMAINS.has(brand) || brand.startsWith('mosetta')) return 'reserved by the platform';
   return null;
 }
 

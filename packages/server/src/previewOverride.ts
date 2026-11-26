@@ -22,11 +22,11 @@ export type { IOverrideRule, IPreviewOverride, TOverrides };
 export const PREVIEW_OVERRIDE_HEADER = 'x-mosetta-preview-override';
 
 /** the code source a draft is read from */
-export const draftSourceOf = (namespace: string, draft: number): string => `${namespace}/drafts/${draft}`;
+export const draftSourceOf = (namespace: string, draft: string): string => `${namespace}/drafts/${draft}`;
 
 /** the drafts an override reads, once each */
-function draftsOf(override: IPreviewOverride): { namespace: string; draft: number }[] {
-  const seen = new Map<string, { namespace: string; draft: number }>();
+function draftsOf(override: IPreviewOverride): { namespace: string; draft: string }[] {
+  const seen = new Map<string, { namespace: string; draft: string }>();
   for (const { namespace, draft } of override.rules) seen.set(draftSourceOf(namespace, draft), { namespace, draft });
   return [...seen.values()];
 }
@@ -59,7 +59,7 @@ const COMPONENT_ID_RE = /^_ns_([a-z0-9][a-z0-9-]*)_t_component_n_([A-Za-z0-9]+)_
  * What a draft brings to a look: the blocks its rules name — every side of each — and the packages
  * they need, as the draft's own catalogs hold them. Nothing else of the draft is laid over.
  */
-export function overlayOf<T extends ITileDescriptor>(override: IPreviewOverride, namespace: string, draft: number, catalogs: { public: readonly T[]; private: readonly T[] }): { public: T[]; private: T[] } {
+export function overlayOf<T extends ITileDescriptor>(override: IPreviewOverride, namespace: string, draft: string, catalogs: { public: readonly T[]; private: readonly T[] }): { public: T[]; private: T[] } {
   const rules = override.rules.filter((rule) => rule.namespace === namespace && rule.draft === draft);
   const whole = rules.some((rule) => rule.tile === null);
   const named = new Set(rules.flatMap((rule) => (rule.tile ? [rule.tile] : [])));
