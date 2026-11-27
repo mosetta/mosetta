@@ -135,17 +135,30 @@ function segmentsOf(pathname: string): string[] {
   });
 }
 
+const KNOWN_WORKBENCH_SECTIONS = new Set<string>([
+  'pages',
+  'prefabs',
+  DISTRIBUTIONS_SEGMENT,
+  API_SEGMENT,
+  SCOPES_SEGMENT,
+  PEOPLE_SEGMENT,
+  ROLES_SEGMENT,
+  TELEMETRY_SEGMENT,
+  STUDIO_SEGMENT,
+]);
+
 /**
- * Where the workbench lives: the page's pattern minus its parameters — `/workbench` for
- * `/workbench/{...rest}`, `/workbench/{kind}` and `/workbench/{kind}/{name}` alike. Without a
- * pattern (a realm the server did not stamp), the first segment of the path serves —
- * `/workbench` for `/workbench/pages/home`.
+ * Where the workbench lives: the page's pattern minus its parameters and static workbench section
+ * segments — `/workbench` for `/workbench/{...rest}`, `/workbench/{kind}`, `/workbench/{kind}/{name}`,
+ * and static section pages like `/workbench/telemetry/events` alike. Without a pattern (a realm the
+ * server did not stamp), the first segment of the path serves — `/workbench` for `/workbench/pages/home`.
  */
 export function basePathOf(pattern: string | null, pathname: string): string {
   if (pattern) {
     const literal: string[] = [];
     for (const segment of segmentsOf(pattern.replace(REST_TAIL_RE, ''))) {
       if (segment.startsWith('{')) break;
+      if (literal.length > 0 && KNOWN_WORKBENCH_SECTIONS.has(segment)) break;
       literal.push(segment);
     }
     return `/${literal.join('/')}`;

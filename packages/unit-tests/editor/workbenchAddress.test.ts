@@ -27,6 +27,10 @@ describe('workbench address', () => {
     expect(basePathOf('/workbench/{...rest}', '/workbench/pages')).toBe('/workbench');
     expect(basePathOf('/editor/{...tail}', '/')).toBe('/editor');
     expect(basePathOf('/workbench', '/x')).toBe('/workbench');
+    expect(basePathOf('/workbench/telemetry', '/workbench/telemetry')).toBe('/workbench');
+    expect(basePathOf('/workbench/telemetry/events', '/workbench/telemetry/events')).toBe('/workbench');
+    expect(basePathOf('/workbench/telemetry/metrics', '/workbench/telemetry/metrics')).toBe('/workbench');
+    expect(basePathOf('/admin/workbench/telemetry/events', '/admin/workbench/telemetry/events')).toBe('/admin/workbench');
     expect(basePathOf(null, '/workbench/pages/home')).toBe('/workbench');
     expect(basePathOf(null, '/')).toBe('/');
   });
