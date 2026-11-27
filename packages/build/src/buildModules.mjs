@@ -4,7 +4,7 @@ import { fullTileName } from './moduleName.mjs';
 import { cssIntercept } from './plugins/cssIntercept.mjs';
 import { assets } from './plugins/assets.mjs';
 import { portResolveClient } from './plugins/portResolveClient.mjs';
-import { rewriteDynamicImports } from './plugins/dynamicImport.mjs';
+import { rewriteDynamicImportsWithMap } from './plugins/dynamicImport.mjs';
 import { processCss } from './css.mjs';
 import { resolveSpecifier } from './specifiers.mjs';
 import { applyEsbuildOptions, assertFactoryArtifact, userPluginsFor } from './buildConfig.mjs';
@@ -94,13 +94,15 @@ export async function generateFactory({
   const lazyDeps = [...new Set(lazyExternalMap.values())].filter((id) => !eagerSet.has(id)).sort();
   const rawImports = [...new Set([...eagerExternalMap.keys(), ...lazyExternalMap.keys()])].sort();
 
-  // Rewrite `import(...)` -> `__meta.import(...)` on the complete syntactically-valid script.
+  // Rewrite `import(...)` -> `__meta.import(...)` on the complete syntactically-valid script,
+  // shifting generated columns in the sourcemap so minified stack traces stay column-accurate.
   const wrapped = `${jsFile.text}\n},${JSON.stringify(eagerDeps)}];\n`;
-  const code = rewriteDynamicImports(wrapped);
+  const rawMap = wantSourcemap && mapFile ? mapFile.text : null;
+  const { code, map: shiftedMap } = rewriteDynamicImportsWithMap(wrapped, rawMap);
 
   assertFactoryArtifact(code, name, buildConfig);
 
-  const map = wantSourcemap && mapFile ? normalizeSourcemap(mapFile.text, sourceBase) : null;
+  const map = shiftedMap ? normalizeSourcemap(shiftedMap, sourceBase) : null;
   return {
     code,
     map,

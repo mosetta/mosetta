@@ -181,4 +181,78 @@ describe('ADR-0092: esbuild factory toolchain, dynamic import(), native SRI, WAS
     }
     expect(diffs, `diverged files: ${diffs.join(', ')}`).toEqual([]);
   }, 2 * COLD_BUILD_TIMEOUT);
+
+  it('keeps minified production sourcemap columns exact after dynamic import() rewrites', async () => {
+    const srcLines = [
+      "import { defineComponentSide } from '@mosetta/react';",
+      'export const loadFirst = () => import("@mosetta/tar");',
+      'export const loadSecond = () => import("@mosetta/tar");',
+      'export const triggerBoom = () => {',
+      '  throw new Error("boom-sentinel-after-dynamic-import");',
+      '};',
+      'export default defineComponentSide({ Component: () => <div>ok</div> });',
+    ];
+    const built = await buildInMemory({
+      'tiles/mapcheck/mapcheck.component.tsx': srcLines.join('\n'),
+    }, { brand: 'mapfx', mode: 'production' });
+
+    const ID = '_ns_mapfx_t_component_n_mapcheck_v_0_0_1';
+    const js = built.fs.get(`public/modules/${ID}/${ID}.js`);
+    const mapRaw = built.fs.get(`private/modules/${ID}/${ID}.js.map`);
+    expect(mapRaw, 'private sourcemap emitted').toBeTruthy();
+
+    // Locate the sentinel string in the minified JS (line 1, 0-based, right after the banner line 0)
+    const jsLines = js.split('\n');
+    const sentinel = '"boom-sentinel-after-dynamic-import"';
+    const genLine = jsLines.findIndex((l) => l.includes(sentinel));
+    expect(genLine, 'minified body is on line 1 (after banner line 0)').toBe(1);
+    const genCol = jsLines[genLine].indexOf(sentinel);
+    // Sanity check: both __meta.import rewrites occurred earlier on the same line
+    expect(jsLines[genLine].indexOf('__meta.import(')).toBeGreaterThan(-1);
+    expect(jsLines[genLine].indexOf('__meta.import(')).toBeLessThan(genCol);
+
+    // Decode VLQ mappings on genLine and find the exact mapping at genCol
+    const map = JSON.parse(mapRaw);
+    const VLQ = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    const lookup = new Int8Array(128).fill(-1);
+    for (let i = 0; i < VLQ.length; i++) lookup[VLQ.charCodeAt(i)] = i;
+    const mapLines = map.mappings.split(';');
+    let srcIdx = 0;
+    let origLine = 0;
+    let origCol = 0;
+    let matched = null;
+    for (let ln = 0; ln <= genLine; ln++) {
+      let col = 0;
+      for (const seg of mapLines[ln] ? mapLines[ln].split(',') : []) {
+        const nums = [];
+        let p = 0;
+        while (p < seg.length) {
+          let res = 0;
+          let sh = 0;
+          while (p < seg.length) {
+            const d = lookup[seg.charCodeAt(p++)];
+            res += (d & 31) << sh;
+            sh += 5;
+            if ((d & 32) === 0) break;
+          }
+          nums.push((res & 1) === 1 ? -(res >> 1) : (res >> 1));
+        }
+        col += nums[0] ?? 0;
+        if (nums.length >= 4) {
+          srcIdx += nums[1];
+          origLine += nums[2];
+          origCol += nums[3];
+        }
+        if (ln === genLine && col <= genCol) {
+          matched = { col, srcIdx, origLine, origCol };
+        }
+      }
+    }
+
+    expect(matched, 'sourcemap has a segment for sentinel').toBeTruthy();
+    expect(matched.col, 'exact generated column matches after two +7 shifts').toBe(genCol);
+    expect(map.sources[matched.srcIdx]).toBe('tiles/mapcheck/mapcheck.component.tsx');
+    expect(matched.origLine, 'maps to exact 0-based source line of throw').toBe(4);
+    expect(matched.origCol, 'maps to exact 0-based source column of sentinel').toBe(srcLines[4].indexOf(sentinel));
+  }, COLD_BUILD_TIMEOUT);
 });
