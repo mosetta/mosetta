@@ -27,6 +27,14 @@
   color: var(--wb-muted);
 }
 
+.workbench--preview {
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  min-height: 100vh;
+  overflow: visible;
+}
+
 /* a pane kept mounted but out of sight: a canvas behind another tab, the editor behind Home */
 .workbench__pane--hidden {
   display: none !important;

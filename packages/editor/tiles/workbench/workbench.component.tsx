@@ -783,12 +783,25 @@ function Shell() {
   );
 }
 
+function PreviewShell() {
+  const children = useChildren({ max: 'many' });
+  return (
+    <div className="workbench workbench--preview"
+         data-workbench-preview-stub>
+      <main className="workbench__main"
+            data-test-id="workbench-main">
+        {children}
+      </main>
+    </div>
+  );
+}
+
 function WorkbenchBlock() {
-  // a workbench inside a preview must not open canvases of its own (an iframe in an iframe,
-  // forever, when the workbench page previews itself)
+  // Inside a preview, omit the interactive sidebar, assistant, and hotkeys while still rendering
+  // child tiles so non-editor workbench pages (e.g. telemetry) preview cleanly; workbenchEditor
+  // and canvas keep their own anti-recursion guards.
   if (useIsPreviewMode()) {
-    return <div className="workbench workbench--bare"
-                data-workbench-preview-stub>A workbench inside a preview does not expand</div>;
+    return <PreviewShell />;
   }
   if (typeof window === 'undefined') return null; // nothing to show a server: the shell is the browser's
   return <Shell />;
