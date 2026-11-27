@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/auth-service",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "private": true,
   "license": "MIT",
   "description": "Portable Mosetta identity authority HTTP service, browser BFF, OIDC sign-in, consent and account UI, and secret-authenticated internal HTTP transport.",

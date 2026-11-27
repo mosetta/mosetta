@@ -1,5 +1,13 @@
 # @mosetta/tenancy
 
+## 0.0.40
+
+### Patch Changes
+
+- @mosetta/content@0.0.40
+- @mosetta/identity@0.0.40
+- @mosetta/server-action@0.0.40
+
 ## 0.0.39
 
 ### Patch Changes

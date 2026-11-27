@@ -1,5 +1,15 @@
 # @mosetta/workerd
 
+## 0.0.40
+
+### Patch Changes
+
+- @mosetta/content@0.0.40
+- @mosetta/stores@0.0.40
+- @mosetta/server@0.0.40
+- @mosetta/server-action@0.0.40
+- @mosetta/settings@0.0.40
+
 ## 0.0.39
 
 ### Patch Changes

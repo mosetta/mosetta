@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/mcp",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "private": true,
   "license": "MIT",
   "description": "Portable Mosetta Model Context Protocol (MCP) Streamable HTTP server and site content, code, memory, and notes tools.",

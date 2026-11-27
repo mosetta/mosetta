@@ -1,5 +1,16 @@
 # @mosetta/build
 
+## 0.0.40
+
+### Patch Changes
+
+- Shift SourceMap v3 VLQ columns after dynamic `import()` AST rewrites for exact minified column accuracy, parallelize native esbuild compilation phases deterministically (tiles, BFS dependency waves, shared CSS, server monoliths, SSR), and stabilize default SSR sourcemap virtual paths.
+  - @mosetta/router@0.0.40
+  - @mosetta/runtime@0.0.40
+  - @mosetta/server@0.0.40
+  - @mosetta/server-action@0.0.40
+  - @mosetta/tar@0.0.40
+
 ## 0.0.39
 
 ### Patch Changes
