@@ -46,10 +46,10 @@ code.mosetta.localhost {
 		respond 204
 	}
 
-	@catalog path /modules.json */modules.json
-	header @catalog Cache-Control "no-cache"
+	@descriptor path *.json
+	header @descriptor Cache-Control "no-cache"
 
-	@artifact not path /modules.json */modules.json
+	@artifact not path *.json
 	header @artifact Cache-Control "public, max-age=31536000, immutable"
 
 	header Access-Control-Allow-Origin "*"
@@ -57,6 +57,7 @@ code.mosetta.localhost {
 
 	reverse_proxy garage:3902 {
 		header_up Host {$S3_BUCKET_CODE:mosetta-code}.web.garage.internal
+		header_down -Cache-Control
 	}
 }
 

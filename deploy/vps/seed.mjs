@@ -416,10 +416,10 @@ async function uploadDirectory(s3, bucket, prefix, dirPath, concurrency) {
   const putFile = async (file) => {
     const body = fs.readFileSync(file.fullPath);
     const key = `${prefix}${file.relPath}`;
-    const isCatalog = file.relPath === 'modules.json' || file.relPath.endsWith('/modules.json');
+    const isDescriptor = file.relPath.endsWith('.json');
     await s3.putObject(bucket, key, body, {
       contentType: contentTypeFor(file.fullPath),
-      cacheControl: isCatalog ? 'no-cache' : 'public, max-age=31536000, immutable',
+      cacheControl: isDescriptor ? 'no-cache' : 'public, max-age=31536000, immutable',
     });
   };
 
