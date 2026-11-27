@@ -1,5 +1,20 @@
 # @mosetta/host-platform
 
+## 0.0.7
+
+### Patch Changes
+
+- @mosetta/content@0.0.41
+- @mosetta/core@0.0.41
+- @mosetta/identity@0.0.41
+- @mosetta/stores@0.0.41
+- @mosetta/server@0.0.41
+- @mosetta/server-action@0.0.41
+- @mosetta/settings@0.0.41
+- @mosetta/tar@0.0.41
+- @mosetta/tenancy@0.0.41
+- @mosetta/browser-forge@0.0.7
+
 ## 0.0.6
 
 ### Patch Changes

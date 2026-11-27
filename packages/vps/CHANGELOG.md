@@ -1,5 +1,23 @@
 # @mosetta/vps
 
+## 0.0.6
+
+### Patch Changes
+
+- @mosetta/content@0.0.41
+- @mosetta/identity@0.0.41
+- @mosetta/stores@0.0.41
+- @mosetta/router@0.0.41
+- @mosetta/server@0.0.41
+- @mosetta/server-action@0.0.41
+- @mosetta/tenancy@0.0.41
+- @mosetta/host-platform@0.0.7
+- @mosetta/mcp@0.0.7
+- @mosetta/media@0.0.7
+- @mosetta/s3-media@0.0.6
+- @mosetta/services@0.0.7
+- @mosetta/auth-service@0.0.7
+
 ## 0.0.5
 
 ### Patch Changes

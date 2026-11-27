@@ -1,5 +1,16 @@
 # @mosetta/build
 
+## 0.0.41
+
+### Patch Changes
+
+- Add per-build `SnapshotFileSystem` memoization over the `FileSystem` port (~2x faster cold builds on large multi-tile palettes with shared barrels, zero stale cache across `dev` rebuilds).
+  - @mosetta/router@0.0.41
+  - @mosetta/runtime@0.0.41
+  - @mosetta/server@0.0.41
+  - @mosetta/server-action@0.0.41
+  - @mosetta/tar@0.0.41
+
 ## 0.0.40
 
 ### Patch Changes

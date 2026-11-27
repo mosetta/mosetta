@@ -1,5 +1,16 @@
 # @mosetta/auth-service
 
+## 0.0.7
+
+### Patch Changes
+
+- @mosetta/core@0.0.41
+- @mosetta/identity@0.0.41
+- @mosetta/server@0.0.41
+- @mosetta/server-action@0.0.41
+- @mosetta/tenancy@0.0.41
+- @mosetta/host-platform@0.0.7
+
 ## 0.0.6
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @mosetta/browser-forge
 
+## 0.0.7
+
+### Patch Changes
+
+- @mosetta/tar@0.0.41
+
 ## 0.0.6
 
 ### Patch Changes
