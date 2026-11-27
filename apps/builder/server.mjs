@@ -29,7 +29,12 @@ let engine = null;
 function engineOnce() {
   engine ??= (async () => {
     const esbuild = await import('esbuild');
-    return { transform: (code, options) => esbuild.transform(code, options), bundle: (options) => esbuild.build(options) };
+    const cpus = typeof os.availableParallelism === 'function' ? os.availableParallelism() : 4;
+    return {
+      concurrency: Math.min(8, Math.max(2, cpus)),
+      transform: (code, options) => esbuild.transform(code, options),
+      bundle: (options) => esbuild.build(options),
+    };
   })();
   return engine;
 }

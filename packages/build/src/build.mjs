@@ -81,7 +81,27 @@ async function offersOf(jsCode, evaluate) {
   }
 }
 
+/** Run `fn` over `items` with at most `limit` concurrent promises, preserving input order. */
+async function mapLimit(items, limit, fn) {
+  if (items.length <= 1 || limit <= 1) {
+    const results = [];
+    for (let i = 0; i < items.length; i++) results.push(await fn(items[i], i));
+    return results;
+  }
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
 export async function build(root, { mode = 'development', log, fileSystem, resolver, engine, frameworkDir, buildConfig = INERT_BUILD_CONFIG, cache = null, evaluate = null, released = null }) {
+  const concurrency = Math.max(1, Number(engine?.concurrency) || 1);
   const out = new OutputFS();
   const watchFiles = new Set();
   const addWatch = (arr) => arr.forEach((f) => watchFiles.add(f));
@@ -195,11 +215,33 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   const docFileOf = (full) => `${full}.doc.md`;
   const docHref = tileDocHref(docIndex, (module) => `${fullOfDoc.get(module.address)}/${docFileOf(fullOfDoc.get(module.address))}`);
 
+  // Bundle client tile sides (and their settings schemas, when present) in parallel up to
+  // `concurrency`, then emit artifacts in deterministic `mods` order so `modules.json` is
+  // byte-for-byte identical between native Node and single-threaded WASM builds.
+  const builtModules = await mapLimit(mods, concurrency, async (m) => {
+    const full = fullTileName(m);
+    const cached = await memo(`module:${full}`,
+      () => buildModule(fileSystem, m, { resolver, mode, buildConfig, engine, sourceBase: root, assetExtensions }));
+    let settingsFile = null;
+    let described = null;
+    let settingsSkipped = false;
+    if (m.type === 'component') {
+      settingsFile = path.join(path.dirname(m.file), `${m.name}${SETTINGS_SUFFIX}`);
+      if (fileSystem.exists(settingsFile)) {
+        if (evaluate) {
+          described = await memo(`settings:${full}`,
+            () => describeSettings(fileSystem, settingsFile, { resolver, engine, evaluate, frameworkDir, sourceBase: root }));
+        } else {
+          settingsSkipped = true;
+        }
+      }
+    }
+    return { m, cached, settingsFile, described, settingsSkipped };
+  });
+
   const moduleResults = [];
   let skippedSettings = 0;
-  for (const m of mods) {
-    const cached = await memo(`module:${fullTileName(m)}`,
-      () => buildModule(fileSystem, m, { resolver, mode, buildConfig, engine, sourceBase: root, assetExtensions }));
+  for (const { m, cached, settingsFile, described, settingsSkipped } of builtModules) {
     // the descriptor below gets AUGMENTED (edges to css entities, integrity) — the cached object
     // must stay untouched, otherwise edits would accumulate from iteration to iteration
     const r = { ...cached, descriptor: { ...cached.descriptor, dependencies: [...cached.descriptor.dependencies] } };
@@ -226,17 +268,12 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
       }
       // its SETTINGS: `<name>.settings.ts` beside it — what the block's node keeps, as JSON Schema
       // in the descriptor (settings.mjs); run by the host, skipped where the host runs nothing
-      const settingsFile = path.join(path.dirname(m.file), `${m.name}${SETTINGS_SUFFIX}`);
       watchFiles.add(settingsFile);
-      if (fileSystem.exists(settingsFile)) {
-        if (evaluate) {
-          const described = await memo(`settings:${r.full}`,
-            () => describeSettings(fileSystem, settingsFile, { resolver, engine, evaluate, frameworkDir, sourceBase: root }));
-          addWatch(described.watchFiles);
-          r.descriptor.settings = described.schema;
-        } else {
-          skippedSettings++;
-        }
+      if (described) {
+        addWatch(described.watchFiles);
+        r.descriptor.settings = described.schema;
+      } else if (settingsSkipped) {
+        skippedSettings++;
       }
       // its PAGE: what its sides say of it in doc comments, as Markdown beside it — `<id>.doc.md`,
       // named by the descriptor's `doc`; the settings schema, when read, closes it as a table
@@ -286,59 +323,70 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   let depCount = 0;
   let releasedDeps = 0;
   const depRows = []; // {specifier, version, bytes} — for the dependency-artifact report
+  // Process BFS dependency closure wave-by-wave: each wave resolves/dedups deterministically,
+  // bundles in parallel up to `concurrency`, and emits descriptors in exact BFS order.
   while (queue.length) {
-    const [specifier, importerDir] = queue.shift();
-    const resolved = resolveSpecifier(fileSystem, resolver, specifier, importerDir, log);
-    if (!resolved) continue;
-    const { full, resolvedFile, kind, version } = resolved;
-    if (seen.has(full)) continue;
-    seen.add(full);
-    // a PUBLISHED package already released where this build goes is there with everything it
-    // imports (released together with it): neither it nor its closure is built again. A package of
-    // the distribution's own sources always is — new bytes under its version must be seen
-    if (released?.has(full) && fileSystem.realPath(resolvedFile).split(/[\\/]/).includes('node_modules')) {
-      releasedDeps++;
-      continue;
+    const rawWave = queue.splice(0);
+    const wave = [];
+    for (const [specifier, importerDir] of rawWave) {
+      const resolved = resolveSpecifier(fileSystem, resolver, specifier, importerDir, log);
+      if (!resolved) continue;
+      const { full, resolvedFile, version } = resolved;
+      if (seen.has(full)) continue;
+      seen.add(full);
+      // a PUBLISHED package already released where this build goes is there with everything it
+      // imports (released together with it): neither it nor its closure is built again. A package of
+      // the distribution's own sources always is — new bytes under its version must be seen
+      const inNodeModules = fileSystem.realPath(resolvedFile).split(/[\\/]/).includes('node_modules');
+      if (released?.has(full) && inNodeModules) {
+        releasedDeps++;
+        continue;
+      }
+      wave.push({ specifier, full, resolvedFile, version, inNodeModules });
     }
+    if (!wave.length) continue;
 
-    const res = await memo(`dep:${full}`, () => buildDependency(fileSystem, {
+    const builtWave = await mapLimit(wave, concurrency, ({ full, resolvedFile }) => memo(`dep:${full}`, () => buildDependency(fileSystem, {
       resolver, resolvedFile, full, mode, buildConfig, engine, sourceBase: root,
-    }));
-    addWatch(res.watchFiles);
-    writeJs(`${PUB}/modules/${full}/${full}.js`, res.jsCode, res.map);
-    const depVersion = version;
-    const depDescriptor = {
-      id: full,
-      reference: { type: 'package', specifier, version: depVersion },
-      assets: [],
-      dependencies: res.imports,
-      ...(res.lazyImports?.length ? { lazyDependencies: res.lazyImports } : {}),
-      integrity: sriOf(`${PUB}/modules/${full}/${full}.js`),
-      // built from the distribution's OWN sources (a workspace package), not a published one: new
-      // bytes under its version are a change that needs a new version — a published package's
-      // bytes may differ by build tooling alone, and its first deployed copy stands (deploy.mjs)
-      ...(fileSystem.realPath(resolvedFile).split(/[\\/]/).includes('node_modules') ? {} : { local: true }),
-    };
-    out.set(`${PUB}/modules/${full}/${full}.json`, JSON.stringify(depDescriptor, null, 2));
-    entityDescriptors.push(depDescriptor);
-    depRows.push({ specifier, version: depVersion, bytes: res.jsCode.length });
-    // this artifact's own imports resolve from ITS package next
-    enqueue(res.rawImports, packageDirOf(fileSystem, resolvedFile) ?? path.dirname(resolvedFile));
-    depCount++;
+    })));
+
+    for (let i = 0; i < wave.length; i++) {
+      const { specifier, full, resolvedFile, version: depVersion, inNodeModules } = wave[i];
+      const res = builtWave[i];
+      addWatch(res.watchFiles);
+      writeJs(`${PUB}/modules/${full}/${full}.js`, res.jsCode, res.map);
+      const depDescriptor = {
+        id: full,
+        reference: { type: 'package', specifier, version: depVersion },
+        assets: [],
+        dependencies: res.imports,
+        ...(res.lazyImports?.length ? { lazyDependencies: res.lazyImports } : {}),
+        integrity: sriOf(`${PUB}/modules/${full}/${full}.js`),
+        // built from the distribution's OWN sources (a workspace package), not a published one: new
+        // bytes under its version are a change that needs a new version — a published package's
+        // bytes may differ by build tooling alone, and its first deployed copy stands (deploy.mjs)
+        ...(inNodeModules ? {} : { local: true }),
+      };
+      out.set(`${PUB}/modules/${full}/${full}.json`, JSON.stringify(depDescriptor, null, 2));
+      entityDescriptors.push(depDescriptor);
+      depRows.push({ specifier, version: depVersion, bytes: res.jsCode.length });
+      // this artifact's own imports resolve from ITS package next
+      enqueue(res.rawImports, packageDirOf(fileSystem, resolvedFile) ?? path.dirname(resolvedFile));
+      depCount++;
+    }
   }
 
   // 3b) css entities: a shared UNscoped css artifact is a full catalog entity
   // (folder: css + url() assets + descriptor, no JS facet)
-  for (const [cssFull, s] of sharedCssArtifacts) {
-    if (released?.has(cssFull)) continue; // released with the package it comes from
-    // a dependency's css entity is the file itself plus its url() assets; there is no graph here,
-    // so we assemble the watched set ourselves (otherwise editing an image would not change its
-    // hash-based name)
-    const { css, assets: cssAssets } = await memo(`css:${cssFull}`,
-      async () => {
-        const r = await processCss({ fileSystem, cssFiles: [s.file], scopeClass: null, engine, mode });
-        return { ...r, watchFiles: [s.file, ...r.assets.values()] };
-      });
+  const sharedCssEntries = [...sharedCssArtifacts.entries()].filter(([cssFull]) => !released?.has(cssFull));
+  const builtSharedCss = await mapLimit(sharedCssEntries, concurrency, ([cssFull, s]) => memo(`css:${cssFull}`,
+    async () => {
+      const r = await processCss({ fileSystem, cssFiles: [s.file], scopeClass: null, engine, mode });
+      return { ...r, watchFiles: [s.file, ...r.assets.values()] };
+    }));
+  for (let i = 0; i < sharedCssEntries.length; i++) {
+    const [cssFull, s] = sharedCssEntries[i];
+    const { css, assets: cssAssets } = builtSharedCss[i];
     out.set(`${PUB}/modules/${cssFull}/${cssFull}.css`, css);
     for (const [outName, srcAbs] of cssAssets) {
       out.set(`${PUB}/modules/${cssFull}/${outName}`, fileSystem.readFile(srcAbs));
@@ -457,8 +505,7 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   };
   const serverMods = builtRoots.flatMap((r) => discoverServerModulesIn(fileSystem, r));
   const actionPermissionsByNamespace = new Map();
-  let serverCount = 0;
-  for (const sm of serverMods) {
+  const builtServerMods = await mapLimit(serverMods, concurrency, async (sm) => {
     try {
       // what the module OFFERS — its actions that offer themselves as tools, its handlers, their
       // input and settings as JSON Schema — asked of the built module itself, kept with the build
@@ -467,27 +514,37 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
         const built = await buildServerModule(fileSystem, sm, { resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir });
         return { ...built, offers: evaluate ? await offersOf(built.jsCode, evaluate) : null };
       });
-      addWatch(s.watchFiles);
-      writeJs(`private/modules/${s.full}/${s.full}.js`, s.jsCode, s.map);
-      // the facet's wasm imports travel as assets next to the monolith: the runner will declare
-      // them as bundle modules under the same relative names
-      for (const [assetName, srcFile] of s.wasmAssets) {
-        out.set(`private/modules/${s.full}/${assetName}`, fileSystem.readFile(srcFile));
-      }
-      if (s.offers?.permissions?.length) {
-        const list = actionPermissionsByNamespace.get(sm.namespace) ?? [];
-        list.push(...s.offers.permissions);
-        actionPermissionsByNamespace.set(sm.namespace, list);
-      }
-      recordPrivate(s.full, { namespace: sm.namespace, name: sm.name, type: 'server', version: sm.version },
-        s.offers ? { offers: s.offers } : {}, [...s.wasmAssets.keys()]);
-      record(sm, 'server', s.jsCode.length, 'private'
-        + (s.wasmAssets.size ? `, ${s.wasmAssets.size} wasm asset(s)` : ''));
-      serverCount++;
+      return { sm, ok: true, s };
     } catch (e) {
-      log(`  ! server side ${sm.name}@${sm.namespace} not bundled (${String(e.message || e)})`
-        + ` — skipped; needs @mosetta/server-action Web-API port`);
+      return { sm, ok: false, e };
     }
+  });
+  let serverCount = 0;
+  for (const item of builtServerMods) {
+    const { sm } = item;
+    if (!item.ok) {
+      log(`  ! server side ${sm.name}@${sm.namespace} not bundled (${String(item.e.message || item.e)})`
+        + ` — skipped; needs @mosetta/server-action Web-API port`);
+      continue;
+    }
+    const { s } = item;
+    addWatch(s.watchFiles);
+    writeJs(`private/modules/${s.full}/${s.full}.js`, s.jsCode, s.map);
+    // the facet's wasm imports travel as assets next to the monolith: the runner will declare
+    // them as bundle modules under the same relative names
+    for (const [assetName, srcFile] of s.wasmAssets) {
+      out.set(`private/modules/${s.full}/${assetName}`, fileSystem.readFile(srcFile));
+    }
+    if (s.offers?.permissions?.length) {
+      const list = actionPermissionsByNamespace.get(sm.namespace) ?? [];
+      list.push(...s.offers.permissions);
+      actionPermissionsByNamespace.set(sm.namespace, list);
+    }
+    recordPrivate(s.full, { namespace: sm.namespace, name: sm.name, type: 'server', version: sm.version },
+      s.offers ? { offers: s.offers } : {}, [...s.wasmAssets.keys()]);
+    record(sm, 'server', s.jsCode.length, 'private'
+      + (s.wasmAssets.size ? `, ${s.wasmAssets.size} wasm asset(s)` : ''));
+    serverCount++;
   }
   for (const [namespace, declared] of actionPermissionsByNamespace) {
     let entry = distributionByNamespace.get(namespace);
@@ -523,9 +580,11 @@ export async function build(root, { mode = 'development', log, fileSystem, resol
   let ssrCount = 0;
   const scriptDirs = new Set(mods.filter((m) => m.type === 'script').map((m) => path.dirname(m.file)));
   const ssrRoots = mods.filter((m) => m.type === 'component' && scriptDirs.has(path.dirname(m.file)));
-  for (const am of ssrRoots) {
-    const s = await memo(`ssr:${fullTileName(am)}`,
-      () => buildSsrModule(fileSystem, am, { resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir }));
+  const builtSsrRoots = await mapLimit(ssrRoots, concurrency, (am) => memo(`ssr:${fullTileName(am)}`,
+    () => buildSsrModule(fileSystem, am, { resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir })));
+  for (let i = 0; i < ssrRoots.length; i++) {
+    const am = ssrRoots[i];
+    const s = builtSsrRoots[i];
     if (s.watchFile) watchFiles.add(s.watchFile);
     addWatch(s.watchFiles);
     writeJs(`private/modules/${s.full}/${s.full}.js`, s.jsCode, s.map);

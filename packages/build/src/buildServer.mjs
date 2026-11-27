@@ -135,7 +135,7 @@ export async function buildSsrModule(fileSystem, { file, name, namespace, versio
     ...portOptions(fileSystem, resolver, sourceBase, frameworkDir, null, watched, userPluginsFor(buildConfig, 'ssr', mode)),
     ...(custom
       ? { entryPoints: [grain] }
-      : { stdin: { contents: DEFAULT_SSR_SOURCE, resolveDir: sourceBase ?? frameworkDir, sourcefile: `${name}.ssr.default.ts`, loader: 'ts' } }),
+      : { stdin: { contents: DEFAULT_SSR_SOURCE, resolveDir: sourceBase ?? frameworkDir, sourcefile: 'default.ssr.ts', loader: 'ts' } }),
     bundle: true,
     format: 'esm',
     platform: 'neutral',
