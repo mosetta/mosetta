@@ -1,0 +1,26 @@
+{
+  "name": "@mosetta/telemetry",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "Unified telemetry, distributed route tracing, client batching, ingest collector, and ClickHouse/dev stores for Mosetta.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./token": "./src/token.ts",
+    "./client": "./src/client.ts",
+    "./memory": "./src/memory.ts",
+    "./clickhouse": "./src/clickhouse.ts",
+    "./ingest": "./src/ingest.ts",
+    "./ingest-node": "./src/ingestNode.ts",
+    "./remote": "./src/remoteSink.ts"
+  },
+  "devDependencies": {
+    "@types/node": "*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}

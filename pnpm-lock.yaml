@@ -640,6 +640,9 @@ importers:
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores
+      '@mosetta/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
 
   packages/di:
     dependencies:
@@ -682,6 +685,9 @@ importers:
       '@mosetta/tar':
         specifier: workspace:*
         version: link:../tar
+      '@mosetta/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
       '@mosetta/ui':
         specifier: workspace:*
         version: link:../ui
@@ -758,6 +764,9 @@ importers:
       '@mosetta/tar':
         specifier: workspace:*
         version: link:../tar
+      '@mosetta/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
       '@mosetta/tenancy':
         specifier: workspace:*
         version: link:../tenancy
@@ -985,6 +994,9 @@ importers:
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
+      '@mosetta/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
       react:
         specifier: 19.2.0
         version: 19.2.0
@@ -1012,6 +1024,9 @@ importers:
       '@mosetta/di':
         specifier: workspace:*
         version: link:../di
+      '@mosetta/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
 
   packages/s3-media:
     dependencies:
@@ -1065,6 +1080,9 @@ importers:
       '@mosetta/tar':
         specifier: workspace:*
         version: link:../tar
+      '@mosetta/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
 
   packages/server-action:
     dependencies:
@@ -1083,6 +1101,9 @@ importers:
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores
+      '@mosetta/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
       react:
         specifier: 19.2.0
         version: 19.2.0
@@ -1143,6 +1164,12 @@ importers:
   packages/stores: {}
 
   packages/tar: {}
+
+  packages/telemetry:
+    devDependencies:
+      '@types/node':
+        specifier: '*'
+        version: 26.1.1
 
   packages/tenancy:
     dependencies:
@@ -1220,6 +1247,9 @@ importers:
       '@mosetta/runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@mosetta/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
       '@mosetta/workerd':
         specifier: workspace:*
         version: link:../workerd
