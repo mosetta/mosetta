@@ -16,6 +16,7 @@
     "@mosetta/runtime": "workspace:*",
     "@mosetta/server": "workspace:*",
     "@mosetta/server-action": "workspace:*",
+    "@mosetta/telemetry": "workspace:*",
     "react": "*",
     "react-dom": "*"
   },

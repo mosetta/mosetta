@@ -15,6 +15,15 @@ platform.{$PLATFORM_DOMAIN},
 auth.{$PLATFORM_DOMAIN},
 api.{$PLATFORM_DOMAIN},
 *.{$PROJECTS_DOMAIN} {
+	# Browser telemetry beacons bypass edge-runtime completely (zero worker load, first-party URL).
+	@telemetry path /__mosetta__/t
+	handle @telemetry {
+		reverse_proxy telemetry-ingest:9100 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
 	reverse_proxy edge-runtime:9000 {
 		header_up X-Real-IP {remote_host}
 		header_up X-Forwarded-For {remote_host}

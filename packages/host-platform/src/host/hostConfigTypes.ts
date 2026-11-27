@@ -8,6 +8,8 @@ import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { ProjectSecrets } from '@mosetta/server/secrets';
 import type { IWorkerLoader } from '@mosetta/server/types';
 import type { IStoreConnector } from '@mosetta/stores';
+import type { ITelemetrySink } from '@mosetta/telemetry';
+import type { ITelemetryReader } from '@mosetta/telemetry/remote';
 import type { IHostPreview } from '../bridges/hostPreview';
 import type { IResourceReadAuthorityBinding } from '../bridges/hostResourceStore';
 import type { IRootSourcePolicies } from '../bridges/sourceBindings';
@@ -56,6 +58,14 @@ export interface IDefaultService {
 /** how often a key may be let through — the call is counted when it is */
 export interface IRateLimiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
+/** Optional host telemetry transport & reader (absent = telemetry disabled, zero overhead). */
+export interface IHostTelemetry {
+  readonly sink: ITelemetrySink;
+  readonly reader?: ITelemetryReader | null;
+  readonly browserIngestUrl?: string;
+  readonly tokenSecret?: string;
 }
 
 export interface IHostConfig {
@@ -128,6 +138,8 @@ export interface IHostConfig {
   readonly composition?: IServicesComposition | null;
   /** the services every site of this host takes — connected when an editor opens the workbench */
   readonly defaultServices?: readonly IDefaultService[];
+  /** optional telemetry sink, query reader, and browser ingest token configuration */
+  readonly telemetry?: IHostTelemetry | null;
 }
 
 export const DEFAULT_EDIT_PAGES = ['/workbench'];

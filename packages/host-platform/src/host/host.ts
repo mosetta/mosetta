@@ -1,5 +1,5 @@
 import { SITE_ICON_COMMAND_PATH } from '@mosetta/content/siteIconMutations';
-import { hostMediaPath, INSTALLATIONS_PATH, SERVICES_PATH } from './hostConfigTypes';
+import { HOST_PROJECT, hostMediaPath, INSTALLATIONS_PATH, SERVICES_PATH } from './hostConfigTypes';
 import type { IHostConfig } from './hostConfigTypes';
 import { MEDIA_SHARE_PATH } from '@mosetta/content/media';
 import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
@@ -13,7 +13,10 @@ import { ProjectAccess } from '@mosetta/server-action/access';
 // cabinet, GitHub, interview or assistant: the platform plugs its routes in (project.ts), a host of
 // its own (hostWorker.ts) has none. A host module never imports a platform one.
 import { DISABLED_DISTRIBUTIONS_HEADER } from '@mosetta/server/factoryGate';
-import type { FactoryGate, TRequestExecution } from '@mosetta/server/factoryGate';
+import type { FactoryGate, IFactoryTelemetry, TRequestExecution } from '@mosetta/server/factoryGate';
+import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry';
+import { dailyVisitorHash, signIngestToken } from '@mosetta/telemetry/token';
+import { handleHostTelemetry, TELEMETRY_BEACON_PATH, TELEMETRY_PATH } from './hostTelemetry';
 import type { IResponseCache } from '@mosetta/server/types';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import { PUBLIC_ORIGIN_HEADER } from '@mosetta/server/seo';
@@ -75,6 +78,7 @@ export function hostCapabilitiesOf(config: IHostConfig): THostCapabilities {
   if (config.secrets) declared.secrets = SECRETS_PATH;
   // a site takes services where its host keeps their connections (in the site's secrets) and signs
   if (config.serviceCall) declared.services = SERVICES_PATH;
+  if (config.telemetry?.reader) declared.telemetry = TELEMETRY_PATH;
   return declared;
 }
 
@@ -124,7 +128,8 @@ async function describeProject<C extends IHostConfig>(request: Request, config: 
 /** the host's paths whose answer depends on who may edit */
 export function hostNeedsEditors(pathname: string): boolean {
   return pathname === CONTENT_COMMAND_PATH || pathname === PROJECT_PATH || pathname === TRANSLATE_PATH || pathname === MEDIA_UPLOAD_PATH || pathname === PREVIEW_SHARE_PATH
-    || pathname === PREVIEW_OPEN_PATH || pathname === SECRETS_PATH || pathname === SERVICES_PATH;
+    || pathname === PREVIEW_OPEN_PATH || pathname === SECRETS_PATH || pathname === SERVICES_PATH
+    || pathname === TELEMETRY_PATH || pathname.startsWith(`${TELEMETRY_PATH}/`);
 }
 
 /**
@@ -473,6 +478,9 @@ async function serveHostRequest<C extends IHostConfig>(request: Request, config:
   if (pathname === SECRETS_PATH) {
     return editorsOnly(request, config, (session) => handleHostSecrets(request, session, config.secrets, config.projectId, mayHere(config, session.sub, 'secrets.manage')));
   }
+  if (pathname === TELEMETRY_PATH || pathname.startsWith(`${TELEMETRY_PATH}/`)) {
+    return editorsOnly(request, config, () => handleHostTelemetry(request, config.projectId ?? HOST_PROJECT, config.telemetry?.reader));
+  }
   if (extension) {
     const answered = await extension.serve(request, config, ctx, (inner) => serveHostRequest(inner, config, runner, ctx, extension));
     if (answered) return answered;
@@ -483,12 +491,74 @@ async function serveHostRequest<C extends IHostConfig>(request: Request, config:
   if (previewToken !== null && (!(await holdsPreview(request, previewToken, config.sessionSecret)) || !await config.preview?.held())) {
     return page(403, '<p>This preview opens by its link.</p><p>Ask whoever sent it for the whole link.</p>');
   }
+  const telemetryHost = config.telemetry && !isEditingSurface(url, config) && !pathname.startsWith('/__mosetta__/')
+    ? config.telemetry
+    : null;
+  const projectId = config.projectId ?? HOST_PROJECT;
+  const trace = telemetryHost
+    ? new RequestTrace({
+      projectId,
+      traceId: request.headers.get(TRACE_ID_HEADER) || undefined,
+      host: url.host,
+      path: url.pathname + url.search,
+      stage: 'edge',
+    })
+    : null;
+  if (trace && telemetryHost) {
+    const ip = config.clientIp?.(request) ?? '';
+    const ua = request.headers.get('user-agent') ?? '';
+    if (telemetryHost.tokenSecret) {
+      const vh = await dailyVisitorHash(telemetryHost.tokenSecret, projectId, ip, ua).catch(() => '');
+      if (vh) trace.enrich({ visitorHash: vh });
+    }
+    trace.step('request.start', 'edge', { attrs: { method: request.method } });
+  }
+  const finishTrace = (statusCode: number): void => {
+    if (!trace || !telemetryHost) return;
+    trace.finish(telemetryHost.sink, statusCode);
+    const flushed = telemetryHost.sink.flush?.();
+    if (flushed) waitUntil?.(flushed.catch(() => undefined));
+  };
+  const factoryTelemetry: IFactoryTelemetry | undefined = trace && telemetryHost
+    ? {
+      trace,
+      ...(telemetryHost.tokenSecret ? {
+        clientConfigFor: async ({ route, pageId }) => {
+          const ingestUrl = telemetryHost.browserIngestUrl || TELEMETRY_BEACON_PATH;
+          const ingestToken = await signIngestToken({
+            projectId,
+            traceId: trace.traceId,
+            route,
+            pageId,
+            visitorHash: trace.currentContext.visitorHash,
+            exp: Math.floor(Date.now() / 1000) + 1800,
+          }, telemetryHost.tokenSecret!);
+          return {
+            ingestUrl,
+            ingestToken,
+            traceId: trace.traceId,
+            projectId,
+            route,
+            pageId,
+          };
+        },
+      } : {}),
+    }
+    : undefined;
   const gate = await gateKeeper(request, config, { routedAction: true });
-  if (gate.response) return gate.response;
+  if (gate.response) {
+    trace?.step('request.blocked', 'gate', { statusCode: gate.response.status, level: gate.response.status >= 500 ? 'error' : 'warn' });
+    finishTrace(gate.response.status);
+    return gate.response;
+  }
   let admitted = request;
   if (gate.visitor) {
     const bounded = await visitorBounds(request, config);
-    if (bounded instanceof Response) return bounded;
+    if (bounded instanceof Response) {
+      trace?.step('request.rate_limited', 'gate', { statusCode: bounded.status, level: 'warn' });
+      finishTrace(bounded.status);
+      return bounded;
+    }
     admitted = bounded;
   } else if (request.method === 'GET' && isEditingSurface(url, config) && config.serviceCall && config.defaultServices?.length) {
     // Ensure platform default services (e.g. assistant) connect before the workbench HTML spawns
@@ -504,13 +574,19 @@ async function serveHostRequest<C extends IHostConfig>(request: Request, config:
       // Best-effort: workbench HTML must still render even if a default service publisher is unavailable.
     }
   }
+  trace?.step('request.passed', 'gate');
   const look = await lookOf(request, config.sessionSecret);
-  if (look.response) return look.response;
+  if (look.response) {
+    finishTrace(look.response.status);
+    return look.response;
+  }
   const inward = withDefaultIcon(withLook(withDraftAccess(withDisabledDistributions(
     withPublicOrigin(ProjectAccess.withContext(withIdentity(admitted, null), { projectId: config.projectId ?? 'site', scopeIds: config.scopeIds ?? ['common'] }), config.publicOrigin), config.disabledDistributions ?? []), Boolean(await config.preview?.held())), look.key));
-  const runWork = run(inward);
+  const runWork = runner.fetch(inward, undefined, hostGrantThrough(ctx, undefined, await config.preview?.held() ?? undefined), waitUntil,
+    secretsThrough(ctx, config.projectId), undefined, undefined, config.projectId ? config.databaseGrant?.(config.projectId, ctx) : undefined, execution, factoryTelemetry);
   const response = await (request.method === 'POST' && pathname.startsWith('/api/server-action/') && config.platformExecution ? keepAlive(runWork) : runWork);
   const answered = previewToken !== null ? asShared(response) : response;
+  finishTrace(answered.status);
   return look.on ? asLooked(request, answered, !isEditingSurface(url, config)) : answered;
 }
 

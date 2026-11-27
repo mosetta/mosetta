@@ -66,8 +66,10 @@ import { callerOutboundRequest } from '../host/callerOutbound';
 import type { ICallerOutboundProps } from '../host/callerOutbound';
 import { opensSharedView, PREVIEW_SHARE_PATH } from '../host/gateKeeper';
 import { edgeCache } from '../host/host';
+import { hostTelemetryOf } from '../host/hostTelemetry';
+import type { ITelemetryEnv } from '../host/hostTelemetry';
 import { DEFAULT_EDIT_PAGES, hostMediaPath } from '../host/hostConfigTypes';
-import type { IDefaultService, IHostConfig, IRateLimiter } from '../host/hostConfigTypes';
+import type { IDefaultService, IHostConfig, IHostTelemetry, IRateLimiter } from '../host/hostConfigTypes';
 import { hostExecutionOf } from '../host/hostExecution';
 import type { TPeople } from '../host/people';
 import { personalExecutionOf } from '../host/personalExecution';
@@ -105,7 +107,7 @@ export interface IRootProjectTemplateData {
 }
 
 /** Portable shared-platform environment fields (zero Cloudflare/DO bindings). */
-export interface IPortablePlatformEnv {
+export interface IPortablePlatformEnv extends ITelemetryEnv {
   readonly CABINET_PROJECT?: string;
   readonly ROOT_PROJECT_TEMPLATE?: IRootProjectTemplateData;
   readonly ROOT_SOURCE_POLICIES?: IRootSourcePolicies;
@@ -153,6 +155,8 @@ export interface IPortablePlatformConfig {
   readonly apiOrigin?: string | null;
   /** Invalidates any short-TTL public project cache entry for the given subdomain. */
   readonly invalidatePublicProject?: (subdomain: string) => void;
+  /** Optional shared telemetry sink/reader configured from TELEMETRY_INGEST_URL/SECRET. */
+  readonly telemetry?: IHostTelemetry | null;
 }
 
 export interface IPlatformPorts {
@@ -165,6 +169,7 @@ export interface IPlatformPorts {
   readonly cacheScopeKey?: string;
   /** Public URL scheme for derived origins (default: `'https'`). */
   readonly scheme?: 'http' | 'https';
+  readonly telemetryFlushIntervalMs?: number;
 }
 
 export const platformAddressListOf = (env: Pick<IPortablePlatformEnv, 'ALLOWED_IPS'>): string | undefined => env.ALLOWED_IPS;
@@ -305,6 +310,7 @@ export function portablePlatformConfigOf(
     githubApp: env.GITHUB_APP_ID && env.GITHUB_APP_PRIVATE_KEY
       ? { appId: env.GITHUB_APP_ID.trim(), privateKey: env.GITHUB_APP_PRIVATE_KEY }
       : null,
+    telemetry: hostTelemetryOf(env, { flushIntervalMs: ports.telemetryFlushIntervalMs }),
   };
 }
 
@@ -393,6 +399,7 @@ export function projectConfigFor(
     provisioning: null,
     repositories: repositoryReachOf(platform),
     secrets: platform.secrets,
+    telemetry: platform.telemetry ?? null,
     palettes: codeBase ? palettesOf(platform, project, codeBase) : null,
     members: membersOf(platform, project),
     scopes: {

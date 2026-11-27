@@ -193,6 +193,9 @@ export interface IVpsEnv {
   readonly GITHUB_APP_PRIVATE_KEY?: string;
   readonly SCREENSHOT_SERVICE_URL?: string;
   readonly SCREENSHOT_SERVICE_TOKEN?: string;
+  readonly TELEMETRY_INGEST_URL?: string;
+  readonly TELEMETRY_INGEST_SECRET?: string;
+  readonly TELEMETRY_BROWSER_INGEST_URL?: string;
   readonly CLOUDFLARE_API_TOKEN?: string;
   readonly CLOUDFLARE_ACCOUNT_ID?: string;
   readonly PUBLIC_SCHEME?: 'http' | 'https';
@@ -903,6 +906,9 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
     ROOT_SOURCE_MODE: env.ROOT_SOURCE_MODE?.trim() || 'origin',
     API: apiFetcher,
     API_ORIGIN: apiOrigin || undefined,
+    TELEMETRY_INGEST_URL: env.TELEMETRY_INGEST_URL?.trim() || undefined,
+    TELEMETRY_INGEST_SECRET: env.TELEMETRY_INGEST_SECRET?.trim() || undefined,
+    TELEMETRY_BROWSER_INGEST_URL: env.TELEMETRY_BROWSER_INGEST_URL?.trim() || undefined,
   });
 
   const platformSecretsOf = () => projectSecretsOf(registryDb, { SECRETS_KEY: env.SECRETS_KEY });
@@ -916,6 +922,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
       cacheBinding: registryDb,
       cacheScopeKey: 'vps',
       scheme,
+      telemetryFlushIntervalMs: 1500,
     },
     options,
   );

@@ -51,6 +51,15 @@ export interface IMosaicEnvelope extends IPageNode {
   // slice of the unified catalog: entities of the page's transitive closure — from it the
   // runtime handles loading/css with the same structure the server shell uses
   catalog?: Record<string, ITileDescriptor>;
+  // optional browser telemetry config (traceId, ingestUrl, signed ingestToken) stamped by the host
+  telemetry?: {
+    readonly ingestUrl: string;
+    readonly ingestToken: string;
+    readonly traceId: string;
+    readonly projectId?: string;
+    readonly route?: string;
+    readonly pageId?: string;
+  };
 }
 
 export interface ILoadedTile {
@@ -370,6 +379,7 @@ async function run(): Promise<IStartResult> {
       const pending = handing.get(ref);
       if (pending) return pending;
       const handover = (async () => {
+        const startedAt = Date.now();
         const asked = pb || providerOf(ref);
         // an entity outside the catalog: found first — its code loads from where its descriptor lies
         if (!catalog.has(ref) && !realmCatalog[ref]) await entityOf(ref, asked);
@@ -382,6 +392,15 @@ async function run(): Promise<IStartResult> {
         const [, loaded] = await Promise.all([ensureCss(ref, target), loader.load(ref, target)]);
         handedOver.add(ref);
         handing.delete(ref);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const tel = (globalThis as any).__mosettaTelemetry__?.handle as {
+          event?(name: string, attrs?: Record<string, unknown>, extra?: { durationMs?: number }): void;
+          error?(err: unknown, attrs?: Record<string, unknown>, name?: string): void;
+        } | undefined;
+        if (tel) {
+          if (loaded.error) tel.error?.(loaded.error, { ref }, 'lazy.failed');
+          else tel.event?.('lazy.loaded', { ref }, { durationMs: Date.now() - startedAt });
+        }
         return loaded;
       })();
       handing.set(ref, handover);

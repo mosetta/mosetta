@@ -1,6 +1,8 @@
 import { PersonalMemoryClient, PersonalMemoryError, PERSONAL_MEMORY_TOKEN } from '../core/personalMemory';
 import { CallerFetchError } from '../core/callerFetch';
 import type { ICallerFetch } from '../core/callerFetch';
+import { NOOP_TELEMETRY, RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry';
+import type { ITelemetry, ITelemetryEvent } from '@mosetta/telemetry';
 /**
  * @doc Writing a server side
  *
@@ -506,6 +508,15 @@ export interface IServerSideDefinition {
   services: { new (...args: any[]): unknown }[];
 }
 
+/** The host's telemetry capability for this request (falls back to NOOP_TELEMETRY). */
+export const TELEMETRY_TOKEN = new SingleDiToken<ITelemetry>('TELEMETRY_TOKEN');
+export type { ITelemetry };
+
+/** Optional RPC sink provided by a host to forward action telemetry events out of the isolate. */
+export interface ITelemetryRpc {
+  emit(events: readonly ITelemetryEvent[]): Promise<void> | void;
+}
+
 // the server-action isolate's env (stamped at compose time)
 export interface IServerActionIsolateEnv {
   readonly PROVIDER_ORIGIN?: string;
@@ -516,6 +527,8 @@ export interface IServerActionIsolateEnv {
   readonly SECRETS?: unknown;
   /** the host's database capability for this project (see DATABASE_TOKEN) */
   readonly DATABASE?: unknown;
+  /** Optional host telemetry sink for structured logs, metrics, and events emitted by actions. */
+  readonly TELEMETRY?: ITelemetryRpc | null;
   /** Fresh host callback authority from this invocation, never static module data. */
   readonly CALLER_OUTBOUND?: ICallerFetch | null;
   readonly PERSONAL_MEMORY?: ICallerFetch | null;
@@ -650,7 +663,19 @@ function requestScope(services: readonly unknown[], request: Request, env: IServ
   di.registerValueOfToken(REQUEST_TOKEN, request);
   di.registerValueOfToken(SITE_TOKEN, siteOfRequest(request, env?.CALLER_OUTBOUND));
   di.registerValueOfToken(PERSONAL_MEMORY_TOKEN, new PersonalMemoryClient(env?.PERSONAL_MEMORY ?? null));
-  return { di, caller, block };
+  const incomingTraceId = request.headers.get(TRACE_ID_HEADER) ?? '';
+  const url = new URL(request.url);
+  const trace = env?.TELEMETRY
+    ? new RequestTrace({
+      traceId: incomingTraceId || undefined,
+      stage: 'action',
+      host: url.host,
+      path: url.pathname,
+      tile: { side: 'server' },
+    })
+    : null;
+  di.registerValueOfToken(TELEMETRY_TOKEN, trace ? trace.handle({ stage: 'action', tile: { side: 'server' } }) : NOOP_TELEMETRY);
+  return { di, caller, block, trace };
 }
 
 /** a request that came to one of the site's addresses: its handler answers it whole */
@@ -684,13 +709,22 @@ export function defineServerSide({ services }: IServerSideDefinition): IServerSi
   return {
     services,
     async fetch(request: Request, env?: IServerActionIsolateEnv, ctx?: IIsolateContext): Promise<Response> {
+      let activeTrace: RequestTrace | null = null;
+      const flushTrace = (): void => {
+        if (!activeTrace || !env?.TELEMETRY) return;
+        const events = activeTrace.toEvents();
+        if (events.length === 0) return;
+        const work = Promise.resolve(env.TELEMETRY.emit(events)).catch(() => undefined);
+        if (ctx?.waitUntil) ctx.waitUntil(work);
+      };
       try {
         if (request.headers.get(DESCRIBE_HEADER) === '1') return json(describeServices(services), 200);
         const endpoint = parseEndpoint(request.headers.get(ENDPOINT_HEADER));
         if (endpoint) return await serveEndpoint(services, request, env, endpoint);
 
         const actionName = new URL(request.url).pathname.split('/').filter(Boolean).pop() ?? '';
-        const { di, caller, block } = requestScope(services, request, env);
+        const { di, caller, block, trace } = requestScope(services, request, env);
+        activeTrace = trace;
 
         let found: AnyAction | AnyStreamAction;
         try {
@@ -734,16 +768,20 @@ export function defineServerSide({ services }: IServerSideDefinition): IServerSi
         // the action's TOut is erased at this generic call site — pin to unknown for the serializer
         const output = (await action.action({ input: validation.data as unknown, block })) as unknown;
         const serialized = await serializer.serializeIntoString(output as object);
+        activeTrace?.step('action.ok', 'action', { statusCode: 200, attrs: { actionName } });
         return new Response(serialized.content, {
           status: 200,
           headers: { 'content-type': serialized.contentType },
         });
       } catch (e) {
+        activeTrace?.error('action.error', 'action', e);
         if (e instanceof PersonalMemoryError || e instanceof CallerFetchError) return json({ error: { code: e.code, message: e.message } }, e.status);
         return json(
           { error: { code: 'SERVER_ACTION_FAILED', message: String((e as Error)?.message ?? e) } },
           500,
         );
+      } finally {
+        flushTrace();
       }
     },
   };

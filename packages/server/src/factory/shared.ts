@@ -242,6 +242,10 @@ function boundaryCookie(name: string): boolean {
   return name.startsWith('mosetta-preview.') || name === 'mosetta-look' || name === SESSION_COOKIE || name === DEV_SESSION_COOKIE || name.startsWith(IDENTITY_COOKIE_PREFIX);
 }
 
+/** Internal SSR -> FactoryGate headers naming the matched page route and page ID; stripped in outward(). */
+export const MATCHED_ROUTE_HEADER = 'x-mosetta-matched-route';
+export const MATCHED_PAGE_HEADER = 'x-mosetta-matched-page';
+
 /**
  * An isolate's answer as it leaves the runner: only the trust boundary may set identity cookies.
  * This includes the host-only cookie namespace used by server-side browser sessions.
@@ -250,10 +254,15 @@ export function outward(response: Response): Response {
   const cookies = response.headers.getSetCookie();
   const ours = (line: string): boolean => boundaryCookie(line.split(';', 1)[0].split('=', 1)[0].trim());
   const foreign = cookies.some(ours);
+  const hasInternal = response.headers.has(DEGRADED_HEADER)
+    || response.headers.has(MATCHED_ROUTE_HEADER)
+    || response.headers.has(MATCHED_PAGE_HEADER);
   // the site's word to the runner that a render is degraded is not the reader's business
-  if (!foreign && !response.headers.has(DEGRADED_HEADER)) return response;
+  if (!foreign && !hasInternal) return response;
   const headers = new Headers(response.headers);
   headers.delete(DEGRADED_HEADER);
+  headers.delete(MATCHED_ROUTE_HEADER);
+  headers.delete(MATCHED_PAGE_HEADER);
   if (foreign) {
     headers.delete('set-cookie');
     for (const line of cookies) if (!ours(line)) headers.append('set-cookie', line);
@@ -271,7 +280,7 @@ export function outward(response: Response): Response {
  */
 export function inwardHeaders(from: Headers): Headers {
   const headers = new Headers(from);
-  for (const own of [RECOMPOSED_HEADER, SITE_ENGINE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSE_HEADER, CONTENT_GENERATION_HEADER, BLOCK_HEADER, BLOCK_GIVEN_HEADER, SERVICE_CALL_HEADER, DRAFT_ACCESS_HEADER, PREVIEW_OVERRIDE_HEADER, ENDPOINT_HEADER, DESCRIBE_HEADER]) headers.delete(own);
+  for (const own of [RECOMPOSED_HEADER, SITE_ENGINE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSE_HEADER, CONTENT_GENERATION_HEADER, BLOCK_HEADER, BLOCK_GIVEN_HEADER, SERVICE_CALL_HEADER, DRAFT_ACCESS_HEADER, PREVIEW_OVERRIDE_HEADER, ENDPOINT_HEADER, DESCRIBE_HEADER, MATCHED_ROUTE_HEADER, MATCHED_PAGE_HEADER]) headers.delete(own);
   const kept = (from.get('cookie') ?? '').split(';').map((part) => part.trim())
     .filter((part) => part && !boundaryCookie(part.split('=', 1)[0].trim()));
   if (kept.length) headers.set('cookie', kept.join('; '));

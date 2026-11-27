@@ -28,6 +28,8 @@ export const HOST_CAPABILITIES = [
   'invitations',
   /** the project's logical resource scopes and their management */
   'scopes',
+  /** project telemetry queries, pipeline transition graph, and live tail */
+  'telemetry',
 ] as const;
 
 export type THostCapability = (typeof HOST_CAPABILITIES)[number];

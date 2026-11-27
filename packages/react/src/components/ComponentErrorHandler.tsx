@@ -1,11 +1,12 @@
-import { Component, ErrorInfo, PropsWithChildren, useMemo } from 'react';
+import { Component, ErrorInfo, PropsWithChildren, useEffect, useMemo } from 'react';
 
 import { INodePointer, IWithError, nodeStatesOf, ProvideNode } from '../hooks/NodeContext';
 import { usePage } from '../hooks/usePage';
 import { IFallbackSide } from '../utils/definers';
-import { useDi } from '../hooks/di';
+import { useDi, useDiOptional } from '../hooks/di';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
-import { TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
+import { TELEMETRY_TOKEN, TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
+import { parseReference } from '../utils/tileReference';
 import type { IWithBlueprintNode } from '@mosetta/core';
 
 type TBoundaryProps = PropsWithChildren & IWithBlueprintNode & { ssrRendered: boolean };
@@ -14,6 +15,30 @@ function FallbackRenderer({ error, moduleTreeNode, ssrRendered }: IWithError & O
   const page = usePage();
   const holder = useDi(TILES_HOLDER_TOKEN);
   const di = useDi(DI_CONTAINER_TOKEN);
+  const telemetry = useDiOptional(TELEMETRY_TOKEN);
+
+  useEffect(() => {
+    if (!telemetry || !error) return;
+    const ref = moduleTreeNode.reference ?? '';
+    let parsed: { namespace: string; name: string; version: string } | null = null;
+    if (ref) {
+      try {
+        parsed = parseReference(ref);
+      } catch {
+        parsed = null;
+      }
+    }
+    telemetry.child({
+      stage: 'client',
+      tile: {
+        brand: parsed?.namespace ?? '',
+        name: parsed?.name ?? ref,
+        version: parsed?.version ?? '',
+        side: 'component',
+        nodeId: moduleTreeNode.id,
+      },
+    }).error(error, { ssrRendered, boundary: 'ComponentErrorHandler' }, 'client.error');
+  }, [telemetry, error, moduleTreeNode.id, moduleTreeNode.reference, ssrRendered]);
 
   // the fallback stands in for the node, so it owns the node's STATE (the body that would have
   // written it is the thing that just died) and a pointer with the error aboard — useError() is

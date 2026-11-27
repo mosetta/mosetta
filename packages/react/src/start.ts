@@ -45,7 +45,18 @@ export function reactRoot(Component: FC<IRootComponentProps>): IRootComponentSid
     Component,
     mount(element: HTMLElement, options: IMountOptions): IMountHandle {
       const app = (tree: IBlueprintNode) => createElement(Component, { moduleTreeNode: tree, parentDi: options.parentDi, preview: options.preview });
-      const root = hydrateRoot(element, app(options.tree));
+      const report = (err: unknown, kind: string): void => {
+        const tel = (globalThis as { __mosettaTelemetry__?: { handle?: { error(e: unknown, a?: Record<string, unknown>, n?: string): void } } }).__mosettaTelemetry__?.handle;
+        tel?.error(err, { reactHook: kind }, 'client.error');
+      };
+      const root = hydrateRoot(element, app(options.tree), {
+        onUncaughtError: (err) => report(err, 'uncaught'),
+        onRecoverableError: (err) => report(err, 'recoverable'),
+      });
+      if (!options.parentDi && !options.preview) {
+        const tel = (globalThis as { __mosettaTelemetry__?: { handle?: { event(n: string, a?: Record<string, unknown>): void } } }).__mosettaTelemetry__?.handle;
+        tel?.event('client.hydrated');
+      }
       return {
         // the new tree travels as a prop; the root passes it to its page manager, which is what
         // everything under it actually reads (ADR-0033 §7)

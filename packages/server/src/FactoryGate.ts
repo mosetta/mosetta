@@ -30,10 +30,48 @@ import { withBoundedBrowserCaching } from './browserCaching';
 import { iconAddressOf, SITE_ICON_HEADER } from './seo';
 import { siteIconAddress, siteIconTagOf } from '@mosetta/content/siteIcon';
 import type { ISiteIconPointer } from '@mosetta/content/siteIcon';
-import { ARTIFACT_LRU, BLOCK_WORD_MAX, CACHEABLE_ID_RE, CACHE_STORE_CONTROL, EMPTY_FTD, PROVIDER_HEADER, RENDER_CONTROL_HEADER, StoreResolver, asServed, handOverRecord, iconTagOf, inwardHeaders, isEngineId, isSiteIsolate, outward, shortTag, text, withSlash } from './factory/shared';
+import { ARTIFACT_LRU, BLOCK_WORD_MAX, CACHEABLE_ID_RE, CACHE_STORE_CONTROL, EMPTY_FTD, MATCHED_PAGE_HEADER, MATCHED_ROUTE_HEADER, PROVIDER_HEADER, RENDER_CONTROL_HEADER, StoreResolver, asServed, handOverRecord, iconTagOf, inwardHeaders, isEngineId, isSiteIsolate, outward, shortTag, text, withSlash } from './factory/shared';
 import type { IGrants, TDatabaseGrant, TRequestStoreGrant, TSecretsGrant } from './factory/shared';
-export { CACHEABLE_ID_RE } from './factory/shared';
+import { TRACE_ID_HEADER } from '@mosetta/telemetry';
+import type { IClientTelemetryConfig, RequestTrace } from '@mosetta/telemetry';
+export { CACHEABLE_ID_RE, MATCHED_PAGE_HEADER, MATCHED_ROUTE_HEADER } from './factory/shared';
 export type { TDatabaseGrant, TRequestStoreGrant, TSecretsGrant, TStoreView } from './factory/shared';
+
+export interface IFactoryTelemetry {
+  readonly trace: RequestTrace;
+  readonly clientConfigFor?: (matched: { readonly route: string; readonly pageId: string }) => Promise<IClientTelemetryConfig | null>;
+}
+
+function safeTelemetryJson(value: unknown): string {
+  return JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+}
+
+function appendTelemetryScript(response: Response, config: IClientTelemetryConfig): Response {
+  const tag = `\n<script id="mosettaTelemetry" type="application/json">${safeTelemetryJson(config)}</script>`;
+  const headers = new Headers(response.headers);
+  headers.delete('content-length');
+  if (!response.body) {
+    return new Response(tag, { status: response.status, statusText: response.statusText, headers });
+  }
+  const encoder = new TextEncoder();
+  const tail = encoder.encode(tag);
+  const reader = response.body.getReader();
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) {
+        controller.enqueue(tail);
+        controller.close();
+        return;
+      }
+      if (value) controller.enqueue(value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+  return new Response(stream, { status: response.status, statusText: response.statusText, headers });
+}
 import { ignoredQueryOfManifest, SiteKnowledge } from './factory/siteKnowledge';
 import { LineRunner } from './factory/lineRunner';
 
@@ -177,7 +215,7 @@ export class FactoryGate {
    * `database` — the host's grant of the project's own database to a server action's isolate (an
    * RPC stub fixed to the project). Without it an action has none: asking fails, saying so.
    */
-  async fetch(request: Request, _env?: IRenderEnv, grant?: TRequestStoreGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant, actionGrants?: readonly IStoreConnector[], outbound?: unknown, database?: TDatabaseGrant, execution?: TRequestExecution): Promise<Response> {
+  async fetch(request: Request, _env?: IRenderEnv, grant?: TRequestStoreGrant, waitUntil?: (work: Promise<unknown>) => void, secrets?: TSecretsGrant, actionGrants?: readonly IStoreConnector[], outbound?: unknown, database?: TDatabaseGrant, execution?: TRequestExecution, telemetry?: IFactoryTelemetry): Promise<Response> {
     const timing = new ServerTiming();
     const grants: IGrants = {
       viewKey: grant?.viewKey ?? null,
@@ -189,7 +227,38 @@ export class FactoryGate {
       outbound: outbound ?? null,
       callerOutbound: null,
     };
-    const answer = outward(await this.serve(request, grants, timing, waitUntil ?? ((work) => void work), execution));
+    const rawAnswer = await this.serve(request, grants, timing, waitUntil ?? ((work) => void work), execution, telemetry);
+    let enriched = rawAnswer;
+    if (telemetry) {
+      const matchedRoute = rawAnswer.headers.get(MATCHED_ROUTE_HEADER) ?? '';
+      const matchedPage = rawAnswer.headers.get(MATCHED_PAGE_HEADER) ?? '';
+      const degraded = rawAnswer.headers.has(DEGRADED_HEADER);
+      const pathname = new URL(request.url).pathname;
+      if (matchedRoute || matchedPage) {
+        telemetry.trace.enrich({
+          ...(matchedRoute ? { route: matchedRoute } : {}),
+          ...(matchedPage ? { pageId: matchedPage } : {}),
+        });
+        telemetry.trace.step('route.matched', 'route', { statusCode: rawAnswer.status });
+      }
+      if (pathname.startsWith(ACTION_ROUTE_PREFIX)) {
+        telemetry.trace.step('action.call', 'action', {
+          statusCode: rawAnswer.status,
+          level: rawAnswer.status >= 500 ? 'error' : rawAnswer.status >= 400 ? 'warn' : 'info',
+          attrs: { actionPath: pathname },
+        });
+      } else if (rawAnswer.headers.get('content-type')?.includes('text/html')) {
+        telemetry.trace.step(degraded ? 'ssr.degraded' : 'ssr.render', 'ssr', {
+          statusCode: rawAnswer.status,
+          level: degraded ? 'warn' : rawAnswer.status >= 500 ? 'error' : 'info',
+        });
+        if (rawAnswer.status === 200 && telemetry.clientConfigFor) {
+          const clientConfig = await telemetry.clientConfigFor({ route: matchedRoute, pageId: matchedPage }).catch(() => null);
+          if (clientConfig) enriched = appendTelemetryScript(rawAnswer, clientConfig);
+        }
+      }
+    }
+    const answer = outward(enriched);
     // no answer may be kept by a browser longer than the bound — whatever the isolate said
     const bounded = withBoundedBrowserCaching(answer);
     if (bounded !== answer) {
@@ -211,7 +280,7 @@ export class FactoryGate {
    *                    next visitor;
    *   (4. outward    — what leaves, in `fetch`: the platform's cookie never, browser caching bounded.)
    */
-  private async serve(request: Request, grants: IGrants, timing: ServerTiming, waitUntil: (work: Promise<unknown>) => void, execution?: TRequestExecution): Promise<Response> {
+  private async serve(request: Request, grants: IGrants, timing: ServerTiming, waitUntil: (work: Promise<unknown>) => void, execution?: TRequestExecution, telemetry?: IFactoryTelemetry): Promise<Response> {
     // socket readiness — answered by the runner itself (the code may not even be fetchable yet)
     if (new URL(request.url).pathname === '/__mosetta_ping__') return new Response(null, { status: 204 });
     const site = await this.siteAsked(request, timing, grants);
@@ -251,7 +320,7 @@ export class FactoryGate {
         personal: context.personal ?? null,
         platform: context.platform ?? null,
         code: context.code ?? null,
-      }, timing, waitUntil);
+      }, timing, waitUntil, telemetry);
       if (context.personal || context.platform || context.code || context.store || grants.viewKey) {
         const headers = new Headers(answer.headers);
         headers.set('cache-control', 'private, no-store');
@@ -259,7 +328,7 @@ export class FactoryGate {
       }
       return answer;
     }
-    return this.answer(asked, site, line, grants, timing, waitUntil);
+    return this.answer(asked, site, line, grants, timing, waitUntil, telemetry);
   }
 
   /**
@@ -434,7 +503,7 @@ export class FactoryGate {
    * told stale. The site's icon the host handed over is part of the render: a copy kept under one
    * icon never answers for another.
    */
-  private async answer(request: Request, site: ISiteAsked, line: ILineChosen, grants: IGrants, timing: ServerTiming, waitUntil: (work: Promise<unknown>) => void): Promise<Response> {
+  private async answer(request: Request, site: ISiteAsked, line: ILineChosen, grants: IGrants, timing: ServerTiming, waitUntil: (work: Promise<unknown>) => void, telemetry?: IFactoryTelemetry): Promise<Response> {
     const { selector, registry, manager, resolver, override, tab, epoch, generation } = site;
     const { url, preview, address, vouched, endpointWord } = line;
     let iso = line.iso;
@@ -458,6 +527,7 @@ export class FactoryGate {
       if (vouched) headers.set(CONTENT_GENERATION_HEADER, vouched);
       if (blockWord) headers.set(BLOCK_HEADER, blockWord);
       if (endpointWord) headers.set(ENDPOINT_HEADER, endpointWord);
+      if (telemetry?.trace.traceId) headers.set(TRACE_ID_HEADER, telemetry.trace.traceId);
       // a GET's query made the action's input: it is JSON now
       if (call?.body) headers.set('content-type', 'application/json');
       // A public render receives neither an authenticated identity nor a transferable key.
@@ -507,7 +577,10 @@ export class FactoryGate {
       // a render, or the WORD a neighbouring instance kept here: "this address is of engine X" —
       // straight there, the site of this engine is not woken
       const word = found.headers.get(SITE_ENGINE_HEADER);
-      if (word === null) return asServed(found);
+      if (word === null) {
+        telemetry?.trace.step('cache.hit', 'edge', { statusCode: found.status });
+        return asServed(found);
+      }
       // read, not cancelled: a cache's copy may be one branch of a tee, whose cancel waits for the other
       await found.text();
       const moved = await moveTo(word);

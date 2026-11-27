@@ -3,6 +3,7 @@
 // the single error channel. The ONE exception is an abort of options.signal: that re-throws, because
 // it is not a server outcome — the manager initiated it and discards the whole try.
 import { DiInject, DiService } from '@mosetta/di';
+import { TRACE_ID_HEADER } from '@mosetta/telemetry';
 import {
   BLOCK_ORIGIN_HEADER,
   CLIENT_SERIALIZER_TOKEN,
@@ -41,6 +42,7 @@ export class FetchServerActionExecutor extends ServerActionExecutor {
 
     try {
       const body = await serializer.serializeIntoRequestBody(request.input as object);
+      const traceId = (globalThis as { __mosettaTraceId__?: string }).__mosettaTraceId__;
       const response = await this.fetchImpl(this.route(request.fullId, request.actionName), {
         method: 'POST',
         body: body.content,
@@ -48,6 +50,7 @@ export class FetchServerActionExecutor extends ServerActionExecutor {
           ...(body.contentType ? { 'content-type': body.contentType } : {}),
           // where the call comes from: the host reads the block's settings there itself
           ...(request.origin ? { [BLOCK_ORIGIN_HEADER]: request.origin } : {}),
+          ...(traceId ? { [TRACE_ID_HEADER]: traceId } : {}),
         },
         signal: options.signal,
       });

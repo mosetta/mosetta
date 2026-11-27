@@ -19,7 +19,8 @@
     "@mosetta/server": "workspace:*",
     "@mosetta/server-action": "workspace:*",
     "@mosetta/settings": "workspace:*",
-    "@mosetta/stores": "workspace:*"
+    "@mosetta/stores": "workspace:*",
+    "@mosetta/telemetry": "workspace:*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

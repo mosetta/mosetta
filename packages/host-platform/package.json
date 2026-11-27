@@ -36,6 +36,7 @@
     "@mosetta/settings": "workspace:*",
     "@mosetta/stores": "workspace:*",
     "@mosetta/tar": "workspace:*",
+    "@mosetta/telemetry": "workspace:*",
     "@mosetta/tenancy": "workspace:*",
     "@mosetta/web-scout": "workspace:*"
   },

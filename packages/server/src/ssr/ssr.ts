@@ -26,6 +26,7 @@ import type { ILanguages } from '@mosetta/content/i18n';
 import { matchPattern, parsePattern, PatternRouter } from '../Router';
 import { PublishedBlueprintCache, PublishedBlueprints } from '../PagesRepository';
 import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
+import { MATCHED_PAGE_HEADER, MATCHED_ROUTE_HEADER } from '../factory/shared';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
 import type { IRouteMatch } from '@mosetta/core';
 import { expandUnits, manifestPrefabLoader, prefabAsPage, prefabLoader, projectNamespaceOf, withoutDistributions } from '@mosetta/content/units';
@@ -331,6 +332,9 @@ interface IShellOptions {
   preview: boolean;
   /** not the page as published (a fallback, a missing module): served, never kept at the edge */
   degraded?: boolean;
+  /** internal route pattern and page ID reported back to FactoryGate for telemetry (stripped in outward) */
+  matchedRoute?: string;
+  matchedPage?: string;
   /** the head the protocol writes before any block does: canonical, alternates, the share card */
   seo?: readonly IHeadTag[];
   // the declared browser closure: boot scripts (loader + systemjs-module
@@ -571,6 +575,8 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
           const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
           // a forced head shipped what was collected by then: the actions were not all in
           if (options.degraded || channel.forced) headers.set(DEGRADED_HEADER, '1');
+          if (options.matchedRoute) headers.set(MATCHED_ROUTE_HEADER, options.matchedRoute);
+          if (options.matchedPage) headers.set(MATCHED_PAGE_HEADER, options.matchedPage);
           return new Response(html, { headers });
         } finally {
           clearTimeout(hardTimer!);
@@ -614,6 +620,8 @@ export function createRootRenderer(binding: ISsrBinding): IRootRenderer {
         const shellOf = (ssrRendered: boolean): IShellOptions => ({
           envelope: { ...page, meta, route, hostBase: base, ...providersOf(tileHostBases), ssrRendered, catalog: slice, ...(origin ? { origin } : {}), ...lookOf(env) },
           preview: false,
+          matchedRoute: typeof page.pattern === 'string' ? page.pattern : '',
+          matchedPage: typeof page.name === 'string' ? page.name : '',
           seo,
           boot,
           app: null,

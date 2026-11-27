@@ -1,0 +1,233 @@
+.tel-view {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 24px 32px;
+  color: var(--wb-ink, #17191f);
+  font-size: var(--mosetta-wb-font, 13px);
+}
+
+.tel-view__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.tel-view__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.tel-view__subtitle {
+  margin: 2px 0 0;
+  color: var(--wb-muted, #626977);
+  font-size: var(--mosetta-wb-font-sm, 12px);
+}
+
+.tel-view__tabs {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.tel-view__btn {
+  border: 1px solid var(--wb-border, #dcdfe6);
+  background: #fff;
+  color: inherit;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: var(--mosetta-wb-font-sm, 12px);
+  cursor: pointer;
+}
+
+.tel-view__btn--active {
+  background: var(--wb-blue, #2563eb);
+  border-color: var(--wb-blue, #2563eb);
+  color: #fff;
+}
+
+.tel-view__btn--live {
+  background: #0f766e;
+  border-color: #0f766e;
+  color: #fff;
+}
+
+.tel-view__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  background: var(--wb-sidebar, #f6f7f9);
+  border: 1px solid var(--wb-border, #dcdfe6);
+  border-radius: 8px;
+}
+
+.tel-view__input,
+.tel-view__select {
+  border: 1px solid var(--wb-border, #dcdfe6);
+  background: #fff;
+  color: inherit;
+  border-radius: 5px;
+  padding: 4px 8px;
+  font-size: var(--mosetta-wb-font-sm, 12px);
+  min-width: 110px;
+}
+
+.tel-view__input--wide {
+  min-width: 170px;
+}
+
+.tel-view__kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+
+.tel-view__kpi {
+  background: #fff;
+  border: 1px solid var(--wb-border, #dcdfe6);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.tel-view__kpi-label {
+  font-size: var(--mosetta-wb-font-xs, 11px);
+  color: var(--wb-muted, #626977);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.tel-view__kpi-value {
+  font-size: 20px;
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+.tel-view__kpi-value--error {
+  color: #b91c1c;
+}
+
+.tel-view__pipeline-box {
+  background: #fff;
+  border: 1px solid var(--wb-border, #dcdfe6);
+  border-radius: 8px;
+  padding: 12px;
+  overflow-x: auto;
+}
+
+.tel-view__svg {
+  display: block;
+  min-width: 680px;
+  width: 100%;
+  height: auto;
+}
+
+.tel-view__node {
+  cursor: pointer;
+}
+
+.tel-view__table-wrap {
+  background: #fff;
+  border: 1px solid var(--wb-border, #dcdfe6);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+
+.tel-view__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--mosetta-wb-font-sm, 12px);
+}
+
+.tel-view__table th,
+.tel-view__table td {
+  text-align: left;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--wb-border, #ebedf2);
+  vertical-align: top;
+}
+
+.tel-view__table th {
+  font-weight: 600;
+  color: var(--wb-muted, #626977);
+  background: var(--wb-sidebar, #f6f7f9);
+  white-space: nowrap;
+}
+
+.tel-view__row {
+  cursor: pointer;
+}
+
+.tel-view__row:hover {
+  background: #f8fafc;
+}
+
+.tel-view__row--error {
+  background: #fef2f2;
+}
+
+.tel-view__badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: lowercase;
+  background: #eef2ff;
+  color: #3730a3;
+}
+
+.tel-view__badge--error {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.tel-view__badge--warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.tel-view__badge--client {
+  background: #ecfeff;
+  color: #155e75;
+}
+
+.tel-view__mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+}
+
+.tel-view__chip {
+  display: inline-block;
+  margin: 2px 4px 0 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.tel-view__chip:hover {
+  border-color: var(--wb-blue, #2563eb);
+}
+
+.tel-view__detail {
+  background: #f8fafc;
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.tel-view__empty {
+  padding: 24px;
+  text-align: center;
+  color: var(--wb-muted, #626977);
+}

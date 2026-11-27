@@ -28,6 +28,8 @@ import type { IRootSourceAdmission, IRootSourcePolicyPort } from '../bridges/sou
 import { callerOutboundRequest } from '../host/callerOutbound';
 import type { ICallerOutboundProps } from '../host/callerOutbound';
 import { edgeCache, serveHost } from '../host/host';
+import { hostTelemetryOf } from '../host/hostTelemetry';
+import type { ITelemetryEnv } from '../host/hostTelemetry';
 import { DEFAULT_EDIT_PAGES, HOST_PROJECT, hostMediaPath, ProjectConfigError } from '../host/hostConfigTypes';
 import type { IHostConfig } from '../host/hostConfigTypes';
 import { hostExecutionOf } from '../host/hostExecution';
@@ -39,7 +41,7 @@ import { INTERNAL_SECRET_HEADER, identityFailureResponse } from '../internal/int
 import type { IHttpFetcher } from '../internal/internalAuth';
 
 /** Portable standalone-host environment fields (zero Cloudflare/DO dependencies). */
-export interface IPortableHostEnv extends ISecretsKeyEnv, IPersonalAuthorityEnv, IPlatformAuthorityEnv {
+export interface IPortableHostEnv extends ISecretsKeyEnv, IPersonalAuthorityEnv, IPlatformAuthorityEnv, ITelemetryEnv {
   /** Plain HTTP fetcher / service binding to mosetta-platform for secret-guarded /internal/platform/* calls. */
   readonly PLATFORM?: IHttpFetcher;
   /** Optional internal base URL for PLATFORM calls (default: `https://platform.internal`). */
@@ -68,6 +70,7 @@ export interface IHostPorts {
   readonly translator?: ITranslator | null;
   readonly databaseGrant?: IHostConfig['databaseGrant'];
   readonly clientIp?: IHostConfig['clientIp'];
+  readonly telemetryFlushIntervalMs?: number;
 }
 
 /** Client IP allow-list secret, read before config parsing. */
@@ -136,6 +139,7 @@ export function portableHostConfigOf(env: IPortableHostEnv, ports: IHostPorts = 
     platformDomain: (env.PLATFORM_DOMAIN ?? '').toLowerCase() || null,
     databaseGrant: ports.databaseGrant,
     clientIp: ports.clientIp,
+    telemetry: hostTelemetryOf(env, { flushIntervalMs: ports.telemetryFlushIntervalMs }),
   };
 }
 

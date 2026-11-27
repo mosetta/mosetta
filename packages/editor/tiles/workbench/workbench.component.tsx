@@ -53,6 +53,18 @@ const ApiIcon = (
   </svg>
 );
 
+const TelemetryIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <path d="M1.8 9.2h2.4l1.6-4.4 2.4 6.6 1.8-4.2h1.6l1.1 2h1.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.35"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
+  </svg>
+);
+
 // a painter's palette — the prefabs keep the cube
 const DistributionsIcon = (
   <svg viewBox="0 0 16 16"
@@ -305,7 +317,7 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
     <span className="workbench__account-login">{accountLogin}</span>
   </>;
   const name = projectNameOf(project.host);
-  const pathTo = (target: 'home' | 'distributions' | 'studio' | 'api' | 'scopes' | 'people' | 'roles' | ContentKind): string => scopeHref(pathOfView(base, target === 'home' || target === 'distributions' || target === 'studio' || target === 'api' || target === 'scopes' || target === 'people' || target === 'roles'
+  const pathTo = (target: 'home' | 'distributions' | 'studio' | 'api' | 'scopes' | 'people' | 'roles' | 'telemetry' | ContentKind): string => scopeHref(pathOfView(base, target === 'home' || target === 'distributions' || target === 'studio' || target === 'api' || target === 'scopes' || target === 'people' || target === 'roles' || target === 'telemetry'
     ? { view: target }
     : { view: 'list', kind: target }).pathname, selectedScope);
   return (
@@ -416,6 +428,11 @@ function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCo
                                                 testId="workbench-nav-scopes"
                                                 icon={ScopesIcon}
                                                 tooltip={compact ? 'Scopes' : undefined}>Scopes</NavItem> : null}
+        {project.capabilities.telemetry ? <NavItem active={view.view === 'telemetry'}
+                                                   href={pathTo('telemetry')}
+                                                   testId="workbench-nav-telemetry"
+                                                   icon={TelemetryIcon}
+                                                   tooltip={compact ? 'Telemetry' : undefined}>Telemetry</NavItem> : null}
         {project.capabilities.members ? <>
           <NavItem active={view.view === 'people'}
                    href={pathTo('people')}

@@ -1,5 +1,8 @@
 import { DiContainer } from '@mosetta/di';
 import type { IBlueprintNode, IBlueprint } from '@mosetta/core';
+import { NOOP_TELEMETRY } from '@mosetta/telemetry';
+import type { IClientTelemetryConfig } from '@mosetta/telemetry';
+import { ClientTelemetry } from '@mosetta/telemetry/client';
 import { DefaultPageManager, PAGE_MANAGER_TOKEN } from './pageManager';
 import { MemoryRefViews, REF_VIEWS_TOKEN } from './refs';
 import {
@@ -10,6 +13,7 @@ import {
   PARENT_DI_TOKEN,
   PREVIEW_TYPE_TOKEN,
   SSR_RENDER_CHANNEL_TOKEN,
+  TELEMETRY_TOKEN,
 } from './tokens';
 import { DomHeadWriter, HEAD_WRITER_TOKEN, IHeadWriter, ISsrRenderChannel } from './headWriter';
 import { browserRouterHost, ClientRouter, InertRouter, ROUTER_TOKEN } from './router';
@@ -82,5 +86,31 @@ export function createAppContainer({ moduleTreeNode, ssrChannel, headWriter, par
   di.registerValueOfToken(ROUTER_TOKEN, ownBoot && holder?.prepare
     ? new ClientRouter(browserRouterHost(), di.getByToken(PAGE_MANAGER_TOKEN), holder, di.getByToken(HEAD_WRITER_TOKEN))
     : new InertRouter());
+  // Browser telemetry batcher: one instance per traceId (safe across StrictMode double-init).
+  // Config comes from <script id="mosettaTelemetry"> (stamped per-response even on edge cache hits)
+  // or falls back to `envelope.telemetry`.
+  let envelopeTelemetry = (moduleTreeNode as { telemetry?: IClientTelemetryConfig }).telemetry;
+  if (!envelopeTelemetry && typeof document !== 'undefined') {
+    const el = document.getElementById('mosettaTelemetry');
+    if (el?.textContent) {
+      try {
+        envelopeTelemetry = JSON.parse(el.textContent) as IClientTelemetryConfig;
+      } catch {
+        envelopeTelemetry = undefined;
+      }
+    }
+  }
+  if (ownBoot && envelopeTelemetry?.ingestUrl && envelopeTelemetry.traceId) {
+    const g = globalThis as { __mosettaTelemetry__?: ClientTelemetry; __mosettaTraceId__?: string };
+    const existing = g.__mosettaTelemetry__;
+    const client = existing && existing.config.traceId === envelopeTelemetry.traceId
+      ? existing
+      : new ClientTelemetry(envelopeTelemetry);
+    g.__mosettaTelemetry__ = client;
+    g.__mosettaTraceId__ = envelopeTelemetry.traceId;
+    di.registerValueOfToken(TELEMETRY_TOKEN, client.handle);
+  } else {
+    di.registerValueOfToken(TELEMETRY_TOKEN, NOOP_TELEMETRY);
+  }
   return di;
 }

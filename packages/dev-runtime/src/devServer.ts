@@ -21,6 +21,12 @@ import { databaseThrough } from '@mosetta/server/database';
 import { contentObject, devPathOf, handleContent, listContentKeys } from '@mosetta/server/devContent';
 import type { IContentEnv } from '@mosetta/server/devContent';
 import { FactoryGate } from '@mosetta/server/factoryGate';
+import type { IFactoryTelemetry } from '@mosetta/server/factoryGate';
+import { RequestTrace, TRACE_ID_HEADER, isValidAttrKey } from '@mosetta/telemetry';
+import type { ITelemetryAttrFilter, TTelemetryKind, TTelemetryLevel, TTelemetryStage } from '@mosetta/telemetry';
+import { TelemetryIngestService } from '@mosetta/telemetry/ingest';
+import { MemoryTelemetryStore } from '@mosetta/telemetry/memory';
+import { dailyVisitorHash, signIngestToken } from '@mosetta/telemetry/token';
 import { handleMediaUpload, MEDIA_COMPLETE_PATH, MEDIA_UPLOAD_PATH } from '@mosetta/server/mediaUpload';
 import { grantThrough } from '@mosetta/server/storeCapability';
 import type { IHostContext } from '@mosetta/server/storeCapability';
@@ -78,6 +84,8 @@ const S3_PREFIX = '/__mosetta_s3__/';
 const CONTENT_PUBLIC_PREFIX = '/__mosetta__/';
 const CONTENT_PRIVATE_PREFIX = '/__mosetta__/content/';
 const RELOAD_PATH = '/__mosetta__/reload';
+const TELEMETRY_PATH = '/__mosetta__/telemetry';
+const TELEMETRY_BEACON_PATH = '/__mosetta__/t';
 const STATUS_PATH = '/__mosetta_dev__/status.json';
 const PROVIDERS_PATH = '/__mosetta__/providers';
 const PRIVATE_PREFIX = '/private/';
@@ -218,6 +226,12 @@ interface IParsedRegistry {
   readonly keys: Map<string, IDevKey>;
 }
 
+interface IDevTelemetryState {
+  readonly store: MemoryTelemetryStore;
+  readonly ingest: TelemetryIngestService;
+  readonly secret: string;
+}
+
 interface IDevRuntimeState {
   worker: FactoryGate | null;
   registry: IParsedRegistry | null;
@@ -225,6 +239,7 @@ interface IDevRuntimeState {
   ctx?: IHostContext;
   shutdownSignal?: AbortSignal;
   dispatch?: (request: Request) => Promise<Response>;
+  telemetry?: IDevTelemetryState;
 }
 
 const runtimeStates = new WeakMap<IDevEnv, IDevRuntimeState>();
@@ -1026,6 +1041,119 @@ function stateFor(env: IDevEnv, extraOrigins: readonly string[] = []): IDevRunti
   return state;
 }
 
+function telemetryOf(state: IDevRuntimeState): IDevTelemetryState {
+  if (!state.telemetry) {
+    const secret = 'mosetta-dev-telemetry-local-secret';
+    const store = new MemoryTelemetryStore(10_000);
+    const ingest = new TelemetryIngestService({
+      store,
+      secret,
+      flushIntervalMs: 0,
+      filterBots: false,
+      browserRateLimitPerMin: 2000,
+    });
+    state.telemetry = { store, ingest, secret };
+  }
+  return state.telemetry;
+}
+
+function devAttrFiltersOf(params: URLSearchParams): ITelemetryAttrFilter[] {
+  const filters: ITelemetryAttrFilter[] = [];
+  for (const [k, v] of params.entries()) {
+    if (!k.startsWith('attr.')) continue;
+    const key = k.slice(5);
+    if (!isValidAttrKey(key) || !v) continue;
+    filters.push({ key, value: v.slice(0, 256) });
+    if (filters.length >= 8) break;
+  }
+  return filters;
+}
+
+async function handleDevTelemetry(request: Request, url: URL, state: IDevRuntimeState, reqPath: string): Promise<Response | null> {
+  if (reqPath === TELEMETRY_BEACON_PATH && (request.method === 'POST' || request.method === 'OPTIONS')) {
+    const tel = telemetryOf(state);
+    const res = await tel.ingest.handle(request);
+    await tel.ingest.flush();
+    return res;
+  }
+  if (reqPath !== TELEMETRY_PATH && !reqPath.startsWith(`${TELEMETRY_PATH}/`)) return null;
+  if (request.method !== 'GET') return new Response(JSON.stringify({ error: { code: 'METHOD_NOT_ALLOWED' } }), { status: 405, headers: { ...CORS, 'content-type': 'application/json; charset=utf-8' } });
+  const tel = telemetryOf(state);
+  await tel.ingest.flush();
+  const sub = reqPath.slice(TELEMETRY_PATH.length) || '/query';
+  const p = url.searchParams;
+  if (sub === '/query' || sub === '' || sub === '/') {
+    const limitRaw = Number(p.get('limit') ?? '100');
+    const offsetRaw = Number(p.get('offset') ?? '0');
+    const result = await tel.store.query({
+      projectId: DEV_PROJECT,
+      ...(p.get('from') ? { from: p.get('from')! } : {}),
+      ...(p.get('to') ? { to: p.get('to')! } : {}),
+      ...(p.get('traceId') ? { traceId: p.get('traceId')! } : {}),
+      ...(p.get('route') ? { route: p.get('route')! } : {}),
+      ...(p.get('name') ? { name: p.get('name')! } : {}),
+      ...(p.get('stage') ? { stage: p.get('stage') as TTelemetryStage } : {}),
+      ...(p.get('kind') ? { kind: p.get('kind') as TTelemetryKind } : {}),
+      ...(p.get('level') ? { level: p.get('level') as TTelemetryLevel } : {}),
+      ...(p.get('tileName') ? { tileName: p.get('tileName')! } : {}),
+      ...(p.get('errorFingerprint') ? { errorFingerprint: p.get('errorFingerprint')! } : {}),
+      ...(p.get('search') ? { search: p.get('search')! } : {}),
+      attrFilters: devAttrFiltersOf(p),
+      limit: Number.isFinite(limitRaw) ? limitRaw : 100,
+      offset: Number.isFinite(offsetRaw) ? offsetRaw : 0,
+    });
+    return new Response(JSON.stringify(result), {
+      status: 200,
+      headers: { ...CORS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    });
+  }
+  if (sub === '/pipeline') {
+    const result = await tel.store.pipeline({
+      projectId: DEV_PROJECT,
+      ...(p.get('from') ? { from: p.get('from')! } : {}),
+      ...(p.get('to') ? { to: p.get('to')! } : {}),
+      ...(p.get('route') ? { route: p.get('route')! } : {}),
+      attrFilters: devAttrFiltersOf(p),
+    });
+    return new Response(JSON.stringify(result), {
+      status: 200,
+      headers: { ...CORS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    });
+  }
+  if (sub === '/tail') {
+    const encoder = new TextEncoder();
+    let unsubscribe: (() => void) | null = null;
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        controller.enqueue(encoder.encode(': connected\n\n'));
+        unsubscribe = tel.store.subscribe(DEV_PROJECT, (events) => {
+          try {
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(events)}\n\n`));
+          } catch {
+            unsubscribe?.();
+          }
+        });
+        request.signal.addEventListener('abort', () => {
+          unsubscribe?.();
+          try {
+            controller.close();
+          } catch {
+            // already closed
+          }
+        });
+      },
+      cancel: () => {
+        unsubscribe?.();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { ...CORS, 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' },
+    });
+  }
+  return new Response(JSON.stringify({ error: { code: 'NOT_FOUND' } }), { status: 404, headers: { ...CORS, 'content-type': 'application/json; charset=utf-8' } });
+}
+
 export async function serveDev(
   request: Request,
   env: IDevEnv,
@@ -1049,6 +1177,9 @@ export async function serveDev(
 
   const bootstrap = await handleDevContentBootstrap(request, env, reqPath);
   if (bootstrap) return bootstrap;
+
+  const devTelemetry = await handleDevTelemetry(request, url, state, reqPath);
+  if (devTelemetry) return devTelemetry;
 
   const protectedCall = [PROJECT_MEMORY_PATH, DEV_MEMORY_REVOKE_PATH, '/__mosetta__/site/icon'].includes(reqPath)
     || reqPath.startsWith('/api/server-action')
@@ -1211,7 +1342,49 @@ export async function serveDev(
       : FactoryGate.fromEnv(env);
   }
 
-  return state.worker.fetch(
+  const isWorkbench = reqPath === '/workbench' || reqPath.startsWith('/workbench/');
+  const traceTelemetry = !isWorkbench && !reqPath.startsWith('/__mosetta__');
+  const tel = traceTelemetry ? telemetryOf(state) : null;
+  const trace = tel
+    ? new RequestTrace({
+      projectId: DEV_PROJECT,
+      traceId: request.headers.get(TRACE_ID_HEADER) || undefined,
+      host: url.host,
+      path: url.pathname + url.search,
+      stage: 'edge',
+    })
+    : null;
+  if (trace && tel) {
+    const vh = await dailyVisitorHash(tel.secret, DEV_PROJECT, '127.0.0.1', request.headers.get('user-agent') ?? '').catch(() => '');
+    if (vh) trace.enrich({ visitorHash: vh });
+    trace.step('request.start', 'edge', { attrs: { method: request.method } });
+    trace.step('request.passed', 'gate');
+  }
+  const factoryTelemetry: IFactoryTelemetry | undefined = trace && tel
+    ? {
+      trace,
+      clientConfigFor: async ({ route, pageId }) => {
+        const ingestToken = await signIngestToken({
+          projectId: DEV_PROJECT,
+          traceId: trace.traceId,
+          route,
+          pageId,
+          visitorHash: trace.currentContext.visitorHash,
+          exp: Math.floor(Date.now() / 1000) + 1800,
+        }, tel.secret);
+        return {
+          ingestUrl: TELEMETRY_BEACON_PATH,
+          ingestToken,
+          traceId: trace.traceId,
+          projectId: DEV_PROJECT,
+          route,
+          pageId,
+        };
+      },
+    }
+    : undefined;
+
+  const response = await state.worker.fetch(
     request,
     env,
     grantThrough(ctx, devStoreReadsThrough(ctx, principal), await devPreviewReadsThrough(request, env, ctx, principal)),
@@ -1221,7 +1394,12 @@ export async function serveDev(
     undefined,
     databaseThrough(ctx, DEV_PROJECT),
     devContentExecution(principal, env, ctx, url.origin),
+    factoryTelemetry,
   );
+  if (trace && tel) {
+    trace.finish({ emit: (batch) => void tel.store.writeBatch(batch) }, response.status);
+  }
+  return response;
 }
 
 async function readIncomingBody(req: IncomingMessage): Promise<Uint8Array> {

@@ -21,6 +21,7 @@
     "@mosetta/di": "workspace:*",
     "@mosetta/stores": "workspace:*",
     "@mosetta/tar": "workspace:*",
+    "@mosetta/telemetry": "workspace:*",
     "@mosetta/react": "workspace:*",
     "@mosetta/runtime": "workspace:*",
     "@mosetta/server-action": "workspace:*",

@@ -1,5 +1,6 @@
 import { SingleDiToken } from '@mosetta/di';
 import type { Constructable, DiContainer } from '@mosetta/di';
+import type { ITelemetry } from '@mosetta/telemetry';
 import { ILoadedTile } from './tile';
 import type { ISsrRenderChannel } from './headWriter';
 
@@ -68,3 +69,7 @@ export interface IMountPreview {
  * else is an ordinary live application (null).
  */
 export const PREVIEW_TYPE_TOKEN = new SingleDiToken<TPreviewType | null>('PREVIEW_TYPE_TOKEN');
+
+/** Unified telemetry handle for component/script tiles (NOOP_TELEMETRY when the host disables telemetry). */
+export const TELEMETRY_TOKEN = new SingleDiToken<ITelemetry>('TELEMETRY_TOKEN');
+export type { ITelemetry };

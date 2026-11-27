@@ -1573,7 +1573,7 @@ export function handleDevContentInfo(
     may: principal ? [{ projectId: 'dev', permission: '*', scopeId: 'common' }] : [],
     authOrigin: null,
     disabledDistributions: [],
-    capabilities: { scopes: '/__mosetta__/scopes' },
+    capabilities: { scopes: '/__mosetta__/scopes', telemetry: '/__mosetta__/telemetry' },
     icon: null,
   });
 }

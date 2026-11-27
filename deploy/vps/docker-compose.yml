@@ -83,6 +83,9 @@ services:
       EDGE_MAX_WARM_ISOLATES: ${EDGE_MAX_WARM_ISOLATES:-64}
       EDGE_CAP_PORT: ${EDGE_CAP_PORT:-9000}
       CABINET_PROJECT: ${CABINET_PROJECT:-}
+      TELEMETRY_INGEST_URL: ${TELEMETRY_INGEST_URL:-}
+      TELEMETRY_INGEST_SECRET: ${TELEMETRY_INGEST_SECRET:-}
+      TELEMETRY_BROWSER_INGEST_URL: ${TELEMETRY_BROWSER_INGEST_URL:-/__mosetta__/t}
     volumes:
       - ../../packages/vps/dist/main:/app/main:ro
     tmpfs:
@@ -147,12 +150,50 @@ services:
     networks:
       - mosetta
 
+  clickhouse:
+    profiles:
+      - telemetry
+    image: clickhouse/clickhouse-server:25-alpine
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DATABASE:-mosetta_telemetry}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-mosetta}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-mosetta-local-ch}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - ./telemetry/clickhouse-low-mem.xml:/etc/clickhouse-server/config.d/low-mem.xml:ro
+    networks:
+      - mosetta
+
+  telemetry-ingest:
+    profiles:
+      - telemetry
+    restart: unless-stopped
+    build:
+      context: ../..
+      dockerfile: deploy/vps/telemetry/Dockerfile
+    environment:
+      TELEMETRY_INGEST_PORT: "9100"
+      TELEMETRY_INGEST_SECRET: ${TELEMETRY_INGEST_SECRET:-}
+      CLICKHOUSE_URL: ${CLICKHOUSE_URL:-http://clickhouse:8123}
+      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:-mosetta_telemetry}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-mosetta}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-mosetta-local-ch}
+      TELEMETRY_RETENTION_DAYS: ${TELEMETRY_RETENTION_DAYS:-14}
+      TELEMETRY_ROLLUP_RETENTION_DAYS: ${TELEMETRY_ROLLUP_RETENTION_DAYS:-90}
+    depends_on:
+      - clickhouse
+    networks:
+      - mosetta
+
 volumes:
   caddy_data:
   caddy_config:
   sqld_data:
   garage_meta:
   garage_data:
+  clickhouse_data:
 
 networks:
   mosetta:

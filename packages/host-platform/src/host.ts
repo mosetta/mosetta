@@ -6,6 +6,7 @@ export * from './host/resourceScopes';
 export * from './host/hostIdentity';
 export * from './host/apiAccess';
 export * from './host/hostSecrets';
+export * from './host/hostTelemetry';
 export * from './host/hostConfigTypes';
 export * from './host/previewOverride';
 export * from './host/gateKeeper';

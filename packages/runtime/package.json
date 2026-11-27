@@ -19,7 +19,8 @@
   },
   "dependencies": {
     "@mosetta/core": "workspace:*",
-    "@mosetta/di": "workspace:*"
+    "@mosetta/di": "workspace:*",
+    "@mosetta/telemetry": "workspace:*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
