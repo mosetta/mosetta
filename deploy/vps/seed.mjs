@@ -833,6 +833,30 @@ function buildTemplateEntities(resolver) {
       endpoint: null,
       doc: loadPlaygroundDoc('pages/workbenchList/versions/1.json', 'pages'),
     },
+    {
+      kind: 'pages',
+      name: 'workbenchTelemetry',
+      locked: true,
+      type: null,
+      endpoint: null,
+      doc: loadPlaygroundDoc('pages/workbenchTelemetry/versions/1.json', 'pages'),
+    },
+    {
+      kind: 'pages',
+      name: 'workbenchTelemetryEvents',
+      locked: true,
+      type: null,
+      endpoint: null,
+      doc: loadPlaygroundDoc('pages/workbenchTelemetryEvents/versions/1.json', 'pages'),
+    },
+    {
+      kind: 'pages',
+      name: 'workbenchTelemetryMetrics',
+      locked: true,
+      type: null,
+      endpoint: null,
+      doc: loadPlaygroundDoc('pages/workbenchTelemetryMetrics/versions/1.json', 'pages'),
+    },
   ];
 }
 

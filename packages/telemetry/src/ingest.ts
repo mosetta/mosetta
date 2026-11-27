@@ -1,6 +1,13 @@
+import {
+  TelemetryQueryError,
+  evaluateFilter,
+  extractFilterPart,
+  parseTelemetryQuery,
+} from './query';
 import { isValidAttrKey, normalizeEvent } from './sanitize';
 import { dailyVisitorHash, verifyIngestToken } from './token';
 import type {
+  IAggregateQuery,
   IPipelineQuery,
   ITelemetryAttrFilter,
   ITelemetryBatchRequest,
@@ -85,6 +92,7 @@ function queryFromUrl(url: URL): ITelemetryQuery {
     projectId: p.get('projectId') ?? '',
     ...(p.get('from') ? { from: p.get('from')! } : {}),
     ...(p.get('to') ? { to: p.get('to')! } : {}),
+    ...(p.get('q') ? { q: p.get('q')! } : {}),
     ...(p.get('traceId') ? { traceId: p.get('traceId')! } : {}),
     ...(p.get('route') ? { route: p.get('route')! } : {}),
     ...(p.get('name') ? { name: p.get('name')! } : {}),
@@ -106,8 +114,19 @@ function pipelineQueryFromUrl(url: URL): IPipelineQuery {
     projectId: p.get('projectId') ?? '',
     ...(p.get('from') ? { from: p.get('from')! } : {}),
     ...(p.get('to') ? { to: p.get('to')! } : {}),
+    ...(p.get('q') ? { q: p.get('q')! } : {}),
     ...(p.get('route') ? { route: p.get('route')! } : {}),
     attrFilters: parseAttrFilters(p),
+  };
+}
+
+function aggregateQueryFromUrl(url: URL): IAggregateQuery {
+  const p = url.searchParams;
+  return {
+    projectId: p.get('projectId') ?? '',
+    ...(p.get('from') ? { from: p.get('from')! } : {}),
+    ...(p.get('to') ? { to: p.get('to')! } : {}),
+    q: p.get('q') ?? '',
   };
 }
 
@@ -318,16 +337,44 @@ export class TelemetryIngestService {
 
     if (request.method === 'GET' && pathname === '/v1/query') {
       if (!this.isServerAuthorized(request)) return jsonResponse(401, { error: 'UNAUTHORIZED' });
-      await this.flush();
-      const result = await this.store.query(queryFromUrl(url));
-      return jsonResponse(200, result);
+      try {
+        await this.flush();
+        const result = await this.store.query(queryFromUrl(url));
+        return jsonResponse(200, result);
+      } catch (err) {
+        if (err instanceof TelemetryQueryError) {
+          return jsonResponse(400, { error: { code: 'INVALID_QUERY', message: err.message, offset: err.offset } });
+        }
+        throw err;
+      }
     }
 
     if (request.method === 'GET' && pathname === '/v1/pipeline') {
       if (!this.isServerAuthorized(request)) return jsonResponse(401, { error: 'UNAUTHORIZED' });
-      await this.flush();
-      const result = await this.store.pipeline(pipelineQueryFromUrl(url));
-      return jsonResponse(200, result);
+      try {
+        await this.flush();
+        const result = await this.store.pipeline(pipelineQueryFromUrl(url));
+        return jsonResponse(200, result);
+      } catch (err) {
+        if (err instanceof TelemetryQueryError) {
+          return jsonResponse(400, { error: { code: 'INVALID_QUERY', message: err.message, offset: err.offset } });
+        }
+        throw err;
+      }
+    }
+
+    if (request.method === 'GET' && pathname === '/v1/aggregate') {
+      if (!this.isServerAuthorized(request)) return jsonResponse(401, { error: 'UNAUTHORIZED' });
+      try {
+        await this.flush();
+        const result = await this.store.aggregate(aggregateQueryFromUrl(url));
+        return jsonResponse(200, result);
+      } catch (err) {
+        if (err instanceof TelemetryQueryError) {
+          return jsonResponse(400, { error: { code: 'INVALID_QUERY', message: err.message, offset: err.offset } });
+        }
+        throw err;
+      }
     }
 
     if (request.method === 'GET' && pathname === '/v1/tail') {
@@ -440,6 +487,15 @@ export class TelemetryIngestService {
   private handleTail(url: URL, signal: AbortSignal): Response {
     const projectId = url.searchParams.get('projectId') ?? '';
     if (!projectId) return jsonResponse(400, { error: 'MISSING_PROJECT_ID' });
+    const rawQ = url.searchParams.get('q') ?? '';
+    let filterAst = null;
+    if (rawQ.trim()) {
+      const parsed = parseTelemetryQuery(extractFilterPart(rawQ));
+      if (!parsed.ok) {
+        return jsonResponse(400, { error: { code: 'INVALID_QUERY', message: parsed.error, offset: parsed.offset } });
+      }
+      filterAst = parsed.query.filter;
+    }
     const encoder = new TextEncoder();
     let unsubscribe: (() => void) | null = null;
     let heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -457,8 +513,10 @@ export class TelemetryIngestService {
       start: (controller) => {
         controller.enqueue(encoder.encode(': connected\n\n'));
         unsubscribe = this.subscribe(projectId, (events) => {
+          const matched = filterAst ? events.filter((ev) => evaluateFilter(filterAst, ev)) : events;
+          if (matched.length === 0) return;
           try {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify(events)}\n\n`));
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(matched)}\n\n`));
           } catch {
             cleanup();
           }

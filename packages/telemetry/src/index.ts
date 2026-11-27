@@ -1,4 +1,7 @@
 export type {
+  IAggregateColumn,
+  IAggregateQuery,
+  IAggregateResult,
   IClientTelemetryConfig,
   IIngestTokenPayload,
   IPipelineEdge,

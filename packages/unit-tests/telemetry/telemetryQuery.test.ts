@@ -1,0 +1,222 @@
+import { describe, expect, it } from 'vitest';
+import { RequestTrace, newTraceId } from '@mosetta/telemetry';
+import {
+  appendQueryFilter,
+  compileAggregateToClickHouse,
+  compileFilterToClickHouse,
+  extractFilterPart,
+  parseTelemetryQuery,
+} from '@mosetta/telemetry/query';
+import { MemoryTelemetryStore } from '@mosetta/telemetry/memory';
+import { ClickHouseTelemetryStore } from '@mosetta/telemetry/clickhouse';
+import { startNodeIngestServer } from '@mosetta/telemetry/ingest-node';
+import { HttpTelemetryReader, HttpTelemetrySink } from '@mosetta/telemetry/remote';
+import { handleHostTelemetry } from '../../host-platform/src/host';
+
+async function seedShopStore(): Promise<MemoryTelemetryStore> {
+  const store = new MemoryTelemetryStore(500);
+  const t1 = newTraceId(Date.UTC(2026, 10, 27, 20, 0, 1));
+  const t2 = newTraceId(Date.UTC(2026, 10, 27, 20, 4, 30));
+  const t3 = newTraceId(Date.UTC(2026, 10, 27, 20, 6, 10));
+
+  const tr1 = new RequestTrace({ projectId: 'shop', traceId: t1, visitorHash: 'v1', route: '/product/:id', path: '/product/42' });
+  tr1.step('request.start', 'edge', { ts: '2026-11-27T20:00:01.000Z' });
+  tr1.step('ssr.render', 'ssr', { ts: '2026-11-27T20:00:01.040Z', durationMs: 40, statusCode: 200, tileName: 'productCard', attrs: { productId: 'sku-red-42', tier: 'pro' } });
+  tr1.step('client.error', 'client', { ts: '2026-11-27T20:00:02.000Z', kind: 'error', level: 'error', tileName: 'likeButton', message: 'Checkout timeout for sku-red-42', attrs: { productId: 'sku-red-42', status: 'declined' } });
+
+  const tr2 = new RequestTrace({ projectId: 'shop', traceId: t2, visitorHash: 'v2', route: '/product/:id', path: '/product/99' });
+  tr2.step('request.start', 'edge', { ts: '2026-11-27T20:04:30.000Z' });
+  tr2.step('ssr.render', 'ssr', { ts: '2026-11-27T20:04:30.250Z', durationMs: 250, statusCode: 200, tileName: 'productCard', attrs: { productId: 'sku-blue-99', tier: 'free' } });
+
+  const tr3 = new RequestTrace({ projectId: 'shop', traceId: t3, visitorHash: 'v1', route: '/checkout', path: '/checkout' });
+  tr3.step('request.start', 'edge', { ts: '2026-11-27T20:06:10.000Z' });
+  tr3.step('action.error', 'action', { ts: '2026-11-27T20:06:10.600Z', kind: 'error', level: 'error', durationMs: 600, statusCode: 503, tileName: 'payButton', message: 'Gateway unavailable', attrs: { productId: 'sku-red-42' } });
+
+  await store.writeBatch([...tr1.toEvents(), ...tr2.toEvents(), ...tr3.toEvents()]);
+  return store;
+}
+
+describe('@mosetta/telemetry/query parser & evaluator', () => {
+  it('supports whitespace-separated selectors, spaces around =, wildcards, unknown attr keys, data.* prefix, OR, negation, and duration units', async () => {
+    const store = await seedShopStore();
+
+    // Spaces around '=' + prefix/suffix/contains wildcards + unknown attr key auto-mapped to attrs
+    const r1 = await store.query({
+      projectId: 'shop',
+      q: 'route = /product/* productId = sku-red-*',
+    });
+    expect(r1.total).toBe(2);
+    expect(r1.events.map((e) => e.name).sort()).toEqual(['client.error', 'ssr.render']);
+
+    // Leading and trailing wildcard + explicit data.status (collision with system statusCode)
+    const r2 = await store.query({
+      projectId: 'shop',
+      q: 'event=*error* data.status=declined',
+    });
+    expect(r2.total).toBe(1);
+    expect(r2.events[0].tileName).toBe('likeButton');
+
+    // Numeric comparison with ms/s suffixes + OR + parentheses + negation
+    const r3 = await store.query({
+      projectId: 'shop',
+      q: '(duration > 200ms OR status >= 500) -route=/checkout',
+    });
+    expect(r3.total).toBe(1);
+    expect(r3.events[0].durationMs).toBe(250);
+
+    // Seconds unit conversion
+    const r4 = await store.query({
+      projectId: 'shop',
+      q: 'duration >= 0.5s',
+    });
+    expect(r4.total).toBe(1);
+    expect(r4.events[0].name).toBe('action.error');
+
+    // Quoted phrase search + has: existence
+    const r5 = await store.query({
+      projectId: 'shop',
+      q: '"Checkout timeout" has:tier',
+    });
+    expect(r5.total).toBe(0);
+    const r6 = await store.query({
+      projectId: 'shop',
+      q: '"Checkout timeout" has:productId',
+    });
+    expect(r6.total).toBe(1);
+  });
+
+  it('parses and runs | aggregation pipes (scalar, grouped table, and time buckets)', async () => {
+    const store = await seedShopStore();
+
+    // Scalar count
+    const scalar = await store.aggregate({ projectId: 'shop', q: 'level=error | count, traces' });
+    expect(scalar.kind).toBe('scalar');
+    expect(scalar.rows).toEqual([{ count: 2, traces: 2 }]);
+
+    // Grouped table with multiple metrics + p95
+    const grouped = await store.aggregate({ projectId: 'shop', q: 'duration > 0 | count, p95(duration) by route | sort count desc' });
+    expect(grouped.kind).toBe('table');
+    expect(grouped.rows[0].route).toBe('/product/:id');
+    expect(grouped.rows[0].count).toBe(2);
+    expect(grouped.rows[1].route).toBe('/checkout');
+    expect(grouped.rows[1].p95_duration).toBe(600);
+
+    // Timeseries bucketing by 5m
+    const ts = await store.aggregate({ projectId: 'shop', q: 'event=request.start | count, traces by time(5m)' });
+    expect(ts.kind).toBe('timeseries');
+    expect(ts.rows).toEqual([
+      { _bucket: '2026-11-27T20:00:00Z', count: 2, traces: 2 },
+      { _bucket: '2026-11-27T20:05:00Z', count: 1, traces: 1 },
+    ]);
+  });
+
+  it('rejects invalid syntax with an error offset and manipulates pipes cleanly', () => {
+    const bad1 = parseTelemetryQuery('level=error AND (route=/a');
+    expect(bad1.ok).toBe(false);
+    if (!bad1.ok) expect(bad1.error).toContain(')');
+
+    const bad2 = parseTelemetryQuery('duration=notanumber');
+    expect(bad2.ok).toBe(false);
+
+    const bad3 = parseTelemetryQuery('level=error | bogusfn by route');
+    expect(bad3.ok).toBe(false);
+
+    expect(extractFilterPart('level=error route=/a/* | count by tile')).toBe('level=error route=/a/*');
+    expect(appendQueryFilter('level=error | count by tile', 'route', '/product/:id')).toBe('level=error route=/product/:id | count by tile');
+    expect(appendQueryFilter('level=error', 'msg', 'like failed')).toBe('level=error msg="like failed"');
+  });
+
+  it('compiles wildcards, exact Bloom-friendly attrs, and aggregations into 100% parameterized ClickHouse SQL', async () => {
+    const parsed = parseTelemetryQuery('level=error route=/product/* productId=sku-42 event=*err* duration>150ms | count, p95(duration) by route, data.tier | limit 25');
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    const filterSql = compileFilterToClickHouse(parsed.query.filter, 'qf');
+    // Exact attr equality uses direct attrs_map[k] = v (Bloom Filter friendly)
+    expect(filterSql.sql).toContain('attrs_map[{qf_2:String}] = {qf_3:String}');
+    expect(filterSql.params.qf_2).toBe('productId');
+    expect(filterSql.params.qf_3).toBe('sku-42');
+    // Prefix & contains wildcards use parameterized startsWith / positionCaseInsensitiveUTF8
+    expect(filterSql.sql).toContain('startsWith(lowerUTF8(route)');
+    expect(filterSql.sql).toContain('positionCaseInsensitiveUTF8(name');
+    expect(filterSql.sql).toContain('duration_ms >');
+    // Injection attempt stays strictly inside bound parameters
+    const inj = parseTelemetryQuery('productId="foo\'; DROP TABLE telemetry_events;--"');
+    expect(inj.ok).toBe(true);
+    if (inj.ok) {
+      const injSql = compileFilterToClickHouse(inj.query.filter, 'inj');
+      expect(injSql.sql).not.toContain('DROP TABLE');
+      expect(Object.values(injSql.params).some((v) => v.includes('DROP TABLE'))).toBe(true);
+    }
+
+    const plan = compileAggregateToClickHouse(parsed.query, 'WHERE project_id = {project_id:String}', { project_id: 'shop' });
+    expect(plan.kind).toBe('table');
+    expect(plan.sql).toContain('GROUP BY _g0, _g1');
+    expect(plan.sql).toContain('quantileTDigest(0.95)(duration_ms)');
+    expect(plan.sql).toContain('LIMIT 25');
+
+    // ClickHouseTelemetryStore.aggregate maps aliases back to friendly column keys
+    const ch = new ClickHouseTelemetryStore({
+      url: 'http://clickhouse.internal:8123',
+      fetchImpl: (_url, init) => {
+        const body = typeof init?.body === 'string' ? init.body : '';
+        if (body.includes('SELECT count() AS c')) {
+          return Promise.resolve(new Response('{"c":12}\n', { status: 200 }));
+        }
+        if (body.includes('GROUP BY _g0')) {
+          return Promise.resolve(new Response('{"_g0":"/product/:id","_g1":"pro","_m0":"12","_m1":"184.5"}\n', { status: 200 }));
+        }
+        return Promise.resolve(new Response('', { status: 200 }));
+      },
+    });
+    const res = await ch.aggregate({
+      projectId: 'shop',
+      q: 'level=error | count, p95(duration) by route, data.tier',
+    });
+    expect(res.kind).toBe('table');
+    expect(res.totalEvents).toBe(12);
+    expect(res.rows).toEqual([{ route: '/product/:id', 'data.tier': 'pro', count: 12, p95_duration: 184.5 }]);
+  });
+
+  it('serves ?q= query/pipeline and /aggregate over HTTP and returns 400 INVALID_QUERY on bad syntax', async () => {
+    const secret = 'query-http-integration-secret';
+    const store = await seedShopStore();
+    const server = await startNodeIngestServer({ store, secret, host: '127.0.0.1', port: 0, flushIntervalMs: 0 });
+    try {
+      const ingestUrl = `http://127.0.0.1:${server.port}`;
+      const reader = new HttpTelemetryReader({ ingestUrl, secret });
+      const sink = new HttpTelemetrySink({ ingestUrl, secret });
+      await sink.flush();
+
+      const aggRes = await handleHostTelemetry(
+        new Request('https://shop.mosetta.org/__mosetta__/telemetry/aggregate?q=' + encodeURIComponent('level=error | count by tile')),
+        'shop',
+        reader,
+      );
+      expect(aggRes.status).toBe(200);
+      const aggBody = await aggRes.json() as { kind: string; rows: Array<{ tile: string; count: number }> };
+      expect(aggBody.kind).toBe('table');
+      expect(aggBody.rows.length).toBe(2);
+
+      const qRes = await handleHostTelemetry(
+        new Request('https://shop.mosetta.org/__mosetta__/telemetry/query?q=' + encodeURIComponent('route=/product/* productId=sku-red-*')),
+        'shop',
+        reader,
+      );
+      expect(qRes.status).toBe(200);
+      const qBody = await qRes.json() as { total: number };
+      expect(qBody.total).toBe(2);
+
+      const badRes = await handleHostTelemetry(
+        new Request('https://shop.mosetta.org/__mosetta__/telemetry/aggregate?q=' + encodeURIComponent('level=error | unknownfn by route')),
+        'shop',
+        reader,
+      );
+      expect(badRes.status).toBe(400);
+      const badBody = await badRes.json() as { error: { code: string } };
+      expect(badBody.error.code).toBe('INVALID_QUERY');
+    } finally {
+      await server.close();
+    }
+  });
+});

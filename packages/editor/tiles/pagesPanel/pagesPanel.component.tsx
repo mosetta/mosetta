@@ -34,11 +34,10 @@ import { SearchField } from '../content/searchField';
 import { noticesOf } from '../content/editingNotices';
 import { PublishModal } from '../content/publishModal';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
-import { API_SEGMENT, SCOPES_SEGMENT, PEOPLE_SEGMENT, ROLES_SEGMENT, TELEMETRY_SEGMENT, basePathOf, DISTRIBUTIONS_SEGMENT, IOpenDoc, kindOfSegment, parseWorkbenchPath, pathOfView } from '../workbench/workbenchAddress';
+import { API_SEGMENT, SCOPES_SEGMENT, PEOPLE_SEGMENT, ROLES_SEGMENT, basePathOf, DISTRIBUTIONS_SEGMENT, IOpenDoc, kindOfSegment, parseWorkbenchPath, pathOfView } from '../workbench/workbenchAddress';
 import { DistributionsView } from '../content/distributions';
 import { ApiView } from '../content/apiView';
 import { ScopesView } from '../content/scopesView';
-import { TelemetryView } from './telemetryView';
 import { ensureScopesRepository } from '../content/scopesRepository';
 import type { IScopesShown } from '../content/scopesRepository';
 import { useHostDescription } from '../workbench/projectInfo';
@@ -1743,7 +1742,7 @@ function PagesPanel() {
   const asked = typeof named === 'string' ? named : Array.isArray(named) ? named.join('/')
     : located && (located.view === 'list' || located.view === 'editor') ? located.kind
       : located?.view === 'distributions' ? DISTRIBUTIONS_SEGMENT
-        : located?.view === 'api' ? API_SEGMENT : located?.view === 'scopes' ? SCOPES_SEGMENT : located?.view === 'people' ? PEOPLE_SEGMENT : located?.view === 'roles' ? ROLES_SEGMENT : located?.view === 'telemetry' ? TELEMETRY_SEGMENT : undefined;
+        : located?.view === 'api' ? API_SEGMENT : located?.view === 'scopes' ? SCOPES_SEGMENT : located?.view === 'people' ? PEOPLE_SEGMENT : located?.view === 'roles' ? ROLES_SEGMENT : undefined;
   // the list page also shows where the blocks come from (ADR-0059): `/workbench/distributions`
   if (!ownKind && asked === DISTRIBUTIONS_SEGMENT) return <DistributionsView />;
   // and the site's addresses — its API: `/workbench/api`
@@ -1751,7 +1750,6 @@ function PagesPanel() {
   if (!ownKind && asked === SCOPES_SEGMENT) return <ScopesView />;
   if (!ownKind && asked === PEOPLE_SEGMENT) return <PeopleView />;
   if (!ownKind && asked === ROLES_SEGMENT) return <RolesView />;
-  if (!ownKind && asked === TELEMETRY_SEGMENT) return <TelemetryView />;
   const kind: ContentKind | null = ownKind ?? (asked === undefined ? 'pages' : kindOfSegment(asked));
   if (kind === null) return <NoSuchList asked={asked ?? ''} />;
   const words = kind === 'prefabs' ? PREFAB_WORDS : PAGE_WORDS;

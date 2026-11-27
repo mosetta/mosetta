@@ -1,5 +1,8 @@
 import { INGEST_SECRET_HEADER } from './ingest';
+import { TelemetryQueryError } from './query';
 import type {
+  IAggregateQuery,
+  IAggregateResult,
   IPipelineQuery,
   IPipelineResult,
   ITelemetryEvent,
@@ -116,13 +119,15 @@ export class HttpTelemetrySink implements ITelemetrySink {
 export interface ITelemetryReader {
   query(q: ITelemetryQuery): Promise<ITelemetryQueryResult>;
   pipeline(q: IPipelineQuery): Promise<IPipelineResult>;
-  tail?(projectId: string, signal?: AbortSignal): Promise<Response>;
+  aggregate(q: IAggregateQuery): Promise<IAggregateResult>;
+  tail?(projectId: string, signal?: AbortSignal, q?: string): Promise<Response>;
 }
 
 function appendQueryParams(url: URL, q: ITelemetryQuery): void {
   url.searchParams.set('projectId', q.projectId);
   if (q.from) url.searchParams.set('from', q.from);
   if (q.to) url.searchParams.set('to', q.to);
+  if (q.q) url.searchParams.set('q', q.q);
   if (q.traceId) url.searchParams.set('traceId', q.traceId);
   if (q.route) url.searchParams.set('route', q.route);
   if (q.name) url.searchParams.set('name', q.name);
@@ -139,7 +144,21 @@ function appendQueryParams(url: URL, q: ITelemetryQuery): void {
   }
 }
 
-/** HTTP client used by project hosts to read telemetry queries, pipeline graphs, and live tail from telemetry-ingest. */
+async function throwForErrorResponse(res: Response, fallbackLabel: string): Promise<never> {
+  if (res.status === 400) {
+    try {
+      const body = await res.json() as { error?: { code?: string; message?: string; offset?: number } };
+      if (body?.error?.code === 'INVALID_QUERY') {
+        throw new TelemetryQueryError(body.error.message ?? 'Invalid telemetry query', Number(body.error.offset ?? 0));
+      }
+    } catch (err) {
+      if (err instanceof TelemetryQueryError) throw err;
+    }
+  }
+  throw new Error(`${fallbackLabel} (${res.status})`);
+}
+
+/** HTTP client used by project hosts to read telemetry queries, pipeline graphs, aggregates, and live tail from telemetry-ingest. */
 export class HttpTelemetryReader implements ITelemetryReader {
   private readonly baseUrl: string;
 
@@ -159,7 +178,7 @@ export class HttpTelemetryReader implements ITelemetryReader {
     const res = await this.fetchImpl(url.toString(), {
       headers: { [INGEST_SECRET_HEADER]: this.secret },
     });
-    if (!res.ok) throw new Error(`Telemetry query failed (${res.status})`);
+    if (!res.ok) await throwForErrorResponse(res, 'Telemetry query failed');
     return await res.json() as ITelemetryQueryResult;
   }
 
@@ -168,6 +187,7 @@ export class HttpTelemetryReader implements ITelemetryReader {
     url.searchParams.set('projectId', q.projectId);
     if (q.from) url.searchParams.set('from', q.from);
     if (q.to) url.searchParams.set('to', q.to);
+    if (q.q) url.searchParams.set('q', q.q);
     if (q.route) url.searchParams.set('route', q.route);
     for (const f of q.attrFilters ?? []) {
       url.searchParams.set(`attr.${f.key}`, f.value);
@@ -175,13 +195,27 @@ export class HttpTelemetryReader implements ITelemetryReader {
     const res = await this.fetchImpl(url.toString(), {
       headers: { [INGEST_SECRET_HEADER]: this.secret },
     });
-    if (!res.ok) throw new Error(`Telemetry pipeline query failed (${res.status})`);
+    if (!res.ok) await throwForErrorResponse(res, 'Telemetry pipeline query failed');
     return await res.json() as IPipelineResult;
   }
 
-  async tail(projectId: string, signal?: AbortSignal): Promise<Response> {
+  async aggregate(q: IAggregateQuery): Promise<IAggregateResult> {
+    const url = new URL(`${this.baseUrl}/v1/aggregate`);
+    url.searchParams.set('projectId', q.projectId);
+    if (q.from) url.searchParams.set('from', q.from);
+    if (q.to) url.searchParams.set('to', q.to);
+    url.searchParams.set('q', q.q);
+    const res = await this.fetchImpl(url.toString(), {
+      headers: { [INGEST_SECRET_HEADER]: this.secret },
+    });
+    if (!res.ok) await throwForErrorResponse(res, 'Telemetry aggregate query failed');
+    return await res.json() as IAggregateResult;
+  }
+
+  async tail(projectId: string, signal?: AbortSignal, q?: string): Promise<Response> {
     const url = new URL(`${this.baseUrl}/v1/tail`);
     url.searchParams.set('projectId', projectId);
+    if (q) url.searchParams.set('q', q);
     return await this.fetchImpl(url.toString(), {
       headers: { [INGEST_SECRET_HEADER]: this.secret },
       ...(signal ? { signal } : {}),

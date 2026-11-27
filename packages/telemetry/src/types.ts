@@ -110,6 +110,8 @@ export interface ITelemetryQuery {
   readonly projectId: string;
   readonly from?: string;
   readonly to?: string;
+  /** Optional one-line query expression (e.g. `level=error route=/product/* productId=sku-*`). */
+  readonly q?: string;
   readonly traceId?: string;
   readonly route?: string;
   readonly name?: string;
@@ -134,8 +136,32 @@ export interface IPipelineQuery {
   readonly projectId: string;
   readonly from?: string;
   readonly to?: string;
+  /** Optional one-line filter expression (pipe aggregation part, if present, is ignored for pipeline). */
+  readonly q?: string;
   readonly route?: string;
   readonly attrFilters?: readonly ITelemetryAttrFilter[];
+}
+
+export interface IAggregateQuery {
+  readonly projectId: string;
+  readonly from?: string;
+  readonly to?: string;
+  readonly q: string;
+}
+
+export interface IAggregateColumn {
+  readonly key: string;
+  readonly label: string;
+  readonly role: 'time' | 'group' | 'metric';
+  readonly unit?: 'ms' | 'count';
+}
+
+export interface IAggregateResult {
+  readonly kind: 'scalar' | 'table' | 'timeseries';
+  readonly columns: readonly IAggregateColumn[];
+  readonly rows: ReadonlyArray<Record<string, string | number>>;
+  readonly totalEvents: number;
+  readonly query: string;
 }
 
 export interface IPipelineStageNode {
@@ -173,6 +199,7 @@ export interface ITelemetryStore {
   writeBatch(events: readonly ITelemetryEvent[]): Promise<void>;
   query(query: ITelemetryQuery): Promise<ITelemetryQueryResult>;
   pipeline(query: IPipelineQuery): Promise<IPipelineResult>;
+  aggregate(query: IAggregateQuery): Promise<IAggregateResult>;
   subscribe?(projectId: string, listener: TTelemetryListener): () => void;
   close?(): Promise<void>;
 }

@@ -26,6 +26,7 @@ import { RequestTrace, TRACE_ID_HEADER, isValidAttrKey } from '@mosetta/telemetr
 import type { ITelemetryAttrFilter, TTelemetryKind, TTelemetryLevel, TTelemetryStage } from '@mosetta/telemetry';
 import { TelemetryIngestService } from '@mosetta/telemetry/ingest';
 import { MemoryTelemetryStore } from '@mosetta/telemetry/memory';
+import { TelemetryQueryError, evaluateFilter, extractFilterPart, parseTelemetryQuery } from '@mosetta/telemetry/query';
 import { dailyVisitorHash, signIngestToken } from '@mosetta/telemetry/token';
 import { handleMediaUpload, MEDIA_COMPLETE_PATH, MEDIA_UPLOAD_PATH } from '@mosetta/server/mediaUpload';
 import { grantThrough } from '@mosetta/server/storeCapability';
@@ -1082,74 +1083,107 @@ async function handleDevTelemetry(request: Request, url: URL, state: IDevRuntime
   await tel.ingest.flush();
   const sub = reqPath.slice(TELEMETRY_PATH.length) || '/query';
   const p = url.searchParams;
-  if (sub === '/query' || sub === '' || sub === '/') {
-    const limitRaw = Number(p.get('limit') ?? '100');
-    const offsetRaw = Number(p.get('offset') ?? '0');
-    const result = await tel.store.query({
-      projectId: DEV_PROJECT,
-      ...(p.get('from') ? { from: p.get('from')! } : {}),
-      ...(p.get('to') ? { to: p.get('to')! } : {}),
-      ...(p.get('traceId') ? { traceId: p.get('traceId')! } : {}),
-      ...(p.get('route') ? { route: p.get('route')! } : {}),
-      ...(p.get('name') ? { name: p.get('name')! } : {}),
-      ...(p.get('stage') ? { stage: p.get('stage') as TTelemetryStage } : {}),
-      ...(p.get('kind') ? { kind: p.get('kind') as TTelemetryKind } : {}),
-      ...(p.get('level') ? { level: p.get('level') as TTelemetryLevel } : {}),
-      ...(p.get('tileName') ? { tileName: p.get('tileName')! } : {}),
-      ...(p.get('errorFingerprint') ? { errorFingerprint: p.get('errorFingerprint')! } : {}),
-      ...(p.get('search') ? { search: p.get('search')! } : {}),
-      attrFilters: devAttrFiltersOf(p),
-      limit: Number.isFinite(limitRaw) ? limitRaw : 100,
-      offset: Number.isFinite(offsetRaw) ? offsetRaw : 0,
-    });
-    return new Response(JSON.stringify(result), {
-      status: 200,
-      headers: { ...CORS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
-    });
-  }
-  if (sub === '/pipeline') {
-    const result = await tel.store.pipeline({
-      projectId: DEV_PROJECT,
-      ...(p.get('from') ? { from: p.get('from')! } : {}),
-      ...(p.get('to') ? { to: p.get('to')! } : {}),
-      ...(p.get('route') ? { route: p.get('route')! } : {}),
-      attrFilters: devAttrFiltersOf(p),
-    });
-    return new Response(JSON.stringify(result), {
-      status: 200,
-      headers: { ...CORS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
-    });
-  }
-  if (sub === '/tail') {
-    const encoder = new TextEncoder();
-    let unsubscribe: (() => void) | null = null;
-    const stream = new ReadableStream<Uint8Array>({
-      start: (controller) => {
-        controller.enqueue(encoder.encode(': connected\n\n'));
-        unsubscribe = tel.store.subscribe(DEV_PROJECT, (events) => {
-          try {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify(events)}\n\n`));
-          } catch {
+  try {
+    if (sub === '/query' || sub === '' || sub === '/') {
+      const limitRaw = Number(p.get('limit') ?? '100');
+      const offsetRaw = Number(p.get('offset') ?? '0');
+      const result = await tel.store.query({
+        projectId: DEV_PROJECT,
+        ...(p.get('from') ? { from: p.get('from')! } : {}),
+        ...(p.get('to') ? { to: p.get('to')! } : {}),
+        ...(p.get('q') ? { q: p.get('q')! } : {}),
+        ...(p.get('traceId') ? { traceId: p.get('traceId')! } : {}),
+        ...(p.get('route') ? { route: p.get('route')! } : {}),
+        ...(p.get('name') ? { name: p.get('name')! } : {}),
+        ...(p.get('stage') ? { stage: p.get('stage') as TTelemetryStage } : {}),
+        ...(p.get('kind') ? { kind: p.get('kind') as TTelemetryKind } : {}),
+        ...(p.get('level') ? { level: p.get('level') as TTelemetryLevel } : {}),
+        ...(p.get('tileName') ? { tileName: p.get('tileName')! } : {}),
+        ...(p.get('errorFingerprint') ? { errorFingerprint: p.get('errorFingerprint')! } : {}),
+        ...(p.get('search') ? { search: p.get('search')! } : {}),
+        attrFilters: devAttrFiltersOf(p),
+        limit: Number.isFinite(limitRaw) ? limitRaw : 100,
+        offset: Number.isFinite(offsetRaw) ? offsetRaw : 0,
+      });
+      return new Response(JSON.stringify(result), {
+        status: 200,
+        headers: { ...CORS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      });
+    }
+    if (sub === '/pipeline') {
+      const result = await tel.store.pipeline({
+        projectId: DEV_PROJECT,
+        ...(p.get('from') ? { from: p.get('from')! } : {}),
+        ...(p.get('to') ? { to: p.get('to')! } : {}),
+        ...(p.get('q') ? { q: p.get('q')! } : {}),
+        ...(p.get('route') ? { route: p.get('route')! } : {}),
+        attrFilters: devAttrFiltersOf(p),
+      });
+      return new Response(JSON.stringify(result), {
+        status: 200,
+        headers: { ...CORS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      });
+    }
+    if (sub === '/aggregate') {
+      const result = await tel.store.aggregate({
+        projectId: DEV_PROJECT,
+        ...(p.get('from') ? { from: p.get('from')! } : {}),
+        ...(p.get('to') ? { to: p.get('to')! } : {}),
+        q: p.get('q') ?? '',
+      });
+      return new Response(JSON.stringify(result), {
+        status: 200,
+        headers: { ...CORS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      });
+    }
+    if (sub === '/tail') {
+      const rawQ = p.get('q') ?? '';
+      let filterAst = null;
+      if (rawQ.trim()) {
+        const parsed = parseTelemetryQuery(extractFilterPart(rawQ));
+        if (!parsed.ok) throw new TelemetryQueryError(parsed.error, parsed.offset);
+        filterAst = parsed.query.filter;
+      }
+      const encoder = new TextEncoder();
+      let unsubscribe: (() => void) | null = null;
+      const stream = new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          controller.enqueue(encoder.encode(': connected\n\n'));
+          unsubscribe = tel.store.subscribe(DEV_PROJECT, (events) => {
+            const matched = filterAst ? events.filter((ev) => evaluateFilter(filterAst, ev)) : events;
+            if (matched.length === 0) return;
+            try {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify(matched)}\n\n`));
+            } catch {
+              unsubscribe?.();
+            }
+          });
+          request.signal.addEventListener('abort', () => {
             unsubscribe?.();
-          }
-        });
-        request.signal.addEventListener('abort', () => {
+            try {
+              controller.close();
+            } catch {
+              // already closed
+            }
+          });
+        },
+        cancel: () => {
           unsubscribe?.();
-          try {
-            controller.close();
-          } catch {
-            // already closed
-          }
-        });
-      },
-      cancel: () => {
-        unsubscribe?.();
-      },
-    });
-    return new Response(stream, {
-      status: 200,
-      headers: { ...CORS, 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' },
-    });
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { ...CORS, 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' },
+      });
+    }
+  } catch (err) {
+    if (err instanceof TelemetryQueryError) {
+      return new Response(JSON.stringify({ error: { code: 'INVALID_QUERY', message: err.message, offset: err.offset } }), {
+        status: 400,
+        headers: { ...CORS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      });
+    }
+    throw err;
   }
   return new Response(JSON.stringify({ error: { code: 'NOT_FOUND' } }), { status: 404, headers: { ...CORS, 'content-type': 'application/json; charset=utf-8' } });
 }

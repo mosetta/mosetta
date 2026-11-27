@@ -411,6 +411,10 @@
   min-height: 0;
 }
 
+.workbench[data-view='telemetry'] .workbench__main {
+  overflow-y: auto;
+}
+
 .workbench__list {
   display: flex;
   flex: 1;

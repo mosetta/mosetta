@@ -1,5 +1,6 @@
 import { isValidAttrKey } from '@mosetta/telemetry';
 import type { ITelemetryAttrFilter, TTelemetryKind, TTelemetryLevel, TTelemetryStage } from '@mosetta/telemetry';
+import { TelemetryQueryError } from '@mosetta/telemetry/query';
 import { HttpTelemetryReader, HttpTelemetrySink } from '@mosetta/telemetry/remote';
 import type { ITelemetryReader } from '@mosetta/telemetry/remote';
 import type { IHostTelemetry } from './hostConfigTypes';
@@ -86,6 +87,7 @@ export async function handleHostTelemetry(
         projectId,
         ...(p.get('from') ? { from: p.get('from')! } : {}),
         ...(p.get('to') ? { to: p.get('to')! } : {}),
+        ...(p.get('q') ? { q: p.get('q')! } : {}),
         ...(p.get('traceId') ? { traceId: p.get('traceId')! } : {}),
         ...(p.get('route') ? { route: p.get('route')! } : {}),
         ...(p.get('name') ? { name: p.get('name')! } : {}),
@@ -107,19 +109,39 @@ export async function handleHostTelemetry(
         projectId,
         ...(p.get('from') ? { from: p.get('from')! } : {}),
         ...(p.get('to') ? { to: p.get('to')! } : {}),
+        ...(p.get('q') ? { q: p.get('q')! } : {}),
         ...(p.get('route') ? { route: p.get('route')! } : {}),
         attrFilters: parseAttrFilters(p),
       });
       return json(200, result);
     }
 
+    if (sub === '/aggregate') {
+      const result = await reader.aggregate({
+        projectId,
+        ...(p.get('from') ? { from: p.get('from')! } : {}),
+        ...(p.get('to') ? { to: p.get('to')! } : {}),
+        q: p.get('q') ?? '',
+      });
+      return json(200, result);
+    }
+
     if (sub === '/tail') {
       if (!reader.tail) return json(501, { error: { code: 'TELEMETRY_TAIL_UNSUPPORTED' } });
-      return await reader.tail(projectId, request.signal);
+      return await reader.tail(projectId, request.signal, p.get('q') ?? undefined);
     }
 
     return json(404, { error: { code: 'NOT_FOUND' } });
   } catch (err) {
+    if (err instanceof TelemetryQueryError) {
+      return json(400, {
+        error: {
+          code: 'INVALID_QUERY',
+          message: err.message,
+          offset: err.offset,
+        },
+      });
+    }
     return json(502, {
       error: {
         code: 'TELEMETRY_BACKEND_ERROR',

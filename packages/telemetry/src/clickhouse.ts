@@ -1,5 +1,14 @@
+import {
+  TelemetryQueryError,
+  compileAggregateToClickHouse,
+  compileFilterToClickHouse,
+  extractFilterPart,
+  parseTelemetryQuery,
+} from './query';
 import { isValidAttrKey } from './sanitize';
 import type {
+  IAggregateQuery,
+  IAggregateResult,
   IPipelineEdge,
   IPipelineQuery,
   IPipelineResult,
@@ -235,6 +244,7 @@ function buildWhereClause(q: {
   readonly projectId: string;
   readonly from?: string;
   readonly to?: string;
+  readonly q?: string;
   readonly traceId?: string;
   readonly route?: string;
   readonly name?: string;
@@ -260,6 +270,17 @@ function buildWhereClause(q: {
   if (q.to) {
     where.push('ts <= parseDateTime64BestEffort({to_ts:String}, 3, \'UTC\')');
     params.to_ts = q.to;
+  }
+  if (q.q && q.q.trim()) {
+    const parsed = parseTelemetryQuery(extractFilterPart(q.q));
+    if (!parsed.ok) throw new TelemetryQueryError(parsed.error, parsed.offset);
+    if (parsed.query.filter) {
+      const compiled = compileFilterToClickHouse(parsed.query.filter, 'qf');
+      if (compiled.sql) {
+        where.push(compiled.sql);
+        Object.assign(params, compiled.params);
+      }
+    }
   }
   if (q.traceId) {
     where.push('trace_id = {trace_id:String}');
@@ -559,6 +580,47 @@ export class ClickHouseTelemetryStore implements ITelemetryStore {
       routes: routeRows.map((r) => r.route),
       nodes,
       edges,
+    };
+  }
+
+  async aggregate(q: IAggregateQuery): Promise<IAggregateResult> {
+    await this.migrate();
+    const parsed = parseTelemetryQuery(q.q);
+    if (!parsed.ok) throw new TelemetryQueryError(parsed.error, parsed.offset);
+
+    const { sql: whereSql, params: baseParams } = buildWhereClause({
+      projectId: q.projectId,
+      from: q.from,
+      to: q.to,
+      q: q.q,
+    });
+    const plan = compileAggregateToClickHouse(parsed.query, whereSql, baseParams);
+    const [rawRows, countRows] = await Promise.all([
+      this.queryJson<Record<string, unknown>>(plan.sql, plan.params),
+      this.queryJson<{ readonly c: string | number }>(plan.countSql, plan.params),
+    ]);
+
+    const metricKeys = new Set(plan.columns.filter((c) => c.role === 'metric').map((c) => c.key));
+    const rows: Array<Record<string, string | number>> = rawRows.map((rawRow) => {
+      const out: Record<string, string | number> = {};
+      for (const [sqlAlias, colKey] of plan.sqlAliasToColumnKey.entries()) {
+        const val = rawRow[sqlAlias];
+        if (metricKeys.has(colKey)) {
+          const num = Number(val ?? 0);
+          out[colKey] = Number.isFinite(num) ? num : 0;
+        } else {
+          out[colKey] = typeof val === 'string' ? val : typeof val === 'number' || typeof val === 'boolean' ? String(val) : '';
+        }
+      }
+      return out;
+    });
+
+    return {
+      kind: plan.kind,
+      columns: plan.columns,
+      rows,
+      totalEvents: Number(countRows[0]?.c ?? 0),
+      query: parsed.query.raw,
     };
   }
 }
