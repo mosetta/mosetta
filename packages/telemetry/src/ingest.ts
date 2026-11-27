@@ -254,8 +254,11 @@ export class TelemetryIngestService {
           await this.store.writeBatch(batch);
           written += batch.length;
           this.flushedTotal += batch.length;
-        } catch {
+        } catch (err) {
           this.flushErrors++;
+          if (this.flushErrors <= 5 || this.flushErrors % 20 === 0) {
+            console.error('[mosetta telemetry-ingest] flush failed:', err instanceof Error ? err.message : String(err));
+          }
           // Re-queue only if there is comfortable room; otherwise drop-on-overload protects RAM.
           if (this.buffer.length + batch.length <= Math.floor(this.maxBufferSize * 0.75)) {
             this.buffer.unshift(...batch);

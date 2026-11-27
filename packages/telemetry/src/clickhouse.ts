@@ -78,7 +78,7 @@ export function clickhouseMigrations(options: { readonly retentionDays?: number;
       stage        LowCardinality(String),
       traces       AggregateFunction(uniq, String),
       visitors     AggregateFunction(uniq, String),
-      events       AggregateFunction(count, UInt64),
+      events       AggregateFunction(count),
       errors       AggregateFunction(sum, UInt64),
       durations    AggregateFunction(quantilesTDigest(0.5, 0.95), Float32)
     )
@@ -349,16 +349,16 @@ export class ClickHouseTelemetryStore implements ITelemetryStore {
     return h;
   }
 
-  private buildUrl(queryParams: Record<string, string>): string {
+  private buildUrl(queryParams: Record<string, string>, databaseOverride?: string): string {
     const url = new URL(`${this.baseUrl}/`);
-    url.searchParams.set('database', this.database);
+    url.searchParams.set('database', databaseOverride ?? this.database);
     for (const [k, v] of Object.entries(queryParams)) {
       url.searchParams.set(k, v);
     }
     return url.toString();
   }
 
-  private async execText(sql: string, params: Record<string, string> = {}, body?: string | Uint8Array, extraHeaders: Record<string, string> = {}, extraQuery: Record<string, string> = {}): Promise<string> {
+  private async execText(sql: string, params: Record<string, string> = {}, body?: string | Uint8Array, extraHeaders: Record<string, string> = {}, extraQuery: Record<string, string> = {}, databaseOverride?: string): Promise<string> {
     const queryParams: Record<string, string> = { ...extraQuery };
     for (const [k, v] of Object.entries(params)) {
       queryParams[`param_${k}`] = v;
@@ -366,7 +366,7 @@ export class ClickHouseTelemetryStore implements ITelemetryStore {
     if (body !== undefined) {
       queryParams.query = sql;
     }
-    const response = await this.fetchImpl(this.buildUrl(queryParams), {
+    const response = await this.fetchImpl(this.buildUrl(queryParams, databaseOverride), {
       method: 'POST',
       headers: this.headers(extraHeaders),
       body: body !== undefined ? (body as BodyInit) : sql,
@@ -384,9 +384,12 @@ export class ClickHouseTelemetryStore implements ITelemetryStore {
     return lines.map((line) => JSON.parse(line) as T);
   }
 
-  /** Apply idempotent schema migrations (MergeTree + Bloom indexes + Rollup MV). */
+  /** Apply idempotent schema migrations (database + MergeTree + Bloom indexes + Rollup MV). */
   async migrate(): Promise<void> {
     if (this.migrated) return;
+    if (this.database !== 'default' && /^[a-zA-Z0-9_]+$/.test(this.database)) {
+      await this.execText(`CREATE DATABASE IF NOT EXISTS ${this.database}`, {}, undefined, {}, {}, 'default');
+    }
     for (const ddl of clickhouseMigrations({ retentionDays: this.retentionDays, rollupRetentionDays: this.rollupRetentionDays })) {
       await this.execText(ddl);
     }
@@ -499,10 +502,10 @@ export class ClickHouseTelemetryStore implements ITelemetryStore {
                arrayCompact(groupArray(name)) AS names,
                groupArray(toUInt8(kind = 'error' OR level = 'error')) AS errs
              FROM (
-               SELECT trace_id, name, kind, level
+               SELECT trace_id, name, kind, level, ts, stage
                FROM telemetry_events
                ${whereSql}
-               ORDER BY trace_id, ts ASC
+               ORDER BY trace_id, ts ASC, multiIf(name = 'request.start', 0, stage = 'gate', 1, stage = 'route', 2, stage = 'ssr', 3, stage = 'action', 4, name = 'request.end', 5, stage = 'worker', 6, 7) ASC
              )
              GROUP BY trace_id
              HAVING length(names) >= 2

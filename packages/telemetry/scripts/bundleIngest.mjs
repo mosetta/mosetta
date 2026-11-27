@@ -33,6 +33,5 @@ await esbuild.build({
   platform: 'node',
   format: 'esm',
   target: 'node22',
-  banner: { js: '#!/usr/bin/env node' },
 });
 console.info(`[telemetry] bundled ${path.join(outDir, 'ingest.mjs')}`);
