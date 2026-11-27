@@ -1,5 +1,21 @@
 # @mosetta/host-platform
 
+## 0.0.9
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/identity@0.0.43
+  - @mosetta/tenancy@0.0.43
+  - @mosetta/server-action@0.0.43
+  - @mosetta/content@0.0.43
+  - @mosetta/server@0.0.43
+  - @mosetta/core@0.0.43
+  - @mosetta/stores@0.0.43
+  - @mosetta/settings@0.0.43
+  - @mosetta/tar@0.0.43
+  - @mosetta/browser-forge@0.0.9
+
 ## 0.0.8
 
 ### Patch Changes

@@ -1,5 +1,18 @@
 # @mosetta/auth-service
 
+## 0.0.9
+
+### Patch Changes
+
+- Add AI Agent preset, human-readable project names in /account, right-aligned card actions with Delete and Clear ended (migration 0046), and in-place program key access editing (/account/program/edit).
+- Updated dependencies
+  - @mosetta/identity@0.0.43
+  - @mosetta/tenancy@0.0.43
+  - @mosetta/host-platform@0.0.9
+  - @mosetta/server-action@0.0.43
+  - @mosetta/server@0.0.43
+  - @mosetta/core@0.0.43
+
 ## 0.0.8
 
 ### Patch Changes

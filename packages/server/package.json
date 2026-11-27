@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/server",
-  "version": "0.0.42",
+  "version": "0.0.43",
   "license": "MIT",
   "description": "Portable mosetta server runtime: the factory gate, site lines, server rendering of tiles, page routing, and capability grant helpers. Consumed as TS source.",
   "type": "module",

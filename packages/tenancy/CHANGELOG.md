@@ -1,5 +1,15 @@
 # @mosetta/tenancy
 
+## 0.0.43
+
+### Patch Changes
+
+- Add AI Agent preset, human-readable project names in /account, right-aligned card actions with Delete and Clear ended (migration 0046), and in-place program key access editing (/account/program/edit).
+- Updated dependencies
+  - @mosetta/identity@0.0.43
+  - @mosetta/server-action@0.0.43
+  - @mosetta/content@0.0.43
+
 ## 0.0.42
 
 ### Patch Changes

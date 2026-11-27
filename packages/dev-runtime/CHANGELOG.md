@@ -1,5 +1,15 @@
 # @mosetta/dev-runtime
 
+## 0.0.8
+
+### Patch Changes
+
+- @mosetta/server-action@0.0.43
+- @mosetta/content@0.0.43
+- @mosetta/server@0.0.43
+- @mosetta/stores@0.0.43
+- @mosetta/settings@0.0.43
+
 ## 0.0.7
 
 ### Patch Changes
