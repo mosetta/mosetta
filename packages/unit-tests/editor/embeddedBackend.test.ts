@@ -91,4 +91,18 @@ describe('InMemoryEditorBackend', () => {
     } as unknown as Document;
     expect(detectEmbeddedEditorVersion(linkDoc)).toBe('0.1.2');
   });
+
+  it('gives dark studio overrides higher specificity than dynamically-loaded scoped editor tile CSS', () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const css = readFileSync(resolve(here, '../../editor/src/embedded/embeddedEditor.css'), 'utf8');
+    // Every dark rule inside the embedded editor must use the triple-compound prefix (0,3,0+)
+    // so it beats later-inserted `._ns_mosetta-editor_* .<class>` (0,2,0) rules.
+    const weakDarkSelector = /^\.mosetta-embedded-editor--dark\s/m;
+    expect(css).not.toMatch(weakDarkSelector);
+    expect(css).toContain('.mosetta-embedded-editor.mosetta-embedded-editor--dark[data-embedded-theme="dark"] .canvas-view__bar');
+    expect(css).toContain('.mosetta-embedded-editor.mosetta-embedded-editor--dark[data-embedded-theme="dark"] .tree-view__node--selected');
+    expect(css).toContain('.mosetta-embedded-editor.mosetta-embedded-editor--dark[data-embedded-theme="dark"] .canvas-view__settings');
+    expect(css).toContain('[data-mosetta-embedded-theme="dark"][data-mosetta-embedded-theme] .publish-modal');
+    expect(css).toContain('--canvas-foot: 0px;');
+  });
 });

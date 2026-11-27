@@ -1,5 +1,5 @@
 // Client-side in-memory ServerActionExecutor for @mosetta/editor/embedded.
-// Serves all editor content actions locally in 0 ms with zero network calls, while preserving
+// Serves all editor content actions locally in memory with zero network calls, while preserving
 // Mosetta's real draft -> revision -> publish lifecycle and notifying the host on Publish.
 import type {
   ICatalogEntry,

@@ -310,7 +310,7 @@ export function EmbeddedEditor({
           <div className="mosetta-embedded-editor__title">
             <span className="mosetta-embedded-editor__pip" />
             <strong>mosetta workbench</strong>
-            <span className="mosetta-embedded-editor__meta">home · live rev {liveRev} · client-side sandbox (0 ms)</span>
+            <span className="mosetta-embedded-editor__meta">home · live rev {liveRev} · live sandbox</span>
           </div>
           <div className="mosetta-embedded-editor__controls">
             <div className="mosetta-embedded-editor__mobile-tabs">

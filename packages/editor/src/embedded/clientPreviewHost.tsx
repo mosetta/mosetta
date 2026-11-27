@@ -1,6 +1,6 @@
 // Client-side IPreviewFrameHost: mounts a live Mosetta page tree directly into the Canvas iframe's
 // document (about:blank), mirrors parent styles/fonts, wires the real PreviewAgent over a direct
-// MessageChannel, and re-renders live tree updates in 0 ms with zero server round-trips.
+// MessageChannel, and re-renders live tree updates immediately with zero server round-trips.
 import { createRoot } from 'react-dom/client';
 import { DiContainer } from '@mosetta/di';
 import type { IBlueprint } from '@mosetta/core';
