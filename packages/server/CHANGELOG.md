@@ -1,5 +1,18 @@
 # @mosetta/server
 
+## 0.0.42
+
+### Patch Changes
+
+- @mosetta/server-action@0.0.42
+- @mosetta/content@0.0.42
+- @mosetta/core@0.0.42
+- @mosetta/stores@0.0.42
+- @mosetta/router@0.0.42
+- @mosetta/runtime@0.0.42
+- @mosetta/settings@0.0.42
+- @mosetta/tar@0.0.42
+
 ## 0.0.41
 
 ### Patch Changes

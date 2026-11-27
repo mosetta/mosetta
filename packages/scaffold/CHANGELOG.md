@@ -1,5 +1,11 @@
 # @mosetta/scaffold
 
+## 0.0.3
+
+### Patch Changes
+
+- Add static long-lived CI program keys (selectable 30d/90d/1y/never expiration), consent presets with deep-link support, redesigned single-line token copy UI, one-line JSON support in `MOSETTA_TOKEN`, and hardened GitHub Actions workflow templates.
+
 ## 0.0.2
 
 ### Patch Changes

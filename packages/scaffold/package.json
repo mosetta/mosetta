@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/scaffold",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "license": "MIT",
   "description": "Pure project, tile, and workbench scaffolding templates for Mosetta apps with an atomic filesystem writer.",
   "type": "module",

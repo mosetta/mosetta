@@ -1,5 +1,15 @@
 # @mosetta/tenancy
 
+## 0.0.42
+
+### Patch Changes
+
+- Add static long-lived CI program keys (selectable 30d/90d/1y/never expiration), consent presets with deep-link support, redesigned single-line token copy UI, one-line JSON support in `MOSETTA_TOKEN`, and hardened GitHub Actions workflow templates.
+- Updated dependencies
+  - @mosetta/identity@0.0.42
+  - @mosetta/server-action@0.0.42
+  - @mosetta/content@0.0.42
+
 ## 0.0.41
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @mosetta/runtime
 
+## 0.0.42
+
+### Patch Changes
+
+- @mosetta/core@0.0.42
+- @mosetta/di@0.0.42
+
 ## 0.0.41
 
 ### Patch Changes
