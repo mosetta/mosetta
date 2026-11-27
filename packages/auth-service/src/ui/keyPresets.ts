@@ -1,7 +1,7 @@
 import { PROGRAM_KEY_TTL_PRESETS, STATIC_PROGRAM_MAX_TTL_SECONDS } from '@mosetta/identity';
 import type { TProgramKeyExpiry } from '@mosetta/identity';
 
-export type TProgramKeyPresetId = 'ci-palette' | 'content-publisher' | 'read-only-mcp';
+export type TProgramKeyPresetId = 'ci-palette' | 'ai-agent' | 'content-publisher';
 
 export interface IProgramKeyPreset {
   readonly id: TProgramKeyPresetId;
@@ -22,20 +22,20 @@ export const PROGRAM_KEY_PRESETS: readonly IProgramKeyPreset[] = [
     labelPrefix: 'CI/CD',
   },
   {
+    id: 'ai-agent',
+    name: 'AI Agent',
+    description: 'Read site content, edit page/prefab drafts and media, and push draft palettes — without publishing or deleting.',
+    permissions: ['content.read', 'content.edit', 'code.edit'],
+    defaultExpiry: '90d',
+    labelPrefix: 'AI Agent',
+  },
+  {
     id: 'content-publisher',
     name: 'Content Publisher',
     description: 'Read, edit, and publish site pages and prefabs.',
     permissions: ['content.read', 'content.edit', 'content.publish'],
     defaultExpiry: '90d',
     labelPrefix: 'Content',
-  },
-  {
-    id: 'read-only-mcp',
-    name: 'Read-only MCP',
-    description: 'Read site pages and metadata without modifying content or code.',
-    permissions: ['content.read'],
-    defaultExpiry: '90d',
-    labelPrefix: 'Read-only',
   },
 ];
 

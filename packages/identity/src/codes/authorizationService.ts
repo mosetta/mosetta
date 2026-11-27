@@ -5,6 +5,7 @@ import { IdentityOAuthClients } from '../oauth/clients';
 import { IdentityAuthorizationCodes } from './authorizationCodes';
 import { IdentityAuthorizationRequests } from './authorizationRequests';
 import { AccessPolicy, ProjectAllowances } from '../authorization/policy';
+import type { IProjectAllowance } from '../authorization/policy';
 import { GrantCeilings } from '../grants/ceilings';
 import { IdentityRedirects } from '../oauth/redirectUris';
 import type { IAccessProof } from '../access/model';
@@ -85,6 +86,38 @@ export class IdentityAuthorizationService {
     return request;
   }
 
+  /** Reads fresh consent templates for an authenticated interactive session (used by /account/program/edit). */
+  async templates(token: string, resource?: string): Promise<readonly IIdentityConsentTemplate[]> {
+    const proof = await this.proof(token);
+    return this.source.templates(proof.personId, resource);
+  }
+
+  /** Verifies that an interactive actor currently holds every requested allowance across all projects. */
+  async verifyCeiling(token: string, allowances: readonly IProjectAllowance[]): Promise<readonly IProjectAllowance[]> {
+    const proof = await this.proof(token);
+    const may = GrantCeilings.parse(ProjectAllowances.unique(allowances));
+    if (!may?.length) throw new IdentityError('INVALID_REQUEST');
+    await this.verifyProjectCoverage(proof, may);
+    return may;
+  }
+
+  private async verifyProjectCoverage(proof: IAccessProof, may: readonly IProjectAllowance[]): Promise<void> {
+    let ordinal = 0;
+    for (const projectId of new Set(may.map((one) => one.projectId))) {
+      ordinal += 1;
+      const started = Date.now();
+      let current: ICurrentProjectAccess;
+      try {
+        current = await this.current.read(proof, projectId, { fresh: true });
+      } catch (error) {
+        console.warn('Consent current access rejected', { ordinal, elapsedMs: Math.max(0, Date.now() - started),
+          code: error instanceof IdentityError ? error.code : 'IDENTITY_UNAVAILABLE' });
+        throw error;
+      }
+      if (!new AccessPolicy(projectId, current.scopeIds).covers(current, may.filter((one) => one.projectId === projectId))) throw new IdentityError('FORBIDDEN');
+    }
+  }
+
   private async ceiling(request: IIdentityAuthorizationRequest, proof: IAccessProof, selected: readonly string[], operations: readonly { readonly template: number; readonly index: number }[]) {
     if (!Array.isArray(selected) || selected.length > 256 || !selected.every((one) => typeof one === 'string')
       || new Set(selected).size !== selected.length) throw new IdentityError('INVALID_REQUEST');
@@ -102,20 +135,7 @@ export class IdentityAuthorizationService {
     if (!chosen.length && !atomic.length || chosen.some((one) => !one) || atomic.some((one) => !one)) throw new IdentityError('INVALID_REQUEST');
     const may = GrantCeilings.parse(ProjectAllowances.unique([...chosen.flatMap((one) => one!.may), ...atomic]));
     if (!may?.length) throw new IdentityError('INVALID_REQUEST');
-    let ordinal = 0;
-    for (const projectId of new Set(may.map((one) => one.projectId))) {
-      ordinal += 1;
-      const started = Date.now();
-      let current: ICurrentProjectAccess;
-      try {
-        current = await this.current.read(proof, projectId, { fresh: true });
-      } catch (error) {
-        console.warn('Consent current access rejected', { ordinal, elapsedMs: Math.max(0, Date.now() - started),
-          code: error instanceof IdentityError ? error.code : 'IDENTITY_UNAVAILABLE' });
-        throw error;
-      }
-      if (!new AccessPolicy(projectId, current.scopeIds).covers(current, may.filter((one) => one.projectId === projectId))) throw new IdentityError('FORBIDDEN');
-    }
+    await this.verifyProjectCoverage(proof, may);
     return may;
   }
 

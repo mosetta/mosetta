@@ -62,7 +62,7 @@ export class AuthServiceHttp {
       const signIn = new IdentitySignIn(config);
       const invitation = await new IdentityInvitationHttp(config.origin, (token) => this.deps.invitations(token), signIn).handle(request);
       if (invitation) return invitation;
-      const account = await new IdentityAccountHttp(config.origin, config.home, signIn, runtime.account).handle(request);
+      const account = await new IdentityAccountHttp(config.origin, config.home, signIn, runtime.account, runtime.authorization).handle(request);
       if (account) return account;
       const authorize = await new IdentityAuthorizeHttp(config.origin, signIn, runtime.authorization).handle(request);
       return authorize ?? await signIn.handle(request) ?? new Response(null, { status: 404 });
