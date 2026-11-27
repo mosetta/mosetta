@@ -10,13 +10,40 @@ export interface IScaffoldCiOptions {
   readonly packageManager?: 'pnpm' | 'npm';
   /** when true for GitLab, writes `.gitlab/mosetta-ci.yml` instead of overwriting `.gitlab-ci.yml` */
   readonly existingGitlabCi?: boolean;
+  /** optional Mosetta project name/namespace to prefill the CI token deep-link */
+  readonly project?: string;
+  /** optional Mosetta auth origin (default: https://auth.mosetta.org) */
+  readonly authOrigin?: string;
+  /** when true, package.json already sets packageManager so pnpm/action-setup omits explicit version */
+  readonly hasPackageManager?: boolean;
 }
 
 export interface IScaffoldCiResult {
   readonly provider: TCiProvider;
   readonly files: Map<string, string>;
   readonly includeSnippet?: string;
+  readonly tokenUrl: string;
   readonly secretInstructions: readonly string[];
+}
+
+export function buildCiTokenUrl({
+  provider,
+  project,
+  authOrigin = 'https://auth.mosetta.org',
+}: {
+  readonly provider: TCiProvider;
+  readonly project?: string;
+  readonly authOrigin?: string;
+}): string {
+  const origin = authOrigin.replace(/\/+$/, '');
+  const providerLabel = provider === 'gitlab' ? 'GitLab CI' : 'GitHub Actions';
+  const cleanedProject = typeof project === 'string' && /^[a-z0-9][a-z0-9-]{0,62}$/i.test(project.trim())
+    ? project.trim()
+    : null;
+  const params = new URLSearchParams({ preset: 'ci-palette' });
+  if (cleanedProject) params.set('project', cleanedProject);
+  params.set('label', cleanedProject ? `${providerLabel} (${cleanedProject})` : providerLabel);
+  return `${origin}/account?${params.toString()}`;
 }
 
 function validateBranch(branch: string): string {
@@ -27,10 +54,17 @@ function validateBranch(branch: string): string {
   return trimmed;
 }
 
-function renderGithubWorkflow(branch: string, packageManager: 'pnpm' | 'npm'): string {
+function renderGithubWorkflow(branch: string, packageManager: 'pnpm' | 'npm', hasPackageManager = false): string {
+  const pnpmSetup = hasPackageManager
+    ? ['      - uses: pnpm/action-setup@v4']
+    : [
+      '      - uses: pnpm/action-setup@v4',
+      '        with:',
+      '          version: 9',
+    ];
   const installSteps = packageManager === 'pnpm'
     ? [
-      '      - uses: pnpm/action-setup@v4',
+      ...pnpmSetup,
       '      - uses: actions/setup-node@v4',
       '        with:',
       '          node-version: 22',
@@ -75,12 +109,15 @@ jobs:
       - uses: actions/checkout@v4
 ${installSteps}
       - name: Build and push draft
+        env:
+          PR_TITLE: \${{ github.event.pull_request.title }}
+          PR_URL: \${{ github.event.pull_request.html_url }}
         run: |
           ${execPrefix} mosetta push --draft \\
             --channel "pr-\${{ github.event.pull_request.number }}" \\
             --source github-pr \\
-            --title "\${{ github.event.pull_request.title }}" \\
-            --url "\${{ github.event.pull_request.html_url }}" \\
+            --title "$PR_TITLE" \\
+            --url "$PR_URL" \\
             --json > .mosetta-draft.json
       - name: Update PR preview comment
         uses: actions/github-script@v7
@@ -231,14 +268,17 @@ export function scaffoldCi(options: IScaffoldCiOptions): IScaffoldCiResult {
   const packageManager = options.packageManager ?? 'pnpm';
   const files = new Map<string, string>();
 
+  const tokenUrl = buildCiTokenUrl({ provider, project: options.project, authOrigin: options.authOrigin });
+
   if (provider === 'github') {
-    files.set('.github/workflows/mosetta.yml', renderGithubWorkflow(branch, packageManager));
+    files.set('.github/workflows/mosetta.yml', renderGithubWorkflow(branch, packageManager, options.hasPackageManager === true));
     return {
       provider,
       files,
+      tokenUrl,
       secretInstructions: [
-        '1. Issue an access token in Mosetta Cabinet (Account -> Access tokens).',
-        '2. Add it as repository secret MOSETTA_TOKEN (Settings -> Secrets and variables -> Actions).',
+        `1. Create a CI/CD Palette token (code.edit + code.release): ${tokenUrl}`,
+        '2. Copy the single-line token and add it as repository secret MOSETTA_TOKEN (Settings -> Secrets and variables -> Actions).',
       ],
     };
   }
@@ -248,10 +288,11 @@ export function scaffoldCi(options: IScaffoldCiOptions): IScaffoldCiResult {
   return {
     provider,
     files,
+    tokenUrl,
     ...(options.existingGitlabCi ? { includeSnippet: `include:\n  - local: '${gitlabPath}'\n` } : {}),
     secretInstructions: [
-      '1. Issue an access token in Mosetta Cabinet (Account -> Access tokens).',
-      '2. Add it as masked CI/CD variable MOSETTA_TOKEN (Settings -> CI/CD -> Variables).',
+      `1. Create a CI/CD Palette token (code.edit + code.release): ${tokenUrl}`,
+      '2. Copy the single-line token and add it as masked CI/CD variable MOSETTA_TOKEN (Settings -> CI/CD -> Variables).',
     ],
   };
 }

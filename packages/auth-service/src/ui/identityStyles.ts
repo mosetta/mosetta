@@ -61,11 +61,29 @@ export const identityStyles = `
   .button--quiet { border-color: transparent; background: transparent; color: var(--muted); }
   .button--quiet:hover { border-color: var(--line); color: var(--ink); }
   .field { display: grid; min-width: 0; gap: .375rem; color: var(--ink); font-weight: 650; }
-  .field input { width: 100%; min-height: 44px; padding: .55rem .75rem; border: 1px solid #aeb8cc; border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
+  .field input, .field select { width: 100%; min-height: 44px; padding: .55rem .75rem; border: 1px solid #aeb8cc; border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
+  .field select { cursor: pointer; }
   .field .device-code { font: 650 1.125rem/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; }
   .device-code::placeholder { color: var(--muted); font-weight: 400; }
   .form-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .625rem; margin-top: 1rem; }
   .form-row .button { min-height: 44px; }
+  .form-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 14rem); align-items: end; gap: .75rem; margin-top: 1rem; }
+  .preset-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .875rem; }
+  .preset-pill { display: inline-flex; flex-direction: column; align-items: flex-start; gap: .125rem; padding: .5rem .8rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: 650 .8125rem/1.25 var(--sans); text-decoration: none; cursor: pointer; transition: border-color .12s, background .12s; }
+  .preset-pill span { color: var(--muted); font-size: .75rem; font-weight: 400; }
+  .preset-pill:hover { border-color: var(--accent); background: var(--soft); }
+  .preset-pill--active, .preset-pill[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-hover); }
+  .preset-pill--quiet { flex-direction: row; align-items: center; border-style: dashed; color: var(--muted); }
+  .key-card { margin-top: 1.25rem; padding: 1.125rem; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); }
+  .key-card__label { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-size: .8125rem; font-weight: 650; color: var(--ink); }
+  .key-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; margin-top: .5rem; align-items: stretch; }
+  .key-input { width: 100%; min-width: 0; min-height: 44px; padding: .55rem .75rem; border: 1px solid #aeb8cc; border-radius: 8px; background: var(--surface); color: var(--ink); font: 500 .8125rem/1.3 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .button--copied { border-color: #236744; background: #236744; color: #fff; }
+  .button--copied:hover { border-color: #1c5437; background: #1c5437; }
+  .key-meta { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin-top: .75rem; font-size: .8125rem; color: var(--muted); }
+  pre[data-test-id="identity-account-new-key"] { margin-top: .5rem; padding: .65rem .75rem; white-space: nowrap; overflow-x: auto; user-select: all; }
+  .expiry-box { margin-top: 1.25rem; padding: 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); }
+  .expiry-box .hint { margin-top: .4rem; }
   .consent-picker [hidden] { display: none; }
   .consent-selected { display: grid; gap: .625rem; margin-top: 1rem; padding: .875rem; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); }
   .consent-selected h3 { font-size: .875rem; }
@@ -115,7 +133,7 @@ export const identityStyles = `
   .list li + li { margin-top: .375rem; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   @media (max-width: 30rem) {
-    .form-row { grid-template-columns: minmax(0, 1fr); }
+    .form-row, .form-grid, .key-row { grid-template-columns: minmax(0, 1fr); }
     .choice--permission { padding-inline-start: 1.25rem; }
   }
 `;

@@ -92,11 +92,26 @@ export async function deviceLogin(metadata, { label, fetchImpl = fetch, log, ope
   throw new Error('login: device authorization expired; start a new login');
 }
 
+/** Accepts either a raw Mosetta JWT access pass or a one-line JSON program key bundle. */
+export function unwrapEnvToken(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{')) return trimmed;
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.access_token === 'string') {
+      return parsed.access_token.trim();
+    }
+  } catch { /* fall through to syntax failure */ }
+  return '';
+}
+
 export async function currentToken(installation, { env, dir, fetchImpl = fetch, now = Date.now, destination = installation, lockOptions } = {}) {
   const metadata = await discover(installation, fetchImpl);
   const target = originOf(destination);
   if (env.MOSETTA_TOKEN) {
-    if (!accessPass(env.MOSETTA_TOKEN, metadata.issuer, { now: now() })) throw new Error('login: MOSETTA_TOKEN must be a current Mosetta access pass for this Root');
+    const envToken = unwrapEnvToken(env.MOSETTA_TOKEN);
+    if (!accessPass(envToken, metadata.issuer, { now: now() })) throw new Error('login: MOSETTA_TOKEN must be a current Mosetta access pass for this Root');
     const known = {
       'https://platform.mosetta.org': ['https://platform.mosetta.org', 'https://api.mosetta.org'],
       'https://platform.mosetta.dev': ['https://platform.mosetta.dev', 'https://api.mosetta.dev'],
@@ -108,7 +123,7 @@ export async function currentToken(installation, { env, dir, fetchImpl = fetch, 
     if (!destinations.includes(metadata.installation) || !destinations.includes(target)) {
       throw new Error('login: MOSETTA_TOKEN destination is not pinned; set MOSETTA_AUTH_ORIGINS explicitly for this custom installation');
     }
-    return { token: env.MOSETTA_TOKEN, from: 'MOSETTA_TOKEN', destinations };
+    return { token: envToken, from: 'MOSETTA_TOKEN', destinations };
   }
   const file = credentialPath(dir, metadata.installation);
   const ready = (record) => {

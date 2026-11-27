@@ -141,6 +141,9 @@ export async function initProject({
   });
   const result = scaffold.writeScaffoldFiles(targetDir, files, { overwrite });
 
+  const ciTokenUrl = chosenCi !== 'none'
+    ? scaffold.buildCiTokenUrl({ provider: chosenCi, project: brandCheck.brand })
+    : null;
   const relDir = path.relative(cwd, targetDir);
   const steps = [
     ...(relDir && relDir !== '.' ? [`  cd ${relDir}`] : []),
@@ -148,7 +151,9 @@ export async function initProject({
     '  npx mosetta dev --open',
     '  npx mosetta add tile pricingCard --server',
     '  npx mosetta login && npx mosetta push --draft',
-    ...(chosenCi === 'none' ? ['  npx mosetta ci init github  # or gitlab'] : ['  # Add MOSETTA_TOKEN in your repository CI/CD secrets']),
+    ...(chosenCi === 'none'
+      ? ['  npx mosetta ci init github  # or gitlab']
+      : [`  # Create MOSETTA_TOKEN for CI/CD: ${ciTokenUrl}`]),
   ];
   log(`Created ${result.created.length} file(s) in ${targetDir} (template: ${chosenTemplate}, brand: ${brandCheck.brand}${chosenCi !== 'none' ? `, ci: ${chosenCi}` : ''}).\n\nNext steps:\n${steps.join('\n')}`);
 

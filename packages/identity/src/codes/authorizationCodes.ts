@@ -1,5 +1,5 @@
 import { IdentityError } from '../errors/identityError';
-import { AccessPassPolicy, identityNow } from '../access/policy';
+import { AccessPassPolicy, STATIC_PROGRAM_MAX_TTL_SECONDS, identityNow } from '../access/policy';
 import { IdentitySecrets } from '../secrets/identitySecrets';
 import { GrantCeilings } from '../grants/ceilings';
 import { IdentityRedirects } from '../oauth/redirectUris';
@@ -31,12 +31,17 @@ export class IdentityAuthorizationCodes {
       || !AccessPassPolicy.text(input.clientId, 512) || !IdentityRedirects.valid(input.redirectUri)
       || typeof input.challenge !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(input.challenge)
       || !AccessPassPolicy.text(input.personId) || !AccessPassPolicy.text(input.sessionId) || !AccessPassPolicy.text(input.label, 200)
+      || (input.staticPass !== undefined && (input.staticPass !== true || input.mode !== 'program'))
+      || (input.programTtlSeconds !== undefined && (input.mode !== 'program' || !Number.isSafeInteger(input.programTtlSeconds)
+        || input.programTtlSeconds < 1 || input.programTtlSeconds > STATIC_PROGRAM_MAX_TTL_SECONDS))
       || (input.mode === 'browser' ? input.ceiling !== null : ceiling === null)) throw new IdentityError('INVALID_ISSUANCE');
     if (!Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(now + this.ttlSeconds)) throw new IdentityError('INVALID_CONFIG');
     const code = IdentitySecrets.random();
     const expiresAt = now + this.ttlSeconds;
     await this.store.create({ mode: input.mode, clientId: input.clientId, redirectUri: input.redirectUri, challenge: input.challenge,
       personId: input.personId, sessionId: input.sessionId, label: input.label, ceiling,
+      ...(input.staticPass ? { staticPass: true } : {}),
+      ...(input.programTtlSeconds !== undefined ? { programTtlSeconds: input.programTtlSeconds } : {}),
       hash: await IdentitySecrets.hash(code), createdAt: now, expiresAt });
     return { code, expiresAt };
   }
@@ -62,7 +67,11 @@ export class IdentityAuthorizationCodes {
       || record.challenge !== binding.challenge || !AccessPassPolicy.text(record.personId) || !AccessPassPolicy.text(record.sessionId)
       || !AccessPassPolicy.text(record.label, 200) || !Number.isSafeInteger(record.createdAt) || record.createdAt > this.now()
       || !Number.isSafeInteger(record.expiresAt) || record.expiresAt <= record.createdAt || record.expiresAt > record.createdAt + 600
-      || record.expiresAt <= this.now() || (mode === 'browser' ? record.ceiling !== null : GrantCeilings.parse(record.ceiling) === null)) throw new IdentityError('INVALID_PASS');
+      || record.expiresAt <= this.now()
+      || (record.staticPass !== undefined && (record.staticPass !== true || mode !== 'program'))
+      || (record.programTtlSeconds !== undefined && (mode !== 'program' || !Number.isSafeInteger(record.programTtlSeconds)
+        || record.programTtlSeconds < 1 || record.programTtlSeconds > STATIC_PROGRAM_MAX_TTL_SECONDS))
+      || (mode === 'browser' ? record.ceiling !== null : GrantCeilings.parse(record.ceiling) === null)) throw new IdentityError('INVALID_PASS');
     return record;
   }
 }

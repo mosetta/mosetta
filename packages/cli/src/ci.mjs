@@ -42,6 +42,47 @@ function detectPackageManager(root) {
   return 'pnpm';
 }
 
+function authOriginOfCabinet(cabinet) {
+  if (typeof cabinet !== 'string' || !cabinet.trim()) return 'https://auth.mosetta.org';
+  try {
+    const url = new URL(cabinet.trim());
+    if (url.hostname === 'platform.mosetta.org' || url.hostname === 'mosetta.org') return 'https://auth.mosetta.org';
+    if (url.hostname === 'platform.mosetta.dev' || url.hostname === 'mosetta.dev') return 'https://auth.mosetta.dev';
+    if (url.hostname.startsWith('platform.')) return `${url.protocol}//auth.${url.hostname.slice('platform.'.length)}${url.port ? `:${url.port}` : ''}`;
+    return `${url.protocol}//auth.${url.hostname}${url.port ? `:${url.port}` : ''}`;
+  } catch {
+    return 'https://auth.mosetta.org';
+  }
+}
+
+function readProjectHint(root) {
+  const manifestPath = path.join(root, 'mosetta.json');
+  if (!fs.existsSync(manifestPath)) return { project: undefined, authOrigin: 'https://auth.mosetta.org' };
+  try {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const entry = manifest?.publish?.default ?? null;
+    const project = typeof entry?.project === 'string' && entry.project.trim()
+      ? entry.project.trim()
+      : typeof entry?.site === 'string' && entry.site.trim()
+        ? entry.site.trim()
+        : undefined;
+    return { project, authOrigin: authOriginOfCabinet(entry?.cabinet) };
+  } catch {
+    return { project: undefined, authOrigin: 'https://auth.mosetta.org' };
+  }
+}
+
+function hasPackageManagerField(root) {
+  const pkgPath = path.join(root, 'package.json');
+  if (!fs.existsSync(pkgPath)) return false;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    return typeof pkg?.packageManager === 'string' && pkg.packageManager.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * @param {string} root
  * @param {{
@@ -67,11 +108,15 @@ export async function initCi(root, {
   }
   const pm = packageManager === 'npm' || packageManager === 'pnpm' ? packageManager : detectPackageManager(root);
   const existingGitlabCi = provider === 'gitlab' && !overwrite && fs.existsSync(path.join(root, '.gitlab-ci.yml'));
+  const hint = readProjectHint(root);
   const generated = scaffold.scaffoldCi({
     provider,
     branch,
     packageManager: pm,
     existingGitlabCi,
+    hasPackageManager: hasPackageManagerField(root),
+    ...(hint.project ? { project: hint.project } : {}),
+    authOrigin: hint.authOrigin,
   });
   const written = scaffold.writeScaffoldFiles(root, generated.files, { overwrite });
   log(`Created ${written.created.join(', ')} (${provider}, branch: ${branch}, pm: ${pm}).`);
@@ -85,6 +130,7 @@ export async function initCi(root, {
     packageManager: pm,
     created: written.created,
     absolutePaths: written.absolutePaths,
+    tokenUrl: generated.tokenUrl,
     ...(generated.includeSnippet ? { includeSnippet: generated.includeSnippet } : {}),
     secretInstructions: generated.secretInstructions,
   };

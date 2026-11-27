@@ -15,6 +15,10 @@ export interface IIdentityCodeInput extends IIdentityCodeBinding {
   readonly sessionId: string;
   readonly label: string;
   readonly ceiling: readonly IProjectAllowance[] | null;
+  /** Optional server-authorized lifetime for static program keys (capped at STATIC_PROGRAM_MAX_TTL_SECONDS). */
+  readonly programTtlSeconds?: number;
+  /** When true, exchange issues a static non-rotating program pass whose exp matches sessionExpiresAt. */
+  readonly staticPass?: boolean;
 }
 
 export interface IIdentityCode extends IIdentityCodeInput {

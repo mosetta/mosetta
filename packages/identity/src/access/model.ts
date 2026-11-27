@@ -14,6 +14,8 @@ export interface IAccessProof {
   readonly via: readonly string[];
   readonly issuedAt: number;
   readonly expiresAt: number;
+  /** True for non-rotating static program keys (e.g. CI/CD tokens); revocation still applies immediately via Root. */
+  readonly staticPass?: boolean;
 }
 
 export interface IAccessIssue {
@@ -28,6 +30,8 @@ export interface IAccessIssue {
   /** Only a delegated pass may target a recipient outside the installation audience. */
   readonly recipientAudience?: string;
   readonly via?: readonly string[];
+  /** Only for program keys issued via Root account UI; allows access pass lifetime up to sessionExpiresAt. */
+  readonly staticPass?: boolean;
 }
 
 export interface IAccessPolicy {

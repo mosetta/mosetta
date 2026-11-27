@@ -1,7 +1,14 @@
 import type { IIdentityConsentTemplate } from '@mosetta/identity';
 import { escapeIdentityHtml as escape, identityScopeLabel } from './identityPage';
+import { PROGRAM_KEY_PRESETS } from './keyPresets';
+import type { TProgramKeyPresetId } from './keyPresets';
 
-export function consentChoices(templates: readonly IIdentityConsentTemplate[]): string {
+export interface IConsentChoicesOptions {
+  readonly preset?: TProgramKeyPresetId | null;
+  readonly project?: string | null;
+}
+
+export function consentChoices(templates: readonly IIdentityConsentTemplate[], options: IConsentChoicesOptions = {}): string {
   const projects = new Map<string, { title: string; roles: string[] }>();
   for (const [index, template] of templates.entries()) {
     let project = projects.get(template.projectId);
@@ -21,11 +28,26 @@ export function consentChoices(templates: readonly IIdentityConsentTemplate[]): 
       + '<strong data-consent-label>' + role + '</strong><span class="scope">Grant the full role</span></span></label>'
       + '<ul class="permissions">' + operations + '</ul></fieldset>');
   }
-  const sections = Array.from(projects.values(), (project, index) => '<details class="consent-project" data-consent-project' + (index === 0 ? ' open' : '') + '>'
+  const projectList = Array.from(projects.values());
+  const requestedProject = options.project?.toLowerCase() ?? null;
+  const openIndex = requestedProject
+    ? Math.max(0, projectList.findIndex((p) => p.title.toLowerCase() === requestedProject))
+    : 0;
+  const sections = projectList.map((project, index) => '<details class="consent-project" data-consent-project' + (index === openIndex ? ' open' : '') + '>'
     + '<summary><span data-consent-project-name>' + project.title + '</span><span class="badge" data-consent-count hidden></span></summary>'
     + '<div class="roles">' + project.roles.join('') + '</div></details>').join('');
-  return '<section class="section consent-picker" aria-labelledby="grant-heading"><h2 id="grant-heading">Access to grant</h2>'
-    + '<p class="hint">Select an entire role or choose individual operations. Nothing is selected automatically.</p>'
+  const presetButtons = PROGRAM_KEY_PRESETS.map((preset) => '<button type="button" class="preset-pill" data-consent-preset="' + escape(preset.id) + '" '
+    + 'data-preset-permissions="' + escape(preset.permissions.join(',')) + '" '
+    + 'data-preset-expiry="' + escape(preset.defaultExpiry) + '" aria-pressed="false">'
+    + escape(preset.name) + '<span>' + escape(preset.permissions.join(' + ')) + '</span></button>').join('');
+  return '<section class="section consent-picker" aria-labelledby="grant-heading"'
+    + (options.preset ? ' data-initial-preset="' + escape(options.preset) + '"' : '')
+    + (options.project ? ' data-initial-project="' + escape(options.project) + '"' : '')
+    + '><h2 id="grant-heading">Access to grant</h2>'
+    + '<p class="hint">Choose a quick preset, select an entire role, or pick individual operations. You always review before granting.</p>'
+    + '<div class="preset-bar" data-consent-presets hidden>' + presetButtons
+    + '<button type="button" class="preset-pill preset-pill--quiet" data-consent-clear>Clear</button></div>'
+    + '<p class="notice" data-consent-preset-status role="status" hidden></p>'
     + '<section class="consent-selected" data-consent-selected hidden aria-labelledby="consent-selected-heading">'
     + '<h3 id="consent-selected-heading">Selected access</h3>'
     + '<ul aria-label="Selected roles and operations" data-consent-chips></ul></section>'
@@ -45,6 +67,13 @@ export const consentPickerScript = String.raw`
   const chips = picker.querySelector('[data-consent-chips]');
   const total = picker.querySelector('[data-consent-total]');
   const empty = picker.querySelector('[data-consent-empty]');
+  const presetBar = picker.querySelector('[data-consent-presets]');
+  const presetStatus = picker.querySelector('[data-consent-preset-status]');
+  const presetButtons = Array.from(picker.querySelectorAll('[data-consent-preset]'));
+  const clearButton = picker.querySelector('[data-consent-clear]');
+  const expirySelect = document.querySelector('select[name="expires"]');
+  let expiryTouched = false;
+  if (expirySelect) expirySelect.addEventListener('change', () => { expiryTouched = true; });
   const text = (node, selector) => node.querySelector(selector).textContent.trim();
   const projects = Array.from(picker.querySelectorAll('[data-consent-project]'), (section) => {
     const title = text(section, '[data-consent-project-name]');
@@ -56,13 +85,13 @@ export const consentPickerScript = String.raw`
         const row = index ? label.parentElement : label;
         const description = index ? [title, role, scope].join(' · ') : title;
         return {
-          label, row, operation, description, input: label.querySelector('input'),
+          label, row, operation, description, input: label.querySelector('input'), isRole: index === 0,
           query: [title, role, operation, scope].join(' ').toLowerCase(),
         };
       });
       return { group, choices, query: [title, role].join(' ').toLowerCase(), heading: group.querySelector('[data-consent-role-title]') };
     });
-    return { section, roles, count: section.querySelector('[data-consent-count]') };
+    return { section, title, roles, count: section.querySelector('[data-consent-count]') };
   });
 
   let beforeSearch = null;
@@ -143,14 +172,83 @@ export const consentPickerScript = String.raw`
     total.textContent = selected + ' selected';
   };
 
+  const setActivePreset = (presetId) => {
+    for (const btn of presetButtons) {
+      btn.setAttribute('aria-pressed', btn.dataset.consentPreset === presetId ? 'true' : 'false');
+    }
+  };
+
+  const clearAll = () => {
+    for (const { roles } of projects) {
+      for (const { choices } of roles) {
+        for (const choice of choices) choice.input.checked = false;
+      }
+    }
+    setActivePreset(null);
+    if (presetStatus) presetStatus.hidden = true;
+    renderChips();
+  };
+
+  const targetProjectForPreset = (preferredName) => {
+    if (preferredName) {
+      const needle = preferredName.toLowerCase();
+      const exact = projects.find((p) => p.title.toLowerCase() === needle);
+      if (exact) return exact;
+    }
+    const opened = projects.find((p) => p.section.open);
+    return opened || projects[0] || null;
+  };
+
+  const applyPreset = (button, preferredProject, autoFromLink) => {
+    const wanted = new Set((button.dataset.presetPermissions || '').split(',').filter(Boolean));
+    const target = targetProjectForPreset(preferredProject);
+    if (!target) return;
+    clearAll();
+    target.section.open = true;
+    const matched = new Set();
+    for (const { choices } of target.roles) {
+      for (const choice of choices) {
+        if (!choice.isRole && wanted.has(choice.operation)) {
+          choice.input.checked = true;
+          matched.add(choice.operation);
+        }
+      }
+    }
+    setActivePreset(button.dataset.consentPreset || null);
+    if (expirySelect && !expiryTouched && button.dataset.presetExpiry && !autoFromLink) {
+      expirySelect.value = button.dataset.presetExpiry;
+    }
+    if (presetStatus) {
+      const label = button.firstChild ? button.firstChild.textContent.trim() : 'Preset';
+      presetStatus.textContent = matched.size
+        ? 'Preset "' + label + '" selected ' + matched.size + ' operation(s) for ' + target.title + ' — review and click Grant access.'
+        : 'Preset "' + label + '" found no matching operations in ' + target.title + '.';
+      presetStatus.hidden = false;
+    }
+    renderChips();
+  };
+
+  if (presetBar) presetBar.hidden = false;
+  for (const btn of presetButtons) {
+    btn.addEventListener('click', () => applyPreset(btn, picker.dataset.initialProject || null, false));
+  }
+  if (clearButton) clearButton.addEventListener('click', clearAll);
+
   search.closest('label').hidden = false;
   search.addEventListener('input', applyFilter);
   search.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' || event.isComposing) return;
     event.preventDefault();
   });
-  picker.addEventListener('change', renderChips);
+  picker.addEventListener('change', (event) => {
+    if (event.target && event.target.type === 'checkbox') setActivePreset(null);
+    renderChips();
+  });
   window.addEventListener('pageshow', renderChips);
   applyFilter();
+  if (picker.dataset.initialPreset) {
+    const initialBtn = presetButtons.find((b) => b.dataset.consentPreset === picker.dataset.initialPreset);
+    if (initialBtn) applyPreset(initialBtn, picker.dataset.initialProject || null, true);
+  }
   renderChips();
 })();`;

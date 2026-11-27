@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CI_PROVIDERS, generatePaletteId, scaffoldCi, scaffoldProject } from '../../scaffold/src/scaffold';
+import { CI_PROVIDERS, buildCiTokenUrl, generatePaletteId, scaffoldCi, scaffoldProject } from '../../scaffold/src/scaffold';
 
 describe('@mosetta/scaffold CI templates and palette GUIDs', () => {
   it('generates a fresh pal_<hex> id in mosetta.json for each scaffolded project', () => {
@@ -13,19 +13,27 @@ describe('@mosetta/scaffold CI templates and palette GUIDs', () => {
     expect(generatePaletteId('11111111-2222-3333-4444-555555555555')).toBe('pal_11111111222233334444555555555555');
   });
 
-  it('scaffolds GitHub Actions workflow with draft preview comment, version check, and main release', () => {
+  it('scaffolds GitHub Actions workflow with env-safe PR metadata, pnpm version fallback, deep-link token URL, version check, and main release', () => {
     expect(CI_PROVIDERS).toEqual(['github', 'gitlab']);
-    const result = scaffoldCi({ provider: 'github', branch: 'main', packageManager: 'pnpm' });
+    const result = scaffoldCi({ provider: 'github', branch: 'main', packageManager: 'pnpm', project: 'ci-demo' });
     const workflow = result.files.get('.github/workflows/mosetta.yml');
     expect(workflow).toBeDefined();
+    expect(workflow).toContain('version: 9');
     expect(workflow).toContain('mosetta push --draft');
     expect(workflow).toContain('--channel "pr-$' + '{{ github.event.pull_request.number }}"');
+    expect(workflow).toContain('PR_TITLE: $' + '{{ github.event.pull_request.title }}');
+    expect(workflow).toContain('--title "$PR_TITLE"');
     expect(workflow).toContain('--source github-pr');
     expect(workflow).toContain('<!-- mosetta-draft-preview -->');
     expect(workflow).toContain('mosetta push --check --no-build');
     expect(workflow).toContain('mosetta push --no-build');
     expect(workflow).toContain('secrets.MOSETTA_TOKEN');
-    expect(result.secretInstructions.length).toBeGreaterThanOrEqual(2);
+    expect(result.tokenUrl).toBe('https://auth.mosetta.org/account?preset=ci-palette&project=ci-demo&label=GitHub+Actions+%28ci-demo%29');
+    expect(result.secretInstructions[0]).toContain(result.tokenUrl);
+    const withPm = scaffoldCi({ provider: 'github', packageManager: 'pnpm', hasPackageManager: true });
+    expect(withPm.files.get('.github/workflows/mosetta.yml')).not.toContain('version: 9');
+    expect(buildCiTokenUrl({ provider: 'gitlab', project: 'acme', authOrigin: 'https://auth.mosetta.dev' }))
+      .toBe('https://auth.mosetta.dev/account?preset=ci-palette&project=acme&label=GitLab+CI+%28acme%29');
   });
 
   it('scaffolds GitLab CI either as .gitlab-ci.yml or as an included file when one exists', () => {

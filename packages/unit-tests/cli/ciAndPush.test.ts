@@ -77,11 +77,13 @@ describe('CLI CI templates, version check, auto-draft build, and palette GUID re
     const dir = makeTempProject();
     const gh = await initCi(dir, { provider: 'github', quiet: true });
     expect(gh.created).toEqual(['.github/workflows/mosetta.yml']);
+    expect(gh.tokenUrl).toBe('https://auth.mosetta.org/account?preset=ci-palette&project=acme&label=GitHub+Actions+%28acme%29');
     expect(fs.existsSync(path.join(dir, '.github/workflows/mosetta.yml'))).toBe(true);
 
     fs.writeFileSync(path.join(dir, '.gitlab-ci.yml'), 'stages:\n  - test\n');
     const gl = await initCi(dir, { provider: 'gitlab', quiet: true });
     expect(gl.created).toEqual(['.gitlab/mosetta-ci.yml']);
+    expect(gl.tokenUrl).toBe('https://auth.mosetta.org/account?preset=ci-palette&project=acme&label=GitLab+CI+%28acme%29');
     expect(gl.includeSnippet).toContain('.gitlab/mosetta-ci.yml');
     expect(fs.readFileSync(path.join(dir, '.gitlab-ci.yml'), 'utf8')).toBe('stages:\n  - test\n');
   });
@@ -134,7 +136,7 @@ describe('CLI CI templates, version check, auto-draft build, and palette GUID re
     const result = await push(dir, {
       check: true,
       noBuild: true,
-      env: { MOSETTA_TOKEN: TEST_TOKEN },
+      env: { MOSETTA_TOKEN: JSON.stringify({ issuer: TEST_ISSUER, token_type: 'Bearer', access_token: TEST_TOKEN }) },
       fetchImpl: fetchClean,
       log: () => undefined,
     });

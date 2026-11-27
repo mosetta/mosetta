@@ -3,6 +3,18 @@ import type { IAccessIssue, IAccessPolicy, TAccessKind } from './model';
 
 export const ACCESS_PASS_TYPE = 'mosetta-access+jwt';
 
+/** Maximum lifetime for static program keys (100 years, used for "no expiration / until revoked"). */
+export const STATIC_PROGRAM_MAX_TTL_SECONDS = 100 * 365 * 86400;
+
+export const PROGRAM_KEY_TTL_PRESETS = {
+  '30d': 30 * 86400,
+  '90d': 90 * 86400,
+  '1y': 365 * 86400,
+  never: STATIC_PROGRAM_MAX_TTL_SECONDS,
+} as const;
+
+export type TProgramKeyExpiry = keyof typeof PROGRAM_KEY_TTL_PRESETS | 'oauth';
+
 export function identityNow(): number {
   return Math.floor(Date.now() / 1000);
 }
@@ -61,6 +73,7 @@ export class AccessPassPolicy {
       || !AccessPassPolicy.kind(input.kind) || !Number.isSafeInteger(now) || now < 0
       || !Number.isSafeInteger(input.sessionExpiresAt) || input.sessionExpiresAt <= now
       || !AccessPassPolicy.chain(via)
+      || (input.staticPass !== undefined && (input.staticPass !== true || input.kind !== 'program'))
       || (input.kind === 'session' ? input.grantId !== undefined : !AccessPassPolicy.text(input.grantId))
       || (input.kind === 'delegated') !== (parent !== undefined)
       || (input.recipientAudience !== undefined && (input.kind !== 'delegated' || !AccessPassPolicy.text(input.recipientAudience, 512)))
@@ -69,6 +82,7 @@ export class AccessPassPolicy {
         || !Number.isSafeInteger(parent.expiresAt) || parent.expiresAt <= now))) {
       throw new IdentityError('INVALID_ISSUANCE');
     }
-    return Math.min(now + this.ttlSeconds, input.sessionExpiresAt, parent?.expiresAt ?? Infinity);
+    const maxTtl = input.staticPass ? STATIC_PROGRAM_MAX_TTL_SECONDS : this.ttlSeconds;
+    return Math.min(now + maxTtl, input.sessionExpiresAt, parent?.expiresAt ?? Infinity);
   }
 }

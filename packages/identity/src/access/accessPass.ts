@@ -2,7 +2,7 @@ import { decodeProtectedHeader, jwtVerify, SignJWT } from 'jose';
 import type { JWTPayload } from 'jose';
 import { IdentityError } from '../errors/identityError';
 import { AccessKeyRepository } from '../keys/accessKeys';
-import { ACCESS_PASS_TYPE, AccessPassPolicy, identityNow } from './policy';
+import { ACCESS_PASS_TYPE, AccessPassPolicy, STATIC_PROGRAM_MAX_TTL_SECONDS, identityNow } from './policy';
 import type { IAccessIssue, IAccessProof, IAccessVerificationKeys, TIdentityClock } from './model';
 
 /** Issues only identity/session references; authorization must validate their current state. */
@@ -23,6 +23,7 @@ export class AccessPassIssuer {
     return new SignJWT({ v: 1, kind: input.kind, sid: input.sessionId,
       ...(input.grantId ? { gid: input.grantId } : {}),
       ...(input.parent ? { parent: input.parent.tokenId } : {}),
+      ...(input.staticPass ? { st: 1 } : {}),
       via: [...input.parent?.via ?? [], ...input.via ?? []],
     }).setProtectedHeader({ alg: 'ES256', typ: ACCESS_PASS_TYPE, kid: signing.kid })
       .setIssuer(this.policy.issuer).setAudience(input.recipientAudience ?? this.policy.audience).setSubject(input.personId)
@@ -39,14 +40,17 @@ export class AccessPassVerifier {
   ) {}
 
   private proof(payload: JWTPayload, now: number): IAccessProof {
-    const allowed = ['iss', 'aud', 'sub', 'sid', 'jti', 'iat', 'exp', 'v', 'kind', 'gid', 'parent', 'via'];
+    const allowed = ['iss', 'aud', 'sub', 'sid', 'jti', 'iat', 'exp', 'v', 'kind', 'gid', 'parent', 'via', 'st'];
+    const isStatic = payload.st === 1;
+    const maxTtl = isStatic ? STATIC_PROGRAM_MAX_TTL_SECONDS : this.policy.ttlSeconds;
     if (Object.keys(payload).some((key) => !allowed.includes(key)) || payload.v !== 1
       || payload.iss !== this.policy.issuer || payload.aud !== this.policy.audience
       || !AccessPassPolicy.text(payload.sub) || !AccessPassPolicy.text(payload.sid) || !AccessPassPolicy.text(payload.jti)
       || !AccessPassPolicy.kind(payload.kind) || !AccessPassPolicy.chain(payload.via)
+      || (payload.st !== undefined && (!isStatic || payload.kind !== 'program'))
       || !Number.isSafeInteger(payload.iat) || !Number.isSafeInteger(payload.exp)
       || payload.iat! < 0 || payload.iat! > now + this.policy.clockSkewSeconds
-      || payload.exp! <= payload.iat! || payload.exp! - payload.iat! > this.policy.ttlSeconds
+      || payload.exp! <= payload.iat! || payload.exp! - payload.iat! > maxTtl
       || (payload.kind === 'session' ? payload.gid !== undefined : !AccessPassPolicy.text(payload.gid))
       || (payload.kind === 'delegated' ? !AccessPassPolicy.text(payload.parent) : payload.parent !== undefined)) {
       throw new IdentityError('INVALID_PASS');
@@ -56,6 +60,7 @@ export class AccessPassVerifier {
       tokenId: payload.jti, kind: payload.kind, ...(payload.gid ? { grantId: payload.gid as string } : {}),
       ...(payload.parent ? { parentTokenId: payload.parent as string } : {}), via: [...payload.via],
       issuedAt: payload.iat!, expiresAt: payload.exp!,
+      ...(isStatic ? { staticPass: true } : {}),
     };
   }
 

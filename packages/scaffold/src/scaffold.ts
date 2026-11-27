@@ -37,6 +37,7 @@ export type {
 } from './project';
 
 export {
+  buildCiTokenUrl,
   CI_PROVIDERS,
   scaffoldCi,
 } from './ci';

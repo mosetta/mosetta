@@ -24,7 +24,10 @@ export interface IProgramAuthorizationInput {
   readonly resource?: string;
 }
 
-/** Verifies actual credentials; every client-selected permission comes from a stored server proposal. */
+export interface IProgramApproveOptions {
+  readonly staticPass?: boolean;
+  readonly programTtlSeconds?: number;
+}
 export class IdentityAuthorizationService {
   constructor(
     private readonly verifier: AccessPassVerifier,
@@ -116,7 +119,13 @@ export class IdentityAuthorizationService {
     return may;
   }
 
-  async approve(nonce: string, token: string, selected: readonly string[], operations: readonly { readonly template: number; readonly index: number }[] = []): Promise<string> {
+  async approve(
+    nonce: string,
+    token: string,
+    selected: readonly string[],
+    operations: readonly { readonly template: number; readonly index: number }[] = [],
+    options?: IProgramApproveOptions,
+  ): Promise<string> {
     const started = Date.now();
     let phase = 'proof';
     try {
@@ -124,13 +133,16 @@ export class IdentityAuthorizationService {
       phase = 'request';
       const request = await this.requests.read(nonce);
       if (request.view?.personId !== proof.personId || request.view.sessionId !== proof.sessionId) throw new IdentityError('INVALID_PASS');
+      if (options && (request.mode !== 'program' || typeof options !== 'object' || Array.isArray(options))) throw new IdentityError('INVALID_REQUEST');
       phase = 'ceiling';
       const ceiling = await this.ceiling(request, proof, selected, operations);
       phase = 'take';
       const taken = await this.requests.take(nonce, proof);
       phase = 'issue';
       const issued = await this.codes.issue({ mode: taken.mode, clientId: taken.clientId, redirectUri: taken.redirectUri,
-        challenge: taken.challenge, personId: proof.personId, sessionId: proof.sessionId, label: taken.label, ceiling });
+        challenge: taken.challenge, personId: proof.personId, sessionId: proof.sessionId, label: taken.label, ceiling,
+        ...(options?.staticPass ? { staticPass: true } : {}),
+        ...(options?.programTtlSeconds !== undefined ? { programTtlSeconds: options.programTtlSeconds } : {}) });
       const callback = new URL(taken.redirectUri);
       callback.searchParams.set('code', issued.code);
       callback.searchParams.set('state', taken.state);

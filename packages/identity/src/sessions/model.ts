@@ -42,8 +42,10 @@ export interface IOpenSession {
   readonly label: string;
   /** Public OAuth program client; interactive families never have this binding. */
   readonly clientId?: string;
-  /** Optional server-only lifetime override for interactive browser sessions (capped at 365 days). */
+  /** Optional server-only lifetime override (sessions capped at 365 days; static program keys up to STATIC_PROGRAM_MAX_TTL_SECONDS). */
   readonly ttlSeconds?: number;
+  /** Only for Root-issued static program keys; accessToken exp matches sessionExpiresAt. */
+  readonly staticPass?: boolean;
 }
 
 export interface IIdentityTokens {
@@ -52,4 +54,5 @@ export interface IIdentityTokens {
   readonly expiresAt: number;
   readonly sessionExpiresAt: number;
   readonly sessionId: string;
+  readonly staticPass?: boolean;
 }
