@@ -135,17 +135,26 @@ async function keyOfLink(url: URL, secret: string, now: Date): Promise<{ key: st
 /**
  * A link with a view key traded for cookies of this host — a preview's, a look's — and the way back
  * to the address without the key. The key must show exactly what the link asks for; a key for
- * another view, another host, or one expired is refused, said why. Null — no key here, or the link
- * names the workbench or an action, which a key never opens (the gate decides as anywhere).
+ * another view, another host, or one expired is refused, said why. Null — no key here, an action
+ * path, or an editing surface (`/workbench/*`) requested by anyone other than an already signed-in
+ * editor of this site (a shared link never opens the workbench for visitors).
  */
-export async function tradeViewLink(request: Request, config: Pick<IHostConfig, 'sessionSecret' | 'editPages' | 'preview'>, now = new Date()): Promise<Response | null> {
+export async function tradeViewLink(
+  request: Request,
+  config: Pick<IHostConfig, 'sessionSecret' | 'editPages' | 'preview' | 'identity'>,
+  now = new Date(),
+): Promise<Response | null> {
   if (request.method !== 'GET' && request.method !== 'HEAD') return null;
   const url = new URL(request.url);
   const key = url.searchParams.get(PREVIEW_GRANT_PARAM);
   const secret = config.sessionSecret;
   if (key === null || !secret) return null;
   const path = pagePath(url.pathname);
-  if (url.pathname.startsWith(ACTIONS_PREFIX) || config.editPages.some((page) => underPage(path, pagePath(page)))) return null;
+  if (url.pathname.startsWith(ACTIONS_PREFIX)) return null;
+  if (config.editPages.some((page) => underPage(path, pagePath(page)))) {
+    const caller = await config.identity?.caller() ?? null;
+    if (!caller || !caller.current.may.length) return null;
+  }
   const held = await keyOfLink(url, secret, now);
   if (held?.previewToken) {
     const verified = await verifyViewGrant(held.key, url.hostname, secret, now);
