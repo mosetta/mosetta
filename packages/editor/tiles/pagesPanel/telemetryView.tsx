@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { IPipelineResult, IPipelineStageNode, ITelemetryEvent, ITelemetryQueryResult, TTelemetryStage } from '@mosetta/telemetry';
+import type { IPipelineResult, IPipelineStageNode, ITelemetryEvent, ITelemetryQueryResult } from '@mosetta/telemetry';
 import { useHostCapability } from '../workbench/projectInfo';
 import '../content/workbenchScale.css';
 import './telemetryView.css';
@@ -7,17 +7,27 @@ import './telemetryView.css';
 type TTab = 'pipeline' | 'table';
 type TWindowKey = '15m' | '1h' | '24h' | '7d' | 'all';
 
-const STAGE_COLUMN: Record<TTelemetryStage, number> = {
-  edge: 0,
-  gate: 1,
-  route: 2,
-  ssr: 3,
-  action: 3,
-  worker: 3,
-  client: 4,
-};
+const COLUMN_TITLES = ['Edge', 'Gate', 'Route', 'SSR / Action', 'Edge', 'Browser'] as const;
 
-const COLUMN_TITLES = ['Edge', 'Gate', 'Route', 'SSR / Action', 'Browser'] as const;
+function isEdgeExitNode(name: string): boolean {
+  return name === 'request.end'
+    || name === 'response.sent'
+    || name.endsWith('.end')
+    || name.endsWith('.finish');
+}
+
+function columnForNode(node: IPipelineStageNode): number {
+  if (node.stage === 'edge') return isEdgeExitNode(node.name) ? 4 : 0;
+  if (node.stage === 'gate') return 1;
+  if (node.stage === 'route') return 2;
+  if (node.stage === 'client') return 5;
+  return 3;
+}
+
+function nodeRowPriority(name: string): number {
+  if (name === 'request.start' || name === 'request.end') return 0;
+  return 1;
+}
 
 function windowFromIso(key: TWindowKey): string | undefined {
   const now = Date.now();
@@ -36,22 +46,41 @@ function shortTime(iso: string): string {
 
 interface IPositionedNode {
   readonly node: IPipelineStageNode;
+  readonly col: number;
   readonly x: number;
   readonly y: number;
   readonly w: number;
   readonly h: number;
 }
 
+interface IRoutedEdge {
+  readonly key: string;
+  readonly d: string;
+  readonly strokeWidth: number;
+  readonly stroke: string;
+  readonly labelX: number;
+  readonly labelY: number;
+  readonly labelAnchor: 'middle' | 'start';
+  readonly traces: number;
+  readonly hasErrors: boolean;
+}
+
 function PipelineGraph({ pipeline, onSelectNode }: { readonly pipeline: IPipelineResult; readonly onSelectNode: (name: string) => void }) {
-  const { positioned, byName, width, height } = useMemo(() => {
-    const columns: IPipelineStageNode[][] = [[], [], [], [], []];
+  const { positioned, routedEdges, width, height, cardW, gapX, padX } = useMemo(() => {
+    const colCount = COLUMN_TITLES.length;
+    const columns: IPipelineStageNode[][] = Array.from({ length: colCount }, () => []);
     for (const node of pipeline.nodes) {
-      const col = STAGE_COLUMN[node.stage] ?? 3;
-      columns[col].push(node);
+      columns[columnForNode(node)].push(node);
     }
-    const cardW = 166;
+    for (const colNodes of columns) {
+      colNodes.sort((a, b) => (nodeRowPriority(a.name) - nodeRowPriority(b.name))
+        || (b.traces - a.traces)
+        || a.name.localeCompare(b.name));
+    }
+
+    const cardW = 152;
     const cardH = 74;
-    const gapX = 48;
+    const gapX = 40;
     const gapY = 18;
     const padX = 16;
     const padY = 34;
@@ -65,6 +94,7 @@ function PipelineGraph({ pipeline, onSelectNode }: { readonly pipeline: IPipelin
       colNodes.forEach((node, rowIdx) => {
         const entry: IPositionedNode = {
           node,
+          col: colIdx,
           x: padX + colIdx * (cardW + gapX),
           y: padY + rowIdx * (cardH + gapY),
           w: cardW,
@@ -75,11 +105,92 @@ function PipelineGraph({ pipeline, onSelectNode }: { readonly pipeline: IPipelin
       });
     });
 
+    const nodesBottomY = padY + maxRows * cardH + Math.max(0, maxRows - 1) * gapY;
+    const maxEdge = Math.max(1, ...pipeline.edges.map((e) => e.traces));
+    const routed: IRoutedEdge[] = [];
+    let bypassIdx = 0;
+    let maxLaneY = nodesBottomY;
+
+    for (const edge of pipeline.edges) {
+      const from = map.get(edge.from);
+      const to = map.get(edge.to);
+      if (!from || !to) continue;
+
+      const strokeWidth = 1.5 + (edge.traces / maxEdge) * 4.5;
+      const hasErrors = edge.errors > 0;
+      const stroke = hasErrors ? '#dc2626' : '#94a3b8';
+
+      const hasIntermediateNodes = to.col > from.col + 1
+        && columns.slice(from.col + 1, to.col).some((c) => c.length > 0);
+
+      if (to.col === from.col && to.y > from.y && (to.y - (from.y + from.h)) <= gapY + 2) {
+        // Adjacent vertical transition inside the same column (e.g. client.error -> lazy.loaded).
+        const x = from.x + from.w / 2;
+        const y1 = from.y + from.h;
+        const y2 = to.y;
+        routed.push({
+          key: `${edge.from}->${edge.to}`,
+          d: `M ${x} ${y1} L ${x} ${y2}`,
+          strokeWidth,
+          stroke,
+          labelX: x + 8,
+          labelY: (y1 + y2) / 2 + 3,
+          labelAnchor: 'start',
+          traces: edge.traces,
+          hasErrors,
+        });
+      } else if (to.col > from.col && !hasIntermediateNodes) {
+        // Unobstructed left-to-right transition.
+        const x1 = from.x + from.w;
+        const y1 = from.y + from.h / 2;
+        const x2 = to.x;
+        const y2 = to.y + to.h / 2;
+        const dx = Math.max(20, Math.abs(x2 - x1) * 0.45);
+        routed.push({
+          key: `${edge.from}->${edge.to}`,
+          d: `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`,
+          strokeWidth,
+          stroke,
+          labelX: (x1 + x2) / 2,
+          labelY: (y1 + y2) / 2 - 5,
+          labelAnchor: 'middle',
+          traces: edge.traces,
+          hasErrors,
+        });
+      } else {
+        // Skip-column bypass (e.g. Gate -> Edge end) or loopback: route cleanly under cards.
+        const laneY = nodesBottomY + 22 + bypassIdx * 20;
+        bypassIdx++;
+        if (laneY > maxLaneY) maxLaneY = laneY;
+        const x1 = from.x + from.w * (to.col >= from.col ? 0.5 : 0.6);
+        const y1 = from.y + from.h;
+        const x2 = to.x + to.w * (to.col >= from.col ? 0.5 : 0.4);
+        const y2 = to.y + to.h;
+        const dir = x2 >= x1 ? 1 : -1;
+        const r = Math.min(14, Math.abs(x2 - x1) / 4, Math.max(4, laneY - Math.max(y1, y2)));
+        const d = `M ${x1} ${y1} L ${x1} ${laneY - r} Q ${x1} ${laneY}, ${x1 + dir * r} ${laneY} L ${x2 - dir * r} ${laneY} Q ${x2} ${laneY}, ${x2} ${laneY - r} L ${x2} ${y2}`;
+        routed.push({
+          key: `${edge.from}->${edge.to}`,
+          d,
+          strokeWidth,
+          stroke,
+          labelX: (x1 + x2) / 2,
+          labelY: laneY - 5,
+          labelAnchor: 'middle',
+          traces: edge.traces,
+          hasErrors,
+        });
+      }
+    }
+
     return {
       positioned: list,
-      byName: map,
-      width: padX * 2 + 5 * cardW + 4 * gapX,
-      height: padY + maxRows * (cardH + gapY) + 16,
+      routedEdges: routed,
+      width: padX * 2 + colCount * cardW + (colCount - 1) * gapX,
+      height: Math.max(nodesBottomY + 20, maxLaneY + 20),
+      cardW,
+      gapX,
+      padX,
     };
   }, [pipeline]);
 
@@ -87,16 +198,14 @@ function PipelineGraph({ pipeline, onSelectNode }: { readonly pipeline: IPipelin
     return <div className="tel-view__empty">No traced events yet for the selected filters. Visit a page of your site to populate the route pipeline.</div>;
   }
 
-  const maxEdge = Math.max(1, ...pipeline.edges.map((e) => e.traces));
-
   return (
     <div className="tel-view__pipeline-box">
       <svg className="tel-view__svg"
            viewBox={`0 0 ${width} ${height}`}
            data-test-id="telemetry-pipeline-svg">
         {COLUMN_TITLES.map((title, idx) => (
-          <text key={title}
-                x={16 + idx * (166 + 48) + 83}
+          <text key={`${title}-${idx}`}
+                x={padX + idx * (cardW + gapX) + cardW / 2}
                 y={18}
                 textAnchor="middle"
                 fontSize="11"
@@ -105,37 +214,22 @@ function PipelineGraph({ pipeline, onSelectNode }: { readonly pipeline: IPipelin
             {title}
           </text>
         ))}
-        {pipeline.edges.map((edge) => {
-          const from = byName.get(edge.from);
-          const to = byName.get(edge.to);
-          if (!from || !to) return null;
-          const x1 = from.x + from.w;
-          const y1 = from.y + from.h / 2;
-          const x2 = to.x;
-          const y2 = to.y + to.h / 2;
-          const dx = Math.max(28, Math.abs(x2 - x1) * 0.45);
-          const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-          const strokeWidth = 1.5 + (edge.traces / maxEdge) * 4.5;
-          const stroke = edge.errors > 0 ? '#dc2626' : '#94a3b8';
-          const midX = (x1 + x2) / 2;
-          const midY = (y1 + y2) / 2 - 4;
-          return (
-            <g key={`${edge.from}->${edge.to}`}>
-              <path d={d}
-                    fill="none"
-                    stroke={stroke}
-                    strokeOpacity="0.65"
-                    strokeWidth={strokeWidth} />
-              <text x={midX}
-                    y={midY}
-                    textAnchor="middle"
-                    fontSize="10"
-                    fill={edge.errors > 0 ? '#b91c1c' : '#475569'}>
-                {edge.traces}
-              </text>
-            </g>
-          );
-        })}
+        {routedEdges.map((edge) => (
+          <g key={edge.key}>
+            <path d={edge.d}
+                  fill="none"
+                  stroke={edge.stroke}
+                  strokeOpacity="0.65"
+                  strokeWidth={edge.strokeWidth} />
+            <text x={edge.labelX}
+                  y={edge.labelY}
+                  textAnchor={edge.labelAnchor}
+                  fontSize="10"
+                  fill={edge.hasErrors ? '#b91c1c' : '#475569'}>
+              {edge.traces}
+            </text>
+          </g>
+        ))}
         {positioned.map(({ node, x, y, w, h }) => {
           const hasErrors = node.errors > 0;
           return (
@@ -156,7 +250,7 @@ function PipelineGraph({ pipeline, onSelectNode }: { readonly pipeline: IPipelin
                     fontSize="12"
                     fontWeight="600"
                     fill={hasErrors ? '#991b1b' : '#0f172a'}>
-                {node.name.length > 20 ? `${node.name.slice(0, 19)}…` : node.name}
+                {node.name.length > 18 ? `${node.name.slice(0, 17)}…` : node.name}
               </text>
               <text x={x + 10}
                     y={y + 39}

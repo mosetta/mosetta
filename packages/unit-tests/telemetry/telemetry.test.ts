@@ -184,6 +184,36 @@ describe('@mosetta/telemetry/memory & pipeline', () => {
     expect(pipe.edges.some((e) => e.from === 'request.start' && e.to === 'request.passed' && e.traces === 2)).toBe(true);
     expect(pipe.edges.some((e) => e.from === 'client.error' && e.to === 'lazy.loaded' && e.traces === 1)).toBe(true);
   });
+
+  it('orders same-millisecond request.end after server stages and before browser events', async () => {
+    const store = new MemoryTelemetryStore(100);
+    const ts = '2026-11-27T20:00:00.000Z';
+    const tr = new RequestTrace({ projectId: 'shop', route: '/', pageId: 'home' });
+    tr.step('request.end', 'edge', { ts });
+    tr.step('ssr.render', 'ssr', { ts });
+    tr.step('route.matched', 'route', { ts });
+    tr.step('request.passed', 'gate', { ts });
+    tr.step('request.start', 'edge', { ts });
+    tr.step('client.hydrate', 'client', { ts });
+    await store.writeBatch(tr.toEvents());
+
+    const pipe = await store.pipeline({ projectId: 'shop' });
+    expect(pipe.nodes.map((n) => n.name)).toEqual([
+      'request.start',
+      'request.passed',
+      'route.matched',
+      'ssr.render',
+      'request.end',
+      'client.hydrate',
+    ]);
+    expect(pipe.edges.map((e) => `${e.from}->${e.to}`)).toEqual([
+      'request.start->request.passed',
+      'request.passed->route.matched',
+      'route.matched->ssr.render',
+      'ssr.render->request.end',
+      'request.end->client.hydrate',
+    ]);
+  });
 });
 
 describe('@mosetta/telemetry/clickhouse', () => {

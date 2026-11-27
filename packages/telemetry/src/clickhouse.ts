@@ -505,7 +505,7 @@ export class ClickHouseTelemetryStore implements ITelemetryStore {
                SELECT trace_id, name, kind, level, ts, stage
                FROM telemetry_events
                ${whereSql}
-               ORDER BY trace_id, ts ASC, multiIf(name = 'request.start', 0, stage = 'gate', 1, stage = 'route', 2, stage = 'ssr', 3, stage = 'action', 4, name = 'request.end', 5, stage = 'worker', 6, 7) ASC
+               ORDER BY trace_id, ts ASC, multiIf(name = 'request.start', 0, stage = 'gate', 1, stage = 'route', 2, stage = 'ssr', 3, stage = 'action', 4, stage = 'worker', 5, name = 'request.end' OR endsWith(name, '.end') OR endsWith(name, '.finish') OR name = 'response.sent', 6, 7) ASC
              )
              GROUP BY trace_id
              HAVING length(names) >= 2

@@ -19,8 +19,15 @@ const STAGE_ORDER: Record<TTelemetryStage, number> = {
   ssr: 3,
   action: 4,
   worker: 5,
-  client: 6,
+  client: 7,
 };
+
+function eventStageOrder(ev: { readonly stage: TTelemetryStage; readonly name: string }): number {
+  if (ev.stage === 'edge' && (ev.name === 'request.end' || ev.name === 'response.sent' || ev.name.endsWith('.end') || ev.name.endsWith('.finish'))) {
+    return 6;
+  }
+  return STAGE_ORDER[ev.stage];
+}
 
 function matchesAttrFilters(event: ITelemetryEvent, filters: readonly ITelemetryAttrFilter[] | undefined): boolean {
   if (!filters || filters.length === 0) return true;
@@ -100,7 +107,7 @@ export function computePipelineFromEvents(events: readonly ITelemetryEvent[]): I
 
   const edgeMap = new Map<string, { from: string; to: string; traces: Set<string>; errors: number }>();
   for (const [traceId, traceEvents] of byTrace) {
-    const ordered = [...traceEvents].sort((a, b) => a.ts.localeCompare(b.ts) || (STAGE_ORDER[a.stage] - STAGE_ORDER[b.stage]));
+    const ordered = [...traceEvents].sort((a, b) => a.ts.localeCompare(b.ts) || (eventStageOrder(a) - eventStageOrder(b)));
     let prevName = '';
     for (const ev of ordered) {
       if (ev.name === prevName) continue;
@@ -121,7 +128,7 @@ export function computePipelineFromEvents(events: readonly ITelemetryEvent[]): I
   const rootTraces = allTraces.size;
   const rootVisitors = allVisitors.size;
   const nodes: IPipelineStageNode[] = [...byName.entries()]
-    .sort(([, a], [, b]) => (STAGE_ORDER[a.stage] - STAGE_ORDER[b.stage]) || (b.traces.size - a.traces.size) || (a.firstSeenOrder - b.firstSeenOrder))
+    .sort(([nameA, a], [nameB, b]) => (eventStageOrder({ stage: a.stage, name: nameA }) - eventStageOrder({ stage: b.stage, name: nameB })) || (b.traces.size - a.traces.size) || (a.firstSeenOrder - b.firstSeenOrder))
     .map(([name, acc]) => {
       const sorted = [...acc.durations].sort((a, b) => a - b);
       const traces = acc.traces.size || acc.events;
