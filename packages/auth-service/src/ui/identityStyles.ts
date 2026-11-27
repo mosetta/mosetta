@@ -63,7 +63,7 @@ export const identityStyles = `
   .button--quiet:hover { border-color: var(--line); color: var(--ink); }
   .field { display: grid; min-width: 0; gap: .375rem; color: var(--ink); font-weight: 650; }
   .field input, .field select { width: 100%; min-height: 44px; padding: .55rem .75rem; border: 1px solid #aeb8cc; border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
-  .field select { cursor: pointer; }
+  .field select { cursor: pointer; appearance: none; -webkit-appearance: none; padding-right: 2.4rem; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%235b6179' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right .85rem center; background-size: 16px 16px; }
   .field .device-code { font: 650 1.125rem/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; }
   .device-code::placeholder { color: var(--muted); font-weight: 400; }
   .form-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .625rem; margin-top: 1rem; }

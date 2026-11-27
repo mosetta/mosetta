@@ -11,8 +11,24 @@ export function identityScopeLabel(scopeId: string): string {
 }
 
 // The cabinet's 4 × 4 mosaic for the seed "mosetta".
-const mosaic = ['blue', 'purple', 'bare', 'teal', 'blue', 'purple', 'coral', 'bare', 'bare', 'purple', 'teal', 'yellow', 'purple', 'bare', 'yellow', 'coral']
-  .map((cell) => '<i class="' + cell + '"></i>').join('');
+const mosaicCells = ['blue', 'purple', 'bare', 'teal', 'blue', 'purple', 'coral', 'bare', 'bare', 'purple', 'teal', 'yellow', 'purple', 'bare', 'yellow', 'coral'] as const;
+const mosaicColors: Record<(typeof mosaicCells)[number], string> = {
+  blue: '#2f5bea',
+  teal: '#11a69a',
+  yellow: '#f2b635',
+  coral: '#f0685a',
+  purple: '#7a4cc2',
+  bare: '#d6dbe5',
+};
+const mosaic = mosaicCells.map((cell) => '<i class="' + cell + '"></i>').join('');
+
+export const IDENTITY_FAVICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+  + mosaicCells.map((cell, index) => {
+    const x = (index % 4) * 8 + 1;
+    const y = Math.floor(index / 4) * 8 + 1;
+    return `<rect x="${x}" y="${y}" width="6" height="6" rx="1.2" fill="${mosaicColors[cell]}"/>`;
+  }).join('')
+  + '</svg>';
 
 interface IIdentityPageOptions {
   readonly layout?: 'compact' | 'consent' | 'account';
@@ -34,7 +50,7 @@ export function identityPage(title: string, body: string, options: IIdentityPage
     'cache-control': 'no-store',
     // Keep Origin on form submissions and allow authorization redirects after the POST.
     'referrer-policy': options.originCheckedForm ? 'same-origin' : 'no-referrer',
-    'content-security-policy': `default-src 'none'; script-src ${scriptPolicy}; style-src 'nonce-${styleNonce}'; base-uri 'none'; frame-ancestors 'none'`
+    'content-security-policy': `default-src 'none'; img-src 'self' data:; script-src ${scriptPolicy}; style-src 'nonce-${styleNonce}'; base-uri 'none'; frame-ancestors 'none'`
       + (options.originCheckedForm ? '' : '; form-action \'self\''),
     'x-frame-options': 'DENY',
   };
@@ -45,6 +61,7 @@ export function identityPage(title: string, body: string, options: IIdentityPage
   }
   return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8">'
     + '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow">'
+    + '<link rel="icon" type="image/svg+xml" href="/favicon.svg">'
     + '<title>' + heading + ' · Mosetta</title><style nonce="' + styleNonce + '">' + identityStyles + '</style></head>'
     + '<body><div class="shell shell--' + layout + '"><header class="topbar">'
     + '<div class="brand"><span class="mosaic" aria-hidden="true">' + mosaic + '</span>mosetta</div>' + (options.navigation ?? '') + '</header>'

@@ -1,6 +1,7 @@
 import { IdentityError } from '@mosetta/identity';
 import type { SqlProjectInvitations } from '@mosetta/tenancy';
 import type { IBrowserSessionStore } from '../browser/browserSessionStore';
+import { IDENTITY_FAVICON_SVG } from '../ui/identityPage';
 import { IdentityAccountHttp } from './accountHttp';
 import { AuthInternalHttp } from './authInternalHttp';
 import { IdentityAuthorizeHttp } from './authorizeHttp';
@@ -44,6 +45,13 @@ export class AuthServiceHttp {
 
   async handle(request: Request): Promise<Response> {
     try {
+      const pathname = new URL(request.url).pathname;
+      if ((pathname === '/favicon.svg' || pathname === '/favicon.ico') && (request.method === 'GET' || request.method === 'HEAD')) {
+        return new Response(request.method === 'HEAD' ? null : IDENTITY_FAVICON_SVG, {
+          status: 200,
+          headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=86400' },
+        });
+      }
       const internalResponse = await this.internal.handle(request);
       if (internalResponse) return internalResponse;
 

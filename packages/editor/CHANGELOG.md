@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.94
+
+- Add custom SVG chevron spacing to workbench `<select className="wb-input">` controls (scope selector, roles, people) so the dropdown arrow no longer sticks to the right border.
+
 ## 0.0.93
 
 - Switch served-page loader detection from `system.js` to `loader.js` and rebuild against framework `0.0.39` and `@mosetta/browser-forge@0.0.5` (`esbuild` passive factory format).

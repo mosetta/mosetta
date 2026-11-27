@@ -57,7 +57,7 @@ export { BROWSER_IDENTITY_PATH, IdentityBrowserHttp } from './browser/browserHtt
 export type { IIdentityBrowserHost } from './browser/browserHttp';
 
 export { consentChoices, consentPickerScript } from './ui/consentPicker';
-export { escapeIdentityHtml, identityPage, identityScopeLabel, signInFailedPage, signedOutPage } from './ui/identityPage';
+export { IDENTITY_FAVICON_SVG, escapeIdentityHtml, identityPage, identityScopeLabel, signInFailedPage, signedOutPage } from './ui/identityPage';
 export { identityStyles } from './ui/identityStyles';
 
 export {
