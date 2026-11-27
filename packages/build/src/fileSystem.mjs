@@ -67,3 +67,94 @@ export class FileSystem {
   }
 
 }
+
+function memoResult(map, key, compute) {
+  let entry = map.get(key);
+  if (!entry) {
+    try {
+      entry = { ok: true, value: compute() };
+    } catch (error) {
+      entry = { ok: false, error };
+    }
+    map.set(key, entry);
+  }
+  if (!entry.ok) throw entry.error;
+  return entry.value;
+}
+
+/**
+ * Per-build read-only snapshot over any `FileSystem` port.
+ *
+ * A multi-tile palette frequently probes and reads the same shared files, symlinks, and
+ * `package.json` manifests hundreds of thousands of times during one `build()`. Wrapping the port
+ * for the duration of a single `build()` eliminates redundant OS syscalls and repeated `JSON.parse`
+ * calls while staying completely fresh across subsequent `dev` rebuilds (discarded on return).
+ */
+export class SnapshotFileSystem extends FileSystem {
+  #inner;
+  #exists = new Map();
+  #isDir = new Map();
+  #realPath = new Map();
+  #readDir = new Map();
+  #readFile = new Map();
+  #readJson = new Map();
+  #mtimeMs = new Map();
+
+  constructor(inner) {
+    super();
+    this.#inner = inner instanceof SnapshotFileSystem ? inner.#inner : inner;
+  }
+
+  exists(file) {
+    if (this.#exists.has(file)) return this.#exists.get(file);
+    const value = this.#inner.exists(file);
+    this.#exists.set(file, value);
+    return value;
+  }
+
+  isDirectory(dir) {
+    if (this.#isDir.has(dir)) return this.#isDir.get(dir);
+    const value = this.#inner.isDirectory(dir);
+    this.#isDir.set(dir, value);
+    return value;
+  }
+
+  realPath(file) {
+    return memoResult(this.#realPath, file, () => this.#inner.realPath(file));
+  }
+
+  readDir(dir) {
+    return memoResult(this.#readDir, dir, () => this.#inner.readDir(dir));
+  }
+
+  /**
+   * @param {string} file
+   * @param {string | null} [encoding]
+   */
+  readFile(file, encoding = null) {
+    const key = `${encoding ?? ''}\0${file}`;
+    return memoResult(this.#readFile, key, () => this.#inner.readFile(file, encoding));
+  }
+
+  readJson(file) {
+    return memoResult(this.#readJson, file, () => JSON.parse(this.readFile(file, 'utf8')));
+  }
+
+  mtimeMs(file) {
+    if (this.#mtimeMs.has(file)) return this.#mtimeMs.get(file);
+    const value = this.#inner.mtimeMs(file);
+    this.#mtimeMs.set(file, value);
+    return value;
+  }
+}
+
+/**
+ * Create a fresh per-build snapshot wrapping `fileSystem`.
+ *
+ * @template T
+ * @param {T} fileSystem
+ * @returns {SnapshotFileSystem}
+ */
+export function snapshotFileSystem(fileSystem) {
+  return new SnapshotFileSystem(fileSystem);
+}

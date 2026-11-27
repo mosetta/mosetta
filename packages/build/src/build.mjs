@@ -10,6 +10,7 @@ import { processCss } from './css.mjs';
 import { INERT_BUILD_CONFIG } from './buildConfig.mjs';
 import { formatBytes } from './format.mjs';
 import { mtimeStamp } from './artifactCache.mjs';
+import { snapshotFileSystem } from './fileSystem.mjs';
 import { describeSettings, SETTINGS_SUFFIX } from './settings.mjs';
 import { DocIndex, renderPaletteDocs, renderTileDocs, tileDocHref, tileDocModule } from './docs.mjs';
 
@@ -100,7 +101,8 @@ async function mapLimit(items, limit, fn) {
   return results;
 }
 
-export async function build(root, { mode = 'development', log, fileSystem, resolver, engine, frameworkDir, buildConfig = INERT_BUILD_CONFIG, cache = null, evaluate = null, released = null }) {
+export async function build(root, { mode = 'development', log, fileSystem: rawFileSystem, resolver, engine, frameworkDir, buildConfig = INERT_BUILD_CONFIG, cache = null, evaluate = null, released = null }) {
+  const fileSystem = snapshotFileSystem(rawFileSystem);
   const concurrency = Math.max(1, Number(engine?.concurrency) || 1);
   const out = new OutputFS();
   const watchFiles = new Set();
