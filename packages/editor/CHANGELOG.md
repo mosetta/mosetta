@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.95
+
+- Harden `@mosetta/editor/embedded` dark studio theme selector specificity over dynamically loaded scoped tile stylesheets and remove the 24px bottom canvas strip (`--canvas-foot: 0px`).
+- Render workbench shell children in preview mode and strip static workbench section segments in `basePathOf`.
+
 ## 0.0.94
 
 - Add custom SVG chevron spacing to workbench `<select className="wb-input">` controls (scope selector, roles, people) so the dropdown arrow no longer sticks to the right border.
