@@ -18,7 +18,7 @@ import { compileAggregateToClickHouse, compileFilterToClickHouse, parseTelemetry
 import { signIngestToken } from '@mosetta/telemetry/token';
 import type { IStoreConnector } from '../../stores/src/model';
 import { handleHostTelemetry } from '../../host-platform/src/host/hostTelemetry';
-import { computeTelemetrySuggestions } from '../../editor/src/telemetry/telemetryAutocomplete';
+import { computeTelemetrySuggestions, isMidTokenDraft } from '../../editor/src/telemetry/telemetryAutocomplete';
 import { discoverModulesIn } from '../../build/src/discovery.mjs';
 import { describeTelemetryEvents } from '../../build/src/telemetryEvents.mjs';
 import { NodeFileSystem, frameworkDirOf, frameworkResolutions } from '../../build/src/node.mjs';
@@ -291,7 +291,16 @@ describe('Host /__mosetta__/telemetry/schema & query autocomplete', () => {
     expect(res2.status).toBe(200);
     expect(syncCalls).toHaveLength(1);
 
-    // Autocomplete suggests events, enum values, scoped fields, and numeric pipes
+    // Autocomplete lists ALL events (palette events first, not cut off at 8) even with spaces around '='
+    const allEvSuggestions = computeTelemetrySuggestions('event=', catalog);
+    expect(allEvSuggestions.length).toBe(HOST_TELEMETRY_EVENTS.length + 2);
+    expect(allEvSuggestions[0]?.label).toBe('checkout.started');
+    expect(allEvSuggestions[1]?.label).toBe('cart.item.added');
+
+    const spacedEvSuggestions = computeTelemetrySuggestions('event = ', catalog);
+    expect(spacedEvSuggestions.length).toBe(HOST_TELEMETRY_EVENTS.length + 2);
+    expect(spacedEvSuggestions[0]?.insert).toBe('event=checkout.started ');
+
     const evSuggestions = computeTelemetrySuggestions('event=check', catalog);
     expect(evSuggestions.some((s) => s.label === 'checkout.started')).toBe(true);
 
@@ -303,6 +312,51 @@ describe('Host /__mosetta__/telemetry/schema & query autocomplete', () => {
 
     const pipeSuggestions = computeTelemetrySuggestions('event=checkout.started | p95(t', catalog);
     expect(pipeSuggestions.some((s) => s.label === 'p95(total) by route')).toBe(true);
+
+    // Mid-token detection drives Enter-to-accept vs Enter-to-run
+    expect(isMidTokenDraft('ev')).toBe(true);
+    expect(isMidTokenDraft('event=')).toBe(true);
+    expect(isMidTokenDraft('event = ')).toBe(true);
+    expect(isMidTokenDraft('event=check')).toBe(true);
+    expect(isMidTokenDraft('event=checkout.started ')).toBe(false);
+    expect(isMidTokenDraft('')).toBe(false);
+
+    // POST /__mosetta__/telemetry/emit validates against declared schema and flushes to sink
+    const emittedBatches: Array<readonly { name: string; attrs: Record<string, unknown>; tileName: string }[]> = [];
+    let flushedCount = 0;
+    const emitRes = await handleHostTelemetry(
+      new Request('https://shop.mosetta.org/__mosetta__/telemetry/emit', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: 'checkout.started',
+          tileBrand: 'shop',
+          tileName: 'checkout',
+          route: '/workbench/telemetry',
+          attrs: { orderId: 'ord-5', currency: 'USD', total: 19.5, extraNoise: 'strip-me' },
+        }),
+      }),
+      'proj-catalog-1',
+      fakeReader,
+      {
+        providers,
+        disabledDistributions: ['disabled-kit'],
+        fetchImpl: mockFetch,
+        sink: {
+          emit: (batch) => emittedBatches.push(batch),
+          flush: () => {
+            flushedCount += 1;
+            return Promise.resolve();
+          },
+        },
+      },
+    );
+    expect(emitRes.status).toBe(202);
+    expect(flushedCount).toBe(1);
+    expect(emittedBatches).toHaveLength(1);
+    expect(emittedBatches[0][0].name).toBe('checkout.started');
+    expect(emittedBatches[0][0].attrs).toEqual({ orderId: 'ord-5', currency: 'USD', total: 19.5 });
+    expect(emittedBatches[0][0].tileName).toBe('checkout');
   });
 });
 

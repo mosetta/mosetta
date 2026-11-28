@@ -487,6 +487,7 @@ async function serveHostRequest<C extends IHostConfig>(request: Request, config:
         providers: config.providers,
         disabledDistributions: config.disabledDistributions,
         fetchImpl: config.siteFetch ?? undefined,
+        sink: config.telemetry?.sink,
       },
     ));
   }

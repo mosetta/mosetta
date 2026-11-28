@@ -1,11 +1,11 @@
 import { StoreConnectors, tileHostsOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
-import { isValidAttrKey } from '@mosetta/telemetry';
-import type { ITelemetryAttrFilter, TTelemetryKind, TTelemetryLevel, TTelemetryStage } from '@mosetta/telemetry';
+import { isValidAttrKey, newTraceId, normalizeEvent } from '@mosetta/telemetry';
+import type { ITelemetryAttrFilter, ITelemetrySink, TTelemetryKind, TTelemetryLevel, TTelemetryStage } from '@mosetta/telemetry';
 import { TelemetryQueryError } from '@mosetta/telemetry/query';
 import { HttpTelemetryReader, HttpTelemetrySink } from '@mosetta/telemetry/remote';
 import type { ITelemetryReader } from '@mosetta/telemetry/remote';
-import { buildProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
+import { buildProjectTelemetryCatalog, validateEventAttrs } from '@mosetta/telemetry/schema';
 import type { IDescriptorWithTelemetry, IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
 import type { IHostTelemetry } from './hostConfigTypes';
 
@@ -22,6 +22,7 @@ export interface ITelemetrySchemaOptions {
   readonly providers?: readonly IStoreConnector[];
   readonly disabledDistributions?: readonly string[];
   readonly fetchImpl?: typeof fetch;
+  readonly sink?: ITelemetrySink | null;
 }
 
 const sinkCache = new Map<string, HttpTelemetrySink>();
@@ -167,11 +168,12 @@ function json(status: number, body: unknown): Response {
 
 /**
  * Serves editor-only project telemetry routes:
- *   GET /__mosetta__/telemetry/query
- *   GET /__mosetta__/telemetry/pipeline
- *   GET /__mosetta__/telemetry/aggregate
- *   GET /__mosetta__/telemetry/schema
- *   GET /__mosetta__/telemetry/tail (SSE)
+ *   GET  /__mosetta__/telemetry/query
+ *   GET  /__mosetta__/telemetry/pipeline
+ *   GET  /__mosetta__/telemetry/aggregate
+ *   GET  /__mosetta__/telemetry/schema
+ *   GET  /__mosetta__/telemetry/tail (SSE)
+ *   POST /__mosetta__/telemetry/emit
  */
 export async function handleHostTelemetry(
   request: Request,
@@ -180,11 +182,65 @@ export async function handleHostTelemetry(
   schemaOptions: ITelemetrySchemaOptions = {},
 ): Promise<Response> {
   if (!reader) return json(503, { error: { code: 'TELEMETRY_UNAVAILABLE' } });
-  if (request.method !== 'GET') return json(405, { error: { code: 'METHOD_NOT_ALLOWED' } });
 
   const url = new URL(request.url);
   const sub = url.pathname.slice(TELEMETRY_PATH.length) || '/query';
   const p = url.searchParams;
+
+  if (sub === '/emit') {
+    if (request.method !== 'POST') return json(405, { error: { code: 'METHOD_NOT_ALLOWED' } });
+    if (!schemaOptions.sink) return json(503, { error: { code: 'TELEMETRY_UNAVAILABLE' } });
+    let body: {
+      name?: unknown;
+      stage?: unknown;
+      kind?: unknown;
+      level?: unknown;
+      route?: unknown;
+      tileBrand?: unknown;
+      tileName?: unknown;
+      attrs?: unknown;
+    };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return json(400, { error: { code: 'INVALID_JSON' } });
+    }
+    const name = typeof body?.name === 'string' ? body.name.trim() : '';
+    if (!name) return json(400, { error: { code: 'INVALID_EVENT', message: 'event name is required' } });
+    const catalog = await syncProjectTelemetrySchema(projectId, reader, schemaOptions);
+    const declared = catalog.events.find((ev) => ev.name === name);
+    const rawAttrs = body.attrs && typeof body.attrs === 'object' && !Array.isArray(body.attrs)
+      ? (body.attrs as Record<string, unknown>)
+      : undefined;
+    const attrs = declared ? validateEventAttrs(declared, rawAttrs).attrs : rawAttrs;
+    const normalized = normalizeEvent(
+      {
+        name,
+        kind: typeof body.kind === 'string' ? (body.kind as TTelemetryKind) : (declared?.kind ?? 'event'),
+        level: typeof body.level === 'string' ? (body.level as TTelemetryLevel) : 'info',
+        stage: typeof body.stage === 'string' ? (body.stage as TTelemetryStage) : (declared?.stage ?? 'client'),
+        ...(attrs ? { attrs } : {}),
+      },
+      {
+        projectId,
+        traceId: newTraceId(),
+        host: url.host,
+        route: typeof body.route === 'string' ? body.route : '/workbench/telemetry',
+        path: typeof body.route === 'string' ? body.route : '/workbench/telemetry',
+        tile: {
+          brand: typeof body.tileBrand === 'string' ? body.tileBrand : undefined,
+          name: typeof body.tileName === 'string' ? body.tileName : undefined,
+          side: 'component',
+        },
+      },
+    );
+    if (!normalized) return json(400, { error: { code: 'INVALID_EVENT' } });
+    schemaOptions.sink.emit([normalized]);
+    await schemaOptions.sink.flush?.();
+    return json(202, { accepted: 1 });
+  }
+
+  if (request.method !== 'GET') return json(405, { error: { code: 'METHOD_NOT_ALLOWED' } });
 
   try {
     if (sub === '/schema') {

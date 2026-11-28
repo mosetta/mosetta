@@ -33,8 +33,38 @@ const SYSTEM_GROUP_FIELDS: ReadonlyArray<{ readonly key: string; readonly hint: 
 ];
 
 function extractSelectedEventName(filterPart: string): string | null {
-  const m = /(?:^|\s)(?:event|name)=([a-zA-Z0-9._:-]+)(?:\s|$)/.exec(filterPart);
+  const m = /(?:^|\s)(?:event|name)\s*=\s*([a-zA-Z0-9._:-]+)(?:\s|$)/.exec(filterPart);
   return m ? m[1] : null;
+}
+
+/** Return catalog events ordered with connected palette events first, then built-in host events. */
+function orderedCatalogEvents(catalog: IProjectTelemetryCatalog | null): Array<{ readonly event: ITelemetryEventSchema; readonly sourceLabel: string }> {
+  if (!catalog) return [];
+  const paletteItems: Array<{ readonly event: ITelemetryEventSchema; readonly sourceLabel: string }> = [];
+  const hostItems: Array<{ readonly event: ITelemetryEventSchema; readonly sourceLabel: string }> = [];
+  const seen = new Set<string>();
+
+  for (const group of catalog.groups) {
+    const sourceLabel = group.source === 'host'
+      ? 'host'
+      : group.tileName
+        ? `${group.brand}/${group.tileName}`
+        : group.brand;
+    const target = group.source === 'host' ? hostItems : paletteItems;
+    for (const ev of group.events) {
+      if (seen.has(ev.name)) continue;
+      seen.add(ev.name);
+      target.push({ event: ev, sourceLabel });
+    }
+  }
+
+  for (const ev of catalog.events) {
+    if (seen.has(ev.name)) continue;
+    seen.add(ev.name);
+    hostItems.push({ event: ev, sourceLabel: 'host' });
+  }
+
+  return [...paletteItems, ...hostItems];
 }
 
 function collectDeclaredFields(
@@ -74,14 +104,27 @@ function describeField(field: ITelemetryFieldSchema): string {
 }
 
 /**
- * Compute schema-aware autocomplete suggestions for the last token of a one-line telemetry query.
- * Supports event names (`event=...`), enum values (`currency=...`), declared & system fields,
- * and pipe aggregations (`| p95(price) by currency`).
+ * Whether the user is mid-token (e.g. typing `ev`, `event=`, `event=tel`, `currency=`, `| count`)
+ * so Enter should accept the highlighted completion rather than submitting the form.
+ */
+export function isMidTokenDraft(draft: string): boolean {
+  if (!draft) return false;
+  if (/(?:^|\s)[a-zA-Z_][a-zA-Z0-9_.-]*\s*(?:=|!=)\s*$/.test(draft)) return true;
+  if (/\|\s*$/.test(draft)) return true;
+  if (/\|\s*.*\bby\s+$/i.test(draft)) return true;
+  if (/\s$/.test(draft)) return false;
+  return true;
+}
+
+/**
+ * Compute schema-aware autocomplete suggestions for the tail of a one-line telemetry query.
+ * Supports event names (`event=...` with optional whitespace around `=`), enum values (`tab=...`),
+ * declared & system fields, and pipe aggregations (`| p95(price) by currency`).
  */
 export function computeTelemetrySuggestions(
   draft: string,
   catalog: IProjectTelemetryCatalog | null,
-  maxItems = 10,
+  maxItems = 50,
 ): ITelemetrySuggestion[] {
   const pipeIdx = draft.indexOf('|');
   const filterPart = pipeIdx >= 0 ? draft.slice(0, pipeIdx) : draft;
@@ -109,14 +152,7 @@ export function computeTelemetrySuggestions(
 
     const prefix = trimmedLeft.toLowerCase();
     const pipeBase = `${draft.slice(0, pipeIdx + 1)} `;
-    const pipeCandidates: ITelemetrySuggestion[] = [
-      { label: 'count by route', insert: `${pipeBase}count by route`, kind: 'pipe', hint: 'count events per route' },
-      { label: 'count by event', insert: `${pipeBase}count by event`, kind: 'pipe', hint: 'count by event name' },
-      { label: 'count by time(5m)', insert: `${pipeBase}count by time(5m)`, kind: 'pipe', hint: 'time series (5m buckets)' },
-      { label: 'p95(duration) by route', insert: `${pipeBase}p95(duration) by route`, kind: 'pipe', hint: '95th percentile latency' },
-      { label: 'avg(duration) by tile', insert: `${pipeBase}avg(duration) by tile`, kind: 'pipe', hint: 'average latency per tile' },
-      { label: 'uniq(visitor) by route', insert: `${pipeBase}uniq(visitor) by route`, kind: 'pipe', hint: 'unique daily visitors' },
-    ];
+    const pipeCandidates: ITelemetrySuggestion[] = [];
     for (const [key, info] of declaredFields) {
       if (info.field.type === 'number') {
         const unit = info.field.unit ? ` (${info.field.unit})` : '';
@@ -128,31 +164,38 @@ export function computeTelemetrySuggestions(
         pipeCandidates.push({ label: `count by ${key}`, insert: `${pipeBase}count by ${key}`, kind: 'pipe', hint: `group by ${key}` });
       }
     }
+    pipeCandidates.push(
+      { label: 'count by route', insert: `${pipeBase}count by route`, kind: 'pipe', hint: 'count events per route' },
+      { label: 'count by event', insert: `${pipeBase}count by event`, kind: 'pipe', hint: 'count by event name' },
+      { label: 'count by time(5m)', insert: `${pipeBase}count by time(5m)`, kind: 'pipe', hint: 'time series (5m buckets)' },
+      { label: 'p95(duration) by route', insert: `${pipeBase}p95(duration) by route`, kind: 'pipe', hint: '95th percentile latency' },
+      { label: 'avg(duration) by tile', insert: `${pipeBase}avg(duration) by tile`, kind: 'pipe', hint: 'average latency per tile' },
+      { label: 'uniq(visitor) by route', insert: `${pipeBase}uniq(visitor) by route`, kind: 'pipe', hint: 'unique daily visitors' },
+    );
     return pipeCandidates
       .filter((c) => !prefix || c.label.toLowerCase().startsWith(prefix))
       .slice(0, maxItems);
   }
 
-  // Filter section (before `|`)
-  const tokenMatch = /([^\s]*)$/.exec(draft);
-  const token = tokenMatch ? tokenMatch[1] : '';
-  const beforeToken = draft.slice(0, draft.length - token.length);
-  const opMatch = /^([a-zA-Z_][a-zA-Z0-9_.-]*)(=|!=)(.*)$/.exec(token);
-
-  if (opMatch) {
-    const [, fieldKey, op, rawVal] = opMatch;
+  // Filter section (before `|`): match trailing `field = val` even with spaces around `=`
+  const kvTail = /(?:^|\s)([a-zA-Z_][a-zA-Z0-9_.-]*)\s*(=|!=)\s*([^\s]*)$/.exec(draft);
+  if (kvTail) {
+    const fullMatch = kvTail[0];
+    const leadingSpace = fullMatch.startsWith(' ') || fullMatch.startsWith('\t') ? fullMatch[0] : '';
+    const [, fieldKey, op, rawVal] = kvTail;
+    const beforeKv = draft.slice(0, draft.length - fullMatch.length) + leadingSpace;
     const valPrefix = rawVal.toLowerCase();
 
     if (fieldKey === 'event' || fieldKey === 'name') {
-      const events = catalog?.events ?? [];
-      return events
-        .filter((ev) => !valPrefix || ev.name.toLowerCase().includes(valPrefix))
+      const ordered = orderedCatalogEvents(catalog);
+      return ordered
+        .filter(({ event }) => !valPrefix || event.name.toLowerCase().includes(valPrefix))
         .slice(0, maxItems)
-        .map((ev) => ({
-          label: ev.name,
-          insert: `${beforeToken}${fieldKey}${op}${ev.name} `,
+        .map(({ event, sourceLabel }) => ({
+          label: event.name,
+          insert: `${beforeKv}${fieldKey}${op}${event.name} `,
           kind: 'event' as const,
-          hint: ev.description || (ev.stage ? `stage: ${ev.stage}` : undefined),
+          hint: event.description ? `[${sourceLabel}] ${event.description}` : `[${sourceLabel}]${event.stage ? ` stage: ${event.stage}` : ''}`,
         }));
     }
 
@@ -162,7 +205,7 @@ export function computeTelemetrySuggestions(
         .filter((v) => !valPrefix || v.toLowerCase().startsWith(valPrefix))
         .map((v) => ({
           label: `${fieldKey}${op}${v}`,
-          insert: `${beforeToken}${fieldKey}${op}${v} `,
+          insert: `${beforeKv}${fieldKey}${op}${v} `,
           kind: 'value' as const,
           hint: sysField.hint,
         }));
@@ -175,7 +218,7 @@ export function computeTelemetrySuggestions(
         .slice(0, maxItems)
         .map((v) => ({
           label: `${fieldKey}${op}${v}`,
-          insert: `${beforeToken}${fieldKey}${op}${v} `,
+          insert: `${beforeKv}${fieldKey}${op}${v} `,
           kind: 'value' as const,
           hint: `allowed value (${declared.eventNames[0] ?? 'schema'})`,
         }));
@@ -186,7 +229,7 @@ export function computeTelemetrySuggestions(
         .filter((v) => !valPrefix || v.startsWith(valPrefix))
         .map((v) => ({
           label: `${fieldKey}${op}${v}`,
-          insert: `${beforeToken}${fieldKey}${op}${v} `,
+          insert: `${beforeKv}${fieldKey}${op}${v} `,
           kind: 'value' as const,
           hint: 'boolean',
         }));
@@ -195,7 +238,10 @@ export function computeTelemetrySuggestions(
     return [];
   }
 
-  // Typing a field name (or empty at end of input)
+  // Typing a field name (or empty / trailing space at end of input)
+  const tokenMatch = /([^\s]*)$/.exec(draft);
+  const token = tokenMatch ? tokenMatch[1] : '';
+  const beforeToken = draft.slice(0, draft.length - token.length);
   const lower = token.toLowerCase();
   const out: ITelemetrySuggestion[] = [];
   const seen = new Set<string>();

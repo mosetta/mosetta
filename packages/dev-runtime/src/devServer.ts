@@ -22,12 +22,12 @@ import { contentObject, devPathOf, handleContent, listContentKeys } from '@moset
 import type { IContentEnv } from '@mosetta/server/devContent';
 import { FactoryGate } from '@mosetta/server/factoryGate';
 import type { IFactoryTelemetry } from '@mosetta/server/factoryGate';
-import { RequestTrace, TRACE_ID_HEADER, isValidAttrKey } from '@mosetta/telemetry';
+import { RequestTrace, TRACE_ID_HEADER, isValidAttrKey, newTraceId, normalizeEvent } from '@mosetta/telemetry';
 import type { ITelemetryAttrFilter, TTelemetryKind, TTelemetryLevel, TTelemetryStage } from '@mosetta/telemetry';
 import { TelemetryIngestService } from '@mosetta/telemetry/ingest';
 import { MemoryTelemetryStore } from '@mosetta/telemetry/memory';
 import { TelemetryQueryError, evaluateFilter, extractFilterPart, parseTelemetryQuery } from '@mosetta/telemetry/query';
-import { buildProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
+import { buildProjectTelemetryCatalog, validateEventAttrs } from '@mosetta/telemetry/schema';
 import type { IDescriptorWithTelemetry, IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
 import { dailyVisitorHash, signIngestToken } from '@mosetta/telemetry/token';
 import { handleMediaUpload, MEDIA_COMPLETE_PATH, MEDIA_UPLOAD_PATH } from '@mosetta/server/mediaUpload';
@@ -1106,10 +1106,51 @@ async function handleDevTelemetry(request: Request, url: URL, env: IDevEnv, stat
     return res;
   }
   if (reqPath !== TELEMETRY_PATH && !reqPath.startsWith(`${TELEMETRY_PATH}/`)) return null;
-  if (request.method !== 'GET') return new Response(JSON.stringify({ error: { code: 'METHOD_NOT_ALLOWED' } }), { status: 405, headers: { ...CORS, 'content-type': 'application/json; charset=utf-8' } });
   const tel = telemetryOf(state);
-  await tel.ingest.flush();
   const sub = reqPath.slice(TELEMETRY_PATH.length) || '/query';
+  if (sub === '/emit') {
+    if (request.method !== 'POST') return new Response(JSON.stringify({ error: { code: 'METHOD_NOT_ALLOWED' } }), { status: 405, headers: { ...CORS, 'content-type': 'application/json; charset=utf-8' } });
+    let body: { name?: unknown; stage?: unknown; kind?: unknown; level?: unknown; route?: unknown; tileBrand?: unknown; tileName?: unknown; attrs?: unknown };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return new Response(JSON.stringify({ error: { code: 'INVALID_JSON' } }), { status: 400, headers: { ...CORS, 'content-type': 'application/json; charset=utf-8' } });
+    }
+    const name = typeof body?.name === 'string' ? body.name.trim() : '';
+    if (!name) return new Response(JSON.stringify({ error: { code: 'INVALID_EVENT' } }), { status: 400, headers: { ...CORS, 'content-type': 'application/json; charset=utf-8' } });
+    const catalog = await loadDevTelemetryCatalog(env, tel);
+    const declared = catalog.events.find((ev) => ev.name === name);
+    const rawAttrs = body.attrs && typeof body.attrs === 'object' && !Array.isArray(body.attrs)
+      ? (body.attrs as Record<string, unknown>)
+      : undefined;
+    const attrs = declared ? validateEventAttrs(declared, rawAttrs).attrs : rawAttrs;
+    const normalized = normalizeEvent(
+      {
+        name,
+        kind: typeof body.kind === 'string' ? (body.kind as TTelemetryKind) : (declared?.kind ?? 'event'),
+        level: typeof body.level === 'string' ? (body.level as TTelemetryLevel) : 'info',
+        stage: typeof body.stage === 'string' ? (body.stage as TTelemetryStage) : (declared?.stage ?? 'client'),
+        ...(attrs ? { attrs } : {}),
+      },
+      {
+        projectId: DEV_PROJECT,
+        traceId: newTraceId(),
+        host: url.host,
+        route: typeof body.route === 'string' ? body.route : '/workbench/telemetry',
+        path: typeof body.route === 'string' ? body.route : '/workbench/telemetry',
+        tile: {
+          brand: typeof body.tileBrand === 'string' ? body.tileBrand : undefined,
+          name: typeof body.tileName === 'string' ? body.tileName : undefined,
+          side: 'component',
+        },
+      },
+    );
+    if (!normalized) return new Response(JSON.stringify({ error: { code: 'INVALID_EVENT' } }), { status: 400, headers: { ...CORS, 'content-type': 'application/json; charset=utf-8' } });
+    await tel.store.writeBatch([normalized]);
+    return new Response(JSON.stringify({ accepted: 1 }), { status: 202, headers: { ...CORS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+  }
+  if (request.method !== 'GET') return new Response(JSON.stringify({ error: { code: 'METHOD_NOT_ALLOWED' } }), { status: 405, headers: { ...CORS, 'content-type': 'application/json; charset=utf-8' } });
+  await tel.ingest.flush();
   const p = url.searchParams;
   try {
     if (sub === '/schema') {
