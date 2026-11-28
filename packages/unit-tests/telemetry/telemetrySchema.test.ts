@@ -19,6 +19,12 @@ import { signIngestToken } from '@mosetta/telemetry/token';
 import type { IStoreConnector } from '../../stores/src/model';
 import { handleHostTelemetry } from '../../host-platform/src/host/hostTelemetry';
 import { computeTelemetrySuggestions, isMidTokenDraft } from '../../editor/src/telemetry/telemetryAutocomplete';
+import {
+  clearRecentQueries,
+  loadRecentQueries,
+  recordRecentQuery,
+  removeRecentQuery,
+} from '../../editor/src/telemetry/telemetryRecents';
 import { discoverModulesIn } from '../../build/src/discovery.mjs';
 import { describeTelemetryEvents } from '../../build/src/telemetryEvents.mjs';
 import { NodeFileSystem, frameworkDirOf, frameworkResolutions } from '../../build/src/node.mjs';
@@ -396,5 +402,41 @@ describe('@mosetta/build telemetry .events.ts extraction', () => {
     expect(described.events[0].name).toBe('telemetry.query.run');
     expect(described.events[0].fields.tab.values).toEqual(['pipeline', 'events', 'metrics', 'catalog']);
     expect(described.events[0].fields.hasPipe.type).toBe('boolean');
+  });
+});
+
+describe('telemetryRecents localStorage history', () => {
+  it('deduplicates queries, updates usedAt on re-run, bounds list to 30, and supports remove/clear', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    };
+
+    recordRecentQuery('level=error', storage, Date.UTC(2026, 10, 28, 20, 0, 0));
+    recordRecentQuery('event=telemetry.query.run', storage, Date.UTC(2026, 10, 28, 20, 5, 0));
+    // Re-running with extra whitespace deduplicates and moves to top with fresh timestamp
+    const afterDedup = recordRecentQuery('  level=error  ', storage, Date.UTC(2026, 10, 28, 20, 10, 0));
+    expect(afterDedup).toEqual([
+      { query: 'level=error', usedAt: '2026-11-28T20:10:00.000Z' },
+      { query: 'event=telemetry.query.run', usedAt: '2026-11-28T20:05:00.000Z' },
+    ]);
+
+    expect(removeRecentQuery('level=error', storage)).toHaveLength(1);
+    expect(clearRecentQueries(storage)).toEqual([]);
+    expect(loadRecentQueries(storage)).toEqual([]);
+
+    // Cap at 30 entries
+    for (let i = 0; i < 40; i++) {
+      recordRecentQuery(`event=ev.${i}`, storage, Date.UTC(2026, 10, 28, 20, 0, i));
+    }
+    const capped = loadRecentQueries(storage);
+    expect(capped).toHaveLength(30);
+    expect(capped[0].query).toBe('event=ev.39');
   });
 });

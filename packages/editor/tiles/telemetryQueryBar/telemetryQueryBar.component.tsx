@@ -16,6 +16,13 @@ import { useSelectedScope } from '../workbench/selectedScope';
 import { basePathOf } from '../workbench/workbenchAddress';
 import { computeTelemetrySuggestions, isMidTokenDraft } from '../../src/telemetry/telemetryAutocomplete';
 import {
+  clearRecentQueries,
+  IRecentTelemetryQuery,
+  loadRecentQueries,
+  recordRecentQuery,
+  removeRecentQuery,
+} from '../../src/telemetry/telemetryRecents';
+import {
   refreshTelemetry,
   telemetryPageHref,
   TTelemetrySection,
@@ -99,6 +106,13 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
+function formatUsedAt(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
 function TelemetryQueryBar() {
   const settings = useSettings<ITelemetryQueryBarSettings>();
   const endpoint = useHostCapability('telemetry');
@@ -112,6 +126,9 @@ function TelemetryQueryBar() {
   const [focused, setFocused] = useState(false);
   const [activeIdx, setActiveIdx] = useState(-1);
   const [copied, setCopied] = useState(false);
+  const [recentsOpen, setRecentsOpen] = useState(false);
+  const [recents, setRecents] = useState<IRecentTelemetryQuery[]>(() => loadRecentQueries());
+  const [recentsFilter, setRecentsFilter] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -123,6 +140,16 @@ function TelemetryQueryBar() {
   useEffect(() => () => {
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
   }, []);
+
+  useEffect(() => {
+    if (!recentsOpen || typeof window === 'undefined') return undefined;
+    setRecents(loadRecentQueries());
+    const onKey = (ev: globalThis.KeyboardEvent): void => {
+      if (ev.key === 'Escape') setRecentsOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [recentsOpen]);
 
   useEffect(() => {
     if (!endpoint) return undefined;
@@ -220,6 +247,7 @@ function TelemetryQueryBar() {
     if (!check.ok) return;
     setFocused(false);
     if (nextQuery.trim()) {
+      setRecents(recordRecentQuery(nextQuery));
       emitQueryRun(Boolean(check.query.aggregate), extractQueryTimeRange(nextQuery) ?? '1h');
     }
     if (check.query.aggregate && activeTab !== 'metrics') {
@@ -463,7 +491,119 @@ function TelemetryQueryBar() {
             </button>
           ))}
         </div>
+        <div className="tel-bar__foot">
+          <button type="button"
+                  className="tel-btn tel-btn--sm"
+                  data-test-id="telemetry-recents-open"
+                  onClick={() => {
+                    setRecentsFilter('');
+                    setRecentsOpen(true);
+                  }}>
+            {recents.length > 0 ? `Recents (${recents.length})` : 'Recents'}
+          </button>
+        </div>
       </form>
+
+      {recentsOpen ? (
+        <div className="tel-modal-backdrop"
+             data-test-id="telemetry-recents-modal"
+             onClick={() => setRecentsOpen(false)}>
+          <div className="tel-modal"
+               role="dialog"
+               aria-modal="true"
+               aria-label="Recent telemetry queries"
+               onClick={(e) => e.stopPropagation()}>
+            <div className="tel-modal__head">
+              <div>
+                <h2 className="tel-modal__title">Recent Queries</h2>
+                <div className="tel-card__meta">Stored locally in this browser (deduplicated, up to 30).</div>
+              </div>
+              <div className="tel-modal__head-actions">
+                {recents.length > 0 ? (
+                  <button type="button"
+                          className="tel-btn tel-btn--sm"
+                          data-test-id="telemetry-recents-clear"
+                          onClick={() => setRecents(clearRecentQueries())}>
+                    Clear all
+                  </button>
+                ) : null}
+                <button type="button"
+                        className="tel-btn tel-btn--sm"
+                        aria-label="Close recent queries"
+                        onClick={() => setRecentsOpen(false)}>
+                  ×
+                </button>
+              </div>
+            </div>
+
+            {recents.length > 4 ? (
+              <input className="tel-modal__search"
+                     type="search"
+                     aria-label="Filter recent queries"
+                     placeholder="Filter recent queries…"
+                     value={recentsFilter}
+                     onChange={(e) => setRecentsFilter(e.target.value)} />
+            ) : null}
+
+            <div className="tel-modal__body">
+              {(() => {
+                const needle = recentsFilter.trim().toLowerCase();
+                const visible = needle
+                  ? recents.filter((r) => r.query.toLowerCase().includes(needle) || r.usedAt.toLowerCase().includes(needle))
+                  : recents;
+                if (visible.length === 0) {
+                  return (
+                    <div className="tel-empty">
+                      {recents.length === 0
+                        ? 'No recent queries yet. Run a query to save it here.'
+                        : 'No recent queries match the filter.'}
+                    </div>
+                  );
+                }
+                return (
+                  <table className="tel-table">
+                    <thead>
+                      <tr>
+                        <th>Used at</th>
+                        <th>Query</th>
+                        <th />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visible.map((item) => (
+                        <tr key={item.query}
+                            className="tel-row"
+                            onClick={() => {
+                              setDraft(item.query);
+                              setRecentsOpen(false);
+                              runQuery(item.query);
+                            }}>
+                          <td className="tel-mono tel-recents__date"
+                              title={item.usedAt}>
+                            {formatUsedAt(item.usedAt)}
+                          </td>
+                          <td className="tel-mono tel-recents__query">{item.query}</td>
+                          <td className="tel-recents__del">
+                            <button type="button"
+                                    className="tel-btn tel-btn--sm"
+                                    aria-label={`Remove ${item.query}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setRecents(removeRecentQuery(item.query));
+                                    }}>
+                              ×
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

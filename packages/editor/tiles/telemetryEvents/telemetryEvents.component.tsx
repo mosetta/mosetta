@@ -21,10 +21,20 @@ interface ITelemetryEventsSettings {
   readonly showLiveTail?: boolean;
 }
 
-function shortTime(iso: string): string {
-  const t = iso.indexOf('T');
-  if (t < 0) return iso;
-  return iso.slice(t + 1, t + 13);
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function formatEventDateTime(iso: string): { readonly date: string; readonly time: string } {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) {
+    const t = iso.indexOf('T');
+    return t < 0 ? { date: '—', time: iso } : { date: iso.slice(0, t), time: iso.slice(t + 1, t + 13) };
+  }
+  const d = new Date(ms);
+  const date = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+  return { date, time };
 }
 
 function TelemetryEvents() {
@@ -135,6 +145,7 @@ function TelemetryEvents() {
                  data-test-id="telemetry-events-table">
             <thead>
               <tr>
+                <th>Date</th>
                 <th>Time</th>
                 <th>Stage</th>
                 <th>Event</th>
@@ -149,11 +160,19 @@ function TelemetryEvents() {
               {result.events.map((ev, idx) => {
                 const isErr = ev.kind === 'error' || ev.level === 'error' || ev.statusCode >= 500;
                 const isExpanded = expandedIndex === idx;
+                const dt = formatEventDateTime(ev.ts);
                 return [
                   <tr key={`row-${idx}-${ev.ts}`}
                       className={`tel-row${isErr ? ' tel-row--error' : ''}`}
                       onClick={() => setExpandedIndex(isExpanded ? null : idx)}>
-                    <td className="tel-mono">{shortTime(ev.ts)}</td>
+                    <td className="tel-mono tel-date-cell"
+                        title={ev.ts}>
+                      {dt.date}
+                    </td>
+                    <td className="tel-mono"
+                        title={ev.ts}>
+                      {dt.time}
+                    </td>
                     <td>
                       <span className={`tel-badge${isErr ? ' tel-badge--error' : ev.level === 'warn' ? ' tel-badge--warn' : ev.stage === 'client' ? ' tel-badge--client' : ''}`}>
                         {ev.stage}
@@ -216,7 +235,7 @@ function TelemetryEvents() {
                   </tr>,
                   isExpanded ? (
                     <tr key={`detail-${idx}-${ev.ts}`}>
-                      <td colSpan={8}
+                      <td colSpan={9}
                           className="tel-detail">
                         {JSON.stringify(ev, null, 2)}
                       </td>
