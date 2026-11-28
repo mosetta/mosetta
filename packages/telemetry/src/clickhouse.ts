@@ -66,13 +66,13 @@ export function clickhouseMigrations(options: { readonly retentionDays?: number;
       duration_ms       Float32,
       error_fingerprint String,
       message           String,
-      attrs_json        String,
-      attrs_map         Map(String, String),
+      attrs_str         Map(LowCardinality(String), String),
+      attrs_num         Map(LowCardinality(String), Float64),
       INDEX idx_trace     trace_id          TYPE bloom_filter(0.01) GRANULARITY 4,
       INDEX idx_err       error_fingerprint TYPE bloom_filter(0.01) GRANULARITY 4,
       INDEX idx_msg       message           TYPE tokenbf_v1(10240, 3, 0) GRANULARITY 4,
-      INDEX idx_attr_keys mapKeys(attrs_map)   TYPE bloom_filter(0.01) GRANULARITY 4,
-      INDEX idx_attr_vals mapValues(attrs_map) TYPE bloom_filter(0.01) GRANULARITY 4
+      INDEX idx_attr_keys mapKeys(attrs_str)   TYPE bloom_filter(0.01) GRANULARITY 4,
+      INDEX idx_attr_vals mapValues(attrs_str) TYPE bloom_filter(0.01) GRANULARITY 4
     )
     ENGINE = MergeTree
     PARTITION BY toYYYYMMDD(ts)
@@ -138,13 +138,20 @@ interface IClickHouseRow {
   readonly duration_ms: number;
   readonly error_fingerprint: string;
   readonly message: string;
-  readonly attrs_json: string;
+  readonly attrs_str?: Record<string, string>;
+  readonly attrs_num?: Record<string, number | string>;
 }
 
 function toClickHouseRow(ev: ITelemetryEvent): Record<string, unknown> {
-  const attrsMap: Record<string, string> = {};
+  const attrsStr: Record<string, string> = {};
+  const attrsNum: Record<string, number> = {};
   for (const [k, v] of Object.entries(ev.attrs)) {
-    if (v !== null && v !== undefined) attrsMap[k] = String(v);
+    if (v === null || v === undefined) continue;
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      attrsNum[k] = v;
+    } else {
+      attrsStr[k] = String(v);
+    }
   }
   return {
     ts: ev.ts.replace('T', ' ').replace('Z', ''),
@@ -170,21 +177,24 @@ function toClickHouseRow(ev: ITelemetryEvent): Record<string, unknown> {
     duration_ms: ev.durationMs,
     error_fingerprint: ev.errorFingerprint,
     message: ev.message,
-    attrs_json: JSON.stringify(ev.attrs),
-    attrs_map: attrsMap,
+    attrs_str: attrsStr,
+    attrs_num: attrsNum,
   };
 }
 
 function fromClickHouseRow(row: IClickHouseRow): ITelemetryEvent {
-  let attrs: Record<string, string | number | boolean | null> = {};
-  if (row.attrs_json) {
-    try {
-      const parsed = JSON.parse(row.attrs_json) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        attrs = parsed as Record<string, string | number | boolean | null>;
-      }
-    } catch {
-      attrs = {};
+  const attrs: Record<string, string | number | boolean | null> = {};
+  if (row.attrs_str && typeof row.attrs_str === 'object') {
+    for (const [k, v] of Object.entries(row.attrs_str)) {
+      if (v === 'true') attrs[k] = true;
+      else if (v === 'false') attrs[k] = false;
+      else attrs[k] = String(v);
+    }
+  }
+  if (row.attrs_num && typeof row.attrs_num === 'object') {
+    for (const [k, v] of Object.entries(row.attrs_num)) {
+      const n = Number(v);
+      if (Number.isFinite(n)) attrs[k] = n;
     }
   }
   const isoTs = row.ts.includes('T') ? (row.ts.endsWith('Z') ? row.ts : `${row.ts}Z`) : `${row.ts.replace(' ', 'T')}Z`;
@@ -233,7 +243,14 @@ function appendAttrFilters(
     if (!isValidAttrKey(filter.key)) continue;
     const keyParam = `ak_${idx}`;
     const valParam = `av_${idx}`;
-    where.push(`attrs_map[{${keyParam}:String}] = {${valParam}:String}`);
+    const num = filter.value.trim() !== '' ? Number(filter.value) : NaN;
+    if (Number.isFinite(num)) {
+      const numParam = `an_${idx}`;
+      where.push(`(attrs_str[{${keyParam}:String}] = {${valParam}:String} OR (mapContains(attrs_num, {${keyParam}:String}) AND attrs_num[{${keyParam}:String}] = {${numParam}:Float64}))`);
+      params[numParam] = String(num);
+    } else {
+      where.push(`attrs_str[{${keyParam}:String}] = {${valParam}:String}`);
+    }
     params[keyParam] = filter.key;
     params[valParam] = filter.value;
     idx++;
@@ -315,7 +332,7 @@ function buildWhereClause(q: {
     params.error_fp = q.errorFingerprint;
   }
   if (q.search && q.search.trim()) {
-    where.push('(positionCaseInsensitive(message, {search:String}) > 0 OR positionCaseInsensitive(path, {search:String}) > 0 OR positionCaseInsensitive(attrs_json, {search:String}) > 0)');
+    where.push('(positionCaseInsensitiveUTF8(message, {search:String}) > 0 OR positionCaseInsensitiveUTF8(path, {search:String}) > 0 OR positionCaseInsensitiveUTF8(route, {search:String}) > 0 OR arrayExists(v -> positionCaseInsensitiveUTF8(v, {search:String}) > 0, mapValues(attrs_str)))');
     params.search = q.search.trim();
   }
   appendAttrFilters(where, params, q.attrFilters);
@@ -442,7 +459,7 @@ export class ClickHouseTelemetryStore implements ITelemetryStore {
 
     const [rows, counts] = await Promise.all([
       this.queryJson<IClickHouseRow>(
-        `SELECT ts, project_id, trace_id, span_id, parent_span_id, visitor_hash, kind, level, name, stage, host, route, page_id, path, tile_brand, tile_name, tile_version, tile_side, node_id, status_code, duration_ms, error_fingerprint, message, attrs_json
+        `SELECT ts, project_id, trace_id, span_id, parent_span_id, visitor_hash, kind, level, name, stage, host, route, page_id, path, tile_brand, tile_name, tile_version, tile_side, node_id, status_code, duration_ms, error_fingerprint, message, attrs_str, attrs_num
          FROM telemetry_events
          ${whereSql}
          ORDER BY ts DESC

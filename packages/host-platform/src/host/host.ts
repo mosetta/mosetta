@@ -16,7 +16,7 @@ import { DISABLED_DISTRIBUTIONS_HEADER } from '@mosetta/server/factoryGate';
 import type { FactoryGate, IFactoryTelemetry, TRequestExecution } from '@mosetta/server/factoryGate';
 import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry';
 import { dailyVisitorHash, signIngestToken } from '@mosetta/telemetry/token';
-import { handleHostTelemetry, TELEMETRY_BEACON_PATH, TELEMETRY_PATH } from './hostTelemetry';
+import { handleHostTelemetry, hasSyncedProjectSchema, syncProjectTelemetrySchema, TELEMETRY_BEACON_PATH, TELEMETRY_PATH } from './hostTelemetry';
 import type { IResponseCache } from '@mosetta/server/types';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import { PUBLIC_ORIGIN_HEADER } from '@mosetta/server/seo';
@@ -479,7 +479,16 @@ async function serveHostRequest<C extends IHostConfig>(request: Request, config:
     return editorsOnly(request, config, (session) => handleHostSecrets(request, session, config.secrets, config.projectId, mayHere(config, session.sub, 'secrets.manage')));
   }
   if (pathname === TELEMETRY_PATH || pathname.startsWith(`${TELEMETRY_PATH}/`)) {
-    return editorsOnly(request, config, () => handleHostTelemetry(request, config.projectId ?? HOST_PROJECT, config.telemetry?.reader));
+    return editorsOnly(request, config, () => handleHostTelemetry(
+      request,
+      config.projectId ?? HOST_PROJECT,
+      config.telemetry?.reader,
+      {
+        providers: config.providers,
+        disabledDistributions: config.disabledDistributions,
+        fetchImpl: config.siteFetch ?? undefined,
+      },
+    ));
   }
   if (extension) {
     const answered = await extension.serve(request, config, ctx, (inner) => serveHostRequest(inner, config, runner, ctx, extension));
@@ -518,6 +527,14 @@ async function serveHostRequest<C extends IHostConfig>(request: Request, config:
     trace.finish(telemetryHost.sink, statusCode);
     const flushed = telemetryHost.sink.flush?.();
     if (flushed) waitUntil?.(flushed.catch(() => undefined));
+    if (telemetryHost.reader?.syncSchema && !hasSyncedProjectSchema(projectId)) {
+      const synced = syncProjectTelemetrySchema(projectId, telemetryHost.reader, {
+        providers: config.providers,
+        disabledDistributions: config.disabledDistributions,
+        fetchImpl: config.siteFetch ?? undefined,
+      });
+      waitUntil?.(synced.catch(() => undefined));
+    }
   };
   const factoryTelemetry: IFactoryTelemetry | undefined = trace && telemetryHost
     ? {

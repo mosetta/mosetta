@@ -1,8 +1,12 @@
+import { StoreConnectors, tileHostsOf } from '@mosetta/stores';
+import type { IStoreConnector } from '@mosetta/stores';
 import { isValidAttrKey } from '@mosetta/telemetry';
 import type { ITelemetryAttrFilter, TTelemetryKind, TTelemetryLevel, TTelemetryStage } from '@mosetta/telemetry';
 import { TelemetryQueryError } from '@mosetta/telemetry/query';
 import { HttpTelemetryReader, HttpTelemetrySink } from '@mosetta/telemetry/remote';
 import type { ITelemetryReader } from '@mosetta/telemetry/remote';
+import { buildProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
+import type { IDescriptorWithTelemetry, IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
 import type { IHostTelemetry } from './hostConfigTypes';
 
 export const TELEMETRY_PATH = '/__mosetta__/telemetry';
@@ -14,8 +18,22 @@ export interface ITelemetryEnv {
   readonly TELEMETRY_BROWSER_INGEST_URL?: string;
 }
 
+export interface ITelemetrySchemaOptions {
+  readonly providers?: readonly IStoreConnector[];
+  readonly disabledDistributions?: readonly string[];
+  readonly fetchImpl?: typeof fetch;
+}
+
 const sinkCache = new Map<string, HttpTelemetrySink>();
 const readerCache = new Map<string, HttpTelemetryReader>();
+const catalogCache = new Map<string, { readonly at: number; readonly catalog: IProjectTelemetryCatalog }>();
+const syncedSchemaHashes = new Map<string, string>();
+const CATALOG_TTL_MS = 30_000;
+
+/** Fast check whether this isolate has already synced a project's telemetry schema to the collector. */
+export function hasSyncedProjectSchema(projectId: string): boolean {
+  return syncedSchemaHashes.has(projectId);
+}
 
 /** Build portable host telemetry bindings from env (returns null when TELEMETRY_INGEST_URL/SECRET are unset). */
 export function hostTelemetryOf(env: ITelemetryEnv, options: { readonly flushIntervalMs?: number } = {}): IHostTelemetry | null {
@@ -42,6 +60,92 @@ export function hostTelemetryOf(env: ITelemetryEnv, options: { readonly flushInt
   };
 }
 
+function connectorSignature(p: IStoreConnector): string {
+  const c = p.connector;
+  if (c.transport === 'web') return `${p.source ?? ''}:web:${c.url}`;
+  if (c.transport === 's3') return `${p.source ?? ''}:s3:${c.endpoint}:${c.bucket}:${c.prefix ?? ''}`;
+  return `${p.source ?? ''}:cap:${c.binding}`;
+}
+
+/**
+ * Load a project's telemetry event catalog (built-in host events + connected palette schemas
+ * from `modules.json` across the project's public-code providers).
+ */
+export async function loadProjectTelemetryCatalog(
+  projectId: string,
+  options: ITelemetrySchemaOptions = {},
+): Promise<IProjectTelemetryCatalog> {
+  const providers = (options.providers ?? []).filter((p) => p.store === 'public-code');
+  const disabled = new Set(options.disabledDistributions ?? []);
+  const cacheKey = `${projectId}|${providers.map(connectorSignature).join(',')}|${[...disabled].sort().join(',')}`;
+  const now = Date.now();
+  const cached = catalogCache.get(cacheKey);
+  if (cached && now - cached.at < CATALOG_TTL_MS) {
+    return cached.catalog;
+  }
+
+  const descriptors: IDescriptorWithTelemetry[] = [];
+  const hosts = tileHostsOf(providers);
+  if (hosts.length > 0) {
+    const stores = new StoreConnectors(providers, options.fetchImpl);
+    const fetched = await Promise.all(hosts.map(async (host) => {
+      try {
+        const handle = stores.pickIn(host, 'public-code', 'get');
+        if (!handle) return [] as IDescriptorWithTelemetry[];
+        const res = await handle.get('modules.json');
+        if (!res.ok) {
+          await res.body?.cancel();
+          return [] as IDescriptorWithTelemetry[];
+        }
+        const value: unknown = await res.json();
+        return Array.isArray(value) ? (value as IDescriptorWithTelemetry[]) : [];
+      } catch {
+        return [] as IDescriptorWithTelemetry[];
+      }
+    }));
+
+    for (const list of fetched) {
+      for (const desc of list) {
+        const brand = desc?.reference?.namespace;
+        if (brand && disabled.has(brand)) continue;
+        descriptors.push(desc);
+      }
+    }
+  }
+
+  const catalog = buildProjectTelemetryCatalog(projectId, descriptors);
+  if (catalogCache.size >= 128) {
+    const oldest = catalogCache.keys().next().value;
+    if (oldest !== undefined) catalogCache.delete(oldest);
+  }
+  catalogCache.set(cacheKey, { at: now, catalog });
+  return catalog;
+}
+
+/**
+ * Load a project's telemetry catalog and push any declared palette event schemas to the
+ * collector (`PUT /v1/schema`) whenever the schema hash changed.
+ */
+export async function syncProjectTelemetrySchema(
+  projectId: string,
+  reader: ITelemetryReader | null | undefined,
+  options: ITelemetrySchemaOptions = {},
+): Promise<IProjectTelemetryCatalog> {
+  const catalog = await loadProjectTelemetryCatalog(projectId, options);
+  if (reader?.syncSchema && syncedSchemaHashes.get(projectId) !== catalog.schemaHash) {
+    const paletteEvents = catalog.groups
+      .filter((g) => g.source === 'palette')
+      .flatMap((g) => g.events);
+    try {
+      await reader.syncSchema(projectId, paletteEvents, catalog.schemaHash);
+      syncedSchemaHashes.set(projectId, catalog.schemaHash);
+    } catch {
+      // Best-effort sync: schema endpoint and site requests must not fail if collector sync fails.
+    }
+  }
+  return catalog;
+}
+
 function parseAttrFilters(params: URLSearchParams): ITelemetryAttrFilter[] {
   const filters: ITelemetryAttrFilter[] = [];
   for (const [k, v] of params.entries()) {
@@ -65,12 +169,15 @@ function json(status: number, body: unknown): Response {
  * Serves editor-only project telemetry routes:
  *   GET /__mosetta__/telemetry/query
  *   GET /__mosetta__/telemetry/pipeline
+ *   GET /__mosetta__/telemetry/aggregate
+ *   GET /__mosetta__/telemetry/schema
  *   GET /__mosetta__/telemetry/tail (SSE)
  */
 export async function handleHostTelemetry(
   request: Request,
   projectId: string,
   reader: ITelemetryReader | null | undefined,
+  schemaOptions: ITelemetrySchemaOptions = {},
 ): Promise<Response> {
   if (!reader) return json(503, { error: { code: 'TELEMETRY_UNAVAILABLE' } });
   if (request.method !== 'GET') return json(405, { error: { code: 'METHOD_NOT_ALLOWED' } });
@@ -80,6 +187,11 @@ export async function handleHostTelemetry(
   const p = url.searchParams;
 
   try {
+    if (sub === '/schema') {
+      const catalog = await syncProjectTelemetrySchema(projectId, reader, schemaOptions);
+      return json(200, catalog);
+    }
+
     if (sub === '/query' || sub === '' || sub === '/') {
       const limitRaw = Number(p.get('limit') ?? '100');
       const offsetRaw = Number(p.get('offset') ?? '0');

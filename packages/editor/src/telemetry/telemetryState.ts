@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { scopeHref } from '../../tiles/workbench/selectedScope';
 
 export type TTelemetryWindow = '15m' | '1h' | '24h' | '7d' | 'all';
-export type TTelemetrySection = 'pipeline' | 'events' | 'metrics';
+export type TTelemetrySection = 'pipeline' | 'events' | 'metrics' | 'catalog';
 
 export const TELEMETRY_QUERY_PARAM = 'q';
 export const TELEMETRY_WINDOW_PARAM = 'window';

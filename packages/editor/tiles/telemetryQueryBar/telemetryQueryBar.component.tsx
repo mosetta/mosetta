@@ -1,10 +1,12 @@
 import { defineComponentSide, Link, markInternalTile, useDiOptional, useRoute, useSettings } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { appendQueryFilter, parseTelemetryQuery } from '@mosetta/telemetry/query';
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import type { IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
+import { FormEvent, KeyboardEvent, useEffect, useMemo, useState } from 'react';
 import { useHostCapability } from '../workbench/projectInfo';
 import { useSelectedScope } from '../workbench/selectedScope';
 import { basePathOf } from '../workbench/workbenchAddress';
+import { computeTelemetrySuggestions } from '../../src/telemetry/telemetryAutocomplete';
 import {
   refreshTelemetry,
   telemetryPageHref,
@@ -39,17 +41,48 @@ function TelemetryQueryBar() {
   const scopeId = useSelectedScope();
   const { q, windowKey } = useTelemetryQueryState();
   const [draft, setDraft] = useState(q);
+  const [catalog, setCatalog] = useState<IProjectTelemetryCatalog | null>(null);
+  const [focused, setFocused] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(0);
 
   useEffect(() => {
     setDraft(q);
   }, [q]);
 
+  useEffect(() => {
+    if (!endpoint) return undefined;
+    const ctrl = new AbortController();
+    fetch(`${endpoint}/schema`, { credentials: 'include', signal: ctrl.signal })
+      .then((res) => (res.ok ? (res.json() as Promise<IProjectTelemetryCatalog>) : null))
+      .then((data) => {
+        if (data) setCatalog(data);
+      })
+      .catch(() => {
+        // Autocomplete gracefully falls back to built-in system fields.
+      });
+    return () => ctrl.abort();
+  }, [endpoint]);
+
   const pathname = route?.path ?? (typeof window !== 'undefined' ? window.location.pathname : '/workbench/telemetry');
   const base = basePathOf(route?.pattern ?? null, pathname);
   const activeTab: TTelemetrySection = settings.activeTab
-    ?? (pathname.endsWith('/events') ? 'events' : pathname.endsWith('/metrics') ? 'metrics' : 'pipeline');
+    ?? (pathname.endsWith('/events')
+      ? 'events'
+      : pathname.endsWith('/metrics')
+        ? 'metrics'
+        : pathname.endsWith('/catalog')
+          ? 'catalog'
+          : 'pipeline');
 
   const parsed = useMemo(() => parseTelemetryQuery(draft), [draft]);
+  const suggestions = useMemo(
+    () => (focused ? computeTelemetrySuggestions(draft, catalog, 8) : []),
+    [focused, draft, catalog],
+  );
+
+  useEffect(() => {
+    setActiveIdx(0);
+  }, [draft, focused]);
 
   if (!endpoint) {
     return (
@@ -66,13 +99,41 @@ function TelemetryQueryBar() {
   const runQuery = (nextQuery: string, nextWindow: TTelemetryWindow = windowKey): void => {
     const check = parseTelemetryQuery(nextQuery);
     if (!check.ok) return;
+    setFocused(false);
     if (check.query.aggregate && activeTab !== 'metrics') {
       const target = telemetryPageHref(base, 'metrics', { q: nextQuery, windowKey: nextWindow }, scopeId);
       if (router?.active) void router.navigate(target);
       else if (typeof window !== 'undefined') window.location.assign(target);
       return;
     }
+    if (activeTab === 'catalog' && nextQuery.trim()) {
+      const target = telemetryPageHref(base, 'events', { q: nextQuery, windowKey: nextWindow }, scopeId);
+      if (router?.active) void router.navigate(target);
+      else if (typeof window !== 'undefined') window.location.assign(target);
+      return;
+    }
     writeTelemetryUrlState({ q: nextQuery, windowKey: nextWindow });
+  };
+
+  const applySuggestion = (insert: string): void => {
+    setDraft(insert);
+    setActiveIdx(0);
+  };
+
+  const onInputKeyDown = (e: KeyboardEvent<HTMLInputElement>): void => {
+    if (!focused || suggestions.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveIdx((i) => (i + 1) % suggestions.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveIdx((i) => (i - 1 + suggestions.length) % suggestions.length);
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      applySuggestion(suggestions[activeIdx]?.insert ?? draft);
+    } else if (e.key === 'Escape') {
+      setFocused(false);
+    }
   };
 
   const onSubmit = (e: FormEvent): void => {
@@ -110,6 +171,11 @@ function TelemetryQueryBar() {
                   href={telemetryPageHref(base, 'metrics', navState, scopeId)}>
               Metrics
             </Link>
+            <Link className={`tel-nav__link${activeTab === 'catalog' ? ' tel-nav__link--active' : ''}`}
+                  data-test-id="telemetry-nav-catalog"
+                  href={telemetryPageHref(base, 'catalog', navState, scopeId)}>
+              Catalog
+            </Link>
             <button type="button"
                     className="tel-btn"
                     data-test-id="telemetry-refresh"
@@ -136,12 +202,38 @@ function TelemetryQueryBar() {
             <option value="7d">Last 7d</option>
             <option value="all">All</option>
           </select>
-          <input className={`tel-bar__input${parsed.ok ? '' : ' tel-bar__input--invalid'}`}
-                 aria-label="Telemetry query"
-                 data-test-id="telemetry-query-input"
-                 placeholder={settings.placeholder || 'level=error route=/product/* productId=sku-* duration>100ms | count by tile'}
-                 value={draft}
-                 onChange={(e) => setDraft(e.target.value)} />
+          <div className="tel-bar__input-wrap">
+            <input className={`tel-bar__input${parsed.ok ? '' : ' tel-bar__input--invalid'}`}
+                   aria-label="Telemetry query"
+                   autoComplete="off"
+                   data-test-id="telemetry-query-input"
+                   placeholder={settings.placeholder || 'level=error route=/product/* productId=sku-* duration>100ms | count by tile'}
+                   value={draft}
+                   onFocus={() => setFocused(true)}
+                   onBlur={() => setFocused(false)}
+                   onKeyDown={onInputKeyDown}
+                   onChange={(e) => setDraft(e.target.value)} />
+            {focused && suggestions.length > 0 ? (
+              <div className="tel-suggest"
+                   role="listbox"
+                   data-test-id="telemetry-query-suggestions">
+                {suggestions.map((item, idx) => (
+                  <button key={`${item.kind}:${item.label}`}
+                          type="button"
+                          role="option"
+                          aria-selected={idx === activeIdx}
+                          className={`tel-suggest__item${idx === activeIdx ? ' tel-suggest__item--active' : ''}`}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            applySuggestion(item.insert);
+                          }}>
+                    <span className="tel-mono">{item.label}</span>
+                    {item.hint ? <span className="tel-suggest__hint">{item.hint}</span> : null}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
           <button type="submit"
                   className="tel-btn tel-btn--active"
                   data-test-id="telemetry-query-run"

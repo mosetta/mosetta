@@ -20,16 +20,16 @@ async function seedShopStore(): Promise<MemoryTelemetryStore> {
   const t3 = newTraceId(Date.UTC(2026, 10, 27, 20, 6, 10));
 
   const tr1 = new RequestTrace({ projectId: 'shop', traceId: t1, visitorHash: 'v1', route: '/product/:id', path: '/product/42' });
-  tr1.step('request.start', 'edge', { ts: '2026-11-27T20:00:01.000Z' });
+  tr1.step('request.start', 'edge', { ts: '2026-11-27T20:00:01.000Z', durationMs: 0 });
   tr1.step('ssr.render', 'ssr', { ts: '2026-11-27T20:00:01.040Z', durationMs: 40, statusCode: 200, tileName: 'productCard', attrs: { productId: 'sku-red-42', tier: 'pro' } });
-  tr1.step('client.error', 'client', { ts: '2026-11-27T20:00:02.000Z', kind: 'error', level: 'error', tileName: 'likeButton', message: 'Checkout timeout for sku-red-42', attrs: { productId: 'sku-red-42', status: 'declined' } });
+  tr1.step('client.error', 'client', { ts: '2026-11-27T20:00:02.000Z', durationMs: 0, kind: 'error', level: 'error', tileName: 'likeButton', message: 'Checkout timeout for sku-red-42', attrs: { productId: 'sku-red-42', status: 'declined' } });
 
   const tr2 = new RequestTrace({ projectId: 'shop', traceId: t2, visitorHash: 'v2', route: '/product/:id', path: '/product/99' });
-  tr2.step('request.start', 'edge', { ts: '2026-11-27T20:04:30.000Z' });
+  tr2.step('request.start', 'edge', { ts: '2026-11-27T20:04:30.000Z', durationMs: 0 });
   tr2.step('ssr.render', 'ssr', { ts: '2026-11-27T20:04:30.250Z', durationMs: 250, statusCode: 200, tileName: 'productCard', attrs: { productId: 'sku-blue-99', tier: 'free' } });
 
   const tr3 = new RequestTrace({ projectId: 'shop', traceId: t3, visitorHash: 'v1', route: '/checkout', path: '/checkout' });
-  tr3.step('request.start', 'edge', { ts: '2026-11-27T20:06:10.000Z' });
+  tr3.step('request.start', 'edge', { ts: '2026-11-27T20:06:10.000Z', durationMs: 0 });
   tr3.step('action.error', 'action', { ts: '2026-11-27T20:06:10.600Z', kind: 'error', level: 'error', durationMs: 600, statusCode: 503, tileName: 'payButton', message: 'Gateway unavailable', attrs: { productId: 'sku-red-42' } });
 
   await store.writeBatch([...tr1.toEvents(), ...tr2.toEvents(), ...tr3.toEvents()]);
@@ -132,8 +132,8 @@ describe('@mosetta/telemetry/query parser & evaluator', () => {
     if (!parsed.ok) return;
 
     const filterSql = compileFilterToClickHouse(parsed.query.filter, 'qf');
-    // Exact attr equality uses direct attrs_map[k] = v (Bloom Filter friendly)
-    expect(filterSql.sql).toContain('attrs_map[{qf_2:String}] = {qf_3:String}');
+    // Exact attr equality uses direct attrs_str[k] = v (Bloom Filter friendly)
+    expect(filterSql.sql).toContain('attrs_str[{qf_2:String}] = {qf_3:String}');
     expect(filterSql.params.qf_2).toBe('productId');
     expect(filterSql.params.qf_3).toBe('sku-42');
     // Prefix & contains wildcards use parameterized startsWith / positionCaseInsensitiveUTF8

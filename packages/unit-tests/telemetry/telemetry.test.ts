@@ -217,7 +217,7 @@ describe('@mosetta/telemetry/memory & pipeline', () => {
 });
 
 describe('@mosetta/telemetry/clickhouse', () => {
-  it('generates migrations, ships gzip batches, and uses parameterized attrs_map SQL', async () => {
+  it('generates migrations, ships gzip batches, and uses parameterized attrs_str/attrs_num SQL', async () => {
     expect(clickhouseMigrations().length).toBe(3);
     const calls: Array<{ url: string; body: unknown; headers: Record<string, string> }> = [];
     const store = new ClickHouseTelemetryStore({
@@ -259,7 +259,8 @@ describe('@mosetta/telemetry/clickhouse', () => {
               duration_ms: 12,
               error_fingerprint: '',
               message: '',
-              attrs_json: '{"productId":"sku-42"}',
+              attrs_str: { productId: 'sku-42' },
+              attrs_num: { price: 149.5 },
             })}\n`,
             { status: 200 },
           ));
@@ -269,8 +270,15 @@ describe('@mosetta/telemetry/clickhouse', () => {
     });
 
     const tr = new RequestTrace({ projectId: 'shop', route: '/product/:id' });
-    tr.step('route.matched', 'route', { attrs: { productId: 'sku-42' } });
+    tr.step('route.matched', 'route', { attrs: { productId: 'sku-42', price: 149.5 } });
     await store.writeBatch(tr.toEvents());
+
+    const insertCall = calls.find((c) => c.url.includes('INSERT+INTO+telemetry_events') || c.url.includes('INSERT%20INTO%20telemetry_events'));
+    expect(insertCall).toBeDefined();
+    const insertedRow = JSON.parse(String(insertCall!.body).trim());
+    expect(insertedRow.attrs_str).toEqual({ productId: 'sku-42' });
+    expect(insertedRow.attrs_num).toEqual({ price: 149.5 });
+    expect('attrs_json' in insertedRow).toBe(false);
 
     const result = await store.query({
       projectId: 'shop',
@@ -278,6 +286,7 @@ describe('@mosetta/telemetry/clickhouse', () => {
     });
     expect(result.total).toBe(1);
     expect(result.events[0].attrs.productId).toBe('sku-42');
+    expect(result.events[0].attrs.price).toBe(149.5);
 
     const queryCall = calls.find((c) => c.url.includes('param_ak_0=productId'));
     expect(queryCall).toBeDefined();

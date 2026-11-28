@@ -271,6 +271,7 @@ function resolveRootProjectTemplate(
       { kind: 'pages', name: 'workbenchTelemetry', locked: true },
       { kind: 'pages', name: 'workbenchTelemetryEvents', locked: true },
       { kind: 'pages', name: 'workbenchTelemetryMetrics', locked: true },
+      { kind: 'pages', name: 'workbenchTelemetryCatalog', locked: true },
     ],
     configurationId: 'mosetta-template-v1',
     storageBucket: null,

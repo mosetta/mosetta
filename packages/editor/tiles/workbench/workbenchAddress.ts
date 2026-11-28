@@ -85,7 +85,7 @@ export type TWorkbenchView
   | { readonly view: 'scopes'; readonly scopeId?: string }
   | { readonly view: 'people'; readonly personId?: string }
   | { readonly view: 'roles'; readonly roleId?: string }
-  | { readonly view: 'telemetry'; readonly sub?: 'events' | 'metrics' }
+  | { readonly view: 'telemetry'; readonly sub?: 'events' | 'metrics' | 'catalog' }
   // the site's addresses (its API) — the list page shows them; one address — the editor page does
   | { readonly view: 'api'; readonly address?: string };
 
@@ -233,7 +233,7 @@ export function parseWorkbenchPath(pathname: string, base: string, query: URLSea
   if (section === ROLES_SEGMENT && rest.length === 0) return page ? { view: 'roles', roleId: page } : { view: 'roles' };
   if (section === TELEMETRY_SEGMENT && rest.length === 0) {
     if (!page) return { view: 'telemetry' };
-    if (page === 'events' || page === 'metrics') return { view: 'telemetry', sub: page };
+    if (page === 'events' || page === 'metrics' || page === 'catalog') return { view: 'telemetry', sub: page };
   }
   const kind = kindOfSegment(section);
   if (!kind || rest.length > 0) return { view: 'home' };

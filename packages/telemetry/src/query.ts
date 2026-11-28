@@ -1079,7 +1079,7 @@ function clickhouseFieldExpr(
 ): string {
   if (field.kind === 'system') return SYSTEM_CLICKHOUSE_COL[field.field];
   const k = nextParam(field.key);
-  return `attrs_map[{${k}:String}]`;
+  return `attrs_str[{${k}:String}]`;
 }
 
 function clickhouseNumericExpr(
@@ -1088,7 +1088,7 @@ function clickhouseNumericExpr(
 ): string {
   if (field.kind === 'system') return SYSTEM_CLICKHOUSE_COL[field.field];
   const k = nextParam(field.key);
-  return `toFloat64OrNull(attrs_map[{${k}:String}])`;
+  return `if(mapContains(attrs_num, {${k}:String}), attrs_num[{${k}:String}], toFloat64OrNull(attrs_str[{${k}:String}]))`;
 }
 
 /** Compile a parsed filter AST into a 100% parameterized ClickHouse boolean SQL expression. */
@@ -1118,14 +1118,14 @@ export function compileFilterToClickHouse(
     if (n.type === 'exists') {
       if (n.field.kind === 'attr') {
         const k = nextParam(n.field.key);
-        return `(mapContains(attrs_map, {${k}:String}) AND attrs_map[{${k}:String}] != '')`;
+        return `((mapContains(attrs_str, {${k}:String}) AND attrs_str[{${k}:String}] != '') OR mapContains(attrs_num, {${k}:String}))`;
       }
       const col = SYSTEM_CLICKHOUSE_COL[n.field.field];
       return NUMERIC_SYSTEM_FIELDS.has(n.field.field) ? `${col} != 0` : `${col} != ''`;
     }
     if (n.type === 'text') {
       const p = nextParam(n.value);
-      return `(positionCaseInsensitiveUTF8(message, {${p}:String}) > 0 OR positionCaseInsensitiveUTF8(path, {${p}:String}) > 0 OR positionCaseInsensitiveUTF8(route, {${p}:String}) > 0 OR positionCaseInsensitiveUTF8(name, {${p}:String}) > 0 OR positionCaseInsensitiveUTF8(attrs_json, {${p}:String}) > 0)`;
+      return `(positionCaseInsensitiveUTF8(message, {${p}:String}) > 0 OR positionCaseInsensitiveUTF8(path, {${p}:String}) > 0 OR positionCaseInsensitiveUTF8(route, {${p}:String}) > 0 OR positionCaseInsensitiveUTF8(name, {${p}:String}) > 0 OR arrayExists(v -> positionCaseInsensitiveUTF8(v, {${p}:String}) > 0, mapValues(attrs_str)))`;
     }
 
     // compare
@@ -1139,6 +1139,12 @@ export function compileFilterToClickHouse(
     const val = n.value;
     if (!val.includes('*')) {
       const p = nextParam(val);
+      if (n.field.kind === 'attr' && val.trim() !== '' && Number.isFinite(Number(val))) {
+        const k = nextParam(n.field.key);
+        const pn = nextParam(String(Number(val)));
+        const eq = `(${expr} = {${p}:String} OR (mapContains(attrs_num, {${k}:String}) AND attrs_num[{${k}:String}] = {${pn}:Float64}))`;
+        return n.op === '!=' ? `(NOT ${eq})` : eq;
+      }
       return n.op === '!=' ? `${expr} != {${p}:String}` : `${expr} = {${p}:String}`;
     }
 

@@ -5,6 +5,8 @@ import {
   parseTelemetryQuery,
 } from './query';
 import { isValidAttrKey, normalizeEvent } from './sanitize';
+import { serializeTelemetryEvents, validateEventAttrs } from './schema';
+import type { ITelemetryEventSchema } from './schema';
 import { dailyVisitorHash, verifyIngestToken } from './token';
 import type {
   IAggregateQuery,
@@ -166,6 +168,8 @@ export class TelemetryIngestService {
 
   private readonly liveListeners = new Map<string, Set<TTelemetryListener>>();
 
+  private readonly projectSchemas = new Map<string, { readonly hash: string; readonly byName: Map<string, ITelemetryEventSchema> }>();
+
   private timer: ReturnType<typeof setInterval> | null = null;
 
   private flushing = false;
@@ -226,6 +230,23 @@ export class TelemetryIngestService {
   private isServerAuthorized(request: Request): boolean {
     const provided = request.headers.get(INGEST_SECRET_HEADER) ?? '';
     return constantTimeEqual(provided, this.secret);
+  }
+
+  /** Register or update a project's declared palette event schemas in RAM for soft-strict validation. */
+  setProjectSchema(projectId: string, events: readonly ITelemetryEventSchema[], hash = ''): void {
+    if (!projectId) return;
+    const clean = serializeTelemetryEvents(events);
+    const byName = new Map<string, ITelemetryEventSchema>();
+    for (const ev of clean) byName.set(ev.name, ev);
+    this.projectSchemas.set(projectId, { hash, byName });
+  }
+
+  private applyProjectSchema(ev: ITelemetryEvent): ITelemetryEvent {
+    const entry = this.projectSchemas.get(ev.projectId);
+    const schema = entry?.byName.get(ev.name);
+    if (!schema) return ev; // Soft-strict: undeclared events (older tabs / drafts / host events) pass through
+    const validated = validateEventAttrs(schema, ev.attrs);
+    return { ...ev, attrs: validated.attrs };
   }
 
   private enqueue(events: readonly ITelemetryEvent[]): { readonly accepted: number; readonly dropped: number } {
@@ -333,6 +354,10 @@ export class TelemetryIngestService {
 
     if (request.method === 'POST' && pathname === '/v1/server') {
       return await this.handleServerIngest(request);
+    }
+
+    if ((request.method === 'PUT' || request.method === 'POST') && pathname === '/v1/schema') {
+      return await this.handleSchemaSync(request);
     }
 
     if (request.method === 'GET' && pathname === '/v1/query') {
@@ -448,11 +473,33 @@ export class TelemetryIngestService {
         },
         now,
       );
-      if (ev) normalized.push(ev);
+      if (ev) normalized.push(this.applyProjectSchema(ev));
     }
 
     const result = this.enqueue(normalized);
     return jsonResponse(202, result, this.corsOrigin);
+  }
+
+  private async handleSchemaSync(request: Request): Promise<Response> {
+    if (!this.isServerAuthorized(request)) {
+      return jsonResponse(401, { error: 'UNAUTHORIZED' });
+    }
+    const rawText = await request.text();
+    if (rawText.length === 0 || rawText.length > 256 * 1024) {
+      return jsonResponse(413, { error: 'PAYLOAD_TOO_LARGE' });
+    }
+    let body: { readonly projectId?: unknown; readonly schemaHash?: unknown; readonly events?: unknown };
+    try {
+      body = JSON.parse(rawText) as { readonly projectId?: unknown; readonly schemaHash?: unknown; readonly events?: unknown };
+    } catch {
+      return jsonResponse(400, { error: 'INVALID_JSON' });
+    }
+    const projectId = typeof body.projectId === 'string' ? body.projectId.trim() : '';
+    if (!projectId) return jsonResponse(400, { error: 'MISSING_PROJECT_ID' });
+    const events = serializeTelemetryEvents(body.events);
+    const hash = typeof body.schemaHash === 'string' ? body.schemaHash : '';
+    this.setProjectSchema(projectId, events, hash);
+    return jsonResponse(200, { ok: true, projectId, events: events.length });
   }
 
   private async handleServerIngest(request: Request): Promise<Response> {
@@ -478,7 +525,7 @@ export class TelemetryIngestService {
     for (const item of slice) {
       if (!item || typeof item !== 'object') continue;
       const ev = normalizeEvent(item as ITelemetryBatchRequest['events'][number], {}, now);
-      if (ev && ev.projectId) normalized.push(ev);
+      if (ev && ev.projectId) normalized.push(this.applyProjectSchema(ev));
     }
     const result = this.enqueue(normalized);
     return jsonResponse(202, result);

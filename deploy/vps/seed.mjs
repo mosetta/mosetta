@@ -857,6 +857,14 @@ function buildTemplateEntities(resolver) {
       endpoint: null,
       doc: loadPlaygroundDoc('pages/workbenchTelemetryMetrics/versions/1.json', 'pages'),
     },
+    {
+      kind: 'pages',
+      name: 'workbenchTelemetryCatalog',
+      locked: true,
+      type: null,
+      endpoint: null,
+      doc: loadPlaygroundDoc('pages/workbenchTelemetryCatalog/versions/1.json', 'pages'),
+    },
   ];
 }
 

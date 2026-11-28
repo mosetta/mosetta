@@ -12,6 +12,7 @@ import { formatBytes } from './format.mjs';
 import { mtimeStamp } from './artifactCache.mjs';
 import { snapshotFileSystem } from './fileSystem.mjs';
 import { describeSettings, SETTINGS_SUFFIX } from './settings.mjs';
+import { describeTelemetryEvents, PALETTE_TELEMETRY_EVENTS_FILE, TELEMETRY_EVENTS_SUFFIX } from './telemetryEvents.mjs';
 import { DocIndex, renderPaletteDocs, renderTileDocs, tileDocHref, tileDocModule } from './docs.mjs';
 
 // entry barrel `.`: exposes the build itself and the size formatter for the host's report
@@ -227,6 +228,8 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     let settingsFile = null;
     let described = null;
     let settingsSkipped = false;
+    let eventsFile = null;
+    let describedEvents = null;
     if (m.type === 'component') {
       settingsFile = path.join(path.dirname(m.file), `${m.name}${SETTINGS_SUFFIX}`);
       if (fileSystem.exists(settingsFile)) {
@@ -237,13 +240,18 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
           settingsSkipped = true;
         }
       }
+      eventsFile = path.join(path.dirname(m.file), `${m.name}${TELEMETRY_EVENTS_SUFFIX}`);
+      if (fileSystem.exists(eventsFile) && evaluate) {
+        describedEvents = await memo(`events:${full}`,
+          () => describeTelemetryEvents(fileSystem, eventsFile, { resolver, engine, evaluate, frameworkDir, sourceBase: root }));
+      }
     }
-    return { m, cached, settingsFile, described, settingsSkipped };
+    return { m, cached, settingsFile, described, settingsSkipped, eventsFile, describedEvents };
   });
 
   const moduleResults = [];
   let skippedSettings = 0;
-  for (const { m, cached, settingsFile, described, settingsSkipped } of builtModules) {
+  for (const { m, cached, settingsFile, described, settingsSkipped, eventsFile, describedEvents } of builtModules) {
     // the descriptor below gets AUGMENTED (edges to css entities, integrity) — the cached object
     // must stay untouched, otherwise edits would accumulate from iteration to iteration
     const r = { ...cached, descriptor: { ...cached.descriptor, dependencies: [...cached.descriptor.dependencies] } };
@@ -276,6 +284,12 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
         r.descriptor.settings = described.schema;
       } else if (settingsSkipped) {
         skippedSettings++;
+      }
+      // its TELEMETRY EVENTS: `<name>.events.ts` beside it — schema-driven telemetry event catalog
+      watchFiles.add(eventsFile);
+      if (describedEvents) {
+        addWatch(describedEvents.watchFiles);
+        if (describedEvents.events.length) r.descriptor.telemetryEvents = describedEvents.events;
       }
       // its PAGE: what its sides say of it in doc comments, as Markdown beside it — `<id>.doc.md`,
       // named by the descriptor's `doc`; the settings schema, when read, closes it as a table
@@ -418,11 +432,20 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     // (a palette offering itself as a service, or playing a part in a workbench, is named too: its
     // offer and its parts are read here)
     const cfg = readConfig(fileSystem, r.dir);
+    const configuredEventsFile = typeof cfg?.telemetryEvents === 'string'
+      ? path.join(r.dir, cfg.telemetryEvents)
+      : null;
+    const defaultEventsFile = path.join(r.dir, PALETTE_TELEMETRY_EVENTS_FILE);
+    watchFiles.add(configuredEventsFile ?? defaultEventsFile);
+    const hasPaletteEvents = configuredEventsFile
+      ? true
+      : fileSystem.exists(defaultEventsFile);
     const brings = mods.some((m) => m.namespace === r.namespace)
       || (r.dir !== root && discoverPrefabsIn(fileSystem, r.dir, () => {}).length > 0)
       || cfg?.service !== undefined
       || cfg?.workbench !== undefined
-      || cfg?.permissions !== undefined;
+      || cfg?.permissions !== undefined
+      || hasPaletteEvents;
     if (!brings) continue;
     const descriptor = distributionDescriptor(fileSystem, r, (key, file) => {
       watchFiles.add(file);
@@ -435,6 +458,20 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       out.set(`${PUB}/modules/${fullTileName({ namespace: r.namespace, type: 'distribution', name: r.namespace, version: r.version })}/${name}`, bytes);
       return name;
     });
+    if (hasPaletteEvents && evaluate) {
+      const paletteEventsFile = configuredEventsFile ?? defaultEventsFile;
+      if (configuredEventsFile && !fileSystem.exists(configuredEventsFile)) {
+        throw new Error(`mosetta.json: ${r.namespace} telemetryEvents file ${cfg.telemetryEvents} does not exist`);
+      }
+      if (fileSystem.exists(paletteEventsFile)) {
+        const describedPaletteEvents = await memo(`palette-events:${r.namespace}@${r.version}`,
+          () => describeTelemetryEvents(fileSystem, paletteEventsFile, { resolver, engine, evaluate, frameworkDir, sourceBase: root }));
+        addWatch(describedPaletteEvents.watchFiles);
+        if (describedPaletteEvents.events.length) {
+          descriptor.paletteTelemetryEvents = describedPaletteEvents.events;
+        }
+      }
+    }
     // the palette's own page (`doc.md`, named by `doc`): its title and description, its blocks with
     // a line on each — the block's page's first sentence, else its schema's — and a link to every
     // block's page

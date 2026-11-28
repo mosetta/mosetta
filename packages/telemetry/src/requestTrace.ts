@@ -1,4 +1,5 @@
 import { errorFingerprint, extractErrorInfo, normalizeEvent } from './sanitize';
+import { validateEventAttrs } from './schema';
 import type { ITelemetry, ITelemetryContext, ITelemetryEvent, ITelemetryEventInput, ITelemetrySink, TTelemetryLevel, TTelemetryStage } from './types';
 import { newTraceId } from './uuidv7';
 
@@ -8,6 +9,7 @@ export const TRACE_ID_HEADER = 'x-mosetta-trace-id';
 /** Safe no-op telemetry handle used when a host does not attach telemetry. */
 export const NOOP_TELEMETRY: ITelemetry = {
   traceId: '',
+  emit() { /* no-op */ },
   event() { /* no-op */ },
   log() { /* no-op */ },
   metric() { /* no-op */ },
@@ -39,6 +41,16 @@ export function createTelemetryHandle(
 
   return {
     traceId,
+    emit(token, payload, extra) {
+      const validated = validateEventAttrs(token.schema, payload);
+      push({
+        ...extra,
+        kind: extra?.kind ?? token.kind,
+        ...(token.stage && !extra?.stage ? { stage: token.stage } : {}),
+        name: token.name,
+        attrs: validated.attrs,
+      });
+    },
     event(name, attrs, extra) {
       push({ ...extra, kind: extra?.kind ?? 'event', name, ...(attrs ? { attrs } : {}) });
     },

@@ -1,3 +1,5 @@
+import type { TelemetryEventToken, TTelemetryFieldsDef, TTelemetryPayloadOf } from './schema';
+
 export type TTelemetryKind = 'event' | 'log' | 'metric' | 'error';
 
 export type TTelemetryLevel = 'debug' | 'info' | 'warn' | 'error';
@@ -87,6 +89,12 @@ export interface ITelemetryEventInput {
 /** Public telemetry handle exposed to tile code on every side (component, script, editor, server, ssr). */
 export interface ITelemetry {
   readonly traceId: string;
+  /** Emit a schema-declared typed telemetry event token (validates and strips undeclared fields client/server-side). */
+  emit<F extends TTelemetryFieldsDef>(
+    token: TelemetryEventToken<F>,
+    payload: TTelemetryPayloadOf<F>,
+    extra?: Partial<ITelemetryEventInput>,
+  ): void;
   event(name: string, attrs?: Record<string, unknown>, extra?: Partial<ITelemetryEventInput>): void;
   log(level: TTelemetryLevel, message: string, attrs?: Record<string, unknown>, name?: string): void;
   metric(name: string, value: number, attrs?: Record<string, unknown>): void;

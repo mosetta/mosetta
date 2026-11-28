@@ -27,6 +27,8 @@ import type { ITelemetryAttrFilter, TTelemetryKind, TTelemetryLevel, TTelemetryS
 import { TelemetryIngestService } from '@mosetta/telemetry/ingest';
 import { MemoryTelemetryStore } from '@mosetta/telemetry/memory';
 import { TelemetryQueryError, evaluateFilter, extractFilterPart, parseTelemetryQuery } from '@mosetta/telemetry/query';
+import { buildProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
+import type { IDescriptorWithTelemetry, IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
 import { dailyVisitorHash, signIngestToken } from '@mosetta/telemetry/token';
 import { handleMediaUpload, MEDIA_COMPLETE_PATH, MEDIA_UPLOAD_PATH } from '@mosetta/server/mediaUpload';
 import { grantThrough } from '@mosetta/server/storeCapability';
@@ -1070,9 +1072,35 @@ function devAttrFiltersOf(params: URLSearchParams): ITelemetryAttrFilter[] {
   return filters;
 }
 
-async function handleDevTelemetry(request: Request, url: URL, state: IDevRuntimeState, reqPath: string): Promise<Response | null> {
+async function loadDevTelemetryCatalog(env: IDevEnv, tel: IDevTelemetryState): Promise<IProjectTelemetryCatalog> {
+  let descriptors: IDescriptorWithTelemetry[] = [];
+  if (env.FILES) {
+    try {
+      const res = await diskGet(env, `${CURRENT}/public/modules.json`);
+      if (res.ok) {
+        const parsed: unknown = await res.json();
+        if (Array.isArray(parsed)) descriptors = parsed as IDescriptorWithTelemetry[];
+      } else {
+        await res.arrayBuffer();
+      }
+    } catch {
+      // Missing or invalid modules.json in dev — host events still available.
+    }
+  }
+  const catalog = buildProjectTelemetryCatalog(DEV_PROJECT, descriptors);
+  const paletteEvents = catalog.groups
+    .filter((g) => g.source === 'palette')
+    .flatMap((g) => g.events);
+  tel.ingest.setProjectSchema(DEV_PROJECT, paletteEvents, catalog.schemaHash);
+  return catalog;
+}
+
+async function handleDevTelemetry(request: Request, url: URL, env: IDevEnv, state: IDevRuntimeState, reqPath: string): Promise<Response | null> {
   if (reqPath === TELEMETRY_BEACON_PATH && (request.method === 'POST' || request.method === 'OPTIONS')) {
     const tel = telemetryOf(state);
+    if (request.method === 'POST') {
+      await loadDevTelemetryCatalog(env, tel);
+    }
     const res = await tel.ingest.handle(request);
     await tel.ingest.flush();
     return res;
@@ -1084,6 +1112,13 @@ async function handleDevTelemetry(request: Request, url: URL, state: IDevRuntime
   const sub = reqPath.slice(TELEMETRY_PATH.length) || '/query';
   const p = url.searchParams;
   try {
+    if (sub === '/schema') {
+      const catalog = await loadDevTelemetryCatalog(env, tel);
+      return new Response(JSON.stringify(catalog), {
+        status: 200,
+        headers: { ...CORS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      });
+    }
     if (sub === '/query' || sub === '' || sub === '/') {
       const limitRaw = Number(p.get('limit') ?? '100');
       const offsetRaw = Number(p.get('offset') ?? '0');
@@ -1212,7 +1247,7 @@ export async function serveDev(
   const bootstrap = await handleDevContentBootstrap(request, env, reqPath);
   if (bootstrap) return bootstrap;
 
-  const devTelemetry = await handleDevTelemetry(request, url, state, reqPath);
+  const devTelemetry = await handleDevTelemetry(request, url, env, state, reqPath);
   if (devTelemetry) return devTelemetry;
 
   const protectedCall = [PROJECT_MEMORY_PATH, DEV_MEMORY_REVOKE_PATH, '/__mosetta__/site/icon'].includes(reqPath)

@@ -47,3 +47,32 @@ export {
   TRACE_ID_HEADER,
   createTelemetryHandle,
 } from './requestTrace';
+export {
+  HOST_TELEMETRY_EVENTS,
+  HOST_TELEMETRY_EVENT_TOKENS,
+  TelemetryEventToken,
+  buildProjectTelemetryCatalog,
+  defineTelemetryEvent,
+  defineTelemetryEvents,
+  serializeTelemetryEvents,
+  validateEventAttrs,
+} from './schema';
+export type {
+  IDescriptorWithTelemetry,
+  IProjectTelemetryCatalog,
+  ITelemetryBooleanField,
+  ITelemetryCatalogGroup,
+  ITelemetryDateField,
+  ITelemetryEnumField,
+  ITelemetryEventDefinition,
+  ITelemetryEventSchema,
+  ITelemetryFieldSchema,
+  ITelemetryIdField,
+  ITelemetryNumberField,
+  ITelemetryStringField,
+  IValidatedAttrsResult,
+  TTelemetryFieldSpec,
+  TTelemetryFieldType,
+  TTelemetryFieldsDef,
+  TTelemetryPayloadOf,
+} from './schema';

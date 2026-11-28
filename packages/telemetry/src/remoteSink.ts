@@ -1,5 +1,6 @@
 import { INGEST_SECRET_HEADER } from './ingest';
 import { TelemetryQueryError } from './query';
+import type { ITelemetryEventSchema } from './schema';
 import type {
   IAggregateQuery,
   IAggregateResult,
@@ -121,6 +122,7 @@ export interface ITelemetryReader {
   pipeline(q: IPipelineQuery): Promise<IPipelineResult>;
   aggregate(q: IAggregateQuery): Promise<IAggregateResult>;
   tail?(projectId: string, signal?: AbortSignal, q?: string): Promise<Response>;
+  syncSchema?(projectId: string, events: readonly ITelemetryEventSchema[], schemaHash: string): Promise<void>;
 }
 
 function appendQueryParams(url: URL, q: ITelemetryQuery): void {
@@ -220,5 +222,20 @@ export class HttpTelemetryReader implements ITelemetryReader {
       headers: { [INGEST_SECRET_HEADER]: this.secret },
       ...(signal ? { signal } : {}),
     });
+  }
+
+  async syncSchema(projectId: string, events: readonly ITelemetryEventSchema[], schemaHash: string): Promise<void> {
+    try {
+      await this.fetchImpl(`${this.baseUrl}/v1/schema`, {
+        method: 'PUT',
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          [INGEST_SECRET_HEADER]: this.secret,
+        },
+        body: JSON.stringify({ projectId, schemaHash, events }),
+      });
+    } catch {
+      // Best-effort sync: ingest falls back to standard sanitization if unreachable
+    }
   }
 }

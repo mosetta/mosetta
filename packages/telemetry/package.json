@@ -16,7 +16,8 @@
     "./ingest": "./src/ingest.ts",
     "./ingest-node": "./src/ingestNode.ts",
     "./remote": "./src/remoteSink.ts",
-    "./query": "./src/query.ts"
+    "./query": "./src/query.ts",
+    "./schema": "./src/schema.ts"
   },
   "devDependencies": {
     "@types/node": "*"
