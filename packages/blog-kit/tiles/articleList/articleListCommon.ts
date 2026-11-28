@@ -14,17 +14,6 @@ export interface IArticleListEntry {
   readonly i18n?: Readonly<Record<string, { readonly title?: string; readonly description?: string }>>;
 }
 
-/** the entry as a reader of `lang` sees it: their language's words where the article has them */
-export function entryIn(entry: IArticleListEntry, lang: string): IArticleListEntry {
-  const { i18n, ...own } = entry;
-  const words = i18n?.[lang];
-  return {
-    ...own,
-    ...(words?.title?.trim() ? { title: words.title } : {}),
-    ...(words?.description?.trim() ? { description: words.description } : {}),
-  };
-}
-
 export interface IArticleListSettings {
   /** articles live under this route prefix */
   readonly prefix: string;
@@ -42,6 +31,13 @@ export interface IArticleListSettings {
   readonly styles?: TStyles;
 }
 
+export interface ISelectArticleEntriesOptions {
+  readonly entries: readonly IArticleListEntry[];
+  readonly lang: string;
+  readonly category: string;
+  readonly limit: number;
+}
+
 export const ARTICLE_LIST_PARTS: readonly IStylerPart[] = [
   { name: 'root', label: 'List' },
   { name: 'card', label: 'Card' },
@@ -53,3 +49,51 @@ export const ARTICLE_LIST_PARTS: readonly IStylerPart[] = [
   { name: 'description', label: 'Description' },
   { name: 'more', label: 'Read more' },
 ];
+
+const SAFE_BACKDROP_SRC_RE = /^(https:\/\/|\/)[^\s"'()\\]+$/;
+
+/**
+ * Pure entry localization, filtering, date formatting, and cover-backdrop helpers for `articleList`.
+ */
+export class ArticleEntries {
+  /** The entry as a reader of `lang` sees it: their language's words where the article has them. */
+  static localize(entry: IArticleListEntry, lang: string): IArticleListEntry {
+    const { i18n, ...own } = entry;
+    const words = i18n?.[lang];
+    return {
+      ...own,
+      ...(words?.title?.trim() ? { title: words.title } : {}),
+      ...(words?.description?.trim() ? { description: words.description } : {}),
+    };
+  }
+
+  /** Localizes, filters by category (when non-empty), and caps entries to `limit` (0 = all). */
+  static select({ entries, lang, category, limit }: ISelectArticleEntriesOptions): IArticleListEntry[] {
+    const localized = entries
+      .map((entry) => ArticleEntries.localize(entry, lang))
+      .filter((entry) => !category || entry.category === category);
+    return limit > 0 ? localized.slice(0, limit) : localized;
+  }
+
+  /** Formats an ISO `YYYY-MM-DD` date in the reader's locale; falls back to `iso` on invalid input. */
+  static formatDate(iso: string, lang: string): string {
+    const date = new Date(`${iso}T00:00:00Z`);
+    if (Number.isNaN(date.getTime())) return iso;
+    try {
+      return date.toLocaleDateString(lang, { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+    } catch {
+      // fallback: Intl rejects unsupported locale tags; display the raw ISO date instead
+      return iso;
+    }
+  }
+
+  /** Formats a cover URL as a CSS `url("...")` when it is an `https://` or site-relative path. */
+  static backdropCssUrl(src: string): string | undefined {
+    return SAFE_BACKDROP_SRC_RE.test(src) ? `url("${src}")` : undefined;
+  }
+}
+
+/** @deprecated Use `ArticleEntries.localize(entry, lang)` instead. */
+export function entryIn(entry: IArticleListEntry, lang: string): IArticleListEntry {
+  return ArticleEntries.localize(entry, lang);
+}

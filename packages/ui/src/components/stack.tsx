@@ -1,9 +1,9 @@
 // Layout stack — lives in the LIBRARY so its dui:* classes are covered by the css scan
 // (consumers may not introduce utilities). The `stack` protocol module wraps this.
-import { forwardRef, type HTMLAttributes } from 'react';
-import { variants, type VariantProps } from '../variants';
+import { forwardRef, type HTMLAttributes, type ReactElement } from 'react';
+import { StyleVariants, type TVariantProps } from '../variants';
 
-export const stackVariants = variants({
+export const stackVariants = StyleVariants.create({
   base: 'dui:flex',
   variants: {
     direction: {
@@ -28,15 +28,19 @@ export const stackVariants = variants({
 
 export interface IStackProps
   extends HTMLAttributes<HTMLDivElement>,
-  VariantProps<{ direction: Record<'vertical' | 'horizontal', string>;
+  TVariantProps<{
+    direction: Record<'vertical' | 'horizontal', string>;
     gap: Record<'none' | 'sm' | 'md' | 'lg', string>;
-    align: Record<'start' | 'center' | 'end' | 'stretch', string> }> {}
+    align: Record<'start' | 'center' | 'end' | 'stretch', string>;
+  }> {}
 
-export const Stack = forwardRef<HTMLDivElement, IStackProps>(
-  ({ className, direction, gap, align, ...props }, ref) => (
+export const Stack = forwardRef<HTMLDivElement, IStackProps>(function Stack(
+  { className, direction, gap, align, ...props },
+  ref,
+): ReactElement {
+  return (
     <div ref={ref}
          className={stackVariants({ direction, gap, align, className })}
          {...props} />
-  ),
-);
-Stack.displayName = 'Stack';
+  );
+});

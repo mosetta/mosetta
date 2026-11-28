@@ -35,5 +35,11 @@
   },
   "publishConfig": {
     "access": "public"
-  }
+  },
+  "files": [
+    "src",
+    "css",
+    "styles",
+    "README.md"
+  ]
 }

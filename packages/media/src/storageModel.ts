@@ -1,6 +1,6 @@
 import type { IMediaUploadTicket } from '@mosetta/content/media';
-import type { IMediaTicketRecord, IMediaSavedRecord } from '@mosetta/tenancy';
 import type { IResourceReadLease } from '@mosetta/host-platform/authorities';
+import type { IMediaSavedRecord, IMediaTicketRecord } from '@mosetta/tenancy';
 
 export interface IMediaStoredBytes {
   readonly version: string;
@@ -25,6 +25,11 @@ export interface IMediaPublishCopy {
   readonly copyDigest: string;
 }
 
+export interface IMediaStorageReadOptions {
+  readonly range?: string;
+  readonly head?: boolean;
+}
+
 /** One primary project/source snapshot; callers cannot choose stores, keys, credentials or bytes. */
 export interface IMediaStorageBinding {
   readonly projectId: string;
@@ -37,9 +42,6 @@ export interface IMediaStorageBinding {
   save(plan: IMediaSaveCopy, checkpoint: TMediaCheckpoint): Promise<IMediaStoredBytes>;
   inspectSaved(asset: IMediaSavedRecord, checkpoint: TMediaCheckpoint): Promise<IMediaStoredBytes>;
   publish(plan: IMediaPublishCopy, checkpoint: TMediaCheckpoint): Promise<IMediaStoredBytes>;
-  read(asset: IMediaSavedRecord, options: {
-    readonly range?: string;
-    readonly head?: boolean;
-  }, lease: IResourceReadLease): Promise<Response>;
+  read(asset: IMediaSavedRecord, options: IMediaStorageReadOptions, lease: IResourceReadLease): Promise<Response>;
   publicUrl(finalKey: string): string;
 }

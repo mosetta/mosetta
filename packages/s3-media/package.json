@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@mosetta/content": "workspace:*",
+    "@mosetta/core": "workspace:*",
     "@mosetta/host-platform": "workspace:*",
     "@mosetta/identity": "workspace:*",
     "@mosetta/media": "workspace:*",

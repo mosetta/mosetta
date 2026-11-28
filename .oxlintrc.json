@@ -304,7 +304,18 @@
         "packages/core/src/errors/**/*.ts",
         "packages/scaffold/src/**/*.ts",
         "packages/services/src/**/*.ts",
-        "packages/mcp/src/**/*.ts"
+        "packages/mcp/src/**/*.ts",
+        "packages/telemetry/src/**/*.ts",
+        "packages/s3-media/src/**/*.ts",
+        "packages/sqlite-http/src/**/*.ts",
+        "packages/web-scout/src/**/*.ts",
+        "packages/github/src/**/*.ts",
+        "packages/models/src/**/*.ts",
+        "packages/media/src/**/*.ts",
+        "packages/ui/src/**/*.{ts,tsx}",
+        "packages/i18n-kit/tiles/**/*.{ts,tsx}",
+        "packages/blog-kit/tiles/**/*.{ts,tsx}",
+        "packages/ui-kit-react/tiles/**/*.{ts,tsx}"
       ],
       "rules": {
         "max-lines": ["error", { "max": 300, "skipBlankLines": false, "skipComments": false }],

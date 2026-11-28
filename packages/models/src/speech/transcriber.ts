@@ -1,31 +1,33 @@
-// SPEECH TO TEXT behind the provider-neutral ITranscriber port, plus optional adapters for
-// Workers AI (binding or pure-fetch REST API). What a person said, recorded in the browser and
-// sent whole when they stop, written out for the code that asks: the assistant (dictation in its
-// workbench) or the cabinet's interview — each with its own key.
+// Speech-to-text behind the provider-neutral ITranscriber port, with adapters for
+// OpenAI-compatible `/audio/transcriptions` endpoints and Cloudflare Workers AI.
 
-/** a recording larger than this is no dictation (half an hour of a browser's speech codec) */
+import { TranscriptionError } from '../errors';
+import {
+  DEFAULT_OPENAI_BASE_URL,
+  ProviderHttp,
+  WorkersAiRestClient,
+  aiOverRest,
+} from '../transport/providerHttp';
+import type { IAiBinding, ICloudflareAiRest, TSettingReader } from '../transport/providerHttp';
+
+export { aiOverRest, WorkersAiRestClient };
+export type { IAiBinding, ICloudflareAiRest };
+
+/** Maximum dictation recording size (8 MiB, roughly half an hour of browser speech codec). */
 export const RECORDING_MAX = 8 * 1024 * 1024;
+
+export const DEFAULT_TRANSCRIPTION_MODEL = '@cf/openai/whisper-large-v3-turbo';
+export const DEFAULT_OPENAI_TRANSCRIPTION_MODEL = 'whisper-1';
 
 export interface ITranscript {
   readonly text: string;
-  /** the language the model heard; null when it does not say */
+  /** The language the model heard; null when not reported. */
   readonly language: string | null;
 }
 
 /** Provider-neutral speech-to-text port (Whisper over REST, Workers AI, OpenAI Whisper, etc.). */
 export interface ITranscriber {
   transcribe(audio: ArrayBuffer): Promise<ITranscript>;
-}
-
-/** Narrow AI runner interface matching Cloudflare Workers AI bindings and REST adapters. */
-export interface IAiBinding {
-  run(model: string, input: unknown): Promise<unknown>;
-}
-
-export interface ICloudflareAiRest {
-  readonly accountId: string;
-  readonly token: string;
-  readonly fetchImpl?: typeof fetch;
 }
 
 export interface IOpenAiTranscriberOptions {
@@ -35,145 +37,197 @@ export interface IOpenAiTranscriberOptions {
   readonly fetchImpl?: typeof fetch;
 }
 
-export const DEFAULT_TRANSCRIPTION_MODEL = '@cf/openai/whisper-large-v3-turbo';
-export const DEFAULT_OPENAI_TRANSCRIPTION_MODEL = 'whisper-1';
+interface IWorkersAiWhisperResult {
+  readonly text?: unknown;
+  readonly transcription_info?: { readonly language?: unknown };
+}
 
-const CF_API = 'https://api.cloudflare.com/client/v4/accounts';
-const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
+interface IOpenAiWhisperResult {
+  readonly text?: unknown;
+  readonly language?: unknown;
+}
 
-function base64Of(bytes: ArrayBuffer): string {
+function encodeBase64(bytes: ArrayBuffer): string {
   const view = new Uint8Array(bytes);
   let binary = '';
-  for (let at = 0; at < view.length; at += 0x8000) binary += String.fromCharCode(...view.subarray(at, at + 0x8000));
+  for (let at = 0; at < view.length; at += 0x8000) {
+    binary += String.fromCharCode(...view.subarray(at, at + 0x8000));
+  }
   return btoa(binary);
 }
 
-/** Optional pure-fetch adapter for Cloudflare Workers AI REST API (`IAiBinding` shape). */
-export function aiOverRest(rest: ICloudflareAiRest): IAiBinding {
-  const fetchImpl = rest.fetchImpl ?? fetch;
-  return {
-    run: async (model, input) => {
-      // a model's name keeps its slashes: `@cf/openai/whisper-large-v3-turbo`
-      const res = await fetchImpl(`${CF_API}/${encodeURIComponent(rest.accountId)}/ai/run/${model}`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${rest.token}`, 'content-type': 'application/json' },
-        body: JSON.stringify(input),
-      });
-      const body = await res.json().catch(() => null) as { success?: boolean; result?: unknown; errors?: { message?: string }[] } | null;
-      if (!res.ok || !body?.success) {
-        const said = body?.errors?.map((e) => e.message).filter(Boolean).join('; ') ?? '';
-        throw new Error(`Workers AI refused ${model}: ${res.status}${said ? ` ${said.slice(0, 300)}` : ''}`);
-      }
-      return body.result;
-    },
-  };
+function assertRecordingWithinLimit(audio: ArrayBuffer): void {
+  if (audio.byteLength > RECORDING_MAX) {
+    throw TranscriptionError.recordingTooLarge(audio.byteLength, RECORDING_MAX);
+  }
 }
 
+function normalizeLanguage(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/** Speech-to-text adapter backed by a Workers AI binding or REST client. */
 export class WorkersAiTranscriber implements ITranscriber {
-  constructor(private readonly ai: IAiBinding, private readonly model = DEFAULT_TRANSCRIPTION_MODEL) {}
+  constructor(
+    private readonly ai: IAiBinding,
+    private readonly model = DEFAULT_TRANSCRIPTION_MODEL,
+  ) {}
 
   async transcribe(audio: ArrayBuffer): Promise<ITranscript> {
-    // the pauses are cut out first: a model given silence makes words up
-    const result = await this.ai.run(this.model, { audio: base64Of(audio), vad_filter: true }) as { text?: unknown; transcription_info?: { language?: unknown } } | null;
-    const text = typeof result?.text === 'string' ? result.text.replace(/\s+/g, ' ').trim() : '';
-    const language = result?.transcription_info?.language;
-    return { text, language: typeof language === 'string' && language ? language : null };
+    assertRecordingWithinLimit(audio);
+    if (audio.byteLength === 0) return { text: '', language: null };
+
+    // Voice activity detection cuts pauses first so silence does not hallucinate words.
+    const result = (await this.ai.run(this.model, {
+      audio: encodeBase64(audio),
+      vad_filter: true,
+    })) as IWorkersAiWhisperResult | null;
+    const text = typeof result?.text === 'string' ? ProviderHttp.normalizeWhitespace(result.text) : '';
+    const language = normalizeLanguage(result?.transcription_info?.language);
+    return { text, language };
   }
 }
 
-/** Convenience factory for a pure-fetch Cloudflare Whisper transcriber implementing `ITranscriber`. */
-export function cloudflareWhisperTranscriber(rest: ICloudflareAiRest, model = DEFAULT_TRANSCRIPTION_MODEL): ITranscriber {
-  return new WorkersAiTranscriber(aiOverRest(rest), model);
+/** Pure-fetch OpenAI-compatible `/audio/transcriptions` adapter (OpenAI, faster-whisper, Groq, etc.). */
+export class OpenAiTranscriber implements ITranscriber {
+  private readonly baseUrl: string;
+
+  private readonly apiKey?: string;
+
+  private readonly model: string;
+
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(options: IOpenAiTranscriberOptions = {}) {
+    this.baseUrl = ProviderHttp.trimTrailingSlash(options.baseUrl ?? DEFAULT_OPENAI_BASE_URL);
+    this.apiKey = options.apiKey;
+    this.model = options.model ?? DEFAULT_OPENAI_TRANSCRIPTION_MODEL;
+    this.fetchImpl = options.fetchImpl ?? fetch;
+  }
+
+  async transcribe(audio: ArrayBuffer): Promise<ITranscript> {
+    assertRecordingWithinLimit(audio);
+    if (audio.byteLength === 0) return { text: '', language: null };
+
+    const form = new FormData();
+    form.append('file', new Blob([audio], { type: 'audio/webm' }), 'audio.webm');
+    form.append('model', this.model);
+    form.append('response_format', 'verbose_json');
+
+    const headers: Record<string, string> = {};
+    if (this.apiKey) headers.authorization = `Bearer ${this.apiKey}`;
+
+    const res = await this.fetchImpl(`${this.baseUrl}/audio/transcriptions`, {
+      method: 'POST',
+      headers,
+      body: form,
+    });
+    if (!res.ok) {
+      const detail = await ProviderHttp.readErrorSnippet(res);
+      throw TranscriptionError.providerRefused(this.model, res.status, detail);
+    }
+
+    const body = (await ProviderHttp.readJsonOrNull(res)) as IOpenAiWhisperResult | null;
+    if (!body || typeof body !== 'object') {
+      throw TranscriptionError.invalidJson(this.model);
+    }
+
+    const text = typeof body.text === 'string' ? ProviderHttp.normalizeWhitespace(body.text) : '';
+    const language = normalizeLanguage(body.language);
+    return { text, language };
+  }
 }
 
-/** Pure-fetch OpenAI-compatible `/audio/transcriptions` transcriber (OpenAI Whisper, faster-whisper, Groq, etc.). */
-export function openAiTranscriber(options: IOpenAiTranscriberOptions = {}): ITranscriber {
-  const baseUrl = (options.baseUrl ?? DEFAULT_OPENAI_BASE_URL).replace(/\/+$/, '');
-  const model = options.model ?? DEFAULT_OPENAI_TRANSCRIPTION_MODEL;
-  const fetchImpl = options.fetchImpl ?? fetch;
+/** Factory and settings resolver for provider-neutral audio transcription. */
+export class AudioTranscriber {
+  static readonly RECORDING_MAX = RECORDING_MAX;
 
-  return {
-    transcribe: async (audio) => {
-      const form = new FormData();
-      form.append('file', new Blob([audio], { type: 'audio/webm' }), 'audio.webm');
-      form.append('model', model);
-      form.append('response_format', 'verbose_json');
+  static readonly DEFAULT_MODEL = DEFAULT_TRANSCRIPTION_MODEL;
 
-      const headers: Record<string, string> = {};
-      if (options.apiKey) headers.authorization = `Bearer ${options.apiKey}`;
+  static readonly DEFAULT_OPENAI_MODEL = DEFAULT_OPENAI_TRANSCRIPTION_MODEL;
 
-      const res = await fetchImpl(`${baseUrl}/audio/transcriptions`, {
-        method: 'POST',
-        headers,
-        body: form,
+  static cloudflareWhisper(
+    rest: ICloudflareAiRest,
+    model = DEFAULT_TRANSCRIPTION_MODEL,
+  ): ITranscriber {
+    return new WorkersAiTranscriber(new WorkersAiRestClient(rest), model);
+  }
+
+  static openAi(options: IOpenAiTranscriberOptions = {}): ITranscriber {
+    return new OpenAiTranscriber(options);
+  }
+
+  /**
+   * Resolve an `ITranscriber` from settings in deterministic priority order:
+   * 1. `STT_API_URL` (+ optional `STT_API_KEY`, `STT_MODEL`)
+   * 2. `OPENAI_API_KEY` (+ optional `STT_MODEL`)
+   * 3. `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (+ optional `STT_MODEL`)
+   * 4. `null` when no speech-to-text provider is configured.
+   */
+  static async fromSettings(
+    setting: TSettingReader,
+    fetchImpl?: typeof fetch,
+  ): Promise<ITranscriber | null> {
+    const customUrl = await ProviderHttp.readSetting(setting, 'STT_API_URL');
+    if (customUrl) {
+      const [apiKey, model] = await Promise.all([
+        ProviderHttp.readSetting(setting, 'STT_API_KEY'),
+        ProviderHttp.readSetting(setting, 'STT_MODEL'),
+      ]);
+      return AudioTranscriber.openAi({
+        baseUrl: customUrl,
+        ...(apiKey ? { apiKey } : {}),
+        ...(model ? { model } : {}),
+        ...(fetchImpl ? { fetchImpl } : {}),
       });
-      if (!res.ok) {
-        const said = (await res.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 300);
-        throw new Error(`OpenAI transcription refused ${model}: ${res.status}${said ? ` ${said}` : ''}`);
-      }
-      const body = await res.json().catch(() => null) as { text?: unknown; language?: unknown } | null;
-      if (!body || typeof body !== 'object') {
-        throw new Error(`OpenAI transcription returned invalid JSON for ${model}`);
-      }
-      const text = typeof body.text === 'string' ? body.text.replace(/\s+/g, ' ').trim() : '';
-      const language = typeof body.language === 'string' && body.language.trim() ? body.language.trim() : null;
-      return { text, language };
-    },
-  };
+    }
+
+    const openaiKey = await ProviderHttp.readSetting(setting, 'OPENAI_API_KEY');
+    if (openaiKey) {
+      const model = await ProviderHttp.readSetting(setting, 'STT_MODEL');
+      return AudioTranscriber.openAi({
+        baseUrl: DEFAULT_OPENAI_BASE_URL,
+        apiKey: openaiKey,
+        ...(model ? { model } : {}),
+        ...(fetchImpl ? { fetchImpl } : {}),
+      });
+    }
+
+    const [cfToken, cfAccountId] = await Promise.all([
+      ProviderHttp.readSetting(setting, 'CLOUDFLARE_API_TOKEN'),
+      ProviderHttp.readSetting(setting, 'CLOUDFLARE_ACCOUNT_ID'),
+    ]);
+    if (cfToken && cfAccountId) {
+      const model = await ProviderHttp.readSetting(setting, 'STT_MODEL');
+      return AudioTranscriber.cloudflareWhisper(
+        { accountId: cfAccountId, token: cfToken, ...(fetchImpl ? { fetchImpl } : {}) },
+        model ?? DEFAULT_TRANSCRIPTION_MODEL,
+      );
+    }
+
+    return null;
+  }
 }
 
-async function readSetting(setting: (name: string) => Promise<string | null>, name: string): Promise<string | null> {
-  const value = (await setting(name))?.trim();
-  return value ? value : null;
+/** @deprecated Use `AudioTranscriber.cloudflareWhisper` instead. */
+export function cloudflareWhisperTranscriber(
+  rest: ICloudflareAiRest,
+  model = DEFAULT_TRANSCRIPTION_MODEL,
+): ITranscriber {
+  return AudioTranscriber.cloudflareWhisper(rest, model);
 }
 
-/**
- * Resolve an `ITranscriber` from settings in deterministic priority order:
- * 1. `STT_API_URL` (+ optional `STT_API_KEY`, `STT_MODEL`)
- * 2. `OPENAI_API_KEY` (+ optional `STT_MODEL`)
- * 3. `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` (+ optional `STT_MODEL`)
- * 4. `null` when no speech-to-text provider is configured.
- */
+/** @deprecated Use `AudioTranscriber.openAi` instead. */
+export function openAiTranscriber(options: IOpenAiTranscriberOptions = {}): ITranscriber {
+  return AudioTranscriber.openAi(options);
+}
+
+/** @deprecated Use `AudioTranscriber.fromSettings` instead. */
 export async function transcriberOfSettings(
-  setting: (name: string) => Promise<string | null>,
+  setting: TSettingReader,
   fetchImpl?: typeof fetch,
 ): Promise<ITranscriber | null> {
-  const customUrl = await readSetting(setting, 'STT_API_URL');
-  if (customUrl) {
-    const [apiKey, model] = await Promise.all([
-      readSetting(setting, 'STT_API_KEY'),
-      readSetting(setting, 'STT_MODEL'),
-    ]);
-    return openAiTranscriber({
-      baseUrl: customUrl,
-      ...(apiKey ? { apiKey } : {}),
-      ...(model ? { model } : {}),
-      ...(fetchImpl ? { fetchImpl } : {}),
-    });
-  }
-
-  const openaiKey = await readSetting(setting, 'OPENAI_API_KEY');
-  if (openaiKey) {
-    const model = await readSetting(setting, 'STT_MODEL');
-    return openAiTranscriber({
-      baseUrl: DEFAULT_OPENAI_BASE_URL,
-      apiKey: openaiKey,
-      ...(model ? { model } : {}),
-      ...(fetchImpl ? { fetchImpl } : {}),
-    });
-  }
-
-  const [cfToken, cfAccountId] = await Promise.all([
-    readSetting(setting, 'CLOUDFLARE_API_TOKEN'),
-    readSetting(setting, 'CLOUDFLARE_ACCOUNT_ID'),
-  ]);
-  if (cfToken && cfAccountId) {
-    const model = await readSetting(setting, 'STT_MODEL');
-    return cloudflareWhisperTranscriber(
-      { accountId: cfAccountId, token: cfToken, ...(fetchImpl ? { fetchImpl } : {}) },
-      model ?? DEFAULT_TRANSCRIPTION_MODEL,
-    );
-  }
-
-  return null;
+  return AudioTranscriber.fromSettings(setting, fetchImpl);
 }

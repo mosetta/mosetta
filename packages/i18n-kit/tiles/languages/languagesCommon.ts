@@ -16,13 +16,24 @@ export const LANGUAGES_PARTS: readonly IStylerPart[] = [
   { name: 'separator', label: 'Separator' },
 ];
 
-/** a language's name as the chosen convention says, capitalised; the code when the runtime cannot tell */
-export function languageName(code: string, names: ILanguagesSettings['names'], readerLang: string): string {
-  const inLang = names === 'native' ? code : names === 'reader' ? readerLang : 'en';
-  try {
-    const name = new Intl.DisplayNames([inLang], { type: 'language' }).of(code);
-    return name ? name.charAt(0).toLocaleUpperCase(inLang) + name.slice(1) : code;
-  } catch {
-    return code;
+/**
+ * Formats language codes into display names using `Intl.DisplayNames`.
+ */
+export class LanguageLabels {
+  /** Formats `code` according to the chosen naming convention; falls back to `code` when unknown. */
+  static format(code: string, names: ILanguagesSettings['names'], readerLang: string): string {
+    const inLang = names === 'native' ? code : names === 'reader' ? readerLang : 'en';
+    try {
+      const name = new Intl.DisplayNames([inLang], { type: 'language' }).of(code);
+      return name ? name.charAt(0).toLocaleUpperCase(inLang) + name.slice(1) : code;
+    } catch {
+      // fallback: Intl.DisplayNames rejects unsupported or malformed tags; show the raw code instead
+      return code;
+    }
   }
+}
+
+/** @deprecated Use `LanguageLabels.format(code, names, readerLang)` instead. */
+export function languageName(code: string, names: ILanguagesSettings['names'], readerLang: string): string {
+  return LanguageLabels.format(code, names, readerLang);
 }

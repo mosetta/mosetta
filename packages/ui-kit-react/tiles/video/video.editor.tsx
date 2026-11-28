@@ -1,5 +1,5 @@
-import { defineEditorSide, useThemeVariables } from '@mosetta/react';
-import { useMediaUpload, useSettingsDraft } from '@mosetta/react';
+import { Errors } from '@mosetta/core';
+import { defineEditorSide, useMediaUpload, useSettingsDraft, useThemeVariables } from '@mosetta/react';
 import { useRef, useState } from 'react';
 import { editorForm, FormLabel, Input, StylerForm, Text } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
@@ -26,7 +26,7 @@ function UploadButton({ accept, label, action, onUploaded }: { accept: string; l
       onUploaded(url, file);
       setStatus(null);
     } catch (e) {
-      setStatus((e as Error).message);
+      setStatus(Errors.toError(e).message);
     } finally {
       if (fileInput.current) fileInput.current.value = '';
     }
@@ -61,7 +61,7 @@ export default defineEditorSide({
     const uploader = useMediaUpload();
     const [publication, setPublication] = useState<string | null>(null);
     const publish = (reference: string) => {
-      void uploader?.publish?.(reference).then(() => setPublication('File published'), (error: unknown) => setPublication((error as Error).message));
+      void uploader?.publish?.(reference).then(() => setPublication('File published'), (error: unknown) => setPublication(Errors.toError(error).message));
     };
     const src = typeof draft.src === 'string' ? draft.src : '';
     const poster = typeof draft.poster === 'string' ? draft.poster : '';

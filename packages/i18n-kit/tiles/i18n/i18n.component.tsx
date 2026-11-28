@@ -51,7 +51,7 @@
 // can see. Placed in a page's root like any block, it serves the whole page; a layout carries
 // its own for its own words.
 import { defineComponentSide, PALETTE_PREVIEW, useIsPreviewMode, usePreviewType, useRoute, useShippedSettings } from '@mosetta/react';
-import { I18N_PROVIDER, i18nRefs, valuesFor } from './i18nCommon';
+import { I18N_PROVIDER, I18nCatalog, i18nRefs } from './i18nCommon';
 import type { II18nSettings } from './i18nCommon';
 
 function About() {
@@ -68,7 +68,7 @@ function I18n() {
   const preview = useIsPreviewMode();
   // the page stores every language; a visitor of /ru/ gets Russian and the original, nothing
   // else — the editor's preview keeps them all (the author switches languages live)
-  useShippedSettings<II18nSettings>((settings) => (preview ? settings : valuesFor(settings, route?.lang ?? settings.defaultLanguage)));
+  useShippedSettings<II18nSettings>((settings) => (preview ? settings : I18nCatalog.valuesFor(settings, route?.lang ?? settings.defaultLanguage)));
   return null;
 }
 

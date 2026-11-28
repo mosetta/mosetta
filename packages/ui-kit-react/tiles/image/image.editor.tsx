@@ -1,5 +1,5 @@
-import { defineEditorSide, useThemeVariables } from '@mosetta/react';
-import { useMediaUpload, useSettingsDraft } from '@mosetta/react';
+import { Errors } from '@mosetta/core';
+import { defineEditorSide, useMediaUpload, useSettingsDraft, useThemeVariables } from '@mosetta/react';
 import { useRef, useState } from 'react';
 import { editorForm, FormLabel, Input, StylerForm, Text } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
@@ -33,7 +33,7 @@ export default defineEditorSide<IImageSettings>({
         update({ src: url, alt: alt || file.name.replace(/\.[^.]*$/, '') });
         setStatus(null);
       } catch (e) {
-        setStatus((e as Error).message);
+        setStatus(Errors.toError(e).message);
       }
     };
     return (
@@ -63,7 +63,7 @@ export default defineEditorSide<IImageSettings>({
         {uploader?.publish && src.startsWith('/__mosetta__/media/resource/') && <button type="button"
                                                                                         className={editorForm.button}
                                                                                         onClick={() => {
-                                                                                          void uploader.publish!(src).then(() => setStatus('File published'), (error: unknown) => setStatus((error as Error).message));
+                                                                                          void uploader.publish!(src).then(() => setStatus('File published'), (error: unknown) => setStatus(Errors.toError(error).message));
                                                                                         }}>Publish this picture</button>}
         <FormLabel>Image reference or URL</FormLabel>
         <Input value={src}

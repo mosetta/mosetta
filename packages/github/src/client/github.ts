@@ -1,146 +1,289 @@
-// THE PLATFORM'S GITHUB APP: how a person's repository becomes readable to the assistant moving
-// their site in. The person installs the app on the repositories they choose; GitHub sends them back
-// to the cabinet with the installation and a code, which is changed for the person's own token —
-// only to ask GitHub which installations are theirs to use (an installation id in an address proves
-// nothing). Reading a repository later takes an installation token, minted from the app's key for
-// that one installation, read-only, for an hour.
+import { Errors } from '@mosetta/core';
+import { GithubError } from '../errors';
+import { GithubAppAuth } from './githubAuth';
+import type { IGithubApp } from './githubAuth';
+import type {
+  IGithubClientOptions,
+  IGithubInstallation,
+  IInstallationTokenOptions,
+  IRepository,
+  IRepositoryFileOptions,
+  IRepositoryTree,
+  IUserTokenOptions,
+  TInstallationTokenArgs,
+  TRepositoryFileArgs,
+  TUserTokenArgs,
+} from './githubTypes';
+import { GithubUrlParser } from './githubUrls';
 
-const API = 'https://api.github.com';
-const HEADERS = { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'mosetta' };
+const API_BASE = 'https://api.github.com';
+const OAUTH_TOKEN_URL = 'https://github.com/login/oauth/access_token';
+const DEFAULT_HEADERS: Readonly<Record<string, string>> = {
+  accept: 'application/vnd.github+json',
+  'x-github-api-version': '2022-11-28',
+  'user-agent': 'mosetta',
+};
 const FILE_MAX = 200_000;
 const TREE_MAX = 2_000;
+const DEFAULT_MAX_PAGES = 10;
+const DEFAULT_RETRY_DELAY_MS = 200;
+const IGNORED_TREE_PATH_RE = /(^|\/)(node_modules|\.next|dist|build|out|coverage|\.git)\//;
 
-// a path of the cabinet — never `//host`, which a browser reads as another site
-const RETURN_RE = /^\/(?![/\\])[A-Za-z0-9/_?=&.%-]{0,300}$/;
+interface IPaginatedRequest<TPage, TItem> {
+  readonly initialUrl: string;
+  readonly token: string;
+  readonly what: string;
+  readonly extract: (page: TPage) => readonly TItem[];
+}
 
-/** where the app is installed, or the repositories it reads are chosen */
-export const installPage = (slug: string): string => `https://github.com/apps/${encodeURIComponent(slug)}/installations/new`;
+interface IRawInstallationPage {
+  readonly installations?: readonly { readonly id: number; readonly account?: { readonly login?: string } }[];
+}
 
-/** GitHub's page that asks the person to let the app know them, coming back to `callback` with a code */
-export const authorizePage = (clientId: string, callback: string, state: string): string => `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(callback)}&state=${encodeURIComponent(state)}`;
+interface IRawRepositoryPage {
+  readonly repositories?: readonly {
+    readonly full_name: string;
+    readonly private: boolean;
+    readonly default_branch: string;
+    readonly description: string | null;
+  }[];
+}
 
-/** where the person goes back to: a page of the cabinet, or of a project's site — anywhere else, the interview */
-export function backOf(asked: string | null | undefined, projectsDomain: string | null | undefined): string {
-  if (!asked) return '/start';
-  if (RETURN_RE.test(asked)) return asked;
-  if (!projectsDomain) return '/start';
-  try {
-    const url = new URL(asked);
-    const site = url.hostname.toLowerCase().endsWith(`.${projectsDomain.toLowerCase()}`) ? url.hostname.slice(0, -(projectsDomain.length + 1)) : '';
-    return url.protocol === 'https:' && /^[a-z0-9-]+$/.test(site) && !url.username && !url.password && !url.port && RETURN_RE.test(`${url.pathname}${url.search}`)
-      ? `${url.origin}${url.pathname}${url.search}`
-      : '/start';
-  } catch {
-    return '/start';
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
+function delayMs(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+/** Read-only GitHub App & OAuth REST client with pagination and optional transient-error retries. */
+export class GithubClient {
+  private readonly fetchImpl: typeof fetch;
+
+  private readonly maxRetries: number;
+
+  private readonly retryDelayMs: number;
+
+  private readonly maxPages: number;
+
+  private readonly now: () => Date;
+
+  constructor(options: IGithubClientOptions = {}) {
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.maxRetries = Math.max(0, options.maxRetries ?? 0);
+    this.retryDelayMs = Math.max(0, options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS);
+    this.maxPages = Math.max(1, options.maxPages ?? DEFAULT_MAX_PAGES);
+    this.now = options.now ?? (() => new Date());
+  }
+
+  /** Mints a read-only installation token, optionally narrowed to a single `owner/repo`. */
+  async createInstallationToken(options: IInstallationTokenOptions): Promise<string> {
+    const repoName = options.repository?.split('/')[1];
+    const jwt = await GithubAppAuth.signAppJwt(options.app, this.now());
+    const body = await this.requestJson<{ readonly token: string }>(
+      `${API_BASE}/app/installations/${options.installationId}/access_tokens`,
+      {
+        method: 'POST',
+        headers: this.apiHeaders(jwt),
+        body: JSON.stringify({
+          ...(repoName ? { repositories: [repoName] } : {}),
+          permissions: { contents: 'read', metadata: 'read' },
+        }),
+      },
+      'a token for the installation',
+    );
+    return body.token;
+  }
+
+  /** Exchanges an OAuth sign-in code for the user's access token. */
+  async exchangeUserToken(options: IUserTokenOptions): Promise<string> {
+    const body = await this.requestJson<{ readonly access_token?: string; readonly error_description?: string }>(
+      OAUTH_TOKEN_URL,
+      {
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': 'application/json', 'user-agent': 'mosetta' },
+        body: JSON.stringify({
+          client_id: options.clientId,
+          client_secret: options.clientSecret,
+          code: options.code,
+        }),
+      },
+      'the sign-in code',
+    );
+    if (!body.access_token) {
+      throw GithubError.oauthRefused(body.error_description ?? 'no token');
+    }
+    return body.access_token;
+  }
+
+  /** Lists the installations accessible to the user's token across paginated responses. */
+  listUserInstallations(token: string): Promise<IGithubInstallation[]> {
+    return this.fetchPaginated<IRawInstallationPage, IGithubInstallation>({
+      initialUrl: `${API_BASE}/user/installations?per_page=100`,
+      token,
+      what: 'the installations',
+      extract: (page) => (page.installations ?? []).map((item) => ({
+        id: item.id,
+        account: item.account?.login ?? '',
+      })),
+    });
+  }
+
+  /** Lists the repositories an installation grants the app access to across paginated responses. */
+  async listInstallationRepositories(app: IGithubApp, installationId: number): Promise<IRepository[]> {
+    const token = await this.createInstallationToken({ app, installationId });
+    return this.fetchPaginated<IRawRepositoryPage, IRepository>({
+      initialUrl: `${API_BASE}/installation/repositories?per_page=100`,
+      token,
+      what: 'the repositories',
+      extract: (page) => (page.repositories ?? []).map((repo) => ({
+        fullName: repo.full_name,
+        installationId,
+        private: repo.private,
+        defaultBranch: repo.default_branch,
+        description: repo.description,
+      })),
+    });
+  }
+
+  /** Lists a repository's source blob paths, excluding dependency and build directories. */
+  async getRepositoryTree(token: string, fullName: string): Promise<IRepositoryTree> {
+    GithubUrlParser.assertRepositoryName(fullName);
+    const headers = this.apiHeaders(token);
+    const repo = await this.requestJson<{ readonly default_branch: string }>(
+      `${API_BASE}/repos/${fullName}`,
+      { headers },
+      'the repository',
+    );
+    const tree = await this.requestJson<{
+      readonly tree?: readonly { readonly path: string; readonly type: string }[];
+      readonly truncated?: boolean;
+    }>(
+      `${API_BASE}/repos/${fullName}/git/trees/${encodeURIComponent(repo.default_branch)}?recursive=1`,
+      { headers },
+      'the repository\'s files',
+    );
+    const paths = (tree.tree ?? [])
+      .filter((entry) => entry.type === 'blob' && !IGNORED_TREE_PATH_RE.test(entry.path))
+      .map((entry) => entry.path);
+    return {
+      paths: paths.slice(0, TREE_MAX),
+      truncated: Boolean(tree.truncated) || paths.length > TREE_MAX,
+    };
+  }
+
+  /** Reads a single file from a repository as raw text, truncating very large files. */
+  async getRepositoryFile(options: IRepositoryFileOptions): Promise<string> {
+    GithubUrlParser.assertRepositoryName(options.fullName);
+    const encodedPath = options.path.split('/').map(encodeURIComponent).join('/');
+    const res = await this.requestWithRetry(
+      `${API_BASE}/repos/${options.fullName}/contents/${encodedPath}`,
+      { headers: this.apiHeaders(options.token, 'application/vnd.github.raw') },
+      options.path,
+    );
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw GithubError.apiRefused(options.path, res.status);
+    }
+    const text = await res.text();
+    return text.length > FILE_MAX
+      ? `${text.slice(0, FILE_MAX)}\n… (${text.length - FILE_MAX} more characters cut)`
+      : text;
+  }
+
+  private apiHeaders(token: string, accept?: string): Record<string, string> {
+    return {
+      ...DEFAULT_HEADERS,
+      ...(accept ? { accept } : {}),
+      authorization: `Bearer ${token}`,
+    };
+  }
+
+  private async fetchPaginated<TPage, TItem>(request: IPaginatedRequest<TPage, TItem>): Promise<TItem[]> {
+    const items: TItem[] = [];
+    let nextUrl: string | null = request.initialUrl;
+    for (let page = 0; nextUrl !== null && page < this.maxPages; page++) {
+      const res = await this.requestWithRetry(nextUrl, { headers: this.apiHeaders(request.token) }, request.what);
+      const body = await this.parseJsonResponse<TPage>(res, request.what);
+      items.push(...request.extract(body));
+      nextUrl = GithubUrlParser.nextPageUrl(res.headers.get('link'));
+    }
+    return items;
+  }
+
+  private async requestJson<T>(url: string, init: RequestInit, what: string): Promise<T> {
+    const res = await this.requestWithRetry(url, init, what);
+    return this.parseJsonResponse<T>(res, what);
+  }
+
+  private async parseJsonResponse<T>(res: Response, what: string): Promise<T> {
+    if (!res.ok) {
+      const snippet = (await res.text().catch(() => '')).slice(0, 200);
+      throw GithubError.apiRefused(what, res.status, snippet);
+    }
+    return res.json() as Promise<T>;
+  }
+
+  private async requestWithRetry(url: string, init: RequestInit, what: string): Promise<Response> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const res = await this.fetchImpl(url, init);
+        if (res.ok || !isRetryableStatus(res.status) || attempt >= this.maxRetries) {
+          return res;
+        }
+        await res.body?.cancel();
+      } catch (caught) {
+        const error = Errors.toError(caught);
+        if (attempt >= this.maxRetries) {
+          throw GithubError.networkFailed(what, error);
+        }
+      }
+      await delayMs(this.retryDelayMs * (2 ** attempt));
+    }
   }
 }
 
-export interface IGithubApp {
-  readonly appId: string;
-  /** the app's private key, PKCS#8 PEM */
-  readonly privateKey: string;
+/** @deprecated Use `new GithubClient({ fetchImpl }).createInstallationToken({ app, installationId, repository })` instead. */
+export function installationToken(...args: TInstallationTokenArgs): Promise<string> {
+  const [app, installationId, fetchImpl = fetch, repository] = args;
+  return new GithubClient({ fetchImpl }).createInstallationToken({ app, installationId, repository });
 }
 
-export class GithubError extends Error {}
-
-const base64url = (bytes: Uint8Array): string => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const text64 = (text: string): string => base64url(new TextEncoder().encode(text));
-
-/** the app's own word, for ten minutes: a JWT signed with its key (RS256) */
-export async function appJwt(app: IGithubApp, now: Date = new Date()): Promise<string> {
-  const pem = app.privateKey.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
-  let der: Uint8Array<ArrayBuffer>;
-  try {
-    der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
-  } catch {
-    throw new GithubError('the GitHub app\'s key is no PEM');
-  }
-  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
-  const at = Math.floor(now.getTime() / 1000);
-  const unsigned = `${text64(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))}.${text64(JSON.stringify({ iat: at - 60, exp: at + 9 * 60, iss: app.appId }))}`;
-  const signature = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned)));
-  return `${unsigned}.${base64url(signature)}`;
+/** @deprecated Use `new GithubClient({ fetchImpl }).exchangeUserToken({ clientId, clientSecret, code })` instead. */
+export function userToken(...args: TUserTokenArgs): Promise<string> {
+  const [clientId, clientSecret, code, fetchImpl = fetch] = args;
+  return new GithubClient({ fetchImpl }).exchangeUserToken({ clientId, clientSecret, code });
 }
 
-async function asked<T>(res: Response, what: string): Promise<T> {
-  if (!res.ok) {
-    const said = (await res.text().catch(() => '')).slice(0, 200);
-    throw new GithubError(`GitHub refused ${what}: ${res.status}${said ? ` ${said}` : ''}`);
-  }
-  return res.json() as Promise<T>;
+/** @deprecated Use `new GithubClient({ fetchImpl }).listUserInstallations(token)` instead. */
+export function userInstallations(token: string, fetchImpl: typeof fetch = fetch): Promise<IGithubInstallation[]> {
+  return new GithubClient({ fetchImpl }).listUserInstallations(token);
 }
 
-/**
- * A read-only token for one installation, for an hour — narrowed to one of its repositories when
- * named (`owner/repo`): a repository linked to a project is read by any of its editors, and that
- * must open nothing else the installation holds.
- */
-export async function installationToken(app: IGithubApp, installationId: number, fetchImpl: typeof fetch = fetch, repository?: string): Promise<string> {
-  const name = repository?.split('/')[1];
-  const res = await fetchImpl(`${API}/app/installations/${installationId}/access_tokens`, {
-    method: 'POST',
-    headers: { ...HEADERS, authorization: `Bearer ${await appJwt(app)}` },
-    body: JSON.stringify({ ...(name ? { repositories: [name] } : {}), permissions: { contents: 'read', metadata: 'read' } }),
-  });
-  return (await asked<{ token: string }>(res, 'a token for the installation')).token;
+/** @deprecated Use `new GithubClient({ fetchImpl }).listInstallationRepositories(app, installationId)` instead. */
+export function installationRepositories(
+  app: IGithubApp,
+  installationId: number,
+  fetchImpl: typeof fetch = fetch,
+): Promise<IRepository[]> {
+  return new GithubClient({ fetchImpl }).listInstallationRepositories(app, installationId);
 }
 
-/** the person's own token for the code GitHub sent back with them */
-export async function userToken(clientId: string, clientSecret: string, code: string, fetchImpl: typeof fetch = fetch): Promise<string> {
-  const res = await fetchImpl('https://github.com/login/oauth/access_token', {
-    method: 'POST',
-    headers: { accept: 'application/json', 'content-type': 'application/json', 'user-agent': 'mosetta' },
-    body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code }),
-  });
-  const body = await asked<{ access_token?: string; error_description?: string }>(res, 'the sign-in code');
-  if (!body.access_token) throw new GithubError(`GitHub refused the sign-in code: ${body.error_description ?? 'no token'}`);
-  return body.access_token;
+/** @deprecated Use `new GithubClient({ fetchImpl }).getRepositoryTree(token, fullName)` instead. */
+export function repositoryTree(
+  token: string,
+  fullName: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<IRepositoryTree> {
+  return new GithubClient({ fetchImpl }).getRepositoryTree(token, fullName);
 }
 
-/** the installations of the app the person may use, with the accounts they are on */
-export async function userInstallations(token: string, fetchImpl: typeof fetch = fetch): Promise<{ id: number; account: string }[]> {
-  const res = await fetchImpl(`${API}/user/installations?per_page=100`, { headers: { ...HEADERS, authorization: `Bearer ${token}` } });
-  const body = await asked<{ installations?: { id: number; account?: { login?: string } }[] }>(res, 'the installations');
-  return (body.installations ?? []).map((i) => ({ id: i.id, account: i.account?.login ?? '' }));
-}
-
-export interface IRepository {
-  readonly fullName: string;
-  readonly installationId: number;
-  readonly private: boolean;
-  readonly defaultBranch: string;
-  readonly description: string | null;
-}
-
-/** the repositories an installation lets the app read */
-export async function installationRepositories(app: IGithubApp, installationId: number, fetchImpl: typeof fetch = fetch): Promise<IRepository[]> {
-  const token = await installationToken(app, installationId, fetchImpl);
-  const res = await fetchImpl(`${API}/installation/repositories?per_page=100`, { headers: { ...HEADERS, authorization: `Bearer ${token}` } });
-  const body = await asked<{ repositories?: { full_name: string; private: boolean; default_branch: string; description: string | null }[] }>(res, 'the repositories');
-  return (body.repositories ?? []).map((r) => ({ fullName: r.full_name, installationId, private: r.private, defaultBranch: r.default_branch, description: r.description }));
-}
-
-const REPO_RE = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
-
-/** a repository's files, by path — what is worth reading of it first: no dependencies, no builds */
-export async function repositoryTree(token: string, fullName: string, fetchImpl: typeof fetch = fetch): Promise<{ paths: string[]; truncated: boolean }> {
-  if (!REPO_RE.test(fullName)) throw new GithubError('not a repository name');
-  const repo = await asked<{ default_branch: string }>(await fetchImpl(`${API}/repos/${fullName}`, { headers: { ...HEADERS, authorization: `Bearer ${token}` } }), 'the repository');
-  const tree = await asked<{ tree?: { path: string; type: string }[]; truncated?: boolean }>(
-    await fetchImpl(`${API}/repos/${fullName}/git/trees/${encodeURIComponent(repo.default_branch)}?recursive=1`, { headers: { ...HEADERS, authorization: `Bearer ${token}` } }),
-    'the repository\'s files',
-  );
-  const paths = (tree.tree ?? []).filter((e) => e.type === 'blob' && !/(^|\/)(node_modules|\.next|dist|build|out|coverage|\.git)\//.test(e.path)).map((e) => e.path);
-  return { paths: paths.slice(0, TREE_MAX), truncated: Boolean(tree.truncated) || paths.length > TREE_MAX };
-}
-
-/** one file of a repository, as text */
-export async function repositoryFile(token: string, fullName: string, path: string, fetchImpl: typeof fetch = fetch): Promise<string> {
-  if (!REPO_RE.test(fullName)) throw new GithubError('not a repository name');
-  const res = await fetchImpl(`${API}/repos/${fullName}/contents/${path.split('/').map(encodeURIComponent).join('/')}`, {
-    headers: { ...HEADERS, accept: 'application/vnd.github.raw', authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) throw new GithubError(`GitHub refused ${path}: ${res.status}`);
-  const text = await res.text();
-  return text.length > FILE_MAX ? `${text.slice(0, FILE_MAX)}\n… (${text.length - FILE_MAX} more characters cut)` : text;
+/** @deprecated Use `new GithubClient({ fetchImpl }).getRepositoryFile({ token, fullName, path })` instead. */
+export function repositoryFile(...args: TRepositoryFileArgs): Promise<string> {
+  const [token, fullName, path, fetchImpl = fetch] = args;
+  return new GithubClient({ fetchImpl }).getRepositoryFile({ token, fullName, path });
 }

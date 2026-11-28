@@ -29,5 +29,12 @@
   },
   "publishConfig": {
     "access": "public"
-  }
+  },
+  "files": [
+    "tiles",
+    "assets",
+    "mosetta.json",
+    "README.md",
+    "docs.md"
+  ]
 }

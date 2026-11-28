@@ -47,3 +47,13 @@ export interface IDatabaseRpc {
   /** Applies unapplied migrations in order, recording each migration atomically. */
   migrate(migrations: readonly IMigration[]): Promise<string[]>;
 }
+
+/** Shared immutable empty query result for no-op scripts. */
+export const EMPTY_DATABASE_QUERY: IDatabaseQuery = Object.freeze({
+  columns: Object.freeze([]),
+  rows: Object.freeze([]),
+  changes: 0,
+  lastRowId: 0,
+  rowsRead: 0,
+  rowsWritten: 0,
+});

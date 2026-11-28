@@ -15,15 +15,25 @@ const COUNTRY_OF: Readonly<Record<string, string>> = {
   tg: 'TJ', th: 'TH', tk: 'TM', tl: 'PH', tr: 'TR', uk: 'UA', ur: 'PK', uz: 'UZ', vi: 'VN', zh: 'CN',
 };
 
-/** a region's flag, from its two letters (regional indicator symbols) */
-const flagOfRegion = (region: string): string => String.fromCodePoint(...[...region.toUpperCase()].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
+/**
+ * Resolves a BCP-47 language tag into an emoji flag hint for the editor UI.
+ */
+export class LanguageFlags {
+  static of(lang: string | null | undefined): string {
+    if (typeof lang !== 'string' || !lang.trim()) return '🌐';
+    const [base, ...rest] = lang.toLowerCase().split(/[-_]/);
+    const region = rest.find((part) => /^[a-z]{2}$/.test(part));
+    if (region) return LanguageFlags.fromRegion(region);
+    const country = COUNTRY_OF[base];
+    return country ? LanguageFlags.fromRegion(country) : '🌐';
+  }
 
-/** the flag shown with a language code — a globe for one the table does not know */
+  private static fromRegion(region: string): string {
+    return String.fromCodePoint(...[...region.toUpperCase()].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
+  }
+}
+
+/** @deprecated Use `LanguageFlags.of(lang)` instead. */
 export function flagOf(lang: string | null | undefined): string {
-  if (typeof lang !== 'string' || !lang.trim()) return '🌐';
-  const [base, ...rest] = lang.toLowerCase().split(/[-_]/);
-  const region = rest.find((part) => /^[a-z]{2}$/.test(part));
-  if (region) return flagOfRegion(region);
-  const country = COUNTRY_OF[base];
-  return country ? flagOfRegion(country) : '🌐';
+  return LanguageFlags.of(lang);
 }

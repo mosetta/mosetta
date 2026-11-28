@@ -1,6 +1,14 @@
-import { createTelemetryHandle } from './requestTrace';
-import { extractErrorInfo, normalizeEvent } from './sanitize';
-import type { IClientTelemetryConfig, ITelemetry, ITelemetryContext, ITelemetryEvent, ITelemetryEventInput } from './types';
+import { Errors } from '@mosetta/core';
+import { TelemetryHandle } from './requestTrace';
+import { TelemetrySanitizer } from './sanitize';
+import type {
+  IClientTelemetryConfig,
+  ITelemetry,
+  ITelemetryContext,
+  ITelemetryEvent,
+  ITelemetryEventInput,
+  ITelemetryTileContext,
+} from './types';
 
 interface IBrowserLikeWindow {
   location?: { readonly host?: string; readonly pathname?: string };
@@ -40,12 +48,41 @@ const DEFAULT_ERROR_FLUSH_MS = 500;
 const DEFAULT_MAX_BATCH = 40;
 const DEFAULT_MAX_BUFFER = 200;
 
+function resolveBeacon(options: IClientTelemetryOptions): ((url: string, body: string) => boolean) | null {
+  if (options.sendBeacon) return options.sendBeacon;
+  const nav = (globalThis as { navigator?: IBrowserLikeNavigator }).navigator;
+  if (nav && typeof nav.sendBeacon === 'function') {
+    return (url: string, body: string) => nav.sendBeacon!(url, body);
+  }
+  return null;
+}
+
+function resolveFetch(options: IClientTelemetryOptions): typeof fetch | null {
+  if (options.fetchImpl) return options.fetchImpl;
+  return typeof fetch === 'function' ? fetch.bind(globalThis) : null;
+}
+
+function buildClientContext(config: IClientTelemetryConfig): ITelemetryContext {
+  const win = (globalThis as { window?: IBrowserLikeWindow }).window;
+  return {
+    projectId: config.projectId ?? '',
+    traceId: config.traceId,
+    route: config.route ?? '',
+    pageId: config.pageId ?? '',
+    host: config.host ?? win?.location?.host ?? '',
+    path: config.path ?? win?.location?.pathname ?? '',
+    stage: 'client',
+  };
+}
+
 /**
  * Browser-side telemetry batcher bound to the page's distributed traceId and HMAC ingest token.
  * Buffers events in memory and ships them via sendBeacon / keepalive fetch with zero worker load.
  */
 export class ClientTelemetry {
   readonly config: IClientTelemetryConfig;
+
+  readonly handle: ITelemetry;
 
   private readonly flushIntervalMs: number;
 
@@ -69,37 +106,20 @@ export class ClientTelemetry {
 
   private detachListeners: (() => void) | null = null;
 
-  readonly handle: ITelemetry;
-
   constructor(config: IClientTelemetryConfig, options: IClientTelemetryOptions = {}) {
     this.config = config;
     this.flushIntervalMs = options.flushIntervalMs ?? DEFAULT_FLUSH_MS;
     this.errorFlushMs = options.errorFlushMs ?? DEFAULT_ERROR_FLUSH_MS;
     this.maxBatchSize = options.maxBatchSize ?? DEFAULT_MAX_BATCH;
     this.maxBufferSize = options.maxBufferSize ?? DEFAULT_MAX_BUFFER;
-    this.fetchImpl = options.fetchImpl ?? (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
-    const nav = (globalThis as { navigator?: IBrowserLikeNavigator }).navigator;
-    this.beaconImpl = options.sendBeacon
-      ?? (nav && typeof nav.sendBeacon === 'function'
-        ? (url: string, body: string) => nav.sendBeacon!(url, body)
-        : null);
+    this.fetchImpl = resolveFetch(options);
+    this.beaconImpl = resolveBeacon(options);
 
-    const win = (globalThis as { window?: IBrowserLikeWindow }).window;
-    const baseContext: ITelemetryContext = {
-      projectId: config.projectId ?? '',
-      traceId: config.traceId,
-      route: config.route ?? '',
-      pageId: config.pageId ?? '',
-      host: config.host ?? win?.location?.host ?? '',
-      path: config.path ?? win?.location?.pathname ?? '',
-      stage: 'client',
-    };
-
-    this.handle = createTelemetryHandle(
+    this.handle = new TelemetryHandle(
       (event) => {
         this.enqueue(event);
       },
-      baseContext,
+      buildClientContext(config),
       () => this.flush(),
     );
 
@@ -111,17 +131,19 @@ export class ClientTelemetry {
     return this.queue.length;
   }
 
+  private isDuplicateError(event: ITelemetryEvent): boolean {
+    if (event.kind !== 'error' || !event.errorFingerprint) return false;
+    const now = Date.now();
+    const prev = this.recentErrorAt.get(event.errorFingerprint) ?? 0;
+    if (now - prev < 2000) return true;
+    this.recentErrorAt.set(event.errorFingerprint, now);
+    if (this.recentErrorAt.size > 64) this.recentErrorAt.clear();
+    return false;
+  }
+
   /** Push a normalized event directly into the browser buffer. */
   enqueue(event: ITelemetryEvent): void {
-    if (this.disposed) return;
-    // Deduplicate rapid bursts of the same client error within 2 seconds.
-    if (event.kind === 'error' && event.errorFingerprint) {
-      const now = Date.now();
-      const prev = this.recentErrorAt.get(event.errorFingerprint) ?? 0;
-      if (now - prev < 2000) return;
-      this.recentErrorAt.set(event.errorFingerprint, now);
-      if (this.recentErrorAt.size > 64) this.recentErrorAt.clear();
-    }
+    if (this.disposed || this.isDuplicateError(event)) return;
     if (this.queue.length >= this.maxBufferSize) this.queue.shift();
     this.queue.push(event);
     if (this.queue.length >= this.maxBatchSize) {
@@ -134,21 +156,12 @@ export class ClientTelemetry {
 
   /** Record a raw event input with client defaults. */
   record(input: ITelemetryEventInput): void {
-    const win = (globalThis as { window?: IBrowserLikeWindow }).window;
-    const ev = normalizeEvent(input, {
-      projectId: this.config.projectId ?? '',
-      traceId: this.config.traceId,
-      route: this.config.route ?? '',
-      pageId: this.config.pageId ?? '',
-      host: this.config.host ?? win?.location?.host ?? '',
-      path: this.config.path ?? win?.location?.pathname ?? '',
-      stage: 'client',
-    });
+    const ev = TelemetrySanitizer.normalizeEvent(input, buildClientContext(this.config));
     if (ev) this.enqueue(ev);
   }
 
   /** Create a child handle scoped to a specific tile/node on the page. */
-  forTile(tile: { readonly brand?: string; readonly name?: string; readonly version?: string; readonly side?: string; readonly nodeId?: string }): ITelemetry {
+  forTile(tile: ITelemetryTileContext): ITelemetry {
     return this.handle.child({ stage: 'client', tile });
   }
 
@@ -163,6 +176,16 @@ export class ClientTelemetry {
     }, delayMs);
   }
 
+  private tryBeacon(payload: string): boolean {
+    if (!this.beaconImpl) return false;
+    try {
+      return this.beaconImpl(this.config.ingestUrl, payload);
+    } catch {
+      // fallback: beacon delivery failed; caller may fall through to keepalive fetch or drop safely
+      return false;
+    }
+  }
+
   /** Flush pending events immediately. Uses sendBeacon on unload, keepalive fetch otherwise. */
   async flush(preferBeacon = false): Promise<void> {
     if (this.flushTimer !== null) {
@@ -173,13 +196,7 @@ export class ClientTelemetry {
     const batch = this.queue.splice(0, this.maxBatchSize);
     const payload = JSON.stringify({ token: this.config.ingestToken, events: batch });
 
-    if (preferBeacon && this.beaconImpl) {
-      try {
-        if (this.beaconImpl(this.config.ingestUrl, payload)) return;
-      } catch {
-        // Fall through to keepalive fetch
-      }
-    }
+    if (preferBeacon && this.tryBeacon(payload)) return;
 
     if (this.fetchImpl) {
       try {
@@ -192,15 +209,27 @@ export class ClientTelemetry {
         });
         return;
       } catch {
-        // Drop silently: telemetry must never break the host site
-      }
-    } else if (this.beaconImpl) {
-      try {
-        this.beaconImpl(this.config.ingestUrl, payload);
-      } catch {
-        // Drop silently
+        // safe: drop silently so telemetry transport failures never disrupt the host site
+        return;
       }
     }
+    this.tryBeacon(payload);
+  }
+
+  private handleWindowError(raw: unknown): void {
+    const ev = raw as { error?: unknown; message?: string; filename?: string; lineno?: number; colno?: number } | null;
+    const err = ev?.error ?? (ev?.message ? Errors.toError(ev.message) : 'window error');
+    const attrs: Record<string, unknown> = {};
+    if (ev?.filename) attrs.filename = ev.filename;
+    if (typeof ev?.lineno === 'number') attrs.lineno = ev.lineno;
+    if (typeof ev?.colno === 'number') attrs.colno = ev.colno;
+    this.handle.error(err, attrs, 'client.error');
+  }
+
+  private handleUnhandledRejection(raw: unknown): void {
+    const ev = raw as { reason?: unknown } | null;
+    const info = TelemetrySanitizer.extractErrorInfo(ev?.reason ?? 'unhandled rejection');
+    this.handle.error(ev?.reason ?? info.message, { unhandledRejection: true }, 'client.error');
   }
 
   private attachGlobalListeners(): void {
@@ -208,26 +237,11 @@ export class ClientTelemetry {
     const doc = (globalThis as { document?: IBrowserLikeDocument }).document;
     if (!win?.addEventListener) return;
 
-    const onError = (raw: unknown): void => {
-      const ev = raw as { error?: unknown; message?: string; filename?: string; lineno?: number; colno?: number } | null;
-      const err = ev?.error ?? (ev?.message ? new Error(ev.message) : 'window error');
-      this.handle.error(err, {
-        ...(ev?.filename ? { filename: ev.filename } : {}),
-        ...(typeof ev?.lineno === 'number' ? { lineno: ev.lineno } : {}),
-        ...(typeof ev?.colno === 'number' ? { colno: ev.colno } : {}),
-      }, 'client.error');
-    };
-
-    const onRejection = (raw: unknown): void => {
-      const ev = raw as { reason?: unknown } | null;
-      const info = extractErrorInfo(ev?.reason ?? 'unhandled rejection');
-      this.handle.error(ev?.reason ?? info.message, { unhandledRejection: true }, 'client.error');
-    };
-
+    const onError = (raw: unknown): void => this.handleWindowError(raw);
+    const onRejection = (raw: unknown): void => this.handleUnhandledRejection(raw);
     const onPageHide = (): void => {
       void this.flush(true);
     };
-
     const onVisibility = (): void => {
       if (doc?.visibilityState === 'hidden') void this.flush(true);
     };

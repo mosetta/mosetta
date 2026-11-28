@@ -1,23 +1,54 @@
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
+import { Errors } from '@mosetta/core';
 import type { LanguageModel } from 'ai';
-import { providerOf } from './models';
+import { ModelConfigError } from '../errors';
+import { ModelCatalog } from './models';
 import type { IModelKeys } from './models';
 
-// what of the SDK the platform uses, named — so a bundle keeps these and leaves the rest of it out
+// Named AI SDK surface used by the platform so bundles tree-shake the rest.
 export { generateText, jsonSchema, streamText, tool } from 'ai';
 
-// The AI SDK's providers, by the model's name (models.ts) — imported only by the code that asks a
-// model, and that only when it does (import()): starting them up is the SDK's cost, not every page's.
+export interface ILanguageModelRequest {
+  readonly keys: IModelKeys;
+  readonly model: string;
+  readonly fetchImpl?: typeof fetch;
+}
 
-/** the model, ready to be asked — refused when the platform holds no key for its provider */
-export function languageModelOf(keys: IModelKeys, model: string, fetchImpl?: typeof fetch): LanguageModel {
-  const provider = providerOf(model);
-  const apiKey = keys[provider];
-  if (!apiKey) throw new Error(`the platform holds no ${provider} key for ${model}`);
-  const transport = fetchImpl ? { fetch: fetchImpl } : {};
-  if (provider === 'anthropic') return createAnthropic({ apiKey, ...transport })(model);
-  if (provider === 'openai') return createOpenAI({ apiKey, ...transport }).responses(model);
-  return createOpenRouter({ apiKey, compatibility: 'strict', headers: { 'x-title': 'mosetta workbench' }, ...transport })(model, { usage: { include: true } });
+/** Lazily constructs AI SDK `LanguageModel` instances routed by model name. */
+export class ModelClientFactory {
+  static create(request: ILanguageModelRequest): LanguageModel {
+    const provider = ModelCatalog.providerOf(request.model);
+    const apiKey = request.keys[provider]?.trim();
+    if (!apiKey) {
+      throw ModelConfigError.missingApiKey(provider, request.model);
+    }
+
+    const transport = request.fetchImpl ? { fetch: request.fetchImpl } : {};
+    switch (provider) {
+      case 'anthropic':
+        return createAnthropic({ apiKey, ...transport })(request.model);
+      case 'openai':
+        return createOpenAI({ apiKey, ...transport }).responses(request.model);
+      case 'openrouter':
+        return createOpenRouter({
+          apiKey,
+          compatibility: 'strict',
+          headers: { 'x-title': 'mosetta workbench' },
+          ...transport,
+        })(request.model, { usage: { include: true } });
+      default:
+        return Errors.assertNever(provider, 'ModelClientFactory.create');
+    }
+  }
+}
+
+/** @deprecated Use `ModelClientFactory.create` instead. */
+export function languageModelOf(
+  keys: IModelKeys,
+  model: string,
+  fetchImpl?: typeof fetch,
+): LanguageModel {
+  return ModelClientFactory.create({ keys, model, fetchImpl });
 }

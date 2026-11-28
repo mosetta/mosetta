@@ -1,0 +1,373 @@
+import { createHash } from 'node:crypto';
+import {
+  MEDIA_COMPLETE_PATH,
+  MEDIA_PUBLISH_PATH,
+  MEDIA_SHARE_PATH,
+  MEDIA_UPLOAD_PATH,
+} from '@mosetta/content/media';
+import type { IMediaPublished, IMediaSaved, IMediaUploadTicket } from '@mosetta/content/media';
+import { ProjectPermissionCatalogues } from '@mosetta/host-platform/permissions';
+import {
+  AccessKeyRepository,
+  AccessPassPolicy,
+  AccessPassVerifier,
+  IdentityError,
+  IdentitySessionManager,
+} from '@mosetta/identity';
+import {
+  MEDIA_BINDING_COLUMNS,
+  SqlIdentitySessions,
+  SqlProjectResourceCatalogues,
+  SqlRegistry,
+  SqlResourceOwnership,
+  mediaBindingValues,
+  mediaStorageFingerprint,
+} from '@mosetta/tenancy';
+import { describe, expect, it } from 'vitest';
+import { d1Like, migrated } from '../../unit-tests/tenancy/sqlite';
+import {
+  MEDIA_BRIDGE_PATH,
+  MediaConfigError,
+  MediaIntegrityError,
+  MediaPreviewGrants,
+  MediaPublicationGuard,
+  PortableMediaRuntime,
+  assertPublishedMedia,
+  hostMediaAvailable,
+  hostMediaPath,
+  portableRootMediaAvailable,
+  portableRootMediaController,
+} from '../src/media';
+import type { IMediaStorageBackend, IMediaStorageBinding, IMediaStoredBytes } from '../src/media';
+
+interface IInMemoryMediaStore {
+  readonly staged: Map<string, { readonly bytes: Uint8Array; readonly type: string; readonly version: string }>;
+  readonly saved: Map<string, { readonly bytes: Uint8Array; readonly type: string; readonly version: string }>;
+  readonly published: Map<string, { readonly bytes: Uint8Array; readonly type: string; readonly version: string }>;
+  readonly backend: IMediaStorageBackend;
+  setPreviewDoc(doc: unknown): void;
+}
+
+function createInMemoryMediaBackend(): IInMemoryMediaStore {
+  const staged = new Map<string, { readonly bytes: Uint8Array; readonly type: string; readonly version: string }>();
+  const saved = new Map<string, { readonly bytes: Uint8Array; readonly type: string; readonly version: string }>();
+  const published = new Map<string, { readonly bytes: Uint8Array; readonly type: string; readonly version: string }>();
+  let previewDoc: unknown = {};
+  let versionSeq = 0;
+
+  const describeBytes = (entry: { readonly bytes: Uint8Array; readonly type: string; readonly version: string }): IMediaStoredBytes => ({
+    version: entry.version,
+    sha256: createHash('sha256').update(entry.bytes).digest('hex'),
+    size: entry.bytes.byteLength,
+    type: entry.type,
+  });
+
+  const backend: IMediaStorageBackend = {
+    open: (source, _providers, storedBinding) => {
+      const storage: IMediaStorageBinding = {
+        bindingId: storedBinding.bindingId,
+        physicalFingerprint: storedBinding.physicalFingerprint,
+        projectId: source.project.id,
+        sourceKey: source.sourceKey!,
+        sourceGeneration: source.sourceGeneration,
+        issue: (ticket, checkpoint) => {
+          checkpoint();
+          return Promise.resolve({
+            method: 'PUT',
+            url: `https://memory.invalid/upload/${ticket.stagingKey}`,
+            headers: { 'content-type': ticket.type, 'if-none-match': '*', 'cache-control': 'private, no-store' },
+          });
+        },
+        inspectStage: async (ticket, checkpoint) => {
+          await checkpoint();
+          const entry = staged.get(ticket.stagingKey);
+          if (!entry) throw new MediaIntegrityError('Staged object missing');
+          return describeBytes(entry);
+        },
+        save: async (plan, checkpoint) => {
+          await checkpoint();
+          const entry = staged.get(plan.ticket.stagingKey);
+          if (!entry) throw new MediaIntegrityError('Staged object missing during save');
+          const next = { bytes: entry.bytes, type: entry.type, version: `saved-v${++versionSeq}` };
+          saved.set(plan.savedKey, next);
+          return describeBytes(next);
+        },
+        inspectSaved: async (asset, checkpoint) => {
+          await checkpoint();
+          const entry = saved.get(asset.savedKey);
+          if (!entry) throw new MediaIntegrityError('Saved object missing');
+          return describeBytes(entry);
+        },
+        publish: async (plan, checkpoint) => {
+          await checkpoint();
+          const entry = saved.get(plan.asset.savedKey);
+          if (!entry) throw new MediaIntegrityError('Saved object missing during publish');
+          const next = { bytes: entry.bytes, type: entry.type, version: `pub-v${++versionSeq}` };
+          published.set(plan.asset.finalKey, next);
+          return describeBytes(next);
+        },
+        read: async (asset, options, lease) => {
+          await lease.confirm();
+          lease.checkpoint();
+          const entry = saved.get(asset.savedKey);
+          if (!entry) return new Response(null, { status: 404 });
+          return new Response(options.head ? null : entry.bytes, {
+            status: 200,
+            headers: { 'content-type': entry.type, 'content-length': String(entry.bytes.byteLength) },
+          });
+        },
+        publicUrl: (key) => `https://cdn.invalid/p/${key}`,
+      };
+      return Promise.resolve({ storage, readPreview: () => Promise.resolve(previewDoc) });
+    },
+    available: () => Promise.resolve(true),
+  };
+
+  return {
+    staged,
+    saved,
+    published,
+    backend,
+    setPreviewDoc: (doc) => {
+      previewDoc = doc;
+    },
+  };
+}
+
+async function setupPortableFixture() {
+  const raw = migrated();
+  const db = d1Like(raw);
+  const registry = new SqlRegistry(db);
+  const owner = await registry.signIn({ issuer: 'https://oidc.example', subject: 'sub-media', login: 'media-owner' });
+  await registry.setProjectLimit(owner, 5);
+  const created = await registry.create({ subdomain: 'gallery', owner });
+  if (!created.ok) throw new Error('expected project');
+  const projectId = created.project.id;
+  await registry.setStatus(projectId, 'active');
+  raw.prepare('UPDATE projects SET ready = 1 WHERE id = ?').run(projectId);
+
+  const catalogues = new SqlProjectResourceCatalogues(db);
+  const sourceKey = 'a'.repeat(64);
+  const initial = await catalogues.source(projectId);
+  await catalogues.bindSource(projectId, initial.sourceGeneration, sourceKey);
+  const boundSource = await catalogues.source(projectId);
+
+  const physical = {
+    projectId,
+    profileId: 'portable-memory',
+    endpoint: 'https://memory.invalid/',
+    privateBucket: 'priv',
+    privatePrefix: 'p/',
+    publicBucket: 'pub',
+    publicPrefix: 'p/',
+    publicBase: 'https://cdn.invalid/p/',
+  };
+  const binding = { ...physical, bindingId: crypto.randomUUID(), physicalFingerprint: await mediaStorageFingerprint(physical) };
+  raw.prepare(`INSERT INTO project_media_storage_bindings(${MEDIA_BINDING_COLUMNS},created_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,0)`)
+    .run(...mediaBindingValues(binding));
+
+  const generated = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const exported = await crypto.subtle.exportKey('jwk', generated.privateKey);
+  const privateKey = { ...exported, alg: 'ES256', kid: 'media-k1' };
+  const keys = new AccessKeyRepository({ keys: [privateKey] }, 'media-k1');
+  const policy = new AccessPassPolicy({ issuer: 'https://auth.example', audience: 'mosetta:media' });
+  const sessions = new SqlIdentitySessions(db);
+  const manager = new IdentitySessionManager(policy, keys, sessions);
+  const tokens = await manager.open({ personId: owner.id, kind: 'session', label: 'Browser' });
+  const verifier = new AccessPassVerifier(policy, new AccessKeyRepository(keys.jwks()));
+
+  const memory = createInMemoryMediaBackend();
+  const providers = () => [
+    { name: 'pub', source: 'host', store: 'public-code' as const, intent: 'read' as const, connector: { transport: 'web' as const, url: 'https://cdn.invalid/' } },
+  ];
+  const permissions = new ProjectPermissionCatalogues(() => Promise.resolve(Response.json([])), Date.now, 0);
+
+  return {
+    raw,
+    db,
+    projectId,
+    sourceKey,
+    sourceGeneration: boundSource.sourceGeneration,
+    tokens,
+    verifier,
+    memory,
+    providers,
+    permissions,
+  };
+}
+
+describe('@mosetta/media portable package (zero Cloudflare / zero R2)', () => {
+  it('runs the full issue -> complete -> private read -> preview share -> publish -> guard lifecycle over plain in-memory storage', async () => {
+    const f = await setupPortableFixture();
+
+    expect(await portableRootMediaAvailable(f.projectId, { database: f.db, backend: f.memory.backend, providers: f.providers })).toBe(true);
+    expect(await PortableMediaRuntime.isAvailable('missing-project', { database: f.db, backend: f.memory.backend, providers: f.providers })).toBe(false);
+    expect(hostMediaPath('/__mosetta__/media/upload')).toBe(true);
+    expect(hostMediaPath('/__mosetta__/other')).toBe(false);
+
+    const controller = portableRootMediaController(f.projectId, {
+      database: f.db,
+      backend: f.memory.backend,
+      permissions: f.permissions,
+      providers: f.providers,
+      previewKey: 'portable-preview-key',
+      verifier: () => ({ ttlMs: 0, verifier: f.verifier }),
+    });
+
+    const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+
+    // 1. Issue upload ticket
+    const uploadRes = await controller.fetch(new Request(`https://site.invalid${MEDIA_UPLOAD_PATH}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${f.tokens.accessToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ scopeId: 'common', name: 'logo.png', type: 'image/png', size: bytes.length, sha256 }),
+    }));
+    expect(uploadRes.status).toBe(200);
+    const issued = await uploadRes.json() as IMediaUploadTicket;
+    expect(issued.ticket).toMatch(/^[a-f0-9]{64}$/);
+    expect(issued.upload.url).toContain('https://memory.invalid/upload/');
+    const stagingKey = issued.upload.url.slice('https://memory.invalid/upload/'.length);
+
+    // Reject bad upload input
+    const badUploadRes = await controller.fetch(new Request(`https://site.invalid${MEDIA_UPLOAD_PATH}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${f.tokens.accessToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ scopeId: 'common', name: 'logo.png', type: 'image/png', size: bytes.length, sha256, extra: true }),
+    }));
+    expect(badUploadRes.status).toBe(400);
+
+    // 2. Stage bytes & complete upload (including idempotent retry)
+    f.memory.staged.set(stagingKey, { bytes, type: 'image/png', version: 'stage-v1' });
+    const completeRes = await controller.fetch(new Request(`https://site.invalid${MEDIA_COMPLETE_PATH}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${f.tokens.accessToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ ticket: issued.ticket }),
+    }));
+    expect(completeRes.status).toBe(200);
+    const saved = await completeRes.json() as IMediaSaved;
+    expect(saved.size).toBe(bytes.length);
+
+    const retryCompleteRes = await controller.fetch(new Request(`https://site.invalid${MEDIA_COMPLETE_PATH}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${f.tokens.accessToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ ticket: issued.ticket }),
+    }));
+    expect(retryCompleteRes.status).toBe(200);
+    expect(await retryCompleteRes.json()).toEqual(saved);
+
+    // 3. Private asset fails MediaPublicationGuard before publish and requires auth or grant to read
+    const guard = new MediaPublicationGuard(f.db);
+    await expect(guard.assertPublished(f.projectId, { hero: saved.reference })).rejects.toBeInstanceOf(IdentityError);
+    await expect(assertPublishedMedia(f.db, f.projectId, { id: 'root', children: [] })).resolves.toBeUndefined();
+
+    const unauthRead = await controller.fetch(new Request(`https://site.invalid${saved.reference}`));
+    expect(unauthRead.status).toBe(401);
+
+    const authedRead = await controller.fetch(new Request(`https://site.invalid${saved.reference}`, {
+      headers: { authorization: `Bearer ${f.tokens.accessToken}` },
+    }));
+    expect(authedRead.status).toBe(200);
+    expect(new Uint8Array(await authedRead.arrayBuffer())).toEqual(bytes);
+
+    // 4. Share preview lease and read via mediaGrant without bearer token
+    await new SqlResourceOwnership(f.db).seed([{
+      projectId: f.projectId,
+      resourceId: crypto.randomUUID(),
+      incarnation: crypto.randomUUID(),
+      accessVersion: 1,
+      scopeId: 'common',
+      kind: 'pages',
+      lookupKey: 'pages/home',
+    }]);
+    f.memory.setPreviewDoc({ hero: saved.reference });
+    const shareRes = await controller.fetch(new Request(`https://site.invalid${MEDIA_SHARE_PATH}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${f.tokens.accessToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ previewToken: 'home.d-000001', expiresAtMs: Date.now() + 60_000 }),
+    }));
+    expect(shareRes.status).toBe(200);
+    const { grant } = await shareRes.json() as { grant: string };
+    expect(grant).toBeTruthy();
+
+    const grantRead = await controller.fetch(new Request(`https://site.invalid${saved.reference}?mediaGrant=${encodeURIComponent(grant)}`));
+    expect(grantRead.status).toBe(200);
+    expect(new Uint8Array(await grantRead.arrayBuffer())).toEqual(bytes);
+
+    // 5. Publish asset -> passes MediaPublicationGuard and redirects unauthenticated reads with 302
+    const publishRes = await controller.fetch(new Request(`https://site.invalid${MEDIA_PUBLISH_PATH}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${f.tokens.accessToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ resourceId: saved.resourceId, incarnation: saved.incarnation }),
+    }));
+    expect(publishRes.status).toBe(200);
+    const published = await publishRes.json() as IMediaPublished;
+    expect(published.url).toContain('https://cdn.invalid/p/media/');
+
+    const idempotentPublish = await controller.fetch(new Request(`https://site.invalid${MEDIA_PUBLISH_PATH}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${f.tokens.accessToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ resourceId: saved.resourceId, incarnation: saved.incarnation }),
+    }));
+    expect(await idempotentPublish.json()).toEqual(published);
+
+    await expect(guard.assertPublished(f.projectId, { hero: saved.reference })).resolves.toBeUndefined();
+
+    const publicRedirect = await controller.fetch(new Request(`https://site.invalid${saved.reference}`));
+    expect(publicRedirect.status).toBe(302);
+    expect(publicRedirect.headers.get('location')).toBe(published.url);
+
+    // 6. hostMediaAvailable works over plain HTTP fetcher
+    const available = await hostMediaAvailable(f.projectId, 'https://site.invalid', {
+      fetch: (request) => Promise.resolve(new Response(null, {
+        status: new URL(request.url).pathname === `${MEDIA_BRIDGE_PATH}${f.projectId}/__mosetta__/media/availability` ? 204 : 404,
+      })),
+    });
+    expect(available).toBe(true);
+  });
+
+  it('validates MediaPreviewGrants options and legacy constructors and rejects invalid lease inputs or tokens', async () => {
+    const f = await setupPortableFixture();
+    const viaOptions = new MediaPreviewGrants({
+      database: f.db,
+      projectId: f.projectId,
+      secret: 'secret-key',
+      source: { sourceKey: f.sourceKey, sourceGeneration: f.sourceGeneration },
+    });
+    const viaLegacy = new MediaPreviewGrants(
+      f.db,
+      f.projectId,
+      'secret-key',
+      { sourceKey: f.sourceKey, sourceGeneration: f.sourceGeneration },
+    );
+
+    const fakeOwnership = {
+      projectId: f.projectId,
+      resourceId: crypto.randomUUID(),
+      kind: 'media' as const,
+      lookupKey: 'media/a.png',
+      incarnation: crypto.randomUUID(),
+      scopeId: 'common',
+      accessVersion: 1,
+      state: 'live' as const,
+    };
+    const fakeAsset = {
+      projectId: f.projectId,
+      resourceId: fakeOwnership.resourceId,
+      incarnation: fakeOwnership.incarnation,
+      savedVersion: 'v1',
+      sha256: 'b'.repeat(64),
+    } as Parameters<MediaPreviewGrants['read']>[1];
+
+    expect(await viaOptions.read('not-a-valid-token', fakeAsset, fakeOwnership)).toBeNull();
+    expect(await viaLegacy.read('x'.repeat(3000), fakeAsset, fakeOwnership)).toBeNull();
+
+    await expect(
+      viaOptions.issueDirect(
+        {} as Parameters<MediaPreviewGrants['issueDirect']>[0],
+        { pageOwnership: fakeOwnership, previewToken: 'home.d-000001', expiresAtMs: Date.now() - 1000, assets: [] },
+        () => undefined,
+      ),
+    ).rejects.toBeInstanceOf(MediaConfigError);
+  });
+});

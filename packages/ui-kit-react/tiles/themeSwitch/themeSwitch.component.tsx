@@ -58,15 +58,15 @@ export default defineComponentSide<IThemeSwitchSettings>({
         </button>
       );
     }
-    const option = (key: string, label: string, current: boolean, pick: () => void) => (
-      <button key={key}
+    const renderOption = (item: { readonly key: string; readonly label: string; readonly current: boolean; readonly pick: () => void }) => (
+      <button key={item.key}
               type="button"
               {...styler.part('option')}
               className="ui-theme-switch__option"
-              aria-pressed={current}
-              aria-current={current ? 'true' : undefined}
-              onClick={pick}>
-        {label}
+              aria-pressed={item.current}
+              aria-current={item.current ? 'true' : undefined}
+              onClick={item.pick}>
+        {item.label}
       </button>
     );
     return (
@@ -74,8 +74,15 @@ export default defineComponentSide<IThemeSwitchSettings>({
            className="ui-theme-switch"
            role="group"
            aria-label="Theme">
-        {showSystem && theme.followSystem ? option('__system', systemLabel || 'System', theme.chosen === null, () => theme.select(null)) : null}
-        {theme.themes.map((t) => option(t.id, t.label, theme.chosen === t.id || (theme.chosen === null && !(showSystem && theme.followSystem) && theme.active === t.id), () => theme.select(t.id)))}
+        {showSystem && theme.followSystem
+          ? renderOption({ key: '__system', label: systemLabel || 'System', current: theme.chosen === null, pick: () => theme.select(null) })
+          : null}
+        {theme.themes.map((t) => renderOption({
+          key: t.id,
+          label: t.label,
+          current: theme.chosen === t.id || (theme.chosen === null && !(showSystem && theme.followSystem) && theme.active === t.id),
+          pick: () => theme.select(t.id),
+        }))}
       </div>
     );
   },

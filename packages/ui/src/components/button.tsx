@@ -1,9 +1,9 @@
 // shadcn button, adapted: `dui:` prefix (scoped tailwind), no asChild/Slot
 // (radix arrives with a later batch — the dep ritual is not worth one prop now).
-import { forwardRef, type ButtonHTMLAttributes } from 'react';
-import { variants, type VariantProps } from '../variants';
+import { forwardRef, type ButtonHTMLAttributes, type ReactElement } from 'react';
+import { StyleVariants, type TVariantProps } from '../variants';
 
-export const buttonVariants = variants({
+export const buttonVariants = StyleVariants.create({
   base:
     'dui:inline-flex dui:items-center dui:justify-center dui:gap-2 dui:whitespace-nowrap '
     + 'dui:rounded-md dui:text-sm dui:font-medium dui:transition-colors dui:outline-none '
@@ -32,15 +32,19 @@ export const buttonVariants = variants({
 
 export interface IButtonProps
   extends ButtonHTMLAttributes<HTMLButtonElement>,
-  VariantProps<{ variant: Record<'default' | 'secondary' | 'destructive' | 'outline' | 'ghost' | 'link', string>;
-    size: Record<'default' | 'sm' | 'lg' | 'icon', string> }> {}
+  TVariantProps<{
+    variant: Record<'default' | 'secondary' | 'destructive' | 'outline' | 'ghost' | 'link', string>;
+    size: Record<'default' | 'sm' | 'lg' | 'icon', string>;
+  }> {}
 
-export const Button = forwardRef<HTMLButtonElement, IButtonProps>(
-  ({ className, variant, size, type, ...props }, ref) => (
+export const Button = forwardRef<HTMLButtonElement, IButtonProps>(function Button(
+  { className, variant, size, type, ...props },
+  ref,
+): ReactElement {
+  return (
     <button ref={ref}
             type={type ?? 'button'}
             className={buttonVariants({ variant, size, className })}
             {...props} />
-  ),
-);
-Button.displayName = 'Button';
+  );
+});

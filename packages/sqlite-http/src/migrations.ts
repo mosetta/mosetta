@@ -1,6 +1,8 @@
 // Portable SQLite script splitter and idempotent migration runner.
 // Handles multi-statement SQLite DDL including CREATE [TEMP|TEMPORARY] TRIGGER ... BEGIN ... END;
 // blocks, nested CASE ... END expressions, line/block comments, and quoted literals/identifiers.
+import { Errors } from '@mosetta/core';
+import { SqliteMigrationError } from './errors';
 import type { IMigration, ISqlDatabase } from './types';
 
 export interface IApplyMigrationsOptions {
@@ -12,177 +14,261 @@ export interface IApplyMigrationsOptions {
 
 const SAFE_TABLE_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-const isWordChar = (ch: string): boolean => {
-  const code = ch.charCodeAt(0);
-  return (code >= 48 && code <= 57) // 0-9
-    || (code >= 65 && code <= 90) // A-Z
-    || (code >= 97 && code <= 122) // a-z
-    || code === 95; // _
-};
-
-const isWhitespace = (ch: string): boolean => ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
-
 /**
- * Advances past a quoted literal or identifier (`'...'`, `"..."`, `` `...` ``, or `[...]`).
- * Returns the index immediately after the closing delimiter (or `sql.length` if unterminated).
+ * Trigger-aware SQLite script splitter. Splits multi-statement SQLite scripts without
+ * breaking inside string literals, quoted identifiers, comments, or
+ * `CREATE [TEMP|TEMPORARY] TRIGGER ... BEGIN ... END;` blocks.
  */
-function skipQuoted(sql: string, start: number, closeChar: string, doubledEscape: boolean): number {
-  let i = start + 1;
-  while (i < sql.length) {
-    if (sql[i] === closeChar) {
-      if (doubledEscape && sql[i + 1] === closeChar) {
-        i += 2;
-        continue;
-      }
-      return i + 1;
-    }
-    i += 1;
+export class SqlScriptSplitter {
+  private readonly statements: string[] = [];
+
+  private stmtStart = 0;
+
+  private hasToken = false;
+
+  private headWords: string[] = [];
+
+  private isTrigger = false;
+
+  private blockDepth = 0;
+
+  private index = 0;
+
+  private constructor(private readonly sql: string) {}
+
+  static split(sql: string): string[] {
+    return new SqlScriptSplitter(sql).run();
   }
-  return sql.length;
-}
 
-/**
- * Splits a SQLite script into executable statements without breaking inside string literals,
- * quoted identifiers, comments, or `CREATE [TEMP|TEMPORARY] TRIGGER ... BEGIN ... END;` blocks.
- */
-export function splitSqlStatements(sql: string): string[] {
-  const statements: string[] = [];
-  let stmtStart = 0;
-  let hasToken = false;
-  let headWords: string[] = [];
-  let isTrigger = false;
-  let blockDepth = 0;
+  private static isWordChar(ch: string): boolean {
+    const code = ch.charCodeAt(0);
+    return (code >= 48 && code <= 57) // 0-9
+      || (code >= 65 && code <= 90) // A-Z
+      || (code >= 97 && code <= 122) // a-z
+      || code === 95; // _
+  }
 
-  const pushStatement = (endIndex: number): void => {
-    if (hasToken) {
-      const trimmed = sql.slice(stmtStart, endIndex).trim();
-      if (trimmed.length > 0) statements.push(trimmed);
+  private static isWhitespace(ch: string): boolean {
+    return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
+  }
+
+  private run(): string[] {
+    while (this.index < this.sql.length) {
+      this.step();
     }
-    stmtStart = endIndex + 1;
-    hasToken = false;
-    headWords = [];
-    isTrigger = false;
-    blockDepth = 0;
-  };
+    this.flush(this.sql.length);
+    return this.statements;
+  }
 
-  let i = 0;
-  while (i < sql.length) {
-    const ch = sql[i];
-    const next = sql[i + 1];
+  private step(): void {
+    const ch = this.sql[this.index];
+    const next = this.sql[this.index + 1];
 
-    if (isWhitespace(ch)) {
-      i += 1;
-      continue;
+    if (SqlScriptSplitter.isWhitespace(ch)) {
+      this.index += 1;
+      return;
     }
-
-    // Line comment: `-- ... \n`
     if (ch === '-' && next === '-') {
-      i += 2;
-      while (i < sql.length && sql[i] !== '\n') i += 1;
-      continue;
+      this.skipLineComment();
+      return;
     }
-
-    // Block comment: `/* ... */`
     if (ch === '/' && next === '*') {
-      i += 2;
-      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i += 1;
-      i = i < sql.length ? i + 2 : sql.length;
-      continue;
+      this.skipBlockComment();
+      return;
     }
-
-    // Quoted strings and identifiers
     if (ch === '\'' || ch === '"' || ch === '`') {
-      hasToken = true;
-      i = skipQuoted(sql, i, ch, true);
-      continue;
+      this.hasToken = true;
+      this.skipQuoted(ch, true);
+      return;
     }
     if (ch === '[') {
-      hasToken = true;
-      i = skipQuoted(sql, i, ']', false);
-      continue;
+      this.hasToken = true;
+      this.skipQuoted(']', false);
+      return;
     }
-
-    // Statement terminator when outside any trigger BEGIN...END block
-    if (ch === ';') {
-      if (blockDepth === 0) {
-        pushStatement(i);
-      }
-      i += 1;
-      continue;
-    }
-
-    // Unquoted keyword or identifier
-    if (isWordChar(ch)) {
-      const wordStart = i;
-      while (i < sql.length && isWordChar(sql[i])) i += 1;
-      const word = sql.slice(wordStart, i).toUpperCase();
-      hasToken = true;
-
-      if (headWords.length < 3) {
-        headWords.push(word);
-        if (
-          headWords[0] === 'CREATE'
-          && (headWords[1] === 'TRIGGER'
-            || ((headWords[1] === 'TEMP' || headWords[1] === 'TEMPORARY') && headWords[2] === 'TRIGGER'))
-        ) {
-          isTrigger = true;
-        }
-      }
-
-      if (isTrigger) {
-        if (word === 'BEGIN' && blockDepth === 0) {
-          blockDepth = 1;
-        } else if (word === 'CASE' && blockDepth > 0) {
-          blockDepth += 1;
-        } else if (word === 'END' && blockDepth > 0) {
-          blockDepth -= 1;
-        }
-      }
-      continue;
-    }
-
-    hasToken = true;
-    i += 1;
+    this.stepCodeChar(ch);
   }
 
-  pushStatement(sql.length);
-  return statements;
+  private stepCodeChar(ch: string): void {
+    if (ch === ';') {
+      if (this.blockDepth === 0) {
+        this.flush(this.index);
+      }
+      this.index += 1;
+      return;
+    }
+    if (SqlScriptSplitter.isWordChar(ch)) {
+      this.consumeWord();
+      return;
+    }
+    this.hasToken = true;
+    this.index += 1;
+  }
+
+  private skipLineComment(): void {
+    this.index += 2;
+    while (this.index < this.sql.length && this.sql[this.index] !== '\n') {
+      this.index += 1;
+    }
+  }
+
+  private skipBlockComment(): void {
+    this.index += 2;
+    while (
+      this.index < this.sql.length
+      && !(this.sql[this.index] === '*' && this.sql[this.index + 1] === '/')
+    ) {
+      this.index += 1;
+    }
+    this.index = this.index < this.sql.length ? this.index + 2 : this.sql.length;
+  }
+
+  private skipQuoted(closeChar: string, doubledEscape: boolean): void {
+    this.index += 1;
+    while (this.index < this.sql.length) {
+      if (this.sql[this.index] === closeChar) {
+        if (doubledEscape && this.sql[this.index + 1] === closeChar) {
+          this.index += 2;
+          continue;
+        }
+        this.index += 1;
+        return;
+      }
+      this.index += 1;
+    }
+  }
+
+  private consumeWord(): void {
+    const start = this.index;
+    while (this.index < this.sql.length && SqlScriptSplitter.isWordChar(this.sql[this.index])) {
+      this.index += 1;
+    }
+    const word = this.sql.slice(start, this.index).toUpperCase();
+    this.hasToken = true;
+    this.recordHeadWord(word);
+    if (this.isTrigger) {
+      this.trackTriggerKeyword(word);
+    }
+  }
+
+  private recordHeadWord(word: string): void {
+    if (this.headWords.length >= 3) return;
+    this.headWords.push(word);
+    const [first, second, third] = this.headWords;
+    if (
+      first === 'CREATE'
+      && (second === 'TRIGGER'
+        || ((second === 'TEMP' || second === 'TEMPORARY') && third === 'TRIGGER'))
+    ) {
+      this.isTrigger = true;
+    }
+  }
+
+  private trackTriggerKeyword(word: string): void {
+    if (word === 'BEGIN' && this.blockDepth === 0) {
+      this.blockDepth = 1;
+    } else if (word === 'CASE' && this.blockDepth > 0) {
+      this.blockDepth += 1;
+    } else if (word === 'END' && this.blockDepth > 0) {
+      this.blockDepth -= 1;
+    }
+  }
+
+  private flush(endIndex: number): void {
+    if (this.hasToken) {
+      const trimmed = this.sql.slice(this.stmtStart, endIndex).trim();
+      if (trimmed.length > 0) {
+        this.statements.push(trimmed);
+      }
+    }
+    this.stmtStart = endIndex + 1;
+    this.hasToken = false;
+    this.headWords = [];
+    this.isTrigger = false;
+    this.blockDepth = 0;
+  }
 }
 
 /**
  * Applies SQL migrations idempotently in order against any portable `ISqlDatabase`.
  * Each unapplied migration's statements and its ledger entry are committed in one atomic `batch()`.
- * Returns the names of migrations applied during this call.
  */
-export async function applySqlMigrations(
+export class SqlMigrationRunner {
+  private readonly tableName: string;
+
+  private readonly now: () => string;
+
+  constructor(options: IApplyMigrationsOptions = {}) {
+    const tableName = options.tableName ?? '_mosetta_migrations';
+    if (!SAFE_TABLE_NAME_RE.test(tableName)) {
+      throw new SqliteMigrationError(`Invalid migration table name: ${tableName}`, {
+        status: 400,
+        details: { tableName },
+      });
+    }
+    this.tableName = tableName;
+    this.now = options.now ?? (() => new Date().toISOString());
+  }
+
+  static async apply(
+    db: ISqlDatabase,
+    migrations: readonly IMigration[],
+    options: IApplyMigrationsOptions = {},
+  ): Promise<string[]> {
+    return await new SqlMigrationRunner(options).apply(db, migrations);
+  }
+
+  async apply(db: ISqlDatabase, migrations: readonly IMigration[]): Promise<string[]> {
+    await db.prepare(
+      `CREATE TABLE IF NOT EXISTS ${this.tableName} (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`,
+    ).run();
+
+    const existing = await db.prepare(`SELECT name FROM ${this.tableName}`).all<{ name: string }>();
+    const done = new Set(existing.results.map((row) => row.name));
+    const applied: string[] = [];
+
+    for (const step of migrations) {
+      if (!step.name || !step.name.trim()) {
+        throw new SqliteMigrationError('Migration name must be a non-empty string', {
+          status: 400,
+        });
+      }
+      if (done.has(step.name)) continue;
+      await this.applyStep(db, step);
+      done.add(step.name);
+      applied.push(step.name);
+    }
+
+    return applied;
+  }
+
+  private async applyStep(db: ISqlDatabase, step: IMigration): Promise<void> {
+    const statements = SqlScriptSplitter.split(step.sql).map((stmt) => db.prepare(stmt));
+    statements.push(
+      db.prepare(`INSERT INTO ${this.tableName} (name, applied_at) VALUES (?, ?)`).bind(step.name, this.now()),
+    );
+    try {
+      await db.batch(statements);
+    } catch (error) {
+      const parentError = Errors.toError(error);
+      throw new SqliteMigrationError(`Failed to apply migration "${step.name}": ${parentError.message}`, {
+        migrationName: step.name,
+        parentError,
+      });
+    }
+  }
+}
+
+/** @deprecated Use SqlScriptSplitter.split(...) instead. */
+export function splitSqlStatements(sql: string): string[] {
+  return SqlScriptSplitter.split(sql);
+}
+
+/** @deprecated Use SqlMigrationRunner.apply(...) instead. */
+export function applySqlMigrations(
   db: ISqlDatabase,
   migrations: readonly IMigration[],
   options: IApplyMigrationsOptions = {},
 ): Promise<string[]> {
-  const tableName = options.tableName ?? '_mosetta_migrations';
-  if (!SAFE_TABLE_NAME_RE.test(tableName)) {
-    throw new Error(`Invalid migration table name: ${tableName}`);
-  }
-  const now = options.now ?? (() => new Date().toISOString());
-
-  await db.prepare(
-    `CREATE TABLE IF NOT EXISTS ${tableName} (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`,
-  ).run();
-
-  const existing = await db.prepare(`SELECT name FROM ${tableName}`).all<{ name: string }>();
-  const done = new Set(existing.results.map((row) => row.name));
-  const applied: string[] = [];
-
-  for (const step of migrations) {
-    if (done.has(step.name)) continue;
-    const statements = splitSqlStatements(step.sql).map((stmt) => db.prepare(stmt));
-    statements.push(
-      db.prepare(`INSERT INTO ${tableName} (name, applied_at) VALUES (?, ?)`).bind(step.name, now()),
-    );
-    await db.batch(statements);
-    done.add(step.name);
-    applied.push(step.name);
-  }
-
-  return applied;
+  return SqlMigrationRunner.apply(db, migrations, options);
 }

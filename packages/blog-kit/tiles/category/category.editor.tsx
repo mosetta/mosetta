@@ -6,7 +6,7 @@ import '@mosetta/ui/input.css';
 import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
 import '@mosetta/ui/styler.css';
-import { CATEGORY_PARTS, ICategorySettings } from './categoryCommon';
+import { CATEGORY_PARTS, CategoryFilter, ICategorySettings } from './categoryCommon';
 
 export default defineEditorSide({
   preview: 'self',
@@ -23,7 +23,7 @@ export default defineEditorSide({
         <Input value={draft.key}
                data-field="key"
                placeholder="empty: every article"
-               onChange={(e) => update({ key: e.target.value.toLowerCase() })} />
+               onChange={(e) => update({ key: CategoryFilter.normalizeKey(e.target.value) })} />
         <StylerForm variables={themeVariables}
                     parts={CATEGORY_PARTS}
                     value={draft.styles}

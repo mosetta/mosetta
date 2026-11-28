@@ -2,15 +2,10 @@
 // host's speech service, else the browser's own recognition), and — later — files attached. Every
 // place that takes a person's words (the assistant's chat, the interview before a site moves in,
 // a change asked of a plan, the landing's ask) uses it, so it works and looks the same everywhere.
-//
-// It grows with what is written up to a ceiling, never dragged. Enter sends where the place sends
-// (`onSubmit`), Shift+Enter starts a line. A place finishing a dictation before it sends asks the
-// handle (`finish`): what is being said goes with it. Its look comes from custom properties
-// (`--dui-composer-*`) a place sets to its own palette; its words (`labels`) are the place's language.
 import { forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef } from 'react';
-import type { ReactNode } from 'react';
-import { DICTATION_WORDS, useDictation } from '../dictation';
-import type { IDictationWords, TTranscribe } from '../dictation';
+import type { KeyboardEvent, ReactElement, ReactNode } from 'react';
+import { DICTATION_WORDS, Dictation, useDictation } from '../dictation';
+import type { IDictation, IDictationWords, TTranscribe } from '../dictation';
 
 export interface IComposerLabels extends IDictationWords {
   /** the microphone's button, while nothing is recorded */
@@ -87,24 +82,84 @@ const MicIcon = (
   </svg>
 );
 
-/** a recording's length as a clock: 0:07, 1:42 */
-const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+interface IComposerMicProps {
+  readonly dictation: IDictation;
+  readonly words: IComposerLabels;
+  readonly roomy: boolean;
+  readonly testId?: string;
+}
+
+function ComposerMicControls({ dictation, words, roomy, testId }: IComposerMicProps): ReactElement {
+  const micLabel = dictation.listening ? words.stop : dictation.busy ? words.writing : words.dictate;
+  const roomyText = dictation.listening ? words.listening : dictation.busy ? words.writing : words.say;
+  return (
+    <>
+      {dictation.listening && !dictation.lang ? (
+        <span className="dui-composer__clock">{Dictation.formatClock(dictation.seconds)}</span>
+      ) : null}
+      {dictation.lang ? (
+        <button type="button"
+                className="dui-composer__lang"
+                data-tooltip={words.language}
+                title={words.language}
+                onClick={dictation.nextLang}>
+          {dictation.lang.split('-')[0].toUpperCase()}
+        </button>
+      ) : null}
+      <button type="button"
+              className={`dui-composer__mic${dictation.listening ? ' dui-composer__mic--on' : ''}`}
+              data-test-id={testId ? `${testId}-mic` : undefined}
+              data-busy={dictation.busy || undefined}
+              aria-pressed={dictation.listening}
+              aria-label={micLabel}
+              data-tooltip={dictation.listening ? words.stop : words.dictate}
+              disabled={dictation.busy}
+              onClick={dictation.toggle}>
+        {dictation.busy ? <span className="dui-composer__spinner" /> : MicIcon}
+        {roomy ? <span>{roomyText}</span> : null}
+      </button>
+    </>
+  );
+}
+
+function composerRootClass(size: 'compact' | 'roomy', listening: boolean, className?: string): string {
+  const listeningClass = listening ? ' dui-composer--listening' : '';
+  const extra = className ? ` ${className}` : '';
+  return `dui-composer dui-composer--${size}${listeningClass}${extra}`;
+}
 
 export const Composer = forwardRef<IComposerHandle, IComposerProps>(function Composer({
-  value, onChange, placeholder, disabled, autoFocus, maxLength, size = 'compact', rows, maxHeight, onSubmit, transcribe = null, actions, labels, onDictating, testId, className,
-}, ref) {
+  value,
+  onChange,
+  placeholder,
+  disabled,
+  autoFocus,
+  maxLength,
+  size = 'compact',
+  rows,
+  maxHeight,
+  onSubmit,
+  transcribe = null,
+  actions,
+  labels,
+  onDictating,
+  testId,
+  className,
+}, ref): ReactElement {
   const words: IComposerLabels = { ...COMPOSER_LABELS, ...labels };
   const held = useRef(value);
   held.current = value;
   const current = useCallback(() => held.current, []);
-  const dictation = useDictation(onChange, current, transcribe, words);
+  const dictation = useDictation({ onText: onChange, currentText: current, transcribe, words });
   const field = useRef<HTMLTextAreaElement>(null);
   const roomy = size === 'roomy';
   const ceiling = maxHeight ?? (roomy ? 320 : 168);
+
   useImperativeHandle(ref, () => ({
     finish: () => (dictation.listening || dictation.busy ? dictation.finish() : Promise.resolve(held.current)),
     focus: () => field.current?.focus(),
   }), [dictation]);
+
   const dictating = dictation.listening || dictation.busy;
   const told = useRef(dictating);
   useLayoutEffect(() => {
@@ -112,16 +167,24 @@ export const Composer = forwardRef<IComposerHandle, IComposerProps>(function Com
     told.current = dictating;
     onDictating?.(dictating);
   }, [dictating, onDictating]);
-  // it grows with what is written, up to its ceiling — never dragged
+
   useLayoutEffect(() => {
     const at = field.current;
     if (!at) return;
     at.style.height = 'auto';
     at.style.height = `${Math.min(at.scrollHeight, ceiling)}px`;
   }, [value, ceiling]);
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
+    if (onSubmit && event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      onSubmit();
+    }
+  }
+
   const placeholderNow = dictation.listening ? words.listening : dictation.busy ? words.writing : placeholder;
   return (
-    <div className={`dui-composer dui-composer--${size}${dictation.listening ? ' dui-composer--listening' : ''}${className ? ` ${className}` : ''}`}
+    <div className={composerRootClass(size, dictation.listening, className)}
          data-test-id={testId ? `${testId}-composer` : undefined}>
       <textarea ref={field}
                 className="dui-composer__field"
@@ -133,43 +196,23 @@ export const Composer = forwardRef<IComposerHandle, IComposerProps>(function Com
                 disabled={disabled || dictation.busy}
                 autoFocus={autoFocus}
                 onChange={(e) => onChange(e.target.value)}
-                onKeyDown={(e) => {
-                  if (onSubmit && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    onSubmit();
-                  }
-                }} />
+                onKeyDown={handleKeyDown} />
       <div className="dui-composer__bar">
-        {/* a place for files to attach, once there are */}
         <span className="dui-composer__grow" />
         {dictation.supported && !disabled ? (
-          <>
-            {dictation.listening && !dictation.lang ? <span className="dui-composer__clock">{clock(dictation.seconds)}</span> : null}
-            {dictation.lang ? (
-              <button type="button"
-                      className="dui-composer__lang"
-                      data-tooltip={words.language}
-                      title={words.language}
-                      onClick={dictation.nextLang}>{dictation.lang.split('-')[0].toUpperCase()}</button>
-            ) : null}
-            <button type="button"
-                    className={`dui-composer__mic${dictation.listening ? ' dui-composer__mic--on' : ''}`}
-                    data-test-id={testId ? `${testId}-mic` : undefined}
-                    data-busy={dictation.busy || undefined}
-                    aria-pressed={dictation.listening}
-                    aria-label={dictation.listening ? words.stop : dictation.busy ? words.writing : words.dictate}
-                    data-tooltip={dictation.listening ? words.stop : words.dictate}
-                    disabled={dictation.busy}
-                    onClick={dictation.toggle}>
-              {dictation.busy ? <span className="dui-composer__spinner" /> : MicIcon}
-              {roomy ? <span>{dictation.listening ? words.listening : dictation.busy ? words.writing : words.say}</span> : null}
-            </button>
-          </>
+          <ComposerMicControls dictation={dictation}
+                               words={words}
+                               roomy={roomy}
+                               testId={testId} />
         ) : null}
         {actions}
       </div>
-      {dictation.problem ? <div className="dui-composer__problem"
-                                role="alert">{dictation.problem}</div> : null}
+      {dictation.problem ? (
+        <div className="dui-composer__problem"
+             role="alert">
+          {dictation.problem}
+        </div>
+      ) : null}
     </div>
   );
 });

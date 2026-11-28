@@ -2,9 +2,8 @@
 // the tailwind scan for '@mosetta/ui/form.css' runs over THIS file. A new class in the
 // editor goes here first, otherwise the utility misses the slice and the look silently breaks
 // (the invariant is held by uiKitE2E: every dui:* class in ui-kit sources must be covered by css).
-// Leftover: migrate editor facets from hand-written class strings to these presets.
-import type { HTMLAttributes } from 'react';
-import { cn } from '../cn';
+import type { HTMLAttributes, ReactElement } from 'react';
+import { ClassNames } from '../cn';
 
 export const editorForm = {
   /** a horizontal form row: label + control */
@@ -25,7 +24,9 @@ export const editorForm = {
 } as const;
 
 /** a field's label in a settings form (editorForm.label) */
-export function FormLabel({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn(editorForm.label, className)}
-              {...props} />;
+export function FormLabel({ className, ...props }: HTMLAttributes<HTMLDivElement>): ReactElement {
+  return (
+    <div className={ClassNames.join(editorForm.label, className)}
+         {...props} />
+  );
 }

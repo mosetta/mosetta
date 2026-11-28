@@ -1,10 +1,34 @@
-import { errorFingerprint, extractErrorInfo, normalizeEvent } from './sanitize';
-import { validateEventAttrs } from './schema';
-import type { ITelemetry, ITelemetryContext, ITelemetryEvent, ITelemetryEventInput, ITelemetrySink, TTelemetryLevel, TTelemetryStage } from './types';
-import { newTraceId } from './uuidv7';
+import { TelemetrySanitizer } from './sanitize';
+import type { TelemetryEventToken, TTelemetryFieldsDef, TTelemetryPayloadOf } from './schema';
+import { TelemetrySchemaValidator } from './schema';
+import type {
+  ITelemetry,
+  ITelemetryContext,
+  ITelemetryEvent,
+  ITelemetryEventInput,
+  ITelemetrySink,
+  TTelemetryLevel,
+  TTelemetryStage,
+} from './types';
+import { TraceIdGenerator } from './uuidv7';
 
 /** Standard HTTP header carrying the distributed UUIDv7 trace ID across server/action hops. */
 export const TRACE_ID_HEADER = 'x-mosetta-trace-id';
+
+export type TTelemetryLogArgs = [
+  level: TTelemetryLevel,
+  message: string,
+  attrs?: Record<string, unknown>,
+  name?: string,
+];
+
+export type TRequestTraceErrorArgs = [
+  name: string,
+  stage: TTelemetryStage,
+  err: unknown,
+  attrs?: Record<string, unknown>,
+  statusCode?: number,
+];
 
 /** Safe no-op telemetry handle used when a host does not attach telemetry. */
 export const NOOP_TELEMETRY: ITelemetry = {
@@ -27,67 +51,116 @@ function mergeContext(base: ITelemetryContext, next: ITelemetryContext): ITeleme
   };
 }
 
-/** Build an ITelemetry handle over any event emitter callback with bound default context. */
+function buildErrorEventInput(
+  err: unknown,
+  context: ITelemetryContext,
+  options: {
+    readonly name: string;
+    readonly stage?: TTelemetryStage;
+    readonly statusCode?: number;
+    readonly durationMs?: number;
+    readonly attrs?: Record<string, unknown>;
+  },
+): ITelemetryEventInput {
+  const info = TelemetrySanitizer.extractErrorInfo(err);
+  const fp = TelemetrySanitizer.errorFingerprint({
+    tileBrand: context.tile?.brand,
+    tileName: context.tile?.name,
+    tileSide: context.tile?.side,
+    errorName: info.name,
+    message: info.message,
+  });
+  return {
+    kind: 'error',
+    level: 'error',
+    name: options.name,
+    ...(options.stage ? { stage: options.stage } : {}),
+    ...(options.statusCode !== undefined ? { statusCode: options.statusCode } : {}),
+    ...(options.durationMs !== undefined ? { durationMs: options.durationMs } : {}),
+    message: `${info.name}: ${info.message}`,
+    errorFingerprint: fp,
+    attrs: {
+      ...options.attrs,
+      errorName: info.name,
+      ...(info.code ? { errorCode: info.code } : {}),
+      ...(info.stack ? { stack: info.stack } : {}),
+    },
+  };
+}
+
+/** Scoped telemetry handle bound to a default context and event emitter callback. */
+export class TelemetryHandle implements ITelemetry {
+  readonly traceId: string;
+
+  readonly flush?: () => Promise<void>;
+
+  private readonly emitFn: (event: ITelemetryEvent) => void;
+
+  private readonly context: ITelemetryContext;
+
+  constructor(
+    emitFn: (event: ITelemetryEvent) => void,
+    context: ITelemetryContext = {},
+    flushFn?: () => Promise<void>,
+  ) {
+    this.emitFn = emitFn;
+    this.context = context;
+    this.traceId = context.traceId ?? '';
+    if (flushFn) this.flush = flushFn;
+  }
+
+  private push(input: ITelemetryEventInput): void {
+    const normalized = TelemetrySanitizer.normalizeEvent(input, this.context);
+    if (normalized) this.emitFn(normalized);
+  }
+
+  emit<F extends TTelemetryFieldsDef>(
+    token: TelemetryEventToken<F>,
+    payload: TTelemetryPayloadOf<F>,
+    extra?: Partial<ITelemetryEventInput>,
+  ): void {
+    const validated = TelemetrySchemaValidator.validateEventAttrs(token.schema, payload);
+    this.push({
+      ...extra,
+      kind: extra?.kind ?? token.kind,
+      ...(token.stage && !extra?.stage ? { stage: token.stage } : {}),
+      name: token.name,
+      attrs: validated.attrs,
+    });
+  }
+
+  event(name: string, attrs?: Record<string, unknown>, extra?: Partial<ITelemetryEventInput>): void {
+    this.push({ ...extra, kind: extra?.kind ?? 'event', name, ...(attrs ? { attrs } : {}) });
+  }
+
+  log(...args: TTelemetryLogArgs): void {
+    const [level, message, attrs, name = 'log'] = args;
+    this.push({ kind: 'log', level, name, message, ...(attrs ? { attrs } : {}) });
+  }
+
+  metric(name: string, value: number, attrs?: Record<string, unknown>): void {
+    this.push({ kind: 'metric', level: 'info', name, durationMs: value, attrs: { ...attrs, value } });
+  }
+
+  error(err: unknown, attrs?: Record<string, unknown>, name = 'error'): void {
+    this.push(buildErrorEventInput(err, this.context, { name, attrs }));
+  }
+
+  child(next: ITelemetryContext): ITelemetry {
+    return new TelemetryHandle(this.emitFn, mergeContext(this.context, next), this.flush);
+  }
+}
+
+/**
+ * Build an ITelemetry handle over any event emitter callback with bound default context.
+ * @deprecated Use new TelemetryHandle(...) instead.
+ */
 export function createTelemetryHandle(
   emit: (event: ITelemetryEvent) => void,
   context: ITelemetryContext = {},
   flushFn?: () => Promise<void>,
 ): ITelemetry {
-  const traceId = context.traceId ?? '';
-  const push = (input: ITelemetryEventInput): void => {
-    const normalized = normalizeEvent(input, context);
-    if (normalized) emit(normalized);
-  };
-
-  return {
-    traceId,
-    emit(token, payload, extra) {
-      const validated = validateEventAttrs(token.schema, payload);
-      push({
-        ...extra,
-        kind: extra?.kind ?? token.kind,
-        ...(token.stage && !extra?.stage ? { stage: token.stage } : {}),
-        name: token.name,
-        attrs: validated.attrs,
-      });
-    },
-    event(name, attrs, extra) {
-      push({ ...extra, kind: extra?.kind ?? 'event', name, ...(attrs ? { attrs } : {}) });
-    },
-    log(level: TTelemetryLevel, message: string, attrs?: Record<string, unknown>, name = 'log') {
-      push({ kind: 'log', level, name, message, ...(attrs ? { attrs } : {}) });
-    },
-    metric(name: string, value: number, attrs?: Record<string, unknown>) {
-      push({ kind: 'metric', level: 'info', name, durationMs: value, attrs: { ...attrs, value } });
-    },
-    error(err: unknown, attrs?: Record<string, unknown>, name = 'error') {
-      const info = extractErrorInfo(err);
-      const fp = errorFingerprint({
-        tileBrand: context.tile?.brand,
-        tileName: context.tile?.name,
-        tileSide: context.tile?.side,
-        errorName: info.name,
-        message: info.message,
-      });
-      push({
-        kind: 'error',
-        level: 'error',
-        name,
-        message: `${info.name}: ${info.message}`,
-        errorFingerprint: fp,
-        attrs: {
-          ...attrs,
-          errorName: info.name,
-          ...(info.code ? { errorCode: info.code } : {}),
-          ...(info.stack ? { stack: info.stack } : {}),
-        },
-      });
-    },
-    child(next) {
-      return createTelemetryHandle(emit, mergeContext(context, next), flushFn);
-    },
-    ...(flushFn ? { flush: flushFn } : {}),
-  };
+  return new TelemetryHandle(emit, context, flushFn);
 }
 
 /**
@@ -107,7 +180,7 @@ export class RequestTrace {
 
   constructor(initial: ITelemetryContext = {}, nowMs: number = Date.now()) {
     this.startedAt = nowMs;
-    this.traceId = initial.traceId && initial.traceId.trim() ? initial.traceId.trim() : newTraceId(nowMs);
+    this.traceId = initial.traceId && initial.traceId.trim() ? initial.traceId.trim() : TraceIdGenerator.newTraceId(nowMs);
     this.context = { ...initial, traceId: this.traceId };
   }
 
@@ -123,7 +196,7 @@ export class RequestTrace {
   /** Record a pipeline step (e.g. request.start, request.passed, route.matched, ssr.render). */
   step(name: string, stage: TTelemetryStage, extra: Omit<ITelemetryEventInput, 'name' | 'stage'> = {}): void {
     const now = Date.now();
-    const ev = normalizeEvent(
+    const ev = TelemetrySanitizer.normalizeEvent(
       {
         ...extra,
         name,
@@ -138,41 +211,23 @@ export class RequestTrace {
   }
 
   /** Record a structured error step inside this request envelope. */
-  error(name: string, stage: TTelemetryStage, err: unknown, attrs?: Record<string, unknown>, statusCode = 500): void {
-    const info = extractErrorInfo(err);
+  error(...args: TRequestTraceErrorArgs): void {
+    const [name, stage, err, attrs, statusCode = 500] = args;
     const now = Date.now();
-    const ev = normalizeEvent(
-      {
-        kind: 'error',
-        level: 'error',
-        name,
-        stage,
-        statusCode,
-        durationMs: now - this.startedAt,
-        message: `${info.name}: ${info.message}`,
-        errorFingerprint: errorFingerprint({
-          tileBrand: this.context.tile?.brand,
-          tileName: this.context.tile?.name,
-          tileSide: this.context.tile?.side,
-          errorName: info.name,
-          message: info.message,
-        }),
-        attrs: {
-          ...attrs,
-          errorName: info.name,
-          ...(info.code ? { errorCode: info.code } : {}),
-          ...(info.stack ? { stack: info.stack } : {}),
-        },
-      },
-      this.context,
-      now,
-    );
+    const input = buildErrorEventInput(err, this.context, {
+      name,
+      stage,
+      statusCode,
+      durationMs: now - this.startedAt,
+      attrs,
+    });
+    const ev = TelemetrySanitizer.normalizeEvent(input, this.context, now);
     if (ev) this.events.push(ev);
   }
 
   /** Obtain an ITelemetry handle bound to this request envelope (e.g. for server actions or SSR). */
   handle(subContext: ITelemetryContext = {}): ITelemetry {
-    return createTelemetryHandle((ev) => {
+    return new TelemetryHandle((ev) => {
       if (this.events.length < 256) this.events.push(ev);
     }, mergeContext(this.context, subContext));
   }

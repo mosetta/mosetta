@@ -30,7 +30,7 @@
 // that language (`/ru/blog` → `/de/blog`, the query kept). The language being read marks itself
 // current. A footer's "English, Spanish, Chinese, …".
 import { defineComponentSide, Link, useHrefBuilder, useLanguages, useSettings, useStyler } from '@mosetta/react';
-import { ILanguagesSettings, languageName } from './languagesCommon';
+import { ILanguagesSettings, LanguageLabels } from './languagesCommon';
 import './languages.styles.css';
 
 export default defineComponentSide<ILanguagesSettings>({
@@ -54,7 +54,7 @@ export default defineComponentSide<ILanguagesSettings>({
                   hrefLang={code}
                   lang={code}
                   aria-current={code === reading ? 'true' : undefined}>
-              {languageName(code, names ?? 'english', reading)}
+              {LanguageLabels.format(code, names ?? 'english', reading)}
             </Link>
           </span>
         ))}

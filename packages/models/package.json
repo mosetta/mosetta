@@ -15,6 +15,7 @@
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.96",
     "@ai-sdk/openai": "4.0.108",
+    "@mosetta/core": "workspace:*",
     "@openrouter/ai-sdk-provider": "3.1.0",
     "ai": "7.0.162"
   },

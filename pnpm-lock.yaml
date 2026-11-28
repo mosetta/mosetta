@@ -730,7 +730,11 @@ importers:
         specifier: '*'
         version: 5.9.3
 
-  packages/github: {}
+  packages/github:
+    dependencies:
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/host-platform:
     dependencies:
@@ -952,6 +956,9 @@ importers:
       '@mosetta/content':
         specifier: workspace:*
         version: link:../content
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
       '@mosetta/host-platform':
         specifier: workspace:*
         version: link:../host-platform
@@ -976,6 +983,9 @@ importers:
       '@ai-sdk/openai':
         specifier: 4.0.108
         version: 4.0.108(zod@3.25.76)
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
       '@openrouter/ai-sdk-provider':
         specifier: 3.1.0
         version: 3.1.0(ai@7.0.162(zod@3.25.76))(zod@3.25.76)
@@ -1039,6 +1049,9 @@ importers:
       '@mosetta/content':
         specifier: workspace:*
         version: link:../content
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
       '@mosetta/host-platform':
         specifier: workspace:*
         version: link:../host-platform
@@ -1169,6 +1182,10 @@ importers:
         version: 5.9.3
 
   packages/sqlite-http:
+    dependencies:
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
     devDependencies:
       '@types/node':
         specifier: '*'
@@ -1179,6 +1196,10 @@ importers:
   packages/tar: {}
 
   packages/telemetry:
+    dependencies:
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
     devDependencies:
       '@types/node':
         specifier: '*'
@@ -1332,7 +1353,11 @@ importers:
         specifier: ^0.24
         version: 0.24.2
 
-  packages/web-scout: {}
+  packages/web-scout:
+    dependencies:
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/workerd:
     dependencies:

@@ -1,5 +1,6 @@
+import { AppError } from '@mosetta/core';
+import { TelemetryQueryError, TelemetryStorageError } from './errors';
 import { INGEST_SECRET_HEADER } from './ingest';
-import { TelemetryQueryError } from './query';
 import type { ITelemetryEventSchema } from './schema';
 import type {
   IAggregateQuery,
@@ -20,6 +21,12 @@ export interface IHttpTelemetrySinkOptions {
   readonly flushIntervalMs?: number;
   readonly maxBatchSize?: number;
   readonly maxBufferSize?: number;
+}
+
+export interface IHttpTelemetryReaderOptions {
+  readonly ingestUrl: string;
+  readonly secret: string;
+  readonly fetchImpl?: typeof fetch;
 }
 
 /**
@@ -100,6 +107,7 @@ export class HttpTelemetrySink implements ITelemetrySink {
           });
           if (!res.ok) this.droppedCount += batch.length;
         } catch {
+          // fallback: count batch as dropped and stop flushing until next cycle so host requests never fail
           this.droppedCount += batch.length;
           break;
         }
@@ -125,20 +133,27 @@ export interface ITelemetryReader {
   syncSchema?(projectId: string, events: readonly ITelemetryEventSchema[], schemaHash: string): Promise<void>;
 }
 
+const STRING_QUERY_FIELDS: ReadonlyArray<keyof ITelemetryQuery> = [
+  'from',
+  'to',
+  'q',
+  'traceId',
+  'route',
+  'name',
+  'stage',
+  'kind',
+  'level',
+  'tileName',
+  'errorFingerprint',
+  'search',
+];
+
 function appendQueryParams(url: URL, q: ITelemetryQuery): void {
   url.searchParams.set('projectId', q.projectId);
-  if (q.from) url.searchParams.set('from', q.from);
-  if (q.to) url.searchParams.set('to', q.to);
-  if (q.q) url.searchParams.set('q', q.q);
-  if (q.traceId) url.searchParams.set('traceId', q.traceId);
-  if (q.route) url.searchParams.set('route', q.route);
-  if (q.name) url.searchParams.set('name', q.name);
-  if (q.stage) url.searchParams.set('stage', q.stage);
-  if (q.kind) url.searchParams.set('kind', q.kind);
-  if (q.level) url.searchParams.set('level', q.level);
-  if (q.tileName) url.searchParams.set('tileName', q.tileName);
-  if (q.errorFingerprint) url.searchParams.set('errorFingerprint', q.errorFingerprint);
-  if (q.search) url.searchParams.set('search', q.search);
+  for (const field of STRING_QUERY_FIELDS) {
+    const val = q[field];
+    if (typeof val === 'string' && val) url.searchParams.set(field, val);
+  }
   if (q.limit !== undefined) url.searchParams.set('limit', String(q.limit));
   if (q.offset !== undefined) url.searchParams.set('offset', String(q.offset));
   for (const f of q.attrFilters ?? []) {
@@ -154,10 +169,11 @@ async function throwForErrorResponse(res: Response, fallbackLabel: string): Prom
         throw new TelemetryQueryError(body.error.message ?? 'Invalid telemetry query', Number(body.error.offset ?? 0));
       }
     } catch (err) {
-      if (err instanceof TelemetryQueryError) throw err;
+      if (AppError.isAppError<TelemetryQueryError>(err, 'INVALID_QUERY')) throw err;
+      // fallback: non-JSON or unrecognized 400 payload falls through to TelemetryStorageError
     }
   }
-  throw new Error(`${fallbackLabel} (${res.status})`);
+  throw TelemetryStorageError.remoteRead(fallbackLabel, res.status);
 }
 
 /** HTTP client used by project hosts to read telemetry queries, pipeline graphs, aggregates, and live tail from telemetry-ingest. */
@@ -168,7 +184,7 @@ export class HttpTelemetryReader implements ITelemetryReader {
 
   private readonly fetchImpl: typeof fetch;
 
-  constructor(options: { readonly ingestUrl: string; readonly secret: string; readonly fetchImpl?: typeof fetch }) {
+  constructor(options: IHttpTelemetryReaderOptions) {
     this.baseUrl = options.ingestUrl.replace(/\/+$/, '');
     this.secret = options.secret;
     this.fetchImpl = (options.fetchImpl ?? fetch).bind(globalThis);
@@ -235,7 +251,7 @@ export class HttpTelemetryReader implements ITelemetryReader {
         body: JSON.stringify({ projectId, schemaHash, events }),
       });
     } catch {
-      // Best-effort sync: ingest falls back to standard sanitization if unreachable
+      // safe: best-effort sync; ingest falls back to standard sanitization if unreachable
     }
   }
 }

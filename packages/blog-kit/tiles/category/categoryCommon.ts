@@ -15,3 +15,23 @@ export const CATEGORY_PARTS: readonly IStylerPart[] = [
 
 /** the query parameter an article list filters by */
 export const CATEGORY_PARAM = 'category';
+
+/**
+ * Pure query-parameter helpers shared by the `category` tile and its editor form.
+ */
+export class CategoryFilter {
+  /** Normalizes a user-entered category key to lowercase. */
+  static normalizeKey(raw: string): string {
+    return raw.toLowerCase();
+  }
+
+  /** Whether the route's `?category=` parameter currently selects `key`. */
+  static isCurrent(searchCategory: string | undefined, key: string | undefined): boolean {
+    return (searchCategory ?? '') === (key ?? '');
+  }
+
+  /** Builds the query patch for linking to a category (`null` clears the parameter). */
+  static queryPatch(key: string): Record<string, string | null> {
+    return { [CATEGORY_PARAM]: key || null };
+  }
+}

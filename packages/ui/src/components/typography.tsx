@@ -1,10 +1,10 @@
 // Typography primitives for the ui-kit distributive (heading/text protocol modules render these).
 // Not shadcn canon — but same conventions: variants + `dui:` prefix (scoped tailwind).
-import { type HTMLAttributes } from 'react';
-import { cn } from '../cn';
-import { variants, type VariantProps } from '../variants';
+import type { HTMLAttributes, ReactElement } from 'react';
+import { ClassNames } from '../cn';
+import { StyleVariants, type TVariantProps } from '../variants';
 
-const headingVariants = variants({
+const headingVariants = StyleVariants.create({
   base: 'dui:text-foreground dui:tracking-tight',
   variants: {
     level: {
@@ -21,13 +21,15 @@ export interface IHeadingProps extends HTMLAttributes<HTMLHeadingElement> {
   readonly level?: 1 | 2 | 3 | 4;
 }
 
-export function Heading({ level = 2, className, ...props }: IHeadingProps) {
+export function Heading({ level = 2, className, ...props }: IHeadingProps): ReactElement {
   const Tag = `h${level}` as const;
-  return <Tag className={headingVariants({ level, className })}
-              {...props} />;
+  return (
+    <Tag className={headingVariants({ level, className })}
+         {...props} />
+  );
 }
 
-const textVariants = variants({
+const textVariants = StyleVariants.create({
   base: 'dui:text-foreground',
   variants: {
     tone: {
@@ -46,17 +48,21 @@ const textVariants = variants({
 
 export interface ITextProps
   extends HTMLAttributes<HTMLParagraphElement>,
-  VariantProps<{ tone: Record<'default' | 'muted' | 'destructive', string>;
-    size: Record<'sm' | 'default' | 'lg', string> }> {}
+  TVariantProps<{
+    tone: Record<'default' | 'muted' | 'destructive', string>;
+    size: Record<'sm' | 'default' | 'lg', string>;
+  }> {}
 
-export function Text({ tone, size, className, ...props }: ITextProps) {
-  return <p className={textVariants({ tone, size, className })}
-            {...props} />;
+export function Text({ tone, size, className, ...props }: ITextProps): ReactElement {
+  return (
+    <p className={textVariants({ tone, size, className })}
+       {...props} />
+  );
 }
 
 // ---- article blocks: lists and quotes ---------------------------------------------------------
 
-const listVariants = variants({
+const listVariants = StyleVariants.create({
   base: 'dui:text-foreground dui:pl-6 dui:space-y-1',
   variants: {
     ordered: {
@@ -71,15 +77,19 @@ export interface IListProps extends HTMLAttributes<HTMLUListElement | HTMLOListE
   readonly ordered?: boolean;
 }
 
-export function List({ ordered = false, className, ...props }: IListProps) {
+export function List({ ordered = false, className, ...props }: IListProps): ReactElement {
   const Tag = ordered ? 'ol' : 'ul';
-  return <Tag className={listVariants({ ordered: ordered ? 'true' : 'false', className })}
-              {...(props)} />;
+  return (
+    <Tag className={listVariants({ ordered: ordered ? 'true' : 'false', className })}
+         {...props} />
+  );
 }
 
-export function ListItem({ className, ...props }: HTMLAttributes<HTMLLIElement>) {
-  return <li className={cn('dui:text-base', className)}
-             {...props} />;
+export function ListItem({ className, ...props }: HTMLAttributes<HTMLLIElement>): ReactElement {
+  return (
+    <li className={ClassNames.join('dui:text-base', className)}
+        {...props} />
+  );
 }
 
 export interface IBlockquoteProps extends HTMLAttributes<HTMLQuoteElement> {
@@ -87,9 +97,9 @@ export interface IBlockquoteProps extends HTMLAttributes<HTMLQuoteElement> {
   readonly cite?: string;
 }
 
-export function Blockquote({ cite, className, children, ...props }: IBlockquoteProps) {
+export function Blockquote({ cite, className, children, ...props }: IBlockquoteProps): ReactElement {
   return (
-    <blockquote className={cn('dui:border-l-4 dui:border-border dui:pl-4 dui:italic dui:text-muted-foreground dui:space-y-2', className)}
+    <blockquote className={ClassNames.join('dui:border-l-4 dui:border-border dui:pl-4 dui:italic dui:text-muted-foreground dui:space-y-2', className)}
                 {...props}>
       {children}
       {cite ? <footer className="dui:not-italic dui:text-sm">— {cite}</footer> : null}

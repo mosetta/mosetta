@@ -1,35 +1,54 @@
+export { ScoutError, ScreenshotError } from './errors';
+export type {
+  IScoutErrorOptions,
+  IScreenshotErrorOptions,
+  TScoutErrorCode,
+  TScreenshotErrorCode,
+} from './errors';
+
+export { HtmlText, absoluteUrl, decodeEntities } from './page/htmlText';
+export { HtmlContentExtractor, readablePage } from './page/webPage';
+export type { IWebPage, IWebPageImage } from './page/webPage';
+
+export { SiteAddressValidator, siteAddress } from './scout/siteAddress';
 export {
-  ScoutError,
+  SiteAnalyzer,
   colorsOf,
   fontsOf,
   hostOf,
   outlineOf,
   platformOf,
-  scoutSite,
-  siteAddress,
-} from './scout/scout';
-export type { IScoutFacts } from './scout/scout';
-export { absoluteUrl, decodeEntities, readablePage } from './page/webPage';
-export type { IWebPage } from './page/webPage';
-export {
-  PICTURE_SIDE_MAX,
-  ScreenshotError,
-  browserBindingPhotographer,
-  browserOverRest,
-  cloudflareBrowserPhotographer,
-  firstScreen,
-  httpBrowserPhotographer,
-  jpegSize,
-  photograph,
-  photographerOfSettings,
-} from './screenshots/screenshots';
+} from './scout/siteAnalyzer';
+export { WebScoutClient, scoutSite } from './scout/scout';
+export type { IScoutFacts, IWebScoutClientOptions } from './scout/scout';
+
+export { PICTURE_SIDE_MAX } from './screenshots/screenshotTypes';
 export type {
   IBrowserBinding,
   ICloudflareBrowserRest,
   IHttpBrowserOptions,
   IPagePhotographer,
+  IPhotographOptions,
   IScreenshotClip,
+  IScreenshotDimensions,
   IScreenshotRequest,
+  IScreenshotViewport,
   IShot,
   TDevice,
-} from './screenshots/screenshots';
+  TPhotographArgs,
+} from './screenshots/screenshotTypes';
+
+export { JpegInspector, jpegSize } from './screenshots/jpegInspector';
+export {
+  BrowserBindingPhotographer,
+  CloudflareBrowserRestAdapter,
+  HttpBrowserPhotographer,
+  ScreenshotProviderResolver,
+  ScreenshotTransport,
+  browserBindingPhotographer,
+  browserOverRest,
+  cloudflareBrowserPhotographer,
+  httpBrowserPhotographer,
+  photographerOfSettings,
+} from './screenshots/screenshotProviders';
+export { PageScreenshotService, firstScreen, photograph } from './screenshots/screenshots';

@@ -1,4 +1,4 @@
-import { IdentityError } from '@mosetta/identity';
+import { S3MediaIntegrityError, S3MediaRequestError } from './errors';
 
 // Pure-ESM incremental FIPS 180-4 SHA-256 over Web APIs only.
 // Works identically in Deno / edge-runtime, Node 22+, workerd, and browsers
@@ -13,6 +13,11 @@ const SHA256_K = new Uint32Array([
   0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
+
+const SHA256_INITIAL_STATE = [
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+  0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+] as const;
 
 export const EMPTY_SHA256_HEX = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
@@ -29,7 +34,12 @@ export interface IStreamedSha256Result {
   readonly sha256: string;
 }
 
-export function bytesToHex(bytes: Uint8Array): string {
+interface IBlockTarget {
+  readonly state: Uint32Array;
+  readonly work: Uint32Array;
+}
+
+function encodeBytesToHex(bytes: Uint8Array): string {
   let out = '';
   for (let i = 0; i < bytes.length; i++) {
     out += bytes[i].toString(16).padStart(2, '0');
@@ -37,17 +47,18 @@ export function bytesToHex(bytes: Uint8Array): string {
   return out;
 }
 
-function compressBlock(state: Uint32Array, w: Uint32Array, data: Uint8Array, offset: number): void {
+function compressInto(target: IBlockTarget, data: Uint8Array, offset: number): void {
+  const { state, work } = target;
   for (let i = 0; i < 16; i++) {
     const p = offset + i * 4;
-    w[i] = ((data[p] << 24) | (data[p + 1] << 16) | (data[p + 2] << 8) | data[p + 3]) >>> 0;
+    work[i] = ((data[p] << 24) | (data[p + 1] << 16) | (data[p + 2] << 8) | data[p + 3]) >>> 0;
   }
   for (let i = 16; i < 64; i++) {
-    const w15 = w[i - 15];
-    const w2 = w[i - 2];
+    const w15 = work[i - 15];
+    const w2 = work[i - 2];
     const s0 = ((w15 >>> 7) | (w15 << 25)) ^ ((w15 >>> 18) | (w15 << 14)) ^ (w15 >>> 3);
     const s1 = ((w2 >>> 17) | (w2 << 15)) ^ ((w2 >>> 19) | (w2 << 13)) ^ (w2 >>> 10);
-    w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    work[i] = (work[i - 16] + s0 + work[i - 7] + s1) >>> 0;
   }
 
   let a = state[0];
@@ -60,12 +71,12 @@ function compressBlock(state: Uint32Array, w: Uint32Array, data: Uint8Array, off
   let h = state[7];
 
   for (let i = 0; i < 64; i++) {
-    const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+    const s1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
     const ch = (e & f) ^ (~e & g);
-    const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
-    const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+    const temp1 = (h + s1 + ch + SHA256_K[i] + work[i]) >>> 0;
+    const s0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
     const maj = (a & b) ^ (a & c) ^ (b & c);
-    const temp2 = (S0 + maj) >>> 0;
+    const temp2 = (s0 + maj) >>> 0;
 
     h = g;
     g = f;
@@ -87,123 +98,173 @@ function compressBlock(state: Uint32Array, w: Uint32Array, data: Uint8Array, off
   state[7] = (state[7] + h) >>> 0;
 }
 
-/** Creates an incremental FIPS 180-4 SHA-256 hasher. `digest()` is non-destructive. */
-export function createIncrementalSha256(): IIncrementalSha256 {
-  const state = new Uint32Array([
-    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-  ]);
-  const work = new Uint32Array(64);
-  const block = new Uint8Array(64);
-  let blockLen = 0;
-  let totalBytes = 0;
+/**
+ * Incremental FIPS 180-4 SHA-256 hasher over Web APIs only.
+ * Calling `digest()` or `digestHex()` is non-destructive and can be repeated safely.
+ */
+export class Sha256Hasher implements IIncrementalSha256 {
+  readonly #state = new Uint32Array(SHA256_INITIAL_STATE);
 
-  return {
-    update(chunk: Uint8Array): void {
-      const len = chunk.byteLength;
-      if (len === 0) return;
-      totalBytes += len;
-      let offset = 0;
+  readonly #work = new Uint32Array(64);
 
-      if (blockLen > 0) {
-        const take = Math.min(64 - blockLen, len);
-        block.set(chunk.subarray(0, take), blockLen);
-        blockLen += take;
-        offset += take;
-        if (blockLen === 64) {
-          compressBlock(state, work, block, 0);
-          blockLen = 0;
-        }
+  readonly #block = new Uint8Array(64);
+
+  #blockLen = 0;
+
+  #totalBytes = 0;
+
+  update(chunk: Uint8Array): void {
+    const len = chunk.byteLength;
+    if (len === 0) return;
+    this.#totalBytes += len;
+    let offset = 0;
+
+    if (this.#blockLen > 0) {
+      const take = Math.min(64 - this.#blockLen, len);
+      this.#block.set(chunk.subarray(0, take), this.#blockLen);
+      this.#blockLen += take;
+      offset += take;
+      if (this.#blockLen === 64) {
+        compressInto({ state: this.#state, work: this.#work }, this.#block, 0);
+        this.#blockLen = 0;
       }
+    }
 
-      while (offset + 64 <= len) {
-        compressBlock(state, work, chunk, offset);
-        offset += 64;
-      }
+    while (offset + 64 <= len) {
+      compressInto({ state: this.#state, work: this.#work }, chunk, offset);
+      offset += 64;
+    }
 
-      if (offset < len) {
-        block.set(chunk.subarray(offset), 0);
-        blockLen = len - offset;
-      }
-    },
+    if (offset < len) {
+      this.#block.set(chunk.subarray(offset), 0);
+      this.#blockLen = len - offset;
+    }
+  }
 
-    digest(): Uint8Array {
-      const finalState = new Uint32Array(state);
-      const finalWork = new Uint32Array(64);
-      const padLen = blockLen < 56 ? 64 : 128;
-      const pad = new Uint8Array(padLen);
-      pad.set(block.subarray(0, blockLen), 0);
-      pad[blockLen] = 0x80;
+  digest(): Uint8Array {
+    const finalTarget: IBlockTarget = {
+      state: new Uint32Array(this.#state),
+      work: new Uint32Array(64),
+    };
+    const padLen = this.#blockLen < 56 ? 64 : 128;
+    const pad = new Uint8Array(padLen);
+    pad.set(this.#block.subarray(0, this.#blockLen), 0);
+    pad[this.#blockLen] = 0x80;
 
-      const bitHi = Math.floor(totalBytes / 0x20000000);
-      const bitLo = (totalBytes << 3) >>> 0;
-      const padView = new DataView(pad.buffer);
-      padView.setUint32(padLen - 8, bitHi, false);
-      padView.setUint32(padLen - 4, bitLo, false);
+    const bitHi = Math.floor(this.#totalBytes / 0x20000000);
+    const bitLo = (this.#totalBytes << 3) >>> 0;
+    const padView = new DataView(pad.buffer);
+    padView.setUint32(padLen - 8, bitHi, false);
+    padView.setUint32(padLen - 4, bitLo, false);
 
-      compressBlock(finalState, finalWork, pad, 0);
-      if (padLen === 128) {
-        compressBlock(finalState, finalWork, pad, 64);
-      }
+    compressInto(finalTarget, pad, 0);
+    if (padLen === 128) {
+      compressInto(finalTarget, pad, 64);
+    }
 
-      const out = new Uint8Array(32);
-      const outView = new DataView(out.buffer);
-      for (let i = 0; i < 8; i++) {
-        outView.setUint32(i * 4, finalState[i], false);
-      }
-      return out;
-    },
+    const out = new Uint8Array(32);
+    const outView = new DataView(out.buffer);
+    for (let i = 0; i < 8; i++) {
+      outView.setUint32(i * 4, finalTarget.state[i], false);
+    }
+    return out;
+  }
 
-    digestHex(): string {
-      return bytesToHex(this.digest());
-    },
-  };
-}
-
-/** Synchronous SHA-256 hex digest of a UTF-8 string or byte array. */
-export function sha256Hex(input: string | Uint8Array): string {
-  const bytes = typeof input === 'string' ? encoder.encode(input) : input;
-  const hasher = createIncrementalSha256();
-  hasher.update(bytes);
-  return hasher.digestHex();
+  digestHex(): string {
+    return encodeBytesToHex(this.digest());
+  }
 }
 
 /**
- * Streams a `ReadableStream<Uint8Array>` chunk-by-chunk through incremental SHA-256,
- * aborting immediately if total bytes exceed `maxBytes`.
+ * Portable SHA-256 hashing utilities and bounded `ReadableStream` hasher.
  */
-export async function streamedSha256(
+export class Sha256StreamHasher {
+  static create(): Sha256Hasher {
+    return new Sha256Hasher();
+  }
+
+  static bytesToHex(bytes: Uint8Array): string {
+    return encodeBytesToHex(bytes);
+  }
+
+  static hashHex(input: string | Uint8Array): string {
+    const bytes = typeof input === 'string' ? encoder.encode(input) : input;
+    const hasher = new Sha256Hasher();
+    hasher.update(bytes);
+    return hasher.digestHex();
+  }
+
+  static async cancelQuietly(target: ReadableStream<Uint8Array> | ReadableStreamDefaultReader<Uint8Array> | null | undefined): Promise<void> {
+    if (!target) return;
+    if ('locked' in target && target.locked) return;
+    try {
+      await target.cancel();
+    } catch {
+      // safe: stream cleanup on abort/error paths must never mask the primary failure
+    }
+  }
+
+  static async hashStream(
+    stream: ReadableStream<Uint8Array>,
+    maxBytes: number,
+  ): Promise<IStreamedSha256Result> {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+      await Sha256StreamHasher.cancelQuietly(stream);
+      throw new S3MediaRequestError('Stream SHA-256 maxBytes must be a non-negative safe integer', {
+        details: { maxBytes },
+      });
+    }
+    const hasher = new Sha256Hasher();
+    const reader = stream.getReader();
+    let bytes = 0;
+    let done = false;
+    try {
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) {
+          done = true;
+          break;
+        }
+        bytes += next.value.byteLength;
+        if (bytes > maxBytes) {
+          await Sha256StreamHasher.cancelQuietly(reader);
+          done = true;
+          throw new S3MediaIntegrityError('Streamed payload exceeded maximum allowed byte limit', {
+            code: 'FORBIDDEN',
+            details: { maxBytes, bytes },
+          });
+        }
+        hasher.update(next.value);
+      }
+      return { bytes, sha256: hasher.digestHex() };
+    } finally {
+      if (!done) {
+        await Sha256StreamHasher.cancelQuietly(reader);
+      }
+      reader.releaseLock();
+    }
+  }
+}
+
+/** @deprecated Use `Sha256StreamHasher.bytesToHex(...)` instead. */
+export function bytesToHex(bytes: Uint8Array): string {
+  return Sha256StreamHasher.bytesToHex(bytes);
+}
+
+/** @deprecated Use `Sha256StreamHasher.create()` instead. */
+export function createIncrementalSha256(): IIncrementalSha256 {
+  return Sha256StreamHasher.create();
+}
+
+/** @deprecated Use `Sha256StreamHasher.hashHex(...)` instead. */
+export function sha256Hex(input: string | Uint8Array): string {
+  return Sha256StreamHasher.hashHex(input);
+}
+
+/** @deprecated Use `Sha256StreamHasher.hashStream(...)` instead. */
+export function streamedSha256(
   stream: ReadableStream<Uint8Array>,
   maxBytes: number,
 ): Promise<IStreamedSha256Result> {
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
-    await stream.cancel();
-    throw new IdentityError('FORBIDDEN');
-  }
-  const hasher = createIncrementalSha256();
-  const reader = stream.getReader();
-  let bytes = 0;
-  let done = false;
-  try {
-    for (;;) {
-      const next = await reader.read();
-      if (next.done) {
-        done = true;
-        break;
-      }
-      bytes += next.value.byteLength;
-      if (bytes > maxBytes) {
-        await reader.cancel();
-        done = true;
-        throw new IdentityError('FORBIDDEN');
-      }
-      hasher.update(next.value);
-    }
-    return { bytes, sha256: hasher.digestHex() };
-  } finally {
-    if (!done) {
-      await reader.cancel().catch(() => undefined);
-    }
-    reader.releaseLock();
-  }
+  return Sha256StreamHasher.hashStream(stream, maxBytes);
 }

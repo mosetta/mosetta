@@ -41,34 +41,14 @@
       "bareErrorSubclasses": 0,
       "nonStandardTypes": 2
     },
-    "packages/github": {
-      "rawErrors": 0,
-      "bareErrorSubclasses": 1,
-      "nonStandardTypes": 0
-    },
     "packages/host-platform": {
       "rawErrors": 19,
       "bareErrorSubclasses": 8,
       "nonStandardTypes": 1
     },
-    "packages/i18n-kit": {
-      "rawErrors": 2,
-      "bareErrorSubclasses": 0,
-      "nonStandardTypes": 0
-    },
     "packages/identity": {
       "rawErrors": 7,
       "bareErrorSubclasses": 1,
-      "nonStandardTypes": 0
-    },
-    "packages/media": {
-      "rawErrors": 1,
-      "bareErrorSubclasses": 0,
-      "nonStandardTypes": 0
-    },
-    "packages/models": {
-      "rawErrors": 9,
-      "bareErrorSubclasses": 0,
       "nonStandardTypes": 0
     },
     "packages/react": {
@@ -106,39 +86,19 @@
       "bareErrorSubclasses": 0,
       "nonStandardTypes": 1
     },
-    "packages/sqlite-http": {
-      "rawErrors": 7,
-      "bareErrorSubclasses": 1,
-      "nonStandardTypes": 0
-    },
     "packages/stores": {
       "rawErrors": 3,
       "bareErrorSubclasses": 2,
       "nonStandardTypes": 3
-    },
-    "packages/telemetry": {
-      "rawErrors": 11,
-      "bareErrorSubclasses": 1,
-      "nonStandardTypes": 0
     },
     "packages/tenancy": {
       "rawErrors": 2,
       "bareErrorSubclasses": 1,
       "nonStandardTypes": 2
     },
-    "packages/ui": {
-      "rawErrors": 1,
-      "bareErrorSubclasses": 0,
-      "nonStandardTypes": 1
-    },
     "packages/vps": {
       "rawErrors": 29,
       "bareErrorSubclasses": 0,
-      "nonStandardTypes": 0
-    },
-    "packages/web-scout": {
-      "rawErrors": 0,
-      "bareErrorSubclasses": 2,
       "nonStandardTypes": 0
     },
     "packages/workerd": {
@@ -228,15 +188,10 @@
     "packages/host-platform/src/wiring/apiWiring.ts": 774,
     "packages/host-platform/src/wiring/hostWiring.ts": 325,
     "packages/host-platform/src/wiring/platformWiring.ts": 1290,
-    "packages/i18n-kit/tiles/i18n/i18n.editor.tsx": 508,
-    "packages/media/src/mediaResources.ts": 416,
-    "packages/models/src/translate/translator.ts": 336,
     "packages/react/src/serverAction.ts": 338,
     "packages/runtime/src/bootstrap.ts": 459,
     "packages/runtime/src/client/refs.ts": 320,
     "packages/runtime/src/client/router.ts": 462,
-    "packages/s3-media/src/s3Client.ts": 350,
-    "packages/s3-media/src/s3MediaStorage.ts": 735,
     "packages/server/src/FactoryGate.ts": 664,
     "packages/server/src/PagesRepository.ts": 319,
     "packages/server/src/devContent.ts": 426,
@@ -249,23 +204,13 @@
     "packages/server-action/src/mcp/mcp.ts": 403,
     "packages/server-action/src/server/server.ts": 796,
     "packages/settings/src/check.ts": 356,
-    "packages/sqlite-http/src/hrana.ts": 694,
-    "packages/sqlite-http/src/nodeSqlite.ts": 352,
-    "packages/telemetry/src/clickhouse.ts": 648,
-    "packages/telemetry/src/ingest.ts": 611,
-    "packages/telemetry/src/memory.ts": 314,
-    "packages/telemetry/src/query.ts": 1548,
-    "packages/telemetry/src/schema.ts": 569,
     "packages/tenancy/src/memory.ts": 388,
     "packages/tenancy/src/migrations.ts": 1943,
     "packages/tenancy/src/resources/sqlContentManifest.ts": 1941,
     "packages/tenancy/src/sql.ts": 476,
-    "packages/ui/src/dictation.ts": 380,
-    "packages/ui-kit-react/tiles/dock/dock.component.tsx": 906,
     "packages/vps/src/devIdp.ts": 422,
     "packages/vps/src/edgeRuntimeLoader.ts": 1348,
     "packages/vps/src/vpsMainWorker.ts": 1577,
-    "packages/web-scout/src/screenshots/screenshots.ts": 309,
     "packages/workerd/src/devContentCommands.ts": 930,
     "packages/workerd/src/devWorker.ts": 654,
     "apps/api/tiles/code/drafts.ts": 312,

@@ -1,3 +1,15 @@
+export {
+  TelemetryError,
+  TelemetryIngestError,
+  TelemetryQueryError,
+  TelemetryStorageError,
+} from './errors';
+export type {
+  ITelemetryIngestErrorOptions,
+  ITelemetryStorageErrorOptions,
+  TTelemetryIngestErrorCode,
+  TTelemetryStorageErrorCode,
+} from './errors';
 export type {
   IAggregateColumn,
   IAggregateQuery,
@@ -27,13 +39,14 @@ export type {
   TTelemetryListener,
   TTelemetryStage,
 } from './types';
-export { newSpanId, newTraceId, traceTimestampMs } from './uuidv7';
+export { TraceIdGenerator, newSpanId, newTraceId, traceTimestampMs } from './uuidv7';
 export {
   TELEMETRY_MAX_ATTR_BYTES,
   TELEMETRY_MAX_ATTR_KEYS,
   TELEMETRY_MAX_ATTR_STRING,
   TELEMETRY_MAX_MESSAGE,
   TELEMETRY_MAX_NAME,
+  TelemetrySanitizer,
   errorFingerprint,
   extractErrorInfo,
   isValidAttrKey,
@@ -41,16 +54,21 @@ export {
   redactText,
   sanitizeAttrs,
 } from './sanitize';
+export type { IErrorFingerprintParts, IExtractedErrorInfo } from './sanitize';
 export {
   NOOP_TELEMETRY,
   RequestTrace,
   TRACE_ID_HEADER,
+  TelemetryHandle,
   createTelemetryHandle,
 } from './requestTrace';
+export type { TRequestTraceErrorArgs, TTelemetryLogArgs } from './requestTrace';
 export {
   HOST_TELEMETRY_EVENTS,
   HOST_TELEMETRY_EVENT_TOKENS,
   TelemetryEventToken,
+  TelemetrySchemaCatalog,
+  TelemetrySchemaValidator,
   buildProjectTelemetryCatalog,
   defineTelemetryEvent,
   defineTelemetryEvents,
