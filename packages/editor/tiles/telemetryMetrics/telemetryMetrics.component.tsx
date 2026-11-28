@@ -7,6 +7,7 @@ import { useHostCapability } from '../workbench/projectInfo';
 import { useSelectedScope } from '../workbench/selectedScope';
 import { basePathOf } from '../workbench/workbenchAddress';
 import {
+  beginTelemetryFetch,
   defaultFromForQuery,
   readTelemetryError,
   telemetryPageHref,
@@ -135,6 +136,7 @@ function TelemetryMetrics() {
   useEffect(() => {
     if (!endpoint) return undefined;
     const ctrl = new AbortController();
+    const done = beginTelemetryFetch();
     const params = new URLSearchParams();
     const from = defaultFromForQuery(effectiveQuery);
     if (from) params.set('from', from);
@@ -152,10 +154,14 @@ function TelemetryMetrics() {
         setError(err instanceof Error ? err.message : 'Failed to run aggregate query');
       })
       .finally(() => {
+        done();
         if (!ctrl.signal.aborted) setLoading(false);
       });
 
-    return () => ctrl.abort();
+    return () => {
+      ctrl.abort();
+      done();
+    };
   }, [endpoint, effectiveQuery, rev]);
 
   if (!endpoint) return null;

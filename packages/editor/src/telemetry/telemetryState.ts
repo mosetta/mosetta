@@ -7,32 +7,67 @@ export type TTelemetrySection = 'pipeline' | 'events' | 'metrics' | 'catalog';
 
 export const TELEMETRY_QUERY_PARAM = 'q';
 const TELEMETRY_QUERY_EVENT = 'mosetta:telemetry-query';
+const TELEMETRY_LOADING_EVENT = 'mosetta:telemetry-loading';
 
 let refreshRev = 0;
+let executedAtMs = Date.now();
+let activeFetchCount = 0;
 
 /**
  * Default lower time bound (`now - 1h`) when a query does not declare its own `last=` or `ts` filter.
  * Returns `undefined` whenever the query already carries an explicit time range (so the server resolves it from `q`).
  */
-export function defaultFromForQuery(q: string, nowMs = Date.now()): string | undefined {
+export function defaultFromForQuery(q: string, nowMs = executedAtMs): string | undefined {
   if (extractQueryTimeRange(q) !== null) return undefined;
   return new Date(nowMs - 60 * 60_000).toISOString();
 }
 
-export function readTelemetryUrlState(): { readonly q: string; readonly rev: number } {
+export function readTelemetryUrlState(): { readonly q: string; readonly rev: number; readonly executedAtMs: number } {
   if (typeof window === 'undefined') {
-    return { q: '', rev: refreshRev };
+    return { q: '', rev: refreshRev, executedAtMs };
   }
   const params = new URLSearchParams(window.location.search);
   return {
     q: params.get(TELEMETRY_QUERY_PARAM) ?? '',
     rev: refreshRev,
+    executedAtMs,
   };
 }
 
 function notifyTelemetryListeners(): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new window.Event(TELEMETRY_QUERY_EVENT));
+}
+
+function notifyLoadingListeners(): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new window.Event(TELEMETRY_LOADING_EVENT));
+}
+
+/** Track an in-flight telemetry fetch across sibling tiles; returns an idempotent finish callback. */
+export function beginTelemetryFetch(): () => void {
+  let finished = false;
+  activeFetchCount += 1;
+  notifyLoadingListeners();
+  return () => {
+    if (finished) return;
+    finished = true;
+    activeFetchCount = Math.max(0, activeFetchCount - 1);
+    notifyLoadingListeners();
+  };
+}
+
+/** True while any telemetry tile on the page is executing a query. */
+export function useTelemetryLoading(): boolean {
+  const [loading, setLoading] = useState(() => activeFetchCount > 0);
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const sync = (): void => setLoading(activeFetchCount > 0);
+    sync();
+    window.addEventListener(TELEMETRY_LOADING_EVENT, sync);
+    return () => window.removeEventListener(TELEMETRY_LOADING_EVENT, sync);
+  }, []);
+  return loading;
 }
 
 /** Update `?q=` in the current URL and notify sibling telemetry tiles on the same page. */
@@ -47,12 +82,14 @@ export function writeTelemetryUrlState(patch: { readonly q?: string }): void {
   url.searchParams.delete('window');
   const next = `${url.pathname}${url.search}${url.hash}`;
   window.history.replaceState(window.history.state, '', next);
+  executedAtMs = Date.now();
   refreshRev++;
   notifyTelemetryListeners();
 }
 
 /** Trigger an immediate reload across all telemetry tiles on the current page. */
 export function refreshTelemetry(): void {
+  executedAtMs = Date.now();
   refreshRev++;
   notifyTelemetryListeners();
 }
@@ -80,6 +117,7 @@ export function useTelemetryQueryState(overrides?: {
 }): {
   readonly q: string;
   readonly rev: number;
+  readonly executedAtMs: number;
   readonly isFixed: boolean;
 } {
   const [urlState, setUrlState] = useState(readTelemetryUrlState);
@@ -103,6 +141,7 @@ export function useTelemetryQueryState(overrides?: {
   return {
     q,
     rev: urlState.rev,
+    executedAtMs: urlState.executedAtMs,
     isFixed: Boolean(fixedQ),
   };
 }

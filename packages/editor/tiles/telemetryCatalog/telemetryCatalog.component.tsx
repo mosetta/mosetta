@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useHostCapability } from '../workbench/projectInfo';
 import { useSelectedScope } from '../workbench/selectedScope';
 import { basePathOf } from '../workbench/workbenchAddress';
-import { readTelemetryError, telemetryPageHref, useTelemetryQueryState } from '../../src/telemetry/telemetryState';
+import { beginTelemetryFetch, readTelemetryError, telemetryPageHref, useTelemetryQueryState } from '../../src/telemetry/telemetryState';
 import '../content/workbenchScale.css';
 import '../../src/telemetry/telemetryShared.css';
 
@@ -57,6 +57,7 @@ function TelemetryCatalog() {
   useEffect(() => {
     if (!endpoint) return undefined;
     const ctrl = new AbortController();
+    const done = beginTelemetryFetch();
     setLoading(true);
     setError(null);
     fetch(`${endpoint}/schema`, { credentials: 'include', signal: ctrl.signal })
@@ -72,8 +73,14 @@ function TelemetryCatalog() {
         if (ctrl.signal.aborted) return;
         setError(err instanceof Error ? err.message : 'Failed to load telemetry event catalog');
         setLoading(false);
+      })
+      .finally(() => {
+        done();
       });
-    return () => ctrl.abort();
+    return () => {
+      ctrl.abort();
+      done();
+    };
   }, [endpoint, rev]);
 
   const needle = search.trim().toLowerCase();

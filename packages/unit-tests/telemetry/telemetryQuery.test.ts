@@ -4,9 +4,11 @@ import {
   appendQueryFilter,
   compileAggregateToClickHouse,
   compileFilterToClickHouse,
+  describeQueryTimeWindow,
   extractFilterPart,
   extractQueryTimeRange,
   parseTelemetryQuery,
+  pinQueryTimeRange,
   resolveQueryTimeBounds,
   setQueryTimeRange,
 } from '@mosetta/telemetry/query';
@@ -16,24 +18,29 @@ import { startNodeIngestServer } from '@mosetta/telemetry/ingest-node';
 import { HttpTelemetryReader, HttpTelemetrySink } from '@mosetta/telemetry/remote';
 import { handleHostTelemetry } from '../../host-platform/src/host';
 
+// Anchor fixture timestamps to the previous whole UTC hour so they stay inside sanitize.ts's 24h clock-skew window forever.
+const BASE_HOUR_MS = Math.floor(Date.now() / 3_600_000) * 3_600_000 - 3_600_000;
+const isoAt = (offsetMs: number): string => new Date(BASE_HOUR_MS + offsetMs).toISOString();
+const bucketAt = (offsetMs: number): string => new Date(BASE_HOUR_MS + offsetMs).toISOString().replace(/\.\d{3}Z$/, 'Z');
+
 async function seedShopStore(): Promise<MemoryTelemetryStore> {
   const store = new MemoryTelemetryStore(500);
-  const t1 = newTraceId(Date.UTC(2026, 10, 27, 20, 0, 1));
-  const t2 = newTraceId(Date.UTC(2026, 10, 27, 20, 4, 30));
-  const t3 = newTraceId(Date.UTC(2026, 10, 27, 20, 6, 10));
+  const t1 = newTraceId(BASE_HOUR_MS + 1_000);
+  const t2 = newTraceId(BASE_HOUR_MS + 4 * 60_000 + 30_000);
+  const t3 = newTraceId(BASE_HOUR_MS + 6 * 60_000 + 10_000);
 
   const tr1 = new RequestTrace({ projectId: 'shop', traceId: t1, visitorHash: 'v1', route: '/product/:id', path: '/product/42' });
-  tr1.step('request.start', 'edge', { ts: '2026-11-27T20:00:01.000Z', durationMs: 0 });
-  tr1.step('ssr.render', 'ssr', { ts: '2026-11-27T20:00:01.040Z', durationMs: 40, statusCode: 200, tileName: 'productCard', attrs: { productId: 'sku-red-42', tier: 'pro' } });
-  tr1.step('client.error', 'client', { ts: '2026-11-27T20:00:02.000Z', durationMs: 0, kind: 'error', level: 'error', tileName: 'likeButton', message: 'Checkout timeout for sku-red-42', attrs: { productId: 'sku-red-42', status: 'declined' } });
+  tr1.step('request.start', 'edge', { ts: isoAt(1_000), durationMs: 0 });
+  tr1.step('ssr.render', 'ssr', { ts: isoAt(1_040), durationMs: 40, statusCode: 200, tileName: 'productCard', attrs: { productId: 'sku-red-42', tier: 'pro' } });
+  tr1.step('client.error', 'client', { ts: isoAt(2_000), durationMs: 0, kind: 'error', level: 'error', tileName: 'likeButton', message: 'Checkout timeout for sku-red-42', attrs: { productId: 'sku-red-42', status: 'declined' } });
 
   const tr2 = new RequestTrace({ projectId: 'shop', traceId: t2, visitorHash: 'v2', route: '/product/:id', path: '/product/99' });
-  tr2.step('request.start', 'edge', { ts: '2026-11-27T20:04:30.000Z', durationMs: 0 });
-  tr2.step('ssr.render', 'ssr', { ts: '2026-11-27T20:04:30.250Z', durationMs: 250, statusCode: 200, tileName: 'productCard', attrs: { productId: 'sku-blue-99', tier: 'free' } });
+  tr2.step('request.start', 'edge', { ts: isoAt(4 * 60_000 + 30_000), durationMs: 0 });
+  tr2.step('ssr.render', 'ssr', { ts: isoAt(4 * 60_000 + 30_250), durationMs: 250, statusCode: 200, tileName: 'productCard', attrs: { productId: 'sku-blue-99', tier: 'free' } });
 
   const tr3 = new RequestTrace({ projectId: 'shop', traceId: t3, visitorHash: 'v1', route: '/checkout', path: '/checkout' });
-  tr3.step('request.start', 'edge', { ts: '2026-11-27T20:06:10.000Z', durationMs: 0 });
-  tr3.step('action.error', 'action', { ts: '2026-11-27T20:06:10.600Z', kind: 'error', level: 'error', durationMs: 600, statusCode: 503, tileName: 'payButton', message: 'Gateway unavailable', attrs: { productId: 'sku-red-42' } });
+  tr3.step('request.start', 'edge', { ts: isoAt(6 * 60_000 + 10_000), durationMs: 0 });
+  tr3.step('action.error', 'action', { ts: isoAt(6 * 60_000 + 10_600), kind: 'error', level: 'error', durationMs: 600, statusCode: 503, tileName: 'payButton', message: 'Gateway unavailable', attrs: { productId: 'sku-red-42' } });
 
   await store.writeBatch([...tr1.toEvents(), ...tr2.toEvents(), ...tr3.toEvents()]);
   return store;
@@ -108,8 +115,8 @@ describe('@mosetta/telemetry/query parser & evaluator', () => {
     const ts = await store.aggregate({ projectId: 'shop', q: 'event=request.start | count, traces by time(5m)' });
     expect(ts.kind).toBe('timeseries');
     expect(ts.rows).toEqual([
-      { _bucket: '2026-11-27T20:00:00Z', count: 2, traces: 2 },
-      { _bucket: '2026-11-27T20:05:00Z', count: 1, traces: 1 },
+      { _bucket: bucketAt(0), count: 2, traces: 2 },
+      { _bucket: bucketAt(5 * 60_000), count: 1, traces: 1 },
     ]);
   });
 
@@ -132,10 +139,10 @@ describe('@mosetta/telemetry/query parser & evaluator', () => {
   it('supports time inside query: last=30m|1h|24h|30d|all and ts>= / ts< absolute and relative bounds', async () => {
     const store = await seedShopStore();
 
-    // Absolute ts bounds against historical fixture events
+    // Absolute ts bounds against fixture events
     const tsRange = await store.query({
       projectId: 'shop',
-      q: 'ts>=2026-11-27T20:04:00Z ts<2026-11-27T20:05:00Z',
+      q: `ts>=${bucketAt(4 * 60_000)} ts<${bucketAt(5 * 60_000)}`,
     });
     expect(tsRange.total).toBe(2);
     expect(tsRange.events.every((e) => e.route === '/product/:id')).toBe(true);
@@ -167,12 +174,26 @@ describe('@mosetta/telemetry/query parser & evaluator', () => {
     expect(parseTelemetryQuery('last>1h').ok).toBe(false);
     expect(parseTelemetryQuery('ts>=not-a-date').ok).toBe(false);
 
-    // Helpers setQueryTimeRange / extractQueryTimeRange preserve filters and pipes
+    // Helpers setQueryTimeRange / extractQueryTimeRange / pinQueryTimeRange / describeQueryTimeWindow
     expect(setQueryTimeRange('level=error | count by route', '24h')).toBe('last=24h level=error | count by route');
     expect(setQueryTimeRange('last=1h level=error | count by route', '30d')).toBe('last=30d level=error | count by route');
     expect(extractQueryTimeRange('last=30m level=error')).toBe('30m');
     expect(extractQueryTimeRange('ts>=2026-11-28 level=error')).toBe('custom');
     expect(extractQueryTimeRange('level=error')).toBeNull();
+
+    const pinned = pinQueryTimeRange('last=1h level=error | count by route', '2026-11-27T19:10:00.000Z', '2026-11-27T20:10:00.000Z');
+    expect(pinned).toBe('ts>=2026-11-27T19:10:00Z ts<=2026-11-27T20:10:00Z level=error | count by route');
+
+    const descDefault = describeQueryTimeWindow('level=error', fixedNow);
+    expect(descDefault).toEqual({ fromMs: fixedNow - 3_600_000, toMs: fixedNow, isPinned: false, isAll: false });
+    const descPinned = describeQueryTimeWindow(pinned, fixedNow);
+    expect(descPinned).toEqual({
+      fromMs: Date.UTC(2026, 10, 27, 19, 10, 0),
+      toMs: Date.UTC(2026, 10, 27, 20, 10, 0),
+      isPinned: true,
+      isAll: false,
+    });
+    expect(describeQueryTimeWindow('last=all level=error', fixedNow)).toEqual({ isPinned: false, isAll: true });
   });
 
   it('compiles wildcards, exact Bloom-friendly attrs, and aggregations into 100% parameterized ClickHouse SQL', async () => {

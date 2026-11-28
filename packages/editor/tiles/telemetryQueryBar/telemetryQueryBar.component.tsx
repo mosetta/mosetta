@@ -1,6 +1,13 @@
 import { defineComponentSide, Link, markInternalTile, useDiOptional, useRoute, useSettings } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
-import { appendQueryFilter, extractQueryTimeRange, parseTelemetryQuery, setQueryTimeRange } from '@mosetta/telemetry/query';
+import {
+  appendQueryFilter,
+  describeQueryTimeWindow,
+  extractQueryTimeRange,
+  parseTelemetryQuery,
+  pinQueryTimeRange,
+  setQueryTimeRange,
+} from '@mosetta/telemetry/query';
 import { validateEventAttrs } from '@mosetta/telemetry/schema';
 import type { IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
 import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
@@ -12,6 +19,7 @@ import {
   refreshTelemetry,
   telemetryPageHref,
   TTelemetrySection,
+  useTelemetryLoading,
   useTelemetryQueryState,
   writeTelemetryUrlState,
 } from '../../src/telemetry/telemetryState';
@@ -43,23 +51,78 @@ const QUICK_SNIPPETS: ReadonlyArray<{ readonly label: string; readonly apply: (q
   { label: '| count by time(5m)', apply: (q) => `${q.split('|')[0].trim()} | count by time(5m)`.trim() },
 ];
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function formatPeriodLabel(fromMs: number | undefined, toMs: number | undefined, isAll: boolean): string {
+  if (isAll) return 'All time';
+  if (fromMs === undefined && toMs === undefined) return 'Custom time';
+  const start = fromMs !== undefined ? new Date(fromMs) : null;
+  const end = toMs !== undefined ? new Date(toMs) : null;
+  const fmtHm = (d: Date): string => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const fmtDayHm = (d: Date): string => `${MONTHS[d.getMonth()]} ${d.getDate()}, ${fmtHm(d)}`;
+  if (start && end) {
+    const sameDay = start.getFullYear() === end.getFullYear()
+      && start.getMonth() === end.getMonth()
+      && start.getDate() === end.getDate();
+    return sameDay ? `${fmtHm(start)} – ${fmtHm(end)}` : `${fmtDayHm(start)} – ${fmtDayHm(end)}`;
+  }
+  if (start) return `≥ ${fmtDayHm(start)}`;
+  return `≤ ${fmtDayHm(end!)}`;
+}
+
+async function copyText(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // fall through to legacy textarea copy
+    }
+  }
+  if (typeof document === 'undefined') return false;
+  try {
+    const el = document.createElement('textarea');
+    el.value = text;
+    el.style.position = 'fixed';
+    el.style.opacity = '0';
+    document.body.appendChild(el);
+    el.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(el);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 function TelemetryQueryBar() {
   const settings = useSettings<ITelemetryQueryBarSettings>();
   const endpoint = useHostCapability('telemetry');
   const route = useRoute();
   const router = useDiOptional(ROUTER_TOKEN);
   const scopeId = useSelectedScope();
-  const { q } = useTelemetryQueryState();
+  const { q, executedAtMs } = useTelemetryQueryState();
+  const isLoading = useTelemetryLoading();
   const [draft, setDraft] = useState(q);
   const [catalog, setCatalog] = useState<IProjectTelemetryCatalog | null>(null);
   const [focused, setFocused] = useState(false);
   const [activeIdx, setActiveIdx] = useState(-1);
+  const [copied, setCopied] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setDraft(q);
   }, [q]);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
 
   useEffect(() => {
     if (!endpoint) return undefined;
@@ -92,6 +155,11 @@ function TelemetryQueryBar() {
     [focused, draft, catalog],
   );
   const activeTimeRange = useMemo(() => extractQueryTimeRange(draft) ?? '1h', [draft]);
+  const periodInfo = useMemo(() => describeQueryTimeWindow(q, executedAtMs), [q, executedAtMs]);
+  const periodLabel = useMemo(
+    () => formatPeriodLabel(periodInfo.fromMs, periodInfo.toMs, periodInfo.isAll),
+    [periodInfo],
+  );
 
   // Pre-highlight the top suggestion whenever the user is mid-token (e.g. `ev`, `event=`, `last=`, `ts>=`)
   // and clear the highlight when a token is complete (empty or trailing space) so Enter submits.
@@ -167,6 +235,27 @@ function TelemetryQueryBar() {
       return;
     }
     writeTelemetryUrlState({ q: nextQuery });
+  };
+
+  const pinCurrentPeriod = (): void => {
+    const toMs = periodInfo.toMs ?? executedAtMs;
+    const fromMs = periodInfo.fromMs ?? (toMs - 14 * 86_400_000);
+    const next = pinQueryTimeRange(draft, new Date(fromMs).toISOString(), new Date(toMs).toISOString());
+    setDraft(next);
+    runQuery(next);
+  };
+
+  const shareCurrentQuery = (): void => {
+    if (typeof window === 'undefined') return;
+    const queryToShare = parsed.ok ? (draft.trim() || q) : q;
+    const rel = telemetryPageHref(base, activeTab, { q: queryToShare }, scopeId);
+    const fullUrl = new URL(rel, window.location.origin).toString();
+    void copyText(fullUrl).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
+    });
   };
 
   const applySuggestion = (insert: string): void => {
@@ -253,9 +342,20 @@ function TelemetryQueryBar() {
       <form className="tel-bar"
             onSubmit={onSubmit}>
         <div className="tel-bar__row">
+          <button type="button"
+                  className={`tel-bar__period${periodInfo.isPinned ? ' tel-bar__period--pinned' : ''}`}
+                  data-test-id="telemetry-query-period"
+                  title={periodInfo.isPinned
+                    ? 'Pinned exact UTC time range'
+                    : 'Click to replace relative time with this exact pinned range'}
+                  onClick={pinCurrentPeriod}>
+            <span className="tel-bar__period-dot"
+                  aria-hidden="true" />
+            <span>{periodLabel}</span>
+          </button>
           <div className="tel-bar__input-wrap">
             <input ref={inputRef}
-                   className={`tel-bar__input${showSyntaxError ? ' tel-bar__input--invalid' : ''}`}
+                   className={`tel-bar__input${showSyntaxError ? ' tel-bar__input--invalid' : ''}${isLoading ? ' tel-bar__input--loading' : ''}`}
                    aria-label="Telemetry query"
                    autoComplete="off"
                    data-test-id="telemetry-query-input"
@@ -268,6 +368,12 @@ function TelemetryQueryBar() {
                      setDraft(e.target.value);
                      setFocused(true);
                    }} />
+            {isLoading ? (
+              <span className="tel-spinner"
+                    role="status"
+                    aria-label="Running query"
+                    data-test-id="telemetry-query-spinner" />
+            ) : null}
             {focused && suggestions.length > 0 ? (
               <div ref={listRef}
                    className="tel-suggest"
@@ -307,6 +413,13 @@ function TelemetryQueryBar() {
               Clear
             </button>
           ) : null}
+          <button type="button"
+                  className={`tel-btn${copied ? ' tel-btn--copied' : ''}`}
+                  data-test-id="telemetry-query-share"
+                  title="Copy shareable link to this telemetry query"
+                  onClick={shareCurrentQuery}>
+            {copied ? 'Copied!' : 'Share'}
+          </button>
         </div>
         {showSyntaxError ? (
           <div className="tel-bar__error"

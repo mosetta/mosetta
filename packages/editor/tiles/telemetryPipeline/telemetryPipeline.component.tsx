@@ -7,6 +7,7 @@ import { useHostCapability } from '../workbench/projectInfo';
 import { useSelectedScope } from '../workbench/selectedScope';
 import { basePathOf } from '../workbench/workbenchAddress';
 import {
+  beginTelemetryFetch,
   defaultFromForQuery,
   readTelemetryError,
   telemetryPageHref,
@@ -90,6 +91,7 @@ function TelemetryPipeline() {
   useEffect(() => {
     if (!endpoint) return undefined;
     const ctrl = new AbortController();
+    const done = beginTelemetryFetch();
     const params = new URLSearchParams();
     const from = defaultFromForQuery(q);
     if (from) params.set('from', from);
@@ -107,10 +109,14 @@ function TelemetryPipeline() {
         setError(err instanceof Error ? err.message : 'Failed to load pipeline');
       })
       .finally(() => {
+        done();
         if (!ctrl.signal.aborted) setLoading(false);
       });
 
-    return () => ctrl.abort();
+    return () => {
+      ctrl.abort();
+      done();
+    };
   }, [endpoint, q, rev]);
 
   const { positioned, routedEdges, width, height, cardW, gapX, padX } = useMemo(() => {

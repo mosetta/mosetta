@@ -74,6 +74,51 @@
   color: #fff;
 }
 
+.tel-btn--copied {
+  background: #ecfdf5;
+  border-color: #10b981;
+  color: #047857;
+}
+
+.tel-bar__period {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #cffafe;
+  background: #ecfeff;
+  color: #0e7490;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tel-bar__period:hover {
+  background: #cffafe;
+  border-color: #67e8f9;
+}
+
+.tel-bar__period--pinned {
+  background: #eef2ff;
+  border-color: #c7d2fe;
+  color: #3730a3;
+}
+
+.tel-bar__period--pinned:hover {
+  background: #e0e7ff;
+  border-color: #a5b4fc;
+}
+
+.tel-bar__period-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  flex: none;
+}
+
 .tel-bar {
   display: flex;
   flex-direction: column;
@@ -118,6 +163,30 @@
   padding: 6px 10px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12px;
+}
+
+.tel-bar__input--loading {
+  padding-right: 30px;
+}
+
+.tel-spinner {
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  border: 2px solid #cbd5e1;
+  border-top-color: var(--wb-blue, #2563eb);
+  border-radius: 50%;
+  animation: tel-spin 0.7s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes tel-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .tel-suggest {

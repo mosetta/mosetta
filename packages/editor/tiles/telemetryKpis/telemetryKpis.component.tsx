@@ -3,6 +3,7 @@ import type { IPipelineResult } from '@mosetta/telemetry';
 import { useEffect, useState } from 'react';
 import { useHostCapability } from '../workbench/projectInfo';
 import {
+  beginTelemetryFetch,
   defaultFromForQuery,
   readTelemetryError,
   TTelemetryWindow,
@@ -28,6 +29,7 @@ function TelemetryKpis() {
   useEffect(() => {
     if (!endpoint) return undefined;
     const ctrl = new AbortController();
+    const done = beginTelemetryFetch();
     const params = new URLSearchParams();
     const from = defaultFromForQuery(q);
     if (from) params.set('from', from);
@@ -48,9 +50,15 @@ function TelemetryKpis() {
       .catch((err) => {
         if (ctrl.signal.aborted) return;
         setError(err instanceof Error ? err.message : 'Failed to load KPIs');
+      })
+      .finally(() => {
+        done();
       });
 
-    return () => ctrl.abort();
+    return () => {
+      ctrl.abort();
+      done();
+    };
   }, [endpoint, q, rev]);
 
   if (!endpoint) return null;
