@@ -53,11 +53,17 @@ export class SqlIdentityBootstrap {
     }
   }
 
-  /** A known exact pair is a normal sign-in only after all matching bootstrap constraints were checked. */
-  async bind(identity: IIdentity, references: readonly IIdentityBootstrapReference[]): Promise<string | null> {
+  private static assertBindInput(identity: IIdentity, references: readonly IIdentityBootstrapReference[]): void {
     if (!identity || !SqlIdentityBootstrap.text(identity.issuer, 2048) || !SqlIdentityBootstrap.text(identity.subject, 512)
       || !SqlIdentityBootstrap.text(identity.login, 512) || !Array.isArray(references) || references.length > 128
-      || references.some((one) => !SqlIdentityBootstrap.reference(one))) throw new IdentityError('INVALID_REQUEST');
+      || references.some((one) => !SqlIdentityBootstrap.reference(one))) {
+      throw new IdentityError('INVALID_REQUEST');
+    }
+  }
+
+  /** A known exact pair is a normal sign-in only after all matching bootstrap constraints were checked. */
+  async bind(identity: IIdentity, references: readonly IIdentityBootstrapReference[]): Promise<string | null> {
+    SqlIdentityBootstrap.assertBindInput(identity, references);
     const at = this.now();
     if (!SqlIdentityBootstrap.text(at, 64)) throw new IdentityError('INVALID_CONFIG');
     try {

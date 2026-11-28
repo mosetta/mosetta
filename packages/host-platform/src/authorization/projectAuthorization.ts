@@ -34,13 +34,32 @@ export function projectHostOf(project: Pick<IProjectRecord, 'subdomain' | 'mode'
 
 /** The identity service reads the primary registry, preserving catalogue age in its result. */
 export class RegistryProjectAuthorization implements IProjectAuthorizationSource {
+  private readonly registry: IProjectRegistry;
+
+  private readonly providers: (project: IProjectRecord) => readonly IStoreConnector[];
+
+  private readonly catalogues: ProjectPermissionCatalogues;
+
+  private readonly now: () => number;
+
+  private readonly accountCreate?: IAccountCreatePolicy;
+
   constructor(
-    private readonly registry: IProjectRegistry,
-    private readonly providers: (project: IProjectRecord) => readonly IStoreConnector[],
-    private readonly catalogues: ProjectPermissionCatalogues,
-    private readonly now: () => number = Date.now,
-    private readonly accountCreate?: IAccountCreatePolicy,
-  ) {}
+    ...args: [
+      registry: IProjectRegistry,
+      providers: (project: IProjectRecord) => readonly IStoreConnector[],
+      catalogues: ProjectPermissionCatalogues,
+      now?: () => number,
+      accountCreate?: IAccountCreatePolicy,
+    ]
+  ) {
+    const [registry, providers, catalogues, now = Date.now, accountCreate] = args;
+    this.registry = registry;
+    this.providers = providers;
+    this.catalogues = catalogues;
+    this.now = now;
+    this.accountCreate = accountCreate;
+  }
 
   async read(personId: string, projectId: string, fresh: boolean): Promise<IProjectAuthorizationSnapshot> {
     const started = this.now();
@@ -81,13 +100,32 @@ export class RegistryProjectAuthorization implements IProjectAuthorizationSource
 
 /** Derives selectable role snapshots and trusted browser origins from the primary project registry. */
 export class RegistryIdentityConsent implements IIdentityConsentSource {
+  private readonly registry: IProjectRegistry;
+
+  private readonly providers: (project: IProjectRecord) => readonly IStoreConnector[];
+
+  private readonly catalogues: ProjectPermissionCatalogues;
+
+  private readonly origins: IIdentityConsentOrigins;
+
+  private readonly accountCreate?: IAccountCreatePolicy;
+
   constructor(
-    private readonly registry: IProjectRegistry,
-    private readonly providers: (project: IProjectRecord) => readonly IStoreConnector[],
-    private readonly catalogues: ProjectPermissionCatalogues,
-    private readonly origins: IIdentityConsentOrigins,
-    private readonly accountCreate?: IAccountCreatePolicy,
-  ) {}
+    ...args: [
+      registry: IProjectRegistry,
+      providers: (project: IProjectRecord) => readonly IStoreConnector[],
+      catalogues: ProjectPermissionCatalogues,
+      origins: IIdentityConsentOrigins,
+      accountCreate?: IAccountCreatePolicy,
+    ]
+  ) {
+    const [registry, providers, catalogues, origins, accountCreate] = args;
+    this.registry = registry;
+    this.providers = providers;
+    this.catalogues = catalogues;
+    this.origins = origins;
+    this.accountCreate = accountCreate;
+  }
 
   private originsFor(project: IProjectRecord): readonly string[] {
     return ['https://' + projectHostOf(project, this.origins), ...(project.publicOrigin ? [project.publicOrigin] : [])];

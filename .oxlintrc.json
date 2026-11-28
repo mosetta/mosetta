@@ -315,7 +315,10 @@
         "packages/ui/src/**/*.{ts,tsx}",
         "packages/i18n-kit/tiles/**/*.{ts,tsx}",
         "packages/blog-kit/tiles/**/*.{ts,tsx}",
-        "packages/ui-kit-react/tiles/**/*.{ts,tsx}"
+        "packages/ui-kit-react/tiles/**/*.{ts,tsx}",
+        "packages/tenancy/src/**/*.ts",
+        "packages/auth-service/src/**/*.ts",
+        "packages/host-platform/src/**/*.ts"
       ],
       "rules": {
         "max-lines": ["error", { "max": 300, "skipBlankLines": false, "skipComments": false }],

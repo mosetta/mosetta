@@ -62,7 +62,10 @@ export class SqlProjectResourceCatalogues {
     return result.meta.changes === 1;
   }
 
-  async materialize(source: IResourceCatalogueSource, expectedSourceKey: string, operations: readonly IOperationDefinition[], checkedAtMs: number, expiresAtMs: number): Promise<IMaterializedResourceCatalogue> {
+  async materialize(
+    ...args: [source: IResourceCatalogueSource, expectedSourceKey: string, operations: readonly IOperationDefinition[], checkedAtMs: number, expiresAtMs: number]
+  ): Promise<IMaterializedResourceCatalogue> {
+    const [source, expectedSourceKey, operations, checkedAtMs, expiresAtMs] = args;
     if (source.sourceKey !== expectedSourceKey || source.project.status !== 'active'
       || ![checkedAtMs, expiresAtMs].every((one) => Number.isSafeInteger(one) && one >= 0) || expiresAtMs <= checkedAtMs) throw new IdentityError('IDENTITY_UNAVAILABLE');
     const canonical = ProjectCataloguePolicy.operations(operations);

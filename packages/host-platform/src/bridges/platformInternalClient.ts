@@ -56,6 +56,16 @@ export class PlatformInternalClient {
     this.send = asFetch(config.fetch);
   }
 
+  private parseJsonOrNull(text: string): unknown {
+    if (!text) return null;
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      // fallback: non-JSON response body is treated as empty payload for error-code inspection
+      return null;
+    }
+  }
+
   private async postJson<T>(path: string, body: unknown): Promise<T> {
     const response = await this.send(new Request(this.baseUrl + PLATFORM_INTERNAL_PREFIX + path, {
       method: 'POST',
@@ -65,13 +75,7 @@ export class PlatformInternalClient {
       },
       body: JSON.stringify(body),
     }));
-    const text = await response.text();
-    let parsed: unknown = null;
-    try {
-      parsed = text ? JSON.parse(text) : null;
-    } catch {
-      parsed = null;
-    }
+    const parsed = this.parseJsonOrNull(await response.text());
     if (!response.ok) {
       const code = (parsed as { error?: { code?: unknown } } | null)?.error?.code;
       throw IdentityError.fromCode(typeof code === 'string' ? code : 'IDENTITY_UNAVAILABLE');
@@ -89,19 +93,14 @@ export class PlatformInternalClient {
         },
         body: JSON.stringify(body),
       }));
-      const text = await response.text();
-      let parsed: unknown = null;
-      try {
-        parsed = text ? JSON.parse(text) : null;
-      } catch {
-        parsed = null;
-      }
+      const parsed = this.parseJsonOrNull(await response.text());
       if (!response.ok) {
         const code = (parsed as { error?: { code?: unknown } } | null)?.error?.code;
         return { ok: false, code: typeof code === 'string' ? code as TIdentityErrorCode : 'IDENTITY_UNAVAILABLE' };
       }
       return parsed as TIdentityReply<T>;
     } catch {
+      // safe: transport failures convert into an IDENTITY_UNAVAILABLE reply envelope
       return { ok: false, code: 'IDENTITY_UNAVAILABLE' };
     }
   }
@@ -126,8 +125,14 @@ export class PlatformInternalClient {
         const res = await this.postJson<{ readonly admission: IRootSourceAdmission | null }>('/content/bind', { target });
         return res.admission ?? null;
       },
-      command: (projectId: string, originalPass: string | null, body: string, source?: IRootSourceAdmission) => this.postJson<IHostContentReply>('/content/command', { projectId, originalPass, body, ...(source ? { source } : {}) }),
-      siteIcon: (projectId: string, originalPass: string | null, body: string, source?: IRootSourceAdmission) => this.postJson<IHostContentReply>('/content/site-icon', { projectId, originalPass, body, ...(source ? { source } : {}) }),
+      command: (...args: Parameters<IContentAuthorityBinding['command']>) => {
+        const [projectId, originalPass, body, source] = args;
+        return this.postJson<IHostContentReply>('/content/command', { projectId, originalPass, body, ...(source ? { source } : {}) });
+      },
+      siteIcon: (...args: [projectId: string, originalPass: string | null, body: string, source?: IRootSourceAdmission]) => {
+        const [projectId, originalPass, body, source] = args;
+        return this.postJson<IHostContentReply>('/content/site-icon', { projectId, originalPass, body, ...(source ? { source } : {}) });
+      },
     };
   }
 
@@ -137,7 +142,10 @@ export class PlatformInternalClient {
         const res = await this.postJson<{ readonly admission: IRootSourceAdmission | null }>('/project-memory/bind', { target });
         return res.admission ?? null;
       },
-      projectMemory: (projectId: string, originalPass: string | null, body: string, source?: IRootSourceAdmission) => this.postJson<{ readonly status: number; readonly body: unknown }>('/project-memory/command', { projectId, originalPass, body, ...(source ? { source } : {}) }),
+      projectMemory: (...args: Parameters<IProjectMemoryAuthorityBinding['projectMemory']>) => {
+        const [projectId, originalPass, body, source] = args;
+        return this.postJson<{ readonly status: number; readonly body: unknown }>('/project-memory/command', { projectId, originalPass, body, ...(source ? { source } : {}) });
+      },
     };
   }
 
@@ -178,7 +186,10 @@ export class PlatformInternalClient {
 
   previewAuthority(ctx?: IHostContext): IPreviewAuthorityBinding {
     return {
-      issue: (projectId: string, originalPass: string, previewToken: string, expiresAtMs: number) => this.postReply<IPreviewResourceGrant>('/preview/issue', { projectId, originalPass, previewToken, expiresAtMs }),
+      issue: (...args: Parameters<IPreviewAuthorityBinding['issue']>) => {
+        const [projectId, originalPass, previewToken, expiresAtMs] = args;
+        return this.postReply<IPreviewResourceGrant>('/preview/issue', { projectId, originalPass, previewToken, expiresAtMs });
+      },
       open: async (projectId: string, previewToken: string, grant: IPreviewResourceGrant): Promise<TIdentityReply<IPreviewReadView>> => {
         const reply = await this.postReply<IOpenedPreviewProps>('/preview/open', { projectId, previewToken, grant });
         if (!reply.ok) return reply;

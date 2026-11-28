@@ -41,12 +41,15 @@ async function boundedPersonalBody(request: Request): Promise<Request | Response
 
 /** Runs after actual routing and before any generic project-role or visitor classification. */
 export function personalExecutionOf(
-  identity: IPersonalInvocationIdentity,
-  projectId: string,
-  policies: IRootSourcePolicyPort,
-  ctx: IHostContext | undefined,
-  clientIp?: (request: Request) => string | undefined,
+  ...args: [
+    identity: IPersonalInvocationIdentity,
+    projectId: string,
+    policies: IRootSourcePolicyPort,
+    ctx: IHostContext | undefined,
+    clientIp?: (request: Request) => string | undefined,
+  ]
 ): TPersonalExecution {
+  const [identity, projectId, policies, ctx, clientIp] = args;
   return async (request, target)=>{
     if (target.endpoint !== null || !actions.has(new URL(request.url).pathname.split('/').pop() ?? '')) return null;
     const bound = await policies.bind(target, 'personal');

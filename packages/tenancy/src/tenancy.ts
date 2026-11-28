@@ -128,8 +128,16 @@ export type { IProjectIoCheck, IProjectIoTarget, IProjectIoOperation, IProjectIo
 
 export { SqlProjectCataloguePublish } from './projectIo/sqlCataloguePublish';
 
-export { ensureProjectPalette, PaletteEnsureConflictError } from './projectIo/sqlEnsurePalette';
-export type { IEnsuredProjectPalette } from './projectIo/sqlEnsurePalette';
+export { PaletteEnsureConflictError, TenancyError, TenancyStorageError } from './errors';
+export type {
+  ITenancyErrorMetadata,
+  ITenancyErrorOptions,
+  TPaletteEnsureConflictCode,
+  TTenancyAppErrorType,
+  TTenancyErrorCode,
+} from './errors';
+export { ensureProjectPalette, SqlProjectPaletteEnsurer } from './projectIo/sqlEnsurePalette';
+export type { IEnsuredProjectPalette, IEnsureProjectPaletteInput } from './projectIo/sqlEnsurePalette';
 
 export { RESOURCE_SQL_NOW as PROJECT_IO_SQL_NOW } from './resources/reserveSql';
 

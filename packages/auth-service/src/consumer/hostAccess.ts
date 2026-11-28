@@ -1,6 +1,14 @@
 import { IdentityBodies, IdentityError } from '@mosetta/identity';
+import type {
+  IIdentityDelegatedAccess,
+  IIdentityDelegationRequest,
+  IIdentityPersonAccess,
+  IIdentityPrivatePort,
+  IIdentityRequestCaller,
+  IdentityRequestAccess,
+  TIdentityInvocationFactory,
+} from '@mosetta/identity';
 import { IdentityReplies } from '@mosetta/host-platform/internal';
-import type { IIdentityPersonAccess, IIdentityRequestCaller, IdentityRequestAccess, IIdentityDelegationRequest, IIdentityDelegatedAccess, IIdentityPrivatePort, TIdentityInvocationFactory } from '@mosetta/identity';
 import { BROWSER_SESSION_COOKIE } from '@mosetta/server-action/core';
 import { ProjectAccess } from '@mosetta/server-action/access';
 import { splitPath } from '@mosetta/server/routes';
@@ -8,8 +16,11 @@ import { cookieValues } from '@mosetta/host-platform/tokens';
 import { hostSessionOf, withIdentity } from '@mosetta/host-platform/host';
 import type { IHostConfig, IHostIdentity, IHostSession } from '@mosetta/host-platform/host';
 import { IdentityBrowserHttp, BROWSER_IDENTITY_PATH } from '../browser/browserHttp';
+import { AuthErrorBoundary } from '../errors';
+import { AuthHttpProtocol } from '../http/httpProtocol';
 import { identityConsumerOf, resolveAuthorityBinding } from './consumer';
 import type { IIdentityConsumerEnv } from './consumer';
+
 export type { IHostSession };
 
 export interface IIdentityHostOptions {
@@ -23,6 +34,12 @@ const pagePath = (pathname: string): string => '/' + splitPath(pathname).join('/
 
 /** Lives for one inbound event. Only credential selection is frozen; current decisions keep their original TTL. */
 export class IdentityHostAccess implements IHostIdentity {
+  private readonly request: Request;
+
+  private readonly projectId: string;
+
+  private readonly env: IIdentityConsumerEnv;
+
   private source: TCredentialSource | null = null;
 
   private consumer: IdentityRequestAccess | null = null;
@@ -33,8 +50,13 @@ export class IdentityHostAccess implements IHostIdentity {
 
   private readonly credentialRequest: Request;
 
-  constructor(private readonly request: Request, private readonly projectId: string,
-    private readonly env: IIdentityConsumerEnv, options: IIdentityHostOptions = {}) {
+  constructor(
+    ...args: [request: Request, projectId: string, env: IIdentityConsumerEnv, options?: IIdentityHostOptions]
+  ) {
+    const [request, projectId, env, options = {}] = args;
+    this.request = request;
+    this.projectId = projectId;
+    this.env = env;
     this.editPages = (options.editPages ?? []).map(pagePath);
     // Keep credential headers independent of later admission/header rewriting. No body is needed
     // for selection, and the original Request remains available for the browser protocol.
@@ -69,16 +91,24 @@ export class IdentityHostAccess implements IHostIdentity {
     if (origin !== null && origin !== url.origin) return false;
     // A return to a known editor page may be a cross-site top-level navigation. Arbitrary GET
     // handlers do not get this exception: they may make changing callbacks during execution.
-    if (!['GET', 'HEAD'].includes(request.method) || request.headers.get('sec-fetch-mode') !== 'navigate'
-      || request.headers.get('sec-fetch-dest') !== 'document') return false;
+    if (
+      !['GET', 'HEAD'].includes(request.method)
+      || request.headers.get('sec-fetch-mode') !== 'navigate'
+      || request.headers.get('sec-fetch-dest') !== 'document'
+    ) {
+      return false;
+    }
     const path = pagePath(url.pathname);
     return this.editPages.some((page) => path === page || path.startsWith((page === '/' ? '' : page) + '/'));
   }
 
   private selectedSource(): TCredentialSource {
     if (this.source === null) {
-      this.source = this.credentialRequest.headers.has('authorization') ? 'explicit'
-        : this.cookieAllowed() && cookieValues(this.credentialRequest, BROWSER_SESSION_COOKIE).length ? 'browser' : 'anonymous';
+      this.source = this.credentialRequest.headers.has('authorization')
+        ? 'explicit'
+        : this.cookieAllowed() && cookieValues(this.credentialRequest, BROWSER_SESSION_COOKIE).length
+          ? 'browser'
+          : 'anonymous';
     }
     return this.source;
   }
@@ -90,7 +120,7 @@ export class IdentityHostAccess implements IHostIdentity {
       // A browser cookie whose family was revoked on another host still holds a short-lived local
       // access token until access_expires. Treat INVALID_PASS on a browser cookie as signed-out so
       // gateKeeper redirects to sign-in instead of returning 401 JSON. Explicit Bearer tokens stay strict.
-      if (this.selectedSource() === 'browser' && error instanceof IdentityError && error.code === 'INVALID_PASS') {
+      if (this.selectedSource() === 'browser' && AuthErrorBoundary.isCode(error, 'INVALID_PASS')) {
         return null;
       }
       throw error;
@@ -110,7 +140,7 @@ export class IdentityHostAccess implements IHostIdentity {
       try {
         return await consumer.caller(this.credentialRequest, this.projectId);
       } catch (error) {
-        if (!(error instanceof IdentityError) || error.code !== 'IDENTITY_UNAVAILABLE') throw error;
+        if (!AuthErrorBoundary.isCode(error, 'IDENTITY_UNAVAILABLE')) throw error;
         // A nearly-expired cached current-access decision can cross its deadline while a profile
         // miss is in flight (IdentityCallerProfiles rejects current.expiresAtMs <= checked), or a
         // single internal hop can briefly fail. Retry once with fresh authority reads before 503.
@@ -180,10 +210,10 @@ export class IdentityHostAccess implements IHostIdentity {
     // The target is configuration, not a URL or project from a request body.
     const target = new Request(new URL('/v1/invitations', this.env.IDENTITY_ISSUER), { method: 'POST' });
     return this.forward(target, async (outbound) => {
-      const match = /^Bearer ([^\s]+)$/i.exec(outbound.headers.get('authorization') ?? '');
-      if (!match) throw new IdentityError('INVALID_PASS');
-      const value = IdentityReplies.value(await binding.invitationCommand!(match[1], this.projectId, command));
-      return Response.json(value, { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
+      const token = AuthHttpProtocol.extractBearerToken(outbound);
+      if (!token) throw new IdentityError('INVALID_PASS');
+      const value = IdentityReplies.value(await binding.invitationCommand!(token, this.projectId, command));
+      return AuthHttpProtocol.json(200, value, { 'referrer-policy': 'no-referrer' });
     });
   }
 
@@ -193,8 +223,12 @@ export class IdentityHostAccess implements IHostIdentity {
   async bounded<C extends IHostConfig>(config: C): Promise<C> {
     if (config.projectId !== this.projectId) throw new IdentityError('INVALID_CONFIG');
     const caller = await this.caller();
-    return { ...config, people: new Map(caller ? [[caller.person.id, caller.current.may]] : []),
-      scopeIds: caller?.current.scopeIds ?? [], identity: this };
+    return {
+      ...config,
+      people: new Map(caller ? [[caller.person.id, caller.current.may]] : []),
+      scopeIds: caller?.current.scopeIds ?? [],
+      identity: this,
+    };
   }
 
   /** Called only after routing selects a protected action or custom handler for execution. */
@@ -202,14 +236,13 @@ export class IdentityHostAccess implements IHostIdentity {
     // The editor navigation exception never grants callback authority to a custom handler
     // matched at an editor URL. Explicit Bearer selection remains independent of cookies.
     const caller = await this.callbackCaller();
-    return ProjectAccess.withContext(withIdentity(request, hostSessionOf(caller), caller?.current.may),
-      { projectId: this.projectId, scopeIds: caller?.current.scopeIds ?? [] });
+    return ProjectAccess.withContext(
+      withIdentity(request, hostSessionOf(caller), caller?.current.may),
+      { projectId: this.projectId, scopeIds: caller?.current.scopeIds ?? [] },
+    );
   }
 
   static failure(error: unknown): Response {
-    const failure = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
-    return new Response(JSON.stringify({ error: { code: failure.code, message: failure.message } }), {
-      status: failure.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
-    });
+    return AuthErrorBoundary.toJsonResponse(error);
   }
 }

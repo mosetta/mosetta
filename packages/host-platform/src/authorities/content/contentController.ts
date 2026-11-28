@@ -1,17 +1,57 @@
 import { IdentityError } from '@mosetta/identity';
-import type { IContentMutationPort } from '@mosetta/content';
+import type { IContentMutationPort, IContentReuseInput, IContentReuseResult, TContentCommand } from '@mosetta/content';
 import { requireContentReuseInput } from '@mosetta/content';
-import type { IContentReuseResult, IContentReuseInput } from '@mosetta/content';
-import type { TContentCommand } from '@mosetta/content';
 import { logTelemetry, safeErrorOf } from '../../platform/telemetry';
 
-const actions = new Set(['create', 'fork', 'save', 'discard', 'publish', 'delete', 'move']);
-const json = (status: number, body: unknown) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
+const ACTIONS = new Set(['create', 'fork', 'save', 'discard', 'publish', 'delete', 'move']);
+const MAX_BODY_BYTES = 16 * 1024 * 1024;
+const json = (status: number, body: unknown): Response => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
+
+async function readBoundedBody(request: Request): Promise<Uint8Array | null> {
+  const reader = request.body?.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  if (reader) {
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      size += next.value.byteLength;
+      if (size > MAX_BODY_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      parts.push(next.value);
+    }
+  }
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const part of parts) {
+    body.set(part, offset);
+    offset += part.byteLength;
+  }
+  return body;
+}
+
+function parseContentCommand(body: Uint8Array): TContentCommand {
+  let command: TContentCommand;
+  try {
+    command = JSON.parse(new TextDecoder().decode(body)) as TContentCommand;
+  } catch {
+    throw new IdentityError('INVALID_REQUEST');
+  }
+  const validAction = ACTIONS.has(command?.action) || (command?.action as string) === 'publishedPrefabs';
+  if (!command || Object.keys(command).some((key) => key !== 'action' && key !== 'input') || !validAction
+    || !command.input || typeof command.input !== 'object' || Array.isArray(command.input)) {
+    throw new IdentityError('INVALID_REQUEST');
+  }
+  return command;
+}
 
 /** The project comes from trusted host routing; neither body nor metadata can select it. */
 export class RootContentController {
-  constructor(private readonly projectId: string, private readonly executor: (projectId: string, originalPass: string) => Promise<IContentMutationPort>,
-    private readonly reuse?: (projectId: string, originalPass: string, input: IContentReuseInput) => Promise<IContentReuseResult>) {}
+  constructor(
+    private readonly projectId: string,
+    private readonly executor: (projectId: string, originalPass: string) => Promise<IContentMutationPort>,
+    private readonly reuse?: (projectId: string, originalPass: string, input: IContentReuseInput) => Promise<IContentReuseResult>,
+  ) {}
 
   async handle(request: Request): Promise<Response> {
     const started = Date.now();
@@ -21,26 +61,9 @@ export class RootContentController {
       if (new URL(request.url).search || new URL(request.url).hash) throw new IdentityError('INVALID_REQUEST');
       const authorization = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.exec(request.headers.get('authorization') ?? '');
       if (!authorization || authorization[1].length > 16_384) throw new IdentityError('INVALID_PASS');
-      const reader = request.body?.getReader(); const parts: Uint8Array[] = []; let size = 0;
-      if (reader) for (let next = await reader.read(); !next.done; next = await reader.read()) {
-        size += next.value.byteLength;
-        if (size > 16 * 1024 * 1024) {
-          await reader.cancel(); return json(413, { error: { code: 'TOO_LARGE' } });
-        }
-        parts.push(next.value);
-      }
-      const body = new Uint8Array(size); let offset = 0;
-      for (const part of parts) {
-        body.set(part, offset); offset += part.byteLength;
-      }
-      let command: TContentCommand;
-      try {
-        command = JSON.parse(new TextDecoder().decode(body)) as TContentCommand;
-      } catch {
-        throw new IdentityError('INVALID_REQUEST');
-      }
-      if (!command || Object.keys(command).some((key) => key !== 'action' && key !== 'input') || !actions.has(command.action) && (command.action as string) !== 'publishedPrefabs'
-        || !command.input || typeof command.input !== 'object' || Array.isArray(command.input)) throw new IdentityError('INVALID_REQUEST');
+      const body = await readBoundedBody(request);
+      if (!body) return json(413, { error: { code: 'TOO_LARGE' } });
+      const command = parseContentCommand(body);
       action = command.action;
       if ((command.action as string) === 'publishedPrefabs') {
         let input: IContentReuseInput;
@@ -56,6 +79,7 @@ export class RootContentController {
       const invoke = executor[command.action] as (input: TContentCommand['input']) => Promise<unknown>;
       return json(200, await invoke.call(executor, command.input));
     } catch (error) {
+      // safe: all controller exceptions are logged and converted to bounded HTTP error responses
       const safe = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
       logTelemetry(safe.status >= 500 ? 'error' : 'warn', 'content.controller.error', {
         projectId: this.projectId, action, status: safe.status, code: safe.code, durationMs: Date.now() - started, error: safeErrorOf(error),

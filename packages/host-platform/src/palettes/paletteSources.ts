@@ -11,6 +11,7 @@
 // editors of one draft do, and the loser reads again. Text files only, within limits a palette of
 // blocks never reaches.
 import type { IPutMeta } from '@mosetta/stores';
+import { HostPlatformUnavailableError } from '../errors';
 
 /** the slice of a store the sources are kept in */
 export interface ISourceStore {
@@ -63,7 +64,7 @@ export async function readHead(store: ISourceStore): Promise<{ snapshot: ISnapsh
     await res.body?.cancel();
     return null;
   }
-  if (!res.ok) throw new Error(`palette sources: reading the head failed (${res.status})`);
+  if (!res.ok) throw new HostPlatformUnavailableError(`palette sources: reading the head failed (${res.status})`);
   const etag = (res.headers.get('etag') ?? '').replace(/^W\//, '');
   return { snapshot: (await res.json()) as ISnapshot, etag };
 }
@@ -84,7 +85,7 @@ export async function readSnapshot(store: ISourceStore, n: number): Promise<ISna
 export async function filesOf(store: ISourceStore, snapshot: ISnapshot): Promise<Record<string, string>> {
   const entries = await Promise.all(Object.entries(snapshot.files).map(async ([path, sha]) => {
     const res = await store.get(blobKey(sha));
-    if (!res.ok) throw new Error(`palette sources: ${path} (${sha}) is missing from the store (${res.status})`);
+    if (!res.ok) throw new HostPlatformUnavailableError(`palette sources: ${path} (${sha}) is missing from the store (${res.status})`);
     return [path, decoder.decode(new Uint8Array(await res.arrayBuffer()))] as const;
   }));
   return Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b)));
@@ -107,6 +108,57 @@ export type TWriteResult
   = | { readonly ok: true; readonly snapshot: ISnapshot }
   | { readonly ok: false; readonly code: 'BASE_MOVED' | 'BAD_SOURCES'; readonly message: string; readonly head?: number | null };
 
+interface IStagedSources {
+  readonly files: Record<string, string>;
+  readonly blobs: Map<string, Uint8Array>;
+}
+
+async function addStagedEntries(
+  staged: IStagedSources,
+  entries: Readonly<Record<string, string>> | undefined,
+): Promise<string | null> {
+  for (const [path, text] of Object.entries(entries ?? {})) {
+    const issue = sourcePathIssue(path);
+    if (issue) return `${path}: ${issue}`;
+    if (typeof text !== 'string') return `${path}: a file is text`;
+    const bytes = encoder.encode(text);
+    if (bytes.byteLength > SOURCE_LIMITS.fileBytes) return `${path}: at most ${SOURCE_LIMITS.fileBytes} bytes`;
+    const sha = await sha256Hex(bytes);
+    staged.files[path] = sha;
+    staged.blobs.set(sha, bytes);
+  }
+  return null;
+}
+
+async function stageSnapshotSources(
+  head: { snapshot: ISnapshot; etag: string } | null,
+  input: IWriteInput,
+): Promise<{ readonly ok: true; readonly staged: IStagedSources } | { readonly ok: false; readonly message: string }> {
+  const staged: IStagedSources = {
+    files: { ...(head?.snapshot.files ?? {}) },
+    blobs: new Map<string, Uint8Array>(),
+  };
+  if (!head) {
+    const startIssue = await addStagedEntries(staged, input.start);
+    if (startIssue) return { ok: false, message: startIssue };
+  }
+  for (const path of input.remove ?? []) delete staged.files[path];
+  const writeIssue = await addStagedEntries(staged, input.write);
+  if (writeIssue) return { ok: false, message: writeIssue };
+  if (Object.keys(staged.files).length > SOURCE_LIMITS.files) {
+    return { ok: false, message: `at most ${SOURCE_LIMITS.files} files` };
+  }
+  return { ok: true, staged };
+}
+
+async function persistBlobs(store: ISourceStore, blobs: ReadonlyMap<string, Uint8Array>): Promise<void> {
+  await Promise.all([...blobs].map(async ([sha, bytes]) => {
+    const res = await store.put(blobKey(sha), bytes, { contentType: 'application/octet-stream', ifNoneMatch: '*' });
+    await res.body?.cancel();
+    if (!res.ok && res.status !== 412) throw new HostPlatformUnavailableError(`palette sources: writing a file failed (${res.status})`);
+  }));
+}
+
 /**
  * A new snapshot: `base` with `write` and `remove` applied. Refused when `base` is not the head any
  * more (somebody wrote meanwhile — read again), or when the files are not a palette's (a path, a
@@ -118,45 +170,17 @@ export async function writeSnapshot(store: ISourceStore, input: IWriteInput): Pr
   if (headN !== input.base) {
     return { ok: false, code: 'BASE_MOVED', message: `the sources are at ${headN ?? 'nothing'}, not ${input.base ?? 'nothing'} — read them again`, head: headN };
   }
-  const bad = (message: string): TWriteResult => ({ ok: false, code: 'BAD_SOURCES', message });
-  const files: Record<string, string> = { ...(head?.snapshot.files ?? {}) };
-  const blobs = new Map<string, Uint8Array>();
-  const put = async (path: string, text: unknown): Promise<string | null> => {
-    const issue = sourcePathIssue(path);
-    if (issue) return `${path}: ${issue}`;
-    if (typeof text !== 'string') return `${path}: a file is text`;
-    const bytes = encoder.encode(text);
-    if (bytes.byteLength > SOURCE_LIMITS.fileBytes) return `${path}: at most ${SOURCE_LIMITS.fileBytes} bytes`;
-    const sha = await sha256Hex(bytes);
-    files[path] = sha;
-    blobs.set(sha, bytes);
-    return null;
-  };
-  if (!head) {
-    for (const [path, text] of Object.entries(input.start ?? {})) {
-      const issue = await put(path, text);
-      if (issue) return bad(issue);
-    }
-  }
-  for (const path of input.remove ?? []) delete files[path];
-  for (const [path, text] of Object.entries(input.write ?? {})) {
-    const issue = await put(path, text);
-    if (issue) return bad(issue);
-  }
-  if (Object.keys(files).length > SOURCE_LIMITS.files) return bad(`at most ${SOURCE_LIMITS.files} files`);
+  const staged = await stageSnapshotSources(head, input);
+  if (!staged.ok) return { ok: false, code: 'BAD_SOURCES', message: staged.message };
   // the new files lie before the snapshot naming them; one already there is the same bytes
-  await Promise.all([...blobs].map(async ([sha, bytes]) => {
-    const res = await store.put(blobKey(sha), bytes, { contentType: 'application/octet-stream', ifNoneMatch: '*' });
-    await res.body?.cancel();
-    if (!res.ok && res.status !== 412) throw new Error(`palette sources: writing a file failed (${res.status})`);
-  }));
+  await persistBlobs(store, staged.staged.blobs);
   const snapshot: ISnapshot = {
     n: (headN ?? 0) + 1,
     base: headN,
     at: (input.now ?? new Date()).toISOString(),
     by: input.by,
     ...(input.note ? { note: input.note } : {}),
-    files: Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b))),
+    files: Object.fromEntries(Object.entries(staged.staged.files).sort(([a], [b]) => a.localeCompare(b))),
   };
   const body = JSON.stringify(snapshot, null, 2);
   const committed = await store.put(HEAD, body, { contentType: JSON_TYPE, ...(head ? { ifMatch: head.etag } : { ifNoneMatch: '*' }) });
@@ -164,7 +188,7 @@ export async function writeSnapshot(store: ISourceStore, input: IWriteInput): Pr
   if (committed.status === 412) {
     return { ok: false, code: 'BASE_MOVED', message: 'somebody wrote the sources meanwhile — read them again', head: headN };
   }
-  if (!committed.ok) throw new Error(`palette sources: writing the head failed (${committed.status})`);
+  if (!committed.ok) throw new HostPlatformUnavailableError(`palette sources: writing the head failed (${committed.status})`);
   // the history — written once; the head holds the snapshot should this fail
   const kept = await store.put(snapshotKey(snapshot.n), body, { contentType: JSON_TYPE, ifNoneMatch: '*' });
   await kept.body?.cancel();

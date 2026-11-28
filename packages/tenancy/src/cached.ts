@@ -8,7 +8,7 @@
 // `membersTtlMs`: a role taken back elsewhere is lost that much later. A mutation through this wrapper drops what
 // it cached; a mutation elsewhere (another isolate) shows after the TTL at the latest.
 import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IProjectRole, IUserRecord, IUserRef, TProjectStatus } from './model';
-import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult } from './registry';
+import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 import { ScopeFields } from './scopes';
 import type { IOperationDefinition } from '@mosetta/server-action/access';
 import type { IProjectRoleState, IRoleActor, TRoleChange } from './roleChanges';
@@ -103,7 +103,7 @@ export class CachedRegistry implements IProjectRegistry {
     return this.inner.paletteById(id);
   }
 
-  async ensurePalette(projectId: string, brand: string, paletteId?: string) {
+  async ensurePalette(projectId: string, brand: string, paletteId?: string): Promise<TEnsurePaletteResult> {
     const result = await this.inner.ensurePalette(projectId, brand, paletteId);
     if (result.ok) this.cache.clear();
     return result;
@@ -145,7 +145,10 @@ export class CachedRegistry implements IProjectRegistry {
     return this.inner.roleState(projectId, candidates);
   }
 
-  async changeRoles(projectId: string, revision: number, actor: IRoleActor, change: TRoleChange, operations: readonly IOperationDefinition[]): Promise<TRoleMutationResult> {
+  async changeRoles(
+    ...args: [projectId: string, revision: number, actor: IRoleActor, change: TRoleChange, operations: readonly IOperationDefinition[]]
+  ): Promise<TRoleMutationResult> {
+    const [projectId, revision, actor, change, operations] = args;
     const result = await this.inner.changeRoles(projectId, revision, actor, change, operations);
     this.memberLists.delete(projectId);
     this.roleLists.delete(projectId);
@@ -183,7 +186,10 @@ export class CachedRegistry implements IProjectRegistry {
     return result;
   }
 
-  async updateScope(projectId: string, scopeId: string, revision: number, fields: IScopeFields, accessRevision?: number): Promise<TScopeWriteResult> {
+  async updateScope(
+    ...args: [projectId: string, scopeId: string, revision: number, fields: IScopeFields, accessRevision?: number]
+  ): Promise<TScopeWriteResult> {
+    const [projectId, scopeId, revision, fields, accessRevision] = args;
     const result = await this.inner.updateScope(projectId, scopeId, revision, fields, accessRevision);
     this.scopeLists.delete(projectId);
     return result;

@@ -4,6 +4,7 @@ import { PermissionCatalogue } from '@mosetta/content/access';
 import type { IPermissionDefinition } from '@mosetta/content/access';
 import { StoreConnectors, tileHostsOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
+import { HostPlatformValidationError } from '../errors';
 
 export interface IPermissionCatalogueSnapshot {
   readonly entries: readonly IPermissionDefinition[];
@@ -34,7 +35,7 @@ export class ProjectPermissionCatalogues {
     private readonly now: () => number = Date.now,
     private readonly ttlMs = 10_000,
   ) {
-    if (!Number.isSafeInteger(ttlMs) || ttlMs < 0) throw new Error('Permission catalogue TTL must be a non-negative integer');
+    if (!Number.isSafeInteger(ttlMs) || ttlMs < 0) throw new HostPlatformValidationError('Permission catalogue TTL must be a non-negative integer');
   }
 
   async read(providers: readonly IStoreConnector[], disabled: readonly string[] = []): Promise<IPermissionDefinition[]> {

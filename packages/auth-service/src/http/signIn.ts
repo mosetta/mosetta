@@ -1,12 +1,15 @@
-import type { VerifiedOidcPeople } from '../oidc/verifiedPeople';
+import { Errors } from '@mosetta/core';
 import { IdentityError, IdentitySecrets } from '@mosetta/identity';
 import type { OidcProvider } from '@mosetta/identity';
 import { BROWSER_SESSION_COOKIE, IDENTITY_COOKIE_PREFIX } from '@mosetta/server-action/core';
-import { cookieHeader, cookieValue, cookieValues } from '../cookies/cookies';
-import { browserSession } from '../browser/browserSessionStore';
+import { BrowserSessionLocator } from '../browser/browserSessionStore';
 import type { IBrowserSessionBinding, IBrowserSessionStore } from '../browser/browserSessionStore';
-import { signedOutPage, signInFailedPage } from '../ui/identityPage';
+import { AuthCookies } from '../cookies/cookies';
+import { AuthErrorBoundary } from '../errors';
+import type { VerifiedOidcPeople } from '../oidc/verifiedPeople';
 import { IdentityReplies } from '../transport/transport';
+import { signedOutPage, signInFailedPage } from '../ui/identityPage';
+import { AuthHttpProtocol } from './httpProtocol';
 import type { IIdentityRuntime } from './runtime';
 
 export interface IIdentitySignInConfig {
@@ -22,6 +25,7 @@ export interface IIdentitySignInConfig {
 }
 
 const attemptCookie = (state: string): string => IDENTITY_COOKIE_PREFIX + 'oidc-' + state;
+const SIGN_IN_PATHS = new Set(['/start', '/callback/oidc', '/logout', '/signed-out']);
 
 /** Interactive root sign-in. OIDC credentials stay between the provider and the trusted host. */
 export class IdentitySignIn {
@@ -33,29 +37,33 @@ export class IdentitySignIn {
     if (!candidate || candidate.length > 4096) return this.config.home;
     try {
       const url = new URL(candidate, this.config.origin);
-      return url.origin === this.config.origin && (url.pathname === '/authorize' || url.pathname === '/account' || url.pathname === '/invite' && !url.search && !url.hash) ? url.href : this.config.home;
+      const allowed = url.origin === this.config.origin && (
+        url.pathname === '/authorize'
+        || url.pathname === '/account'
+        || (url.pathname === '/invite' && !url.search && !url.hash)
+      );
+      return allowed ? url.href : this.config.home;
     } catch {
+      // safe: malformed return URL falls back to the configured home origin
       return this.config.home;
     }
   }
 
   private static redirect(location: string, cookies: readonly string[] = []): Response {
-    const headers = new Headers({ location, 'cache-control': 'no-store' });
-    for (const cookie of cookies) headers.append('set-cookie', cookie);
-    return new Response(null, { status: 302, headers });
+    return AuthHttpProtocol.redirect(location, { status: 302, cookies, referrerPolicy: null });
   }
 
   private async held(request: Request): Promise<{ access: string; binding: IBrowserSessionBinding } | null> {
-    for (const cookie of cookieValues(request, BROWSER_SESSION_COOKIE)) {
+    for (const cookie of AuthCookies.values(request, BROWSER_SESSION_COOKIE)) {
       try {
-        const binding = await browserSession(this.config.sessions, this.config.origin, cookie);
+        const binding = await BrowserSessionLocator.open(this.config.sessions, this.config.origin, cookie);
         const access = IdentityReplies.value(await binding.access());
         const proof = await this.config.runtime.verifier.verify(access);
         if (proof.kind !== 'session') throw new IdentityError('INVALID_PASS');
         await this.config.runtime.identity.read(proof);
         return { access, binding };
       } catch (error) {
-        if (error instanceof IdentityError && error.code === 'INVALID_PASS') continue;
+        if (AuthErrorBoundary.isCode(error, 'INVALID_PASS')) continue;
         throw error;
       }
     }
@@ -100,19 +108,19 @@ export class IdentitySignIn {
     // Ask the upstream OIDC provider to show its sign-in screen so switching accounts works after Sign out.
     const authorize = new URL(started.url);
     authorize.searchParams.set('prompt', 'login');
-    const cookie = cookieHeader(attemptCookie(started.state), started.browserToken,
-      { maxAge: Math.max(0, started.expiresAt - Math.floor(Date.now() / 1000)) });
+    const maxAge = Math.max(0, started.expiresAt - Math.floor(Date.now() / 1000));
+    const cookie = AuthCookies.header(attemptCookie(started.state), started.browserToken, { maxAge });
     return IdentitySignIn.redirect(authorize.href, [cookie]);
   }
 
   private async finish(request: Request, url: URL): Promise<Response> {
     let phase = 'state';
     const state = url.searchParams.get('state');
-    const stateValid = !!state && /^[A-Za-z0-9_-]{43}$/.test(state);
+    const stateValid = AuthHttpProtocol.isOpaqueToken(state);
     let browserToken: string | null = null;
     try {
       if (!stateValid) throw new IdentityError('INVALID_SIGN_IN');
-      browserToken = cookieValue(request, attemptCookie(state));
+      browserToken = AuthCookies.value(request, attemptCookie(state));
       phase = 'provider';
       const signed = await this.config.provider.finish(url.searchParams, browserToken ?? '');
       phase = 'people';
@@ -131,46 +139,57 @@ export class IdentitySignIn {
       const identifier = IdentitySecrets.random();
       phase = 'browser_install';
       try {
-        IdentityReplies.value(await (await browserSession(this.config.sessions, this.config.origin, identifier)).install(tokens));
+        const slot = await BrowserSessionLocator.open(this.config.sessions, this.config.origin, identifier);
+        IdentityReplies.value(await slot.install(tokens));
       } catch (error) {
         await this.config.runtime.manager.revoke(tokens.sessionId, person.id).catch(() => undefined);
         throw error;
       }
+      const maxAge = Math.max(0, tokens.sessionExpiresAt - Math.floor(Date.now() / 1000));
       return IdentitySignIn.redirect(this.returnTo(signed.returnTo), [
-        cookieHeader(BROWSER_SESSION_COOKIE, identifier, { maxAge: Math.max(0, tokens.sessionExpiresAt - Math.floor(Date.now() / 1000)) }),
-        cookieHeader(attemptCookie(state), '', { maxAge: 0 }),
+        AuthCookies.header(BROWSER_SESSION_COOKIE, identifier, { maxAge }),
+        AuthCookies.header(attemptCookie(state), '', { maxAge: 0 }),
       ]);
     } catch (error) {
-      console.warn('Sign-in callback rejected', { phase, code: error instanceof IdentityError ? error.code : 'IDENTITY_UNAVAILABLE',
-        stateValid, attemptCookiePresent: browserToken !== null, attemptCookieValid: browserToken !== null && /^[A-Za-z0-9_-]{43}$/.test(browserToken) });
+      console.warn('Sign-in callback rejected', {
+        phase,
+        code: error instanceof IdentityError ? error.code : 'IDENTITY_UNAVAILABLE',
+        stateValid,
+        attemptCookiePresent: browserToken !== null,
+        attemptCookieValid: AuthHttpProtocol.isOpaqueToken(browserToken),
+      });
       throw error;
     }
   }
 
+  private async logout(request: Request): Promise<Response> {
+    if (request.headers.get('origin') !== this.config.origin) return new Response(null, { status: 403 });
+    const selected = await this.select(request);
+    if (selected) {
+      if (!selected.binding) throw new IdentityError('FORBIDDEN');
+      const proof = await this.config.runtime.verifier.verify(selected.access);
+      if (!await this.config.runtime.account.revoke(selected.access, proof.sessionId)) throw new IdentityError('INVALID_PASS');
+      IdentityReplies.value(await selected.binding.revoke());
+      if (this.config.revokeUpstream) {
+        await this.config.revokeUpstream(proof.personId).catch(() => undefined);
+      }
+    }
+    return IdentitySignIn.redirect(this.config.origin + '/signed-out', [AuthCookies.header(BROWSER_SESSION_COOKIE, '', { maxAge: 0 })]);
+  }
+
   async handle(request: Request): Promise<Response | null> {
     const url = new URL(request.url);
-    if (!['/start', '/callback/oidc', '/logout', '/signed-out'].includes(url.pathname)) return null;
+    if (!SIGN_IN_PATHS.has(url.pathname)) return null;
     if (url.origin !== this.config.origin) return new Response(null, { status: 404 });
     const method = url.pathname === '/logout' ? 'POST' : 'GET';
-    if (request.method !== method) return new Response(null, { status: 405, headers: { allow: method, 'cache-control': 'no-store' } });
+    if (request.method !== method) return AuthHttpProtocol.methodNotAllowed(method);
     try {
       if (url.pathname === '/signed-out') return signedOutPage('/start');
       if (url.pathname === '/start') return await this.start(url);
       if (url.pathname === '/callback/oidc') return await this.finish(request, url);
-      if (request.headers.get('origin') !== this.config.origin) return new Response(null, { status: 403 });
-      const selected = await this.select(request);
-      if (selected) {
-        if (!selected.binding) throw new IdentityError('FORBIDDEN');
-        const proof = await this.config.runtime.verifier.verify(selected.access);
-        if (!await this.config.runtime.account.revoke(selected.access, proof.sessionId)) throw new IdentityError('INVALID_PASS');
-        IdentityReplies.value(await selected.binding.revoke());
-        if (this.config.revokeUpstream) {
-          await this.config.revokeUpstream(proof.personId).catch(() => undefined);
-        }
-      }
-      return IdentitySignIn.redirect(this.config.origin + '/signed-out', [cookieHeader(BROWSER_SESSION_COOKIE, '', { maxAge: 0 })]);
+      return await this.logout(request);
     } catch (error) {
-      const failure = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
+      const failure = AuthErrorBoundary.toFailure(Errors.toError(error));
       return signInFailedPage('/start', failure.message, failure.status);
     }
   }

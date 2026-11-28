@@ -21,7 +21,10 @@ export interface IProjectRolesRegistry {
 export class ProjectRoleRegistry {
   constructor(private readonly store: IProjectRoleStore, private readonly operations: readonly IOperationDefinition[]) {}
 
-  async change(projectId: string, revision: number, actor: IRoleActor, change: TRoleChange): Promise<TRoleMutationResult> {
+  async change(
+    ...args: [projectId: string, revision: number, actor: IRoleActor, change: TRoleChange]
+  ): Promise<TRoleMutationResult> {
+    const [projectId, revision, actor, change] = args;
     if (!ProjectRoleChanges.validChange(change)) return { ok: false, code: 'INVALID_CHANGE' };
     if (!Number.isSafeInteger(revision) || revision < 1) return { ok: false, code: 'CONFLICT' };
     const candidates = [actor.userId, ...('userId' in change ? [change.userId] : [])];

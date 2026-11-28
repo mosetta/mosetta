@@ -122,10 +122,10 @@ export function asDisabledDistributions(namespaces: readonly unknown[]): string[
 export const OWNER = 'owner';
 
 /** A role contains operation/scope pairs and references stable role IDs in its project. */
-export type IProjectRole = IRoleDefinition;
+export interface IProjectRole extends IRoleDefinition {}
 
 /** An assignment always grants the whole role. */
-export type IRoleGrant = IRoleAssignment;
+export interface IRoleGrant extends IRoleAssignment {}
 
 /** one role a person holds on a project — a person who holds several is there once for each */
 export interface IMember extends IRoleGrant {

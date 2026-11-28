@@ -1,4 +1,12 @@
 export {
+  HostPlatformConfigError,
+  HostPlatformConflictError,
+  HostPlatformError,
+  HostPlatformUnavailableError,
+  HostPlatformValidationError,
+} from './errors';
+export type { IHostPlatformErrorOptions } from './errors';
+export {
   INTERNAL_PROPS_HEADER,
   INTERNAL_SECRET_HEADER,
   INTERNAL_URL_HEADER,

@@ -38,7 +38,9 @@ function sourceUrl(value: string): URL {
     const url = new URL(value);
     if (url.href === value && !url.username && !url.password && !url.hash
       && (url.protocol === 'https:' || url.protocol === 'http:' && local(url))) return url;
-  } catch { /* Refuse malformed host policy. */ }
+  } catch {
+    // safe: malformed host policy URL falls through to INVALID_CONFIG
+  }
   throw new IdentityError('INVALID_CONFIG');
 }
 
@@ -151,7 +153,9 @@ function stateOf(value: IPersonalConversationState): IPersonalConversationState 
     if (json.length > stateMax) throw new IdentityError('INVALID_REQUEST');
     const result: unknown = JSON.parse(json);
     if (isState(result)) return result;
-  } catch { /* Invalid or oversized state reaches no repository. */ }
+  } catch {
+    // safe: invalid or oversized state falls through to INVALID_REQUEST
+  }
   throw new IdentityError('INVALID_REQUEST');
 }
 

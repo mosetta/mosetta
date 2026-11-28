@@ -1,0 +1,161 @@
+import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
+import { PROJECT_INFO_PATH } from '@mosetta/content/host';
+import type { THostCapabilities } from '@mosetta/content/host';
+import { handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n';
+import { MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
+import { MEDIA_UPLOAD_PATH } from '@mosetta/content/media';
+import { PREVIEW_OPEN_PATH } from '@mosetta/content/preview';
+import { siteIconAddress } from '@mosetta/content/siteIcon';
+import { SITE_ICON_COMMAND_PATH } from '@mosetta/content/siteIconMutations';
+import type { TRequestExecution } from '@mosetta/server/factoryGate';
+import type { IHostContext } from '@mosetta/server/storeCapability';
+import { StoreConnectors } from '@mosetta/stores';
+import { callerOf, isEditingSurface, PREVIEW_SHARE_PATH } from './gateKeeper';
+import { HOST_PROJECT, INSTALLATIONS_PATH, SERVICES_PATH } from './hostConfigTypes';
+import type { IHostConfig } from './hostConfigTypes';
+import { editorsOnly, jsonError } from './hostHeaders';
+import { openPreview, sharePreview } from './hostPreviewDoors';
+import type { TKeepAlive } from './hostPreviewDoors';
+import { handleHostSecrets, SECRETS_PATH } from './hostSecrets';
+import { handleHostTelemetry, TELEMETRY_PATH } from './hostTelemetry';
+import { isMember, mayHere, mayOf } from './people';
+import { PREVIEW_DRAFTS_PATH, serveDrafts } from './previewOverride';
+
+export const PROJECT_PATH = PROJECT_INFO_PATH;
+
+/**
+ * What a host adds to the host — the platform (project.ts): its own routes, before the gate, the
+ * capabilities they keep for the editor, what they add to the project's description, and which of
+ * its paths answer by who edits. `again` serves a request anew, the extension included.
+ */
+export interface IHostExtension<C extends IHostConfig> {
+  capabilities(config: C): THostCapabilities;
+  describe(config: C): Readonly<Record<string, unknown>>;
+  needsEditors(pathname: string): boolean;
+  serve(request: Request, config: C, ctx: IHostContext | undefined, again: (request: Request) => Promise<Response>): Promise<Response | null>;
+}
+
+/**
+ * What the host itself keeps for the editor beyond the protocol's routes, by name → the path where
+ * it answers: only what it can serve here — no root key, no secrets.
+ */
+export function hostCapabilitiesOf(config: IHostConfig): THostCapabilities {
+  const declared: Partial<Record<keyof THostCapabilities, string>> = {};
+  if (config.mediaFetch) declared.media = MEDIA_UPLOAD_PATH;
+  if (config.secrets) declared.secrets = SECRETS_PATH;
+  if (config.serviceCall) declared.services = SERVICES_PATH;
+  if (config.telemetry?.reader) declared.telemetry = TELEMETRY_PATH;
+  return declared;
+}
+
+/** the host's paths whose answer depends on who may edit */
+export function hostNeedsEditors(pathname: string): boolean {
+  return pathname === CONTENT_COMMAND_PATH || pathname === PROJECT_PATH || pathname === TRANSLATE_PATH || pathname === MEDIA_UPLOAD_PATH || pathname === PREVIEW_SHARE_PATH
+    || pathname === PREVIEW_OPEN_PATH || pathname === SECRETS_PATH || pathname === SERVICES_PATH
+    || pathname === TELEMETRY_PATH || pathname.startsWith(`${TELEMETRY_PATH}/`);
+}
+
+async function readManifestSummary(config: IHostConfig): Promise<{ pages: { pattern: string; name: string; rev: number }[]; icon: string | null }> {
+  try {
+    const content = new StoreConnectors(config.providers).pick('content', 'get');
+    if (!content) return { pages: [], icon: null };
+    const response = await content.get(MANIFEST_PATH);
+    if (!response.ok) {
+      await response.body?.cancel();
+      return { pages: [], icon: null };
+    }
+    const manifest = parseSiteManifest(await response.json());
+    if (!manifest) return { pages: [], icon: null };
+    return {
+      pages: manifest.routes.map(({ pattern, name, rev }) => ({ pattern, name, rev })),
+      icon: manifest.icon ? siteIconAddress(manifest.icon.tag) : null,
+    };
+  } catch {
+    // fallback: unreachable content store leaves pages/icon empty in self-description
+    return { pages: [], icon: null };
+  }
+}
+
+async function describeProject<C extends IHostConfig>(request: Request, config: C, extension: IHostExtension<C> | null): Promise<Response> {
+  const url = new URL(request.url);
+  const [session, summary] = await Promise.all([callerOf(request, config), readManifestSummary(config)]);
+  const capabilities = { ...hostCapabilitiesOf(config), ...extension?.capabilities(config) };
+  return new Response(JSON.stringify({
+    host: url.host,
+    publicOrigin: config.publicOrigin,
+    workbench: config.editPages[0] ?? '/workbench',
+    pages: summary.pages,
+    signedIn: session ? { id: session.sub, via: session.via, login: session.login } : null,
+    editor: session ? isMember(config, session.sub) : false,
+    may: session ? mayOf(config, session.sub) : [],
+    authOrigin: config.identity ? url.origin + '/__mosetta__/identity' : null,
+    accountUrl: config.accountUrl ?? null,
+    disabledDistributions: config.disabledDistributions ?? [],
+    capabilities,
+    icon: summary.icon,
+    ...extension?.describe(config),
+  }), { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
+export function tryCommandDoor(
+  pathname: string,
+  request: Request,
+  options: { readonly config: IHostConfig; readonly keepAlive: TKeepAlive },
+): Promise<Response> | null {
+  const { config, keepAlive } = options;
+  if (pathname === PROJECT_MEMORY_PATH) {
+    return Promise.resolve(config.projectMemoryCommands ? keepAlive(config.projectMemoryCommands(request)) : jsonError(501, 'PROJECT_MEMORY_AUTHORITY_UNAVAILABLE'));
+  }
+  if (pathname === SITE_ICON_COMMAND_PATH) {
+    return Promise.resolve(config.siteIcon ? keepAlive(config.siteIcon(request)) : jsonError(503, 'ICON_AUTHORITY_UNAVAILABLE'));
+  }
+  if (pathname === CONTENT_COMMAND_PATH) {
+    return Promise.resolve(config.contentCommands ? keepAlive(config.contentCommands(request)) : jsonError(501, 'CONTENT_AUTHORITY_UNAVAILABLE'));
+  }
+  return null;
+}
+
+export function tryHostEditorDoor<C extends IHostConfig>(
+  pathname: string,
+  request: Request,
+  options: { readonly config: C; readonly extension: IHostExtension<C> | null; readonly keepAlive: TKeepAlive },
+): Promise<Response> | null {
+  const { config, extension, keepAlive } = options;
+  if (pathname === PROJECT_PATH && request.method === 'GET') return describeProject(request, config, extension);
+  if (pathname === TRANSLATE_PATH) return editorsOnly(request, config, () => handleTranslate(request, config.translator));
+  if (pathname === PREVIEW_SHARE_PATH) return editorsOnly(request, config, (session) => sharePreview(request, config, { session, keepAlive }));
+  if (pathname === PREVIEW_OPEN_PATH) return openPreview(request, config, { keepAlive });
+  if (pathname === PREVIEW_DRAFTS_PATH) return serveDrafts(request, config.providers, config.sessionSecret);
+  if (pathname === SERVICES_PATH || pathname === INSTALLATIONS_PATH || pathname.startsWith(INSTALLATIONS_PATH + '/')) {
+    return Promise.resolve(jsonError(501, 'SERVICE_PORT_UNAVAILABLE'));
+  }
+  if (pathname === SECRETS_PATH) {
+    return editorsOnly(request, config, (session) => handleHostSecrets(request, session, config.secrets, config.projectId, mayHere(config, session.sub, 'secrets.manage')));
+  }
+  if (pathname === TELEMETRY_PATH || pathname.startsWith(`${TELEMETRY_PATH}/`)) {
+    return editorsOnly(request, config, () => handleHostTelemetry(request, config.projectId ?? HOST_PROJECT, config.telemetry?.reader, {
+      providers: config.providers, disabledDistributions: config.disabledDistributions, fetchImpl: config.siteFetch ?? undefined, sink: config.telemetry?.sink,
+    }));
+  }
+  return null;
+}
+
+export async function bootstrapDefaultServices(
+  request: Request,
+  config: IHostConfig,
+  run: (inward: Request, executionOverride?: TRequestExecution) => Promise<Response>,
+): Promise<void> {
+  if (request.method !== 'GET' || !isEditingSurface(new URL(request.url), config) || !config.serviceCall || !config.defaultServices?.length) {
+    return;
+  }
+  try {
+    const defaultsRes = await config.serviceCall(
+      new Request(new URL(SERVICES_PATH, request.url), { method: 'GET', headers: request.headers }),
+      run,
+      { defaultsBootstrap: true },
+    );
+    await defaultsRes?.body?.cancel();
+  } catch {
+    // safe: best-effort bootstrap; workbench HTML still renders if a default service publisher is unavailable
+  }
+}

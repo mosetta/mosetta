@@ -115,6 +115,7 @@ export function jsonOf(text: string): unknown {
   try {
     return JSON.parse(text.slice(start, end + 1));
   } catch {
+    // fallback: malformed JSON from LLM output is treated as absent
     return null;
   }
 }

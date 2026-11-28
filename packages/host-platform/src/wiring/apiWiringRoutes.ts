@@ -1,0 +1,174 @@
+import { IdentityError } from '@mosetta/identity';
+import { databaseOf } from '@mosetta/server-action/server';
+import type { IHostContext } from '@mosetta/server/storeCapability';
+import { SqlRegistry, SqlResourceReconciler } from '@mosetta/tenancy';
+import type { ISqlDatabase } from '@mosetta/tenancy';
+import { closedTo } from '../host/addressGate';
+import { ProjectConfigError } from '../host/hostConfigTypes';
+import { INTERNAL_SECRET_HEADER, InternalSecretGuard, stripInternalHeaders } from '../internal/internalAuth';
+import { apiIdentityFailure } from '../platform/apiAccess';
+import type { IApiIdentity } from '../platform/apiAccess';
+import { ApiConfigError, serveApi } from '../platform/apiHost';
+import { mayThere } from '../platform/provisioning';
+import { applyRegistrySchema } from '../platform/registryDatabase';
+import { projectAddressListOf } from './hostWiring';
+import { apiInternalSecretOf } from './apiWiringConfig';
+import type { IApiMigrationTarget, IPortableApiEnv, IServiceBinding } from './apiWiringConfig';
+import { createApiHost } from './apiWiringHost';
+import type { IPortableApiReady } from './apiWiringReach';
+
+interface IApiOperatorOptions {
+  readonly target: () => IApiMigrationTarget | null;
+  readonly createIdentity: (request: Request, projectsDomain?: string) => IApiIdentity;
+  readonly internalSecret: string | undefined;
+  readonly platformBinding: () => IServiceBinding | null;
+  readonly platformInternalOrigin?: string;
+}
+
+export interface IApiGatewayOptions {
+  readonly env: IPortableApiEnv;
+  readonly ctx?: IHostContext;
+  readonly clientIp?: (request: Request) => string | undefined;
+  readonly clientIpHeader?: string;
+  readonly scheme?: 'http' | 'https';
+  readonly identityDiscovery: (request: Request) => Response | null;
+  readonly migrationTarget: () => IApiMigrationTarget | null;
+  readonly createIdentity: (request: Request, projectsDomain?: string) => IApiIdentity;
+  readonly readyOf: () => IPortableApiReady;
+  readonly mcpPath?: string;
+  readonly serveMcp?: (
+    ...args: [request: Request, ready: IPortableApiReady, identity: IApiIdentity, ctx?: IHostContext]
+  ) => Promise<Response>;
+}
+
+const PRIVATE_NO_STORE = { headers: { 'cache-control': 'private, no-store' } } as const;
+
+async function readOptionalProjectId(request: Request): Promise<string | undefined> {
+  const body = await request.clone().json().catch(() => null) as { projectId?: unknown } | null;
+  return typeof body?.projectId === 'string' && body.projectId.trim() ? body.projectId.trim() : undefined;
+}
+
+async function handleOperatorInspect(rawDb: ISqlDatabase): Promise<Response> {
+  const [ioOps, ioCats, creations, tech, origin] = await Promise.all([
+    rawDb.prepare('SELECT operation_id, project_id, target_name, state FROM project_io_operations WHERE state <> \'completed\' LIMIT 20').all(),
+    rawDb.prepare('SELECT operation_id, brand, state FROM project_io_catalogues WHERE state <> \'completed\' LIMIT 20').all(),
+    rawDb.prepare('SELECT id, project_id, template_project_id, state, json_extract(project_json, \'$.subdomain\') AS subdomain FROM project_creations WHERE state <> \'completed\' LIMIT 20').all(),
+    rawDb.prepare('SELECT proof_digest, consumer_project_id, publisher_project_id, state FROM service_technical_attempts WHERE state <> \'completed\' LIMIT 20').all(),
+    rawDb.prepare('SELECT deployment_id, revision, enabled FROM root_source_deployments WHERE deployment_id = \'origin-policy-v1\'').first(),
+  ]);
+  return Response.json({
+    ok: true,
+    ioOps: ioOps.results,
+    ioCats: ioCats.results,
+    creations: creations.results,
+    tech: tech.results,
+    origin,
+  }, PRIVATE_NO_STORE);
+}
+
+async function handleOperatorManifestRebuild(
+  request: Request,
+  applied: Awaited<ReturnType<typeof applyRegistrySchema>>,
+  options: IApiOperatorOptions,
+): Promise<Response> {
+  const secret = options.internalSecret;
+  let platformBinding: IServiceBinding | null = null;
+  try {
+    platformBinding = options.platformBinding();
+  } catch {
+    // fallback: unavailable platform binding reports INVALID_CONFIG cleanly
+    platformBinding = null;
+  }
+  if (!platformBinding || !secret) {
+    return Response.json({ ok: false, applied, error: { code: 'INVALID_CONFIG', message: 'Platform binding is not configured' } }, { status: 503 });
+  }
+  const projectId = await readOptionalProjectId(request);
+  const base = (options.platformInternalOrigin ?? 'https://platform.internal').replace(/\/+$/, '');
+  const delegated = await platformBinding.fetch(new Request(`${base}/internal/platform/content/rebuild-manifests`, {
+    method: 'POST',
+    headers: { [INTERNAL_SECRET_HEADER]: secret, 'content-type': 'application/json' },
+    body: JSON.stringify(projectId ? { projectId } : {}),
+  }));
+  const manifests = await delegated.json().catch(() => ({ ok: false, status: delegated.status })) as unknown;
+  return Response.json({ ok: delegated.ok, applied, manifests }, { status: delegated.ok ? 200 : 502, headers: { 'cache-control': 'private, no-store' } });
+}
+
+function isOperatorPath(pathname: string, method: string): boolean {
+  return pathname === '/v1/operator/migrate' && (method === 'POST' || method === 'GET')
+    || pathname === '/v1/operator/reconcile' && method === 'POST';
+}
+
+/** Handles `/v1/operator/migrate` and `/v1/operator/reconcile` operator endpoints. */
+export async function handleApiOperatorRoute(request: Request, options: IApiOperatorOptions): Promise<Response | null> {
+  const url = new URL(request.url);
+  if (!isOperatorPath(url.pathname, request.method)) return null;
+  const target = options.target();
+  if (!target) {
+    return Response.json({ ok: false, error: { code: 'INVALID_CONFIG', message: 'Primary registry migration is not configured' } }, { status: 503 });
+  }
+  const identity = options.createIdentity(request, target.projectsDomain);
+  const person = await identity.person();
+  const stub = target.open();
+  const rawDb = databaseOf(stub);
+  const allowed = await mayThere(new SqlRegistry(rawDb), target.cabinetProjectId, person, target.operatorPermission, [{ name: target.operatorPermission, target: 'project' }]);
+  if (!allowed) throw new IdentityError('FORBIDDEN');
+  if (url.pathname === '/v1/operator/reconcile') {
+    const projectId = await readOptionalProjectId(request);
+    const abandonedCreations = await new SqlResourceReconciler(rawDb).abandonStaleCreations(projectId ? { projectId } : {});
+    return Response.json({ ok: true, abandonedCreations }, PRIVATE_NO_STORE);
+  }
+  if (request.method === 'GET') return handleOperatorInspect(rawDb);
+  const applied = await applyRegistrySchema(stub);
+  if (url.searchParams.get('rebuildManifests') === '1') {
+    return handleOperatorManifestRebuild(request, applied, options);
+  }
+  return Response.json({ ok: true, applied }, PRIVATE_NO_STORE);
+}
+
+function resolveApiReady(readyOf: () => IPortableApiReady): IPortableApiReady | Response {
+  try {
+    return readyOf();
+  } catch (caught) {
+    if (caught instanceof ProjectConfigError || caught instanceof ApiConfigError) {
+      return new Response(`mosetta API: ${caught.message}`, { status: 500 });
+    }
+    throw caught;
+  }
+}
+
+/** Portable top-level API gateway handler (internal secret bypass, IP allow-list, discovery, operator routes, MCP, serveApi). */
+export async function serveApiGateway(request: Request, options: IApiGatewayOptions): Promise<Response> {
+  const internal = new InternalSecretGuard(apiInternalSecretOf(options.env)).matches(request);
+  const clean = stripInternalHeaders(request);
+  if (!internal) {
+    const closed = closedTo(clean, projectAddressListOf(options.env), options.clientIp);
+    if (closed) return closed;
+  }
+  try {
+    const discovery = options.identityDiscovery(clean);
+    if (discovery) return discovery;
+    const operator = await handleApiOperatorRoute(clean, {
+      target: options.migrationTarget,
+      createIdentity: options.createIdentity,
+      internalSecret: apiInternalSecretOf(options.env),
+      platformBinding: () => options.readyOf().sites?.platform ?? null,
+      platformInternalOrigin: options.env.PLATFORM_ORIGIN?.trim() || 'https://platform.internal',
+    });
+    if (operator) return operator;
+    const ready = resolveApiReady(options.readyOf);
+    if (ready instanceof Response) return ready;
+    const identity = options.createIdentity(clean, ready.sites?.projectsDomain);
+    if (new URL(clean.url).pathname === (options.mcpPath ?? '/mcp') && options.serveMcp) {
+      return await options.serveMcp(clean, ready, identity, options.ctx);
+    }
+    return await serveApi(clean, createApiHost(ready, options.ctx, identity, {
+      clientIp: options.clientIp,
+      clientIpHeader: options.clientIpHeader,
+      scheme: options.scheme,
+    }));
+  } catch (error) {
+    const failed = apiIdentityFailure(error, clean);
+    if (failed) return failed;
+    throw error;
+  }
+}

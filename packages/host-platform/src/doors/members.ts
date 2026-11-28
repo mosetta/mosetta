@@ -54,25 +54,40 @@ const MESSAGES: Record<string, string> = {
   CONFLICT: 'Roles or scopes changed. Reload the current state before applying this change.',
 };
 
-export async function handleMembers(request: Request, here: IMembersHere | null | undefined, actor: IRoleActor): Promise<Response> {
-  if (!here) return refusal(501, 'NO_MEMBERS', 'This host has no project role registry.');
-  if (request.method === 'GET') return json(200, await listed(here, actor));
-  if (request.method !== 'POST') return refusal(405, 'METHOD_NOT_ALLOWED', 'GET or POST');
+function memberMutationStatus(code: string): number {
+  if (code === 'NOT_ALLOWED') return 403;
+  if (['NO_ROLE', 'NO_PERSON', 'NO_PROJECT'].includes(code)) return 404;
+  if (['INVALID_CHANGE', 'INVALID_ROLE', 'TOO_MANY_ROLES'].includes(code)) return 400;
+  return 409;
+}
+
+async function parseMembersBody(request: Request): Promise<{ revision: number; change: TRoleChange } | null> {
   let body: { revision?: unknown; change?: unknown } | null;
   try {
     body = await request.json() as typeof body;
   } catch {
-    body = null;
+    // fallback: malformed JSON body fails request validation
+    return null;
   }
-  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((key) => !['revision', 'change'].includes(key))
-    || !Number.isSafeInteger(body.revision) || typeof body.change !== 'object' || body.change === null) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  if (Object.keys(body).some((key) => !['revision', 'change'].includes(key))) return null;
+  if (!Number.isSafeInteger(body.revision) || typeof body.change !== 'object' || body.change === null) return null;
+  return { revision: body.revision as number, change: body.change as TRoleChange };
+}
+
+export async function handleMembers(request: Request, here: IMembersHere | null | undefined, actor: IRoleActor): Promise<Response> {
+  if (!here) return refusal(501, 'NO_MEMBERS', 'This host has no project role registry.');
+  if (request.method === 'GET') return json(200, await listed(here, actor));
+  if (request.method !== 'POST') return refusal(405, 'METHOD_NOT_ALLOWED', 'GET or POST');
+  const parsed = await parseMembersBody(request);
+  if (!parsed) {
     return refusal(400, 'INVALID_CHANGE', 'A request contains the revision read by the form and one change.');
   }
-  const result = await here.change(body.revision as number, actor, body.change as TRoleChange, await here.permissions());
+  const result = await here.change(parsed.revision, actor, parsed.change, await here.permissions());
   if (!result.ok) {
-    const status = result.code === 'NOT_ALLOWED' ? 403 : ['NO_ROLE', 'NO_PERSON', 'NO_PROJECT'].includes(result.code) ? 404
-      : ['INVALID_CHANGE', 'INVALID_ROLE', 'TOO_MANY_ROLES'].includes(result.code) ? 400 : 409;
-    return json(status, { error: { code: result.code, message: MESSAGES[result.code], ...('uses' in result ? { uses: result.uses } : {}) } });
+    return json(memberMutationStatus(result.code), {
+      error: { code: result.code, message: MESSAGES[result.code], ...('uses' in result ? { uses: result.uses } : {}) },
+    });
   }
   return json(200, await listed(here, actor));
 }

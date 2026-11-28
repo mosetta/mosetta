@@ -66,7 +66,7 @@ ON CONFLICT(operation_id) DO NOTHING`)
         this.db.prepare('UPDATE project_io_steps SET state = \'uncertain\' WHERE operation_id = ? AND state = \'claimed\'').bind(operation.id),
       ]);
     } catch {
-      // A possibly committed claim remains consumed even when its uncertainty update is lost.
+      // safe: a possibly committed claim remains consumed even when its uncertainty update is lost
     }
   }
 
@@ -93,8 +93,15 @@ ON CONFLICT(operation_id) DO NOTHING`)
     }
   }
 
-  private claim(operation: IProjectIoOperation, stepId: string, requestDigest: string, nonce: string, capabilityHash: string,
-    guard: ReturnType<typeof projectIoGuard>): ISqlStatement {
+  private claim(params: {
+    readonly operation: IProjectIoOperation;
+    readonly stepId: string;
+    readonly requestDigest: string;
+    readonly nonce: string;
+    readonly capabilityHash: string;
+    readonly guard: ReturnType<typeof projectIoGuard>;
+  }): ISqlStatement {
+    const { operation, stepId, requestDigest, nonce, capabilityHash, guard } = params;
     return this.db.prepare(`${guard.cte}INSERT INTO project_io_steps(operation_id,step_id,nonce,request_digest,state,started_at_ms)
 SELECT ?,?,?,?,'claimed',t.now_ms ${guard.select.slice('SELECT p.id '.length)}
 AND EXISTS (SELECT 1 FROM project_io_operations o WHERE o.operation_id = ? AND o.nonce = ? AND o.project_id = p.id
@@ -110,15 +117,22 @@ ON CONFLICT(operation_id,step_id) DO NOTHING`)
   }
 
   /** Prepare/sign/hash before calling this. One callback starts exactly one physical primitive. */
-  async step<T>(handle: object, stepId: string, requestDigest: string,
-    send: (checkpoint: () => void, deadlineMs: number) => Promise<{ readonly confirmed: true; readonly status: number; readonly value: T }>): Promise<T> {
+  async step<T>(
+    ...args: [
+      handle: object,
+      stepId: string,
+      requestDigest: string,
+      send: (checkpoint: () => void, deadlineMs: number) => Promise<{ readonly confirmed: true; readonly status: number; readonly value: T }>,
+    ]
+  ): Promise<T> {
+    const [handle, stepId, requestDigest, send] = args;
     const operation = this.handles.get(handle);
     if (!operation) throw new IdentityError('INVALID_PASS');
     if (!AccessPassPolicy.text(stepId, 128) || !digest(requestDigest)) throw new IdentityError('INVALID_REQUEST');
     const nonce = crypto.randomUUID(), capabilityHash = await ProjectCataloguePolicy.hash(operation.capability);
     try {
       const check = await this.fresh(operation), guard = projectIoGuard(check, operation.target.projectId);
-      const result = await this.claim(operation, stepId, requestDigest, nonce, capabilityHash, guard).run();
+      const result = await this.claim({ operation, stepId, requestDigest, nonce, capabilityHash, guard }).run();
       if (result.meta.changes !== 1) throw new IdentityError('FORBIDDEN');
       const lease = this.lease(check);
       const answer = await send(lease.checkpoint, lease.deadlineMs);
@@ -134,7 +148,10 @@ ON CONFLICT(operation_id,step_id) DO NOTHING`)
   }
 
   /** Root-only prepared domain statements. Claim, full authority fences and mutation share SQL. */
-  async commit(handle: object, stepId: string, requestDigest: string, statements: () => readonly ISqlStatement[]): Promise<void> {
+  async commit(
+    ...args: [handle: object, stepId: string, requestDigest: string, statements: () => readonly ISqlStatement[]]
+  ): Promise<void> {
+    const [handle, stepId, requestDigest, statements] = args;
     const operation = this.handles.get(handle);
     if (!operation) throw new IdentityError('INVALID_PASS');
     if (!AccessPassPolicy.text(stepId, 128) || !digest(requestDigest)) throw new IdentityError('INVALID_REQUEST');
@@ -144,7 +161,7 @@ ON CONFLICT(operation_id,step_id) DO NOTHING`)
       const mutations = statements();
       if (!mutations.length || mutations.length > 8) throw new IdentityError('INVALID_REQUEST');
       const result = await this.db.batch([
-        this.claim(operation, stepId, requestDigest, nonce, capabilityHash, guard),
+        this.claim({ operation, stepId, requestDigest, nonce, capabilityHash, guard }),
         this.db.prepare('INSERT INTO project_io_assert(required) SELECT NULL WHERE changes()<>1'),
         ...mutations,
         this.db.prepare('UPDATE project_io_steps SET state=\'confirmed\',result_status=204 WHERE operation_id=? AND step_id=? AND nonce=? AND state=\'claimed\'')

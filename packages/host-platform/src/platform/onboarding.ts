@@ -51,42 +51,77 @@ const SCOPES = new Set(['whole', 'home', 'some', 'look', 'section']);
 
 const clip = (value: unknown, max: number): string => (typeof value === 'string' ? value.trim().slice(0, max) : '');
 
-/** the person's word as the cabinet received it, or why it is no onboarding */
+function parseOnboardingFrom(from: unknown): { readonly ok: true; readonly address: string | null } | { readonly ok: false; readonly error: string } {
+  if (typeof from !== 'string' || !from.trim()) return { ok: true, address: null };
+  const typed = from.trim();
+  let url: URL;
+  try {
+    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : `https://${typed}`);
+  } catch {
+    // fallback: invalid URL syntax is returned as a validation message
+    return { ok: false, error: 'onboarding.from: not a web address' };
+  }
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.toString().length > FROM_MAX) {
+    return { ok: false, error: 'onboarding.from: not a web address' };
+  }
+  return { ok: true, address: url.toString() };
+}
+
+function parseOnboardingRepository(repository: unknown): { readonly fullName: string; readonly installationId: number } | null {
+  const repo = repository as { fullName?: unknown; installationId?: unknown } | null | undefined;
+  if (!repo || typeof repo.fullName !== 'string' || !/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo.fullName) || !Number.isInteger(repo.installationId)) {
+    return null;
+  }
+  return { fullName: repo.fullName, installationId: Number(repo.installationId) };
+}
+
+function parseOnboardingAnswers(answers: unknown): IOnboardingAnswer[] {
+  if (!Array.isArray(answers)) return [];
+  return answers
+    .slice(0, ANSWERS_MAX)
+    .map((a: { question?: unknown; answer?: unknown }) => ({ question: clip(a?.question, 200), answer: clip(a?.answer, ANSWER_MAX) }))
+    .filter((a) => Boolean(a.question && a.answer));
+}
+
+function parseOnboardingFacts(facts: unknown): Record<string, unknown> | null {
+  if (!facts || typeof facts !== 'object' || Array.isArray(facts)) return null;
+  return JSON.stringify(facts).length <= FACTS_MAX ? facts as Record<string, unknown> : null;
+}
+
+function parseOnboardingExtras(raw: { language?: unknown; role?: unknown; scope?: unknown; repository?: unknown; plan?: unknown }): Partial<IOnboarding> {
+  const code = parseOnboardingRepository(raw.repository);
+  const lang = clip(raw.language, 40);
+  const roleText = clip(raw.role, 80);
+  const agreed = raw.plan ? planOf(raw.plan) : null;
+  return {
+    ...(lang ? { language: lang } : {}),
+    ...(roleText ? { role: roleText } : {}),
+    ...(typeof raw.scope === 'string' && SCOPES.has(raw.scope) ? { scope: raw.scope } : {}),
+    ...(code ? { repository: code } : {}),
+    ...(agreed ? { plan: agreed } : {}),
+  };
+}
+
+/** The person's word as the cabinet received it, or why it is no onboarding. */
 export function onboardingOf(input: unknown, by: string, now: Date = new Date()): IOnboarding | string {
   if (!input || typeof input !== 'object') return 'onboarding: an object with "from" and/or "about"';
-  const { from, about, answers, facts, repository, language, role, scope, plan } = input as {
+  const raw = input as {
     from?: unknown; about?: unknown; answers?: unknown; facts?: unknown; repository?: unknown; language?: unknown; role?: unknown; scope?: unknown; plan?: unknown;
   };
-  let address: string | null = null;
-  if (typeof from === 'string' && from.trim()) {
-    const typed = from.trim();
-    let url: URL;
-    try {
-      url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : `https://${typed}`);
-    } catch {
-      return 'onboarding.from: not a web address';
-    }
-    if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.toString().length > FROM_MAX) return 'onboarding.from: not a web address';
-    address = url.toString();
-  }
-  const words = clip(about, ABOUT_MAX) || null;
-  const said = Array.isArray(answers)
-    ? answers.slice(0, ANSWERS_MAX).map((a: { question?: unknown; answer?: unknown }) => ({ question: clip(a?.question, 200), answer: clip(a?.answer, ANSWER_MAX) })).filter((a) => a.question && a.answer)
-    : [];
-  const found = facts && typeof facts === 'object' && !Array.isArray(facts) && JSON.stringify(facts).length <= FACTS_MAX ? facts as Record<string, unknown> : null;
-  if (!address && !words && !said.length) return 'onboarding: the site\'s address, the answers, or a few words about it';
-  const repo = repository as { fullName?: unknown; installationId?: unknown } | null | undefined;
-  const code = repo && typeof repo.fullName === 'string' && /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo.fullName) && Number.isInteger(repo.installationId)
-    ? { fullName: repo.fullName, installationId: Number(repo.installationId) }
-    : null;
-  const person = {
-    ...(clip(language, 40) ? { language: clip(language, 40) } : {}),
-    ...(clip(role, 80) ? { role: clip(role, 80) } : {}),
-    ...(typeof scope === 'string' && SCOPES.has(scope) ? { scope } : {}),
+  const parsedFrom = parseOnboardingFrom(raw.from);
+  if (!parsedFrom.ok) return parsedFrom.error;
+  const words = clip(raw.about, ABOUT_MAX) || null;
+  const said = parseOnboardingAnswers(raw.answers);
+  if (!parsedFrom.address && !words && !said.length) return 'onboarding: the site\'s address, the answers, or a few words about it';
+  return {
+    from: parsedFrom.address,
+    about: words,
+    answers: said,
+    facts: parseOnboardingFacts(raw.facts),
+    ...parseOnboardingExtras(raw),
+    by,
+    at: now.toISOString(),
   };
-  // the plan as the cabinet showed it, checked again: the rules hold whoever sent it
-  const agreed = plan ? planOf(plan) : null;
-  return { from: address, about: words, answers: said, facts: found, ...person, ...(code ? { repository: code } : {}), ...(agreed ? { plan: agreed } : {}), by, at: now.toISOString() };
 }
 
 /** what scouting found — the parts that steer the work, a line each */
@@ -94,19 +129,19 @@ function factsList(facts: Record<string, unknown> | null): string[] {
   if (!facts) return [];
   const pick = (key: string): unknown => facts[key];
   const list = (key: string, n: number): string => (Array.isArray(pick(key)) ? (pick(key) as unknown[]).slice(0, n).join(', ') : '');
-  const lines = [
-    pick('platform') || pick('host') ? `- built with: ${[pick('platform'), pick('host') ? `on ${String(pick('host'))}` : ''].filter(Boolean).join(' ')}` : '',
+  const motion = [Number(pick('animations')) || 0, Number(pick('canvases')) || 0, Number(pick('videos')) || 0];
+  const builtWith = [pick('platform'), pick('host') ? `on ${String(pick('host'))}` : ''].filter(Boolean).join(' ');
+  const articles = [list('feeds', 2), pick('wordpressApi') ? `WordPress API ${String(pick('wordpressApi'))}` : ''].filter(Boolean).join('; ');
+  return [
+    builtWith ? `- built with: ${builtWith}` : '',
     list('fonts', 4) ? `- typefaces: ${list('fonts', 4)}` : '',
     list('colors', 6) ? `- colours, most used first: ${list('colors', 6)}` : '',
-    Number(pick('animations')) || Number(pick('canvases')) || Number(pick('videos'))
-      ? `- motion: ${Number(pick('animations')) || 0} CSS animations, ${Number(pick('canvases')) || 0} canvas, ${Number(pick('videos')) || 0} videos`
-      : '',
+    motion.some(Boolean) ? `- motion: ${motion[0]} CSS animations, ${motion[1]} canvas, ${motion[2]} videos` : '',
     list('pages', 20) ? `- its pages: ${list('pages', 20)}` : '',
     list('outline', 24) ? `- the first page, in order: ${list('outline', 24)}` : '',
     list('github', 3) ? `- code linked from it: ${list('github', 3)}` : '',
-    list('feeds', 2) || pick('wordpressApi') ? `- articles: ${[list('feeds', 2), pick('wordpressApi') ? `WordPress API ${String(pick('wordpressApi'))}` : ''].filter(Boolean).join('; ')}` : '',
+    articles ? `- articles: ${articles}` : '',
   ].filter(Boolean);
-  return lines;
 }
 
 /** what scouting found, as the task tells it */

@@ -9,7 +9,8 @@ export function hostGrantThrough(ctx: IHostContext | undefined, managedRead?: IM
   const entrypoint = ctx?.exports?.StoreCapability as ((options: { props: Record<string, unknown> }) => unknown) | undefined;
   if (typeof entrypoint !== 'function') return undefined;
   return Object.assign(
-    (grant: Parameters<TRequestStoreGrant>[0], request: Request, view: Parameters<TRequestStoreGrant>[2], assets: Parameters<TRequestStoreGrant>[3] = []) => {
+    (...args: Parameters<TRequestStoreGrant>) => {
+      const [grant, request, view, assets = []] = args;
       const selected = new URL(request.url).searchParams.get('previewToken') ?? new URLSearchParams(request.headers.get(BLOCK_ORIGIN_HEADER) ?? '').get('preview');
       const target = previewRead && selected ? parsePreviewToken(selected) : null;
       return entrypoint({ props: {
@@ -36,8 +37,17 @@ export interface IStoreReadIdentity {
 }
 
 /** Native invocation props retain the original selected credential, independently of inward headers. */
-export async function hostStoreReadsThrough(identity: IStoreReadIdentity, projectId: string, origin: string,
-  binding: IResourceReadAuthorityBinding, ctx: IHostContext | undefined, previewRead?: IPreviewReadView): Promise<TRequestStoreGrant> {
+export async function hostStoreReadsThrough(
+  ...args: [
+    identity: IStoreReadIdentity,
+    projectId: string,
+    origin: string,
+    binding: IResourceReadAuthorityBinding,
+    ctx: IHostContext | undefined,
+    previewRead?: IPreviewReadView,
+  ]
+): Promise<TRequestStoreGrant> {
+  const [identity, projectId, origin, binding, ctx, previewRead] = args;
   let port: IManagedStoreReadPort | null = null;
   await identity.forward(new Request(new URL('/__mosetta__/private/resource-read', origin)), async (request) => {
     const token = /^Bearer ([^\s]+)$/.exec(request.headers.get('authorization') ?? '')?.[1];

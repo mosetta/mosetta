@@ -5,6 +5,7 @@
 //
 //   GET /__mosetta__/distributions → {"distributions": [{namespace, title, base}], "disabled": [...], "owner": bool}
 //   PUT /__mosetta__/distributions {"disabled": [...]} → the same, as it is now
+import { Errors } from '@mosetta/core';
 import type { IPlatformDistribution } from './provisioning';
 import { distributionsIssue } from './provisioning';
 
@@ -30,10 +31,10 @@ export async function handlePalettesSwitch(request: Request, here: IPalettesHere
   let known: readonly IPlatformDistribution[];
   try {
     known = await here.known();
-  } catch (e) {
-    return json(502, { error: { code: 'CATALOG', message: String((e as Error).message ?? e).slice(0, 200) } });
+  } catch (error) {
+    return json(502, { error: { code: 'CATALOG', message: Errors.toError(error).message.slice(0, 200) } });
   }
-  const answer = (disabled: readonly string[]) => json(200, {
+  const answer = (disabled: readonly string[]): Response => json(200, {
     distributions: known.map((d) => ({ namespace: d.namespace, title: d.title, base: d.base })),
     disabled,
     owner,
@@ -45,6 +46,7 @@ export async function handlePalettesSwitch(request: Request, here: IPalettesHere
   try {
     body = await request.json() as typeof body;
   } catch {
+    // fallback: malformed JSON payload returns 400 BAD_REQUEST
     return json(400, { error: { code: 'BAD_REQUEST', message: 'a JSON body with "disabled" — the namespaces turned off' } });
   }
   const disabled = body?.disabled;

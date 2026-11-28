@@ -1,4 +1,21 @@
-export { cookieHeader, cookieValue, cookieValues } from './cookies/cookies';
+export {
+  AuthConfigError,
+  AuthErrorBoundary,
+  AuthProviderError,
+  AuthRequestError,
+  AuthServiceError,
+  AuthSessionError,
+} from './errors';
+export type {
+  IAuthBoundaryFailure,
+  IAuthServiceErrorMetadata,
+  IAuthServiceErrorOptions,
+  IAuthSessionErrorOptions,
+  TAuthServiceAppErrorType,
+} from './errors';
+
+export { AuthCookies, cookieHeader, cookieValue, cookieValues } from './cookies/cookies';
+export type { ICookieHeaderOptions } from './cookies/cookies';
 
 export {
   AUTH_INTERNAL_PREFIX,
@@ -26,6 +43,7 @@ export {
   IdentityAccountProgramAttempts,
   MemoryAccountAttemptStorage,
   SqlAccountAttemptStorage,
+  SyncSqlAccountAttemptStorage,
   syncAccountAttemptStorageOf,
 } from './browser/accountProgram';
 export type {
@@ -40,6 +58,7 @@ export {
   BROWSER_LOGIN_SCHEMA,
   BROWSER_SESSION_SCHEMA,
   BrowserSessionController,
+  BrowserSessionLocator,
   MemoryBrowserSessionSlotStorage,
   MemoryBrowserSessionStore,
   SqlBrowserSessionStore,
@@ -72,11 +91,13 @@ export type { IIdentitySignInConfig } from './http/signIn';
 export { IDENTITY_ACCOUNT_PATH, IdentityAccountHttp } from './http/accountHttp';
 export { IdentityAuthorizeHttp } from './http/authorizeHttp';
 export { IdentityDeviceHttp } from './http/deviceHttp';
-export { invitationCommand } from './http/invitationCommands';
+export { InvitationCommands, invitationCommand } from './http/invitationCommands';
+export type { IInvitationCommandOptions } from './http/invitationCommands';
 export { IdentityInvitationHttp } from './http/invitationHttp';
 export { AuthInternalHttp } from './http/authInternalHttp';
 export type { IAuthInternalDependencies } from './http/authInternalHttp';
 export {
+  IdentityConfigBuilder,
   identityAddressListOf,
   identityBrowserConfigOf,
   identityConfigOf,
@@ -85,7 +106,7 @@ export {
   identitySignInConfigOf,
   projectAuthorizationOf,
 } from './http/identityConfig';
-export type { IPortableIdentityEnv } from './http/identityConfig';
+export type { IIdentitySignInConfigInput, IPortableIdentityEnv } from './http/identityConfig';
 export { AuthServiceHttp } from './http/authServiceHttp';
 export type { IAuthServiceHttpDependencies } from './http/authServiceHttp';
 
@@ -99,7 +120,7 @@ export {
   isHttpFetcher,
   resolveAuthorityBinding,
 } from './consumer/consumer';
-export type { IAuthConsumerCaches, IIdentityConsumerEnv } from './consumer/consumer';
+export type { IAuthConsumerCaches, IIdentityConsumerConfig, IIdentityConsumerEnv } from './consumer/consumer';
 export { HOST_RESOURCE_METADATA_PATH, hostResourceMetadata, isHostResourceMetadata } from './consumer/hostDiscovery';
 export { hostSessionOf } from './consumer/hostIdentity';
 export type { IHostIdentity, IHostSession } from './consumer/hostIdentity';

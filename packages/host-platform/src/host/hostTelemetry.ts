@@ -1,13 +1,17 @@
+import type { IFactoryTelemetry } from '@mosetta/server/factoryGate';
 import { StoreConnectors, tileHostsOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
-import { isValidAttrKey, newTraceId, normalizeEvent } from '@mosetta/telemetry';
-import type { ITelemetryAttrFilter, ITelemetrySink, TTelemetryKind, TTelemetryLevel, TTelemetryStage } from '@mosetta/telemetry';
-import { TelemetryQueryError } from '@mosetta/telemetry/query';
+import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry';
+import type { ITelemetrySink } from '@mosetta/telemetry';
 import { HttpTelemetryReader, HttpTelemetrySink } from '@mosetta/telemetry/remote';
 import type { ITelemetryReader } from '@mosetta/telemetry/remote';
-import { buildProjectTelemetryCatalog, validateEventAttrs } from '@mosetta/telemetry/schema';
+import { buildProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
 import type { IDescriptorWithTelemetry, IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
-import type { IHostTelemetry } from './hostConfigTypes';
+import { dailyVisitorHash, signIngestToken } from '@mosetta/telemetry/token';
+import { HOST_PROJECT } from './hostConfigTypes';
+import type { IHostConfig, IHostTelemetry } from './hostConfigTypes';
+
+export { handleHostTelemetry } from './hostTelemetryHandler';
 
 export const TELEMETRY_PATH = '/__mosetta__/telemetry';
 export const TELEMETRY_BEACON_PATH = '/__mosetta__/t';
@@ -23,6 +27,12 @@ export interface ITelemetrySchemaOptions {
   readonly disabledDistributions?: readonly string[];
   readonly fetchImpl?: typeof fetch;
   readonly sink?: ITelemetrySink | null;
+}
+
+export interface IHostRequestTraceSession {
+  readonly trace: RequestTrace | null;
+  readonly factoryTelemetry: IFactoryTelemetry | undefined;
+  finish(statusCode: number): void;
 }
 
 const sinkCache = new Map<string, HttpTelemetrySink>();
@@ -53,12 +63,7 @@ export function hostTelemetryOf(env: ITelemetryEnv, options: { readonly flushInt
     readerCache.set(ingestUrl, reader);
   }
   const browserIngestUrl = env.TELEMETRY_BROWSER_INGEST_URL?.trim() || TELEMETRY_BEACON_PATH;
-  return {
-    sink,
-    reader,
-    browserIngestUrl,
-    tokenSecret: secret,
-  };
+  return { sink, reader, browserIngestUrl, tokenSecret: secret };
 }
 
 function connectorSignature(p: IStoreConnector): string {
@@ -81,9 +86,7 @@ export async function loadProjectTelemetryCatalog(
   const cacheKey = `${projectId}|${providers.map(connectorSignature).join(',')}|${[...disabled].sort().join(',')}`;
   const now = Date.now();
   const cached = catalogCache.get(cacheKey);
-  if (cached && now - cached.at < CATALOG_TTL_MS) {
-    return cached.catalog;
-  }
+  if (cached && now - cached.at < CATALOG_TTL_MS) return cached.catalog;
 
   const descriptors: IDescriptorWithTelemetry[] = [];
   const hosts = tileHostsOf(providers);
@@ -101,6 +104,7 @@ export async function loadProjectTelemetryCatalog(
         const value: unknown = await res.json();
         return Array.isArray(value) ? (value as IDescriptorWithTelemetry[]) : [];
       } catch {
+        // fallback: unreachable palette descriptor is skipped when building the telemetry catalog
         return [] as IDescriptorWithTelemetry[];
       }
     }));
@@ -141,180 +145,77 @@ export async function syncProjectTelemetrySchema(
       await reader.syncSchema(projectId, paletteEvents, catalog.schemaHash);
       syncedSchemaHashes.set(projectId, catalog.schemaHash);
     } catch {
-      // Best-effort sync: schema endpoint and site requests must not fail if collector sync fails.
+      // safe: best-effort sync; schema endpoint and site requests must not fail if collector sync fails
     }
   }
   return catalog;
 }
 
-function parseAttrFilters(params: URLSearchParams): ITelemetryAttrFilter[] {
-  const filters: ITelemetryAttrFilter[] = [];
-  for (const [k, v] of params.entries()) {
-    if (!k.startsWith('attr.')) continue;
-    const key = k.slice(5);
-    if (!isValidAttrKey(key) || !v) continue;
-    filters.push({ key, value: v.slice(0, 256) });
-    if (filters.length >= 8) break;
-  }
-  return filters;
-}
+const NOOP_TRACE_SESSION: IHostRequestTraceSession = {
+  trace: null,
+  factoryTelemetry: undefined,
+  finish: () => undefined,
+};
 
-function json(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
-  });
-}
-
-/**
- * Serves editor-only project telemetry routes:
- *   GET  /__mosetta__/telemetry/query
- *   GET  /__mosetta__/telemetry/pipeline
- *   GET  /__mosetta__/telemetry/aggregate
- *   GET  /__mosetta__/telemetry/schema
- *   GET  /__mosetta__/telemetry/tail (SSE)
- *   POST /__mosetta__/telemetry/emit
- */
-export async function handleHostTelemetry(
+/** Initialize per-request edge telemetry tracing for public host traffic (no-op when disabled). */
+export async function startHostRequestTrace(
   request: Request,
-  projectId: string,
-  reader: ITelemetryReader | null | undefined,
-  schemaOptions: ITelemetrySchemaOptions = {},
-): Promise<Response> {
-  if (!reader) return json(503, { error: { code: 'TELEMETRY_UNAVAILABLE' } });
+  config: IHostConfig,
+  options: { readonly enabled: boolean; readonly waitUntil?: (work: Promise<unknown>) => void },
+): Promise<IHostRequestTraceSession> {
+  const telemetryHost = options.enabled ? config.telemetry : null;
+  if (!telemetryHost) return NOOP_TRACE_SESSION;
 
   const url = new URL(request.url);
-  const sub = url.pathname.slice(TELEMETRY_PATH.length) || '/query';
-  const p = url.searchParams;
-
-  if (sub === '/emit') {
-    if (request.method !== 'POST') return json(405, { error: { code: 'METHOD_NOT_ALLOWED' } });
-    if (!schemaOptions.sink) return json(503, { error: { code: 'TELEMETRY_UNAVAILABLE' } });
-    let body: {
-      name?: unknown;
-      stage?: unknown;
-      kind?: unknown;
-      level?: unknown;
-      route?: unknown;
-      tileBrand?: unknown;
-      tileName?: unknown;
-      attrs?: unknown;
-    };
-    try {
-      body = (await request.json()) as typeof body;
-    } catch {
-      return json(400, { error: { code: 'INVALID_JSON' } });
-    }
-    const name = typeof body?.name === 'string' ? body.name.trim() : '';
-    if (!name) return json(400, { error: { code: 'INVALID_EVENT', message: 'event name is required' } });
-    const catalog = await syncProjectTelemetrySchema(projectId, reader, schemaOptions);
-    const declared = catalog.events.find((ev) => ev.name === name);
-    const rawAttrs = body.attrs && typeof body.attrs === 'object' && !Array.isArray(body.attrs)
-      ? (body.attrs as Record<string, unknown>)
-      : undefined;
-    const attrs = declared ? validateEventAttrs(declared, rawAttrs).attrs : rawAttrs;
-    const normalized = normalizeEvent(
-      {
-        name,
-        kind: typeof body.kind === 'string' ? (body.kind as TTelemetryKind) : (declared?.kind ?? 'event'),
-        level: typeof body.level === 'string' ? (body.level as TTelemetryLevel) : 'info',
-        stage: typeof body.stage === 'string' ? (body.stage as TTelemetryStage) : (declared?.stage ?? 'client'),
-        ...(attrs ? { attrs } : {}),
-      },
-      {
-        projectId,
-        traceId: newTraceId(),
-        host: url.host,
-        route: typeof body.route === 'string' ? body.route : '/workbench/telemetry',
-        path: typeof body.route === 'string' ? body.route : '/workbench/telemetry',
-        tile: {
-          brand: typeof body.tileBrand === 'string' ? body.tileBrand : undefined,
-          name: typeof body.tileName === 'string' ? body.tileName : undefined,
-          side: 'component',
-        },
-      },
-    );
-    if (!normalized) return json(400, { error: { code: 'INVALID_EVENT' } });
-    schemaOptions.sink.emit([normalized]);
-    await schemaOptions.sink.flush?.();
-    return json(202, { accepted: 1 });
+  const projectId = config.projectId ?? HOST_PROJECT;
+  const trace = new RequestTrace({
+    projectId,
+    traceId: request.headers.get(TRACE_ID_HEADER) || undefined,
+    host: url.host,
+    path: url.pathname + url.search,
+    stage: 'edge',
+  });
+  const ip = config.clientIp?.(request) ?? '';
+  const ua = request.headers.get('user-agent') ?? '';
+  if (telemetryHost.tokenSecret) {
+    const vh = await dailyVisitorHash(telemetryHost.tokenSecret, projectId, ip, ua).catch(() => '');
+    if (vh) trace.enrich({ visitorHash: vh });
   }
+  trace.step('request.start', 'edge', { attrs: { method: request.method } });
 
-  if (request.method !== 'GET') return json(405, { error: { code: 'METHOD_NOT_ALLOWED' } });
-
-  try {
-    if (sub === '/schema') {
-      const catalog = await syncProjectTelemetrySchema(projectId, reader, schemaOptions);
-      return json(200, catalog);
-    }
-
-    if (sub === '/query' || sub === '' || sub === '/') {
-      const limitRaw = Number(p.get('limit') ?? '100');
-      const offsetRaw = Number(p.get('offset') ?? '0');
-      const result = await reader.query({
-        projectId,
-        ...(p.get('from') ? { from: p.get('from')! } : {}),
-        ...(p.get('to') ? { to: p.get('to')! } : {}),
-        ...(p.get('q') ? { q: p.get('q')! } : {}),
-        ...(p.get('traceId') ? { traceId: p.get('traceId')! } : {}),
-        ...(p.get('route') ? { route: p.get('route')! } : {}),
-        ...(p.get('name') ? { name: p.get('name')! } : {}),
-        ...(p.get('stage') ? { stage: p.get('stage') as TTelemetryStage } : {}),
-        ...(p.get('kind') ? { kind: p.get('kind') as TTelemetryKind } : {}),
-        ...(p.get('level') ? { level: p.get('level') as TTelemetryLevel } : {}),
-        ...(p.get('tileName') ? { tileName: p.get('tileName')! } : {}),
-        ...(p.get('errorFingerprint') ? { errorFingerprint: p.get('errorFingerprint')! } : {}),
-        ...(p.get('search') ? { search: p.get('search')! } : {}),
-        attrFilters: parseAttrFilters(p),
-        limit: Number.isFinite(limitRaw) ? limitRaw : 100,
-        offset: Number.isFinite(offsetRaw) ? offsetRaw : 0,
-      });
-      return json(200, result);
-    }
-
-    if (sub === '/pipeline') {
-      const result = await reader.pipeline({
-        projectId,
-        ...(p.get('from') ? { from: p.get('from')! } : {}),
-        ...(p.get('to') ? { to: p.get('to')! } : {}),
-        ...(p.get('q') ? { q: p.get('q')! } : {}),
-        ...(p.get('route') ? { route: p.get('route')! } : {}),
-        attrFilters: parseAttrFilters(p),
-      });
-      return json(200, result);
-    }
-
-    if (sub === '/aggregate') {
-      const result = await reader.aggregate({
-        projectId,
-        ...(p.get('from') ? { from: p.get('from')! } : {}),
-        ...(p.get('to') ? { to: p.get('to')! } : {}),
-        q: p.get('q') ?? '',
-      });
-      return json(200, result);
-    }
-
-    if (sub === '/tail') {
-      if (!reader.tail) return json(501, { error: { code: 'TELEMETRY_TAIL_UNSUPPORTED' } });
-      return await reader.tail(projectId, request.signal, p.get('q') ?? undefined);
-    }
-
-    return json(404, { error: { code: 'NOT_FOUND' } });
-  } catch (err) {
-    if (err instanceof TelemetryQueryError) {
-      return json(400, {
-        error: {
-          code: 'INVALID_QUERY',
-          message: err.message,
-          offset: err.offset,
-        },
-      });
-    }
-    return json(502, {
-      error: {
-        code: 'TELEMETRY_BACKEND_ERROR',
-        message: err instanceof Error ? err.message.slice(0, 200) : 'telemetry query failed',
+  const factoryTelemetry: IFactoryTelemetry = {
+    trace,
+    ...(telemetryHost.tokenSecret ? {
+      clientConfigFor: async ({ route, pageId }) => {
+        const ingestUrl = telemetryHost.browserIngestUrl || TELEMETRY_BEACON_PATH;
+        const ingestToken = await signIngestToken({
+          projectId,
+          traceId: trace.traceId,
+          route,
+          pageId,
+          visitorHash: trace.currentContext.visitorHash,
+          exp: Math.floor(Date.now() / 1000) + 1800,
+        }, telemetryHost.tokenSecret!);
+        return { ingestUrl, ingestToken, traceId: trace.traceId, projectId, route, pageId };
       },
-    });
-  }
+    } : {}),
+  };
+
+  return {
+    trace,
+    factoryTelemetry,
+    finish: (statusCode: number): void => {
+      trace.finish(telemetryHost.sink, statusCode);
+      const flushed = telemetryHost.sink.flush?.();
+      if (flushed) options.waitUntil?.(flushed.catch(() => undefined));
+      if (telemetryHost.reader?.syncSchema && !hasSyncedProjectSchema(projectId)) {
+        const synced = syncProjectTelemetrySchema(projectId, telemetryHost.reader, {
+          providers: config.providers,
+          disabledDistributions: config.disabledDistributions,
+          fetchImpl: config.siteFetch ?? undefined,
+        });
+        options.waitUntil?.(synced.catch(() => undefined));
+      }
+    },
+  };
 }

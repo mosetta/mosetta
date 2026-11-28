@@ -15,7 +15,8 @@ export const isMember = (config: { readonly people: TPeople }, id: string): bool
 type TProjectPeople = { readonly people: TPeople; readonly projectId?: string | null; readonly scopeIds?: readonly string[] };
 
 /** One actual scope or the project-wide target; never an unnamed resource. */
-export function mayHere(config: TProjectPeople, id: string, permission: string, scopeId = '*'): boolean {
+export function mayHere(...args: [config: TProjectPeople, id: string, permission: string, scopeId?: string]): boolean {
+  const [config, id, permission, scopeId = '*'] = args;
   return new AccessPolicy(config.projectId ?? 'site', config.scopeIds ?? [COMMON_SCOPE]).can({ may: mayOf(config, id) }, permission, scopeId);
 }
 

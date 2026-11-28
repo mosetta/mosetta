@@ -13,15 +13,30 @@ import type {
   ISqlDatabase,
   ResourceReservationAuthority,
 } from '@mosetta/tenancy';
+import { HostPlatformError } from '../../errors';
 import type { IRootContentStoreBinding } from '../content/contentExecutor';
 import { putImmutableRaw, syncSiteManifest } from '../content/manifestSync';
 
 export const SITE_ICON_KIND = 'site-icon';
 export const SITE_ICON_LOOKUP = 'site/icon';
 
-export class SiteIconCommandError extends Error {
-  constructor(readonly code: 'INVALID_INPUT' | 'CONFLICT' | 'LEGACY_REQUIRED' | 'BAD_PICTURE' | 'NOT_DRAWN', readonly status = 409) {
-    super('The site icon could not be changed.');
+export type TSiteIconCommandCode = 'INVALID_INPUT' | 'CONFLICT' | 'LEGACY_REQUIRED' | 'BAD_PICTURE' | 'NOT_DRAWN';
+
+/** Raised when a site icon command is rejected due to invalid input, bad picture, or drawing failure. */
+export class SiteIconCommandError extends HostPlatformError {
+  readonly code: TSiteIconCommandCode;
+
+  override readonly status: number;
+
+  constructor(code: TSiteIconCommandCode, status = 409) {
+    super({
+      appErrorType: `SITE_ICON_${code}`,
+      message: 'The site icon could not be changed.',
+      status,
+      exposure: 'public',
+    });
+    this.code = code;
+    this.status = status;
   }
 }
 
@@ -141,8 +156,36 @@ export class RootSiteIconExecutor implements ISiteIconPort {
       const parsed = siteIconPictureOf(await response.json());
       return typeof parsed?.body === 'string' ? parsed.body : null;
     } catch {
+      // fallback: corrupt previous SVG payload is ignored when redrawing
       return null;
     }
+  }
+
+  async #fetchUrlPicture(initialTarget: string, guarded: typeof fetch): Promise<TSiteIconPicture | null> {
+    let target = initialTarget;
+    for (let redirect = 0; redirect < 5; redirect++) {
+      let url: URL;
+      try {
+        url = new URL(target);
+      } catch {
+        throw new SiteIconCommandError('BAD_PICTURE', 400);
+      }
+      if (url.protocol !== 'https:' || url.username || url.password || url.hash) {
+        throw new SiteIconCommandError('BAD_PICTURE', 400);
+      }
+      const response = await guarded(url, { headers: { accept: 'image/*' } });
+      if ([301, 302, 303, 307, 308].includes(response.status) && response.headers.has('location')) {
+        target = new URL(response.headers.get('location')!, url).href;
+        await response.body?.cancel();
+        continue;
+      }
+      if (response.ok) {
+        return pictureIcon(new Uint8Array(await response.arrayBuffer()), response.headers.get('content-type') ?? '', target);
+      }
+      await response.body?.cancel();
+      break;
+    }
+    return null;
   }
 
   async #picture(ask: ISiteIconAsk, store: IStoreCapability): Promise<TSiteIconPicture> {
@@ -166,29 +209,8 @@ export class RootSiteIconExecutor implements ISiteIconPort {
       }
     };
     if (ask.url) {
-      let target = ask.url;
-      for (let redirect = 0; redirect < 5; redirect++) {
-        let url: URL;
-        try {
-          url = new URL(target);
-        } catch {
-          throw new SiteIconCommandError('BAD_PICTURE', 400);
-        }
-        if (url.protocol !== 'https:' || url.username || url.password || url.hash) {
-          throw new SiteIconCommandError('BAD_PICTURE', 400);
-        }
-        const response = await guarded(url, { headers: { accept: 'image/*' } });
-        if ([301, 302, 303, 307, 308].includes(response.status) && response.headers.has('location')) {
-          target = new URL(response.headers.get('location')!, url).href;
-          await response.body?.cancel();
-          continue;
-        }
-        if (response.ok) {
-          return pictureIcon(new Uint8Array(await response.arrayBuffer()), response.headers.get('content-type') ?? '', target);
-        }
-        await response.body?.cancel();
-        break;
-      }
+      const fetched = await this.#fetchUrlPicture(ask.url, guarded);
+      if (fetched) return fetched;
       if (!ask.draw) throw new SiteIconCommandError('BAD_PICTURE', 400);
     }
     if (!ask.draw || !this.config.draw) throw new SiteIconCommandError('NOT_DRAWN', 400);
@@ -219,29 +241,20 @@ export class RootSiteIconExecutor implements ISiteIconPort {
       const syncStore = this.config.binding.open((_request, _init, send) => send());
 
       if (ask.remove) {
-        const committed = await this.#manifests.removeIcon(check, {
-          projectId,
-          generation: crypto.randomUUID(),
-        });
+        const committed = await this.#manifests.removeIcon(check, { projectId, generation: crypto.randomUUID() });
         if (!committed.ok) throw new IdentityError('FORBIDDEN');
         await syncSiteManifest(syncStore, this.#manifests, projectId, committed.revision);
         return { icon: null };
       }
 
       const picture = await this.#picture(ask, store);
-      if (ask.url || ask.draw) {
-        check = await this.#authorize(ask);
-      }
+      if (ask.url || ask.draw) check = await this.#authorize(ask);
       const words = 'svg' in picture ? picture.svg : picture.base64;
       const tag = (await ProjectCataloguePolicy.hash(picture.type + '\n' + words)).slice(0, 12);
-      const key = iconDataPath(tag);
-      await putImmutableRaw(store, key, JSON.stringify(picture));
+      await putImmutableRaw(store, iconDataPath(tag), JSON.stringify(picture));
 
       const committed = await this.#manifests.setIcon(check, {
-        projectId,
-        tag,
-        type: picture.type,
-        generation: crypto.randomUUID(),
+        projectId, tag, type: picture.type, generation: crypto.randomUUID(),
       });
       if (!committed.ok) throw new IdentityError('FORBIDDEN');
       await syncSiteManifest(syncStore, this.#manifests, projectId, committed.revision);

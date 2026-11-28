@@ -171,7 +171,10 @@ export interface IProjectMemoryWrite {
 export class SqlProjectMemoryRepository {
   constructor(private readonly db: ISqlDatabase) {}
 
-  async read(resourceId: string, incarnation: string, kind: IProjectMemoryWrite['kind'], guard: TProjectMemoryIoGuard): Promise<IProjectMemoryStored | null> {
+  async read(
+    ...args: [resourceId: string, incarnation: string, kind: IProjectMemoryWrite['kind'], guard: TProjectMemoryIoGuard]
+  ): Promise<IProjectMemoryStored | null> {
+    const [resourceId, incarnation, kind, guard] = args;
     const lease = await guard(); lease.checkpoint();
     const row = await this.db.prepare(`SELECT rev, payload_json FROM root_project_memory_documents WHERE resource_id = ? AND incarnation = ? AND kind = ? AND ? > ${RESOURCE_SQL_NOW}`)
       .bind(resourceId, incarnation, kind, lease.deadlineMs).first<{ rev: number; payload_json: string }>();

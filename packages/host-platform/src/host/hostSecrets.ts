@@ -15,26 +15,59 @@ const json = (status: number, body: unknown): Response => new Response(JSON.stri
   headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
 });
 
+interface IParsedSecretBody {
+  readonly scope: string;
+  readonly name: string;
+  readonly value: unknown;
+  readonly secret: unknown;
+}
+
+async function parseSecretBody(request: Request): Promise<IParsedSecretBody | Response> {
+  let body: { scope?: unknown; name?: unknown; value?: unknown; secret?: unknown };
+  try {
+    body = await request.json() as typeof body;
+  } catch {
+    // fallback: malformed JSON payload maps to 400 BAD_REQUEST
+    return json(400, { error: { code: 'BAD_REQUEST', message: 'a JSON body with "scope" and "name" (and "value", "secret" to set one)' } });
+  }
+  const { scope, name, value, secret } = body ?? {};
+  if (typeof scope !== 'string' || typeof name !== 'string') {
+    return json(400, { error: { code: 'BAD_REQUEST', message: '"scope" and "name" are strings' } });
+  }
+  return { scope, name, value, secret };
+}
+
 /** the endpoint — for a signed-in editor; `owner`: whether they own the project (only an owner manages its secrets) */
-export async function handleHostSecrets(request: Request, person: ISecretsActorName, secrets: ProjectSecrets | null | undefined, projectId: string | null | undefined, owner: boolean): Promise<Response> {
+export async function handleHostSecrets(
+  ...args: [
+    request: Request,
+    person: ISecretsActorName,
+    secrets: ProjectSecrets | null | undefined,
+    projectId: string | null | undefined,
+    owner: boolean,
+  ]
+): Promise<Response> {
+  const [request, person, secrets, projectId, owner] = args;
   if (!secrets || !projectId) return json(501, { error: { code: 'NO_SECRETS', message: 'this host keeps no secrets: it has no root key (SECRETS_KEK or SECRETS_KEY)' } });
   if (!owner) return json(403, { error: { code: 'OWNER_ONLY', message: 'only an owner of the project manages its secrets' } });
   const listed = async () => json(200, { secrets: await secrets.list(projectId) });
   if (request.method === 'GET') return listed();
   if (request.method !== 'PUT' && request.method !== 'DELETE') return json(405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'GET, PUT or DELETE' } });
-  let body: { scope?: unknown; name?: unknown; value?: unknown; secret?: unknown };
-  try {
-    body = await request.json() as typeof body;
-  } catch {
-    return json(400, { error: { code: 'BAD_REQUEST', message: 'a JSON body with "scope" and "name" (and "value", "secret" to set one)' } });
-  }
-  const { scope, name, value, secret } = body ?? {};
-  if (typeof scope !== 'string' || typeof name !== 'string') return json(400, { error: { code: 'BAD_REQUEST', message: '"scope" and "name" are strings' } });
+  const parsed = await parseSecretBody(request);
+  if (parsed instanceof Response) return parsed;
   if (request.method === 'DELETE') {
-    return await secrets.remove(projectId, scope, name) ? listed() : json(404, { error: { code: 'NO_SUCH_SECRET', message: `no ${name} in ${scope}` } });
+    return await secrets.remove(projectId, parsed.scope, parsed.name)
+      ? listed()
+      : json(404, { error: { code: 'NO_SUCH_SECRET', message: `no ${parsed.name} in ${parsed.scope}` } });
   }
-  if (typeof value !== 'string' || typeof secret !== 'boolean') return json(400, { error: { code: 'BAD_REQUEST', message: '"value" is a string, "secret" a boolean — true: never shown again' } });
-  const set = await secrets.set(projectId, { scope, name, value, secret }, `${person.via}:${person.login}`);
+  if (typeof parsed.value !== 'string' || typeof parsed.secret !== 'boolean') {
+    return json(400, { error: { code: 'BAD_REQUEST', message: '"value" is a string, "secret" a boolean — true: never shown again' } });
+  }
+  const set = await secrets.set(
+    projectId,
+    { scope: parsed.scope, name: parsed.name, value: parsed.value, secret: parsed.secret },
+    `${person.via}:${person.login}`,
+  );
   return set.ok ? listed() : json(400, { error: { code: set.code, message: set.message } });
 }
 

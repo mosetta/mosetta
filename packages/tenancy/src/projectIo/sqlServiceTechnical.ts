@@ -22,8 +22,29 @@ interface IRow {
 const sourceFence = (side: 'consumer' | 'publisher')=>`(a.${side}_project_id IS NULL OR EXISTS(SELECT 1 FROM projects p JOIN project_resource_catalogues c ON c.project_id=p.id WHERE p.id=a.${side}_project_id AND p.status='active' AND p.ready=1 AND c.source_key=a.${side}_source_key AND c.source_generation=a.${side}_generation ${RESOURCE_CATALOGUE_TRANSITION_GUARD}))`;
 /** Both local sides participate in the same primary latch. Expiry never unlocks unknown I/O. */
 export const SERVICE_TECHNICAL_PENDING_GUARD = ' AND NOT EXISTS(SELECT 1 FROM service_technical_attempts t WHERE (t.consumer_project_id=p.id OR t.publisher_project_id=p.id) AND t.state<>\'completed\')';
-const values = (a: IServiceTechnicalAttempt)=>[a.proofDigest, a.consumer?.id ?? null, a.consumer?.sourceKey ?? null, a.consumer?.generation ?? null, a.publisher?.id ?? null, a.publisher?.sourceKey ?? null, a.publisher?.generation ?? null, a.consumerOrigin, a.publisherOrigin, a.brand, a.version, JSON.stringify(a.grant), a.expiresAtMs];
-const tuple = (a: IServiceTechnicalAttempt)=>JSON.stringify([a.consumer, a.publisher, a.consumerOrigin, a.publisherOrigin, a.brand, a.version, a.grant, a.expiresAtMs]);
+const projectBindValues = (project: IServiceTechnicalProject | null): readonly (string | number | null)[] => [
+  project?.id ?? null,
+  project?.id ?? null,
+  project?.sourceKey ?? null,
+  project?.generation ?? null,
+];
+
+const values = (a: IServiceTechnicalAttempt): readonly unknown[] => [
+  a.proofDigest,
+  a.consumer?.id ?? null,
+  a.consumer?.sourceKey ?? null,
+  a.consumer?.generation ?? null,
+  a.publisher?.id ?? null,
+  a.publisher?.sourceKey ?? null,
+  a.publisher?.generation ?? null,
+  a.consumerOrigin,
+  a.publisherOrigin,
+  a.brand,
+  a.version,
+  JSON.stringify(a.grant),
+  a.expiresAtMs,
+];
+const tuple = (a: IServiceTechnicalAttempt): string => JSON.stringify([a.consumer, a.publisher, a.consumerOrigin, a.publisherOrigin, a.brand, a.version, a.grant, a.expiresAtMs]);
 /** No JWT/proof kind is invented: caller verified the original msp before entering this private port. */
 export class SqlServiceTechnical {
   constructor(private readonly db: ISqlDatabase, private readonly now: () => number = Date.now) {}
@@ -33,8 +54,11 @@ export class SqlServiceTechnical {
   }
 
   async begin(a: IServiceTechnicalAttempt): Promise<void> {
-    if (!/^[a-f0-9]{64}$/.test(a.proofDigest) || !a.consumer && !a.publisher || !Number.isSafeInteger(a.expiresAtMs)) throw new IdentityError('INVALID_REQUEST');
-    const started = this.now(); this.checkpoint(a, started, a.expiresAtMs);
+    if (!/^[a-f0-9]{64}$/.test(a.proofDigest) || (!a.consumer && !a.publisher) || !Number.isSafeInteger(a.expiresAtMs)) {
+      throw new IdentityError('INVALID_REQUEST');
+    }
+    const started = this.now();
+    this.checkpoint(a, started, a.expiresAtMs);
     const sql = `INSERT INTO service_technical_attempts(proof_digest,consumer_project_id,consumer_source_key,consumer_generation,publisher_project_id,publisher_source_key,publisher_generation,consumer_origin,publisher_origin,brand,version,grant_json,expires_at_ms,state,publisher_state)
 SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,'active','none' WHERE ?>${RESOURCE_SQL_NOW}
 AND (? IS NULL OR EXISTS(SELECT 1 FROM projects p JOIN project_resource_catalogues c ON c.project_id=p.id WHERE p.id=? AND p.status='active' AND p.ready=1 AND c.source_key=? AND c.source_generation=? ${RESOURCE_CATALOGUE_TRANSITION_GUARD}))
@@ -42,15 +66,18 @@ AND (? IS NULL OR EXISTS(SELECT 1 FROM projects p JOIN project_resource_catalogu
 ON CONFLICT(proof_digest) DO NOTHING`;
     let changes: number | undefined;
     try {
-      changes = (await this.db.prepare(sql).bind(...values(a), a.expiresAtMs, a.consumer?.id ?? null, a.consumer?.id ?? null, a.consumer?.sourceKey ?? null, a.consumer?.generation ?? null, a.publisher?.id ?? null, a.publisher?.id ?? null, a.publisher?.sourceKey ?? null, a.publisher?.generation ?? null).run()).meta.changes;
+      const bindValues = [...values(a), a.expiresAtMs, ...projectBindValues(a.consumer), ...projectBindValues(a.publisher)];
+      changes = (await this.db.prepare(sql).bind(...bindValues).run()).meta.changes;
     } catch {
-      await this.uncertain(a); throw new IdentityError('IDENTITY_UNAVAILABLE');
+      await this.uncertain(a);
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
     }
     if (changes !== 1) throw new IdentityError('FORBIDDEN');
     try {
       this.checkpoint(a, started, a.expiresAtMs);
     } catch (error) {
-      await this.uncertain(a); throw error;
+      await this.uncertain(a);
+      throw error;
     }
   }
 
@@ -99,6 +126,8 @@ ON CONFLICT(proof_digest) DO NOTHING`;
   async uncertain(a: IServiceTechnicalAttempt): Promise<void> {
     try {
       await this.db.prepare('UPDATE service_technical_attempts SET state=\'uncertain\',publisher_state=CASE WHEN publisher_state=\'claimed\' THEN \'uncertain\' ELSE publisher_state END WHERE proof_digest=? AND state=\'active\'').bind(a.proofDigest).run();
-    } catch { /* Never infer rollback or unlock from a missing reply. */ }
+    } catch {
+      // safe: never infer rollback or unlock from a missing reply
+    }
   }
 }

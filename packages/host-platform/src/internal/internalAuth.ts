@@ -9,6 +9,7 @@ export class IdentityReplies {
     try {
       return { ok: true, value: await read() };
     } catch (error) {
+      // safe: transport boundary converts thrown errors into a typed error-code envelope
       return { ok: false, code: error instanceof IdentityError ? error.code : 'IDENTITY_UNAVAILABLE' };
     }
   }
@@ -52,6 +53,7 @@ export function decodeInternalProps<T>(header: string | null): T | null {
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     return JSON.parse(textDecoder.decode(bytes)) as T;
   } catch {
+    // fallback: malformed base64url or JSON header decodes to null
     return null;
   }
 }
@@ -86,7 +88,7 @@ export function normalizeBaseUrl(baseUrl: string | undefined): string {
   try {
     const url = new URL(baseUrl);
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-      throw new Error('invalid base url');
+      throw new IdentityError('INVALID_CONFIG');
     }
     return url.origin;
   } catch {

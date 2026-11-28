@@ -21,8 +21,10 @@ export interface IHostPreview {
 interface IForwardIdentity { forward(request: Request, send: (request: Request) => Promise<Response>): Promise<Response> }
 
 /** Event-only closure. Public requests with no preview selector perform no Root or identity I/O. */
-export function hostPreviewOf(request: Request, projectId: string, identity: IForwardIdentity | null,
-  binding: IPreviewAuthorityBinding | undefined, secret: string | null): IHostPreview {
+export function hostPreviewOf(
+  ...args: [request: Request, projectId: string, identity: IForwardIdentity | null, binding: IPreviewAuthorityBinding | undefined, secret: string | null]
+): IHostPreview {
+  const [request, projectId, identity, binding, secret] = args;
   const url = new URL(request.url); const selected = ['GET', 'HEAD'].includes(request.method) ? url.searchParams.get('previewToken')
     : new URLSearchParams(request.headers.get(BLOCK_ORIGIN_HEADER) ?? '').get('preview');
   let opened: Promise<IPreviewReadView | null> | null = null;

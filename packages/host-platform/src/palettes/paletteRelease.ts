@@ -124,6 +124,7 @@ export function versionOf(packageJson: string | undefined): string | null {
     const version = (JSON.parse(packageJson ?? '') as { version?: unknown }).version;
     return typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version) ? version : null;
   } catch {
+    // fallback: malformed package.json has no parseable version
     return null;
   }
 }

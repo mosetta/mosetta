@@ -1,5 +1,6 @@
 import { isPreviewResourceGrant } from '@mosetta/server/previewGrant';
 import type { IPreviewResourceGrant } from '@mosetta/server/storeCapability';
+import { HostPlatformValidationError } from '../errors';
 export { SESSION_COOKIE } from '@mosetta/server-action/core';
 
 export interface ISessionIdentity {
@@ -44,7 +45,10 @@ const same = (a: Uint8Array, b: Uint8Array): boolean => {
 };
 
 /** `<payload>.<signature>`, both base64url */
-export async function signSession(identity: ISessionIdentity, secret: string, now = new Date(), ttlSeconds = SESSION_TTL_SECONDS): Promise<string> {
+export async function signSession(
+  ...args: [identity: ISessionIdentity, secret: string, now?: Date, ttlSeconds?: number]
+): Promise<string> {
+  const [identity, secret, now = new Date(), ttlSeconds = SESSION_TTL_SECONDS] = args;
   const iat = Math.floor(now.getTime() / 1000);
   const session: ISession = { ...identity, iat, exp: iat + ttlSeconds };
   const payload = b64url(encoder.encode(JSON.stringify(session)));
@@ -68,8 +72,17 @@ export async function verifyToken(token: string | null | undefined, secret: stri
     const raw = JSON.parse(new TextDecoder().decode(unb64url(payload))) as unknown;
     return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
   } catch {
+    // fallback: malformed signature or JSON payload is rejected as an invalid token
     return null;
   }
+}
+
+function isValidSessionClaims(session: ISession | null | undefined, now: Date): session is ISession {
+  if (!session || typeof session.sub !== 'string' || !session.sub) return false;
+  if (typeof session.login !== 'string' || !session.login || typeof session.via !== 'string') return false;
+  if (typeof session.exp !== 'number' || typeof session.iat !== 'number') return false;
+  const t = Math.floor(now.getTime() / 1000);
+  return t < session.exp && t + 60 >= session.iat;
 }
 
 /** The session inside a signed token, or null on bad shape, bad signature, or expiry. */
@@ -82,6 +95,7 @@ export async function verifySession(token: string | null | undefined, secret: st
   try {
     signature = unb64url(token.slice(dot + 1));
   } catch {
+    // fallback: malformed base64url signature is rejected as invalid
     return null;
   }
   if (!same(signature, await hmac(secret, payload))) return null;
@@ -89,13 +103,10 @@ export async function verifySession(token: string | null | undefined, secret: st
   try {
     session = JSON.parse(new TextDecoder().decode(unb64url(payload))) as ISession;
   } catch {
+    // fallback: malformed JSON session payload is rejected as invalid
     return null;
   }
-  if (typeof session?.sub !== 'string' || !session.sub || typeof session.login !== 'string' || !session.login || typeof session.via !== 'string') return null;
-  if (typeof session.exp !== 'number' || typeof session.iat !== 'number') return null;
-  const t = Math.floor(now.getTime() / 1000);
-  if (t >= session.exp || t + 60 < session.iat) return null;
-  return session;
+  return isValidSessionClaims(session, now) ? session : null;
 }
 
 export const personOf = (session: Pick<ISessionIdentity, 'sub' | 'via' | 'login'>): { readonly id: string; readonly via: string; readonly login: string } => ({
@@ -109,7 +120,9 @@ export function cookieValues(request: Request, name: string): string[] {
     if (key !== name) continue;
     try {
       values.push(decodeURIComponent(rest.join('=')));
-    } catch { /* ignore malformed foreign cookies */ }
+    } catch {
+      // safe: ignore malformed percent-encoding in foreign cookies
+    }
   }
   return values;
 }
@@ -140,13 +153,19 @@ function validViewed(value: unknown): value is IViewed {
     && (v.previewToken === null ? v.resource === null : isPreviewResourceGrant(v.resource));
 }
 
-export function signViewGrant(by: ISessionIdentity, host: string, viewed: IViewed, secret: string, now: Date, ttlSeconds: number, mediaGrant?: string | null): Promise<string> {
-  if (!validViewed(viewed)) throw new Error('A preview requires a sealed saved target');
+export function signViewGrant(
+  ...args: [by: ISessionIdentity, host: string, viewed: IViewed, secret: string, now: Date, ttlSeconds: number, mediaGrant?: string | null]
+): Promise<string> {
+  const [by, host, viewed, secret, now, ttlSeconds, mediaGrant] = args;
+  if (!validViewed(viewed)) throw new HostPlatformValidationError('A preview requires a sealed saved target');
   const claims = { sub: by.sub, via: by.via, login: by.login, aud: viewAudience(host), viewed, ...(mediaGrant ? { mediaGrant } : {}) };
   return signSession(claims, secret, now, ttlSeconds);
 }
 
-export async function verifyViewGrant(token: string | null | undefined, host: string, secret: string, now = new Date()): Promise<{ grant: ISession; viewed: IViewed } | null> {
+export async function verifyViewGrant(
+  ...args: [token: string | null | undefined, host: string, secret: string, now?: Date]
+): Promise<{ grant: ISession; viewed: IViewed } | null> {
+  const [token, host, secret, now = new Date()] = args;
   const grant = await verifySession(token, secret, now);
   const aud = grant?.aud;
   if (!grant || !aud) return null;
@@ -154,12 +173,18 @@ export async function verifyViewGrant(token: string | null | undefined, host: st
   return aud === viewAudience(host) && validViewed(data) ? { grant, viewed: data } : null;
 }
 
-export async function verifyPreviewGrant(token: string | null | undefined, host: string, previewToken: string, secret: string, now = new Date()): Promise<ISession | null> {
+export async function verifyPreviewGrant(
+  ...args: [token: string | null | undefined, host: string, previewToken: string, secret: string, now?: Date]
+): Promise<ISession | null> {
+  const [token, host, previewToken, secret, now = new Date()] = args;
   const verified = await verifyViewGrant(token, host, secret, now);
   return verified && verified.viewed.previewToken === previewToken ? verified.grant : null;
 }
 
-export async function verifyOverrideGrant(token: string | null | undefined, host: string, override: string, secret: string, now = new Date()): Promise<ISession | null> {
+export async function verifyOverrideGrant(
+  ...args: [token: string | null | undefined, host: string, override: string, secret: string, now?: Date]
+): Promise<ISession | null> {
+  const [token, host, override, secret, now = new Date()] = args;
   const verified = await verifyViewGrant(token, host, secret, now);
   return verified && (verified.viewed.override === ANY_LOOK || verified.viewed.override === override) ? verified.grant : null;
 }

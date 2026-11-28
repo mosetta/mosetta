@@ -1210,6 +1210,9 @@ importers:
       '@mosetta/content':
         specifier: workspace:*
         version: link:../content
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
       '@mosetta/identity':
         specifier: workspace:*
         version: link:../identity

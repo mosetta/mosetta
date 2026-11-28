@@ -32,6 +32,10 @@ export interface IAuthConsumerCaches {
   readonly identities: IdentityProfiles;
 }
 
+export interface IIdentityConsumerConfig extends IAuthConsumerCaches {
+  readonly binding: IIdentityServiceBinding;
+}
+
 export function createAuthConsumerCaches(issuer: string, audience: string, ttlMs = 10_000): IAuthConsumerCaches {
   return {
     ttlMs,
@@ -75,7 +79,7 @@ export function resolveAuthorityBinding(
 const consumers = new WeakMap<object, IAuthConsumerCaches>();
 
 /** Public verifier caches contain data only; obtain the authority transport from the current event. */
-export function identityConsumerConfigOf(env: IIdentityConsumerEnv) {
+export function identityConsumerConfigOf(env: IIdentityConsumerEnv): IIdentityConsumerConfig {
   if (!env.IDENTITY_AUTHORITY || !env.IDENTITY_ISSUER || !env.IDENTITY_AUDIENCE) throw new IdentityError('INVALID_CONFIG');
   const binding = resolveAuthorityBinding(env.IDENTITY_AUTHORITY, env.IDENTITY_ISSUER, env.IDENTITY_INTERNAL_SECRET);
   let data = consumers.get(env);
@@ -95,7 +99,12 @@ export function createIdentityConsumer(
 ): IdentityRequestAccess {
   const keys = caches.keys.using(async () => IdentityReplies.value(await binding.publicKeys()));
   const client = new IdentityClient(new AccessPassVerifier(caches.policy, keys), new IdentityRpcTransport(binding), caches.capabilities, caches.identities);
-  return new IdentityRequestAccess(client, browser, { delegate: async (token, selection) => IdentityReplies.value(await binding.delegate(token, selection)) }, caches.profiles);
+  return new IdentityRequestAccess(
+    client,
+    browser,
+    { delegate: async (token, selection) => IdentityReplies.value(await binding.delegate(token, selection)) },
+    caches.profiles,
+  );
 }
 
 export function identityConsumerOf(env: IIdentityConsumerEnv, browser?: IIdentityBrowserAccess): IdentityRequestAccess {

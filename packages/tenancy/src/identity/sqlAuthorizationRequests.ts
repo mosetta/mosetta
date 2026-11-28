@@ -70,7 +70,10 @@ export class SqlIdentityAuthorizationRequests implements IIdentityAuthorizationR
     }
   }
 
-  async take(hash: string, personId: string, sessionId: string, now: number): Promise<IIdentityAuthorizationRequest | null> {
+  async take(
+    ...args: [hash: string, personId: string, sessionId: string, now: number]
+  ): Promise<IIdentityAuthorizationRequest | null> {
+    const [hash, personId, sessionId, now] = args;
     try {
       const row = await this.db.prepare('DELETE FROM identity_authorization_requests WHERE hash = ? AND person_id = ? AND session_id = ? AND expires_at > ? RETURNING *')
         .bind(hash, personId, sessionId, now).first<IRequestRow>();

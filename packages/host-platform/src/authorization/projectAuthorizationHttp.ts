@@ -32,6 +32,30 @@ export class ProjectAuthorizationHttp {
     this.guard = new InternalSecretGuard(internalSecret);
   }
 
+  private requireId(value: unknown): string {
+    if (!ProjectAllowances.isId(value)) throw new IdentityError('INVALID_REQUEST');
+    return value;
+  }
+
+  private async dispatch(path: string, input: Record<string, unknown>): Promise<Response> {
+    if (path === SNAPSHOT_PATH) {
+      if (typeof input.fresh !== 'boolean') throw new IdentityError('INVALID_REQUEST');
+      return json(200, await this.source.snapshot(this.requireId(input.personId), this.requireId(input.projectId), input.fresh));
+    }
+    if (path === MUTATION_SNAPSHOT_PATH) {
+      if (!this.source.mutationSnapshot) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      return json(200, await this.source.mutationSnapshot(this.requireId(input.personId), this.requireId(input.projectId)));
+    }
+    if (path === CONSENT_TEMPLATES_PATH) {
+      if (input.resource !== undefined && typeof input.resource !== 'string') throw new IdentityError('INVALID_REQUEST');
+      return json(200, { templates: await this.source.consentTemplates(this.requireId(input.personId), input.resource) });
+    }
+    if (typeof input.origin !== 'string' || (input.projectId !== undefined && typeof input.projectId !== 'string')) {
+      throw new IdentityError('INVALID_REQUEST');
+    }
+    return json(200, { allowed: await this.source.browserOrigin(input.origin, input.projectId) });
+  }
+
   async handle(request: Request): Promise<Response | null> {
     const path = new URL(request.url).pathname;
     if (![SNAPSHOT_PATH, MUTATION_SNAPSHOT_PATH, CONSENT_TEMPLATES_PATH, BROWSER_ORIGIN_PATH].includes(path)) return null;
@@ -41,29 +65,9 @@ export class ProjectAuthorizationHttp {
     try {
       const body = await IdentityBodies.json(request, 16_384);
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new IdentityError('INVALID_REQUEST');
-      const input = body as Record<string, unknown>;
-      if (path === SNAPSHOT_PATH) {
-        if (!ProjectAllowances.isId(input.personId) || !ProjectAllowances.isId(input.projectId) || typeof input.fresh !== 'boolean') {
-          throw new IdentityError('INVALID_REQUEST');
-        }
-        return json(200, await this.source.snapshot(input.personId, input.projectId, input.fresh));
-      }
-      if (path === MUTATION_SNAPSHOT_PATH) {
-        if (!this.source.mutationSnapshot) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        if (!ProjectAllowances.isId(input.personId) || !ProjectAllowances.isId(input.projectId)) throw new IdentityError('INVALID_REQUEST');
-        return json(200, await this.source.mutationSnapshot(input.personId, input.projectId));
-      }
-      if (path === CONSENT_TEMPLATES_PATH) {
-        if (!ProjectAllowances.isId(input.personId) || (input.resource !== undefined && typeof input.resource !== 'string')) {
-          throw new IdentityError('INVALID_REQUEST');
-        }
-        return json(200, { templates: await this.source.consentTemplates(input.personId, input.resource) });
-      }
-      if (typeof input.origin !== 'string' || (input.projectId !== undefined && typeof input.projectId !== 'string')) {
-        throw new IdentityError('INVALID_REQUEST');
-      }
-      return json(200, { allowed: await this.source.browserOrigin(input.origin, input.projectId) });
+      return await this.dispatch(path, body as Record<string, unknown>);
     } catch (error) {
+      // safe: internal HTTP boundary translates errors into sanitized JSON failure responses
       return errorResponse(error);
     }
   }

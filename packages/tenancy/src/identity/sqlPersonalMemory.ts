@@ -24,8 +24,23 @@ const ACTOR_GUARD = `EXISTS(SELECT 1 FROM identity_sessions s WHERE s.id=? AND s
 
 /** Atomic primary rows and result ledger. Unknown SQL replies never cause an automatic retry. */
 export class SqlPersonalMemory {
-  constructor(private readonly db: ISqlDatabase, private readonly actor: IPersonalSqlActor, private readonly io: TPersonalSqlIo,
-    private readonly operation: IPersonalSqlOperation) {}
+  private readonly db: ISqlDatabase;
+
+  private readonly actor: IPersonalSqlActor;
+
+  private readonly io: TPersonalSqlIo;
+
+  private readonly operation: IPersonalSqlOperation;
+
+  constructor(
+    ...args: [db: ISqlDatabase, actor: IPersonalSqlActor, io: TPersonalSqlIo, operation: IPersonalSqlOperation]
+  ) {
+    const [db, actor, io, operation] = args;
+    this.db = db;
+    this.actor = actor;
+    this.io = io;
+    this.operation = operation;
+  }
 
   private guard(): readonly unknown[] {
     return [this.actor.sessionId, this.actor.personId, this.actor.expiresAtMs, ...rootSourceGuardValues('personal', this.actor.sourcePolicy)];
@@ -76,7 +91,7 @@ export class SqlPersonalMemory {
     }
   }
 
-  async keepConversation(id: string, title: string, state: IPersonalSqlState) {
+  async keepConversation(id: string, title: string, state: IPersonalSqlState): Promise<{ readonly ok: true; readonly conversations: IPersonalSqlHead[] }> {
     const conversations = await this.mutate<IPersonalSqlHead[]>('keep', { id, title, state });
     return { ok: true as const, conversations };
   }

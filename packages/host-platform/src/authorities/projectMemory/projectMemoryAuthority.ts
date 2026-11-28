@@ -14,47 +14,85 @@ export class ProjectMemoryScopeDenied extends IdentityError {
 export interface IProjectMemoryCheck extends IResourceAuthorityCheck {
   readonly sourcePolicy: IRootSourcePolicySeal & { readonly slot: 'content' | 'platform' };
 }
+
 /** Root-only source admission closure, created after actual source/SRI materialization. Data alone is not proof. */
 export interface IProjectMemorySource {
   readonly slot: 'content' | 'platform';
   readonly seal: IRootSourcePolicySeal;
   check(): Promise<void>;
 }
-export interface IProjectMemoryPrimaryRead { confirm(ownership: IResourceOwnership, check: IProjectMemoryCheck): Promise<boolean> }
+
+export interface IProjectMemoryPrimaryRead {
+  confirm(ownership: IResourceOwnership, check: IProjectMemoryCheck): Promise<boolean>;
+}
+
 export interface IProjectMemoryLease {
-  readonly check: IProjectMemoryCheck; readonly deadlineMs: number;
+  readonly check: IProjectMemoryCheck;
+  readonly deadlineMs: number;
   checkpoint(): void;
+}
+
+interface IProjectMemoryAuthorityState {
+  readonly projectId: string;
+  readonly token: string;
+  readonly verifier: AccessPassVerifier;
+  readonly current: Pick<CurrentProjectAccess, 'readForMutation'>;
+  readonly proof: IAccessProof;
+  readonly original: IProjectMutationAccess;
+  readonly source: IProjectMemorySource;
 }
 
 /** One selected original pass, one actual project and one bounded source window per invocation. */
 export class ProjectMemoryAuthority {
+  readonly projectId: string;
+
   readonly mutations: ResourceReservationAuthority;
 
-  private constructor(readonly projectId: string, private readonly token: string, private readonly verifier: AccessPassVerifier,
-    private readonly current: Pick<CurrentProjectAccess, 'readForMutation'>, private readonly proof: IAccessProof,
-    private readonly original: IProjectMutationAccess, private readonly source: IProjectMemorySource) {
+  readonly #state: Omit<IProjectMemoryAuthorityState, 'projectId'>;
+
+  private constructor(state: IProjectMemoryAuthorityState) {
+    this.projectId = state.projectId;
+    this.#state = {
+      token: state.token,
+      verifier: state.verifier,
+      current: state.current,
+      proof: state.proof,
+      original: state.original,
+      source: state.source,
+    };
     this.mutations = new ResourceReservationAuthority(async (challenge) => (await this.mutation(challenge)).check);
   }
 
-  static async bind(projectId: string, token: string, verifier: AccessPassVerifier, current: Pick<CurrentProjectAccess, 'readForMutation'>,
-    source: IProjectMemorySource): Promise<ProjectMemoryAuthority> {
+  static async bind(
+    ...args: [
+      projectId: string,
+      token: string,
+      verifier: AccessPassVerifier,
+      current: Pick<CurrentProjectAccess, 'readForMutation'>,
+      source: IProjectMemorySource,
+    ]
+  ): Promise<ProjectMemoryAuthority> {
+    const [projectId, token, verifier, current, source] = args;
     const proof = await verifier.verify(token);
     await source.check();
     const original = await current.readForMutation(proof, projectId);
     await source.check();
-    const result = new ProjectMemoryAuthority(projectId, token, verifier, current, proof, original, source);
+    const result = new ProjectMemoryAuthority({ projectId, token, verifier, current, proof, original, source });
     result.checkpoint();
     return result;
   }
 
   get personId(): string {
-    return this.proof.personId;
+    return this.#state.proof.personId;
   }
 
   checkpoint(): void {
     const now = Date.now();
-    if (this.proof.expiresAt * 1000 <= now) throw new IdentityError('INVALID_PASS');
-    if (this.original.sourceExpiresAtMs <= now || this.original.current.cacheable && this.original.current.expiresAtMs <= now) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    if (this.#state.proof.expiresAt * 1000 <= now) throw new IdentityError('INVALID_PASS');
+    if (this.#state.original.sourceExpiresAtMs <= now
+      || (this.#state.original.current.cacheable && this.#state.original.current.expiresAtMs <= now)) {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
   }
 
   private async authorize(ownership: IResourceOwnership | null, permissions: readonly { permission: string; scopeId: string }[]): Promise<IProjectMemoryLease> {
@@ -68,25 +106,33 @@ export class ProjectMemoryAuthority {
   private async authorizeChecked(ownership: IResourceOwnership | null, permissions: readonly { permission: string; scopeId: string }[]): Promise<IProjectMemoryLease> {
     this.checkpoint();
     if (ownership && (ownership.projectId !== this.projectId || ownership.state !== 'live' || ownership.scopeId === null)) throw new IdentityError('FORBIDDEN');
-    await this.source.check();
+    await this.#state.source.check();
     this.checkpoint();
-    const proof = await this.verifier.verify(this.token);
+    const proof = await this.#state.verifier.verify(this.#state.token);
     this.checkpoint();
-    if (JSON.stringify(proof) !== JSON.stringify(this.proof)) throw new IdentityError('INVALID_PASS');
-    const latest = await this.current.readForMutation(proof, this.projectId);
+    if (JSON.stringify(proof) !== JSON.stringify(this.#state.proof)) throw new IdentityError('INVALID_PASS');
+    const latest = await this.#state.current.readForMutation(proof, this.projectId);
     this.checkpoint();
-    await this.source.check();
+    await this.#state.source.check();
     this.checkpoint();
-    if (JSON.stringify(latest.catalogue) !== JSON.stringify(this.original.catalogue)) throw new IdentityError('FORBIDDEN');
+    if (JSON.stringify(latest.catalogue) !== JSON.stringify(this.#state.original.catalogue)) throw new IdentityError('FORBIDDEN');
     const policy = new AccessPolicy(this.projectId, latest.current.scopeIds);
     if (permissions.some((one) => !policy.can(latest.current, one.permission, one.scopeId))) throw new ProjectMemoryScopeDenied();
-    const check: IProjectMemoryCheck = { proof, catalogue: latest.catalogue, accessRevision: latest.current.accessRevision,
-      checkedAtMs: latest.current.checkedAtMs, decisionDeadlineMs: Math.min(latest.current.expiresAtMs, this.original.current.cacheable ? this.original.current.expiresAtMs : Number.MAX_SAFE_INTEGER),
-      sourceDeadlineMs: Math.min(latest.sourceExpiresAtMs, this.original.sourceExpiresAtMs), cacheable: latest.current.cacheable,
-      ceilingDigest: await ProjectCataloguePolicy.hash(JSON.stringify(latest.current.may)), sourcePolicy: { slot: this.source.slot, ...this.source.seal } };
+    const check: IProjectMemoryCheck = {
+      proof,
+      catalogue: latest.catalogue,
+      accessRevision: latest.current.accessRevision,
+      checkedAtMs: latest.current.checkedAtMs,
+      decisionDeadlineMs: Math.min(latest.current.expiresAtMs, this.#state.original.current.cacheable ? this.#state.original.current.expiresAtMs : Number.MAX_SAFE_INTEGER),
+      sourceDeadlineMs: Math.min(latest.sourceExpiresAtMs, this.#state.original.sourceExpiresAtMs),
+      cacheable: latest.current.cacheable,
+      ceilingDigest: await ProjectCataloguePolicy.hash(JSON.stringify(latest.current.may)),
+      sourcePolicy: { slot: this.#state.source.slot, ...this.#state.source.seal },
+    };
     const deadlineMs = Math.min(proof.expiresAt * 1000, check.sourceDeadlineMs, check.cacheable ? check.decisionDeadlineMs : Number.MAX_SAFE_INTEGER);
-    const checkpoint = () => {
-      this.checkpoint(); if (deadlineMs <= Date.now()) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    const checkpoint = (): void => {
+      this.checkpoint();
+      if (deadlineMs <= Date.now()) throw new IdentityError('IDENTITY_UNAVAILABLE');
     };
     checkpoint();
     return { check, deadlineMs, checkpoint };
@@ -97,8 +143,10 @@ export class ProjectMemoryAuthority {
   }
 
   createScope(scopeId: string): Promise<IProjectMemoryLease> {
-    return this.authorize({ projectId: this.projectId, resourceId: 'unallocated', incarnation: 'unallocated', accessVersion: 1,
-      kind: 'project-resource', lookupKey: 'unallocated', scopeId, state: 'live' }, [{ permission: 'content.edit', scopeId }]);
+    return this.authorize({
+      projectId: this.projectId, resourceId: 'unallocated', incarnation: 'unallocated', accessVersion: 1,
+      kind: 'project-resource', lookupKey: 'unallocated', scopeId, state: 'live',
+    }, [{ permission: 'content.edit', scopeId }]);
   }
 
   async read(ownership: IResourceOwnership, primary: IProjectMemoryPrimaryRead): Promise<IProjectMemoryLease> {
@@ -113,16 +161,18 @@ export class ProjectMemoryAuthority {
   async mayDelete(ownership: IResourceOwnership): Promise<boolean> {
     if (ownership.scopeId === null) return false;
     try {
-      await this.authorize(ownership, [{ permission: 'content.delete', scopeId: ownership.scopeId }]); return true;
+      await this.authorize(ownership, [{ permission: 'content.delete', scopeId: ownership.scopeId }]);
+      return true;
     } catch (error) {
-      if (error instanceof ProjectMemoryScopeDenied) return false; throw error;
+      if (error instanceof ProjectMemoryScopeDenied) return false;
+      throw error;
     }
   }
 
   async settlement(challenge: IResourceAuthorityChallenge): Promise<IProjectMemoryCheck> {
     const check = this.mutations.consume(await this.mutations.prepare(challenge), challenge);
-    if (!check.sourcePolicy || check.sourcePolicy.slot !== this.source.slot) throw new IdentityError('FORBIDDEN');
-    return { ...check, sourcePolicy: { ...check.sourcePolicy, slot: this.source.slot } };
+    if (!check.sourcePolicy || check.sourcePolicy.slot !== this.#state.source.slot) throw new IdentityError('FORBIDDEN');
+    return { ...check, sourcePolicy: { ...check.sourcePolicy, slot: this.#state.source.slot } };
   }
 
   async mutation({ intent, ownership }: IResourceAuthorityChallenge): Promise<IProjectMemoryLease> {
@@ -134,9 +184,10 @@ export class ProjectMemoryAuthority {
       if (!intent.move) throw new IdentityError('FORBIDDEN');
       required.push({ permission, scopeId: intent.move.scopeId });
     }
-    // This envelope is generated by Root from its validated command, never forwarded module metadata.
     const envelope: unknown = intent.recovery.payload ? JSON.parse(intent.recovery.payload) : null;
-    if (envelope && typeof envelope === 'object' && 'requireRead' in envelope && envelope.requireRead === true) required.push({ permission: 'content.read', scopeId: ownership.scopeId });
+    if (envelope && typeof envelope === 'object' && 'requireRead' in envelope && envelope.requireRead === true) {
+      required.push({ permission: 'content.read', scopeId: ownership.scopeId });
+    }
     return this.authorize(ownership, required);
   }
 }

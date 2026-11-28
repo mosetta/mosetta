@@ -37,7 +37,8 @@ const FORGE_ASSET_MIME: Readonly<Record<string, string>> = {
   'ts-libs.tgz': 'application/gzip',
 };
 
-function forgeTargetUrl(pathname: string, method: string, apiOrigin: string, palette: string): string | null {
+function forgeTargetUrl(options: { readonly pathname: string; readonly method: string; readonly apiOrigin: string; readonly palette: string }): string | null {
+  const { pathname, method, apiOrigin, palette } = options;
   const rel = pathname.slice(FORGE_PREFIX.length);
   if (rel === '/sources' && method === 'GET') return `${apiOrigin}/v1/palettes/${palette}/sources`;
   if (rel === '/released' && method === 'GET') return `${apiOrigin}/v1/palettes/${palette}/released`;
@@ -69,7 +70,7 @@ async function handleForgeProxy(request: Request, config: IProjectConfig, allowe
   if (!config.siteCode || !config.projectId || !config.identity?.delegate) {
     return Response.json({ error: { code: 'NO_FORGE', message: 'this site has no browser forge configured' } }, { status: 501 });
   }
-  const upstreamUrl = forgeTargetUrl(url.pathname, request.method, config.siteCode.api.replace(/\/+$/, ''), config.siteCode.palette);
+  const upstreamUrl = forgeTargetUrl({ pathname: url.pathname, method: request.method, apiOrigin: config.siteCode.api.replace(/\/+$/, ''), palette: config.siteCode.palette });
   if (!upstreamUrl) {
     return Response.json({ error: { code: 'NOT_FOUND', message: 'no such forge endpoint' } }, { status: 404 });
   }
@@ -170,7 +171,10 @@ export function needsEditors(request: Request, isEditingSurface: (url: URL) => b
   return hostNeedsEditors(url.pathname) || platformRoutes.needsEditors(url.pathname) || isEditingSurface(url);
 }
 
-export async function serveProject(request: Request, config: IProjectConfig, runner: FactoryGate, ctx: IHostContext | undefined): Promise<Response> {
+export async function serveProject(
+  ...args: [request: Request, config: IProjectConfig, runner: FactoryGate, ctx: IHostContext | undefined]
+): Promise<Response> {
+  const [request, config, runner, ctx] = args;
   try {
     return await serveHost(request, config, runner, ctx, platformRoutes);
   } catch (error) {

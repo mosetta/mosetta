@@ -1,5 +1,21 @@
 /** Lightweight host/consumer-side exports with zero @mosetta/tenancy dependency. */
-export { cookieHeader, cookieValue, cookieValues } from './cookies/cookies';
+export {
+  AuthConfigError,
+  AuthErrorBoundary,
+  AuthProviderError,
+  AuthRequestError,
+  AuthServiceError,
+  AuthSessionError,
+} from './errors';
+export type {
+  IAuthBoundaryFailure,
+  IAuthServiceErrorMetadata,
+  IAuthServiceErrorOptions,
+  IAuthSessionErrorOptions,
+  TAuthServiceAppErrorType,
+} from './errors';
+export { AuthCookies, cookieHeader, cookieValue, cookieValues } from './cookies/cookies';
+export type { ICookieHeaderOptions } from './cookies/cookies';
 export {
   AUTH_INTERNAL_PREFIX,
   AuthHttpClient,
@@ -36,7 +52,7 @@ export {
   isHttpFetcher,
   resolveAuthorityBinding,
 } from './consumer/consumer';
-export type { IAuthConsumerCaches, IIdentityConsumerEnv } from './consumer/consumer';
+export type { IAuthConsumerCaches, IIdentityConsumerConfig, IIdentityConsumerEnv } from './consumer/consumer';
 export { hostSessionOf } from './consumer/hostIdentity';
 export type { IHostIdentity, IHostSession } from './consumer/hostIdentity';
 export { IdentityHostAccess } from './consumer/hostAccess';

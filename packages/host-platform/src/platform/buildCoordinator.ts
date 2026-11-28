@@ -1,5 +1,6 @@
 import type { ICallerFetch } from '@mosetta/server-action/core';
 import { CODE_IO_ORIGIN } from '@mosetta/server-action/server';
+import { HostPlatformConfigError } from '../errors';
 
 /** Header naming the expected builder image version on ping and build requests. */
 export const BUILDER_VERSION_HEADER = 'x-mosetta-builder';
@@ -33,10 +34,31 @@ function normalizeBuilderBaseUrl(raw: string): string {
   const trimmed = raw.trim();
   const parsed = new URL(trimmed);
   if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
-    throw new Error(`Invalid builder base URL: ${raw}`);
+    throw new HostPlatformConfigError(`Invalid builder base URL: ${raw}`);
   }
   return parsed.toString().replace(/\/+$/, '');
 }
+
+const isValidBuildJob = (job: IBuilderJob, admission: ICallerFetch): boolean => Boolean(
+  job
+  && ['/build', '/build-sources'].includes(job.path)
+  && job.body instanceof ArrayBuffer
+  && typeof job.version === 'string'
+  && admission
+  && typeof admission.fetch === 'function',
+);
+
+const isLeaseFresh = (lease: unknown, now: number): boolean => {
+  const current = lease as { deadlineMs?: number; checkedAtMs?: number } | null;
+  return Boolean(
+    current
+    && Number.isSafeInteger(now)
+    && Number.isSafeInteger(current.deadlineMs)
+    && Number.isSafeInteger(current.checkedAtMs)
+    && now >= current.checkedAtMs!
+    && now < current.deadlineMs!,
+  );
+};
 
 /** Validates a build job + private admission lease and dispatches the payload over HTTP. */
 export class HttpBuildCoordinator implements IBuildCoordinator {
@@ -63,7 +85,7 @@ export class HttpBuildCoordinator implements IBuildCoordinator {
         await res.body?.cancel();
         if (res.status === 204) return res.headers.get(BUILDER_VERSION_HEADER) ?? '';
       } catch {
-        // Builder may still be starting or temporarily unreachable.
+        // fallback: builder may still be starting or temporarily unreachable while polling /ping
       }
       if (Date.now() >= deadline) return null;
       await new Promise((resolve) => setTimeout(resolve, this.pingIntervalMs));
@@ -71,16 +93,7 @@ export class HttpBuildCoordinator implements IBuildCoordinator {
   }
 
   async run(job: IBuilderJob, admission: ICallerFetch): Promise<Response> {
-    if (
-      !job
-      || !['/build', '/build-sources'].includes(job.path)
-      || !(job.body instanceof ArrayBuffer)
-      || typeof job.version !== 'string'
-      || !admission
-      || typeof admission.fetch !== 'function'
-    ) {
-      return new Response(null, { status: 403 });
-    }
+    if (!isValidBuildJob(job, admission)) return new Response(null, { status: 403 });
     const running = await this.waitForVersion();
     if (running === null) {
       return new Response('mosetta builder: the builder did not answer', { status: 503, headers: { 'retry-after': '30' } });
@@ -91,23 +104,12 @@ export class HttpBuildCoordinator implements IBuildCoordinator {
         { status: 503, headers: { 'retry-after': '30' } },
       );
     }
-    // Ping/version checks precede the fresh private lease verification.
     const address = new URL('/build', CODE_IO_ORIGIN);
     address.searchParams.set('side', 'private');
     address.searchParams.set('key', '');
     const leaseRes = await admission.fetch(new Request(address, { method: 'POST' }));
     if (!leaseRes.ok) return leaseRes;
-    const lease: unknown = await leaseRes.json();
-    const current = lease as { deadlineMs?: number; checkedAtMs?: number };
-    const now = Date.now();
-    if (
-      !current
-      || !Number.isSafeInteger(now)
-      || !Number.isSafeInteger(current.deadlineMs)
-      || !Number.isSafeInteger(current.checkedAtMs)
-      || now < current.checkedAtMs!
-      || now >= current.deadlineMs!
-    ) {
+    if (!isLeaseFresh(await leaseRes.json(), Date.now())) {
       return new Response('mosetta builder: authorization expired', { status: 403 });
     }
     const outward = new Request(`${this.baseUrl}${job.path}`, {
@@ -124,11 +126,9 @@ export class HttpBuildCoordinator implements IBuildCoordinator {
 
 /** Validates an inbound HTTP build request and dispatches it through a portable build coordinator. */
 export async function runBuildRequest(
-  coordinator: IBuildCoordinator,
-  version: string,
-  request: Request,
-  admission: ICallerFetch,
+  ...args: [coordinator: IBuildCoordinator, version: string, request: Request, admission: ICallerFetch]
 ): Promise<Response> {
+  const [coordinator, version, request, admission] = args;
   const path = new URL(request.url).pathname;
   if (request.method !== 'POST' || !['/build', '/build-sources'].includes(path)) {
     return new Response(null, { status: 403 });

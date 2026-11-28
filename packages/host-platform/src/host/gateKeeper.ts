@@ -1,5 +1,6 @@
 import { BLOCK_GIVEN_HEADER, BLOCK_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, PUBLISH_TARGET_HEADER, IDENTITY_HEADER, SERVICE_CALL_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
 import { splitPath } from '@mosetta/server/routes';
+import { PREVIEW_SHARE_PATH } from '../internal/internalAuth';
 import { ANY_LOOK, cookieHeader, cookieValues, verifyPreviewGrant, verifyViewGrant } from '../tokens/tokens';
 import { parsePreviewOverride, PREVIEW_OVERRIDE_PARAM } from '@mosetta/server/previewOverride';
 import { holdsLook, lookCookie } from './previewOverride';
@@ -19,22 +20,13 @@ const ACTIONS_PREFIX = '/api/server-action/';
 const PREVIEW_PARAM = 'previewToken';
 export { IDENTITY_HEADER };
 
-// A LINK WITH A VIEW KEY (a link an editor made — the workbench, an assistant, a draft's build):
-// `?previewGrant=<key>` beside what the link shows — a page's draft (`previewToken`), the site with
-// blocks from drafts (`previewOverride`, ADR-0076: the key lets its holder look with any of them),
-// or both — shows it to whoever opens it, read only, until the link expires. Who opens it is never
-// asked: links go to people who never signed in anywhere. The first visit trades the key for
-// cookies of this host and comes back without it — it never stays in the address bar, where the
-// page's own scripts (analytics) would read it; what the link shows stays there.
+// Link view keys (?previewGrant=) are traded for host cookies and stripped from the URL.
 export const PREVIEW_GRANT_PARAM = 'previewGrant';
-/** where an editor asks the host for such a link (project.ts) */
-import { PREVIEW_SHARE_PATH } from '../internal/internalAuth';
 export { PREVIEW_SHARE_PATH };
 const PREVIEW_TOKEN_RE = /^[A-Za-z0-9.-]{3,160}$/;
 const PREVIEW_COOKIE_PREFIX = 'mosetta-preview.';
 const previewCookieOf = (previewToken: string): string => `${PREVIEW_COOKIE_PREFIX}${previewToken}`;
 
-/** every preview cookie a request carries: the preview it is for, and its grant */
 function previewCookiesOf(request: Request): { previewToken: string; grant: string }[] {
   const held: { previewToken: string; grant: string }[] = [];
   for (const part of (request.headers.get('cookie') ?? '').split(';')) {
@@ -44,35 +36,22 @@ function previewCookiesOf(request: Request): { previewToken: string; grant: stri
     if (!PREVIEW_TOKEN_RE.test(previewToken)) continue;
     try {
       held.push({ previewToken, grant: decodeURIComponent(rest.join('=')) });
-    } catch { /* not ours to read */ }
+    } catch {
+      // safe: ignore malformed percent-encoding in foreign preview cookies
+    }
   }
   return held;
 }
 
-// a path as the PAGE ROUTER reads it: decoded segments, empty ones dropped. `/workbench/`,
-// `//workbench` and `/%77orkbench` all render the /workbench page, so the gate must see them all
-// as /workbench — comparing raw strings would let them past it
 const pagePath = (pathname: string): string => `/${splitPath(pathname).join('/')}`;
-
-// an edit page and everything UNDER it: the workbench answers for /workbench/pages/<page> and the
-// rest of its own addresses (one route with a tail), and every one of them is an editing surface
 const underPage = (path: string, page: string): boolean => path === page || path.startsWith(`${page === '/' ? '' : page}/`);
 
 export function isEditingSurface(url: URL, config: Pick<IHostConfig, 'editPages'>): boolean {
   const path = pagePath(url.pathname);
-  return config.editPages.some((page) => underPage(path, pagePath(page)))
-    // the action router matches this prefix on the raw path too — the same reading on both sides
-    || url.pathname.startsWith(ACTIONS_PREFIX);
+  return config.editPages.some((page) => underPage(path, pagePath(page))) || url.pathname.startsWith(ACTIONS_PREFIX);
 }
 
-/**
- * A request a browser sent from ANOTHER origin: its Origin names one that is not this host's, or
- * its Sec-Fetch-Site says it is not same-origin. SameSite cookies do not stop it where two hosts
- * share a registrable domain (project sites under a domain not yet on the Public Suffix List are
- * one "site" to a browser): a page on one project's site could post to another's editing
- * surfaces with the editor's cookie. A request with neither header comes from no browser, and
- * carries no one's cookie by accident.
- */
+/** True when Origin or Sec-Fetch-Site indicates a cross-origin browser request. */
 export function crossOrigin(request: Request): boolean {
   const origin = request.headers.get('origin');
   if (origin !== null && origin !== new URL(request.url).origin) return true;
@@ -139,6 +118,30 @@ async function keyOfLink(url: URL, secret: string, now: Date): Promise<{ key: st
  * path, or an editing surface (`/workbench/*`) requested by anyone other than an already signed-in
  * editor of this site (a shared link never opens the workbench for visitors).
  */
+async function ensurePreviewLinkOpenable(
+  held: { readonly key: string; readonly previewToken: string },
+  url: URL,
+  context: { readonly config: Pick<IHostConfig, 'sessionSecret' | 'preview'>; readonly now: Date },
+): Promise<Response | null> {
+  const verified = await verifyViewGrant(held.key, url.hostname, context.config.sessionSecret!, context.now);
+  if (!verified?.viewed.resource || !context.config.preview) return html(403, '<p>This preview is unavailable.</p>');
+  try {
+    await context.config.preview.open(held.previewToken, verified.viewed.resource);
+    return null;
+  } catch {
+    // fallback: unopenable preview resource is treated as unavailable
+    return html(403, '<p>This preview is unavailable.</p>');
+  }
+}
+
+async function mayTradeOnPath(url: URL, config: Pick<IHostConfig, 'editPages' | 'identity'>): Promise<boolean> {
+  if (url.pathname.startsWith(ACTIONS_PREFIX)) return false;
+  const path = pagePath(url.pathname);
+  if (!config.editPages.some((page) => underPage(path, pagePath(page)))) return true;
+  const caller = await config.identity?.caller() ?? null;
+  return Boolean(caller?.current.may.length);
+}
+
 export async function tradeViewLink(
   request: Request,
   config: Pick<IHostConfig, 'sessionSecret' | 'editPages' | 'preview' | 'identity'>,
@@ -148,24 +151,13 @@ export async function tradeViewLink(
   const url = new URL(request.url);
   const key = url.searchParams.get(PREVIEW_GRANT_PARAM);
   const secret = config.sessionSecret;
-  if (key === null || !secret) return null;
-  const path = pagePath(url.pathname);
-  if (url.pathname.startsWith(ACTIONS_PREFIX)) return null;
-  if (config.editPages.some((page) => underPage(path, pagePath(page)))) {
-    const caller = await config.identity?.caller() ?? null;
-    if (!caller || !caller.current.may.length) return null;
-  }
+  if (key === null || !secret || !(await mayTradeOnPath(url, config))) return null;
   const held = await keyOfLink(url, secret, now);
-  if (held?.previewToken) {
-    const verified = await verifyViewGrant(held.key, url.hostname, secret, now);
-    if (!verified?.viewed.resource || !config.preview) return html(403, '<p>This preview is unavailable.</p>');
-    try {
-      await config.preview.open(held.previewToken, verified.viewed.resource);
-    } catch {
-      return html(403, '<p>This preview is unavailable.</p>');
-    }
-  }
   if (!held) return html(403, '<p>This link has expired, or it is not for this page.</p><p>Ask whoever shared it for a new one.</p>');
+  if (held.previewToken) {
+    const denied = await ensurePreviewLinkOpenable({ key: held.key, previewToken: held.previewToken }, url, { config, now });
+    if (denied) return denied;
+  }
   const maxAge = Math.max(1, held.exp - Math.floor(now.getTime() / 1000));
   const clean = new URL(url);
   clean.searchParams.delete(PREVIEW_GRANT_PARAM);
@@ -226,7 +218,10 @@ export async function callFromHeldPreview(request: Request, secret: string | nul
  * the key of — the cookie a link with a view key left. A preview opens by its key alone: an editor's
  * workbench asks for one too (PREVIEW_OPEN_PATH, project.ts), nobody's identity opens one.
  */
-export async function holdsPreview(request: Request, previewToken: string, secret: string | null | undefined, now = new Date()): Promise<boolean> {
+export async function holdsPreview(
+  ...args: [request: Request, previewToken: string, secret: string | null | undefined, now?: Date]
+): Promise<boolean> {
+  const [request, previewToken, secret, now = new Date()] = args;
   if (!secret || !PREVIEW_TOKEN_RE.test(previewToken)) return false;
   const host = new URL(request.url).hostname;
   for (const held of cookieValues(request, previewCookieOf(previewToken))) {
@@ -235,31 +230,28 @@ export async function holdsPreview(request: Request, previewToken: string, secre
   return false;
 }
 
+function unauthenticatedVerdict(request: Request, url: URL, config: TGateConfig): IGateKeeperVerdict {
+  if (url.pathname.startsWith(ACTIONS_PREFIX)) return { response: null, session: null, visitor: 'anonymous' };
+  if (wantsHtml(request) && config.identity) {
+    const start = new URL('/__mosetta__/identity/start', url.origin);
+    start.searchParams.set('return', url.pathname + url.search + url.hash);
+    return { response: Response.redirect(start.toString(), 302), session: null };
+  }
+  return { response: new Response(JSON.stringify({ error: { code: 'SIGN_IN_REQUIRED', message: 'sign in to edit' } }), { status: 401, headers: { 'content-type': 'application/json; charset=utf-8' } }), session: null };
+}
+
 export async function gateKeeper(request: Request, config: TGateConfig, options: { readonly routedAction?: boolean } = {}): Promise<IGateKeeperVerdict> {
   const url = new URL(request.url);
-  // Public SSR, including an outage or an invalid explicit credential, performs no identity I/O.
-  // Matched custom handlers are authorized by the later host execution callback.
   if (!isEditingSurface(url, config)) return { response: null, session: null };
   if (!request.headers.has('authorization') && changes(request) && crossOrigin(request)) {
     return { response: new Response(JSON.stringify({ error: { code: 'CROSS_ORIGIN', message: 'editing requests come from this site only' } }), { status: 403, headers: { 'content-type': 'application/json; charset=utf-8' } }), session: null };
   }
-  // Classification follows the trusted router/source gate; CSRF still precedes routing.
   if (options.routedAction && url.pathname.startsWith(ACTIONS_PREFIX)) return { response: null, session: null };
   const caller = await config.identity?.caller() ?? null;
   const session = hostSessionOf(caller);
-  const action = url.pathname.startsWith(ACTIONS_PREFIX);
-  if (!session) {
-    if (action) return { response: null, session: null, visitor: 'anonymous' };
-    if (wantsHtml(request) && config.identity) {
-      const start = new URL('/__mosetta__/identity/start', url.origin);
-      start.searchParams.set('return', url.pathname + url.search + url.hash);
-      return { response: Response.redirect(start.toString(), 302), session: null };
-    }
-    return { response: new Response(JSON.stringify({ error: { code: 'SIGN_IN_REQUIRED', message: 'sign in to edit' } }), { status: 401, headers: { 'content-type': 'application/json; charset=utf-8' } }), session: null };
-  }
-  // Never reopen config.people: an Owner using a limited program remains limited.
+  if (!session) return unauthenticatedVerdict(request, url, config);
   if (!caller!.current.may.length) {
-    if (action) return { response: null, session, visitor: 'not-editor' };
+    if (url.pathname.startsWith(ACTIONS_PREFIX)) return { response: null, session, visitor: 'not-editor' };
     return { response: new Response(`${session.login} is not an editor of this project`, { status: 403 }), session };
   }
   return { response: null, session };

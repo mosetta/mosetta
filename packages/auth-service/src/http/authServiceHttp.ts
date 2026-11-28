@@ -1,6 +1,7 @@
-import { IdentityError } from '@mosetta/identity';
+import { Errors } from '@mosetta/core';
 import type { SqlProjectInvitations } from '@mosetta/tenancy';
 import type { IBrowserSessionStore } from '../browser/browserSessionStore';
+import { AuthErrorBoundary } from '../errors';
 import { IDENTITY_FAVICON_SVG } from '../ui/identityPage';
 import { IdentityAccountHttp } from './accountHttp';
 import { AuthInternalHttp } from './authInternalHttp';
@@ -36,6 +37,7 @@ export class AuthServiceHttp {
         try {
           revoker = deps.signInConfig(deps.runtime()).revokeUpstream;
         } catch {
+          // safe: upstream session revocation is optional when OIDC sign-in is not configured
           return;
         }
         if (revoker) await revoker(personId);
@@ -43,42 +45,52 @@ export class AuthServiceHttp {
     }, deps.internalSecret);
   }
 
+  private static tryFavicon(request: Request, pathname: string): Response | null {
+    if ((pathname === '/favicon.svg' || pathname === '/favicon.ico') && (request.method === 'GET' || request.method === 'HEAD')) {
+      return new Response(request.method === 'HEAD' ? null : IDENTITY_FAVICON_SVG, {
+        status: 200,
+        headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=86400' },
+      });
+    }
+    return null;
+  }
+
+  private async dispatchSignedInUi(request: Request, runtime: IIdentityRuntime): Promise<Response> {
+    const config = this.deps.signInConfig(runtime);
+    const signIn = new IdentitySignIn(config);
+    const invitation = await new IdentityInvitationHttp(config.origin, (token) => this.deps.invitations(token), signIn).handle(request);
+    if (invitation) return invitation;
+    const account = await new IdentityAccountHttp(config.origin, config.home, signIn, runtime.account, runtime.authorization).handle(request);
+    if (account) return account;
+    const authorize = await new IdentityAuthorizeHttp(config.origin, signIn, runtime.authorization).handle(request);
+    return authorize ?? await signIn.handle(request) ?? new Response(null, { status: 404 });
+  }
+
+  private async dispatchPublic(request: Request, pathname: string): Promise<Response> {
+    const runtime = this.deps.runtime();
+    const status = await runtime.http.handle(request);
+    if (status) return status;
+    const oauth = await runtime.oauth.handle(request);
+    if (oauth) return oauth;
+    const device = await new IdentityDeviceHttp(runtime.devices.originOf(), runtime.devices, this.deps.clientIp).handle(request);
+    if (device) return device;
+    if (pathname === '/v1/invitations') {
+      const apiReply = await new IdentityInvitationHttp(runtime.devices.originOf(), (token) => this.deps.invitations(token)).handle(request);
+      return apiReply ?? new Response(null, { status: 404 });
+    }
+    return this.dispatchSignedInUi(request, runtime);
+  }
+
   async handle(request: Request): Promise<Response> {
     try {
       const pathname = new URL(request.url).pathname;
-      if ((pathname === '/favicon.svg' || pathname === '/favicon.ico') && (request.method === 'GET' || request.method === 'HEAD')) {
-        return new Response(request.method === 'HEAD' ? null : IDENTITY_FAVICON_SVG, {
-          status: 200,
-          headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=86400' },
-        });
-      }
+      const favicon = AuthServiceHttp.tryFavicon(request, pathname);
+      if (favicon) return favicon;
       const internalResponse = await this.internal.handle(request);
       if (internalResponse) return internalResponse;
-
-      const runtime = this.deps.runtime();
-      const status = await runtime.http.handle(request);
-      if (status) return status;
-      const oauth = await runtime.oauth.handle(request);
-      if (oauth) return oauth;
-      const device = await new IdentityDeviceHttp(runtime.devices.originOf(), runtime.devices, this.deps.clientIp).handle(request);
-      if (device) return device;
-      if (new URL(request.url).pathname === '/v1/invitations') {
-        return await new IdentityInvitationHttp(runtime.devices.originOf(), (token) => this.deps.invitations(token)).handle(request)
-          ?? new Response(null, { status: 404 });
-      }
-      const config = this.deps.signInConfig(runtime);
-      const signIn = new IdentitySignIn(config);
-      const invitation = await new IdentityInvitationHttp(config.origin, (token) => this.deps.invitations(token), signIn).handle(request);
-      if (invitation) return invitation;
-      const account = await new IdentityAccountHttp(config.origin, config.home, signIn, runtime.account, runtime.authorization).handle(request);
-      if (account) return account;
-      const authorize = await new IdentityAuthorizeHttp(config.origin, signIn, runtime.authorization).handle(request);
-      return authorize ?? await signIn.handle(request) ?? new Response(null, { status: 404 });
+      return await this.dispatchPublic(request, pathname);
     } catch (error) {
-      const failure = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
-      return Response.json({ error: { code: failure.code, message: failure.message } }, {
-        status: failure.status, headers: { 'cache-control': 'no-store' },
-      });
+      return AuthErrorBoundary.toJsonResponse(Errors.toError(error));
     }
   }
 }

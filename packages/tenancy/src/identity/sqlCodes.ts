@@ -27,6 +27,25 @@ function encodeCodeCeiling(code: IIdentityCode): string | null {
   });
 }
 
+function parseV2Envelope(env: { ceiling?: unknown; staticPass?: unknown; ttlSeconds?: unknown }): {
+  readonly ceiling: ReturnType<typeof GrantCeilings.parse>;
+  readonly staticPass?: boolean;
+  readonly programTtlSeconds?: number;
+} {
+  const ceiling = GrantCeilings.parse(env.ceiling);
+  if (env.staticPass !== undefined && env.staticPass !== true) throw new IdentityError('IDENTITY_UNAVAILABLE');
+  const ttl = env.ttlSeconds;
+  if (ttl !== undefined && (!Number.isSafeInteger(ttl) || (ttl as number) < 1 || (ttl as number) > STATIC_PROGRAM_MAX_TTL_SECONDS)) {
+    throw new IdentityError('IDENTITY_UNAVAILABLE');
+  }
+  const programTtlSeconds = typeof ttl === 'number' ? ttl : undefined;
+  return {
+    ceiling,
+    ...(env.staticPass === true ? { staticPass: true } : {}),
+    ...(programTtlSeconds !== undefined ? { programTtlSeconds } : {}),
+  };
+}
+
 function decodeCodeCeiling(raw: string | null): {
   readonly ceiling: ReturnType<typeof GrantCeilings.parse>;
   readonly staticPass?: boolean;
@@ -35,22 +54,29 @@ function decodeCodeCeiling(raw: string | null): {
   if (raw === null) return { ceiling: null };
   const parsed: unknown = JSON.parse(raw);
   if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && (parsed as { v?: unknown }).v === 2) {
-    const env = parsed as { ceiling?: unknown; staticPass?: unknown; ttlSeconds?: unknown };
-    const ceiling = GrantCeilings.parse(env.ceiling);
-    const staticPass = env.staticPass === true ? true : env.staticPass === undefined ? undefined : null;
-    const ttlSeconds = env.ttlSeconds === undefined
-      ? undefined
-      : Number.isSafeInteger(env.ttlSeconds) && (env.ttlSeconds as number) >= 1 && (env.ttlSeconds as number) <= STATIC_PROGRAM_MAX_TTL_SECONDS
-        ? env.ttlSeconds as number
-        : null;
-    if (staticPass === null || ttlSeconds === null) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    return {
-      ceiling,
-      ...(staticPass ? { staticPass: true } : {}),
-      ...(ttlSeconds !== undefined ? { programTtlSeconds: ttlSeconds } : {}),
-    };
+    return parseV2Envelope(parsed);
   }
   return { ceiling: GrantCeilings.parse(parsed) };
+}
+
+function toIdentityCode(row: ICodeRow): IIdentityCode {
+  const decoded = decodeCodeCeiling(row.ceiling);
+  if (row.mode === 'browser' ? row.ceiling !== null : decoded.ceiling === null) throw new IdentityError('IDENTITY_UNAVAILABLE');
+  return {
+    hash: row.hash,
+    mode: row.mode,
+    clientId: row.client_id,
+    redirectUri: row.redirect_uri,
+    challenge: row.challenge,
+    personId: row.person_id,
+    sessionId: row.session_id,
+    label: row.label,
+    ceiling: decoded.ceiling,
+    ...(decoded.staticPass ? { staticPass: true } : {}),
+    ...(decoded.programTtlSeconds !== undefined ? { programTtlSeconds: decoded.programTtlSeconds } : {}),
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+  };
 }
 
 /** Codes are hashed and consumed once in the primary registry, across workers and restarts. */
@@ -83,14 +109,7 @@ export class SqlIdentityCodes implements IIdentityCodes {
         + 'AND EXISTS (SELECT 1 FROM identity_sessions s WHERE s.id = identity_codes.session_id '
         + 'AND s.person_id = identity_codes.person_id AND s.kind = \'session\' AND s.revoked_at IS NULL AND s.expires_at > ?)')
         .bind(hash, binding.mode, binding.clientId, binding.redirectUri, binding.challenge, now, now).first<ICodeRow>();
-      if (!row) return null;
-      const decoded = decodeCodeCeiling(row.ceiling);
-      if (row.mode === 'browser' ? row.ceiling !== null : decoded.ceiling === null) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      return { hash: row.hash, mode: row.mode, clientId: row.client_id, redirectUri: row.redirect_uri, challenge: row.challenge,
-        personId: row.person_id, sessionId: row.session_id, label: row.label, ceiling: decoded.ceiling,
-        ...(decoded.staticPass ? { staticPass: true } : {}),
-        ...(decoded.programTtlSeconds !== undefined ? { programTtlSeconds: decoded.programTtlSeconds } : {}),
-        createdAt: row.created_at, expiresAt: row.expires_at };
+      return row ? toIdentityCode(row) : null;
     } catch (error) {
       if (error instanceof IdentityError) throw error;
       throw new IdentityError('IDENTITY_UNAVAILABLE');
@@ -104,14 +123,7 @@ export class SqlIdentityCodes implements IIdentityCodes {
         + 'AND EXISTS (SELECT 1 FROM identity_sessions s WHERE s.id = identity_codes.session_id '
         + 'AND s.person_id = identity_codes.person_id AND s.kind = \'session\' AND s.revoked_at IS NULL AND s.expires_at > ?) RETURNING *')
         .bind(hash, binding.mode, binding.clientId, binding.redirectUri, binding.challenge, now, now).first<ICodeRow>();
-      if (!row) return null;
-      const decoded = decodeCodeCeiling(row.ceiling);
-      if (row.mode === 'browser' ? row.ceiling !== null : decoded.ceiling === null) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      return { hash: row.hash, mode: row.mode, clientId: row.client_id, redirectUri: row.redirect_uri, challenge: row.challenge,
-        personId: row.person_id, sessionId: row.session_id, label: row.label, ceiling: decoded.ceiling,
-        ...(decoded.staticPass ? { staticPass: true } : {}),
-        ...(decoded.programTtlSeconds !== undefined ? { programTtlSeconds: decoded.programTtlSeconds } : {}),
-        createdAt: row.created_at, expiresAt: row.expires_at };
+      return row ? toIdentityCode(row) : null;
     } catch (error) {
       if (error instanceof IdentityError) throw error;
       throw new IdentityError('IDENTITY_UNAVAILABLE');

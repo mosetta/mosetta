@@ -48,6 +48,44 @@ function objectHeadersOf(obj: IObjectStoreObject): Headers {
   return headers;
 }
 
+async function handleListBucket(store: IObjectStore, url: URL): Promise<Response> {
+  const prefix = url.searchParams.get('prefix') ?? '';
+  const cursor = url.searchParams.get('continuation-token') ?? undefined;
+  const listed = await store.list({ prefix, ...(cursor ? { cursor } : {}), limit: 1000 });
+  const items = listed.objects
+    .map((obj) => `<Contents><Key>${escapeXml(obj.key)}</Key><Size>${obj.size}</Size><ETag>${escapeXml(httpEtagOf(obj))}</ETag></Contents>`)
+    .join('');
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult>${items}<IsTruncated>${listed.truncated ? 'true' : 'false'}</IsTruncated>${listed.truncated && listed.cursor ? `<NextContinuationToken>${escapeXml(listed.cursor)}</NextContinuationToken>` : ''}</ListBucketResult>`;
+  return new Response(xml, { status: 200, headers: { 'content-type': 'application/xml; charset=utf-8' } });
+}
+
+async function handleGetObject(store: IObjectStore, key: string, request: Request): Promise<Response> {
+  const ifNoneMatch = request.headers.get('if-none-match');
+  const ifMatch = request.headers.get('if-match');
+  const onlyIf = ifNoneMatch ? { etagDoesNotMatch: conditionEtagOf(ifNoneMatch) }
+    : ifMatch ? { etagMatches: conditionEtagOf(ifMatch) } : undefined;
+  const obj = await store.get(key, onlyIf ? { onlyIf } : undefined);
+  if (!obj) return new Response(null, { status: 404 });
+  if (obj.body === undefined) {
+    return ifNoneMatch ? new Response(null, { status: 304, headers: { etag: httpEtagOf(obj) } }) : new Response(null, { status: 412 });
+  }
+  return new Response(obj.body, { status: 200, headers: objectHeadersOf(obj) });
+}
+
+async function handlePutObject(store: IObjectStore, key: string, request: Request): Promise<Response> {
+  const contentType = request.headers.get('content-type') ?? undefined;
+  const cacheControl = request.headers.get('cache-control') ?? undefined;
+  const ifNoneMatch = request.headers.get('if-none-match');
+  const ifMatch = request.headers.get('if-match');
+  const body = await request.arrayBuffer();
+  const written = await store.put(key, body, {
+    ...(contentType || cacheControl ? { httpMetadata: { ...(contentType ? { contentType } : {}), ...(cacheControl ? { cacheControl } : {}) } } : {}),
+    ...(ifNoneMatch ? { onlyIf: { etagDoesNotMatch: conditionEtagOf(ifNoneMatch) } }
+      : ifMatch ? { onlyIf: { etagMatches: conditionEtagOf(ifMatch) } } : {}),
+  });
+  return written ? new Response(null, { status: 200, headers: { etag: httpEtagOf(written) } }) : new Response(null, { status: 412 });
+}
+
 /** Routes S3 HTTP requests targeting `target.endpoint + target.bucket + '/'` directly to `store`. */
 export function objectStoreFetch(
   store: IObjectStore,
@@ -56,59 +94,24 @@ export function objectStoreFetch(
 ): typeof fetch {
   const baseEndpoint = target.endpoint.endsWith('/') ? target.endpoint : `${target.endpoint}/`;
   const bucketPrefix = `${baseEndpoint}${target.bucket}/`;
+  const prefixPath = new URL(bucketPrefix).pathname;
   return async (input, init) => {
     const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     if (!rawUrl.startsWith(bucketPrefix)) return fallback(input, init);
     const url = new URL(rawUrl);
-    if (url.searchParams.has('X-Amz-Signature')) return fallback(input, init);
+    if (url.searchParams.has('X-Amz-Signature') || !url.pathname.startsWith(prefixPath)) return fallback(input, init);
     const request = new Request(input, init);
     const method = request.method.toUpperCase();
-    const prefixPath = new URL(bucketPrefix).pathname;
-    if (!url.pathname.startsWith(prefixPath)) return fallback(input, init);
     const encodedPath = url.pathname.slice(prefixPath.length);
-    if (method === 'GET' && encodedPath === '' && url.searchParams.get('list-type') === '2') {
-      const prefix = url.searchParams.get('prefix') ?? '';
-      const cursor = url.searchParams.get('continuation-token') ?? undefined;
-      const listed = await store.list({ prefix, ...(cursor ? { cursor } : {}), limit: 1000 });
-      const items = listed.objects
-        .map((obj) => `<Contents><Key>${escapeXml(obj.key)}</Key><Size>${obj.size}</Size><ETag>${escapeXml(httpEtagOf(obj))}</ETag></Contents>`)
-        .join('');
-      const xml = `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult>${items}<IsTruncated>${listed.truncated ? 'true' : 'false'}</IsTruncated>${listed.truncated && listed.cursor ? `<NextContinuationToken>${escapeXml(listed.cursor)}</NextContinuationToken>` : ''}</ListBucketResult>`;
-      return new Response(xml, { status: 200, headers: { 'content-type': 'application/xml; charset=utf-8' } });
-    }
+    if (method === 'GET' && encodedPath === '' && url.searchParams.get('list-type') === '2') return handleListBucket(store, url);
     if (!encodedPath) return fallback(input, init);
     const key = encodedPath.split('/').map(decodeURIComponent).join('/');
     if (method === 'HEAD') {
       const obj = await store.head(key);
       return obj ? new Response(null, { status: 200, headers: objectHeadersOf(obj) }) : new Response(null, { status: 404 });
     }
-    if (method === 'GET') {
-      const ifNoneMatch = request.headers.get('if-none-match');
-      const ifMatch = request.headers.get('if-match');
-      const onlyIf = ifNoneMatch ? { etagDoesNotMatch: conditionEtagOf(ifNoneMatch) }
-        : ifMatch ? { etagMatches: conditionEtagOf(ifMatch) } : undefined;
-      const obj = await store.get(key, onlyIf ? { onlyIf } : undefined);
-      if (!obj) return new Response(null, { status: 404 });
-      if (obj.body === undefined) {
-        if (ifNoneMatch) return new Response(null, { status: 304, headers: { etag: httpEtagOf(obj) } });
-        return new Response(null, { status: 412 });
-      }
-      return new Response(obj.body, { status: 200, headers: objectHeadersOf(obj) });
-    }
-    if (method === 'PUT') {
-      const contentType = request.headers.get('content-type') ?? undefined;
-      const cacheControl = request.headers.get('cache-control') ?? undefined;
-      const ifNoneMatch = request.headers.get('if-none-match');
-      const ifMatch = request.headers.get('if-match');
-      const body = await request.arrayBuffer();
-      const written = await store.put(key, body, {
-        ...(contentType || cacheControl ? { httpMetadata: { ...(contentType ? { contentType } : {}), ...(cacheControl ? { cacheControl } : {}) } } : {}),
-        ...(ifNoneMatch ? { onlyIf: { etagDoesNotMatch: conditionEtagOf(ifNoneMatch) } }
-          : ifMatch ? { onlyIf: { etagMatches: conditionEtagOf(ifMatch) } } : {}),
-      });
-      if (!written) return new Response(null, { status: 412 });
-      return new Response(null, { status: 200, headers: { etag: httpEtagOf(written) } });
-    }
+    if (method === 'GET') return handleGetObject(store, key, request);
+    if (method === 'PUT') return handlePutObject(store, key, request);
     if (method === 'DELETE') {
       await store.delete(key);
       return new Response(null, { status: 204 });
@@ -148,6 +151,7 @@ export function privateBucketTargetOf(
     if (!allowedProtocol || url.username || url.password || url.search || url.hash) return null;
     return { endpoint: url.toString().replace(/\/?$/, '/'), bucket: parsed.privateBucket };
   } catch {
+    // fallback: malformed media profile JSON disables direct native bucket routing
     return null;
   }
 }

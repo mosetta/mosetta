@@ -1,11 +1,6 @@
 {
   "maxFileLines": 300,
   "packages": {
-    "packages/auth-service": {
-      "rawErrors": 6,
-      "bareErrorSubclasses": 0,
-      "nonStandardTypes": 0
-    },
     "packages/browser-forge": {
       "rawErrors": 16,
       "bareErrorSubclasses": 0,
@@ -40,11 +35,6 @@
       "rawErrors": 28,
       "bareErrorSubclasses": 0,
       "nonStandardTypes": 2
-    },
-    "packages/host-platform": {
-      "rawErrors": 19,
-      "bareErrorSubclasses": 8,
-      "nonStandardTypes": 1
     },
     "packages/identity": {
       "rawErrors": 7,
@@ -91,11 +81,6 @@
       "bareErrorSubclasses": 2,
       "nonStandardTypes": 3
     },
-    "packages/tenancy": {
-      "rawErrors": 2,
-      "bareErrorSubclasses": 1,
-      "nonStandardTypes": 2
-    },
     "packages/vps": {
       "rawErrors": 29,
       "bareErrorSubclasses": 0,
@@ -123,9 +108,6 @@
     }
   },
   "filesOverLimit": {
-    "packages/auth-service/src/browser/accountProgram.ts": 315,
-    "packages/auth-service/src/browser/browserSessionStore.ts": 725,
-    "packages/auth-service/src/http/accountHttp.ts": 414,
     "packages/browser-forge/src/lockResolver.ts": 581,
     "packages/browser-forge/src/nodeApiBrowser.ts": 409,
     "packages/content/src/editing.ts": 1321,
@@ -174,20 +156,6 @@
     "packages/editor/tiles/workbench/workspace.ts": 777,
     "packages/editor/tiles/workbenchEditor/workbenchEditor.component.tsx": 488,
     "packages/editor/tiles/workbenchHome/resources.tsx": 355,
-    "packages/host-platform/src/authorities/content/contentExecutor.ts": 674,
-    "packages/host-platform/src/authorities/content/manifestSync.ts": 366,
-    "packages/host-platform/src/authorities/platform/platformCreation.ts": 482,
-    "packages/host-platform/src/authorities/projectMemory/projectMemory.ts": 380,
-    "packages/host-platform/src/authorities/resourceStore.ts": 528,
-    "packages/host-platform/src/host/host.ts": 619,
-    "packages/host-platform/src/host/hostTelemetry.ts": 321,
-    "packages/host-platform/src/orchestrators/platformRuntime.ts": 363,
-    "packages/host-platform/src/palettes/forgeProxy.ts": 386,
-    "packages/host-platform/src/platform/apiHost.ts": 745,
-    "packages/host-platform/src/platform/provisioning.ts": 488,
-    "packages/host-platform/src/wiring/apiWiring.ts": 774,
-    "packages/host-platform/src/wiring/hostWiring.ts": 325,
-    "packages/host-platform/src/wiring/platformWiring.ts": 1290,
     "packages/react/src/serverAction.ts": 338,
     "packages/runtime/src/bootstrap.ts": 459,
     "packages/runtime/src/client/refs.ts": 320,
@@ -204,10 +172,6 @@
     "packages/server-action/src/mcp/mcp.ts": 403,
     "packages/server-action/src/server/server.ts": 796,
     "packages/settings/src/check.ts": 356,
-    "packages/tenancy/src/memory.ts": 388,
-    "packages/tenancy/src/migrations.ts": 1943,
-    "packages/tenancy/src/resources/sqlContentManifest.ts": 1941,
-    "packages/tenancy/src/sql.ts": 476,
     "packages/vps/src/devIdp.ts": 422,
     "packages/vps/src/edgeRuntimeLoader.ts": 1348,
     "packages/vps/src/vpsMainWorker.ts": 1577,

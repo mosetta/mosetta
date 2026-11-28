@@ -6,16 +6,9 @@ import type { IHostContext } from '@mosetta/server/storeCapability';
 import { parseStoreConnectors, publicBaseOf } from '@mosetta/stores';
 import { limitOf, SqlRegistry } from '@mosetta/tenancy';
 import type { ISqlDatabase } from '@mosetta/tenancy';
-import { hostContentThrough } from '../bridges/hostContent';
-import { hostPreviewOf } from '../bridges/hostPreview';
-import { hostProjectMemoryThrough } from '../bridges/hostProjectMemory';
-import { hostSiteIconThrough } from '../bridges/hostSiteIcon';
-import type { IMediaHttpAuthorityBinding } from '../bridges/platformInternalClient';
 import type { IRootSourceAdmission } from '../bridges/sourcePolicyPort';
-import { HOST_PROJECT, ProjectConfigError } from '../host/hostConfigTypes';
-import { hostExecutionOf } from '../host/hostExecution';
-import { personalAttachmentOf } from '../host/personalAttachment';
-import { platformAttachmentOf } from '../host/platformExecution';
+import { HostPlatformUnavailableError } from '../errors';
+import { ProjectConfigError } from '../host/hostConfigTypes';
 import { identityFailureResponse } from '../internal/internalAuth';
 import type { IHttpFetcher } from '../internal/internalAuth';
 import { projectPermissions } from '../permissions/projectPermissions';
@@ -24,19 +17,10 @@ import { serveProject } from '../platform/project';
 import type { IProjectConfig } from '../platform/project';
 import { contentStoreOf, platformDistributionsOf, providersFor, removalStoresOf } from '../platform/provisioning';
 import type { IPlatformDistribution, IProvisioning } from '../platform/provisioning';
-import {
-  hostContentAuthorityOf,
-  hostContentSourcePolicyOf,
-  hostPersonalAuthorityOf,
-  hostPlatformAuthorityOf,
-  hostPreviewAuthorityOf,
-  hostProjectMemoryAuthorityOf,
-  hostResourceReadAuthorityOf,
-  hostSourcePoliciesOf,
-  mediaAuthorityOf,
-  portableHostConfigOf,
-} from './hostWiring';
+import { portableHostConfigOf } from './hostWiring';
 import type { IHostPorts, IPortableHostEnv, IStandaloneHostIdentity } from './hostWiring';
+import { assembleHostEventConfig } from './hostWiringAuthorities';
+import type { TMediaFetchCreator } from './hostWiringAuthorities';
 import { parseStoreTemplate } from './platformWiring';
 
 /** Portable dedicated-project environment fields (zero Cloudflare/DO dependencies). */
@@ -65,7 +49,7 @@ export function platformDistributions(base: string): () => Promise<readonly IPla
   return async () => {
     if (kept && Date.now() - kept.at < DISTRIBUTIONS_TTL_MS) return kept.list;
     const res = await fetch(`${base}modules.json`);
-    if (!res.ok) throw new Error(`the platform's catalog: ${res.status}`);
+    if (!res.ok) throw new HostPlatformUnavailableError(`the platform's catalog: ${res.status}`);
     kept = { at: Date.now(), list: platformDistributionsOf(await res.json(), base) };
     return kept.list;
   };
@@ -124,17 +108,8 @@ export interface IDedicatedProjectRequestOptions {
   readonly config: () => IProjectConfig;
   readonly runner: (config: IProjectConfig) => FactoryGate;
   readonly identityDiscovery?: (request: Request) => Response | null;
-  readonly createIdentity?: (request: Request, config: IProjectConfig) => (IStandaloneHostIdentity & {
-    forward(target: Request, send: (forwarded: Request) => Promise<Response>): Promise<Response>;
-  }) | null;
-  readonly createMediaFetch?: (
-    projectId: string,
-    origin: string,
-    identity: IStandaloneHostIdentity | null,
-    authority: IMediaHttpAuthorityBinding,
-    sessionSecret: string | null,
-    contentSource?: IRootSourceAdmission,
-  ) => ((request: Request) => Promise<Response>) | undefined;
+  readonly createIdentity?: (request: Request, config: IProjectConfig) => IStandaloneHostIdentity | null;
+  readonly createMediaFetch?: TMediaFetchCreator<((request: Request) => Promise<Response>) | undefined>;
   readonly onError?: (error: unknown) => Response;
 }
 
@@ -150,38 +125,13 @@ export async function serveDedicatedProject(request: Request, options: IDedicate
     const identity = options.createIdentity?.(request, base) ?? null;
     const browser = await identity?.handleBrowser();
     if (browser) return browser;
-    const projectId = base.projectId ?? HOST_PROJECT;
-    const origin = new URL(request.url).origin;
-    const preview = hostPreviewOf(request, projectId, identity, hostPreviewAuthorityOf(options.env, options.ctx), base.sessionSecret);
-    const eventBase: IProjectConfig = {
-      ...base,
-      preview,
-      resourceReadAuthority: hostResourceReadAuthorityOf(options.env, options.ctx),
-      sourcePolicies: hostSourcePoliciesOf(options.env),
-      contentSourcePolicy: hostContentSourcePolicyOf(options.env),
-    };
-    const contentAuthority = hostContentAuthorityOf(options.env);
-    const siteIcon = identity ? hostSiteIconThrough(projectId, origin, identity, contentAuthority, options.contentSource) : null;
-    const contentCommands = identity ? hostContentThrough(projectId, origin, identity, contentAuthority, options.contentSource) : null;
-    const projectMemoryCommands = identity ? hostProjectMemoryThrough(projectId, identity, hostProjectMemoryAuthorityOf(options.env), options.contentSource) : null;
-    const mediaAuthority = mediaAuthorityOf(options.env);
-    const mediaFetch = mediaAuthority && options.createMediaFetch
-      ? options.createMediaFetch(projectId, origin, identity, mediaAuthority, base.sessionSecret, options.contentSource)
-      : undefined;
-    const clientIp = base.clientIp;
-    const config: IProjectConfig = {
-      ...eventBase,
-      siteIcon,
-      contentCommands,
-      projectMemoryCommands,
-      mediaFetch,
-      ...(identity ? {
-        identity,
-        execution: hostExecutionOf(identity, eventBase, options.ctx),
-        personalExecution: personalAttachmentOf(identity, projectId, hostPersonalAuthorityOf(options.env), options.ctx, clientIp),
-        platformExecution: platformAttachmentOf(identity, projectId, hostPlatformAuthorityOf(options.env), options.ctx, clientIp),
-      } : {}),
-    };
+    const config = await assembleHostEventConfig(request, base, {
+      env: options.env,
+      ctx: options.ctx,
+      identity,
+      contentSource: options.contentSource,
+      createMediaFetch: options.createMediaFetch,
+    });
     const runner = options.runner(base);
     return withBoundedBrowserCaching(base.siteFront
       ? await serveSiteFront(
@@ -192,6 +142,7 @@ export async function serveDedicatedProject(request: Request, options: IDedicate
       )
       : await serveProject(request, config, runner, options.ctx));
   } catch (error) {
+    // safe: dedicated project boundary translates config and identity errors into HTTP responses
     if (error instanceof ProjectConfigError) return new Response(`mosetta: ${error.message}`, { status: 500 });
     return fail(error);
   }

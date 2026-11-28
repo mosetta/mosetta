@@ -4,6 +4,9 @@
 // list is the installation's secret `ALLOWED_IPS` — comma-separated addresses or CIDR ranges,
 // IPv4 and IPv6; without it nothing is closed.
 
+import { Errors } from '@mosetta/core';
+import { HostPlatformConfigError } from '../errors';
+
 interface IRange {
   readonly v6: boolean;
   readonly base: bigint;
@@ -66,7 +69,7 @@ export function parseAllowList(raw: string | undefined): readonly IRange[] | nul
   if (!entries.length) return null;
   return entries.map((entry) => {
     const parsed = range(entry);
-    if (!parsed) throw new Error(`ALLOWED_IPS: "${entry}" is neither an address nor a CIDR range`);
+    if (!parsed) throw new HostPlatformConfigError(`ALLOWED_IPS: "${entry}" is neither an address nor a CIDR range`);
     return parsed;
   });
 }
@@ -96,8 +99,8 @@ export function closedTo(
   let list: readonly IRange[] | null;
   try {
     list = parseAllowList(raw);
-  } catch (e) {
-    return closed(500, `mosetta: ${(e as Error).message}`);
+  } catch (caught) {
+    return closed(500, `mosetta: ${Errors.toError(caught).message}`);
   }
   if (!list) return null;
   const ip = (clientIp ? clientIp(request) : request.headers.get('cf-connecting-ip')) ?? '';

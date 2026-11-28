@@ -76,12 +76,36 @@ export interface IAuthRuntimeConfig {
   readonly ttlMs: number;
 }
 
+export interface IAuthSignInOptions {
+  readonly issuer: string;
+  readonly clientId: string;
+  readonly clientSecret: string;
+  readonly clientAuthentication?: IOidcConfig['clientAuthentication'];
+  /** Optional adapter selector: default 'none' (pure OIDC); 'workos' enables WorkosUserIdentities. */
+  readonly identityAdapter?: 'none' | 'workos';
+  readonly workosApiKey?: string;
+  readonly verifiedIdentities?: IVerifiedProviderIdentities;
+  readonly cabinetOrigin?: string;
+  readonly sessions: IBrowserSessionStore;
+  readonly fetchImpl?: typeof fetch;
+  /** Optional comma-separated OIDC subjects or person IDs granted 365-day browser sessions. */
+  readonly longSessionSubjects?: string;
+}
+
 export function normalizeIdentityOrigin(value: unknown): string {
   if (!AccessPassPolicy.text(value, 2048)) throw new IdentityError('INVALID_CONFIG');
   const url = new URL(value);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)
-    || url.username || url.password || url.search || url.hash || url.pathname !== '/') throw new IdentityError('INVALID_CONFIG');
+  if (
+    (url.protocol !== 'https:' && !(url.protocol === 'http:' && local))
+    || url.username
+    || url.password
+    || url.search
+    || url.hash
+    || url.pathname !== '/'
+  ) {
+    throw new IdentityError('INVALID_CONFIG');
+  }
   return url.origin;
 }
 
@@ -91,7 +115,7 @@ export function createIdentityRuntime(config: IAuthRuntimeConfig): IIdentityRunt
   const bootstrap = new SqlIdentityBootstrap(db);
   const sessions = new SqlIdentitySessions(db);
   const activity = new SqlIdentityActivity(db);
-  const observed = (proof: Parameters<SqlIdentityActivity['record']>[0], checkedAtMs: number) => activitySamples.observe(proof, checkedAtMs, () => activity.record(proof, checkedAtMs));
+  const observed = (proof: Parameters<SqlIdentityActivity['record']>[0], checkedAtMs: number): Promise<void> => activitySamples.observe(proof, checkedAtMs, () => activity.record(proof, checkedAtMs));
   const projects: IProjectAuthorizationSource = {
     read: async (personId, projectId, fresh) => {
       try {
@@ -107,13 +131,17 @@ export function createIdentityRuntime(config: IAuthRuntimeConfig): IIdentityRunt
   const codes = new IdentityAuthorizationCodes(new SqlIdentityCodes(db));
   const capabilities = { read: (...args: Parameters<CurrentProjectAccess['read']>) => config.cache.readUsing(args[0], args[1], authority, args[2]) };
   const identity = new CurrentIdentity(sessions, sessions);
-  const service = new IdentityService(config.keys, verifier, identity, capabilities, manager,
-    { person: (id) => people.user({ id }) }, config.ttlMs, Date.now, observed);
+  const service = new IdentityService(
+    config.keys, verifier, identity, capabilities, manager,
+    { person: (id) => people.user({ id }) }, config.ttlMs, Date.now, observed,
+  );
   const exchange = new IdentityCodeExchange(codes, sessions, manager);
   const clients = new IdentityOAuthClients(new SqlIdentityOAuthClients(db));
   const programs = new IdentityProgramTokens(clients, exchange, sessions, manager);
-  const authorization = new IdentityAuthorizationService(verifier, identity,
-    new IdentityAuthorizationRequests(new SqlIdentityAuthorizationRequests(db)), clients, codes, capabilities, {
+  const authorization = new IdentityAuthorizationService(
+    verifier, identity,
+    new IdentityAuthorizationRequests(new SqlIdentityAuthorizationRequests(db)), clients, codes, capabilities,
+    {
       templates: async (personId, resource) => {
         try {
           return await binding.consentTemplates(personId, resource);
@@ -128,7 +156,8 @@ export function createIdentityRuntime(config: IAuthRuntimeConfig): IIdentityRunt
           throw new IdentityError('IDENTITY_UNAVAILABLE');
         }
       },
-    });
+    },
+  );
   const devices = new IdentityDeviceAuthorizations(config.policy.issuer, new SqlIdentityDevices(db), clients, authorization, programs, codes);
   return {
     account: new IdentityAccountManager(verifier, identity, new SqlIdentityAccount(db), { person: (id) => people.user({ id }) }, observed),
@@ -188,20 +217,42 @@ export function createInvitationRuntime(config: IAuthRuntimeConfig, token: strin
   return new SqlProjectInvitations(config.db, authority, invitationTtlMs);
 }
 
-export interface IAuthSignInOptions {
-  readonly issuer: string;
-  readonly clientId: string;
-  readonly clientSecret: string;
-  readonly clientAuthentication?: IOidcConfig['clientAuthentication'];
-  /** Optional adapter selector: default 'none' (pure OIDC); 'workos' enables WorkosUserIdentities. */
-  readonly identityAdapter?: 'none' | 'workos';
-  readonly workosApiKey?: string;
-  readonly verifiedIdentities?: IVerifiedProviderIdentities;
-  readonly cabinetOrigin?: string;
-  readonly sessions: IBrowserSessionStore;
-  readonly fetchImpl?: typeof fetch;
-  /** Optional comma-separated OIDC subjects or person IDs granted 365-day browser sessions. */
-  readonly longSessionSubjects?: string;
+function resolveVerifiedIdentities(options: IAuthSignInOptions): IVerifiedProviderIdentities {
+  let verified: IVerifiedProviderIdentities;
+  if (options.verifiedIdentities) {
+    verified = options.verifiedIdentities;
+  } else if (options.identityAdapter === 'workos') {
+    verified = new WorkosUserIdentities(options.issuer, options.workosApiKey, options.fetchImpl);
+  } else if (options.identityAdapter === undefined || options.identityAdapter === 'none') {
+    verified = new NoopProviderIdentities();
+  } else {
+    throw new IdentityError('INVALID_CONFIG');
+  }
+  if (typeof verified.read !== 'function') throw new IdentityError('INVALID_CONFIG');
+  return verified;
+}
+
+function createUpstreamRevoker(
+  db: ISqlDatabase,
+  issuer: string,
+  verified: IVerifiedProviderIdentities,
+): ((personId: string) => Promise<void>) | undefined {
+  if (!(verified instanceof WorkosUserIdentities)) return undefined;
+  return async (personId: string): Promise<void> => {
+    const rows = await db
+      .prepare('SELECT DISTINCT subject FROM identities WHERE user_id = ? AND issuer = ? AND subject IS NOT NULL LIMIT 16')
+      .bind(personId, issuer)
+      .all<{ subject: string }>();
+    for (const row of rows.results) {
+      if (typeof row.subject === 'string') await verified.revokeSessions(row.subject);
+    }
+  };
+}
+
+function parseLongSessionSubjects(raw: string | undefined): ReadonlySet<string> | undefined {
+  if (!raw) return undefined;
+  const subjects = new Set(raw.split(',').map((entry) => entry.trim()).filter(Boolean).slice(0, 32));
+  return subjects.size > 0 ? subjects : undefined;
 }
 
 /** Resolves the configured OIDC sign-in port; standard OIDC is default, WorkOS bridge is strictly opt-in. */
@@ -211,10 +262,14 @@ export function createSignInConfig(
   options: IAuthSignInOptions,
 ): IIdentitySignInConfig {
   try {
-    if (!options.sessions || !options.issuer || !options.clientId || !options.clientSecret) throw new IdentityError('INVALID_CONFIG');
+    if (!options.sessions || !options.issuer || !options.clientId || !options.clientSecret) {
+      throw new IdentityError('INVALID_CONFIG');
+    }
     const origin = normalizeIdentityOrigin(config.policy.issuer);
     const clientAuthentication: NonNullable<IOidcConfig['clientAuthentication']> = options.clientAuthentication ?? 'client_secret_post';
-    if (!['client_secret_post', 'client_secret_basic'].includes(clientAuthentication)) throw new IdentityError('INVALID_CONFIG');
+    if (!['client_secret_post', 'client_secret_basic'].includes(clientAuthentication)) {
+      throw new IdentityError('INVALID_CONFIG');
+    }
     const provider = new OidcProvider({
       issuer: options.issuer,
       clientId: options.clientId,
@@ -222,32 +277,9 @@ export function createSignInConfig(
       clientAuthentication,
       redirectUris: [origin + '/callback/oidc'],
     }, new SqlOidcAttempts(config.db), options.fetchImpl);
-    let verified: IVerifiedProviderIdentities;
-    if (options.verifiedIdentities) {
-      verified = options.verifiedIdentities;
-    } else if (options.identityAdapter === 'workos') {
-      verified = new WorkosUserIdentities(options.issuer, options.workosApiKey, options.fetchImpl);
-    } else if (options.identityAdapter === undefined || options.identityAdapter === 'none') {
-      verified = new NoopProviderIdentities();
-    } else {
-      throw new IdentityError('INVALID_CONFIG');
-    }
-    if (typeof verified.read !== 'function') throw new IdentityError('INVALID_CONFIG');
-    const workos = verified instanceof WorkosUserIdentities ? verified : null;
-    const revokeUpstream = workos
-      ? async (personId: string): Promise<void> => {
-        const rows = await config.db
-          .prepare('SELECT DISTINCT subject FROM identities WHERE user_id = ? AND issuer = ? AND subject IS NOT NULL LIMIT 16')
-          .bind(personId, options.issuer)
-          .all<{ subject: string }>();
-        for (const row of rows.results) {
-          if (typeof row.subject === 'string') await workos.revokeSessions(row.subject);
-        }
-      }
-      : undefined;
-    const longSessionSubjects = options.longSessionSubjects
-      ? new Set(options.longSessionSubjects.split(',').map((entry) => entry.trim()).filter(Boolean).slice(0, 32))
-      : undefined;
+    const verified = resolveVerifiedIdentities(options);
+    const revokeUpstream = createUpstreamRevoker(config.db, options.issuer, verified);
+    const longSessionSubjects = parseLongSessionSubjects(options.longSessionSubjects);
     return {
       origin,
       home: normalizeIdentityOrigin(options.cabinetOrigin ?? config.policy.issuer) + '/',
@@ -256,7 +288,7 @@ export function createSignInConfig(
       runtime,
       people: new VerifiedOidcPeople(verified, runtime.bootstrap, runtime.people),
       ...(revokeUpstream ? { revokeUpstream } : {}),
-      ...(longSessionSubjects && longSessionSubjects.size > 0 ? { longSessionSubjects } : {}),
+      ...(longSessionSubjects ? { longSessionSubjects } : {}),
     };
   } catch (error) {
     if (error instanceof IdentityError) throw error;

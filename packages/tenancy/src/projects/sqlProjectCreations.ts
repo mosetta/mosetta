@@ -146,12 +146,19 @@ export class SqlProjectCreations {
       // Never repeat an unknown COMMIT. A committed running row has no transferable executor.
       try {
         await this.db.prepare('UPDATE project_creations SET state=\'uncertain\' WHERE id=? AND nonce=? AND state=\'running\'').bind(intent.id, nonce).run();
-      } catch { /* A running held row still cannot be reclaimed. */ }
+      } catch {
+        // safe: a running held row still cannot be reclaimed
+      }
       throw error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
     }
   }
 
-  private gate(context: IHandle, ready = 0, state: 'running' | 'completed' = 'running', resource?: IProjectCreationResource): { sql: string; values: readonly unknown[] } {
+  private gate(context: IHandle, options: {
+    readonly ready?: number;
+    readonly state?: 'running' | 'completed';
+    readonly resource?: IProjectCreationResource;
+  } = {}): { sql: string; values: readonly unknown[] } {
+    const { ready = 0, state = 'running', resource } = options;
     const p = context.intent.project;
     return { sql: `${this.actorGuardSql} AND ${TEMPLATE_SOURCE_GUARD}
       AND EXISTS(SELECT 1 FROM project_creations c JOIN projects p ON p.id=c.project_id JOIN project_resource_catalogues s ON s.project_id=p.id JOIN project_access_versions v ON v.project_id=p.id
@@ -161,10 +168,13 @@ export class SqlProjectCreations {
     values: [...this.actorGuardValues(context.actor), ...templateSourceValues(context.intent.template), context.intent.id, context.nonce, p.namespace, p.storage.prefix, p.storage.bucket, context.intent.sourceKey, ...(resource ? [p.id, resource.resourceId, resource.incarnation, resource.accessVersion, resource.kind, resource.lookupKey] : [])] };
   }
 
-  async step<T>(handle: object, description: string, digest: string, use: () => Promise<T>, receipt: (value: T) => unknown = ()=>null, resource?: IProjectCreationResource): Promise<T> {
+  async step<T>(
+    ...args: [handle: object, description: string, digest: string, use: () => Promise<T>, receipt?: (value: T) => unknown, resource?: IProjectCreationResource]
+  ): Promise<T> {
+    const [handle, description, digest, use, receipt = () => null, resource] = args;
     const context = this.context(handle);
     if (++context.sequence > 8192) throw new IdentityError('INVALID_REQUEST');
-    const id = String(context.sequence) + ':' + description; const nonce = crypto.randomUUID(); const gate = this.gate(context, 0, 'running', resource);
+    const id = String(context.sequence) + ':' + description; const nonce = crypto.randomUUID(); const gate = this.gate(context, { ready: 0, state: 'running', resource });
     try {
       this.deadline(context);
       const claimed = await this.db.prepare(`INSERT INTO project_creation_steps(creation_id,step_id,nonce,request_digest,state) SELECT ?,?,?,?,'claimed' WHERE ${gate.sql}`)
@@ -198,10 +208,27 @@ export class SqlProjectCreations {
     }
   }
 
+  private static normalizeProgramAllowances(projectId: string, grantId: string | undefined, programAllowances: readonly IProjectAllowance[] | undefined): string {
+    if (!grantId || !programAllowances?.length) throw new IdentityError('INVALID_CONFIG');
+    const seen = new Set<string>();
+    const unique: IProjectAllowance[] = [];
+    for (const one of programAllowances) {
+      if (!one || one.projectId !== projectId || !one.permission || one.permission === '*' || one.permission === 'site.remove' || !one.scopeId) {
+        throw new IdentityError('INVALID_CONFIG');
+      }
+      const key = JSON.stringify([one.projectId, one.permission, one.scopeId]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push({ projectId: one.projectId, permission: one.permission, scopeId: one.scopeId });
+    }
+    if (!unique.length) throw new IdentityError('INVALID_CONFIG');
+    return JSON.stringify(unique);
+  }
+
   async complete(handle: object, programAllowances?: readonly IProjectAllowance[]): Promise<void> {
     const context = this.context(handle); this.deadline(context); const p = context.intent.project;
-    const finished = (ready: number, state: 'running' | 'completed')=>{
-      const gate = this.gate(context, ready, state);
+    const finished = (ready: number, state: 'running' | 'completed') => {
+      const gate = this.gate(context, { ready, state });
       return { sql: `${gate.sql} AND EXISTS(SELECT 1 FROM project_creations WHERE id=? AND template_digest IS NOT NULL)
         AND NOT EXISTS(SELECT 1 FROM project_creation_steps WHERE creation_id=? AND state<>'completed')
         AND ${QUOTA_COUNT}<=COALESCE((SELECT project_limit FROM users WHERE id=?),?)`,
@@ -209,25 +236,9 @@ export class SqlProjectCreations {
     };
     const before = finished(0, 'running'), after = finished(1, 'running'), committed = finished(1, 'completed');
     const isProgram = context.actor.proof.kind === 'program';
-    let normalizedProgramJson: string | null = null;
-    if (isProgram) {
-      if (!context.actor.proof.grantId || !programAllowances?.length) {
-        throw new IdentityError('INVALID_CONFIG');
-      }
-      const seen = new Set<string>();
-      const unique: IProjectAllowance[] = [];
-      for (const one of programAllowances) {
-        if (!one || one.projectId !== p.id || !one.permission || one.permission === '*' || one.permission === 'site.remove' || !one.scopeId) {
-          throw new IdentityError('INVALID_CONFIG');
-        }
-        const key = JSON.stringify([one.projectId, one.permission, one.scopeId]);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        unique.push({ projectId: one.projectId, permission: one.permission, scopeId: one.scopeId });
-      }
-      if (!unique.length) throw new IdentityError('INVALID_CONFIG');
-      normalizedProgramJson = JSON.stringify(unique);
-    }
+    const normalizedProgramJson = isProgram
+      ? SqlProjectCreations.normalizeProgramAllowances(p.id, context.actor.proof.grantId, programAllowances)
+      : null;
     try {
       const statements = [
         this.db.prepare(`UPDATE projects SET ready=1 WHERE id=? AND ${before.sql}`).bind(p.id, ...before.values),
@@ -273,6 +284,8 @@ export class SqlProjectCreations {
     const context = this.#handles.get(handle); if (!context) return; context.stopped = true;
     try {
       await this.db.prepare('UPDATE project_creations SET state=\'uncertain\' WHERE id=? AND nonce=? AND state=\'running\'').bind(context.intent.id, context.nonce).run();
-    } catch { /* Retained running claims never become an invitation to retry. */ }
+    } catch {
+      // safe: retained running claims never become an invitation to retry
+    }
   }
 }

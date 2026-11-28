@@ -36,12 +36,15 @@ export type TPlatformExecution = (request: Request, target: IExecutionTarget) =>
 
 /** A trusted cabinet source uses global identity, independently of cabinet project membership. */
 export function platformAttachmentOf(
-  identity: IPersonalInvocationIdentity,
-  actualHostProjectId: string,
-  authority: IRootPlatformAuthorityBinding | undefined,
-  ctx: IHostContext | undefined,
-  clientIp?: (request: Request) => string | undefined,
+  ...args: [
+    identity: IPersonalInvocationIdentity,
+    actualHostProjectId: string,
+    authority: IRootPlatformAuthorityBinding | undefined,
+    ctx: IHostContext | undefined,
+    clientIp?: (request: Request) => string | undefined,
+  ]
 ): TPlatformExecution | undefined {
+  const [identity, actualHostProjectId, authority, ctx, clientIp] = args;
   if (!authority) return undefined;
   const policies: IRootSourcePolicyPort = {
     bind: async (target, slot) => slot === 'platform' ? IdentityReplies.value(await authority.admit(target)) : null,

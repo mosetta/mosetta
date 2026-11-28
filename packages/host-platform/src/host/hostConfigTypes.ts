@@ -10,6 +10,7 @@ import type { IWorkerLoader } from '@mosetta/server/types';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { ITelemetrySink } from '@mosetta/telemetry';
 import type { ITelemetryReader } from '@mosetta/telemetry/remote';
+import { HostPlatformError } from '../errors';
 import type { IHostPreview } from '../bridges/hostPreview';
 import type { IResourceReadAuthorityBinding } from '../bridges/hostResourceStore';
 import type { IRootSourcePolicies } from '../bridges/sourceBindings';
@@ -145,7 +146,17 @@ export interface IHostConfig {
 export const DEFAULT_EDIT_PAGES = ['/workbench'];
 
 /** a malformed registry is a configuration error worth failing loudly on — silence would serve nothing */
-export class ProjectConfigError extends Error {}
+export class ProjectConfigError extends HostPlatformError {
+  constructor(message: string, parentError?: Error) {
+    super({
+      appErrorType: 'PROJECT_CONFIG_ERROR',
+      message,
+      status: 500,
+      exposure: 'internal',
+      parentError,
+    });
+  }
+}
 
 /** the project an installation of one project keeps its secrets under, unless PROJECT_ID names another */
 export const HOST_PROJECT = 'site';

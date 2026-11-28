@@ -17,6 +17,7 @@ export class RootSiteIconController {
       const input = RootSiteIconExecutor.ask(await IdentityBodies.json(request, 450000));
       return Response.json(await (await this.open(this.projectId, matched[1])).set(input), { headers });
     } catch (error) {
+      // safe: command and identity errors are converted into bounded JSON error responses
       if (error instanceof SiteIconCommandError) return Response.json({ error: { code: error.code } }, { status: error.status, headers });
       const failure = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
       return Response.json({ error: { code: failure.code } }, { status: failure.status, headers });

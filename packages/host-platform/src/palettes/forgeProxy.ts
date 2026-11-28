@@ -6,13 +6,18 @@ import {
   selectBestVersion,
 } from '@mosetta/browser-forge/lock';
 import type { INpmAbbreviatedMetadata } from '@mosetta/browser-forge/lock';
+import { Errors } from '@mosetta/core';
 import { writeTar } from '@mosetta/tar';
+import { HostPlatformUnavailableError } from '../errors';
+import { createDefaultForgeCache, dedupeInFlight, immutableResponse } from './forgeCache';
+import type { IForgeArtifactCache, IForgePersistentStore } from './forgeCache';
 import { frameworkVersionsOf } from './paletteRelease';
 import type { IFrameworkVersions } from './paletteRelease';
 
-const DEFAULT_REGISTRY = 'https://registry.npmjs.org';
-const IMMUTABLE_HEADERS = { 'cache-control': 'public, max-age=31536000, immutable' } as const;
+export { createDefaultForgeCache, createStoreForgeCache } from './forgeCache';
+export type { IForgeArtifactCache, IForgePersistentStore };
 
+const DEFAULT_REGISTRY = 'https://registry.npmjs.org';
 const FRAMEWORK_BUNDLE_KEY_RE = /^fw-([0-9]+\.[0-9]+\.[0-9]+)_r-([0-9]+\.[0-9]+\.[0-9]+)(?:_ui-([0-9]+\.[0-9]+\.[0-9]+))?\.tar$/;
 const NPM_TARBALL_PATH_RE = /^\/v1\/forge\/npm\/(.+)\/([^/]+)\.tgz$/;
 const FRAMEWORK_BUNDLE_PATH_RE = /^\/v1\/forge\/framework\/([^/]+)$/;
@@ -35,34 +40,24 @@ const FRAMEWORK_PACKAGES: readonly string[] = [
   '@mosetta/build',
 ];
 
-/** Provider-neutral cache port for immutable npm tarballs and lazy framework mega-bundles (R2/S3/Edge/Memory). */
-export interface IForgeArtifactCache {
-  get(key: string): Promise<Uint8Array | null>;
-  put(key: string, bytes: Uint8Array, contentType: string): Promise<void>;
-}
-
-/** Narrow persistent object-store handle compatible with `@mosetta/stores` S3/R2 connectors. */
-export interface IForgePersistentStore {
-  get(key: string): Promise<Response>;
-  put(key: string, body: Uint8Array | ArrayBuffer, options?: { readonly contentType?: string }): Promise<Response>;
-}
-
 export interface IForgeProxyOptions {
   readonly cache?: IForgeArtifactCache | null;
   readonly registryUrl?: string;
   readonly fetchImpl?: typeof fetch;
 }
 
-const inFlight = new Map<string, Promise<Uint8Array | null>>();
+interface IResolvedProxyContext {
+  readonly cache: IForgeArtifactCache;
+  readonly registryBase: string;
+  readonly fetchImpl: typeof fetch;
+}
 
-function dedupeInFlight(key: string, work: () => Promise<Uint8Array | null>): Promise<Uint8Array | null> {
-  const existing = inFlight.get(key);
-  if (existing) return existing;
-  const promise = work().finally(() => {
-    inFlight.delete(key);
-  });
-  inFlight.set(key, promise);
-  return promise;
+function resolveProxyContext(options: IForgeProxyOptions): IResolvedProxyContext {
+  return {
+    cache: options.cache ?? createDefaultForgeCache(),
+    registryBase: (options.registryUrl ?? DEFAULT_REGISTRY).replace(/\/+$/, ''),
+    fetchImpl: options.fetchImpl ?? ((input, init) => fetch(input, init)),
+  };
 }
 
 /** Deterministic key for the fixed framework mega-bundle (`fw-<fw>_r-<react>[_ui-<uiKit>].tar`). */
@@ -87,6 +82,7 @@ export function parseNpmTarballRoute(pathname: string): { readonly name: string;
     name = decodeURIComponent(m[1]);
     version = decodeURIComponent(m[2]);
   } catch {
+    // fallback: malformed percent-encoding fails route parsing
     return null;
   }
   if (!isValidNpmPackageName(name) || !parseSemver(version)) return null;
@@ -102,88 +98,6 @@ export function parseFrameworkBundleRoute(pathname: string): { readonly key: str
   return versions ? { key, versions } : null;
 }
 
-/** Default bounded in-memory + Web Cache API (`caches.default` when present) cache for immutable forge artifacts. */
-export function createDefaultForgeCache(maxMemoryEntries = 64): IForgeArtifactCache {
-  const memory = new Map<string, Uint8Array>();
-  const edgeCache = (): { match(req: Request): Promise<Response | undefined>; put(req: Request, res: Response): Promise<void> } | null => {
-    const c = (globalThis as unknown as { caches?: { default?: { match(req: Request): Promise<Response | undefined>; put(req: Request, res: Response): Promise<void> } } }).caches?.default;
-    return c ?? null;
-  };
-  const edgeReq = (key: string): Request => new Request(`https://mosetta-forge.internal/${encodeURIComponent(key)}`);
-
-  return {
-    async get(key) {
-      const hit = memory.get(key);
-      if (hit) return hit;
-      const edge = edgeCache();
-      if (!edge) return null;
-      const matched = await edge.match(edgeReq(key));
-      if (!matched) return null;
-      const bytes = new Uint8Array(await matched.arrayBuffer());
-      if (memory.size >= maxMemoryEntries) {
-        const oldest = memory.keys().next().value;
-        if (oldest !== undefined) memory.delete(oldest);
-      }
-      memory.set(key, bytes);
-      return bytes;
-    },
-    async put(key, bytes, contentType) {
-      if (memory.size >= maxMemoryEntries) {
-        const oldest = memory.keys().next().value;
-        if (oldest !== undefined) memory.delete(oldest);
-      }
-      memory.set(key, bytes);
-      const edge = edgeCache();
-      if (!edge) return;
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      await edge.put(edgeReq(key), new Response(copy, {
-        headers: { 'content-type': contentType, ...IMMUTABLE_HEADERS },
-      }));
-    },
-  };
-}
-
-/**
- * Three-tier provider-neutral proxy cache:
- *   L1: bounded in-memory LRU
- *   L2: Web Cache API (`caches.default`, when available)
- *   L3: persistent object store (R2 / S3 / MinIO via `@mosetta/stores`)
- */
-export function createStoreForgeCache(
-  store: IForgePersistentStore,
-  { prefix = 'forge-cache/', maxMemoryEntries = 64 }: { readonly prefix?: string; readonly maxMemoryEntries?: number } = {},
-): IForgeArtifactCache {
-  const base = createDefaultForgeCache(maxMemoryEntries);
-  const normPrefix = prefix.replace(/^\/+/, '');
-  const storeKey = (key: string): string => `${normPrefix}${key.replace(/^\/+/, '')}`;
-
-  return {
-    async get(key) {
-      const fast = await base.get(key);
-      if (fast) return fast;
-      try {
-        const res = await store.get(storeKey(key));
-        if (!res.ok) return null;
-        const bytes = new Uint8Array(await res.arrayBuffer());
-        const contentType = res.headers.get('content-type') ?? 'application/octet-stream';
-        await base.put(key, bytes, contentType);
-        return bytes;
-      } catch {
-        return null;
-      }
-    },
-    async put(key, bytes, contentType) {
-      await base.put(key, bytes, contentType);
-      try {
-        await store.put(storeKey(key), bytes, { contentType });
-      } catch {
-        // persistent store write failure degrades to L1/L2 without breaking the request
-      }
-    },
-  };
-}
-
 function npmTarballUrlOf(registryBase: string, name: string, version: string): string {
   const shortName = name.includes('/') ? name.split('/')[1] : name;
   return `${registryBase}/${name}/-/${shortName}-${version}.tgz`;
@@ -195,29 +109,26 @@ async function fetchMetadata(registryBase: string, name: string, fetchImpl: type
     headers: { accept: 'application/vnd.npm.install-v1+json, application/json;q=0.9' },
   });
   if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`npm metadata ${name}: HTTP ${res.status}`);
+  if (!res.ok) throw new HostPlatformUnavailableError(`npm metadata ${name}: HTTP ${res.status}`);
   return await res.json() as INpmAbbreviatedMetadata;
 }
 
 async function fetchCachedTarball(
-  name: string,
-  version: string,
-  cache: IForgeArtifactCache,
-  registryBase: string,
-  fetchImpl: typeof fetch,
+  target: { readonly name: string; readonly version: string },
+  ctx: IResolvedProxyContext,
 ): Promise<Uint8Array | null> {
-  const cacheKey = `npm/${name}@${version}.tgz`;
-  const hit = await cache.get(cacheKey);
+  const cacheKey = `npm/${target.name}@${target.version}.tgz`;
+  const hit = await ctx.cache.get(cacheKey);
   if (hit) return hit;
 
-  return dedupeInFlight(`${registryBase}|${cacheKey}`, async () => {
-    const secondCheck = await cache.get(cacheKey);
+  return dedupeInFlight(`${ctx.registryBase}|${cacheKey}`, async () => {
+    const secondCheck = await ctx.cache.get(cacheKey);
     if (secondCheck) return secondCheck;
-    const upstream = await fetchImpl(npmTarballUrlOf(registryBase, name, version));
+    const upstream = await ctx.fetchImpl(npmTarballUrlOf(ctx.registryBase, target.name, target.version));
     if (upstream.status === 404) return null;
-    if (!upstream.ok) throw new Error(`npm tarball ${name}@${version}: HTTP ${upstream.status}`);
+    if (!upstream.ok) throw new HostPlatformUnavailableError(`npm tarball ${target.name}@${target.version}: HTTP ${upstream.status}`);
     const bytes = new Uint8Array(await upstream.arrayBuffer());
-    await cache.put(cacheKey, bytes, 'application/gzip');
+    await ctx.cache.put(cacheKey, bytes, 'application/gzip');
     return bytes;
   });
 }
@@ -235,22 +146,44 @@ export async function serveForgeNpmTarball(pathname: string, options: IForgeProx
   const parsed = parseNpmTarballRoute(pathname);
   if (!parsed) return jsonResponse(400, { error: { code: 'BAD_PACKAGE', message: 'invalid npm package name or version' } });
 
-  const cache = options.cache ?? createDefaultForgeCache();
-  const registryBase = (options.registryUrl ?? DEFAULT_REGISTRY).replace(/\/+$/, '');
-  const fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
-
+  const ctx = resolveProxyContext(options);
   try {
-    const bytes = await fetchCachedTarball(parsed.name, parsed.version, cache, registryBase, fetchImpl);
+    const bytes = await fetchCachedTarball(parsed, ctx);
     if (!bytes) return jsonResponse(404, { error: { code: 'NOT_FOUND', message: `${parsed.name}@${parsed.version} not found` } });
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    return new Response(copy, {
-      status: 200,
-      headers: { 'content-type': 'application/gzip', ...IMMUTABLE_HEADERS },
-    });
-  } catch (e) {
-    return jsonResponse(502, { error: { code: 'UPSTREAM', message: String((e as Error)?.message ?? e) } });
+    return immutableResponse(bytes, 'application/gzip');
+  } catch (caught) {
+    return jsonResponse(502, { error: { code: 'UPSTREAM', message: Errors.toError(caught).message } });
   }
+}
+
+async function resolveFrameworkTargets(
+  versions: IFrameworkVersions,
+  ctx: IResolvedProxyContext,
+): Promise<{ readonly name: string; readonly version: string }[]> {
+  const { framework, react, uiKit } = versions;
+  const targets: { name: string; version: string }[] = [
+    ...FRAMEWORK_PACKAGES.map((name) => ({ name, version: framework })),
+    ...(uiKit ? [{ name: '@mosetta/ui-kit-react', version: uiKit }] : []),
+    { name: 'react', version: react },
+    { name: 'react-dom', version: react },
+  ];
+  // Resolve matching @types/react, @types/react-dom, csstype, and zod for runtime + TS
+  const reactMajor = parseSemver(react)?.major ?? 19;
+  const extraRanges: [string, string][] = [
+    ['@types/react', `^${reactMajor}`],
+    ['@types/react-dom', `^${reactMajor}`],
+    ['csstype', '^3'],
+    ['zod', '^3'],
+  ];
+  const resolvedExtras = await Promise.all(extraRanges.map(async ([name, range]) => {
+    const meta = await fetchMetadata(ctx.registryBase, name, ctx.fetchImpl);
+    const version = meta ? selectBestVersion(meta, range) : null;
+    return version ? { name, version } : null;
+  }));
+  for (const item of resolvedExtras) {
+    if (item) targets.push(item);
+  }
+  return targets;
 }
 
 /**
@@ -263,72 +196,31 @@ export async function serveForgeFrameworkBundle(pathname: string, options: IForg
   const parsed = parseFrameworkBundleRoute(pathname);
   if (!parsed) return jsonResponse(400, { error: { code: 'BAD_BUNDLE_KEY', message: 'invalid framework bundle key' } });
 
-  const cache = options.cache ?? createDefaultForgeCache();
+  const ctx = resolveProxyContext(options);
   const cacheKey = `framework/${parsed.key}`;
-  const cached = await cache.get(cacheKey);
-  if (cached) {
-    const copy = new Uint8Array(cached.byteLength);
-    copy.set(cached);
-    return new Response(copy, {
-      status: 200,
-      headers: { 'content-type': 'application/x-tar', ...IMMUTABLE_HEADERS },
-    });
-  }
-
-  const registryBase = (options.registryUrl ?? DEFAULT_REGISTRY).replace(/\/+$/, '');
-  const fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
-  const { framework, react, uiKit } = parsed.versions;
+  const cached = await ctx.cache.get(cacheKey);
+  if (cached) return immutableResponse(cached, 'application/x-tar');
 
   try {
-    const targets: { name: string; version: string }[] = [
-      ...FRAMEWORK_PACKAGES.map((name) => ({ name, version: framework })),
-      ...(uiKit ? [{ name: '@mosetta/ui-kit-react', version: uiKit }] : []),
-      { name: 'react', version: react },
-      { name: 'react-dom', version: react },
-    ];
-
-    // Resolve matching @types/react, @types/react-dom, csstype, and zod for runtime + TS
-    const reactMajor = parseSemver(react)?.major ?? 19;
-    const extraRanges: [string, string][] = [
-      ['@types/react', `^${reactMajor}`],
-      ['@types/react-dom', `^${reactMajor}`],
-      ['csstype', '^3'],
-      ['zod', '^3'],
-    ];
-    const resolvedExtras = await Promise.all(extraRanges.map(async ([name, range]) => {
-      const meta = await fetchMetadata(registryBase, name, fetchImpl);
-      const version = meta ? selectBestVersion(meta, range) : null;
-      return version ? { name, version } : null;
-    }));
-    for (const item of resolvedExtras) {
-      if (item) targets.push(item);
-    }
-
-    const tarBytes = await dedupeInFlight(`${registryBase}|${cacheKey}`, async () => {
-      const existing = await cache.get(cacheKey);
+    const targets = await resolveFrameworkTargets(parsed.versions, ctx);
+    const tarBytes = await dedupeInFlight(`${ctx.registryBase}|${cacheKey}`, async () => {
+      const existing = await ctx.cache.get(cacheKey);
       if (existing) return existing;
-      const entries = (await Promise.all(targets.map(async ({ name, version }) => {
-        const bytes = await fetchCachedTarball(name, version, cache, registryBase, fetchImpl);
-        return bytes ? { name: `${name}@${version}.tgz`, data: bytes } : null;
+      const entries = (await Promise.all(targets.map(async (target) => {
+        const bytes = await fetchCachedTarball(target, ctx);
+        return bytes ? { name: `${target.name}@${target.version}.tgz`, data: bytes } : null;
       }))).filter((entry): entry is { name: string; data: Uint8Array } => entry !== null);
-
       if (!entries.length) return null;
       const assembled = writeTar(entries);
-      await cache.put(cacheKey, assembled, 'application/x-tar');
+      await ctx.cache.put(cacheKey, assembled, 'application/x-tar');
       return assembled;
     });
-
     if (!tarBytes) {
       return jsonResponse(404, { error: { code: 'NOT_FOUND', message: 'no framework packages found in registry' } });
     }
-    const copy = new Uint8Array(tarBytes.byteLength);
-    copy.set(tarBytes);
-    return new Response(copy, {
-      status: 200,
-      headers: { 'content-type': 'application/x-tar', ...IMMUTABLE_HEADERS },
-    });
-  } catch (e) {
-    return jsonResponse(502, { error: { code: 'UPSTREAM', message: String((e as Error)?.message ?? e) } });
+    return immutableResponse(tarBytes, 'application/x-tar');
+  } catch (caught) {
+    return jsonResponse(502, { error: { code: 'UPSTREAM', message: Errors.toError(caught).message } });
   }
 }
 

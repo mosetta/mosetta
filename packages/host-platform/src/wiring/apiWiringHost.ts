@@ -1,0 +1,186 @@
+import { IdentityError } from '@mosetta/identity';
+import { ProjectAccess } from '@mosetta/server-action/access';
+import { IDENTITY_HEADER } from '@mosetta/server-action/core';
+import { CodeIoSession } from '@mosetta/server-action/server';
+import { grantThrough } from '@mosetta/server/storeCapability';
+import type { IHostContext } from '@mosetta/server/storeCapability';
+import { ConnectorHandle } from '@mosetta/stores';
+import { apiCodeIoPort, apiEnsurePalette } from '../authorities/apiCodeIo';
+import { PREVIEW_SHARE_PATH } from '../host/gateKeeper';
+import { createStoreForgeCache } from '../palettes/forgeProxy';
+import type { IForgeArtifactCache } from '../palettes/forgeProxy';
+import { frameworkVersionsOf, paletteTemplate } from '../palettes/paletteRelease';
+import { apiCallerJson } from '../platform/apiAccess';
+import type { IApiIdentity } from '../platform/apiAccess';
+import { apiPaletteProject, codePublishPhase, paletteTarget, serveApi } from '../platform/apiHost';
+import type { IApiHost, IPublishTarget } from '../platform/apiHost';
+import { runBuildRequest } from '../platform/buildCoordinator';
+import type { IPortableSitesConfig } from './apiWiringConfig';
+import { assertOkForwardResponse } from './apiWiringReach';
+import type { IApiReachNetworkOptions, IPortableApiReady, IPortableCodeReach, IPortableSiteReach } from './apiWiringReach';
+
+const LOOK_HOURS = 24 * 7;
+const forgeCaches = new Map<string, IForgeArtifactCache>();
+
+async function paletteTargetOf(palettes: NonNullable<IPortableApiReady['palettes']>, brand: string, projectHint?: string): Promise<IPublishTarget | null> {
+  const project = await apiPaletteProject(palettes.registry, brand, projectHint);
+  return project ? paletteTarget(palettes.template, brand, project.namespace) : null;
+}
+
+async function readCatalogIds(res: Response): Promise<string[]> {
+  if (!res.ok) {
+    await res.body?.cancel();
+    return [];
+  }
+  const catalog: unknown = await res.json();
+  return Array.isArray(catalog) ? catalog.map((entry: { id?: unknown }) => entry?.id).filter((id): id is string => typeof id === 'string') : [];
+}
+
+async function releasedIn(target: IPublishTarget): Promise<string[]> {
+  const store = target.providers.find((p) => p.store === 'public-code');
+  return store ? readCatalogIds(await new ConnectorHandle(store).get('modules.json')) : [];
+}
+
+async function platformReleased(platformCode: string): Promise<string[]> {
+  return readCatalogIds(await fetch(`${platformCode.endsWith('/') ? platformCode : `${platformCode}/`}modules.json`));
+}
+
+async function releasedFor(target: IPublishTarget, sites: IPortableSitesConfig | null): Promise<string[]> {
+  const own = await releasedIn(target);
+  return target.palette && sites ? [...own, ...await platformReleased(sites.platformCode)] : own;
+}
+
+async function templateFor(platformCode: string, brand: string): Promise<Record<string, string> | null> {
+  const versions = frameworkVersionsOf(await platformReleased(platformCode));
+  return versions ? paletteTemplate(brand, versions) : null;
+}
+
+async function lookLinkOf(input: {
+  readonly palettes: NonNullable<IPortableApiReady['palettes']>;
+  readonly sites: IPortableSitesConfig;
+  readonly brand: string;
+  readonly override: string;
+  readonly request: Request;
+  readonly identity: IApiIdentity;
+  readonly options?: IApiReachNetworkOptions;
+  readonly projectHint?: string;
+}): Promise<string | null> {
+  const project = await apiPaletteProject(input.palettes.registry, input.brand, input.projectHint);
+  if (!project) return null;
+  const scheme = input.options?.scheme ?? 'https';
+  const share = new Request(`${scheme}://${project.subdomain}.${input.sites.projectsDomain}${PREVIEW_SHARE_PATH}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ previewOverride: input.override, path: '/', hours: LOOK_HOURS }),
+  });
+  const clientIpHeader = input.options?.clientIpHeader ?? 'cf-connecting-ip';
+  const address = input.options?.clientIp ? input.options.clientIp(input.request) : (input.request.headers.get('cf-connecting-ip') ?? undefined);
+  if (address) share.headers.set(clientIpHeader, address);
+  const res = await input.identity.forward(share, (forwarded) => input.sites.platform ? input.sites.platform.fetch(forwarded) : fetch(forwarded));
+  if (!res.ok) {
+    await res.body?.cancel();
+    return null;
+  }
+  const { url } = await res.json() as { url?: unknown };
+  return typeof url === 'string' ? url : null;
+}
+
+function forgeCacheOf(targets: ReadonlyMap<string, IPublishTarget>): IForgeArtifactCache | undefined {
+  const store = targets.get('platform')?.providers.find((p) => p.store === 'private-code');
+  if (!store || store.connector.transport !== 's3') return undefined;
+  const cacheKey = `${store.connector.endpoint}|${store.connector.bucket}|${store.connector.prefix ?? ''}`;
+  let cached = forgeCaches.get(cacheKey);
+  if (!cached) {
+    const handle = new ConnectorHandle(store);
+    cached = createStoreForgeCache({
+      get: (key) => handle.get(key),
+      put: (key, body, opts) => handle.put(key, body instanceof Uint8Array ? body : new Uint8Array(body), opts),
+    }, { prefix: 'forge-cache/' });
+    forgeCaches.set(cacheKey, cached);
+  }
+  return cached;
+}
+
+/** Assembles the portable IApiHost facade for serveApi(). */
+export function createApiHost(
+  ...args: [ready: IPortableApiReady, ctx: IHostContext | undefined, identity: IApiIdentity, options?: IApiReachNetworkOptions]
+): IApiHost {
+  const [ready, ctx, identity, options] = args;
+  const forgeCache = forgeCacheOf(ready.targets);
+  return {
+    identity,
+    registry: ready.projectRegistry,
+    captureTarget: async (target, permission) => {
+      await apiCodeIoPort(ready.codeIo(), identity, target, permission === 'code.release' ? 'release.plan' : 'sources.read', '0'.repeat(64));
+    },
+    cabinetProjectId: ready.cabinetProjectId,
+    operatorPermission: ready.operatorPermission,
+    targets: ready.targets,
+    fullIdOf: (module) => ready.modules.fullIdOf(module),
+    run: async (inward, code) => {
+      const expectedCode = code ? await ready.modules.fullIdOf('code') : null;
+      return ready.runner.fetch(inward, undefined, grantThrough(ctx), undefined, undefined, [], undefined, undefined, async (request, routed) => {
+        if (!code || !expectedCode || routed.moduleId !== expectedCode) throw new IdentityError('FORBIDDEN');
+        const admission = await codePublishPhase('ADMIT_SOURCE', () => ready.codeIo().sources.bind(routed, 'platform'));
+        if (!admission) throw new IdentityError('FORBIDDEN');
+        const bytes = await request.clone().arrayBuffer();
+        const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((one) => one.toString(16).padStart(2, '0')).join('');
+        const operation = code.action === 'push' ? 'release.push' : code.action === 'plan' ? 'release.plan' : code.action === 'draft' ? 'draft.add' : 'draft.list';
+        const { port, caller } = await codePublishPhase('BIND_CODE_IO', () => apiCodeIoPort(ready.codeIo(), identity, code.target, operation, digest, ctx, admission));
+        const headers = new Headers(request.headers);
+        headers.set(IDENTITY_HEADER, apiCallerJson(caller));
+        return { request: ProjectAccess.withContext(new Request(request, { headers }), { projectId: caller.current.projectId, scopeIds: caller.current.scopeIds }), code: port };
+      });
+    },
+    paletteTarget: ready.palettes ? (brand, project) => paletteTargetOf(ready.palettes!, brand, project) : null,
+    ensurePalette: ready.palettes ? (brand, permission, ensureOpts) => apiEnsurePalette(ready.codeIo(), identity, brand, permission, ensureOpts) : null,
+    sourcesOf: async (target, operation) => {
+      const { port } = await apiCodeIoPort(ready.codeIo(), identity, target, operation, '0'.repeat(64));
+      const session = new CodeIoSession(port);
+      return Object.assign(session.private, { finish: () => session.finish(), abandon: () => session.abandon() });
+    },
+    templateOf: ready.sites ? (brand) => templateFor(ready.sites!.platformCode, brand) : null,
+    build: ready.builder ? async (...buildArgs: Parameters<NonNullable<IApiHost['build']>>) => {
+      const [name, build, permission, projectHint] = buildArgs;
+      const target = name.startsWith('palettes/') && ready.palettes ? await paletteTargetOf(ready.palettes, name.slice(9), projectHint) : ready.targets.get(name);
+      if (!target) throw new IdentityError('FORBIDDEN');
+      const { port } = await apiCodeIoPort(ready.codeIo(), identity, target, permission === 'code.release' ? 'builder.release' : 'builder.edit', '0'.repeat(64));
+      return runBuildRequest(ready.builder!.coordinator(name, ready.builder!.version), ready.builder!.version, build, port);
+    } : null,
+    releasedOf: (target) => releasedFor(target, ready.sites),
+    lookLink: ready.palettes && ready.sites
+      ? (...lookArgs: Parameters<NonNullable<IApiHost['lookLink']>>) => {
+        const [brand, override, request, projectHint] = lookArgs;
+        return lookLinkOf({ palettes: ready.palettes!, sites: ready.sites!, brand, override, request, identity, options, projectHint });
+      }
+      : null,
+    ...(forgeCache ? { forge: { cache: forgeCache } } : {}),
+  };
+}
+
+/** Creates the portable ICodeReach facade bridging MCP code tools to serveApi() and siteReach. */
+export function createApiCodeReach(
+  ...args: [
+    ready: IPortableApiReady,
+    sites: IPortableSitesConfig,
+    site: IPortableSiteReach,
+    ctx: IHostContext | undefined,
+    identity: IApiIdentity,
+    apiOrigin: string,
+    options?: IApiReachNetworkOptions,
+  ]
+): IPortableCodeReach {
+  const [ready, sites, site, ctx, identity, apiOrigin, options] = args;
+  const host = createApiHost(ready, ctx, identity, options);
+  return {
+    projectsDomain: sites.projectsDomain,
+    sitesOf: (user) => identity.sites(sites.registry, user),
+    api: async (request) => {
+      const actual = new Request(new URL(new URL(request.url).pathname + new URL(request.url).search, apiOrigin), request);
+      const result = await identity.forward(actual, (forwarded) => serveApi(forwarded, host));
+      return assertOkForwardResponse(result);
+    },
+    site: (request) => site.fetch(request),
+    registry: ready.registry,
+  };
+}

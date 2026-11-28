@@ -57,7 +57,8 @@ export class SqlIdentitySessions implements IIdentitySessions, IIdentityGrants {
     try {
       ceiling = JSON.parse(row.ceiling) as unknown;
     } catch {
-      return null; // Corrupt stored consent never becomes an unrestricted grant.
+      // fallback: corrupt stored consent never becomes an unrestricted grant
+      return null;
     }
     return IdentityGrantPolicy.copy({ id: row.id, personId: row.person_id, sessionId: row.session_id, kind: row.kind,
       audience: row.audience, ceiling, issuedAt: row.issued_at, expiresAt: row.expires_at, revokedAt: row.revoked_at,
@@ -88,7 +89,10 @@ export class SqlIdentitySessions implements IIdentitySessions, IIdentityGrants {
     }
   }
 
-  async createProgram(session: IIdentitySession, hash: string, grant: IIdentityGrant, approval: IIdentityCode, now: number): Promise<void> {
+  async createProgram(
+    ...args: [session: IIdentitySession, hash: string, grant: IIdentityGrant, approval: IIdentityCode, now: number]
+  ): Promise<void> {
+    const [session, hash, grant, approval, now] = args;
     if (!ProgramFamilyApproval.matches(session, grant, approval, now)) throw new IdentityError('INVALID_PASS');
     try {
       const result = await this.db.batch([
@@ -112,7 +116,10 @@ export class SqlIdentitySessions implements IIdentitySessions, IIdentityGrants {
     }
   }
 
-  async branch(sessionId: string, personId: string, refreshHash: string, now: number): Promise<IIdentitySession | null> {
+  async branch(
+    ...args: [sessionId: string, personId: string, refreshHash: string, now: number]
+  ): Promise<IIdentitySession | null> {
+    const [sessionId, personId, refreshHash, now] = args;
     try {
       const inserted = await this.db.prepare('INSERT INTO identity_refresh (hash, session_id, used_at, previous_hash) '
         + 'SELECT ?, s.id, NULL, NULL FROM identity_sessions s WHERE s.id = ? AND s.person_id = ? '

@@ -7,8 +7,10 @@ export interface IHostSiteIconAuthority {
   siteIcon?(projectId: string, originalPass: string | null, body: string, source?: IRootSourceAdmission): Promise<IHostContentReply>;
 }
 /** Pure server bridge. Only native server wiring can attach the source admission. */
-export function hostSiteIconThrough(projectId: string, origin: string, identity: IHostContentIdentity,
-  binding: IHostSiteIconAuthority | undefined, source?: IRootSourceAdmission): ((request: Request) => Promise<Response>) | null {
+export function hostSiteIconThrough(
+  ...args: [projectId: string, origin: string, identity: IHostContentIdentity, binding: IHostSiteIconAuthority | undefined, source?: IRootSourceAdmission]
+): ((request: Request) => Promise<Response>) | null {
+  const [projectId, origin, identity, binding, source] = args;
   if (!binding?.siteIcon) return null;
   return async (request) => {
     const url = new URL(request.url);

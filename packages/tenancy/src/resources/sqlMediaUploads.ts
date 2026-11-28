@@ -77,23 +77,32 @@ export class SqlMediaUploads {
     return row ? Object.fromEntries(keys.map((key, index) => [key, key === 'continuation' ? JSON.parse(row[columns[index]] as string) as IIdentityContinuation : row[columns[index]]])) as unknown as IMediaTicketRecord : null;
   }
 
-  /** Lock-free single-batch CAS: verify live authority + scope + storage binding, create media ownership, and record upload ticket. */
-  async issueDirect(authority: IResourceAuthorityCheck, ticket: IMediaTicketRecord): Promise<TMediaIssueDirectResult> {
-    if (!authority?.proof || !authority?.catalogue || !ticket
-      || ![ticket.ticketDigest, ticket.projectId, ticket.resourceId, ticket.incarnation, ticket.scopeId, ticket.ownerPersonId,
+  private static assertTicketStrings(authority: IResourceAuthorityCheck, ticket: IMediaTicketRecord): void {
+    const validStrings = Boolean(authority?.proof && authority?.catalogue && ticket)
+      && [ticket.ticketDigest, ticket.projectId, ticket.resourceId, ticket.incarnation, ticket.scopeId, ticket.ownerPersonId,
         ticket.ownerProofDigest, ticket.sourceKey, ticket.commandDigest, ticket.sha256, ticket.type, ticket.stagingKey,
-        ticket.finalKey, ticket.issueOperationId, ticket.publishOperationId].every((value) => AccessPassPolicy.text(value, 512))
-      || ticket.accessVersion !== 1
-      || !Number.isSafeInteger(ticket.size) || ticket.size <= 0 || ticket.size > 104857600
-      || !Number.isSafeInteger(ticket.sourceGeneration) || ticket.sourceGeneration < 1
-      || !Number.isSafeInteger(ticket.expiresAtMs) || ticket.expiresAtMs <= 0
-      || !ticket.continuation || ticket.expiresAtMs > ticket.continuation.expiresAtMs
-      || ticket.ownerPersonId !== authority.proof.personId
-      || ticket.sourceKey !== authority.catalogue.sourceKey
-      || ticket.sourceGeneration !== authority.catalogue.sourceGeneration
-      || ticket.ownerProofDigest !== await ProjectCataloguePolicy.hash(JSON.stringify(authority.proof))) {
+        ticket.finalKey, ticket.issueOperationId, ticket.publishOperationId].every((value) => AccessPassPolicy.text(value, 512));
+    if (!validStrings) throw new IdentityError('INVALID_PASS');
+  }
+
+  private static async assertTicketValid(authority: IResourceAuthorityCheck, ticket: IMediaTicketRecord): Promise<void> {
+    SqlMediaUploads.assertTicketStrings(authority, ticket);
+    const validBounds = ticket.accessVersion === 1
+      && Number.isSafeInteger(ticket.size) && ticket.size > 0 && ticket.size <= 104857600
+      && Number.isSafeInteger(ticket.sourceGeneration) && ticket.sourceGeneration >= 1
+      && Number.isSafeInteger(ticket.expiresAtMs) && ticket.expiresAtMs > 0
+      && Boolean(ticket.continuation) && ticket.expiresAtMs <= ticket.continuation.expiresAtMs;
+    const matchesAuthority = ticket.ownerPersonId === authority.proof.personId
+      && ticket.sourceKey === authority.catalogue.sourceKey
+      && ticket.sourceGeneration === authority.catalogue.sourceGeneration;
+    if (!validBounds || !matchesAuthority || ticket.ownerProofDigest !== await ProjectCataloguePolicy.hash(JSON.stringify(authority.proof))) {
       throw new IdentityError('INVALID_PASS');
     }
+  }
+
+  /** Lock-free single-batch CAS: verify live authority + scope + storage binding, create media ownership, and record upload ticket. */
+  async issueDirect(authority: IResourceAuthorityCheck, ticket: IMediaTicketRecord): Promise<TMediaIssueDirectResult> {
+    await SqlMediaUploads.assertTicketValid(authority, ticket);
 
     const authorityJson = JSON.stringify(authority);
     const proofJson = JSON.stringify(authority.proof);

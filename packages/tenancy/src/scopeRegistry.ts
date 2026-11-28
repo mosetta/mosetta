@@ -22,7 +22,10 @@ export class ProjectScopeRegistry {
       && (change.do !== 'update' || ProjectAllowances.isId(change.scopeId) && Number.isSafeInteger(change.scopeRevision) && change.scopeRevision >= 1);
   }
 
-  async change(projectId: string, revision: number, actor: IRoleActor, change: TScopeChange): Promise<TScopeMutationResult> {
+  async change(
+    ...args: [projectId: string, revision: number, actor: IRoleActor, change: TScopeChange]
+  ): Promise<TScopeMutationResult> {
+    const [projectId, revision, actor, change] = args;
     if (!ProjectScopeRegistry.valid(change)) return { ok: false, code: 'INVALID_CHANGE' };
     if (!Number.isSafeInteger(revision) || revision < 1) return { ok: false, code: 'CONFLICT' };
     const state = await this.registry.roleState(projectId, [actor.userId]);

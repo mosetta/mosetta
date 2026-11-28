@@ -3,18 +3,21 @@ import type { IHostContext } from '@mosetta/server/storeCapability';
 import { IdentityReplies } from '../internal/internalAuth';
 import { PersonalMemoryReleases } from '../bridges/personalMemory';
 import { personalExecutionOf } from './personalExecution';
-import type { IPersonalInvocationIdentity, IRootPersonalInvocationProps } from './personalExecution';
+import type { IPersonalInvocationIdentity, IRootPersonalInvocationProps, TPersonalExecution } from './personalExecution';
 import type { IRootPersonalAuthorityBinding } from '../bridges/personalAuthorityPort';
 import type { IRootSourcePolicyPort } from '../bridges/sourcePolicyPort';
 
 /** Pure-host adapter: Root policy and identity calls stay on private installation bindings. */
 export function personalAttachmentOf(
-  identity: IPersonalInvocationIdentity,
-  projectId: string,
-  authority: IRootPersonalAuthorityBinding | undefined,
-  ctx: IHostContext | undefined,
-  clientIp?: (request: Request) => string | undefined,
-) {
+  ...args: [
+    identity: IPersonalInvocationIdentity,
+    projectId: string,
+    authority: IRootPersonalAuthorityBinding | undefined,
+    ctx: IHostContext | undefined,
+    clientIp?: (request: Request) => string | undefined,
+  ]
+): TPersonalExecution | undefined {
+  const [identity, projectId, authority, ctx, clientIp] = args;
   if (!authority) return undefined;
   const policies: IRootSourcePolicyPort = {
     bind: async (target, slot)=>slot === 'personal' ? IdentityReplies.value(await authority.admit(target)) : null,

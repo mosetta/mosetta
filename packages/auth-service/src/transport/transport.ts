@@ -12,6 +12,7 @@ import type {
 } from '@mosetta/identity';
 import { asFetch, IdentityReplies, INTERNAL_SECRET_HEADER, normalizeBaseUrl, normalizeInternalSecret } from '@mosetta/host-platform/internal';
 import type { TIdentityReply, TInternalFetch } from '@mosetta/host-platform/internal';
+
 export { IdentityReplies };
 export type { TIdentityReply };
 
@@ -112,12 +113,14 @@ export class AuthHttpClient implements IIdentityServiceBinding {
     try {
       response = await this.send(request);
     } catch {
+      // fallback: transport/network failure maps to a typed unavailable reply for callers
       return { ok: false, code: 'IDENTITY_UNAVAILABLE' };
     }
     let body: unknown;
     try {
       body = await response.json();
     } catch {
+      // fallback: non-JSON response from authority maps to a typed unavailable reply
       return { ok: false, code: 'IDENTITY_UNAVAILABLE' };
     }
     if (!response.ok) {
@@ -171,13 +174,17 @@ export class AuthHttpClient implements IIdentityServiceBinding {
   async browserAccess(origin: string, cookie: string): Promise<TIdentityReply<string>> {
     const reply = await this.post<{ accessToken?: string }>('/browser/access', { origin, cookie });
     if (!reply.ok) return reply;
-    return typeof reply.value?.accessToken === 'string' ? { ok: true, value: reply.value.accessToken } : { ok: false, code: 'IDENTITY_UNAVAILABLE' };
+    return typeof reply.value?.accessToken === 'string'
+      ? { ok: true, value: reply.value.accessToken }
+      : { ok: false, code: 'IDENTITY_UNAVAILABLE' };
   }
 
   async revokeBrowser(origin: string, cookie: string): Promise<TIdentityReply<boolean>> {
     const reply = await this.post<{ revoked?: boolean }>('/browser/revoke', { origin, cookie });
     if (!reply.ok) return reply;
-    return typeof reply.value?.revoked === 'boolean' ? { ok: true, value: reply.value.revoked } : { ok: false, code: 'IDENTITY_UNAVAILABLE' };
+    return typeof reply.value?.revoked === 'boolean'
+      ? { ok: true, value: reply.value.revoked }
+      : { ok: false, code: 'IDENTITY_UNAVAILABLE' };
   }
 
   delegate(token: string, request: IIdentityDelegationRequest): Promise<TIdentityReply<IIdentityDelegatedAccess>> {

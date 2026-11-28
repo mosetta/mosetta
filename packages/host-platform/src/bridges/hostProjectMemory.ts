@@ -13,8 +13,10 @@ export interface IProjectMemoryIdentityForward {
 }
 
 /** The host selects the actual project and source privately; the original selected pass is unchanged. */
-export function hostProjectMemoryThrough(projectId: string, identity: IProjectMemoryIdentityForward,
-  binding: IProjectMemoryAuthorityBinding | null | undefined, source?: IRootSourceAdmission): ((request: Request) => Promise<Response>) | null {
+export function hostProjectMemoryThrough(
+  ...args: [projectId: string, identity: IProjectMemoryIdentityForward, binding: IProjectMemoryAuthorityBinding | null | undefined, source?: IRootSourceAdmission]
+): ((request: Request) => Promise<Response>) | null {
+  const [projectId, identity, binding, source] = args;
   if (!binding) return null;
   if (!projectId) throw new IdentityError('INVALID_CONFIG');
   return async (request) => {

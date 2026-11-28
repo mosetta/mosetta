@@ -47,7 +47,38 @@ function sentenceOf(value: unknown, max: number): string {
 
 const KINDS = new Set<string>(SECTION_KINDS);
 
-/** what the model said, as a plan within the rules — the home page first and built now, at most NOW_PAGES_MAX now; null — nothing usable */
+function parsePlanSections(rawSections: unknown): IPlanSection[] {
+  if (!Array.isArray(rawSections)) return [];
+  return rawSections.slice(0, SECTIONS_MAX).map((s): IPlanSection => {
+    const section = (s && typeof s === 'object' ? s : {}) as Record<string, unknown>;
+    const kind = typeof section.kind === 'string' && KINDS.has(section.kind) ? section.kind as TSectionKind : 'other';
+    return { kind, title: clip(section.title, 60) || kind, now: section.now !== false };
+  });
+}
+
+function parsePlanPage(entry: unknown, seen: Set<string>, nowCount: number): { readonly page: IPlanPage; readonly nextNowCount: number } | null {
+  const p = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+  const path = clip(p.path, 80);
+  const title = clip(p.title, 60);
+  if (!/^\/[\w\-/{}.~]*$/.test(path) || !title || seen.has(path)) return null;
+  seen.add(path);
+  const sections = parsePlanSections(p.sections);
+  const wantsNow = path === '/' || p.now === true;
+  const isNow = wantsNow && (path === '/' || nowCount < NOW_PAGES_MAX - 1);
+  const nextNowCount = isNow && path !== '/' ? nowCount + 1 : nowCount;
+  return {
+    nextNowCount,
+    page: {
+      path,
+      title,
+      now: isNow,
+      why: isNow ? null : clip(p.why, 120) || null,
+      sections: sections.length ? (isNow ? sections : sections.map((s) => ({ ...s, now: false }))) : [{ kind: 'other', title, now: isNow }],
+    },
+  };
+}
+
+/** What the model said, as a plan within the rules — home first and now, at most NOW_PAGES_MAX now; null — nothing usable. */
 export function planOf(said: unknown): IOnboardingPlan | null {
   if (!said || typeof said !== 'object') return null;
   const raw = said as { summary?: unknown; pages?: unknown };
@@ -56,30 +87,12 @@ export function planOf(said: unknown): IOnboardingPlan | null {
   let now = 0;
   const pages: IPlanPage[] = [];
   for (const entry of raw.pages.slice(0, PAGES_MAX)) {
-    const p = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
-    const path = clip(p.path, 80);
-    const title = clip(p.title, 60);
-    if (!/^\/[\w\-/{}.~]*$/.test(path) || !title || seen.has(path)) continue;
-    seen.add(path);
-    const sections = (Array.isArray(p.sections) ? p.sections : []).slice(0, SECTIONS_MAX).flatMap((s): IPlanSection[] => {
-      const section = (s && typeof s === 'object' ? s : {}) as Record<string, unknown>;
-      const kind = typeof section.kind === 'string' && KINDS.has(section.kind) ? section.kind as TSectionKind : 'other';
-      return [{ kind, title: clip(section.title, 60) || kind, now: section.now !== false }];
-    });
-    // the home page is always built now; past the allowance, a page waits
-    const wantsNow = path === '/' || p.now === true;
-    const isNow = wantsNow && (path === '/' || now < NOW_PAGES_MAX - 1);
-    if (isNow && path !== '/') now += 1;
-    pages.push({
-      path,
-      title,
-      now: isNow,
-      why: isNow ? null : clip(p.why, 120) || null,
-      sections: sections.length ? (isNow ? sections : sections.map((s) => ({ ...s, now: false }))) : [{ kind: 'other', title, now: isNow }],
-    });
+    const parsed = parsePlanPage(entry, seen, now);
+    if (!parsed) continue;
+    now = parsed.nextNowCount;
+    pages.push(parsed.page);
   }
   if (!pages.length) return null;
-  // the home page leads; one is made when the model left it out
   const home = pages.find((p) => p.path === '/') ?? { path: '/', title: 'Home', now: true, why: null, sections: [{ kind: 'hero' as const, title: 'Home', now: true }] };
   return { summary: sentenceOf(raw.summary, 240), pages: [home, ...pages.filter((p) => p !== home)] };
 }

@@ -12,10 +12,30 @@ export class PlatformActor {
 
   #policyChecked = false;
 
-  constructor(token: string, private readonly verifier: AccessPassVerifier, private readonly database: ISqlDatabase,
-    readonly source: IRootSourceAdmission, private readonly policies: IRootSourcePolicyPort) {
+  readonly source: IRootSourceAdmission;
+
+  private readonly verifier: AccessPassVerifier;
+
+  private readonly database: ISqlDatabase;
+
+  private readonly policies: IRootSourcePolicyPort;
+
+  constructor(
+    ...args: [
+      token: string,
+      verifier: AccessPassVerifier,
+      database: ISqlDatabase,
+      source: IRootSourceAdmission,
+      policies: IRootSourcePolicyPort,
+    ]
+  ) {
+    const [token, verifier, database, source, policies] = args;
     if (source.slot !== 'platform') throw new IdentityError('FORBIDDEN');
     this.#token = token;
+    this.verifier = verifier;
+    this.database = database;
+    this.source = source;
+    this.policies = policies;
   }
 
   async identity(interactive = false): Promise<IIdentityPersonAccess> {
@@ -46,7 +66,6 @@ export class PlatformActor {
 
   async io<T>(operation: () => Promise<T>, interactive = false): Promise<T> {
     await this.identity(interactive);
-    // No await between the original deadline check and starting the physical operation.
     this.checkpoint();
     return operation();
   }

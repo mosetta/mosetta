@@ -1,0 +1,176 @@
+import { createContentSchemas } from '@mosetta/content';
+import { IdentityError } from '@mosetta/identity';
+import type { AccessPassVerifier } from '@mosetta/identity';
+import { serverSchemaBuilder } from '@mosetta/server-action/server';
+import type { IDatabaseRpc } from '@mosetta/server-action/server';
+import { ConnectorHandle } from '@mosetta/stores';
+import type { IProjectRecord, ISqlDatabase } from '@mosetta/tenancy';
+import { rootContentController } from '../authorities/content/contentRuntime';
+import { personalPlatformRuntimeOf } from '../authorities/personal/personalPlatform';
+import type { IPersonalPlatformConfig } from '../authorities/personal/personalPlatform';
+import type { IRootPreviewConfig, IRootPreviewReadConfig } from '../authorities/previewAuthority';
+import { portableProjectMemoryController } from '../authorities/projectMemory/projectMemoryRuntime';
+import type { IRootResourceRuntimeConfig } from '../authorities/resourceRuntime';
+import { rootSiteIconController } from '../authorities/siteIcon/siteIconRuntime';
+import { extendRootSourceDeployment } from '../authorities/sourcePolicy';
+import type { IOriginSourceRule } from '../authorities/sourcePolicy';
+import type { IRootSourceAdmission, IRootSourcePolicyPort } from '../bridges/sourcePolicyPort';
+import { projectPermissions } from '../permissions/projectPermissions';
+import { providersFor } from '../platform/provisioning';
+import { parseStoreTemplate } from './platformWiringConfig';
+import type { IPortablePlatformConfig, IPortablePlatformEnv } from './platformWiringConfig';
+import { repositoryReachOf } from './platformWiringProject';
+
+const ORIGIN_POLICY_PROBE_PROJECT: IProjectRecord = {
+  id: 'origin-policy-probe',
+  subdomain: 'cabinet',
+  namespace: 'cabinet',
+  status: 'active',
+  mode: 'shared',
+  storage: { bucket: null, prefix: 'projects/origin-policy-probe/' },
+  palettes: ['cabinet'],
+  servedPalettes: [],
+  disabledDistributions: [],
+  publicOrigin: null,
+  createdAt: '',
+  ready: true,
+};
+
+const EDITOR_CONTENT_MODULE_RE = /^_ns_mosetta-editor_t_server_n_(?:content|memory)_v_[0-9_]+$/;
+const EDITOR_MEMORY_MODULE_RE = /^_ns_mosetta-editor_t_server_n_memory_v_[0-9_]+$/;
+const CABINET_PLATFORM_MODULE_RE = /^_ns_cabinet_t_server_n_[A-Za-z0-9_-]+_v_[0-9_]+$/;
+
+export function platformOriginRulesOf(
+  rootSourceMode: string | undefined,
+  platformProviders: string | undefined,
+): readonly IOriginSourceRule[] | undefined {
+  if (rootSourceMode !== 'origin' || !platformProviders) return undefined;
+  const providers = providersFor(parseStoreTemplate(platformProviders), ORIGIN_POLICY_PROBE_PROJECT);
+  const rules: IOriginSourceRule[] = [];
+  const platformPrivate = providers.find((p) => p.store === 'private-code' && !p.source);
+  if (platformPrivate) {
+    const storePrefix = new ConnectorHandle(platformPrivate).urlFor('');
+    rules.push(
+      { slot: 'content', storePrefix, modulePattern: EDITOR_CONTENT_MODULE_RE },
+      { slot: 'personal', storePrefix, modulePattern: EDITOR_MEMORY_MODULE_RE },
+    );
+  }
+  const cabinetPrivate = providers.find((p) => p.store === 'private-code' && p.source === 'cabinet');
+  if (cabinetPrivate) {
+    const storePrefix = new ConnectorHandle(cabinetPrivate).urlFor('');
+    rules.push({ slot: 'platform', storePrefix, provider: 'cabinet', modulePattern: CABINET_PLATFORM_MODULE_RE });
+  }
+  return rules.length ? rules : undefined;
+}
+
+/** Event-only source policy + primary DB config for personal/platform authorities. */
+export function personalPlatformConfigOf(
+  env: Pick<IPortablePlatformEnv, 'ROOT_SOURCE_MODE' | 'PLATFORM_PROVIDERS' | 'ROOT_SOURCE_DEPLOYMENT' | 'ROOT_SOURCE_DEPLOYMENT_EXTENSION'>,
+  openDatabase: () => ISqlDatabase | null,
+): IPersonalPlatformConfig {
+  const originRules = platformOriginRulesOf(env.ROOT_SOURCE_MODE, env.PLATFORM_PROVIDERS);
+  return {
+    compiled: originRules ? undefined : extendRootSourceDeployment(env.ROOT_SOURCE_DEPLOYMENT, env.ROOT_SOURCE_DEPLOYMENT_EXTENSION),
+    originRules,
+    database: openDatabase,
+  };
+}
+
+export function platformContentSourcePolicyOf(
+  env: Pick<IPortablePlatformEnv, 'ROOT_SOURCE_MODE' | 'PLATFORM_PROVIDERS' | 'ROOT_SOURCE_DEPLOYMENT' | 'ROOT_SOURCE_DEPLOYMENT_EXTENSION'>,
+  openDatabase: () => ISqlDatabase | null,
+): IRootSourcePolicyPort | undefined {
+  return personalPlatformRuntimeOf(personalPlatformConfigOf(env, openDatabase))?.policies();
+}
+
+export interface IPortablePlatformAuthorityContext {
+  readonly database: ISqlDatabase;
+  readonly platform: IPortablePlatformConfig;
+  readonly verifier: AccessPassVerifier;
+  readonly ttlMs: number;
+  readonly sourcePolicy?: IRootSourcePolicyPort;
+  readonly contentFetch: typeof fetch;
+  readonly internalDatabase: (projectId: string) => IDatabaseRpc | null;
+}
+
+export function portablePlatformContentFor(
+  projectId: string,
+  ctx: Pick<IPortablePlatformAuthorityContext, 'database' | 'platform' | 'verifier' | 'ttlMs' | 'sourcePolicy' | 'contentFetch'>,
+  source?: IRootSourceAdmission,
+): ReturnType<typeof rootContentController> {
+  return rootContentController(projectId, {
+    database: ctx.database,
+    ttlMs: ctx.ttlMs,
+    verifier: ctx.verifier,
+    providers: (project) => providersFor(ctx.platform.storeTemplate, project),
+    permissions: projectPermissions,
+    schemas: createContentSchemas(serverSchemaBuilder),
+    sourcePolicy: ctx.sourcePolicy,
+    fetch: ctx.contentFetch,
+  }, source);
+}
+
+export function portablePlatformProjectMemoryFor(
+  projectId: string,
+  ctx: IPortablePlatformAuthorityContext,
+  source: IRootSourceAdmission,
+): ReturnType<typeof portableProjectMemoryController> {
+  if (!ctx.sourcePolicy) throw new IdentityError('IDENTITY_UNAVAILABLE');
+  return portableProjectMemoryController(projectId, {
+    database: ctx.database,
+    verifier: ctx.verifier,
+    providers: (project) => providersFor(ctx.platform.storeTemplate, project),
+    permissions: projectPermissions,
+    internalDatabase: ctx.internalDatabase,
+    sourcePolicy: ctx.sourcePolicy,
+    ttlMs: ctx.ttlMs,
+    repositories: repositoryReachOf(ctx.platform),
+  }, source);
+}
+
+export function portablePlatformResourceReadConfig(
+  ctx: Pick<IPortablePlatformAuthorityContext, 'database' | 'platform' | 'verifier' | 'ttlMs'>,
+): IRootResourceRuntimeConfig {
+  return {
+    database: ctx.database,
+    verifier: ctx.verifier,
+    ttlMs: ctx.ttlMs,
+    providers: (project) => providersFor(ctx.platform.storeTemplate, project),
+    permissions: projectPermissions,
+  };
+}
+
+export function portablePlatformSiteIconFor(
+  projectId: string,
+  ctx: Pick<IPortablePlatformAuthorityContext, 'database' | 'platform' | 'verifier' | 'ttlMs' | 'sourcePolicy' | 'contentFetch'>,
+  source?: IRootSourceAdmission,
+): ReturnType<typeof rootSiteIconController> {
+  return rootSiteIconController(projectId, {
+    database: ctx.database,
+    ttlMs: ctx.ttlMs,
+    verifier: ctx.verifier,
+    providers: (project) => providersFor(ctx.platform.storeTemplate, project),
+    permissions: projectPermissions,
+    sourcePolicy: ctx.sourcePolicy,
+    fetch: ctx.contentFetch,
+  }, source);
+}
+
+export function portablePlatformPreviewReadConfigOf(
+  database: ISqlDatabase,
+  platform: Pick<IPortablePlatformConfig, 'storeTemplate'>,
+  ticketKey: string,
+): IRootPreviewReadConfig {
+  return {
+    database,
+    ticketKey,
+    providers: (project) => providersFor(platform.storeTemplate, project),
+  };
+}
+
+export function portablePlatformPreviewConfigOf(
+  ctx: Pick<IPortablePlatformAuthorityContext, 'database' | 'platform' | 'verifier' | 'ttlMs'>,
+  ticketKey: string,
+): IRootPreviewConfig {
+  return { ...portablePlatformResourceReadConfig(ctx), ticketKey };
+}

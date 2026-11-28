@@ -75,7 +75,10 @@ export class SqlIdentityDevices implements IIdentityDevices {
     }
   }
 
-  async poll(hash: string, clientId: string, challenge: string, now: number) {
+  async poll(
+    ...args: [hash: string, clientId: string, challenge: string, now: number]
+  ): Promise<{ readonly device: IIdentityDevice; readonly result: TDevicePoll } | null> {
+    const [hash, clientId, challenge, now] = args;
     try {
       // SQL evaluates every right-hand side from the old row. The returned poll_result identifies
       // the exact outcome consumed by this operation, including two simultaneous token requests.

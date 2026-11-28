@@ -1,10 +1,18 @@
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import { REGISTRY_MIGRATIONS } from '@mosetta/tenancy';
 import type { ISqlDatabase, ISqlStatement } from '@mosetta/tenancy';
+import { HostPlatformError, HostPlatformValidationError } from '../errors';
 
-export class RegistrySchemaNotReady extends Error {
+/** Raised when the primary registry database schema has not yet been migrated. */
+export class RegistrySchemaNotReady extends HostPlatformError {
   constructor() {
-    super('The primary schema is not ready; an explicit operator migration is required.');
+    super({
+      appErrorType: 'REGISTRY_SCHEMA_NOT_READY',
+      message: 'The primary schema is not ready; an explicit operator migration is required.',
+      status: 503,
+      exposure: 'internal',
+      retryable: true,
+    });
   }
 }
 
@@ -77,7 +85,7 @@ export function withSchemaReady(
     batch: async (pending) => {
       const values = pending.map((statement) => {
         const value = statements.get(statement);
-        if (!value) throw new Error('A primary batch must contain statements from this invocation.');
+        if (!value) throw new HostPlatformValidationError('A primary batch must contain statements from this invocation.');
         return value;
       });
       const db = await ready(open());

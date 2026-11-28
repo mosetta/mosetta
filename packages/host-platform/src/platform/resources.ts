@@ -8,6 +8,7 @@
 //   GET /__mosetta__/repositories?back=<this page> → {"connected", "repositories": [{fullName,
 //       installationId, private}], "connect", "add"} — the person's own repositories; where GitHub is
 //       connected, where one is added
+import { Errors } from '@mosetta/core';
 import type { IUserRef } from '@mosetta/tenancy';
 import type { IRepository } from '@mosetta/github';
 
@@ -39,8 +40,8 @@ export async function handleRepositories(request: Request, person: IUserRef, rea
   let mine: IRepository[];
   try {
     mine = await reach.mine(person);
-  } catch (e) {
-    return json(502, { error: { code: 'GITHUB', message: String((e as Error).message ?? e).slice(0, 300) } });
+  } catch (error) {
+    return json(502, { error: { code: 'GITHUB', message: Errors.toError(error).message.slice(0, 300) } });
   }
   return json(200, {
     connected: mine.length > 0,

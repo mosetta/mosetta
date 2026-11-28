@@ -25,7 +25,10 @@ const LOOK_COOKIE = 'mosetta-look';
 export const lookCookie = (key: string, maxAge: number): string => cookieHeader(LOOK_COOKIE, key, { maxAge });
 
 /** whether the browser may look at this host with the rules `override` (a key for any, or for exactly these) */
-export async function mayLook(request: Request, override: string, secret: string, now = new Date()): Promise<boolean> {
+export async function mayLook(
+  ...args: [request: Request, override: string, secret: string, now?: Date]
+): Promise<boolean> {
+  const [request, override, secret, now = new Date()] = args;
   const host = new URL(request.url).hostname;
   for (const held of cookieValues(request, LOOK_COOKIE)) {
     if (await verifyOverrideGrant(held, host, override, secret, now)) return true;
@@ -72,25 +75,29 @@ function askedOf(request: Request): string | null {
   return origin ? new URLSearchParams(origin).get('look') : null;
 }
 
+function leaveLook(request: Request): ILook {
+  const back = new URL(request.url);
+  back.searchParams.delete(PREVIEW_OVERRIDE_PARAM);
+  return { response: new Response(null, { status: 302, headers: { location: back.toString(), 'cache-control': 'no-store' } }), key: null, on: false };
+}
+
+function rejectLook(reads: boolean, status: number, body: string): ILook {
+  return reads ? { response: page(status, body), key: null, on: false } : { key: null, on: false };
+}
+
 /** The look a request is made with. `secret` — the key the host signs with (none: no looks here). */
 export async function lookOf(request: Request, secret: string | null | undefined, now = new Date()): Promise<ILook> {
   const asked = askedOf(request);
   if (!secret || asked === null) return { key: null, on: false };
   const reads = request.method === 'GET' || request.method === 'HEAD';
-  if (asked === OFF && reads) {
-    const back = new URL(request.url);
-    back.searchParams.delete(PREVIEW_OVERRIDE_PARAM);
-    return { response: new Response(null, { status: 302, headers: { location: back.toString(), 'cache-control': 'no-store' } }), key: null, on: false };
-  }
+  if (asked === OFF && reads) return leaveLook(request);
   const override = asked === '' ? null : parsePreviewOverride(asked);
   if (asked !== '' && !override) {
-    if (!reads) return { key: null, on: false };
-    return { response: page(400, '<p>This override is not one the site can read.</p><p>It names blocks as <code>palette.block:draft</code>, comma-separated — <code>acme.button:pr-42-v1</code> — or a whole draft, <code>acme:pr-42-v1</code>.</p>'), key: null, on: false };
+    return rejectLook(reads, 400, '<p>This override is not one the site can read.</p><p>It names blocks as <code>palette.block:draft</code>, comma-separated — <code>acme.button:pr-42-v1</code> — or a whole draft, <code>acme:pr-42-v1</code>.</p>');
   }
   if (!(await mayLook(request, override?.key ?? ANY_LOOK, secret, now))) {
     // a call from a page that had no leave to look is answered as from the site as it is
-    if (!reads) return { key: null, on: false };
-    return { response: page(403, '<p>Looking at this site with draft blocks takes a link with its key.</p><p>Ask whoever sent this one for the whole link — an editor opens it from the workbench.</p>'), key: null, on: false };
+    return rejectLook(reads, 403, '<p>Looking at this site with draft blocks takes a link with its key.</p><p>Ask whoever sent this one for the whole link — an editor opens it from the workbench.</p>');
   }
   return { key: override?.key ?? null, on: true };
 }
@@ -174,7 +181,10 @@ interface IShownDraft {
  * The site's drafts for the corner menu (PREVIEW_DRAFTS_PATH): every palette of the site, as its
  * public pool says — for a browser that may look; nobody else is told.
  */
-export async function serveDrafts(request: Request, providers: readonly IStoreConnector[], secret: string | null | undefined, fetchImpl: typeof fetch = fetch): Promise<Response> {
+export async function serveDrafts(
+  ...args: [request: Request, providers: readonly IStoreConnector[], secret: string | null | undefined, fetchImpl?: typeof fetch]
+): Promise<Response> {
+  const [request, providers, secret, fetchImpl = fetch] = args;
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
   if (!secret || !(await mayLook(request, ANY_LOOK, secret))) return json(403, { error: { code: 'NO_LOOK', message: 'a link with its key first' } });
   const brands = [...new Set(providers.flatMap((p) => (p.source && p.store === 'public-code' ? [p.source] : [])))];
@@ -190,6 +200,7 @@ export async function serveDrafts(request: Request, providers: readonly IStoreCo
       const drafts = (pool.drafts ?? []).filter((d) => typeof d?.id === 'string' && d.id.length > 0 && Array.isArray(d.blocks));
       return drafts.length ? { palette, drafts } : null;
     } catch {
+      // fallback: unreachable palette pool is omitted from the drafts menu
       return null;
     }
   }));

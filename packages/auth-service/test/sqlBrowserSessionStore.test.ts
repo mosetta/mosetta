@@ -1,0 +1,379 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  AccessKeyRepository,
+  AccessPassPolicy,
+  CurrentProjectAccessCache,
+  IdentityAuthorizationCodes,
+  IdentityError,
+  IdentitySecrets,
+} from '../../identity/src/identity';
+import {
+  BrowserSessionLocator,
+  IdentityReplies,
+  SqlBrowserSessionStore,
+  createIdentityRuntime,
+} from '../src/auth-service';
+import type { IIdentityRuntime } from '../src/auth-service';
+import { d1Like, migrated } from '../../unit-tests/tenancy/sqlite';
+
+describe('SqlBrowserSessionStore stateless SQL CAS controller', () => {
+  const databases: ReturnType<typeof migrated>[] = [];
+
+  afterEach(() => {
+    for (const db of databases.splice(0)) db.close();
+    vi.restoreAllMocks();
+  });
+
+  async function setup(options: {
+    nowMs?: () => number;
+    leaseMs?: number;
+    waitTimeoutMs?: number;
+    pollIntervalMs?: number;
+    wrapRuntime?: (runtime: IIdentityRuntime) => void;
+  } = {}) {
+    const raw = migrated();
+    databases.push(raw);
+    const db = d1Like(raw);
+    const generated = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const privateKey = {
+      ...await crypto.subtle.exportKey('jwk', generated.privateKey),
+      kid: 'sql-browser-cas',
+    };
+    const issuer = 'https://auth.cas.test';
+    const siteOrigin = 'https://site.cas.test';
+    const runtime = createIdentityRuntime({
+      db,
+      binding: {
+        snapshot: () => Promise.resolve({
+          projectId: 'proj-1',
+          accessRevision: 1,
+          scopeIds: ['common'],
+          may: [{ projectId: 'proj-1', permission: 'content.read', scopeId: 'common' }],
+          operations: [{ name: 'content.read', target: 'resource' }],
+          checkedAtMs: Date.now(),
+          expiresAtMs: Date.now() + 60_000,
+        }),
+        consentTemplates: () => Promise.resolve([{
+          id: 'writer',
+          name: 'Writer',
+          projectId: 'proj-1',
+          projectName: 'Project',
+          may: [{ projectId: 'proj-1', permission: 'content.read', scopeId: 'common' }],
+        }]),
+        browserOrigin: (origin) => Promise.resolve(origin === siteOrigin || origin === issuer),
+      },
+      keys: new AccessKeyRepository({ keys: [privateKey] }, 'sql-browser-cas'),
+      policy: new AccessPassPolicy({ issuer, audience: 'mosetta:cas' }),
+      cache: new CurrentProjectAccessCache(null, Date.now, 0),
+      ttlMs: 0,
+    });
+    const person = await runtime.people.signIn({ issuer: 'https://idp.test', subject: 'alice-cas', login: 'alice' });
+    const rootTokens = await runtime.manager.open({ personId: person.id, kind: 'session', label: 'Root Browser' });
+    if (options.wrapRuntime) options.wrapRuntime(runtime);
+    const store = new SqlBrowserSessionStore(
+      db,
+      () => runtime,
+      () => issuer,
+      {
+        nowMs: options.nowMs,
+        leaseMs: options.leaseMs,
+        waitTimeoutMs: options.waitTimeoutMs,
+        pollIntervalMs: options.pollIntervalMs,
+      },
+    );
+
+    async function approveLogin(cookie: string, returnTo = '/workbench') {
+      const slot = await BrowserSessionLocator.open(store, siteOrigin, cookie);
+      const prepared = IdentityReplies.value(await slot.prepare({ origin: siteOrigin, returnTo }));
+      const row = raw.prepare('SELECT verifier FROM browser_login WHERE slot_id = ?')
+        .get(await IdentitySecrets.hash(JSON.stringify([siteOrigin, cookie]))) as { verifier: string };
+      const issued = await runtime.codes.issue({
+        mode: 'browser',
+        clientId: 'browser:' + siteOrigin,
+        redirectUri: siteOrigin + '/__mosetta__/identity/callback',
+        personId: person.id,
+        sessionId: rootTokens.sessionId,
+        label: 'Site Browser',
+        challenge: await IdentityAuthorizationCodes.challenge(row.verifier),
+        ceiling: null,
+      });
+      return { slot, state: prepared.state, code: issued.code };
+    }
+
+    return { raw, db, runtime, store, issuer, siteOrigin, person, rootTokens, approveLogin };
+  }
+
+  it('runs the full lifecycle (prepare -> complete -> access -> refresh -> revoke) across isolated slots in one SQL table', async () => {
+    const f = await setup();
+    const cookieA = 'a'.repeat(43);
+    const cookieB = 'b'.repeat(43);
+
+    const { slot: slotA, state, code } = await f.approveLogin(cookieA, '/editor?tab=1');
+    const slotB = await BrowserSessionLocator.open(f.store, f.siteOrigin, cookieB);
+    const otherTokens = await f.runtime.manager.open({ personId: f.person.id, kind: 'session', label: 'Other Tab' });
+    IdentityReplies.value(await slotB.install(otherTokens));
+
+    // Complete login on slot A and verify both slots remain completely isolated.
+    const completed = IdentityReplies.value(await slotA.complete(state, code));
+    expect(completed.returnTo).toBe('/editor?tab=1');
+    expect(completed.sessionExpiresAt).toBe(f.rootTokens.sessionExpiresAt);
+
+    const initialAccessA = IdentityReplies.value(await slotA.access());
+    const initialAccessB = IdentityReplies.value(await slotB.access());
+    expect(initialAccessA).not.toBe(initialAccessB);
+
+    // Expire slot A's access token in SQL and verify refresh updates only slot A and bumps revision.
+    const slotIdA = await IdentitySecrets.hash(JSON.stringify([f.siteOrigin, cookieA]));
+    f.raw.prepare('UPDATE browser_session SET access_expires = 0 WHERE slot_id = ?').run(slotIdA);
+    const refreshedA = IdentityReplies.value(await slotA.access());
+    expect(refreshedA).not.toBe(initialAccessA);
+    expect(IdentityReplies.value(await slotB.access())).toBe(initialAccessB);
+    const rowA = f.raw.prepare('SELECT status, revision, claim_token, claim_expires_at FROM browser_session WHERE slot_id = ?').get(slotIdA);
+    expect(rowA).toEqual({ status: 'ready', revision: 2, claim_token: null, claim_expires_at: null });
+
+    // Revoke slot A: removes slot A's rows without affecting slot B.
+    expect(IdentityReplies.value(await slotA.revoke())).toBe(true);
+    expect(await slotA.access()).toEqual({ ok: false, code: 'INVALID_PASS' });
+    expect(IdentityReplies.value(await slotB.access())).toBe(initialAccessB);
+  });
+
+  it('serializes concurrent double callbacks via SQL CAS without double-exchanging the code', async () => {
+    let exchangeCalls = 0;
+    let releaseExchange!: () => void;
+    const exchangeGate = new Promise<void>((resolve) => {
+      releaseExchange = resolve;
+    });
+    const f = await setup({
+      pollIntervalMs: 5,
+      waitTimeoutMs: 2_000,
+      wrapRuntime: (runtime) => {
+        const origBrowser = runtime.exchange.browser.bind(runtime.exchange);
+        vi.spyOn(runtime.exchange, 'browser').mockImplementation(async (input) => {
+          exchangeCalls += 1;
+          await exchangeGate;
+          return origBrowser(input);
+        });
+      },
+    });
+
+    const cookie = 'c'.repeat(43);
+    const { slot, state, code } = await f.approveLogin(cookie, '/dashboard');
+    const wrongCode = 'z'.repeat(43);
+
+    // Launch two concurrent callbacks with the same code and one with a mismatched code.
+    const first = slot.complete(state, code);
+    const second = slot.complete(state, code);
+    const third = slot.complete(state, wrongCode);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(exchangeCalls).toBe(1);
+
+    releaseExchange();
+    const [res1, res2, res3] = await Promise.all([first, second, third]);
+    expect(exchangeCalls).toBe(1);
+    expect(res1).toEqual({ ok: true, value: { returnTo: '/dashboard', sessionExpiresAt: f.rootTokens.sessionExpiresAt } });
+    expect(res2).toEqual(res1);
+    expect(res3).toEqual({ ok: false, code: 'INVALID_PASS' });
+  });
+
+  it('coalesces concurrent refresh attempts via SQL CAS so only one caller rotates the refresh token', async () => {
+    let refreshCalls = 0;
+    let releaseRefresh!: () => void;
+    const refreshGate = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    const f = await setup({
+      pollIntervalMs: 5,
+      waitTimeoutMs: 2_000,
+      wrapRuntime: (runtime) => {
+        const origRefresh = runtime.service.refresh.bind(runtime.service);
+        vi.spyOn(runtime.service, 'refresh').mockImplementation(async (token) => {
+          refreshCalls += 1;
+          await refreshGate;
+          return origRefresh(token);
+        });
+      },
+    });
+
+    const cookie = 'r'.repeat(43);
+    const slot = await BrowserSessionLocator.open(f.store, f.siteOrigin, cookie);
+    IdentityReplies.value(await slot.install(f.rootTokens));
+    const slotId = await IdentitySecrets.hash(JSON.stringify([f.siteOrigin, cookie]));
+    f.raw.prepare('UPDATE browser_session SET access_expires = 0 WHERE slot_id = ?').run(slotId);
+
+    const pending = Array.from({ length: 6 }, () => slot.access());
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(refreshCalls).toBe(1);
+
+    releaseRefresh();
+    const replies = await Promise.all(pending);
+    expect(refreshCalls).toBe(1);
+    expect(replies.every((reply) => reply.ok)).toBe(true);
+    const tokens = replies.map((reply) => IdentityReplies.value(reply));
+    expect(new Set(tokens).size).toBe(1);
+    expect(tokens[0]).not.toBe(f.rootTokens.accessToken);
+  });
+
+  it('fails closed and never double-spends a refresh token after a lost refresh error', async () => {
+    let refreshCalls = 0;
+    const f = await setup({
+      pollIntervalMs: 5,
+      waitTimeoutMs: 1_000,
+      wrapRuntime: (runtime) => {
+        vi.spyOn(runtime.service, 'refresh').mockImplementation(async () => {
+          refreshCalls += 1;
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          throw new Error('simulated lost response after authority rotation');
+        });
+      },
+    });
+
+    const cookie = 'u'.repeat(43);
+    const slot = await BrowserSessionLocator.open(f.store, f.siteOrigin, cookie);
+    IdentityReplies.value(await slot.install(f.rootTokens));
+    const slotId = await IdentitySecrets.hash(JSON.stringify([f.siteOrigin, cookie]));
+    f.raw.prepare('UPDATE browser_session SET access_expires = 0 WHERE slot_id = ?').run(slotId);
+
+    const [first, second] = await Promise.all([slot.access(), slot.access()]);
+    expect(first).toEqual({ ok: false, code: 'IDENTITY_UNAVAILABLE' });
+    expect(second).toEqual({ ok: false, code: 'IDENTITY_UNAVAILABLE' });
+    expect(refreshCalls).toBe(1);
+
+    // Subsequent call immediately fails closed with 503 without retrying refresh.
+    expect(await slot.access()).toEqual({ ok: false, code: 'IDENTITY_UNAVAILABLE' });
+    expect(refreshCalls).toBe(1);
+    const row = f.raw.prepare('SELECT status, claim_token, claim_expires_at FROM browser_session WHERE slot_id = ?').get(slotId);
+    expect(row).toEqual({ status: 'uncertain', claim_token: null, claim_expires_at: null });
+  });
+
+  it('recovers cleanly from a stale/crashed uncertain lease without blocking, double-spending, or allowing zombie commits', async () => {
+    let now = Date.now();
+    let refreshCalls = 0;
+    let releaseZombie!: () => void;
+    const zombieGate = new Promise<void>((resolve) => {
+      releaseZombie = resolve;
+    });
+    const f = await setup({
+      nowMs: () => now,
+      leaseMs: 1_000,
+      waitTimeoutMs: 500,
+      pollIntervalMs: 5,
+      wrapRuntime: (runtime) => {
+        const origRefresh = runtime.service.refresh.bind(runtime.service);
+        vi.spyOn(runtime.service, 'refresh').mockImplementation(async (token) => {
+          refreshCalls += 1;
+          const rotated = await origRefresh(token);
+          await zombieGate;
+          return rotated;
+        });
+      },
+    });
+
+    const cookie = 'z'.repeat(43);
+    const slot = await BrowserSessionLocator.open(f.store, f.siteOrigin, cookie);
+    IdentityReplies.value(await slot.install(f.rootTokens));
+    const slotId = await IdentitySecrets.hash(JSON.stringify([f.siteOrigin, cookie]));
+    f.raw.prepare('UPDATE browser_session SET access_expires = 0 WHERE slot_id = ?').run(slotId);
+
+    // Worker 1 claims the refresh lease and hangs (simulating a crashed/stalled worker).
+    const zombieCall = slot.access();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(refreshCalls).toBe(1);
+    const claimedRow = f.raw.prepare('SELECT status, claim_token, claim_expires_at FROM browser_session WHERE slot_id = ?').get(slotId) as {
+      status: string;
+      claim_token: string | null;
+      claim_expires_at: number | null;
+    };
+    expect(claimedRow.status).toBe('uncertain');
+    expect(claimedRow.claim_token).toBeTruthy();
+    expect(claimedRow.claim_expires_at).toBe(now + 1_000);
+
+    // Advance virtual clock past lease expiry: Worker 2 immediately sweeps the stale lease and fails closed (no retry).
+    now += 1_500;
+    const afterExpiry = await slot.access();
+    expect(afterExpiry).toEqual({ ok: false, code: 'IDENTITY_UNAVAILABLE' });
+    expect(refreshCalls).toBe(1);
+    const sweptRow = f.raw.prepare('SELECT status, claim_token, claim_expires_at FROM browser_session WHERE slot_id = ?').get(slotId);
+    expect(sweptRow).toEqual({ status: 'uncertain', claim_token: null, claim_expires_at: null });
+
+    // Zombie worker wakes up late and tries to commit: CAS rejects it because claim_token was cleared!
+    releaseZombie();
+    expect(await zombieCall).toEqual({ ok: false, code: 'IDENTITY_UNAVAILABLE' });
+    const postZombieRow = f.raw.prepare('SELECT status, revision FROM browser_session WHERE slot_id = ?').get(slotId);
+    expect(postZombieRow).toEqual({ status: 'uncertain', revision: 1 });
+
+    // Revoke recovers the slot cleanly and revokes the family.
+    expect(IdentityReplies.value(await slot.revoke())).toBe(true);
+    expect(f.raw.prepare('SELECT * FROM browser_session WHERE slot_id = ?').get(slotId)).toBeUndefined();
+  });
+
+  it('deletes the session when refresh fails with INVALID_PASS and propagates 401 to waiters', async () => {
+    const f = await setup({
+      pollIntervalMs: 5,
+      waitTimeoutMs: 1_000,
+      wrapRuntime: (runtime) => {
+        vi.spyOn(runtime.service, 'refresh').mockImplementation(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          throw new IdentityError('INVALID_PASS');
+        });
+      },
+    });
+
+    const cookie = 'i'.repeat(43);
+    const slot = await BrowserSessionLocator.open(f.store, f.siteOrigin, cookie);
+    IdentityReplies.value(await slot.install(f.rootTokens));
+    const slotId = await IdentitySecrets.hash(JSON.stringify([f.siteOrigin, cookie]));
+    f.raw.prepare('UPDATE browser_session SET access_expires = 0 WHERE slot_id = ?').run(slotId);
+
+    const [first, second] = await Promise.all([slot.access(), slot.access()]);
+    expect(first).toEqual({ ok: false, code: 'INVALID_PASS' });
+    expect(second).toEqual({ ok: false, code: 'INVALID_PASS' });
+    expect(f.raw.prepare('SELECT * FROM browser_session WHERE slot_id = ?').get(slotId)).toBeUndefined();
+  });
+
+  it('sweeps a stale/crashed uncertain login lease without double-exchanging or allowing a zombie commit', async () => {
+    let now = Date.now();
+    let exchangeCalls = 0;
+    let releaseZombie!: () => void;
+    const zombieGate = new Promise<void>((resolve) => {
+      releaseZombie = resolve;
+    });
+    const f = await setup({
+      nowMs: () => now,
+      leaseMs: 1_000,
+      waitTimeoutMs: 500,
+      pollIntervalMs: 5,
+      wrapRuntime: (runtime) => {
+        const origBrowser = runtime.exchange.browser.bind(runtime.exchange);
+        vi.spyOn(runtime.exchange, 'browser').mockImplementation(async (input) => {
+          exchangeCalls += 1;
+          const tokens = await origBrowser(input);
+          await zombieGate;
+          return tokens;
+        });
+      },
+    });
+
+    const cookie = 'l'.repeat(43);
+    const { slot, state, code } = await f.approveLogin(cookie, '/workbench');
+    const slotId = await IdentitySecrets.hash(JSON.stringify([f.siteOrigin, cookie]));
+
+    const zombieCall = slot.complete(state, code);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(exchangeCalls).toBe(1);
+
+    // Advance past lease expiry: next callback immediately clears the stale claim and fails closed.
+    now += 1_500;
+    expect(await slot.complete(state, code)).toEqual({ ok: false, code: 'IDENTITY_UNAVAILABLE' });
+    expect(exchangeCalls).toBe(1);
+    expect(f.raw.prepare('SELECT status, claim_token, claim_expires_at FROM browser_login WHERE slot_id = ?').get(slotId)).toEqual({
+      status: 'uncertain',
+      claim_token: null,
+      claim_expires_at: null,
+    });
+
+    // Zombie callback finishes late: CAS batch rejects it and no session row is written.
+    releaseZombie();
+    expect(await zombieCall).toEqual({ ok: false, code: 'IDENTITY_UNAVAILABLE' });
+    expect(f.raw.prepare('SELECT * FROM browser_session WHERE slot_id = ?').get(slotId)).toBeUndefined();
+  });
+});

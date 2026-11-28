@@ -57,7 +57,7 @@ const CONTINUATION_LIVE_WHERE = `t.expires_at_ms > t_clock.now_ms
       AND json_extract(f.value, '$.scopeId') = t.scope_id
   )`;
 
-const COMPLETE_AUTHORITY_GATE_SQL = `${RESOURCE_AUTHORITY_CTE}INSERT INTO project_io_assert (required)
+const AUTHORITY_GATE_SQL = `${RESOURCE_AUTHORITY_CTE}INSERT INTO project_io_assert (required)
 SELECT NULL WHERE NOT EXISTS (
   SELECT 1 FROM input i, clock t
   JOIN projects p ON p.id = ?
@@ -77,16 +77,6 @@ SELECT NULL WHERE NOT EXISTS (
     AND r.kind = 'media' AND r.state = 'live' AND r.incarnation = t.incarnation
     AND r.scope_id = t.scope_id AND r.access_version = t.access_version AND r.lookup_key = t.final_key
     AND ${CONTINUATION_LIVE_WHERE}
-)`;
-
-const PUBLISH_AUTHORITY_GATE_SQL = `${RESOURCE_AUTHORITY_CTE}INSERT INTO project_io_assert (required)
-SELECT NULL WHERE NOT EXISTS (
-  SELECT 1 FROM input i, clock t
-  JOIN projects p ON p.id = ?
-  JOIN project_access_versions v ON v.project_id = p.id
-  JOIN project_resource_catalogues c ON c.project_id = p.id
-  JOIN identity_sessions s ON s.id = json_extract(i.authority, '$.proof.sessionId')
-  WHERE ${LIVE_AUTHORITY_WHERE}
 )`;
 
 const PUBLISH_ASSET_GATE_SQL = `INSERT INTO project_io_assert (required)
@@ -147,8 +137,7 @@ export class SqlMediaResources {
     } : null;
   }
 
-  /** Lock-free single-batch CAS: verify live authority + uploader continuation + ownership and record saved media bytes. */
-  async completeDirect(authority: IResourceAuthorityCheck, input: IMediaCompleteDirectInput): Promise<TMediaCompleteDirectResult> {
+  private static assertCompleteInput(authority: IResourceAuthorityCheck, input: IMediaCompleteDirectInput): void {
     const ticket = input?.ticket;
     if (!authority?.proof || !authority?.catalogue || !ticket
       || ![ticket.ticketDigest, ticket.projectId, ticket.resourceId, ticket.incarnation, ticket.scopeId,
@@ -158,12 +147,40 @@ export class SqlMediaResources {
       || !Number.isSafeInteger(ticket.sourceGeneration) || ticket.sourceGeneration < 1) {
       throw new IdentityError('INVALID_REQUEST');
     }
+  }
 
+  private async isAuthorityLive(authorityJson: string, proofJson: string, projectId: string): Promise<boolean> {
+    const live = await this.db.prepare(AUTHORITY_LIVE_SQL)
+      .bind(authorityJson, '{}', '', proofJson, projectId)
+      .first<{ ok: number }>();
+    return live?.ok === 1;
+  }
+
+  private async diagnoseCompleteFailure(
+    authorityJson: string,
+    proofJson: string,
+    ticket: IMediaCompleteDirectInput['ticket'],
+  ): Promise<TMediaCompleteDirectResult> {
+    if (!(await this.isAuthorityLive(authorityJson, proofJson, ticket.projectId))) return { ok: false, code: 'FORBIDDEN' };
+    const ownership = await this.db.prepare(
+      'SELECT incarnation, scope_id, access_version, state FROM resource_ownership WHERE project_id = ? AND resource_id = ?',
+    ).bind(ticket.projectId, ticket.resourceId).first<{ incarnation: string; scope_id: string | null; access_version: number; state: string }>();
+    if (!ownership || ownership.state !== 'live' || ownership.incarnation !== ticket.incarnation
+      || ownership.scope_id !== ticket.scopeId || ownership.access_version !== ticket.accessVersion) {
+      return { ok: false, code: 'CONFLICT' };
+    }
+    return { ok: false, code: 'FORBIDDEN' };
+  }
+
+  /** Lock-free single-batch CAS: verify live authority + uploader continuation + ownership and record saved media bytes. */
+  async completeDirect(authority: IResourceAuthorityCheck, input: IMediaCompleteDirectInput): Promise<TMediaCompleteDirectResult> {
+    SqlMediaResources.assertCompleteInput(authority, input);
+    const { ticket } = input;
     const authorityJson = JSON.stringify(authority);
     const proofJson = JSON.stringify(authority.proof);
     try {
       const results = await this.db.batch([
-        this.db.prepare(COMPLETE_AUTHORITY_GATE_SQL).bind(authorityJson, '{}', '', proofJson, ticket.projectId),
+        this.db.prepare(AUTHORITY_GATE_SQL).bind(authorityJson, '{}', '', proofJson, ticket.projectId),
         this.db.prepare(COMPLETE_TICKET_GATE_SQL).bind(
           authorityJson, '{}', '', proofJson,
           ticket.ticketDigest, ticket.projectId, ticket.resourceId, ticket.incarnation,
@@ -184,35 +201,27 @@ export class SqlMediaResources {
       return { ok: true, asset, repeated: (results[2]?.meta.changes ?? 0) !== 1 };
     } catch (error) {
       if (!isGuardError(error)) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      const live = await this.db.prepare(AUTHORITY_LIVE_SQL)
-        .bind(authorityJson, '{}', '', proofJson, ticket.projectId)
-        .first<{ ok: number }>();
-      if (live?.ok !== 1) return { ok: false, code: 'FORBIDDEN' };
-      const ownership = await this.db.prepare(
-        'SELECT incarnation, scope_id, access_version, state FROM resource_ownership WHERE project_id = ? AND resource_id = ?',
-      ).bind(ticket.projectId, ticket.resourceId).first<{ incarnation: string; scope_id: string | null; access_version: number; state: string }>();
-      if (!ownership || ownership.state !== 'live' || ownership.incarnation !== ticket.incarnation
-        || ownership.scope_id !== ticket.scopeId || ownership.access_version !== ticket.accessVersion) {
-        return { ok: false, code: 'CONFLICT' };
-      }
-      return { ok: false, code: 'FORBIDDEN' };
+      return this.diagnoseCompleteFailure(authorityJson, proofJson, ticket);
     }
   }
 
-  /** Lock-free single-batch CAS: verify live authority + saved asset + live ownership and record published CDN copy. */
-  async publishDirect(authority: IResourceAuthorityCheck, input: IMediaPublishDirectInput): Promise<TMediaPublishDirectResult> {
+  private static assertPublishInput(authority: IResourceAuthorityCheck, input: IMediaPublishDirectInput): void {
     if (!authority?.proof || !authority?.catalogue || !input
       || ![input.projectId, input.resourceId, input.incarnation, input.savedVersion, input.sha256,
         input.operationId, input.copyDigest, input.publicUrl, input.publicVersion, input.requestDigest].every((value) => AccessPassPolicy.text(value, 2048))
       || !Number.isSafeInteger(input.accessVersion) || input.accessVersion < 1) {
       throw new IdentityError('INVALID_REQUEST');
     }
+  }
 
+  /** Lock-free single-batch CAS: verify live authority + saved asset + live ownership and record published CDN copy. */
+  async publishDirect(authority: IResourceAuthorityCheck, input: IMediaPublishDirectInput): Promise<TMediaPublishDirectResult> {
+    SqlMediaResources.assertPublishInput(authority, input);
     const authorityJson = JSON.stringify(authority);
     const proofJson = JSON.stringify(authority.proof);
     try {
       const results = await this.db.batch([
-        this.db.prepare(PUBLISH_AUTHORITY_GATE_SQL).bind(authorityJson, '{}', '', proofJson, input.projectId),
+        this.db.prepare(AUTHORITY_GATE_SQL).bind(authorityJson, '{}', '', proofJson, input.projectId),
         this.db.prepare(PUBLISH_ASSET_GATE_SQL).bind(
           input.projectId, input.resourceId, input.incarnation, input.savedVersion, input.sha256, input.accessVersion,
         ),
@@ -232,10 +241,8 @@ export class SqlMediaResources {
       return { ok: true, publication: pub, repeated: (results[2]?.meta.changes ?? 0) !== 1 };
     } catch (error) {
       if (!isGuardError(error)) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      const live = await this.db.prepare(AUTHORITY_LIVE_SQL)
-        .bind(authorityJson, '{}', '', proofJson, input.projectId)
-        .first<{ ok: number }>();
-      return { ok: false, code: live?.ok === 1 ? 'CONFLICT' : 'FORBIDDEN' };
+      const live = await this.isAuthorityLive(authorityJson, proofJson, input.projectId);
+      return { ok: false, code: live ? 'CONFLICT' : 'FORBIDDEN' };
     }
   }
 }

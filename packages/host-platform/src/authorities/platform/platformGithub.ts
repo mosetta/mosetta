@@ -101,9 +101,32 @@ export async function githubDone(world: IGithubWorld, person: IPerson, done: IGi
 
 /** Root-only facade. Caller kind/person and every provider request come from the bound actor. */
 export class PlatformGithub {
-  constructor(private readonly actor: PlatformActor, private readonly database: ISqlDatabase,
-    private readonly setup: IGithubSetup | null, private readonly projectsDomain: string | null,
-    private readonly fetchImpl: typeof fetch = fetch) {}
+  private readonly actor: PlatformActor;
+
+  private readonly database: ISqlDatabase;
+
+  private readonly setup: IGithubSetup | null;
+
+  private readonly projectsDomain: string | null;
+
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(
+    ...args: [
+      actor: PlatformActor,
+      database: ISqlDatabase,
+      setup: IGithubSetup | null,
+      projectsDomain: string | null,
+      fetchImpl?: typeof fetch,
+    ]
+  ) {
+    const [actor, database, setup, projectsDomain, fetchImpl = fetch] = args;
+    this.actor = actor;
+    this.database = database;
+    this.setup = setup;
+    this.projectsDomain = projectsDomain;
+    this.fetchImpl = fetchImpl;
+  }
 
   private async world(): Promise<{ world: IGithubWorld; person: IPerson }> {
     const identity = await this.actor.identity(true);

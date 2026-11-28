@@ -31,7 +31,10 @@ WHERE NOT EXISTS(SELECT 1 FROM project_retirements tombstone WHERE tombstone.pro
 export class SqlProjectRoleStore implements IProjectRoleStore {
   constructor(private readonly db: ISqlDatabase, private readonly newId: () => string = () => crypto.randomUUID()) {}
 
-  static seed(db: ISqlDatabase, projectId: string, ownerId: string, roles: readonly IRoleDefinition[]): ISqlStatement[] {
+  static seed(
+    ...args: [db: ISqlDatabase, projectId: string, ownerId: string, roles: readonly IRoleDefinition[]]
+  ): ISqlStatement[] {
+    const [db, projectId, ownerId, roles] = args;
     return [
       db.prepare('INSERT INTO project_access_versions (project_id, revision) SELECT id, 1 FROM projects WHERE id = ?').bind(projectId),
       db.prepare(

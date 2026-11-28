@@ -45,12 +45,15 @@ export function admissionForSource(target: IExecutionTarget, policy?: () => Pers
 
 /** Compose after the ordinary host execution. No policy/entrypoint means explicit null bindings. */
 export function sourceBindingsOf(
-  identity: IHostInvocationIdentity,
-  projectId: string,
-  policies: IRootSourcePolicies,
-  ctx: IHostContext | undefined,
-  clientIp?: (request: Request) => string | undefined,
+  ...args: [
+    identity: IHostInvocationIdentity,
+    projectId: string,
+    policies: IRootSourcePolicies,
+    ctx: IHostContext | undefined,
+    clientIp?: (request: Request) => string | undefined,
+  ]
 ): TRequestExecution {
+  const [identity, projectId, policies, ctx, clientIp] = args;
   return async (request, target) => {
     const bind = async (name: 'PersonalMemory' | 'PlatformControl', policy: (() => PersonalMemoryReleases) | undefined, sessionOnly: boolean) => {
       const create = ctx?.exports?.[name];

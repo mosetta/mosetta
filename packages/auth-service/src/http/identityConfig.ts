@@ -10,10 +10,10 @@ import type { IHttpFetcher, IProjectAuthorizationBinding } from '@mosetta/host-p
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import type { IBrowserSessionStore } from '../browser/browserSessionStore';
 import { isHttpFetcher } from '../consumer/consumer';
+import type { IVerifiedProviderIdentities } from '../oidc/verifiedPeople';
 import { createSignInConfig, normalizeIdentityOrigin } from './runtime';
 import type { IAuthRuntimeConfig, IIdentityRuntime } from './runtime';
 import type { IIdentitySignInConfig } from './signIn';
-import type { IVerifiedProviderIdentities } from '../oidc/verifiedPeople';
 
 /** Portable environment contract for the Mosetta identity authority (zero Cloudflare/DO bindings). */
 export interface IPortableIdentityEnv {
@@ -41,6 +41,14 @@ export interface IPortableIdentityEnv {
   readonly CABINET_ORIGIN?: string;
   /** Optional comma-separated OIDC subjects or person IDs granted 365-day browser sessions (e.g. canary accounts). */
   readonly LONG_SESSION_SUBJECTS?: string;
+}
+
+export interface IIdentitySignInConfigInput {
+  readonly env: IPortableIdentityEnv;
+  readonly db: ISqlDatabase | null;
+  readonly sessions: IBrowserSessionStore | undefined;
+  readonly runtime: IIdentityRuntime;
+  readonly identities?: IVerifiedProviderIdentities;
 }
 
 export const identityAddressListOf = (env: Pick<IPortableIdentityEnv, 'ALLOWED_IPS'>): string | undefined => env.ALLOWED_IPS;
@@ -86,7 +94,7 @@ export function identityConfigOf(env: IPortableIdentityEnv, db: ISqlDatabase | n
         || !env.IDENTITY_ACTIVE_KID
         || !env.IDENTITY_ISSUER
         || !env.IDENTITY_AUDIENCE
-        || env.AUTHORIZATION_TTL_MS !== undefined && !/^\d+$/.test(env.AUTHORIZATION_TTL_MS)
+        || (env.AUTHORIZATION_TTL_MS !== undefined && !/^\d+$/.test(env.AUTHORIZATION_TTL_MS))
       ) {
         throw new IdentityError('INVALID_CONFIG');
       }
@@ -116,37 +124,51 @@ export function identityBrowserConfigOf(
   return { origin, sessions };
 }
 
-/** Builds per-request OIDC sign-in configuration over a portable browser session store. */
-export function identitySignInConfigOf(
-  env: IPortableIdentityEnv,
-  db: ISqlDatabase | null,
-  sessions: IBrowserSessionStore | undefined,
-  runtime: IIdentityRuntime,
-  identities?: IVerifiedProviderIdentities,
-): IIdentitySignInConfig {
-  const config = identityConfigOf(env, db);
-  if (!sessions || !env.OIDC_ISSUER || !env.OIDC_CLIENT_ID || !env.OIDC_CLIENT_SECRET) {
-    throw new IdentityError('INVALID_CONFIG');
+/** Portable identity config builders for authority runtimes and OIDC sign-in. */
+export class IdentityConfigBuilder {
+  static signIn(input: IIdentitySignInConfigInput): IIdentitySignInConfig {
+    const { env, db, sessions, runtime, identities } = input;
+    const config = identityConfigOf(env, db);
+    if (!sessions || !env.OIDC_ISSUER || !env.OIDC_CLIENT_ID || !env.OIDC_CLIENT_SECRET) {
+      throw new IdentityError('INVALID_CONFIG');
+    }
+    return createSignInConfig(config, runtime, {
+      issuer: env.OIDC_ISSUER,
+      clientId: env.OIDC_CLIENT_ID,
+      clientSecret: env.OIDC_CLIENT_SECRET,
+      clientAuthentication: env.OIDC_CLIENT_AUTH,
+      identityAdapter: env.OIDC_IDENTITY_ADAPTER,
+      workosApiKey: env.WORKOS_API_KEY,
+      verifiedIdentities: identities ?? env.VERIFIED_PROVIDER_IDENTITIES,
+      cabinetOrigin: env.CABINET_ORIGIN,
+      sessions,
+      longSessionSubjects: env.LONG_SESSION_SUBJECTS,
+    });
   }
-  return createSignInConfig(config, runtime, {
-    issuer: env.OIDC_ISSUER,
-    clientId: env.OIDC_CLIENT_ID,
-    clientSecret: env.OIDC_CLIENT_SECRET,
-    clientAuthentication: env.OIDC_CLIENT_AUTH,
-    identityAdapter: env.OIDC_IDENTITY_ADAPTER,
-    workosApiKey: env.WORKOS_API_KEY,
-    verifiedIdentities: identities ?? env.VERIFIED_PROVIDER_IDENTITIES,
-    cabinetOrigin: env.CABINET_ORIGIN,
-    sessions,
-    longSessionSubjects: env.LONG_SESSION_SUBJECTS,
-  });
+}
+
+/**
+ * Builds per-request OIDC sign-in configuration over a portable browser session store.
+ * @deprecated Use `IdentityConfigBuilder.signIn(...)` instead.
+ */
+export function identitySignInConfigOf(
+  ...args: [
+    env: IPortableIdentityEnv,
+    db: ISqlDatabase | null,
+    sessions: IBrowserSessionStore | undefined,
+    runtime: IIdentityRuntime,
+    identities?: IVerifiedProviderIdentities,
+  ]
+): IIdentitySignInConfig {
+  const [env, db, sessions, runtime, identities] = args;
+  return IdentityConfigBuilder.signIn({ env, db, sessions, runtime, identities });
 }
 
 /** Separately issued invitation intents have an operator-configured lifetime. */
 export function identityInvitationTtlOf(env: Pick<IPortableIdentityEnv, 'INVITATION_TTL_SECONDS'>): number {
   const seconds = env.INVITATION_TTL_SECONDS === undefined ? 604800 : Number(env.INVITATION_TTL_SECONDS);
   if (
-    env.INVITATION_TTL_SECONDS !== undefined && !/^\d+$/.test(env.INVITATION_TTL_SECONDS)
+    (env.INVITATION_TTL_SECONDS !== undefined && !/^\d+$/.test(env.INVITATION_TTL_SECONDS))
     || !Number.isSafeInteger(seconds * 1000)
     || seconds <= 0
   ) {

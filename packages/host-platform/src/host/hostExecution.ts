@@ -52,45 +52,104 @@ const MUTATION_ONLY_CONTENT_ACTIONS = new Set([
   'publishedPrefabs', 'prefabTrees',
 ]);
 
+interface IHostExecutionConfig {
+  readonly preview?: IHostPreview;
+  readonly resourceReadAuthority?: IResourceReadAuthorityBinding;
+  readonly projectId?: string | null;
+  readonly siteCode?: ISiteCode | null;
+  readonly sourcePolicies?: IRootSourcePolicies;
+  readonly contentSourcePolicy?: Pick<IRootSourcePolicyPort, 'bind'>;
+  readonly clientIp?: (request: Request) => string | undefined;
+}
+
+function editorContentActionOf(pathname: string): string | null {
+  const actionMatch = /^\/api\/server-action\/([^/]+)\/([^/]+)$/.exec(pathname);
+  return actionMatch && EDITOR_CONTENT_MODULE_RE.test(actionMatch[1]) ? actionMatch[2] : null;
+}
+
+async function resolveStoreReadGrant(
+  identity: IHostCallbackIdentity,
+  config: IHostExecutionConfig,
+  context: { readonly origin: string; readonly ctx: IHostContext | undefined },
+): Promise<Awaited<ReturnType<typeof hostStoreReadsThrough>> | undefined> {
+  if (!config.resourceReadAuthority || !config.projectId) return undefined;
+  const forwardIdentity: IStoreReadIdentity = {
+    forward: (forwardTarget, send) => {
+      if (!identity.forward) throw new IdentityError('INVALID_CONFIG');
+      return identity.forward(forwardTarget, send);
+    },
+  };
+  const preview = config.preview ? await config.preview.held() : null;
+  return hostStoreReadsThrough(forwardIdentity, config.projectId, context.origin, config.resourceReadAuthority, context.ctx, preview ?? undefined);
+}
+
+async function resolveExecutionGrants(
+  identity: IHostCallbackIdentity,
+  config: IHostExecutionConfig,
+  input: {
+    readonly origin: string;
+    readonly ctx: IHostContext | undefined;
+    readonly target: Parameters<TRequestExecution>[1];
+    readonly hasAllowances: boolean;
+    readonly skipStore: boolean;
+  },
+): Promise<{
+  readonly store: Awaited<ReturnType<typeof hostStoreReadsThrough>> | undefined;
+  readonly content: Awaited<ReturnType<Pick<IRootSourcePolicyPort, 'bind'>['bind']>> | null;
+  readonly child: IIdentityDelegatedAccess | null;
+}> {
+  if (!input.hasAllowances) return { store: undefined, content: null, child: null };
+  const [store, content, child] = await Promise.all([
+    input.skipStore ? Promise.resolve(undefined) : resolveStoreReadGrant(identity, config, { origin: input.origin, ctx: input.ctx }),
+    config.contentSourcePolicy ? config.contentSourcePolicy.bind(input.target, 'content') : Promise.resolve(null),
+    identity.delegate({ via: 'tile:' + input.target.moduleId, projects: [{ projectId: config.projectId! }] }),
+  ]);
+  return { store, content, child };
+}
+
+function buildCallbackOutbound(
+  request: Request,
+  config: IHostExecutionConfig,
+  input: {
+    readonly origin: string;
+    readonly ctx: IHostContext | undefined;
+    readonly content: Awaited<ReturnType<Pick<IRootSourcePolicyPort, 'bind'>['bind']>> | null;
+    readonly child: IIdentityDelegatedAccess | null;
+  },
+): ReturnType<typeof callerOutboundThrough> {
+  return callerOutboundThrough(input.ctx, {
+    credential: input.child?.accessToken ?? null,
+    ...(input.content ? { content: input.content } : {}),
+    expiresAtMs: input.child ? input.child.expiresAt * 1000 : null,
+    destinations: hostCallbackDestinations(input.origin, config.siteCode, input.content !== null),
+    clientAddress: config.clientIp ? config.clientIp(request) ?? null : request.headers.get('cf-connecting-ip'),
+  });
+}
+
 /** After routing and inward identity admission, mint a finite callback pass for this action. */
-export function hostExecutionOf(identity: IHostCallbackIdentity, config: { readonly preview?: IHostPreview; readonly resourceReadAuthority?: IResourceReadAuthorityBinding; readonly projectId?: string | null; readonly siteCode?: ISiteCode | null; readonly sourcePolicies?: IRootSourcePolicies; readonly contentSourcePolicy?: Pick<IRootSourcePolicyPort, 'bind'>; readonly clientIp?: (request: Request) => string | undefined },
-  ctx: IHostContext | undefined): TRequestExecution {
+export function hostExecutionOf(
+  identity: IHostCallbackIdentity,
+  config: IHostExecutionConfig,
+  ctx: IHostContext | undefined,
+): TRequestExecution {
   return async (request, target) => {
-    // Without a private host bridge the SDK has anonymous network access only. Never put a
-    // credential in SITE metadata or a cached globalOutbound to substitute for this port.
     if (typeof ctx?.exports?.CallerOutbound !== 'function') return { request, callerOutbound: null };
     if (!config.projectId) throw new IdentityError('INVALID_CONFIG');
     const caller = await identity.callbackCaller();
     if (caller && caller.current.projectId !== config.projectId) throw new IdentityError('INVALID_CONFIG');
     const url = new URL(request.url);
-    const actionMatch = /^\/api\/server-action\/([^/]+)\/([^/]+)$/.exec(url.pathname);
-    const editorAction = actionMatch && EDITOR_CONTENT_MODULE_RE.test(actionMatch[1]) ? actionMatch[2] : null;
+    const editorAction = editorContentActionOf(url.pathname);
     if (editorAction && CATALOG_ONLY_CONTENT_ACTIONS.has(editorAction)) {
       return { request, callerOutbound: null };
     }
-    const hasAllowances = Boolean(caller?.current.may.length);
-    const skipStoreRead = editorAction !== null && MUTATION_ONLY_CONTENT_ACTIONS.has(editorAction);
-    const [store, content, child] = await Promise.all([
-      caller && hasAllowances && config.resourceReadAuthority && !skipStoreRead
-        ? config.preview?.held().then((preview) => hostStoreReadsThrough({ forward: (forwardTarget, send) => {
-          if (!identity.forward) throw new IdentityError('INVALID_CONFIG');
-          return identity.forward(forwardTarget, send);
-        } }, config.projectId!, url.origin, config.resourceReadAuthority!, ctx, preview ?? undefined))
-          ?? hostStoreReadsThrough({ forward: (forwardTarget, send) => {
-            if (!identity.forward) throw new IdentityError('INVALID_CONFIG');
-            return identity.forward(forwardTarget, send);
-          } }, config.projectId, url.origin, config.resourceReadAuthority, ctx, undefined)
-        : Promise.resolve(undefined),
-      caller && hasAllowances && config.contentSourcePolicy
-        ? config.contentSourcePolicy.bind(target, 'content')
-        : Promise.resolve(null),
-      hasAllowances
-        ? identity.delegate({ via: 'tile:' + target.moduleId, projects: [{ projectId: config.projectId }] })
-        : Promise.resolve(null),
-    ]);
-    const callback = callerOutboundThrough(ctx, { credential: child?.accessToken ?? null, ...(content ? { content } : {}), expiresAtMs: child ? child.expiresAt * 1000 : null,
-      destinations: hostCallbackDestinations(url.origin, config.siteCode, content !== null),
-      clientAddress: config.clientIp ? config.clientIp(request) ?? null : request.headers.get('cf-connecting-ip') });
-    return { request, ...(store ? { store } : {}), callerOutbound: callback };
+    const grants = await resolveExecutionGrants(identity, config, {
+      origin: url.origin,
+      ctx,
+      target,
+      hasAllowances: Boolean(caller?.current.may.length),
+      skipStore: Boolean(editorAction && MUTATION_ONLY_CONTENT_ACTIONS.has(editorAction)),
+    });
+    const callback = buildCallbackOutbound(request, config, { origin: url.origin, ctx, content: grants.content, child: grants.child });
+    return { request, ...(grants.store ? { store: grants.store } : {}), callerOutbound: callback };
   };
 }

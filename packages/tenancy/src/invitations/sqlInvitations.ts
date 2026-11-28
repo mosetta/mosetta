@@ -30,10 +30,40 @@ const ORIGIN = `EXISTS (SELECT 1 FROM identity_sessions os WHERE os.id = invite.
  OR g.issued_at <> json_extract(old.value, '$.issuedAt') OR g.ceiling <> json_extract(old.value, '$.ceiling')
  OR g.parent_id IS NOT json_extract(old.value, '$.parentId') OR g.parent_token_id IS NOT json_extract(old.value, '$.parentTokenId'))`;
 
+interface IInvitationPolicyCheck {
+  readonly projectId: string;
+  readonly check: IInvitationAuthorityCheck;
+  readonly people: readonly string[];
+  readonly issuerId: string;
+  readonly ceiling: readonly IProjectAllowance[];
+  readonly roleIds: readonly string[];
+}
+
+interface IInvitationStateChange {
+  readonly row: IRow;
+  readonly check: IInvitationAuthorityCheck;
+  readonly state: 'accepted' | 'revoked';
+  readonly receiverId: string | null;
+}
+
 export class SqlProjectInvitations {
-  constructor(private readonly db: ISqlDatabase, private readonly authority: InvitationAuthority,
-    private readonly ttlMs = 7 * 24 * 60 * 60 * 1000, private readonly now: () => number = Date.now) {
+  private readonly db: ISqlDatabase;
+
+  private readonly authority: InvitationAuthority;
+
+  private readonly ttlMs: number;
+
+  private readonly now: () => number;
+
+  constructor(
+    ...args: [db: ISqlDatabase, authority: InvitationAuthority, ttlMs?: number, now?: () => number]
+  ) {
+    const [db, authority, ttlMs = 7 * 24 * 60 * 60 * 1000, now = Date.now] = args;
     if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0) throw new IdentityError('INVALID_CONFIG');
+    this.db = db;
+    this.authority = authority;
+    this.ttlMs = ttlMs;
+    this.now = now;
   }
 
   private async authorized(projectId: string, action: string, input: unknown): Promise<IInvitationAuthorityCheck> {
@@ -42,11 +72,12 @@ export class SqlProjectInvitations {
     return this.authority.consume(await this.authority.prepare(challenge), challenge);
   }
 
-  private async policy(projectId: string, check: IInvitationAuthorityCheck, people: readonly string[], issuerId: string,
-    ceiling: readonly IProjectAllowance[], roleIds: readonly string[]): Promise<void> {
-    const state = await new SqlProjectRoleStore(this.db).read(projectId, people);
-    if (!state || state.revision !== check.check.accessRevision) throw new IdentityError('INVALID_REQUEST');
-    if (!new ProjectRoleChanges(state, check.operations).canAssign({ userId: issuerId, ceiling }, roleIds)) throw new IdentityError('FORBIDDEN');
+  private async policy(input: IInvitationPolicyCheck): Promise<void> {
+    const state = await new SqlProjectRoleStore(this.db).read(input.projectId, input.people);
+    if (!state || state.revision !== input.check.check.accessRevision) throw new IdentityError('INVALID_REQUEST');
+    if (!new ProjectRoleChanges(state, input.check.operations).canAssign({ userId: input.issuerId, ceiling: input.ceiling }, input.roleIds)) {
+      throw new IdentityError('FORBIDDEN');
+    }
   }
 
   private static shown(row: IRow, now: number): IInvitationShown {
@@ -75,7 +106,7 @@ WHERE 1 = 1 ${FRESH}`)
     const check = await this.authorized(projectId, 'create', { revision, roleIds });
     if (revision !== check.check.accessRevision) throw new IdentityError('INVALID_REQUEST');
     const issuerId = check.check.proof.personId;
-    await this.policy(projectId, check, [issuerId], issuerId, check.ceiling, roleIds);
+    await this.policy({ projectId, check, people: [issuerId], issuerId, ceiling: check.ceiling, roleIds });
     const id = crypto.randomUUID(); const secret = IdentitySecrets.random(); const hash = await IdentitySecrets.hash(secret);
     const origin = JSON.stringify({ origin: check.origin, provenance: check.check });
     const nonce = crypto.randomUUID();
@@ -127,8 +158,15 @@ WHERE EXISTS (SELECT 1 FROM project_access_versions WHERE project_id = ? AND wri
     if (!row) throw new IdentityError('FORBIDDEN');
     const check = await this.authorized(projectId, 'revoke', { revision, id });
     if (check.check.accessRevision !== revision) throw new IdentityError('INVALID_REQUEST');
-    await this.policy(projectId, check, [check.check.proof.personId], check.check.proof.personId, check.ceiling, JSON.parse(row.role_ids) as string[]);
-    await this.change(row, check, 'revoked', null);
+    await this.policy({
+      projectId,
+      check,
+      people: [check.check.proof.personId],
+      issuerId: check.check.proof.personId,
+      ceiling: check.ceiling,
+      roleIds: JSON.parse(row.role_ids) as string[],
+    });
+    await this.change({ row, check, state: 'revoked', receiverId: null });
   }
 
   async accept(secret: string, input: IInvitationAccept): Promise<{ readonly accepted: true; readonly repeated: boolean }> {
@@ -141,13 +179,20 @@ WHERE EXISTS (SELECT 1 FROM project_access_versions WHERE project_id = ? AND wri
       return { accepted: true, repeated: true };
     }
     if (row.state !== 'pending' || row.expires_at_ms <= this.now() || input.revision !== check.check.accessRevision) throw new IdentityError('INVALID_REQUEST');
-    await this.policy(row.project_id, check, [row.issuer_id, input.receiverId], row.issuer_id,
-      JSON.parse(row.ceiling) as IProjectAllowance[], JSON.parse(row.role_ids) as string[]);
-    await this.change(row, check, 'accepted', input.receiverId);
+    await this.policy({
+      projectId: row.project_id,
+      check,
+      people: [row.issuer_id, input.receiverId],
+      issuerId: row.issuer_id,
+      ceiling: JSON.parse(row.ceiling) as IProjectAllowance[],
+      roleIds: JSON.parse(row.role_ids) as string[],
+    });
+    await this.change({ row, check, state: 'accepted', receiverId: input.receiverId });
     return { accepted: true, repeated: false };
   }
 
-  private async change(row: IRow, check: IInvitationAuthorityCheck, state: 'accepted' | 'revoked', receiverId: string | null): Promise<void> {
+  private async change(input: IInvitationStateChange): Promise<void> {
+    const { row, check, state, receiverId } = input;
     const nonce = crypto.randomUUID();
     try {
       const done = await this.db.batch([

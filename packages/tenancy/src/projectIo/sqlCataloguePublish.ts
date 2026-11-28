@@ -6,8 +6,23 @@ import { projectIoGuard } from './guardSql';
 interface IPhase { authority_json: string; deadline_ms: number; state: string }
 /** The only permitted generation change is the next generation recorded by this CAS. */
 export class SqlProjectCataloguePublish {
-  constructor(private readonly db: ISqlDatabase, private readonly operation: IProjectIoOperation,
-    private readonly read: TReadProjectIo, private readonly now: () => number = Date.now) {}
+  private readonly db: ISqlDatabase;
+
+  private readonly operation: IProjectIoOperation;
+
+  private readonly read: TReadProjectIo;
+
+  private readonly now: () => number;
+
+  constructor(
+    ...args: [db: ISqlDatabase, operation: IProjectIoOperation, read: TReadProjectIo, now?: () => number]
+  ) {
+    const [db, operation, read, now = Date.now] = args;
+    this.db = db;
+    this.operation = operation;
+    this.read = read;
+    this.now = now;
+  }
 
   private async secret(): Promise<string> {
     return ProjectCataloguePolicy.hash(this.operation.capability);
@@ -155,6 +170,8 @@ AND NOT EXISTS(SELECT 1 FROM project_io_catalogue_projects a JOIN project_resour
         this.db.prepare('UPDATE project_io_catalogues SET state=\'uncertain\' WHERE operation_id=? AND state=\'pending\'').bind(this.operation.id),
         this.db.prepare('UPDATE project_io_operations SET state=\'uncertain\' WHERE operation_id=? AND state=\'active\'').bind(this.operation.id),
       ]);
-    } catch { /* A lost response never authorizes retry or unlock. */ }
+    } catch {
+      // safe: a lost response never authorizes retry or unlock
+    }
   }
 }

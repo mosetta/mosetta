@@ -14,7 +14,10 @@ export interface IHostContentIdentity { forward(target: Request, send: (request:
 export const CONTENT_BRIDGE_PATH = '/__mosetta__/private/content/';
 
 /** Pure host bridge: only the selected credential and host-configured project reach Root. */
-export function hostContentThrough(projectId: string, origin: string, identity: IHostContentIdentity, binding: IContentAuthorityBinding | undefined, source?: IRootSourceAdmission): ((request: Request) => Promise<Response>) | null {
+export function hostContentThrough(
+  ...args: [projectId: string, origin: string, identity: IHostContentIdentity, binding: IContentAuthorityBinding | undefined, source?: IRootSourceAdmission]
+): ((request: Request) => Promise<Response>) | null {
+  const [projectId, origin, identity, binding, source] = args;
   if (!binding) return null;
   if (!projectId) throw new IdentityError('INVALID_CONFIG');
   return (request) => {

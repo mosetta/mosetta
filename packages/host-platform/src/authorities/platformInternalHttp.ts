@@ -25,12 +25,12 @@ const json = (status: number, body: unknown): Response => Response.json(body, {
 export interface IPlatformInternalHandlers {
   readonly content?: {
     bindContent(target: IExecutionTarget): Promise<IRootSourceAdmission | null>;
-    command(projectId: string, originalPass: string | null, body: string, source?: IRootSourceAdmission): Promise<IHostContentReply>;
-    siteIcon(projectId: string, originalPass: string | null, body: string, source?: IRootSourceAdmission): Promise<IHostContentReply>;
+    command(...args: [projectId: string, originalPass: string | null, body: string, source?: IRootSourceAdmission]): Promise<IHostContentReply>;
+    siteIcon(...args: [projectId: string, originalPass: string | null, body: string, source?: IRootSourceAdmission]): Promise<IHostContentReply>;
   };
   readonly projectMemory?: {
     bindProjectMemory(target: IExecutionTarget): Promise<IRootSourceAdmission | null>;
-    command(projectId: string, originalPass: string | null, body: string, source?: IRootSourceAdmission): Promise<{ readonly status: number; readonly body: unknown }>;
+    command(...args: [projectId: string, originalPass: string | null, body: string, source?: IRootSourceAdmission]): Promise<{ readonly status: number; readonly body: unknown }>;
   };
   readonly personal?: {
     admit(target: IExecutionTarget): Promise<TIdentityReply<IRootSourceAdmission | null>>;
@@ -47,7 +47,7 @@ export interface IPlatformInternalHandlers {
     fetch(props: IResourceReadInvocationProps, request: Request): Promise<Response>;
   };
   readonly preview?: {
-    issue(projectId: string, originalPass: string, previewToken: string, expiresAtMs: number): Promise<TIdentityReply<IPreviewResourceGrant>>;
+    issue(...args: [projectId: string, originalPass: string, previewToken: string, expiresAtMs: number]): Promise<TIdentityReply<IPreviewResourceGrant>>;
     open(projectId: string, previewToken: string, grant: IPreviewResourceGrant): Promise<TIdentityReply<IOpenedPreviewProps>>;
     fetch(props: IPreviewInvocationProps, request: Request): Promise<Response>;
   };
@@ -76,6 +76,24 @@ async function jsonObject(request: Request, limit = 16 * 1024 * 1024 + 65_536): 
   return body as Record<string, unknown>;
 }
 
+function requireHandler<T>(handler: T | undefined): T {
+  if (!handler) throw new IdentityError('IDENTITY_UNAVAILABLE');
+  return handler;
+}
+
+function requireProps<T>(request: Request): T {
+  const props = decodeInternalProps<T>(request.headers.get(INTERNAL_PROPS_HEADER));
+  if (!props) throw new IdentityError('INVALID_REQUEST');
+  return props;
+}
+
+function requireCommandFields(input: Record<string, unknown>): { readonly projectId: string; readonly originalPass: string | null; readonly body: string; readonly source?: IRootSourceAdmission } {
+  if (typeof input.projectId !== 'string' || typeof input.body !== 'string' || (input.originalPass !== null && typeof input.originalPass !== 'string')) {
+    throw new IdentityError('INVALID_REQUEST');
+  }
+  return { projectId: input.projectId, originalPass: input.originalPass, body: input.body, source: input.source as IRootSourceAdmission | undefined };
+}
+
 /**
  * Unified secret-authenticated /internal/platform/* HTTP server for all Root authorities.
  * Works identically on Cloudflare Workers (plain HTTP Service Binding), VPS+workerd, and Lambda.
@@ -90,6 +108,86 @@ export class PlatformInternalHttp {
     this.guard = new InternalSecretGuard(internalSecret);
   }
 
+  private async handleMediaAndFetchRoutes(sub: string, url: URL, request: Request): Promise<Response | null> {
+    if (sub === '/media/bind') {
+      if (request.method !== 'POST') return json(405, { error: { code: 'INVALID_REQUEST' } });
+      const media = requireHandler(this.handlers.media);
+      const input = await jsonObject(request, 65_536);
+      if (typeof input.projectId !== 'string') throw new IdentityError('INVALID_REQUEST');
+      return json(200, await media.bind(input.projectId, input.source as IRootSourceAdmission));
+    }
+    if (sub.startsWith('/media/')) {
+      const media = requireHandler(this.handlers.media);
+      const propsHeader = request.headers.get(INTERNAL_PROPS_HEADER);
+      const props = propsHeader ? decodeInternalProps<IMediaAuthorityProps>(propsHeader) : undefined;
+      if (propsHeader && !props) throw new IdentityError('INVALID_REQUEST');
+      const clean = stripInternalHeaders(request);
+      const hasBody = !['GET', 'HEAD'].includes(clean.method.toUpperCase()) && clean.body !== null;
+      const mediaReq = new Request(new URL(sub.slice('/media'.length) + url.search, url.origin), {
+        method: clean.method, headers: clean.headers, ...(hasBody ? { body: clean.body, duplex: 'half' as const } : {}),
+      });
+      return await media.fetch(mediaReq, props ?? undefined);
+    }
+    if (sub === '/resource-read/fetch') return await requireHandler(this.handlers.resourceRead).fetch(requireProps(request), innerRequest(request));
+    if (sub === '/preview/fetch') return await requireHandler(this.handlers.preview).fetch(requireProps(request), innerRequest(request));
+    if (sub === '/personal/invoke') return await requireHandler(this.handlers.personal).invoke(requireProps(request), innerRequest(request));
+    if (sub === '/control/invoke') return await requireHandler(this.handlers.control).invoke(requireProps(request), innerRequest(request));
+    return null;
+  }
+
+  private async handleContentAndMemoryRoutes(sub: string, request: Request): Promise<Response | null> {
+    if (sub === '/content/bind') {
+      const input = await jsonObject(request, 65_536);
+      return json(200, { admission: await requireHandler(this.handlers.content).bindContent(input.target as IExecutionTarget) });
+    }
+    if (sub === '/content/command') {
+      const fields = requireCommandFields(await jsonObject(request));
+      return json(200, await requireHandler(this.handlers.content).command(fields.projectId, fields.originalPass, fields.body, fields.source));
+    }
+    if (sub === '/content/site-icon') {
+      const fields = requireCommandFields(await jsonObject(request, 1024 * 1024));
+      return json(200, await requireHandler(this.handlers.content).siteIcon(fields.projectId, fields.originalPass, fields.body, fields.source));
+    }
+    if (sub === '/project-memory/bind') {
+      const input = await jsonObject(request, 65_536);
+      return json(200, { admission: await requireHandler(this.handlers.projectMemory).bindProjectMemory(input.target as IExecutionTarget) });
+    }
+    if (sub === '/project-memory/command') {
+      const fields = requireCommandFields(await jsonObject(request, 128 * 1024));
+      return json(200, await requireHandler(this.handlers.projectMemory).command(fields.projectId, fields.originalPass, fields.body, fields.source));
+    }
+    return null;
+  }
+
+  private async handlePreviewAndResourceBindRoutes(sub: string, request: Request): Promise<Response | null> {
+    if (sub === '/resource-read/bind') {
+      const input = await jsonObject(request, 65_536);
+      if (typeof input.projectId !== 'string' || typeof input.originalPass !== 'string') throw new IdentityError('INVALID_REQUEST');
+      return json(200, await requireHandler(this.handlers.resourceRead).bind(input.projectId, input.originalPass));
+    }
+    if (sub === '/preview/issue') {
+      const input = await jsonObject(request, 65_536);
+      if (typeof input.projectId !== 'string' || typeof input.originalPass !== 'string' || typeof input.previewToken !== 'string' || typeof input.expiresAtMs !== 'number') {
+        throw new IdentityError('INVALID_REQUEST');
+      }
+      return json(200, await requireHandler(this.handlers.preview).issue(input.projectId, input.originalPass, input.previewToken, input.expiresAtMs));
+    }
+    if (sub === '/preview/open') {
+      const input = await jsonObject(request, 65_536);
+      if (typeof input.projectId !== 'string' || typeof input.previewToken !== 'string') throw new IdentityError('INVALID_REQUEST');
+      return json(200, await requireHandler(this.handlers.preview).open(input.projectId, input.previewToken, input.grant as IPreviewResourceGrant));
+    }
+    return null;
+  }
+
+  private async handleControlAndPreviewRoutes(sub: string, request: Request): Promise<Response | null> {
+    if (sub === '/personal/admit') return json(200, await requireHandler(this.handlers.personal).admit((await jsonObject(request, 65_536)).target as IExecutionTarget));
+    if (sub === '/personal/check') return json(200, await requireHandler(this.handlers.personal).check((await jsonObject(request, 65_536)).bound as IRootSourceAdmission));
+    if (sub === '/control/admit') return json(200, await requireHandler(this.handlers.control).admit((await jsonObject(request, 65_536)).target as IExecutionTarget));
+    if (sub === '/control/check') return json(200, await requireHandler(this.handlers.control).check((await jsonObject(request, 65_536)).bound as IRootSourceAdmission));
+    return this.handlePreviewAndResourceBindRoutes(sub, request);
+  }
+
   async handle(request: Request): Promise<Response | null> {
     const url = new URL(request.url);
     if (!url.pathname.startsWith(PLATFORM_INTERNAL_PREFIX + '/')) return null;
@@ -97,133 +195,14 @@ export class PlatformInternalHttp {
     const denied = this.guard.check(request);
     if (denied) return denied;
     try {
-      if (sub === '/media/bind') {
-        if (request.method !== 'POST') return json(405, { error: { code: 'INVALID_REQUEST' } });
-        if (!this.handlers.media) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const input = await jsonObject(request, 65_536);
-        if (typeof input.projectId !== 'string') throw new IdentityError('INVALID_REQUEST');
-        return json(200, await this.handlers.media.bind(input.projectId, input.source as IRootSourceAdmission));
-      }
-      if (sub.startsWith('/media/')) {
-        if (!this.handlers.media) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const propsHeader = request.headers.get(INTERNAL_PROPS_HEADER);
-        const props = propsHeader ? decodeInternalProps<IMediaAuthorityProps>(propsHeader) : undefined;
-        if (propsHeader && !props) throw new IdentityError('INVALID_REQUEST');
-        const clean = stripInternalHeaders(request);
-        const mediaUrl = new URL(sub.slice('/media'.length) + url.search, url.origin);
-        const hasBody = !['GET', 'HEAD'].includes(clean.method.toUpperCase()) && clean.body !== null;
-        const init: RequestInit & { duplex?: 'half' } = {
-          method: clean.method,
-          headers: clean.headers,
-          ...(hasBody ? { body: clean.body, duplex: 'half' as const } : {}),
-        };
-        const mediaReq = new Request(mediaUrl, init);
-        return await this.handlers.media.fetch(mediaReq, props ?? undefined);
-      }
-
-      if (sub === '/resource-read/fetch') {
-        if (!this.handlers.resourceRead) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const props = decodeInternalProps<IResourceReadInvocationProps>(request.headers.get(INTERNAL_PROPS_HEADER));
-        if (!props) throw new IdentityError('INVALID_REQUEST');
-        return await this.handlers.resourceRead.fetch(props, innerRequest(request));
-      }
-      if (sub === '/preview/fetch') {
-        if (!this.handlers.preview) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const props = decodeInternalProps<IPreviewInvocationProps>(request.headers.get(INTERNAL_PROPS_HEADER));
-        if (!props) throw new IdentityError('INVALID_REQUEST');
-        return await this.handlers.preview.fetch(props, innerRequest(request));
-      }
-      if (sub === '/personal/invoke') {
-        if (!this.handlers.personal) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const props = decodeInternalProps<IRootPersonalInvocationProps>(request.headers.get(INTERNAL_PROPS_HEADER));
-        if (!props) throw new IdentityError('INVALID_REQUEST');
-        return await this.handlers.personal.invoke(props, innerRequest(request));
-      }
-      if (sub === '/control/invoke') {
-        if (!this.handlers.control) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const props = decodeInternalProps<IRootPlatformInvocationProps>(request.headers.get(INTERNAL_PROPS_HEADER));
-        if (!props) throw new IdentityError('INVALID_REQUEST');
-        return await this.handlers.control.invoke(props, innerRequest(request));
-      }
-
+      const direct = await this.handleMediaAndFetchRoutes(sub, url, request);
+      if (direct !== null) return direct;
       if (request.method !== 'POST') return json(405, { error: { code: 'INVALID_REQUEST' } });
-
-      if (sub === '/content/bind') {
-        if (!this.handlers.content) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const input = await jsonObject(request, 65_536);
-        return json(200, { admission: await this.handlers.content.bindContent(input.target as IExecutionTarget) });
-      }
-      if (sub === '/content/command') {
-        if (!this.handlers.content) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const input = await jsonObject(request);
-        if (typeof input.projectId !== 'string' || typeof input.body !== 'string' || (input.originalPass !== null && typeof input.originalPass !== 'string')) {
-          throw new IdentityError('INVALID_REQUEST');
-        }
-        return json(200, await this.handlers.content.command(input.projectId, input.originalPass, input.body, input.source as IRootSourceAdmission | undefined));
-      }
-      if (sub === '/content/site-icon') {
-        if (!this.handlers.content) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const input = await jsonObject(request, 1024 * 1024);
-        if (typeof input.projectId !== 'string' || typeof input.body !== 'string' || (input.originalPass !== null && typeof input.originalPass !== 'string')) {
-          throw new IdentityError('INVALID_REQUEST');
-        }
-        return json(200, await this.handlers.content.siteIcon(input.projectId, input.originalPass, input.body, input.source as IRootSourceAdmission | undefined));
-      }
-      if (sub === '/project-memory/bind') {
-        if (!this.handlers.projectMemory) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const input = await jsonObject(request, 65_536);
-        return json(200, { admission: await this.handlers.projectMemory.bindProjectMemory(input.target as IExecutionTarget) });
-      }
-      if (sub === '/project-memory/command') {
-        if (!this.handlers.projectMemory) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const input = await jsonObject(request, 128 * 1024);
-        if (typeof input.projectId !== 'string' || typeof input.body !== 'string' || (input.originalPass !== null && typeof input.originalPass !== 'string')) {
-          throw new IdentityError('INVALID_REQUEST');
-        }
-        return json(200, await this.handlers.projectMemory.command(input.projectId, input.originalPass, input.body, input.source as IRootSourceAdmission | undefined));
-      }
-      if (sub === '/personal/admit') {
-        if (!this.handlers.personal) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const input = await jsonObject(request, 65_536);
-        return json(200, await this.handlers.personal.admit(input.target as IExecutionTarget));
-      }
-      if (sub === '/personal/check') {
-        if (!this.handlers.personal) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const input = await jsonObject(request, 65_536);
-        return json(200, await this.handlers.personal.check(input.bound as IRootSourceAdmission));
-      }
-      if (sub === '/control/admit') {
-        if (!this.handlers.control) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const input = await jsonObject(request, 65_536);
-        return json(200, await this.handlers.control.admit(input.target as IExecutionTarget));
-      }
-      if (sub === '/control/check') {
-        if (!this.handlers.control) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const input = await jsonObject(request, 65_536);
-        return json(200, await this.handlers.control.check(input.bound as IRootSourceAdmission));
-      }
-      if (sub === '/resource-read/bind') {
-        if (!this.handlers.resourceRead) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const input = await jsonObject(request, 65_536);
-        if (typeof input.projectId !== 'string' || typeof input.originalPass !== 'string') throw new IdentityError('INVALID_REQUEST');
-        return json(200, await this.handlers.resourceRead.bind(input.projectId, input.originalPass));
-      }
-      if (sub === '/preview/issue') {
-        if (!this.handlers.preview) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const input = await jsonObject(request, 65_536);
-        if (typeof input.projectId !== 'string' || typeof input.originalPass !== 'string' || typeof input.previewToken !== 'string' || typeof input.expiresAtMs !== 'number') {
-          throw new IdentityError('INVALID_REQUEST');
-        }
-        return json(200, await this.handlers.preview.issue(input.projectId, input.originalPass, input.previewToken, input.expiresAtMs));
-      }
-      if (sub === '/preview/open') {
-        if (!this.handlers.preview) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const input = await jsonObject(request, 65_536);
-        if (typeof input.projectId !== 'string' || typeof input.previewToken !== 'string') throw new IdentityError('INVALID_REQUEST');
-        return json(200, await this.handlers.preview.open(input.projectId, input.previewToken, input.grant as IPreviewResourceGrant));
-      }
-      return null;
+      const contentOrMemory = await this.handleContentAndMemoryRoutes(sub, request);
+      if (contentOrMemory !== null) return contentOrMemory;
+      return await this.handleControlAndPreviewRoutes(sub, request);
     } catch (error) {
+      // safe: internal HTTP exceptions are mapped to structured identity failure responses
       return identityFailureResponse(error);
     }
   }

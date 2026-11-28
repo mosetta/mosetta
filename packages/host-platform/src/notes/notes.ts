@@ -39,6 +39,7 @@ export async function readNotes(store: INotesStore): Promise<INotes> {
       ? { text: held.text, rev: Number(held.rev), at: typeof held.at === 'string' ? held.at : null, by: typeof held.by === 'string' ? held.by : null }
       : NONE;
   } catch {
+    // fallback: corrupt or unreadable notes JSON defaults to empty notes
     return NONE;
   }
 }
@@ -50,7 +51,10 @@ export type TNotesWrite
 const normalized = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').trim();
 
 /** the notes written over the revision `rev` — refused when somebody wrote them since */
-export async function writeNotes(store: INotesStore, text: string, by: string, rev: number, now: Date = new Date()): Promise<TNotesWrite> {
+export async function writeNotes(
+  ...args: [store: INotesStore, text: string, by: string, rev: number, now?: Date]
+): Promise<TNotesWrite> {
+  const [store, text, by, rev, now = new Date()] = args;
   const held = await readNotes(store);
   const next = normalized(text);
   if (next.length > NOTES_MAX) {

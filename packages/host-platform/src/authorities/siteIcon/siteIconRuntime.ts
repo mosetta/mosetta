@@ -14,13 +14,16 @@ export interface IRootSiteIconRuntime extends IRootResourceRuntimeConfig {
   readonly draw?: (brief: IRootSiteIconBrief, transport: typeof fetch) => Promise<string | null>;
 }
 
-async function siteIconPort(
-  projectId: string,
-  originalPass: string,
-  config: IRootSiteIconRuntime,
-  slot: 'content' | 'platform',
-  admission?: IRootSourceAdmission,
-): Promise<ISiteIconPort> {
+interface ISiteIconPortOptions {
+  readonly projectId: string;
+  readonly originalPass: string;
+  readonly config: IRootSiteIconRuntime;
+  readonly slot: 'content' | 'platform';
+  readonly admission?: IRootSourceAdmission;
+}
+
+async function siteIconPort(options: ISiteIconPortOptions): Promise<ISiteIconPort> {
+  const { projectId, originalPass, config, slot, admission } = options;
   const bound = admission ? JSON.parse(JSON.stringify(admission)) as IRootSourceAdmission : undefined;
   const sourcePolicy = bound ? async () => {
     if (bound.slot !== slot || !config.sourcePolicy) throw new IdentityError('FORBIDDEN');
@@ -36,7 +39,6 @@ async function siteIconPort(
       return { permission: 'content.edit', scopeId: 'common' };
     },
   });
-  // Ordinary icon changes never participate in a held creation bootstrap.
   if (state.source.project.ready !== true) throw new IdentityError('FORBIDDEN');
   const send = config.fetch ?? fetch.bind(globalThis);
   return new RootSiteIconExecutor({
@@ -51,17 +53,14 @@ async function siteIconPort(
 
 /** HTTP uses the actual selected bearer; native editor callbacks additionally require content Source33. */
 export function rootSiteIconController(projectId: string, config: IRootSiteIconRuntime, source?: IRootSourceAdmission): RootSiteIconController {
-  return new RootSiteIconController(projectId, (target, pass) => siteIconPort(target, pass, config, 'content', source));
+  return new RootSiteIconController(projectId, (target, pass) => siteIconPort({ projectId: target, originalPass: pass, config, slot: 'content', admission: source }));
 }
 
 /** The Root PlatformControl broker calls this with its own checked native admission and original pass. */
 export async function rootPlatformSiteIcon(
-  projectId: string,
-  originalPass: string,
-  ask: ISiteIconAsk,
-  config: IRootSiteIconRuntime,
-  source: IRootSourceAdmission,
+  ...args: [projectId: string, originalPass: string, ask: ISiteIconAsk, config: IRootSiteIconRuntime, source: IRootSourceAdmission]
 ): Promise<ISiteIconResult> {
+  const [projectId, originalPass, ask, config, source] = args;
   if (!source || source.slot !== 'platform') throw new IdentityError('FORBIDDEN');
-  return (await siteIconPort(projectId, originalPass, config, 'platform', source)).set(ask);
+  return (await siteIconPort({ projectId, originalPass, config, slot: 'platform', admission: source })).set(ask);
 }
