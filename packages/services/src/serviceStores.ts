@@ -1,0 +1,214 @@
+import type { IServiceConnection } from '@mosetta/host-platform/host';
+import type { IDatabaseRpc } from '@mosetta/server-action/server';
+import {
+  CONNECTION_SECRET_PREFIX,
+  DECLINED_SECRET_PREFIX,
+  ServiceProtocolCodec,
+} from './protocolCodec';
+import type { IHeldValues, IInstallation, IInstallations, IServiceConnections } from './protocolTypes';
+
+/** How long an isolate believes which services a site takes — every action call asks. */
+export const CONNECTION_NAMES_TTL_MS = 15_000;
+
+const namesKept = new Map<string, { at: number; names: Set<string> }>();
+
+const INSTALLATIONS_TABLE = `CREATE TABLE IF NOT EXISTS mosetta_installations (
+  id TEXT PRIMARY KEY,
+  key_hash TEXT NOT NULL,
+  consumer TEXT NOT NULL,
+  brand TEXT NOT NULL,
+  version TEXT NOT NULL,
+  grant_list TEXT NOT NULL,
+  person TEXT,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL
+)`;
+
+const INSTALLATION_COLUMNS = 'id, key_hash, consumer, brand, version, grant_list, person, status, created_at';
+const INSTALLATIONS_LISTED = 500;
+
+/** Configuration for `SealedServiceConnections`. */
+export interface ISealedServiceConnectionsOptions {
+  readonly values: IHeldValues;
+  readonly projectId: string;
+  readonly now?: () => number;
+  readonly cacheMs?: number;
+}
+
+function parseDeclinedBrand(raw: string | null): string[] {
+  try {
+    const brand = (JSON.parse(raw ?? 'null') as { brand?: unknown } | null)?.brand;
+    return typeof brand === 'string' ? [brand] : [];
+  } catch {
+    // fallback: corrupted declined-brand JSON entry is ignored so listing stays available
+    return [];
+  }
+}
+
+function parseJsonColumn(value: unknown): unknown {
+  try {
+    return typeof value === 'string' ? JSON.parse(value) : null;
+  } catch {
+    // fallback: malformed JSON column degrades to null so row decoding does not fail
+    return null;
+  }
+}
+
+function installationOfRow(columns: readonly string[], row: readonly unknown[]): IInstallation {
+  const at = (name: string): unknown => row[columns.indexOf(name)];
+  return {
+    id: String(at('id')),
+    keyHash: String(at('key_hash')),
+    consumer: String(at('consumer')),
+    brand: String(at('brand')),
+    version: String(at('version')),
+    grant: ServiceProtocolCodec.grantOf(parseJsonColumn(at('grant_list'))) ?? [],
+    person: ServiceProtocolCodec.personOf(parseJsonColumn(at('person'))),
+    status: String(at('status')),
+    createdAt: String(at('created_at')),
+  };
+}
+
+/**
+ * Consumer-side service connections stored as host-held sealed values
+ * (`SERVICE_<BRAND>` / `NO_SERVICE_<BRAND>`) with short-lived name caching.
+ */
+export class SealedServiceConnections implements IServiceConnections {
+  private readonly values: IHeldValues;
+
+  private readonly projectId: string;
+
+  private readonly now: () => number;
+
+  private readonly cacheMs: number;
+
+  constructor(options: ISealedServiceConnectionsOptions) {
+    this.values = options.values;
+    this.projectId = options.projectId;
+    this.now = options.now ?? (() => Date.now());
+    this.cacheMs = options.cacheMs ?? CONNECTION_NAMES_TTL_MS;
+  }
+
+  private async heldNames(): Promise<Set<string>> {
+    const kept = namesKept.get(this.projectId);
+    if (this.cacheMs > 0 && kept && this.now() - kept.at < this.cacheMs) {
+      return kept.names;
+    }
+    const all = await this.values.heldNames(this.projectId);
+    const found = new Set(
+      all.filter((name) => name.startsWith(CONNECTION_SECRET_PREFIX) || name.startsWith(DECLINED_SECRET_PREFIX)),
+    );
+    namesKept.set(this.projectId, { at: this.now(), names: found });
+    return found;
+  }
+
+  private async connectionNames(): Promise<Set<string>> {
+    const names = await this.heldNames();
+    return new Set([...names].filter((name) => name.startsWith(CONNECTION_SECRET_PREFIX)));
+  }
+
+  async get(brand: string): Promise<IServiceConnection | null> {
+    const name = ServiceProtocolCodec.brandSecretName(brand);
+    if (!(await this.connectionNames()).has(name)) return null;
+    const found = ServiceProtocolCodec.connectionOf(await this.values.held(this.projectId, name));
+    return found?.brand === brand ? found : null;
+  }
+
+  async list(): Promise<IServiceConnection[]> {
+    const names = await this.connectionNames();
+    const found = await Promise.all(
+      [...names].map((name) => this.values.held(this.projectId, name).then((raw) => ServiceProtocolCodec.connectionOf(raw))),
+    );
+    return found
+      .filter((entry): entry is IServiceConnection => entry !== null)
+      .sort((a, b) => a.brand.localeCompare(b.brand));
+  }
+
+  async put(connection: IServiceConnection): Promise<void> {
+    const secretName = ServiceProtocolCodec.brandSecretName(connection.brand);
+    await this.values.hold(this.projectId, secretName, JSON.stringify(connection), connection.by);
+    const declinedName = ServiceProtocolCodec.declinedSecretName(connection.brand);
+    if ((await this.heldNames()).has(declinedName)) {
+      await this.values.release(this.projectId, declinedName);
+    }
+    namesKept.delete(this.projectId);
+  }
+
+  async remove(brand: string): Promise<boolean> {
+    const removed = await this.values.release(this.projectId, ServiceProtocolCodec.brandSecretName(brand));
+    namesKept.delete(this.projectId);
+    return removed;
+  }
+
+  async decline(brand: string, by: string): Promise<void> {
+    await this.values.hold(this.projectId, ServiceProtocolCodec.declinedSecretName(brand), JSON.stringify({ brand, by }), by);
+    namesKept.delete(this.projectId);
+  }
+
+  async declined(): Promise<Set<string>> {
+    const names = [...await this.heldNames()].filter((name) => name.startsWith(DECLINED_SECRET_PREFIX));
+    const found = await Promise.all(names.map((name) => this.values.held(this.projectId, name)));
+    return new Set(found.flatMap(parseDeclinedBrand));
+  }
+}
+
+/**
+ * Publisher-side installation repository backed by `mosetta_installations` in the
+ * site's SQL database; stores only the SHA-256 hash of each connection key.
+ */
+export class SqlServiceInstallations implements IInstallations {
+  private ready: Promise<unknown> | null = null;
+
+  constructor(private readonly database: () => IDatabaseRpc) {}
+
+  private async openDb(): Promise<IDatabaseRpc> {
+    const stub = this.database();
+    this.ready ??= stub.query(INSTALLATIONS_TABLE, []).catch((error: unknown) => {
+      this.ready = null;
+      throw error;
+    });
+    await this.ready;
+    return stub;
+  }
+
+  async create(installation: IInstallation): Promise<void> {
+    const stub = await this.openDb();
+    await stub.query(
+      'INSERT INTO mosetta_installations (id, key_hash, consumer, brand, version, grant_list, person, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        installation.id,
+        installation.keyHash,
+        installation.consumer,
+        installation.brand,
+        installation.version,
+        JSON.stringify(installation.grant),
+        installation.person ? JSON.stringify(installation.person) : null,
+        installation.status,
+        installation.createdAt,
+      ],
+    );
+  }
+
+  async byId(id: string): Promise<IInstallation | null> {
+    const stub = await this.openDb();
+    const { columns, rows } = await stub.query(
+      `SELECT ${INSTALLATION_COLUMNS} FROM mosetta_installations WHERE id = ?`,
+      [id],
+    );
+    return rows[0] ? installationOfRow(columns, rows[0]) : null;
+  }
+
+  async list(): Promise<IInstallation[]> {
+    const stub = await this.openDb();
+    const { columns, rows } = await stub.query(
+      `SELECT ${INSTALLATION_COLUMNS} FROM mosetta_installations ORDER BY created_at DESC LIMIT ${INSTALLATIONS_LISTED}`,
+      [],
+    );
+    return rows.map((row) => installationOfRow(columns, row));
+  }
+
+  async setStatus(id: string, status: string): Promise<void> {
+    const stub = await this.openDb();
+    await stub.query('UPDATE mosetta_installations SET status = ? WHERE id = ?', [status, id]);
+  }
+}

@@ -300,14 +300,57 @@
       }
     },
     {
-      "files": ["packages/unit-tests/**/*.ts"],
+      "files": [
+        "packages/core/src/errors/**/*.ts",
+        "packages/scaffold/src/**/*.ts",
+        "packages/services/src/**/*.ts",
+        "packages/mcp/src/**/*.ts"
+      ],
+      "rules": {
+        "max-lines": ["error", { "max": 300, "skipBlankLines": false, "skipComments": false }],
+        "max-lines-per-function": ["error", { "max": 90, "skipBlankLines": true, "skipComments": true }],
+        "complexity": ["error", 15],
+        "max-params": ["error", 3],
+        "typescript/switch-exhaustiveness-check": "error",
+        "typescript/explicit-module-boundary-types": "error",
+        "mosetta/no-raw-error": "error",
+        "mosetta/app-error-subclass": "error",
+        "mosetta/no-silent-catch": "error",
+        "mosetta/type-naming": "error"
+      }
+    },
+    {
+      "files": [
+        "packages/services/src/protocol.ts",
+        "packages/services/src/serviceHost.ts",
+        "packages/services/src/serviceHostCall.ts",
+        "packages/services/src/serviceInvocation.ts",
+        "packages/services/src/serviceSecretsIo.ts",
+        "packages/services/src/serviceCompositionIo.ts"
+      ],
+      "rules": {
+        "max-params": "off"
+      }
+    },
+    {
+      "files": ["packages/core/src/errors/errors.ts"],
+      "rules": {
+        "mosetta/no-raw-error": "off"
+      }
+    },
+    {
+      "files": ["packages/unit-tests/**/*.ts", "packages/*/test/**/*.ts"],
       "rules": {
         "max-nested-callbacks": ["error", 4],
         "typescript/no-unsafe-assignment": "off",
         "typescript/no-unsafe-call": "off",
         "typescript/no-unsafe-member-access": "off",
         "typescript/no-unsafe-return": "off",
-        "typescript/no-explicit-any": "off"
+        "typescript/no-explicit-any": "off",
+        "mosetta/no-raw-error": "off",
+        "mosetta/app-error-subclass": "off",
+        "mosetta/no-silent-catch": "off",
+        "mosetta/type-naming": "off"
       }
     }
   ]

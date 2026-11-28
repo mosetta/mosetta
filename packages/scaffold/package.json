@@ -10,7 +10,9 @@
   "exports": {
     ".": "./src/scaffold.ts"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@mosetta/core": "workspace:*"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit"
   },

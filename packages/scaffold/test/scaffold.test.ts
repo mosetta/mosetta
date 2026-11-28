@@ -19,7 +19,7 @@ import {
   workbenchPageDocument,
   workbenchPageMeta,
   writeScaffoldFiles,
-} from '../../scaffold/src/scaffold';
+} from '../src/scaffold';
 
 const tempDirs: string[] = [];
 

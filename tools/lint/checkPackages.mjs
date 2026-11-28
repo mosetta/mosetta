@@ -40,6 +40,15 @@ function walk(dir) {
       } else if (pkg.exports && '.' in pkg.exports && typeof pkg.exports['.'] !== 'string') {
         errors.push(`${rel}: "exports['.']" must be a string`);
       }
+      const pkgDir = path.dirname(full);
+      const hasLocalTests = fs.existsSync(path.join(pkgDir, 'test'));
+      if (hasLocalTests && !pkg.private) {
+        if (!Array.isArray(pkg.files) || pkg.files.length === 0) {
+          errors.push(`${rel}: public package with a "test/" directory must declare an explicit "files" array`);
+        } else if (pkg.files.some((entry) => typeof entry === 'string' && /(^|\/)test(\/|$)|\.test\./.test(entry))) {
+          errors.push(`${rel}: "files" must not publish package test files (${JSON.stringify(pkg.files)})`);
+        }
+      }
       const isCloudflareAllowed = rel === 'packages/cloudflare/package.json'
         || rel === 'packages/unit-tests/package.json'
         || rel === 'packages/integration-tests/package.json';

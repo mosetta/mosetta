@@ -1,0 +1,284 @@
+{
+  "maxFileLines": 300,
+  "packages": {
+    "packages/auth-service": {
+      "rawErrors": 6,
+      "bareErrorSubclasses": 0,
+      "nonStandardTypes": 0
+    },
+    "packages/browser-forge": {
+      "rawErrors": 16,
+      "bareErrorSubclasses": 0,
+      "nonStandardTypes": 0
+    },
+    "packages/cloudflare": {
+      "rawErrors": 9,
+      "bareErrorSubclasses": 0,
+      "nonStandardTypes": 3
+    },
+    "packages/content": {
+      "rawErrors": 8,
+      "bareErrorSubclasses": 7,
+      "nonStandardTypes": 6
+    },
+    "packages/core": {
+      "rawErrors": 2,
+      "bareErrorSubclasses": 0,
+      "nonStandardTypes": 0
+    },
+    "packages/dev-runtime": {
+      "rawErrors": 38,
+      "bareErrorSubclasses": 3,
+      "nonStandardTypes": 0
+    },
+    "packages/di": {
+      "rawErrors": 1,
+      "bareErrorSubclasses": 0,
+      "nonStandardTypes": 2
+    },
+    "packages/editor": {
+      "rawErrors": 28,
+      "bareErrorSubclasses": 0,
+      "nonStandardTypes": 2
+    },
+    "packages/github": {
+      "rawErrors": 0,
+      "bareErrorSubclasses": 1,
+      "nonStandardTypes": 0
+    },
+    "packages/host-platform": {
+      "rawErrors": 19,
+      "bareErrorSubclasses": 8,
+      "nonStandardTypes": 1
+    },
+    "packages/i18n-kit": {
+      "rawErrors": 2,
+      "bareErrorSubclasses": 0,
+      "nonStandardTypes": 0
+    },
+    "packages/identity": {
+      "rawErrors": 7,
+      "bareErrorSubclasses": 1,
+      "nonStandardTypes": 0
+    },
+    "packages/media": {
+      "rawErrors": 1,
+      "bareErrorSubclasses": 0,
+      "nonStandardTypes": 0
+    },
+    "packages/models": {
+      "rawErrors": 9,
+      "bareErrorSubclasses": 0,
+      "nonStandardTypes": 0
+    },
+    "packages/react": {
+      "rawErrors": 7,
+      "bareErrorSubclasses": 1,
+      "nonStandardTypes": 0
+    },
+    "packages/router": {
+      "rawErrors": 1,
+      "bareErrorSubclasses": 0,
+      "nonStandardTypes": 1
+    },
+    "packages/runtime": {
+      "rawErrors": 3,
+      "bareErrorSubclasses": 0,
+      "nonStandardTypes": 0
+    },
+    "packages/scaffold": {
+      "rawErrors": 0,
+      "bareErrorSubclasses": 0,
+      "nonStandardTypes": 3
+    },
+    "packages/server": {
+      "rawErrors": 27,
+      "bareErrorSubclasses": 3,
+      "nonStandardTypes": 1
+    },
+    "packages/server-action": {
+      "rawErrors": 15,
+      "bareErrorSubclasses": 4,
+      "nonStandardTypes": 2
+    },
+    "packages/settings": {
+      "rawErrors": 0,
+      "bareErrorSubclasses": 0,
+      "nonStandardTypes": 1
+    },
+    "packages/sqlite-http": {
+      "rawErrors": 7,
+      "bareErrorSubclasses": 1,
+      "nonStandardTypes": 0
+    },
+    "packages/stores": {
+      "rawErrors": 3,
+      "bareErrorSubclasses": 2,
+      "nonStandardTypes": 3
+    },
+    "packages/telemetry": {
+      "rawErrors": 11,
+      "bareErrorSubclasses": 1,
+      "nonStandardTypes": 0
+    },
+    "packages/tenancy": {
+      "rawErrors": 2,
+      "bareErrorSubclasses": 1,
+      "nonStandardTypes": 2
+    },
+    "packages/ui": {
+      "rawErrors": 1,
+      "bareErrorSubclasses": 0,
+      "nonStandardTypes": 1
+    },
+    "packages/vps": {
+      "rawErrors": 29,
+      "bareErrorSubclasses": 0,
+      "nonStandardTypes": 0
+    },
+    "packages/web-scout": {
+      "rawErrors": 0,
+      "bareErrorSubclasses": 2,
+      "nonStandardTypes": 0
+    },
+    "packages/workerd": {
+      "rawErrors": 5,
+      "bareErrorSubclasses": 2,
+      "nonStandardTypes": 0
+    },
+    "apps/api": {
+      "rawErrors": 3,
+      "bareErrorSubclasses": 1,
+      "nonStandardTypes": 0
+    },
+    "apps/assistant": {
+      "rawErrors": 17,
+      "bareErrorSubclasses": 0,
+      "nonStandardTypes": 0
+    },
+    "apps/cabinet": {
+      "rawErrors": 4,
+      "bareErrorSubclasses": 0,
+      "nonStandardTypes": 0
+    }
+  },
+  "filesOverLimit": {
+    "packages/auth-service/src/browser/accountProgram.ts": 315,
+    "packages/auth-service/src/browser/browserSessionStore.ts": 725,
+    "packages/auth-service/src/http/accountHttp.ts": 414,
+    "packages/browser-forge/src/lockResolver.ts": 581,
+    "packages/browser-forge/src/nodeApiBrowser.ts": 409,
+    "packages/content/src/editing.ts": 1321,
+    "packages/content/src/model.ts": 337,
+    "packages/content/src/pageEdits.ts": 527,
+    "packages/content/src/repository.ts": 367,
+    "packages/content/src/units.ts": 420,
+    "packages/core/src/theme.ts": 358,
+    "packages/dev-runtime/src/devContent.ts": 1645,
+    "packages/dev-runtime/src/devMemory.ts": 391,
+    "packages/dev-runtime/src/devServer.ts": 2063,
+    "packages/dev-runtime/src/isolateLoader.ts": 1020,
+    "packages/dev-runtime/src/isolateWorkerSource.ts": 962,
+    "packages/dev-runtime/src/limits.ts": 328,
+    "packages/dev-runtime/src/nodeSqlStorage.ts": 430,
+    "packages/di/src/container.ts": 695,
+    "packages/editor/src/embedded/embeddedEditor.tsx": 360,
+    "packages/editor/tiles/canvas/canvas.component.tsx": 2140,
+    "packages/editor/tiles/canvas/settingsPopover.tsx": 317,
+    "packages/editor/tiles/content/apiView.tsx": 912,
+    "packages/editor/tiles/content/blockPage.tsx": 383,
+    "packages/editor/tiles/content/blockPicker.tsx": 508,
+    "packages/editor/tiles/content/content.server.ts": 422,
+    "packages/editor/tiles/content/contentBase.ts": 382,
+    "packages/editor/tiles/content/contentTools.ts": 846,
+    "packages/editor/tiles/content/distributions.tsx": 385,
+    "packages/editor/tiles/content/newTileModal.tsx": 536,
+    "packages/editor/tiles/content/nodeSettings.tsx": 1305,
+    "packages/editor/tiles/content/paletteServer.tsx": 818,
+    "packages/editor/tiles/content/refsEditing.ts": 413,
+    "packages/editor/tiles/memory/memory.server.ts": 346,
+    "packages/editor/tiles/memory/memoryLogic.ts": 382,
+    "packages/editor/tiles/pageModules/pageModules.component.tsx": 741,
+    "packages/editor/tiles/pageModules/servedPage.ts": 466,
+    "packages/editor/tiles/pagesPanel/pagesPanel.component.tsx": 1769,
+    "packages/editor/tiles/previewBridge/previewAgent.ts": 486,
+    "packages/editor/tiles/telemetryMetrics/telemetryMetrics.component.tsx": 302,
+    "packages/editor/tiles/telemetryPipeline/telemetryPipeline.component.tsx": 353,
+    "packages/editor/tiles/telemetryQueryBar/telemetryQueryBar.component.tsx": 617,
+    "packages/editor/tiles/treeView/treeView.component.tsx": 515,
+    "packages/editor/tiles/workbench/assistant.tsx": 832,
+    "packages/editor/tiles/workbench/assistantChat.ts": 470,
+    "packages/editor/tiles/workbench/assistantStageView.tsx": 346,
+    "packages/editor/tiles/workbench/browserForgeBridge.ts": 315,
+    "packages/editor/tiles/workbench/workbench.component.tsx": 816,
+    "packages/editor/tiles/workbench/workspace.ts": 777,
+    "packages/editor/tiles/workbenchEditor/workbenchEditor.component.tsx": 488,
+    "packages/editor/tiles/workbenchHome/resources.tsx": 355,
+    "packages/host-platform/src/authorities/content/contentExecutor.ts": 674,
+    "packages/host-platform/src/authorities/content/manifestSync.ts": 366,
+    "packages/host-platform/src/authorities/platform/platformCreation.ts": 482,
+    "packages/host-platform/src/authorities/projectMemory/projectMemory.ts": 380,
+    "packages/host-platform/src/authorities/resourceStore.ts": 528,
+    "packages/host-platform/src/host/host.ts": 619,
+    "packages/host-platform/src/host/hostTelemetry.ts": 321,
+    "packages/host-platform/src/orchestrators/platformRuntime.ts": 363,
+    "packages/host-platform/src/palettes/forgeProxy.ts": 386,
+    "packages/host-platform/src/platform/apiHost.ts": 745,
+    "packages/host-platform/src/platform/provisioning.ts": 488,
+    "packages/host-platform/src/wiring/apiWiring.ts": 774,
+    "packages/host-platform/src/wiring/hostWiring.ts": 325,
+    "packages/host-platform/src/wiring/platformWiring.ts": 1290,
+    "packages/i18n-kit/tiles/i18n/i18n.editor.tsx": 508,
+    "packages/media/src/mediaResources.ts": 416,
+    "packages/models/src/translate/translator.ts": 336,
+    "packages/react/src/serverAction.ts": 338,
+    "packages/runtime/src/bootstrap.ts": 459,
+    "packages/runtime/src/client/refs.ts": 320,
+    "packages/runtime/src/client/router.ts": 462,
+    "packages/s3-media/src/s3Client.ts": 350,
+    "packages/s3-media/src/s3MediaStorage.ts": 735,
+    "packages/server/src/FactoryGate.ts": 664,
+    "packages/server/src/PagesRepository.ts": 319,
+    "packages/server/src/devContent.ts": 426,
+    "packages/server/src/factory/lineRunner.ts": 509,
+    "packages/server/src/factory/shared.ts": 390,
+    "packages/server/src/factory/siteKnowledge.ts": 349,
+    "packages/server/src/siteComposition.ts": 313,
+    "packages/server/src/ssr/ssr.ts": 868,
+    "packages/server-action/src/core/core.ts": 674,
+    "packages/server-action/src/mcp/mcp.ts": 403,
+    "packages/server-action/src/server/server.ts": 796,
+    "packages/settings/src/check.ts": 356,
+    "packages/sqlite-http/src/hrana.ts": 694,
+    "packages/sqlite-http/src/nodeSqlite.ts": 352,
+    "packages/telemetry/src/clickhouse.ts": 648,
+    "packages/telemetry/src/ingest.ts": 611,
+    "packages/telemetry/src/memory.ts": 314,
+    "packages/telemetry/src/query.ts": 1548,
+    "packages/telemetry/src/schema.ts": 569,
+    "packages/tenancy/src/memory.ts": 388,
+    "packages/tenancy/src/migrations.ts": 1943,
+    "packages/tenancy/src/resources/sqlContentManifest.ts": 1941,
+    "packages/tenancy/src/sql.ts": 476,
+    "packages/ui/src/dictation.ts": 380,
+    "packages/ui-kit-react/tiles/dock/dock.component.tsx": 906,
+    "packages/vps/src/devIdp.ts": 422,
+    "packages/vps/src/edgeRuntimeLoader.ts": 1348,
+    "packages/vps/src/vpsMainWorker.ts": 1577,
+    "packages/web-scout/src/screenshots/screenshots.ts": 309,
+    "packages/workerd/src/devContentCommands.ts": 930,
+    "packages/workerd/src/devWorker.ts": 654,
+    "apps/api/tiles/code/drafts.ts": 312,
+    "apps/assistant/tiles/assistant/assistant.server.ts": 455,
+    "apps/assistant/tiles/assistant/assistantRun.ts": 937,
+    "apps/assistant/tiles/assistant/assistantTools.ts": 368,
+    "apps/cabinet/tiles/projects/cabinet.tsx": 315,
+    "apps/cabinet/tiles/projects/projects.component.tsx": 306,
+    "apps/cabinet/tiles/start/interview.ts": 411,
+    "apps/cabinet/tiles/start/start.component.tsx": 859,
+    "apps/landing/tiles/landingCommon.ts": 599,
+    "apps/landing/tiles/opening/openingCanvas.tsx": 307,
+    "apps/landing/tiles/timeline/timelineStage.tsx": 661,
+    "apps/landing/tiles/workshop/storyCatalog.ts": 670
+  }
+}

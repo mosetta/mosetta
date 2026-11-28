@@ -1,13 +1,17 @@
+import { AppError } from '@mosetta/core';
 import { describe, expect, it } from 'vitest';
 import {
   CODE_GRANT,
+  ExternalServiceUnavailableError,
   MEDIA_GRANT,
   PREVIEWS_GRANT,
+  ServiceError,
+  ServiceProtocolError,
   actionOfPath,
   grantAllows,
   grantOf,
   grantedListing,
-} from '../../services/src/protocolEntry';
+} from '../src/protocolEntry';
 
 describe('@mosetta/services portable package (zero Cloudflare)', () => {
   it('parses server-action paths, validates grants, and filters listings without Cloudflare runtime', async () => {
@@ -40,5 +44,30 @@ describe('@mosetta/services portable package (zero Cloudflare)', () => {
     expect(await filtered.json()).toEqual({
       modules: [{ module: '_ns_mosetta-editor_t_server_n_content_v_0_0_1' }],
     });
+  });
+
+  it('exports AppError-derived ServiceError hierarchy with stable cross-version tags', () => {
+    const unavailable = new ExternalServiceUnavailableError();
+    expect(unavailable).toBeInstanceOf(AppError);
+    expect(unavailable).toBeInstanceOf(ServiceError);
+    expect(unavailable.appErrorType).toBe('PRIVATE_SERVICE_UNAVAILABLE');
+    expect(unavailable.status).toBe(501);
+    expect(unavailable.exposure).toBe('public');
+    expect(unavailable.message).toBe('Human service calls require a trusted same-installation publisher.');
+    expect(AppError.isAppError(unavailable, 'PRIVATE_SERVICE_UNAVAILABLE')).toBe(true);
+
+    const protocolErr = new ServiceProtocolError({
+      appErrorType: 'SERVICE_MANAGEMENT_UNAVAILABLE',
+      message: 'adapter missing',
+      status: 501,
+    });
+    expect(protocolErr).toBeInstanceOf(ServiceError);
+    expect(protocolErr.exposure).toBe('internal');
+    expect(AppError.isAppError(protocolErr, 'SERVICE_MANAGEMENT_UNAVAILABLE')).toBe(true);
+
+    const defaultErr = new ServiceProtocolError({ message: 'generic failure' });
+    expect(defaultErr.appErrorType).toBe('SERVICE_PROTOCOL_ERROR');
+    expect(defaultErr.status).toBe(500);
+    expect(defaultErr.exposure).toBe('internal');
   });
 });

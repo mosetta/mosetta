@@ -7,5 +7,18 @@ export default {
   test: {
     ...base.test,
     maxWorkers: Math.min(6, availableParallelism()),
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'json-summary'],
+      reportsDirectory: 'coverage',
+      include: ['packages/*/src/**/*.{ts,tsx}'],
+      exclude: [
+        '**/*.d.ts',
+        '**/test/**',
+        '**/dist/**',
+        'packages/integration-tests/**',
+        'packages/unit-tests/**',
+      ],
+    },
   },
 };

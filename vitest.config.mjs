@@ -13,7 +13,7 @@ export default defineConfig({
     maxWorkers: workers,
     minWorkers: 1,
     projects: [
-      'packages/unit-tests/vitest.config.ts',
+      'vitest.unit.project.ts',
       'packages/integration-tests/vitest.config.mjs',
       'packages/integration-tests/vitest.exclusive.config.mjs',
     ],

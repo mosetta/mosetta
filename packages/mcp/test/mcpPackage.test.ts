@@ -1,13 +1,25 @@
 import { describe, expect, it } from 'vitest';
+import { AppError } from '@mosetta/core';
+import { PageEditError } from '@mosetta/content/pageEdits';
 import {
   MCP_PATH,
+  McpCodeToolset,
+  McpContentToolset,
+  McpMemoryToolset,
+  McpNotesToolset,
+  McpProtocolError,
+  McpProtocolServer,
+  McpSiteCaller,
+  McpTextEditor,
+  McpToolError,
+  McpToolPictures,
   SERVER_INSTRUCTIONS,
   applyTextEdits,
   contentTools,
   editedNotes,
   numbered,
   serveMcp,
-} from '../../mcp/src/mcp';
+} from '../src/mcp';
 
 describe('@mosetta/mcp standalone package (no Cloudflare)', () => {
   it('serves JSON-RPC initialize, tools/list, and tools/call over plain HTTP', async () => {
@@ -45,6 +57,28 @@ describe('@mosetta/mcp standalone package (no Cloudflare)', () => {
     expect(numbered('a\nb\nc', 2, 2).text).toBe('2\tb\n3\tc');
     expect(applyTextEdits({ 'a.ts': 'const x = 1;' }, [{ path: 'a.ts', old: '1', new: '2' }])).toEqual({ 'a.ts': 'const x = 2;' });
     expect(editedNotes({ text: 'Hello world', rev: 1, at: null, by: null }, { edits: [{ old: 'world', new: 'mosetta' }], append: '- line 2' })).toBe('Hello mosetta\n- line 2');
+  });
+
+  it('exports OOP classes and preserves McpToolError / McpProtocolError hierarchies', () => {
+    expect(McpProtocolServer).toBeTypeOf('function');
+    expect(McpToolPictures).toBeTypeOf('function');
+    expect(McpSiteCaller).toBeTypeOf('function');
+    expect(McpContentToolset).toBeTypeOf('function');
+    expect(McpCodeToolset).toBeTypeOf('function');
+    expect(McpTextEditor).toBeTypeOf('function');
+    expect(McpMemoryToolset).toBeTypeOf('function');
+    expect(McpNotesToolset).toBeTypeOf('function');
+
+    const toolError = new McpToolError('invalid input', ['field']);
+    expect(toolError).toBeInstanceOf(McpToolError);
+    expect(toolError).toBeInstanceOf(PageEditError);
+
+    const protocolError = McpProtocolError.catalogUnavailable(503);
+    expect(protocolError).toBeInstanceOf(McpProtocolError);
+    expect(protocolError).toBeInstanceOf(AppError);
+    expect(AppError.isAppError(protocolError, 'MCP_CATALOG_UNAVAILABLE')).toBe(true);
+    expect(protocolError.status).toBe(502);
+    expect(protocolError.retryable).toBe(true);
   });
 
   it('reuses cached components in pageRootOf and skips extra loadPageDraft when createPage returns doc', async () => {

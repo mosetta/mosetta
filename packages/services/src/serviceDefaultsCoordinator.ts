@@ -1,0 +1,184 @@
+import { Errors } from '@mosetta/core';
+import type { IDefaultService } from '@mosetta/host-platform/host';
+import { ServiceProtocolError } from './errors';
+import { ServiceProtocolCodec } from './protocolCodec';
+import { LISTING_PATH } from './protocolTypes';
+import type {
+  IServiceMutationSession,
+  IServiceOffer,
+  IServicesHost,
+  TServiceSessionIdentity,
+} from './protocolTypes';
+import { ServiceConnectionClient } from './serviceConnectionClient';
+
+/** How long a default service that could not be connected is left alone before retry. */
+const DEFAULT_RETRY_MS = 5 * 60_000;
+const defaultsTried = new Map<string, number>();
+
+/** Deduplicate concurrent default-service connects for the same site and brand inside one isolate. */
+const defaultsInFlight = new Map<string, Promise<void>>();
+
+/** How long an isolate caches a publisher's offered services list. */
+const OFFER_TTL_MS = 5 * 60_000;
+const offersKept = new Map<string, { at: number; offer: IServiceOffer | null }>();
+
+/** Input options for `ServiceDefaultsCoordinator.connectDefaults`. */
+export interface IConnectDefaultsOptions {
+  readonly url: URL;
+  readonly session: TServiceSessionIdentity;
+  readonly defaults: readonly IDefaultService[];
+  readonly now?: number;
+}
+
+interface IDefaultConnectContext {
+  readonly url: URL;
+  readonly session: TServiceSessionIdentity;
+  readonly now: number;
+}
+
+/**
+ * Coordinates automatic connection and version upgrades of host-configured
+ * default services, deduplicating concurrent installs and backing off failures.
+ */
+export class ServiceDefaultsCoordinator {
+  constructor(private readonly host: IServicesHost) {}
+
+  async connectDefaults(options: IConnectDefaultsOptions): Promise<void> {
+    if (!this.host.connections || !this.host.secret) return;
+    const now = options.now ?? Date.now();
+    for (const wanted of options.defaults) {
+      if (wanted.publisher === options.url.origin) continue;
+      const cacheKey = `${options.url.host}|${wanted.brand}`;
+      const running = defaultsInFlight.get(cacheKey);
+      if (running) {
+        await running;
+        continue;
+      }
+      if ((defaultsTried.get(cacheKey) ?? 0) > now) continue;
+      const work = this.connectSingleDefault(wanted, {
+        url: options.url,
+        session: options.session,
+        now,
+      });
+      defaultsInFlight.set(cacheKey, work);
+      try {
+        await work;
+      } finally {
+        if (defaultsInFlight.get(cacheKey) === work) defaultsInFlight.delete(cacheKey);
+      }
+    }
+  }
+
+  private async offeredNow(wanted: IDefaultService, now: number): Promise<IServiceOffer | null> {
+    const key = `${wanted.publisher}|${wanted.brand}`;
+    const kept = offersKept.get(key);
+    if (kept && now - kept.at < OFFER_TTL_MS) return kept.offer;
+    let offer: IServiceOffer | null = null;
+    try {
+      const res = await this.host.fetch(`${wanted.publisher}${LISTING_PATH}`, { headers: { accept: 'application/json' } });
+      if (res.ok) {
+        const listed = await res.json() as { services?: unknown };
+        offer = ServiceProtocolCodec.offersIn(listed).find((entry) => entry.brand === wanted.brand) ?? null;
+      } else {
+        await res.body?.cancel();
+      }
+    } catch (caught) {
+      // fallback: transient publisher listing failure caches null offer and retries after OFFER_TTL_MS
+      console.warn(`services: ${wanted.publisher} did not say what it offers`, Errors.toError(caught));
+    }
+    offersKept.set(key, { at: now, offer });
+    return offer;
+  }
+
+  private async applyDefaultOffer(
+    wanted: IDefaultService,
+    offer: IServiceOffer,
+    context: IDefaultConnectContext & { readonly upgraded: boolean; readonly started: number },
+  ): Promise<void> {
+    const cacheKey = `${context.url.host}|${wanted.brand}`;
+    defaultsTried.set(cacheKey, context.now + DEFAULT_RETRY_MS);
+    let mutation: IServiceMutationSession | null = await this.host.management?.defaults(wanted) ?? null;
+    if (!mutation) {
+      throw new ServiceProtocolError({
+        appErrorType: 'SERVICE_MANAGEMENT_UNAVAILABLE',
+        message: 'A private service management adapter is required',
+        status: 501,
+      });
+    }
+    try {
+      const made = await new ServiceConnectionClient(mutation.host).connectService(
+        { publisher: wanted.publisher, brand: offer.brand, version: offer.version, grant: offer.grant },
+        { url: context.url, session: context.session },
+      );
+      if (made.ok) {
+        await mutation.finish();
+        mutation = null;
+        defaultsTried.delete(cacheKey);
+        console.info(JSON.stringify({
+          tag: 'mosetta:telemetry',
+          event: 'services.defaults.connected',
+          host: context.url.host,
+          brand: wanted.brand,
+          version: offer.version,
+          upgraded: context.upgraded,
+          durationMs: Date.now() - context.started,
+        }));
+        return;
+      }
+      const reason = (await made.text()).slice(0, 300);
+      await mutation.finish().catch(() => undefined);
+      mutation = null;
+      console.warn(JSON.stringify({
+        tag: 'mosetta:telemetry',
+        event: 'services.defaults.refused',
+        host: context.url.host,
+        brand: wanted.brand,
+        status: made.status,
+        durationMs: Date.now() - context.started,
+        reason,
+      }));
+    } catch (caught) {
+      if (mutation) {
+        await mutation.finish().catch(() => undefined);
+      }
+      throw caught;
+    }
+  }
+
+  private async connectSingleDefault(wanted: IDefaultService, context: IDefaultConnectContext): Promise<void> {
+    const started = Date.now();
+    try {
+      if ((await this.host.connections!.declined()).has(wanted.brand)) return;
+      const held = await this.host.connections!.get(wanted.brand);
+      const offer = await this.offeredNow(wanted, context.now);
+      if (!offer) {
+        if (!held) {
+          console.warn(JSON.stringify({
+            tag: 'mosetta:telemetry',
+            event: 'services.defaults.no_offer',
+            host: context.url.host,
+            brand: wanted.brand,
+            publisher: wanted.publisher,
+            durationMs: Date.now() - started,
+          }));
+        }
+        return;
+      }
+      if (held && (held.publisher !== wanted.publisher || !ServiceProtocolCodec.olderThan(held.version, offer.version))) {
+        return;
+      }
+      await this.applyDefaultOffer(wanted, offer, { ...context, upgraded: Boolean(held), started });
+    } catch (caught) {
+      const error = Errors.toError(caught);
+      const message = `${error.name}: ${error.message}`;
+      console.warn(JSON.stringify({
+        tag: 'mosetta:telemetry',
+        event: 'services.defaults.error',
+        host: context.url.host,
+        brand: wanted.brand,
+        durationMs: Date.now() - started,
+        error: message.slice(0, 300),
+      }));
+    }
+  }
+}

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { CI_PROVIDERS, buildCiTokenUrl, generatePaletteId, scaffoldCi, scaffoldProject } from '../../scaffold/src/scaffold';
+import {
+  buildCiTokenUrl,
+  CI_PROVIDERS,
+  generatePaletteId,
+  scaffoldCi,
+  scaffoldProject,
+} from '../src/scaffold';
 
 describe('@mosetta/scaffold CI templates and palette GUIDs', () => {
   it('generates a fresh pal_<hex> id in mosetta.json for each scaffolded project', () => {
