@@ -7,11 +7,11 @@ import { useHostCapability } from '../workbench/projectInfo';
 import { useSelectedScope } from '../workbench/selectedScope';
 import { basePathOf } from '../workbench/workbenchAddress';
 import {
+  defaultFromForQuery,
   readTelemetryError,
   telemetryPageHref,
   TTelemetryWindow,
   useTelemetryQueryState,
-  windowFromIso,
 } from '../../src/telemetry/telemetryState';
 import '../content/workbenchScale.css';
 import '../../src/telemetry/telemetryShared.css';
@@ -81,7 +81,7 @@ function TelemetryPipeline() {
   const route = useRoute();
   const router = useDiOptional(ROUTER_TOKEN);
   const scopeId = useSelectedScope();
-  const { q, windowKey, rev } = useTelemetryQueryState({ query: settings.query, window: settings.window });
+  const { q, rev } = useTelemetryQueryState({ query: settings.query, window: settings.window });
 
   const [pipeline, setPipeline] = useState<IPipelineResult>(EMPTY_PIPELINE);
   const [loading, setLoading] = useState(false);
@@ -91,7 +91,7 @@ function TelemetryPipeline() {
     if (!endpoint) return undefined;
     const ctrl = new AbortController();
     const params = new URLSearchParams();
-    const from = windowFromIso(windowKey);
+    const from = defaultFromForQuery(q);
     if (from) params.set('from', from);
     if (q.trim()) params.set('q', q.trim());
 
@@ -111,7 +111,7 @@ function TelemetryPipeline() {
       });
 
     return () => ctrl.abort();
-  }, [endpoint, q, windowKey, rev]);
+  }, [endpoint, q, rev]);
 
   const { positioned, routedEdges, width, height, cardW, gapX, padX } = useMemo(() => {
     const colCount = COLUMN_TITLES.length;
@@ -243,7 +243,7 @@ function TelemetryPipeline() {
     const pathname = route?.path ?? (typeof window !== 'undefined' ? window.location.pathname : '/workbench/telemetry');
     const base = basePathOf(route?.pattern ?? null, pathname);
     const nextQ = appendQueryFilter(q, 'event', eventName);
-    const href = telemetryPageHref(base, 'events', { q: nextQ, windowKey }, scopeId);
+    const href = telemetryPageHref(base, 'events', { q: nextQ }, scopeId);
     if (router?.active) void router.navigate(href);
     else if (typeof window !== 'undefined') window.location.assign(href);
   };

@@ -3,10 +3,10 @@ import type { IPipelineResult } from '@mosetta/telemetry';
 import { useEffect, useState } from 'react';
 import { useHostCapability } from '../workbench/projectInfo';
 import {
+  defaultFromForQuery,
   readTelemetryError,
   TTelemetryWindow,
   useTelemetryQueryState,
-  windowFromIso,
 } from '../../src/telemetry/telemetryState';
 import '../content/workbenchScale.css';
 import '../../src/telemetry/telemetryShared.css';
@@ -21,7 +21,7 @@ const EMPTY_KPI = { rootTraces: 0, rootVisitors: 0, totalEvents: 0, totalErrors:
 function TelemetryKpis() {
   const settings = useSettings<ITelemetryKpisSettings>();
   const endpoint = useHostCapability('telemetry');
-  const { q, windowKey, rev } = useTelemetryQueryState({ query: settings.query, window: settings.window });
+  const { q, rev } = useTelemetryQueryState({ query: settings.query, window: settings.window });
   const [counts, setCounts] = useState(EMPTY_KPI);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,7 +29,7 @@ function TelemetryKpis() {
     if (!endpoint) return undefined;
     const ctrl = new AbortController();
     const params = new URLSearchParams();
-    const from = windowFromIso(windowKey);
+    const from = defaultFromForQuery(q);
     if (from) params.set('from', from);
     if (q.trim()) params.set('q', q.trim());
 
@@ -51,7 +51,7 @@ function TelemetryKpis() {
       });
 
     return () => ctrl.abort();
-  }, [endpoint, q, windowKey, rev]);
+  }, [endpoint, q, rev]);
 
   if (!endpoint) return null;
 

@@ -11,11 +11,9 @@ export const telemetryQueryRunEvent = defineTelemetryEvent({
       required: true,
       description: 'Active telemetry workbench view.',
     },
-    window: {
-      type: 'enum',
-      values: ['15m', '1h', '24h', '7d', 'all'] as const,
-      required: true,
-      description: 'Selected time window.',
+    timeRange: {
+      type: 'string',
+      description: 'Effective time range parsed from the query (e.g. 30m, 1h, 24h, 7d, 30d, all, custom).',
     },
     hasPipe: {
       type: 'boolean',

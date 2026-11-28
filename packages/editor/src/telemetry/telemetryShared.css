@@ -203,6 +203,33 @@
   border-color: #cbd5e1;
 }
 
+.tel-chip--time {
+  background: #ecfeff;
+  color: #0e7490;
+  border-color: #cffafe;
+}
+
+.tel-chip--time:hover {
+  background: #cffafe;
+  border-color: #a5f3fc;
+}
+
+.tel-chip--time-active {
+  background: #0e7490;
+  color: #fff;
+  border-color: #0e7490;
+}
+
+.tel-chip--time-active:hover {
+  background: #155e75;
+  border-color: #155e75;
+}
+
+.tel-bar__sep {
+  color: var(--wb-border, #cbd5e1);
+  padding: 0 2px;
+}
+
 .tel-kpis {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));

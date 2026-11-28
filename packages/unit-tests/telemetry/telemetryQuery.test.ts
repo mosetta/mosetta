@@ -5,7 +5,10 @@ import {
   compileAggregateToClickHouse,
   compileFilterToClickHouse,
   extractFilterPart,
+  extractQueryTimeRange,
   parseTelemetryQuery,
+  resolveQueryTimeBounds,
+  setQueryTimeRange,
 } from '@mosetta/telemetry/query';
 import { MemoryTelemetryStore } from '@mosetta/telemetry/memory';
 import { ClickHouseTelemetryStore } from '@mosetta/telemetry/clickhouse';
@@ -124,6 +127,52 @@ describe('@mosetta/telemetry/query parser & evaluator', () => {
     expect(extractFilterPart('level=error route=/a/* | count by tile')).toBe('level=error route=/a/*');
     expect(appendQueryFilter('level=error | count by tile', 'route', '/product/:id')).toBe('level=error route=/product/:id | count by tile');
     expect(appendQueryFilter('level=error', 'msg', 'like failed')).toBe('level=error msg="like failed"');
+  });
+
+  it('supports time inside query: last=30m|1h|24h|30d|all and ts>= / ts< absolute and relative bounds', async () => {
+    const store = await seedShopStore();
+
+    // Absolute ts bounds against historical fixture events
+    const tsRange = await store.query({
+      projectId: 'shop',
+      q: 'ts>=2026-11-27T20:04:00Z ts<2026-11-27T20:05:00Z',
+    });
+    expect(tsRange.total).toBe(2);
+    expect(tsRange.events.every((e) => e.route === '/product/:id')).toBe(true);
+
+    // last=all overrides any external default `from`
+    const allRes = await store.query({
+      projectId: 'shop',
+      from: '2099-01-01T00:00:00.000Z',
+      q: 'last=all level=error',
+    });
+    expect(allRes.total).toBe(2);
+
+    // Relative last=30m and ts>=-1h resolve cleanly and compile to parameterized ClickHouse ts bounds
+    const fixedNow = Date.UTC(2026, 10, 27, 20, 10, 0);
+    const parsedRel = parseTelemetryQuery('last=30m ts>=-1h level=error | count by route', { nowMs: fixedNow });
+    expect(parsedRel.ok).toBe(true);
+    if (parsedRel.ok) {
+      expect(parsedRel.query.timeRange).toEqual({ kind: 'relative', durationMs: 30 * 60_000, label: '30m' });
+      expect(parsedRel.query.hasTsFilter).toBe(true);
+      const bounds = resolveQueryTimeBounds(parsedRel.query, { nowMs: fixedNow });
+      expect(bounds.from).toBe('2026-11-27T19:40:00.000Z');
+      const compiled = compileFilterToClickHouse(parsedRel.query.filter, 'tq');
+      expect(compiled.sql).toContain('ts >= parseDateTime64BestEffort({tq_0:String}, 3, \'UTC\')');
+      expect(compiled.params.tq_0).toBe('2026-11-27T19:10:00.000Z');
+    }
+
+    // Invalid last= or ts values produce helpful errors
+    expect(parseTelemetryQuery('last=bogus').ok).toBe(false);
+    expect(parseTelemetryQuery('last>1h').ok).toBe(false);
+    expect(parseTelemetryQuery('ts>=not-a-date').ok).toBe(false);
+
+    // Helpers setQueryTimeRange / extractQueryTimeRange preserve filters and pipes
+    expect(setQueryTimeRange('level=error | count by route', '24h')).toBe('last=24h level=error | count by route');
+    expect(setQueryTimeRange('last=1h level=error | count by route', '30d')).toBe('last=30d level=error | count by route');
+    expect(extractQueryTimeRange('last=30m level=error')).toBe('30m');
+    expect(extractQueryTimeRange('ts>=2026-11-28 level=error')).toBe('custom');
+    expect(extractQueryTimeRange('level=error')).toBeNull();
   });
 
   it('compiles wildcards, exact Bloom-friendly attrs, and aggregations into 100% parameterized ClickHouse SQL', async () => {

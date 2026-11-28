@@ -4,10 +4,10 @@ import { appendQueryFilter } from '@mosetta/telemetry/query';
 import { useEffect, useRef, useState } from 'react';
 import { useHostCapability } from '../workbench/projectInfo';
 import {
+  defaultFromForQuery,
   readTelemetryError,
   TTelemetryWindow,
   useTelemetryQueryState,
-  windowFromIso,
   writeTelemetryUrlState,
 } from '../../src/telemetry/telemetryState';
 import '../content/workbenchScale.css';
@@ -29,7 +29,7 @@ function shortTime(iso: string): string {
 function TelemetryEvents() {
   const settings = useSettings<ITelemetryEventsSettings>();
   const endpoint = useHostCapability('telemetry');
-  const { q, windowKey, rev, isFixed } = useTelemetryQueryState({ query: settings.query, window: settings.window });
+  const { q, rev, isFixed } = useTelemetryQueryState({ query: settings.query, window: settings.window });
   const limit = settings.limit && settings.limit > 0 ? Math.min(500, settings.limit) : 150;
 
   const [result, setResult] = useState<ITelemetryQueryResult>({ events: [], total: 0, hasMore: false });
@@ -43,7 +43,7 @@ function TelemetryEvents() {
     if (!endpoint) return undefined;
     const ctrl = new AbortController();
     const params = new URLSearchParams();
-    const from = windowFromIso(windowKey);
+    const from = defaultFromForQuery(q);
     if (from) params.set('from', from);
     if (q.trim()) params.set('q', q.trim());
     params.set('limit', String(limit));
@@ -65,7 +65,7 @@ function TelemetryEvents() {
       });
 
     return () => ctrl.abort();
-  }, [endpoint, q, windowKey, rev, limit]);
+  }, [endpoint, q, rev, limit]);
 
   useEffect(() => {
     if (!live || !endpoint || typeof EventSource === 'undefined') {

@@ -4,6 +4,7 @@ import {
   evaluateFilter,
   extractFilterPart,
   parseTelemetryQuery,
+  resolveQueryTimeBounds,
 } from './query';
 import type {
   IAggregateQuery,
@@ -223,18 +224,20 @@ export class MemoryTelemetryStore implements ITelemetryStore {
     const limit = Math.max(1, Math.min(500, q.limit ?? 100));
     const offset = Math.max(0, q.offset ?? 0);
     const searchLower = q.search?.trim().toLowerCase() ?? '';
-    let filterAst = null;
+    let parsedQuery = null;
     if (q.q && q.q.trim()) {
       const parsed = parseTelemetryQuery(extractFilterPart(q.q));
       if (!parsed.ok) return Promise.reject(new TelemetryQueryError(parsed.error, parsed.offset));
-      filterAst = parsed.query.filter;
+      parsedQuery = parsed.query;
     }
+    const filterAst = parsedQuery?.filter ?? null;
+    const timeBounds = resolveQueryTimeBounds(parsedQuery, { from: q.from, to: q.to });
 
     const matched: ITelemetryEvent[] = [];
     for (let i = this.events.length - 1; i >= 0; i--) {
       const ev = this.events[i];
       if (q.projectId && ev.projectId !== q.projectId) continue;
-      if (!matchesTimeWindow(ev.ts, q.from, q.to)) continue;
+      if (!matchesTimeWindow(ev.ts, timeBounds.from, timeBounds.to)) continue;
       if (filterAst && !evaluateFilter(filterAst, ev)) continue;
       if (q.traceId && ev.traceId !== q.traceId) continue;
       if (q.route && ev.route !== q.route) continue;
@@ -261,16 +264,18 @@ export class MemoryTelemetryStore implements ITelemetryStore {
   }
 
   pipeline(q: IPipelineQuery): Promise<IPipelineResult> {
-    let filterAst = null;
+    let parsedQuery = null;
     if (q.q && q.q.trim()) {
       const parsed = parseTelemetryQuery(extractFilterPart(q.q));
       if (!parsed.ok) return Promise.reject(new TelemetryQueryError(parsed.error, parsed.offset));
-      filterAst = parsed.query.filter;
+      parsedQuery = parsed.query;
     }
+    const filterAst = parsedQuery?.filter ?? null;
+    const timeBounds = resolveQueryTimeBounds(parsedQuery, { from: q.from, to: q.to });
     const filtered: ITelemetryEvent[] = [];
     for (const ev of this.events) {
       if (q.projectId && ev.projectId !== q.projectId) continue;
-      if (!matchesTimeWindow(ev.ts, q.from, q.to)) continue;
+      if (!matchesTimeWindow(ev.ts, timeBounds.from, timeBounds.to)) continue;
       if (filterAst && !evaluateFilter(filterAst, ev)) continue;
       if (q.route && ev.route !== q.route) continue;
       if (!matchesAttrFilters(ev, q.attrFilters)) continue;
@@ -282,10 +287,11 @@ export class MemoryTelemetryStore implements ITelemetryStore {
   aggregate(q: IAggregateQuery): Promise<IAggregateResult> {
     const parsed = parseTelemetryQuery(q.q);
     if (!parsed.ok) return Promise.reject(new TelemetryQueryError(parsed.error, parsed.offset));
+    const timeBounds = resolveQueryTimeBounds(parsed.query, { from: q.from, to: q.to });
     const scoped: ITelemetryEvent[] = [];
     for (const ev of this.events) {
       if (q.projectId && ev.projectId !== q.projectId) continue;
-      if (!matchesTimeWindow(ev.ts, q.from, q.to)) continue;
+      if (!matchesTimeWindow(ev.ts, timeBounds.from, timeBounds.to)) continue;
       scoped.push(ev);
     }
     return Promise.resolve(aggregateEvents(scoped, parsed.query));

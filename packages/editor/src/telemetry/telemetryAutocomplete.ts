@@ -8,6 +8,8 @@ export interface ITelemetrySuggestion {
 }
 
 const SYSTEM_FIELDS: ReadonlyArray<{ readonly key: string; readonly suffix: string; readonly hint: string; readonly values?: readonly string[] }> = [
+  { key: 'last', suffix: '=', hint: 'time range: 30m | 1h | 24h | 7d | 30d | all', values: ['30m', '1h', '6h', '24h', '7d', '30d', 'all'] },
+  { key: 'ts', suffix: '>=', hint: 'timestamp: -1h, -24h, or ISO date (2026-11-28)' },
   { key: 'event', suffix: '=', hint: 'event name' },
   { key: 'level', suffix: '=', hint: 'enum: info | warn | error', values: ['info', 'warn', 'error'] },
   { key: 'stage', suffix: '=', hint: 'enum: edge | gate | route | ssr | action | client', values: ['edge', 'gate', 'route', 'ssr', 'action', 'client'] },
@@ -109,7 +111,7 @@ function describeField(field: ITelemetryFieldSchema): string {
  */
 export function isMidTokenDraft(draft: string): boolean {
   if (!draft) return false;
-  if (/(?:^|\s)[a-zA-Z_][a-zA-Z0-9_.-]*\s*(?:=|!=)\s*$/.test(draft)) return true;
+  if (/(?:^|\s)[a-zA-Z_][a-zA-Z0-9_.-]*\s*(?:>=|<=|!=|=|>|<)\s*$/.test(draft)) return true;
   if (/\|\s*$/.test(draft)) return true;
   if (/\|\s*.*\bby\s+$/i.test(draft)) return true;
   if (/\s$/.test(draft)) return false;
@@ -177,14 +179,27 @@ export function computeTelemetrySuggestions(
       .slice(0, maxItems);
   }
 
-  // Filter section (before `|`): match trailing `field = val` even with spaces around `=`
-  const kvTail = /(?:^|\s)([a-zA-Z_][a-zA-Z0-9_.-]*)\s*(=|!=)\s*([^\s]*)$/.exec(draft);
+  // Filter section (before `|`): match trailing `field <op> val` even with spaces around operator
+  const kvTail = /(?:^|\s)([a-zA-Z_][a-zA-Z0-9_.-]*)\s*(>=|<=|!=|=|>|<)\s*([^\s]*)$/.exec(draft);
   if (kvTail) {
     const fullMatch = kvTail[0];
     const leadingSpace = fullMatch.startsWith(' ') || fullMatch.startsWith('\t') ? fullMatch[0] : '';
     const [, fieldKey, op, rawVal] = kvTail;
     const beforeKv = draft.slice(0, draft.length - fullMatch.length) + leadingSpace;
     const valPrefix = rawVal.toLowerCase();
+
+    if (fieldKey === 'ts' || fieldKey === 'time') {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const candidates = ['-30m', '-1h', '-6h', '-24h', '-7d', '-30d', todayIso];
+      return candidates
+        .filter((v) => !valPrefix || v.toLowerCase().startsWith(valPrefix))
+        .map((v) => ({
+          label: `${fieldKey}${op}${v}`,
+          insert: `${beforeKv}${fieldKey}${op}${v} `,
+          kind: 'value' as const,
+          hint: v.startsWith('-') ? 'relative timestamp' : 'UTC date (ISO-8601)',
+        }));
+    }
 
     if (fieldKey === 'event' || fieldKey === 'name') {
       const ordered = orderedCatalogEvents(catalog);

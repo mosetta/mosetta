@@ -24,13 +24,18 @@ export type TSystemQueryField
     | 'statusCode'
     | 'durationMs'
     | 'errorFingerprint'
-    | 'message';
+    | 'message'
+    | 'ts';
 
 export type TQueryFieldRef
   = | { readonly kind: 'system'; readonly field: TSystemQueryField }
     | { readonly kind: 'attr'; readonly key: string };
 
 export type TCompareOp = '=' | '!=' | '>' | '>=' | '<' | '<=';
+
+export type TQueryTimeRange
+  = | { readonly kind: 'relative'; readonly durationMs: number; readonly label: string }
+    | { readonly kind: 'all' };
 
 export type TFilterNode
   = | { readonly type: 'and'; readonly items: readonly TFilterNode[] }
@@ -42,6 +47,8 @@ export type TFilterNode
       readonly op: TCompareOp;
       readonly value: string;
       readonly numericValue?: number;
+      readonly timestampIso?: string;
+      readonly timestampMs?: number;
     }
     | { readonly type: 'exists'; readonly field: TQueryFieldRef }
     | { readonly type: 'text'; readonly value: string };
@@ -68,6 +75,8 @@ export interface IParsedTelemetryQuery {
   readonly raw: string;
   readonly filter: TFilterNode | null;
   readonly aggregate: IAggregateSpec | null;
+  readonly timeRange?: TQueryTimeRange;
+  readonly hasTsFilter?: boolean;
 }
 
 export type TTelemetryQueryParseResult
@@ -129,6 +138,8 @@ const SYSTEM_ALIASES: Record<string, TSystemQueryField> = {
   error_fingerprint: 'errorFingerprint',
   msg: 'message',
   message: 'message',
+  ts: 'ts',
+  time: 'ts',
 };
 
 const SYSTEM_CLICKHOUSE_COL: Record<TSystemQueryField, string> = {
@@ -151,6 +162,7 @@ const SYSTEM_CLICKHOUSE_COL: Record<TSystemQueryField, string> = {
   durationMs: 'duration_ms',
   errorFingerprint: 'error_fingerprint',
   message: 'message',
+  ts: 'ts',
 };
 
 const SYSTEM_DISPLAY_KEY: Record<TSystemQueryField, string> = {
@@ -173,11 +185,14 @@ const SYSTEM_DISPLAY_KEY: Record<TSystemQueryField, string> = {
   durationMs: 'duration',
   errorFingerprint: 'error',
   message: 'message',
+  ts: 'ts',
 };
 
 const NUMERIC_SYSTEM_FIELDS = new Set<TSystemQueryField>(['statusCode', 'durationMs']);
 
 export const TELEMETRY_QUERY_FIELDS: readonly string[] = [
+  'last',
+  'ts',
   'level',
   'event',
   'stage',
@@ -252,6 +267,44 @@ function parseIntervalSeconds(raw: string, offset: number): number {
     throw new TelemetryQueryError('Time bucket interval must be between 10s and 1d', offset);
   }
   return sec;
+}
+
+const MAX_TIME_RANGE_MS = 365 * 86_400_000;
+
+function parseLastRange(raw: string, offset: number): TQueryTimeRange {
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed === 'all') return { kind: 'all' };
+  const m = /^(\d+)(s|m|h|d)$/.exec(trimmed);
+  if (!m) {
+    throw new TelemetryQueryError(`Invalid last= range "${raw}" (expected e.g. 30m, 1h, 24h, 7d, 30d, or all)`, offset);
+  }
+  const n = Number(m[1]);
+  const mult = m[2] === 's' ? 1000 : m[2] === 'm' ? 60_000 : m[2] === 'h' ? 3_600_000 : 86_400_000;
+  const durationMs = n * mult;
+  if (!Number.isFinite(durationMs) || durationMs < 10_000 || durationMs > MAX_TIME_RANGE_MS) {
+    throw new TelemetryQueryError('last= range must be between 10s and 365d', offset);
+  }
+  return { kind: 'relative', durationMs, label: trimmed };
+}
+
+function parseTimestampOperand(raw: string, offset: number, nowMs: number): { readonly iso: string; readonly ms: number } {
+  const trimmed = raw.trim();
+  const rel = /^-(\d+)(s|m|h|d)$/i.exec(trimmed);
+  if (rel) {
+    const n = Number(rel[1]);
+    const unit = rel[2].toLowerCase();
+    const mult = unit === 's' ? 1000 : unit === 'm' ? 60_000 : unit === 'h' ? 3_600_000 : 86_400_000;
+    const ms = nowMs - n * mult;
+    if (!Number.isFinite(ms)) throw new TelemetryQueryError(`Invalid relative timestamp "${raw}"`, offset);
+    return { iso: new Date(ms).toISOString(), ms };
+  }
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(trimmed);
+  const candidate = dateOnly ? `${trimmed}T00:00:00.000Z` : trimmed;
+  const ms = Date.parse(candidate);
+  if (!Number.isFinite(ms)) {
+    throw new TelemetryQueryError(`Invalid timestamp "${raw}" (expected ISO date/time or relative offset like -1h, -24h)`, offset);
+  }
+  return { iso: new Date(ms).toISOString(), ms };
 }
 
 // ---- Tokenizer ---------------------------------------------------------------------------------
@@ -378,7 +431,15 @@ function tokenize(input: string): IToken[] {
 class QueryParser {
   private pos = 0;
 
-  constructor(private readonly tokens: readonly IToken[]) {}
+  private readonly nowMs: number;
+
+  timeRange: TQueryTimeRange | undefined;
+
+  hasTsFilter = false;
+
+  constructor(private readonly tokens: readonly IToken[], nowMs = Date.now()) {
+    this.nowMs = nowMs;
+  }
 
   private peek(delta = 0): IToken | undefined {
     return this.tokens[this.pos + delta];
@@ -401,24 +462,28 @@ class QueryParser {
     return this.parseOr();
   }
 
-  private parseOr(): TFilterNode {
-    const items: TFilterNode[] = [this.parseAnd()];
+  private parseOr(): TFilterNode | null {
+    const first = this.parseAnd();
+    const items: TFilterNode[] = first ? [first] : [];
     while (!this.atEnd() && this.peek()?.kind !== 'pipe' && this.peek()?.kind !== 'rparen') {
       if (this.isWord(this.peek(), 'or')) {
         const orTok = this.consume();
         if (this.atEnd() || this.peek()?.kind === 'pipe' || this.peek()?.kind === 'rparen') {
           throw new TelemetryQueryError('Expected expression after OR', orTok.offset);
         }
-        items.push(this.parseAnd());
+        const next = this.parseAnd();
+        if (next) items.push(next);
       } else {
         break;
       }
     }
+    if (items.length === 0) return null;
     return items.length === 1 ? items[0] : { type: 'or', items };
   }
 
-  private parseAnd(): TFilterNode {
-    const items: TFilterNode[] = [this.parseUnary()];
+  private parseAnd(): TFilterNode | null {
+    const first = this.parseUnary();
+    const items: TFilterNode[] = first ? [first] : [];
     while (!this.atEnd() && this.peek()?.kind !== 'pipe' && this.peek()?.kind !== 'rparen') {
       if (this.isWord(this.peek(), 'or')) break;
       if (this.isWord(this.peek(), 'and')) {
@@ -427,12 +492,14 @@ class QueryParser {
           throw new TelemetryQueryError('Expected expression after AND', andTok.offset);
         }
       }
-      items.push(this.parseUnary());
+      const next = this.parseUnary();
+      if (next) items.push(next);
     }
+    if (items.length === 0) return null;
     return items.length === 1 ? items[0] : { type: 'and', items };
   }
 
-  private parseUnary(): TFilterNode {
+  private parseUnary(): TFilterNode | null {
     const tok = this.peek();
     if (!tok) throw new TelemetryQueryError('Unexpected end of query', 0);
     if (tok.kind === 'minus' || this.isWord(tok, 'not')) {
@@ -440,12 +507,16 @@ class QueryParser {
       if (this.atEnd() || this.peek()?.kind === 'pipe' || this.peek()?.kind === 'rparen') {
         throw new TelemetryQueryError(`Expected expression after "${tok.value}"`, tok.offset);
       }
-      return { type: 'not', item: this.parseUnary() };
+      const inner = this.parseUnary();
+      if (!inner) {
+        throw new TelemetryQueryError(`Cannot negate time range after "${tok.value}"`, tok.offset);
+      }
+      return { type: 'not', item: inner };
     }
     return this.parsePrimary();
   }
 
-  private parsePrimary(): TFilterNode {
+  private parsePrimary(): TFilterNode | null {
     const tok = this.peek();
     if (!tok) throw new TelemetryQueryError('Unexpected end of query', 0);
 
@@ -475,7 +546,7 @@ class QueryParser {
         const field = resolveQueryField(tok.value.slice(4), tok.offset + 4);
         return { type: 'exists', field };
       }
-      // Lookahead for comparison operator: `field = value`, `field != value`, `duration > 200ms`
+      // Lookahead for comparison operator: `field = value`, `field != value`, `duration > 200ms`, `last = 24h`, `ts >= -1h`
       const next = this.peek(1);
       if (next?.kind === 'op') {
         const fieldTok = this.consume();
@@ -485,8 +556,31 @@ class QueryParser {
           throw new TelemetryQueryError(`Expected value after "${fieldTok.value} ${opTok.value}"`, opTok.offset);
         }
         this.consume();
-        const field = resolveQueryField(fieldTok.value, fieldTok.offset);
         const op = opTok.value as TCompareOp;
+
+        // Top-level query time window: `last=30m`, `last=1h`, `last=24h`, `last=7d`, `last=30d`, `last=all`
+        if (fieldTok.value.toLowerCase() === 'last') {
+          if (op !== '=') {
+            throw new TelemetryQueryError('Field "last" only supports "=" (e.g. last=1h, last=24h, last=all)', opTok.offset);
+          }
+          this.timeRange = parseLastRange(valTok.value, valTok.offset);
+          return null;
+        }
+
+        const field = resolveQueryField(fieldTok.value, fieldTok.offset);
+        if (field.kind === 'system' && field.field === 'ts') {
+          const parsedTs = parseTimestampOperand(valTok.value, valTok.offset, this.nowMs);
+          this.hasTsFilter = true;
+          return {
+            type: 'compare',
+            field,
+            op,
+            value: valTok.value,
+            timestampIso: parsedTs.iso,
+            timestampMs: parsedTs.ms,
+          };
+        }
+
         if (!valTok.quoted && valTok.value === '*') {
           if (op === '=') return { type: 'exists', field };
           if (op === '!=') return { type: 'not', item: { type: 'exists', field } };
@@ -754,8 +848,8 @@ class QueryParser {
   }
 }
 
-/** Parse a one-line telemetry query (filter + optional | aggregation pipes). */
-export function parseTelemetryQuery(input: string): TTelemetryQueryParseResult {
+/** Parse a one-line telemetry query (filter + optional time range + optional | aggregation pipes). */
+export function parseTelemetryQuery(input: string, options: { readonly nowMs?: number } = {}): TTelemetryQueryParseResult {
   const raw = input.trim();
   if (raw.length > MAX_QUERY_LENGTH) {
     return { ok: false, error: `Query exceeds maximum length of ${MAX_QUERY_LENGTH} characters`, offset: MAX_QUERY_LENGTH };
@@ -765,16 +859,46 @@ export function parseTelemetryQuery(input: string): TTelemetryQueryParseResult {
   }
   try {
     const tokens = tokenize(raw);
-    const parser = new QueryParser(tokens);
+    const parser = new QueryParser(tokens, options.nowMs ?? Date.now());
     const filter = parser.parseFilter();
     const aggregate = parser.parsePipes();
-    return { ok: true, query: { raw, filter, aggregate } };
+    return {
+      ok: true,
+      query: {
+        raw,
+        filter,
+        aggregate,
+        ...(parser.timeRange ? { timeRange: parser.timeRange } : {}),
+        ...(parser.hasTsFilter ? { hasTsFilter: true } : {}),
+      },
+    };
   } catch (err) {
     if (err instanceof TelemetryQueryError) {
       return { ok: false, error: err.message, offset: err.offset };
     }
     return { ok: false, error: err instanceof Error ? err.message : 'Invalid query', offset: 0 };
   }
+}
+
+/**
+ * Resolve effective ISO `from` / `to` time bounds from a parsed query's `last=...` / `ts` clauses
+ * combined with optional external `from` / `to` defaults.
+ */
+export function resolveQueryTimeBounds(
+  parsed: IParsedTelemetryQuery | null,
+  fallback: { readonly from?: string; readonly to?: string; readonly nowMs?: number } = {},
+): { readonly from?: string; readonly to?: string } {
+  if (parsed?.timeRange?.kind === 'all') {
+    return { from: undefined, to: undefined };
+  }
+  if (parsed?.timeRange?.kind === 'relative') {
+    const nowMs = fallback.nowMs ?? Date.now();
+    return {
+      from: new Date(nowMs - parsed.timeRange.durationMs).toISOString(),
+      to: fallback.to,
+    };
+  }
+  return { from: fallback.from, to: fallback.to };
 }
 
 /** Extract only the filter portion before any unquoted "|". */
@@ -797,6 +921,35 @@ export function extractFilterPart(input: string): string {
     }
   }
   return input.trim();
+}
+
+/**
+ * Detect whether a query string declares an explicit time window (`last=<val>` or `ts<op>...`).
+ * Returns the `last=` value (e.g. `'30m'`, `'1h'`, `'24h'`, `'7d'`, `'30d'`, `'all'`), `'custom'` for `ts` bounds, or `null`.
+ */
+export function extractQueryTimeRange(input: string): string | null {
+  const filterPart = extractFilterPart(input);
+  if (!filterPart) return null;
+  const lastMatch = /(?:^|\s)last\s*=\s*([a-zA-Z0-9]+)(?=\s|$)/i.exec(filterPart);
+  if (lastMatch) return lastMatch[1].toLowerCase();
+  if (/(?:^|\s)(?:ts|time)\s*(?:>=|<=|>|<|=|!=)\s*\S+/i.test(filterPart)) return 'custom';
+  return null;
+}
+
+/**
+ * Set or replace `last=<value>` in a telemetry query string while preserving all other filters and `| pipes`.
+ */
+export function setQueryTimeRange(current: string, range: string): string {
+  const trimmed = current.trim();
+  const filterPart = extractFilterPart(trimmed);
+  const pipePart = trimmed.slice(filterPart.length).trim();
+  const cleanedFilter = filterPart
+    .replace(/(?:^|\s)last\s*=\s*\S+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const token = `last=${range.trim()}`;
+  const nextFilter = cleanedFilter ? `${token} ${cleanedFilter}` : token;
+  return pipePart ? `${nextFilter} ${pipePart}` : nextFilter;
 }
 
 /** Quote a value if it contains whitespace or query syntax characters. */
@@ -884,6 +1037,16 @@ export function evaluateFilter(node: TFilterNode | null, ev: ITelemetryEvent): b
     return hay.includes(needle);
   }
   // compare
+  if (node.timestampMs !== undefined && node.field.kind === 'system' && node.field.field === 'ts') {
+    const actual = Date.parse(ev.ts);
+    if (!Number.isFinite(actual)) return node.op === '!=';
+    if (node.op === '=') return actual === node.timestampMs;
+    if (node.op === '!=') return actual !== node.timestampMs;
+    if (node.op === '>') return actual > node.timestampMs;
+    if (node.op === '>=') return actual >= node.timestampMs;
+    if (node.op === '<') return actual < node.timestampMs;
+    return actual <= node.timestampMs;
+  }
   if (node.numericValue !== undefined && (node.op === '>' || node.op === '>=' || node.op === '<' || node.op === '<=' || isNumericSystemField(node.field))) {
     const actual = readEventFieldNumber(ev, node.field);
     if (actual === null) return node.op === '!=';
@@ -1129,6 +1292,10 @@ export function compileFilterToClickHouse(
     }
 
     // compare
+    if (n.timestampIso !== undefined && n.field.kind === 'system' && n.field.field === 'ts') {
+      const p = nextParam(n.timestampIso);
+      return `ts ${n.op} parseDateTime64BestEffort({${p}:String}, 3, 'UTC')`;
+    }
     if (n.numericValue !== undefined && (n.op === '>' || n.op === '>=' || n.op === '<' || n.op === '<=' || isNumericSystemField(n.field))) {
       const expr = clickhouseNumericExpr(n.field, nextParam);
       const p = nextParam(String(n.numericValue));

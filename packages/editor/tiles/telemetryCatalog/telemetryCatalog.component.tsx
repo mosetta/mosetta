@@ -1,4 +1,5 @@
 import { defineComponentSide, Link, markInternalTile, useRoute } from '@mosetta/react';
+import { extractQueryTimeRange, setQueryTimeRange } from '@mosetta/telemetry/query';
 import type { IProjectTelemetryCatalog, ITelemetryCatalogGroup, ITelemetryEventSchema } from '@mosetta/telemetry/schema';
 import { useEffect, useMemo, useState } from 'react';
 import { useHostCapability } from '../workbench/projectInfo';
@@ -42,7 +43,9 @@ function TelemetryCatalog() {
   const endpoint = useHostCapability('telemetry');
   const route = useRoute();
   const scopeId = useSelectedScope();
-  const { windowKey, rev } = useTelemetryQueryState();
+  const { q, rev } = useTelemetryQueryState();
+  const activeTime = extractQueryTimeRange(q);
+  const withActiveTime = (baseQuery: string): string => (activeTime && activeTime !== 'custom' ? setQueryTimeRange(baseQuery, activeTime) : baseQuery);
   const [catalog, setCatalog] = useState<IProjectTelemetryCatalog | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -90,8 +93,8 @@ function TelemetryCatalog() {
 
   const renderEventCard = (ev: ITelemetryEventSchema) => {
     const fieldEntries = Object.entries(ev.fields);
-    const eventsHref = telemetryPageHref(base, 'events', { q: `event=${ev.name}`, windowKey }, scopeId);
-    const metricsHref = telemetryPageHref(base, 'metrics', { q: chartQueryForEvent(ev), windowKey }, scopeId);
+    const eventsHref = telemetryPageHref(base, 'events', { q: withActiveTime(`event=${ev.name}`) }, scopeId);
+    const metricsHref = telemetryPageHref(base, 'metrics', { q: withActiveTime(chartQueryForEvent(ev)) }, scopeId);
 
     return (
       <article key={ev.name}
@@ -161,7 +164,7 @@ function TelemetryCatalog() {
                         {field.values.map((val) => (
                           <Link key={val}
                                 className="tel-chip"
-                                href={telemetryPageHref(base, 'events', { q: `event=${ev.name} ${fieldName}=${val}`, windowKey }, scopeId)}>
+                                href={telemetryPageHref(base, 'events', { q: withActiveTime(`event=${ev.name} ${fieldName}=${val}`) }, scopeId)}>
                             {val}
                           </Link>
                         ))}
@@ -170,7 +173,7 @@ function TelemetryCatalog() {
                       <div className="tel-catalog__enums">
                         {field.unit ? <span className="tel-mono">{field.unit}</span> : null}
                         <Link className="tel-chip"
-                              href={telemetryPageHref(base, 'metrics', { q: `event=${ev.name} | p95(${fieldName}) by route`, windowKey }, scopeId)}>
+                              href={telemetryPageHref(base, 'metrics', { q: withActiveTime(`event=${ev.name} | p95(${fieldName}) by route`) }, scopeId)}>
                           p95({fieldName})
                         </Link>
                       </div>

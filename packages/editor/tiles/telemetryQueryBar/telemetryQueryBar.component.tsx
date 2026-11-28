@@ -1,6 +1,6 @@
 import { defineComponentSide, Link, markInternalTile, useDiOptional, useRoute, useSettings } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
-import { appendQueryFilter, parseTelemetryQuery } from '@mosetta/telemetry/query';
+import { appendQueryFilter, extractQueryTimeRange, parseTelemetryQuery, setQueryTimeRange } from '@mosetta/telemetry/query';
 import { validateEventAttrs } from '@mosetta/telemetry/schema';
 import type { IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
 import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
@@ -12,7 +12,6 @@ import {
   refreshTelemetry,
   telemetryPageHref,
   TTelemetrySection,
-  TTelemetryWindow,
   useTelemetryQueryState,
   writeTelemetryUrlState,
 } from '../../src/telemetry/telemetryState';
@@ -25,6 +24,15 @@ interface ITelemetryQueryBarSettings {
   readonly showNav?: boolean;
   readonly placeholder?: string;
 }
+
+const TIME_CHIPS: ReadonlyArray<{ readonly value: string; readonly label: string }> = [
+  { value: '30m', label: 'last=30m' },
+  { value: '1h', label: 'last=1h' },
+  { value: '24h', label: 'last=24h' },
+  { value: '7d', label: 'last=7d' },
+  { value: '30d', label: 'last=30d' },
+  { value: 'all', label: 'last=all' },
+];
 
 const QUICK_SNIPPETS: ReadonlyArray<{ readonly label: string; readonly apply: (q: string) => string }> = [
   { label: 'level=error', apply: (q) => appendQueryFilter(q, 'level', 'error') },
@@ -41,7 +49,7 @@ function TelemetryQueryBar() {
   const route = useRoute();
   const router = useDiOptional(ROUTER_TOKEN);
   const scopeId = useSelectedScope();
-  const { q, windowKey } = useTelemetryQueryState();
+  const { q } = useTelemetryQueryState();
   const [draft, setDraft] = useState(q);
   const [catalog, setCatalog] = useState<IProjectTelemetryCatalog | null>(null);
   const [focused, setFocused] = useState(false);
@@ -83,8 +91,9 @@ function TelemetryQueryBar() {
     () => (focused ? computeTelemetrySuggestions(draft, catalog, 50) : []),
     [focused, draft, catalog],
   );
+  const activeTimeRange = useMemo(() => extractQueryTimeRange(draft) ?? '1h', [draft]);
 
-  // Pre-highlight the top suggestion whenever the user is mid-token (e.g. `ev`, `event=`, `tab=`)
+  // Pre-highlight the top suggestion whenever the user is mid-token (e.g. `ev`, `event=`, `last=`, `ts>=`)
   // and clear the highlight when a token is complete (empty or trailing space) so Enter submits.
   useEffect(() => {
     if (!focused || suggestions.length === 0) {
@@ -113,10 +122,10 @@ function TelemetryQueryBar() {
     );
   }
 
-  const emitQueryRun = (hasPipe: boolean, nextWindow: TTelemetryWindow): void => {
+  const emitQueryRun = (hasPipe: boolean, timeRange: string): void => {
     const validated = validateEventAttrs(telemetryQueryRunEvent.schema, {
       tab: activeTab,
-      window: nextWindow,
+      timeRange,
       hasPipe,
     });
     void fetch(`${endpoint}/emit`, {
@@ -138,26 +147,26 @@ function TelemetryQueryBar() {
     });
   };
 
-  const runQuery = (nextQuery: string, nextWindow: TTelemetryWindow = windowKey): void => {
+  const runQuery = (nextQuery: string): void => {
     const check = parseTelemetryQuery(nextQuery);
     if (!check.ok) return;
     setFocused(false);
     if (nextQuery.trim()) {
-      emitQueryRun(Boolean(check.query.aggregate), nextWindow);
+      emitQueryRun(Boolean(check.query.aggregate), extractQueryTimeRange(nextQuery) ?? '1h');
     }
     if (check.query.aggregate && activeTab !== 'metrics') {
-      const target = telemetryPageHref(base, 'metrics', { q: nextQuery, windowKey: nextWindow }, scopeId);
+      const target = telemetryPageHref(base, 'metrics', { q: nextQuery }, scopeId);
       if (router?.active) void router.navigate(target);
       else if (typeof window !== 'undefined') window.location.assign(target);
       return;
     }
     if (activeTab === 'catalog' && nextQuery.trim()) {
-      const target = telemetryPageHref(base, 'events', { q: nextQuery, windowKey: nextWindow }, scopeId);
+      const target = telemetryPageHref(base, 'events', { q: nextQuery }, scopeId);
       if (router?.active) void router.navigate(target);
       else if (typeof window !== 'undefined') window.location.assign(target);
       return;
     }
-    writeTelemetryUrlState({ q: nextQuery, windowKey: nextWindow });
+    writeTelemetryUrlState({ q: nextQuery });
   };
 
   const applySuggestion = (insert: string): void => {
@@ -194,7 +203,7 @@ function TelemetryQueryBar() {
     runQuery(draft);
   };
 
-  const navState = { q: draft.trim() || q, windowKey };
+  const navState = { q: draft.trim() || q };
   // Avoid flashing syntax error banners while actively completing an open dropdown (`event=`).
   const showSyntaxError = !parsed.ok && (!focused || suggestions.length === 0);
 
@@ -205,7 +214,7 @@ function TelemetryQueryBar() {
         <div>
           <h1 className="tel-title">Telemetry</h1>
           <p className="tel-subtitle">
-            Filter events with one-line selectors and aggregate with pipes (|).
+            Filter events with one-line selectors, time ranges (last=24h, ts&gt;=-1h), and pipes (|).
           </p>
         </div>
         {settings.showNav !== false ? (
@@ -244,26 +253,13 @@ function TelemetryQueryBar() {
       <form className="tel-bar"
             onSubmit={onSubmit}>
         <div className="tel-bar__row">
-          <select className="tel-bar__select"
-                  aria-label="Time range"
-                  value={windowKey}
-                  onChange={(e) => {
-                    const nextWin = e.target.value as TTelemetryWindow;
-                    writeTelemetryUrlState({ windowKey: nextWin });
-                  }}>
-            <option value="15m">Last 15m</option>
-            <option value="1h">Last 1h</option>
-            <option value="24h">Last 24h</option>
-            <option value="7d">Last 7d</option>
-            <option value="all">All</option>
-          </select>
           <div className="tel-bar__input-wrap">
             <input ref={inputRef}
                    className={`tel-bar__input${showSyntaxError ? ' tel-bar__input--invalid' : ''}`}
                    aria-label="Telemetry query"
                    autoComplete="off"
                    data-test-id="telemetry-query-input"
-                   placeholder={settings.placeholder || 'level=error route=/product/* productId=sku-* duration>100ms | count by tile'}
+                   placeholder={settings.placeholder || 'last=1h level=error route=/product/* duration>100ms | count by tile'}
                    value={draft}
                    onFocus={() => setFocused(true)}
                    onBlur={() => setFocused(false)}
@@ -319,6 +315,27 @@ function TelemetryQueryBar() {
           </div>
         ) : null}
         <div className="tel-bar__hints">
+          <span>Time:</span>
+          {TIME_CHIPS.map((chip) => {
+            const isActive = activeTimeRange === chip.value;
+            return (
+              <button key={chip.value}
+                      type="button"
+                      className={`tel-chip tel-chip--time${isActive ? ' tel-chip--time-active' : ''}`}
+                      data-test-id={`telemetry-time-${chip.value}`}
+                      onClick={() => {
+                        const next = setQueryTimeRange(draft, chip.value);
+                        setDraft(next);
+                        runQuery(next);
+                      }}>
+                {chip.label}
+              </button>
+            );
+          })}
+          <span className="tel-bar__sep"
+                aria-hidden="true">
+            ·
+          </span>
           <span>Try:</span>
           {QUICK_SNIPPETS.map((snippet) => (
             <button key={snippet.label}

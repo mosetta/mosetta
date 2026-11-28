@@ -1,36 +1,31 @@
+import { extractQueryTimeRange, setQueryTimeRange } from '@mosetta/telemetry/query';
 import { useEffect, useState } from 'react';
 import { scopeHref } from '../../tiles/workbench/selectedScope';
 
-export type TTelemetryWindow = '15m' | '1h' | '24h' | '7d' | 'all';
+export type TTelemetryWindow = '15m' | '30m' | '1h' | '24h' | '7d' | '30d' | 'all';
 export type TTelemetrySection = 'pipeline' | 'events' | 'metrics' | 'catalog';
 
 export const TELEMETRY_QUERY_PARAM = 'q';
-export const TELEMETRY_WINDOW_PARAM = 'window';
 const TELEMETRY_QUERY_EVENT = 'mosetta:telemetry-query';
-
-const VALID_WINDOWS = new Set<TTelemetryWindow>(['15m', '1h', '24h', '7d', 'all']);
 
 let refreshRev = 0;
 
-export function windowFromIso(key: TTelemetryWindow): string | undefined {
-  const now = Date.now();
-  if (key === '15m') return new Date(now - 15 * 60_000).toISOString();
-  if (key === '1h') return new Date(now - 60 * 60_000).toISOString();
-  if (key === '24h') return new Date(now - 24 * 60 * 60_000).toISOString();
-  if (key === '7d') return new Date(now - 7 * 24 * 60 * 60_000).toISOString();
-  return undefined;
+/**
+ * Default lower time bound (`now - 1h`) when a query does not declare its own `last=` or `ts` filter.
+ * Returns `undefined` whenever the query already carries an explicit time range (so the server resolves it from `q`).
+ */
+export function defaultFromForQuery(q: string, nowMs = Date.now()): string | undefined {
+  if (extractQueryTimeRange(q) !== null) return undefined;
+  return new Date(nowMs - 60 * 60_000).toISOString();
 }
 
-export function readTelemetryUrlState(): { readonly q: string; readonly windowKey: TTelemetryWindow; readonly rev: number } {
+export function readTelemetryUrlState(): { readonly q: string; readonly rev: number } {
   if (typeof window === 'undefined') {
-    return { q: '', windowKey: '1h', rev: refreshRev };
+    return { q: '', rev: refreshRev };
   }
   const params = new URLSearchParams(window.location.search);
-  const rawWin = params.get(TELEMETRY_WINDOW_PARAM) as TTelemetryWindow | null;
-  const windowKey: TTelemetryWindow = rawWin && VALID_WINDOWS.has(rawWin) ? rawWin : '1h';
   return {
     q: params.get(TELEMETRY_QUERY_PARAM) ?? '',
-    windowKey,
     rev: refreshRev,
   };
 }
@@ -40,8 +35,8 @@ function notifyTelemetryListeners(): void {
   window.dispatchEvent(new window.Event(TELEMETRY_QUERY_EVENT));
 }
 
-/** Update `?q=` and `?window=` in the current URL and notify sibling telemetry tiles on the same page. */
-export function writeTelemetryUrlState(patch: { readonly q?: string; readonly windowKey?: TTelemetryWindow }): void {
+/** Update `?q=` in the current URL and notify sibling telemetry tiles on the same page. */
+export function writeTelemetryUrlState(patch: { readonly q?: string }): void {
   if (typeof window === 'undefined') return;
   const url = new URL(window.location.href);
   if (patch.q !== undefined) {
@@ -49,10 +44,7 @@ export function writeTelemetryUrlState(patch: { readonly q?: string; readonly wi
     if (trimmed) url.searchParams.set(TELEMETRY_QUERY_PARAM, trimmed);
     else url.searchParams.delete(TELEMETRY_QUERY_PARAM);
   }
-  if (patch.windowKey !== undefined) {
-    if (patch.windowKey === '1h') url.searchParams.delete(TELEMETRY_WINDOW_PARAM);
-    else url.searchParams.set(TELEMETRY_WINDOW_PARAM, patch.windowKey);
-  }
+  url.searchParams.delete('window');
   const next = `${url.pathname}${url.search}${url.hash}`;
   window.history.replaceState(window.history.state, '', next);
   refreshRev++;
@@ -65,18 +57,17 @@ export function refreshTelemetry(): void {
   notifyTelemetryListeners();
 }
 
-/** Build a cross-page telemetry href preserving `?q=`, `?window=`, and `?scope=`. */
+/** Build a cross-page telemetry href preserving `?q=` and `?scope=`. */
 export function telemetryPageHref(
   base: string,
   section: TTelemetrySection,
-  state: { readonly q: string; readonly windowKey: TTelemetryWindow },
+  state: { readonly q: string },
   scopeId = 'common',
 ): string {
   const root = base === '/' ? '' : base;
   const suffix = section === 'pipeline' ? '' : `/${section}`;
   const params = new URLSearchParams();
   if (state.q.trim()) params.set(TELEMETRY_QUERY_PARAM, state.q.trim());
-  if (state.windowKey !== '1h') params.set(TELEMETRY_WINDOW_PARAM, state.windowKey);
   const qs = params.toString();
   const raw = qs ? `${root}/telemetry${suffix}?${qs}` : `${root}/telemetry${suffix}`;
   return scopeHref(raw, scopeId);
@@ -88,7 +79,6 @@ export function useTelemetryQueryState(overrides?: {
   readonly window?: TTelemetryWindow;
 }): {
   readonly q: string;
-  readonly windowKey: TTelemetryWindow;
   readonly rev: number;
   readonly isFixed: boolean;
 } {
@@ -106,11 +96,12 @@ export function useTelemetryQueryState(overrides?: {
   }, []);
 
   const fixedQ = overrides?.query?.trim();
-  const q = fixedQ || urlState.q;
-  const windowKey = overrides?.window && VALID_WINDOWS.has(overrides.window) ? overrides.window : urlState.windowKey;
+  let q = fixedQ || urlState.q;
+  if (overrides?.window && extractQueryTimeRange(q) === null) {
+    q = setQueryTimeRange(q, overrides.window);
+  }
   return {
     q,
-    windowKey,
     rev: urlState.rev,
     isFixed: Boolean(fixedQ),
   };

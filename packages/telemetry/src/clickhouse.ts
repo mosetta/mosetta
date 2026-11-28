@@ -4,6 +4,7 @@ import {
   compileFilterToClickHouse,
   extractFilterPart,
   parseTelemetryQuery,
+  resolveQueryTimeBounds,
 } from './query';
 import { isValidAttrKey } from './sanitize';
 import type {
@@ -280,23 +281,26 @@ function buildWhereClause(q: {
     where.push('project_id = {project_id:String}');
     params.project_id = q.projectId;
   }
-  if (q.from) {
-    where.push('ts >= parseDateTime64BestEffort({from_ts:String}, 3, \'UTC\')');
-    params.from_ts = q.from;
-  }
-  if (q.to) {
-    where.push('ts <= parseDateTime64BestEffort({to_ts:String}, 3, \'UTC\')');
-    params.to_ts = q.to;
-  }
+  let parsedQuery = null;
   if (q.q && q.q.trim()) {
     const parsed = parseTelemetryQuery(extractFilterPart(q.q));
     if (!parsed.ok) throw new TelemetryQueryError(parsed.error, parsed.offset);
-    if (parsed.query.filter) {
-      const compiled = compileFilterToClickHouse(parsed.query.filter, 'qf');
-      if (compiled.sql) {
-        where.push(compiled.sql);
-        Object.assign(params, compiled.params);
-      }
+    parsedQuery = parsed.query;
+  }
+  const timeBounds = resolveQueryTimeBounds(parsedQuery, { from: q.from, to: q.to });
+  if (timeBounds.from) {
+    where.push('ts >= parseDateTime64BestEffort({from_ts:String}, 3, \'UTC\')');
+    params.from_ts = timeBounds.from;
+  }
+  if (timeBounds.to) {
+    where.push('ts <= parseDateTime64BestEffort({to_ts:String}, 3, \'UTC\')');
+    params.to_ts = timeBounds.to;
+  }
+  if (parsedQuery?.filter) {
+    const compiled = compileFilterToClickHouse(parsedQuery.filter, 'qf');
+    if (compiled.sql) {
+      where.push(compiled.sql);
+      Object.assign(params, compiled.params);
     }
   }
   if (q.traceId) {

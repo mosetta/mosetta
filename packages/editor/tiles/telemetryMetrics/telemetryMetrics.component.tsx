@@ -7,11 +7,11 @@ import { useHostCapability } from '../workbench/projectInfo';
 import { useSelectedScope } from '../workbench/selectedScope';
 import { basePathOf } from '../workbench/workbenchAddress';
 import {
+  defaultFromForQuery,
   readTelemetryError,
   telemetryPageHref,
   TTelemetryWindow,
   useTelemetryQueryState,
-  windowFromIso,
   writeTelemetryUrlState,
 } from '../../src/telemetry/telemetryState';
 import '../content/workbenchScale.css';
@@ -125,7 +125,7 @@ function TelemetryMetrics() {
   const route = useRoute();
   const router = useDiOptional(ROUTER_TOKEN);
   const scopeId = useSelectedScope();
-  const { q, windowKey, rev, isFixed } = useTelemetryQueryState({ query: settings.query, window: settings.window });
+  const { q, rev, isFixed } = useTelemetryQueryState({ query: settings.query, window: settings.window });
 
   const effectiveQuery = q.trim() || DEFAULT_METRICS_QUERY;
   const [result, setResult] = useState<IAggregateResult | null>(null);
@@ -136,7 +136,7 @@ function TelemetryMetrics() {
     if (!endpoint) return undefined;
     const ctrl = new AbortController();
     const params = new URLSearchParams();
-    const from = windowFromIso(windowKey);
+    const from = defaultFromForQuery(effectiveQuery);
     if (from) params.set('from', from);
     params.set('q', effectiveQuery);
 
@@ -156,7 +156,7 @@ function TelemetryMetrics() {
       });
 
     return () => ctrl.abort();
-  }, [endpoint, effectiveQuery, windowKey, rev]);
+  }, [endpoint, effectiveQuery, rev]);
 
   if (!endpoint) return null;
 
@@ -170,7 +170,7 @@ function TelemetryMetrics() {
     const base = basePathOf(route?.pattern ?? null, pathname);
     const filterOnly = effectiveQuery.split('|')[0].trim();
     const nextQ = appendQueryFilter(filterOnly, colKey, val);
-    const href = telemetryPageHref(base, 'events', { q: nextQ, windowKey }, scopeId);
+    const href = telemetryPageHref(base, 'events', { q: nextQ }, scopeId);
     if (router?.active) void router.navigate(href);
     else if (typeof window !== 'undefined') window.location.assign(href);
   };
