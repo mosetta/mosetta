@@ -143,6 +143,10 @@ export class HranaPipelineClient {
     return HranaValueCodec.toDatabaseQuery(response.result);
   }
 
+  async executeSequence(sql: string): Promise<void> {
+    await this.runStreamRequest({ type: 'sequence', sql }, 'sequence');
+  }
+
   async executeBatch(
     statements: readonly IDatabaseStatement[],
     transactional: boolean,
