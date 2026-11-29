@@ -588,6 +588,16 @@ importers:
         specifier: workspace:*
         version: link:../workerd
 
+  packages/cluster-nats:
+    dependencies:
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@types/node':
+        specifier: '*'
+        version: 26.1.1
+
   packages/content:
     dependencies:
       '@mosetta/core':
@@ -1325,6 +1335,9 @@ importers:
       '@mosetta/auth-service':
         specifier: workspace:*
         version: link:../auth-service
+      '@mosetta/cluster-nats':
+        specifier: workspace:*
+        version: link:../cluster-nats
       '@mosetta/content':
         specifier: workspace:*
         version: link:../content

@@ -1,0 +1,23 @@
+{
+  "name": "@mosetta/cluster-nats",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Zero-dependency Web Standard WebSocket client for NATS and JetStream KV, providing cross-node cluster pub/sub, cache invalidation, and distributed sliding-window rate limiting.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@mosetta/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}
