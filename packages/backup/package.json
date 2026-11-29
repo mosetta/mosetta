@@ -1,0 +1,32 @@
+{
+  "name": "@mosetta/backup",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "description": "Portable backup, VPS migration, and single-site export/import subsystem for Mosetta: incremental S3-to-S3 blob sync, consistent sqld namespace dumps, AES-256-GCM secret envelopes, and self-contained .tar.gz site archives.",
+  "type": "module",
+  "files": [
+    "src",
+    "bin"
+  ],
+  "bin": {
+    "mosetta-backup": "./bin/mosetta-backup.mjs"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@mosetta/core": "workspace:*",
+    "@mosetta/s3-media": "workspace:*",
+    "@mosetta/sqlite-http": "workspace:*",
+    "@mosetta/stores": "workspace:*",
+    "@mosetta/tar": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "*"
+  },
+  "scripts": {
+    "bundle": "node scripts/bundleCli.mjs",
+    "typecheck": "tsc --noEmit"
+  }
+}

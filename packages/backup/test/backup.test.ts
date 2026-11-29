@@ -1,0 +1,413 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BackupCryptoError,
+  BackupEnvelopeCrypto,
+  BackupIntegrityError,
+  INSTANCE_BACKUP_FORMAT,
+  InstanceBackupService,
+  S3BackupBucketClient,
+  SITE_ARCHIVE_FORMAT,
+  SitePortabilityService,
+  SqldDumpClient,
+  parseCliArgs,
+  parseDotEnv,
+  runBackupCli,
+  sha256Hex,
+} from '../src/index';
+
+const ENCODER = new TextEncoder();
+const DECODER = new TextDecoder();
+
+class MockS3Store {
+  readonly buckets = new Map<string, Map<string, { bytes: Uint8Array; etag: string; contentType: string }>>();
+
+  pageSize = 100;
+
+  put(bucket: string, key: string, bytes: Uint8Array, contentType = 'application/octet-stream'): void {
+    let map = this.buckets.get(bucket);
+    if (!map) {
+      map = new Map();
+      this.buckets.set(bucket, map);
+    }
+    map.set(key, { bytes: bytes.slice(), etag: `"${sha256Hex(bytes).slice(0, 32)}"`, contentType });
+  }
+
+  get(bucket: string, key: string): { bytes: Uint8Array; etag: string; contentType: string } | undefined {
+    return this.buckets.get(bucket)?.get(key);
+  }
+
+  fetch: typeof fetch = (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const segments = url.pathname.replace(/^\/+/, '').split('/');
+    const bucket = decodeURIComponent(segments[0] ?? '');
+    const key = segments.slice(1).map((s) => decodeURIComponent(s)).join('/');
+
+    if (method === 'GET' && url.searchParams.get('list-type') === '2') {
+      const prefix = url.searchParams.get('prefix') ?? '';
+      const token = Number(url.searchParams.get('continuation-token') ?? '0');
+      const map = this.buckets.get(bucket);
+      if (!map) return Promise.resolve(new Response('Not found', { status: 404 }));
+      const matching = [...map.entries()]
+        .filter(([k]) => k.startsWith(prefix))
+        .sort(([a], [b]) => a.localeCompare(b));
+      const slice = matching.slice(token, token + this.pageSize);
+      const next = token + this.pageSize < matching.length ? String(token + this.pageSize) : '';
+      const xml = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<ListBucketResult>',
+        `<IsTruncated>${next ? 'true' : 'false'}</IsTruncated>`,
+        ...(next ? [`<NextContinuationToken>${next}</NextContinuationToken>`] : []),
+        ...slice.map(([k, v]) => `<Contents><Key>${k}</Key><Size>${v.bytes.byteLength}</Size><ETag>${v.etag}</ETag></Contents>`),
+        '</ListBucketResult>',
+      ].join('');
+      return Promise.resolve(new Response(xml, { status: 200, headers: { 'content-type': 'application/xml' } }));
+    }
+
+    if (method === 'GET') {
+      const item = this.get(bucket, key);
+      if (!item) return Promise.resolve(new Response('Not found', { status: 404 }));
+      const copy = new Uint8Array(new ArrayBuffer(item.bytes.byteLength));
+      copy.set(item.bytes);
+      return Promise.resolve(new Response(copy, {
+        status: 200,
+        headers: { 'content-type': item.contentType, etag: item.etag },
+      }));
+    }
+
+    if (method === 'PUT') {
+      const body = init?.body instanceof ArrayBuffer
+        ? new Uint8Array(init.body)
+        : init?.body instanceof Uint8Array
+          ? init.body
+          : ENCODER.encode(typeof init?.body === 'string' ? init.body : '');
+      const headers = new Headers(init?.headers);
+      this.put(bucket, key, body, headers.get('content-type') ?? 'application/octet-stream');
+      return Promise.resolve(new Response(null, { status: 200 }));
+    }
+
+    if (method === 'DELETE') {
+      this.buckets.get(bucket)?.delete(key);
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
+
+    return Promise.resolve(new Response('Method not allowed', { status: 405 }));
+  };
+}
+
+class MockSqldServer {
+  readonly dumps = new Map<string, string>();
+
+  readonly restored = new Map<string, string>();
+
+  readonly provisioned: string[] = [];
+
+  projects: Array<{ id: string; subdomain: string; namespace: string; palettes: string[] }> = [];
+
+  integrityResult = 'ok';
+
+  fetch: typeof fetch = (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    const method = (init?.method ?? 'GET').toUpperCase();
+
+    const createMatch = /^\/v1\/namespaces\/([^/]+)\/create$/.exec(url.pathname);
+    if (method === 'POST' && createMatch) {
+      this.provisioned.push(decodeURIComponent(createMatch[1]));
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    }
+
+    if (method === 'GET' && url.pathname.endsWith('/dump')) {
+      const nsMatch = /^\/ns\/([^/]+)\/dump$/.exec(url.pathname);
+      const ns = nsMatch ? decodeURIComponent(nsMatch[1]) : 'default';
+      const sql = this.dumps.get(ns);
+      if (!sql) return Promise.resolve(new Response('Not found', { status: 404 }));
+      return Promise.resolve(new Response(sql, { status: 200, headers: { 'content-type': 'text/plain' } }));
+    }
+
+    if (method === 'POST' && url.pathname.endsWith('/v2/pipeline')) {
+      const nsMatch = /^\/ns\/([^/]+)\/v2\/pipeline$/.exec(url.pathname);
+      const ns = nsMatch ? decodeURIComponent(nsMatch[1]) : 'default';
+      const bodyStr = typeof init?.body === 'string' ? init.body : '{}';
+      const payload = JSON.parse(bodyStr) as {
+        requests: Array<{ type: string; sql?: string; stmt?: { sql: string } }>;
+      };
+      const results = payload.requests.map((req) => {
+        if (req.type === 'close') return { type: 'ok', response: { type: 'close' } };
+        if (req.type === 'sequence') {
+          this.restored.set(ns, req.sql ?? '');
+          return { type: 'ok', response: { type: 'sequence' } };
+        }
+        const sql = req.stmt?.sql ?? '';
+        if (sql.includes('FROM projects')) {
+          return {
+            type: 'ok',
+            response: {
+              type: 'execute',
+              result: {
+                cols: [{ name: 'id' }, { name: 'subdomain' }, { name: 'namespace' }],
+                rows: this.projects.map((p) => [
+                  { type: 'text', value: p.id },
+                  { type: 'text', value: p.subdomain },
+                  { type: 'text', value: p.namespace },
+                ]),
+                affected_row_count: 0,
+                last_insert_rowid: null,
+              },
+            },
+          };
+        }
+        if (sql.includes('FROM project_tile_palettes')) {
+          const rows = this.projects.flatMap((p) => p.palettes.map((brand) => [
+            { type: 'text', value: p.id },
+            { type: 'text', value: brand },
+          ]));
+          return {
+            type: 'ok',
+            response: {
+              type: 'execute',
+              result: { cols: [{ name: 'project_id' }, { name: 'brand' }], rows, affected_row_count: 0, last_insert_rowid: null },
+            },
+          };
+        }
+        if (sql.includes('PRAGMA integrity_check')) {
+          return {
+            type: 'ok',
+            response: {
+              type: 'execute',
+              result: {
+                cols: [{ name: 'integrity_check' }],
+                rows: [[{ type: 'text', value: this.integrityResult }]],
+                affected_row_count: 0,
+                last_insert_rowid: null,
+              },
+            },
+          };
+        }
+        return {
+          type: 'ok',
+          response: { type: 'execute', result: { cols: [], rows: [], affected_row_count: 0, last_insert_rowid: null } },
+        };
+      });
+      return Promise.resolve(Response.json({ baton: null, base_url: null, results }));
+    }
+
+    return Promise.resolve(new Response('Not found', { status: 404 }));
+  };
+}
+
+const CREDS = { accessKeyId: 'test-key', secretAccessKey: 'test-secret' };
+
+describe('@mosetta/backup', () => {
+  it('encrypts and decrypts secret envelopes with AES-256-GCM and rejects wrong keys or tampering', async () => {
+    const key = '0123456789abcdef0123456789abcdef';
+    const env1 = await BackupEnvelopeCrypto.encrypt('SECRETS_KEY=abc\n', key);
+    const env2 = await BackupEnvelopeCrypto.encrypt('SECRETS_KEY=abc\n', key);
+    // Per-call random salt & IV must produce different ciphertexts.
+    expect(DECODER.decode(env1)).not.toBe(DECODER.decode(env2));
+
+    const plain = await BackupEnvelopeCrypto.decrypt(env1, key);
+    expect(DECODER.decode(plain)).toBe('SECRETS_KEY=abc\n');
+
+    await expect(BackupEnvelopeCrypto.decrypt(env1, 'wrong-key-0123456789abcdef')).rejects.toBeInstanceOf(BackupCryptoError);
+    await expect(BackupEnvelopeCrypto.encrypt('x', 'short')).rejects.toBeInstanceOf(BackupCryptoError);
+
+    const parsed = JSON.parse(DECODER.decode(env1)) as { ct: string };
+    parsed.ct = `${parsed.ct.slice(0, -2)}AA`;
+    await expect(BackupEnvelopeCrypto.decrypt(ENCODER.encode(JSON.stringify(parsed)), key)).rejects.toBeInstanceOf(BackupCryptoError);
+  });
+
+  it('paginates ListObjectsV2 and performs incremental S3-to-S3 backup sync', async () => {
+    const srcStore = new MockS3Store();
+    srcStore.pageSize = 2;
+    srcStore.put('mosetta-projects', 'a.json', ENCODER.encode('{"a":1}'));
+    srcStore.put('mosetta-projects', 'b.json', ENCODER.encode('{"b":2}'));
+    srcStore.put('mosetta-projects', 'c.json', ENCODER.encode('{"c":3}'));
+
+    const dstStore = new MockS3Store();
+    const srcClient = new S3BackupBucketClient({ endpoint: 'http://garage:3900', credentials: CREDS, fetch: srcStore.fetch });
+    const dstClient = new S3BackupBucketClient({ endpoint: 'http://external-s3:9000', credentials: CREDS, fetch: dstStore.fetch });
+
+    const listed = await srcClient.listAll('mosetta-projects');
+    expect(listed.map((o) => o.key)).toEqual(['a.json', 'b.json', 'c.json']);
+
+    const first = await dstClient.syncFrom({
+      source: srcClient,
+      sourceBucket: 'mosetta-projects',
+      sourceObjects: listed,
+      destBucket: 'backups',
+      destPrefix: 'blobs/mosetta-projects/',
+    });
+    expect(first).toMatchObject({ listed: 3, uploaded: 3, skipped: 0 });
+
+    // Second run with 1 modified object and 2 unchanged skips the 2 unchanged objects.
+    srcStore.put('mosetta-projects', 'b.json', ENCODER.encode('{"b":222}'));
+    const listed2 = await srcClient.listAll('mosetta-projects');
+    const second = await dstClient.syncFrom({
+      source: srcClient,
+      sourceBucket: 'mosetta-projects',
+      sourceObjects: listed2,
+      destBucket: 'backups',
+      destPrefix: 'blobs/mosetta-projects/',
+    });
+    expect(second).toMatchObject({ listed: 3, uploaded: 1, skipped: 2 });
+  });
+
+  it('runs full instance backup -> list -> verify -> restore -> prune with encrypted env', async () => {
+    const srcS3Store = new MockS3Store();
+    srcS3Store.put('mosetta-projects', 'projects/p1/pages/home.json', ENCODER.encode('{"title":"Home"}'));
+    srcS3Store.put('mosetta-cdn', 'projects/p1/media/logo.png', new Uint8Array([1, 2, 3, 4]));
+
+    const backupS3Store = new MockS3Store();
+    const srcSqld = new MockSqldServer();
+    srcSqld.projects = [{ id: 'p1', subdomain: 'demo', namespace: 'demo', palettes: ['landing'] }];
+    srcSqld.dumps.set('default', 'BEGIN TRANSACTION;\nCREATE TABLE projects(id TEXT);\nCOMMIT;\n');
+    srcSqld.dumps.set('app-p1', 'BEGIN TRANSACTION;\nCREATE TABLE notes(id INT);\nCOMMIT;\n');
+
+    const srcS3 = new S3BackupBucketClient({ endpoint: 'http://garage:3900', credentials: CREDS, fetch: srcS3Store.fetch });
+    const backupS3 = new S3BackupBucketClient({ endpoint: 'http://offsite-s3:9000', credentials: CREDS, fetch: backupS3Store.fetch });
+    const sqld = new SqldDumpClient({
+      url: 'http://sqld:8080',
+      namespaceUrl: 'http://caddy:8082',
+      namespaceMode: 'path',
+      adminUrl: 'http://sqld:8081',
+      fetch: srcSqld.fetch,
+    });
+
+    const encKey = 'super-secret-backup-key-32-bytes!';
+    let tick = 1;
+    const service = new InstanceBackupService({
+      sourceS3: srcS3,
+      sourceBuckets: ['mosetta-projects', 'mosetta-cdn'],
+      sqld,
+      backupS3,
+      backupBucket: 'offsite-backups',
+      backupPrefix: 'prod',
+      encryptionKey: encKey,
+      nodeId: 'vps10gb',
+      now: () => new Date(Date.UTC(2026, 10, 30, 0, tick++, 0)),
+      idSuffix: () => 'abc123',
+    });
+
+    const run1 = await service.backup({ envText: 'SECRETS_KEY=topsecret\n' });
+    expect(run1.manifest.format).toBe(INSTANCE_BACKUP_FORMAT);
+    expect(run1.manifest.databases.map((d) => d.namespace)).toEqual(['default', 'app-p1']);
+    expect(run1.objectsUploaded).toBe(2);
+
+    const run2 = await service.backup({ envText: 'SECRETS_KEY=topsecret\n', keepSnapshots: 1 });
+    expect(run2.objectsUploaded).toBe(0);
+    expect(run2.objectsSkipped).toBe(2);
+    expect(run2.prunedSnapshots).toEqual([run1.snapshotId]);
+    expect((await service.listSnapshots()).map((s) => s.snapshotId)).toEqual([run2.snapshotId]);
+
+    const verified = await service.verifySnapshot(run2.snapshotId);
+    expect(verified).toMatchObject({ ok: true, databasesChecked: 2, objectsChecked: 2, envVerified: true, errors: [] });
+
+    // Restore into a completely fresh target VPS (empty S3 + empty sqld).
+    const freshS3Store = new MockS3Store();
+    const freshSqld = new MockSqldServer();
+    const restoreSvc = new InstanceBackupService({
+      sourceS3: new S3BackupBucketClient({ endpoint: 'http://new-garage:3900', credentials: CREDS, fetch: freshS3Store.fetch }),
+      sourceBuckets: ['mosetta-projects', 'mosetta-cdn'],
+      sqld: new SqldDumpClient({
+        url: 'http://new-sqld:8080',
+        namespaceUrl: 'http://new-caddy:8082',
+        namespaceMode: 'path',
+        adminUrl: 'http://new-sqld:8081',
+        fetch: freshSqld.fetch,
+      }),
+      backupS3,
+      backupBucket: 'offsite-backups',
+      backupPrefix: 'prod',
+      encryptionKey: encKey,
+    });
+
+    const restored = await restoreSvc.restoreSnapshot(run2.snapshotId);
+    expect(restored.databasesRestored).toEqual(['default', 'app-p1']);
+    expect(restored.objectsRestored).toBe(2);
+    expect(restored.envText).toBe('SECRETS_KEY=topsecret\n');
+    expect(freshSqld.provisioned).toEqual(['app-p1']);
+    expect(freshSqld.restored.get('default')).toContain('CREATE TABLE projects');
+    expect(DECODER.decode(freshS3Store.get('mosetta-projects', 'projects/p1/pages/home.json')!.bytes)).toBe('{"title":"Home"}');
+
+    // Corrupt a DB dump in backup S3 and ensure verifySnapshot catches SHA-256 mismatch.
+    const badDbPath = run2.manifest.databases[0].path;
+    const orig = backupS3Store.get('offsite-backups', badDbPath)!;
+    const tampered = orig.bytes.slice();
+    tampered[tampered.byteLength - 1] ^= 0xff;
+    backupS3Store.put('offsite-backups', badDbPath, tampered);
+    await expect(restoreSvc.restoreSnapshot(run2.snapshotId)).rejects.toThrow();
+  });
+
+  it('exports and imports a single site as a portable verified .tar.gz archive', async () => {
+    const srcS3Store = new MockS3Store();
+    srcS3Store.put('mosetta-projects', 'projects/p-site/pages/home/page.json', ENCODER.encode('{"pattern":"/"}'));
+    srcS3Store.put('mosetta-projects', 'projects/p-site/__mosetta_media__/staging/tmp', ENCODER.encode('skip-me'));
+    srcS3Store.put('mosetta-cdn', 'projects/p-site/media/hero.png', new Uint8Array([9, 8, 7]));
+
+    const srcSqld = new MockSqldServer();
+    srcSqld.projects = [{ id: 'p-site', subdomain: 'landing', namespace: 'landing', palettes: ['landing'] }];
+    srcSqld.dumps.set('app-p-site', 'BEGIN TRANSACTION;\nCREATE TABLE leads(email TEXT);\nCOMMIT;\n');
+
+    const exporter = new SitePortabilityService({
+      s3: new S3BackupBucketClient({ endpoint: 'http://garage:3900', credentials: CREDS, fetch: srcS3Store.fetch }),
+      projectsBucket: 'mosetta-projects',
+      cdnBucket: 'mosetta-cdn',
+      sqld: new SqldDumpClient({ url: 'http://sqld:8080', namespaceUrl: 'http://caddy:8082', namespaceMode: 'path', fetch: srcSqld.fetch }),
+    });
+
+    const exported = await exporter.exportSite('landing');
+    expect(exported.manifest.format).toBe(SITE_ARCHIVE_FORMAT);
+    expect(exported.manifest.hasAppDatabase).toBe(true);
+    expect(exported.manifest.files.map((f) => f.path)).toEqual([
+      'content/pages/home/page.json',
+      'media/media/hero.png',
+      'db/app.sql',
+    ]);
+
+    const dstS3Store = new MockS3Store();
+    const dstSqld = new MockSqldServer();
+    const importer = new SitePortabilityService({
+      s3: new S3BackupBucketClient({ endpoint: 'http://new-garage:3900', credentials: CREDS, fetch: dstS3Store.fetch }),
+      projectsBucket: 'mosetta-projects',
+      cdnBucket: 'mosetta-cdn',
+      sqld: new SqldDumpClient({
+        url: 'http://new-sqld:8080',
+        namespaceUrl: 'http://new-caddy:8082',
+        namespaceMode: 'path',
+        adminUrl: 'http://new-sqld:8081',
+        fetch: dstSqld.fetch,
+      }),
+    });
+
+    const imported = await importer.importSite(exported.archiveBytes, { targetProjectId: 'p-target' });
+    expect(imported).toMatchObject({
+      targetProjectId: 'p-target',
+      contentFilesRestored: 1,
+      mediaFilesRestored: 1,
+      appDatabaseRestored: true,
+    });
+    expect(DECODER.decode(dstS3Store.get('mosetta-projects', 'projects/p-target/pages/home/page.json')!.bytes)).toBe('{"pattern":"/"}');
+    expect(dstS3Store.get('mosetta-cdn', 'projects/p-target/media/hero.png')?.bytes).toEqual(new Uint8Array([9, 8, 7]));
+    expect(dstSqld.provisioned).toEqual(['app-p-target']);
+    expect(dstSqld.restored.get('app-p-target')).toContain('CREATE TABLE leads');
+
+    // Empty/corrupt tar fails integrity check.
+    await expect(importer.importSite(exported.archiveBytes.slice(0, 10))).rejects.toThrow();
+    expect(BackupIntegrityError).toBeDefined();
+  });
+
+  it('parses CLI arguments, dotenv files, and prints usage on --help', async () => {
+    const parsed = parseCliArgs(['restore', 'latest', '--no-buckets', '--env-out=/tmp/.env', '--keep', '14']);
+    expect(parsed.command).toBe('restore');
+    expect(parsed.positionals).toEqual(['latest']);
+    expect(parsed.flags.get('no-buckets')).toBe(true);
+    expect(parsed.flags.get('env-out')).toBe('/tmp/.env');
+    expect(parsed.flags.get('keep')).toBe('14');
+
+    const dotEnv = parseDotEnv('# comment\nFOO=bar\nQUOTED="hello=world"\nEMPTY=\n');
+    expect(dotEnv).toEqual({ FOO: 'bar', QUOTED: 'hello=world', EMPTY: '' });
+
+    const code = await runBackupCli(['--help'], {});
+    expect(code).toBe(0);
+  });
+});

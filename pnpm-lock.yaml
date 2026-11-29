@@ -415,6 +415,28 @@ importers:
         specifier: workspace:*
         version: link:../tenancy
 
+  packages/backup:
+    dependencies:
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
+      '@mosetta/s3-media':
+        specifier: workspace:*
+        version: link:../s3-media
+      '@mosetta/sqlite-http':
+        specifier: workspace:*
+        version: link:../sqlite-http
+      '@mosetta/stores':
+        specifier: workspace:*
+        version: link:../stores
+      '@mosetta/tar':
+        specifier: workspace:*
+        version: link:../tar
+    devDependencies:
+      '@types/node':
+        specifier: '*'
+        version: 26.1.1
+
   packages/blog-kit:
     dependencies:
       '@mosetta/core':
