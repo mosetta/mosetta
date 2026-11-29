@@ -10,7 +10,7 @@ import type { ReactNode } from 'react';
 import { defineComponentSide, Link, useRouteParam } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/core';
-import { DomainSettings, ICONS, settingsPath, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from '../projects/cabinet';
+import { CabinetHelpers, DomainSettings, ICONS, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount, IDistribution, IProject } from '../projects/cabinet';
 import { SecretsSettings } from './secrets';
 import { siteIconToken } from './siteCommon';
@@ -170,7 +170,7 @@ function SiteSettings({ site, account }: { site: IProject; account: IAccount }) 
                 data-tab={candidate.id}
                 aria-current={candidate.id === tab.id ? 'page' : undefined}
                 replace
-                href={settingsPath(site, candidate.id)}>
+                href={CabinetHelpers.settingsPath(site, candidate.id)}>
             {candidate.title}
           </Link>
         ))}

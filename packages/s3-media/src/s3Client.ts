@@ -211,5 +211,4 @@ export class S3Client {
 }
 
 export { S3Client as S3ObjectClient };
-export { normalizeEndpointUrl, presignS3Url, signS3Request } from './s3SigV4Signer';
 export type { IS3PresignUrlOptions, IS3SignedHeaders, IS3SignRequestOptions } from './s3SigV4Signer';

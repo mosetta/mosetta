@@ -1,6 +1,6 @@
 // The ASSISTANT's conversation state, SSE stream decoder, reducer, and tool-effect extraction.
 import { Errors } from '@mosetta/core';
-import type { ContentKind } from '@mosetta/content';
+import type { TContentKind } from '@mosetta/content';
 import { AssistantChatCodec } from './assistantChatCodec';
 import { AssistantChatPresenter } from './assistantChatLabels';
 import type { TChatSegment } from './assistantChatLabels';
@@ -16,7 +16,7 @@ export interface IPicture {
 
 /** a page's (or prefab's) draft a step acted on — the draft known once the step has answered, for a new one */
 export interface IStepDoc {
-  readonly kind: ContentKind;
+  readonly kind: TContentKind;
   readonly name: string;
   readonly draftId?: string;
 }
@@ -76,7 +76,7 @@ export type TChatEvent
 
 /** what a finished tool call changed — a draft to reload where it is open, or to open */
 export interface IDraftTouched {
-  readonly kind: ContentKind;
+  readonly kind: TContentKind;
   readonly name: string;
   readonly draftId: string;
   readonly fresh: boolean;
@@ -144,7 +144,7 @@ export class AssistantChatModel {
 
   static draftTouched(name: string, args: unknown, result: string): IDraftTouched | null {
     const a = isObject(args) ? args : {};
-    const kind: ContentKind = a.kind === 'prefabs' ? 'prefabs' : 'pages';
+    const kind: TContentKind = a.kind === 'prefabs' ? 'prefabs' : 'pages';
     if (typeof a.name !== 'string') return null;
     if (name === 'edit_draft' || name === 'save_draft') {
       return typeof a.draftId === 'string' ? { kind, name: a.name, draftId: a.draftId, fresh: false } : null;
@@ -212,89 +212,4 @@ export class AssistantChatModel {
         : item)),
     };
   }
-}
-
-/** @deprecated Use AssistantChatModel.pickMessage(...) instead. */
-export function pickMessage(at: number, label: string): string {
-  return AssistantChatModel.pickMessage(at, label);
-}
-
-/** @deprecated Use AssistantChatModel.pickOf(...) instead. */
-export function pickOf(text: string): number | null {
-  return AssistantChatModel.pickOf(text);
-}
-
-/** @deprecated Use AssistantChatPresenter.toolTarget(...) instead. */
-export function toolTarget(args: unknown): string {
-  return AssistantChatPresenter.toolTarget(args);
-}
-
-/** @deprecated Use AssistantChatPresenter.toolSummary(...) instead. */
-export function toolSummary(name: string, args: unknown): string {
-  return AssistantChatPresenter.toolSummary(name, args);
-}
-
-/** @deprecated Use AssistantChatPresenter.stepDoing(...) instead. */
-export function stepDoing(name: string): string {
-  return AssistantChatPresenter.stepDoing(name);
-}
-
-/** @deprecated Use AssistantChatPresenter.stepsSummary(...) instead. */
-export function stepsSummary(tools: readonly { readonly name: string }[]): string {
-  return AssistantChatPresenter.stepsSummary(tools);
-}
-
-/** @deprecated Use AssistantChatPresenter.segments(...) instead. */
-export function chatSegments(items: readonly TChatItem[]): TChatSegment[] {
-  return AssistantChatPresenter.segments(items);
-}
-
-/** @deprecated Use AssistantChatPresenter.liveLine(...) instead. */
-export function liveLine(state: IChatState, working: boolean): { readonly text: string; readonly key: string } | null {
-  return AssistantChatPresenter.liveLine(state, working);
-}
-
-/** @deprecated Use AssistantChatModel.reduce(...) instead. */
-export function chatReduce(state: IChatState, event: TChatEvent): IChatState {
-  return AssistantChatModel.reduce(state, event);
-}
-
-/** @deprecated Use AssistantChatPresenter.conversationTitleOf(...) instead. */
-export function conversationTitleOf(state: IChatState): string {
-  return AssistantChatPresenter.conversationTitleOf(state);
-}
-
-/** @deprecated Use AssistantChatModel.fromKept(...) instead. */
-export function chatOfKept(kept: unknown): IChatState | null {
-  return AssistantChatModel.fromKept(kept);
-}
-
-/** @deprecated Use AssistantChatModel.withUserMessage(...) instead. */
-export function withUserMessage(state: IChatState, text: string, task?: string): IChatState {
-  return AssistantChatModel.withUserMessage(state, text, task);
-}
-
-/** @deprecated Use AssistantChatModel.events(...) instead. */
-export function chatEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<TChatEvent> {
-  return AssistantChatModel.events(body);
-}
-
-/** @deprecated Use AssistantChatModel.changesContent(...) instead. */
-export function changesContent(name: string): boolean {
-  return AssistantChatModel.changesContent(name);
-}
-
-/** @deprecated Use AssistantChatModel.draftTouched(...) instead. */
-export function draftTouched(name: string, args: unknown, result: string): IDraftTouched | null {
-  return AssistantChatModel.draftTouched(name, args, result);
-}
-
-/** @deprecated Use AssistantChatModel.touchedNodes(...) instead. */
-export function touchedNodes(result: string): string[] {
-  return AssistantChatModel.touchedNodes(result);
-}
-
-/** @deprecated Use AssistantChatModel.nodeOfCall(...) instead. */
-export function nodeOfCall(name: string, args: unknown): string | null {
-  return AssistantChatModel.nodeOfCall(name, args);
 }

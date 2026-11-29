@@ -37,27 +37,27 @@ afterEach(() => {
 
 describe('unresolved cabinet creation attempts', () => {
   it('checks the same server attempt after a lost response and browser reload', async () => {
-    const first = await (await load()).creationAttempt('person', 'create', { subdomain: 'mine' });
+    const first = await (await load()).CreationAttemptStore.open('person', 'create', { subdomain: 'mine' });
     vi.resetModules();
-    const revisited = await (await load()).creationAttempt('person', 'create', { subdomain: 'mine' });
+    const revisited = await (await load()).CreationAttemptStore.open('person', 'create', { subdomain: 'mine' });
     expect(revisited.requestId).toBe(first.requestId);
     expect(sessionStorage.length).toBe(1);
     expect(sessionStorage.key(0)).not.toContain('mine');
     expect(sessionStorage.getItem(sessionStorage.key(0)!)).toBe(first.requestId);
   });
   it('does not reuse another person’s attempt or a changed interview intent', async () => {
-    const { creationAttempt } = await load();
-    const first = await creationAttempt('first', 'move-in', { subdomain: 'mine', onboarding: { about: 'one' } });
-    expect((await creationAttempt('second', 'move-in', { subdomain: 'mine', onboarding: { about: 'one' } })).requestId).not.toBe(first.requestId);
-    expect((await creationAttempt('first', 'move-in', { subdomain: 'mine', onboarding: { about: 'two' } })).requestId).not.toBe(first.requestId);
-    expect((await creationAttempt('first', 'move-in', { onboarding: { about: 'one' }, subdomain: 'mine' })).requestId).toBe(first.requestId);
+    const { CreationAttemptStore } = await load();
+    const first = await CreationAttemptStore.open('first', 'move-in', { subdomain: 'mine', onboarding: { about: 'one' } });
+    expect((await CreationAttemptStore.open('second', 'move-in', { subdomain: 'mine', onboarding: { about: 'one' } })).requestId).not.toBe(first.requestId);
+    expect((await CreationAttemptStore.open('first', 'move-in', { subdomain: 'mine', onboarding: { about: 'two' } })).requestId).not.toBe(first.requestId);
+    expect((await CreationAttemptStore.open('first', 'move-in', { onboarding: { about: 'one' }, subdomain: 'mine' })).requestId).toBe(first.requestId);
   });
   it('allows a deliberately new attempt after a confirmed successful result', async () => {
-    const { creationAttempt } = await load();
-    const first = await creationAttempt('person', 'create', { subdomain: 'mine' });
+    const { CreationAttemptStore } = await load();
+    const first = await CreationAttemptStore.open('person', 'create', { subdomain: 'mine' });
     first.complete();
     vi.resetModules();
-    expect((await (await load()).creationAttempt('person', 'create', { subdomain: 'mine' })).requestId).not.toBe(first.requestId);
+    expect((await (await load()).CreationAttemptStore.open('person', 'create', { subdomain: 'mine' })).requestId).not.toBe(first.requestId);
   });
   it('keeps retries stable in the current page when browser storage is denied', async () => {
     vi.stubGlobal('sessionStorage', { getItem: () => {
@@ -65,8 +65,8 @@ describe('unresolved cabinet creation attempts', () => {
     }, setItem: () => {
       throw new Error('denied');
     } });
-    const { creationAttempt } = await load();
-    const first = await creationAttempt('person', 'create', { subdomain: 'mine' });
-    expect((await creationAttempt('person', 'create', { subdomain: 'mine' })).requestId).toBe(first.requestId);
+    const { CreationAttemptStore } = await load();
+    const first = await CreationAttemptStore.open('person', 'create', { subdomain: 'mine' });
+    expect((await CreationAttemptStore.open('person', 'create', { subdomain: 'mine' })).requestId).toBe(first.requestId);
   });
 });

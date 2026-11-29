@@ -13,10 +13,9 @@ import {
   HOST_MEDIA_AVAILABILITY_PATH,
   HostMediaBridge,
   MEDIA_BRIDGE_PATH,
-  hostMediaAvailable,
   hostMediaPath,
-  hostMediaThrough,
 } from '../src/host';
+import type { IMediaAuthorityBinding } from '../src/host';
 import {
   MediaAuthError,
   MediaAuthorityServer,
@@ -24,10 +23,6 @@ import {
   MediaHttpCodec,
   MediaRequestError,
   RootMediaController,
-  bindMediaInternal,
-  mediaFailure,
-  mediaJson,
-  serveMediaInternal,
 } from '../src/media';
 import type { IPortableMediaRuntime } from '../src/media';
 
@@ -53,7 +48,7 @@ describe('MediaHttpCodec & RootMediaController', () => {
       method: 'POST',
       body: JSON.stringify({ ticket: 'abc' }),
     });
-    expect(await mediaJson(valid)).toEqual({ ticket: 'abc' });
+    expect(await MediaHttpCodec.readJson(valid)).toEqual({ ticket: 'abc' });
 
     await expect(MediaHttpCodec.readJson(new Request('https://site.invalid/x', { method: 'POST' }))).rejects.toBeInstanceOf(MediaRequestError);
     await expect(MediaHttpCodec.readJson(new Request('https://site.invalid/x', { method: 'POST', body: 'x'.repeat(5000) }))).rejects.toBeInstanceOf(MediaRequestError);
@@ -66,7 +61,7 @@ describe('MediaHttpCodec & RootMediaController', () => {
     expect(MediaHttpCodec.parseBearerToken(new Request('https://site.invalid/x', { headers: { authorization: 'Bearer tok.123' } }))).toBe('tok.123');
     expect(() => MediaHttpCodec.parseBearerToken(new Request('https://site.invalid/x', { headers: { authorization: 'Basic abc' } }))).toThrow(MediaAuthError);
 
-    const mediaRes = mediaFailure(new MediaRequestError('Bad input', { publicMessage: 'Bad input' }));
+    const mediaRes = MediaHttpCodec.toErrorResponse(new MediaRequestError('Bad input', { publicMessage: 'Bad input' }));
     expect(mediaRes.status).toBe(400);
     expect(mediaRes.headers.get('cache-control')).toBe('no-store');
     expect(await mediaRes.json()).toEqual({ error: { code: 'INVALID_REQUEST', message: 'Bad input' } });
@@ -138,10 +133,10 @@ describe('MediaAuthorityServer & HostMediaBridge', () => {
   it('handles bridge routing, project validation, availability probe guards, and source binding', async () => {
     const runtime = {} as IPortableMediaRuntime;
 
-    const outside = await serveMediaInternal(new Request('https://internal.invalid/other'), runtime);
+    const outside = await MediaAuthorityServer.serve(new Request('https://internal.invalid/other'), runtime);
     expect(outside.status).toBe(404);
 
-    const missingProject = await serveMediaInternal(new Request(`https://internal.invalid${MEDIA_BRIDGE_PATH}`), runtime);
+    const missingProject = await MediaAuthorityServer.serve(new Request(`https://internal.invalid${MEDIA_BRIDGE_PATH}`), runtime);
     expect(missingProject.status).toBe(400);
 
     const mismatchedProject = await MediaAuthorityServer.serve(
@@ -151,19 +146,19 @@ describe('MediaAuthorityServer & HostMediaBridge', () => {
     );
     expect(mismatchedProject.status).toBe(400);
 
-    const badAvailMethod = await serveMediaInternal(
+    const badAvailMethod = await MediaAuthorityServer.serve(
       new Request(`https://internal.invalid${MEDIA_BRIDGE_PATH}proj-a${HOST_MEDIA_AVAILABILITY_PATH}`, { method: 'POST' }),
       runtime,
     );
     expect(badAvailMethod.status).toBe(400);
 
-    const badAvailQuery = await serveMediaInternal(
+    const badAvailQuery = await MediaAuthorityServer.serve(
       new Request(`https://internal.invalid${MEDIA_BRIDGE_PATH}proj-a${HOST_MEDIA_AVAILABILITY_PATH}?x=1`),
       runtime,
     );
     expect(badAvailQuery.status).toBe(400);
 
-    const badAvailHeader = await serveMediaInternal(
+    const badAvailHeader = await MediaAuthorityServer.serve(
       new Request(`https://internal.invalid${MEDIA_BRIDGE_PATH}proj-a${HOST_MEDIA_AVAILABILITY_PATH}`, { headers: { cookie: 'a=1' } }),
       runtime,
     );
@@ -175,7 +170,7 @@ describe('MediaAuthorityServer & HostMediaBridge', () => {
     } as unknown as IRootSourceAdmission;
     const policy: IRootSourcePolicyPort = { check: vi.fn(() => Promise.resolve()) };
 
-    expect(await bindMediaInternal(policy, 'proj-a', admission)).toEqual({ projectId: 'proj-a', source: admission });
+    expect(await MediaAuthorityServer.bind(policy, 'proj-a', admission)).toEqual({ projectId: 'proj-a', source: admission });
     expect(policy.check).toHaveBeenCalledWith(admission);
 
     await expect(MediaAuthorityServer.bind(policy, 'bad/id', admission)).rejects.toBeInstanceOf(IdentityError);
@@ -211,7 +206,13 @@ describe('MediaAuthorityServer & HostMediaBridge', () => {
       return Promise.resolve(new Response(null, { status: 401 }));
     });
 
-    const unauthed = hostMediaThrough('proj-1', 'https://site.invalid', null, { fetch: bindingFetch }, secret);
+    const unauthed = new HostMediaBridge({
+      projectId: 'proj-1',
+      origin: 'https://site.invalid',
+      identity: null,
+      binding: { fetch: bindingFetch },
+      previewSecret: secret,
+    }).handler();
     await expect(unauthed(new Request('https://site.invalid/not-media'))).rejects.toBeInstanceOf(IdentityError);
 
     const viaCookie = await unauthed(new Request(`https://site.invalid${refPath}`, {
@@ -238,7 +239,7 @@ describe('MediaAuthorityServer & HostMediaBridge', () => {
       projectId: 'proj-1',
       origin: 'https://site.invalid',
       identity: { forward },
-      binding: { fetch: vi.fn(), bindMedia } as unknown as Parameters<typeof hostMediaThrough>[3],
+      binding: { fetch: vi.fn(), bindMedia } as unknown as IMediaAuthorityBinding,
       previewSecret: null,
       source: admission,
     }).handler();
@@ -247,8 +248,8 @@ describe('MediaAuthorityServer & HostMediaBridge', () => {
     expect(bindMedia).toHaveBeenCalledWith('proj-1', admission);
     expect(await forwardedRes.json()).toEqual({ auth: 'Bearer forwarded' });
 
-    expect(await hostMediaAvailable('proj-1', 'https://site.invalid', { fetch: () => Promise.resolve(new Response(null, { status: 204 })) })).toBe(true);
-    expect(await hostMediaAvailable('proj-1', 'https://site.invalid', { fetch: () => Promise.resolve(new Response(null, { status: 503 })) })).toBe(false);
+    expect(await HostMediaBridge.available('proj-1', 'https://site.invalid', { fetch: () => Promise.resolve(new Response(null, { status: 204 })) })).toBe(true);
+    expect(await HostMediaBridge.available('proj-1', 'https://site.invalid', { fetch: () => Promise.resolve(new Response(null, { status: 503 })) })).toBe(false);
     expect(await HostMediaBridge.available('proj-1', 'https://site.invalid', { fetch: () => Promise.reject(new Error('offline')) })).toBe(false);
   });
 });

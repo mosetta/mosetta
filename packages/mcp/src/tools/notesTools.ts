@@ -83,8 +83,3 @@ export class McpNotesToolset {
     return text.slice(0, at) + edit.new + text.slice(at + edit.old.length);
   }
 }
-
-/** @deprecated Use `McpNotesToolset.editedNotes` instead. */
-export function editedNotes(held: INotes, args: Readonly<Record<string, unknown>>): string {
-  return McpNotesToolset.editedNotes(held, args);
-}

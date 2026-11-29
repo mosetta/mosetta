@@ -39,7 +39,7 @@
 // navigation-from-settings only; event/action wiring is a future extension.
 import { defineComponentSide, Link, useStyler } from '@mosetta/react';
 import { useSettings } from '@mosetta/react';
-import { buttonVariants, cn } from '@mosetta/ui';
+import { buttonVariants, ClassNames } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/button.css';
 import { IButtonSettings } from './buttonCommon';
@@ -48,7 +48,7 @@ export default defineComponentSide<IButtonSettings>({
   Component() {
     const styler = useStyler();
     const { text, href, variant, size } = useSettings<IButtonSettings>();
-    const className = cn('dui-root', buttonVariants({ variant, size }));
+    const className = ClassNames.join('dui-root', buttonVariants({ variant, size }));
     // a button with an address moves in place (ADR-0051); one without stays an anchor without one
     if (!href) {
       return (

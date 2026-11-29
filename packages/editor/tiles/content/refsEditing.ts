@@ -8,18 +8,16 @@ import type { DiContainer } from '@mosetta/di';
 import {
   bindableFields,
   canBind,
-  findRefProvider,
-  instanceRefProviders,
   isRefValue,
   parseRef,
-  reachableRefProviders,
+  RefTreeResolver,
   refValue,
   resolveRefs,
   TILES_HOLDER_TOKEN,
-  treeNodes,
 } from '@mosetta/runtime/client';
 import type {
   IBindableField,
+  IFoundProvider,
   IRefEntry,
   IRefProviderDeclaration,
   IRefTreeNode,
@@ -134,7 +132,7 @@ export class RefsEditing {
   /** every component module of the tree loaded — what a scope-wide operation must wait for */
   async loadAll(doc: IRefTreeNode): Promise<void> {
     const references = new Set<string>();
-    for (const node of treeNodes(doc)) {
+    for (const node of RefTreeResolver.treeNodes(doc)) {
       if (!isUnit(node.reference)) references.add(node.reference);
     }
     await Promise.all([...references].map(async (reference) => {
@@ -148,7 +146,7 @@ export class RefsEditing {
   read(...[doc, nodeId, ref, views]: [doc: IRefTreeNode, nodeId: string, ref: IRefValue, views: TRefViews]): unknown {
     const parsed = parseRef(ref.$ref);
     if (!parsed) return undefined;
-    const found = findRefProvider(doc, nodeId, parsed.name, this.provides);
+    const found = RefTreeResolver.find({ root: doc, consumerId: nodeId, name: parsed.name, declarationOf: this.provides });
     if (!found) return undefined;
     try {
       return found.provides.refs.read(found.node.settings ?? {}, parsed.key, refContextOf(views, parsed.name));
@@ -174,7 +172,7 @@ export class RefsEditing {
     for (const [field, value] of Object.entries(patch)) {
       const current = settings[field];
       const parsed = isRefValue(current) ? parseRef(current.$ref) : null;
-      const found = parsed ? findRefProvider(doc, nodeId, parsed.name, this.provides) : null;
+      const found = parsed ? RefTreeResolver.find({ root: doc, consumerId: nodeId, name: parsed.name, declarationOf: this.provides }) : null;
       if (!parsed || !found) {
         own[field] = value;
         continue;
@@ -189,10 +187,13 @@ export class RefsEditing {
     ];
   }
 
-  private candidates(doc: IRefTreeNode, nodeId: string, field?: string): ReturnType<typeof reachableRefProviders> {
-    const all = [...reachableRefProviders(doc, nodeId, this.provides), ...instanceRefProviders(doc, nodeId, this.provides)];
+  private candidates(doc: IRefTreeNode, nodeId: string, field?: string): IFoundProvider[] {
+    const all = [
+      ...RefTreeResolver.reachable({ root: doc, consumerId: nodeId, declarationOf: this.provides }),
+      ...RefTreeResolver.instances({ root: doc, consumerId: nodeId, declarationOf: this.provides }),
+    ];
     if (field === undefined) return all;
-    const node = [...treeNodes(doc)].find((candidate) => candidate.id === nodeId);
+    const node = [...RefTreeResolver.treeNodes(doc)].find((candidate) => candidate.id === nodeId);
     const fieldType = node ? this.typeOf(node.reference, field) : null;
     return all.filter((found) => canBind(fieldType, found.provides.type, true));
   }
@@ -228,7 +229,7 @@ export class RefsEditing {
    * holding the value the field holds now (a provider that cannot keep new values answers nothing).
    */
   bindPatches(...[doc, nodeId, settings, field, name, views, key]: [doc: IRefTreeNode, nodeId: string, settings: Record<string, unknown>, field: string, name: string, views: TRefViews, key?: string]): ISettingsPatch[] {
-    const found = findRefProvider(doc, nodeId, name, this.provides);
+    const found = RefTreeResolver.find({ root: doc, consumerId: nodeId, name, declarationOf: this.provides });
     if (!found) return [];
     if (key !== undefined) return [{ nodeId, patch: { [field]: refValue(name, key) } }];
     const create = found.provides.refs.create;
@@ -252,7 +253,7 @@ export class RefsEditing {
   /** the provider node a bound field reads from — what the picker's "show" points at */
   providerOf(doc: IRefTreeNode, nodeId: string, value: unknown): string | null {
     const parsed = isRefValue(value) ? parseRef(value.$ref) : null;
-    return parsed ? findRefProvider(doc, nodeId, parsed.name, this.provides)?.node.id ?? null : null;
+    return parsed ? RefTreeResolver.find({ root: doc, consumerId: nodeId, name: parsed.name, declarationOf: this.provides })?.node.id ?? null : null;
   }
 
   bindScopePatches(doc: IRefTreeNode, providerId: string, views: TRefViews): { patches: ISettingsPatch[]; bound: number } {

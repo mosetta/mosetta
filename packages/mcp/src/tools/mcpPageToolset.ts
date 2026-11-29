@@ -1,5 +1,5 @@
 import type { IBlueprintNodeDoc, IContentMutationTarget, IPageDoc } from '@mosetta/content';
-import { branchOf, countBlocks, fieldsOf, newBlocks, nodesOf, outlineOf } from '@mosetta/content/pageEdits';
+import { PageEditEngine, PageOutline } from '@mosetta/content/pageEdits';
 import { PREFAB_CANVAS_PATTERN, prefabReference, unitOf } from '@mosetta/content/units';
 import { McpToolError } from '../errors';
 import type { IMcpTool } from '../protocol/mcp';
@@ -118,8 +118,8 @@ export class McpPageToolset {
     const page = McpSiteCaller.contentOf(doc);
     if (args.full === true || args.format === 'full') return { ...about, page };
     const pageDoc = page as unknown as IPageDoc;
-    if (args.format === 'nodes') return { ...about, blocks: countBlocks(pageDoc), nodes: nodesOf(pageDoc) };
-    return { ...about, blocks: countBlocks(pageDoc), bytes: JSON.stringify(page).length, outline: outlineOf(pageDoc) };
+    if (args.format === 'nodes') return { ...about, blocks: PageOutline.countBlocks(pageDoc), nodes: PageOutline.nodesOf(pageDoc) };
+    return { ...about, blocks: PageOutline.countBlocks(pageDoc), bytes: JSON.stringify(page).length, outline: PageOutline.outlineOf(pageDoc) };
   }
 
   private readNodeTool(): IMcpTool {
@@ -147,7 +147,7 @@ export class McpPageToolset {
       throw new McpToolError('node: a block id as the outline shows it');
     }
     const { doc, about } = await this.site.pageOf({ site, kind: McpToolArgs.kind(args), name, args });
-    const { node, refs } = branchOf(McpSiteCaller.contentOf(doc) as unknown as IPageDoc, args.node);
+    const { node, refs } = PageOutline.branchOf(McpSiteCaller.contentOf(doc) as unknown as IPageDoc, args.node);
     return { ...about, node, ...(refs.length ? { refs } : {}) };
   }
 
@@ -225,12 +225,12 @@ export class McpPageToolset {
     const name = McpToolArgs.name(args);
     const [root, record] = await Promise.all([this.site.pageRootOf(site), this.site.siteRecord(site)]);
     const holder: IPageDoc = { id: name, reference: root, pattern: PREFAB_CANVAS_PATTERN, children: [] };
-    const tree: IPageDoc = { ...holder, children: newBlocks(args.children, holder, 'children') };
+    const tree: IPageDoc = { ...holder, children: PageEditEngine.newBlocks(args.children, holder, 'children') };
     const nested = name === PAGE_PRESET ? null : firstPrefabIn(tree);
     if (nested) {
       throw new McpToolError(`children: ${nested.id} is a prefab — a prefab holds no other prefab; put its blocks in, or place both on the page`);
     }
-    const fields = args.fields === undefined ? [] : fieldsOf(args.fields, tree, 'fields');
+    const fields = args.fields === undefined ? [] : PageEditEngine.fieldsOf(args.fields, tree, 'fields');
     const prefab: IPageDoc = fields.length ? { ...tree, fields } : tree;
     const { draftId, target } = await this.site.content(site, 'createPage', {
       name,
@@ -252,7 +252,7 @@ export class McpPageToolset {
       seq: 1,
       reference,
       preview,
-      outline: outlineOf(prefab),
+      outline: PageOutline.outlineOf(prefab),
       placing: `once published: insert {"reference":"${reference}"${fieldsHint}} on a page draft`,
       ...issues,
     };

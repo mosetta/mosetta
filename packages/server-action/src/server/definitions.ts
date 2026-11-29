@@ -1,4 +1,5 @@
-import { Constructable, DiService, SingleDiToken } from '@mosetta/di';
+import { DiService, SingleDiToken } from '@mosetta/di';
+import type { TConstructable } from '@mosetta/di';
 import { z, ZodType } from 'zod';
 import type { IBlock, ICaller, IDescribedPermission, IEndpointCall, ServerActionStreamToken, ServerActionToken, ServerSerializer } from '../core/core';
 import { ServerActionInvariantError } from '../errors';
@@ -95,8 +96,8 @@ export interface IMarkedEndpoint {
 export function DiServerAction<TIn extends {}, TOut>(
   serverActionToken: ServerActionToken<TIn, TOut>,
   about?: IServerActionAbout,
-): (target: Constructable<ServerAction<TIn, TOut>>) => void {
-  return function DiServerActionDecorator(target: Constructable<ServerAction<TIn, TOut>>): void {
+): (target: TConstructable<ServerAction<TIn, TOut>>) => void {
+  return function DiServerActionDecorator(target: TConstructable<ServerAction<TIn, TOut>>): void {
     const syntheticToken = __createSyntheticServerActionToken<TIn, TOut>(serverActionToken.actionName);
     DiService(syntheticToken)(target);
     (target as unknown as IMarkedAction)[ACTION_ABOUT] = { name: serverActionToken.actionName, about: about ?? null };
@@ -107,9 +108,9 @@ export function DiServerAction<TIn extends {}, TOut>(
 export function DiServerStreamAction<TIn extends {}, TEvent>(
   token: ServerActionStreamToken<TIn, TEvent>,
   about?: Pick<IServerActionAbout, 'description' | 'permission'>,
-): (target: Constructable<ServerStreamAction<TIn, TEvent>>) => void {
-  return function DiServerStreamActionDecorator(target: Constructable<ServerStreamAction<TIn, TEvent>>): void {
-    DiService(__createSyntheticServerActionToken(token.actionName))(target as unknown as Constructable<ServerAction<TIn, unknown>>);
+): (target: TConstructable<ServerStreamAction<TIn, TEvent>>) => void {
+  return function DiServerStreamActionDecorator(target: TConstructable<ServerStreamAction<TIn, TEvent>>): void {
+    DiService(__createSyntheticServerActionToken(token.actionName))(target as unknown as TConstructable<ServerAction<TIn, unknown>>);
     (target as unknown as IMarkedAction)[ACTION_ABOUT] = {
       name: token.actionName,
       about: about ? { description: about.description, ...(about.permission ? { permission: about.permission } : {}) } : null,
@@ -141,14 +142,14 @@ export function __createSyntheticServerEndpointToken(name: string): SingleDiToke
 export function DiServerEndpoint(
   name: string,
   about?: IServerEndpointAbout,
-): (target: Constructable<ServerEndpoint>) => void {
+): (target: TConstructable<ServerEndpoint>) => void {
   if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(name)) {
     throw new ServerActionInvariantError('INVALID_ENDPOINT_NAME', `a handler's name is a word: ${name}`, {
       status: 400,
       exposure: 'internal',
     });
   }
-  return function DiServerEndpointDecorator(target: Constructable<ServerEndpoint>): void {
+  return function DiServerEndpointDecorator(target: TConstructable<ServerEndpoint>): void {
     DiService(__createSyntheticServerEndpointToken(name))(target);
     (target as unknown as IMarkedEndpoint)[ENDPOINT_ABOUT] = { name, about: about ?? null };
   };

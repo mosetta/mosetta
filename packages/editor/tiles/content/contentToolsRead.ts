@@ -5,13 +5,13 @@ import {
   CONTENT_TRANSPORT_TOKEN,
   ContentError,
   ContentRepository,
-  ContentSchemas,
+  TContentSchemas,
   ICatalogEntry,
   ManagedContentSnapshot,
 } from '@mosetta/content';
 import type { IContentReusePort, IContentTransport } from '@mosetta/content';
 import { hostCapabilitiesOf, PROJECT_INFO_PATH } from '@mosetta/content/host';
-import { branchOf, countBlocks, nodesOf, outlineOf } from '@mosetta/content/pageEdits';
+import { PageOutline } from '@mosetta/content/pageEdits';
 import type { ISiteOfCall } from '@mosetta/server-action/core';
 import { DiInject, DiServerAction, ICreateSchema, ServerAction, SITE_TOKEN } from '@mosetta/server-action/server';
 import type { IServerActionAccess } from '@mosetta/server-action/server';
@@ -84,7 +84,7 @@ class ToolListPages extends ContentAction<TListArgs, { pages: unknown[] }> {
     super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas): ZodType<TListArgs> {
+  protected inputSchema(builder: ICreateSchema['builder'], s: TContentSchemas): ZodType<TListArgs> {
     return builder.object({
       kind: s.contentKind.optional().describe(ContentToolsSupport.KIND_WORDS),
       scopeId: builder.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/).optional().describe('include only resources saved in this scope ID from list_scopes'),
@@ -128,7 +128,7 @@ class ToolReadPage extends ContentAction<TReadArgs, TToolArgs> {
     super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas): ZodType<TReadArgs> {
+  protected inputSchema(builder: ICreateSchema['builder'], s: TContentSchemas): ZodType<TReadArgs> {
     return builder.object({
       name: s.entityName.describe('the page, as list_pages names it'),
       draftId: s.draftId.optional().describe('a draft to read instead of the live page'),
@@ -143,8 +143,8 @@ class ToolReadPage extends ContentAction<TReadArgs, TToolArgs> {
     const managedContent = new ContentRepository(snapshot);
     const { page, about } = await ContentToolsSupport.documentOf({ content: managedContent, kind, name, draftId, rev });
     if (format === 'full') return { target: snapshot.target(kind, name), ...about, page };
-    if (format === 'nodes') return { target: snapshot.target(kind, name), ...about, blocks: countBlocks(page), nodes: nodesOf(page) };
-    return { target: snapshot.target(kind, name), ...about, blocks: countBlocks(page), outline: outlineOf(page) };
+    if (format === 'nodes') return { target: snapshot.target(kind, name), ...about, blocks: PageOutline.countBlocks(page), nodes: PageOutline.nodesOf(page) };
+    return { target: snapshot.target(kind, name), ...about, blocks: PageOutline.countBlocks(page), outline: PageOutline.outlineOf(page) };
   }
 }
 
@@ -161,7 +161,7 @@ class ToolReadNode extends ContentAction<TNodeArgs, TToolArgs> {
     super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas): ZodType<TNodeArgs> {
+  protected inputSchema(builder: ICreateSchema['builder'], s: TContentSchemas): ZodType<TNodeArgs> {
     return builder.object({
       name: s.entityName.describe('the page'),
       node: builder.string().min(1).describe('the block id, as the outline shows it'),
@@ -175,7 +175,7 @@ class ToolReadNode extends ContentAction<TNodeArgs, TToolArgs> {
     const snapshot = new ManagedContentSnapshot(this.transport);
     const managedContent = new ContentRepository(snapshot);
     const { page, about } = await ContentToolsSupport.documentOf({ content: managedContent, kind, name, draftId, rev });
-    const branch = branchOf(page, node);
+    const branch = PageOutline.branchOf(page, node);
     return { target: snapshot.target(kind, name), ...about, node: branch.node, ...(branch.refs.length ? { refs: branch.refs } : {}) };
   }
 }
@@ -275,7 +275,7 @@ class ToolPublishedPrefabs extends ContentAction<{ names?: string[] }, TToolArgs
     super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<{ names?: string[] }> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<{ names?: string[] }> {
     return builder.object({ names: builder.array(schemas.entityName).max(100).optional() });
   }
 

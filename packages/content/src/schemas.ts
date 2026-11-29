@@ -31,8 +31,6 @@ export interface IContentSchemas {
 }
 
 export type TContentSchemas = IContentSchemas;
-/** @deprecated Use TContentSchemas instead. */
-export type { TContentSchemas as ContentSchemas };
 
 function createPageMetaSchema(z: typeof Z): Z.ZodTypeAny {
   const metaWords = {

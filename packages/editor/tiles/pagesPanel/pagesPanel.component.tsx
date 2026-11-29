@@ -4,7 +4,7 @@ import { ensureQueryParams } from '@mosetta/runtime/dom';
 import { useServerAction } from '@mosetta/react/server-action';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { ReactElement, useEffect, useMemo, useRef, useState } from 'react';
-import type { ContentKind } from '@mosetta/content';
+import type { TContentKind } from '@mosetta/content';
 import '../content/workbenchScale.css';
 import './pagesPanel.css';
 import { listPagesToken } from '../content/contentCommon';
@@ -12,13 +12,11 @@ import type { IPageListEntry } from '../content/contentCommon';
 import { TooltipHost } from '../content/tooltips';
 import {
   API_SEGMENT,
-  basePathOf,
   DISTRIBUTIONS_SEGMENT,
-  kindOfSegment,
-  parseWorkbenchPath,
   PEOPLE_SEGMENT,
   ROLES_SEGMENT,
   SCOPES_SEGMENT,
+  WorkbenchAddress,
 } from '../workbench/workbenchAddress';
 import { DistributionsView } from '../content/distributions';
 import { ApiView } from '../content/apiView';
@@ -79,7 +77,7 @@ function toggleSetKey(
 function useDerivedRoutes(options: {
   readonly rawPages: readonly IPageListEntry[];
   readonly scopeId: string;
-  readonly kind: ContentKind;
+  readonly kind: TContentKind;
   readonly term: string;
   readonly folded: ReadonlySet<string>;
 }) {
@@ -214,9 +212,9 @@ function resolveAskedSegment(kindParam: string | undefined, route: ReturnType<ty
   if (typeof named === 'string') return named;
   if (Array.isArray(named)) return named.join('/');
   if (!kindParam || route || typeof window === 'undefined') return undefined;
-  const located = parseWorkbenchPath(
+  const located = WorkbenchAddress.parseWorkbenchPath(
     window.location.pathname,
-    basePathOf(null, window.location.pathname),
+    WorkbenchAddress.basePathOf(null, window.location.pathname),
     new URLSearchParams(window.location.search),
   );
   return PagesPanelModel.segmentOfView(located);
@@ -224,7 +222,7 @@ function resolveAskedSegment(kindParam: string | undefined, route: ReturnType<ty
 
 function NoSuchList({ asked }: { readonly asked: string }): ReactElement {
   const route = useRoute();
-  const base = basePathOf(route?.pattern ?? null, route?.path ?? '/');
+  const base = WorkbenchAddress.basePathOf(route?.pattern ?? null, route?.path ?? '/');
   return (
     <div className="pages-panel pages-panel--none"
          data-test-id="pages-panel-none">
@@ -243,7 +241,7 @@ function PagesPanel(): ReactElement | null {
   const route = useRoute();
   const asked = resolveAskedSegment(kindParam, route);
   if (!ownKind && asked && SPECIAL_VIEWS[asked]) return SPECIAL_VIEWS[asked]();
-  const kind: ContentKind | null = ownKind ?? (asked === undefined ? 'pages' : kindOfSegment(asked));
+  const kind: TContentKind | null = ownKind ?? (asked === undefined ? 'pages' : WorkbenchAddress.kindOfSegment(asked));
   if (kind === null) return <NoSuchList asked={asked ?? ''} />;
   return (
     <EntityPanel words={kind === 'prefabs' ? PREFAB_WORDS : PAGE_WORDS}

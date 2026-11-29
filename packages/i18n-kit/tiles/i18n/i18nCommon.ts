@@ -148,33 +148,3 @@ export class I18nCatalog {
 }
 
 export const i18nRefs: IRefAdapter<II18nSettings> = I18nCatalog.createRefAdapter();
-
-/** @deprecated Use `I18nCatalog.languageOf(settings, ctx)` instead. */
-export function languageOf(settings: II18nSettings, ctx: IRefContext): string {
-  return I18nCatalog.languageOf(settings, ctx);
-}
-
-/** @deprecated Use `I18nCatalog.freshKey(values)` instead. */
-export function freshKey(values: Readonly<Record<string, unknown>>): string {
-  return I18nCatalog.freshKey(values);
-}
-
-/** @deprecated Use `I18nCatalog.keyFor(values, origin)` instead. */
-export function keyFor(values: Readonly<Record<string, unknown>>, origin?: IRefOrigin): string {
-  return I18nCatalog.keyFor(values, origin);
-}
-
-/** @deprecated Use `I18nCatalog.valuesFor(settings, lang)` instead. */
-export function valuesFor(settings: II18nSettings, lang: string): II18nSettings {
-  return I18nCatalog.valuesFor(settings, lang);
-}
-
-/** @deprecated Use `I18nCatalog.missingIn(settings, keys, lang)` instead. */
-export function missingIn(settings: II18nSettings, keys: readonly string[], lang: string): string[] {
-  return I18nCatalog.missingIn(settings, keys, lang);
-}
-
-/** @deprecated Use `I18nCatalog.pooled(items, limit, job)` instead. */
-export function pooled<T>(items: readonly T[], limit: number, job: (item: T) => Promise<void>): Promise<Error[]> {
-  return I18nCatalog.pooled(items, limit, job);
-}

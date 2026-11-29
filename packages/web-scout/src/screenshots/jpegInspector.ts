@@ -20,8 +20,3 @@ export class JpegInspector {
     return null;
   }
 }
-
-/** @deprecated Use `JpegInspector.measure` instead. */
-export function jpegSize(bytes: ArrayBuffer): IScreenshotDimensions | null {
-  return JpegInspector.measure(bytes);
-}

@@ -56,11 +56,11 @@ export async function ejectWorkbench(root, {
 
   const scaffold = await loadScaffold();
   const resolvedVersion = editorVersion ?? resolveEditorVersion(root);
-  const files = scaffold.scaffoldWorkbench({
+  const files = new scaffold.WorkbenchScaffold().generate({
     editorVersion: resolvedVersion,
     locked: false,
   });
-  const result = scaffold.writeScaffoldFiles(root, files, { overwrite });
+  const result = new scaffold.ScaffoldWriter().write(root, files, { overwrite });
 
   log(`Ejected editable workbench (editor@${resolvedVersion}, locked: false):\n${result.created.map((f) => `  + ${f}`).join('\n')}`);
 

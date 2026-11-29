@@ -8,8 +8,8 @@ import {
   PublishValidationError,
 } from '@mosetta/content';
 import type {
-  ContentKind,
-  ContentSchemas,
+  TContentKind,
+  TContentSchemas,
   IContentMutationPort,
   IContentMutationTarget,
   IContentPublicationCatalog,
@@ -44,7 +44,7 @@ export class DevContentCommands implements IContentMutationPort {
 
   private readonly env: IDevContentEnv & { readonly iconObjects?: Pick<DevIconObjects, 'fetch'> };
 
-  private readonly schemas: ContentSchemas;
+  private readonly schemas: TContentSchemas;
 
   private readonly catalogue: IContentPublicationCatalog;
 
@@ -55,7 +55,7 @@ export class DevContentCommands implements IContentMutationPort {
       persistence: IDevContentPersistence,
       root: string,
       env: IDevContentEnv & { readonly iconObjects?: Pick<DevIconObjects, 'fetch'> },
-      schemas: ContentSchemas,
+      schemas: TContentSchemas,
       catalogue: IContentPublicationCatalog,
       check: () => void,
     ]
@@ -121,7 +121,7 @@ export class DevContentCommands implements IContentMutationPort {
   }
 
   /** Trusted read adapter only; a target is metadata and never proof of a mutation right. */
-  target(kind: ContentKind, name: string): Promise<IContentMutationTarget | null> {
+  target(kind: TContentKind, name: string): Promise<IContentMutationTarget | null> {
     return this.serial(() => {
       this.check();
       const state = this.state();

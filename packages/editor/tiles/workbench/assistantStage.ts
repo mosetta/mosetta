@@ -151,13 +151,3 @@ export class AssistantStageModel {
     });
   }
 }
-
-/** @deprecated Use AssistantStageModel.fromItems(...) instead. */
-export function stageOf(items: readonly TChatItem[], live: TChatLive | null = null): IStage {
-  return AssistantStageModel.fromItems(items, live);
-}
-
-/** @deprecated Use AssistantStageModel.scenesOf(...) instead. */
-export function scenesOf(stage: IStage): TSceneKind[] {
-  return AssistantStageModel.scenesOf(stage);
-}

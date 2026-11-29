@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { parseArrangement, serializeArrangement } from '@mosetta/ui';
+import { DockArrangementCodec as WireDockArrangementCodec } from '@mosetta/ui';
 import type { IDockPanel } from '../tiles/dock/dockCommon';
 import { DockArrangementCodec } from '../tiles/dock/dockCodec';
 import { DockGridGeometry, type ISerializedDock, type ISerializedGrid } from '../tiles/dock/dockGeometry';
@@ -124,10 +124,10 @@ describe('DockArrangementCodec', () => {
     };
 
     const arrangement = DockArrangementCodec.toArrangement(dock);
-    const wire = serializeArrangement(arrangement);
+    const wire = WireDockArrangementCodec.serialize(arrangement);
     expect(wire).toBe('20:(60:tree~pages!,palette),50:1*0~_,settings;_ns_editor_t_component_n_canvas_v_0_0_1');
 
-    const parsed = parseArrangement(wire);
+    const parsed = WireDockArrangementCodec.parse(wire);
     expect(parsed).not.toBeNull();
     const restored = DockArrangementCodec.toDockviewJson(parsed!, {
       panels: SAMPLE_PANELS,
@@ -152,18 +152,18 @@ describe('DockArrangementCodec', () => {
   });
 
   it('drops stale authored panels, dissolves emptied branches, and returns null when nothing survives', () => {
-    const parsed = parseArrangement('30:ghost,70:canvas~missing')!;
+    const parsed = WireDockArrangementCodec.parse('30:ghost,70:canvas~missing')!;
     const restored = DockArrangementCodec.toDockviewJson(parsed, { panels: SAMPLE_PANELS });
     expect(restored).not.toBeNull();
     expect(Object.keys(restored!.panels)).toEqual(['canvas']);
     expect(restored!.grid.root.data).toHaveLength(1);
 
-    const allStale = parseArrangement('ghost1,ghost2')!;
+    const allStale = WireDockArrangementCodec.parse('ghost1,ghost2')!;
     expect(DockArrangementCodec.toDockviewJson(allStale, { panels: SAMPLE_PANELS })).toBeNull();
   });
 
   it('drops empty tabs when emptyChild is absent and handles hand-mangled percent sums', () => {
-    const parsed = parseArrangement('80:canvas,80:settings,_')!;
+    const parsed = WireDockArrangementCodec.parse('80:canvas,80:settings,_')!;
     const restored = DockArrangementCodec.toDockviewJson(parsed, { panels: SAMPLE_PANELS });
     expect(restored).not.toBeNull();
     expect(Object.keys(restored!.panels)).toEqual(['canvas', 'settings']);

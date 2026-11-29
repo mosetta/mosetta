@@ -151,26 +151,6 @@ export class PaletteRoleActions {
   }
 }
 
-/** @deprecated Use TakenServicesStore.reset() instead. */
-export function resetTakenServicesCache(): void {
-  TakenServicesStore.reset();
-}
-
-/** @deprecated Use TakenServicesStore.refresh(...) instead. */
-export function refreshTakenServices(path: string, fetchImpl: typeof fetch = fetch): void {
-  TakenServicesStore.refresh(path, fetchImpl);
-}
-
-/** @deprecated Use PaletteRoleActions.transcribe(...) instead. */
-export function transcribeByAction(route: string, fetchImpl: typeof fetch = fetch): (audio: Blob) => Promise<string> {
-  return PaletteRoleActions.transcribe(route, fetchImpl);
-}
-
-/** @deprecated Use PaletteRoleActions.drawIcon(...) instead. */
-export function drawIconByAction(route: string, fetchImpl: typeof fetch = fetch): Promise<Response> {
-  return PaletteRoleActions.drawIcon(route, fetchImpl);
-}
-
 /** Shared, deduplicated fetch of services connected to this site, with loading/error status and retry. */
 export function useTakenServicesState(path: string | null): ITakenServicesState {
   const [, setTick] = useState(0);

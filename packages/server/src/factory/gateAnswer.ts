@@ -1,7 +1,7 @@
 import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import type { ILineInstruction } from '@mosetta/router/core';
 import { PROJECT_ACCESS_HEADER } from '@mosetta/server-action/access';
-import { BLOCK_HEADER, encodeBlock, ENDPOINT_HEADER, IDENTITY_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
+import { BLOCK_HEADER, ENDPOINT_HEADER, HostContextCodec, IDENTITY_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
 import { TRACE_ID_HEADER } from '@mosetta/telemetry';
 import { SITE_ICON_HEADER } from '../seo';
 import type { ServerTiming } from '../serverTiming';
@@ -82,7 +82,7 @@ function isCacheableAnswer(answer: Response): boolean {
 }
 
 function encodeBoundedBlock(line: ILineChosen): string | null {
-  const word = line.block ? encodeBlock(line.block) : null;
+  const word = line.block ? HostContextCodec.encodeBlock(line.block) : null;
   if (word && word.length > BLOCK_WORD_MAX) {
     console.warn(`[mosetta factory gate] the calling block's settings are too large to hand over (${word.length} bytes) — the action is told of no block`);
     return null;

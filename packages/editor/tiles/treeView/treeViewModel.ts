@@ -1,6 +1,6 @@
 // Pure document/outline tree helpers for the TreeView panel.
 import { DEFAULT_SLOT } from '@mosetta/react';
-import { findNodeDoc, isOutletReference, unitOf } from '@mosetta/content';
+import { isOutletReference, PageTreeOps, unitOf } from '@mosetta/content';
 import type { IBlueprintNodeDoc, IEditingState } from '@mosetta/content';
 import { unitOwnerOf } from '@mosetta/content/units';
 
@@ -46,7 +46,7 @@ export class TreeViewModel {
       family.add(node.id);
       for (const child of node.children ?? []) collect(child);
     };
-    collect(findNodeDoc(doc, movingId));
+    collect(PageTreeOps.findNode(doc, movingId));
     return family;
   }
 

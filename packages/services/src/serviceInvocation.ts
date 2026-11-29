@@ -15,7 +15,7 @@ import {
 import type { ICallerFetch, ISiteCode } from '@mosetta/server-action/core';
 import type { IExecutionTarget, IRequestExecution, TRequestExecution } from '@mosetta/server/factoryGate';
 import type { IIdentityRequestCaller } from '@mosetta/identity';
-import { actionOfPath } from './protocol';
+import { ServiceProtocolCodec } from './protocol';
 import type { IInstallations, IServiceConnection, IServiceConnections } from './protocol';
 
 export { PublisherServiceInvocation } from './publisherServiceInvocation';
@@ -107,22 +107,37 @@ export function stripServiceRequestHeaders(request: Request): Request {
   return new Request(request, { headers, redirect: 'manual' });
 }
 
+/** Configuration for `ConsumerServiceInvocation`. */
+export interface IConsumerServiceInvocationOptions {
+  readonly consumerOrigin: string;
+  readonly consumerProjectId: string;
+  readonly connections: IServiceConnections;
+  readonly transport: IServiceDispatchTransport;
+}
+
 /** Consumer-side connection selection is reread; no MSI key or human header enters the outgoing request. */
 export class ConsumerServiceInvocation implements IServiceInvocationPort {
-  constructor(
-    private readonly consumerOrigin: string,
-    private readonly consumerProjectId: string,
-    private readonly connections: IServiceConnections,
-    private readonly transport: IServiceDispatchTransport,
-  ) {
-    assertValidServiceOrigin(consumerOrigin);
-    if (!ProjectAllowances.isId(consumerProjectId)) throw new IdentityError('INVALID_CONFIG');
+  private readonly consumerOrigin: string;
+
+  private readonly consumerProjectId: string;
+
+  private readonly connections: IServiceConnections;
+
+  private readonly transport: IServiceDispatchTransport;
+
+  constructor(options: IConsumerServiceInvocationOptions) {
+    assertValidServiceOrigin(options.consumerOrigin);
+    if (!ProjectAllowances.isId(options.consumerProjectId)) throw new IdentityError('INVALID_CONFIG');
+    this.consumerOrigin = options.consumerOrigin;
+    this.consumerProjectId = options.consumerProjectId;
+    this.connections = options.connections;
+    this.transport = options.transport;
   }
 
   async invoke(request: Request, selected: IServiceSelection): Promise<Response> {
     const current = await this.connections.get(selected.brand);
     const url = new URL(request.url);
-    const action = actionOfPath(url.pathname);
+    const action = ServiceProtocolCodec.actionOfPath(url.pathname);
     if (
       !current
       || current.brand !== selected.brand

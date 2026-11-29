@@ -6,7 +6,7 @@ import { Errors } from '@mosetta/core';
 import type { IDescribedAction } from '@mosetta/server-action/core';
 import { EditorRequestError } from '../../src/errors';
 import { useHostDescription } from '../workbench/projectInfo';
-import { basePathOf, pathOfView } from '../workbench/workbenchAddress';
+import { WorkbenchAddress } from '../workbench/workbenchAddress';
 import { ApiOffersModel } from './apiClient';
 
 /** a palette whose server runs at its publisher, as the host lists it for the editors (never its key) */
@@ -150,17 +150,17 @@ export class PaletteServerModel {
   }
 
   static workbenchBase(): string {
-    return basePathOf(null, typeof window === 'undefined' ? '/workbench' : window.location.pathname);
+    return WorkbenchAddress.basePathOf(null, typeof window === 'undefined' ? '/workbench' : window.location.pathname);
   }
 
   static paletteHref(namespace?: string): string {
-    const list = pathOfView(PaletteServerModel.workbenchBase(), { view: 'distributions' }).pathname;
+    const list = WorkbenchAddress.pathOfView(PaletteServerModel.workbenchBase(), { view: 'distributions' }).pathname;
     return namespace ? `${list}?${new URLSearchParams({ palette: namespace }).toString()}` : list;
   }
 
   static addPaletteHref(publisher?: string, brand?: string): string {
     const query = new URLSearchParams({ ...(publisher ? { publisher } : {}), ...(brand ? { brand } : {}) }).toString();
-    const page = pathOfView(PaletteServerModel.workbenchBase(), { view: 'distributions', adding: true }).pathname;
+    const page = WorkbenchAddress.pathOfView(PaletteServerModel.workbenchBase(), { view: 'distributions', adding: true }).pathname;
     return query ? `${page}?${query}` : page;
   }
 

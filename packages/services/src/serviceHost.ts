@@ -21,7 +21,13 @@ export {
   serviceConsumerOf,
   serviceInstallRun,
 } from './serviceHostCall';
-export type { IServiceCallConfig, IServiceCallOptions } from './serviceHostCall';
+export type {
+  IServiceCallConfig,
+  IServiceCallOptions,
+  IServiceConsumerOptions,
+  IServiceDelegator,
+  IServiceInstallRunOptions,
+} from './serviceHostCall';
 
 /** Server-private native entrypoint props. Only the delegated child crosses this boundary. */
 export interface IServiceInvocationProps {
@@ -98,14 +104,30 @@ function isActiveProjectAt(
   );
 }
 
+/** Per-event context for `ServiceHost`, `serviceInvocationFetch`, and `serviceCallbackFetch`. */
+export interface IServiceHostContext {
+  readonly env: IIdentityConsumerEnv;
+  readonly ctx: IHostContext;
+  readonly props: IServiceInvocationProps;
+  readonly runtime: IServiceHostRuntime;
+}
+
 /** Recreated on every private entrypoint fetch, including every later callback. */
 export class ServiceHost {
-  constructor(
-    private readonly env: IIdentityConsumerEnv,
-    private readonly ctx: IHostContext,
-    private readonly props: IServiceInvocationProps,
-    private readonly runtime: IServiceHostRuntime,
-  ) {}
+  private readonly env: IIdentityConsumerEnv;
+
+  private readonly ctx: IHostContext;
+
+  private readonly props: IServiceInvocationProps;
+
+  private readonly runtime: IServiceHostRuntime;
+
+  constructor(context: IServiceHostContext) {
+    this.env = context.env;
+    this.ctx = context.ctx;
+    this.props = context.props;
+    this.runtime = context.runtime;
+  }
 
   private async selected(externalUnavailable = false): Promise<ISelectedProjects> {
     checkServiceInvocationProps(this.props);
@@ -197,22 +219,16 @@ export class ServiceHost {
 /** A concrete WorkerEntrypoint exposes fetch only; runtime readers stay in this event's closure. */
 export async function serviceInvocationFetch(
   request: Request,
-  env: IIdentityConsumerEnv,
-  ctx: IHostContext,
-  props: IServiceInvocationProps,
-  runtime: IServiceHostRuntime,
+  context: IServiceHostContext,
 ): Promise<Response> {
-  const outcome = await ErrorGate.run(() => new ServiceHost(env, ctx, props, runtime).invocation(request));
+  const outcome = await ErrorGate.run(() => new ServiceHost(context).invocation(request));
   return outcome.ok ? outcome.value : failure(outcome.cause);
 }
 
 export async function serviceCallbackFetch(
   request: Request,
-  env: IIdentityConsumerEnv,
-  ctx: IHostContext,
-  props: IServiceInvocationProps,
-  runtime: IServiceHostRuntime,
+  context: IServiceHostContext,
 ): Promise<Response> {
-  const outcome = await ErrorGate.run(() => new ServiceHost(env, ctx, props, runtime).callback(request));
+  const outcome = await ErrorGate.run(() => new ServiceHost(context).callback(request));
   return outcome.ok ? outcome.value : failure(outcome.cause);
 }

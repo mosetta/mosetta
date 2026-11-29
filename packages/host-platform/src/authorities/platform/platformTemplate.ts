@@ -1,5 +1,5 @@
 import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
-import type { ContentKind, ContentSchemas } from '@mosetta/content';
+import type { TContentKind, TContentSchemas } from '@mosetta/content';
 import { MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
 import type { ISiteManifest } from '@mosetta/content/manifest';
 import { mediaReferences } from '@mosetta/content/media';
@@ -9,7 +9,7 @@ import { contentStoreBinding } from '../content/contentStore';
 
 export interface IProjectTemplateEntity {
   readonly locked: boolean;
-  readonly kind: ContentKind;
+  readonly kind: TContentKind;
   readonly name: string;
   readonly type?: 'page' | 'unit';
   readonly revision: number;
@@ -28,7 +28,7 @@ export interface IProjectTemplateSnapshot {
 
 /** Only reference fields are rewritten. Settings, user text and opaque attributes remain byte-for-byte values. */
 export function remapTemplateDocument(
-  ...args: [kind: ContentKind, document: unknown, from: string, to: string]
+  ...args: [kind: TContentKind, document: unknown, from: string, to: string]
 ): unknown {
   const [kind, document, from, to] = args;
   const copy: unknown = structuredClone(document);
@@ -67,7 +67,7 @@ interface IReadEntityOptions {
   readonly snapshot: IProjectTemplateSource;
   readonly manifest: ISiteManifest;
   readonly metaDigest: string;
-  readonly schemas: ContentSchemas;
+  readonly schemas: TContentSchemas;
   readonly read: (key: string) => Promise<string>;
 }
 
@@ -121,7 +121,7 @@ async function readTemplateEntity(options: IReadEntityOptions): Promise<IProject
 export async function readProjectTemplate(
   ...args: [
     snapshot: IProjectTemplateSource,
-    schemas: ContentSchemas,
+    schemas: TContentSchemas,
     providers: (project: IProjectTemplateSource['source']['project']) => readonly IStoreConnector[],
     send: typeof fetch,
   ]

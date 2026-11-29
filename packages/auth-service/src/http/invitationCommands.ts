@@ -33,14 +33,3 @@ export class InvitationCommands {
     throw new IdentityError('INVALID_REQUEST');
   }
 }
-
-/**
- * Shared public command parser; project selection is fixed separately by the host.
- * @deprecated Use `InvitationCommands.execute(...)` instead.
- */
-export function invitationCommand(
-  ...args: [here: SqlProjectInvitations, projectId: string, input: unknown, origin: string]
-): Promise<unknown> {
-  const [invitations, projectId, input, origin] = args;
-  return InvitationCommands.execute({ invitations, projectId, input, origin });
-}

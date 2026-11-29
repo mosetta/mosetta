@@ -149,13 +149,3 @@ export class McpMemoryToolset {
     };
   }
 }
-
-/** @deprecated Use `McpMemoryToolset.memoryModuleOf` instead. */
-export function memoryModuleOf(contentModule: string): string {
-  return McpMemoryToolset.memoryModuleOf(contentModule);
-}
-
-/** @deprecated Use `new McpMemoryToolset(onSite, contentModule).tools()` instead. */
-export function memoryTools(onSite: TSiteCall, contentModule: () => Promise<string | null>): IMcpTool[] {
-  return new McpMemoryToolset(onSite, contentModule).tools();
-}

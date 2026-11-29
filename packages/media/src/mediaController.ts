@@ -93,14 +93,6 @@ export class MediaHttpCodec {
   }
 }
 
-/** @deprecated Use `MediaHttpCodec.readJson(...)` instead. */
-export function mediaJson(request: Request): Promise<Record<string, unknown>> {
-  return MediaHttpCodec.readJson(request);
-}
-
-/** @deprecated Use `MediaHttpCodec.toErrorResponse(...)` instead. */
-export const mediaFailure = (error: unknown): Response => MediaHttpCodec.toErrorResponse(error);
-
 /** Fetch-only Root controller. Only its private native binding may choose the fixed project. */
 export class RootMediaController {
   readonly projectId: string;

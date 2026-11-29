@@ -22,21 +22,6 @@ export function servedFrom(servers: IPaletteServers, namespace: string): string 
 /** the palettes whose server runs at their publisher — the version each was added at */
 export const takenPalettes = (servers: IPaletteServers): readonly { readonly brand: string; readonly version: string }[] => servers.listed?.services ?? [];
 
-/** @deprecated Use PaletteServerModel.paletteHref(...) instead. */
-export function paletteHref(namespace?: string): string {
-  return PaletteServerModel.paletteHref(namespace);
-}
-
-/** @deprecated Use PaletteServerModel.addPaletteHref(...) instead. */
-export function addPaletteHref(publisher?: string, brand?: string): string {
-  return PaletteServerModel.addPaletteHref(publisher, brand);
-}
-
-/** @deprecated Use PaletteServerModel.originOfTyped(...) instead. */
-export function originOfTyped(typed: string): string | null {
-  return PaletteServerModel.originOfTyped(typed);
-}
-
 /**
  * Where a palette's server runs, on its page: at its publisher, here for other sites too,
  * or here as the site's own code.

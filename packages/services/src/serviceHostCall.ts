@@ -2,19 +2,18 @@ import type { IHostCallbackIdentity } from '@mosetta/host-platform/host';
 import { IdentityError } from '@mosetta/identity';
 import type { IIdentityDelegatedAccess, IIdentityDelegationRequest, IIdentityRequestCaller } from '@mosetta/identity';
 import { AccessPolicy, ProjectAccess } from '@mosetta/server-action/access';
-import { IDENTITY_HEADER, SITE_HEADER, encodeSite } from '@mosetta/server-action/core';
+import { HostContextCodec, IDENTITY_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
 import type { ICallerFetch } from '@mosetta/server-action/core';
 import type { IExecutionTarget, IRequestExecution } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import {
   INSTALLATIONS_PATH,
   SERVICES_PATH,
-  actionOfPath,
-  connectDefaults,
-  forwardToService,
-  handleInstallations,
-  handleServices,
-  serviceBlockOf,
+  ServiceDefaultsCoordinator,
+  ServiceHandshakeController,
+  ServiceManagementController,
+  ServiceProtocolCodec,
+  ServiceProxyClient,
 } from './protocol';
 import type { IServiceConnections, IServicesHost } from './protocol';
 import type { IServiceInvocationProps } from './serviceHost';
@@ -34,8 +33,26 @@ export interface IServiceCallOptions {
   readonly defaultsBootstrap?: boolean;
 }
 
-interface IServiceDelegator {
+export interface IServiceDelegator {
   delegate(selection: IIdentityDelegationRequest): Promise<IIdentityDelegatedAccess>;
+}
+
+/** Options for `serviceConsumerOf`. */
+export interface IServiceConsumerOptions {
+  readonly identity: IServiceDelegator;
+  readonly ctx: IHostContext | undefined;
+  readonly origin: string;
+  readonly projectId: string;
+  readonly connections: IServiceConnections;
+  readonly clientAddress?: string;
+}
+
+/** Options for `serviceInstallRun`. */
+export interface IServiceInstallRunOptions {
+  readonly run: TServiceRun;
+  readonly publisherOrigin: string;
+  readonly publisherId: string;
+  readonly resources?: (target: IExecutionTarget) => Promise<Pick<IRequestExecution, 'store' | 'secrets' | 'database'>>;
 }
 
 type TServiceEntry = (options: { props: IServiceInvocationProps }) => ICallerFetch;
@@ -73,41 +90,36 @@ export function checkServiceInvocationProps(props: IServiceInvocationProps): voi
 }
 
 /** Installed on a consumer event; Root delegate preserves the selected parent's current/frozen floor. */
-export function serviceConsumerOf(
-  identity: IServiceDelegator,
-  ctx: IHostContext | undefined,
-  origin: string,
-  projectId: string,
-  connections: IServiceConnections,
-  clientAddress?: string,
-): IServiceInvocationPort | null {
+export function serviceConsumerOf(options: IServiceConsumerOptions): IServiceInvocationPort | null {
+  const { identity, ctx, origin, projectId, connections, clientAddress } = options;
   const invocation = serviceHostEntry(ctx, 'ServiceInvocation');
   if (!invocation) return null;
-  return new ConsumerServiceInvocation(origin, projectId, connections, {
-    dispatch: async (request, plan) => {
-      const child = await identity.delegate({ via: 'service:' + plan.installation, projects: [{ projectId }] });
-      const props: IServiceInvocationProps = {
-        plan,
-        credential: child.accessToken,
-        expiresAtMs: child.expiresAt * 1000,
-        ...(clientAddress ? { clientAddress } : {}),
-      };
-      checkServiceInvocationProps(props);
-      return invocation({ props }).fetch(request);
+  return new ConsumerServiceInvocation({
+    consumerOrigin: origin,
+    consumerProjectId: projectId,
+    connections,
+    transport: {
+      dispatch: async (request, plan) => {
+        const child = await identity.delegate({ via: 'service:' + plan.installation, projects: [{ projectId }] });
+        const props: IServiceInvocationProps = {
+          plan,
+          credential: child.accessToken,
+          expiresAtMs: child.expiresAt * 1000,
+          ...(clientAddress ? { clientAddress } : {}),
+        };
+        checkServiceInvocationProps(props);
+        return invocation({ props }).fetch(request);
+      },
     },
   });
 }
 
 /** Only handleInstallations' verified technical handshake may call this closure, never public HTTP claims. */
-export function serviceInstallRun(
-  run: TServiceRun,
-  publisherOrigin: string,
-  publisherId: string,
-  resources?: (target: IExecutionTarget) => Promise<Pick<IRequestExecution, 'store' | 'secrets' | 'database'>>,
-): (request: Request) => Promise<Response> {
+export function serviceInstallRun(options: IServiceInstallRunOptions): (request: Request) => Promise<Response> {
+  const { run, publisherOrigin, publisherId, resources } = options;
   return async (request) => {
     const url = new URL(request.url);
-    const action = actionOfPath(url.pathname);
+    const action = ServiceProtocolCodec.actionOfPath(url.pathname);
     if (url.origin !== publisherOrigin || !action || action.tile !== 'service' || action.action !== 'install' || request.method !== 'POST') {
       throw new IdentityError('FORBIDDEN');
     }
@@ -121,7 +133,7 @@ export function serviceInstallRun(
       const headers = new Headers(selected.headers);
       for (const name of ['authorization', 'cookie', IDENTITY_HEADER, SITE_HEADER]) headers.delete(name);
       headers.set(IDENTITY_HEADER, JSON.stringify({ via: 'service-install', site: consumer }));
-      headers.set(SITE_HEADER, encodeSite({ origin: consumer }));
+      headers.set(SITE_HEADER, HostContextCodec.encodeSite({ origin: consumer }));
       return {
         ...(resources ? await resources(target) : {}),
         request: ProjectAccess.withContext(new Request(selected, { headers }), { projectId: publisherId, scopeIds: [] }),
@@ -166,7 +178,7 @@ async function handleServicesEndpoint(input: {
     exp: caller.proof.expiresAt,
   };
   if (request.method === 'GET' && host.defaults?.length) {
-    await connectDefaults(url, session, host.defaults, host);
+    await new ServiceDefaultsCoordinator(host).connectDefaults({ url, session, defaults: host.defaults });
     if (!caller.current.cacheable || caller.current.expiresAtMs <= Date.now()) {
       caller = await readValidCaller(readCaller, projectId);
     }
@@ -174,10 +186,13 @@ async function handleServicesEndpoint(input: {
   if (caller.proof.expiresAt * 1000 <= Date.now()) throw new IdentityError('INVALID_PASS');
   if (caller.current.cacheable && caller.current.expiresAtMs <= Date.now()) throw new IdentityError('IDENTITY_UNAVAILABLE');
   const mayChange = new AccessPolicy(projectId, caller.current.scopeIds).can(caller.current, 'services.manage', '*');
-  if (request.method === 'GET' || !mayChange) return handleServices(request, host, session, mayChange);
+  if (request.method === 'GET' || !mayChange) {
+    return new ServiceManagementController(host).handleServices(request, { session, owner: mayChange });
+  }
   const mutation = await host.management?.human(request);
   if (!mutation) throw new IdentityError('INVALID_CONFIG');
-  const response = await handleServices(request, { ...mutation.host, runAction: host.runAction }, session, true);
+  const response = await new ServiceManagementController({ ...mutation.host, runAction: host.runAction })
+    .handleServices(request, { session, owner: true });
   if (response.ok) await mutation.finish();
   else await mutation.finish().catch(() => undefined);
   return response;
@@ -193,21 +208,32 @@ export function serviceCallFor(
     const { services, projectId, origin } = config;
     const url = new URL(request.url);
     if (url.origin !== origin) throw new IdentityError('FORBIDDEN');
-    const host: IServicesHost = { ...services, runAction: serviceInstallRun(run, origin, projectId) };
+    const host: IServicesHost = {
+      ...services,
+      runAction: serviceInstallRun({ run, publisherOrigin: origin, publisherId: projectId }),
+    };
     if (url.pathname === INSTALLATIONS_PATH || url.pathname.startsWith(INSTALLATIONS_PATH + '/')) {
-      return handleInstallations(request, host);
+      return new ServiceHandshakeController(host).handleInstallations(request);
     }
     if (url.pathname === SERVICES_PATH) {
       return handleServicesEndpoint({ request, url, host, identity, projectId, options });
     }
-    const action = actionOfPath(url.pathname);
+    const action = ServiceProtocolCodec.actionOfPath(url.pathname);
     const connection = action ? await services.connections?.get(action.brand) : null;
     if (!connection) return null;
     const ip = config.clientIp ? config.clientIp(request) : (request.headers.get('cf-connecting-ip') ?? undefined);
-    const invocation = serviceConsumerOf(identity, ctx, origin, projectId, services.connections!, ip);
-    if (!invocation) return forwardToService(request, connection, { ...host, invocation });
+    const invocation = serviceConsumerOf({
+      identity,
+      ctx,
+      origin,
+      projectId,
+      connections: services.connections!,
+      clientAddress: ip,
+    });
+    const proxy = new ServiceProxyClient({ ...host, invocation });
+    if (!invocation) return proxy.forward(request, connection);
     await readValidCaller(() => identity.callbackCaller(), projectId);
-    const block = await serviceBlockOf(request, run);
-    return forwardToService(request, connection, { ...host, invocation }, block);
+    const block = await ServiceProxyClient.probeServiceBlock(request, run);
+    return proxy.forward(request, connection, block);
   };
 }

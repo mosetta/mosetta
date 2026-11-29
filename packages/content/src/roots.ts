@@ -8,7 +8,7 @@
 //
 // A HINT, not a contract: a module missing from it (a library's prefab, a stale file) is learned
 // by recomposition at the first visit — a render never depends on the file being right.
-import type { ContentKind } from './model';
+import type { TContentKind } from './model';
 import { endpointEntryOf, isEndpointDoc, parseEndpointEntry } from './endpoints';
 import type { IEndpointEntry } from './endpoints';
 
@@ -61,7 +61,7 @@ function serverRefsOf(node: INodeLike, refs: Set<string>): void {
  * (`ssr: true` on its root), the modules of its tree; a prefab's blocks (it renders within a page,
  * so whatever page it lands in decides whether the server renders — its blocks are named either way).
  */
-export function rootsEntryOf(kind: ContentKind, doc: unknown): IRootsEntry {
+export function rootsEntryOf(kind: TContentKind, doc: unknown): IRootsEntry {
   const refs = new Set<string>();
   if (kind === 'prefabs') {
     const root = (doc as { root?: INodeLike } | null)?.root;
@@ -83,7 +83,7 @@ export function rootsEntryOf(kind: ContentKind, doc: unknown): IRootsEntry {
 
 /** the file with one entity's entry set (or removed, `entry` null) */
 export function withRootsEntry(
-  ...args: [file: IBlueprintManifest, kind: ContentKind, name: string, entry: IRootsEntry | null]
+  ...args: [file: IBlueprintManifest, kind: TContentKind, name: string, entry: IRootsEntry | null]
 ): IBlueprintManifest {
   const [file, kind, name, entry] = args;
   const own = { ...file[kind] };

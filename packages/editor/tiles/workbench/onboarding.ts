@@ -140,33 +140,3 @@ export class WorkbenchOnboarding {
     return reached;
   }
 }
-
-/** @deprecated Use WorkbenchOnboarding.take(...) instead. */
-export function takeOnboarding(take: () => Promise<{ task: IOnboardingTask | null }>): Promise<IOnboardingTask | null> {
-  return WorkbenchOnboarding.take(take);
-}
-
-/** @deprecated Use WorkbenchOnboarding.read() instead. */
-export function readOnboarding(): { from: string | null } | null {
-  return WorkbenchOnboarding.read();
-}
-
-/** @deprecated Use WorkbenchOnboarding.write(...) instead. */
-export function writeOnboarding(value: { from: string | null } | null): void {
-  WorkbenchOnboarding.write(value);
-}
-
-/** @deprecated Use WorkbenchOnboarding.withoutParam(...) instead. */
-export function withoutOnboardingParam(href: string): string {
-  return WorkbenchOnboarding.withoutParam(href);
-}
-
-/** @deprecated Use WorkbenchOnboarding.waitingForPick(...) instead. */
-export function waitingForPick(items: readonly TChatItem[]): boolean {
-  return WorkbenchOnboarding.waitingForPick(items);
-}
-
-/** @deprecated Use WorkbenchOnboarding.steps(...) instead. */
-export function onboardingSteps(items: readonly TChatItem[], working: boolean, from: string | null): IOnboardingStep[] {
-  return WorkbenchOnboarding.steps(items, working, from);
-}

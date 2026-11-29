@@ -14,7 +14,7 @@ export type {
   TAuthServiceAppErrorType,
 } from './errors';
 
-export { AuthCookies, cookieHeader, cookieValue, cookieValues } from './cookies/cookies';
+export { AuthCookies } from './cookies/cookies';
 export type { ICookieHeaderOptions } from './cookies/cookies';
 
 export {
@@ -44,7 +44,6 @@ export {
   MemoryAccountAttemptStorage,
   SqlAccountAttemptStorage,
   SyncSqlAccountAttemptStorage,
-  syncAccountAttemptStorageOf,
 } from './browser/accountProgram';
 export type {
   IAccountAttemptInsert,
@@ -62,7 +61,6 @@ export {
   MemoryBrowserSessionSlotStorage,
   MemoryBrowserSessionStore,
   SqlBrowserSessionStore,
-  browserSession,
 } from './browser/browserSessionStore';
 export type {
   IBrowserLoginRow,
@@ -91,7 +89,7 @@ export type { IIdentitySignInConfig } from './http/signIn';
 export { IDENTITY_ACCOUNT_PATH, IdentityAccountHttp } from './http/accountHttp';
 export { IdentityAuthorizeHttp } from './http/authorizeHttp';
 export { IdentityDeviceHttp } from './http/deviceHttp';
-export { InvitationCommands, invitationCommand } from './http/invitationCommands';
+export { InvitationCommands } from './http/invitationCommands';
 export type { IInvitationCommandOptions } from './http/invitationCommands';
 export { IdentityInvitationHttp } from './http/invitationHttp';
 export { AuthInternalHttp } from './http/authInternalHttp';
@@ -103,7 +101,6 @@ export {
   identityConfigOf,
   identityInternalSecretOf,
   identityInvitationTtlOf,
-  identitySignInConfigOf,
   projectAuthorizationOf,
 } from './http/identityConfig';
 export type { IIdentitySignInConfigInput, IPortableIdentityEnv } from './http/identityConfig';

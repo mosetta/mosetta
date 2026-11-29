@@ -26,7 +26,7 @@ import { RecentDocumentsStore } from './recent';
 import type { IRecentEntry } from './recent';
 import { useProjectInfo } from './projectInfo';
 import type { IProjectInfo } from './projectInfo';
-import { EDITOR_TOOLS_TOKEN, toolNodesOf } from '../canvas/canvasTools';
+import { CanvasTools, EDITOR_TOOLS_TOKEN } from '../canvas/canvasTools';
 import { AssistantPanel } from './assistant';
 import type { IAssistantHost } from './assistant';
 import { roleRouteOf, useRolePalettesState } from './paletteRoles';
@@ -53,7 +53,7 @@ const noSearch = (): string => '';
 function useToolsScope(): BlockScope {
   const di = useDi(DI_CONTAINER_TOKEN);
   const parentScope = useDiScope();
-  const tools = toolNodesOf(useChildEntries().map((entry) => entry.node));
+  const tools = CanvasTools.nodesOf(useChildEntries().map((entry) => entry.node));
   const held = useRef(tools);
   held.current = tools;
   const [scope] = useState(() => {

@@ -9,15 +9,15 @@ import {
   startedPage,
 } from '@mosetta/content';
 import type {
-  ContentKind,
+  TContentKind,
   ContentRepository,
-  ContentSchemas,
+  TContentSchemas,
   IContentMeta,
   IContentPublicationCatalog,
   IPageDoc,
   IPrefabDoc,
 } from '@mosetta/content';
-import { replacedPage } from '@mosetta/content/pageEdits';
+import { PageEditEngine } from '@mosetta/content/pageEdits';
 import { metaPath } from '@mosetta/content/paths';
 import { parseContentPath } from '@mosetta/content/policy';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
@@ -43,7 +43,7 @@ export interface IMutationActionContext {
   readonly transport: DevPlanningTransport;
   readonly repository: ContentRepository;
   readonly meta: IContentMeta | null;
-  readonly schemas: ContentSchemas;
+  readonly schemas: TContentSchemas;
   readonly catalogue: IContentPublicationCatalog;
   readonly env: IDevContentEnv;
 }
@@ -51,7 +51,7 @@ export interface IMutationActionContext {
 async function moveFiles(
   options: {
     readonly transport: DevPlanningTransport;
-    readonly kind: ContentKind;
+    readonly kind: TContentKind;
     readonly name: string;
     readonly destination: string;
     readonly meta: IContentMeta;
@@ -86,7 +86,7 @@ async function executeCreate(ctx: IMutationActionContext): Promise<Record<string
   const result: Record<string, unknown> = {};
   let document = parseValidatedDocument(kind, input.document, schemas);
   if (kind === 'pages' && input.preset) {
-    const loadPublished = async (collection: ContentKind, entity: string): Promise<IPageDoc | null> => {
+    const loadPublished = async (collection: TContentKind, entity: string): Promise<IPageDoc | null> => {
       try {
         const loaded = await repository.load(collection, entity);
         return collection === 'prefabs' ? prefabAsPage(loaded.doc as IPrefabDoc) : loaded.doc as IPageDoc;
@@ -147,7 +147,7 @@ async function executeSave(ctx: IMutationActionContext): Promise<Record<string, 
     );
     const previous = kind === 'prefabs' ? prefabAsPage(old as unknown as IPrefabDoc) : old as unknown as IPageDoc;
     const page = kind === 'prefabs' ? prefabAsPage(proposed as unknown as IPrefabDoc) : proposed as unknown as IPageDoc;
-    const replaced = { ...replacedPage(previous, { ...page, ...fields }), seq: proposed.seq as number };
+    const replaced = { ...PageEditEngine.replacedPage(previous, { ...page, ...fields }), seq: proposed.seq as number };
     next = kind === 'prefabs' ? pageAsPrefab(replaced) : replaced;
   }
   if (endpointSpecOf(next)?.kind !== meta!.endpoint) {

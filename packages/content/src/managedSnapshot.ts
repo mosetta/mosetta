@@ -3,7 +3,7 @@ import { ContentTransportError } from './transport';
 import { ContentError } from './repository';
 import { metaPath } from './paths';
 import { parseContentPath } from './policy';
-import type { ContentKind } from './model';
+import type { TContentKind } from './model';
 import type { IContentMutationTarget } from './mutations';
 import { managedTransport, requireResourceTarget } from './managed';
 import type { IManagedContentTransport, IManagedContentObject } from './managed';
@@ -27,7 +27,7 @@ export class ManagedContentSnapshot implements IContentTransport {
     this.targets.set(resource, target);
   }
 
-  target(kind: ContentKind, name: string): IContentMutationTarget {
+  target(kind: TContentKind, name: string): IContentMutationTarget {
     return requireResourceTarget(this.targets.get(`${kind}/${name}`));
   }
 
@@ -48,7 +48,7 @@ export class ManagedContentSnapshot implements IContentTransport {
   async list(prefix: string): Promise<string[]> {
     const objects = await this.objects(prefix);
     if (prefix.endsWith('/drafts/')) return objects.filter((one) => one.key.endsWith('.json')).map((one) => one.key.slice(prefix.length, -5)).sort();
-    const kind = prefix.slice(0, -1) as ContentKind; const keys = new Set(objects.map((one) => one.key));
+    const kind = prefix.slice(0, -1) as TContentKind; const keys = new Set(objects.map((one) => one.key));
     return [...new Set(objects.map((one) => one.key.slice(prefix.length).split('/')[0]))].filter((name) => keys.has(metaPath(kind, name))).sort();
   }
 

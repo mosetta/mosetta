@@ -160,36 +160,3 @@ export class PagesSearch {
     return { tier: 3, score: span * 100 + indices[0], indices };
   }
 }
-
-/** @deprecated Use PagesSearch.wordStarts(...) instead. */
-export function wordStarts(path: string): number[] {
-  return PagesSearch.wordStarts(path);
-}
-/** @deprecated Use PagesSearch.matchPath(...) instead. */
-export function matchPath(path: string, term: string): IPathMatch | null {
-  return PagesSearch.matchPath(path, term);
-}
-/** @deprecated Use PagesSearch.rankPaths(...) instead. */
-export function rankPaths<T>(
-  items: readonly T[],
-  term: string,
-  pathOf: (item: T) => string,
-): Array<{ item: T; match: IPathMatch }> {
-  return PagesSearch.rankPaths(items, term, pathOf);
-}
-/** @deprecated Use PagesSearch.groupKeyOf(...) instead. */
-export function groupKeyOf(path: string): string {
-  return PagesSearch.groupKeyOf(path);
-}
-/** @deprecated Use PagesSearch.latinize(...) instead. */
-export function latinize(text: string): string {
-  return PagesSearch.latinize(text);
-}
-/** @deprecated Use PagesSearch.nameFromPattern(...) instead. */
-export function nameFromPattern(pattern: string, taken: ReadonlySet<string>): string {
-  return PagesSearch.nameFromPattern(pattern, taken);
-}
-/** @deprecated Use PagesSearch.fittingTags(...) instead. */
-export function fittingTags(options: IFittingTagsOptions): number {
-  return PagesSearch.fittingTags(options);
-}

@@ -1,4 +1,4 @@
-import { ContentKind, IContentMeta, RevisionStatus } from './model';
+import { TContentKind, IContentMeta, TRevisionStatus } from './model';
 import { META_FILE, publishedKey } from './paths';
 
 /**
@@ -29,37 +29,37 @@ const REV_STATUSES = new Set<string>(['published', 'archived']);
 /** published/archived are immutable — nothing may overwrite or delete them */
 export const IMMUTABLE: ReadonlySet<string> = new Set(['published', 'archived']);
 
-export type TContentTarget = { readonly kind: 'list'; readonly collection: ContentKind }
-  | { readonly kind: 'meta'; readonly collection: ContentKind; readonly name: string; readonly rel: string }
-  | { readonly kind: 'version'; readonly collection: ContentKind; readonly name: string; readonly rev: number; readonly rel: string }
-  | { readonly kind: 'draft'; readonly collection: ContentKind; readonly name: string; readonly draftId: string; readonly rel: string }
-  | { readonly kind: 'draftList'; readonly collection: ContentKind; readonly name: string }
-  | { readonly kind: 'entity'; readonly collection: ContentKind; readonly name: string; readonly rel: string };
+export type TContentTarget = { readonly kind: 'list'; readonly collection: TContentKind }
+  | { readonly kind: 'meta'; readonly collection: TContentKind; readonly name: string; readonly rel: string }
+  | { readonly kind: 'version'; readonly collection: TContentKind; readonly name: string; readonly rev: number; readonly rel: string }
+  | { readonly kind: 'draft'; readonly collection: TContentKind; readonly name: string; readonly draftId: string; readonly rel: string }
+  | { readonly kind: 'draftList'; readonly collection: TContentKind; readonly name: string }
+  | { readonly kind: 'entity'; readonly collection: TContentKind; readonly name: string; readonly rel: string };
 
 /** parse a content-channel path; `null` — the path is outside the channel and must not be served */
 export function parseContentPath(rel: string): TContentTarget | null {
   if (rel.includes('..')) return null;
   const list = LIST_RE.exec(rel);
-  if (list) return { kind: 'list', collection: list[1] as ContentKind };
+  if (list) return { kind: 'list', collection: list[1] as TContentKind };
   const meta = META_RE.exec(rel);
   if (meta) {
-    const collection = meta[1] as ContentKind;
+    const collection = meta[1] as TContentKind;
     // the meta file name must match the collection: pages/<x>/prefab.json is not a channel path
     if (META_FILE[collection] !== `${meta[3]}.json`) return null;
     return { kind: 'meta', collection, name: meta[2], rel };
   }
   const version = VERSION_RE.exec(rel);
   if (version) {
-    return { kind: 'version', collection: version[1] as ContentKind, name: version[2], rev: Number(version[3]), rel };
+    return { kind: 'version', collection: version[1] as TContentKind, name: version[2], rev: Number(version[3]), rel };
   }
   const draft = DRAFT_RE.exec(rel);
   if (draft) {
-    return { kind: 'draft', collection: draft[1] as ContentKind, name: draft[2], draftId: draft[3], rel };
+    return { kind: 'draft', collection: draft[1] as TContentKind, name: draft[2], draftId: draft[3], rel };
   }
   const draftList = DRAFT_LIST_RE.exec(rel);
-  if (draftList) return { kind: 'draftList', collection: draftList[1] as ContentKind, name: draftList[2] };
+  if (draftList) return { kind: 'draftList', collection: draftList[1] as TContentKind, name: draftList[2] };
   const entity = ENTITY_RE.exec(rel);
-  if (entity) return { kind: 'entity', collection: entity[1] as ContentKind, name: entity[2], rel };
+  if (entity) return { kind: 'entity', collection: entity[1] as TContentKind, name: entity[2], rel };
   return null;
 }
 
@@ -84,7 +84,7 @@ export function draftRejection(oldDoc: unknown, next: unknown): string | null {
 }
 
 function checkImmutableRevisions(
-  oldVersions: Readonly<Record<string, RevisionStatus>> | undefined,
+  oldVersions: Readonly<Record<string, TRevisionStatus>> | undefined,
   nextVersions: Readonly<Record<string, string>>,
 ): string | null {
   for (const [rev, status] of Object.entries(oldVersions ?? {})) {
@@ -120,7 +120,7 @@ export function metaRejection(oldMeta: IContentMeta | null, next: unknown): stri
 }
 
 /** revision status per the meta (for immutability checks and serving published documents) */
-export function statusOf(meta: IContentMeta | null, rev: number): RevisionStatus | null {
+export function statusOf(meta: IContentMeta | null, rev: number): TRevisionStatus | null {
   return meta?.versions?.[String(rev)] ?? null;
 }
 

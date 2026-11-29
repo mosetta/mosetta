@@ -1,4 +1,4 @@
-import { installationRepositories } from '@mosetta/github';
+import { GithubClient } from '@mosetta/github';
 import { publicBaseOf } from '@mosetta/stores';
 import { ProjectScopeRegistry } from '@mosetta/tenancy';
 import type { IProjectRecord } from '@mosetta/tenancy';
@@ -25,7 +25,8 @@ export function repositoryReachOf(
   return {
     mine: async (person) => {
       const own = (await installations.list(person)).slice(0, 10);
-      return (await Promise.all(own.map((i) => installationRepositories(app, i.installationId)))).flat();
+      const client = new GithubClient();
+      return (await Promise.all(own.map((i) => client.listInstallationRepositories(app, i.installationId)))).flat();
     },
     connect: (back) => at('connect', back),
     add: (back) => at('add', back),

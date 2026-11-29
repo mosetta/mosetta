@@ -11,7 +11,7 @@ import { BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER } from '@mosetta/server-action
 import type { IBlock } from '@mosetta/server-action/core';
 import { MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
 import type { ISiteManifest } from '@mosetta/content/manifest';
-import { expandUnits, manifestPrefabLoader, projectNamespaceOf } from '@mosetta/content/units';
+import { projectNamespaceOf, UnitExpander, UnitLoaders } from '@mosetta/content/units';
 import type { IBlueprintNodeDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
 import { LruCache } from './internal/lruCache';
 import { parsePreviewToken, previewDocPath } from './previewToken';
@@ -106,7 +106,7 @@ export class BlockReader {
     const resolved = await this.resolveDocument(asked, { get, options, ensureManifest });
     if (!resolved) return null;
     // a node inside a prefab is named `<prefab node>/<inner>`: found where the page is expanded
-    const tree = node.includes('/') ? (await expandUnits(resolved.doc, this.ownPrefabs(await ensureManifest(), get))).doc : resolved.doc;
+    const tree = node.includes('/') ? (await UnitExpander.expand(resolved.doc, this.ownPrefabs(await ensureManifest(), get))).doc : resolved.doc;
     const found = findNode(tree, node);
     if (!found || !blockFitsModule(found.reference, fullId, options.overrides)) return null;
     const settings = found.settings && typeof found.settings === 'object' && !Array.isArray(found.settings) ? found.settings : {};
@@ -162,7 +162,7 @@ export class BlockReader {
   private ownPrefabs(manifest: ISiteManifest | null, get: TContentGet): (unit: IUnitRef) => Promise<IUnitSource | null> {
     if (!manifest) return () => Promise.resolve(null);
     const namespace = projectNamespaceOf(manifest.config);
-    const load = manifestPrefabLoader(manifest, get);
+    const load = UnitLoaders.fromManifest(manifest, get);
     return (unit) => (namespace && unit.namespace === namespace ? load(unit.name) : Promise.resolve(null));
   }
 }

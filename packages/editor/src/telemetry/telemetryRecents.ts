@@ -125,35 +125,3 @@ export class RecentQueriesStore {
     }
   }
 }
-
-/** @deprecated Use RecentQueriesStore.normalize(raw) instead. */
-export function normalizeRecentQuery(raw: string): string {
-  return RecentQueriesStore.normalize(raw);
-}
-
-/** @deprecated Use new RecentQueriesStore(storage).load() instead. */
-export function loadRecentQueries(storage: IKeyValueStorage | null = RecentQueriesStore.defaultStorage()): IRecentTelemetryQuery[] {
-  return new RecentQueriesStore(storage).load();
-}
-
-/** @deprecated Use new RecentQueriesStore(storage).record(rawQuery, nowMs) instead. */
-export function recordRecentQuery(
-  rawQuery: string,
-  storage: IKeyValueStorage | null = RecentQueriesStore.defaultStorage(),
-  nowMs = Date.now(),
-): IRecentTelemetryQuery[] {
-  return new RecentQueriesStore(storage).record(rawQuery, nowMs);
-}
-
-/** @deprecated Use new RecentQueriesStore(storage).remove(queryToRemove) instead. */
-export function removeRecentQuery(
-  queryToRemove: string,
-  storage: IKeyValueStorage | null = RecentQueriesStore.defaultStorage(),
-): IRecentTelemetryQuery[] {
-  return new RecentQueriesStore(storage).remove(queryToRemove);
-}
-
-/** @deprecated Use new RecentQueriesStore(storage).clear() instead. */
-export function clearRecentQueries(storage: IKeyValueStorage | null = RecentQueriesStore.defaultStorage()): IRecentTelemetryQuery[] {
-  return new RecentQueriesStore(storage).clear();
-}

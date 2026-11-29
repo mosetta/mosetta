@@ -127,11 +127,6 @@ export class SyncSqlAccountAttemptStorage implements IAccountAttemptStorage {
   }
 }
 
-/** @deprecated Use `new SyncSqlAccountAttemptStorage(storage)` instead. */
-export function syncAccountAttemptStorageOf(storage: ISyncSqlAccountAttemptStorage): IAccountAttemptStorage {
-  return new SyncSqlAccountAttemptStorage(storage);
-}
-
 /** Portable multi-slot SQLite storage over ISqlDatabase (D1, Node SQLite, Turso, or DO RPC). */
 export class SqlAccountAttemptStorage implements IAccountAttemptStorage {
   private schemaReady: Promise<void> | null = null;

@@ -1,5 +1,5 @@
 // Browser storage persistence and document/label helpers for the workbench editor workspace.
-import type { ContentKind, IPageDoc } from '@mosetta/content';
+import type { TContentKind, IPageDoc } from '@mosetta/content';
 import type { IPageListEntry } from '../content/contentCommon';
 import { TABS_MEMORY_KEY, WorkbenchAddress } from './workbenchAddress';
 import type { IOpenDoc } from './workbenchAddress';
@@ -25,7 +25,7 @@ export class WorkspaceStorage {
 
   /** The version to show when the address names the page alone. */
   static defaultVersionOf(entry: IPageListEntry): IOpenDoc | null {
-    const doc = { kind: 'pages' as ContentKind, page: entry.name };
+    const doc = { kind: 'pages' as TContentKind, page: entry.name };
     if (entry.meta.live != null) return { ...doc, revision: entry.meta.live };
     const newest = [...entry.drafts].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
     return newest ? { ...doc, draftId: newest.id } : null;
@@ -41,7 +41,7 @@ export class WorkspaceStorage {
   }
 
   /** The document a session shows, in the address's shape. */
-  static docOfSession(held: { kind: ContentKind; pageName: string | null; draftId: string | null; revision: number | null }): IOpenDoc {
+  static docOfSession(held: { kind: TContentKind; pageName: string | null; draftId: string | null; revision: number | null }): IOpenDoc {
     return {
       kind: held.kind,
       page: held.pageName ?? '',
@@ -115,19 +115,4 @@ export class WorkspaceStorage {
       // safe: storage denied; open tabs stay persisted in the URL query string
     }
   }
-}
-
-/** @deprecated Use WorkspaceStorage.treeWidthOf(...) instead. */
-export function treeWidthOf(value: string | number | null | undefined): number | null {
-  return WorkspaceStorage.treeWidthOf(value);
-}
-
-/** @deprecated Use WorkspaceStorage.defaultVersionOf(...) instead. */
-export function defaultVersionOf(entry: IPageListEntry): IOpenDoc | null {
-  return WorkspaceStorage.defaultVersionOf(entry);
-}
-
-/** @deprecated Use WorkspaceStorage.tabLabelOf(...) instead. */
-export function tabLabelOf(doc: IOpenDoc, page: IPageDoc | null): { title: string; label: string } {
-  return WorkspaceStorage.tabLabelOf(doc, page);
 }

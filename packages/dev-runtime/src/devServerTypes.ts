@@ -4,7 +4,7 @@ import type { FactoryGate } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { IRenderEnv, IWorkerLoader } from '@mosetta/server/types';
 import type { IStoreConnector } from '@mosetta/stores';
-import type { TelemetryIngestService } from '@mosetta/telemetry/ingest';
+import type { TelemetryIngestController } from '@mosetta/telemetry/ingest';
 import type { MemoryTelemetryStore } from '@mosetta/telemetry/memory';
 import type { IDevContentEnv } from './devContent';
 import type { IDevSecretsEnv } from './devSecrets';
@@ -166,7 +166,7 @@ export interface IParsedRegistry {
 
 export interface IDevTelemetryState {
   readonly store: MemoryTelemetryStore;
-  readonly ingest: TelemetryIngestService;
+  readonly ingest: TelemetryIngestController;
   readonly secret: string;
 }
 

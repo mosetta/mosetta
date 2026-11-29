@@ -8,12 +8,6 @@ import {
   McpProtocolError,
   McpSiteCaller,
   McpToolError,
-  editorContentModuleOf,
-  latestEditorContent,
-  meantArgs,
-  memoryModuleOf,
-  memoryTools,
-  siteCaller,
 } from '../src/mcp';
 import type { IMcpTool, ISiteReach } from '../src/mcp';
 
@@ -38,7 +32,7 @@ describe('McpSiteCaller', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('filters empty and null arguments in meantArgs while preserving falsy values', () => {
-    expect(meantArgs({
+    expect(McpSiteCaller.meantArgs({
       site: 'shop',
       draftId: '',
       path: null,
@@ -59,12 +53,12 @@ describe('McpSiteCaller', () => {
       { id: 'ed1', reference: { namespace: 'mosetta-editor', name: 'mosetta-editor', type: 'distribution', version: '0.1.0' } },
       { id: 'ed2', reference: { namespace: 'mosetta-editor', name: 'mosetta-editor', type: 'distribution', version: '0.2.3' } },
     ];
-    expect(editorContentModuleOf(catalog)).toBe('_ns_mosetta-editor_t_server_n_content_v_0_2_3');
+    expect(McpSiteCaller.editorContentModuleOf(catalog)).toBe('_ns_mosetta-editor_t_server_n_content_v_0_2_3');
     expect(McpSiteCaller.editorContentModuleOf('not-an-array')).toBeNull();
 
     let fetches = 0;
     const urls: string[] = [];
-    const lookup = latestEditorContent('https://code.test/base/', (url) => {
+    const lookup = McpSiteCaller.latestEditorContent('https://code.test/base/', (url) => {
       fetches += 1;
       urls.push(url);
       return Promise.resolve(Response.json(catalog));
@@ -102,7 +96,7 @@ describe('McpSiteCaller', () => {
       },
     };
 
-    const callback = siteCaller(reach, ALICE, { authorization: 'Bearer tok' });
+    const callback = new McpSiteCaller(reach, ALICE, { authorization: 'Bearer tok' }).asCallback();
     expect(await callback('shop', '/ok', undefined)).toEqual({ hello: 'world' });
     expect(requests[0].method).toBe('GET');
     expect(requests[0].headers.get('authorization')).toBe('Bearer tok');
@@ -236,7 +230,6 @@ describe('McpContentToolset', () => {
 
 describe('McpMemoryToolset', () => {
   it('maps content module ids and executes read/create/edit notes and list_resources', async () => {
-    expect(memoryModuleOf(CONTENT_MODULE)).toBe('_ns_mosetta-editor_t_server_n_memory_v_0_1_0');
     expect(McpMemoryToolset.memoryModuleOf(CONTENT_MODULE)).toBe('_ns_mosetta-editor_t_server_n_memory_v_0_1_0');
 
     const calls: { site: string; path: string; body: unknown }[] = [];
@@ -253,7 +246,7 @@ describe('McpMemoryToolset', () => {
       });
     };
 
-    const tools = memoryTools(onSite, () => Promise.resolve(CONTENT_MODULE));
+    const tools = new McpMemoryToolset(onSite, () => Promise.resolve(CONTENT_MODULE)).tools();
     const byName = (name: string): IMcpTool => tools.find((tool) => tool.name === name)!;
 
     expect(await byName('read_notes').call({ site: 'shop' })).toEqual({ text: '# Notes', rev: 1 });

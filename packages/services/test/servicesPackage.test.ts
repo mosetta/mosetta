@@ -6,33 +6,30 @@ import {
   MEDIA_GRANT,
   PREVIEWS_GRANT,
   ServiceError,
+  ServiceProtocolCodec,
   ServiceProtocolError,
-  actionOfPath,
-  grantAllows,
-  grantOf,
-  grantedListing,
 } from '../src/protocolEntry';
 
 describe('@mosetta/services portable package (zero Cloudflare)', () => {
   it('parses server-action paths, validates grants, and filters listings without Cloudflare runtime', async () => {
-    const parsed = actionOfPath('/api/server-action/_ns_assistant_t_server_n_assistant_v_0_0_7/turn');
+    const parsed = ServiceProtocolCodec.actionOfPath('/api/server-action/_ns_assistant_t_server_n_assistant_v_0_0_7/turn');
     expect(parsed).toEqual({
       fullId: '_ns_assistant_t_server_n_assistant_v_0_0_7',
       brand: 'assistant',
       tile: 'assistant',
       action: 'turn',
     });
-    expect(actionOfPath('/not-an-action')).toBeNull();
+    expect(ServiceProtocolCodec.actionOfPath('/not-an-action')).toBeNull();
 
-    const grant = grantOf(['mosetta-editor/content', PREVIEWS_GRANT, MEDIA_GRANT, CODE_GRANT, 'mosetta-editor/content']);
+    const grant = ServiceProtocolCodec.grantOf(['mosetta-editor/content', PREVIEWS_GRANT, MEDIA_GRANT, CODE_GRANT, 'mosetta-editor/content']);
     expect(grant).toEqual(['mosetta-editor/content', PREVIEWS_GRANT, MEDIA_GRANT, CODE_GRANT]);
-    expect(grantOf(['../bad'])).toBeNull();
+    expect(ServiceProtocolCodec.grantOf(['../bad'])).toBeNull();
 
-    expect(grantAllows(grant!, 'mosetta-editor', 'content')).toBe(true);
-    expect(grantAllows(grant!, 'mosetta-editor', 'memory')).toBe(false);
-    expect(grantAllows(['mosetta-editor'], 'mosetta-editor', 'memory')).toBe(true);
+    expect(ServiceProtocolCodec.grantAllows(grant!, 'mosetta-editor', 'content')).toBe(true);
+    expect(ServiceProtocolCodec.grantAllows(grant!, 'mosetta-editor', 'memory')).toBe(false);
+    expect(ServiceProtocolCodec.grantAllows(['mosetta-editor'], 'mosetta-editor', 'memory')).toBe(true);
 
-    const filtered = await grantedListing(
+    const filtered = await ServiceProtocolCodec.grantedListing(
       Response.json({
         modules: [
           { module: '_ns_mosetta-editor_t_server_n_content_v_0_0_1' },

@@ -3,7 +3,7 @@ import {
   CONTENT_REPOSITORY_TOKEN,
   ContentError,
   ContentRepository,
-  ContentSchemas,
+  TContentSchemas,
   ContentTransportError,
 } from '@mosetta/content';
 import { MEDIA_COMPLETE_PATH, MEDIA_PUBLISH_PATH, MEDIA_UPLOAD_PATH } from '@mosetta/content/media';
@@ -43,7 +43,7 @@ class ToolSharePreview extends ContentAction<TShareArgs, TToolArgs> {
     super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas): ZodType<TShareArgs> {
+  protected inputSchema(builder: ICreateSchema['builder'], s: TContentSchemas): ZodType<TShareArgs> {
     return builder.object({
       name: s.entityName.describe('the page'),
       draftId: s.draftId.optional().describe('the draft to show'),

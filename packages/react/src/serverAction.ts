@@ -80,9 +80,9 @@ import {
 import type { IServerActionStreamEnd } from '@mosetta/server-action/core';
 import {
   IServerDataHandle,
+  ServerActionStreamClient,
   ServerData,
   SSR_ACTION_RECORDER_TOKEN,
-  streamServerAction,
 } from '@mosetta/server-action/client';
 import { ServerActionCallError } from './errors';
 import {
@@ -236,7 +236,7 @@ export function useServerActionStream<TIn extends {}, TEvent>(
     setRunning(true);
     try {
       const origin = originNow();
-      return await streamServerAction<TEvent>({
+      return await ServerActionStreamClient.stream<TEvent>({
         request: { fullId, actionName: token.actionName, input, ...(origin ? { origin } : {}) },
         onEvent,
         signal: mine.signal,

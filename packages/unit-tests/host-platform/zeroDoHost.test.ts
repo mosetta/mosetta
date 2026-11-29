@@ -17,9 +17,9 @@ import {
   AUTH_INTERNAL_PREFIX,
   AuthHttpClient,
   AuthServiceHttp,
+  BrowserSessionLocator,
   IdentityReplies,
   SqlBrowserSessionStore,
-  browserSession,
   createIdentityRuntime,
   createInvitationRuntime,
   createSignInConfig,
@@ -42,7 +42,7 @@ import { REGISTRY_MIGRATIONS, SqlRegistry, SqlResourceOwnership } from '../../te
 import type { ISqlDatabase, ISqlStatement } from '../../tenancy/src/tenancy';
 import { CODE_IO_ORIGIN, databaseOf } from '../../server-action/src/server/server';
 import type { IDatabaseQuery, IDatabaseRpc, IDatabaseStatement, IMigration } from '../../server-action/src/server/server';
-import { IDENTITY_HEADER, parseCaller } from '../../server-action/src/core/core';
+import { HostContextCodec, IDENTITY_HEADER } from '../../server-action/src/core/core';
 import type { ICallerFetch } from '../../server-action/src/core/core';
 import type { FactoryGate, IExecutionTarget, TDatabaseGrant } from '../../server/src/FactoryGate';
 
@@ -271,7 +271,7 @@ describe('Zero-DO VPS/Node integration proof (no Cloudflare DO, no cloudflare:wo
       if (context instanceof Response) return context;
       return Response.json({
         ok: true,
-        caller: parseCaller(context.request.headers.get(IDENTITY_HEADER)),
+        caller: HostContextCodec.parseCaller(context.request.headers.get(IDENTITY_HEADER)),
       });
     });
     return { gate: { fetch } as unknown as FactoryGate, fetch };
@@ -509,8 +509,8 @@ describe('Zero-DO VPS/Node integration proof (no Cloudflare DO, no cloudflare:wo
     const rootTokens = await s.runtime.manager.open({ personId: s.owner.id, kind: 'session', label: 'VPS Root Browser' });
     const cookieA = 'a'.repeat(43);
     const cookieB = 'b'.repeat(43);
-    const slotA = await browserSession(s.sessions, s.siteOrigin, cookieA);
-    const slotB = await browserSession(s.sessions, s.siteOrigin, cookieB);
+    const slotA = await BrowserSessionLocator.open(s.sessions, s.siteOrigin, cookieA);
+    const slotB = await BrowserSessionLocator.open(s.sessions, s.siteOrigin, cookieB);
     const siblingTokens = await s.runtime.manager.open({ personId: s.owner.id, kind: 'session', label: 'VPS Sibling Tab' });
     IdentityReplies.value(await slotB.install(siblingTokens));
 

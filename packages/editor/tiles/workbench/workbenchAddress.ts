@@ -1,6 +1,6 @@
 // The workbench's ADDRESS: pure bidirectional codec between URLs and workbench views/tabs.
 import { Errors } from '@mosetta/core';
-import type { ContentKind } from '@mosetta/content';
+import type { TContentKind } from '@mosetta/content';
 
 export const OPEN_PARAM = 'open';
 export const SCOPE_PARAM = 'scope';
@@ -34,7 +34,7 @@ export interface IToolAddress {
 
 /** one document a tab shows: a page's (or a prefab's) draft, or one of its revisions */
 export interface IOpenDoc {
-  readonly kind: ContentKind;
+  readonly kind: TContentKind;
   /** the page's (or prefab's) storage name */
   readonly page: string;
   readonly draftId?: string;
@@ -43,7 +43,7 @@ export interface IOpenDoc {
 
 export type TWorkbenchView
   = | { readonly view: 'home' }
-  | { readonly view: 'list'; readonly kind: ContentKind }
+  | { readonly view: 'list'; readonly kind: TContentKind }
   | ({ readonly view: 'editor' } & IOpenDoc)
   | { readonly view: 'distributions'; readonly adding?: boolean }
   | { readonly view: 'studio' }
@@ -61,7 +61,7 @@ export interface IEditorAddress {
   readonly tool: IToolAddress | null;
 }
 
-const KIND_SEGMENT: Record<ContentKind, string> = { pages: 'pages', prefabs: 'prefabs' };
+const KIND_SEGMENT: Record<TContentKind, string> = { pages: 'pages', prefabs: 'prefabs' };
 const ENTRY_SEPARATOR = '~';
 const FIELD_SEPARATOR = '__';
 const PREFAB_ENTRY_PREFIX = 'prefab.';
@@ -138,8 +138,8 @@ export class WorkbenchAddress {
     return doc.draftId === undefined && doc.revision === undefined;
   }
 
-  static kindOfSegment(segment: string): ContentKind | null {
-    return (Object.entries(KIND_SEGMENT).find(([, s]) => s === segment)?.[0] as ContentKind | undefined) ?? null;
+  static kindOfSegment(segment: string): TContentKind | null {
+    return (Object.entries(KIND_SEGMENT).find(([, s]) => s === segment)?.[0] as TContentKind | undefined) ?? null;
   }
 
   /** Computes the literal workbench base path (e.g. `/workbench`) from a route pattern or pathname. */
@@ -228,54 +228,4 @@ export class WorkbenchAddress {
       tool: tool ? { tool, state: query.get(TOOL_STATE_PARAM) || null } : null,
     };
   }
-}
-
-/** @deprecated Use WorkbenchAddress.scopeHref(...) instead. */
-export function scopeHref(href: string, scopeId: string): string {
-  return WorkbenchAddress.scopeHref(href, scopeId);
-}
-
-/** @deprecated Use WorkbenchAddress.sameDoc(...) instead. */
-export function sameDoc(a: IOpenDoc, b: IOpenDoc): boolean {
-  return WorkbenchAddress.sameDoc(a, b);
-}
-
-/** @deprecated Use WorkbenchAddress.isUnversioned(...) instead. */
-export function isUnversioned(doc: IOpenDoc): boolean {
-  return WorkbenchAddress.isUnversioned(doc);
-}
-
-/** @deprecated Use WorkbenchAddress.kindOfSegment(...) instead. */
-export function kindOfSegment(segment: string): ContentKind | null {
-  return WorkbenchAddress.kindOfSegment(segment);
-}
-
-/** @deprecated Use WorkbenchAddress.basePathOf(...) instead. */
-export function basePathOf(pattern: string | null, pathname: string): string {
-  return WorkbenchAddress.basePathOf(pattern, pathname);
-}
-
-/** @deprecated Use WorkbenchAddress.pathOfView(...) instead. */
-export function pathOfView(base: string, view: TWorkbenchView): { pathname: string; version: Record<string, string> } {
-  return WorkbenchAddress.pathOfView(base, view);
-}
-
-/** @deprecated Use WorkbenchAddress.serializeOpenDocs(...) instead. */
-export function serializeOpenDocs(docs: readonly IOpenDoc[]): string | null {
-  return WorkbenchAddress.serializeOpenDocs(docs);
-}
-
-/** @deprecated Use WorkbenchAddress.parseOpenDocs(...) instead. */
-export function parseOpenDocs(value: string | null): IOpenDoc[] {
-  return WorkbenchAddress.parseOpenDocs(value);
-}
-
-/** @deprecated Use WorkbenchAddress.parseWorkbenchPath(...) instead. */
-export function parseWorkbenchPath(pathname: string, base: string, query: URLSearchParams): TWorkbenchView {
-  return WorkbenchAddress.parseWorkbenchPath(pathname, base, query);
-}
-
-/** @deprecated Use WorkbenchAddress.parseEditorAddress(...) instead. */
-export function parseEditorAddress(pathname: string, base: string, query: URLSearchParams): IEditorAddress | null {
-  return WorkbenchAddress.parseEditorAddress(pathname, base, query);
 }

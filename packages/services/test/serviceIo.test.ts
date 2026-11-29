@@ -89,36 +89,36 @@ describe('GuardedServiceComposition', () => {
     } as unknown as SqlProjectIo;
     const db = stubSql({ first: () => Promise.resolve({ previous_generation: 1, next_generation: 2 }) });
 
-    const defaultsOnly = new GuardedServiceComposition(
+    const defaultsOnly = new GuardedServiceComposition({
       db,
-      OPERATION,
+      operation: OPERATION,
       executor,
-      {},
-      () => Promise.resolve(PUBLISHER),
-      (prev, next) => transitions.push([prev, next]),
-      new Set(['other\nhttps://pub.test']),
-    );
+      handle: {},
+      publisher: () => Promise.resolve(PUBLISHER),
+      transitioned: (prev, next) => transitions.push([prev, next]),
+      defaults: new Set(['other\nhttps://pub.test']),
+    });
     await expect(defaultsOnly.attach(CONNECTION)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(defaultsOnly.detach('assistant')).rejects.toMatchObject({ code: 'FORBIDDEN' });
 
-    const inactive = new GuardedServiceComposition(
+    const inactive = new GuardedServiceComposition({
       db,
-      OPERATION,
+      operation: OPERATION,
       executor,
-      {},
-      () => Promise.resolve({ ...PUBLISHER, ready: false }),
-      (prev, next) => transitions.push([prev, next]),
-    );
+      handle: {},
+      publisher: () => Promise.resolve({ ...PUBLISHER, ready: false }),
+      transitioned: (prev, next) => transitions.push([prev, next]),
+    });
     await expect(inactive.attach(CONNECTION)).rejects.toMatchObject({ code: 'FORBIDDEN' });
 
-    const allowed = new GuardedServiceComposition(
+    const allowed = new GuardedServiceComposition({
       db,
-      OPERATION,
+      operation: OPERATION,
       executor,
-      {},
-      () => Promise.resolve(PUBLISHER),
-      (prev, next) => transitions.push([prev, next]),
-    );
+      handle: {},
+      publisher: () => Promise.resolve(PUBLISHER),
+      transitioned: (prev, next) => transitions.push([prev, next]),
+    });
     expect(await allowed.attach(CONNECTION)).toBe(true);
     await allowed.detach('assistant');
     expect(commits).toHaveLength(2);
@@ -141,7 +141,14 @@ describe('GuardedServiceSecrets & GuardedServiceInstallations', () => {
         return Promise.resolve();
       },
     } as unknown as SqlProjectIo;
-    const secrets = new GuardedServiceSecrets(stubSql(), underlying, OPERATION, executor, {}, new Set(['SERVICE_ASSISTANT']));
+    const secrets = new GuardedServiceSecrets({
+      db: stubSql(),
+      underlying,
+      operation: OPERATION,
+      executor,
+      handle: {},
+      defaults: new Set(['SERVICE_ASSISTANT']),
+    });
 
     await expect(secrets.list('other_project')).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(secrets.lookup('p_consumer', 'API_KEY', [HOST_HELD_SCOPE])).rejects.toMatchObject({ code: 'FORBIDDEN' });

@@ -2,17 +2,42 @@ import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import type { IProjectIoOperation, IProjectRecord, ISqlDatabase, SqlProjectIo } from '@mosetta/tenancy';
 import type { IServiceConnection, IServicesComposition } from './protocol';
 
+/** Configuration for `GuardedServiceComposition`. */
+export interface IGuardedServiceCompositionOptions {
+  readonly db: ISqlDatabase;
+  readonly operation: IProjectIoOperation;
+  readonly executor: SqlProjectIo;
+  readonly handle: object;
+  readonly publisher: (origin: string) => Promise<IProjectRecord | null>;
+  readonly transitioned: (previous: number, next: number) => void;
+  readonly defaults?: ReadonlySet<string>;
+}
+
 /** Actual affected-project configuration mutation; no application SQL or HTTP metadata enters it. */
 export class GuardedServiceComposition implements IServicesComposition {
-  constructor(
-    private readonly db: ISqlDatabase,
-    private readonly operation: IProjectIoOperation,
-    private readonly executor: SqlProjectIo,
-    private readonly handle: object,
-    private readonly publisher: (origin: string) => Promise<IProjectRecord | null>,
-    private readonly transitioned: (previous: number, next: number) => void,
-    private readonly defaults?: ReadonlySet<string>,
-  ) {}
+  private readonly db: ISqlDatabase;
+
+  private readonly operation: IProjectIoOperation;
+
+  private readonly executor: SqlProjectIo;
+
+  private readonly handle: object;
+
+  private readonly publisher: (origin: string) => Promise<IProjectRecord | null>;
+
+  private readonly transitioned: (previous: number, next: number) => void;
+
+  private readonly defaults?: ReadonlySet<string>;
+
+  constructor(options: IGuardedServiceCompositionOptions) {
+    this.db = options.db;
+    this.operation = options.operation;
+    this.executor = options.executor;
+    this.handle = options.handle;
+    this.publisher = options.publisher;
+    this.transitioned = options.transitioned;
+    this.defaults = options.defaults;
+  }
 
   async attach(connection: IServiceConnection): Promise<boolean> {
     if (this.defaults && !this.defaults.has(`${connection.brand}\n${connection.publisher}`)) {

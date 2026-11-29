@@ -2,13 +2,11 @@
 // and auto-binding of newly arrived subtrees.
 import {
   canBind,
-  findRefProvider,
   isRefValue,
   parseRef,
   providerAddressOf,
-  reachableRefProviders,
+  RefTreeResolver,
   refValue,
-  treeNodes,
 } from '@mosetta/runtime/client';
 import type { IBindableField, IRefContext, IRefProviderDeclaration, IRefTreeNode } from '@mosetta/runtime/client';
 
@@ -45,22 +43,22 @@ export class RefsScopePlanner {
   /** the nodes whose references named like `provider` resolve to it */
   scopeOf(doc: IRefTreeNode, provider: IRefTreeNode, name: string): IRefTreeNode[] {
     const out: IRefTreeNode[] = [];
-    for (const node of treeNodes(doc)) {
+    for (const node of RefTreeResolver.treeNodes(doc)) {
       if (node.id === provider.id) continue;
-      if (findRefProvider(doc, node.id, name, this.host.provides)?.node.id === provider.id) out.push(node);
+      if (RefTreeResolver.find({ root: doc, consumerId: node.id, name, declarationOf: this.host.provides })?.node.id === provider.id) out.push(node);
     }
     return out;
   }
 
   providerAt(doc: IRefTreeNode, providerId: string): IResolvedProvider | null {
-    const node = [...treeNodes(doc)].find((candidate) => candidate.id === providerId);
+    const node = [...RefTreeResolver.treeNodes(doc)].find((candidate) => candidate.id === providerId);
     const provides = node ? this.host.provides(node.reference) : null;
     return node && provides ? { node, provides, name: providerAddressOf(provides, node.id) } : null;
   }
 
   /** where a node sits, for a person: its parent's block name, or the page itself */
   whereOf(doc: IRefTreeNode, nodeId: string): string {
-    for (const node of treeNodes(doc)) {
+    for (const node of RefTreeResolver.treeNodes(doc)) {
       if (!node.children?.some((child) => child.id === nodeId)) continue;
       return node.id === doc.id ? 'page root' : `in ${shortBlockNameOf(node.reference)}`;
     }
@@ -125,8 +123,8 @@ export class RefsScopePlanner {
   autoBindPatches(doc: IRefTreeNode, arrived: readonly string[], views: TRefViews): ISettingsPatch[] {
     const nodes = new Map<string, IRefTreeNode>();
     for (const id of arrived) {
-      const top = [...treeNodes(doc)].find((candidate) => candidate.id === id);
-      if (top) for (const node of treeNodes(top)) nodes.set(node.id, node);
+      const top = [...RefTreeResolver.treeNodes(doc)].find((candidate) => candidate.id === id);
+      if (top) for (const node of RefTreeResolver.treeNodes(top)) nodes.set(node.id, node);
     }
     const providerSettings = new Map<string, Record<string, unknown>>();
     const patches: ISettingsPatch[] = [];
@@ -145,7 +143,7 @@ export class RefsScopePlanner {
     const fields = this.host.bindableFields(node.reference);
     if (!fields.length) return null;
     // the providers this node reaches that take new blocks — nearest first, as the lookup orders them
-    const keepers = reachableRefProviders(doc, node.id, this.host.provides)
+    const keepers = RefTreeResolver.reachable({ root: doc, consumerId: node.id, declarationOf: this.host.provides })
       .filter((found) => (found.node as { autoBind?: boolean }).autoBind === true && typeof found.provides.refs.create === 'function');
     if (!keepers.length) return null;
     const patch: Record<string, unknown> = {};

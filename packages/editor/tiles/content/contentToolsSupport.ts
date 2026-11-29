@@ -1,6 +1,6 @@
 // Shared helpers and domain utilities for the editor's MCP content tools.
 import { ContentError, ContentRepository, IBlueprintNodeDoc, IPageDoc } from '@mosetta/content';
-import type { ContentKind } from '@mosetta/content';
+import type { TContentKind } from '@mosetta/content';
 import { PREFAB_CANVAS_PATTERN, unitOf } from '@mosetta/content/units';
 import { compareVersions } from '@mosetta/content/versions';
 import { ServerActionToken } from '@mosetta/server-action/core';
@@ -8,7 +8,7 @@ import type { ISiteOfCall } from '@mosetta/server-action/core';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
 import { CatalogService, editedFormOf } from './contentBase';
 
-export type TKindArg = { kind?: ContentKind };
+export type TKindArg = { kind?: TContentKind };
 export type TToolArgs = Record<string, unknown>;
 
 export interface IHostDoorResponse {
@@ -19,7 +19,7 @@ export interface IHostDoorResponse {
 
 export interface IDocumentReadOptions {
   readonly content: ContentRepository;
-  readonly kind: ContentKind;
+  readonly kind: TContentKind;
   readonly name: string;
   readonly draftId?: string;
   readonly rev?: number;
@@ -84,11 +84,11 @@ export class ContentToolsSupport {
     return `the host answered ${status}`;
   }
 
-  static previewTokenOf(kind: ContentKind, name: string, draft: string): string {
+  static previewTokenOf(kind: TContentKind, name: string, draft: string): string {
     return kind === 'prefabs' ? `prefab.${name}.${draft}` : `${name}.${draft}`;
   }
 
-  static previewPathOf(kind: ContentKind, pattern: unknown): string {
+  static previewPathOf(kind: TContentKind, pattern: unknown): string {
     return kind === 'prefabs' ? PREFAB_CANVAS_PATTERN : typeof pattern === 'string' ? pattern : '/';
   }
 

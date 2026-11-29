@@ -146,11 +146,6 @@ export class SiteActionToolsServer implements IMcpServer {
   }
 }
 
-/** @deprecated Use new SiteActionToolsServer(...) instead. */
-export function siteActionTools(site: ISiteOfCall, options: ISiteToolsOptions): IMcpServer {
-  return new SiteActionToolsServer(site, options);
-}
-
 export interface IActionToolsOptions {
   readonly name: string;
   /** the tools served, by name; none — every one the action lists */
@@ -233,11 +228,6 @@ export class ActionMcpToolsServer implements IMcpServer {
   }
 }
 
-/** @deprecated Use new ActionMcpToolsServer(...) instead. */
-export function actionMcpTools(url: string, options: IActionToolsOptions): IMcpServer {
-  return new ActionMcpToolsServer(url, options);
-}
-
 /** Composes multiple `IMcpServer` instances into one, resolving tools by first match. */
 export class JoinedMcpServer implements IMcpServer {
   private joined: Promise<IMcpTool[]> | null = null;
@@ -278,9 +268,4 @@ export class JoinedMcpServer implements IMcpServer {
     if (!server) return textResult(`no tool ${tool} here`, true);
     return server.call(tool, args);
   }
-}
-
-/** @deprecated Use new JoinedMcpServer(...) instead. */
-export function joinedMcpServers(name: string, servers: readonly IMcpServer[], instructions?: string): IMcpServer {
-  return new JoinedMcpServer(name, servers, instructions);
 }

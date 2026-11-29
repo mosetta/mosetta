@@ -37,12 +37,3 @@ export class MediaPublicationGuard {
     }
   }
 }
-
-/** @deprecated Use `new MediaPublicationGuard(database).assertPublished(...)` instead. */
-export function assertPublishedMedia(
-  database: ISqlDatabase,
-  projectId: string,
-  document: unknown,
-): Promise<void> {
-  return new MediaPublicationGuard(database).assertPublished(projectId, document);
-}

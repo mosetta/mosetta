@@ -86,7 +86,7 @@ export async function addTile(root, {
   }
 
   const scaffold = await loadScaffold();
-  const check = scaffold.validateTileName(name);
+  const check = scaffold.ScaffoldNames.validateTileName(name);
   if (!check.ok) {
     throw new Error(check.error);
   }
@@ -97,7 +97,7 @@ export async function addTile(root, {
   const resolvedServer = Boolean(server);
   const resolvedStyles = styles ?? !noStyles;
 
-  const files = scaffold.scaffoldTile({
+  const files = new scaffold.TileScaffold().generate({
     name: check.name,
     brand: resolvedBrand,
     ui: resolvedUi,
@@ -106,7 +106,7 @@ export async function addTile(root, {
     styles: resolvedStyles,
     ...(description ? { description } : {}),
   });
-  const result = scaffold.writeScaffoldFiles(root, files, { overwrite });
+  const result = new scaffold.ScaffoldWriter().write(root, files, { overwrite });
 
   log(`Added tile "${check.name}" (${result.created.length} file(s)):\n${result.created.map((f) => `  + ${f}`).join('\n')}`);
 

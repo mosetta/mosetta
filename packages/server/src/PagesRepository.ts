@@ -2,7 +2,7 @@ import { EMPTY_SITE_MANIFEST, MANIFEST_PATH, parseSiteManifest } from '@mosetta/
 import type { ISiteManifest, ISiteManifestRoute } from '@mosetta/content/manifest';
 import { versionPath } from '@mosetta/content/paths';
 import type { ILanguages } from '@mosetta/content/i18n';
-import { manifestPrefabLoader, projectNamespaceOf } from '@mosetta/content/units';
+import { projectNamespaceOf, UnitLoaders } from '@mosetta/content/units';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
 import type { IUnitSource } from '@mosetta/content/units';
 import type { IPageMeta } from '@mosetta/content/articleLists';
@@ -237,7 +237,7 @@ export class PublishedBlueprints {
     if (this.cache.generation && this.cache.prefabs.has(name)) return this.cache.prefabs.get(name) ?? null;
     const round = this.cache.round;
     const manifest = await this.loadManifest(Date.now());
-    const unit = await manifestPrefabLoader(manifest, (key) => handle.get(key))(name);
+    const unit = await UnitLoaders.fromManifest(manifest, (key) => handle.get(key))(name);
     if (this.cache.generation && round === this.cache.round) this.cache.prefabs.set(name, unit);
     return unit;
   }

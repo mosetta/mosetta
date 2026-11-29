@@ -14,13 +14,7 @@ export type {
   TTranslationErrorCode,
 } from './errors';
 
-export {
-  ModelCatalog,
-  anthropicCost,
-  openaiCost,
-  providerOf,
-  reachable,
-} from './registry/models';
+export { ModelCatalog } from './registry/models';
 export type {
   IAnthropicUsage,
   IModelKeys,
@@ -37,10 +31,6 @@ export {
   RECORDING_MAX,
   WorkersAiRestClient,
   WorkersAiTranscriber,
-  aiOverRest,
-  cloudflareWhisperTranscriber,
-  openAiTranscriber,
-  transcriberOfSettings,
 } from './speech/transcriber';
 export type {
   IAiBinding,
@@ -60,12 +50,6 @@ export {
   OpenAiCompatibleTranslator,
   TranslationCodec,
   WorkersAiTranslator,
-  anthropicTranslator,
-  buildTranslationPrompt,
-  openAiCompatibleTranslator,
-  parseTranslationAnswer,
-  textOfTranslationAnswer,
-  translatorOfSettings,
 } from './translate/translator';
 export type {
   IAnthropicTranslatorOptions,

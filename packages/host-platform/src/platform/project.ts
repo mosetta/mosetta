@@ -7,7 +7,7 @@
 import type { FactoryGate } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { THostCapabilities } from '@mosetta/content/host';
-import { GITHUB_PREFIX, handleGithub } from '@mosetta/github';
+import { GITHUB_PREFIX, GithubRouteHandler } from '@mosetta/github';
 import { handleMembers, MEMBERS_PATH } from '../doors/members';
 import type { IMembersHere } from '../doors/members';
 import { handleScopes, SCOPES_PATH } from '../doors/scopes';
@@ -152,7 +152,7 @@ export const platformRoutes: IHostExtension<IProjectConfig> = {
     if (pathname === MEMBERS_PATH) return editorsOnly(request, config, (session) => handleMembers(request, config.members, { userId: session.sub, ceiling: config.people.get(session.sub) ?? [] }));
     if (pathname === SCOPES_PATH) return editorsOnly(request, config, (session) => handleScopes(request, config.scopes, { userId: session.sub, ceiling: config.people.get(session.sub) ?? [] }));
     // connecting a person's GitHub — the cabinet's
-    if ((pathname === GITHUB_PREFIX || pathname.startsWith(`${GITHUB_PREFIX}/`)) && config.provisioning) return handleGithub(request);
+    if ((pathname === GITHUB_PREFIX || pathname.startsWith(`${GITHUB_PREFIX}/`)) && config.provisioning) return new GithubRouteHandler().handle(request);
     return null;
   },
 };

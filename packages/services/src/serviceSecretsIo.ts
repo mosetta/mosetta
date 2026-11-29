@@ -6,18 +6,40 @@ import type { IProjectIoOperation, ISqlDatabase, SqlProjectIo } from '@mosetta/t
 const SERVICE_SECRET_NAME_RE = /^(?:SERVICE_|NO_SERVICE_)[A-Z0-9_]{1,54}$/;
 const SEALED_VALUE_RE = /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
+/** Configuration for `GuardedServiceSecrets`. */
+export interface IGuardedServiceSecretsOptions {
+  readonly db: ISqlDatabase;
+  readonly underlying: ISecretsStore;
+  readonly operation: IProjectIoOperation;
+  readonly executor: SqlProjectIo;
+  readonly handle: object;
+  readonly defaults?: ReadonlySet<string>;
+}
+
 /** Root-only sealed entries. This adapter cannot write a module's setting/secret scope. */
 export class GuardedServiceSecrets implements ISecretsStore {
   private readonly observed = new Map<string, string | null>();
 
-  constructor(
-    private readonly db: ISqlDatabase,
-    private readonly underlying: ISecretsStore,
-    private readonly operation: IProjectIoOperation,
-    private readonly executor: SqlProjectIo,
-    private readonly handle: object,
-    private readonly defaults?: ReadonlySet<string>,
-  ) {}
+  private readonly db: ISqlDatabase;
+
+  private readonly underlying: ISecretsStore;
+
+  private readonly operation: IProjectIoOperation;
+
+  private readonly executor: SqlProjectIo;
+
+  private readonly handle: object;
+
+  private readonly defaults?: ReadonlySet<string>;
+
+  constructor(options: IGuardedServiceSecretsOptions) {
+    this.db = options.db;
+    this.underlying = options.underlying;
+    this.operation = options.operation;
+    this.executor = options.executor;
+    this.handle = options.handle;
+    this.defaults = options.defaults;
+  }
 
   private assertSelected(projectId: string, scope: string, name: string): void {
     if (projectId !== this.operation.target.projectId || scope !== HOST_HELD_SCOPE || !SERVICE_SECRET_NAME_RE.test(name)) {

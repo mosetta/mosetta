@@ -4,43 +4,36 @@ import {
   TelemetryHandle,
   TelemetrySanitizer,
   TraceIdGenerator,
-  errorFingerprint,
-  isValidAttrKey,
-  newSpanId,
-  newTraceId,
-  redactText,
-  sanitizeAttrs,
-  traceTimestampMs,
 } from '../src/index';
-import { ClickHouseSqlBuilder, ClickHouseTelemetryStore, clickhouseMigrations } from '../src/clickhouse';
+import { ClickHouseSqlBuilder, ClickHouseTelemetryStore } from '../src/clickhouse';
 import { ClientTelemetry } from '../src/client';
-import { INGEST_SECRET_HEADER, TelemetryIngestController, TelemetryIngestService } from '../src/ingest';
-import { startNodeIngestServer } from '../src/ingestNode';
+import { INGEST_SECRET_HEADER, TelemetryIngestController } from '../src/ingest';
+import { TelemetryNodeIngestServer } from '../src/ingestNode';
 import { MemoryTelemetryStore } from '../src/memory';
 import { HttpTelemetryReader, HttpTelemetrySink } from '../src/remoteSink';
-import { TelemetryTokenService, dailyVisitorHash, signIngestToken, verifyIngestToken } from '../src/token';
+import { TelemetryTokenService } from '../src/token';
 
 describe('@mosetta/telemetry core', () => {
   it('generates monotonic UUIDv7 trace IDs with extractable millisecond timestamps and span IDs', () => {
     const t0 = Date.UTC(2026, 10, 27, 18, 30, 12, 345);
-    const id = newTraceId(t0);
+    const id = TraceIdGenerator.newTraceId(t0);
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    expect(traceTimestampMs(id)).toBe(t0);
+    expect(TraceIdGenerator.traceTimestampMs(id)).toBe(t0);
     expect(TraceIdGenerator.traceTimestampMs('not-a-uuid')).toBeNull();
-    expect(newSpanId()).toMatch(/^[0-9a-f]{16}$/);
+    expect(TraceIdGenerator.newSpanId()).toMatch(/^[0-9a-f]{16}$/);
   });
 
   it('redacts secrets, rejects dynamic high-cardinality keys, and bounds attr size', () => {
-    expect(redactText('failed with Bearer eyJhbGciOiJIUzI1NiJ9 and sk-live_1234567890')).toBe(
+    expect(TelemetrySanitizer.redactText('failed with Bearer eyJhbGciOiJIUzI1NiJ9 and sk-live_1234567890')).toBe(
       'failed with [REDACTED] and [REDACTED]',
     );
-    expect(isValidAttrKey('productId')).toBe(true);
-    expect(isValidAttrKey('item_550e8400-e29b-41d4-a716-446655440000')).toBe(false);
-    expect(isValidAttrKey('order_12345678')).toBe(false);
+    expect(TelemetrySanitizer.isValidAttrKey('productId')).toBe(true);
+    expect(TelemetrySanitizer.isValidAttrKey('item_550e8400-e29b-41d4-a716-446655440000')).toBe(false);
+    expect(TelemetrySanitizer.isValidAttrKey('order_12345678')).toBe(false);
 
     const circular: Record<string, unknown> = {};
     circular.self = circular;
-    const attrs = sanitizeAttrs({
+    const attrs = TelemetrySanitizer.sanitizeAttrs({
       productId: 'sku-red-42',
       apiKey: 'secret-value',
       item_550e8400e29b41d4a716446655440000: 'should-drop',
@@ -61,9 +54,9 @@ describe('@mosetta/telemetry core', () => {
   });
 
   it('produces identical error fingerprints across dynamic IDs and numbers', () => {
-    const fp1 = errorFingerprint({ tileName: 'likeBtn', tileSide: 'component', errorName: 'TypeError', message: 'Failed to save like for item 12345' });
-    const fp2 = errorFingerprint({ tileName: 'likeBtn', tileSide: 'component', errorName: 'TypeError', message: 'Failed to save like for item 99887' });
-    const fp3 = errorFingerprint({ tileName: 'cart', tileSide: 'component', errorName: 'TypeError', message: 'Failed to save like for item 12345' });
+    const fp1 = TelemetrySanitizer.errorFingerprint({ tileName: 'likeBtn', tileSide: 'component', errorName: 'TypeError', message: 'Failed to save like for item 12345' });
+    const fp2 = TelemetrySanitizer.errorFingerprint({ tileName: 'likeBtn', tileSide: 'component', errorName: 'TypeError', message: 'Failed to save like for item 99887' });
+    const fp3 = TelemetrySanitizer.errorFingerprint({ tileName: 'cart', tileSide: 'component', errorName: 'TypeError', message: 'Failed to save like for item 12345' });
     expect(fp1).toBe(fp2);
     expect(fp1).not.toBe(fp3);
   });
@@ -101,23 +94,29 @@ describe('@mosetta/telemetry/token', () => {
   it('signs and verifies HMAC ingest tokens and rejects tampered, malformed, or expired tokens', async () => {
     const secret = 'test-telemetry-secret-32-bytes-long!';
     const now = Date.UTC(2026, 10, 27, 19, 0, 0);
-    const token = await signIngestToken({
+    const token = await TelemetryTokenService.signIngestToken({
       projectId: 'proj-1',
-      traceId: newTraceId(now),
+      traceId: TraceIdGenerator.newTraceId(now),
       route: '/product/:id',
       pageId: 'product',
       exp: Math.floor(now / 1000) + 1800,
     }, secret);
 
-    const verified = await verifyIngestToken(token, secret, now + 60_000);
+    const verified = await TelemetryTokenService.verifyIngestToken(token, secret, now + 60_000);
     expect(verified?.projectId).toBe('proj-1');
     expect(verified?.route).toBe('/product/:id');
-    expect(await verifyIngestToken(token, 'wrong-secret', now + 60_000)).toBeNull();
-    expect(await verifyIngestToken(token, secret, now + 2_000_000)).toBeNull();
-    expect(await verifyIngestToken(`${token}x`, secret, now + 60_000)).toBeNull();
+    expect(await TelemetryTokenService.verifyIngestToken(token, 'wrong-secret', now + 60_000)).toBeNull();
+    expect(await TelemetryTokenService.verifyIngestToken(token, secret, now + 2_000_000)).toBeNull();
+    expect(await TelemetryTokenService.verifyIngestToken(`${token}x`, secret, now + 60_000)).toBeNull();
     expect(await TelemetryTokenService.verifyIngestToken('bad_prefix', secret, now)).toBeNull();
 
-    const h1 = await dailyVisitorHash(secret, 'proj-1', '1.2.3.4', 'Mozilla/5.0', now);
+    const h1 = await TelemetryTokenService.dailyVisitorHash({
+      secret,
+      projectId: 'proj-1',
+      ip: '1.2.3.4',
+      userAgent: 'Mozilla/5.0',
+      nowMs: now,
+    });
     const h2 = await TelemetryTokenService.dailyVisitorHash({
       secret,
       projectId: 'proj-1',
@@ -125,7 +124,13 @@ describe('@mosetta/telemetry/token', () => {
       userAgent: 'Mozilla/5.0',
       nowMs: now + 3600_000,
     });
-    const h3 = await dailyVisitorHash(secret, 'proj-1', '1.2.3.4', 'Mozilla/5.0', now + 86_400_000);
+    const h3 = await TelemetryTokenService.dailyVisitorHash({
+      secret,
+      projectId: 'proj-1',
+      ip: '1.2.3.4',
+      userAgent: 'Mozilla/5.0',
+      nowMs: now + 86_400_000,
+    });
     expect(h1).toBe(h2);
     expect(h1).not.toBe(h3);
   });
@@ -139,7 +144,7 @@ describe('@mosetta/telemetry/client', () => {
       {
         ingestUrl: 'https://ingest.mosetta.org/v1/e',
         ingestToken: 'mst_fake.sig',
-        traceId: newTraceId(),
+        traceId: TraceIdGenerator.newTraceId(),
         projectId: 'proj-1',
         route: '/product/:id',
       },
@@ -186,8 +191,8 @@ describe('@mosetta/telemetry/client', () => {
 describe('@mosetta/telemetry/memory & pipeline', () => {
   it('queries by custom attrs (productId) and builds a transition pipeline graph', async () => {
     const store = new MemoryTelemetryStore(1000);
-    const t1 = newTraceId(Date.UTC(2026, 10, 27, 19, 0, 1));
-    const t2 = newTraceId(Date.UTC(2026, 10, 27, 19, 0, 2));
+    const t1 = TraceIdGenerator.newTraceId(Date.UTC(2026, 10, 27, 19, 0, 1));
+    const t2 = TraceIdGenerator.newTraceId(Date.UTC(2026, 10, 27, 19, 0, 2));
 
     const tr1 = new RequestTrace({ projectId: 'shop', traceId: t1, visitorHash: 'v_1', route: '/product/:id', pageId: 'product' });
     tr1.step('request.start', 'edge', { ts: '2026-11-27T19:00:01.000Z' });
@@ -273,7 +278,7 @@ describe('@mosetta/telemetry/memory & pipeline', () => {
 
 describe('@mosetta/telemetry/clickhouse', () => {
   it('generates migrations, ships batches, and uses parameterized attrs_str/attrs_num SQL', async () => {
-    expect(clickhouseMigrations().length).toBe(3);
+    expect(ClickHouseSqlBuilder.migrations().length).toBe(3);
     expect(ClickHouseSqlBuilder.migrations({ retentionDays: 7, rollupRetentionDays: 30 })[0]).toContain('INTERVAL 7 DAY');
     const calls: Array<{ url: string; body: unknown; headers: Record<string, string> }> = [];
     const store = new ClickHouseTelemetryStore({
@@ -355,7 +360,7 @@ describe('@mosetta/telemetry/ingest & node server', () => {
   it('enforces HMAC tokens, blocks spoofed projectId, filters bots, and serves query/pipeline over HTTP', async () => {
     const secret = 'ingest-shared-secret-test-value-99';
     const store = new MemoryTelemetryStore(500);
-    const server = await startNodeIngestServer({
+    const server = await TelemetryNodeIngestServer.start({
       store,
       secret,
       host: '127.0.0.1',
@@ -365,8 +370,8 @@ describe('@mosetta/telemetry/ingest & node server', () => {
 
     try {
       const base = `http://127.0.0.1:${server.port}`;
-      const traceId = newTraceId();
-      const token = await signIngestToken({
+      const traceId = TraceIdGenerator.newTraceId();
+      const token = await TelemetryTokenService.signIngestToken({
         projectId: 'proj-real',
         traceId,
         route: '/product/:id',
@@ -432,7 +437,6 @@ describe('@mosetta/telemetry/ingest & node server', () => {
       flushBatchSize: 1000,
       maxBufferSize: 3,
     });
-    expect(TelemetryIngestService).toBe(TelemetryIngestController);
     const res = await service.handle(new Request('http://localhost/v1/server', {
       method: 'POST',
       headers: { [INGEST_SECRET_HEADER]: 'sec-overload' },

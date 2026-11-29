@@ -2,15 +2,15 @@
  * @doc A site's MCP
  *
  * The Model Context Protocol spoken by an ordinary handler of a site's address
- * (`@mosetta/server-action/mcp`): `serveMcp(request, server)` answers the protocol — JSON-RPC in,
+ * (`@mosetta/server-action/mcp`): `McpRpcDispatcher.serve(request, server)` answers the protocol — JSON-RPC in,
  * JSON out, every call standing alone, no stream and no session — for a server that lists its
- * tools and calls them. `siteActionTools(request, options)` is such a server whose tools are the
+ * tools and calls them. `new SiteActionToolsServer(site, options)` is such a server whose tools are the
  * site's actions that offer themselves as tools; each is called with an ordinary request carrying
  * the caller's own key, so the action's `authorize` decides as for any call.
- * `actionMcpTools(url, options)` serves the tools ONE action lists and calls — a palette's own
- * tools for the site's assistants (the part `tools` it plays) — and `joinedMcpServers(name,
+ * `new ActionMcpToolsServer(url, options)` serves the tools ONE action lists and calls — a palette's own
+ * tools for the site's assistants (the part `tools` it plays) — and `new JoinedMcpServer(name,
  * servers)` serves several as one: the first to name a tool serves it. A handler that wants other
- * tools gives `serveMcp` a server of its own.
+ * tools gives `McpRpcDispatcher.serve` a server of its own.
  */
 
 /**
@@ -28,7 +28,6 @@ export {
   MCP_PROTOCOL_VERSIONS,
   textResult,
   McpRpcDispatcher,
-  serveMcp,
   resourceMetadataOf,
   signInFirst,
 } from './mcpProtocol';
@@ -41,10 +40,7 @@ export {
   toolsOfOffers,
   resultOfAction,
   SiteActionToolsServer,
-  siteActionTools,
   ActionMcpToolsServer,
-  actionMcpTools,
   JoinedMcpServer,
-  joinedMcpServers,
 } from './mcpToolServers';
 export type { IOfferingModule, ISiteTool, ISiteToolsOptions, IActionToolsOptions } from './mcpToolServers';

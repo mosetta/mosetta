@@ -15,8 +15,8 @@ import {
   revisionTitleOf,
   startedPage,
 } from '@mosetta/content';
-import type { ContentKind, IContentMutationTarget, IPageDoc, IPrefabDoc, TContentMutationResult } from '@mosetta/content';
-import { replacedPage } from '@mosetta/content/pageEdits';
+import type { TContentKind, IContentMutationTarget, IPageDoc, IPrefabDoc, TContentMutationResult } from '@mosetta/content';
+import { PageEditEngine } from '@mosetta/content/pageEdits';
 import { rootsEntryOf } from '@mosetta/content/roots';
 import { AccessPassPolicy, IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
@@ -28,7 +28,7 @@ import type { IContentActionHost, IParsedTargetAction } from './contentExecutorH
 import { putImmutableBlob, syncSiteManifest } from './manifestSync';
 
 export interface ICreateActionCallbacks {
-  readonly onTrace: (info: { readonly kind: ContentKind; readonly name: string; readonly ownership?: IResourceOwnership; readonly check?: IResourceAuthorityCheck }) => void;
+  readonly onTrace: (info: { readonly kind: TContentKind; readonly name: string; readonly ownership?: IResourceOwnership; readonly check?: IResourceAuthorityCheck }) => void;
 }
 
 export interface ITargetActionContext {
@@ -42,7 +42,7 @@ export interface ITargetActionContext {
 }
 
 function parseCreateInput(host: IContentActionHost, input: Record<string, unknown>): {
-  readonly kind: ContentKind;
+  readonly kind: TContentKind;
   readonly name: string;
   readonly scopeId: string;
   readonly prefabType: 'page' | 'unit' | null;
@@ -173,7 +173,7 @@ async function applyReplacementSave(ctx: ITargetActionContext, store: IStoreCapa
   const fields = Object.fromEntries(['createdAt', 'title', 'baseRev'].filter((key) => Object.hasOwn(oldDoc, key)).map((key) => [key, oldDoc[key]]));
   const previous = entity.kind === 'prefabs' ? prefabAsPage(oldDoc as unknown as IPrefabDoc) : oldDoc as unknown as IPageDoc;
   const proposed = entity.kind === 'prefabs' ? prefabAsPage(parsed.saveDoc as IPrefabDoc) : parsed.saveDoc as IPageDoc;
-  const page = { ...replacedPage(previous, { ...proposed, ...fields }), seq: options.nextSeq };
+  const page = { ...PageEditEngine.replacedPage(previous, { ...proposed, ...fields }), seq: options.nextSeq };
   return entity.kind === 'prefabs' ? pageAsPrefab(page) : page;
 }
 

@@ -1,5 +1,5 @@
 import { ConnectorHandle, parseStoreConnectors, StoreConnectors } from '@mosetta/stores';
-import type { IStoreConnector, StoreKind, StoreOp } from '@mosetta/stores';
+import type { IStoreConnector, TStoreKind, TStoreOp } from '@mosetta/stores';
 import { IDENTITY_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
 import { PROJECT_ACCESS_HEADER } from '@mosetta/server-action/access';
 import { previewTokenFromRequest } from '../internal/httpHelpers';
@@ -36,11 +36,11 @@ export class FactoryContentStores extends StoreConnectors {
     this.content = projected[0] ? new ConnectorHandle(projected[0]) : null;
   }
 
-  override pick(store: StoreKind, ...need: StoreOp[]): ConnectorHandle | null {
+  override pick(store: TStoreKind, ...need: TStoreOp[]): ConnectorHandle | null {
     return store === 'content' ? this.content && need.every((op) => this.content!.ops.has(op)) ? this.content : null : super.pick(store, ...need);
   }
 
-  override pickIn(host: string, store: StoreKind, ...need: StoreOp[]): ConnectorHandle | null {
+  override pickIn(host: string, store: TStoreKind, ...need: TStoreOp[]): ConnectorHandle | null {
     return store === 'content' ? this.pick(store, ...need) : super.pickIn(host, store, ...need);
   }
 }

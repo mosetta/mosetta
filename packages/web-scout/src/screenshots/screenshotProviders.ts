@@ -140,31 +140,3 @@ export class ScreenshotProviderResolver {
     return value ? value : null;
   }
 }
-
-/** @deprecated Use `new BrowserBindingPhotographer(browser)` instead. */
-export function browserBindingPhotographer(browser: IBrowserBinding): IPagePhotographer {
-  return new BrowserBindingPhotographer(browser);
-}
-
-/** @deprecated Use `new CloudflareBrowserRestAdapter(rest)` instead. */
-export function browserOverRest(rest: ICloudflareBrowserRest): IBrowserBinding {
-  return new CloudflareBrowserRestAdapter(rest);
-}
-
-/** @deprecated Use `new BrowserBindingPhotographer(new CloudflareBrowserRestAdapter(rest))` instead. */
-export function cloudflareBrowserPhotographer(rest: ICloudflareBrowserRest): IPagePhotographer {
-  return new BrowserBindingPhotographer(new CloudflareBrowserRestAdapter(rest));
-}
-
-/** @deprecated Use `new HttpBrowserPhotographer(options)` instead. */
-export function httpBrowserPhotographer(options: IHttpBrowserOptions): IPagePhotographer {
-  return new HttpBrowserPhotographer(options);
-}
-
-/** @deprecated Use `ScreenshotProviderResolver.fromSettings(setting, fetchImpl)` instead. */
-export function photographerOfSettings(
-  setting: (name: string) => Promise<string | null>,
-  fetchImpl?: typeof fetch,
-): Promise<IPagePhotographer | null> {
-  return ScreenshotProviderResolver.fromSettings(setting, fetchImpl);
-}

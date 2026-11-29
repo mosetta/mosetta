@@ -1,5 +1,5 @@
 // Pure geometry, tree-inspection, and ghost-placement logic for Canvas.
-import { DEFAULT_SLOT, findNodeDoc, unitOf } from '@mosetta/content';
+import { DEFAULT_SLOT, PageTreeOps, unitOf } from '@mosetta/content';
 import type { IBlueprintNodeDoc, IInsertionPoint, IPageDoc } from '@mosetta/content';
 import type { INodeBox, ISlotBox } from '../previewBridge/previewBridgeCommon';
 import { GhostGeometry, TAG_HEIGHT } from './ghosts';
@@ -258,7 +258,7 @@ export class CanvasOverlayModel {
     const parent = CanvasOverlayModel.parentOfNode(doc, selectedId);
     const box = byId.get(selectedId);
     if (!parent || !box) return [];
-    const slotName = findNodeDoc(doc, selectedId)?.slot ?? DEFAULT_SLOT;
+    const slotName = PageTreeOps.findNode(doc, selectedId)?.slot ?? DEFAULT_SLOT;
     const siblings = (parent.children ?? []).filter((child) => (child.slot ?? DEFAULT_SLOT) === slotName);
     const index = siblings.findIndex((child) => child.id === selectedId);
     const declared = liveSlots.find((s) => s.ownerId === parent.id && s.slot === slotName);

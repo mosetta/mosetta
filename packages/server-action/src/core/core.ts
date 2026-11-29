@@ -49,7 +49,7 @@
  * by word, a build's steps, an import's progress — answers with a STREAM of events rather than one
  * result. Its token is a `ServerActionStreamToken<TIn, TEvent>`; the server side extends
  * `ServerStreamAction` and sends events with `emit`; the browser side reads them with
- * {@link @mosetta/react/serverAction|useServerActionStream} (`streamServerAction` outside React).
+ * {@link @mosetta/react/serverAction|useServerActionStream} (`ServerActionStreamClient.stream` outside React).
  * Who may call it and what it takes are decided as for any action, before the stream begins — a
  * refusal is the usual 4xx answer. On the wire it is `text/event-stream`: an event a `data:` frame
  * of JSON, the end an `end` frame, a failure along the way an `error` frame; a stream that stops
@@ -133,15 +133,6 @@ export {
   BLOCK_TOKEN,
   WireCodec,
   HostContextCodec,
-  parseCaller,
-  blockOrigin,
-  encodeBlock,
-  parseBlock,
-  encodeSite,
-  parseSite,
-  siteOfRequest,
-  encodeEndpoint,
-  parseEndpoint,
 } from './hostContext';
 export type { ICaller, IBlock, ISiteWord, ISiteCode, ISiteCodeOfCall, ISiteOfCall, IEndpointCall } from './hostContext';
 
@@ -175,7 +166,6 @@ export {
   streamErrorFrame,
   STREAM_BEAT_FRAME,
   ServerActionStreamReader,
-  readServerActionStream,
 } from './streamProtocol';
 export type { IServerActionStreamEnd } from './streamProtocol';
 

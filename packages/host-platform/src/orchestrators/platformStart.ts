@@ -1,8 +1,8 @@
 import { IdentityError } from '@mosetta/identity';
-import { providerOf, RECORDING_MAX, transcriberOfSettings } from '@mosetta/models';
+import { AudioTranscriber, ModelCatalog, RECORDING_MAX } from '@mosetta/models';
 import type { ITranscriber } from '@mosetta/models';
 import type { IPlatformStartSchemas, TPlatformStartCommand, TPlatformStartInput } from '@mosetta/server-action/server';
-import { firstScreen, photographerOfSettings, scoutSite, siteAddress } from '@mosetta/web-scout';
+import { PageScreenshotService, ScreenshotProviderResolver, SiteAddressValidator, WebScoutClient } from '@mosetta/web-scout';
 import type { IPagePhotographer, IScoutFacts } from '@mosetta/web-scout';
 import type { PlatformActor } from '../authorities/platform/platformActor';
 import { nextQuestion, readWish } from '../platform/interview';
@@ -20,12 +20,12 @@ export interface IPlatformStartServices {
 /** Provider-neutral default onboarding services resolved from cabinet start settings. */
 export const portableStartServices: IPlatformStartServices = {
   photographer: async (setting, transport) => {
-    const resolved = await photographerOfSettings(setting, transport);
+    const resolved = await ScreenshotProviderResolver.fromSettings(setting, transport);
     if (!resolved) throw new IdentityError('IDENTITY_UNAVAILABLE');
     return resolved;
   },
   transcriber: async (setting, transport) => {
-    const resolved = await transcriberOfSettings(setting, transport);
+    const resolved = await AudioTranscriber.fromSettings(setting, transport);
     if (!resolved) throw new IdentityError('IDENTITY_UNAVAILABLE');
     return resolved;
   },
@@ -84,14 +84,15 @@ export class PlatformStart {
 
   private async executeScoutOrMedia(command: 'scout' | 'look' | 'transcribe', given: unknown, started: number): Promise<unknown> {
     if (command === 'scout') {
-      const result = await scoutSite(this.parse(command, given).url, this.#fetch);
+      const result = await new WebScoutClient({ fetchImpl: this.#fetch }).scout(this.parse(command, given).url);
       logTelemetry('info', 'platform.start', { command, ok: true, durationMs: Date.now() - started });
       return result;
     }
     if (command === 'look') {
       if (!this.services.photographer) throw new IdentityError('IDENTITY_UNAVAILABLE');
       const input = this.parse(command, given);
-      const shot = await firstScreen(await this.services.photographer(this.#setting, this.#fetch), siteAddress(input.url).toString());
+      const shot = await new PageScreenshotService(await this.services.photographer(this.#setting, this.#fetch))
+        .firstScreen(SiteAddressValidator.parse(input.url).toString());
       logTelemetry('info', 'platform.start', { command, ok: true, durationMs: Date.now() - started });
       return { picture: `data:${shot.type};base64,${base64(shot.bytes)}` };
     }
@@ -121,7 +122,7 @@ export class PlatformStart {
       const input = this.parse(command, given);
       const result = model ? await readWish(model, input.wish.trim().slice(0, 2000), this.#fetch)
         : { language: null, hasSite: null, address: null, section: false, kind: null };
-      logTelemetry('info', 'platform.start', { command, ok: true, durationMs: Date.now() - started, model: model?.model ?? null, provider: model ? providerOf(model.model) : null });
+      logTelemetry('info', 'platform.start', { command, ok: true, durationMs: Date.now() - started, model: model?.model ?? null, provider: model ? ModelCatalog.providerOf(model.model) : null });
       return result;
     }
     if (command === 'nextQuestion') {
@@ -137,7 +138,7 @@ export class PlatformStart {
         language: words(input.language, 40),
         role: words(input.role, 80),
       }, this.#fetch);
-      logTelemetry('info', 'platform.start', { command, ok: true, durationMs: Date.now() - started, model: model.model, provider: providerOf(model.model), done: result.done });
+      logTelemetry('info', 'platform.start', { command, ok: true, durationMs: Date.now() - started, model: model.model, provider: ModelCatalog.providerOf(model.model), done: result.done });
       return result;
     }
     const input = this.parse(command, given);
@@ -156,7 +157,7 @@ export class PlatformStart {
       correction: words(input.correction, 1000),
       previous: planOf(input.previous),
     }, this.#fetch);
-    logTelemetry('info', 'platform.start', { command, ok: true, durationMs: Date.now() - started, model: model.model, provider: providerOf(model.model), hasPlan: Boolean(plan) });
+    logTelemetry('info', 'platform.start', { command, ok: true, durationMs: Date.now() - started, model: model.model, provider: ModelCatalog.providerOf(model.model), hasPlan: Boolean(plan) });
     return { plan };
   }
 
@@ -180,7 +181,7 @@ export class PlatformStart {
         ok: false,
         durationMs: Date.now() - started,
         model: chosenModel,
-        provider: chosenModel ? providerOf(chosenModel) : null,
+        provider: chosenModel ? ModelCatalog.providerOf(chosenModel) : null,
         error: safeErrorOf(error),
       });
       throw error;

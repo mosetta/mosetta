@@ -144,15 +144,3 @@ export class CiScaffold {
     };
   }
 }
-
-const defaultCiScaffold = new CiScaffold();
-
-/** @deprecated Use `CiScaffold.buildTokenUrl(...)` instead. */
-export function buildCiTokenUrl(options: ICiTokenUrlOptions): string {
-  return CiScaffold.buildTokenUrl(options);
-}
-
-/** @deprecated Use `new CiScaffold().generate(...)` instead. */
-export function scaffoldCi(options: IScaffoldCiOptions): IScaffoldCiResult {
-  return defaultCiScaffold.generate(options);
-}

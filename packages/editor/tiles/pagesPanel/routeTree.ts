@@ -86,22 +86,3 @@ export class RouteTreeBuilder {
     for (const node of nodes) RouteTreeBuilder.sortDeep(node.children);
   }
 }
-
-/** @deprecated Use RouteTreeBuilder.patternSegments(...) instead. */
-export function patternSegments(pattern: string): string[] {
-  return RouteTreeBuilder.patternSegments(pattern);
-}
-
-/** @deprecated Use RouteTreeBuilder.build(...) instead. */
-export function buildRouteTree<T>(
-  routes: readonly T[],
-  patternOf: (route: T) => string,
-  matchOf?: (route: T) => IPathMatch | null,
-): IRouteTreeNode<T>[] {
-  return RouteTreeBuilder.build(routes, patternOf, matchOf);
-}
-
-/** @deprecated Use RouteTreeBuilder.pathsOf(...) instead. */
-export function pathsOf<T>(nodes: readonly IRouteTreeNode<T>[]): string[] {
-  return RouteTreeBuilder.pathsOf(nodes);
-}

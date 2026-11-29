@@ -3,13 +3,7 @@ import type { IMcpTool } from '../protocol/mcp';
 import { McpAssetToolset, McpCatalogToolset, McpMediaToolset, McpScoutToolset } from './mcpAssetToolset';
 import { McpDraftToolset } from './mcpDraftToolset';
 import { McpPageToolset } from './mcpPageToolset';
-import {
-  McpSiteCaller,
-  editorContentModuleOf,
-  latestEditorContent,
-  meantArgs,
-  siteCaller,
-} from './mcpSiteCaller';
+import { McpSiteCaller } from './mcpSiteCaller';
 import type {
   ICatalogEntry,
   IListedPage,
@@ -29,10 +23,6 @@ export {
   McpPageToolset,
   McpScoutToolset,
   McpSiteCaller,
-  editorContentModuleOf,
-  latestEditorContent,
-  meantArgs,
-  siteCaller,
 };
 export type {
   ICatalogEntry,
@@ -73,13 +63,4 @@ export class McpContentToolset {
       call: (args: TToolArgs) => tool.call(McpSiteCaller.meantArgs(args)),
     }));
   }
-}
-
-/** @deprecated Use `McpContentToolset.forReach(reach, caller, credentials).tools()` instead. */
-export function contentTools(
-  reach: ISiteReach,
-  caller: IPerson,
-  credentials: Readonly<Record<string, string>>,
-): IMcpTool[] {
-  return McpContentToolset.forReach(reach, caller, credentials).tools();
 }

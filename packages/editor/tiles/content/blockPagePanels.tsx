@@ -5,7 +5,7 @@ import type { ICatalogEntry } from '@mosetta/content';
 import { useDi } from '@mosetta/react';
 import { TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import type { IMountPreview } from '@mosetta/runtime/client';
-import { FORM_HOST_CLASS, SETTINGS_TABS, shownTab, tabsIn } from '../canvas/settingsTabs';
+import { FORM_HOST_CLASS, SETTINGS_TABS, SettingsTabCatalog } from '../canvas/settingsTabs';
 import type { TSettingsTab } from '../canvas/settingsTabs';
 import { atOwnVersion, framed } from './blockVariants';
 import type { ISpecimen, IVariantFrame, TLatestOf } from './blockVariants';
@@ -114,7 +114,7 @@ function usePlaygroundTabs(bodyRef: MutableRefObject<HTMLDivElement | null>): {
     const body = bodyRef.current;
     if (!body) return undefined;
     const look = (): void => {
-      const found = tabsIn(body);
+      const found = SettingsTabCatalog.tabsIn(body);
       setTabs((prev) => (prev.join('|') === found.join('|') ? prev : found));
     };
     look();
@@ -123,7 +123,7 @@ function usePlaygroundTabs(bodyRef: MutableRefObject<HTMLDivElement | null>): {
     watch?.observe(body, { subtree: true, childList: true });
     return () => watch?.disconnect();
   }, [bodyRef]);
-  return { tabs, tab: shownTab(tabs, wished), setWished };
+  return { tabs, tab: SettingsTabCatalog.shownTab(tabs, wished), setWished };
 }
 
 /** The block's settings form in playground mode with tabs, reset, and clipboard actions. */

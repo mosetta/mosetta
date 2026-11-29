@@ -9,11 +9,6 @@ import {
   PageScreenshotService,
   ScreenshotError,
   ScreenshotProviderResolver,
-  firstScreen,
-  httpBrowserPhotographer,
-  jpegSize,
-  photograph,
-  photographerOfSettings,
 } from '../src/web-scout';
 import type { IBrowserBinding, IPagePhotographer, IScreenshotRequest } from '../src/web-scout';
 
@@ -53,7 +48,7 @@ const settingsFrom = (values: Record<string, string | null | undefined>) => (
 describe('@mosetta/web-scout JpegInspector and screenshot providers', () => {
   it('measures baseline and progressive JPEG headers and returns null for non-JPEGs', () => {
     expect(JpegInspector.measure(makeJpeg(1280, 800, 0xc0))).toEqual({ width: 1280, height: 800 });
-    expect(jpegSize(makeJpeg(640, 480, 0xc2))).toEqual({ width: 640, height: 480 });
+    expect(JpegInspector.measure(makeJpeg(640, 480, 0xc2))).toEqual({ width: 640, height: 480 });
     expect(JpegInspector.measure(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0, 0, 0, 0, 0]).buffer)).toBeNull();
     expect(JpegInspector.measure(new Uint8Array([0xff, 0xd8]).buffer)).toBeNull();
   });
@@ -102,7 +97,7 @@ describe('@mosetta/web-scout JpegInspector and screenshot providers', () => {
       },
     });
 
-    const noToken = httpBrowserPhotographer({
+    const noToken = new HttpBrowserPhotographer({
       endpoint: 'http://browser.local:3005/screenshot',
       fetchImpl: (_input, init) => {
         expect(new Headers(init?.headers).get('authorization')).toBeNull();
@@ -227,7 +222,7 @@ describe('@mosetta/web-scout JpegInspector and screenshot providers', () => {
     await custom!.captureJpeg(req);
     expect(calls.at(-1)).toEqual({ url: 'http://playwright.internal/screenshot', auth: 'Bearer pw-tok' });
 
-    const cf = await photographerOfSettings(settingsFrom({
+    const cf = await ScreenshotProviderResolver.fromSettings(settingsFrom({
       SCREENSHOT_SERVICE_URL: '   ',
       CLOUDFLARE_API_TOKEN: 'cf-tok',
       CLOUDFLARE_ACCOUNT_ID: 'cf-acc',
@@ -265,23 +260,23 @@ describe('@mosetta/web-scout PageScreenshotService', () => {
     expect(calls[2].captureBeyondViewport).toBe(true);
     expect(calls[2].clip?.y).toBe(0);
 
-    const mobileShots = await photograph(photographer, 'https://acme.example/', 'mobile');
+    const mobileShots = await service.photograph({ url: 'https://acme.example/', device: 'mobile' });
     expect(mobileShots).toHaveLength(1);
     expect(calls.at(-1)?.viewport).toEqual({ width: 390, height: 844, deviceScaleFactor: 2 });
 
-    const scrolledShots = await photograph(photographer, 'https://acme.example/', 'desktop', 3);
+    const scrolledShots = await service.photograph({ url: 'https://acme.example/', device: 'desktop', screen: 3 });
     expect(scrolledShots).toHaveLength(1);
     expect(scrolledShots[0].caption).toContain('screen 3');
     expect(calls.at(-1)?.clip).toEqual({ x: 0, y: 1600, width: 1280, height: 800 });
 
-    const preview = await firstScreen(photographer, 'https://acme.example/');
+    const preview = await service.firstScreen('https://acme.example/');
     expect(preview.caption).toContain('small');
     expect(calls.at(-1)?.viewport).toEqual({ width: 1280, height: 800, deviceScaleFactor: 0.5 });
   });
 
   it('rejects empty/oversized screenshots and wraps raw photographer errors with parentError', async () => {
     const empty: IPagePhotographer = { captureJpeg: () => Promise.resolve(new ArrayBuffer(0)) };
-    await expect(photograph(empty, 'https://acme.example/', 'mobile')).rejects.toSatisfy(
+    await expect(new PageScreenshotService(empty).photograph({ url: 'https://acme.example/', device: 'mobile' })).rejects.toSatisfy(
       (err: unknown) => AppError.isAppError<ScreenshotError>(err, 'SCREENSHOT_EMPTY'),
     );
 

@@ -57,8 +57,3 @@ export class GithubAppAuth {
     return `${unsigned}.${encodeBase64Url(signature)}`;
   }
 }
-
-/** @deprecated Use `GithubAppAuth.signAppJwt` instead. */
-export function appJwt(app: IGithubApp, now: Date = new Date()): Promise<string> {
-  return GithubAppAuth.signAppJwt(app, now);
-}

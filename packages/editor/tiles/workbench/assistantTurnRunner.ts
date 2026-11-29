@@ -1,7 +1,7 @@
 // Tab storage and streaming turn orchestration for the workbench assistant panel.
 import type { DiContainer } from '@mosetta/di';
 import { editingSessionHubOf, ensureEditingSession } from '@mosetta/content';
-import type { ContentKind, EditingSession, ILoadedDraft, IPageDoc } from '@mosetta/content';
+import type { TContentKind, EditingSession, ILoadedDraft, IPageDoc } from '@mosetta/content';
 import { Errors } from '@mosetta/core';
 import type { IRouter } from '@mosetta/runtime/client';
 import { ensureServerActionClient, SERVER_DATA_MANAGER } from '@mosetta/server-action/client';
@@ -183,7 +183,7 @@ export class AssistantTurnRunner {
     };
   }
 
-  private sessionsOn(kind: ContentKind, name: string, draftId: string): EditingSession[] {
+  private sessionsOn(kind: TContentKind, name: string, draftId: string): EditingSession[] {
     const hub = editingSessionHubOf(this.di);
     const tabs: readonly IWorkspaceState['tabs'][number][] = this.liveContext().workspace?.snapshot().tabs ?? [];
     const sessions: EditingSession[] = hub

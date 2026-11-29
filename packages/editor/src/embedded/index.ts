@@ -1,4 +1,4 @@
-export { EmbeddedEditor, detectEmbeddedEditorVersion, embeddedTileRef } from './embeddedEditor';
+export { EmbeddedEditor } from './embeddedEditor';
 export type { IEmbeddedEditorModules, IEmbeddedEditorProps, IEmbeddedPaletteInfo, IEmbeddedTileSpec } from './embeddedEditor';
 export { EmbeddedEditorRuntime } from './embeddedRuntime';
 export type {

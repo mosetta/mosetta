@@ -7,7 +7,7 @@ import type { IFactoryTileDescriptor } from '../../server/src/siteComposition';
 import { tileDescriptorsOf, graphOf } from '../../server/src/scriptEntries';
 import { withoutDistributions } from '../../content/src/units';
 import { editorStandIn, EDITOR_BRIDGE_NODE_ID, withEditorBridge } from '../../server/src/editorBridge';
-import { withStandIns } from '../../editor/tiles/previewBridge/standIn';
+import { PreviewStandInTree } from '../../editor/tiles/previewBridge/standIn';
 import type { IBlueprint } from '../../server/src/types';
 import type { IBlueprintNodeDoc } from '../../content/src/model';
 
@@ -101,9 +101,9 @@ describe('disconnected distributions', () => {
   });
 
   it('the agent stands in for them in a tree the editor sends, as the server did', () => {
-    const sent = page() as unknown as Parameters<typeof withStandIns>[0];
-    const shown = withStandIns(sent, ['mosetta-blog'], BRIDGE) as unknown as IBlueprintNodeDoc;
+    const sent = page() as unknown as Parameters<typeof PreviewStandInTree.withStandIns>[0];
+    const shown = PreviewStandInTree.withStandIns(sent, ['mosetta-blog'], BRIDGE) as unknown as IBlueprintNodeDoc;
     expect(shown.children[1]).toEqual(withoutDistributions(page(), ['mosetta-blog'], editorStandIn(BRIDGE)).children[1]);
-    expect(withStandIns(sent, [], BRIDGE), 'nothing off: the very tree').toBe(sent);
+    expect(PreviewStandInTree.withStandIns(sent, [], BRIDGE), 'nothing off: the very tree').toBe(sent);
   });
 });

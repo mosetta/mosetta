@@ -18,7 +18,7 @@ import type { IPrefabPart } from './prefabParts';
 import { ensureRefsEditing } from './refsEditing';
 import type { useMountedTree } from './useMountedTree';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
-import { basePathOf, DISTRIBUTIONS_SEGMENT } from '../workbench/workbenchAddress';
+import { DISTRIBUTIONS_SEGMENT, WorkbenchAddress } from '../workbench/workbenchAddress';
 
 /** Toggles automatic reference binding for a provider block that can create new keys. */
 export function AutoBindToggle({ session, node }: { session: EditingSession; node: { id: string; reference: string; autoBind?: boolean } }): ReactElement | null {
@@ -146,7 +146,7 @@ export function DisconnectedNotice({ session, nodeId, title, readOnly, platformO
         {platformOrigin ? (
           <a className="settings__part-action"
              data-test-id="settings-disconnected-settings"
-             href={`${basePathOf(null, window.location.pathname)}/${DISTRIBUTIONS_SEGMENT}`}>
+             href={`${WorkbenchAddress.basePathOf(null, window.location.pathname)}/${DISTRIBUTIONS_SEGMENT}`}>
             Tile palettes
           </a>
         ) : null}

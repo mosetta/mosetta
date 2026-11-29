@@ -85,32 +85,3 @@ export class PopoverSizeStore {
     return { x: corner.horizontal === 'right' ? placement.x : right - width, width, height };
   }
 }
-
-/** @deprecated Use PopoverSizeStore.read(...) instead. */
-export function readPopoverSize(storage: Pick<Storage, 'getItem'> | null | undefined): IPopoverSize {
-  return PopoverSizeStore.read(storage);
-}
-
-/** @deprecated Use PopoverSizeStore.write(...) instead. */
-export function writePopoverSize(storage: Pick<Storage, 'setItem'> | null | undefined, size: IPopoverSize): void {
-  PopoverSizeStore.write(storage, size);
-}
-
-/** @deprecated Use PopoverSizeStore.gripCornerOf(...) instead. */
-export function gripCornerOf(placement: IPopoverPlacement): IGripCorner {
-  return PopoverSizeStore.gripCornerOf(placement);
-}
-
-/** @deprecated Use PopoverSizeStore.resizeBox(...) instead. */
-export function resizeBox(
-  ...args: [
-    placement: IPopoverPlacement,
-    start: { readonly width: number; readonly height: number },
-    delta: { readonly dx: number; readonly dy: number },
-    stage: { readonly width: number },
-    margin?: number,
-  ]
-): IResizedBox {
-  const [placement, start, delta, stage, margin] = args;
-  return PopoverSizeStore.resizeBox({ placement, start, delta, stage, margin });
-}

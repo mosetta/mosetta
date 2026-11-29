@@ -5,7 +5,7 @@ import type { ISiteManifest, ISiteManifestRoute } from '@mosetta/content/manifes
 import { PUBLISHED_PREFIX, publishedKey, versionPath } from '@mosetta/content/paths';
 import { ROOTS_PATH, rootsEntryOf, withRootsEntry } from '@mosetta/content/roots';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
-import { editorVersionFromCatalog, workbenchPageDocument, workbenchPageMeta } from '@mosetta/scaffold';
+import { WorkbenchScaffold } from '@mosetta/scaffold';
 import { contentObject, handleContent, listContentKeys } from '@mosetta/server/devContent';
 import type { IContentEnv } from '@mosetta/server/devContent';
 import type { IDevContentEnv } from './devContentProject';
@@ -53,10 +53,11 @@ function parseVirtualWorkbench(raw: string): IVirtualWorkbench | null {
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return null;
-    const editorVersion = editorVersionFromCatalog(parsed as readonly { readonly id?: string }[]);
+    const editorVersion = WorkbenchScaffold.editorVersionFromCatalog(parsed as readonly { readonly id?: string }[]);
     if (editorVersion === null) return null;
-    const meta = workbenchPageMeta(true) as unknown as IContentMeta;
-    const doc = workbenchPageDocument(editorVersion);
+    const scaffold = new WorkbenchScaffold();
+    const meta = scaffold.buildPageMeta(true) as unknown as IContentMeta;
+    const doc = scaffold.buildPageDocument(editorVersion);
     const pattern = typeof doc.pattern === 'string' ? doc.pattern : '/workbench/{...rest}';
     return {
       meta,

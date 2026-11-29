@@ -76,12 +76,3 @@ export class CreationAttemptStore {
     }
   }
 }
-
-/** @deprecated Use `CreationAttemptStore.open(personId, operation, intent)` instead. */
-export function creationAttempt(
-  personId: string,
-  operation: 'create' | 'move-in',
-  intent: object,
-): Promise<ICreationAttempt> {
-  return CreationAttemptStore.open(personId, operation, intent);
-}

@@ -23,8 +23,3 @@ export class CodeLabelFormatter {
     return typeof language === 'string' && LANGUAGE_LABEL_RE.test(language) ? language : '';
   }
 }
-
-/** @deprecated Use CodeLabelFormatter.format(...) instead. */
-export function languageLabel(language: unknown): string {
-  return CodeLabelFormatter.format(language);
-}

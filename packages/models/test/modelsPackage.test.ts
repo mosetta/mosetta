@@ -1,27 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AudioTranscriber,
+  ContentTranslator,
   DEFAULT_ANTHROPIC_TRANSLATION_MODEL,
   DEFAULT_OPENAI_TRANSCRIPTION_MODEL,
   DEFAULT_OPENAI_TRANSLATION_MODEL,
   DEFAULT_OPENROUTER_TRANSLATION_MODEL,
   DEFAULT_TRANSCRIPTION_MODEL,
   DEFAULT_TRANSLATION_MODEL,
+  ModelCatalog,
   RECORDING_MAX,
+  TranslationCodec,
   WorkersAiTranscriber,
   WorkersAiTranslator,
-  anthropicCost,
-  anthropicTranslator,
-  buildTranslationPrompt,
-  cloudflareWhisperTranscriber,
-  openAiCompatibleTranslator,
-  openAiTranscriber,
-  openaiCost,
-  parseTranslationAnswer,
-  providerOf,
-  reachable,
-  textOfTranslationAnswer,
-  transcriberOfSettings,
-  translatorOfSettings,
 } from '../src/models';
 
 const settingsFrom = (values: Record<string, string | null | undefined>) => (
@@ -38,19 +29,19 @@ const jsonBodyOf = (init?: RequestInit): Record<string, unknown> => (
 
 describe('@mosetta/models standalone package (no Cloudflare)', () => {
   it('routes providers, checks key reachability, and calculates OpenAI/Anthropic costs', () => {
-    expect(providerOf('gpt-6-luna')).toBe('openai');
-    expect(providerOf('claude-sonnet-5')).toBe('anthropic');
-    expect(providerOf('google/gemini-2.5-pro')).toBe('openrouter');
-    expect(reachable({ openai: 'sk-test' }, 'gpt-6-luna')).toBe(true);
-    expect(reachable({ openai: 'sk-test' }, 'claude-sonnet-5')).toBe(false);
-    expect(openaiCost('gpt-6-luna', 1_000_000, 1_000_000, 500_000)).toBeCloseTo(0.555, 6);
-    expect(anthropicCost('claude-sonnet-5', { input_tokens: 1_000_000, output_tokens: 1_000_000 })).toBeCloseTo(12, 6);
+    expect(ModelCatalog.providerOf('gpt-6-luna')).toBe('openai');
+    expect(ModelCatalog.providerOf('claude-sonnet-5')).toBe('anthropic');
+    expect(ModelCatalog.providerOf('google/gemini-2.5-pro')).toBe('openrouter');
+    expect(ModelCatalog.reachable({ openai: 'sk-test' }, 'gpt-6-luna')).toBe(true);
+    expect(ModelCatalog.reachable({ openai: 'sk-test' }, 'claude-sonnet-5')).toBe(false);
+    expect(ModelCatalog.openaiCost({ model: 'gpt-6-luna', input: 1_000_000, output: 1_000_000, cached: 500_000 })).toBeCloseTo(0.555, 6);
+    expect(ModelCatalog.anthropicCost('claude-sonnet-5', { input_tokens: 1_000_000, output_tokens: 1_000_000 })).toBeCloseTo(12, 6);
   });
 
   it('transcribes audio via provider-neutral ITranscriber and optional pure-fetch REST adapter', async () => {
     expect(RECORDING_MAX).toBe(8 * 1024 * 1024);
     const seen: { url: string; model?: string }[] = [];
-    const transcriber = cloudflareWhisperTranscriber({
+    const transcriber = AudioTranscriber.cloudflareWhisper({
       accountId: 'acc-1',
       token: 'tok-1',
       fetchImpl: (input) => {
@@ -69,9 +60,9 @@ describe('@mosetta/models standalone package (no Cloudflare)', () => {
     expect(await direct.transcribe(new Uint8Array([4]).buffer)).toEqual({ text: 'ok', language: null });
   });
 
-  it('transcribes audio via openAiTranscriber with multipart FormData, language parsing, and error handling', async () => {
+  it('transcribes audio via AudioTranscriber.openAi with multipart FormData, language parsing, and error handling', async () => {
     const requests: { url: string; headers: Headers; form: FormData }[] = [];
-    const transcriber = openAiTranscriber({
+    const transcriber = AudioTranscriber.openAi({
       baseUrl: 'https://stt.example/v1/',
       apiKey: 'sk-stt',
       model: 'whisper-large',
@@ -98,7 +89,7 @@ describe('@mosetta/models standalone package (no Cloudflare)', () => {
     expect(file.type).toBe('audio/webm');
     expect(new Uint8Array(await file.arrayBuffer())).toEqual(new Uint8Array([9, 8, 7]));
 
-    const noKey = openAiTranscriber({
+    const noKey = AudioTranscriber.openAi({
       fetchImpl: (input, init) => {
         const headers = new Headers(init?.headers);
         const form = init?.body;
@@ -110,13 +101,13 @@ describe('@mosetta/models standalone package (no Cloudflare)', () => {
     });
     expect(await noKey.transcribe(new Uint8Array([1]).buffer)).toEqual({ text: 'plain', language: null });
 
-    const failing = openAiTranscriber({
+    const failing = AudioTranscriber.openAi({
       fetchImpl: () => Promise.resolve(new Response('rate limit exceeded', { status: 429 })),
     });
     await expect(failing.transcribe(new Uint8Array([1]).buffer)).rejects.toThrow('429 rate limit exceeded');
   });
 
-  it('resolves transcriberOfSettings in priority order: STT_API_URL > OPENAI_API_KEY > Cloudflare > null', async () => {
+  it('resolves AudioTranscriber.fromSettings in priority order: STT_API_URL > OPENAI_API_KEY > Cloudflare > null', async () => {
     const seenUrls: string[] = [];
     const seenModels: string[] = [];
     const fetchImpl: typeof fetch = (input, init) => {
@@ -132,7 +123,7 @@ describe('@mosetta/models standalone package (no Cloudflare)', () => {
       }));
     };
 
-    const custom = await transcriberOfSettings(settingsFrom({
+    const custom = await AudioTranscriber.fromSettings(settingsFrom({
       STT_API_URL: 'http://whisper.local:8000/v1',
       STT_API_KEY: 'local-key',
       STT_MODEL: 'faster-whisper-small',
@@ -145,7 +136,7 @@ describe('@mosetta/models standalone package (no Cloudflare)', () => {
     expect(seenUrls.at(-1)).toBe('http://whisper.local:8000/v1/audio/transcriptions');
     expect(seenModels.at(-1)).toBe('faster-whisper-small');
 
-    const openai = await transcriberOfSettings(settingsFrom({
+    const openai = await AudioTranscriber.fromSettings(settingsFrom({
       OPENAI_API_KEY: 'sk-openai',
       CLOUDFLARE_API_TOKEN: 'cf-tok',
       CLOUDFLARE_ACCOUNT_ID: 'cf-acc',
@@ -155,7 +146,7 @@ describe('@mosetta/models standalone package (no Cloudflare)', () => {
     expect(seenUrls.at(-1)).toBe('https://api.openai.com/v1/audio/transcriptions');
     expect(seenModels.at(-1)).toBe(DEFAULT_OPENAI_TRANSCRIPTION_MODEL);
 
-    const cf = await transcriberOfSettings(settingsFrom({
+    const cf = await AudioTranscriber.fromSettings(settingsFrom({
       CLOUDFLARE_API_TOKEN: 'cf-tok',
       CLOUDFLARE_ACCOUNT_ID: 'cf-acc',
       STT_MODEL: '@cf/openai/whisper-tiny-en',
@@ -164,17 +155,17 @@ describe('@mosetta/models standalone package (no Cloudflare)', () => {
     expect(await cf!.transcribe(new Uint8Array([1]).buffer)).toEqual({ text: 'cf', language: 'ru' });
     expect(seenUrls.at(-1)).toBe('https://api.cloudflare.com/client/v4/accounts/cf-acc/ai/run/@cf/openai/whisper-tiny-en');
 
-    expect(await transcriberOfSettings(settingsFrom({ CLOUDFLARE_API_TOKEN: 'only-token' }), fetchImpl)).toBeNull();
-    expect(await transcriberOfSettings(settingsFrom({}), fetchImpl)).toBeNull();
+    expect(await AudioTranscriber.fromSettings(settingsFrom({ CLOUDFLARE_API_TOKEN: 'only-token' }), fetchImpl)).toBeNull();
+    expect(await AudioTranscriber.fromSettings(settingsFrom({}), fetchImpl)).toBeNull();
   });
 
   it('builds translation prompts, parses answers, and extracts text from Workers AI, OpenAI, and Anthropic envelopes', () => {
-    const prompt = buildTranslationPrompt(
-      [{ text: 'Hello **world**', role: 'heading · text' }, { text: 'Go' }],
-      'en',
-      'ru',
-      { page: 'Landing', instructions: 'Keep brand names' },
-    );
+    const prompt = TranslationCodec.buildPrompt({
+      segments: [{ text: 'Hello **world**', role: 'heading · text' }, { text: 'Go' }],
+      from: 'en',
+      to: 'ru',
+      context: { page: 'Landing', instructions: 'Keep brand names' },
+    });
     expect(prompt.system).toContain('English to Russian');
     expect(JSON.parse(prompt.user)).toEqual({
       page: 'Landing',
@@ -182,22 +173,22 @@ describe('@mosetta/models standalone package (no Cloudflare)', () => {
       strings: [{ role: 'heading · text', text: 'Hello **world**' }, { text: 'Go' }],
     });
 
-    expect(textOfTranslationAnswer({ response: 'a' })).toBe('a');
-    expect(textOfTranslationAnswer({ choices: [{ message: { content: 'b' } }] })).toBe('b');
-    expect(textOfTranslationAnswer({ choices: [{ text: 'c' }] })).toBe('c');
-    expect(textOfTranslationAnswer({ content: [{ type: 'thinking', text: 'skip' }, { type: 'text', text: '["d"]' }] })).toBe('["d"]');
-    expect(textOfTranslationAnswer({ result: { response: 'e' } })).toBe('e');
-    expect(() => textOfTranslationAnswer({ weird: 1 })).toThrow('{"weird":1}');
+    expect(TranslationCodec.extractText({ response: 'a' })).toBe('a');
+    expect(TranslationCodec.extractText({ choices: [{ message: { content: 'b' } }] })).toBe('b');
+    expect(TranslationCodec.extractText({ choices: [{ text: 'c' }] })).toBe('c');
+    expect(TranslationCodec.extractText({ content: [{ type: 'thinking', text: 'skip' }, { type: 'text', text: '["d"]' }] })).toBe('["d"]');
+    expect(TranslationCodec.extractText({ result: { response: 'e' } })).toBe('e');
+    expect(() => TranslationCodec.extractText({ weird: 1 })).toThrow('{"weird":1}');
 
-    expect(parseTranslationAnswer('```json\n["Привет", "Вперёд"]\n```', 2)).toEqual(['Привет', 'Вперёд']);
-    expect(parseTranslationAnswer('[{"role":"text","text":"Hola"}]', 1)).toEqual(['Hola']);
-    expect(parseTranslationAnswer('[{"translation":"Bonjour"}]', 1)).toEqual(['Bonjour']);
-    expect(() => parseTranslationAnswer('["a"]', 2)).toThrow('expected 2 strings');
-    expect(() => parseTranslationAnswer('no array', 1)).toThrow('no JSON array');
-    expect(() => parseTranslationAnswer('[{"role":"x"}]', 1)).toThrow('{"role":"x"}');
+    expect(TranslationCodec.parseAnswer('```json\n["Привет", "Вперёд"]\n```', 2)).toEqual(['Привет', 'Вперёд']);
+    expect(TranslationCodec.parseAnswer('[{"role":"text","text":"Hola"}]', 1)).toEqual(['Hola']);
+    expect(TranslationCodec.parseAnswer('[{"translation":"Bonjour"}]', 1)).toEqual(['Bonjour']);
+    expect(() => TranslationCodec.parseAnswer('["a"]', 2)).toThrow('expected 2 strings');
+    expect(() => TranslationCodec.parseAnswer('no array', 1)).toThrow('no JSON array');
+    expect(() => TranslationCodec.parseAnswer('[{"role":"x"}]', 1)).toThrow('{"role":"x"}');
   });
 
-  it('translates via WorkersAiTranslator, openAiCompatibleTranslator, and anthropicTranslator', async () => {
+  it('translates via WorkersAiTranslator, ContentTranslator.openAiCompatible, and ContentTranslator.anthropic', async () => {
     const aiCalls: { model: string; input: unknown }[] = [];
     const workers = new WorkersAiTranslator({
       run: (model, input) => {
@@ -209,7 +200,7 @@ describe('@mosetta/models standalone package (no Cloudflare)', () => {
     expect(aiCalls[0].model).toBe(DEFAULT_TRANSLATION_MODEL);
 
     const openaiReqs: { url: string; headers: Headers; body: Record<string, unknown> }[] = [];
-    const openai = openAiCompatibleTranslator({
+    const openai = ContentTranslator.openAiCompatible({
       baseUrl: 'https://llm.example/v1/',
       apiKey: 'sk-test',
       model: 'gpt-4o-mini',
@@ -232,7 +223,7 @@ describe('@mosetta/models standalone package (no Cloudflare)', () => {
     expect(openaiReqs[0].body.max_tokens).toBe(4096);
 
     const anthropicReqs: { url: string; headers: Headers; body: Record<string, unknown> }[] = [];
-    const anthropic = anthropicTranslator({
+    const anthropic = ContentTranslator.anthropic({
       apiKey: 'sk-ant',
       baseUrl: 'https://anthropic.proxy/',
       fetchImpl: (input, init) => {
@@ -253,19 +244,19 @@ describe('@mosetta/models standalone package (no Cloudflare)', () => {
     expect(anthropicReqs[0].body.model).toBe(DEFAULT_ANTHROPIC_TRANSLATION_MODEL);
     expect(typeof anthropicReqs[0].body.system).toBe('string');
 
-    const bad = openAiCompatibleTranslator({
+    const bad = ContentTranslator.openAiCompatible({
       fetchImpl: () => Promise.resolve(new Response('unauthorized', { status: 401 })),
     });
     await expect(bad.translate([{ text: 'Hi' }], 'en', 'fr', {})).rejects.toThrow('401');
 
-    const badAnthropic = anthropicTranslator({
+    const badAnthropic = ContentTranslator.anthropic({
       apiKey: 'sk-ant',
       fetchImpl: () => Promise.resolve(new Response('overloaded', { status: 529 })),
     });
     await expect(badAnthropic.translate([{ text: 'Hi' }], 'en', 'fr', {})).rejects.toThrow('529');
   });
 
-  it('resolves translatorOfSettings in priority order: custom > OpenAI > Anthropic > OpenRouter > Cloudflare > null', async () => {
+  it('resolves ContentTranslator.fromSettings in priority order: custom > OpenAI > Anthropic > OpenRouter > Cloudflare > null', async () => {
     const calls: { url: string; model?: string; auth?: string | null; xApiKey?: string | null }[] = [];
     const fetchImpl: typeof fetch = (input, init) => {
       const url = urlOf(input);
@@ -281,7 +272,7 @@ describe('@mosetta/models standalone package (no Cloudflare)', () => {
       return Promise.resolve(Response.json({ choices: [{ message: { content: '["ok"]' } }] }));
     };
 
-    const t1 = await translatorOfSettings(settingsFrom({
+    const t1 = await ContentTranslator.fromSettings(settingsFrom({
       TRANSLATION_API_URL: 'http://ollama.local:11434/v1',
       TRANSLATION_API_KEY: 'custom-key',
       TRANSLATION_MODEL: 'qwen2.5:14b',
@@ -299,7 +290,7 @@ describe('@mosetta/models standalone package (no Cloudflare)', () => {
       xApiKey: null,
     });
 
-    const t2 = await translatorOfSettings(settingsFrom({
+    const t2 = await ContentTranslator.fromSettings(settingsFrom({
       OPENAI_API_KEY: 'sk-openai',
       ANTHROPIC_API_KEY: 'sk-ant',
       OPENROUTER_API_KEY: 'sk-or',
@@ -314,7 +305,7 @@ describe('@mosetta/models standalone package (no Cloudflare)', () => {
       xApiKey: null,
     });
 
-    const t3 = await translatorOfSettings(settingsFrom({
+    const t3 = await ContentTranslator.fromSettings(settingsFrom({
       ANTHROPIC_API_KEY: 'sk-ant',
       ANTHROPIC_BASE_URL: 'https://claude.proxy',
       OPENROUTER_API_KEY: 'sk-or',
@@ -329,7 +320,7 @@ describe('@mosetta/models standalone package (no Cloudflare)', () => {
       xApiKey: 'sk-ant',
     });
 
-    const t4 = await translatorOfSettings(settingsFrom({
+    const t4 = await ContentTranslator.fromSettings(settingsFrom({
       OPENROUTER_API_KEY: 'sk-or',
       CLOUDFLARE_API_TOKEN: 'cf-tok',
       CLOUDFLARE_ACCOUNT_ID: 'cf-acc',
@@ -342,7 +333,7 @@ describe('@mosetta/models standalone package (no Cloudflare)', () => {
       xApiKey: null,
     });
 
-    const t5 = await translatorOfSettings(settingsFrom({
+    const t5 = await ContentTranslator.fromSettings(settingsFrom({
       CLOUDFLARE_API_TOKEN: 'cf-tok',
       CLOUDFLARE_ACCOUNT_ID: 'cf-acc',
       TRANSLATION_MODEL: '@cf/meta/llama-3.1-8b-instruct',
@@ -351,7 +342,7 @@ describe('@mosetta/models standalone package (no Cloudflare)', () => {
     expect(calls.at(-1)?.url).toBe('https://api.cloudflare.com/client/v4/accounts/cf-acc/ai/run/@cf/meta/llama-3.1-8b-instruct');
     expect(calls.at(-1)?.auth).toBe('Bearer cf-tok');
 
-    expect(await translatorOfSettings(settingsFrom({ CLOUDFLARE_ACCOUNT_ID: 'acc-only' }), fetchImpl)).toBeNull();
-    expect(await translatorOfSettings(settingsFrom({ OPENAI_API_KEY: '   ' }), fetchImpl)).toBeNull();
+    expect(await ContentTranslator.fromSettings(settingsFrom({ CLOUDFLARE_ACCOUNT_ID: 'acc-only' }), fetchImpl)).toBeNull();
+    expect(await ContentTranslator.fromSettings(settingsFrom({ OPENAI_API_KEY: '   ' }), fetchImpl)).toBeNull();
   });
 });

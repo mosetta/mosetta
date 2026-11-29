@@ -1,5 +1,5 @@
 // Initial inventory and published-route scanning helpers for `DevContentCommands`.
-import type { ContentSchemas, IContentMeta } from '@mosetta/content';
+import type { TContentSchemas, IContentMeta } from '@mosetta/content';
 import { metaPath } from '@mosetta/content/paths';
 import { metaRejection, publishedKeysFrom } from '@mosetta/content/policy';
 import { DevDiskTransport } from './devContentTransport';
@@ -10,7 +10,7 @@ export interface IInitialInventoryOptions {
   readonly persistence: IDevContentPersistence;
   readonly root: string;
   readonly env: IDevStorage['env'];
-  readonly schemas: ContentSchemas;
+  readonly schemas: TContentSchemas;
   readonly check: () => void;
 }
 

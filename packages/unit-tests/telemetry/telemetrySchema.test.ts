@@ -2,29 +2,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createTelemetryHandle, newTraceId } from '@mosetta/telemetry';
+import { TelemetryHandle, TraceIdGenerator } from '@mosetta/telemetry';
 import {
   HOST_TELEMETRY_EVENTS,
-  buildProjectTelemetryCatalog,
-  defineTelemetryEvent,
-  defineTelemetryEvents,
-  validateEventAttrs,
+  TelemetrySchemaValidator,
 } from '@mosetta/telemetry/schema';
+import type { IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
 import { MemoryTelemetryStore } from '@mosetta/telemetry/memory';
-import { INGEST_SECRET_HEADER, TelemetryIngestService } from '@mosetta/telemetry/ingest';
-import { startNodeIngestServer } from '@mosetta/telemetry/ingest-node';
+import { INGEST_SECRET_HEADER, TelemetryIngestController } from '@mosetta/telemetry/ingest';
+import { TelemetryNodeIngestServer } from '@mosetta/telemetry/ingest-node';
 import { HttpTelemetryReader } from '@mosetta/telemetry/remote';
-import { compileAggregateToClickHouse, compileFilterToClickHouse, parseTelemetryQuery } from '@mosetta/telemetry/query';
-import { signIngestToken } from '@mosetta/telemetry/token';
+import { TelemetryQueryCompiler, TelemetryQueryParser } from '@mosetta/telemetry/query';
+import { TelemetryTokenService } from '@mosetta/telemetry/token';
 import type { IStoreConnector } from '../../stores/src/model';
 import { handleHostTelemetry } from '../../host-platform/src/host/hostTelemetry';
-import { computeTelemetrySuggestions, isMidTokenDraft } from '../../editor/src/telemetry/telemetryAutocomplete';
-import {
-  clearRecentQueries,
-  loadRecentQueries,
-  recordRecentQuery,
-  removeRecentQuery,
-} from '../../editor/src/telemetry/telemetryRecents';
+import { QueryAutocompleteEngine } from '../../editor/src/telemetry/telemetryAutocomplete';
+import { RecentQueriesStore } from '../../editor/src/telemetry/telemetryRecents';
 import { discoverModulesIn } from '../../build/src/discovery.mjs';
 import { describeTelemetryEvents } from '../../build/src/telemetryEvents.mjs';
 import { NodeFileSystem, frameworkDirOf, frameworkResolutions } from '../../build/src/node.mjs';
@@ -32,7 +25,7 @@ import { PackagesResolver } from '../../build/src/packagesResolver.mjs';
 import { scanCatalog } from '../../build/src/scanner.mjs';
 import { createEsbuildEngine } from '../../cli/src/esbuildEngine.mjs';
 
-const checkoutStarted = defineTelemetryEvent({
+const checkoutStarted = TelemetrySchemaValidator.defineEvent({
   name: 'checkout.started',
   description: 'Visitor entered checkout.',
   stage: 'client',
@@ -46,7 +39,7 @@ const checkoutStarted = defineTelemetryEvent({
   },
 });
 
-const itemAdded = defineTelemetryEvent({
+const itemAdded = TelemetrySchemaValidator.defineEvent({
   name: 'cart.item.added',
   fields: {
     sku: { type: 'id', required: true },
@@ -56,14 +49,14 @@ const itemAdded = defineTelemetryEvent({
 
 describe('@mosetta/telemetry/schema tokens & typed emit', () => {
   it('defines granular tokens, assembles arrays, and rejects duplicates or invalid enums', () => {
-    const events = defineTelemetryEvents([checkoutStarted, itemAdded]);
+    const events = TelemetrySchemaValidator.defineEvents([checkoutStarted, itemAdded]);
     expect(events).toHaveLength(2);
     expect(checkoutStarted.schema.fields.currency.values).toEqual(['USD', 'EUR', 'RUB']);
     expect(checkoutStarted.toJSON()).toEqual(checkoutStarted.schema);
 
-    expect(() => defineTelemetryEvents([checkoutStarted, checkoutStarted])).toThrow(/Duplicate/);
-    expect(() => defineTelemetryEvent({ name: '123-bad', fields: {} })).toThrow(/Invalid telemetry event name/);
-    expect(() => defineTelemetryEvent({
+    expect(() => TelemetrySchemaValidator.defineEvents([checkoutStarted, checkoutStarted])).toThrow(/Duplicate/);
+    expect(() => TelemetrySchemaValidator.defineEvent({ name: '123-bad', fields: {} })).toThrow(/Invalid telemetry event name/);
+    expect(() => TelemetrySchemaValidator.defineEvent({
       name: 'bad.enum',
       fields: {
         // @ts-expect-error runtime guard for empty enum
@@ -72,8 +65,8 @@ describe('@mosetta/telemetry/schema tokens & typed emit', () => {
     })).toThrow(/at least one allowed value/);
   });
 
-  it('validates and strips undeclared or wrong-typed attributes via validateEventAttrs and telemetry.emit()', () => {
-    const res = validateEventAttrs(checkoutStarted.schema, {
+  it('validates and strips undeclared or wrong-typed attributes via TelemetrySchemaValidator.validateEventAttrs and telemetry.emit()', () => {
+    const res = TelemetrySchemaValidator.validateEventAttrs(checkoutStarted.schema, {
       orderId: 'ord-99',
       currency: 'GBP', // invalid enum value
       total: 149.5,
@@ -92,7 +85,7 @@ describe('@mosetta/telemetry/schema tokens & typed emit', () => {
     expect(res.missingRequired).toContain('currency');
 
     const emitted: Array<{ name: string; stage: string; attrs: Record<string, unknown> }> = [];
-    const handle = createTelemetryHandle(
+    const handle = new TelemetryHandle(
       (ev) => emitted.push({ name: ev.name, stage: ev.stage, attrs: ev.attrs }),
       { projectId: 'shop', route: '/checkout', tile: { name: 'checkoutForm', brand: 'shop' } },
     );
@@ -120,7 +113,7 @@ describe('@mosetta/telemetry/ingest soft-strict schema validation', () => {
   it('syncs schemas via PUT /v1/schema, strips declared events, and passes through undeclared events', async () => {
     const secret = 'schema-ingest-secret-test';
     const store = new MemoryTelemetryStore(200);
-    const server = await startNodeIngestServer({
+    const server = await TelemetryNodeIngestServer.start({
       store,
       secret,
       host: '127.0.0.1',
@@ -143,8 +136,8 @@ describe('@mosetta/telemetry/ingest soft-strict schema validation', () => {
       const reader = new HttpTelemetryReader({ ingestUrl: base, secret });
       await reader.syncSchema('shop', [checkoutStarted.schema], 'hash-v1');
 
-      const traceId = newTraceId();
-      const token = await signIngestToken({
+      const traceId = TraceIdGenerator.newTraceId();
+      const token = await TelemetryTokenService.signIngestToken({
         projectId: 'shop',
         traceId,
         route: '/checkout',
@@ -188,7 +181,7 @@ describe('@mosetta/telemetry/ingest soft-strict schema validation', () => {
   });
 
   it('rejects bad schema payload on PUT /v1/schema directly', async () => {
-    const service = new TelemetryIngestService({
+    const service = new TelemetryIngestController({
       store: new MemoryTelemetryStore(50),
       secret: 'sec-1',
       flushIntervalMs: 0,
@@ -205,16 +198,16 @@ describe('@mosetta/telemetry/ingest soft-strict schema validation', () => {
 
 describe('ClickHouse attrs_str + attrs_num SQL compilation', () => {
   it('uses native attrs_num for numeric filters/aggregations and checks both maps for has:', () => {
-    const parsed = parseTelemetryQuery('event=checkout.started currency=USD total>100 has:total | p95(total), sum(total) by currency');
+    const parsed = TelemetryQueryParser.parse('event=checkout.started currency=USD total>100 has:total | p95(total), sum(total) by currency');
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
 
-    const filter = compileFilterToClickHouse(parsed.query.filter, 'qf');
+    const filter = TelemetryQueryCompiler.compileFilterToClickHouse(parsed.query.filter, 'qf');
     expect(filter.sql).toContain('attrs_str[');
     expect(filter.sql).toContain('mapContains(attrs_num,');
     expect(filter.sql).toContain('attrs_num[');
 
-    const agg = compileAggregateToClickHouse(parsed.query, 'WHERE project_id = {project_id:String}', { project_id: 'shop' });
+    const agg = TelemetryQueryCompiler.compileAggregateToClickHouse(parsed.query, 'WHERE project_id = {project_id:String}', { project_id: 'shop' });
     expect(agg.kind).toBe('table');
     expect(agg.sql).toContain('quantileTDigest(0.95)(if(mapContains(attrs_num,');
     expect(agg.sql).toContain('sum(if(mapContains(attrs_num,');
@@ -248,7 +241,7 @@ describe('Host /__mosetta__/telemetry/schema & query autocomplete', () => {
       {
         id: '_ns_disabled-kit_t_component_n_banner_v_1_0_0',
         reference: { namespace: 'disabled-kit', name: 'banner', type: 'component', version: '1.0.0' },
-        telemetryEvents: [defineTelemetryEvent({ name: 'banner.hidden', fields: {} }).schema],
+        telemetryEvents: [TelemetrySchemaValidator.defineEvent({ name: 'banner.hidden', fields: {} }).schema],
       },
     ];
 
@@ -278,7 +271,7 @@ describe('Host /__mosetta__/telemetry/schema & query autocomplete', () => {
       { providers, disabledDistributions: ['disabled-kit'], fetchImpl: mockFetch },
     );
     expect(res1.status).toBe(200);
-    const catalog = await res1.json() as ReturnType<typeof buildProjectTelemetryCatalog>;
+    const catalog = await res1.json() as IProjectTelemetryCatalog;
     expect(catalog.projectId).toBe('proj-catalog-1');
     expect(catalog.events.some((e) => e.name === 'checkout.started')).toBe(true);
     expect(catalog.events.some((e) => e.name === 'cart.item.added')).toBe(true);
@@ -298,34 +291,35 @@ describe('Host /__mosetta__/telemetry/schema & query autocomplete', () => {
     expect(syncCalls).toHaveLength(1);
 
     // Autocomplete lists ALL events (palette events first, not cut off at 8) even with spaces around '='
-    const allEvSuggestions = computeTelemetrySuggestions('event=', catalog);
+    const autocomplete = new QueryAutocompleteEngine();
+    const allEvSuggestions = autocomplete.suggest('event=', catalog);
     expect(allEvSuggestions.length).toBe(HOST_TELEMETRY_EVENTS.length + 2);
     expect(allEvSuggestions[0]?.label).toBe('checkout.started');
     expect(allEvSuggestions[1]?.label).toBe('cart.item.added');
 
-    const spacedEvSuggestions = computeTelemetrySuggestions('event = ', catalog);
+    const spacedEvSuggestions = autocomplete.suggest('event = ', catalog);
     expect(spacedEvSuggestions.length).toBe(HOST_TELEMETRY_EVENTS.length + 2);
     expect(spacedEvSuggestions[0]?.insert).toBe('event=checkout.started ');
 
-    const evSuggestions = computeTelemetrySuggestions('event=check', catalog);
+    const evSuggestions = autocomplete.suggest('event=check', catalog);
     expect(evSuggestions.some((s) => s.label === 'checkout.started')).toBe(true);
 
-    const enumSuggestions = computeTelemetrySuggestions('event=checkout.started currency=', catalog);
+    const enumSuggestions = autocomplete.suggest('event=checkout.started currency=', catalog);
     expect(enumSuggestions.map((s) => s.label)).toEqual(['currency=USD', 'currency=EUR', 'currency=RUB']);
 
-    const fieldSuggestions = computeTelemetrySuggestions('event=checkout.started tot', catalog);
+    const fieldSuggestions = autocomplete.suggest('event=checkout.started tot', catalog);
     expect(fieldSuggestions[0]?.label).toBe('total>');
 
-    const pipeSuggestions = computeTelemetrySuggestions('event=checkout.started | p95(t', catalog);
+    const pipeSuggestions = autocomplete.suggest('event=checkout.started | p95(t', catalog);
     expect(pipeSuggestions.some((s) => s.label === 'p95(total) by route')).toBe(true);
 
     // Mid-token detection drives Enter-to-accept vs Enter-to-run
-    expect(isMidTokenDraft('ev')).toBe(true);
-    expect(isMidTokenDraft('event=')).toBe(true);
-    expect(isMidTokenDraft('event = ')).toBe(true);
-    expect(isMidTokenDraft('event=check')).toBe(true);
-    expect(isMidTokenDraft('event=checkout.started ')).toBe(false);
-    expect(isMidTokenDraft('')).toBe(false);
+    expect(QueryAutocompleteEngine.isMidToken('ev')).toBe(true);
+    expect(QueryAutocompleteEngine.isMidToken('event=')).toBe(true);
+    expect(QueryAutocompleteEngine.isMidToken('event = ')).toBe(true);
+    expect(QueryAutocompleteEngine.isMidToken('event=check')).toBe(true);
+    expect(QueryAutocompleteEngine.isMidToken('event=checkout.started ')).toBe(false);
+    expect(QueryAutocompleteEngine.isMidToken('')).toBe(false);
 
     // POST /__mosetta__/telemetry/emit validates against declared schema and flushes to sink
     const emittedBatches: Array<readonly { name: string; attrs: Record<string, unknown>; tileName: string }[]> = [];
@@ -418,24 +412,25 @@ describe('telemetryRecents localStorage history', () => {
       },
     };
 
-    recordRecentQuery('level=error', storage, Date.UTC(2026, 10, 28, 20, 0, 0));
-    recordRecentQuery('event=telemetry.query.run', storage, Date.UTC(2026, 10, 28, 20, 5, 0));
+    const recents = new RecentQueriesStore(storage);
+    recents.record('level=error', Date.UTC(2026, 10, 28, 20, 0, 0));
+    recents.record('event=telemetry.query.run', Date.UTC(2026, 10, 28, 20, 5, 0));
     // Re-running with extra whitespace deduplicates and moves to top with fresh timestamp
-    const afterDedup = recordRecentQuery('  level=error  ', storage, Date.UTC(2026, 10, 28, 20, 10, 0));
+    const afterDedup = recents.record('  level=error  ', Date.UTC(2026, 10, 28, 20, 10, 0));
     expect(afterDedup).toEqual([
       { query: 'level=error', usedAt: '2026-11-28T20:10:00.000Z' },
       { query: 'event=telemetry.query.run', usedAt: '2026-11-28T20:05:00.000Z' },
     ]);
 
-    expect(removeRecentQuery('level=error', storage)).toHaveLength(1);
-    expect(clearRecentQueries(storage)).toEqual([]);
-    expect(loadRecentQueries(storage)).toEqual([]);
+    expect(recents.remove('level=error')).toHaveLength(1);
+    expect(recents.clear()).toEqual([]);
+    expect(recents.load()).toEqual([]);
 
     // Cap at 30 entries
     for (let i = 0; i < 40; i++) {
-      recordRecentQuery(`event=ev.${i}`, storage, Date.UTC(2026, 10, 28, 20, 0, i));
+      recents.record(`event=ev.${i}`, Date.UTC(2026, 10, 28, 20, 0, i));
     }
-    const capped = loadRecentQueries(storage);
+    const capped = recents.load();
     expect(capped).toHaveLength(30);
     expect(capped[0].query).toBe('event=ev.39');
   });

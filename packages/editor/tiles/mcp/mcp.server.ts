@@ -4,7 +4,7 @@
 import type { ISiteOfCall } from '@mosetta/server-action/core';
 import { DiInject, DiServerEndpoint, defineServerSide, ServerEndpoint, SITE_TOKEN } from '@mosetta/server-action/server';
 import type { IServerEndpointCall } from '@mosetta/server-action/server';
-import { joinedMcpServers, serveMcp, signInFirst, siteActionTools } from '@mosetta/server-action/mcp';
+import { JoinedMcpServer, McpRpcDispatcher, signInFirst, SiteActionToolsServer } from '@mosetta/server-action/mcp';
 import type { z as Z } from 'zod';
 import type { IMcpSettings } from './mcpCommon';
 import { McpSiteToolBridge } from './mcpSiteBridge';
@@ -39,11 +39,11 @@ class McpEndpoint extends ServerEndpoint {
     if (!caller && settings.signIn !== 'optional') return signInFirst(request);
     const only = settings.tools ?? null;
     const name = settings.title?.trim() || new URL(request.url).hostname;
-    const actions = siteActionTools(this.site, { name, only });
+    const actions = new SiteActionToolsServer(this.site, { name, only });
     const palettes = this.bridge.paletteTools(only);
     const rules = this.bridge.contentRulesServer(actions, palettes);
     // the site's actions first: a tool a palette serves under the same name is the action's here
-    return serveMcp(request, joinedMcpServers(name, [actions, palettes, rules], settings.instructions?.trim() || undefined));
+    return McpRpcDispatcher.serve(request, new JoinedMcpServer(name, [actions, palettes, rules], settings.instructions?.trim() || undefined));
   }
 }
 

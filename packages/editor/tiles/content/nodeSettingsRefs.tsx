@@ -7,7 +7,7 @@ import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { useDi } from '@mosetta/react';
 import { isRefValue, parseRef } from '@mosetta/runtime/client';
 import type { IRefTreeNode } from '@mosetta/runtime/client';
-import { tabOf } from '../canvas/settingsTabs';
+import { SettingsTabCatalog } from '../canvas/settingsTabs';
 import { ensureRefsEditing } from './refsEditing';
 import type { IRefOption } from './refsEditing';
 import { SearchField } from './searchField';
@@ -44,7 +44,7 @@ function useFieldBoxes(container: RefObject<HTMLElement | null>, fields: readonl
       for (const field of fields) {
         // a selector would have to quote the field's name; scanning is simpler and cannot misfire
         const element = [...root.querySelectorAll('[data-field]')].find((el) => el.getAttribute('data-field') === field);
-        if (!element || (showing && tabOf(element) !== showing)) continue;
+        if (!element || (showing && SettingsTabCatalog.tabOf(element) !== showing)) continue;
         const rect = element.getBoundingClientRect();
         next.push({ field, top: rect.top - origin.top, left: rect.left - origin.left, width: rect.width, height: rect.height });
       }

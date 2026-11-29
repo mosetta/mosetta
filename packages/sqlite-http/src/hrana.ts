@@ -11,7 +11,7 @@ export type {
   ISqliteMigrationErrorOptions,
   ISqliteValidationErrorOptions,
 } from './errors';
-export { HranaValueCodec, decodeHranaValue, encodeHranaValue } from './hranaCodec';
+export { HranaValueCodec } from './hranaCodec';
 export { HranaDatabaseRpc, HranaSqlDatabase, HranaStatement } from './hranaDatabase';
 export type { IHranaStatementConfig } from './hranaDatabase';
 export { HranaNamespacePool } from './hranaNamespacePool';

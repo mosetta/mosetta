@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { RefObject } from 'react';
 import { useDi, useDiOptional } from '@mosetta/react';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
-import { findNodeDoc } from '@mosetta/content';
+import { PageTreeOps } from '@mosetta/content';
 import type { EditingSession, IBlueprintNodeDoc, IEditingState, IInsertionPoint } from '@mosetta/content';
 import type { IPrefabTree } from '../content/contentCommon';
 import { ensureSettingsPanels } from '../content/nodeSettings';
@@ -140,7 +140,7 @@ function resolveSelectedNode(
   treeOf: (reference: string) => IPrefabTree | null,
 ): IBlueprintNodeDoc | null {
   if (!doc || !selectedId) return null;
-  const direct = findNodeDoc(doc, selectedId);
+  const direct = PageTreeOps.findNode(doc, selectedId);
   if (direct) return direct;
   const part = isPartId(selectedId) ? prefabPartOf(doc, selectedId, treeOf) : null;
   return part ? { ...part.node, id: selectedId } : null;

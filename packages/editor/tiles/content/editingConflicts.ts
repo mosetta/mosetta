@@ -4,7 +4,7 @@
 // draft, or ROLL BACK to what the store holds. A service of the workbench like the autosave and
 // the notices — owned by no panel, plain DOM on the body, armed only in the real workbench.
 import { DiContainer, SingleDiToken } from '@mosetta/di';
-import { ContentKind, EditingSession, ILoadedDraft, IPageDoc } from '@mosetta/content';
+import { TContentKind, EditingSession, ILoadedDraft, IPageDoc } from '@mosetta/content';
 import type { IContentMutationTarget } from '@mosetta/content';
 import { PREVIEW_TYPE_TOKEN } from '@mosetta/runtime/client';
 import { fullServerTileId } from '@mosetta/server-action/core';
@@ -18,9 +18,9 @@ import { forkPageDraftToken, loadPageDraftToken } from './contentCommon';
 import type { TContentActionResult } from './contentCommon';
 import { EditingNotices, noticesOf } from './editingNotices';
 
-type TForkInput = { name: string; target: IContentMutationTarget; page: IPageDoc; kind?: ContentKind };
+type TForkInput = { name: string; target: IContentMutationTarget; page: IPageDoc; kind?: TContentKind };
 type TForkOutput = TContentActionResult<{ draftId: string; target: IContentMutationTarget }>;
-type TReloadInput = { name: string; draftId: string; kind?: ContentKind };
+type TReloadInput = { name: string; draftId: string; kind?: TContentKind };
 type TReloadOutput = TContentActionResult<{ draft: ILoadedDraft<IPageDoc>; target: IContentMutationTarget }>;
 
 export interface IEditingConflictsDeps {
@@ -60,7 +60,7 @@ export class EditingConflicts {
 
   /** the SESSION the in-flight resolution belongs to — the facade routes at access time, and a
    * canvas switch mid-request must not open the result into the other canvas's session */
-  private resolveInto: { openPage: EditingSession['openPage']; pageName: string; kind: ContentKind } | null = null;
+  private resolveInto: { openPage: EditingSession['openPage']; pageName: string; kind: TContentKind } | null = null;
 
   private readonly session: EditingSession;
 

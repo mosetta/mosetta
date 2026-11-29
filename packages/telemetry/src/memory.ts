@@ -74,14 +74,6 @@ function matchesQueryEvent(
 export { MemoryPipelineBuilder } from './memoryPipeline';
 
 /**
- * Build a pipeline transition graph from a flat list of events.
- * @deprecated Use MemoryPipelineBuilder.compute(...) instead.
- */
-export function computePipelineFromEvents(events: readonly ITelemetryEvent[]): IPipelineResult {
-  return MemoryPipelineBuilder.compute(events);
-}
-
-/**
  * In-memory ring-buffer telemetry store for local `mosetta dev`, unit tests, and lightweight setups
  * without ClickHouse. Implements the full ITelemetryStore contract including attr filtering and live tail.
  */

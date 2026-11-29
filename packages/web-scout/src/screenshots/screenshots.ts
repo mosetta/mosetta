@@ -10,7 +10,6 @@ import type {
   IScreenshotRequest,
   IShot,
   TDevice,
-  TPhotographArgs,
 } from './screenshotTypes';
 
 interface IScreenProfile {
@@ -147,15 +146,4 @@ export class PageScreenshotService {
     }
     return { bytes, type: 'image/jpeg', caption };
   }
-}
-
-/** @deprecated Use `new PageScreenshotService(browser).photograph({ url, device, screen })` instead. */
-export async function photograph(...args: TPhotographArgs): Promise<IShot[]> {
-  const [browser, url, device = 'desktop', screen = 1] = args;
-  return new PageScreenshotService(browser).photograph({ url, device, screen });
-}
-
-/** @deprecated Use `new PageScreenshotService(browser).firstScreen(url)` instead. */
-export function firstScreen(browser: IPagePhotographer | IBrowserBinding, url: string): Promise<IShot> {
-  return new PageScreenshotService(browser).firstScreen(url);
 }

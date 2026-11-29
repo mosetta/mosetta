@@ -39,13 +39,3 @@ export class CanvasTools {
     return /_n_(.+?)_v_/.exec(node.reference)?.[1] ?? node.reference;
   }
 }
-
-/** @deprecated Use CanvasTools.nodesOf(...) instead. */
-export function toolNodesOf<T extends IToolNode>(children: readonly T[]): T[] {
-  return CanvasTools.nodesOf(children);
-}
-
-/** @deprecated Use CanvasTools.labelOf(...) instead. */
-export function toolLabelOf(node: IToolNode): string {
-  return CanvasTools.labelOf(node);
-}

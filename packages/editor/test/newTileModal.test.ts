@@ -1,16 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import {
-  plannedFilesOf,
-  presetDraftOf,
-  TILE_NAME_RE,
-  validateNewTileDraft,
-  vscodeFileHref,
-} from '../tiles/content/newTileModal';
+import { NewTileModel, TILE_NAME_RE } from '../tiles/content/newTileModel';
 
 describe('newTileModal helpers', () => {
   describe('presetDraftOf', () => {
     it('builds the ui preset while preserving currentName', () => {
-      expect(presetDraftOf('ui', 'pricingCard')).toEqual({
+      expect(NewTileModel.presetDraftOf('ui', 'pricingCard')).toEqual({
         name: 'pricingCard',
         ui: true,
         settings: false,
@@ -20,7 +14,7 @@ describe('newTileModal helpers', () => {
     });
 
     it('builds the interactive preset with ui, settings, and styles', () => {
-      expect(presetDraftOf('interactive', 'heroBanner')).toEqual({
+      expect(NewTileModel.presetDraftOf('interactive', 'heroBanner')).toEqual({
         name: 'heroBanner',
         ui: true,
         settings: true,
@@ -30,7 +24,7 @@ describe('newTileModal helpers', () => {
     });
 
     it('builds the fullstack preset with all options enabled', () => {
-      expect(presetDraftOf('fullstack', 'guestbook')).toEqual({
+      expect(NewTileModel.presetDraftOf('fullstack', 'guestbook')).toEqual({
         name: 'guestbook',
         ui: true,
         settings: true,
@@ -42,14 +36,14 @@ describe('newTileModal helpers', () => {
 
   describe('plannedFilesOf', () => {
     it('lists component and styles for a ui-only tile', () => {
-      expect(plannedFilesOf(presetDraftOf('ui', 'pricingCard'))).toEqual([
+      expect(NewTileModel.plannedFilesOf(NewTileModel.presetDraftOf('ui', 'pricingCard'))).toEqual([
         'tiles/pricingCard/pricingCard.component.tsx',
         'tiles/pricingCard/pricingCard.styles.css',
       ]);
     });
 
     it('lists component, settings, and styles for an interactive tile', () => {
-      expect(plannedFilesOf(presetDraftOf('interactive', 'pricingCard'))).toEqual([
+      expect(NewTileModel.plannedFilesOf(NewTileModel.presetDraftOf('interactive', 'pricingCard'))).toEqual([
         'tiles/pricingCard/pricingCard.component.tsx',
         'tiles/pricingCard/pricingCard.settings.ts',
         'tiles/pricingCard/pricingCard.styles.css',
@@ -57,7 +51,7 @@ describe('newTileModal helpers', () => {
     });
 
     it('lists all files in order for a fullstack tile', () => {
-      expect(plannedFilesOf(presetDraftOf('fullstack', 'pricingCard'))).toEqual([
+      expect(NewTileModel.plannedFilesOf(NewTileModel.presetDraftOf('fullstack', 'pricingCard'))).toEqual([
         'tiles/pricingCard/pricingCard.component.tsx',
         'tiles/pricingCard/pricingCard.settings.ts',
         'tiles/pricingCard/pricingCardCommon.ts',
@@ -67,7 +61,7 @@ describe('newTileModal helpers', () => {
     });
 
     it('lists server files without styles for a server-only tile', () => {
-      expect(plannedFilesOf({
+      expect(NewTileModel.plannedFilesOf({
         name: 'webhookApi',
         ui: false,
         settings: false,
@@ -80,7 +74,7 @@ describe('newTileModal helpers', () => {
     });
 
     it('omits styles when styles is false', () => {
-      expect(plannedFilesOf({
+      expect(NewTileModel.plannedFilesOf({
         name: 'badge',
         ui: true,
         settings: false,
@@ -92,10 +86,10 @@ describe('newTileModal helpers', () => {
     });
 
     it('returns an empty list when name is invalid or both ui and server are false', () => {
-      expect(plannedFilesOf(presetDraftOf('ui', ''))).toEqual([]);
-      expect(plannedFilesOf(presetDraftOf('ui', 'PricingCard'))).toEqual([]);
-      expect(plannedFilesOf(presetDraftOf('ui', 'pricing-card'))).toEqual([]);
-      expect(plannedFilesOf({
+      expect(NewTileModel.plannedFilesOf(NewTileModel.presetDraftOf('ui', ''))).toEqual([]);
+      expect(NewTileModel.plannedFilesOf(NewTileModel.presetDraftOf('ui', 'PricingCard'))).toEqual([]);
+      expect(NewTileModel.plannedFilesOf(NewTileModel.presetDraftOf('ui', 'pricing-card'))).toEqual([]);
+      expect(NewTileModel.plannedFilesOf({
         name: 'pricingCard',
         ui: false,
         settings: true,
@@ -105,12 +99,12 @@ describe('newTileModal helpers', () => {
     });
   });
 
-  describe('validateNewTileDraft', () => {
+  describe('validate', () => {
     it('accepts valid lowerCamelCase names with ui or server selected', () => {
       expect(TILE_NAME_RE.test('pricingCard')).toBe(true);
       expect(TILE_NAME_RE.test('a1')).toBe(true);
-      expect(validateNewTileDraft(presetDraftOf('ui', 'pricingCard'))).toBeNull();
-      expect(validateNewTileDraft({
+      expect(NewTileModel.validate(NewTileModel.presetDraftOf('ui', 'pricingCard'))).toBeNull();
+      expect(NewTileModel.validate({
         name: 'jobsWorker2',
         ui: false,
         settings: false,
@@ -120,16 +114,16 @@ describe('newTileModal helpers', () => {
     });
 
     it('rejects empty, uppercase-leading, kebab-case, and snake_case names', () => {
-      expect(validateNewTileDraft(presetDraftOf('ui', ''))).toBeTruthy();
-      expect(validateNewTileDraft(presetDraftOf('ui', '   '))).toBeTruthy();
-      expect(validateNewTileDraft(presetDraftOf('ui', 'PricingCard'))).toBeTruthy();
-      expect(validateNewTileDraft(presetDraftOf('ui', 'pricing-card'))).toBeTruthy();
-      expect(validateNewTileDraft(presetDraftOf('ui', 'pricing_card'))).toBeTruthy();
-      expect(validateNewTileDraft(presetDraftOf('ui', '1card'))).toBeTruthy();
+      expect(NewTileModel.validate(NewTileModel.presetDraftOf('ui', ''))).toBeTruthy();
+      expect(NewTileModel.validate(NewTileModel.presetDraftOf('ui', '   '))).toBeTruthy();
+      expect(NewTileModel.validate(NewTileModel.presetDraftOf('ui', 'PricingCard'))).toBeTruthy();
+      expect(NewTileModel.validate(NewTileModel.presetDraftOf('ui', 'pricing-card'))).toBeTruthy();
+      expect(NewTileModel.validate(NewTileModel.presetDraftOf('ui', 'pricing_card'))).toBeTruthy();
+      expect(NewTileModel.validate(NewTileModel.presetDraftOf('ui', '1card'))).toBeTruthy();
     });
 
     it('rejects drafts with neither ui nor server enabled', () => {
-      expect(validateNewTileDraft({
+      expect(NewTileModel.validate({
         name: 'pricingCard',
         ui: false,
         settings: true,
@@ -141,16 +135,16 @@ describe('newTileModal helpers', () => {
 
   describe('vscodeFileHref', () => {
     it('builds a clean vscode://file URL for POSIX paths', () => {
-      expect(vscodeFileHref('/Users/dev/site/tiles/pricingCard/pricingCard.component.tsx')).toBe(
+      expect(NewTileModel.vscodeFileHref('/Users/dev/site/tiles/pricingCard/pricingCard.component.tsx')).toBe(
         'vscode://file/Users/dev/site/tiles/pricingCard/pricingCard.component.tsx',
       );
     });
 
     it('encodes spaces and special characters and normalizes Windows separators', () => {
-      expect(vscodeFileHref('/Users/dev/my site/tiles/card#1/card.component.tsx')).toBe(
+      expect(NewTileModel.vscodeFileHref('/Users/dev/my site/tiles/card#1/card.component.tsx')).toBe(
         'vscode://file/Users/dev/my%20site/tiles/card%231/card.component.tsx',
       );
-      expect(vscodeFileHref('C:\\Users\\dev\\my site\\tiles\\card\\card.component.tsx')).toBe(
+      expect(NewTileModel.vscodeFileHref('C:\\Users\\dev\\my site\\tiles\\card\\card.component.tsx')).toBe(
         'vscode://file/C:/Users/dev/my%20site/tiles/card/card.component.tsx',
       );
     });

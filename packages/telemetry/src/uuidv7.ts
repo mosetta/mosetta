@@ -50,27 +50,3 @@ export class TraceIdGenerator {
     return hi * 0x10000 + lo;
   }
 }
-
-/**
- * Generate a time-ordered UUIDv7 trace identifier (first 48 bits carry Unix epoch ms).
- * @deprecated Use TraceIdGenerator.newTraceId(...) instead.
- */
-export function newTraceId(nowMs: number = Date.now()): string {
-  return TraceIdGenerator.newTraceId(nowMs);
-}
-
-/**
- * Generate a compact 16-hex-char span ID.
- * @deprecated Use TraceIdGenerator.newSpanId() instead.
- */
-export function newSpanId(): string {
-  return TraceIdGenerator.newSpanId();
-}
-
-/**
- * Extract the Unix epoch timestamp (ms) embedded in a UUIDv7 trace ID, or null if not UUIDv7.
- * @deprecated Use TraceIdGenerator.traceTimestampMs(...) instead.
- */
-export function traceTimestampMs(traceId: string): number | null {
-  return TraceIdGenerator.traceTimestampMs(traceId);
-}

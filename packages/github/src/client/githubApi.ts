@@ -45,8 +45,3 @@ export class GithubRouteHandler {
     });
   }
 }
-
-/** @deprecated Use `new GithubRouteHandler().handle(request)` instead. */
-export function handleGithub(request: Request): Response {
-  return new GithubRouteHandler().handle(request);
-}

@@ -1,7 +1,7 @@
 import { ContentError, homeFrameOf, prefabAsPage, unitOf } from '@mosetta/content';
 import type {
-  ContentKind,
-  ContentSchemas,
+  TContentKind,
+  TContentSchemas,
   IContentMutationTarget,
   IContentPublicationCatalog,
   IPageDoc,
@@ -38,7 +38,7 @@ export interface IRootContentExecutorInput {
   readonly authority: ResourceReservationAuthority;
   /** Built from the same primary descriptor/generation as the fixed provider, never client metadata. */
   readonly binding: IRootContentStoreBinding;
-  readonly schemas: ContentSchemas;
+  readonly schemas: TContentSchemas;
   readonly catalogue: IContentPublicationCatalog;
   readonly assertPublishedMedia?: (document: unknown) => Promise<void>;
   /** Read-only disclosure after definite cancellation. Absent or refused means generic failure. */
@@ -48,7 +48,7 @@ export interface IRootContentExecutorInput {
 export interface IContentActionHost {
   readonly state: IRootContentExecutorInput;
   readonly manifests: SqlContentManifest;
-  validateDocument(kind: ContentKind, value: unknown): unknown;
+  validateDocument(kind: TContentKind, value: unknown): unknown;
   authorize(intent: IResourceMutationIntent, ownership: IResourceOwnership): Promise<IResourceAuthorityCheck>;
   openStore(check: IResourceAuthorityCheck): IStoreCapability;
   openSyncStore(): IStoreCapability;
@@ -93,7 +93,7 @@ export function checkpointAuthority(check: IResourceAuthorityCheck): void {
   }
 }
 
-export function validateContentDocument(schemas: ContentSchemas, kind: ContentKind, value: unknown): unknown {
+export function validateContentDocument(schemas: TContentSchemas, kind: TContentKind, value: unknown): unknown {
   if (!value || typeof value !== 'object' || ['scopeId', 'accessVersion', 'locked', 'live', 'versions'].some((key) => Object.hasOwn(value, key))) {
     throw new ContentError('CONFLICT', 'Invalid document');
   }
@@ -145,7 +145,7 @@ export async function loadContentPreset(
   projectId: string,
   store: IStoreCapability,
 ): Promise<{ from: 'pagePreset' | 'home'; blocks: IPageDoc['children'] } | null> {
-  const loadLive = async (kind: ContentKind, name: string): Promise<IPageDoc | null> => {
+  const loadLive = async (kind: TContentKind, name: string): Promise<IPageDoc | null> => {
     const entity = await manifests.readEntity(projectId, kind, name);
     if (!entity || entity.liveRev === null) return null;
     const version = entity.versions.find((v) => v.rev === entity.liveRev);
@@ -199,7 +199,7 @@ export async function collectPagePublishIssues(
   return issues;
 }
 
-function parseForkSource(host: IContentActionHost, kind: ContentKind, rawSource: unknown): { readonly document?: unknown; readonly revision?: number } | null {
+function parseForkSource(host: IContentActionHost, kind: TContentKind, rawSource: unknown): { readonly document?: unknown; readonly revision?: number } | null {
   const source = rawSource as { document?: unknown; revision?: unknown } | null;
   if (!source || Object.keys(source).some((key) => !['document', 'revision'].includes(key))
     || (Object.hasOwn(source, 'document') && Object.hasOwn(source, 'revision'))) return null;

@@ -7,7 +7,7 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
-  cn,
+  ClassNames,
   Heading,
   Input,
   Text,
@@ -16,7 +16,7 @@ import {
 export function mount(host: HTMLElement): void {
   const root = createRoot(host);
   root.render(
-    <div className={cn('dui-root')}>
+    <div className={ClassNames.join('dui-root')}>
       <Card data-id="card">
         <CardHeader>
           <CardTitle data-id="title">Palette</CardTitle>

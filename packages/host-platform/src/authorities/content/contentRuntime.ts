@@ -1,6 +1,6 @@
 import { CurrentIdentity, IdentityError } from '@mosetta/identity';
 import { ContentTransportError, requireContentReuseInput } from '@mosetta/content';
-import type { ContentSchemas, IContentMutationPort, IContentPublishedPrefab, IContentReuseInput, IContentReuseResult, IModuleDescriptor, IPrefabDoc } from '@mosetta/content';
+import type { TContentSchemas, IContentMutationPort, IContentPublishedPrefab, IContentReuseInput, IContentReuseResult, IModuleDescriptor, IPrefabDoc } from '@mosetta/content';
 import { SqlContentManifest, SqlProjectResourceCatalogues, SqlResourceReadGuard } from '@mosetta/tenancy';
 import type { IResourceAuthorityCheck, IResourceOwnership, IResourceSourcePolicy, ISqlDatabase } from '@mosetta/tenancy';
 import { StoreCapabilityCore, StoreConnectors, tileHostsOf } from '@mosetta/stores';
@@ -53,7 +53,7 @@ function sameMetadata(left: object, right: object): boolean {
 export type TAssertPublishedMedia = (database: ISqlDatabase, projectId: string, document: unknown) => Promise<void>;
 
 export interface IRootContentRuntime extends IRootResourceRuntimeConfig {
-  readonly schemas: ContentSchemas;
+  readonly schemas: TContentSchemas;
   readonly fetch?: typeof fetch;
   readonly sourcePolicy?: IRootSourcePolicyPort | null;
   readonly assertPublishedMedia?: TAssertPublishedMedia;

@@ -2,8 +2,8 @@ import { defineServerSide, DiInject, DiServerAction, PLATFORM_TOKEN, PlatformCon
 import type { ICreateSchema, IPlatformOperations, IServerActionAccess, IServerActionPayload } from '@mosetta/server-action/server';
 import { siteIconToken } from './siteCommon';
 import type { IIconAsk, TSiteIcon } from './siteCommon';
-import { setSiteIcon } from './siteIconLogic';
-import { siteIconOver } from './siteIconStore';
+import { SiteIconService } from './siteIconLogic';
+import { SiteIconPort } from './siteIconStore';
 import type { ISiteIconPlatform } from './siteIconStore';
 
 @DiServerAction(siteIconToken, { description: 'Sets a project icon through its private Root authority' })
@@ -26,7 +26,7 @@ class SiteIconAction extends ServerAction<IIconAsk, TSiteIcon> {
   action({ input }: IServerActionPayload<IIconAsk>): Promise<TSiteIcon> {
     const port: (IPlatformOperations & Partial<ISiteIconPlatform>) | null = this.platform;
     if (!port || typeof port.siteIcon !== 'function') throw new PlatformControlError('PLATFORM_UNAVAILABLE');
-    return setSiteIcon(siteIconOver({ siteIcon: (ask) => port.siteIcon(ask) }), input);
+    return new SiteIconService(new SiteIconPort({ siteIcon: (ask) => port.siteIcon(ask) })).update(input);
   }
 }
 export default defineServerSide({ services: [SiteIconAction] });

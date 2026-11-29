@@ -1,6 +1,6 @@
 import { IdentityError } from '@mosetta/identity';
 import { createProjectMemorySchemas } from '@mosetta/content';
-import type { ContentSchemas } from '@mosetta/content';
+import type { TContentSchemas } from '@mosetta/content';
 import { serverSchemaBuilder } from '@mosetta/server-action/server';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import type { IStoreConnector } from '@mosetta/stores';
@@ -55,7 +55,7 @@ export interface IPortableProjectCreationRuntime extends IPortableProjectMemoryR
   readonly configurationId: string;
   readonly storageBucket: string | null;
   readonly newcomerLimit: number;
-  readonly schemas: ContentSchemas;
+  readonly schemas: TContentSchemas;
   readonly fetch: typeof fetch;
 }
 

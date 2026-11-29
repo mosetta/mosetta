@@ -3,7 +3,7 @@
 // served is the site's own (`@mosetta/content/siteIcon`): what is drawn here is set there as any
 // SVG. A brief of the site, an angle picked for each drawing, the SVG made safe — or nothing.
 import { cleanSvg, SVG_MAX } from '@mosetta/content/siteIcon';
-import { providerOf } from '@mosetta/models';
+import { ModelCatalog } from '@mosetta/models';
 import type { IModelKeys } from '@mosetta/models';
 
 /** what a model is told to draw from */
@@ -50,12 +50,12 @@ export function iconPrompt(brief: IIconBrief, random: () => number = Math.random
 
 /** an icon drawn by a model — null when it drew nothing an icon may be */
 export async function drawIcon(model: { readonly keys: IModelKeys; readonly model: string }, brief: IIconBrief): Promise<string | null> {
-  const { generateText, languageModelOf } = await import('@mosetta/models/client');
+  const { generateText, ModelClientFactory } = await import('@mosetta/models/client');
   const about = iconPrompt(brief);
   for (let attempt = 0; attempt < 2; attempt++) {
-    const provider = providerOf(model.model);
+    const provider = ModelCatalog.providerOf(model.model);
     const { text } = await generateText({
-      model: languageModelOf(model.keys, model.model),
+      model: ModelClientFactory.create({ keys: model.keys, model: model.model }),
       instructions: DRAW,
       messages: [{ role: 'user', content: attempt === 0 ? about : `${about}\n\nThe last one held something an icon may not: shapes only this time.` }],
       maxOutputTokens: 4000,

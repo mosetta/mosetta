@@ -5,9 +5,9 @@ import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry';
 import type { ITelemetrySink } from '@mosetta/telemetry';
 import { HttpTelemetryReader, HttpTelemetrySink } from '@mosetta/telemetry/remote';
 import type { ITelemetryReader } from '@mosetta/telemetry/remote';
-import { buildProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
+import { TelemetrySchemaCatalog } from '@mosetta/telemetry/schema';
 import type { IDescriptorWithTelemetry, IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
-import { dailyVisitorHash, signIngestToken } from '@mosetta/telemetry/token';
+import { TelemetryTokenService } from '@mosetta/telemetry/token';
 import { HOST_PROJECT } from './hostConfigTypes';
 import type { IHostConfig, IHostTelemetry } from './hostConfigTypes';
 
@@ -118,7 +118,7 @@ export async function loadProjectTelemetryCatalog(
     }
   }
 
-  const catalog = buildProjectTelemetryCatalog(projectId, descriptors);
+  const catalog = TelemetrySchemaCatalog.build(projectId, descriptors);
   if (catalogCache.size >= 128) {
     const oldest = catalogCache.keys().next().value;
     if (oldest !== undefined) catalogCache.delete(oldest);
@@ -178,7 +178,12 @@ export async function startHostRequestTrace(
   const ip = config.clientIp?.(request) ?? '';
   const ua = request.headers.get('user-agent') ?? '';
   if (telemetryHost.tokenSecret) {
-    const vh = await dailyVisitorHash(telemetryHost.tokenSecret, projectId, ip, ua).catch(() => '');
+    const vh = await TelemetryTokenService.dailyVisitorHash({
+      secret: telemetryHost.tokenSecret,
+      projectId,
+      ip,
+      userAgent: ua,
+    }).catch(() => '');
     if (vh) trace.enrich({ visitorHash: vh });
   }
   trace.step('request.start', 'edge', { attrs: { method: request.method } });
@@ -188,7 +193,7 @@ export async function startHostRequestTrace(
     ...(telemetryHost.tokenSecret ? {
       clientConfigFor: async ({ route, pageId }) => {
         const ingestUrl = telemetryHost.browserIngestUrl || TELEMETRY_BEACON_PATH;
-        const ingestToken = await signIngestToken({
+        const ingestToken = await TelemetryTokenService.signIngestToken({
           projectId,
           traceId: trace.traceId,
           route,

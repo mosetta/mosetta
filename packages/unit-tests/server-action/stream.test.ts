@@ -3,9 +3,9 @@
 // an error the reader gets, a stream with no end frame was cut, and a reader that goes away stops
 // the action — its signal aborts, its later emits go nowhere.
 import { describe, expect, it, vi } from 'vitest';
-import { IDENTITY_HEADER, readServerActionStream, ServerActionStreamToken, ServerActionToken } from '../../server-action/src/core/core';
-import { streamServerAction } from '../../server-action/src/client/stream';
-import { defineServerSide, describeServices, DiInject, DiServerAction, DiServerStreamAction, ServerAction, ServerStreamAction, SITE_TOKEN } from '../../server-action/src/server/server';
+import { IDENTITY_HEADER, ServerActionStreamReader, ServerActionStreamToken, ServerActionToken } from '../../server-action/src/core/core';
+import { ServerActionStreamClient } from '../../server-action/src/client/stream';
+import { defineServerSide, DiInject, DiServerAction, DiServerStreamAction, ServerAction, ServerStreamAction, ServiceDescriber, SITE_TOKEN } from '../../server-action/src/server/server';
 import type { ISiteOfCall } from '../../server-action/src/core/core';
 import { HostProjectMemory } from '../../content/src/projectMemory';
 import type { ICreateSchema, IServerActionAccess, IServerStreamPayload } from '../../server-action/src/server/server';
@@ -106,7 +106,7 @@ const asSite = (caller?: unknown): typeof fetch => (address, init) => {
 
 const read = async <T>(actionName: string, input: unknown, caller?: unknown, signal?: AbortSignal) => {
   const events: T[] = [];
-  const end = await streamServerAction<T>({ request: { fullId: FULL_ID, actionName, input }, onEvent: (e) => events.push(e), fetchImpl: asSite(caller), ...(signal ? { signal } : {}) });
+  const end = await ServerActionStreamClient.stream<T>({ request: { fullId: FULL_ID, actionName, input }, onEvent: (e) => events.push(e), fetchImpl: asSite(caller), ...(signal ? { signal } : {}) });
   return { events, end };
 };
 
@@ -151,7 +151,7 @@ describe('a streaming action', () => {
     const answer = await module.fetch(new Request(`https://site.example/api/server-action/${FULL_ID}/memory`, { method: 'POST', body: '{}' }), { CALLER_OUTBOUND: outbound });
     expect(answer.status).toBe(200);
     const events: ITick[] = [];
-    const end = await readServerActionStream<ITick>(answer.body!, event => events.push(event));
+    const end = await ServerActionStreamReader.read<ITick>(answer.body!, event => events.push(event));
     expect(events).toEqual([{ n: 1 }]);
     expect(end.error).toEqual({ code, status, message: 'The project memory request could not be completed' });
     expect(JSON.stringify(end)).not.toContain('must not be echoed');
@@ -161,7 +161,7 @@ describe('a streaming action', () => {
   it('stops when its reader stops: the signal aborts and what it emits after goes nowhere', async () => {
     const stop = new AbortController();
     const events: ITick[] = [];
-    const reading = streamServerAction<ITick>({
+    const reading = ServerActionStreamClient.stream<ITick>({
       request: { fullId: FULL_ID, actionName: 'wait', input: { id: 'w1' } },
       onEvent: (e) => {
         events.push(e);
@@ -178,7 +178,7 @@ describe('a streaming action', () => {
   });
 
   it('is told apart from a one-answer action: its module says it streams, and it is no tool', () => {
-    const { actions } = describeServices([CountAction, PlainAction]);
+    const { actions } = ServiceDescriber.describe([CountAction, PlainAction]);
     expect(actions.find((a) => a.name === 'count')).toEqual(expect.objectContaining({ name: 'count', description: 'Counts up, an event a number', stream: true }));
     expect(actions.find((a) => a.name === 'count')).not.toHaveProperty('tool');
     expect(actions.find((a) => a.name === 'plain')).toEqual(expect.objectContaining({ tool: 'plain' }));
@@ -194,25 +194,25 @@ describe('a streaming action', () => {
 describe('reading a stream', () => {
   it('takes frames split anywhere, CRLF lines, beats and multi-line data', async () => {
     const events: unknown[] = [];
-    const end = await readServerActionStream(bodyOf(': beat\r\n\r\nda', 'ta: {"n":1}\r\n\r\ndata: {"n":\ndata: 2}\n\n', ': beat\n\nevent: end\ndata: {}\n\n'), (e) => events.push(e));
+    const end = await ServerActionStreamReader.read(bodyOf(': beat\r\n\r\nda', 'ta: {"n":1}\r\n\r\ndata: {"n":\ndata: 2}\n\n', ': beat\n\nevent: end\ndata: {}\n\n'), (e) => events.push(e));
     expect(events).toEqual([{ n: 1 }, { n: 2 }]);
     expect(end).toEqual({});
   });
 
   it('calls a stream that stops before its end frame cut', async () => {
     const events: unknown[] = [];
-    const end = await readServerActionStream(bodyOf('data: {"n":1}\n\n'), (e) => events.push(e));
+    const end = await ServerActionStreamReader.read(bodyOf('data: {"n":1}\n\n'), (e) => events.push(e));
     expect(events).toEqual([{ n: 1 }]);
     expect(end.error?.code).toBe('SERVER_ACTION_STREAM_CUT');
   });
 
   it.each([200, 399, 600, 403.5, '403', null])('ignores an invalid optional callback status %s', async status => {
-    const end = await readServerActionStream(bodyOf(`event: error\ndata: ${JSON.stringify({ code: 'FORBIDDEN', status })}\n\n`), () => undefined);
+    const end = await ServerActionStreamReader.read(bodyOf(`event: error\ndata: ${JSON.stringify({ code: 'FORBIDDEN', status })}\n\n`), () => undefined);
     expect(end).toEqual({ error: { code: 'FORBIDDEN' } });
   });
 
   it('reads the error frame as the failure it says', async () => {
-    const end = await readServerActionStream(bodyOf('event: error\ndata: {"code":"OVER_BUDGET","message":"spent"}\n\n'), () => undefined);
+    const end = await ServerActionStreamReader.read(bodyOf('event: error\ndata: {"code":"OVER_BUDGET","message":"spent"}\n\n'), () => undefined);
     expect(end).toEqual({ error: { code: 'OVER_BUDGET', message: 'spent' } });
   });
 });

@@ -147,23 +147,6 @@ export class IdentityConfigBuilder {
   }
 }
 
-/**
- * Builds per-request OIDC sign-in configuration over a portable browser session store.
- * @deprecated Use `IdentityConfigBuilder.signIn(...)` instead.
- */
-export function identitySignInConfigOf(
-  ...args: [
-    env: IPortableIdentityEnv,
-    db: ISqlDatabase | null,
-    sessions: IBrowserSessionStore | undefined,
-    runtime: IIdentityRuntime,
-    identities?: IVerifiedProviderIdentities,
-  ]
-): IIdentitySignInConfig {
-  const [env, db, sessions, runtime, identities] = args;
-  return IdentityConfigBuilder.signIn({ env, db, sessions, runtime, identities });
-}
-
 /** Separately issued invitation intents have an operator-configured lifetime. */
 export function identityInvitationTtlOf(env: Pick<IPortableIdentityEnv, 'INVITATION_TTL_SECONDS'>): number {
   const seconds = env.INVITATION_TTL_SECONDS === undefined ? 604800 : Number(env.INVITATION_TTL_SECONDS);

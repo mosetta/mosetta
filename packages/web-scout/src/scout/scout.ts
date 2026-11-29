@@ -174,8 +174,3 @@ export class WebScoutClient {
     ].join('\n');
   }
 }
-
-/** @deprecated Use `new WebScoutClient({ fetchImpl }).scout(typed)` instead. */
-export function scoutSite(typed: string, fetchImpl: typeof fetch = fetch): Promise<IScoutFacts> {
-  return new WebScoutClient({ fetchImpl }).scout(typed);
-}

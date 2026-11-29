@@ -1,4 +1,4 @@
-import { providerOf } from '@mosetta/models';
+import { ModelCatalog } from '@mosetta/models';
 import type { IScoutFacts } from '@mosetta/web-scout';
 import { jsonOf } from './interview';
 import type { IInterviewAnswer, IInterviewModel } from './interview';
@@ -70,10 +70,10 @@ export async function onboardingPlan(model: IInterviewModel, input: IPlanInput, 
     facts ? `What scouting their site found: ${JSON.stringify(facts)}` : '',
     input.previous && input.correction ? `The previous plan: ${JSON.stringify(input.previous)}\nThey asked to change it: ${clip(input.correction, 1000)}` : '',
   ].filter(Boolean).join('\n\n');
-  const provider = providerOf(model.model);
-  const { generateText, languageModelOf } = await import('@mosetta/models/client');
+  const provider = ModelCatalog.providerOf(model.model);
+  const { generateText, ModelClientFactory } = await import('@mosetta/models/client');
   const { text } = await generateText({
-    model: languageModelOf(model.keys, model.model, fetchImpl),
+    model: ModelClientFactory.create({ keys: model.keys, model: model.model, fetchImpl }),
     instructions: SYSTEM,
     messages: [{ role: 'user', content: brief }],
     maxOutputTokens: 6_000,

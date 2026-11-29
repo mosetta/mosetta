@@ -6,8 +6,8 @@ import { Link, useRouter } from '@mosetta/react';
 import { windowEvents } from '@mosetta/runtime/dom';
 import { Composer } from '@mosetta/ui';
 import '@mosetta/ui/composer.css';
-import { scopeHref, useSelectedScope } from '../workbench/selectedScope';
-import { NEW_ITEM } from '../workbench/workbenchAddress';
+import { useSelectedScope } from '../workbench/selectedScope';
+import { NEW_ITEM, WorkbenchAddress } from '../workbench/workbenchAddress';
 import '../workbenchHome/workbenchAccess.css';
 import type { IScopeShown, IScopesShown, ScopeRequestError, ScopesRepository } from './scopesRepository';
 import './workbenchPage.css';
@@ -168,7 +168,7 @@ function useScopePageEditor(options: {
       const next = await state.reload();
       if (next) setBaseline(next);
       windowEvents.emit(SCOPES_CHANGED, undefined);
-      const href = scopeHref(scopesHref(base, result.id), selected);
+      const href = WorkbenchAddress.scopeHref(scopesHref(base, result.id), selected);
       if (!await router.navigate(href)) window.location.assign(href);
     } catch (error) {
       if (AppError.isAppError<ScopeRequestError>(error, 'SCOPE_REQUEST') && error.status === 409) setStale(true);
@@ -207,7 +207,7 @@ export function ScopePageView({ id, base, state, scopesHref }: {
              aria-busy={editor.busy}
              data-frozen={editor.busy || undefined}>
       <Link className="wb-back"
-            href={scopeHref(scopesHref(base), selected)}>Scopes</Link>
+            href={WorkbenchAddress.scopeHref(scopesHref(base), selected)}>Scopes</Link>
       <header className="wb-page__header">
         <div>
           <h1 className="wb-page__heading">{editor.creating ? 'Create scope' : editor.scope?.title ?? 'Scope'}</h1>

@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startS3Fake } from './harness/s3Fake.mjs';
 import { startNodeIdentityHosts } from './harness/nodeIdentityHosts.mjs';
-import { readServerActionStream } from '../../server-action/src/core/core.ts';
+import { ServerActionStreamReader } from '../../server-action/src/core/core.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.join(here, 'fixtures', 'servicesites');
@@ -129,7 +129,7 @@ describe('a palette taken as a service: two sites on pure Node.js', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/event-stream');
     const events = [];
-    const end = await readServerActionStream(res.body, (event) => events.push(event));
+    const end = await ServerActionStreamReader.read(res.body, (event) => events.push(event));
     expect(end.error).toBeUndefined();
     expect(events).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }]);
   });

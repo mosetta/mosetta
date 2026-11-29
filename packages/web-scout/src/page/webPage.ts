@@ -257,8 +257,3 @@ export class HtmlContentExtractor {
     };
   }
 }
-
-/** @deprecated Use `new HtmlContentExtractor().extract(html, url)` instead. */
-export function readablePage(html: string, url: string): IWebPage {
-  return new HtmlContentExtractor().extract(html, url);
-}

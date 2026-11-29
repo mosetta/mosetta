@@ -1,6 +1,6 @@
 // Mutation input validation and resource resolution helpers for `DevContentCommands`.
 import { ContentError } from '@mosetta/content';
-import type { ContentKind, ContentSchemas, IContentMutationTarget } from '@mosetta/content';
+import type { TContentKind, TContentSchemas, IContentMutationTarget } from '@mosetta/content';
 import type { IDevContentEnv } from './devContentProject';
 import type { IResource, IState } from './devContentTransport';
 import { detectVirtualWorkbench, VIRTUAL_WORKBENCH_TARGET } from './devVirtualWorkbench';
@@ -23,7 +23,7 @@ export const resourceTargetDto = (resource: IResource): IContentMutationTarget =
   accessVersion: resource.accessVersion,
 });
 
-export function validateMutationShape(action: string, input: Record<string, unknown>, schemas: ContentSchemas): boolean {
+export function validateMutationShape(action: string, input: Record<string, unknown>, schemas: TContentSchemas): boolean {
   const allowed = ALLOWED_FIELDS[action] ?? ['target'];
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some((key) => !allowed.includes(key))) {
     return false;
@@ -36,7 +36,7 @@ export function validateMutationShape(action: string, input: Record<string, unkn
   return true;
 }
 
-export function parseValidatedDocument(kind: ContentKind, value: unknown, schemas: ContentSchemas): unknown {
+export function parseValidatedDocument(kind: TContentKind, value: unknown, schemas: TContentSchemas): unknown {
   if (!value || typeof value !== 'object' || ['scopeId', 'accessVersion', 'locked', 'versions', 'live'].some((key) => Object.hasOwn(value, key))) {
     throw new ContentError('CONFLICT', 'Invalid document');
   }
@@ -49,7 +49,7 @@ export interface IResolveResourceContext {
   readonly action: string;
   readonly input: Record<string, unknown>;
   readonly state: IState;
-  readonly schemas: ContentSchemas;
+  readonly schemas: TContentSchemas;
   readonly env: IDevContentEnv;
 }
 

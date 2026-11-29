@@ -198,13 +198,3 @@ export class DockArrangementCodec {
     return items.length === 0 ? null : items;
   }
 }
-
-/** @deprecated Use `DockArrangementCodec.serialize(arrangement)` instead. */
-export function serializeArrangement(arrangement: IArrangement): string | null {
-  return DockArrangementCodec.serialize(arrangement);
-}
-
-/** @deprecated Use `DockArrangementCodec.parse(value)` instead. */
-export function parseArrangement(value: string | null): IArrangement | null {
-  return DockArrangementCodec.parse(value);
-}

@@ -1,6 +1,6 @@
 // Transports and state types for the managed-local content state machine.
 import { ContentError, ContentTransportError } from '@mosetta/content';
-import type { ContentKind, IContentMutationTarget, IContentTransport } from '@mosetta/content';
+import type { TContentKind, IContentMutationTarget, IContentTransport } from '@mosetta/content';
 import { GENERATION_PATH, metaPath, PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import { parseContentPath } from '@mosetta/content/policy';
 import { ROOTS_PATH } from '@mosetta/content/roots';
@@ -12,7 +12,7 @@ import { DevContentFailure } from './errors';
 
 export interface IResource extends Omit<IContentMutationTarget, 'accessVersion'> {
   accessVersion: number;
-  readonly kind: ContentKind;
+  readonly kind: TContentKind;
   name: string;
   state: 'live' | 'tombstone';
 }
@@ -115,7 +115,7 @@ export class DevDiskTransport implements IContentTransport {
         .filter((key) => key.endsWith('.json') && !key.slice(prefix.length).includes('/'))
         .map((key) => key.slice(prefix.length, -5));
     }
-    const kind = prefix.slice(0, -1) as ContentKind;
+    const kind = prefix.slice(0, -1) as TContentKind;
     return [...new Set(keys.map((key) => key.slice(prefix.length).split('/')[0]))]
       .filter((name) => keys.includes(metaPath(kind, name)))
       .sort();

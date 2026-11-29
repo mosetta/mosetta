@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ClickHouseTelemetryStore } from '../src/clickhouse';
-import { RequestTrace, newTraceId } from '../src/index';
+import { RequestTrace, TraceIdGenerator } from '../src/index';
 import { INGEST_SECRET_HEADER, TelemetryIngestController } from '../src/ingest';
 import { MemoryTelemetryStore } from '../src/memory';
 import {
@@ -9,16 +9,6 @@ import {
   TelemetryQueryEvaluator,
   TelemetryQueryParser,
   TelemetryTimeRangeParser,
-  appendQueryFilter,
-  compileAggregateToClickHouse,
-  compileFilterToClickHouse,
-  describeQueryTimeWindow,
-  extractFilterPart,
-  extractQueryTimeRange,
-  parseTelemetryQuery,
-  pinQueryTimeRange,
-  resolveQueryTimeBounds,
-  setQueryTimeRange,
 } from '../src/query';
 
 const BASE_HOUR_MS = Math.floor(Date.now() / 3_600_000) * 3_600_000 - 3_600_000;
@@ -27,9 +17,9 @@ const bucketAt = (offsetMs: number): string => new Date(BASE_HOUR_MS + offsetMs)
 
 async function seedShopStore(): Promise<MemoryTelemetryStore> {
   const store = new MemoryTelemetryStore(500);
-  const t1 = newTraceId(BASE_HOUR_MS + 1_000);
-  const t2 = newTraceId(BASE_HOUR_MS + 4 * 60_000 + 30_000);
-  const t3 = newTraceId(BASE_HOUR_MS + 6 * 60_000 + 10_000);
+  const t1 = TraceIdGenerator.newTraceId(BASE_HOUR_MS + 1_000);
+  const t2 = TraceIdGenerator.newTraceId(BASE_HOUR_MS + 4 * 60_000 + 30_000);
+  const t3 = TraceIdGenerator.newTraceId(BASE_HOUR_MS + 6 * 60_000 + 10_000);
 
   const tr1 = new RequestTrace({ projectId: 'shop', traceId: t1, visitorHash: 'v1', route: '/product/:id', path: '/product/42' });
   tr1.step('request.start', 'edge', { ts: isoAt(1_000), durationMs: 0 });
@@ -107,49 +97,49 @@ describe('@mosetta/telemetry/query parser, evaluator & compiler', () => {
   });
 
   it('rejects invalid syntax with accurate offsets and manipulates pipe/time clauses cleanly', () => {
-    const badParen = parseTelemetryQuery('level=error AND (route=/a');
+    const badParen = TelemetryQueryParser.parse('level=error AND (route=/a');
     expect(badParen.ok).toBe(false);
     if (!badParen.ok) expect(badParen.error).toContain(')');
 
-    expect(parseTelemetryQuery('duration=notanumber').ok).toBe(false);
-    expect(parseTelemetryQuery('level=error | bogusfn by route').ok).toBe(false);
-    expect(parseTelemetryQuery('"unterminated').ok).toBe(false);
-    expect(parseTelemetryQuery('()').ok).toBe(false);
-    expect(parseTelemetryQuery('level=error AND').ok).toBe(false);
-    expect(parseTelemetryQuery('level=error | sort count').ok).toBe(false);
-    expect(parseTelemetryQuery('a'.repeat(1100)).ok).toBe(false);
+    expect(TelemetryQueryParser.parse('duration=notanumber').ok).toBe(false);
+    expect(TelemetryQueryParser.parse('level=error | bogusfn by route').ok).toBe(false);
+    expect(TelemetryQueryParser.parse('"unterminated').ok).toBe(false);
+    expect(TelemetryQueryParser.parse('()').ok).toBe(false);
+    expect(TelemetryQueryParser.parse('level=error AND').ok).toBe(false);
+    expect(TelemetryQueryParser.parse('level=error | sort count').ok).toBe(false);
+    expect(TelemetryQueryParser.parse('a'.repeat(1100)).ok).toBe(false);
     expect(TelemetryQueryParser.parse('').ok).toBe(true);
 
-    expect(extractFilterPart('level=error route=/a/* | count by tile')).toBe('level=error route=/a/*');
+    expect(TelemetryTimeRangeParser.extractFilterPart('level=error route=/a/* | count by tile')).toBe('level=error route=/a/*');
     expect(TelemetryTimeRangeParser.splitPipe('msg="a | b" | count')).toEqual({ filter: 'msg="a | b"', pipe: '| count' });
-    expect(appendQueryFilter('level=error | count by tile', 'route', '/product/:id')).toBe('level=error route=/product/:id | count by tile');
-    expect(appendQueryFilter('level=error', 'msg', 'like failed')).toBe('level=error msg="like failed"');
-    expect(appendQueryFilter('level=error route=/a', 'route', '/a')).toBe('level=error route=/a');
+    expect(TelemetryTimeRangeParser.appendQueryFilter('level=error | count by tile', 'route', '/product/:id')).toBe('level=error route=/product/:id | count by tile');
+    expect(TelemetryTimeRangeParser.appendQueryFilter('level=error', 'msg', 'like failed')).toBe('level=error msg="like failed"');
+    expect(TelemetryTimeRangeParser.appendQueryFilter('level=error route=/a', 'route', '/a')).toBe('level=error route=/a');
   });
 
   it('handles last= and ts>= / ts< windows and compiles parameterized ClickHouse SQL', async () => {
     const fixedNow = Date.UTC(2026, 10, 27, 20, 10, 0);
-    const parsedRel = parseTelemetryQuery('last=30m ts>=-1h level=error | count by route', { nowMs: fixedNow });
+    const parsedRel = TelemetryQueryParser.parse('last=30m ts>=-1h level=error | count by route', { nowMs: fixedNow });
     expect(parsedRel.ok).toBe(true);
     if (parsedRel.ok) {
       expect(parsedRel.query.timeRange).toEqual({ kind: 'relative', durationMs: 30 * 60_000, label: '30m' });
-      expect(resolveQueryTimeBounds(parsedRel.query, { nowMs: fixedNow }).from).toBe('2026-11-27T19:40:00.000Z');
-      const compiled = compileFilterToClickHouse(parsedRel.query.filter, 'tq');
+      expect(TelemetryTimeRangeParser.resolveQueryTimeBounds(parsedRel.query, { nowMs: fixedNow }).from).toBe('2026-11-27T19:40:00.000Z');
+      const compiled = TelemetryQueryCompiler.compileFilterToClickHouse(parsedRel.query.filter, 'tq');
       expect(compiled.sql).toContain('ts >= parseDateTime64BestEffort({tq_0:String}, 3, \'UTC\')');
       expect(compiled.params.tq_0).toBe('2026-11-27T19:10:00.000Z');
     }
 
-    expect(setQueryTimeRange('level=error | count by route', '24h')).toBe('last=24h level=error | count by route');
-    expect(extractQueryTimeRange('last=30m level=error')).toBe('30m');
-    expect(extractQueryTimeRange('ts>=2026-11-28 level=error')).toBe('custom');
-    expect(extractQueryTimeRange('level=error')).toBeNull();
+    expect(TelemetryTimeRangeParser.setQueryTimeRange('level=error | count by route', '24h')).toBe('last=24h level=error | count by route');
+    expect(TelemetryTimeRangeParser.extractQueryTimeRange('last=30m level=error')).toBe('30m');
+    expect(TelemetryTimeRangeParser.extractQueryTimeRange('ts>=2026-11-28 level=error')).toBe('custom');
+    expect(TelemetryTimeRangeParser.extractQueryTimeRange('level=error')).toBeNull();
 
-    const pinned = pinQueryTimeRange('last=1h level=error | count by route', '2026-11-27T19:10:00.000Z', '2026-11-27T20:10:00.000Z');
+    const pinned = TelemetryTimeRangeParser.pinQueryTimeRange('last=1h level=error | count by route', '2026-11-27T19:10:00.000Z', '2026-11-27T20:10:00.000Z');
     expect(pinned).toBe('ts>=2026-11-27T19:10:00Z ts<=2026-11-27T20:10:00Z level=error | count by route');
-    expect(describeQueryTimeWindow(pinned, fixedNow).isPinned).toBe(true);
+    expect(TelemetryQueryEvaluator.describeTimeWindow(pinned, fixedNow).isPinned).toBe(true);
     expect(TelemetryQueryEvaluator.describeTimeWindow('last=all', fixedNow)).toEqual({ isPinned: false, isAll: true });
 
-    const parsed = parseTelemetryQuery('route=/product/* event=*error path=*a*b* productId=sku-42 | count, p95(duration) by route, data.tier | limit 25');
+    const parsed = TelemetryQueryParser.parse('route=/product/* event=*error path=*a*b* productId=sku-42 | count, p95(duration) by route, data.tier | limit 25');
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     const filterSql = TelemetryQueryCompiler.compileFilterToClickHouse(parsed.query.filter, 'qf');
@@ -158,7 +148,7 @@ describe('@mosetta/telemetry/query parser, evaluator & compiler', () => {
     expect(filterSql.sql).toContain('ilike(path');
     expect(filterSql.sql).toContain('attrs_str[');
 
-    const plan = compileAggregateToClickHouse(parsed.query, 'WHERE project_id = {project_id:String}', { project_id: 'shop' });
+    const plan = TelemetryQueryCompiler.compileAggregateToClickHouse(parsed.query, 'WHERE project_id = {project_id:String}', { project_id: 'shop' });
     expect(plan.kind).toBe('table');
     expect(plan.sql).toContain('GROUP BY _g0, _g1');
     expect(plan.sql).toContain('LIMIT 25');

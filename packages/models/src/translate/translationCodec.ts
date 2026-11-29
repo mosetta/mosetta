@@ -162,19 +162,3 @@ export class TranslationCodec {
     return strings as string[];
   }
 }
-
-/** @deprecated Use `TranslationCodec.buildPrompt` instead. */
-export function buildTranslationPrompt(...args: TTranslateArgs): ITranslationPrompt {
-  const [segments, from, to, context] = args;
-  return TranslationCodec.buildPrompt({ segments, from, to, context });
-}
-
-/** @deprecated Use `TranslationCodec.extractText` instead. */
-export function textOfTranslationAnswer(result: unknown): string {
-  return TranslationCodec.extractText(result);
-}
-
-/** @deprecated Use `TranslationCodec.parseAnswer` instead. */
-export function parseTranslationAnswer(raw: string, expected: number): string[] {
-  return TranslationCodec.parseAnswer(raw, expected);
-}

@@ -118,7 +118,7 @@ export async function initProject({
       defaultBrand: chosenBrand ?? defaultBrand,
       stdin,
       stdout,
-      validateBrandName: scaffold.validateBrandName,
+      validateBrandName: (value) => scaffold.ScaffoldNames.validateBrandName(value),
     });
     chosenTemplate = prompted.template;
     chosenBrand = chosenBrand ?? prompted.brand;
@@ -127,22 +127,22 @@ export async function initProject({
     chosenBrand = chosenBrand ?? defaultBrand;
   }
 
-  const brandCheck = scaffold.validateBrandName(chosenBrand);
+  const brandCheck = scaffold.ScaffoldNames.validateBrandName(chosenBrand);
   if (!brandCheck.ok) {
     throw new Error(brandCheck.error);
   }
 
-  const files = scaffold.scaffoldProject({
+  const files = new scaffold.ProjectScaffold().generate({
     name: projectName,
     brand: brandCheck.brand,
     template: chosenTemplate,
     ...(chosenCi !== 'none' ? { ci: chosenCi } : {}),
     ...(version ? { version } : {}),
   });
-  const result = scaffold.writeScaffoldFiles(targetDir, files, { overwrite });
+  const result = new scaffold.ScaffoldWriter().write(targetDir, files, { overwrite });
 
   const ciTokenUrl = chosenCi !== 'none'
-    ? scaffold.buildCiTokenUrl({ provider: chosenCi, project: brandCheck.brand })
+    ? scaffold.CiScaffold.buildTokenUrl({ provider: chosenCi, project: brandCheck.brand })
     : null;
   const relDir = path.relative(cwd, targetDir);
   const steps = [

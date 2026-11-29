@@ -4,21 +4,14 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   BRAND_NAME_RE,
-  editorVersionFromCatalog,
-  formatTileReference,
   PROJECT_TEMPLATES,
+  ProjectScaffold,
   ScaffoldConflictError,
-  scaffoldProject,
-  scaffoldTile,
-  scaffoldWorkbench,
+  ScaffoldNames,
+  ScaffoldWriter,
   TILE_NAME_RE,
-  toKebabCase,
-  toPascalCase,
-  validateBrandName,
-  validateTileName,
-  workbenchPageDocument,
-  workbenchPageMeta,
-  writeScaffoldFiles,
+  TileScaffold,
+  WorkbenchScaffold,
 } from '../src/scaffold';
 
 const tempDirs: string[] = [];
@@ -39,44 +32,46 @@ afterEach(() => {
 describe('@mosetta/scaffold validation & naming', () => {
   it('validates lowerCamelCase tile names matching build discovery', () => {
     expect(TILE_NAME_RE.source).toBe('^[a-z][A-Za-z0-9]*$');
-    expect(validateTileName('pricingCard')).toEqual({ ok: true, name: 'pricingCard' });
-    expect(validateTileName('hero2')).toEqual({ ok: true, name: 'hero2' });
+    expect(ScaffoldNames.validateTileName('pricingCard')).toEqual({ ok: true, name: 'pricingCard' });
+    expect(ScaffoldNames.validateTileName('hero2')).toEqual({ ok: true, name: 'hero2' });
 
-    expect(validateTileName('').ok).toBe(false);
-    expect(validateTileName('PricingCard').ok).toBe(false);
-    expect(validateTileName('pricing-card').ok).toBe(false);
-    expect(validateTileName('1hero').ok).toBe(false);
-    expect(validateTileName('hero_card').ok).toBe(false);
+    expect(ScaffoldNames.validateTileName('').ok).toBe(false);
+    expect(ScaffoldNames.validateTileName('PricingCard').ok).toBe(false);
+    expect(ScaffoldNames.validateTileName('pricing-card').ok).toBe(false);
+    expect(ScaffoldNames.validateTileName('1hero').ok).toBe(false);
+    expect(ScaffoldNames.validateTileName('hero_card').ok).toBe(false);
   });
 
   it('validates brand names against BRAND_NAME_RE', () => {
     expect(BRAND_NAME_RE.source).toBe('^[a-z][a-z0-9-]{1,47}$');
-    expect(validateBrandName('acme')).toEqual({ ok: true, brand: 'acme' });
-    expect(validateBrandName('acme-studio-2')).toEqual({ ok: true, brand: 'acme-studio-2' });
+    expect(ScaffoldNames.validateBrandName('acme')).toEqual({ ok: true, brand: 'acme' });
+    expect(ScaffoldNames.validateBrandName('acme-studio-2')).toEqual({ ok: true, brand: 'acme-studio-2' });
 
-    expect(validateBrandName('').ok).toBe(false);
-    expect(validateBrandName('a').ok).toBe(false);
-    expect(validateBrandName('Acme').ok).toBe(false);
-    expect(validateBrandName('1acme').ok).toBe(false);
-    expect(validateBrandName('acme_studio').ok).toBe(false);
-    expect(validateBrandName(`a${'b'.repeat(48)}`).ok).toBe(false);
+    expect(ScaffoldNames.validateBrandName('').ok).toBe(false);
+    expect(ScaffoldNames.validateBrandName('a').ok).toBe(false);
+    expect(ScaffoldNames.validateBrandName('Acme').ok).toBe(false);
+    expect(ScaffoldNames.validateBrandName('1acme').ok).toBe(false);
+    expect(ScaffoldNames.validateBrandName('acme_studio').ok).toBe(false);
+    expect(ScaffoldNames.validateBrandName(`a${'b'.repeat(48)}`).ok).toBe(false);
   });
 
   it('converts casing and formats canonical tile references', () => {
-    expect(toPascalCase('pricingCard')).toBe('PricingCard');
-    expect(toPascalCase('hero')).toBe('Hero');
-    expect(toKebabCase('pricingCard')).toBe('pricing-card');
-    expect(toKebabCase('postList')).toBe('post-list');
-    expect(formatTileReference('acme', 'component', 'pricingCard', '1.2.3'))
+    expect(ScaffoldNames.toPascalCase('pricingCard')).toBe('PricingCard');
+    expect(ScaffoldNames.toPascalCase('hero')).toBe('Hero');
+    expect(ScaffoldNames.toKebabCase('pricingCard')).toBe('pricing-card');
+    expect(ScaffoldNames.toKebabCase('postList')).toBe('post-list');
+    expect(ScaffoldNames.formatTileReference({ brand: 'acme', type: 'component', name: 'pricingCard', version: '1.2.3' }))
       .toBe('_ns_acme_t_component_n_pricingCard_v_1_2_3');
-    expect(formatTileReference('mosetta-editor', 'prefab', 'workbench', 'live'))
+    expect(ScaffoldNames.formatTileReference({ brand: 'mosetta-editor', type: 'prefab', name: 'workbench', version: 'live' }))
       .toBe('_ns_mosetta-editor_t_prefab_n_workbench_v_live');
   });
 });
 
-describe('@mosetta/scaffold scaffoldTile', () => {
+describe('@mosetta/scaffold TileScaffold', () => {
+  const tileScaffold = new TileScaffold();
+
   it('generates UI + settings + styles by default', () => {
-    const files = scaffoldTile({ name: 'pricingCard' });
+    const files = tileScaffold.generate({ name: 'pricingCard' });
     expect([...files.keys()].sort()).toEqual([
       'tiles/pricingCard/pricingCard.component.tsx',
       'tiles/pricingCard/pricingCard.settings.ts',
@@ -99,7 +94,7 @@ describe('@mosetta/scaffold scaffoldTile', () => {
   });
 
   it('supports UI-only without settings or styles', () => {
-    const files = scaffoldTile({
+    const files = tileScaffold.generate({
       name: 'badge',
       ui: true,
       settings: false,
@@ -113,7 +108,7 @@ describe('@mosetta/scaffold scaffoldTile', () => {
   });
 
   it('generates full-stack tile with server action, SQLite migration, and Zod schema', () => {
-    const files = scaffoldTile({
+    const files = tileScaffold.generate({
       name: 'voteBox',
       ui: true,
       settings: true,
@@ -153,7 +148,7 @@ describe('@mosetta/scaffold scaffoldTile', () => {
   });
 
   it('supports server-only tiles', () => {
-    const files = scaffoldTile({
+    const files = tileScaffold.generate({
       name: 'auditLog',
       ui: false,
       settings: false,
@@ -167,15 +162,17 @@ describe('@mosetta/scaffold scaffoldTile', () => {
   });
 
   it('rejects invalid names, invalid brand, or empty facet selection', () => {
-    expect(() => scaffoldTile({ name: 'Bad-Name' })).toThrow(/Invalid tile name/);
-    expect(() => scaffoldTile({ name: 'goodName', brand: 'BAD' })).toThrow(/Invalid brand name/);
-    expect(() => scaffoldTile({ name: 'emptyTile', ui: false, server: false })).toThrow(/at least one/);
+    expect(() => tileScaffold.generate({ name: 'Bad-Name' })).toThrow(/Invalid tile name/);
+    expect(() => tileScaffold.generate({ name: 'goodName', brand: 'BAD' })).toThrow(/Invalid brand name/);
+    expect(() => tileScaffold.generate({ name: 'emptyTile', ui: false, server: false })).toThrow(/at least one/);
   });
 });
 
-describe('@mosetta/scaffold workbench', () => {
+describe('@mosetta/scaffold WorkbenchScaffold', () => {
+  const workbenchScaffold = new WorkbenchScaffold();
+
   it('builds the workbench page document and metadata matching the editor contract', () => {
-    const doc = workbenchPageDocument('0.0.89');
+    const doc = workbenchScaffold.buildPageDocument('0.0.89');
     expect(doc.id).toBe('workbench');
     expect(doc.reference).toBe('_ns_mosetta-editor_t_component_n_page_v_0_0_89');
     expect(doc.pattern).toBe('/workbench/{...rest}');
@@ -194,7 +191,7 @@ describe('@mosetta/scaffold workbench', () => {
     expect(children[0].reference).toBe('_ns_mosetta-editor_t_prefab_n_workbench_v_live');
     expect(children[0].children[0].reference).toBe('_ns_mosetta-editor_t_component_n_workbenchHome_v_0_0_89');
 
-    expect(workbenchPageMeta()).toEqual({
+    expect(workbenchScaffold.buildPageMeta()).toEqual({
       scopeId: 'common',
       accessVersion: 1,
       locked: true,
@@ -204,7 +201,7 @@ describe('@mosetta/scaffold workbench', () => {
   });
 
   it('scaffolds pages/workbench files and extracts editor version from catalog entries', () => {
-    const files = scaffoldWorkbench({ editorVersion: '0.0.89', locked: false });
+    const files = workbenchScaffold.generate({ editorVersion: '0.0.89', locked: false });
     expect([...files.keys()].sort()).toEqual([
       'pages/workbench/page.json',
       'pages/workbench/versions/1.json',
@@ -214,17 +211,19 @@ describe('@mosetta/scaffold workbench', () => {
     const doc = JSON.parse(files.get('pages/workbench/versions/1.json')!);
     expect(doc.reference).toBe('_ns_mosetta-editor_t_component_n_page_v_0_0_89');
 
-    expect(editorVersionFromCatalog([
+    expect(WorkbenchScaffold.editorVersionFromCatalog([
       { id: '_ns_acme_t_component_n_main_v_0_0_1' },
       { id: '_ns_mosetta-editor_t_component_n_page_v_0_0_89' },
     ])).toBe('0.0.89');
-    expect(editorVersionFromCatalog([{ id: '_ns_acme_t_component_n_main_v_0_0_1' }])).toBeNull();
+    expect(WorkbenchScaffold.editorVersionFromCatalog([{ id: '_ns_acme_t_component_n_main_v_0_0_1' }])).toBeNull();
   });
 });
 
-describe('@mosetta/scaffold scaffoldProject', () => {
+describe('@mosetta/scaffold ProjectScaffold', () => {
+  const projectScaffold = new ProjectScaffold();
+
   it.each(PROJECT_TEMPLATES)('generates valid manifests, root tiles, AGENTS.md, and pages for "%s"', (template) => {
-    const files = scaffoldProject({ name: 'acme-web', brand: 'acme-web', template, version: '0.0.1' });
+    const files = projectScaffold.generate({ name: 'acme-web', brand: 'acme-web', template, version: '0.0.1' });
 
     const pkg = JSON.parse(files.get('package.json')!);
     expect(pkg.type).toBe('module');
@@ -309,16 +308,16 @@ describe('@mosetta/scaffold scaffoldProject', () => {
   });
 
   it('includes template-specific pages and server tiles', () => {
-    const starter = scaffoldProject({ name: 'demo', template: 'starter' });
+    const starter = projectScaffold.generate({ name: 'demo', template: 'starter' });
     expect(starter.has('tiles/hero/hero.component.tsx')).toBe(true);
     expect(starter.has('tiles/counter/counter.server.ts')).toBe(true);
     expect(starter.has('pages/home/versions/1.json')).toBe(true);
 
-    const blank = scaffoldProject({ name: 'demo', template: 'blank' });
+    const blank = projectScaffold.generate({ name: 'demo', template: 'blank' });
     expect(blank.has('tiles/welcome/welcome.component.tsx')).toBe(true);
     expect(blank.has('tiles/counter/counter.server.ts')).toBe(false);
 
-    const blog = scaffoldProject({ name: 'demo', template: 'blog' });
+    const blog = projectScaffold.generate({ name: 'demo', template: 'blog' });
     expect(blog.has('tiles/postHeader/postHeader.component.tsx')).toBe(true);
     expect(blog.has('tiles/postList/postList.server.ts')).toBe(true);
     expect(blog.has('pages/home/versions/1.json')).toBe(true);
@@ -328,13 +327,15 @@ describe('@mosetta/scaffold scaffoldProject', () => {
   });
 });
 
-describe('@mosetta/scaffold writeScaffoldFiles', () => {
+describe('@mosetta/scaffold ScaffoldWriter', () => {
+  const writer = new ScaffoldWriter();
+
   it('writes files atomically and refuses conflicts before writing any file', () => {
     const dir = makeTempDir();
     const initial = new Map<string, string>([
       ['a/first.txt', 'original'],
     ]);
-    const firstResult = writeScaffoldFiles(dir, initial);
+    const firstResult = writer.write(dir, initial);
     expect(firstResult.created).toEqual(['a/first.txt']);
     expect(firstResult.skipped).toEqual([]);
     expect(fs.readFileSync(path.join(dir, 'a/first.txt'), 'utf8')).toBe('original');
@@ -346,7 +347,7 @@ describe('@mosetta/scaffold writeScaffoldFiles', () => {
 
     let caught: unknown;
     try {
-      writeScaffoldFiles(dir, batchWithConflict);
+      writer.write(dir, batchWithConflict);
     } catch (error) {
       caught = error;
     }
@@ -364,7 +365,7 @@ describe('@mosetta/scaffold writeScaffoldFiles', () => {
     fs.mkdirSync(path.join(dir, 'a'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'a/file.txt'), 'old', 'utf8');
 
-    const result = writeScaffoldFiles(
+    const result = writer.write(
       dir,
       new Map([['a/file.txt', 'new'], ['c/added.txt', 'ok']]),
       { overwrite: true },
@@ -376,9 +377,9 @@ describe('@mosetta/scaffold writeScaffoldFiles', () => {
 
   it('rejects path traversal, absolute paths, and NUL bytes', () => {
     const dir = makeTempDir();
-    expect(() => writeScaffoldFiles(dir, new Map([['../escape.txt', 'bad']]))).toThrow(/traversal/i);
-    expect(() => writeScaffoldFiles(dir, new Map([['sub/../../escape.txt', 'bad']]))).toThrow(/traversal/i);
-    expect(() => writeScaffoldFiles(dir, new Map([['/etc/passwd', 'bad']]))).toThrow(/absolute/i);
-    expect(() => writeScaffoldFiles(dir, new Map([['bad\0name.txt', 'bad']]))).toThrow(/NUL/);
+    expect(() => writer.write(dir, new Map([['../escape.txt', 'bad']]))).toThrow(/traversal/i);
+    expect(() => writer.write(dir, new Map([['sub/../../escape.txt', 'bad']]))).toThrow(/traversal/i);
+    expect(() => writer.write(dir, new Map([['/etc/passwd', 'bad']]))).toThrow(/absolute/i);
+    expect(() => writer.write(dir, new Map([['bad\0name.txt', 'bad']]))).toThrow(/NUL/);
   });
 });

@@ -62,26 +62,6 @@ export class RefValueReader {
   }
 }
 
-/** @deprecated Use RefValueReader.declarationOf(...) instead. */
-export function declarationOf(holder: ITilesHolder | null, reference: string): IRefProviderDeclaration | null {
-  return RefValueReader.declarationOf(holder, reference);
-}
-
-/** @deprecated Use RefValueReader.read(...) instead. */
-export function readRef(
-  ...args: [
-    page: IRefTreeNode,
-    consumerId: string,
-    ref: IRefValue,
-    holder: ITilesHolder | null,
-    views: Readonly<Record<string, unknown>>,
-    route: IRouteMatch | null,
-  ]
-): unknown {
-  const [page, consumerId, ref, holder, views, route] = args;
-  return RefValueReader.read({ page, consumerId, ref, holder, views, route });
-}
-
 interface IResolved {
   readonly raw: Record<string, unknown>;
   readonly page: unknown;

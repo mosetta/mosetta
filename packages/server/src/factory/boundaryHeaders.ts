@@ -1,7 +1,7 @@
 import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import type { ILineInstruction } from '@mosetta/router/core';
 import { BLOCK_GIVEN_HEADER, BLOCK_HEADER, DESCRIBE_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, IDENTITY_COOKIE_PREFIX, DEV_SESSION_COOKIE, SERVICE_CALL_HEADER, SESSION_COOKIE } from '@mosetta/server-action/core';
-import type { StoreIntent } from '@mosetta/stores';
+import type { TStoreIntent } from '@mosetta/stores';
 import { PREVIEW_OVERRIDE_HEADER } from '../previewOverride';
 import { graphOf } from '../scriptEntries';
 import { SITE_PREFIX, SITE_PREVIEW_PREFIX } from '../siteComposition';
@@ -70,7 +70,7 @@ export function shortTag(tag: string): string {
 }
 
 /** What a target isolate may do with the stores its instruction names. */
-export function modeOfIsolate(iso: ILineInstruction): StoreIntent {
+export function modeOfIsolate(iso: ILineInstruction): TStoreIntent {
   return iso.cacheId.startsWith('sa:') ? 'read-write' : 'read';
 }
 

@@ -11,7 +11,7 @@ import {
   serveDedicatedProject,
 } from '@mosetta/host-platform/wiring';
 import type { IPortableProjectEnv } from '@mosetta/host-platform/wiring';
-import { hostMediaThrough } from '@mosetta/media';
+import { HostMediaBridge } from '@mosetta/media';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import { VPS_CLIENT_IP_HEADER, caddyClientIp } from './clientIp';
 import type { EdgeRuntimeWorkerLoader } from './edgeRuntimeLoader';
@@ -81,7 +81,10 @@ export class VpsCabinetHost {
       createIdentity: (req, config) => (cfg.authOrigin
         ? new IdentityHostAccess(req, config.projectId ?? 'site', identityConsumerEnv, { editPages: config.editPages })
         : null),
-      createMediaFetch: hostMediaThrough,
+      createMediaFetch: (...args) => {
+        const [projectId, origin, identity, binding, previewSecret, source] = args;
+        return new HostMediaBridge({ projectId, origin, identity, binding, previewSecret, source }).handler();
+      },
       onError: (error) => IdentityHostAccess.failure(error),
     });
   };

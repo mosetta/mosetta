@@ -215,28 +215,3 @@ export class SiteAnalyzer {
     }
   }
 }
-
-/** @deprecated Use `SiteAnalyzer.detectPlatform` instead. */
-export function platformOf(html: string, generator: string | null): string | null {
-  return SiteAnalyzer.detectPlatform(html, generator);
-}
-
-/** @deprecated Use `SiteAnalyzer.detectHost` instead. */
-export function hostOf(headers: Headers): string | null {
-  return SiteAnalyzer.detectHost(headers);
-}
-
-/** @deprecated Use `SiteAnalyzer.extractFonts` instead. */
-export function fontsOf(css: string, html: string): string[] {
-  return SiteAnalyzer.extractFonts(css, html);
-}
-
-/** @deprecated Use `SiteAnalyzer.extractColors` instead. */
-export function colorsOf(css: string): string[] {
-  return SiteAnalyzer.extractColors(css);
-}
-
-/** @deprecated Use `SiteAnalyzer.extractOutline` instead. */
-export function outlineOf(html: string): string[] {
-  return SiteAnalyzer.extractOutline(html);
-}

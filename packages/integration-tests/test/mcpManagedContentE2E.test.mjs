@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDev } from '../../cli/src/dev.mjs';
-import { contentTools, latestEditorContent } from '../../mcp/src/mcp';
+import { McpContentToolset, McpSiteCaller } from '../../mcp/src/mcp';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { devEditorSession } from './harness/devEditorSession.mjs';
 import { freePort } from './harness/freePort.mjs';
@@ -66,9 +66,9 @@ describe('public MCP managed content through the real dev worker', () => {
     const described = await (await session.fetch('/__mosetta__/project')).json();
     expect(described.signedIn).toMatchObject({ via: 'local', login: 'Developer' });
     expect(described.may).toContainEqual({ projectId: 'dev', permission: '*', scopeId: 'common' });
-    const contentModule = latestEditorContent(`${dev.origin}/`);
+    const contentModule = McpSiteCaller.latestEditorContent(`${dev.origin}/`);
     expect(await contentModule(), 'the actual public catalog selects the editor content module').toMatch(/^_ns_mosetta-editor_t_server_n_content_v_/);
-    tools = contentTools({
+    tools = McpContentToolset.forReach({
       projectsDomain: 'mcp.test',
       async sitesOf() { throw new Error('This content lifecycle does not need a membership fixture.'); },
       contentModule,
@@ -82,7 +82,7 @@ describe('public MCP managed content through the real dev worker', () => {
         }
         return response;
       },
-    }, described.signedIn, {});
+    }, described.signedIn, {}).tools();
   }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {

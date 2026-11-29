@@ -1,5 +1,5 @@
 import { SingleDiToken } from '@mosetta/di';
-import type { Constructable, DiContainer } from '@mosetta/di';
+import type { DiContainer, TConstructable } from '@mosetta/di';
 import type { ITelemetry } from '@mosetta/telemetry';
 import { ILoadedTile } from './tile';
 import type { ISsrRenderChannel } from './headWriter';
@@ -59,7 +59,7 @@ export interface IMountPreview {
    * container before anything renders. The preview stays the real component; these arrange its
    * world, never its markup.
    */
-  readonly services?: readonly Constructable[];
+  readonly services?: readonly TConstructable[];
 }
 
 /**

@@ -128,7 +128,7 @@ export { z };
 /**
  * @pitfall Readonly arrays in the settings type
  *
- * `readonly` on an object's fields is nothing to `Agrees`; a `readonly string[]` is — a mutable
+ * `readonly` on an object's fields is nothing to `TAgrees`; a `readonly string[]` is — a mutable
  * array schema disagrees with it, and zod's `.readonly()` is the wrong fix: it writes JSON
  * Schema's `readOnly: true`, "not to be written", and the catalog then marks the setting
  * read-only for whoever writes settings. Cast instead:
@@ -138,9 +138,6 @@ export { z };
 
 /** whether two types agree — each assignable to the other (readonly aside) */
 export type TAgrees<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-
-/** @deprecated Use TAgrees instead. */
-export type { TAgrees as Agrees };
 
 /**
  * The schema of a block's settings, checked against the block's settings type: a schema that says

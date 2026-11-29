@@ -86,10 +86,3 @@ export class TileScaffold {
     };
   }
 }
-
-const defaultTileScaffold = new TileScaffold();
-
-/** @deprecated Use `new TileScaffold().generate(...)` instead. */
-export function scaffoldTile(options: IScaffoldTileOptions): Map<string, string> {
-  return defaultTileScaffold.generate(options);
-}

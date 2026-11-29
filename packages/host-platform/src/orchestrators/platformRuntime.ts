@@ -2,7 +2,7 @@ import { siteIconAskOf } from '@mosetta/content/siteIconMutations';
 import type { ISiteIconAsk } from '@mosetta/content/siteIconMutations';
 import { CurrentIdentity, GrantCeilings, IdentityError } from '@mosetta/identity';
 import type { IIdentityPersonAccess } from '@mosetta/identity';
-import { providerOf } from '@mosetta/models';
+import { ModelCatalog } from '@mosetta/models';
 import { createPlatformStartSchemas, serverSchemaBuilder } from '@mosetta/server-action/server';
 import type { IPlatformMoveIn, IPlatformSite } from '@mosetta/server-action/server';
 import {
@@ -83,10 +83,10 @@ function createSiteIconHandler(
       }
       try {
         const svg = await new RootSiteIconDrawing(selected).draw(brief, transport);
-        logTelemetry('info', 'platform.siteIcon.draw', { projectId, ok: Boolean(svg), durationMs: Date.now() - started, model: selected.model, provider: providerOf(selected.model) });
+        logTelemetry('info', 'platform.siteIcon.draw', { projectId, ok: Boolean(svg), durationMs: Date.now() - started, model: selected.model, provider: ModelCatalog.providerOf(selected.model) });
         return svg;
       } catch (error) {
-        logTelemetry('error', 'platform.siteIcon.draw', { projectId, ok: false, durationMs: Date.now() - started, model: selected.model, provider: providerOf(selected.model), error: safeErrorOf(error) });
+        logTelemetry('error', 'platform.siteIcon.draw', { projectId, ok: false, durationMs: Date.now() - started, model: selected.model, provider: ModelCatalog.providerOf(selected.model), error: safeErrorOf(error) });
         throw error;
       }
     },

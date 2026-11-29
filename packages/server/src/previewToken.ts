@@ -8,19 +8,19 @@
 // are dot-free too (lowercase alphanumeric/hyphen, 6+ chars) — so `r<digits>` can never collide
 // with a draft id, and a prefab's token (two dots) never reads as a page's. Signing — platform, later.
 import { draftPath, versionPath } from '@mosetta/content/paths';
-import type { ContentKind } from '@mosetta/content';
+import type { TContentKind } from '@mosetta/content';
 
 const DRAFT_TOKEN_RE = /^([a-z][A-Za-z0-9]*)\.([a-z0-9][a-z0-9-]{5,63})$/;
 const REVISION_TOKEN_RE = /^([a-z][A-Za-z0-9]*)\.r([1-9]\d{0,8})$/;
 const PREFAB_PREFIX = 'prefab.';
 
 export type TPreviewTarget
-  = | { kind: ContentKind; page: string; draftId: string; rev?: undefined }
-    | { kind: ContentKind; page: string; rev: number; draftId?: undefined };
+  = | { kind: TContentKind; page: string; draftId: string; rev?: undefined }
+    | { kind: TContentKind; page: string; rev: number; draftId?: undefined };
 
 export type { TPreviewTarget as IPreviewTarget };
 
-function parseAs(kind: ContentKind, token: string): TPreviewTarget | null {
+function parseAs(kind: TContentKind, token: string): TPreviewTarget | null {
   const rev = REVISION_TOKEN_RE.exec(token);
   if (rev) return { kind, page: rev[1], rev: Number(rev[2]) };
   const draft = DRAFT_TOKEN_RE.exec(token);
@@ -33,13 +33,13 @@ export function parsePreviewToken(token: string): TPreviewTarget | null {
   return prefab ?? parseAs('pages', token);
 }
 
-const prefixOf = (kind: ContentKind): string => (kind === 'prefabs' ? PREFAB_PREFIX : '');
+const prefixOf = (kind: TContentKind): string => (kind === 'prefabs' ? PREFAB_PREFIX : '');
 
-export function buildPreviewToken(page: string, draftId: string, kind: ContentKind = 'pages'): string {
+export function buildPreviewToken(page: string, draftId: string, kind: TContentKind = 'pages'): string {
   return `${prefixOf(kind)}${page}.${draftId}`;
 }
 
-export function buildRevisionPreviewToken(page: string, rev: number, kind: ContentKind = 'pages'): string {
+export function buildRevisionPreviewToken(page: string, rev: number, kind: TContentKind = 'pages'): string {
   return `${prefixOf(kind)}${page}.r${rev}`;
 }
 

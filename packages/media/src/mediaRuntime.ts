@@ -203,20 +203,3 @@ export class PortableMediaRuntime {
     }
   }
 }
-
-/** @deprecated Use `new PortableMediaRuntime(config).createController(...)` instead. */
-export function portableRootMediaController(
-  projectId: string,
-  config: IPortableMediaRuntime,
-  sourceAdmission?: IRootSourceAdmission,
-): RootMediaController {
-  return new PortableMediaRuntime(config).createController(projectId, sourceAdmission);
-}
-
-/** @deprecated Use `PortableMediaRuntime.isAvailable(...)` instead. */
-export function portableRootMediaAvailable(
-  projectId: string,
-  config: Pick<IPortableMediaRuntime, 'database' | 'backend' | 'providers'>,
-): Promise<boolean> {
-  return PortableMediaRuntime.isAvailable(projectId, config);
-}

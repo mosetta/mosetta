@@ -8,7 +8,7 @@
 // (a layout's i18n): whatever reads a part reads it against the prefab's own tree, by its own id.
 import { SingleDiToken } from '@mosetta/di';
 import type { DiContainer } from '@mosetta/di';
-import { findNodeDoc } from '@mosetta/content';
+import { PageTreeOps } from '@mosetta/content';
 import type { EditingSession, IBlueprintNodeDoc } from '@mosetta/content';
 import { unitOwnerOf, UNIT_ID_SEPARATOR } from '@mosetta/content/units';
 import type { IPrefabTree } from './contentCommon';
@@ -32,9 +32,9 @@ export const isPartId = (id: string | null | undefined): id is string => typeof 
 export function prefabPartOf(doc: IBlueprintNodeDoc, id: string, treeOf: TPrefabTreeOf): IPrefabPart | null {
   const ownerId = unitOwnerOf(id);
   if (ownerId === null) return null;
-  const owner = findNodeDoc(doc, ownerId);
+  const owner = PageTreeOps.findNode(doc, ownerId);
   const prefab = owner ? treeOf(owner.reference) : null;
-  const node = prefab ? findNodeDoc(prefab.doc, id.slice(ownerId.length + UNIT_ID_SEPARATOR.length)) : null;
+  const node = prefab ? PageTreeOps.findNode(prefab.doc, id.slice(ownerId.length + UNIT_ID_SEPARATOR.length)) : null;
   return owner && prefab && node ? { owner, prefab, node } : null;
 }
 
@@ -86,7 +86,7 @@ export function openInPrefab(workspace: Workspace, working: EditingSession, part
   workspace.open({ kind: 'prefabs', page: name });
   const arrived = (): boolean => {
     const now = working.snapshot();
-    return now.kind === 'prefabs' && now.pageName === name && now.doc !== null && findNodeDoc(now.doc, nodeId) !== null;
+    return now.kind === 'prefabs' && now.pageName === name && now.doc !== null && PageTreeOps.findNode(now.doc, nodeId) !== null;
   };
   // selected outside the session's own notification — a pick inside it would nest one in another
   const select = () => queueMicrotask(() => working.selectNode(nodeId));

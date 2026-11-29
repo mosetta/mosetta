@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { MemoryGithubInstallations, MemoryRegistry } from '../../tenancy/src/tenancy';
 import type { IProjectRecord } from '../../tenancy/src/tenancy';
 import type { IContentStore, IProvisioning } from '../../host-platform/src/platform';
-import { moveIn, MoveInService, RESOURCES_SEED_KEY } from '../../../apps/cabinet/tiles/start/moveInLogic';
+import { MoveInService, RESOURCES_SEED_KEY } from '../../../apps/cabinet/tiles/start/moveInLogic';
 import type { IIconBrief } from '../../../apps/cabinet/tiles/start/moveInLogic';
 
 const owner = { id: 'u_octocat', via: 'github', login: 'Octocat' };
@@ -47,11 +47,11 @@ describe('moving a site in, as the cabinet\'s own code', () => {
   it('the person\'s word waits in the new site\'s content, its notes are written, its workbench is where to go', async () => {
     const { registry, objects, p } = await platform();
     await registry.setProjectLimit(owner, 3);
-    const world = { p, installations: new MemoryGithubInstallations() };
-    expect(await moveIn(world, owner, 'acme', { from: 'javascript:alert(1)' }), 'no web address — and no site made').toMatchObject({ ok: false, code: 'BAD_REQUEST' });
+    const service = new MoveInService({ p, installations: new MemoryGithubInstallations() });
+    expect(await service.execute({ person: owner, subdomain: 'acme', given: { from: 'javascript:alert(1)' } }), 'no web address — and no site made').toMatchObject({ ok: false, code: 'BAD_REQUEST' });
     expect((await registry.listFor(owner)).length).toBe(0);
 
-    const made = await moveIn(world, owner, 'acme', { from: 'acme.com', about: 'A shop' });
+    const made = await service.execute({ person: owner, subdomain: 'acme', given: { from: 'acme.com', about: 'A shop' } });
     if (!made.ok) throw new Error(made.message);
     expect(made).toMatchObject({ host: 'acme.mosetta.app', workbench: 'https://acme.mosetta.app/workbench?onboarding=1', onboarding: true });
     const prefix = (await registry.byId(made.id))!.storage.prefix;
@@ -61,7 +61,7 @@ describe('moving a site in, as the cabinet\'s own code', () => {
     expect(objects.has(`${prefix}onboarding.json`), 'nothing else waits there').toBe(false);
     expect(JSON.parse(objects.get(`${prefix}notes.json`)!), 'its first notes').toMatchObject({ rev: 1, by: 'Octocat', text: expect.stringContaining('Moved in from https://acme.com/') as string });
     expect(JSON.parse(objects.get(`${prefix}pages/home/page.json`)!), 'new resources belong to the new project Common').toEqual({ live: 1, scopeId: 'common', accessVersion: 1 });
-    expect(await moveIn(world, owner, 'acme', { from: 'acme.com' }), 'the address is taken').toMatchObject({ ok: false, code: 'SUBDOMAIN_TAKEN' });
+    expect(await service.execute({ person: owner, subdomain: 'acme', given: { from: 'acme.com' } }), 'the address is taken').toMatchObject({ ok: false, code: 'SUBDOMAIN_TAKEN' });
   });
 
   it('leaves its repository and old address for the site\'s memory to link — a repository through the person\'s own installation only', async () => {
@@ -69,15 +69,15 @@ describe('moving a site in, as the cabinet\'s own code', () => {
     await registry.setProjectLimit(owner, 2);
     const installations = new MemoryGithubInstallations();
     await installations.add(owner, { installationId: 7, account: 'Octocat', createdAt: '2026-11-05T00:00:00Z' });
-    const world = { p, installations };
+    const service = new MoveInService({ p, installations });
     const seedOf = async (id: string) => (JSON.parse(objects.get(`${(await registry.byId(id))!.storage.prefix}${RESOURCES_SEED_KEY}`)!) as { id: string; title: string; addedBy: { login: string } }[]);
-    const acme = await moveIn(world, owner, 'acme', { from: 'acme.com', repository: { fullName: 'Octocat/acme-site', installationId: 7 } });
+    const acme = await service.execute({ person: owner, subdomain: 'acme', given: { from: 'acme.com', repository: { fullName: 'Octocat/acme-site', installationId: 7 } } });
     if (!acme.ok) throw new Error(acme.message);
     expect((await seedOf(acme.id)).map((r) => [r.id, r.title, r.addedBy.login])).toEqual([
       ['github:octocat/acme-site', 'Octocat/acme-site', 'Octocat'],
       ['web:https://acme.com/', 'acme.com', 'Octocat'],
     ]);
-    const other = await moveIn(world, owner, 'other', { from: 'other.com', repository: { fullName: 'mallory/secret', installationId: 99 } });
+    const other = await service.execute({ person: owner, subdomain: 'other', given: { from: 'other.com', repository: { fullName: 'mallory/secret', installationId: 99 } } });
     if (!other.ok) throw new Error(other.message);
     expect((await seedOf(other.id)).map((r) => r.id), 'not the person\'s installation: not linked').toEqual(['web:https://other.com/']);
     const prefix = (await registry.byId(other.id))!.storage.prefix;
@@ -89,15 +89,15 @@ describe('moving a site in, as the cabinet\'s own code', () => {
     const { registry, p } = await platform();
     await registry.setProjectLimit(owner, 2);
     const briefs: IIconBrief[] = [];
-    const world = {
+    const service = new MoveInService({
       p,
       installations: new MemoryGithubInstallations(),
       icon: (_project: IProjectRecord, brief: IIconBrief) => {
         briefs.push(brief);
         return Promise.reject(new Error('the model is away'));
       },
-    };
-    const made = await moveIn(world, owner, 'acme', { from: 'acme.com', about: 'A shop', facts: { icon: 'https://acme.com/favicon.ico', colors: ['#111', 3], title: 'Acme' } });
+    });
+    const made = await service.execute({ person: owner, subdomain: 'acme', given: { from: 'acme.com', about: 'A shop', facts: { icon: 'https://acme.com/favicon.ico', colors: ['#111', 3], title: 'Acme' } } });
     expect(made.ok).toBe(true);
     expect(briefs).toEqual([{ url: 'https://acme.com/favicon.ico', about: 'A shop — Acme', colors: ['#111'] }]);
   });

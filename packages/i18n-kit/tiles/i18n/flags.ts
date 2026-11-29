@@ -32,8 +32,3 @@ export class LanguageFlags {
     return String.fromCodePoint(...[...region.toUpperCase()].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
   }
 }
-
-/** @deprecated Use `LanguageFlags.of(lang)` instead. */
-export function flagOf(lang: string | null | undefined): string {
-  return LanguageFlags.of(lang);
-}

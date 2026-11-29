@@ -2,7 +2,7 @@
 // interesting part — children of one slot are scattered through a single array, so "third in
 // #footer" is not "third child".
 import { describe, expect, it } from 'vitest';
-import { EditingSession, EditingSessionHub, insertChildInDoc } from '../src/editing';
+import { EditingSession, EditingSessionHub, PageTreeOps } from '../src/editing';
 import { PAGE_HISTORY_LIMIT } from '../src/model';
 import type { IBlueprintNodeDoc, IPageDoc } from '../src/model';
 
@@ -12,21 +12,21 @@ const page = (children: IBlueprintNodeDoc[]): IPageDoc => ({ id: 'home', referen
 
 const idsOf = (doc: IPageDoc) => doc.children.map((c) => `${c.id}${c.slot ? `#${c.slot}` : ''}`);
 
-describe('insertChildInDoc', () => {
+describe('PageTreeOps.insertChild', () => {
   it('without a place: at the very end, as before', () => {
     const doc = page([node('a'), node('b', 'footer')]);
-    expect(idsOf(insertChildInDoc(doc, 'home', node('fresh')))).toEqual(['a', 'b#footer', 'fresh']);
+    expect(idsOf(PageTreeOps.insertChild(doc, 'home', { child: node('fresh') }))).toEqual(['a', 'b#footer', 'fresh']);
   });
 
   it('into a named slot: the child is STAMPED with that slot', () => {
     const doc = page([node('a')]);
-    const inserted = insertChildInDoc(doc, 'home', node('fresh'), { slot: 'footer', index: 0 });
+    const inserted = PageTreeOps.insertChild(doc, 'home', { child: node('fresh'), at: { slot: 'footer', index: 0 } });
     expect(inserted.children.find((c) => c.id === 'fresh')?.slot).toBe('footer');
   });
 
   it('the default slot leaves the child unmarked — stored docs stay free of noise', () => {
     const doc = page([node('a')]);
-    const inserted = insertChildInDoc(doc, 'home', node('fresh'), { slot: 'default', index: 0 });
+    const inserted = PageTreeOps.insertChild(doc, 'home', { child: node('fresh'), at: { slot: 'default', index: 0 } });
     expect('slot' in inserted.children.find((c) => c.id === 'fresh')!).toBe(false);
   });
 
@@ -34,7 +34,7 @@ describe('insertChildInDoc', () => {
     // array: a, f1#footer, b, f2#footer. "Second in #footer" means f1 → fresh → f2 in that slot;
     // the array position lands right before the sibling it now precedes
     const doc = page([node('a'), node('f1', 'footer'), node('b'), node('f2', 'footer')]);
-    const inserted = insertChildInDoc(doc, 'home', node('fresh'), { slot: 'footer', index: 1 });
+    const inserted = PageTreeOps.insertChild(doc, 'home', { child: node('fresh'), at: { slot: 'footer', index: 1 } });
     expect(idsOf(inserted)).toEqual(['a', 'f1#footer', 'b', 'fresh#footer', 'f2#footer']);
     expect(inserted.children.filter((c) => c.slot === 'footer').map((c) => c.id),
       'what the slot renders is the order that matters').toEqual(['f1', 'fresh', 'f2']);
@@ -42,13 +42,13 @@ describe('insertChildInDoc', () => {
 
   it('past the last child of a slot: right after it, not at the end of everything', () => {
     const doc = page([node('f1', 'footer'), node('a'), node('b')]);
-    const inserted = insertChildInDoc(doc, 'home', node('fresh'), { slot: 'footer', index: 1 });
+    const inserted = PageTreeOps.insertChild(doc, 'home', { child: node('fresh'), at: { slot: 'footer', index: 1 } });
     expect(idsOf(inserted)).toEqual(['f1#footer', 'fresh#footer', 'a', 'b']);
   });
 
   it('an empty slot: at the end, where a first child would naturally go', () => {
     const doc = page([node('a')]);
-    expect(idsOf(insertChildInDoc(doc, 'home', node('fresh'), { slot: 'footer', index: 0 })))
+    expect(idsOf(PageTreeOps.insertChild(doc, 'home', { child: node('fresh'), at: { slot: 'footer', index: 0 } })))
       .toEqual(['a', 'fresh#footer']);
   });
 
@@ -56,7 +56,7 @@ describe('insertChildInDoc', () => {
     const child = node('a');
     const parent: IBlueprintNodeDoc = { ...node('card'), children: [child] };
     const doc = page([node('untouched'), parent]);
-    const inserted = insertChildInDoc(doc, 'card', node('fresh'), { slot: 'footer', index: 0 });
+    const inserted = PageTreeOps.insertChild(doc, 'card', { child: node('fresh'), at: { slot: 'footer', index: 0 } });
     const card = inserted.children.find((c) => c.id === 'card')!;
     expect(card.children.map((c) => c.id)).toEqual(['a', 'fresh']);
     expect(inserted.children[0], 'a branch nothing happened in is the same object').toBe(doc.children[0]);

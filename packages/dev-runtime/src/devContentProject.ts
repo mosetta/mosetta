@@ -1,6 +1,6 @@
 // Private local content manager backed by its own SQLite file, physically separate from app DATABASE.
 import { createContentSchemas } from '@mosetta/content';
-import type { ContentKind, IContentMutationTarget, IContentReuseInput, IModuleDescriptor, TContentCommand } from '@mosetta/content';
+import type { TContentKind, IContentMutationTarget, IContentReuseInput, IModuleDescriptor, TContentCommand } from '@mosetta/content';
 import type { ISiteIconAsk } from '@mosetta/content/siteIconMutations';
 import { serverSchemaBuilder } from '@mosetta/server-action/server';
 import type { IContentEnv } from '@mosetta/server/devContent';
@@ -219,7 +219,7 @@ export class DevContentProject {
     });
   }
 
-  async target(kind: ContentKind, name: string): Promise<IContentMutationTarget | null> {
+  async target(kind: TContentKind, name: string): Promise<IContentMutationTarget | null> {
     await this.ready;
     this.memory.assertQuiescent();
     const row = this.storage.sql.exec<{ json: string }>('SELECT json FROM dev_content_state WHERE id = 1').toArray()[0];
@@ -243,7 +243,7 @@ export class DevContentProject {
     });
   }
 
-  previewTarget(principal: IDevContentPrincipal, kind: ContentKind, name: string): Promise<IContentMutationTarget | null> {
+  previewTarget(principal: IDevContentPrincipal, kind: TContentKind, name: string): Promise<IContentMutationTarget | null> {
     return this.readRun(() => this.commands.target(kind, name), principal);
   }
 

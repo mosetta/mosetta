@@ -1,10 +1,10 @@
 // The workbench's line of steps while the assistant moves a site in: read, build, look, then yours.
 import { describe, expect, it } from 'vitest';
-import { onboardingSteps, waitingForPick, withoutOnboardingParam } from '../tiles/workbench/onboarding';
+import { WorkbenchOnboarding } from '../tiles/workbench/onboarding';
 import type { TChatItem } from '../tiles/workbench/assistantChat';
 
 const tool = (name: string, status: 'running' | 'ok' | 'failed' = 'ok'): TChatItem => ({ kind: 'tool', id: name, name, summary: name, status });
-const states = (items: TChatItem[], working: boolean, from: string | null = 'https://example.com/') => onboardingSteps(items, working, from).map((s) => `${s.id}:${s.state}`);
+const states = (items: TChatItem[], working: boolean, from: string | null = 'https://example.com/') => WorkbenchOnboarding.steps(items, working, from).map((s) => `${s.id}:${s.state}`);
 const user: TChatItem = { kind: 'user', text: 'move it' };
 
 describe('moving a site in, step by step', () => {
@@ -35,14 +35,14 @@ describe('moving a site in, step by step', () => {
     expect(states([user], true, null)).toEqual(['choose:active', 'blocks:waiting', 'pages:waiting', 'compare:waiting', 'yours:waiting']);
     const shown = [user, tool('create_draft'), tool('create_draft'), tool('show_options'), { kind: 'assistant', text: 'Pick one.' } as TChatItem];
     expect(states(shown, false, null), 'options shown: the pick is the person\'s, not the end').toEqual(['choose:active', 'blocks:waiting', 'pages:waiting', 'compare:waiting', 'yours:waiting']);
-    expect(waitingForPick(shown)).toBe(true);
+    expect(WorkbenchOnboarding.waitingForPick(shown)).toBe(true);
     const picked = [...shown, { kind: 'user', text: 'I pick option 2: Bold' } as TChatItem, tool('edit_code', 'running')];
-    expect(waitingForPick(picked)).toBe(false);
+    expect(WorkbenchOnboarding.waitingForPick(picked)).toBe(false);
     expect(states(picked, true, null)).toEqual(['choose:done', 'blocks:active', 'pages:waiting', 'compare:waiting', 'yours:waiting']);
   });
 
   it('the address loses its ask, nothing else', () => {
-    expect(withoutOnboardingParam('https://acme.mosetta.app/workbench?onboarding=1')).toBe('/workbench');
-    expect(withoutOnboardingParam('https://acme.mosetta.app/workbench/pages?x=1&onboarding=1#a')).toBe('/workbench/pages?x=1#a');
+    expect(WorkbenchOnboarding.withoutParam('https://acme.mosetta.app/workbench?onboarding=1')).toBe('/workbench');
+    expect(WorkbenchOnboarding.withoutParam('https://acme.mosetta.app/workbench/pages?x=1&onboarding=1#a')).toBe('/workbench/pages?x=1#a');
   });
 });

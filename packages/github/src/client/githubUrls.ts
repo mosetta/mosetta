@@ -83,21 +83,3 @@ export class GithubUrlParser {
     }
   }
 }
-
-/** @deprecated Use `GithubUrlParser.installPage` instead. */
-export function installPage(slug: string): string {
-  return GithubUrlParser.installPage(slug);
-}
-
-/** @deprecated Use `GithubUrlParser.authorizePage({ clientId, callback, state })` instead. */
-export function authorizePage(clientId: string, callback: string, state: string): string {
-  return GithubUrlParser.authorizePage({ clientId, callback, state });
-}
-
-/** @deprecated Use `GithubUrlParser.safeReturnPath` instead. */
-export function backOf(
-  asked: string | null | undefined,
-  projectsDomain: string | null | undefined,
-): string {
-  return GithubUrlParser.safeReturnPath(asked, projectsDomain);
-}

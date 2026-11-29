@@ -3,12 +3,9 @@ import {
   bindableFields,
   canBind,
   documentOf,
-  findRefProvider,
-  instanceRefProviders,
   isRefValue,
   MemoryRefViews,
   parseRef,
-  reachableRefProviders,
   RefTreeResolver,
   resolveRefs,
 } from '../src/client/refs';
@@ -48,18 +45,17 @@ describe('reference values', () => {
   });
 });
 
-describe('RefTreeResolver and findRefProvider', () => {
+describe('RefTreeResolver.find', () => {
   it('a provider serves its siblings and everything under them', () => {
     const root = n('root', BOX, [n('i18n', I18N), n('box', BOX, [n('t1', TEXT)])]);
     expect(RefTreeResolver.find({ root, consumerId: 't1', name: 'i18n', declarationOf })?.node.id).toBe('i18n');
-    expect(findRefProvider(root, 't1', 'i18n', declarationOf)?.node.id).toBe('i18n');
-    expect(findRefProvider(root, 't1', 'other', declarationOf)).toBeNull();
+    expect(RefTreeResolver.find({ root, consumerId: 't1', name: 'other', declarationOf })).toBeNull();
   });
 
   it('the nearest level wins; a wrapper provides to its own subtree', () => {
     const root = n('root', BOX, [n('outer', I18N), n('inner', I18N, [n('t1', TEXT)]), n('t2', TEXT)]);
-    expect(findRefProvider(root, 't1', 'i18n', declarationOf)?.node.id).toBe('inner');
-    expect(findRefProvider(root, 't2', 'i18n', declarationOf)?.node.id).toBe('outer');
+    expect(RefTreeResolver.find({ root, consumerId: 't1', name: 'i18n', declarationOf })?.node.id).toBe('inner');
+    expect(RefTreeResolver.find({ root, consumerId: 't2', name: 'i18n', declarationOf })?.node.id).toBe('outer');
   });
 
   it('never crosses documents: a layout block reads the layout\'s provider, a page block the page\'s', () => {
@@ -71,19 +67,18 @@ describe('RefTreeResolver and findRefProvider', () => {
     ]);
     expect(documentOf('n1/hdr')).toBe('n1');
     expect(documentOf('body')).toBe('');
-    expect(findRefProvider(root, 'n1/hdr', 'i18n', declarationOf)?.node.id).toBe('n1/i18n');
-    expect(findRefProvider(root, 'body', 'i18n', declarationOf)?.node.id).toBe('i18n');
+    expect(RefTreeResolver.find({ root, consumerId: 'n1/hdr', name: 'i18n', declarationOf })?.node.id).toBe('n1/i18n');
+    expect(RefTreeResolver.find({ root, consumerId: 'body', name: 'i18n', declarationOf })?.node.id).toBe('i18n');
   });
 });
 
-describe('reachableRefProviders', () => {
+describe('RefTreeResolver.reachable', () => {
   it('lists every reachable provider once per name, nearest first', () => {
     const OTHER = '_ns_x_t_component_n_other_v_1';
     const other: IRefProviderDeclaration = { name: 'other', refs: store.refs };
     const decl = (reference: string) => (reference === OTHER ? other : declarationOf(reference));
     const root = n('root', BOX, [n('far', I18N), n('o', OTHER), n('box', BOX, [n('near', I18N), n('t1', TEXT)])]);
     expect(RefTreeResolver.reachable({ root, consumerId: 't1', declarationOf: decl }).map((p) => p.node.id)).toEqual(['near', 'o']);
-    expect(reachableRefProviders(root, 't1', decl).map((p) => p.node.id)).toEqual(['near', 'o']);
   });
 });
 
@@ -94,16 +89,16 @@ describe('instance addressing', () => {
 
   it('#id finds that node of the consumer\'s document wherever it sits; role lookup skips instances', () => {
     const root = n('root', BOX, [n('box', BOX, [n('prices', TABLE)]), n('t1', TEXT), n('i18n', I18N)]);
-    expect(findRefProvider(root, 't1', '#prices', decl)?.node.id).toBe('prices');
-    expect(findRefProvider(root, 't1', '#nope', decl)).toBeNull();
-    expect(reachableRefProviders(root, 't1', decl).map((p) => p.name)).toEqual(['i18n']);
-    expect(instanceRefProviders(root, 't1', decl).map((p) => p.name)).toEqual(['#prices']);
+    expect(RefTreeResolver.find({ root, consumerId: 't1', name: '#prices', declarationOf: decl })?.node.id).toBe('prices');
+    expect(RefTreeResolver.find({ root, consumerId: 't1', name: '#nope', declarationOf: decl })).toBeNull();
+    expect(RefTreeResolver.reachable({ root, consumerId: 't1', declarationOf: decl }).map((p) => p.name)).toEqual(['i18n']);
+    expect(RefTreeResolver.instances({ root, consumerId: 't1', declarationOf: decl }).map((p) => p.name)).toEqual(['#prices']);
   });
 
   it('inside a layout, #id means the layout\'s own node — the prefix of the expansion is implied', () => {
     const root = n('home', BOX, [n('n1/prices', TABLE), n('n1/t', TEXT), n('prices', TABLE), n('body', TEXT)]);
-    expect(findRefProvider(root, 'n1/t', '#prices', decl)?.node.id).toBe('n1/prices');
-    expect(findRefProvider(root, 'body', '#prices', decl)?.node.id).toBe('prices');
+    expect(RefTreeResolver.find({ root, consumerId: 'n1/t', name: '#prices', declarationOf: decl })?.node.id).toBe('n1/prices');
+    expect(RefTreeResolver.find({ root, consumerId: 'body', name: '#prices', declarationOf: decl })?.node.id).toBe('prices');
   });
 });
 

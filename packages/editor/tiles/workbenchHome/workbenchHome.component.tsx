@@ -9,7 +9,7 @@ import { listPagesToken } from '../content/contentCommon';
 import type { IPageListEntry } from '../content/contentCommon';
 import '../content/workbenchScale.css';
 import './workbenchHome.css';
-import { basePathOf } from '../workbench/workbenchAddress';
+import { WorkbenchAddress } from '../workbench/workbenchAddress';
 import { IProjectInfo, useProjectInfo } from '../workbench/projectInfo';
 import { roleRouteOf, useRolePalettes } from '../workbench/paletteRoles';
 import { ResourcesCard } from './resources';
@@ -246,7 +246,7 @@ function HomeBlock(): ReactElement | null {
   }
   if (typeof window === 'undefined') return null; // the facts and the frame are the browser's
   return <HomeView project={project}
-                   base={basePathOf(route?.pattern ?? null, window.location.pathname)} />;
+                   base={WorkbenchAddress.basePathOf(route?.pattern ?? null, window.location.pathname)} />;
 }
 
 export default markInternalTile(defineComponentSide({

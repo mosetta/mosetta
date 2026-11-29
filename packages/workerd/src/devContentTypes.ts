@@ -1,4 +1,4 @@
-import type { ContentKind, IContentMutationTarget, IContentReuseInput, TContentCommand } from '@mosetta/content';
+import type { TContentKind, IContentMutationTarget, IContentReuseInput, TContentCommand } from '@mosetta/content';
 import { DEV_SESSION_COOKIE } from '@mosetta/server-action/core';
 import type { IContentEnv } from '@mosetta/server/devContent';
 import type { DevIconObjects } from './devIconObjects';
@@ -33,7 +33,7 @@ export interface IDevContentPrincipal {
 
 export interface IDevContentResource extends Omit<IContentMutationTarget, 'accessVersion'> {
   accessVersion: number;
-  readonly kind: ContentKind;
+  readonly kind: TContentKind;
   name: string;
   state: 'live' | 'tombstone';
 }

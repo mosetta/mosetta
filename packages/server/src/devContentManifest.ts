@@ -8,7 +8,7 @@ import { ignoredQueryOf } from '@mosetta/content/queryPolicy';
 import { projectNamespaceOf } from '@mosetta/content/units';
 import { endpointSpecOf } from '@mosetta/content/endpoints';
 import { siteIconPointerOf } from '@mosetta/content/siteIcon';
-import type { ContentKind, IContentMeta } from '@mosetta/content';
+import type { TContentKind, IContentMeta } from '@mosetta/content';
 
 export interface IFetcher {
   fetch(input: string | Request, init?: RequestInit): Promise<Response>;
@@ -34,7 +34,7 @@ export function devJson(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), { status, headers: JSON_HEADERS });
 }
 
-export function bindingFor(env: IContentEnv, collection: ContentKind): IFetcher | undefined {
+export function bindingFor(env: IContentEnv, collection: TContentKind): IFetcher | undefined {
   return collection === 'pages' ? env.PAGES : env.PREFABS;
 }
 
@@ -50,12 +50,12 @@ export async function readJson<T>(binding: IFetcher | undefined, filePath: strin
   }
 }
 
-export function readMeta(env: IContentEnv, collection: ContentKind, name: string): Promise<IContentMeta | null> {
+export function readMeta(env: IContentEnv, collection: TContentKind, name: string): Promise<IContentMeta | null> {
   return readJson<IContentMeta>(bindingFor(env, collection), `${name}/${collection === 'pages' ? 'page' : 'prefab'}.json`);
 }
 
 /** names of the collection's entities: directories that have a meta */
-export async function entityNames(env: IContentEnv, collection: ContentKind): Promise<string[]> {
+export async function entityNames(env: IContentEnv, collection: TContentKind): Promise<string[]> {
   const binding = bindingFor(env, collection);
   if (!binding) return [];
   const res = await binding.fetch('http://content/');
@@ -97,7 +97,7 @@ export async function derivedRoots(env: IContentEnv): Promise<unknown> {
   return file;
 }
 
-async function readEntityJson<T>(env: IContentEnv, collection: ContentKind, rel: string): Promise<T | null> {
+async function readEntityJson<T>(env: IContentEnv, collection: TContentKind, rel: string): Promise<T | null> {
   if (env.managedRead) {
     const key = `${collection}/${rel}`;
     const res = await env.managedRead(new Request(`http://content/${key}`), key);
@@ -136,7 +136,7 @@ async function readManifestIcon(env: IContentEnv): Promise<ISiteManifestIcon | n
   return null;
 }
 
-async function readLiveDoc(env: IContentEnv, collection: ContentKind, name: string): Promise<{ readonly rev: number; readonly doc: Record<string, unknown> } | null> {
+async function readLiveDoc(env: IContentEnv, collection: TContentKind, name: string): Promise<{ readonly rev: number; readonly doc: Record<string, unknown> } | null> {
   const metaFile = collection === 'pages' ? 'page.json' : 'prefab.json';
   const meta = await readEntityJson<IContentMeta>(env, collection, `${name}/${metaFile}`);
   if (!meta || typeof meta.live !== 'number') return null;

@@ -105,27 +105,6 @@ export class UnitLoaders {
   }
 }
 
-/** @deprecated Use UnitLoaders.fromDistribution(...) instead. */
-export function prefabLoader(
-  publicBase: string | ((namespace: string) => string),
-  fetchImpl: typeof fetch = fetch,
-): (unit: IUnitRef) => Promise<IUnitSource | null> {
-  return UnitLoaders.fromDistribution(publicBase, fetchImpl);
-}
-
-/** @deprecated Use UnitLoaders.fromContent(...) instead. */
-export function contentPrefabLoader(get: (key: string) => Promise<Response>): (name: string) => Promise<IUnitSource | null> {
-  return UnitLoaders.fromContent(get);
-}
-
-/** @deprecated Use UnitLoaders.fromManifest(...) instead. */
-export function manifestPrefabLoader(
-  manifest: ISiteManifest,
-  get: (key: string) => Promise<Response>,
-): (name: string) => Promise<IUnitSource | null> {
-  return UnitLoaders.fromManifest(manifest, get);
-}
-
 /** the project's own namespace, as its content config names it (`config.json`: `namespace`) — or null */
 export function projectNamespaceOf(config: unknown): string | null {
   const ns = (config as { namespace?: unknown } | null)?.namespace;

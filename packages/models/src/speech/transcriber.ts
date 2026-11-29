@@ -6,11 +6,10 @@ import {
   DEFAULT_OPENAI_BASE_URL,
   ProviderHttp,
   WorkersAiRestClient,
-  aiOverRest,
 } from '../transport/providerHttp';
 import type { IAiBinding, ICloudflareAiRest, TSettingReader } from '../transport/providerHttp';
 
-export { aiOverRest, WorkersAiRestClient };
+export { WorkersAiRestClient };
 export type { IAiBinding, ICloudflareAiRest };
 
 /** Maximum dictation recording size (8 MiB, roughly half an hour of browser speech codec). */
@@ -209,25 +208,4 @@ export class AudioTranscriber {
 
     return null;
   }
-}
-
-/** @deprecated Use `AudioTranscriber.cloudflareWhisper` instead. */
-export function cloudflareWhisperTranscriber(
-  rest: ICloudflareAiRest,
-  model = DEFAULT_TRANSCRIPTION_MODEL,
-): ITranscriber {
-  return AudioTranscriber.cloudflareWhisper(rest, model);
-}
-
-/** @deprecated Use `AudioTranscriber.openAi` instead. */
-export function openAiTranscriber(options: IOpenAiTranscriberOptions = {}): ITranscriber {
-  return AudioTranscriber.openAi(options);
-}
-
-/** @deprecated Use `AudioTranscriber.fromSettings` instead. */
-export async function transcriberOfSettings(
-  setting: TSettingReader,
-  fetchImpl?: typeof fetch,
-): Promise<ITranscriber | null> {
-  return AudioTranscriber.fromSettings(setting, fetchImpl);
 }

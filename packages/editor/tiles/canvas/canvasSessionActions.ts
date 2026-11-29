@@ -7,7 +7,7 @@ import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import { EServerActionStart } from '@mosetta/server-action/client';
 import { editingSessionHubOf } from '@mosetta/content';
-import type { ContentKind, EditingSession, IEditingState, IPageDoc } from '@mosetta/content';
+import type { TContentKind, EditingSession, IEditingState, IPageDoc } from '@mosetta/content';
 import { createPageDraftToken, listPagesToken, loadPageDraftToken, publishPageToken } from '../content/contentCommon';
 import { upgradeKey } from '../content/updatesModal';
 import { upgradeChanges, upgradeGroups, useUpgrades, withLatestTools } from '../content/blockUpgrades';
@@ -43,7 +43,7 @@ export interface ICanvasUpgradesControls {
 function reopenPublishedSessions(options: {
   readonly hub: ReturnType<typeof editingSessionHubOf>;
   readonly session: EditingSession;
-  readonly asked: { readonly name: string; readonly draftId: string; readonly kind: ContentKind };
+  readonly asked: { readonly name: string; readonly draftId: string; readonly kind: TContentKind };
   readonly live: number;
 }): void {
   const { hub, session, asked, live } = options;
@@ -81,8 +81,8 @@ export function useCanvasPublishAndDrafts(session: EditingSession, state: IEditi
   const createDraft = useServerAction({ token: createPageDraftToken, start: EServerActionStart.START_MANUAL });
   const readCreatedDraft = useServerAction({ token: loadPageDraftToken, start: EServerActionStart.START_MANUAL });
 
-  const publishingRef = useRef<{ name: string; draftId: string; kind: ContentKind } | null>(null);
-  const creatingRef = useRef<{ name: string; kind: ContentKind; draftId?: string; openPage: typeof session.openPage } | null>(null);
+  const publishingRef = useRef<{ name: string; draftId: string; kind: TContentKind } | null>(null);
+  const creatingRef = useRef<{ name: string; kind: TContentKind; draftId?: string; openPage: typeof session.openPage } | null>(null);
   const [publishAsk, setPublishAsk] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
 

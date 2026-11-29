@@ -23,13 +23,12 @@ import {
   CODE_INSTRUCTIONS,
   MCP_PATH,
   MEMORY_INSTRUCTIONS,
+  McpCodeToolset,
+  McpContentToolset,
+  McpMemoryToolset,
+  McpProtocolServer,
+  McpSiteCaller,
   SERVER_INSTRUCTIONS,
-  codeTools,
-  contentTools,
-  latestEditorContent,
-  memoryTools,
-  serveMcp,
-  siteCaller,
 } from '@mosetta/mcp';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import { VPS_CLIENT_IP_HEADER, caddyClientIp } from './clientIp';
@@ -146,7 +145,7 @@ export class VpsApiGateway {
         db.registryRpc ? () => db.registryRpc! : null,
       ),
       createIdentity: (req, domain) => new IdentityApiAccess(req, identityConsumerEnv, { projectsDomain: domain }),
-      readyOf: () => createApiReady(this.apiConfigOf(), this.apiCodeIoConfigOf, latestEditorContent),
+      readyOf: () => createApiReady(this.apiConfigOf(), this.apiCodeIoConfigOf, McpSiteCaller.latestEditorContent),
       mcpPath: MCP_PATH,
       serveMcp: (...args: TServeMcpArgs) => this.handleMcp(args),
     });
@@ -159,7 +158,7 @@ export class VpsApiGateway {
       return Promise.resolve(new Response('mosetta API: sites reach is not configured', { status: 503 }));
     }
     const { scheme } = this.opts.config;
-    return serveMcp(req, {
+    return new McpProtocolServer({
       name: 'mosetta',
       version: '0.1.0',
       instructions: `${SERVER_INSTRUCTIONS}\n\n${CODE_INSTRUCTIONS}\n\n${MEMORY_INSTRUCTIONS}`,
@@ -177,11 +176,11 @@ export class VpsApiGateway {
           reachOpts,
         );
         return [
-          ...contentTools(site, caller, {}),
-          ...codeTools(codeReach, caller),
-          ...memoryTools(siteCaller(site, caller, {}), site.contentModule),
+          ...McpContentToolset.forReach(site, caller, {}).tools(),
+          ...new McpCodeToolset(codeReach, caller).tools(),
+          ...new McpMemoryToolset(new McpSiteCaller(site, caller, {}).asCallback(), site.contentModule).tools(),
         ];
       },
-    });
+    }).serve(req);
   }
 }

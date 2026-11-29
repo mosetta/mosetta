@@ -1,5 +1,5 @@
 import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
-import type { ContentKind, IContentMutationTarget } from '@mosetta/content';
+import type { TContentKind, IContentMutationTarget } from '@mosetta/content';
 import { SITE_ICON_COMMAND_PATH, siteIconAskOf } from '@mosetta/content/siteIconMutations';
 import {
   BLOCK_GIVEN_HEADER,
@@ -291,7 +291,7 @@ export async function handleDevSiteIcon(
 }
 
 export function devPreviewTarget(
-  ...[env, principal, kind, name]: [env: IDevContentEnv, principal: IDevContentPrincipal, kind: ContentKind, name: string]
+  ...[env, principal, kind, name]: [env: IDevContentEnv, principal: IDevContentPrincipal, kind: TContentKind, name: string]
 ): Promise<IContentMutationTarget | null> {
   return devProjectOf(env).previewTarget(principal, kind, name);
 }

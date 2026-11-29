@@ -245,37 +245,3 @@ export class TelemetrySanitizer {
     };
   }
 }
-
-/** @deprecated Use TelemetrySanitizer.redactText(...) instead. */
-export function redactText(value: unknown, maxLength = TELEMETRY_MAX_MESSAGE): string {
-  return TelemetrySanitizer.redactText(value, maxLength);
-}
-
-/** @deprecated Use TelemetrySanitizer.isValidAttrKey(...) instead. */
-export function isValidAttrKey(key: string): boolean {
-  return TelemetrySanitizer.isValidAttrKey(key);
-}
-
-/** @deprecated Use TelemetrySanitizer.sanitizeAttrs(...) instead. */
-export function sanitizeAttrs(input: Record<string, unknown> | undefined | null): TTelemetryAttrs {
-  return TelemetrySanitizer.sanitizeAttrs(input);
-}
-
-/** @deprecated Use TelemetrySanitizer.extractErrorInfo(...) instead. */
-export function extractErrorInfo(error: unknown): IExtractedErrorInfo {
-  return TelemetrySanitizer.extractErrorInfo(error);
-}
-
-/** @deprecated Use TelemetrySanitizer.errorFingerprint(...) instead. */
-export function errorFingerprint(parts: IErrorFingerprintParts): string {
-  return TelemetrySanitizer.errorFingerprint(parts);
-}
-
-/** @deprecated Use TelemetrySanitizer.normalizeEvent(...) instead. */
-export function normalizeEvent(
-  input: ITelemetryEventInput,
-  context: ITelemetryContext = {},
-  nowMs: number = Date.now(),
-): ITelemetryEvent | null {
-  return TelemetrySanitizer.normalizeEvent(input, context, nowMs);
-}

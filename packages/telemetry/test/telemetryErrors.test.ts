@@ -8,7 +8,7 @@ import {
   TelemetryStorageError,
 } from '../src/errors';
 import { INGEST_SECRET_HEADER, TelemetryIngestController } from '../src/ingest';
-import { TelemetryNodeIngestServer, bootIngestFromEnv } from '../src/ingestNode';
+import { TelemetryNodeIngestServer } from '../src/ingestNode';
 import { MemoryTelemetryStore } from '../src/memory';
 import { HttpTelemetryReader } from '../src/remoteSink';
 import { TelemetrySchemaValidator } from '../src/schema';
@@ -59,13 +59,12 @@ describe('@mosetta/telemetry error hierarchy', () => {
 
     let envCaught: unknown;
     try {
-      await bootIngestFromEnv({});
+      await TelemetryNodeIngestServer.bootFromEnv({});
     } catch (err) {
       envCaught = err;
     }
     expect(envCaught).toBeInstanceOf(TelemetryIngestError);
     expect(AppError.isAppError(envCaught, 'MISSING_SECRET')).toBe(true);
-    await expect(TelemetryNodeIngestServer.bootFromEnv({})).rejects.toBeInstanceOf(TelemetryIngestError);
   });
 });
 

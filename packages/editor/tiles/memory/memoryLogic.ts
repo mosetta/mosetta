@@ -2,16 +2,9 @@
 // conversations, linked resources, and journal).
 import type { IMigration } from '@mosetta/server-action/server';
 import type {
-  IConversationHead,
-  IConversationState,
   IJournalEntry,
-  IKeptConversation,
-  INotes,
   IPersonRef,
   IResource,
-  IWaitingTask,
-  TKept,
-  TNotesWrite,
   TResourceLink,
   TResourcesChange,
 } from './memoryCommon';
@@ -26,7 +19,7 @@ import {
   NOTES_MAX,
   TASK_KEY,
 } from './memoryDocuments';
-import type { IKeepConversationOptions, IMemoryDocuments, INotesEdit, IWriteNotesOptions } from './memoryDocuments';
+import type { IMemoryDocuments } from './memoryDocuments';
 import { MemoryResources } from './memoryResourceSeed';
 import type { IResourceRow, IResourceSeed } from './memoryResourceSeed';
 
@@ -42,73 +35,12 @@ export {
   NOTES_MAX,
   TASK_KEY,
 };
-export type { IKeepConversationOptions, IMemoryDocuments, INotesEdit, IWriteNotesOptions };
+export type { IMemoryDocuments };
 
 /** What site memory needs of the site's database — the D1-shaped client's words. */
 export interface IMemoryDatabase {
   prepare(sql: string): { bind(...values: unknown[]): { all<T>(): Promise<{ results: T[] }>; run(): Promise<unknown> } };
   migrate(steps: readonly IMigration[]): Promise<unknown>;
-}
-
-/** @deprecated Use MemoryNotes.read(...) instead. */
-export function readNotes(documents: IMemoryDocuments): Promise<INotes> {
-  return MemoryNotes.read(documents);
-}
-
-/** @deprecated Use MemoryNotes.write(...) instead. */
-export function writeNotes(
-  ...[documents, text, by, rev, now = new Date()]: [documents: IMemoryDocuments, text: string, by: string, rev: number, now?: Date]
-): Promise<TNotesWrite> {
-  return MemoryNotes.write({ documents, text, by, rev, now });
-}
-
-/** @deprecated Use MemoryTasks.take(...) instead. */
-export function takeTask(documents: IMemoryDocuments, person: IPersonRef): Promise<IWaitingTask | null> {
-  return MemoryTasks.take(documents, person);
-}
-
-/** @deprecated Use MemoryNotes.edit(...) instead. */
-export function editedNotes(held: INotes, asked: INotesEdit): { text: string } | { refused: string } {
-  return MemoryNotes.edit(held, asked);
-}
-
-/** @deprecated Use MemoryConversations.list(...) instead. */
-export function conversationsOf(documents: IMemoryDocuments, person: IPersonRef): Promise<IConversationHead[]> {
-  return MemoryConversations.list(documents, person);
-}
-
-/** @deprecated Use MemoryConversations.read(...) instead. */
-export function conversationOf(documents: IMemoryDocuments, person: IPersonRef, id: string): Promise<IKeptConversation | null> {
-  return MemoryConversations.read(documents, person, id);
-}
-
-/** @deprecated Use MemoryConversations.keep(...) instead. */
-export function keepConversation(
-  ...[documents, person, id, title, state, now = new Date()]: [
-    documents: IMemoryDocuments,
-    person: IPersonRef,
-    id: string,
-    title: string,
-    state: IConversationState,
-    now?: Date,
-  ]
-): Promise<TKept> {
-  return MemoryConversations.keep({ documents, person, id, title, state, now });
-}
-
-/** @deprecated Use MemoryConversations.remove(...) instead. */
-export function removeConversation(documents: IMemoryDocuments, person: IPersonRef, id: string): Promise<IConversationHead[]> {
-  return MemoryConversations.remove(documents, person, id);
-}
-
-/** @deprecated Use MemoryResources.idOf(...) instead. */
-export function resourceIdOf(link: TResourceLink): string {
-  return MemoryResources.idOf(link);
-}
-
-/** @deprecated Use MemoryResources.webAddressOf(...) instead. */
-export function webAddressOf(input: unknown): string | null {
-  return MemoryResources.webAddressOf(input);
 }
 
 export const MEMORY_MIGRATIONS: readonly IMigration[] = [{

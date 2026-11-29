@@ -136,7 +136,7 @@ export type {
   TTenancyAppErrorType,
   TTenancyErrorCode,
 } from './errors';
-export { ensureProjectPalette, SqlProjectPaletteEnsurer } from './projectIo/sqlEnsurePalette';
+export { SqlProjectPaletteEnsurer } from './projectIo/sqlEnsurePalette';
 export type { IEnsuredProjectPalette, IEnsureProjectPaletteInput } from './projectIo/sqlEnsurePalette';
 
 export { RESOURCE_SQL_NOW as PROJECT_IO_SQL_NOW } from './resources/reserveSql';

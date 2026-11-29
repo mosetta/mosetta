@@ -736,9 +736,7 @@ describe('NodeWorkerLoader (worker_threads CF ∩ VPS intersection)', () => {
     );
     const nonExistentIsolatesDir = path.join(tmpRoot, `mosetta-no-disk-${crypto.randomUUID()}`);
 
-    const loader = trackLoader(new NodeWorkerLoader({
-      isolatesDir: nonExistentIsolatesDir,
-    }));
+    const loader = trackLoader(new NodeWorkerLoader());
 
     const multiCode: IWorkerCode = {
       mainModule: 'entry/index.js',

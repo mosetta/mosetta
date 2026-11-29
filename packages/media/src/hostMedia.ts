@@ -28,15 +28,6 @@ export interface IHostMediaBridgeOptions {
   readonly source?: IRootSourceAdmission;
 }
 
-export type THostMediaThroughArgs = [
-  projectId: string,
-  origin: string,
-  identity: IHostMediaIdentity | null,
-  binding: IMediaAuthorityBinding,
-  previewSecret: string | null,
-  source?: IRootSourceAdmission,
-];
-
 /** Private metadata probe; the public host never routes this operation into Root. */
 export const HOST_MEDIA_AVAILABILITY_PATH = '/__mosetta__/media/availability';
 
@@ -164,19 +155,4 @@ export class HostMediaBridge {
       return false;
     }
   }
-}
-
-/** @deprecated Use `new HostMediaBridge(options).handler()` instead. */
-export function hostMediaThrough(...args: THostMediaThroughArgs): (request: Request) => Promise<Response> {
-  const [projectId, origin, identity, binding, previewSecret, source] = args;
-  return new HostMediaBridge({ projectId, origin, identity, binding, previewSecret, source }).handler();
-}
-
-/** @deprecated Use `HostMediaBridge.available(...)` instead. */
-export function hostMediaAvailable(
-  projectId: string,
-  origin: string,
-  binding: IMediaAuthorityBinding,
-): Promise<boolean> {
-  return HostMediaBridge.available(projectId, origin, binding);
 }

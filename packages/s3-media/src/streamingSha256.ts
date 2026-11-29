@@ -245,26 +245,3 @@ export class Sha256StreamHasher {
     }
   }
 }
-
-/** @deprecated Use `Sha256StreamHasher.bytesToHex(...)` instead. */
-export function bytesToHex(bytes: Uint8Array): string {
-  return Sha256StreamHasher.bytesToHex(bytes);
-}
-
-/** @deprecated Use `Sha256StreamHasher.create()` instead. */
-export function createIncrementalSha256(): IIncrementalSha256 {
-  return Sha256StreamHasher.create();
-}
-
-/** @deprecated Use `Sha256StreamHasher.hashHex(...)` instead. */
-export function sha256Hex(input: string | Uint8Array): string {
-  return Sha256StreamHasher.hashHex(input);
-}
-
-/** @deprecated Use `Sha256StreamHasher.hashStream(...)` instead. */
-export function streamedSha256(
-  stream: ReadableStream<Uint8Array>,
-  maxBytes: number,
-): Promise<IStreamedSha256Result> {
-  return Sha256StreamHasher.hashStream(stream, maxBytes);
-}

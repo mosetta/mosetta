@@ -1,11 +1,11 @@
 import { parseRoots } from '@mosetta/content';
 import type {
-  ContentKind,
+  TContentKind,
   IContentMeta,
   IRootsEntry,
   ISiteManifestConfig,
-  PrefabType,
-  RevisionStatus,
+  TPrefabType,
+  TRevisionStatus,
 } from '@mosetta/content';
 import { SqlResourceOwnership } from '../sqlOwnership';
 import type { IResourceOwnershipRow } from '../sqlOwnership';
@@ -24,12 +24,12 @@ export interface IHeadRow {
 }
 
 export interface IEntityJoinedRow extends IResourceOwnershipRow {
-  entity_kind: ContentKind;
+  entity_kind: TContentKind;
   entity_name: string;
   live_rev: number | null;
   next_rev: number;
   locked: number;
-  entity_type: PrefabType | null;
+  entity_type: TPrefabType | null;
   entity_endpoint: 'handler' | 'action' | null;
   names_json: string | null;
   deleted: number;
@@ -38,7 +38,7 @@ export interface IEntityJoinedRow extends IResourceOwnershipRow {
 export interface IVersionRow {
   resource_id: string;
   rev: number;
-  status: RevisionStatus;
+  status: TRevisionStatus;
   blob_key: string;
   blob_sha256: string;
   pattern: string | null;
@@ -60,10 +60,10 @@ export interface IDraftRow {
 }
 
 export interface ILiveManifestRow {
-  kind: ContentKind;
+  kind: TContentKind;
   name: string;
   live_rev: number;
-  type: PrefabType | null;
+  type: TPrefabType | null;
   endpoint: 'handler' | 'action' | null;
   blob_key: string;
   pattern: string | null;
@@ -171,7 +171,7 @@ export class ContentManifestMappers {
     const ownership = SqlResourceOwnership.of(row);
     const names = ContentManifestMappers.parseNamesJson(row.names_json);
     const locked = row.locked === 1;
-    const versionMap: Record<string, RevisionStatus> = {};
+    const versionMap: Record<string, TRevisionStatus> = {};
     for (const version of versions) versionMap[String(version.rev)] = version.status;
     const meta: IContentMeta = {
       scopeId: ownership.scopeId ?? '',

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Errors } from '@mosetta/core';
-import { ScaffoldConflictError, scaffoldTile, validateBrandName, validateTileName, writeScaffoldFiles } from '@mosetta/scaffold';
+import { ScaffoldConflictError, ScaffoldNames, ScaffoldWriter, TileScaffold } from '@mosetta/scaffold';
 import { DEV_CONTENT_PROFILE, DEV_TILES_PATH, devContentContext } from './devContent';
 import { isLoopback } from './devServerTypes';
 import type { IDevEnv } from './devServerTypes';
@@ -81,7 +81,7 @@ function readProjectBrand(appRoot: string): string {
   try {
     const raw = fs.readFileSync(path.join(appRoot, 'mosetta.json'), 'utf8');
     const parsed = JSON.parse(raw) as { brand?: unknown } | null;
-    if (typeof parsed?.brand === 'string' && validateBrandName(parsed.brand).ok) {
+    if (typeof parsed?.brand === 'string' && ScaffoldNames.validateBrandName(parsed.brand).ok) {
       return parsed.brand;
     }
   } catch {
@@ -123,7 +123,7 @@ async function parseTileRequestBody(
     return { ok: false, response: noStoreJson(400, { error: { code: 'INVALID_INPUT', message: 'Request body must be a JSON object.' } }) };
   }
   const body = parsed as Record<string, unknown>;
-  const nameCheck = validateTileName(typeof body.name === 'string' ? body.name : '');
+  const nameCheck = ScaffoldNames.validateTileName(typeof body.name === 'string' ? body.name : '');
   if (!nameCheck.ok) {
     return { ok: false, response: noStoreJson(400, { error: { code: 'INVALID_INPUT', message: nameCheck.error } }) };
   }
@@ -175,14 +175,14 @@ export async function handleDevTiles(
 
   let files: Map<string, string>;
   try {
-    files = scaffoldTile({ ...parsed.data, brand: readProjectBrand(env.DEV_APP_ROOT) });
+    files = new TileScaffold().generate({ ...parsed.data, brand: readProjectBrand(env.DEV_APP_ROOT) });
   } catch (error) {
     const cause = Errors.toError(error);
     return noStoreJson(400, { error: { code: 'INVALID_INPUT', message: cause.message || 'Invalid tile options.' } });
   }
 
   try {
-    const result = writeScaffoldFiles(env.DEV_APP_ROOT, files, { overwrite: false });
+    const result = new ScaffoldWriter().write(env.DEV_APP_ROOT, files, { overwrite: false });
     return noStoreJson(201, { ok: true, name: parsed.data.name, files: result.created, absolutePaths: result.absolutePaths });
   } catch (error) {
     if (error instanceof ScaffoldConflictError) {

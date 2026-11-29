@@ -18,8 +18,3 @@ export class PreviewStandInTree {
     })) as unknown as IBlueprint;
   }
 }
-
-/** @deprecated Use PreviewStandInTree.withStandIns(...) instead. */
-export function withStandIns(page: IBlueprint, disconnected: readonly string[], agentReference: string): IBlueprint {
-  return PreviewStandInTree.withStandIns(page, disconnected, agentReference);
-}

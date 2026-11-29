@@ -2,7 +2,7 @@
 // else. What is pinned: nesting, escapes, unclosed marks staying literal, unsafe links demoted to
 // text, and the plain-text projection a translator or a search index reads.
 import { describe, expect, it } from 'vitest';
-import { InlineMarkup, isSafeHref, parseInline, plainTextOf } from '../src/inline';
+import { InlineMarkup } from '../src/inline';
 
 const text = (t: string) => ({ kind: 'text', text: t });
 
@@ -43,13 +43,12 @@ describe('InlineMarkup.parse', () => {
   it('a link with an empty label shows its address; the plain projection drops every mark', () => {
     expect(InlineMarkup.parse('[](https://a.b)')).toEqual([{ kind: 'link', href: 'https://a.b', children: [text('https://a.b')] }]);
     expect(InlineMarkup.plainText(InlineMarkup.parse('**a** *b* `c` [d](/e) f'))).toBe('a b c d f');
-    expect(plainTextOf(parseInline('**x**'))).toBe('x');
+    expect(InlineMarkup.plainText(InlineMarkup.parse('**x**'))).toBe('x');
   });
 
   it('only web, mail, same-site and anchor targets are safe — script is not', () => {
     for (const ok of ['https://a.b', 'http://a.b/c?d', 'mailto:x@y.z', '/path', '#top', './rel', '../up']) {
       expect(InlineMarkup.isSafeHref(ok), ok).toBe(true);
-      expect(isSafeHref(ok), ok).toBe(true);
     }
     for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:x', 'data:text/html,x', 'vbscript:x', 'ftp://x']) {
       expect(InlineMarkup.isSafeHref(bad), bad).toBe(false);

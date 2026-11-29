@@ -1,11 +1,11 @@
 import type {
-  ContentKind,
+  TContentKind,
   IContentMeta,
   IRootsEntry,
   ISiteManifestConfig,
   ISiteManifestIcon,
-  PrefabType,
-  RevisionStatus,
+  TPrefabType,
+  TRevisionStatus,
 } from '@mosetta/content';
 import type { IResourceOwnership } from '../model';
 
@@ -28,7 +28,7 @@ export interface IContentHeadRecord {
 
 export interface IContentVersionRecord {
   readonly rev: number;
-  readonly status: RevisionStatus;
+  readonly status: TRevisionStatus;
   readonly blobKey: string;
   readonly blobSha256: string;
   readonly pattern: string | null;
@@ -50,12 +50,12 @@ export interface IContentDraftRecord {
 
 export interface IContentEntityRecord {
   readonly ownership: IResourceOwnership;
-  readonly kind: ContentKind;
+  readonly kind: TContentKind;
   readonly name: string;
   readonly liveRev: number | null;
   readonly nextRev: number;
   readonly locked: boolean;
-  readonly type: PrefabType | null;
+  readonly type: TPrefabType | null;
   readonly endpoint: 'handler' | 'action' | null;
   readonly names: Readonly<Record<string, string>> | null;
   readonly deleted: boolean;
@@ -66,7 +66,7 @@ export interface IContentEntityRecord {
 
 export interface IContentSeedVersion {
   readonly rev: number;
-  readonly status: RevisionStatus;
+  readonly status: TRevisionStatus;
   readonly blobKey: string;
   readonly blobSha256: string;
   readonly pattern?: string | null;
@@ -90,12 +90,12 @@ export interface IContentSeedEntity {
   readonly resourceId: string;
   readonly incarnation: string;
   readonly scopeId: string;
-  readonly kind: ContentKind;
+  readonly kind: TContentKind;
   readonly name: string;
   readonly liveRev?: number | null;
   readonly nextRev?: number;
   readonly locked?: boolean;
-  readonly type?: PrefabType | null;
+  readonly type?: TPrefabType | null;
   readonly endpoint?: 'handler' | 'action' | null;
   readonly names?: Readonly<Record<string, string>> | null;
   readonly versions?: readonly IContentSeedVersion[];

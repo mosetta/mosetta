@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { distributionDescriptor, mergePermissionDefinitions, permissionDefinitionsOf } from '../../build/src/build.mjs';
 import { PermissionCatalogue } from '../../content/src/permissionCatalogue';
-import { describeServices, DiServerAction, DiServerEndpoint, ServerAction, ServerEndpoint } from '../../server-action/src/server/server';
+import { DiServerAction, DiServerEndpoint, ServerAction, ServerEndpoint, ServiceDescriber } from '../../server-action/src/server/server';
 import { ServerActionToken } from '../../server-action/src/core/core';
 
 const declaration = { name: 'reviews.approve', title: 'Approve', about: 'Approve a reviewed document', target: 'resource' };
@@ -80,7 +80,7 @@ describe('palette permission declarations', () => {
       }
     }
 
-    const described = describeServices([ApproveAction, PublishAction, FeedEndpoint]);
+    const described = ServiceDescriber.describe([ApproveAction, PublishAction, FeedEndpoint]);
     expect(described.permissions).toEqual([declaration, publishPermission]);
 
     const merged = mergePermissionDefinitions('reviews', [declaration], [...(described.permissions ?? [])]);

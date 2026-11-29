@@ -64,13 +64,3 @@ export class PreviewLandingTree {
     return null;
   }
 }
-
-/** @deprecated Use PreviewLandingTree.withoutLanding(...) instead. */
-export function withoutLanding<TNode extends { children?: readonly IBlueprintNode[] }>(node: TNode): TNode {
-  return PreviewLandingTree.withoutLanding(node);
-}
-
-/** @deprecated Use PreviewLandingTree.withLanding(...) instead. */
-export function withLanding(page: IBlueprint, at: ILandingPlace | null, agentReference: string): IBlueprint {
-  return PreviewLandingTree.withLanding(page, at, agentReference);
-}

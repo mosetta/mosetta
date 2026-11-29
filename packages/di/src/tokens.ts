@@ -49,6 +49,3 @@ export class MultiDiToken<T> {
 }
 
 export type TAnyDiToken<T = unknown> = SingleDiToken<T> | MultiDiToken<T>;
-
-/** @deprecated Use TAnyDiToken instead. */
-export type { TAnyDiToken as AnyDiToken };

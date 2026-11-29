@@ -1,4 +1,4 @@
-import { EMPTY_SHA256_HEX, S3Client, signS3Request } from '@mosetta/s3-media';
+import { EMPTY_SHA256_HEX, S3Client, S3SigV4Signer } from '@mosetta/s3-media';
 import type { IDevIdp } from './devIdp';
 import type { IVpsResolvedConfig } from './vpsEnvConfig';
 
@@ -171,7 +171,7 @@ export class VpsInternalLoopback {
 
     if (this.internalS3Client && this.cfg.s3Credentials) {
       const s3Url = this.internalS3Client.objectUrl(bucket, key, 'internal');
-      const signed = await signS3Request({
+      const signed = await S3SigV4Signer.signRequest({
         method,
         url: s3Url,
         credentials: this.cfg.s3Credentials,

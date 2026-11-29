@@ -138,25 +138,3 @@ export class SitePeopleModel {
     return { name: raw.name, title: raw.title, about: raw.about, target: raw.target };
   }
 }
-
-/** @deprecated Use SitePeopleModel.parse(...) instead. */
-export function sitePeopleOf(value: unknown): ISitePeople | null {
-  return SitePeopleModel.parse(value);
-}
-
-/** @deprecated Use SitePeopleModel.heldRoleLabel(...) instead. */
-export function heldRoleLabel(held: IHeldRole, roles: readonly ISiteRole[]): string {
-  return SitePeopleModel.heldRoleLabel(held, roles);
-}
-
-/** @deprecated Use SitePeopleModel.roleSummary(...) instead. */
-export function roleSummary(
-  ...[role, scopes, roles, permissions]: [
-    role: ISiteRole,
-    scopes: readonly IScopeShown[],
-    roles: readonly ISiteRole[],
-    permissions: readonly IPermissionShown[],
-  ]
-): string {
-  return SitePeopleModel.roleSummary({ role, scopes, roles, permissions });
-}

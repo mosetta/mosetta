@@ -12,8 +12,6 @@ export {
   SqliteHttpError,
   SqliteMigrationError,
   SqliteValidationError,
-  decodeHranaValue,
-  encodeHranaValue,
 } from './hrana';
 export type {
   IHranaBatchResult,
@@ -40,8 +38,6 @@ export type {
 export {
   SqlMigrationRunner,
   SqlScriptSplitter,
-  applySqlMigrations,
-  splitSqlStatements,
 } from './migrations';
 export type { IApplyMigrationsOptions } from './migrations';
 export { EMPTY_DATABASE_QUERY } from './types';

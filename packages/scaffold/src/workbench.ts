@@ -95,25 +95,3 @@ export class WorkbenchScaffold {
     return files;
   }
 }
-
-const defaultWorkbenchScaffold = new WorkbenchScaffold();
-
-/** @deprecated Use `new WorkbenchScaffold().buildPageDocument(...)` instead. */
-export function workbenchPageDocument(editorVersion: string): Record<string, unknown> {
-  return defaultWorkbenchScaffold.buildPageDocument(editorVersion);
-}
-
-/** @deprecated Use `new WorkbenchScaffold().buildPageMeta(...)` instead. */
-export function workbenchPageMeta(locked = true): Record<string, unknown> {
-  return defaultWorkbenchScaffold.buildPageMeta(locked);
-}
-
-/** @deprecated Use `new WorkbenchScaffold().generate(...)` instead. */
-export function scaffoldWorkbench(options?: IScaffoldWorkbenchOptions): Map<string, string> {
-  return defaultWorkbenchScaffold.generate(options);
-}
-
-/** @deprecated Use `WorkbenchScaffold.editorVersionFromCatalog(...)` instead. */
-export function editorVersionFromCatalog(entries: readonly { readonly id?: string }[]): string | null {
-  return WorkbenchScaffold.editorVersionFromCatalog(entries);
-}

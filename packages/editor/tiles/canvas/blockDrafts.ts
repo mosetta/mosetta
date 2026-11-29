@@ -33,18 +33,3 @@ export class BlockDraftRules {
     return previewOverrideKey(draft === null ? rules : [...rules, { namespace: block.namespace, tile: block.name, draft }]) || null;
   }
 }
-
-/** @deprecated Use BlockDraftRules.draftsOfBlock(...) instead. */
-export function draftsOfBlock(palettes: readonly IPaletteDrafts[], reference: string): readonly IPaletteDraft[] {
-  return BlockDraftRules.draftsOfBlock(palettes, reference);
-}
-
-/** @deprecated Use BlockDraftRules.draftOfBlock(...) instead. */
-export function draftOfBlock(overrides: string | undefined, reference: string): string | null {
-  return BlockDraftRules.draftOfBlock(overrides, reference);
-}
-
-/** @deprecated Use BlockDraftRules.withBlockDraft(...) instead. */
-export function withBlockDraft(overrides: string | undefined, reference: string, draft: string | null): string | null {
-  return BlockDraftRules.withBlockDraft(overrides, reference, draft);
-}

@@ -4,8 +4,6 @@ import {
   DockArrangementCodec,
   IArrangement,
   TArrangedNode,
-  parseArrangement,
-  serializeArrangement,
 } from '../src/dockArrangement';
 
 function tabIdsOf(node: TArrangedNode): string[] {
@@ -40,7 +38,6 @@ describe('dock arrangement wire format', () => {
   it('serializes the workbench shape compactly — and the string is the documented grammar', () => {
     expect(DockArrangementCodec.serialize(WORKBENCH))
       .toBe('20:(60:tree,palette),56:1*0~2*0!,settings;_ns_x_t_component_n_canvas_v_0_0_1');
-    expect(serializeArrangement(WORKBENCH)).toBe(DockArrangementCodec.serialize(WORKBENCH));
   });
 
   it('round-trips: parse(serialize(x)) keeps structure, ids, references and the active mark', () => {
@@ -58,7 +55,6 @@ describe('dock arrangement wire format', () => {
     expect(center.tabs[1].active).toBe(true);
     expect(right.kind).toBe('group');
     expect(DockArrangementCodec.serialize(back)).toBe(wire);
-    expect(parseArrangement(wire)).toEqual(back);
   });
 
   it('the reference dictionary dedupes: two canvases, ONE dictionary entry', () => {

@@ -270,30 +270,3 @@ export class McpSiteCaller {
     return { doc: page.doc, about: { name, target, rev: page.rev, live: page.meta.live === page.rev } };
   }
 }
-
-/** @deprecated Use `McpSiteCaller.meantArgs` instead. */
-export function meantArgs(args: TToolArgs): TToolArgs {
-  return McpSiteCaller.meantArgs(args);
-}
-
-/** @deprecated Use `new McpSiteCaller(reach, caller, credentials)` instead. */
-export function siteCaller(
-  reach: ISiteReach,
-  caller: IPerson,
-  credentials: Readonly<Record<string, string>>,
-): TSiteCall {
-  return new McpSiteCaller(reach, caller, credentials).asCallback();
-}
-
-/** @deprecated Use `McpSiteCaller.editorContentModuleOf` instead. */
-export function editorContentModuleOf(catalog: unknown): string | null {
-  return McpSiteCaller.editorContentModuleOf(catalog);
-}
-
-/** @deprecated Use `McpSiteCaller.latestEditorContent` instead. */
-export function latestEditorContent(
-  codeBase: string,
-  fetchImpl?: (url: string) => Promise<Response>,
-): () => Promise<string | null> {
-  return McpSiteCaller.latestEditorContent(codeBase, fetchImpl);
-}

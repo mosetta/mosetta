@@ -1,4 +1,4 @@
-import { providerOf } from '@mosetta/models';
+import { ModelCatalog } from '@mosetta/models';
 import type { IModelKeys } from '@mosetta/models';
 import type { IScoutFacts } from '@mosetta/web-scout';
 
@@ -146,11 +146,11 @@ export function questionOf(said: unknown): TNextQuestion {
 export async function nextQuestion(model: IInterviewModel, input: IInterviewInput, fetchImpl?: typeof fetch): Promise<TNextQuestion> {
   if (input.asked >= ASKED_MAX) return { done: true };
   const answers = input.answers.slice(0, 12).map((a) => ({ question: clip(a.question, 200), answer: clip(a.answer, ANSWER_MAX) }));
-  const provider = providerOf(model.model);
+  const provider = ModelCatalog.providerOf(model.model);
   // the SDK starts up when a question is asked, not with the Worker
-  const { generateText, languageModelOf } = await import('@mosetta/models/client');
+  const { generateText, ModelClientFactory } = await import('@mosetta/models/client');
   const { text } = await generateText({
-    model: languageModelOf(model.keys, model.model, fetchImpl),
+    model: ModelClientFactory.create({ keys: model.keys, model: model.model, fetchImpl }),
     instructions: SYSTEM,
     messages: [{ role: 'user', content: `${personBrief(input)}What the scouting found:\n${factsBrief(input.facts)}\n\nThe answers so far (${input.asked} of your own questions asked):\n${JSON.stringify(answers)}` }],
     // a question is quick to think of; the thinking counts in the room too
@@ -206,10 +206,10 @@ export function wishReadOf(said: unknown): IWishRead {
 
 /** what a wish already says, read by the interview's model */
 export async function readWish(model: IInterviewModel, wish: string, fetchImpl?: typeof fetch): Promise<IWishRead> {
-  const provider = providerOf(model.model);
-  const { generateText, languageModelOf } = await import('@mosetta/models/client');
+  const provider = ModelCatalog.providerOf(model.model);
+  const { generateText, ModelClientFactory } = await import('@mosetta/models/client');
   const { text } = await generateText({
-    model: languageModelOf(model.keys, model.model, fetchImpl),
+    model: ModelClientFactory.create({ keys: model.keys, model: model.model, fetchImpl }),
     instructions: WISH_SYSTEM,
     messages: [{ role: 'user', content: clip(wish, 2000) }],
     maxOutputTokens: 2_000,

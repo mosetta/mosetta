@@ -2,7 +2,7 @@
 // container under a named token; the form reads it through the parent-container door
 // (PARENT_DI_TOKEN → SETTINGS_DRAFT_TOKEN). One store for the workbench's lifetime, reading
 // whatever is selected when asked: selecting another node hands the same store a new subject.
-import { EditingSession, editingSessionHubOf, findNodeDoc } from '@mosetta/content';
+import { EditingSession, editingSessionHubOf, PageTreeOps } from '@mosetta/content';
 import type { IBlueprintNodeDoc, IEditingState, IPageMeta, IPageMetaWords } from '@mosetta/content';
 import { DiContainer } from '@mosetta/di';
 import { EDITOR_VIEWS_TOKEN, SETTINGS_DRAFT_TOKEN } from '@mosetta/react';
@@ -70,7 +70,7 @@ export class SettingsDraftStore implements ISettingsDraftContract {
   private current(): ICurrentSelection {
     const now = this.session.snapshot();
     const id = now.selectedNodeId;
-    const own = now.doc && id ? findNodeDoc(now.doc, id) : null;
+    const own = now.doc && id ? PageTreeOps.findNode(now.doc, id) : null;
     const part = !own && now.doc && isPartId(id) ? prefabPartOf(now.doc, id, this.trees.treeOf) : null;
     if (part) return { now, node: part.node, doc: part.prefab.doc, part: true };
     return { now, node: own, doc: now.doc, part: false };

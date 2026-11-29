@@ -4,7 +4,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  conversationOf, conversationsOf, CONVERSATIONS_KEPT, editedNotes, keepConversation, NOTES_MAX, readNotes, removeConversation, RESOURCES_SEED_KEY, SiteMemory, takeTask, TASK_KEY, writeNotes,
+  CONVERSATIONS_KEPT, MemoryConversations, MemoryNotes, MemoryTasks, NOTES_MAX, RESOURCES_SEED_KEY, SiteMemory, TASK_KEY,
 } from '../../editor/tiles/memory/memoryLogic';
 import type { IMemoryDatabase, IMemoryDocuments } from '../../editor/tiles/memory/memoryLogic';
 import { RESOURCES_SEED_KEY as CABINET_SEED_KEY, TASK_KEY as CABINET_TASK_KEY } from '../../../apps/cabinet/tiles/start/moveInLogic';
@@ -55,13 +55,13 @@ beforeEach(() => SiteMemory.forgetSchema());
 describe('a site\'s notes, as the editor keeps them', () => {
   it('written over the revision read; a newer write wins and comes back; too long is refused', async () => {
     const { port, held } = documents();
-    expect(await readNotes(port)).toEqual({ text: '', rev: 0, at: null, by: null });
-    const first = await writeNotes(port, '  A shop of stickers.  \r\n', 'Octocat', 0, new Date('2026-11-10T10:00:00Z'));
+    expect(await MemoryNotes.read(port)).toEqual({ text: '', rev: 0, at: null, by: null });
+    const first = await MemoryNotes.write({ documents: port, text: '  A shop of stickers.  \r\n', by: 'Octocat', rev: 0, now: new Date('2026-11-10T10:00:00Z') });
     expect(first).toEqual({ ok: true, notes: { text: 'A shop of stickers.', rev: 1, at: '2026-11-10T10:00:00.000Z', by: 'Octocat' } });
     expect(held.get('notes.json'), 'the format the platform kept them in').toMatchObject({ text: 'A shop of stickers.', rev: 1 });
-    const stale = await writeNotes(port, 'mine', 'helper', 0);
+    const stale = await MemoryNotes.write({ documents: port, text: 'mine', by: 'helper', rev: 0 });
     expect(stale).toMatchObject({ ok: false, code: 'CONFLICT', notes: { rev: 1, by: 'Octocat' } });
-    expect(await writeNotes(port, 'x'.repeat(NOTES_MAX + 1), 'Octocat', 1)).toMatchObject({ ok: false, code: 'TOO_LONG' });
+    expect(await MemoryNotes.write({ documents: port, text: 'x'.repeat(NOTES_MAX + 1), by: 'Octocat', rev: 1 })).toMatchObject({ ok: false, code: 'TOO_LONG' });
   });
 });
 
@@ -69,18 +69,18 @@ describe('the notes as an assistant edits them', () => {
   const held = { text: 'A shop of stickers.\nTone: warm.', rev: 3, at: null, by: null };
 
   it('exact replacements, a line added, or the whole text by the revision read', () => {
-    expect(editedNotes(held, { edits: [{ old: 'warm', new: 'warm, short' }], append: 'Ships to the EU.' }))
+    expect(MemoryNotes.edit(held, { edits: [{ old: 'warm', new: 'warm, short' }], append: 'Ships to the EU.' }))
       .toEqual({ text: 'A shop of stickers.\nTone: warm, short.\nShips to the EU.' });
-    expect(editedNotes({ ...held, text: '' }, { append: 'First line.' })).toEqual({ text: 'First line.' });
-    expect(editedNotes(held, { text: 'All new.', rev: 3 })).toEqual({ text: 'All new.' });
+    expect(MemoryNotes.edit({ ...held, text: '' }, { append: 'First line.' })).toEqual({ text: 'First line.' });
+    expect(MemoryNotes.edit(held, { text: 'All new.', rev: 3 })).toEqual({ text: 'All new.' });
   });
 
   it('refuses what it cannot do exactly, in words the assistant acts on', () => {
-    expect(editedNotes(held, {})).toEqual({ refused: 'give edits, append or text' });
-    expect(editedNotes(held, { text: 'x', append: 'y' })).toMatchObject({ refused: expect.stringContaining('give it alone') });
-    expect(editedNotes(held, { text: 'x', rev: 2 })).toMatchObject({ refused: expect.stringContaining('changed since rev 2 (now 3)') });
-    expect(editedNotes(held, { edits: [{ old: 'blue', new: 'red' }] })).toMatchObject({ refused: expect.stringContaining('not in the notes') });
-    expect(editedNotes({ ...held, text: 'a a' }, { edits: [{ old: 'a', new: 'b' }] })).toMatchObject({ refused: expect.stringContaining('more than once') });
+    expect(MemoryNotes.edit(held, {})).toEqual({ refused: 'give edits, append or text' });
+    expect(MemoryNotes.edit(held, { text: 'x', append: 'y' })).toMatchObject({ refused: expect.stringContaining('give it alone') });
+    expect(MemoryNotes.edit(held, { text: 'x', rev: 2 })).toMatchObject({ refused: expect.stringContaining('changed since rev 2 (now 3)') });
+    expect(MemoryNotes.edit(held, { edits: [{ old: 'blue', new: 'red' }] })).toMatchObject({ refused: expect.stringContaining('not in the notes') });
+    expect(MemoryNotes.edit({ ...held, text: 'a a' }, { edits: [{ old: 'a', new: 'b' }] })).toMatchObject({ refused: expect.stringContaining('more than once') });
   });
 });
 
@@ -88,17 +88,17 @@ describe('a person\'s conversations, as the editor keeps them', () => {
   it('each person\'s own, the newest first; past fifty the oldest go, their files too', async () => {
     const { port, held } = documents();
     const state = { items: [{ said: 'hi' }], history: [{ role: 'user', content: 'hi' }] };
-    await keepConversation(port, owner, 'aaaaaaaa-1', '  First   talk ', state, new Date('2026-11-10T10:00:00Z'));
-    await keepConversation(port, owner, 'aaaaaaaa-2', '', state, new Date('2026-11-10T11:00:00Z'));
-    expect((await conversationsOf(port, owner)).map((c) => [c.id, c.title])).toEqual([['aaaaaaaa-2', 'A conversation'], ['aaaaaaaa-1', 'First talk']]);
-    expect(await conversationsOf(port, helper), 'nobody else\'s').toEqual([]);
-    expect((await conversationOf(port, owner, 'aaaaaaaa-1'))?.state).toEqual(state);
-    expect(await conversationOf(port, helper, 'aaaaaaaa-1')).toBeNull();
-    expect((await removeConversation(port, owner, 'aaaaaaaa-1')).map((c) => c.id)).toEqual(['aaaaaaaa-2']);
-    for (let i = 0; i < CONVERSATIONS_KEPT + 2; i++) await keepConversation(port, owner, `bbbbbbbb-${i}`, `t${i}`, state);
-    expect((await conversationsOf(port, owner)).length).toBe(CONVERSATIONS_KEPT);
+    await MemoryConversations.keep({ documents: port, person: owner, id: 'aaaaaaaa-1', title: '  First   talk ', state, now: new Date('2026-11-10T10:00:00Z') });
+    await MemoryConversations.keep({ documents: port, person: owner, id: 'aaaaaaaa-2', title: '', state, now: new Date('2026-11-10T11:00:00Z') });
+    expect((await MemoryConversations.list(port, owner)).map((c) => [c.id, c.title])).toEqual([['aaaaaaaa-2', 'A conversation'], ['aaaaaaaa-1', 'First talk']]);
+    expect(await MemoryConversations.list(port, helper), 'nobody else\'s').toEqual([]);
+    expect((await MemoryConversations.read(port, owner, 'aaaaaaaa-1'))?.state).toEqual(state);
+    expect(await MemoryConversations.read(port, helper, 'aaaaaaaa-1')).toBeNull();
+    expect((await MemoryConversations.remove(port, owner, 'aaaaaaaa-1')).map((c) => c.id)).toEqual(['aaaaaaaa-2']);
+    for (let i = 0; i < CONVERSATIONS_KEPT + 2; i++) await MemoryConversations.keep({ documents: port, person: owner, id: `bbbbbbbb-${i}`, title: `t${i}`, state });
+    expect((await MemoryConversations.list(port, owner)).length).toBe(CONVERSATIONS_KEPT);
     expect(held.has('conversations/u_octocat/aaaaaaaa-2.json'), 'the oldest gone with its file').toBe(false);
-    expect(await keepConversation(port, owner, 'cccccccc-1', 't', { items: ['x'.repeat(5 * 1024 * 1024)], history: [] })).toMatchObject({ ok: false, code: 'TOO_LARGE' });
+    expect(await MemoryConversations.keep({ documents: port, person: owner, id: 'cccccccc-1', title: 't', state: { items: ['x'.repeat(5 * 1024 * 1024)], history: [] } })).toMatchObject({ ok: false, code: 'TOO_LARGE' });
   });
 });
 
@@ -128,21 +128,21 @@ describe('what a site links, and its journal — its own database', () => {
   it('a task left for the assistant is handed to the person it was left for, once — under the name the cabinet writes it', async () => {
     expect(CABINET_TASK_KEY).toBe(TASK_KEY);
     const { port, held } = documents();
-    expect(await takeTask(port, owner), 'nothing waits').toBeNull();
+    expect(await MemoryTasks.take(port, owner), 'nothing waits').toBeNull();
     held.set(TASK_KEY, { by: 'u_octocat', task: 'I am moving my site to mosetta…', from: 'https://acme.com/', at: '2026-11-10T09:00:00.000Z' });
-    expect(await takeTask(port, helper), 'not theirs').toBeNull();
-    expect(await takeTask(port, { ...helper, login: 'octocat' }), 'nor a namesake\'s: the id says whose').toBeNull();
+    expect(await MemoryTasks.take(port, helper), 'not theirs').toBeNull();
+    expect(await MemoryTasks.take(port, { ...helper, login: 'octocat' }), 'nor a namesake\'s: the id says whose').toBeNull();
     expect(held.has(TASK_KEY), 'it waits on').toBe(true);
-    expect(await takeTask(port, owner)).toEqual({ task: 'I am moving my site to mosetta…', from: 'https://acme.com/' });
+    expect(await MemoryTasks.take(port, owner)).toEqual({ task: 'I am moving my site to mosetta…', from: 'https://acme.com/' });
     expect(held.has(TASK_KEY), 'taken, gone').toBe(false);
-    expect(await takeTask(port, owner), 'once').toBeNull();
+    expect(await MemoryTasks.take(port, owner), 'once').toBeNull();
     held.set(TASK_KEY, { by: 'u_octocat', task: 'A new site', from: null });
-    expect(await takeTask(port, owner)).toEqual({ task: 'A new site', from: null });
+    expect(await MemoryTasks.take(port, owner)).toEqual({ task: 'A new site', from: null });
     held.set(TASK_KEY, { by: 'u_octocat', task: '  ' });
-    expect(await takeTask(port, owner), 'no words — no task').toBeNull();
+    expect(await MemoryTasks.take(port, owner), 'no words — no task').toBeNull();
     // a task that cannot be taken off the site is not handed over
     held.set(TASK_KEY, { by: 'u_octocat', task: 'A new site' });
-    await expect(takeTask({ ...port, delete: () => Promise.reject(new Error('the store is away')) }, owner)).rejects.toThrow(/away/);
+    await expect(MemoryTasks.take({ ...port, delete: () => Promise.reject(new Error('the store is away')) }, owner)).rejects.toThrow(/away/);
     expect(held.has(TASK_KEY)).toBe(true);
   });
 

@@ -8,8 +8,6 @@ import type { IPageDoc } from '@mosetta/content';
 import {
   EmbeddedEditorRuntime,
   InMemoryEditorBackend,
-  detectEmbeddedEditorVersion,
-  embeddedTileRef,
 } from '../src/embedded';
 
 const INITIAL_DOC: IPageDoc = {
@@ -102,9 +100,8 @@ describe('InMemoryEditorBackend', () => {
   it('detects the live host editor version from the SSR envelope or stylesheets and matches package.json fallback', () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const pkg = JSON.parse(readFileSync(resolve(here, '../package.json'), 'utf8')) as { version: string };
-    expect(detectEmbeddedEditorVersion(null)).toBe(pkg.version);
     expect(EmbeddedEditorRuntime.detectVersion(null)).toBe(pkg.version);
-    expect(embeddedTileRef('landing', 'ask', '0.0.6')).toBe('_ns_landing_t_component_n_ask_v_0_0_6');
+    expect(EmbeddedEditorRuntime.tileRef('landing', 'ask', '0.0.6')).toBe('_ns_landing_t_component_n_ask_v_0_0_6');
 
     const envelopeDoc = {
       getElementById: (id: string) => (id === 'pageContent'

@@ -2,11 +2,11 @@ import { Errors } from '@mosetta/core';
 import { defineComponentSide, markInternalTile, useDiOptional, useRoute, useSettings } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import type { IPipelineResult } from '@mosetta/telemetry';
-import { appendQueryFilter } from '@mosetta/telemetry/query';
+import { TelemetryTimeRangeParser } from '@mosetta/telemetry/query';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { useHostCapability } from '../workbench/projectInfo';
 import { useSelectedScope } from '../workbench/selectedScope';
-import { basePathOf } from '../workbench/workbenchAddress';
+import { WorkbenchAddress } from '../workbench/workbenchAddress';
 import { TelemetryClient } from '../../src/telemetry/telemetryClient';
 import {
   TelemetryStateStore,
@@ -80,8 +80,8 @@ function TelemetryPipeline(): ReactElement | null {
 
   const openEventsForNode = (eventName: string): void => {
     const pathname = route?.path ?? (typeof window !== 'undefined' ? window.location.pathname : '/workbench/telemetry');
-    const base = basePathOf(route?.pattern ?? null, pathname);
-    const nextQ = appendQueryFilter(q, 'event', eventName);
+    const base = WorkbenchAddress.basePathOf(route?.pattern ?? null, pathname);
+    const nextQ = TelemetryTimeRangeParser.appendQueryFilter(q, 'event', eventName);
     const href = TelemetryStateStore.buildPageHref({ base, section: 'events', q: nextQ, scopeId });
     TelemetryStateStore.navigate({ href, router });
   };

@@ -2,35 +2,10 @@
 import { compareVersions } from '@mosetta/content';
 import { ServedPageParser } from './servedPageParser';
 import type { IFontFace, ILoadedFont, IServedFile, TFileKind } from './servedPageParser';
-import {
-  BUILT_IN_RULES,
-  ServedPageRules,
-  describeRule,
-  nextOrder,
-  ordered,
-  pageRulesOf,
-  readToolState,
-  shareHue,
-  versionsOf,
-  withRule,
-  writeToolState,
-} from './servedPageRules';
+import { BUILT_IN_RULES, ServedPageRules } from './servedPageRules';
 import type { IOrder, IOrderRowsOptions, IVersionRule } from './servedPageRules';
 
-export {
-  BUILT_IN_RULES,
-  ServedPageParser,
-  ServedPageRules,
-  describeRule,
-  nextOrder,
-  ordered,
-  pageRulesOf,
-  readToolState,
-  shareHue,
-  versionsOf,
-  withRule,
-  writeToolState,
-};
+export { BUILT_IN_RULES, ServedPageParser, ServedPageRules };
 export type { IFontFace, ILoadedFont, IOrder, IOrderRowsOptions, IServedFile, IVersionRule, TFileKind };
 
 export interface ICatalogItem {
@@ -224,45 +199,4 @@ export class ServedPageAnalyzer {
     const name = isPkg ? ServedPageAnalyzer.packageNameOf(row.title) : match?.[1] ?? id;
     return { key: `${name}@${row.version}`, kind: isPkg ? 'package' : 'distribution', name };
   }
-}
-
-/** @deprecated Use ServedPageParser.readServedPage(...) instead. */
-export function readServedPage(html: string, pageUrl: string): { files: IServedFile[]; doc: Record<string, unknown> | null } {
-  return ServedPageParser.readServedPage(html, pageUrl);
-}
-/** @deprecated Use ServedPageParser.readStylesheet(...) instead. */
-export function readStylesheet(css: string, cssUrl: string): IServedFile[] {
-  return ServedPageParser.readStylesheet(css, cssUrl);
-}
-/** @deprecated Use ServedPageParser.readFontFaces(...) instead. */
-export function readFontFaces(css: string, cssUrl: string): IFontFace[] {
-  return ServedPageParser.readFontFaces(css, cssUrl);
-}
-/** @deprecated Use ServedPageParser.markUnusedFonts(...) instead. */
-export function markUnusedFonts(files: readonly IServedFile[], faces: readonly IFontFace[], loaded: readonly ILoadedFont[]): IServedFile[] {
-  return ServedPageParser.markUnusedFonts(files, faces, loaded);
-}
-/** @deprecated Use ServedPageAnalyzer.packageNameOf(...) instead. */
-export function packageNameOf(specifier: string): string {
-  return ServedPageAnalyzer.packageNameOf(specifier);
-}
-/** @deprecated Use ServedPageAnalyzer.pageModules(...) instead. */
-export function pageModules(files: readonly IServedFile[], catalog: ReadonlyMap<string, ICatalogItem>): IPageModules {
-  return ServedPageAnalyzer.pageModules(files, catalog);
-}
-/** @deprecated Use ServedPageAnalyzer.isText(...) instead. */
-export function isText(file: IServedFile): boolean {
-  return ServedPageAnalyzer.isText(file);
-}
-/** @deprecated Use ServedPageAnalyzer.weightOf(...) instead. */
-export function weightOf(files: readonly IServedFile[], sizes: ReadonlyMap<string, IFileSize>): IWeight {
-  return ServedPageAnalyzer.weightOf(files, sizes);
-}
-/** @deprecated Use ServedPageAnalyzer.addWeights(...) instead. */
-export function addWeights(a: IWeight, b: IWeight): IWeight {
-  return ServedPageAnalyzer.addWeights(a, b);
-}
-/** @deprecated Use ServedPageAnalyzer.formatBytes(...) instead. */
-export function formatBytes(bytes: number): string {
-  return ServedPageAnalyzer.formatBytes(bytes);
 }

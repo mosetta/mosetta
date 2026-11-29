@@ -5,7 +5,7 @@ import {
   CONTENT_TRANSPORT_TOKEN,
   ContentError,
   ContentRepository,
-  ContentSchemas,
+  TContentSchemas,
   ICatalogEntry,
   IDistributionEntry,
   ILibraryPrefabEntry,
@@ -52,7 +52,7 @@ export class ListPagesAction extends ContentAction<IKindInput & { scopeId?: stri
     super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas): ZodType<IKindInput & { scopeId?: string }> {
+  protected inputSchema(builder: ICreateSchema['builder'], s: TContentSchemas): ZodType<IKindInput & { scopeId?: string }> {
     return builder.object({ kind: s.contentKind.optional(), scopeId: builder.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/).optional() });
   }
 
@@ -89,7 +89,7 @@ export class LoadPageAction extends ContentAction<TLoadInput, { page: ILoadedCon
     super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas): ZodType<TLoadInput> {
+  protected inputSchema(builder: ICreateSchema['builder'], s: TContentSchemas): ZodType<TLoadInput> {
     return builder.object({ name: s.entityName, rev: s.revision.optional(), kind: s.contentKind.optional() });
   }
 
@@ -110,7 +110,7 @@ export class LoadPageDraftAction extends ContentAction<TDraftInput, { draft: ILo
     super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], s: ContentSchemas): ZodType<TDraftInput> {
+  protected inputSchema(builder: ICreateSchema['builder'], s: TContentSchemas): ZodType<TDraftInput> {
     return builder.object({ name: s.entityName, draftId: s.draftId, kind: s.contentKind.optional() });
   }
 
@@ -155,7 +155,7 @@ export class PrefabTreesAction extends ContentAction<{ names: string[] }, { pref
     super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<{ names: string[] }> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<{ names: string[] }> {
     return builder.object({ names: builder.array(schemas.entityName).max(100) });
   }
 

@@ -38,8 +38,3 @@ export class ScriptTag {
     return { src: trimmed, defer: '', ...ScriptTag.parseAttributes(attributes) };
   }
 }
-
-/** @deprecated Use `ScriptTag.parseAttributes(text)` instead. */
-export function parseAttributes(text: string): Record<string, string> {
-  return ScriptTag.parseAttributes(text);
-}

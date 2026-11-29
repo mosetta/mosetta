@@ -1,5 +1,5 @@
 import { boundedContentValidationIssues, ContentError, PublishValidationError } from '@mosetta/content';
-import type { ContentKind, IContentMutationPort, IContentMutationTarget, TContentMutationResult } from '@mosetta/content';
+import type { TContentKind, IContentMutationPort, IContentMutationTarget, TContentMutationResult } from '@mosetta/content';
 import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import type { IStoreCapability } from '@mosetta/stores';
 import { SqlContentManifest } from '@mosetta/tenancy';
@@ -126,7 +126,7 @@ export class RootContentExecutor implements IContentMutationPort {
   async #executeTargetAction(
     action: Exclude<TContentAction, 'create'>,
     input: Record<string, unknown>,
-    onTrace: (info: { readonly kind: ContentKind; readonly name: string; readonly ownership?: IResourceOwnership; readonly check?: IResourceAuthorityCheck }) => void,
+    onTrace: (info: { readonly kind: TContentKind; readonly name: string; readonly ownership?: IResourceOwnership; readonly check?: IResourceAuthorityCheck }) => void,
   ): Promise<TContentMutationResult<Record<string, unknown>>> {
     const projectId = this.#state.binding.projectId;
     const entity = await this.#actionHost.loadTarget(input.target);
@@ -165,9 +165,9 @@ export class RootContentExecutor implements IContentMutationPort {
     const projectId = this.#state.binding.projectId;
     let savedTarget: IResourceOwnership | null = null;
     let authorityCheck: IResourceAuthorityCheck | null = null;
-    let logKind: ContentKind | null = null;
+    let logKind: TContentKind | null = null;
     let logName: string | null = null;
-    const onTrace = (info: { readonly kind: ContentKind; readonly name: string; readonly ownership?: IResourceOwnership; readonly check?: IResourceAuthorityCheck }): void => {
+    const onTrace = (info: { readonly kind: TContentKind; readonly name: string; readonly ownership?: IResourceOwnership; readonly check?: IResourceAuthorityCheck }): void => {
       logKind = info.kind;
       logName = info.name;
       if (info.ownership) savedTarget = Object.freeze({ ...info.ownership });

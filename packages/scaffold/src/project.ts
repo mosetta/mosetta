@@ -135,15 +135,3 @@ export class ProjectScaffold {
     }
   }
 }
-
-const defaultProjectScaffold = new ProjectScaffold();
-
-/** @deprecated Use `ProjectScaffold.generatePaletteId(...)` instead. */
-export function generatePaletteId(unique: string = crypto.randomUUID()): string {
-  return ProjectScaffold.generatePaletteId(unique);
-}
-
-/** @deprecated Use `new ProjectScaffold().generate(...)` instead. */
-export function scaffoldProject(options: IScaffoldProjectOptions): Map<string, string> {
-  return defaultProjectScaffold.generate(options);
-}

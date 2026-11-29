@@ -16,6 +16,7 @@ import {
   type IEmbeddedTileSpec,
 } from './embeddedRuntime';
 
+export { EmbeddedEditorRuntime } from './embeddedRuntime';
 export type { IEmbeddedEditorModules, IEmbeddedPaletteInfo, IEmbeddedTileSpec } from './embeddedRuntime';
 
 export interface IEmbeddedEditorProps {
@@ -29,16 +30,6 @@ export interface IEmbeddedEditorProps {
   readonly height?: number | string;
   readonly theme?: 'dark' | 'light';
   readonly hideHeader?: boolean;
-}
-
-/** @deprecated Use EmbeddedEditorRuntime.detectVersion(doc) instead. */
-export function detectEmbeddedEditorVersion(doc?: Document | null): string {
-  return EmbeddedEditorRuntime.detectVersion(doc);
-}
-
-/** @deprecated Use EmbeddedEditorRuntime.tileRef(brand, name, version) instead. */
-export function embeddedTileRef(brand: string, name: string, version: string): string {
-  return EmbeddedEditorRuntime.tileRef(brand, name, version);
 }
 
 interface IEmbeddedEditorHeaderProps {

@@ -13,7 +13,7 @@
 //     everything would match everything.
 //
 // Every match carries the indices to highlight, like the tiers it extends.
-import { IPathMatch, matchPath, wordStarts } from '../pagesPanel/pagesSearch';
+import { PagesSearch, type IPathMatch } from '../pagesPanel/pagesSearch';
 
 const LATIN = 'qwertyuiop[]asdfghjkl;\'zxcvbnm,./`';
 const CYRILLIC = 'йцукенгшщзхъфывапролджэячсмитьбю.ё';
@@ -70,7 +70,7 @@ function typoMatch(text: string, term: string): IPathMatch | null {
   if (edits === 0) return null;
   const lower = text.toLowerCase();
   let best: { distance: number; start: number; length: number } | null = null;
-  for (const start of wordStarts(text)) {
+  for (const start of PagesSearch.wordStarts(text)) {
     for (let length = Math.max(1, term.length - edits); length <= term.length + edits; length += 1) {
       if (start + length > lower.length) break;
       const distance = editDistance(term, lower.slice(start, start + length));
@@ -101,7 +101,7 @@ export function matchFuzzy(text: string, term: string): IPathMatch | null {
   const spellings = [typed, otherLayout(typed)].filter((s, i, all) => all.indexOf(s) === i);
   let best: IPathMatch | null = null;
   spellings.forEach((spelling, i) => {
-    const match = matchPath(text, spelling) ?? typoMatch(text, spelling);
+    const match = PagesSearch.matchPath(text, spelling) ?? typoMatch(text, spelling);
     // the other layout loses a tie: what was typed is more likely what was meant
     best = better(best, match && i > 0 ? { ...match, score: match.score + 1 } : match);
   });

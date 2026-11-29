@@ -43,12 +43,3 @@ export class ModelClientFactory {
     }
   }
 }
-
-/** @deprecated Use `ModelClientFactory.create` instead. */
-export function languageModelOf(
-  keys: IModelKeys,
-  model: string,
-  fetchImpl?: typeof fetch,
-): LanguageModel {
-  return ModelClientFactory.create({ keys, model, fetchImpl });
-}

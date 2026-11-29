@@ -6,8 +6,8 @@ import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { Link, useDi, useRoute, useRouter } from '@mosetta/react';
 import { windowEvents } from '@mosetta/runtime/dom';
 import { useHostDescription } from '../workbench/projectInfo';
-import { scopeHref, useSelectedScope } from '../workbench/selectedScope';
-import { basePathOf, NEW_ITEM, pathOfView } from '../workbench/workbenchAddress';
+import { useSelectedScope } from '../workbench/selectedScope';
+import { NEW_ITEM, WorkbenchAddress } from '../workbench/workbenchAddress';
 import '../workbenchHome/workbenchAccess.css';
 import { SCOPES_CHANGED, ScopePageView } from './scopesPage';
 import type { IScopesHookState } from './scopesPage';
@@ -54,11 +54,11 @@ function useScopes(): IScopesHookState {
 
 function useScopeBase(): string {
   const route = useRoute();
-  return basePathOf(route?.pattern ?? null, route?.path ?? (typeof window === 'undefined' ? '/workbench' : window.location.pathname));
+  return WorkbenchAddress.basePathOf(route?.pattern ?? null, route?.path ?? (typeof window === 'undefined' ? '/workbench' : window.location.pathname));
 }
 
 function scopesHref(base: string, id?: string): string {
-  return pathOfView(base, id ? { view: 'scopes', scopeId: id } : { view: 'scopes' }).pathname;
+  return WorkbenchAddress.pathOfView(base, id ? { view: 'scopes', scopeId: id } : { view: 'scopes' }).pathname;
 }
 
 export function ScopePicker(): ReactElement | null {
@@ -79,7 +79,7 @@ export function ScopePicker(): ReactElement | null {
               value={selected}
               aria-label="Selected resource scope"
               onChange={(event) => {
-                const href = scopeHref(`${window.location.pathname}${window.location.search}`, event.target.value);
+                const href = WorkbenchAddress.scopeHref(`${window.location.pathname}${window.location.search}`, event.target.value);
                 void router.navigate(href).then((moved) => {
                   if (!moved) window.location.assign(href);
                 });
@@ -109,7 +109,7 @@ export function ScopesView(): ReactElement {
         </div>
         {data?.create ? (
           <Link className="wb-button wb-button--main"
-                href={scopeHref(scopesHref(base, NEW_ITEM), selected)}
+                href={WorkbenchAddress.scopeHref(scopesHref(base, NEW_ITEM), selected)}
                 data-test-id="scope-create">Create scope</Link>
         ) : null}
       </header>
@@ -135,15 +135,15 @@ export function ScopesView(): ReactElement {
                 data-scope-id={scope.id}>
               <div className="wb-card__top">
                 <Link className="wb-card__title"
-                      href={scopeHref(scopesHref(base, scope.id), selected)}>{scope.title}</Link>
+                      href={WorkbenchAddress.scopeHref(scopesHref(base, scope.id), selected)}>{scope.title}</Link>
                 {scope.id === 'common' ? <span className="wb-pill">Default</span> : null}
               </div>
               {scope.description ? <p className="wb-card__lead">{scope.description}</p> : null}
               <div className="wb-card__foot">
                 <Link className="wb-button"
-                      href={scopeHref(pathOfView(base, { view: 'list', kind: 'pages' }).pathname, scope.id)}>Open resources</Link>
+                      href={WorkbenchAddress.scopeHref(WorkbenchAddress.pathOfView(base, { view: 'list', kind: 'pages' }).pathname, scope.id)}>Open resources</Link>
                 <Link className="wb-button"
-                      href={scopeHref(scopesHref(base, scope.id), selected)}>{scope.manage ? 'Settings' : 'Details'}</Link>
+                      href={WorkbenchAddress.scopeHref(scopesHref(base, scope.id), selected)}>{scope.manage ? 'Settings' : 'Details'}</Link>
               </div>
             </li>
           ))}

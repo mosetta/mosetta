@@ -28,7 +28,7 @@ import {
 } from '@mosetta/host-platform/wiring';
 import type { IPrivateServiceAdmission } from '@mosetta/host-platform/wiring';
 import { IdentityError } from '@mosetta/identity';
-import { hostMediaThrough, serveMediaInternal } from '@mosetta/media';
+import { HostMediaBridge, MediaAuthorityServer } from '@mosetta/media';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import {
   createPlatformServiceHostRuntime,
@@ -94,20 +94,18 @@ export class VpsPlatformHost {
           onError: (error) => IdentityHostAccess.failure(error),
         }),
         codeIo: (req, props) => codeIoFetch(req, () => rootCodeIoRuntime(this.opts.apiGateway.apiCodeIoConfigOf(), props)),
-        serviceInvocation: (req, props) => serviceInvocationFetch(
-          req,
-          this.opts.identityConsumerEnv,
-          this.platformCtx,
+        serviceInvocation: (req, props) => serviceInvocationFetch(req, {
+          env: this.opts.identityConsumerEnv,
+          ctx: this.platformCtx,
           props,
-          this.serviceHostRuntimeOf(),
-        ),
-        serviceCallback: (req, props) => serviceCallbackFetch(
-          req,
-          this.opts.identityConsumerEnv,
-          this.platformCtx,
+          runtime: this.serviceHostRuntimeOf(),
+        }),
+        serviceCallback: (req, props) => serviceCallbackFetch(req, {
+          env: this.opts.identityConsumerEnv,
+          ctx: this.platformCtx,
           props,
-          this.serviceHostRuntimeOf(),
-        ),
+          runtime: this.serviceHostRuntimeOf(),
+        }),
       }),
       options.waitUntil,
     );
@@ -233,21 +231,21 @@ export class VpsPlatformHost {
     });
   }
 
-  private createPlatformMediaFetch(args: TCreateMediaFetchArgs): ReturnType<typeof hostMediaThrough> {
+  private createPlatformMediaFetch(args: TCreateMediaFetchArgs): (request: Request) => Promise<Response> {
     const [projectId, origin, identity, sessionSecret, source] = args;
-    return hostMediaThrough(
+    return new HostMediaBridge({
       projectId,
       origin,
       identity,
-      {
-        fetch: (req) => serveMediaInternal(
+      binding: {
+        fetch: (req) => MediaAuthorityServer.serve(
           req,
           this.opts.authorities.mediaRuntimeOf,
           { projectId, ...(source ? { source } : {}) },
         ),
       },
-      sessionSecret,
-    );
+      previewSecret: sessionSecret,
+    }).handler();
   }
 
   private serviceHostRuntimeOf(): IServiceHostRuntime {

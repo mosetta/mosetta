@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { PAGE_MANAGER_TOKEN } from '@mosetta/runtime/client';
 import type { PageManager } from '@mosetta/runtime/client';
-import { blockOrigin, fullServerTileId } from '@mosetta/server-action/core';
+import { fullServerTileId, HostContextCodec } from '@mosetta/server-action/core';
 import {
   ensureServerActionClient,
   IdleServerData,
@@ -41,7 +41,7 @@ export function mergeActionTags(a?: readonly string[], b?: readonly string[]): r
 /** Resolve the block-origin header value for the active page and node id, if any. */
 export function resolveBlockOrigin(pages: PageManager | null, nodeId: string | undefined): string | null {
   const pageOrigin = pages ? (pages.getCurrentPage() as { origin?: string }).origin : null;
-  return blockOrigin(pageOrigin, nodeId);
+  return HostContextCodec.blockOrigin(pageOrigin, nodeId);
 }
 
 /** Build the cache key for a server action query scoped by tile id, action, input, and block origin. */

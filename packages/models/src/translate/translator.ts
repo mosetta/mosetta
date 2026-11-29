@@ -29,12 +29,7 @@ import type {
   TTranslateArgs,
 } from './translationCodec';
 
-export {
-  TranslationCodec,
-  buildTranslationPrompt,
-  parseTranslationAnswer,
-  textOfTranslationAnswer,
-} from './translationCodec';
+export { TranslationCodec } from './translationCodec';
 export {
   AnthropicTranslator,
   DEFAULT_ANTHROPIC_TRANSLATION_MODEL,
@@ -232,22 +227,4 @@ export class ContentTranslator implements ITranslator {
       model ?? DEFAULT_TRANSLATION_MODEL,
     );
   }
-}
-
-/** @deprecated Use `ContentTranslator.openAiCompatible` instead. */
-export function openAiCompatibleTranslator(options: IOpenAiTranslatorOptions = {}): ITranslator {
-  return ContentTranslator.openAiCompatible(options);
-}
-
-/** @deprecated Use `ContentTranslator.anthropic` instead. */
-export function anthropicTranslator(options: IAnthropicTranslatorOptions): ITranslator {
-  return ContentTranslator.anthropic(options);
-}
-
-/** @deprecated Use `ContentTranslator.fromSettings` instead. */
-export async function translatorOfSettings(
-  setting: TSettingReader,
-  fetchImpl?: typeof fetch,
-): Promise<ITranslator | null> {
-  return ContentTranslator.fromSettings(setting, fetchImpl);
 }

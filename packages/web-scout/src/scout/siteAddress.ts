@@ -45,8 +45,3 @@ export class SiteAddressValidator {
     }
   }
 }
-
-/** @deprecated Use `SiteAddressValidator.parse` instead. */
-export function siteAddress(typed: string): URL {
-  return SiteAddressValidator.parse(typed);
-}

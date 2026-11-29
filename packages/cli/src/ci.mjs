@@ -109,7 +109,7 @@ export async function initCi(root, {
   const pm = packageManager === 'npm' || packageManager === 'pnpm' ? packageManager : detectPackageManager(root);
   const existingGitlabCi = provider === 'gitlab' && !overwrite && fs.existsSync(path.join(root, '.gitlab-ci.yml'));
   const hint = readProjectHint(root);
-  const generated = scaffold.scaffoldCi({
+  const generated = new scaffold.CiScaffold().generate({
     provider,
     branch,
     packageManager: pm,
@@ -118,7 +118,7 @@ export async function initCi(root, {
     ...(hint.project ? { project: hint.project } : {}),
     authOrigin: hint.authOrigin,
   });
-  const written = scaffold.writeScaffoldFiles(root, generated.files, { overwrite });
+  const written = new scaffold.ScaffoldWriter().write(root, generated.files, { overwrite });
   log(`Created ${written.created.join(', ')} (${provider}, branch: ${branch}, pm: ${pm}).`);
   if (generated.includeSnippet) {
     log(`Existing .gitlab-ci.yml kept untouched. Add this to your .gitlab-ci.yml:\n\n${generated.includeSnippet.trimEnd()}`);

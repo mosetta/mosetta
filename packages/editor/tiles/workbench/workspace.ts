@@ -1,7 +1,7 @@
 // The WORKSPACE: the editor page's state as one service — open tabs, the front tab, tree column
 // visibility and widths, and bidirectional synchronization with the browser address bar.
 import type { DiContainer } from '@mosetta/di';
-import type { ContentKind, EditingSessionHub } from '@mosetta/content';
+import type { TContentKind, EditingSessionHub } from '@mosetta/content';
 import type { ITileReference } from '@mosetta/core';
 import type { IRouter } from '@mosetta/runtime/client';
 import { noticesOf } from '../content/editingNotices';
@@ -18,10 +18,7 @@ import type { ITabRecord } from './workspaceTabRegistry';
 
 export { Workspace, WORKSPACE_TOKEN } from './workspaceContract';
 export type { IWorkspaceState, IWorkspaceTab } from './workspaceContract';
-export { WorkspaceAddressSync } from './workspaceAddressSync';
-export { WorkspaceDocumentLoader } from './workspaceDocumentLoader';
-export { WorkspaceTabRegistry } from './workspaceTabRegistry';
-export { defaultVersionOf, tabLabelOf, TREE_WIDTH_DEFAULT, TREE_WIDTH_MAX, TREE_WIDTH_MIN, treeWidthOf, WorkspaceStorage } from './workspaceStorage';
+export { TREE_WIDTH_MAX, TREE_WIDTH_MIN } from './workspaceStorage';
 
 export interface IAddressWorkspaceOptions {
   readonly di: DiContainer;
@@ -54,7 +51,7 @@ export class AddressWorkspace extends Workspace {
 
   private treeShown: boolean;
 
-  private picker: ContentKind | null = null;
+  private picker: TContentKind | null = null;
 
   private state: IWorkspaceState | null = null;
 
@@ -112,7 +109,7 @@ export class AddressWorkspace extends Workspace {
     };
   };
 
-  go(view: 'home' | ContentKind): void {
+  go(view: 'home' | TContentKind): void {
     this.picker = null;
     this.emit();
     const { pathname } = WorkbenchAddress.pathOfView(this.base, view === 'home' ? { view: 'home' } : { view: 'list', kind: view });
@@ -176,7 +173,7 @@ export class AddressWorkspace extends Workspace {
     this.emit();
   }
 
-  togglePicker(kind: ContentKind): void {
+  togglePicker(kind: TContentKind): void {
     this.picker = this.picker === kind ? null : kind;
     this.emit();
   }

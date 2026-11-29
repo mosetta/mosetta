@@ -1,5 +1,5 @@
 import { blobPath, DRAFT_ID_RE, ENTITY_NAME_RE, isBlobPath } from '@mosetta/content';
-import type { ContentKind, ISiteManifestIcon, PrefabType } from '@mosetta/content';
+import type { TContentKind, ISiteManifestIcon, TPrefabType } from '@mosetta/content';
 import { AccessPassPolicy, IdentityError } from '@mosetta/identity';
 import { ResourceAuthorityCodec } from '../authorityCodec';
 import type { IResourceAuthorityCheck } from '../model';
@@ -21,19 +21,19 @@ export interface IEntityDescriptorFields {
   readonly resourceId: string;
   readonly incarnation: string;
   readonly scopeId: string;
-  readonly kind: ContentKind;
+  readonly kind: TContentKind;
   readonly name: string;
-  readonly type?: PrefabType | null;
+  readonly type?: TPrefabType | null;
   readonly endpoint?: 'handler' | 'action' | null;
 }
 
 /** Input validation and authority serialization for `SqlContentManifest` sub-stores. */
 export class ContentManifestValidator {
-  static isKind(value: unknown): value is ContentKind {
+  static isKind(value: unknown): value is TContentKind {
     return value === 'pages' || value === 'prefabs';
   }
 
-  static isPrefabType(value: unknown): value is PrefabType {
+  static isPrefabType(value: unknown): value is TPrefabType {
     return value === 'page' || value === 'unit';
   }
 
@@ -87,7 +87,7 @@ export class ContentManifestValidator {
     ContentManifestValidator.assertPositiveInt(input.accessVersion);
   }
 
-  static assertOptionalEntityKinds(type: PrefabType | null | undefined, endpoint: 'handler' | 'action' | null | undefined): void {
+  static assertOptionalEntityKinds(type: TPrefabType | null | undefined, endpoint: 'handler' | 'action' | null | undefined): void {
     if ((type !== undefined && type !== null && !ContentManifestValidator.isPrefabType(type))
       || (endpoint !== undefined && endpoint !== null && !ContentManifestValidator.isEndpointKind(endpoint))) {
       throw new IdentityError('INVALID_REQUEST');

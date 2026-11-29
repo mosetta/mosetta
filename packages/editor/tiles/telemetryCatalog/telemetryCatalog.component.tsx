@@ -1,11 +1,11 @@
 import { Errors } from '@mosetta/core';
 import { defineComponentSide, markInternalTile, useRoute } from '@mosetta/react';
-import { extractQueryTimeRange, setQueryTimeRange } from '@mosetta/telemetry/query';
+import { TelemetryTimeRangeParser } from '@mosetta/telemetry/query';
 import type { IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { useHostCapability } from '../workbench/projectInfo';
 import { useSelectedScope } from '../workbench/selectedScope';
-import { basePathOf } from '../workbench/workbenchAddress';
+import { WorkbenchAddress } from '../workbench/workbenchAddress';
 import { TelemetryClient } from '../../src/telemetry/telemetryClient';
 import { telemetryStateStore, useTelemetryQueryState } from '../../src/telemetry/telemetryState';
 import { CatalogEventCard, TelemetryCatalogHelper, type IFilteredCatalogGroup } from './catalogEventCard';
@@ -35,7 +35,7 @@ function PaletteGroupsSection({
         <div className="tel-catalog__empty">
           {needle
             ? 'No connected palette events match the filter.'
-            : 'No connected palettes declare custom events yet. Add a <tile>.events.ts file or telemetryEvents entry in mosetta.json using defineTelemetryEvent() and defineTelemetryEvents([...]).'}
+            : 'No connected palettes declare custom events yet. Add a <tile>.events.ts file or telemetryEvents entry in mosetta.json using TelemetrySchemaValidator.defineEvent() and TelemetrySchemaValidator.defineEvents([...]).'}
         </div>
       ) : (
         <div className="tel-catalog__groups">
@@ -106,9 +106,9 @@ function TelemetryCatalog(): ReactElement | null {
   const route = useRoute();
   const scopeId = useSelectedScope();
   const { q, rev } = useTelemetryQueryState();
-  const activeTime = extractQueryTimeRange(q);
+  const activeTime = TelemetryTimeRangeParser.extractQueryTimeRange(q);
   const withActiveTime = (baseQuery: string): string => (
-    activeTime && activeTime !== 'custom' ? setQueryTimeRange(baseQuery, activeTime) : baseQuery
+    activeTime && activeTime !== 'custom' ? TelemetryTimeRangeParser.setQueryTimeRange(baseQuery, activeTime) : baseQuery
   );
   const [catalog, setCatalog] = useState<IProjectTelemetryCatalog | null>(null);
   const [loading, setLoading] = useState(false);
@@ -116,7 +116,7 @@ function TelemetryCatalog(): ReactElement | null {
   const [search, setSearch] = useState('');
 
   const pathname = route?.path ?? (typeof window !== 'undefined' ? window.location.pathname : '/workbench/telemetry/catalog');
-  const base = basePathOf(route?.pattern ?? null, pathname);
+  const base = WorkbenchAddress.basePathOf(route?.pattern ?? null, pathname);
 
   useEffect(() => {
     if (!endpoint) return undefined;

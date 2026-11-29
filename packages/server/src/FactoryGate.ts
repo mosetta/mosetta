@@ -2,7 +2,7 @@
 // line or the site line — looks in the mosaic cache, merges the tile host descriptors of the site
 // into one factory tile descriptor, and lays the lines from the tiles they need.
 import { ISOLATE_ENTRY_MODULE, storesFromSingleOrigin } from '@mosetta/router/core';
-import { parseEndpoint } from '@mosetta/server-action/core';
+import { HostContextCodec } from '@mosetta/server-action/core';
 import { connectorsFromSingleOrigin, parseStoreConnectors, PRIMARY_TILE_HOST, tileHostsOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import { siteIconAddress } from '@mosetta/content/siteIcon';
@@ -242,7 +242,7 @@ export class FactoryGate {
       moduleId: line.iso.cacheId.slice(3),
       source,
       sourceUrl: site.resolver.locate(source)?.url ?? null,
-      endpoint: parseEndpoint(line.endpointWord),
+      endpoint: HostContextCodec.parseEndpoint(line.endpointWord),
     });
     if (context instanceof Response) return context;
     const answer = await this.answer({

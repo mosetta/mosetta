@@ -1,4 +1,4 @@
-import { providerOf } from '@mosetta/models';
+import { ModelCatalog } from '@mosetta/models';
 import type { IModelKeys } from '@mosetta/models';
 
 const DEFAULT_FAST_OPENAI = 'gpt-6-luna';
@@ -13,7 +13,7 @@ export function defaultFastModelOf(keys: IModelKeys, named?: string | null): { r
     openrouter: keys.openrouter?.trim() || null,
   };
   const explicit = named?.trim();
-  if (explicit) return clean[providerOf(explicit)] ? { keys: clean, model: explicit } : null;
+  if (explicit) return clean[ModelCatalog.providerOf(explicit)] ? { keys: clean, model: explicit } : null;
   const model = clean.openai
     ? DEFAULT_FAST_OPENAI
     : clean.anthropic

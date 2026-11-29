@@ -92,8 +92,3 @@ export class ArticleEntries {
     return SAFE_BACKDROP_SRC_RE.test(src) ? `url("${src}")` : undefined;
   }
 }
-
-/** @deprecated Use `ArticleEntries.localize(entry, lang)` instead. */
-export function entryIn(entry: IArticleListEntry, lang: string): IArticleListEntry {
-  return ArticleEntries.localize(entry, lang);
-}

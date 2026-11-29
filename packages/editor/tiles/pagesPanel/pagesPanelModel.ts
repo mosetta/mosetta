@@ -1,5 +1,5 @@
 // Pure domain types and view-model helpers for PagesPanel.
-import type { ContentKind } from '@mosetta/content';
+import type { TContentKind } from '@mosetta/content';
 import { previewOpenHref } from '@mosetta/content/preview';
 import type { IPageDraftListItem, IPageListEntry } from '../content/contentCommon';
 import {
@@ -20,7 +20,7 @@ export const TAG_GAP = 4;
 export const LOCKED_TOOLTIP = 'The platform\'s page: it updates with the platform, so it cannot be edited, republished or deleted here';
 
 export interface IEntityWords {
-  readonly kind: ContentKind;
+  readonly kind: TContentKind;
   readonly noun: string;
   readonly title: string;
   readonly searchParam: string;
@@ -30,7 +30,7 @@ export const PAGE_WORDS: IEntityWords = { kind: 'pages', noun: 'page', title: 'P
 export const PREFAB_WORDS: IEntityWords = { kind: 'prefabs', noun: 'prefab', title: 'Prefabs', searchParam: 'prefabsSearch' };
 
 export interface IPagesPanelSettings {
-  readonly kind?: ContentKind;
+  readonly kind?: TContentKind;
   readonly compact?: boolean;
   readonly kindParam?: string;
 }
@@ -52,7 +52,7 @@ export interface IRevisionEntry {
 
 /** Pure view-model transformations for the pages/prefabs panel. */
 export class PagesPanelModel {
-  static routeVmOf(entity: IPageListEntry, kind: ContentKind): IRouteVm {
+  static routeVmOf(entity: IPageListEntry, kind: TContentKind): IRouteVm {
     if (kind === 'prefabs') return { entity, pattern: entity.name };
     const draftPattern = entity.drafts.find((draft) => draft.pattern !== null)?.pattern ?? null;
     return { entity, pattern: entity.livePattern ?? draftPattern ?? `/${entity.name}` };
@@ -71,7 +71,7 @@ export class PagesPanelModel {
   }
 
   static previewHrefOf(options: {
-    readonly kind: ContentKind;
+    readonly kind: TContentKind;
     readonly pattern: string;
     readonly name: string;
     readonly token: string;
@@ -86,7 +86,7 @@ export class PagesPanelModel {
 
   static groupRankedRoutes(
     ranked: readonly { item: IRouteVm; match: IPathMatch }[],
-    kind: ContentKind,
+    kind: TContentKind,
   ): Array<[string, Array<{ item: IRouteVm; match: IPathMatch }>]> {
     const byKey = new Map<string, Array<{ item: IRouteVm; match: IPathMatch }>>();
     for (const entry of ranked) {

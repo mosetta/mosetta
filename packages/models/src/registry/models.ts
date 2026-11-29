@@ -136,24 +136,3 @@ export class ModelCatalog {
     ) / 1_000_000;
   }
 }
-
-/** @deprecated Use `ModelCatalog.providerOf` instead. */
-export function providerOf(model: string): TProvider {
-  return ModelCatalog.providerOf(model);
-}
-
-/** @deprecated Use `ModelCatalog.reachable` instead. */
-export function reachable(keys: IModelKeys, model: string): boolean {
-  return ModelCatalog.reachable(keys, model);
-}
-
-/** @deprecated Use `ModelCatalog.openaiCost` instead. */
-export function openaiCost(...args: TOpenAiCostArgs): number {
-  const [model, input, output, cached = 0] = args;
-  return ModelCatalog.openaiCost({ model, input, output, cached });
-}
-
-/** @deprecated Use `ModelCatalog.anthropicCost` instead. */
-export function anthropicCost(model: string, usage: IAnthropicUsage): number {
-  return ModelCatalog.anthropicCost(model, usage);
-}

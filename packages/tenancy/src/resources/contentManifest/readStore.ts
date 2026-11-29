@@ -1,5 +1,5 @@
 import { EMPTY_ROOTS, parseRoots, sortManifestRoutes } from '@mosetta/content';
-import type { ContentKind, ISiteManifest, ISiteManifestPrefab, ISiteManifestRoute } from '@mosetta/content';
+import type { TContentKind, ISiteManifest, ISiteManifestPrefab, ISiteManifestRoute } from '@mosetta/content';
 import { AccessPassPolicy, IdentityError } from '@mosetta/identity';
 import type { ISqlDatabase } from '../../sql';
 import { ContentManifestMappers } from './mappers';
@@ -100,7 +100,7 @@ export class ContentManifestReadStore {
     };
   }
 
-  async listEntities(projectId: string, kind: ContentKind): Promise<readonly IContentEntityRecord[]> {
+  async listEntities(projectId: string, kind: TContentKind): Promise<readonly IContentEntityRecord[]> {
     if (!AccessPassPolicy.text(projectId, 512) || !ContentManifestValidator.isKind(kind)) {
       throw new IdentityError('INVALID_REQUEST');
     }
@@ -149,7 +149,7 @@ export class ContentManifestReadStore {
     ));
   }
 
-  async readEntity(projectId: string, kind: ContentKind, name: string): Promise<IContentEntityRecord | null> {
+  async readEntity(projectId: string, kind: TContentKind, name: string): Promise<IContentEntityRecord | null> {
     if (!AccessPassPolicy.text(projectId, 512) || !ContentManifestValidator.isKind(kind)) {
       throw new IdentityError('INVALID_REQUEST');
     }
@@ -197,7 +197,7 @@ export class ContentManifestReadStore {
   }
 
   async readDraft(
-    ...args: [projectId: string, kind: ContentKind, name: string, draftId: string]
+    ...args: [projectId: string, kind: TContentKind, name: string, draftId: string]
   ): Promise<IContentDraftRecord | null> {
     const [projectId, kind, name, draftId] = args;
     if (!AccessPassPolicy.text(projectId, 512) || !ContentManifestValidator.isKind(kind)) {
@@ -216,7 +216,7 @@ export class ContentManifestReadStore {
   }
 
   async readVersion(
-    ...args: [projectId: string, kind: ContentKind, name: string, rev: number]
+    ...args: [projectId: string, kind: TContentKind, name: string, rev: number]
   ): Promise<IContentVersionRecord | null> {
     const [projectId, kind, name, rev] = args;
     if (!AccessPassPolicy.text(projectId, 512) || !ContentManifestValidator.isKind(kind)) {

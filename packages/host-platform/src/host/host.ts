@@ -3,7 +3,7 @@
 // is here — no registry, cabinet, GitHub, interview or assistant: the platform plugs its routes in.
 import { IdentityError } from '@mosetta/identity';
 import { ProjectAccess } from '@mosetta/server-action/access';
-import { BLOCK_ORIGIN_HEADER, IDENTITY_HEADER, parseCaller } from '@mosetta/server-action/core';
+import { BLOCK_ORIGIN_HEADER, HostContextCodec, IDENTITY_HEADER } from '@mosetta/server-action/core';
 import type { FactoryGate, TRequestExecution } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import { hostGrantThrough } from '../bridges/hostResourceStore';
@@ -65,7 +65,7 @@ async function gateActionRequest(selected: Request, config: IHostConfig): Promis
 
 async function resolveDraftAccess(selected: Request, identified: Request, config: IHostConfig): Promise<boolean> {
   if (await config.preview?.held()) return true;
-  const carried = parseCaller(identified.headers.get(IDENTITY_HEADER));
+  const carried = HostContextCodec.parseCaller(identified.headers.get(IDENTITY_HEADER));
   const blockOrigin = selected.headers.get(BLOCK_ORIGIN_HEADER);
   const preview = blockOrigin ? new URLSearchParams(blockOrigin).get('preview') : null;
   if (typeof carried?.id !== 'string' || !preview) return false;

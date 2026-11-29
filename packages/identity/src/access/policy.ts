@@ -95,8 +95,3 @@ export class AccessPassPolicy {
     return Math.min(now + maxTtl, input.sessionExpiresAt, parent?.expiresAt ?? Infinity);
   }
 }
-
-/** @deprecated Use AccessPassPolicy.now() instead. */
-export function identityNow(): number {
-  return AccessPassPolicy.now();
-}

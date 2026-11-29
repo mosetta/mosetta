@@ -15,7 +15,7 @@ export * from './stableStringify';
 export { SERVER_DATA_MANAGER, ServerDataManager } from './manager';
 export type { ICallOptions, IServerDataHandle } from './manager';
 export { FetchServerActionExecutor, OriginFetchServerActionExecutor } from './executor';
-export { streamServerAction } from './stream';
+export { ServerActionStreamClient } from './stream';
 export type { IStreamServerActionOptions } from './stream';
 export * from './ssrRecorder';
 // the pieces a consumer typically re-exports from core

@@ -13,7 +13,7 @@ import { createStaticProviderHandler } from './harness/staticProvider.mjs';
 import { createPortlessLoader } from './harness/nodeRunner.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { devEditorSession } from './harness/devEditorSession.mjs';
-import { DRAFT_ACCESS_HEADER, encodeBlock, parseBlock, readServerActionStream } from '../../server-action/src/core/core.ts';
+import { DRAFT_ACCESS_HEADER, HostContextCodec, ServerActionStreamReader } from '../../server-action/src/core/core.ts';
 import { FactoryGate } from '../../server/src/FactoryGate.ts';
 import { grantThrough } from '../../server/src/storeCapability.ts';
 import { createStoreCapability } from '../../server/src/storeGrant.ts';
@@ -174,14 +174,14 @@ describe('server-action E2E through Node worker runner (stage 3/4)', () => {
     const asked = await post(`${FULL}/whence`, {}, { 'x-mosetta-service-call': '1', 'x-mosetta-block-origin': 'page=home&node=form' });
     expect(asked.status, 'nothing run').toBe(204);
     expect(asked.headers.get('x-mosetta-service-call')).toBe('1');
-    expect(parseBlock(asked.headers.get('x-mosetta-block'))).toMatchObject({ page: 'home', node: 'form', settings: { greeting: 'Здравствуйте' } });
+    expect(HostContextCodec.parseBlock(asked.headers.get('x-mosetta-block'))).toMatchObject({ page: 'home', node: 'form', settings: { greeting: 'Здравствуйте' } });
     const none = await post(`${FULL}/whence`, {}, { 'x-mosetta-service-call': '1' });
     expect(none.status).toBe(204);
     expect(none.headers.get('x-mosetta-block'), 'a call from no page').toBeNull();
     const whence = async (headers) => (await (await post(`${FULL}/whence`, {}, headers)).json()).block;
     const given = { page: 'shop-home', node: 'chat', reference: '_ns_sa_t_component_n_echo_v_0_0_1', settings: { greeting: 'from the consumer' }, draft: false };
-    expect(await whence({ 'x-mosetta-block-given': encodeBlock(given) })).toEqual(given);
-    expect(await whence({ 'x-mosetta-block-given': encodeBlock({ ...given, reference: '_ns_other_t_component_n_echo_v_0_0_1' }) }), 'another palette\'s block').toBeNull();
+    expect(await whence({ 'x-mosetta-block-given': HostContextCodec.encodeBlock(given) })).toEqual(given);
+    expect(await whence({ 'x-mosetta-block-given': HostContextCodec.encodeBlock({ ...given, reference: '_ns_other_t_component_n_echo_v_0_0_1' }) }), 'another palette\'s block').toBeNull();
     expect(await whence({ 'x-mosetta-block-given': '', 'x-mosetta-block-origin': 'page=home&node=form' }), 'never the publisher\'s own page').toBeNull();
   });
 
@@ -192,7 +192,7 @@ describe('server-action E2E through Node worker runner (stage 3/4)', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toMatch(/^text\/event-stream/);
     const seen = [];
-    const end = await readServerActionStream(res.body, (event) => seen.push({ ...event, at: Date.now() - started }));
+    const end = await ServerActionStreamReader.read(res.body, (event) => seen.push({ ...event, at: Date.now() - started }));
     expect(end).toEqual({});
     expect(seen.map((e) => e.n)).toEqual([1, 2, 3, 4]);
     // not held back to the end: the first event came well before the last (30 ms apart in the isolate)

@@ -162,13 +162,3 @@ export class HranaValueCodec {
     return parsed;
   }
 }
-
-/** @deprecated Use HranaValueCodec.encode(...) instead. */
-export function encodeHranaValue(value: unknown): THranaValue {
-  return HranaValueCodec.encode(value);
-}
-
-/** @deprecated Use HranaValueCodec.decode(...) instead. */
-export function decodeHranaValue(value: THranaValue): unknown {
-  return HranaValueCodec.decode(value);
-}

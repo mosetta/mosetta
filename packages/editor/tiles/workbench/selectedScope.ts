@@ -1,6 +1,5 @@
 import { useRoute } from '@mosetta/react';
 import { SCOPE_PARAM } from './workbenchAddress';
-export { scopeHref, SCOPE_PARAM } from './workbenchAddress';
 
 /** Explicit navigation context, independent of the URL or scope of an opened document. */
 export function useSelectedScope(): string {

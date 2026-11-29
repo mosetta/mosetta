@@ -1,7 +1,7 @@
 // The canvas tools show one control per provider address: the i18n of a page and the one of its
 // frame prefab share the language being edited — one switch, not two moving together.
 import { describe, expect, it } from 'vitest';
-import { chromeNodes } from '../tiles/canvas/chromeNodes';
+import { ChromeNodeSelector } from '../tiles/canvas/chromeNodes';
 
 const I18N = '_ns_mosetta-i18n_t_component_n_i18n_v_0_0_1';
 const THEME = '_ns_mosetta-ui_t_component_n_theme_v_0_0_1';
@@ -15,9 +15,9 @@ const declarations: Record<string, object> = {
 };
 const node = (id: string, reference: string) => ({ id, reference, settings: {} });
 
-describe('chromeNodes', () => {
+describe('ChromeNodeSelector.select', () => {
   it('one control per provider address, the first in the tree; a block that is no provider brings its own', () => {
-    const picked = chromeNodes(
+    const picked = ChromeNodeSelector.select(
       [node('post-frame/fp-i18n', I18N), node('site/theme', THEME), node('pp-i18n', I18N), node('footer-theme', THEME), node('a', PRICES), node('b', PRICES), node('t', TEXT)],
       (reference) => declarations[reference],
       () => true,
@@ -26,6 +26,6 @@ describe('chromeNodes', () => {
   });
 
   it('a block without an editor brings nothing', () => {
-    expect(chromeNodes([node('pp-i18n', I18N)], (reference) => declarations[reference], () => false)).toEqual([]);
+    expect(ChromeNodeSelector.select([node('pp-i18n', I18N)], (reference) => declarations[reference], () => false)).toEqual([]);
   });
 });

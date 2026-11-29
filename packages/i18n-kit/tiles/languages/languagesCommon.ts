@@ -32,8 +32,3 @@ export class LanguageLabels {
     }
   }
 }
-
-/** @deprecated Use `LanguageLabels.format(code, names, readerLang)` instead. */
-export function languageName(code: string, names: ILanguagesSettings['names'], readerLang: string): string {
-  return LanguageLabels.format(code, names, readerLang);
-}

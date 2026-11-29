@@ -3,11 +3,11 @@
 // defaults, descriptions); what JSON Schema cannot say is left out rather than guessed.
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { jsonSchemaOf } from '../src/server/jsonSchema';
+import { ZodJsonSchemaConverter } from '../src/server/jsonSchema';
 
 describe('an input schema as JSON Schema', () => {
   it('an object: its properties, the required ones, nothing else allowed', () => {
-    expect(jsonSchemaOf(z.object({
+    expect(ZodJsonSchemaConverter.convert(z.object({
       name: z.string().min(1).max(40).describe('the page'),
       seq: z.number().int().positive(),
       kind: z.enum(['pages', 'prefabs']).optional(),
@@ -29,7 +29,7 @@ describe('an input schema as JSON Schema', () => {
 
   it('a record, a union, a literal, a pattern; a refinement and a lazy tree say what they wrap', () => {
     const node: z.ZodTypeAny = z.lazy(() => z.object({ id: z.string(), children: z.array(node) }));
-    const json = jsonSchemaOf(z.object({
+    const json = ZodJsonSchemaConverter.convert(z.object({
       settings: z.record(z.string(), z.unknown()),
       at: z.union([z.literal('start'), z.number()]),
       route: z.string().regex(/^\//),
@@ -45,6 +45,6 @@ describe('an input schema as JSON Schema', () => {
   });
 
   it('none: anything', () => {
-    expect(jsonSchemaOf(null)).toEqual({});
+    expect(ZodJsonSchemaConverter.convert(null)).toEqual({});
   });
 });

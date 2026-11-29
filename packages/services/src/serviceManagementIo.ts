@@ -5,7 +5,7 @@ import { IdentityError, IdentitySecrets, ProjectCataloguePolicy } from '@mosetta
 import type { ProjectSecrets } from '@mosetta/server/secrets';
 import { SqlProjectIo } from '@mosetta/tenancy';
 import type { IProjectIoOperation, IProjectIoTarget, IProjectRecord, ISqlDatabase } from '@mosetta/tenancy';
-import { connectionsOver } from './protocol';
+import { SealedServiceConnections } from './protocol';
 import type {
   IDefaultService,
   IServiceConnections,
@@ -118,27 +118,37 @@ export function serviceManagementOf(identity: IHostInvocationIdentity, config: I
       const handle = await executor.open(operation);
       const defaults = wanted ? new Set([`SERVICE_${wanted.brand.toUpperCase().replace(/-/g, '_')}`]) : undefined;
       const secrets = config.secrets.withStore(
-        (store) => new GuardedServiceSecrets(config.database, store, operation, executor, handle, defaults),
+        (store) => new GuardedServiceSecrets({
+          db: config.database,
+          underlying: store,
+          operation,
+          executor,
+          handle,
+          defaults,
+        }),
       );
-      const connections = buildGuardedConnections(connectionsOver(secrets, config.projectId, Date.now, 0), wanted);
+      const connections = buildGuardedConnections(
+        new SealedServiceConnections({ values: secrets, projectId: config.projectId, now: Date.now, cacheMs: 0 }),
+        wanted,
+      );
       const installations = new GuardedServiceInstallations(config.internal, {
         step: (digest, send) => executor.step(handle, crypto.randomUUID(), digest, async (checkpoint, deadlineMs) => {
           const value = await send({ checkpoint, deadlineMs });
           return { confirmed: true, status: 204, value };
         }),
       });
-      const composition = new GuardedServiceComposition(
-        config.database,
+      const composition = new GuardedServiceComposition({
+        db: config.database,
         operation,
         executor,
         handle,
-        config.publisher,
-        (previous, next) => {
+        publisher: config.publisher,
+        transitioned: (previous, next) => {
           if (!captured || captured.sourceGeneration !== previous) throw new IdentityError('FORBIDDEN');
           captured = Object.freeze({ ...captured, sourceGeneration: next });
         },
-        wanted ? new Set([`${wanted.brand}\n${wanted.publisher}`]) : undefined,
-      );
+        defaults: wanted ? new Set([`${wanted.brand}\n${wanted.publisher}`]) : undefined,
+      });
       const guardedFetch = buildGuardedFetch(config.host.fetch, executor, handle);
       mutation = {
         host: { ...config.host, management: undefined, connections, installations, composition, fetch: guardedFetch },

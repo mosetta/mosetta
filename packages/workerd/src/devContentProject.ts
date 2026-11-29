@@ -2,7 +2,7 @@
 /// <reference path="./cloudflareWorkers.d.ts" />
 import { DurableObject } from 'cloudflare:workers';
 import { createContentSchemas } from '@mosetta/content';
-import type { ContentKind, IContentMutationTarget, IModuleDescriptor } from '@mosetta/content';
+import type { TContentKind, IContentMutationTarget, IModuleDescriptor } from '@mosetta/content';
 import { parseContentPath } from '@mosetta/content/policy';
 import type { ISiteIconAsk } from '@mosetta/content/siteIconMutations';
 import { serverSchemaBuilder } from '@mosetta/server-action/server';
@@ -203,7 +203,7 @@ export class DevContentProject extends DurableObject<IDevContentEnv> {
     });
   }
 
-  async target(kind: ContentKind, name: string): Promise<IContentMutationTarget | null> {
+  async target(kind: TContentKind, name: string): Promise<IContentMutationTarget | null> {
     await this.ready;
     this.memory.assertQuiescent();
     // Called only by the already authenticated raw read adapter; this method exposes no bytes.
@@ -228,7 +228,7 @@ export class DevContentProject extends DurableObject<IDevContentEnv> {
     });
   }
 
-  previewTarget(principal: IDevContentPrincipal, kind: ContentKind, name: string): Promise<IContentMutationTarget | null> {
+  previewTarget(principal: IDevContentPrincipal, kind: TContentKind, name: string): Promise<IContentMutationTarget | null> {
     return this.readRun(() => this.commands.target(kind, name), principal);
   }
 

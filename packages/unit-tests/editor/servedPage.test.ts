@@ -2,9 +2,12 @@
 // what each module asked for against what the page loads, the sums and the page's rules.
 import { describe, expect, it } from 'vitest';
 import {
-  BUILT_IN_RULES, describeRule, formatBytes, markUnusedFonts, nextOrder, ordered, packageNameOf, pageModules, pageRulesOf, readFontFaces, readServedPage, readStylesheet, readToolState, shareHue, versionsOf, weightOf, withRule, writeToolState,
+  BUILT_IN_RULES,
+  ServedPageAnalyzer,
+  ServedPageParser,
+  ServedPageRules,
 } from '../../editor/tiles/pageModules/servedPage';
-import type { ICatalogItem, IFileSize } from '../../editor/tiles/pageModules/servedPage';
+import type { ICatalogItem, IFileSize, IOrder } from '../../editor/tiles/pageModules/servedPage';
 import { DEFAULT_SHARED } from '../../server/src/versionAlignment';
 
 const CDN = 'https://cdn.example/platform/modules';
@@ -43,7 +46,7 @@ const catalog = new Map<string, ICatalogItem>([
 
 describe('the served page', () => {
   it('fetches each file once: preloads, styles, scripts, images — not a data URI, not the favicon', () => {
-    const { files, doc } = readServedPage(html, 'https://site.example/');
+    const { files, doc } = ServedPageParser.readServedPage(html, 'https://site.example/');
     expect(files.map((f) => [f.kind, f.moduleId, f.lazy ?? false])).toEqual([
       ['js', HEADING, false],
       ['js', REACT_2, false],
@@ -54,12 +57,12 @@ describe('the served page', () => {
       ['image', null, true],
     ]);
     expect(files[6].url).toBe('https://site.example/media/cover.webp');
-    expect(pageRulesOf(doc?.settings as Record<string, unknown>)).toEqual({ react: { singleton: true } });
+    expect(ServedPageRules.pageRulesOf(doc?.settings as Record<string, unknown>)).toEqual({ react: { singleton: true } });
   });
 
   it('a stylesheet\'s fonts and images, each once, relative to the stylesheet', () => {
     const css = '@font-face{src:url("../fonts/inter.woff2") format("woff2"),url(../fonts/inter.woff2)} .a{background:url(\'hero.png\')} .b{mask:url(data:image/svg+xml,x)}';
-    expect(readStylesheet(css, `${CDN}/x/x.css`).map((f) => [f.kind, f.url])).toEqual([
+    expect(ServedPageParser.readStylesheet(css, `${CDN}/x/x.css`).map((f) => [f.kind, f.url])).toEqual([
       ['font', `${CDN}/fonts/inter.woff2`],
       ['image', `${CDN}/x/hero.png`],
     ]);
@@ -74,8 +77,8 @@ describe('the fonts the text uses', () => {
     '.x{background:url(i.png)}',
   ].join('\n');
   const at = `${CDN}/t/t.css`;
-  const files = readStylesheet(css, at);
-  const faces = readFontFaces(css, at);
+  const files = ServedPageParser.readStylesheet(css, at);
+  const faces = ServedPageParser.readFontFaces(css, at);
   const nameOf = (url: string) => url.split('/').pop();
 
   it('a stylesheet\'s faces: family, weight, style, the range made canonical, its files in order', () => {
@@ -88,22 +91,22 @@ describe('the fonts the text uses', () => {
 
   it('a face the preview loaded counts by its first file; other formats and faces never fetched', () => {
     const loaded = [{ family: 'Inter', weight: '400', style: 'normal', unicodeRange: 'U+0-FF, U+131' }];
-    expect(markUnusedFonts(files, faces, loaded).map((f) => [f.url.split('/').pop(), f.unused ?? false])).toEqual([
+    expect(ServedPageParser.markUnusedFonts(files, faces, loaded).map((f) => [f.url.split('/').pop(), f.unused ?? false])).toEqual([
       ['latin.woff2', false], ['latin.woff', true], ['cyrillic.woff2', true], ['bold.woff2', true], ['i.png', false],
     ]);
-    expect(markUnusedFonts(files, faces, [{ family: 'Inter', weight: '700', style: 'normal', unicodeRange: 'U+0-10FFFF' }])
+    expect(ServedPageParser.markUnusedFonts(files, faces, [{ family: 'Inter', weight: '700', style: 'normal', unicodeRange: 'U+0-10FFFF' }])
       .filter((f) => !f.unused && f.kind === 'font').map((f) => f.url.split('/').pop()), 'bold is 700').toEqual(['bold.woff2']);
   });
 
   it('with no word from the preview each face counts once — at most', () => {
-    expect(markUnusedFonts(files, faces, []).filter((f) => !f.unused && f.kind === 'font').map((f) => f.url.split('/').pop()))
+    expect(ServedPageParser.markUnusedFonts(files, faces, []).filter((f) => !f.unused && f.kind === 'font').map((f) => f.url.split('/').pop()))
       .toEqual(['latin.woff2', 'cyrillic.woff2', 'bold.woff2']);
   });
 });
 
 describe('the page\'s modules, by package', () => {
-  const { files } = readServedPage(html, 'https://site.example/');
-  const modules = pageModules(files, catalog);
+  const { files } = ServedPageParser.readServedPage(html, 'https://site.example/');
+  const modules = ServedPageAnalyzer.pageModules(files, catalog);
   const titles = (rows: readonly { title: string }[]) => rows.map((m) => m.title);
 
   it('a distribution\'s blocks and a package\'s entries, distributions first; the loader and media are no module\'s', () => {
@@ -127,23 +130,28 @@ describe('the page\'s modules, by package', () => {
   });
 
   it('an entry belongs to its package', () => {
-    expect(['@mosetta/ui/css/base.css', 'react/jsx-runtime', 'react-dom', '@scope/x'].map(packageNameOf)).toEqual(['@mosetta/ui', 'react', 'react-dom', '@scope/x']);
+    expect(['@mosetta/ui/css/base.css', 'react/jsx-runtime', 'react-dom', '@scope/x'].map(ServedPageAnalyzer.packageNameOf)).toEqual(['@mosetta/ui', 'react', 'react-dom', '@scope/x']);
   });
 });
 
 describe('the sums', () => {
-  const { files } = readServedPage(html, 'https://site.example/');
+  const { files } = ServedPageParser.readServedPage(html, 'https://site.example/');
   const sizes = new Map<string, IFileSize>(files.map((f, i) => [f.url, { bytes: 1000 * (i + 1), gzip: 100 * (i + 1) }]));
 
   it('text counts gzipped, an image as it is; an unmeasured file leaves the gzip open', () => {
-    expect(weightOf(files, sizes)).toEqual({ count: 7, bytes: 28000, gzip: 100 + 200 + 300 + 400 + 500 + 600 + 7000 });
+    expect(ServedPageAnalyzer.weightOf(files, sizes)).toEqual({ count: 7, bytes: 28000, gzip: 100 + 200 + 300 + 400 + 500 + 600 + 7000 });
     const partial = new Map(sizes);
     partial.set(files[0].url, { bytes: 1000, gzip: null });
-    expect(weightOf(files, partial).gzip).toBeNull();
+    expect(ServedPageAnalyzer.weightOf(files, partial).gzip).toBeNull();
   });
 
   it('bytes as people read them', () => {
-    expect([formatBytes(650), formatBytes(4300), formatBytes(342812), formatBytes(5 * 1024 * 1024)]).toEqual(['650 B', '4.2 KB', '335 KB', '5.0 MB']);
+    expect([
+      ServedPageAnalyzer.formatBytes(650),
+      ServedPageAnalyzer.formatBytes(4300),
+      ServedPageAnalyzer.formatBytes(342812),
+      ServedPageAnalyzer.formatBytes(5 * 1024 * 1024),
+    ]).toEqual(['650 B', '4.2 KB', '335 KB', '5.0 MB']);
   });
 });
 
@@ -154,13 +162,18 @@ describe('the order and the bars', () => {
     { name: 'Theme', weight: { count: 1, bytes: 7600, gzip: 9000 } },
     { name: 'outlet', weight: { count: 1, bytes: 967, gzip: null } },
   ];
-  const names = (order: Parameters<typeof ordered>[1]) => ordered(rows, order, (r) => r.name, (r) => r.weight).map((r) => r.name);
+  const names = (order: IOrder | null) => ServedPageRules.ordered({
+    rows,
+    order,
+    nameOf: (r) => r.name,
+    weightOf: (r) => r.weight,
+  }).map((r) => r.name);
 
   it('a column orders its own way first, a second click the other way', () => {
-    expect(nextOrder(null, 'size')).toEqual({ by: 'size', descending: true });
-    expect(nextOrder(null, 'name')).toEqual({ by: 'name', descending: false });
-    expect(nextOrder({ by: 'size', descending: true }, 'size')).toEqual({ by: 'size', descending: false });
-    expect(nextOrder({ by: 'size', descending: false }, 'name')).toEqual({ by: 'name', descending: false });
+    expect(ServedPageRules.nextOrder(null, 'size')).toEqual({ by: 'size', descending: true });
+    expect(ServedPageRules.nextOrder(null, 'name')).toEqual({ by: 'name', descending: false });
+    expect(ServedPageRules.nextOrder({ by: 'size', descending: true }, 'size')).toEqual({ by: 'size', descending: false });
+    expect(ServedPageRules.nextOrder({ by: 'size', descending: false }, 'name')).toEqual({ by: 'name', descending: false });
   });
 
   it('by name regardless of case and scope sign, by size, by gzip (bytes where none); no order keeps the page\'s', () => {
@@ -172,16 +185,22 @@ describe('the order and the bars', () => {
   });
 
   it('the tool\'s state in the address: the order and the open rows, read back as written', () => {
-    const state = writeToolState({ by: 'size', descending: true }, new Set(['packages', 'mosetta-ui@0.0.1/theme', 'mosetta-ui@0.0.1']));
+    const state = ServedPageRules.writeToolState({ by: 'size', descending: true }, new Set(['packages', 'mosetta-ui@0.0.1/theme', 'mosetta-ui@0.0.1']));
     expect(state).toBe('order:size-down,mosetta-ui@0.0.1,mosetta-ui@0.0.1/theme,packages');
-    expect(readToolState(state)).toEqual({ order: { by: 'size', descending: true }, opened: new Set(['packages', 'mosetta-ui@0.0.1', 'mosetta-ui@0.0.1/theme']) });
-    expect(writeToolState(null, []), 'nothing to say').toBeNull();
-    expect(readToolState(null)).toEqual({ order: null, opened: new Set() });
-    expect(readToolState('order:weird-down,rules').order, 'an order it does not know is none').toBeNull();
+    expect(ServedPageRules.readToolState(state)).toEqual({ order: { by: 'size', descending: true }, opened: new Set(['packages', 'mosetta-ui@0.0.1', 'mosetta-ui@0.0.1/theme']) });
+    expect(ServedPageRules.writeToolState(null, []), 'nothing to say').toBeNull();
+    expect(ServedPageRules.readToolState(null)).toEqual({ order: null, opened: new Set() });
+    expect(ServedPageRules.readToolState('order:weird-down,rules').order, 'an order it does not know is none').toBeNull();
   });
 
   it('the bar goes from green to red as the share grows, red from a third of the page', () => {
-    expect([shareHue(0), shareHue(0.165), shareHue(0.33), shareHue(0.9), shareHue(-1)]).toEqual([120, 60, 0, 0, 120]);
+    expect([
+      ServedPageRules.shareHue(0),
+      ServedPageRules.shareHue(0.165),
+      ServedPageRules.shareHue(0.33),
+      ServedPageRules.shareHue(0.9),
+      ServedPageRules.shareHue(-1),
+    ]).toEqual([120, 60, 0, 0, 120]);
   });
 });
 
@@ -192,16 +211,16 @@ describe('the rules', () => {
 
   it('read, set and removed in the root\'s settings, the rest of them kept', () => {
     const settings = { title: 'Home', versions: { shared: { react: { singleton: true } }, other: 1 } };
-    const set = withRule(settings, '@mosetta/di', { singleton: true, version: '0.0.2' });
+    const set = ServedPageRules.withRule(settings, '@mosetta/di', { singleton: true, version: '0.0.2' });
     expect(set).toEqual({ versions: { shared: { react: { singleton: true }, '@mosetta/di': { singleton: true, version: '0.0.2' } }, other: 1 } });
-    expect(withRule({ ...settings, ...set }, 'react', null)).toEqual({ versions: { shared: { '@mosetta/di': { singleton: true, version: '0.0.2' } }, other: 1 } });
-    expect(withRule(undefined, 'react', { singleton: true })).toEqual({ versions: { shared: { react: { singleton: true } } } });
+    expect(ServedPageRules.withRule({ ...settings, ...set }, 'react', null)).toEqual({ versions: { shared: { '@mosetta/di': { singleton: true, version: '0.0.2' } }, other: 1 } });
+    expect(ServedPageRules.withRule(undefined, 'react', { singleton: true })).toEqual({ versions: { shared: { react: { singleton: true } } } });
   });
 
   it('said in words; a package\'s versions the newest first', () => {
-    expect(describeRule({ singleton: true, version: 'highest' })).toBe('one copy, the newest any block asks for');
-    expect(describeRule({ singleton: true, version: '0.0.2' })).toBe('one copy, exactly 0.0.2');
-    expect(describeRule({ singleton: true })).toBe('one copy');
-    expect(versionsOf(catalog.values(), '@mosetta/di')).toEqual(['0.0.3', '0.0.2']);
+    expect(ServedPageRules.describeRule({ singleton: true, version: 'highest' })).toBe('one copy, the newest any block asks for');
+    expect(ServedPageRules.describeRule({ singleton: true, version: '0.0.2' })).toBe('one copy, exactly 0.0.2');
+    expect(ServedPageRules.describeRule({ singleton: true })).toBe('one copy');
+    expect(ServedPageRules.versionsOf(catalog.values(), '@mosetta/di')).toEqual(['0.0.3', '0.0.2']);
   });
 });

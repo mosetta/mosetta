@@ -1,9 +1,9 @@
 // Per-request telemetry trace initialization for `serveDev`.
 import type { IFactoryTelemetry } from '@mosetta/server/factoryGate';
 import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry';
-import { TelemetryIngestService } from '@mosetta/telemetry/ingest';
+import { TelemetryIngestController } from '@mosetta/telemetry/ingest';
 import { MemoryTelemetryStore } from '@mosetta/telemetry/memory';
-import { dailyVisitorHash, signIngestToken } from '@mosetta/telemetry/token';
+import { TelemetryTokenService } from '@mosetta/telemetry/token';
 import { DEV_PROJECT, TELEMETRY_BEACON_PATH } from './devServerTypes';
 import type { IDevRuntimeState, IDevTelemetryState } from './devServerTypes';
 
@@ -16,7 +16,7 @@ export function telemetryOf(state: IDevRuntimeState): IDevTelemetryState {
   if (!state.telemetry) {
     const secret = 'mosetta-dev-telemetry-local-secret';
     const store = new MemoryTelemetryStore(10_000);
-    const ingest = new TelemetryIngestService({
+    const ingest = new TelemetryIngestController({
       store,
       secret,
       flushIntervalMs: 0,
@@ -45,7 +45,12 @@ export async function createRequestTelemetry(
     path: url.pathname + url.search,
     stage: 'edge',
   });
-  const vh = await dailyVisitorHash(tel.secret, DEV_PROJECT, '127.0.0.1', request.headers.get('user-agent') ?? '').catch(() => '');
+  const vh = await TelemetryTokenService.dailyVisitorHash({
+    secret: tel.secret,
+    projectId: DEV_PROJECT,
+    ip: '127.0.0.1',
+    userAgent: request.headers.get('user-agent') ?? '',
+  }).catch(() => '');
   if (vh) trace.enrich({ visitorHash: vh });
   trace.step('request.start', 'edge', { attrs: { method: request.method } });
   trace.step('request.passed', 'gate');
@@ -53,7 +58,7 @@ export async function createRequestTelemetry(
   const factoryTelemetry: IFactoryTelemetry = {
     trace,
     clientConfigFor: async ({ route, pageId }) => {
-      const ingestToken = await signIngestToken({
+      const ingestToken = await TelemetryTokenService.signIngestToken({
         projectId: DEV_PROJECT,
         traceId: trace.traceId,
         route,

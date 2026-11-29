@@ -24,29 +24,6 @@ import {
 import type { IAddressListed, ICatalogCtx, IOffered } from './apiClient';
 import { loadPageToken } from './contentCommon';
 
-export { INSTALL_AS_PARAM, INSTALL_PARAM, useSiteOffers } from './apiClient';
-export type { IOffered, IOfferingModule } from './apiClient';
-
-/** @deprecated Use ApiOffersModel.moduleParts(...) instead. */
-export function moduleParts(module: string): { palette: string; name: string; version: string } {
-  return ApiOffersModel.moduleParts(module);
-}
-
-/** @deprecated Use ApiOffersModel.addressNameOf(...) instead. */
-export function addressNameOf(route: string, taken: ReadonlySet<string>): string {
-  return ApiOffersModel.addressNameOf(route, taken);
-}
-
-/** @deprecated Use ApiOffersModel.routeProblem(...) instead. */
-export function routeProblem(route: string): string | null {
-  return ApiOffersModel.routeProblem(route);
-}
-
-/** @deprecated Use ApiOffersModel.apiHref(...) instead. */
-export function apiHref(address?: string): string {
-  return ApiOffersModel.apiHref(address);
-}
-
 function addressCardSummary(doc: IPageDoc | null, offers: readonly IOffered[], live: number | null): { readonly lead: string; readonly meta: string | null } {
   if (!doc) return { lead: live ? 'Reading what answers it…' : 'Nothing answers it until it is published.', meta: null };
   const offered = ApiOffersModel.offeredFor(doc, offers);

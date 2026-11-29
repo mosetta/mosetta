@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { STYLE_PROPERTIES } from '@mosetta/core';
 import type { IStyleVariable } from '@mosetta/core';
-import { ClassNames, cn } from '../src/cn';
-import { StyleVariants, variants } from '../src/variants';
+import { ClassNames } from '../src/cn';
+import { StyleVariants } from '../src/variants';
 import { StylerModel } from '../src/stylerModel';
 import { MosaicPattern } from '../src/components/mosaic';
 
 describe('ClassNames and StyleVariants', () => {
   it('joins strings, numbers, nested arrays, and truthy object flags', () => {
     expect(ClassNames.join('a', false, null, undefined, 0, ['b', { c: true, d: false }])).toBe('a 0 b c');
-    expect(cn('x', { y: true })).toBe('x y');
+    expect(ClassNames.join('x', { y: true })).toBe('x y');
   });
 
   it('builds variant class strings with defaults and caller className last', () => {
@@ -23,7 +23,7 @@ describe('ClassNames and StyleVariants', () => {
     });
     expect(builder()).toBe('base p s');
     expect(builder({ tone: 'muted', className: 'extra' })).toBe('base m s extra');
-    expect(variants({ base: 'b', variants: { k: { on: 'o' } } })({ k: 'on' })).toBe('b o');
+    expect(StyleVariants.create({ base: 'b', variants: { k: { on: 'o' } } })({ k: 'on' })).toBe('b o');
   });
 });
 

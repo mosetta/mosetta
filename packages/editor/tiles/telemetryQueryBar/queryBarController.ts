@@ -1,10 +1,9 @@
 import {
-  describeQueryTimeWindow,
-  extractQueryTimeRange,
-  parseTelemetryQuery,
-  pinQueryTimeRange,
+  TelemetryQueryEvaluator,
+  TelemetryQueryParser,
+  TelemetryTimeRangeParser,
 } from '@mosetta/telemetry/query';
-import { validateEventAttrs, type IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
+import { TelemetrySchemaValidator, type IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
 import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { QueryAutocompleteEngine, type ITelemetrySuggestion } from '../../src/telemetry/telemetryAutocomplete';
 import { TelemetryClient } from '../../src/telemetry/telemetryClient';
@@ -35,9 +34,9 @@ export class QueryBarController {
     readonly query: string;
     readonly hasPipe: boolean;
   }): void {
-    const validated = validateEventAttrs(telemetryQueryRunEvent.schema, {
+    const validated = TelemetrySchemaValidator.validateEventAttrs(telemetryQueryRunEvent.schema, {
       tab: options.activeTab,
-      timeRange: extractQueryTimeRange(options.query) ?? '1h',
+      timeRange: TelemetryTimeRangeParser.extractQueryTimeRange(options.query) ?? '1h',
       hasPipe: options.hasPipe,
     });
     void options.client.emitEvent({
@@ -76,14 +75,14 @@ export class QueryBarController {
   static pinPeriodQuery(draft: string, periodInfo: { readonly fromMs?: number; readonly toMs?: number }, executedAtMs: number): string {
     const toMs = periodInfo.toMs ?? executedAtMs;
     const fromMs = periodInfo.fromMs ?? (toMs - 14 * 86_400_000);
-    return pinQueryTimeRange(draft, new Date(fromMs).toISOString(), new Date(toMs).toISOString());
+    return TelemetryTimeRangeParser.pinQueryTimeRange(draft, new Date(fromMs).toISOString(), new Date(toMs).toISOString());
   }
 
   static formatPeriod(q: string, executedAtMs: number): {
-    readonly info: ReturnType<typeof describeQueryTimeWindow>;
+    readonly info: ReturnType<typeof TelemetryQueryEvaluator.describeTimeWindow>;
     readonly label: string;
   } {
-    const info = describeQueryTimeWindow(q, executedAtMs);
+    const info = TelemetryQueryEvaluator.describeTimeWindow(q, executedAtMs);
     return { info, label: TelemetryFormat.formatPeriodLabel(info) };
   }
 
@@ -92,11 +91,11 @@ export class QueryBarController {
     readonly errorText: string | null;
     readonly activeTimeRange: string;
   } {
-    const parsed = parseTelemetryQuery(draft);
+    const parsed = TelemetryQueryParser.parse(draft);
     return {
       ok: parsed.ok,
       errorText: parsed.ok ? null : `${parsed.error} (at char ${parsed.offset + 1})`,
-      activeTimeRange: extractQueryTimeRange(draft) ?? '1h',
+      activeTimeRange: TelemetryTimeRangeParser.extractQueryTimeRange(draft) ?? '1h',
     };
   }
 }
@@ -207,7 +206,7 @@ export function createQueryBarActions(opts: ICreateQueryBarActionsOptions): {
   const client = new TelemetryClient(opts.endpoint);
 
   const runQuery = (nextQuery: string): void => {
-    const check = parseTelemetryQuery(nextQuery);
+    const check = TelemetryQueryParser.parse(nextQuery);
     if (!check.ok) return;
     const hasPipe = Boolean(check.query.aggregate);
     opts.setFocused(false);

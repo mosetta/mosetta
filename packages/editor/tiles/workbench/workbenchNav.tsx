@@ -2,11 +2,11 @@
 import type { ReactElement, ReactNode } from 'react';
 import { Link } from '@mosetta/react';
 import { Mosaic } from '@mosetta/ui';
-import type { ContentKind } from '@mosetta/content';
+import type { TContentKind } from '@mosetta/content';
 import { ScopePicker } from '../content/scopesView';
 import type { IProjectInfo } from './projectInfo';
 import type { IRecentEntry } from './recent';
-import { scopeHref, useSelectedScope } from './selectedScope';
+import { useSelectedScope } from './selectedScope';
 import { WorkbenchAddress } from './workbenchAddress';
 import type { TWorkbenchView } from './workbenchAddress';
 import { SidebarAccount } from './workbenchAccount';
@@ -40,7 +40,7 @@ export interface ISidebarProps {
   readonly onPinned: (pinned: boolean) => void;
 }
 
-type TNavTarget = 'home' | 'distributions' | 'studio' | 'api' | 'scopes' | 'people' | 'roles' | 'telemetry' | ContentKind;
+type TNavTarget = 'home' | 'distributions' | 'studio' | 'api' | 'scopes' | 'people' | 'roles' | 'telemetry' | TContentKind;
 
 function NavItem({ active, href, icon, children, testId, tooltip }: {
   active: boolean; href: string; icon: ReactNode; children: string; testId: string; tooltip?: string;
@@ -66,7 +66,7 @@ function SidebarRecent({ recent, base, selectedScope }: { recent: readonly IRece
       {recent.map((entry) => (
         <Link key={`${entry.kind}:${entry.page}`}
               className="workbench__recent-item"
-              href={scopeHref(WorkbenchAddress.pathOfView(base, { view: 'editor', kind: entry.kind, page: entry.page }).pathname, selectedScope)}
+              href={WorkbenchAddress.scopeHref(WorkbenchAddress.pathOfView(base, { view: 'editor', kind: entry.kind, page: entry.page }).pathname, selectedScope)}
               data-recent-kind={entry.kind}
               data-recent-page={entry.page}
               data-tooltip={entry.kind === 'prefabs' ? `Open the prefab ${entry.title}` : `Open ${entry.title}`}>
@@ -121,7 +121,7 @@ function SidebarCapabilityLinks({ view, project, compact, assistant, pathTo }: {
 function SidebarNavLinks({ view, project, compact, assistant, pathTo }: {
   view: TWorkbenchView; project: IProjectInfo; compact: boolean; assistant: boolean; pathTo: (target: TNavTarget) => string;
 }): ReactElement {
-  const listShown = (kind: ContentKind): boolean => (view.view === 'list' && view.kind === kind) || (view.view === 'editor' && view.kind === kind);
+  const listShown = (kind: TContentKind): boolean => (view.view === 'list' && view.kind === kind) || (view.view === 'editor' && view.kind === kind);
   return (
     <div className="workbench__nav">
       {!compact && project.capabilities.scopes ? <ScopePicker /> : null}
@@ -162,7 +162,7 @@ function SidebarNavLinks({ view, project, compact, assistant, pathTo }: {
 export function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCompact, onPinned }: ISidebarProps): ReactElement {
   const selectedScope = useSelectedScope();
   const name = WorkbenchFlags.projectNameOf(project.host);
-  const pathTo = (target: TNavTarget): string => scopeHref(WorkbenchAddress.pathOfView(
+  const pathTo = (target: TNavTarget): string => WorkbenchAddress.scopeHref(WorkbenchAddress.pathOfView(
     base,
     target === 'pages' || target === 'prefabs' ? { view: 'list', kind: target } : { view: target },
   ).pathname, selectedScope);

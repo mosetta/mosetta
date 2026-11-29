@@ -69,21 +69,6 @@ export class PreviewBridgeProtocol {
   }
 }
 
-/** @deprecated Use PreviewBridgeProtocol.bridgeIdOf(...) instead. */
-export function previewBridgeIdOf(reference: ITileReference): string {
-  return PreviewBridgeProtocol.bridgeIdOf(reference);
-}
-
-/** @deprecated Use PreviewBridgeProtocol.isHello(...) instead. */
-export function isPreviewHello(data: unknown): data is IPreviewHello {
-  return PreviewBridgeProtocol.isHello(data);
-}
-
-/** @deprecated Use PreviewBridgeProtocol.isPortOffer(...) instead. */
-export function isPreviewPortOffer(data: unknown): data is IPreviewPortOffer {
-  return PreviewBridgeProtocol.isPortOffer(data);
-}
-
 /** where a tree node landed on screen; `depth` breaks ties when boxes nest exactly */
 export interface INodeBox {
   readonly id: string;

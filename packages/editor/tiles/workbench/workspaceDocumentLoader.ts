@@ -1,6 +1,6 @@
 // Loads managed pages, drafts, and default document versions into workspace editing sessions.
 import type { DiContainer } from '@mosetta/di';
-import type { ContentKind, EditingSession, IContentMutationTarget, ILoadedContent, ILoadedDraft, IPageDoc } from '@mosetta/content';
+import type { TContentKind, EditingSession, IContentMutationTarget, ILoadedContent, ILoadedDraft, IPageDoc } from '@mosetta/content';
 import type { ITileReference } from '@mosetta/core';
 import { fullServerTileId } from '@mosetta/server-action/core';
 import { ensureServerActionClient, IServerDataHandle, SERVER_DATA_MANAGER } from '@mosetta/server-action/client';
@@ -14,11 +14,11 @@ import {
 import type { IOpenDoc } from './workbenchAddress';
 import { WorkspaceStorage } from './workspaceStorage';
 
-type TDraftInput = { name: string; draftId: string; kind?: ContentKind };
+type TDraftInput = { name: string; draftId: string; kind?: TContentKind };
 type TDraftOutput = TContentActionResult<{ draft: ILoadedDraft<IPageDoc>; target: IContentMutationTarget }>;
-type TRevisionInput = { name: string; rev: number; kind?: ContentKind };
+type TRevisionInput = { name: string; rev: number; kind?: TContentKind };
 type TRevisionOutput = TContentActionResult<{ page: ILoadedContent<IPageDoc>; target: IContentMutationTarget }>;
-type TListInput = { kind?: ContentKind };
+type TListInput = { kind?: TContentKind };
 type TListOutput = TContentActionResult<{ pages: IPageListEntry[] }>;
 
 export interface ILoadDocumentCallbacks {

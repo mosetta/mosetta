@@ -2,20 +2,7 @@
 export { IDLE_EDITING_STATE, EditingStateGuards } from './editingTypes';
 export type { IInsertionPoint, ISelectedSlot, IEditingState } from './editingTypes';
 
-export {
-  PageTreeOps,
-  findNodeDoc,
-  pickedForest,
-  renumberBlocks,
-  updateNodeSettingsInDoc,
-  insertChildInDoc,
-  setNodeSsrInDoc,
-  setNodeAutoBindInDoc,
-  removeNodeFromDoc,
-  moveNodeInDoc,
-  recordAction,
-  nextNodeId,
-} from './editingTree';
+export { PageTreeOps } from './editingTree';
 export type { IInsertAt, IMoveNodeOptions } from './editingTree';
 
 export { EditingClipboard, EditingHistory } from './editingClipboard';

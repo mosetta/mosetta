@@ -39,7 +39,7 @@ export type {
   TTelemetryListener,
   TTelemetryStage,
 } from './types';
-export { TraceIdGenerator, newSpanId, newTraceId, traceTimestampMs } from './uuidv7';
+export { TraceIdGenerator } from './uuidv7';
 export {
   TELEMETRY_MAX_ATTR_BYTES,
   TELEMETRY_MAX_ATTR_KEYS,
@@ -47,12 +47,6 @@ export {
   TELEMETRY_MAX_MESSAGE,
   TELEMETRY_MAX_NAME,
   TelemetrySanitizer,
-  errorFingerprint,
-  extractErrorInfo,
-  isValidAttrKey,
-  normalizeEvent,
-  redactText,
-  sanitizeAttrs,
 } from './sanitize';
 export type { IErrorFingerprintParts, IExtractedErrorInfo } from './sanitize';
 export {
@@ -60,7 +54,6 @@ export {
   RequestTrace,
   TRACE_ID_HEADER,
   TelemetryHandle,
-  createTelemetryHandle,
 } from './requestTrace';
 export type { TRequestTraceErrorArgs, TTelemetryLogArgs } from './requestTrace';
 export {
@@ -69,11 +62,6 @@ export {
   TelemetryEventToken,
   TelemetrySchemaCatalog,
   TelemetrySchemaValidator,
-  buildProjectTelemetryCatalog,
-  defineTelemetryEvent,
-  defineTelemetryEvents,
-  serializeTelemetryEvents,
-  validateEventAttrs,
 } from './schema';
 export type {
   IDescriptorWithTelemetry,

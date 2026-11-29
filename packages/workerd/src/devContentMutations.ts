@@ -9,15 +9,15 @@ import {
   startedPage,
 } from '@mosetta/content';
 import type {
-  ContentKind,
-  ContentSchemas,
+  TContentKind,
+  TContentSchemas,
   IContentMeta,
   IContentMutationTarget,
   IContentPublicationCatalog,
   IPageDoc,
   IPrefabDoc,
 } from '@mosetta/content';
-import { replacedPage } from '@mosetta/content/pageEdits';
+import { PageEditEngine } from '@mosetta/content/pageEdits';
 import { metaPath } from '@mosetta/content/paths';
 import { parseContentPath } from '@mosetta/content/policy';
 import { Errors } from '@mosetta/core';
@@ -56,7 +56,7 @@ export interface IActionExecutionContext {
   readonly meta: IContentMeta | null;
   readonly transport: DevPlanningTransport;
   readonly repository: ContentRepository;
-  readonly schemas: ContentSchemas;
+  readonly schemas: TContentSchemas;
   readonly catalogue: IContentPublicationCatalog;
 }
 
@@ -71,7 +71,7 @@ export function resourceTargetOf(resource: IDevContentResource): IContentMutatio
 export function isValidMutationInput(
   action: TDevContentMutationAction,
   input: unknown,
-  schemas: ContentSchemas,
+  schemas: TContentSchemas,
 ): input is Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return false;
   const record = input as Record<string, unknown>;
@@ -83,7 +83,7 @@ export function isValidMutationInput(
   return true;
 }
 
-function isValidCreateInput(input: Record<string, unknown>, schemas: ContentSchemas): boolean {
+function isValidCreateInput(input: Record<string, unknown>, schemas: TContentSchemas): boolean {
   const validKind = input.kind === 'pages' || input.kind === 'prefabs';
   const validType = input.type === undefined || input.type === 'unit' || input.type === 'page';
   const validPreset = input.preset === undefined || typeof input.preset === 'boolean';
@@ -94,7 +94,7 @@ export function resolveMutationResource(options: {
   readonly action: TDevContentMutationAction;
   readonly input: Record<string, unknown>;
   readonly state: IDevContentState;
-  readonly schemas: ContentSchemas;
+  readonly schemas: TContentSchemas;
 }): IResourceResolution | null {
   const { action, input, state, schemas } = options;
   if (action === 'create') {
@@ -108,7 +108,7 @@ export function resolveMutationResource(options: {
         resourceId: crypto.randomUUID(),
         incarnation: crypto.randomUUID(),
         accessVersion: 1,
-        kind: input.kind as ContentKind,
+        kind: input.kind as TContentKind,
         name: input.name as string,
         state: 'live',
       },
@@ -124,7 +124,7 @@ export function resolveMutationResource(options: {
   return { created: false, resource: found };
 }
 
-export function validateContentDocument(kind: ContentKind, value: unknown, schemas: ContentSchemas): unknown {
+export function validateContentDocument(kind: TContentKind, value: unknown, schemas: TContentSchemas): unknown {
   if (!value || typeof value !== 'object' || FORBIDDEN_DOC_KEYS.some((key) => Object.hasOwn(value, key))) {
     throw new ContentError('CONFLICT', 'Invalid document');
   }
@@ -133,7 +133,7 @@ export function validateContentDocument(kind: ContentKind, value: unknown, schem
   return deepClone(parsed.data);
 }
 
-async function loadPublishedDoc(repository: ContentRepository, kind: ContentKind, entity: string): Promise<IPageDoc | null> {
+async function loadPublishedDoc(repository: ContentRepository, kind: TContentKind, entity: string): Promise<IPageDoc | null> {
   try {
     const loaded = await repository.load(kind, entity);
     return kind === 'prefabs' ? prefabAsPage(loaded.doc as IPrefabDoc) : loaded.doc as IPageDoc;
@@ -194,7 +194,7 @@ async function applySaveAction(ctx: IActionExecutionContext): Promise<Record<str
     const fields = Object.fromEntries(PRESERVED_REPLACE_FIELDS.filter((key) => Object.hasOwn(old, key)).map((key) => [key, old[key]]));
     const previous = kind === 'prefabs' ? prefabAsPage(old as unknown as IPrefabDoc) : old as unknown as IPageDoc;
     const page = kind === 'prefabs' ? prefabAsPage(proposed as unknown as IPrefabDoc) : proposed as unknown as IPageDoc;
-    const replaced = { ...replacedPage(previous, { ...page, ...fields }), seq: proposed.seq as number };
+    const replaced = { ...PageEditEngine.replacedPage(previous, { ...page, ...fields }), seq: proposed.seq as number };
     next = kind === 'prefabs' ? pageAsPrefab(replaced) : replaced;
   }
   if (endpointSpecOf(next)?.kind !== ctx.meta!.endpoint) {

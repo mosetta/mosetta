@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { ArticleEntries, entryIn } from '../tiles/articleList/articleListCommon';
+import { ArticleEntries } from '../tiles/articleList/articleListCommon';
 import type { IArticleListEntry } from '../tiles/articleList/articleListCommon';
 import { settings as articleListSchema } from '../tiles/articleList/articleList.settings';
 import { settings as categoriesSchema } from '../tiles/categories/categories.settings';
 import { CategoryFilter } from '../tiles/category/categoryCommon';
 import { settings as categorySchema } from '../tiles/category/category.settings';
-import { ScriptTag, parseAttributes } from '../tiles/script/scriptCommon';
+import { ScriptTag } from '../tiles/script/scriptCommon';
 import { settings as scriptSchema } from '../tiles/script/script.settings';
 import { settings as sliderSchema } from '../tiles/slider/slider.settings';
 
@@ -50,7 +50,7 @@ describe('ArticleEntries', () => {
     expect(de.description).toBe('Erster Artikel');
     expect('i18n' in de).toBe(false);
 
-    const fr = entryIn(SAMPLE_ENTRIES[0], 'fr');
+    const fr = ArticleEntries.localize(SAMPLE_ENTRIES[0], 'fr');
     expect(fr.title).toBe('Hello World');
     expect(fr.description).toBe('Premier article');
   });
@@ -113,7 +113,7 @@ describe('ScriptTag', () => {
       'data-domain': 'example.com',
       'data-api': 'https://stats.example.com/event?a=1',
     });
-    expect(parseAttributes('data-id=42')).toEqual({ 'data-id': '42' });
+    expect(ScriptTag.parseAttributes('data-id=42')).toEqual({ 'data-id': '42' });
   });
 });
 

@@ -5,10 +5,10 @@ import { hostMediaPath } from '@mosetta/media/host';
 import { AccessPolicy, ProjectAccess, ProjectAllowances } from '@mosetta/server-action/access';
 import {
   BLOCK_GIVEN_HEADER,
+  fullServerTileId,
+  HostContextCodec,
   IDENTITY_HEADER,
   SITE_HEADER,
-  encodeSite,
-  fullServerTileId,
 } from '@mosetta/server-action/core';
 import type { ICallerFetch, ISiteCode } from '@mosetta/server-action/core';
 import {
@@ -17,10 +17,7 @@ import {
   PREVIEWS_GRANT,
   REPOSITORIES_GRANT,
   SERVICE_BLOCK_MAX,
-  actionOfPath,
-  grantAllows,
-  grantOf,
-  grantedListing,
+  ServiceProtocolCodec,
 } from './protocol';
 import type { IServiceActionAddress } from './protocol';
 import { assertValidServiceOrigin, stripServiceRequestHeaders } from './serviceInvocation';
@@ -45,7 +42,7 @@ const PERSONAL_MEMORY_ACTIONS = new Set([
 function validatePlan(plan: IServiceInvocationPlan): IServiceInvocationPlan {
   assertValidServiceOrigin(plan.consumerOrigin);
   assertValidServiceOrigin(plan.publisherOrigin);
-  const grant = grantOf(plan.grant);
+  const grant = ServiceProtocolCodec.grantOf(plan.grant);
   if (
     !ProjectAllowances.isId(plan.consumerProjectId)
     || !ProjectAllowances.isId(plan.installation)
@@ -136,7 +133,7 @@ export class PublisherServiceInvocation {
 
   private module(request: Request): IServiceActionAddress {
     const url = new URL(request.url);
-    const action = actionOfPath(url.pathname);
+    const action = ServiceProtocolCodec.actionOfPath(url.pathname);
     if (
       url.origin !== this.plan.publisherOrigin
       || !action
@@ -176,7 +173,7 @@ export class PublisherServiceInvocation {
         through: [...proof.via],
         person: safe,
       })));
-      headers.set(SITE_HEADER, encodeSite({
+      headers.set(SITE_HEADER, HostContextCodec.encodeSite({
         origin: this.plan.consumerOrigin,
         ...(code && fresh.grants.every((grant) => grant.includes(CODE_GRANT)) ? { code } : {}),
       }));
@@ -230,12 +227,12 @@ export class PublisherServiceInvocation {
     if (url.pathname === '/__mosetta__/project') {
       return send.fetch(stripServiceRequestHeaders(request));
     }
-    if (url.pathname === '/__mosetta__/scopes' && fresh.grants.every((grant) => grantAllows(grant, 'mosetta-editor', 'content'))) {
+    if (url.pathname === '/__mosetta__/scopes' && fresh.grants.every((grant) => ServiceProtocolCodec.grantAllows(grant, 'mosetta-editor', 'content'))) {
       return send.fetch(stripServiceRequestHeaders(request));
     }
     if (url.pathname === '/api/server-action/') {
       let answer = await send.fetch(stripServiceRequestHeaders(request));
-      for (const grant of fresh.grants) answer = await grantedListing(answer, grant);
+      for (const grant of fresh.grants) answer = await ServiceProtocolCodec.grantedListing(answer, grant);
       return answer;
     }
     return null;
@@ -245,7 +242,7 @@ export class PublisherServiceInvocation {
     const { fresh, send } = context;
     if (url.pathname === PROJECT_MEMORY_PATH || url.pathname === CONTENT_COMMAND_PATH) {
       const tile = url.pathname === PROJECT_MEMORY_PATH ? 'memory' : 'content';
-      const allowed = fresh.grants.every((grant) => grantAllows(grant, 'mosetta-editor', tile));
+      const allowed = fresh.grants.every((grant) => ServiceProtocolCodec.grantAllows(grant, 'mosetta-editor', tile));
       if (request.method !== 'POST' || !this.ports.contentAllowed?.() || !allowed) {
         throw new IdentityError('FORBIDDEN');
       }
@@ -253,9 +250,9 @@ export class PublisherServiceInvocation {
     }
     const readHandled = await this.dispatchReadCallback(request, url, context);
     if (readHandled) return readHandled;
-    const action = actionOfPath(url.pathname);
+    const action = ServiceProtocolCodec.actionOfPath(url.pathname);
     if (action) {
-      const allowed = fresh.grants.every((grant) => grantAllows(grant, action.brand, action.tile));
+      const allowed = fresh.grants.every((grant) => ServiceProtocolCodec.grantAllows(grant, action.brand, action.tile));
       if (
         request.method !== 'POST'
         || (action.tile === 'memory' && PERSONAL_MEMORY_ACTIONS.has(action.action))

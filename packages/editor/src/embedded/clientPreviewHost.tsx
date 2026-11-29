@@ -24,7 +24,7 @@ import {
 } from '@mosetta/runtime/client';
 import type { ITilesHolder } from '@mosetta/runtime/client';
 import { PreviewAgent } from '../../tiles/previewBridge/previewAgent';
-import { withLanding } from '../../tiles/previewBridge/landing';
+import { PreviewLandingTree } from '../../tiles/previewBridge/landing';
 import type { IPreviewFrameHost } from '../../tiles/canvas/previewFrameHost';
 
 interface ILivePreviewTreeProps {
@@ -92,7 +92,7 @@ export class ClientPreviewFrameHost implements IPreviewFrameHost {
         pageManager.setCurrentPage(next);
       },
       applyLanding: (at) => {
-        pageManager.setCurrentPage(withLanding(latestPage, at, this.landingAgentRef));
+        pageManager.setCurrentPage(PreviewLandingTree.withLanding(latestPage, at, this.landingAgentRef));
       },
       applyViews: (views) => {
         refViews.set(views);

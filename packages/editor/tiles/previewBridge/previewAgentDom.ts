@@ -2,7 +2,7 @@
 // Kept separate from PreviewAgent's transport and event-loop lifecycle.
 import { NODE_ID_ATTRIBUTE, previewSlots, SLOT_ATTRIBUTE, slotKey } from '@mosetta/react';
 import type { IBlueprint, IBlueprintNode } from '@mosetta/core';
-import { expandUnitsFrom, isOutletReference, unitOwnerOf } from '@mosetta/content/units';
+import { isOutletReference, UnitExpander, unitOwnerOf } from '@mosetta/content/units';
 import type { IBlueprintNodeDoc } from '@mosetta/content/units';
 import { STAND_IN_ATTRIBUTE } from './previewBridgeCommon';
 import type { INodeBox, ISlotBox } from './previewBridgeCommon';
@@ -185,11 +185,6 @@ export class PreviewDomInspector {
     );
     const children: IBlueprintNode[] = mine.length ? [...(next.children ?? []), ...mine] : (next.children ?? []);
     const merged = { ...current, ...next, children } as unknown as IBlueprintNodeDoc;
-    return expandUnitsFrom(current, merged) as unknown as IBlueprint;
+    return UnitExpander.expandFrom(current, merged) as unknown as IBlueprint;
   }
-}
-
-/** @deprecated Use PreviewDomInspector.withAgentNode(...) instead. */
-export function withAgentNode(current: IBlueprint, next: IBlueprint, agentReference: string): IBlueprint {
-  return PreviewDomInspector.withAgentNode(current, next, agentReference);
 }

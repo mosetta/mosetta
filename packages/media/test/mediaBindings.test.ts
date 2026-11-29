@@ -5,11 +5,6 @@ import {
   MediaAuthError,
   MediaBindingAllocator,
   MediaBindingConfig,
-  connectors,
-  createManagedMediaBinding,
-  parseMediaBaseUrl,
-  presignMediaStagingUpload,
-  profileOf,
 } from '../src/media';
 
 const validProfile: IManagedMediaProfile = {
@@ -87,46 +82,46 @@ describe('MediaBindingConfig & MediaBindingAllocator', () => {
   });
 
   it('validates base URLs for https, insecure http, and private http modes', () => {
-    expect(parseMediaBaseUrl('https://cdn.example.invalid/assets')).toBe('https://cdn.example.invalid/assets/');
-    expect(() => parseMediaBaseUrl('http://cdn.example.invalid/')).toThrow();
-    expect(parseMediaBaseUrl('http://cdn.example.invalid', { allowHttp: true })).toBe('http://cdn.example.invalid/');
-    expect(parseMediaBaseUrl('http://minio.internal:9000', { allowPrivateHttp: true })).toBe('http://minio.internal:9000/');
-    expect(() => parseMediaBaseUrl('http://public.example.invalid:9000', { allowPrivateHttp: true })).toThrow();
-    expect(() => parseMediaBaseUrl('https://user:pass@cdn.example.invalid/')).toThrow();
-    expect(() => parseMediaBaseUrl('https://cdn.example.invalid/?x=1')).toThrow();
-    expect(() => parseMediaBaseUrl('https://cdn.example.invalid/#frag')).toThrow();
-    expect(() => parseMediaBaseUrl(42)).toThrow();
+    expect(MediaBindingConfig.parseBaseUrl('https://cdn.example.invalid/assets')).toBe('https://cdn.example.invalid/assets/');
+    expect(() => MediaBindingConfig.parseBaseUrl('http://cdn.example.invalid/')).toThrow();
+    expect(MediaBindingConfig.parseBaseUrl('http://cdn.example.invalid', { allowHttp: true })).toBe('http://cdn.example.invalid/');
+    expect(MediaBindingConfig.parseBaseUrl('http://minio.internal:9000', { allowPrivateHttp: true })).toBe('http://minio.internal:9000/');
+    expect(() => MediaBindingConfig.parseBaseUrl('http://public.example.invalid:9000', { allowPrivateHttp: true })).toThrow();
+    expect(() => MediaBindingConfig.parseBaseUrl('https://user:pass@cdn.example.invalid/')).toThrow();
+    expect(() => MediaBindingConfig.parseBaseUrl('https://cdn.example.invalid/?x=1')).toThrow();
+    expect(() => MediaBindingConfig.parseBaseUrl('https://cdn.example.invalid/#frag')).toThrow();
+    expect(() => MediaBindingConfig.parseBaseUrl(42)).toThrow();
   });
 
   it('validates managed media profiles and rejects malformed or unexpected keys', () => {
-    expect(profileOf(validProfile)).toEqual(validProfile);
-    const withInternal = profileOf({
+    expect(MediaBindingConfig.parseProfile(validProfile)).toEqual(validProfile);
+    const withInternal = MediaBindingConfig.parseProfile({
       ...validProfile,
       endpoint: 'http://garage:3900',
       publicEndpoint: 'https://s3-public.example.invalid/',
     });
     expect(withInternal.endpoint).toBe('http://garage:3900/');
 
-    expect(() => profileOf(null)).toThrow();
-    expect(() => profileOf([])).toThrow();
-    expect(() => profileOf({ ...validProfile, extra: 'nope' })).toThrow();
-    expect(() => profileOf({ ...validProfile, privateBucket: 'same-bucket', publicBucket: 'same-bucket' })).toThrow();
-    expect(() => profileOf({ ...validProfile, privateBucket: 'INVALID_BUCKET' })).toThrow();
-    expect(() => profileOf({ ...validProfile, id: '' })).toThrow();
+    expect(() => MediaBindingConfig.parseProfile(null)).toThrow();
+    expect(() => MediaBindingConfig.parseProfile([])).toThrow();
+    expect(() => MediaBindingConfig.parseProfile({ ...validProfile, extra: 'nope' })).toThrow();
+    expect(() => MediaBindingConfig.parseProfile({ ...validProfile, privateBucket: 'same-bucket', publicBucket: 'same-bucket' })).toThrow();
+    expect(() => MediaBindingConfig.parseProfile({ ...validProfile, privateBucket: 'INVALID_BUCKET' })).toThrow();
+    expect(() => MediaBindingConfig.parseProfile({ ...validProfile, id: '' })).toThrow();
   });
 
   it('extracts matching S3/web connectors and rejects mismatches or missing credentials', () => {
     const projectId = 'proj-123';
-    const resolved = connectors(validProfile, makeProviders(projectId));
+    const resolved = MediaBindingConfig.extractConnectors(validProfile, makeProviders(projectId));
     expect(resolved.working.bucket).toBe('private-bucket');
     expect(resolved.published.bucket).toBe('public-bucket');
     expect(resolved.publicBase).toBe(`https://cdn.example.invalid/projects/${projectId}/`);
 
-    expect(() => connectors(validProfile, [])).toThrow();
-    expect(() => connectors(validProfile, makeProviders(projectId, { credentials: undefined }))).toThrow();
-    expect(() => connectors(validProfile, makeProviders(projectId, { privateBucket: 'wrong-bucket' }))).toThrow();
-    expect(() => connectors(validProfile, makeProviders(projectId, { publicBase: 'https://other.invalid/projects/proj-123/' }))).toThrow();
-    expect(() => connectors(validProfile, makeProviders(projectId, { privatePrefix: '/leading-slash/' }))).toThrow();
+    expect(() => MediaBindingConfig.extractConnectors(validProfile, [])).toThrow();
+    expect(() => MediaBindingConfig.extractConnectors(validProfile, makeProviders(projectId, { credentials: undefined }))).toThrow();
+    expect(() => MediaBindingConfig.extractConnectors(validProfile, makeProviders(projectId, { privateBucket: 'wrong-bucket' }))).toThrow();
+    expect(() => MediaBindingConfig.extractConnectors(validProfile, makeProviders(projectId, { publicBase: 'https://other.invalid/projects/proj-123/' }))).toThrow();
+    expect(() => MediaBindingConfig.extractConnectors(validProfile, makeProviders(projectId, { privatePrefix: '/leading-slash/' }))).toThrow();
   });
 
   it('allocates a fingerprinted managed media binding and refuses invalid project storage configurations', async () => {
@@ -134,7 +129,7 @@ describe('MediaBindingConfig & MediaBindingAllocator', () => {
     const project = makeProject(projectId);
     const providers = makeProviders(projectId);
 
-    const binding = await createManagedMediaBinding(validProfile, project, providers);
+    const binding = await MediaBindingAllocator.create({ profileInput: validProfile, project, providers });
     expect(binding.projectId).toBe(projectId);
     expect(binding.profileId).toBe(validProfile.id);
     expect(binding.physicalFingerprint).toMatch(/^[a-f0-9]{64}$/);
@@ -149,7 +144,11 @@ describe('MediaBindingConfig & MediaBindingAllocator', () => {
     ).rejects.toMatchObject({ code: 'INVALID_CONFIG' });
 
     await expect(
-      createManagedMediaBinding(validProfile, makeProject(projectId, { storage: { bucket: 'other-bucket', prefix: `projects/${projectId}/` } }), providers),
+      MediaBindingAllocator.create({
+        profileInput: validProfile,
+        project: makeProject(projectId, { storage: { bucket: 'other-bucket', prefix: `projects/${projectId}/` } }),
+        providers,
+      }),
     ).rejects.toMatchObject({ code: 'INVALID_CONFIG' });
   });
 
@@ -162,8 +161,8 @@ describe('MediaBindingConfig & MediaBindingAllocator', () => {
       expiresAtMs: nowMs + 60_000,
     } as IMediaTicketRecord;
     const checkpoint = vi.fn();
-    const signed = await presignMediaStagingUpload(
-      {
+    const signed = await MediaBindingAllocator.presignStagingUpload({
+      target: {
         endpoint: 'http://garage:3900/',
         publicEndpoint: 'https://uploads.example.invalid',
         bucket: 'private-bucket',
@@ -172,8 +171,8 @@ describe('MediaBindingConfig & MediaBindingAllocator', () => {
       },
       ticket,
       checkpoint,
-      () => nowMs,
-    );
+      now: () => nowMs,
+    });
     expect(signed.method).toBe('PUT');
     expect(signed.url).toContain('https://uploads.example.invalid/private-bucket/projects/proj-1/__mosetta_media__/staging/');
     expect(signed.headers).toEqual({

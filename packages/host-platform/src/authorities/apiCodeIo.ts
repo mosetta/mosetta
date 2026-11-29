@@ -1,6 +1,6 @@
 import { IdentityError, IdentitySecrets } from '@mosetta/identity';
 import type { IIdentityRequestCaller } from '@mosetta/identity';
-import { PaletteEnsureConflictError, SqlProjectIo, SqlRegistry, ensureProjectPalette } from '@mosetta/tenancy';
+import { PaletteEnsureConflictError, SqlProjectIo, SqlProjectPaletteEnsurer, SqlRegistry } from '@mosetta/tenancy';
 import type { IProjectIoOperation, IProjectIoTarget, IProjectRecord } from '@mosetta/tenancy';
 import type { ICallerFetch } from '@mosetta/server-action/core';
 import type { IHostContext } from '@mosetta/server/storeCapability';
@@ -134,7 +134,12 @@ export async function apiEnsurePalette(
       throw new IdentityError('FORBIDDEN');
     }
     try {
-      const result = await ensureProjectPalette(config.database, () => authority.read(captured), project.id, brand, await IdentitySecrets.hash(selected.credential), Date.now, options?.paletteId);
+      const result = await new SqlProjectPaletteEnsurer(config.database, () => authority.read(captured), Date.now).ensure({
+        projectId: project.id,
+        brand,
+        credentialKey: await IdentitySecrets.hash(selected.credential),
+        paletteId: options?.paletteId,
+      });
       if (captured) {
         if (result.previous !== captured.sourceGeneration || ![result.previous, result.previous + 1].includes(result.next)) throw new IdentityError('FORBIDDEN');
         config.captures.set(name, Object.freeze({ ...captured, sourceGeneration: result.next }));

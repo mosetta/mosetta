@@ -1,5 +1,5 @@
 import { IdentityError } from '@mosetta/identity';
-import { authorizePage, backOf, GithubError, installationRepositories, installPage, userInstallations, userToken } from '@mosetta/github';
+import { GithubClient, GithubError, GithubUrlParser } from '@mosetta/github';
 import type { IPlatformGithubDone as IGithubDone, IPlatformGithubGo as IGithubGo, IPlatformGithubStatus as IGithubStatus, IPlatformRepository as IRepository, TPlatformGithubTo as TGithubTo } from '@mosetta/server-action/server';
 import { SqlPlatformGithub } from '@mosetta/tenancy';
 import type { IGithubInstallations, IPerson, ISqlDatabase } from '@mosetta/tenancy';
@@ -41,7 +41,7 @@ export async function githubStatus(world: IGithubWorld, person: IPerson): Promis
   return {
     configured: Boolean(world.setup),
     installations: (await world.installations.list(person)).length,
-    install: world.setup ? installPage(world.setup.slug) : null,
+    install: world.setup ? GithubUrlParser.installPage(world.setup.slug) : null,
   };
 }
 
@@ -51,7 +51,8 @@ export async function githubRepositories(world: IGithubWorld, person: IPerson): 
   if (!setup) return [];
   const own = (await world.installations.list(person)).slice(0, 10);
   const app = { appId: setup.appId, privateKey: setup.privateKey };
-  const lists = await Promise.all(own.map((i) => installationRepositories(app, i.installationId, world.fetchImpl)));
+  const client = new GithubClient({ fetchImpl: world.fetchImpl });
+  const lists = await Promise.all(own.map((i) => client.listInstallationRepositories(app, i.installationId)));
   return lists.flat();
 }
 
@@ -63,13 +64,13 @@ export async function githubGo(world: IGithubWorld, person: IPerson, go: IGithub
   const stateFor = (back: string) => signSession({ sub: person.id, via: person.via, login: person.login, name: back }, setup.stateSecret, now, STATE_TTL_SECONDS);
   if (go.step === 'add') {
     // GitHub keeps the state and hands it to the setup step after
-    return { ok: true, to: `${installPage(setup.slug)}?state=${encodeURIComponent(await stateFor(backOf(go.back, world.projectsDomain)))}` };
+    return { ok: true, to: `${GithubUrlParser.installPage(setup.slug)}?state=${encodeURIComponent(await stateFor(GithubUrlParser.safeReturnPath(go.back, world.projectsDomain)))}` };
   }
   // back from GitHub's own pages: where the state that went there says, when it is this person's
   const carried = go.step === 'setup' ? await verifySession(go.state, setup.stateSecret, now) : null;
   const theirs = carried && carried.sub === person.id ? carried.name ?? null : null;
-  const back = backOf(go.step === 'setup' ? theirs : go.back, world.projectsDomain);
-  return { ok: true, to: authorizePage(setup.clientId, setup.callback, await stateFor(back)) };
+  const back = GithubUrlParser.safeReturnPath(go.step === 'setup' ? theirs : go.back, world.projectsDomain);
+  return { ok: true, to: GithubUrlParser.authorizePage({ clientId: setup.clientId, callback: setup.callback, state: await stateFor(back) }) };
 }
 
 /** back from GitHub's authorize page: the person's installations kept, and where they go back to */
@@ -80,11 +81,12 @@ export async function githubDone(world: IGithubWorld, person: IPerson, done: IGi
   if (!state || state.sub !== person.id) {
     return { ok: false, code: 'BAD_STATE', message: 'this GitHub connection did not start here — connect again' };
   }
-  const back = backOf(state.name, world.projectsDomain);
+  const back = GithubUrlParser.safeReturnPath(state.name, world.projectsDomain);
   if (!done.code) return { ok: true, to: withWord(back, 'declined') };
   let theirs: { id: number; account: string }[];
   try {
-    theirs = await userInstallations(await userToken(setup.clientId, setup.clientSecret, done.code, world.fetchImpl), world.fetchImpl);
+    const client = new GithubClient({ fetchImpl: world.fetchImpl });
+    theirs = await client.listUserInstallations(await client.exchangeUserToken({ clientId: setup.clientId, clientSecret: setup.clientSecret, code: done.code }));
   } catch (e) {
     if (e instanceof GithubError) return { ok: false, code: 'GITHUB', message: e.message };
     throw e;
@@ -92,7 +94,7 @@ export async function githubDone(world: IGithubWorld, person: IPerson, done: IGi
   if (!theirs.length) {
     // not installed anywhere yet: on to installing it — and once back from there, nothing means declined
     if (done.setupAction) return { ok: true, to: withWord(back, 'declined') };
-    return { ok: true, to: `${installPage(setup.slug)}?state=${encodeURIComponent(done.state ?? '')}` };
+    return { ok: true, to: `${GithubUrlParser.installPage(setup.slug)}?state=${encodeURIComponent(done.state ?? '')}` };
   }
   const at = (world.now?.() ?? new Date()).toISOString();
   for (const installation of theirs) await world.installations.add(person, { installationId: installation.id, account: installation.account, createdAt: at });

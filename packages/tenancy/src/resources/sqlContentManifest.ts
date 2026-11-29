@@ -1,4 +1,4 @@
-import type { ContentKind, ISiteManifest, ISiteManifestRoute } from '@mosetta/content';
+import type { TContentKind, ISiteManifest, ISiteManifestRoute } from '@mosetta/content';
 import type { ISqlDatabase } from '../sql';
 import type { IResourceAuthorityCheck } from './model';
 import { ContentManifestDraftStore } from './contentManifest/draftStore';
@@ -189,12 +189,12 @@ export class SqlContentManifest {
   }
 
   /** List all live entities of a kind for a project, with ownership, meta, versions, and drafts. */
-  listEntities(projectId: string, kind: ContentKind): Promise<readonly IContentEntityRecord[]> {
+  listEntities(projectId: string, kind: TContentKind): Promise<readonly IContentEntityRecord[]> {
     return this.readStore.listEntities(projectId, kind);
   }
 
   /** Read one live entity by `(projectId, kind, name)` with ownership, meta, versions, and drafts. */
-  readEntity(projectId: string, kind: ContentKind, name: string): Promise<IContentEntityRecord | null> {
+  readEntity(projectId: string, kind: TContentKind, name: string): Promise<IContentEntityRecord | null> {
     return this.readStore.readEntity(projectId, kind, name);
   }
 
@@ -205,14 +205,14 @@ export class SqlContentManifest {
 
   /** Read one draft pointer by `(projectId, kind, name, draftId)` for a live entity. */
   readDraft(
-    ...args: [projectId: string, kind: ContentKind, name: string, draftId: string]
+    ...args: [projectId: string, kind: TContentKind, name: string, draftId: string]
   ): Promise<IContentDraftRecord | null> {
     return this.readStore.readDraft(...args);
   }
 
   /** Read one version pointer by `(projectId, kind, name, rev)` for a live entity. */
   readVersion(
-    ...args: [projectId: string, kind: ContentKind, name: string, rev: number]
+    ...args: [projectId: string, kind: TContentKind, name: string, rev: number]
   ): Promise<IContentVersionRecord | null> {
     return this.readStore.readVersion(...args);
   }

@@ -156,12 +156,3 @@ export class ZodJsonSchemaConverter {
     return def.description ? { ...out, description: def.description } : out;
   }
 }
-
-/**
- * The schema as JSON Schema; none -> anything.
- *
- * @deprecated Use ZodJsonSchemaConverter.convert(...) instead.
- */
-export function jsonSchemaOf(schema: ZodTypeAny | null | undefined): TJson {
-  return ZodJsonSchemaConverter.convert(schema);
-}

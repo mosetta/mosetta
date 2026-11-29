@@ -1,23 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { createTelemetryHandle, newTraceId } from '../src/index';
+import { TelemetryHandle, TraceIdGenerator } from '../src/index';
 import { INGEST_SECRET_HEADER, TelemetryIngestController } from '../src/ingest';
-import { startNodeIngestServer } from '../src/ingestNode';
+import { TelemetryNodeIngestServer } from '../src/ingestNode';
 import { MemoryTelemetryStore } from '../src/memory';
-import { compileAggregateToClickHouse, compileFilterToClickHouse, parseTelemetryQuery } from '../src/query';
+import { TelemetryQueryCompiler, TelemetryQueryParser } from '../src/query';
 import { HttpTelemetryReader } from '../src/remoteSink';
 import {
   HOST_TELEMETRY_EVENTS,
   TelemetrySchemaCatalog,
   TelemetrySchemaValidator,
-  buildProjectTelemetryCatalog,
-  defineTelemetryEvent,
-  defineTelemetryEvents,
-  serializeTelemetryEvents,
-  validateEventAttrs,
 } from '../src/schema';
-import { signIngestToken } from '../src/token';
+import { TelemetryTokenService } from '../src/token';
 
-const checkoutStarted = defineTelemetryEvent({
+const checkoutStarted = TelemetrySchemaValidator.defineEvent({
   name: 'checkout.started',
   description: 'Visitor entered checkout.',
   stage: 'client',
@@ -31,7 +26,7 @@ const checkoutStarted = defineTelemetryEvent({
   },
 });
 
-const itemAdded = defineTelemetryEvent({
+const itemAdded = TelemetrySchemaValidator.defineEvent({
   name: 'cart.item.added',
   fields: {
     sku: { type: 'id', required: true },
@@ -41,18 +36,18 @@ const itemAdded = defineTelemetryEvent({
 
 describe('@mosetta/telemetry/schema tokens, validator & catalog', () => {
   it('defines granular tokens, assembles arrays, and rejects duplicates or invalid schemas', () => {
-    const events = defineTelemetryEvents([checkoutStarted, itemAdded]);
+    const events = TelemetrySchemaValidator.defineEvents([checkoutStarted, itemAdded]);
     expect(events).toHaveLength(2);
     expect(checkoutStarted.schema.fields.currency.values).toEqual(['USD', 'EUR', 'RUB']);
     expect(checkoutStarted.toJSON()).toEqual(checkoutStarted.schema);
 
-    expect(() => defineTelemetryEvents([checkoutStarted, checkoutStarted])).toThrow(/Duplicate/);
-    expect(() => defineTelemetryEvent({ name: '123-bad', fields: {} })).toThrow(/Invalid telemetry event name/);
-    expect(() => defineTelemetryEvent({
+    expect(() => TelemetrySchemaValidator.defineEvents([checkoutStarted, checkoutStarted])).toThrow(/Duplicate/);
+    expect(() => TelemetrySchemaValidator.defineEvent({ name: '123-bad', fields: {} })).toThrow(/Invalid telemetry event name/);
+    expect(() => TelemetrySchemaValidator.defineEvent({
       name: 'bad.field',
       fields: { '9bad': { type: 'string' } },
     })).toThrow(/Invalid telemetry field name/);
-    expect(() => defineTelemetryEvent({
+    expect(() => TelemetrySchemaValidator.defineEvent({
       name: 'bad.enum',
       fields: {
         // @ts-expect-error runtime guard for empty enum
@@ -60,13 +55,13 @@ describe('@mosetta/telemetry/schema tokens, validator & catalog', () => {
       },
     })).toThrow(/at least one allowed value/);
 
-    const serialized = serializeTelemetryEvents([checkoutStarted, checkoutStarted.schema, { bad: true }]);
+    const serialized = TelemetrySchemaValidator.serializeEvents([checkoutStarted, checkoutStarted.schema, { bad: true }]);
     expect(serialized).toHaveLength(1);
     expect(TelemetrySchemaValidator.serializeEvents('not-an-array')).toEqual([]);
   });
 
-  it('validates and coerces all field types via validateEventAttrs and telemetry.emit()', () => {
-    const res = validateEventAttrs(checkoutStarted.schema, {
+  it('validates and coerces all field types via TelemetrySchemaValidator.validateEventAttrs and telemetry.emit()', () => {
+    const res = TelemetrySchemaValidator.validateEventAttrs(checkoutStarted.schema, {
       orderId: 'ord-99',
       currency: 'GBP', // invalid enum value
       total: '149.5', // numeric string coerces
@@ -98,7 +93,7 @@ describe('@mosetta/telemetry/schema tokens, validator & catalog', () => {
     expect(badTypes.missingRequired).toEqual(['orderId', 'total']);
 
     const emitted: Array<{ name: string; stage: string; attrs: Record<string, unknown> }> = [];
-    const handle = createTelemetryHandle(
+    const handle = new TelemetryHandle(
       (ev) => emitted.push({ name: ev.name, stage: ev.stage, attrs: ev.attrs }),
       { projectId: 'shop', route: '/checkout', tile: { name: 'checkoutForm', brand: 'shop' } },
     );
@@ -136,7 +131,7 @@ describe('@mosetta/telemetry/schema tokens, validator & catalog', () => {
         paletteTelemetryEvents: [itemAdded.schema],
       },
     ];
-    const c1 = buildProjectTelemetryCatalog('proj-1', descriptors);
+    const c1 = TelemetrySchemaCatalog.build('proj-1', descriptors);
     const c2 = TelemetrySchemaCatalog.build('proj-1', descriptors);
     expect(c1.schemaHash).toBe(c2.schemaHash);
     expect(c1.schemaHash).toMatch(/^[0-9a-f]{8}$/);
@@ -149,7 +144,7 @@ describe('@mosetta/telemetry/ingest soft-strict schema validation', () => {
   it('syncs schemas via PUT /v1/schema, strips declared events, and passes through undeclared events', async () => {
     const secret = 'schema-ingest-secret-test';
     const store = new MemoryTelemetryStore(200);
-    const server = await startNodeIngestServer({
+    const server = await TelemetryNodeIngestServer.start({
       store,
       secret,
       host: '127.0.0.1',
@@ -170,8 +165,8 @@ describe('@mosetta/telemetry/ingest soft-strict schema validation', () => {
       const reader = new HttpTelemetryReader({ ingestUrl: base, secret });
       await reader.syncSchema('shop', [checkoutStarted.schema], 'hash-v1');
 
-      const traceId = newTraceId();
-      const token = await signIngestToken({
+      const traceId = TraceIdGenerator.newTraceId();
+      const token = await TelemetryTokenService.signIngestToken({
         projectId: 'shop',
         traceId,
         route: '/checkout',
@@ -229,16 +224,16 @@ describe('@mosetta/telemetry/ingest soft-strict schema validation', () => {
   });
 
   it('compiles native attrs_num filters and aggregations for ClickHouse', () => {
-    const parsed = parseTelemetryQuery('event=checkout.started currency=USD total>100 has:total | p95(total), sum(total) by currency');
+    const parsed = TelemetryQueryParser.parse('event=checkout.started currency=USD total>100 has:total | p95(total), sum(total) by currency');
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
 
-    const filter = compileFilterToClickHouse(parsed.query.filter, 'qf');
+    const filter = TelemetryQueryCompiler.compileFilterToClickHouse(parsed.query.filter, 'qf');
     expect(filter.sql).toContain('attrs_str[');
     expect(filter.sql).toContain('mapContains(attrs_num,');
     expect(filter.sql).toContain('attrs_num[');
 
-    const agg = compileAggregateToClickHouse(parsed.query, 'WHERE project_id = {project_id:String}', { project_id: 'shop' });
+    const agg = TelemetryQueryCompiler.compileAggregateToClickHouse(parsed.query, 'WHERE project_id = {project_id:String}', { project_id: 'shop' });
     expect(agg.kind).toBe('table');
     expect(agg.sql).toContain('quantileTDigest(0.95)(if(mapContains(attrs_num,');
     expect(agg.sql).toContain('sum(if(mapContains(attrs_num,');

@@ -6,9 +6,9 @@
 import { DiInject, DiService, SingleDiToken } from '@mosetta/di';
 import { PROVIDER_ORIGIN_TOKEN, PROVIDERS_TOKEN } from '@mosetta/server-action/server';
 import { StoreConnectors, parseStoreConnectors } from '@mosetta/stores';
-import type { IStoreConnector, ConnectorHandle, StoreOp } from '@mosetta/stores';
+import type { IStoreConnector, ConnectorHandle, TStoreOp } from '@mosetta/stores';
 import { metaPath } from './paths';
-import type { ContentKind } from './model';
+import type { TContentKind } from './model';
 import { ContentBaseError } from './errors';
 import { requireResourceTarget, RESOURCE_TARGET_HEADER } from './managed';
 import type { IManagedContentRead, IManagedContentObject } from './managed';
@@ -122,7 +122,7 @@ export class DevContentTransport implements IContentTransport {
         .map((rest) => rest.slice(0, -'.json'.length))
         .sort();
     }
-    const kind = prefix.replace(/\/$/, '') as ContentKind;
+    const kind = prefix.replace(/\/$/, '') as TContentKind;
     const keys = new Set(objects.map((o) => o.key));
     const names = new Set<string>();
     for (const o of objects) {
@@ -158,7 +158,7 @@ export class DevContentTransport implements IContentTransport {
     await res.arrayBuffer();
   }
 
-  private async handle(op: StoreOp): Promise<ConnectorHandle> {
+  private async handle(op: TStoreOp): Promise<ConnectorHandle> {
     this.manager ??= this.envProviders.length
       ? Promise.resolve(new StoreConnectors(this.envProviders, this.fetchImpl))
       : (async () => {

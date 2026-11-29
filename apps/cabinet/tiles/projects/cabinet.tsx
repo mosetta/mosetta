@@ -52,16 +52,6 @@ export const ICONS = {
   copy: icon('M5.5 5.5v-2h7v7h-2M3.5 5.5h7v7h-7Z'),
 };
 
-/** @deprecated Use `CabinetHelpers.settingsPath(site, tab)` instead. */
-export function settingsPath(site: Pick<IProject, 'subdomain'>, tab?: string): string {
-  return CabinetHelpers.settingsPath(site, tab);
-}
-
-/** @deprecated Use `CabinetHelpers.setSignedInHint(login)` instead. */
-export function hintSignedIn(login: string | null): void {
-  CabinetHelpers.setSignedInHint(login);
-}
-
 export function useAccount(): { load: TLoad; auth: string | null | undefined; accountUrl: string | null } {
   const addToHead = useAddToHead();
   addToHead('cab-fonts', 'link', { rel: 'stylesheet', href: FONTS });

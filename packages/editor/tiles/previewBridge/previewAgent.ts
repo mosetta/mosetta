@@ -5,15 +5,15 @@ import { previewSlots } from '@mosetta/react';
 import type { IBlueprint } from '@mosetta/core';
 import {
   ILandingPlace,
-  isPreviewPortOffer,
   PREVIEW_HELLO,
   PREVIEW_PROTOCOL_VERSION,
+  PreviewBridgeProtocol,
   TPreviewCommand,
   TPreviewEvent,
 } from './previewBridgeCommon';
-import { PreviewDomInspector, withAgentNode } from './previewAgentDom';
+import { PreviewDomInspector } from './previewAgentDom';
 
-export { PreviewDomInspector, withAgentNode };
+export { PreviewDomInspector };
 
 // The greeting repeats until the embedder answers: the agent may mount before the editor listens.
 const HELLO_INTERVAL_MS = 300;
@@ -127,7 +127,7 @@ export class PreviewAgent {
   }
 
   private readonly onWindowMessage = (event: MessageEvent): void => {
-    if (this.port || !isPreviewPortOffer(event.data)) return;
+    if (this.port || !PreviewBridgeProtocol.isPortOffer(event.data)) return;
     const port = event.ports[0];
     if (!port) return;
     this.bindPort(port);

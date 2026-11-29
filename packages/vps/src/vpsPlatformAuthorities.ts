@@ -34,11 +34,10 @@ import {
 import type { IPortablePlatformConfig, IPortablePlatformEnv } from '@mosetta/host-platform/wiring';
 import { IdentityError } from '@mosetta/identity';
 import {
-  assertPublishedMedia,
-  bindMediaInternal,
-  createManagedMediaBinding,
-  portableRootMediaAvailable,
-  serveMediaInternal,
+  MediaAuthorityServer,
+  MediaBindingAllocator,
+  MediaPublicationGuard,
+  PortableMediaRuntime,
 } from '@mosetta/media';
 import type { IPortableMediaRuntime } from '@mosetta/media';
 import {
@@ -181,16 +180,16 @@ export class VpsPlatformAuthorities {
       internalDatabase: db.openInternalDatabase,
       hasInternalDatabase: Boolean(db.internalDbPool),
       templateData: cfg.templateData,
-      createMediaBinding: (project, projectProviders) => createManagedMediaBinding(
-        providers.mediaProfile,
+      createMediaBinding: (project, projectProviders) => MediaBindingAllocator.create({
+        profileInput: providers.mediaProfile,
         project,
-        projectProviders,
-        {
+        providers: projectProviders,
+        options: {
           allowInsecureEndpoint: cfg.allowInsecure,
           publicEndpoint: cfg.s3PublicEndpoint || undefined,
         },
-      ),
-      assertPublishedMedia: (database, projectId, document) => assertPublishedMedia(database, projectId, document),
+      }),
+      assertPublishedMedia: (database, projectId, document) => new MediaPublicationGuard(database).assertPublished(projectId, document),
       internalMigrations: [...SERVICE_IO_INTERNAL_MIGRATIONS, ...SERVICE_TECHNICAL_INTERNAL_MIGRATIONS],
       startServices: portableStartServices,
     });
@@ -249,8 +248,8 @@ export class VpsPlatformAuthorities {
       previewConfig: this.previewConfigOf,
       previewReadConfig: this.previewReadConfigOf,
       contentFetch: () => fetchImpl,
-      bindMedia: (projectId, source) => bindMediaInternal(this.contentSourcePolicyOf(), projectId, source),
-      serveMedia: (req, props) => serveMediaInternal(req, this.mediaRuntimeOf, props),
+      bindMedia: (projectId, source) => MediaAuthorityServer.bind(this.contentSourcePolicyOf(), projectId, source),
+      serveMedia: (req, props) => MediaAuthorityServer.serve(req, this.mediaRuntimeOf, props),
       onError: (error) => IdentityHostAccess.failure(error),
     });
   };
@@ -267,7 +266,7 @@ export class VpsPlatformAuthorities {
     if (!db.registryDb || !db.s3MediaBackend || !providers.platformProvidersRaw) return false;
     try {
       const template = parseStoreTemplate(providers.platformProvidersRaw);
-      return await portableRootMediaAvailable(projectId, {
+      return await PortableMediaRuntime.isAvailable(projectId, {
         database: db.registryDb,
         backend: db.s3MediaBackend,
         providers: (project) => providersFor(template, project),

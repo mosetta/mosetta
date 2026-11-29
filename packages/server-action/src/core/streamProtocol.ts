@@ -138,18 +138,3 @@ export class ServerActionStreamReader {
     }
   }
 }
-
-/**
- * An action's stream read to its end: every event to `onEvent` as it comes. Never rejects with what
- * the stream said or how it broke — that is the answer; a throw of `onEvent` cancels the stream and
- * is thrown. `signal` — the reader stopping it: `{ stopped: true }`.
- *
- * @deprecated Use ServerActionStreamReader.read(...) instead.
- */
-export async function readServerActionStream<TEvent>(
-  body: ReadableStream<Uint8Array>,
-  onEvent: (event: TEvent) => void,
-  signal?: AbortSignal,
-): Promise<IServerActionStreamEnd> {
-  return ServerActionStreamReader.read(body, onEvent, signal);
-}

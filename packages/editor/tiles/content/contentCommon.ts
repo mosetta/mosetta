@@ -4,7 +4,7 @@
 // page's shape (its root as the page's root, prefabAsPage) and is stored as the prefab it is.
 // Plus the provider catalog.
 import {
-  ContentKind,
+  TContentKind,
   ICatalogEntry,
   IDistributionEntry,
   IContentMeta,
@@ -24,14 +24,11 @@ export type TContentActionResult<T>
   = | ({ readonly ok: true } & T)
   | { readonly ok: false; readonly code: string; readonly message: string; readonly issues?: string[] };
 
-/** @deprecated Use TContentActionResult instead. */
-export type { TContentActionResult as ContentActionResult };
-
 // ---- pages and prefabs ----
 
 /** which entity an editing action is about; a page when absent */
 export interface IKindInput {
-  readonly kind?: ContentKind;
+  readonly kind?: TContentKind;
 }
 
 /** a draft in the pages listing: the summary plus the ROUTE its working copy currently carries

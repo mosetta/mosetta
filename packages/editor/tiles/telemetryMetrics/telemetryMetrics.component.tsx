@@ -2,11 +2,11 @@ import { Errors } from '@mosetta/core';
 import { defineComponentSide, markInternalTile, useDiOptional, useRoute, useSettings } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import type { IAggregateResult } from '@mosetta/telemetry';
-import { appendQueryFilter } from '@mosetta/telemetry/query';
+import { TelemetryTimeRangeParser } from '@mosetta/telemetry/query';
 import { useEffect, useState, type ReactElement } from 'react';
 import { useHostCapability } from '../workbench/projectInfo';
 import { useSelectedScope } from '../workbench/selectedScope';
-import { basePathOf } from '../workbench/workbenchAddress';
+import { WorkbenchAddress } from '../workbench/workbenchAddress';
 import { TelemetryClient } from '../../src/telemetry/telemetryClient';
 import {
   TelemetryStateStore,
@@ -129,9 +129,9 @@ function TelemetryMetrics(): ReactElement | null {
   const drillDownGroup = (colKey: string, val: string): void => {
     if (!val) return;
     const pathname = route?.path ?? (typeof window !== 'undefined' ? window.location.pathname : '/workbench/telemetry/metrics');
-    const base = basePathOf(route?.pattern ?? null, pathname);
+    const base = WorkbenchAddress.basePathOf(route?.pattern ?? null, pathname);
     const filterOnly = effectiveQuery.split('|')[0].trim();
-    const nextQ = appendQueryFilter(filterOnly, colKey, val);
+    const nextQ = TelemetryTimeRangeParser.appendQueryFilter(filterOnly, colKey, val);
     const href = TelemetryStateStore.buildPageHref({ base, section: 'events', q: nextQ, scopeId });
     TelemetryStateStore.navigate({ href, router });
   };

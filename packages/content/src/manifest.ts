@@ -3,7 +3,7 @@
 // and `icons/<tag>.json` payloads. Local `mosetta dev` synthesizes the same `manifest.json` on the
 // fly referencing on-disk `versions/<rev>.json` paths so repositories keep human-readable files.
 import { ENTITY_NAME_RE } from './model';
-import type { ContentKind } from './model';
+import type { TContentKind } from './model';
 import { iconDataPath, versionPath } from './paths';
 import { EMPTY_ROOTS, parseRoots } from './roots';
 import type { IBlueprintManifest } from './roots';
@@ -155,7 +155,7 @@ export const sortManifestRoutes = (routes: readonly ISiteManifestRoute[]): ISite
 
 /** Valid blob target in a manifest: either an immutable `blobs/<sha256>.json` or a dev `versions/<rev>.json`. */
 export function manifestBlobAllowed(
-  ...args: [kind: ContentKind, name: string, rev: number, blob: unknown]
+  ...args: [kind: TContentKind, name: string, rev: number, blob: unknown]
 ): boolean {
   const [kind, name, rev, blob] = args;
   if (typeof blob !== 'string') return false;

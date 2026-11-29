@@ -9,7 +9,7 @@ import { databaseOf } from '@mosetta/server-action/server';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import { SqlProjectResourceCatalogues, SqlRegistry } from '@mosetta/tenancy';
 import type { IProjectRecord, ISqlDatabase } from '@mosetta/tenancy';
-import { connectionsOver } from './protocol';
+import { SealedServiceConnections } from './protocol';
 import type { IInstallations, IServiceManagementPort, IServicesHost } from './protocol';
 import type { IServiceHostRuntime } from './serviceHost';
 import { GuardedServiceInstallations } from './serviceInstallationsIo';
@@ -199,7 +199,7 @@ export function createPlatformServiceHostRuntime(options: IPlatformServiceHostRu
     origin,
     connections: (project) => {
       if (!platform.secrets) throw new IdentityError('INVALID_CONFIG');
-      return connectionsOver(platform.secrets, project.id);
+      return new SealedServiceConnections({ values: platform.secrets, projectId: project.id });
     },
     installations: (project) => {
       const database = options.internalDatabase(project.id);

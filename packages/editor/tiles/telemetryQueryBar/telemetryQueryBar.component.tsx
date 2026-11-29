@@ -3,7 +3,7 @@ import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useHostCapability } from '../workbench/projectInfo';
 import { useSelectedScope } from '../workbench/selectedScope';
-import { basePathOf } from '../workbench/workbenchAddress';
+import { WorkbenchAddress } from '../workbench/workbenchAddress';
 import { RecentQueriesStore, type IRecentTelemetryQuery } from '../../src/telemetry/telemetryRecents';
 import {
   telemetryStateStore,
@@ -74,7 +74,7 @@ function TelemetryQueryBar(): ReactElement {
   if (!endpoint) return <TelemetryUnavailableNotice />;
 
   const pathname = route?.path ?? (typeof window !== 'undefined' ? window.location.pathname : '/workbench/telemetry');
-  const base = basePathOf(route?.pattern ?? null, pathname);
+  const base = WorkbenchAddress.basePathOf(route?.pattern ?? null, pathname);
   const activeTab = QueryBarController.resolveActiveTab(settings.activeTab, pathname);
 
   const { formActions, applyAndRun } = createQueryBarActions({

@@ -15,7 +15,6 @@ import type {
 } from '@mosetta/tenancy';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  createIncrementalSha256,
   S3Client,
   S3MediaConfigError,
   S3MediaError,
@@ -27,7 +26,6 @@ import {
   S3MediaTicketError,
   S3MediaUpstreamError,
   Sha256StreamHasher,
-  streamedSha256,
 } from '../src/s3Media';
 
 interface IMockS3Object {
@@ -426,9 +424,9 @@ async function makeFixture(options?: {
 describe('streamingSha256 (portable FIPS 180-4 incremental SHA-256)', () => {
   it('matches Node crypto.createHash("sha256") for empty, single-chunk, boundary, multi-chunk, and >64KB inputs', async () => {
     const empty = new Uint8Array(0);
-    const emptyHasher = createIncrementalSha256();
+    const emptyHasher = Sha256StreamHasher.create();
     expect(emptyHasher.digestHex()).toBe(sha256HexNode(empty));
-    expect(await streamedSha256(streamOf([]), 0)).toEqual({ bytes: 0, sha256: sha256HexNode(empty) });
+    expect(await Sha256StreamHasher.hashStream(streamOf([]), 0)).toEqual({ bytes: 0, sha256: sha256HexNode(empty) });
 
     // Single chunk and block boundary sizes (55, 56, 63, 64, 65, 128 bytes)
     for (const length of [1, 55, 56, 63, 64, 65, 127, 128, 129]) {
@@ -478,7 +476,7 @@ describe('streamingSha256 (portable FIPS 180-4 incremental SHA-256)', () => {
         controller.enqueue(new Uint8Array(1024));
       },
     });
-    const caught = await streamedSha256(stream, 2048).catch((e: unknown) => e);
+    const caught = await Sha256StreamHasher.hashStream(stream, 2048).catch((e: unknown) => e);
     expect(caught).toBeInstanceOf(S3MediaIntegrityError);
     expect(caught).toMatchObject({
       code: 'FORBIDDEN',

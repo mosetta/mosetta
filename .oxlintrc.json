@@ -287,47 +287,10 @@
     },
     {
       "files": [
-        "packages/core/src/**/*.ts",
-        "packages/di/src/**/*.ts",
-        "packages/identity/src/**/*.ts",
-        "packages/settings/src/**/*.ts",
-        "packages/router/src/**/*.ts",
-        "packages/stores/src/**/*.ts",
-        "packages/runtime/src/**/*.ts",
-        "packages/react/src/**/*.{ts,tsx}",
-        "packages/server-action/src/**/*.ts",
-        "packages/content/src/**/*.ts",
-        "packages/server/src/**/*.ts",
-        "packages/scaffold/src/**/*.ts",
-        "packages/services/src/**/*.ts",
-        "packages/mcp/src/**/*.ts",
-        "packages/telemetry/src/**/*.ts",
-        "packages/s3-media/src/**/*.ts",
-        "packages/sqlite-http/src/**/*.ts",
-        "packages/web-scout/src/**/*.ts",
-        "packages/github/src/**/*.ts",
-        "packages/models/src/**/*.ts",
-        "packages/media/src/**/*.ts",
-        "packages/ui/src/**/*.{ts,tsx}",
-        "packages/i18n-kit/tiles/**/*.{ts,tsx}",
-        "packages/blog-kit/tiles/**/*.{ts,tsx}",
-        "packages/ui-kit-react/tiles/**/*.{ts,tsx}",
-        "packages/tenancy/src/**/*.ts",
-        "packages/auth-service/src/**/*.ts",
-        "packages/host-platform/src/**/*.ts",
-        "packages/editor/src/**/*.{ts,tsx}",
-        "packages/editor/tiles/**/*.{ts,tsx}",
-        "apps/assistant/tiles/**/*.{ts,tsx}",
-        "apps/cabinet/tiles/**/*.{ts,tsx}",
-        "apps/api/tiles/**/*.{ts,tsx}",
-        "apps/landing/tiles/**/*.{ts,tsx}",
-        "apps/docs/tiles/**/*.{ts,tsx}",
-        "packages/dev-runtime/src/**/*.ts",
-        "packages/vps/src/**/*.ts",
-        "packages/workerd/src/**/*.ts",
-        "packages/cloudflare/src/**/*.ts",
-        "packages/browser-forge/src/**/*.ts",
-        "packages/framework/tiles/**/*.{ts,tsx}"
+        "packages/*/src/**/*.{ts,tsx}",
+        "packages/*/tiles/**/*.{ts,tsx}",
+        "apps/*/src/**/*.{ts,tsx}",
+        "apps/*/tiles/**/*.{ts,tsx}"
       ],
       "rules": {
         "max-lines": ["error", { "max": 300, "skipBlankLines": false, "skipComments": false }],
@@ -340,19 +303,6 @@
         "mosetta/app-error-subclass": "error",
         "mosetta/no-silent-catch": "error",
         "mosetta/type-naming": "error"
-      }
-    },
-    {
-      "files": [
-        "packages/services/src/protocol.ts",
-        "packages/services/src/serviceHost.ts",
-        "packages/services/src/serviceHostCall.ts",
-        "packages/services/src/serviceInvocation.ts",
-        "packages/services/src/serviceSecretsIo.ts",
-        "packages/services/src/serviceCompositionIo.ts"
-      ],
-      "rules": {
-        "max-params": "off"
       }
     },
     {

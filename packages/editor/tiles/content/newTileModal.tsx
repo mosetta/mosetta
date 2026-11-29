@@ -6,36 +6,11 @@ import { Errors } from '@mosetta/core';
 import { tileScopeClass, useComponent } from '@mosetta/react';
 import { NewTileCreatedView, NewTileFormView } from './newTileForm';
 import {
-  DEV_INFO_PATH,
   devTileCreatorClient,
   NewTileModel,
-  TILE_NAME_RE,
   useDevTileCreator,
 } from './newTileModel';
 import type { ICreatedTile, IDevTileCreator, INewTileDraft, TTilePreset } from './newTileModel';
-
-export { DEV_INFO_PATH, TILE_NAME_RE, useDevTileCreator };
-export type { IDevTileCreator, INewTileDraft, TTilePreset };
-
-/** @deprecated Use NewTileModel.presetDraftOf(...) instead. */
-export function presetDraftOf(preset: TTilePreset, currentName: string): INewTileDraft {
-  return NewTileModel.presetDraftOf(preset, currentName);
-}
-
-/** @deprecated Use NewTileModel.validate(...) instead. */
-export function validateNewTileDraft(draft: INewTileDraft): string | null {
-  return NewTileModel.validate(draft);
-}
-
-/** @deprecated Use NewTileModel.plannedFilesOf(...) instead. */
-export function plannedFilesOf(draft: INewTileDraft): string[] {
-  return NewTileModel.plannedFilesOf(draft);
-}
-
-/** @deprecated Use NewTileModel.vscodeFileHref(...) instead. */
-export function vscodeFileHref(absolutePath: string): string {
-  return NewTileModel.vscodeFileHref(absolutePath);
-}
 
 interface INewTileDialogState {
   readonly inputRef: React.RefObject<HTMLInputElement | null>;

@@ -11,11 +11,7 @@ import type {
 } from '@mosetta/tenancy';
 import { MediaAuthError } from './errors';
 import { MediaBindingConfig } from './mediaBindingConfig';
-import type {
-  IMediaBaseUrlOptions,
-  IMediaBindingsOptions,
-  IMediaResolvedConnectors,
-} from './mediaBindingConfig';
+import type { IMediaBindingsOptions } from './mediaBindingConfig';
 import type { IMediaStorageBinding } from './storageModel';
 
 export { MediaBindingConfig } from './mediaBindingConfig';
@@ -46,20 +42,6 @@ export interface IMediaPresignStagingOptions {
   readonly checkpoint: () => void;
   readonly now?: () => number;
 }
-
-export type TCreateManagedMediaBindingArgs = [
-  profileInput: IManagedMediaProfile | null,
-  project: IProjectRecord,
-  providers: readonly IStoreConnector[],
-  options?: IMediaBindingsOptions,
-];
-
-export type TPresignMediaStagingUploadArgs = [
-  input: IMediaStagingPresignTarget,
-  ticket: IMediaTicketRecord,
-  checkpoint: () => void,
-  now?: () => number,
-];
 
 /** Allocates immutable project media storage bindings and presigns private staging uploads. */
 export class MediaBindingAllocator {
@@ -131,39 +113,4 @@ export class MediaBindingAllocator {
     }
     return { method: 'PUT', url: signed, headers };
   }
-}
-
-/** @deprecated Use `MediaBindingConfig.parseBaseUrl(...)` instead. */
-export function parseMediaBaseUrl(value: unknown, options?: IMediaBaseUrlOptions): string {
-  return MediaBindingConfig.parseBaseUrl(value, options);
-}
-
-/** @deprecated Use `MediaBindingConfig.parseProfile(...)` instead. */
-export function profileOf(value: unknown, options?: IMediaBindingsOptions): IManagedMediaProfile {
-  return MediaBindingConfig.parseProfile(value, options);
-}
-
-/** @deprecated Use `MediaBindingConfig.extractConnectors(...)` instead. */
-export function connectors(
-  profile: IManagedMediaProfile,
-  providers: readonly IStoreConnector[],
-  options?: IMediaBindingsOptions,
-): IMediaResolvedConnectors {
-  return MediaBindingConfig.extractConnectors(profile, providers, options);
-}
-
-/** @deprecated Use `MediaBindingAllocator.create(...)` instead. */
-export function createManagedMediaBinding(
-  ...args: TCreateManagedMediaBindingArgs
-): Promise<IProjectMediaStorageBinding> {
-  const [profileInput, project, providers, options] = args;
-  return MediaBindingAllocator.create({ profileInput, project, providers, options });
-}
-
-/** @deprecated Use `MediaBindingAllocator.presignStagingUpload(...)` instead. */
-export function presignMediaStagingUpload(
-  ...args: TPresignMediaStagingUploadArgs
-): ReturnType<IMediaStorageBinding['issue']> {
-  const [target, ticket, checkpoint, now] = args;
-  return MediaBindingAllocator.presignStagingUpload({ target, ticket, checkpoint, now });
 }

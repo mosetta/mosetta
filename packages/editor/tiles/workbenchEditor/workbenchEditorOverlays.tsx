@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { BlueprintNodeRenderer } from '@mosetta/react';
-import type { ContentKind } from '@mosetta/content';
+import type { TContentKind } from '@mosetta/content';
 import type { ITileReference } from '@mosetta/core';
 import { siblingReference } from '../content/moduleSiblings';
 import { TREE_WIDTH_MAX, TREE_WIDTH_MIN } from '../workbench/workspace';
@@ -22,7 +22,7 @@ export function OpenedTile({ own, name, id, settings }: {
   );
 }
 
-export function QuickPicker({ workspace, kind, own }: { workspace: Workspace; kind: ContentKind; own: ITileReference }): ReactElement {
+export function QuickPicker({ workspace, kind, own }: { workspace: Workspace; kind: TContentKind; own: ITileReference }): ReactElement {
   const [el, setEl] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!el) return undefined;

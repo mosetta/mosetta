@@ -1,4 +1,4 @@
-import { appendQueryFilter, setQueryTimeRange } from '@mosetta/telemetry/query';
+import { TelemetryTimeRangeParser } from '@mosetta/telemetry/query';
 import type { ReactElement } from 'react';
 
 export interface ITimeRangeChipsProps {
@@ -17,9 +17,9 @@ const TIME_CHIPS: ReadonlyArray<{ readonly value: string; readonly label: string
 ];
 
 const QUICK_SNIPPETS: ReadonlyArray<{ readonly label: string; readonly apply: (q: string) => string }> = [
-  { label: 'level=error', apply: (q) => appendQueryFilter(q, 'level', 'error') },
-  { label: 'event=ssr.*', apply: (q) => appendQueryFilter(q, 'event', 'ssr.*') },
-  { label: 'route=/product/*', apply: (q) => appendQueryFilter(q, 'route', '/product/*') },
+  { label: 'level=error', apply: (q) => TelemetryTimeRangeParser.appendQueryFilter(q, 'level', 'error') },
+  { label: 'event=ssr.*', apply: (q) => TelemetryTimeRangeParser.appendQueryFilter(q, 'event', 'ssr.*') },
+  { label: 'route=/product/*', apply: (q) => TelemetryTimeRangeParser.appendQueryFilter(q, 'route', '/product/*') },
   { label: 'duration>100ms', apply: (q) => (q.trim() ? `${q.trim()} duration>100ms` : 'duration>100ms') },
   { label: '| count by route', apply: (q) => `${q.split('|')[0].trim()} | count by route`.trim() },
   { label: '| count by time(5m)', apply: (q) => `${q.split('|')[0].trim()} | count by time(5m)`.trim() },
@@ -40,7 +40,7 @@ export function TimeRangeChips({
                   type="button"
                   className={`tel-chip tel-chip--time${isActive ? ' tel-chip--time-active' : ''}`}
                   data-test-id={`telemetry-time-${chip.value}`}
-                  onClick={() => onApplyQuery(setQueryTimeRange(draft, chip.value))}>
+                  onClick={() => onApplyQuery(TelemetryTimeRangeParser.setQueryTimeRange(draft, chip.value))}>
             {chip.label}
           </button>
         );

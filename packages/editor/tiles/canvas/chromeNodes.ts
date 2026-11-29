@@ -32,12 +32,3 @@ export class ChromeNodeSelector {
     });
   }
 }
-
-/** @deprecated Use ChromeNodeSelector.select(...) instead. */
-export function chromeNodes(
-  nodes: readonly IChromeNode[],
-  declarationsOf: (reference: string) => IChromeDeclarations | null | undefined,
-  hasEditor: (reference: string) => boolean,
-): IChromeNode[] {
-  return ChromeNodeSelector.select(nodes, declarationsOf, hasEditor);
-}

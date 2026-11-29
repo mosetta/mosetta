@@ -2,14 +2,9 @@ import type { IRouteMatch } from '@mosetta/core';
 
 export {
   documentOf,
-  findNode,
-  findRefProvider,
   INSTANCE_REF_PREFIX,
-  instanceRefProviders,
   providerAddressOf,
-  reachableRefProviders,
   RefTreeResolver,
-  treeNodes,
 } from './refLookup';
 export type {
   IFindRefProviderOptions,

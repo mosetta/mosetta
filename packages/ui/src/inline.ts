@@ -163,18 +163,3 @@ export class InlineMarkup {
     return { nodes, end: src.length, closed: false };
   }
 }
-
-/** @deprecated Use `InlineMarkup.isSafeHref(href)` instead. */
-export function isSafeHref(href: string): boolean {
-  return InlineMarkup.isSafeHref(href);
-}
-
-/** @deprecated Use `InlineMarkup.parse(text)` instead. */
-export function parseInline(text: string): TInlineNode[] {
-  return InlineMarkup.parse(text);
-}
-
-/** @deprecated Use `InlineMarkup.plainText(nodes)` instead. */
-export function plainTextOf(nodes: readonly TInlineNode[]): string {
-  return InlineMarkup.plainText(nodes);
-}

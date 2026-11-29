@@ -1,9 +1,9 @@
 // The RECENT list of the sidebar: the last pages and prefabs opened in this browser — a
 // convenience of this browser (localStorage), never content, newest first, a few at most.
-import type { ContentKind } from '@mosetta/content';
+import type { TContentKind } from '@mosetta/content';
 
 export interface IRecentEntry {
-  readonly kind: ContentKind;
+  readonly kind: TContentKind;
   /** the page's (or prefab's) storage name — what opens it */
   readonly page: string;
   /** the words shown: the route, or the prefab's name */
@@ -57,7 +57,7 @@ export class RecentDocumentsStore {
   }
 
   /** Removes a deleted page or prefab from the recent list and returns the removed entry, if any. */
-  static forget(host: TRecentHost, doc: { kind: ContentKind; page: string }): IRecentEntry | null {
+  static forget(host: TRecentHost, doc: { kind: TContentKind; page: string }): IRecentEntry | null {
     const current = RecentDocumentsStore.read(host);
     const known = current.find((entry) => entry.kind === doc.kind && entry.page === doc.page) ?? null;
     if (known) RecentDocumentsStore.write(host, current.filter((entry) => !(entry.kind === doc.kind && entry.page === doc.page)));
@@ -69,29 +69,4 @@ export class RecentDocumentsStore {
     host.addEventListener?.(RECENT_EVENT, listener);
     return () => host.removeEventListener?.(RECENT_EVENT, listener);
   }
-}
-
-/** @deprecated Use RecentDocumentsStore.read(...) instead. */
-export function readRecent(host: Pick<Window, 'localStorage'>): IRecentEntry[] {
-  return RecentDocumentsStore.read(host);
-}
-
-/** @deprecated Use RecentDocumentsStore.write(...) instead. */
-export function writeRecent(host: TRecentHost, entries: readonly IRecentEntry[]): void {
-  RecentDocumentsStore.write(host, entries);
-}
-
-/** @deprecated Use RecentDocumentsStore.note(...) instead. */
-export function noteRecent(host: TRecentHost, entry: IRecentEntry): IRecentEntry[] {
-  return RecentDocumentsStore.note(host, entry);
-}
-
-/** @deprecated Use RecentDocumentsStore.forget(...) instead. */
-export function forgetRecent(host: TRecentHost, doc: { kind: ContentKind; page: string }): IRecentEntry | null {
-  return RecentDocumentsStore.forget(host, doc);
-}
-
-/** @deprecated Use RecentDocumentsStore.subscribe(...) instead. */
-export function subscribeRecent(host: TRecentHost, listener: () => void): () => void {
-  return RecentDocumentsStore.subscribe(host, listener);
 }

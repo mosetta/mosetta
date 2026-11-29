@@ -121,11 +121,3 @@ export class BrowserSessionLocator {
     return store.open(slotId);
   }
 }
-
-/**
- * Trusted hosts select a private slot by exact origin and cookie; its slot ID contains no raw cookie.
- * @deprecated Use `BrowserSessionLocator.open(store, origin, cookie)` instead.
- */
-export function browserSession(store: IBrowserSessionStore, origin: string, cookie: string): Promise<IBrowserSessionBinding> {
-  return BrowserSessionLocator.open(store, origin, cookie);
-}

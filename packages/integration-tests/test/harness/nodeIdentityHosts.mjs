@@ -91,7 +91,7 @@ import {
   isHostResourceMetadata,
 } from '../../../auth-service/src/consumerEntry.ts';
 import { IdentityAuthorizeHttp } from '../../../auth-service/src/auth-service.ts';
-import { assertPublishedMedia } from '../../../media/src/media.ts';
+import { MediaPublicationGuard } from '../../../media/src/media.ts';
 import {
   GuardedServiceInstallations,
   RootServiceTechnical,
@@ -102,7 +102,7 @@ import {
   serviceInvocationFetch,
   serviceManagementOf,
 } from '../../../services/src/services.ts';
-import { connectionsOver } from '../../../services/src/protocolEntry.ts';
+import { SealedServiceConnections } from '../../../services/src/protocolEntry.ts';
 import { AccessPolicy } from '../../../server-action/src/access/access.ts';
 import { BROWSER_SESSION_COOKIE } from '../../../server-action/src/core/core.ts';
 import { databaseOf, serverSchemaBuilder } from '../../../server-action/src/server/server.ts';
@@ -859,7 +859,11 @@ export async function startNodeIdentityHosts({ sites, people, shared = false }) 
         assertProject(projectId);
         return rootContentController(
           projectId,
-          { ...authorityRuntime(), schemas: createContentSchemas(serverSchemaBuilder), assertPublishedMedia },
+          {
+            ...authorityRuntime(),
+            schemas: createContentSchemas(serverSchemaBuilder),
+            assertPublishedMedia: (database, id, document) => new MediaPublicationGuard(database).assertPublished(id, document),
+          },
           source,
         ).handle(requestOf(CONTENT_COMMAND_PATH, pass, body));
       }),
@@ -1042,7 +1046,7 @@ export async function startNodeIdentityHosts({ sites, people, shared = false }) 
     const connectionsOf = (projectId) => {
       const config = siteConfigOf(projectId);
       if (!config.secrets) throw new Error('The fixture host has no sealed connection store');
-      return connectionsOver(config.secrets, projectId, Date.now, 0);
+      return new SealedServiceConnections({ values: config.secrets, projectId, now: Date.now, cacheMs: 0 });
     };
 
     const installationsOf = (projectId) => new GuardedServiceInstallations(
@@ -1203,10 +1207,10 @@ export async function startNodeIdentityHosts({ sites, people, shared = false }) 
           },
         }),
         ServiceInvocation: ({ props }) => ({
-          fetch: (request) => serviceInvocationFetch(request, identityConsumerEnv, sharedCtx, props, sharedServiceRuntime(sharedCtx)),
+          fetch: (request) => serviceInvocationFetch(request, { env: identityConsumerEnv, ctx: sharedCtx, props, runtime: sharedServiceRuntime(sharedCtx) }),
         }),
         ServiceCallback: ({ props }) => ({
-          fetch: (request) => serviceCallbackFetch(request, identityConsumerEnv, sharedCtx, props, sharedServiceRuntime(sharedCtx)),
+          fetch: (request) => serviceCallbackFetch(request, { env: identityConsumerEnv, ctx: sharedCtx, props, runtime: sharedServiceRuntime(sharedCtx) }),
         }),
       },
     });

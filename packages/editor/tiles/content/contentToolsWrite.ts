@@ -4,13 +4,13 @@ import {
   CONTENT_TRANSPORT_TOKEN,
   ContentError,
   ContentRepository,
-  ContentSchemas,
+  TContentSchemas,
   isEndpointDoc,
   ManagedContentSnapshot,
   mutationValue,
 } from '@mosetta/content';
 import type { IContentMutationPort, IContentMutationTarget, IContentTransport } from '@mosetta/content';
-import { applyEdits, PageEditError } from '@mosetta/content/pageEdits';
+import { PageEditEngine, PageEditError } from '@mosetta/content/pageEdits';
 import { DiInject, DiServerAction, ICreateSchema } from '@mosetta/server-action/server';
 import type { ZodType } from 'zod';
 import {
@@ -61,7 +61,7 @@ class ToolCreateDraft extends ContentMutationAction<TCreateDraftArgs, TToolArgs>
     super();
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TCreateDraftArgs> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TCreateDraftArgs> {
     return builder.object({ target: mutationTargetSchema(builder), name: schemas.entityName, fromRev: schemas.revision.optional(), kind: schemas.contentKind.optional() });
   }
 
@@ -80,7 +80,7 @@ class ToolEditDraft extends ContentMutationAction<TEditArgs, TToolArgs> {
     super();
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TEditArgs> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TEditArgs> {
     return builder.object({
       target: mutationTargetSchema(builder),
       name: schemas.entityName,
@@ -98,7 +98,7 @@ class ToolEditDraft extends ContentMutationAction<TEditArgs, TToolArgs> {
     const stored = editedFormOf(kind, doc);
     const at = (stored as { seq?: number }).seq ?? 1;
     if (at !== seq) throw new ContentError('CONFLICT', 'Draft changed');
-    const { page, done } = applyEdits(stored, ops, kind);
+    const { page, done } = PageEditEngine.applyEdits(stored, ops, kind);
     mutationValue(await this.mutations.save({ target, draftId, document: storedFormOf(kind, { ...page, seq: seq + 1 }) }));
     return { name, target, draftId, seq: seq + 1, done, ...await ContentToolsSupport.newSettingsIssues(this.catalog, stored, page) };
   }
@@ -113,7 +113,7 @@ class ToolPublishPage extends ContentMutationAction<TPublishArgs, TToolArgs> {
     super();
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TPublishArgs> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TPublishArgs> {
     return builder.object({ target: mutationTargetSchema(builder), name: schemas.entityName, draftId: schemas.draftId, title: builder.string().max(80).optional(), kind: schemas.contentKind.optional() });
   }
 
@@ -128,7 +128,7 @@ class ToolDiscardDraft extends ContentMutationAction<TDiscardArgs, TToolArgs> {
     super();
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TDiscardArgs> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TDiscardArgs> {
     return builder.object({ target: mutationTargetSchema(builder), name: schemas.entityName, draftId: schemas.draftId, kind: schemas.contentKind.optional() });
   }
 
@@ -150,7 +150,7 @@ class ToolSaveDraft extends ContentMutationAction<TSaveArgs, TToolArgs> {
     super();
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TSaveArgs> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TSaveArgs> {
     return builder.object({
       target: mutationTargetSchema(builder),
       name: schemas.entityName,

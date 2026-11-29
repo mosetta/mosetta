@@ -1,6 +1,6 @@
-import { extractQueryTimeRange, setQueryTimeRange } from '@mosetta/telemetry/query';
+import { TelemetryTimeRangeParser } from '@mosetta/telemetry/query';
 import { useEffect, useState } from 'react';
-import { scopeHref } from '../../tiles/workbench/selectedScope';
+import { WorkbenchAddress } from '../../tiles/workbench/workbenchAddress';
 
 export type TTelemetryWindow = '15m' | '30m' | '1h' | '24h' | '7d' | '30d' | 'all';
 export type TTelemetrySection = 'pipeline' | 'events' | 'metrics' | 'catalog';
@@ -47,7 +47,7 @@ export class TelemetryStateStore {
    * Returns `undefined` whenever the query already carries an explicit time range.
    */
   static defaultFromForQuery(q: string, nowMs = Date.now()): string | undefined {
-    if (extractQueryTimeRange(q) !== null) return undefined;
+    if (TelemetryTimeRangeParser.extractQueryTimeRange(q) !== null) return undefined;
     return new Date(nowMs - 60 * 60_000).toISOString();
   }
 
@@ -64,7 +64,7 @@ export class TelemetryStateStore {
     if (q.trim()) params.set(TELEMETRY_QUERY_PARAM, q.trim());
     const qs = params.toString();
     const raw = qs ? `${root}/telemetry${suffix}?${qs}` : `${root}/telemetry${suffix}`;
-    return scopeHref(raw, scopeId);
+    return WorkbenchAddress.scopeHref(raw, scopeId);
   }
 
   /** Navigate via the active Mosetta client router when available, falling back to browser navigation. */
@@ -183,8 +183,8 @@ export function useTelemetryQueryState(overrides?: {
 
   const fixedQ = overrides?.query?.trim();
   let q = fixedQ || urlState.q;
-  if (overrides?.window && extractQueryTimeRange(q) === null) {
-    q = setQueryTimeRange(q, overrides.window);
+  if (overrides?.window && TelemetryTimeRangeParser.extractQueryTimeRange(q) === null) {
+    q = TelemetryTimeRangeParser.setQueryTimeRange(q, overrides.window);
   }
   return {
     q,
@@ -192,42 +192,4 @@ export function useTelemetryQueryState(overrides?: {
     executedAtMs: urlState.executedAtMs,
     isFixed: Boolean(fixedQ),
   };
-}
-
-/** @deprecated Use telemetryStateStore.defaultFromFor(q, nowMs) instead. */
-export function defaultFromForQuery(q: string, nowMs?: number): string | undefined {
-  return telemetryStateStore.defaultFromFor(q, nowMs);
-}
-
-/** @deprecated Use telemetryStateStore.readUrlState() instead. */
-export function readTelemetryUrlState(): ITelemetryUrlSnapshot {
-  return telemetryStateStore.readUrlState();
-}
-
-/** @deprecated Use telemetryStateStore.beginFetch() instead. */
-export function beginTelemetryFetch(): () => void {
-  return telemetryStateStore.beginFetch();
-}
-
-/** @deprecated Use telemetryStateStore.writeUrlState(patch) instead. */
-export function writeTelemetryUrlState(patch: { readonly q?: string }): void {
-  telemetryStateStore.writeUrlState(patch);
-}
-
-/** @deprecated Use telemetryStateStore.refresh() instead. */
-export function refreshTelemetry(): void {
-  telemetryStateStore.refresh();
-}
-
-/** @deprecated Use TelemetryStateStore.buildPageHref({ base, section, q, scopeId }) instead. */
-export function telemetryPageHref(
-  ...args: [base: string, section: TTelemetrySection, state: { readonly q: string }, scopeId?: string]
-): string {
-  const [base, section, state, scopeId] = args;
-  return TelemetryStateStore.buildPageHref({ base, section, q: state.q, scopeId });
-}
-
-/** @deprecated Use TelemetryStateStore.readError(res, fallback) instead. */
-export function readTelemetryError(res: Response, fallback: string): Promise<string> {
-  return TelemetryStateStore.readError(res, fallback);
 }

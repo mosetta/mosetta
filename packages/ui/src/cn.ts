@@ -11,9 +11,6 @@ export type TClassValue
   | TClassValue[]
   | Record<string, boolean | null | undefined>;
 
-/** @deprecated Use `TClassValue` instead. */
-export type { TClassValue as ClassValue };
-
 /**
  * Class-name joining utility for scoped UI primitives.
  */
@@ -35,9 +32,4 @@ export class ClassNames {
     }
     return out.join(' ');
   }
-}
-
-/** @deprecated Use `ClassNames.join(...inputs)` instead. */
-export function cn(...inputs: TClassValue[]): string {
-  return ClassNames.join(...inputs);
 }

@@ -7,9 +7,6 @@ export {
   prefabPath,
   textDigest,
   UnitLoaders,
-  prefabLoader,
-  contentPrefabLoader,
-  manifestPrefabLoader,
   projectNamespaceOf,
   PREFAB_CANVAS_PATTERN,
   prefabAsPage,
@@ -207,24 +204,6 @@ export class UnitExpander {
       units: units.sort((a, b) => cacheName(a).localeCompare(cacheName(b))),
     };
   }
-}
-
-/** @deprecated Use UnitExpander.fillOutlet(...) instead. */
-export function fillOutlet(nodes: IBlueprintNodeDoc[], body: IBlueprintNodeDoc[]): { nodes: IBlueprintNodeDoc[]; filled: boolean } {
-  return UnitExpander.fillOutlet(nodes, body);
-}
-
-/** @deprecated Use UnitExpander.expandFrom(...) instead. */
-export function expandUnitsFrom(current: IBlueprintNodeDoc, next: IBlueprintNodeDoc): IBlueprintNodeDoc {
-  return UnitExpander.expandFrom(current, next);
-}
-
-/** @deprecated Use UnitExpander.expand(...) instead. */
-export async function expandUnits(
-  doc: IBlueprintNodeDoc,
-  load: TUnitLoader,
-): Promise<{ doc: IBlueprintNodeDoc; units: IExpandedUnit[] }> {
-  return UnitExpander.expand(doc, load);
 }
 
 /** the cache-key suffix naming the prefabs a render depends on: `+acme.header@3+mosetta-editor.workbench@2711` */

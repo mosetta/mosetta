@@ -213,18 +213,3 @@ export class S3SigV4Signer {
     return url.toString();
   }
 }
-
-/** @deprecated Use `S3SigV4Signer.normalizeEndpointUrl(...)` instead. */
-export function normalizeEndpointUrl(value: string, allowHttp: boolean): string {
-  return S3SigV4Signer.normalizeEndpointUrl(value, allowHttp);
-}
-
-/** @deprecated Use `S3SigV4Signer.signRequest(...)` instead. */
-export function signS3Request(options: IS3SignRequestOptions): Promise<IS3SignedHeaders> {
-  return S3SigV4Signer.signRequest(options);
-}
-
-/** @deprecated Use `S3SigV4Signer.presignUrl(...)` instead. */
-export function presignS3Url(options: IS3PresignUrlOptions): Promise<string> {
-  return S3SigV4Signer.presignUrl(options);
-}

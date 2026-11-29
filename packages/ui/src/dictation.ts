@@ -25,21 +25,6 @@ export const DICTATION_WORDS: IDictationWords = Dictation.DEFAULT_WORDS;
 /** The longest dictation — it stops by itself then, and is written out. */
 export const RECORDING_SECONDS_MAX = Dictation.RECORDING_SECONDS_MAX;
 
-/** @deprecated Use `Dictation.languages(preferred)` instead. */
-export function dictationLanguages(preferred: readonly string[]): string[] {
-  return Dictation.languages(preferred);
-}
-
-/** @deprecated Use `Dictation.appendTranscript(text, said)` instead. */
-export function withSaid(text: string, said: string): string {
-  return Dictation.appendTranscript(text, said);
-}
-
-/** @deprecated Use `Dictation.createHttpTranscriber(path, fetchImpl)` instead. */
-export function transcribeAt(path: string, fetchImpl: typeof fetch = fetch): TTranscribe {
-  return Dictation.createHttpTranscriber(path, fetchImpl);
-}
-
 function browserRecognitionClass(): TSpeechRecognitionCtor | null {
   if (typeof window === 'undefined') return null;
   const host = window as unknown as {

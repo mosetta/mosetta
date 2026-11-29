@@ -128,17 +128,3 @@ export class PopoverPlacer {
       : { x, y: box.y - gapAbove, width, maxHeight: roomAbove, fromBottom: true, side: 'above' };
   }
 }
-
-/** @deprecated Use PopoverPlacer.place(...) instead. */
-export function placePopover(
-  box: IRect | null,
-  stage: { width: number; height: number },
-  options: IPlacementOptions = {},
-): IPopoverPlacement {
-  return PopoverPlacer.place(box, stage, options);
-}
-
-/** @deprecated Use PopoverPlacer.seamOf(...) instead. */
-export function seamOf(place: IPopoverPlacement, box: IRect): ISeam | null {
-  return PopoverPlacer.seamOf(place, box);
-}

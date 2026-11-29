@@ -9,7 +9,7 @@ import {
   TranslationError,
   WorkersAiRestClient,
 } from '../src/models';
-import { ModelClientFactory, languageModelOf } from '../src/client';
+import { ModelClientFactory } from '../src/client';
 
 describe('ModelsError hierarchy and ErrorGate normalization', () => {
   it('constructs domain subclasses extending ModelsError and AppError', () => {
@@ -116,7 +116,7 @@ describe('ModelCatalog', () => {
   });
 });
 
-describe('ModelClientFactory and languageModelOf', () => {
+describe('ModelClientFactory', () => {
   it('constructs Anthropic, OpenAI Responses, and OpenRouter LanguageModel instances', () => {
     const customFetch: typeof fetch = () => Promise.resolve(new Response('{}'));
 
@@ -134,7 +134,11 @@ describe('ModelClientFactory and languageModelOf', () => {
     });
     expect(openai).toMatchObject({ modelId: 'gpt-6-luna' });
 
-    const openrouter = languageModelOf({ openrouter: 'sk-or' }, 'anthropic/claude-haiku-5.5', customFetch);
+    const openrouter = ModelClientFactory.create({
+      keys: { openrouter: 'sk-or' },
+      model: 'anthropic/claude-haiku-5.5',
+      fetchImpl: customFetch,
+    });
     expect(openrouter).toMatchObject({ modelId: 'anthropic/claude-haiku-5.5' });
   });
 
@@ -150,8 +154,8 @@ describe('ModelClientFactory and languageModelOf', () => {
       expect((caught as ModelConfigError).model).toBe('gpt-6-luna');
     }
 
-    expect(() => languageModelOf({}, 'claude-sonnet-5')).toThrow(ModelConfigError);
-    expect(() => languageModelOf({ openai: 'sk-1' }, 'openai/gpt-6-luna')).toThrow('no openrouter key');
+    expect(() => ModelClientFactory.create({ keys: {}, model: 'claude-sonnet-5' })).toThrow(ModelConfigError);
+    expect(() => ModelClientFactory.create({ keys: { openai: 'sk-1' }, model: 'openai/gpt-6-luna' })).toThrow('no openrouter key');
   });
 });
 

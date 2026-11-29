@@ -11,8 +11,6 @@ import { resolveIntersectionLimits } from './limits';
 export interface INodeWorkerLoaderOptions {
   readonly limits?: Partial<IIntersectionLimits>;
   readonly maxWarmIsolates?: number;
-  /** @deprecated No-op; isolates are loaded 100% in-RAM via virtual URLs without writing temp files to disk. */
-  readonly isolatesDir?: string;
   readonly onLimitViolation?: (error: IntersectionLimitError, isolateName: string) => void;
 }
 

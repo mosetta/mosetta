@@ -15,25 +15,18 @@ export type {
   TS3MediaErrorCode,
 } from './errors';
 export {
-  bytesToHex,
-  createIncrementalSha256,
   EMPTY_SHA256_HEX,
   Sha256Hasher,
   Sha256StreamHasher,
-  sha256Hex,
-  streamedSha256,
 } from './streamingSha256';
 export type {
   IIncrementalSha256,
   IStreamedSha256Result,
 } from './streamingSha256';
 export {
-  normalizeEndpointUrl,
-  presignS3Url,
   S3_DEFAULT_REGION,
   S3_UNSIGNED_PAYLOAD,
   S3SigV4Signer,
-  signS3Request,
 } from './s3SigV4Signer';
 export type {
   IS3PresignUrlOptions,
@@ -54,9 +47,6 @@ export type {
   TS3PutArgs,
 } from './s3Client';
 export {
-  mediaRange,
-  mediaVersion,
-  parseS3Sha256Header,
   S3MediaKeyCodec,
 } from './s3MediaKeyCodec';
 export type {
@@ -75,7 +65,6 @@ export type {
 } from './s3MediaUploadCoordinator';
 export {
   S3MediaPreviewReader,
-  s3MediaPreviewReader,
 } from './s3MediaPreviewReader';
 export type {
   IS3MediaPreviewReaderConfig,

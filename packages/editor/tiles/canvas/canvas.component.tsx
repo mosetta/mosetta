@@ -2,7 +2,7 @@
 // selection/insertion overlay drawn on top of it.
 import { defineComponentSide, markInternalTile, useComponent, useDi, useDiOptional, useIsPreviewMode } from '@mosetta/react';
 import { ReactElement, RefObject, useCallback, useEffect, useRef, useState } from 'react';
-import { findNodeDoc } from '@mosetta/content';
+import { PageTreeOps } from '@mosetta/content';
 import type { EditingSession, IEditingState, IPageDoc } from '@mosetta/content';
 import { previewOpenHref } from '@mosetta/content/preview';
 import { useServerAction } from '@mosetta/react/server-action';
@@ -61,14 +61,14 @@ function useCanvasPickHandlers(options: {
     if (!doc) return;
     if (session.snapshot().insertionPoint) return session.setInsertionPoint(null);
     if (ctrl) {
-      if (nodeId && findNodeDoc(doc, nodeId)) session.toggleMultiSelect(nodeId);
+      if (nodeId && PageTreeOps.findNode(doc, nodeId)) session.toggleMultiSelect(nodeId);
       return;
     }
     if (!nodeId || nodeId === doc.id) {
       pickedRef.current = null;
       return session.selectNode(null);
     }
-    if (!findNodeDoc(doc, nodeId)) return;
+    if (!PageTreeOps.findNode(doc, nodeId)) return;
     const picked = part ?? nodeId;
     pickedRef.current = picked;
     session.selectNode(picked);

@@ -1,9 +1,9 @@
 import { Errors } from '@mosetta/core';
-import { isValidAttrKey, newTraceId, normalizeEvent } from '@mosetta/telemetry';
-import type { ITelemetryAttrFilter, TTelemetryKind, TTelemetryLevel, TTelemetryStage } from '@mosetta/telemetry';
+import { TelemetrySanitizer, TraceIdGenerator } from '@mosetta/telemetry';
+import type { ITelemetryAttrFilter, ITelemetryEvent, TTelemetryKind, TTelemetryLevel, TTelemetryStage } from '@mosetta/telemetry';
 import { TelemetryQueryError } from '@mosetta/telemetry/query';
 import type { ITelemetryReader } from '@mosetta/telemetry/remote';
-import { validateEventAttrs } from '@mosetta/telemetry/schema';
+import { TelemetrySchemaValidator } from '@mosetta/telemetry/schema';
 import { syncProjectTelemetrySchema, TELEMETRY_PATH } from './hostTelemetry';
 import type { ITelemetrySchemaOptions } from './hostTelemetry';
 
@@ -30,7 +30,7 @@ function parseAttrFilters(params: URLSearchParams): ITelemetryAttrFilter[] {
   for (const [k, v] of params.entries()) {
     if (!k.startsWith('attr.')) continue;
     const key = k.slice(5);
-    if (!isValidAttrKey(key) || !v) continue;
+    if (!TelemetrySanitizer.isValidAttrKey(key) || !v) continue;
     filters.push({ key, value: v.slice(0, 256) });
     if (filters.length >= 8) break;
   }
@@ -85,14 +85,14 @@ function normalizeEmitEvent(
   body: IEmitPayload,
   url: URL,
   context: { readonly projectId: string; readonly name: string; readonly declared: ReturnType<Awaited<ReturnType<typeof syncProjectTelemetrySchema>>['events']['find']> },
-): ReturnType<typeof normalizeEvent> {
+): ITelemetryEvent | null {
   const { projectId, name, declared } = context;
   const rawAttrs = body.attrs && typeof body.attrs === 'object' && !Array.isArray(body.attrs)
     ? (body.attrs as Record<string, unknown>)
     : undefined;
-  const attrs = declared ? validateEventAttrs(declared, rawAttrs).attrs : rawAttrs;
+  const attrs = declared ? TelemetrySchemaValidator.validateEventAttrs(declared, rawAttrs).attrs : rawAttrs;
   const route = stringOrFallback(body.route, '/workbench/telemetry');
-  return normalizeEvent(
+  return TelemetrySanitizer.normalizeEvent(
     {
       name,
       kind: stringOrFallback<TTelemetryKind>(body.kind, declared?.kind ?? 'event'),
@@ -102,7 +102,7 @@ function normalizeEmitEvent(
     },
     {
       projectId,
-      traceId: newTraceId(),
+      traceId: TraceIdGenerator.newTraceId(),
       host: url.host,
       route,
       path: route,

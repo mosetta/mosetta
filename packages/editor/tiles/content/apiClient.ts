@@ -7,8 +7,8 @@ import { useComponent, useRouter } from '@mosetta/react';
 import { fullServerTileId, serverActionRoute } from '@mosetta/server-action/core';
 import type { IDescribedAction, IDescribedHandler } from '@mosetta/server-action/core';
 import { EditorRequestError } from '../../src/errors';
-import { scopeHref, useSelectedScope } from '../workbench/selectedScope';
-import { basePathOf, NEW_ITEM, pathOfView } from '../workbench/workbenchAddress';
+import { useSelectedScope } from '../workbench/selectedScope';
+import { NEW_ITEM, WorkbenchAddress } from '../workbench/workbenchAddress';
 import { listComponentsToken, listPagesToken } from './contentCommon';
 import type { IPageListEntry } from './contentCommon';
 
@@ -129,13 +129,13 @@ export class ApiOffersModel {
   }
 
   static workbenchBase(): string {
-    return basePathOf(null, typeof window === 'undefined' ? '/workbench' : window.location.pathname);
+    return WorkbenchAddress.basePathOf(null, typeof window === 'undefined' ? '/workbench' : window.location.pathname);
   }
 
   static apiHref(address?: string): string {
-    const path = pathOfView(ApiOffersModel.workbenchBase(), address ? { view: 'api', address } : { view: 'api' }).pathname;
+    const path = WorkbenchAddress.pathOfView(ApiOffersModel.workbenchBase(), address ? { view: 'api', address } : { view: 'api' }).pathname;
     const scope = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search).get('scope') ?? 'common';
-    return scopeHref(path, scope);
+    return WorkbenchAddress.scopeHref(path, scope);
   }
 
   static installHref(module: string, name: string, as: 'handler' | 'action'): string {

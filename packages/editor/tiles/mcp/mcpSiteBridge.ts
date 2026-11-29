@@ -2,7 +2,7 @@
 import { hostCapabilitiesOf, PROJECT_INFO_PATH } from '@mosetta/content/host';
 import { serverActionRoute } from '@mosetta/server-action/core';
 import type { ISiteOfCall } from '@mosetta/server-action/core';
-import { actionMcpTools, joinedMcpServers, moduleParts, paletteToolIdOf, textResult } from '@mosetta/server-action/mcp';
+import { ActionMcpToolsServer, JoinedMcpServer, moduleParts, paletteToolIdOf, textResult } from '@mosetta/server-action/mcp';
 import type { IMcpServer, IOfferingModule } from '@mosetta/server-action/mcp';
 import { heldRolePalettes, roleRoutesOf } from '../content/roleRoutes';
 import type { IRolePalette, ITakenService } from '../content/roleRoutes';
@@ -78,10 +78,10 @@ export class McpSiteToolBridge {
     let found: Promise<IMcpServer> | null = null;
     const server = (): Promise<IMcpServer> => (found ??= this.toolPalettes()
       .catch(() => [])
-      .then((palettes) => joinedMcpServers('palettes', palettes.map(({ brand, route }) => {
+      .then((palettes) => new JoinedMcpServer('palettes', palettes.map(({ brand, route }) => {
         const prefix = paletteToolIdOf(brand, '');
         const named = only ? new Set(only.flatMap((id) => (id.startsWith(prefix) ? [id.slice(prefix.length)] : []))) : null;
-        return actionMcpTools(`${origin}${route}`, { name: brand, fetch: callback, only: named });
+        return new ActionMcpToolsServer(`${origin}${route}`, { name: brand, fetch: callback, only: named });
       }))));
     return {
       name: 'palettes',

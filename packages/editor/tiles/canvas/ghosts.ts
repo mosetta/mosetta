@@ -26,8 +26,3 @@ export class GhostGeometry {
     return overlap >= Math.min(a.height, b.height) / 2;
   }
 }
-
-/** @deprecated Use GhostGeometry.axisAmong(...) instead. */
-export function axisAmong(boxes: readonly (IGhostRect | undefined)[], index: number): TAxis {
-  return GhostGeometry.axisAmong(boxes, index);
-}

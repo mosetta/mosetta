@@ -1,7 +1,7 @@
 import { verifyToken } from '@mosetta/host-platform/tokens';
 import {
-  encodeSite,
   fullServerTileId,
+  HostContextCodec,
   IDENTITY_HEADER,
   serverActionRoute,
   SITE_HEADER,
@@ -185,7 +185,7 @@ export class ServiceHandshakeController {
       headers: {
         'content-type': 'application/json',
         [IDENTITY_HEADER]: JSON.stringify({ via: 'service-install', site: parsed.consumer }),
-        [SITE_HEADER]: encodeSite({ origin: parsed.consumer }),
+        [SITE_HEADER]: HostContextCodec.encodeSite({ origin: parsed.consumer }),
       },
       body: JSON.stringify({
         consumer: parsed.consumer,

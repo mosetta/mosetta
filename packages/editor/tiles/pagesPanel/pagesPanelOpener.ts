@@ -5,12 +5,13 @@ import { useServerAction } from '@mosetta/react/server-action';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { EServerActionStart } from '@mosetta/server-action/client';
-import { ContentKind, EditingSession, editingSessionHubOf } from '@mosetta/content';
+import { TContentKind, EditingSession, editingSessionHubOf } from '@mosetta/content';
 import { loadPageDraftToken, loadPageToken } from '../content/contentCommon';
 import { useEditingSession } from '../content/useEditingSession';
 import { WORKSPACE_TOKEN } from '../workbench/workspace';
-import { basePathOf, IOpenDoc, pathOfView } from '../workbench/workbenchAddress';
-import { scopeHref, useSelectedScope } from '../workbench/selectedScope';
+import { WorkbenchAddress } from '../workbench/workbenchAddress';
+import type { IOpenDoc } from '../workbench/workbenchAddress';
+import { useSelectedScope } from '../workbench/selectedScope';
 
 export interface IDocOpener {
   openDraft(name: string, draftId: string): void;
@@ -19,7 +20,7 @@ export interface IDocOpener {
   retireDraft(name: string, draftId: string, live?: number): void;
 }
 
-export function useDocOpener(kind: ContentKind): IDocOpener {
+export function useDocOpener(kind: TContentKind): IDocOpener {
   const scopeId = useSelectedScope();
   const load = useServerAction({ token: loadPageDraftToken, start: EServerActionStart.START_MANUAL });
   const loadRev = useServerAction({ token: loadPageToken, start: EServerActionStart.START_MANUAL });
@@ -31,10 +32,10 @@ export function useDocOpener(kind: ContentKind): IDocOpener {
 
   const moveToEditor = route && router?.active
     ? (doc: IOpenDoc): void => {
-      const base = basePathOf(route.pattern ?? null, route.path ?? '/');
-      const { pathname, version } = pathOfView(base, { view: 'editor', ...doc });
+      const base = WorkbenchAddress.basePathOf(route.pattern ?? null, route.path ?? '/');
+      const { pathname, version } = WorkbenchAddress.pathOfView(base, { view: 'editor', ...doc });
       const query = new URLSearchParams(version).toString();
-      void router.navigate(scopeHref(query ? `${pathname}?${query}` : pathname, scopeId));
+      void router.navigate(WorkbenchAddress.scopeHref(query ? `${pathname}?${query}` : pathname, scopeId));
     }
     : null;
 

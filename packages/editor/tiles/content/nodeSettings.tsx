@@ -3,7 +3,7 @@
 // form), page root metadata, SSR toggles, upgrade notices, and reference pickers.
 import { useMemo } from 'react';
 import type { ReactElement } from 'react';
-import { EditingSession, findNodeDoc, unitOf } from '@mosetta/content';
+import { EditingSession, PageTreeOps, unitOf } from '@mosetta/content';
 import type { ICatalogEntry, IEditingState } from '@mosetta/content';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { useComponent, useDi } from '@mosetta/react';
@@ -91,7 +91,7 @@ function useMountedFormSpec(options: {
 function SelectedNodeSettings({ session, state, node, ctx, spec, entry, schemaOf, issues, outdatedNode, offNamespace, platformOrigin }: {
   session: EditingSession;
   state: IEditingState;
-  node: NonNullable<ReturnType<typeof findNodeDoc>>;
+  node: NonNullable<ReturnType<typeof PageTreeOps.findNode>>;
   ctx: ReturnType<typeof useNodeSettingsContext>;
   spec: Parameters<typeof useMountedTree>[0];
   entry: ICatalogEntry | undefined;
@@ -184,7 +184,7 @@ function resolveSelectedTarget(options: {
   readonly disabled: readonly string[];
   readonly hostKnown: boolean;
 }): {
-  readonly node: ReturnType<typeof findNodeDoc>;
+  readonly node: ReturnType<typeof PageTreeOps.findNode>;
   readonly part: ReturnType<typeof prefabPartOf>;
   readonly entry: ICatalogEntry | undefined;
   readonly reference: string | undefined;
@@ -195,7 +195,7 @@ function resolveSelectedTarget(options: {
   if (!state.doc || !state.selectedNodeId) {
     return { node: null, part: null, entry: undefined, reference: undefined, offNamespace: null, hosted: false };
   }
-  const node = findNodeDoc(state.doc, state.selectedNodeId);
+  const node = PageTreeOps.findNode(state.doc, state.selectedNodeId);
   const part = !node && isPartId(state.selectedNodeId) ? prefabPartOf(state.doc, state.selectedNodeId, treeOf) : null;
   const shown = node ?? part?.node ?? null;
   if (!shown) {

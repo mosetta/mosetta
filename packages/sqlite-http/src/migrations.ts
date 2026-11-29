@@ -258,17 +258,3 @@ export class SqlMigrationRunner {
     }
   }
 }
-
-/** @deprecated Use SqlScriptSplitter.split(...) instead. */
-export function splitSqlStatements(sql: string): string[] {
-  return SqlScriptSplitter.split(sql);
-}
-
-/** @deprecated Use SqlMigrationRunner.apply(...) instead. */
-export function applySqlMigrations(
-  db: ISqlDatabase,
-  migrations: readonly IMigration[],
-  options: IApplyMigrationsOptions = {},
-): Promise<string[]> {
-  return SqlMigrationRunner.apply(db, migrations, options);
-}

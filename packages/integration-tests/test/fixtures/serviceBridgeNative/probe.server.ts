@@ -1,6 +1,6 @@
 import { defineServerSide, DiInject, DiServerAction, REQUEST_TOKEN, ServerAction, SITE_TOKEN } from '@mosetta/server-action/server';
 import type { ICreateSchema, IServerActionPayload } from '@mosetta/server-action/server';
-import { CALLER_TOKEN, parseSite, ServerActionToken, SITE_HEADER } from '@mosetta/server-action/core';
+import { CALLER_TOKEN, HostContextCodec, ServerActionToken, SITE_HEADER } from '@mosetta/server-action/core';
 import type { ICaller, ISiteOfCall } from '@mosetta/server-action/core';
 import { ProjectAccess } from '@mosetta/server-action/access';
 
@@ -55,7 +55,7 @@ class Probe extends ServerAction<{ mode: string; marker: string }, unknown> {
     } catch {
       blocked.push('cookie');
     }
-    return { calls, marker: input.marker, caller: this.caller, context: ProjectAccess.read(this.request), site: parseSite(this.request.headers.get(SITE_HEADER)),
+    return { calls, marker: input.marker, caller: this.caller, context: ProjectAccess.read(this.request), site: HostContextCodec.parseSite(this.request.headers.get(SITE_HEADER)),
       moduleAuthorization: this.request.headers.get('authorization'), moduleCookie: this.request.headers.get('cookie'),
       transferable: 'authorization' in this.site || 'key' in (this.site.code ?? {}), first, second, code, blocked };
   }

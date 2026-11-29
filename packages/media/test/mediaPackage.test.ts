@@ -26,17 +26,14 @@ import {
 import { describe, expect, it } from 'vitest';
 import { d1Like, migrated } from '../../unit-tests/tenancy/sqlite';
 import {
+  HostMediaBridge,
   MEDIA_BRIDGE_PATH,
   MediaConfigError,
   MediaIntegrityError,
   MediaPreviewGrants,
   MediaPublicationGuard,
   PortableMediaRuntime,
-  assertPublishedMedia,
-  hostMediaAvailable,
   hostMediaPath,
-  portableRootMediaAvailable,
-  portableRootMediaController,
 } from '../src/media';
 import type { IMediaStorageBackend, IMediaStorageBinding, IMediaStoredBytes } from '../src/media';
 
@@ -200,19 +197,19 @@ describe('@mosetta/media portable package (zero Cloudflare / zero R2)', () => {
   it('runs the full issue -> complete -> private read -> preview share -> publish -> guard lifecycle over plain in-memory storage', async () => {
     const f = await setupPortableFixture();
 
-    expect(await portableRootMediaAvailable(f.projectId, { database: f.db, backend: f.memory.backend, providers: f.providers })).toBe(true);
+    expect(await PortableMediaRuntime.isAvailable(f.projectId, { database: f.db, backend: f.memory.backend, providers: f.providers })).toBe(true);
     expect(await PortableMediaRuntime.isAvailable('missing-project', { database: f.db, backend: f.memory.backend, providers: f.providers })).toBe(false);
     expect(hostMediaPath('/__mosetta__/media/upload')).toBe(true);
     expect(hostMediaPath('/__mosetta__/other')).toBe(false);
 
-    const controller = portableRootMediaController(f.projectId, {
+    const controller = new PortableMediaRuntime({
       database: f.db,
       backend: f.memory.backend,
       permissions: f.permissions,
       providers: f.providers,
       previewKey: 'portable-preview-key',
       verifier: () => ({ ttlMs: 0, verifier: f.verifier }),
-    });
+    }).createController(f.projectId);
 
     const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
     const sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -259,7 +256,7 @@ describe('@mosetta/media portable package (zero Cloudflare / zero R2)', () => {
     // 3. Private asset fails MediaPublicationGuard before publish and requires auth or grant to read
     const guard = new MediaPublicationGuard(f.db);
     await expect(guard.assertPublished(f.projectId, { hero: saved.reference })).rejects.toBeInstanceOf(IdentityError);
-    await expect(assertPublishedMedia(f.db, f.projectId, { id: 'root', children: [] })).resolves.toBeUndefined();
+    await expect(guard.assertPublished(f.projectId, { id: 'root', children: [] })).resolves.toBeUndefined();
 
     const unauthRead = await controller.fetch(new Request(`https://site.invalid${saved.reference}`));
     expect(unauthRead.status).toBe(401);
@@ -317,8 +314,8 @@ describe('@mosetta/media portable package (zero Cloudflare / zero R2)', () => {
     expect(publicRedirect.status).toBe(302);
     expect(publicRedirect.headers.get('location')).toBe(published.url);
 
-    // 6. hostMediaAvailable works over plain HTTP fetcher
-    const available = await hostMediaAvailable(f.projectId, 'https://site.invalid', {
+    // 6. HostMediaBridge.available works over plain HTTP fetcher
+    const available = await HostMediaBridge.available(f.projectId, 'https://site.invalid', {
       fetch: (request) => Promise.resolve(new Response(null, {
         status: new URL(request.url).pathname === `${MEDIA_BRIDGE_PATH}${f.projectId}/__mosetta__/media/availability` ? 204 : 404,
       })),

@@ -7,9 +7,9 @@ import type { IStoreConnector } from '@mosetta/stores';
 import { SqlRegistry, SqlRootSourcePolicies } from '@mosetta/tenancy';
 import type { IProjectRecord, IProjectRegistry, ISqlDatabase } from '@mosetta/tenancy';
 import {
-  browserBindingPhotographer,
-  cloudflareBrowserPhotographer,
-  httpBrowserPhotographer,
+  BrowserBindingPhotographer,
+  CloudflareBrowserRestAdapter,
+  HttpBrowserPhotographer,
 } from '@mosetta/web-scout';
 import type { IBrowserBinding, IPagePhotographer } from '@mosetta/web-scout';
 import type { IApiCodeIoConfig } from '../authorities/apiCodeIo';
@@ -104,7 +104,7 @@ export function apiPhotographerOf(env: IPortableApiEnv, fetchImpl?: typeof fetch
   const endpoint = env.SCREENSHOT_SERVICE_URL?.trim();
   if (endpoint) {
     const token = env.SCREENSHOT_SERVICE_TOKEN?.trim() || undefined;
-    return httpBrowserPhotographer({
+    return new HttpBrowserPhotographer({
       endpoint,
       ...(token ? { token } : {}),
       ...(fetchImpl ? { fetchImpl } : {}),
@@ -113,13 +113,13 @@ export function apiPhotographerOf(env: IPortableApiEnv, fetchImpl?: typeof fetch
   const cfToken = env.CLOUDFLARE_API_TOKEN?.trim();
   const cfAccountId = env.CLOUDFLARE_ACCOUNT_ID?.trim();
   if (cfToken && cfAccountId) {
-    return cloudflareBrowserPhotographer({
+    return new BrowserBindingPhotographer(new CloudflareBrowserRestAdapter({
       accountId: cfAccountId,
       token: cfToken,
       ...(fetchImpl ? { fetchImpl } : {}),
-    });
+    }));
   }
-  if (env.BROWSER) return browserBindingPhotographer(env.BROWSER);
+  if (env.BROWSER) return new BrowserBindingPhotographer(env.BROWSER);
   return null;
 }
 

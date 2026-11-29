@@ -1,16 +1,10 @@
 // Content domain model: pages and prefabs are revisioned entities on two axes (versions + drafts).
 
 export type TContentKind = 'pages' | 'prefabs';
-/** @deprecated Use TContentKind instead. */
-export type { TContentKind as ContentKind };
 
 export type TRevisionStatus = 'published' | 'archived';
-/** @deprecated Use TRevisionStatus instead. */
-export type { TRevisionStatus as RevisionStatus };
 
 export type TPrefabType = 'page' | 'unit';
-/** @deprecated Use TPrefabType instead. */
-export type { TPrefabType as PrefabType };
 
 // The per-entity meta document (`pages/<name>/page.json` / `prefabs/<name>/prefab.json`).
 export interface IContentMeta {

@@ -1,4 +1,4 @@
-import { DRAFT_ACCESS_HEADER, encodeSite, SITE_HEADER } from '@mosetta/server-action/core';
+import { DRAFT_ACCESS_HEADER, HostContextCodec, SITE_HEADER } from '@mosetta/server-action/core';
 import type { ISiteCode } from '@mosetta/server-action/core';
 import { DISABLED_DISTRIBUTIONS_HEADER } from '@mosetta/server/factoryGate';
 import { PUBLIC_ORIGIN_HEADER } from '@mosetta/server/seo';
@@ -89,7 +89,7 @@ export function withDraftAccess(request: Request, allowed: boolean): Request {
 /** Public callback routing metadata only; no credential, person assertion or HMAC key. */
 export function withSite(request: Request, code?: ISiteCode | null): Request {
   const headers = new Headers(request.headers);
-  headers.set(SITE_HEADER, encodeSite({ origin: new URL(request.url).origin, ...(code ? { code } : {}) }));
+  headers.set(SITE_HEADER, HostContextCodec.encodeSite({ origin: new URL(request.url).origin, ...(code ? { code } : {}) }));
   return new Request(request, { headers });
 }
 

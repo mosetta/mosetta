@@ -66,33 +66,3 @@ export class SettingsTabCatalog {
     return false;
   }
 }
-
-/** @deprecated Use SettingsTabCatalog.catalogTabOf(...) instead. */
-export function catalogTabOf(name: string | null): TSettingsTab {
-  return SettingsTabCatalog.catalogTabOf(name);
-}
-
-/** @deprecated Use SettingsTabCatalog.tabOf(...) instead. */
-export function tabOf(element: Element): TSettingsTab {
-  return SettingsTabCatalog.tabOf(element);
-}
-
-/** @deprecated Use SettingsTabCatalog.tabsIn(...) instead. */
-export function tabsIn(body: Element): TSettingsTab[] {
-  return SettingsTabCatalog.tabsIn(body);
-}
-
-/** @deprecated Use SettingsTabCatalog.shownTab(...) instead. */
-export function shownTab(tabs: readonly TSettingsTab[], wished: TSettingsTab): TSettingsTab {
-  return SettingsTabCatalog.shownTab(tabs, wished);
-}
-
-/** @deprecated Use SettingsTabCatalog.readSettingsTab(...) instead. */
-export function readSettingsTab(storage: Storage | null): TSettingsTab {
-  return SettingsTabCatalog.readSettingsTab(storage);
-}
-
-/** @deprecated Use SettingsTabCatalog.writeSettingsTab(...) instead. */
-export function writeSettingsTab(storage: Storage | null, tab: TSettingsTab): void {
-  SettingsTabCatalog.writeSettingsTab(storage, tab);
-}

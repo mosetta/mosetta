@@ -8,9 +8,6 @@ import {
   McpToolError,
   McpToolPictures,
   PICTURES,
-  base64Of,
-  callTool,
-  picturesOf,
 } from '../src/mcp';
 import type { IMcpServer, IMcpTool, IToolPicture } from '../src/mcp';
 
@@ -44,7 +41,6 @@ describe('McpToolPictures', () => {
       bytes: new Uint8Array([1, 2, 3, 4]).buffer,
     };
     expect(McpToolPictures.picturesOf({ ok: true, [PICTURES]: [picture] })).toEqual([picture]);
-    expect(picturesOf({ ok: true, [PICTURES]: [picture] })).toEqual([picture]);
     expect(McpToolPictures.picturesOf({ ok: true })).toEqual([]);
     expect(McpToolPictures.picturesOf({ [PICTURES]: 'not-an-array' })).toEqual([]);
     expect(McpToolPictures.picturesOf(null)).toEqual([]);
@@ -54,7 +50,7 @@ describe('McpToolPictures', () => {
   it('encodes empty, small, and multi-chunk binary buffers to base64', () => {
     expect(McpToolPictures.base64Of(new ArrayBuffer(0))).toBe('');
     const hello = new TextEncoder().encode('hello mcp').buffer;
-    expect(base64Of(hello)).toBe(btoa('hello mcp'));
+    expect(McpToolPictures.base64Of(hello)).toBe(btoa('hello mcp'));
 
     // Exceeds the 0x8000 chunk size to exercise multi-chunk encoding.
     const large = new Uint8Array(0x8000 + 17);
@@ -221,14 +217,14 @@ describe('McpProtocolServer', () => {
       call: () => Promise.resolve('plain text'),
     };
 
-    const withPic = await callTool(pictureTool, {});
+    const withPic = await McpProtocolServer.callTool(pictureTool, {});
     expect(withPic.isError).toBeUndefined();
     expect(withPic.content).toEqual([
       { type: 'text', text: JSON.stringify({ caption: 'home' }, null, 2) },
       { type: 'image', data: McpToolPictures.base64Of(png.buffer), mimeType: 'image/png' },
     ]);
 
-    const plain = await callTool(stringTool, {});
+    const plain = await McpProtocolServer.callTool(stringTool, {});
     expect(plain).toEqual({ content: [{ type: 'text', text: 'plain text' }] });
   });
 
@@ -290,30 +286,30 @@ describe('McpProtocolServer', () => {
     const forbidden = await server.serve(postJson({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'auth_fail' } }));
     expect(forbidden.status).toBe(403);
 
-    const simple = await callTool(tools[1], {});
+    const simple = await McpProtocolServer.callTool(tools[1], {});
     expect(simple).toEqual({ content: [{ type: 'text', text: 'bad argument' }], isError: true });
 
-    const detailed = await callTool(tools[2], {});
+    const detailed = await McpProtocolServer.callTool(tools[2], {});
     expect(detailed.isError).toBe(true);
     expect(JSON.parse((detailed.content[0] as { text: string }).text)).toEqual({
       error: 'invalid',
       details: { field: 'name' },
     });
 
-    const pub = await callTool(tools[3], {});
+    const pub = await McpProtocolServer.callTool(tools[3], {});
     expect(pub.isError).toBe(true);
     expect(JSON.parse((pub.content[0] as { text: string }).text)).toEqual({
       error: 'app_public failed on the platform\'s side: rate limited',
       details: { retryAfter: 5 },
     });
 
-    const internal = await callTool(tools[4], {});
+    const internal = await McpProtocolServer.callTool(tools[4], {});
     expect(internal).toEqual({
       content: [{ type: 'text', text: 'app_internal failed on the platform\'s side: internal error' }],
       isError: true,
     });
 
-    const raw = await callTool(tools[5], {});
+    const raw = await McpProtocolServer.callTool(tools[5], {});
     expect(raw).toEqual({
       content: [{ type: 'text', text: 'raw_crash failed on the platform\'s side: internal error' }],
       isError: true,

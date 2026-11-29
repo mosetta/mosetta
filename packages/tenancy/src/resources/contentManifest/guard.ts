@@ -1,4 +1,4 @@
-import type { ContentKind } from '@mosetta/content';
+import type { TContentKind } from '@mosetta/content';
 import type { ISqlDatabase, ISqlStatement } from '../../sql';
 import type { IResourceOwnership } from '../model';
 import {
@@ -24,7 +24,7 @@ const ASSERT_CHANGED_SQL = 'INSERT INTO project_io_assert (required) SELECT NULL
 
 export interface IOwnershipAndEntity {
   readonly ownership: IResourceOwnership | null;
-  readonly entity: { readonly deleted: number; readonly locked: number; readonly kind: ContentKind; readonly name: string } | null;
+  readonly entity: { readonly deleted: number; readonly locked: number; readonly kind: TContentKind; readonly name: string } | null;
 }
 
 export interface IEntityMutationRef {
@@ -86,7 +86,7 @@ export class ContentManifestGuard {
       .first<IResourceOwnershipRow>();
     const entityRow = await this.db.prepare('SELECT deleted, locked, kind, name FROM project_content_entities WHERE project_id = ? AND resource_id = ?')
       .bind(projectId, resourceId)
-      .first<{ deleted: number; locked: number; kind: ContentKind; name: string }>();
+      .first<{ deleted: number; locked: number; kind: TContentKind; name: string }>();
     return {
       ownership: ownershipRow ? SqlResourceOwnership.of(ownershipRow) : null,
       entity: entityRow,

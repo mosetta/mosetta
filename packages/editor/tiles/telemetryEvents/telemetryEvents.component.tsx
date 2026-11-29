@@ -1,7 +1,7 @@
 import { Errors } from '@mosetta/core';
 import { defineComponentSide, markInternalTile, useSettings } from '@mosetta/react';
 import type { ITelemetryEvent, ITelemetryQueryResult } from '@mosetta/telemetry';
-import { appendQueryFilter } from '@mosetta/telemetry/query';
+import { TelemetryTimeRangeParser } from '@mosetta/telemetry/query';
 import { type Dispatch, type SetStateAction, useEffect, useRef, useState, type ReactElement } from 'react';
 import { useHostCapability } from '../workbench/projectInfo';
 import { TelemetryClient } from '../../src/telemetry/telemetryClient';
@@ -105,7 +105,7 @@ function TelemetryEvents(): ReactElement | null {
 
   const addFilter = (field: string, value: string): void => {
     if (isFixed || !value) return;
-    telemetryStateStore.writeUrlState({ q: appendQueryFilter(q, field, value) });
+    telemetryStateStore.writeUrlState({ q: TelemetryTimeRangeParser.appendQueryFilter(q, field, value) });
   };
 
   return (

@@ -68,7 +68,7 @@ A throw along the way ends the stream with an error the reader gets. When the re
 tab closed, Stop pressed) the action's `signal` aborts and it finishes cleanly; a quiet stream beats
 every few seconds, so a long step keeps its connection and a reader who left is noticed. The component
 side reads it with `useServerActionStream` from `@mosetta/react/server-action`; anything else with a
-`fetch` — `streamServerAction` from `@mosetta/server-action/client`.
+`fetch` — `ServerActionStreamClient.stream` from `@mosetta/server-action/client`.
 
 ## Tools and handlers
 
@@ -100,14 +100,14 @@ GET's query its input); `address: { route }` beside its description offers it th
 The site's editors give a handler its route (the workbench's API) and its settings: a handler declares
 them (`settings: (z) => z.object({...})` beside its description) and reads them as
 `endpoint.settings`. What a module offers — its tools with their input as JSON Schema, its handlers
-with their settings — its build writes into the site's catalog (`describeServices`); the site lists it
+with their settings — its build writes into the site's catalog (`ServiceDescriber.describe`); the site lists it
 at `GET /api/server-action/`.
 
-`@mosetta/server-action/mcp` speaks the Model Context Protocol from a handler: `serveMcp(request,
-server)`, and `siteActionTools(request, options)` — a server whose tools are the site's actions,
-each called with an ordinary request carrying the caller's own key. `remoteMcpTools(url, options)`
-is a server whose tools are another MCP server's (a host's own tools for the site, for one), every
-list and call forwarded with the caller's key; `joinedMcpServers(name, servers, instructions)` serves
+`@mosetta/server-action/mcp` speaks the Model Context Protocol from a handler: `McpRpcDispatcher.serve(request,
+server)`, and `new SiteActionToolsServer(site, options)` — a server whose tools are the site's actions,
+each called with an ordinary request carrying the caller's own key. `new ActionMcpToolsServer(url, options)`
+is a server whose tools are another MCP action's (a host's own tools for the site, for one), every
+list and call forwarded with the caller's key; `new JoinedMcpServer(name, servers, instructions)` serves
 several as one connector — the first server to name a tool serves it. A tool's answer may carry
 pictures (`{ type: 'image', data, mimeType }`).
 
@@ -115,10 +115,10 @@ pictures (`{ type: 'image', data, mimeType }`).
 
 | Entry | What it holds |
 |---|---|
-| `@mosetta/server-action/server` | `defineServerSide`, `ServerAction`, `DiServerAction`, `ServerStreamAction`, `DiServerStreamAction`, `ServerEndpoint`, `DiServerEndpoint`, `DiInject`, `jsonSchemaOf`; what an action may ask for: the caller, the calling block (`BLOCK_TOKEN`), the request, the project's secrets by name (`SECRETS_TOKEN`), its stores (`PROVIDERS_TOKEN`), the site's tile hosts (`TILE_HOSTS_TOKEN`) |
-| `@mosetta/server-action/client` | the browser's call of an action; `streamServerAction` — a streaming action read from anywhere with a `fetch` |
-| `@mosetta/server-action/mcp` | `serveMcp`, `siteActionTools`, `remoteMcpTools`, `joinedMcpServers`, `toolsOfOffers`, `signInFirst` — MCP from a handler |
-| `@mosetta/server-action/core` | `ServerActionToken` and `ServerActionStreamToken` (shared by the server and the component side), `readServerActionStream`, serialization, the caller and the calling block as the host vouches for them |
+| `@mosetta/server-action/server` | `defineServerSide`, `ServerAction`, `DiServerAction`, `ServerStreamAction`, `DiServerStreamAction`, `ServerEndpoint`, `DiServerEndpoint`, `DiInject`, `ZodJsonSchemaConverter`; what an action may ask for: the caller, the calling block (`BLOCK_TOKEN`), the request, the project's secrets by name (`SECRETS_TOKEN`), its stores (`PROVIDERS_TOKEN`), the site's tile hosts (`TILE_HOSTS_TOKEN`) |
+| `@mosetta/server-action/client` | the browser's call of an action; `ServerActionStreamClient` — a streaming action read from anywhere with a `fetch` |
+| `@mosetta/server-action/mcp` | `McpRpcDispatcher`, `SiteActionToolsServer`, `ActionMcpToolsServer`, `JoinedMcpServer`, `toolsOfOffers`, `signInFirst` — MCP from a handler |
+| `@mosetta/server-action/core` | `ServerActionToken` and `ServerActionStreamToken` (shared by the server and the component side), `ServerActionStreamReader`, serialization, the caller and the calling block as the host vouches for them |
 
 An action runs in an isolated line of the factory: its privileges are handed in, never assumed —
 no store key and no secret value sits in its environment.

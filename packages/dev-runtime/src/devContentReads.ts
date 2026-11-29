@@ -1,6 +1,6 @@
 // Managed-local content read adapters and callback execution guards.
 import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
-import type { ContentKind, IContentMutationTarget } from '@mosetta/content';
+import type { TContentKind, IContentMutationTarget } from '@mosetta/content';
 import { publishedKey } from '@mosetta/content/paths';
 import { SITE_ICON_COMMAND_PATH } from '@mosetta/content/siteIconMutations';
 import {
@@ -176,7 +176,7 @@ export function devPreviewTarget(
   ...[env, principal, kind, name]: [
     env: IDevContentEnv,
     principal: IDevContentPrincipal,
-    kind: ContentKind,
+    kind: TContentKind,
     name: string,
   ]
 ): Promise<IContentMutationTarget | null> {

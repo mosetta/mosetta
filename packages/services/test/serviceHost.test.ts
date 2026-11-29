@@ -107,10 +107,7 @@ describe('serviceInvocationFetch & serviceCallbackFetch error boundary', () => {
     const runtime = makeRuntime({ project: () => Promise.resolve(null) });
     const response = await serviceInvocationFetch(
       new Request('https://pub.test/api/server-action/_ns_assistant_t_server_n_chat_v_1_0_0/turn', { method: 'POST' }),
-      DUMMY_ENV,
-      DUMMY_CTX,
-      makeProps(),
-      runtime,
+      { env: DUMMY_ENV, ctx: DUMMY_CTX, props: makeProps(), runtime },
     );
     expect(response.status).toBe(501);
     expect(response.headers.get('cache-control')).toBe('no-store');
@@ -125,10 +122,7 @@ describe('serviceInvocationFetch & serviceCallbackFetch error boundary', () => {
   it('returns matching IdentityError status/code for expired props and FORBIDDEN consumer', async () => {
     const expired = await serviceInvocationFetch(
       new Request('https://pub.test/action', { method: 'POST' }),
-      DUMMY_ENV,
-      DUMMY_CTX,
-      makeProps({ expiresAtMs: Date.now() - 10 }),
-      makeRuntime(),
+      { env: DUMMY_ENV, ctx: DUMMY_CTX, props: makeProps({ expiresAtMs: Date.now() - 10 }), runtime: makeRuntime() },
     );
     expect(expired.status).toBe(401);
     expect(expired.headers.get('cache-control')).toBe('no-store');
@@ -136,10 +130,7 @@ describe('serviceInvocationFetch & serviceCallbackFetch error boundary', () => {
 
     const forbidden = await serviceCallbackFetch(
       new Request('https://shop.test/__mosetta__/project'),
-      DUMMY_ENV,
-      DUMMY_CTX,
-      makeProps(),
-      makeRuntime({ project: () => Promise.resolve(null) }),
+      { env: DUMMY_ENV, ctx: DUMMY_CTX, props: makeProps(), runtime: makeRuntime({ project: () => Promise.resolve(null) }) },
     );
     expect(forbidden.status).toBe(403);
     expect(await forbidden.json()).toMatchObject({ error: { code: 'FORBIDDEN' } });
@@ -156,10 +147,7 @@ describe('serviceInvocationFetch & serviceCallbackFetch error boundary', () => {
     });
     const publicResp = await serviceInvocationFetch(
       new Request('https://pub.test/action', { method: 'POST' }),
-      DUMMY_ENV,
-      DUMMY_CTX,
-      makeProps(),
-      publicErrRuntime,
+      { env: DUMMY_ENV, ctx: DUMMY_CTX, props: makeProps(), runtime: publicErrRuntime },
     );
     expect(publicResp.status).toBe(503);
     expect(await publicResp.json()).toEqual({ error: { code: 'SERVICE_MAINTENANCE', message: 'Temporarily paused' } });
@@ -169,10 +157,7 @@ describe('serviceInvocationFetch & serviceCallbackFetch error boundary', () => {
     });
     const safeResp = await serviceInvocationFetch(
       new Request('https://pub.test/action', { method: 'POST' }),
-      DUMMY_ENV,
-      DUMMY_CTX,
-      makeProps(),
-      leakedRuntime,
+      { env: DUMMY_ENV, ctx: DUMMY_CTX, props: makeProps(), runtime: leakedRuntime },
     );
     expect(safeResp.status).toBe(503);
     expect(safeResp.headers.get('cache-control')).toBe('no-store');
@@ -197,12 +182,18 @@ describe('serviceConsumerOf, serviceInstallRun & serviceCallFor', () => {
       decline: () => Promise.resolve(),
       declined: () => Promise.resolve(new Set()),
     };
-    expect(serviceConsumerOf({ delegate: vi.fn() }, undefined, 'https://shop.test', 'p_consumer', emptyConnections)).toBeNull();
+    expect(serviceConsumerOf({
+      identity: { delegate: vi.fn() },
+      ctx: undefined,
+      origin: 'https://shop.test',
+      projectId: 'p_consumer',
+      connections: emptyConnections,
+    })).toBeNull();
   });
 
   it('rejects non-install routes in serviceInstallRun and routes unknown paths to null in serviceCallFor', async () => {
     const run = vi.fn(() => Promise.resolve(new Response('ok')));
-    const install = serviceInstallRun(run, 'https://pub.test', 'p_publisher');
+    const install = serviceInstallRun({ run, publisherOrigin: 'https://pub.test', publisherId: 'p_publisher' });
     await expect(install(new Request('https://evil.test/api/server-action/_ns_a_t_server_n_service_v_1_0_0/install', { method: 'POST' })))
       .rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(install(new Request('https://pub.test/api/server-action/_ns_a_t_server_n_other_v_1_0_0/install', { method: 'POST' })))

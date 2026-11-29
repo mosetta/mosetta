@@ -9,12 +9,12 @@ import {
   hostTelemetryOf,
 } from '../../host-platform/src/host';
 import type { IHostConfig } from '../../host-platform/src/host';
-import { RequestTrace, newTraceId } from '@mosetta/telemetry';
+import { RequestTrace, TraceIdGenerator } from '@mosetta/telemetry';
 import { MemoryTelemetryStore } from '@mosetta/telemetry/memory';
-import { TelemetryIngestService } from '@mosetta/telemetry/ingest';
+import { TelemetryIngestController } from '@mosetta/telemetry/ingest';
 import { HttpTelemetryReader, HttpTelemetrySink } from '@mosetta/telemetry/remote';
-import { startNodeIngestServer } from '@mosetta/telemetry/ingest-node';
-import { signIngestToken } from '@mosetta/telemetry/token';
+import { TelemetryNodeIngestServer } from '@mosetta/telemetry/ingest-node';
+import { TelemetryTokenService } from '@mosetta/telemetry/token';
 
 describe('host telemetry integration', () => {
   it('declares telemetry capability only when a reader is configured and requires editors on telemetry paths', () => {
@@ -50,26 +50,26 @@ describe('host telemetry integration', () => {
   it('proxies host telemetry query and pipeline scoped strictly to the site projectId', async () => {
     const secret = 'host-telemetry-integration-secret';
     const store = new MemoryTelemetryStore(1000);
-    const server = await startNodeIngestServer({ store, secret, host: '127.0.0.1', port: 0, flushIntervalMs: 0 });
+    const server = await TelemetryNodeIngestServer.start({ store, secret, host: '127.0.0.1', port: 0, flushIntervalMs: 0 });
     try {
       const ingestUrl = `http://127.0.0.1:${server.port}`;
       const sink = new HttpTelemetrySink({ ingestUrl, secret });
       const reader = new HttpTelemetryReader({ ingestUrl, secret });
 
-      const tA = newTraceId();
+      const tA = TraceIdGenerator.newTraceId();
       const trA = new RequestTrace({ projectId: 'site-a', traceId: tA, route: '/product/:id', pageId: 'product' });
       trA.step('request.start', 'edge');
       trA.step('request.passed', 'gate');
       trA.step('route.matched', 'route', { attrs: { productId: 'sku-77' } });
       trA.finish(sink, 200);
 
-      const trB = new RequestTrace({ projectId: 'site-b', traceId: newTraceId(), route: '/product/:id', pageId: 'product' });
+      const trB = new RequestTrace({ projectId: 'site-b', traceId: TraceIdGenerator.newTraceId(), route: '/product/:id', pageId: 'product' });
       trB.step('request.start', 'edge', { attrs: { productId: 'sku-77' } });
       trB.finish(sink, 200);
       await sink.flush();
 
       // Browser posts a non-fatal client.error under signed token for site-a
-      const token = await signIngestToken({
+      const token = await TelemetryTokenService.signIngestToken({
         projectId: 'site-a',
         traceId: tA,
         route: '/product/:id',
@@ -121,8 +121,8 @@ describe('host telemetry integration', () => {
       );
       expect(missing.status).toBe(503);
 
-      // Direct TelemetryIngestService also handles /__mosetta__/t alias (VPS Caddy path)
-      const direct = new TelemetryIngestService({ store, secret, flushIntervalMs: 0, filterBots: false });
+      // Direct TelemetryIngestController also handles /__mosetta__/t alias (VPS Caddy path)
+      const direct = new TelemetryIngestController({ store, secret, flushIntervalMs: 0, filterBots: false });
       const aliasRes = await direct.handle(new Request('http://telemetry-ingest:9100/__mosetta__/t', {
         method: 'POST',
         headers: { 'content-type': 'text/plain' },

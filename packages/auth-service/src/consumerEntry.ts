@@ -14,7 +14,7 @@ export type {
   IAuthSessionErrorOptions,
   TAuthServiceAppErrorType,
 } from './errors';
-export { AuthCookies, cookieHeader, cookieValue, cookieValues } from './cookies/cookies';
+export { AuthCookies } from './cookies/cookies';
 export type { ICookieHeaderOptions } from './cookies/cookies';
 export {
   AUTH_INTERNAL_PREFIX,

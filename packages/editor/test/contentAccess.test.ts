@@ -4,10 +4,10 @@ import type { ICreateSchema } from '../../server-action/src/server/server';
 import { ProjectAccess } from '../../server-action/src/access/access';
 import { ContentRepository } from '../../content/src/repository';
 import type { IContentTransport } from '../../content/src/transport';
-import type { ContentKind } from '../../content/src/model';
+import type { TContentKind } from '../../content/src/model';
 import { ContentAction, CONTENT_EDIT, CONTENT_PUBLISH, CONTENT_DELETE } from '../tiles/content/contentBase';
 
-type TInput = { name?: string; kind?: ContentKind; scopeId?: string };
+type TInput = { name?: string; kind?: TContentKind; scopeId?: string };
 class Read extends ContentAction<TInput, {}> {
   protected inputSchema(builder: ICreateSchema['builder']) {
     return builder.object({ name: builder.string().optional(), kind: builder.enum(['pages', 'prefabs']).optional(), scopeId: builder.string().optional() });

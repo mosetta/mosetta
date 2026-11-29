@@ -5,10 +5,6 @@ import {
   GithubError,
   GithubRouteHandler,
   GithubUrlParser,
-  authorizePage,
-  backOf,
-  handleGithub,
-  installPage,
 } from '../src/github';
 
 describe('@mosetta/github errors, URL parser, and route handler', () => {
@@ -56,7 +52,7 @@ describe('@mosetta/github errors, URL parser, and route handler', () => {
 
   it('builds GitHub App install/authorize URLs and validates safe return paths', () => {
     expect(GithubUrlParser.installPage('mosetta-app')).toBe('https://github.com/apps/mosetta-app/installations/new');
-    expect(installPage('app/slug')).toBe('https://github.com/apps/app%2Fslug/installations/new');
+    expect(GithubUrlParser.installPage('app/slug')).toBe('https://github.com/apps/app%2Fslug/installations/new');
 
     const authUrl = GithubUrlParser.authorizePage({
       clientId: 'cid',
@@ -64,10 +60,10 @@ describe('@mosetta/github errors, URL parser, and route handler', () => {
       state: 'st+1',
     });
     expect(authUrl).toBe('https://github.com/login/oauth/authorize?client_id=cid&redirect_uri=https%3A%2F%2Fcab.test%2Fcb%3Fx%3D1&state=st%2B1');
-    expect(authorizePage('cid', 'https://cab.test/cb', 'st')).toContain('client_id=cid');
+    expect(GithubUrlParser.authorizePage({ clientId: 'cid', callback: 'https://cab.test/cb', state: 'st' })).toContain('client_id=cid');
 
     expect(GithubUrlParser.safeReturnPath('/start?step=2', 'sites.test')).toBe('/start?step=2');
-    expect(backOf('https://demo.sites.test/workbench?tab=1', 'sites.test')).toBe('https://demo.sites.test/workbench?tab=1');
+    expect(GithubUrlParser.safeReturnPath('https://demo.sites.test/workbench?tab=1', 'sites.test')).toBe('https://demo.sites.test/workbench?tab=1');
 
     const unsafe = [
       null,
@@ -113,11 +109,11 @@ describe('@mosetta/github errors, URL parser, and route handler', () => {
       expect(res.headers.get('cache-control')).toBe('no-store');
     }
 
-    const unknown = handleGithub(new Request(`https://cab.test${GITHUB_PREFIX}/unknown`));
+    const unknown = handler.handle(new Request(`https://cab.test${GITHUB_PREFIX}/unknown`));
     expect(unknown.status).toBe(404);
     expect(await unknown.json()).toMatchObject({ error: { code: 'NOT_HERE' } });
 
-    const wrongMethod = handleGithub(new Request(`https://cab.test${GITHUB_PREFIX}/callback`, { method: 'POST' }));
+    const wrongMethod = handler.handle(new Request(`https://cab.test${GITHUB_PREFIX}/callback`, { method: 'POST' }));
     expect(wrongMethod.status).toBe(405);
     expect(await wrongMethod.json()).toEqual({ error: { code: 'METHOD' } });
   });

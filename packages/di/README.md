@@ -618,7 +618,7 @@ Error condition
 * Registers a fresh internal `GlobalScope` for the new container (constructor behavior)
 * Copies service instances map (shallow)
 * Copies single service implementations map (shallow)
-* Copies multi service implementations map, cloning each `Set<Constructable>` so they are independent between containers
+* Copies multi service implementations map, cloning each `Set<TConstructable>` so they are independent between containers
 * Copies all registered scope ids
 
 * Consequences

@@ -4,7 +4,7 @@ import { CapabilityError, safeStoreKey, StoreCapabilityCore } from '@mosetta/sto
 import type { ICapabilityGrant, IListedObject, IPutMeta, IStoreCapability } from '@mosetta/stores';
 import { parseContentPath } from '@mosetta/content/policy';
 import { ENTITY_NAME_RE } from '@mosetta/content';
-import type { ContentKind } from '@mosetta/content';
+import type { TContentKind } from '@mosetta/content';
 import { MANIFEST_PATH } from '@mosetta/content/manifest';
 import { CONFIG_PATH, draftPath, ICON_PATH, iconDataPath, metaPath, PUBLISHED_PREFIX, publishedKey, versionPath } from '@mosetta/content/paths';
 import { ROOTS_PATH } from '@mosetta/content/roots';
@@ -87,7 +87,7 @@ export class ResourceStoreCapability implements IStoreCapability {
     });
   }
 
-  private async ownership(kind: ContentKind, name: string): Promise<IResourceOwnership | null> {
+  private async ownership(kind: TContentKind, name: string): Promise<IResourceOwnership | null> {
     this.#authority.checkpoint();
     const held = await available(() => this.#primary.lookup(this.#authority.projectId, kind, `${kind}/${name}`));
     this.#authority.checkpoint();
@@ -223,7 +223,7 @@ export class ResourceStoreCapability implements IStoreCapability {
     return out.sort((a, b) => a.key.localeCompare(b.key));
   }
 
-  private async authorizeCollectionEntity(entity: IContentEntityRecord, kind: ContentKind, prefix: string): Promise<IScopedListedObject[]> {
+  private async authorizeCollectionEntity(entity: IContentEntityRecord, kind: TContentKind, prefix: string): Promise<IScopedListedObject[]> {
     const held = entity.ownership;
     if (entity.deleted || held.projectId !== this.#authority.projectId || held.kind !== kind
       || held.state !== 'live' || held.scopeId === null) return [];
@@ -239,7 +239,7 @@ export class ResourceStoreCapability implements IStoreCapability {
     }
   }
 
-  private async listCollection(kind: ContentKind, prefix: string): Promise<IScopedListedObject[]> {
+  private async listCollection(kind: TContentKind, prefix: string): Promise<IScopedListedObject[]> {
     this.#authority.checkpoint();
     const rest = prefix.startsWith(`${kind}/`) ? prefix.slice(kind.length + 1) : '';
     const seg = rest.split('/')[0] ?? '';
@@ -266,7 +266,7 @@ export class ResourceStoreCapability implements IStoreCapability {
   async list(prefix: string): Promise<IScopedListedObject[]> {
     safeStoreKey(prefix, { allowEmpty: true, allowTrailingSlash: true });
     if (prefix === PUBLISHED_PREFIX) return this.listPublished();
-    const collections: ContentKind[] = prefix === '' ? ['pages', 'prefabs'] : prefix.startsWith('pages/') ? ['pages'] : prefix.startsWith('prefabs/') ? ['prefabs'] : [];
+    const collections: TContentKind[] = prefix === '' ? ['pages', 'prefabs'] : prefix.startsWith('pages/') ? ['pages'] : prefix.startsWith('prefabs/') ? ['prefabs'] : [];
     const result: IScopedListedObject[] = [];
     for (const kind of collections) result.push(...await this.listCollection(kind, prefix));
     return result;

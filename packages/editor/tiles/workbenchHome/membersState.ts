@@ -4,8 +4,8 @@ import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { Errors } from '@mosetta/core';
 import { windowEvents } from '@mosetta/runtime/dom';
 import { useHostDescription } from '../workbench/projectInfo';
-import { basePathOf, pathOfView } from '../workbench/workbenchAddress';
-import { scopeHref, useSelectedScope } from '../workbench/selectedScope';
+import { WorkbenchAddress } from '../workbench/workbenchAddress';
+import { useSelectedScope } from '../workbench/selectedScope';
 import { ensureMembersRepository } from './membersRepository';
 import type { ISitePeople, TPeopleChange } from './peopleModel';
 
@@ -68,8 +68,8 @@ export function useMembers(): IMembersState {
 
 export function useMembersAddress(): (section: 'people' | 'roles', id?: string) => string {
   const route = useRoute();
-  const base = basePathOf(route?.pattern ?? null, route?.path ?? (typeof window === 'undefined' ? '/workbench' : window.location.pathname));
+  const base = WorkbenchAddress.basePathOf(route?.pattern ?? null, route?.path ?? (typeof window === 'undefined' ? '/workbench' : window.location.pathname));
   const selected = useSelectedScope();
-  return (section: 'people' | 'roles', id?: string): string => scopeHref(pathOfView(base,
+  return (section: 'people' | 'roles', id?: string): string => WorkbenchAddress.scopeHref(WorkbenchAddress.pathOfView(base,
     section === 'people' ? { view: 'people', ...(id ? { personId: id } : {}) } : { view: 'roles', ...(id ? { roleId: id } : {}) }).pathname, selected);
 }

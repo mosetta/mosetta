@@ -1,7 +1,7 @@
 import type { IBlueprintManifest } from '@mosetta/content/roots';
 import type { ISiteManifest } from '@mosetta/content/manifest';
 import type { ILineInstruction } from '@mosetta/router/core';
-import { BLOCK_GIVEN_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, encodeEndpoint, parseBlock, serverActionRoute, SERVICE_CALL_HEADER } from '@mosetta/server-action/core';
+import { BLOCK_GIVEN_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, HostContextCodec, serverActionRoute, SERVICE_CALL_HEADER } from '@mosetta/server-action/core';
 import type { IBlock } from '@mosetta/server-action/core';
 import type { IStoreConnector, StoreConnectors } from '@mosetta/stores';
 import type { BlockReader } from '../blockReader';
@@ -127,7 +127,7 @@ async function resolveEndpointLine(
   if (iso instanceof Response) return iso;
   return kind === 'action'
     ? { ...chosen, iso, block: null, endpointWord: null, call: actionCallOf(request, chosen.url, path) }
-    : { ...chosen, iso, block: null, endpointWord: encodeEndpoint(endpointCallOf(endpoint)) };
+    : { ...chosen, iso, block: null, endpointWord: HostContextCodec.encodeEndpoint(endpointCallOf(endpoint)) };
 }
 
 async function resolveActionLine(
@@ -154,7 +154,7 @@ async function resolveActionLine(
   if (iso instanceof Response) return iso;
   const given = request.headers.get(BLOCK_GIVEN_HEADER);
   if (given !== null) {
-    const block = parseBlock(given);
+    const block = HostContextCodec.parseBlock(given);
     return { ...chosen, iso, block: block && blockFitsModule(block.reference, fullId) ? block : null, endpointWord: null };
   }
   return { ...chosen, iso, block: await readBlock(snap?.overrides), endpointWord: null };

@@ -8,7 +8,6 @@ import {
   SqlAccountAttemptStorage,
   SyncSqlAccountAttemptStorage,
   isSyncSqlStorage,
-  syncAccountAttemptStorageOf,
 } from './accountProgramStorage';
 import type {
   IAccountAttemptInsert,
@@ -23,7 +22,6 @@ export {
   MemoryAccountAttemptStorage,
   SqlAccountAttemptStorage,
   SyncSqlAccountAttemptStorage,
-  syncAccountAttemptStorageOf,
 };
 export type {
   IAccountAttemptInsert,

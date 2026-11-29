@@ -1,8 +1,13 @@
 // Local in-memory telemetry ingestion, query, pipeline, aggregate, and tail SSE routes for devServer.
-import { isValidAttrKey, newTraceId, normalizeEvent } from '@mosetta/telemetry';
-import type { ITelemetryAttrFilter, TTelemetryKind, TTelemetryLevel, TTelemetryStage } from '@mosetta/telemetry';
-import { evaluateFilter, extractFilterPart, parseTelemetryQuery, TelemetryQueryError } from '@mosetta/telemetry/query';
-import { buildProjectTelemetryCatalog, validateEventAttrs } from '@mosetta/telemetry/schema';
+import { TelemetrySanitizer, TraceIdGenerator } from '@mosetta/telemetry';
+import type { ITelemetryAttrFilter, ITelemetryEvent, TTelemetryKind, TTelemetryLevel, TTelemetryStage } from '@mosetta/telemetry';
+import {
+  TelemetryQueryError,
+  TelemetryQueryEvaluator,
+  TelemetryQueryParser,
+  TelemetryTimeRangeParser,
+} from '@mosetta/telemetry/query';
+import { TelemetrySchemaCatalog, TelemetrySchemaValidator } from '@mosetta/telemetry/schema';
 import type { IDescriptorWithTelemetry, IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
 import { telemetryOf } from './devServerRequestTrace';
 import { diskGet } from './devServerStorage';
@@ -45,7 +50,7 @@ function devAttrFiltersOf(params: URLSearchParams): ITelemetryAttrFilter[] {
   for (const [k, v] of params.entries()) {
     if (!k.startsWith('attr.')) continue;
     const key = k.slice(5);
-    if (!isValidAttrKey(key) || !v) continue;
+    if (!TelemetrySanitizer.isValidAttrKey(key) || !v) continue;
     filters.push({ key, value: v.slice(0, 256) });
     if (filters.length >= 8) break;
   }
@@ -67,7 +72,7 @@ async function loadDevTelemetryCatalog(env: IDevEnv, tel: IDevTelemetryState): P
       // fallback: missing or invalid modules.json in dev still leaves host events available.
     }
   }
-  const catalog = buildProjectTelemetryCatalog(DEV_PROJECT, descriptors);
+  const catalog = TelemetrySchemaCatalog.build(DEV_PROJECT, descriptors);
   const paletteEvents = catalog.groups
     .filter((g) => g.source === 'palette')
     .flatMap((g) => g.events);
@@ -82,20 +87,20 @@ function extractAttrs(
   const rawAttrs = raw && typeof raw === 'object' && !Array.isArray(raw)
     ? (raw as Record<string, unknown>)
     : undefined;
-  return declared ? validateEventAttrs(declared, rawAttrs).attrs : rawAttrs;
+  return declared ? TelemetrySchemaValidator.validateEventAttrs(declared, rawAttrs).attrs : rawAttrs;
 }
 
 function normalizeEmittedEvent(
   body: IEmitEventBody,
   url: URL,
   catalog: IProjectTelemetryCatalog,
-): ReturnType<typeof normalizeEvent> {
+): ITelemetryEvent | null {
   const name = typeof body?.name === 'string' ? body.name.trim() : '';
   if (!name) return null;
   const declared = catalog.events.find((ev) => ev.name === name);
   const attrs = extractAttrs(body.attrs, declared);
   const route = optionalString(body.route) ?? '/workbench/telemetry';
-  return normalizeEvent(
+  return TelemetrySanitizer.normalizeEvent(
     {
       name,
       kind: (optionalString(body.kind) as TTelemetryKind | undefined) ?? declared?.kind ?? 'event',
@@ -105,7 +110,7 @@ function normalizeEmittedEvent(
     },
     {
       projectId: DEV_PROJECT,
-      traceId: newTraceId(),
+      traceId: TraceIdGenerator.newTraceId(),
       host: url.host,
       route,
       path: route,
@@ -142,7 +147,7 @@ function handleTelemetryTail(request: Request, params: URLSearchParams, tel: IDe
   const rawQ = params.get('q') ?? '';
   let filterAst = null;
   if (rawQ.trim()) {
-    const parsed = parseTelemetryQuery(extractFilterPart(rawQ));
+    const parsed = TelemetryQueryParser.parse(TelemetryTimeRangeParser.extractFilterPart(rawQ));
     if (!parsed.ok) throw new TelemetryQueryError(parsed.error, parsed.offset);
     filterAst = parsed.query.filter;
   }
@@ -152,7 +157,7 @@ function handleTelemetryTail(request: Request, params: URLSearchParams, tel: IDe
     start: (controller) => {
       controller.enqueue(encoder.encode(': connected\n\n'));
       unsubscribe = tel.store.subscribe(DEV_PROJECT, (events) => {
-        const matched = filterAst ? events.filter((ev) => evaluateFilter(filterAst, ev)) : events;
+        const matched = filterAst ? events.filter((ev) => TelemetryQueryEvaluator.evaluateFilter(filterAst, ev)) : events;
         if (matched.length === 0) return;
         try {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(matched)}\n\n`));

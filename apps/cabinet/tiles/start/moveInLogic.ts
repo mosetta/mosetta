@@ -93,16 +93,3 @@ export class MoveInService {
     };
   }
 }
-
-/** @deprecated Use `MoveInService.iconBriefOf(facts, about)` instead. */
-export function iconBriefOf(facts: Record<string, unknown> | null, about: string | null): IIconBrief {
-  return MoveInService.iconBriefOf(facts, about);
-}
-
-/** @deprecated Use `new MoveInService(world).execute({ person, subdomain, given })` instead. */
-export function moveIn(
-  ...args: [world: IMoveInWorld, person: IPerson, subdomain: string, given: unknown]
-): Promise<TMoveIn> {
-  const [world, person, subdomain, given] = args;
-  return new MoveInService(world).execute({ person, subdomain, given });
-}

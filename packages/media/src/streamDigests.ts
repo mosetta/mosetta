@@ -119,29 +119,3 @@ export class MediaDigestCalculator {
     return MediaDigestCalculator.toHex(value);
   }
 }
-
-/** @deprecated Use `MediaDigestCalculator.nativeHashing` instead. */
-export const nativeMediaHashing: TMediaHashing = (algorithm) => MediaDigestCalculator.nativeHashing(algorithm);
-
-/** @deprecated Use `MediaDigestCalculator.subtleHashing` instead. */
-export const subtleMediaHashing: TMediaHashing = (algorithm) => MediaDigestCalculator.subtleHashing(algorithm);
-
-/** @deprecated Use `MediaDigestCalculator.toHex(...)` instead. */
-export const mediaHex = (bytes: ArrayBuffer): string => MediaDigestCalculator.toHex(bytes);
-
-/** @deprecated Use `MediaDigestCalculator.parseVersion(...)` instead. */
-export function mediaVersion(value: string | null): string {
-  return MediaDigestCalculator.parseVersion(value);
-}
-
-/** @deprecated Use `MediaDigestCalculator.parseRange(...)` instead. */
-export const mediaRange = (header: string | undefined, size: number): IMediaByteRange | null => MediaDigestCalculator.parseRange(header, size);
-
-/** @deprecated Use `MediaDigestCalculator.streamedSha256(...)` instead. */
-export function streamedMediaSha256(
-  body: ReadableStream<Uint8Array>,
-  size: number,
-  hashing: TMediaHashing = MediaDigestCalculator.nativeHashing,
-): Promise<string> {
-  return MediaDigestCalculator.streamedSha256(body, size, hashing);
-}

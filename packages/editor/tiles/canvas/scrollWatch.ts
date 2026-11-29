@@ -46,20 +46,3 @@ export class ScrollWatch implements IScrollWatch {
     return box.y + box.height <= 0 || box.y >= stage.height || box.x + box.width <= 0 || box.x >= stage.width;
   }
 }
-
-/** @deprecated Use new ScrollWatch(...) instead. */
-export function scrollWatch(
-  onChange: (scrolling: boolean) => void,
-  lullMs: number,
-  timers: Pick<typeof globalThis, 'setTimeout' | 'clearTimeout'> = globalThis,
-): IScrollWatch {
-  return new ScrollWatch(onChange, lullMs, timers);
-}
-
-/** @deprecated Use ScrollWatch.outOfSight(...) instead. */
-export function outOfSight(
-  box: { x: number; y: number; width: number; height: number },
-  stage: { width: number; height: number },
-): boolean {
-  return ScrollWatch.outOfSight(box, stage);
-}

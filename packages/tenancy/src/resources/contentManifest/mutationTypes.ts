@@ -1,9 +1,9 @@
 import type {
-  ContentKind,
+  TContentKind,
   IRootsEntry,
   ISiteManifest,
   ISiteManifestConfig,
-  PrefabType,
+  TPrefabType,
 } from '@mosetta/content';
 import type { IResourceOwnership } from '../model';
 import type { TContentManifestFailure } from './recordTypes';
@@ -13,10 +13,10 @@ export interface IContentCreateInput {
   readonly resourceId: string;
   readonly incarnation: string;
   readonly scopeId: string;
-  readonly kind: ContentKind;
+  readonly kind: TContentKind;
   readonly name: string;
   readonly locked?: boolean;
-  readonly type?: PrefabType | null;
+  readonly type?: TPrefabType | null;
   readonly endpoint?: 'handler' | 'action' | null;
   readonly initialDraft?: {
     readonly draftId: string;
@@ -92,7 +92,7 @@ export interface IContentManifestPublishInput {
   readonly generation: string;
   readonly draftId?: string;
   readonly title?: string | null;
-  readonly type?: PrefabType | null;
+  readonly type?: TPrefabType | null;
   readonly endpoint?: 'handler' | 'action' | null;
   readonly nowMs?: number;
 }

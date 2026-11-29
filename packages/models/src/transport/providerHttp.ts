@@ -91,8 +91,3 @@ export class WorkersAiRestClient implements IAiBinding {
     return body.result;
   }
 }
-
-/** @deprecated Use `new WorkersAiRestClient(rest)` instead. */
-export function aiOverRest(rest: ICloudflareAiRest): IAiBinding {
-  return new WorkersAiRestClient(rest);
-}

@@ -17,8 +17,3 @@ export class SiteIconService {
     }
   }
 }
-
-/** @deprecated Use `new SiteIconService(port).update(input)` instead. */
-export function setSiteIcon(port: ISiteIconPort, input: IIconAsk): Promise<TSiteIcon> {
-  return new SiteIconService(port).update(input);
-}

@@ -4,14 +4,12 @@
 // — those travel as SHARED dependency-css artifacts, not in the module's scoped css.
 // Styling contract: render inside a `dui-root`-classed element (theme vars + scoped preflight
 // attach there; the generated utilities are `dui:`-prefixed and var-driven).
-export { ClassNames, cn, type ClassValue, type TClassValue } from './cn';
+export { ClassNames, type TClassValue } from './cn';
 export {
   StyleVariants,
-  variants,
   type IVariantsConfig,
   type TVariantAxes,
   type TVariantProps,
-  type VariantProps,
 } from './variants';
 export { UiError, DictationError, type IDictationErrorOptions } from './errors';
 export { Button, buttonVariants, type IButtonProps } from './components/button';
@@ -32,9 +30,6 @@ export { Inline } from './components/inline';
 export { InlineField, type IInlineFieldProps } from './components/inlineField';
 export {
   InlineMarkup,
-  parseInline,
-  plainTextOf,
-  isSafeHref,
   type IWrapSelectionOptions,
   type IWrapSelectionResult,
   type TInlineMarkKind,
@@ -49,9 +44,6 @@ export {
   SpeechDictationController,
   RecordedDictationController,
   useDictation,
-  transcribeAt,
-  dictationLanguages,
-  withSaid,
   DICTATION_WORDS,
   RECORDING_SECONDS_MAX,
   type IDictation,
@@ -65,8 +57,6 @@ export { StylerModel, type IStylerStateOption, type IUpdateDeclarationsOptions }
 export { StylerForm, type IStylerFormProps, type IStylerPart } from './components/styler';
 export {
   DockArrangementCodec,
-  serializeArrangement,
-  parseArrangement,
   COMPONENT_TAB_PREFIX,
   EMPTY_TAB_PREFIX,
   type IArrangedTab,

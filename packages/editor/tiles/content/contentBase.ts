@@ -7,7 +7,7 @@ import {
   ContentError,
   ContentPublisher,
   ContentRepository,
-  ContentSchemas,
+  TContentSchemas,
   ContentTransportError,
   CONTENT_MUTATIONS_TOKEN,
   CONTENT_REPOSITORY_TOKEN,
@@ -25,7 +25,7 @@ import {
   PublishValidationError,
   referenceIssues,
 } from '@mosetta/content';
-import type { ContentKind, IContentMeta, IContentMutationTarget, IContentTransport } from '@mosetta/content';
+import type { TContentKind, IContentMeta, IContentMutationTarget, IContentTransport } from '@mosetta/content';
 import { PageEditError } from '@mosetta/content/pageEdits';
 import { DiService, SingleDiToken } from '@mosetta/di';
 import { ProjectAccess, ProjectAllowances } from '@mosetta/server-action/access';
@@ -44,10 +44,10 @@ export { CATALOG_TOKEN, CatalogService } from './contentCatalog';
 export { collectNodeReferences, pageReferences, referenceIssues, endpointIssues, PublishValidationError };
 
 /** the document as it is stored: a prefab edited in a page's shape goes back to being a prefab */
-export const storedFormOf = (kind: ContentKind, page: IPageDoc): unknown => (kind === 'prefabs' ? pageAsPrefab(page) : page);
+export const storedFormOf = (kind: TContentKind, page: IPageDoc): unknown => (kind === 'prefabs' ? pageAsPrefab(page) : page);
 
 /** the document as the editor edits it: a prefab in a page's shape */
-export const editedFormOf = (kind: ContentKind, doc: unknown): IPageDoc => (kind === 'prefabs' ? prefabAsPage(doc as IPrefabDoc) : doc as IPageDoc);
+export const editedFormOf = (kind: TContentKind, doc: unknown): IPageDoc => (kind === 'prefabs' ? prefabAsPage(doc as IPrefabDoc) : doc as IPageDoc);
 
 export const CONTENT_READ = 'content.read';
 export const CONTENT_EDIT = 'content.edit';
@@ -66,7 +66,7 @@ const notFoundResponse = (): Response => new Response(
 export abstract class ContentAction<TIn extends {}, TOut extends {}> extends ServerAction<TIn, TContentActionResult<TOut>> {
   // set on every request: the glue invokes createSchema() BEFORE action(), so run() can deep-validate
   // stored documents (e.g. on publish) with the same injected zod the input was parsed with.
-  protected schemas!: ContentSchemas;
+  protected schemas!: TContentSchemas;
 
   /** Read is the default; each mutation declares its own independent operation. */
   protected readonly permission: string = CONTENT_READ;
@@ -82,7 +82,7 @@ export abstract class ContentAction<TIn extends {}, TOut extends {}> extends Ser
 
   private access: { policy: AccessPolicy; caller: ICaller | null } | null = null;
 
-  protected authorizedMeta: { readonly kind: ContentKind; readonly name: string; readonly meta: IContentMeta } | null = null;
+  protected authorizedMeta: { readonly kind: TContentKind; readonly name: string; readonly meta: IContentMeta } | null = null;
 
   constructor(private readonly scopeContent?: ContentRepository) {
     super();
@@ -97,7 +97,7 @@ export abstract class ContentAction<TIn extends {}, TOut extends {}> extends Ser
     return this.access?.policy.can(this.access.caller, CONTENT_READ, meta.scopeId) ?? false;
   }
 
-  private async readScopeMeta(kind: ContentKind, name: string): Promise<IContentMeta | null> {
+  private async readScopeMeta(kind: TContentKind, name: string): Promise<IContentMeta | null> {
     if (!this.scopeContent) return null;
     try {
       return await this.scopeContent.meta(kind, name);
@@ -127,7 +127,7 @@ export abstract class ContentAction<TIn extends {}, TOut extends {}> extends Ser
     asked: { name?: unknown; kind?: unknown },
   ): Promise<boolean | Response> {
     const name = asked.name as string;
-    const kind: ContentKind = asked.kind === 'prefabs' ? 'prefabs' : 'pages';
+    const kind: TContentKind = asked.kind === 'prefabs' ? 'prefabs' : 'pages';
     const meta = await this.readScopeMeta(kind, name);
     if (meta && policy.can(caller, this.permission, meta.scopeId) && (!this.requireRead || this.readable(meta))) {
       this.authorizedMeta = { kind, name, meta };
@@ -136,7 +136,7 @@ export abstract class ContentAction<TIn extends {}, TOut extends {}> extends Ser
     return this.permission === CONTENT_READ || this.requireRead ? notFoundResponse() : false;
   }
 
-  protected abstract inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TIn>;
+  protected abstract inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TIn>;
 
   protected abstract run(input: TIn): Promise<TOut>;
 
@@ -177,7 +177,7 @@ export const PUBLISHER_TOKEN = new SingleDiToken<Publisher>('EDITOR_PUBLISHER_TO
 export interface IPublishInput {
   readonly name: string;
   readonly draftId: string;
-  readonly kind?: ContentKind;
+  readonly kind?: TContentKind;
   /** the name the publication goes by */
   readonly title?: string;
 }

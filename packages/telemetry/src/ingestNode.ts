@@ -171,21 +171,3 @@ export class TelemetryNodeIngestServer {
     return instance;
   }
 }
-
-/**
- * Start the Node 22 HTTP telemetry ingest server over any ITelemetryStore (ClickHouse or Memory).
- * @deprecated Use TelemetryNodeIngestServer.start(...) instead.
- */
-export async function startNodeIngestServer(options: TNodeIngestServerOptions): Promise<INodeIngestServer> {
-  return await TelemetryNodeIngestServer.start(options);
-}
-
-/**
- * Boot a standalone telemetry-ingest process configured from environment variables.
- * @deprecated Use TelemetryNodeIngestServer.bootFromEnv(...) instead.
- */
-export async function bootIngestFromEnv(
-  env: Record<string, string | undefined> = process.env,
-): Promise<INodeIngestServer> {
-  return await TelemetryNodeIngestServer.bootFromEnv(env);
-}

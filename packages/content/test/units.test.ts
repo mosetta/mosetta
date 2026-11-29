@@ -5,16 +5,14 @@
 // prefab used — and the preview realm can re-expand a raw document from blocks it already shows.
 import { describe, expect, it } from 'vitest';
 import {
-  contentPrefabLoader,
-  expandUnits,
-  expandUnitsFrom,
   localIdOf,
   pageAsPrefab,
   prefabAsPage,
-  prefabLoader,
   prefabReference,
   projectNamespaceOf,
   textDigest,
+  UnitExpander,
+  UnitLoaders,
   unitNameOf,
   unitOf,
   unitOwnerOf,
@@ -56,12 +54,12 @@ describe('prefab references', () => {
   });
 });
 
-describe('expandUnits', () => {
+describe('UnitExpander.expand', () => {
   it('puts the node\'s blocks into the outlet, prefixes the prefab\'s, names the prefab in the suffix', async () => {
     const page = node('home', '_ns_app_t_component_n_main_v_1', [
       node('node-1', FRAME, [node('node-2', TEXT, [], { settings: { text: 'article' } })]),
     ]);
-    const { doc, units } = await expandUnits(page, load);
+    const { doc, units } = await UnitExpander.expand(page, load);
     expect(units).toEqual([{ namespace: 'acme', name: 'blogFrame', rev: 3 }]);
     expect(unitsCacheSuffix(units)).toBe('+acme.blogFrame@3');
     expect(doc.children.map((c) => c.id)).toEqual(['node-1/header', 'node-1/wrap', 'node-1/footer']);
@@ -75,7 +73,7 @@ describe('expandUnits', () => {
       node('node-1', FRAME, [node('node-2', TEXT)], { slot: 'footer' }),
       node('node-3', prefabReference('acme', 'gone'), [node('node-4', TEXT)]),
     ]);
-    const { doc, units } = await expandUnits(page, load);
+    const { doc, units } = await UnitExpander.expand(page, load);
     expect(doc.children.slice(0, 3).every((c) => c.slot === 'footer')).toBe(true);
     expect(doc.children.slice(3).map((c) => c.id)).toEqual(['node-4']);
     expect(units.map((u) => u.name)).toEqual(['blogFrame']);
@@ -86,7 +84,7 @@ describe('expandUnits', () => {
       ? { root: node('r', '_ns_app_t_component_n_main_v_1', [node('inner', FRAME)]), rev: 1 }
       : load(unit));
     const page = node('home', '_ns_app_t_component_n_main_v_1', [node('node-1', prefabReference('acme', 'outer'), [node('node-2', TEXT)])]);
-    const { doc } = await expandUnits(page, nested);
+    const { doc } = await UnitExpander.expand(page, nested);
     expect(doc.children.map((c) => [c.id, c.reference])).toEqual([['node-1/inner', FRAME], ['node-2', TEXT]]);
   });
 
@@ -99,34 +97,34 @@ describe('expandUnits', () => {
     const page = node('p', '_ns_app_t_component_n_main_v_1', [
       node('buy', prefabReference('acme', 'cta'), [], { settings: { fields: { btn: { text: 'Buy now', href: '/buy', styles: { root: { base: { color: 'blue' } } } } } } }),
     ]);
-    const { doc } = await expandUnits(page, buttonPrefab);
+    const { doc } = await UnitExpander.expand(page, buttonPrefab);
     expect(doc.children[0].id).toBe('buy/btn');
     expect(doc.children[0].settings).toEqual({ text: 'Buy now', href: '/buy', styles: { root: { base: { color: 'red' } } } });
   });
 });
 
-describe('expandUnitsFrom: the preview realm re-expands a raw document from rendered blocks', () => {
+describe('UnitExpander.expandFrom: the preview realm re-expands a raw document from rendered blocks', () => {
   it('refills the outlet with the new body, the fields with the instance\'s new values', async () => {
     const page = node('home', '_ns_app_t_component_n_main_v_1', [node('node-1', FRAME, [node('node-2', TEXT)], { settings: { fields: { header: { text: 'first' } } } })]);
-    const { doc: current } = await expandUnits(page, () => Promise.resolve({ root: blogFrame(), rev: 1, fields: [{ node: 'header', setting: 'text', label: 'Header' }] }));
+    const { doc: current } = await UnitExpander.expand(page, () => Promise.resolve({ root: blogFrame(), rev: 1, fields: [{ node: 'header', setting: 'text', label: 'Header' }] }));
     expect(current.children[0].settings).toEqual({ text: 'first' });
     const next = node('home', '_ns_app_t_component_n_main_v_1', [node('node-1', FRAME, [node('node-2', TEXT), node('node-5', TEXT)], { settings: { fields: { header: { text: 'typed' } } } })]);
-    const re = expandUnitsFrom(current, next);
+    const re = UnitExpander.expandFrom(current, next);
     expect(re.children.map((c) => c.id)).toEqual(['node-1/header', 'node-1/wrap', 'node-1/footer']);
     expect(re.children[0].settings).toEqual({ text: 'typed' });
     expect(re.children[1].children[0].children.map((c) => c.id)).toEqual(['node-2', 'node-5']);
   });
 });
 
-describe('expandUnitsFrom: prefabs nested through an outlet', () => {
+describe('UnitExpander.expandFrom: prefabs nested through an outlet', () => {
   it('a frame placed in another prefab\'s outlet is re-expanded too', async () => {
     const THEME = prefabReference('acme', 'theme');
     const theme = () => node('t', '_ns_app_t_component_n_main_v_1', [node('wrap', STACK, [node('out', OUTLET)])]);
     const loadBoth = (unit: IUnitRef) => (unit.name === 'theme' ? Promise.resolve({ root: theme(), rev: 1 }) : load(unit));
     const page = node('home', '_ns_app_t_component_n_main_v_1', [node('site', THEME, [node('frame', FRAME, [node('body', TEXT)])])]);
-    const { doc: current } = await expandUnits(page, loadBoth);
+    const { doc: current } = await UnitExpander.expand(page, loadBoth);
     const next = node('home', '_ns_app_t_component_n_main_v_1', [node('site', THEME, [node('frame', FRAME, [node('body', TEXT), node('more', TEXT)])])]);
-    const re = expandUnitsFrom(current, next);
+    const re = UnitExpander.expandFrom(current, next);
     const ids = (n: IBlueprintNodeDoc): string[] => [n.id, ...(n.children ?? []).flatMap(ids)];
     expect(ids(re), 'no raw prefab node is left').not.toContain('frame');
     expect(ids(re)).toEqual(expect.arrayContaining(['site/wrap', 'site/out', 'frame/header', 'frame/slot', 'body', 'more']));
@@ -170,7 +168,7 @@ describe('loaders', () => {
       if (ifNoneMatch === '"e1"') return Promise.resolve(new Response(null, { status: 304 }));
       return Promise.resolve(new Response(body, { headers: { ETag: '"e1"' } }));
     }) as unknown as typeof fetch;
-    const loadPrefab = prefabLoader('https://cdn.example/platform/', fakeFetch);
+    const loadPrefab = UnitLoaders.fromDistribution('https://cdn.example/platform/', fakeFetch);
     const first = await loadPrefab({ namespace: 'mosetta-editor', name: 'workbench' });
     expect(calls[0]).toEqual({ url: 'https://cdn.example/platform/prefabs/mosetta-editor/workbench.json', ifNoneMatch: null });
     expect(first?.rev).toBe(textDigest(body));
@@ -185,7 +183,7 @@ describe('loaders', () => {
       asked.push(url);
       return Promise.resolve(new Response(JSON.stringify({ root: blogFrame() })));
     }) as unknown as typeof fetch;
-    const loadPrefab = prefabLoader((ns) => (ns === 'acme' ? 'https://code.example/projects/p1/shop/' : 'https://code.example/'), fakeFetch);
+    const loadPrefab = UnitLoaders.fromDistribution((ns) => (ns === 'acme' ? 'https://code.example/projects/p1/shop/' : 'https://code.example/'), fakeFetch);
     await loadPrefab({ namespace: 'acme', name: 'blogFrame' });
     await loadPrefab({ namespace: 'mosetta-editor', name: 'workbench' });
     expect(asked).toEqual(['https://code.example/projects/p1/shop/prefabs/acme/blogFrame.json', 'https://code.example/prefabs/mosetta-editor/workbench.json']);
@@ -198,7 +196,7 @@ describe('loaders', () => {
       'prefabs/draftOnly/prefab.json': { scopeId: 'common', accessVersion: 1, live: null, versions: {} },
     };
     const get = (key: string) => Promise.resolve(store[key] ? new Response(JSON.stringify(store[key])) : new Response(null, { status: 404 }));
-    const own = contentPrefabLoader(get);
+    const own = UnitLoaders.fromContent(get);
     const cta = await own('cta');
     expect(cta?.rev).toBe(2);
     expect(cta?.root.children.map((c) => c.id)).toEqual(['btn']);

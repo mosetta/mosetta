@@ -164,18 +164,3 @@ export class S3MediaKeyCodec {
     return `${binding.publicBase.replace(/\/$/, '')}/${encoded}`;
   }
 }
-
-/** @deprecated Use `S3MediaKeyCodec.parseVersion(...)` instead. */
-export function mediaVersion(value: string | null): string {
-  return S3MediaKeyCodec.parseVersion(value);
-}
-
-/** @deprecated Use `S3MediaKeyCodec.parseRange(...)` instead. */
-export function mediaRange(header: string | undefined, size: number): IMediaByteRange | null {
-  return S3MediaKeyCodec.parseRange(header, size);
-}
-
-/** @deprecated Use `S3MediaKeyCodec.parseSha256Header(...)` instead. */
-export function parseS3Sha256Header(value: string | null): string | null {
-  return S3MediaKeyCodec.parseSha256Header(value);
-}

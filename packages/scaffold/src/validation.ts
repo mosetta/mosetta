@@ -24,13 +24,6 @@ export interface ITileReferenceParts {
   readonly version?: string;
 }
 
-export type TTileReferenceArgs = readonly [
-  brand: string,
-  type: TTileFacetType,
-  name: string,
-  version?: string,
-];
-
 /** Naming, validation, and canonical reference helpers shared across scaffolders. */
 export class ScaffoldNames {
   static readonly TILE_NAME_RE = TILE_NAME_RE;
@@ -89,35 +82,4 @@ export class ScaffoldNames {
     const version = parts.version ?? '0.0.1';
     return `_ns_${parts.brand}_t_${parts.type}_n_${parts.name}_v_${ScaffoldNames.normalizeVersion(version)}`;
   }
-}
-
-/** @deprecated Use `ScaffoldNames.validateTileName` instead. */
-export function validateTileName(name: string): TValidateTileNameResult {
-  return ScaffoldNames.validateTileName(name);
-}
-
-/** @deprecated Use `ScaffoldNames.validateBrandName` instead. */
-export function validateBrandName(brand: string): TValidateBrandNameResult {
-  return ScaffoldNames.validateBrandName(brand);
-}
-
-/** @deprecated Use `ScaffoldNames.toPascalCase` instead. */
-export function toPascalCase(name: string): string {
-  return ScaffoldNames.toPascalCase(name);
-}
-
-/** @deprecated Use `ScaffoldNames.toKebabCase` instead. */
-export function toKebabCase(name: string): string {
-  return ScaffoldNames.toKebabCase(name);
-}
-
-/** @deprecated Use `ScaffoldNames.normalizeVersion` instead. */
-export function normalizeVersion(version: string): string {
-  return ScaffoldNames.normalizeVersion(version);
-}
-
-/** @deprecated Use `ScaffoldNames.formatTileReference` instead. */
-export function formatTileReference(...args: TTileReferenceArgs): string {
-  const [brand, type, name, version = '0.0.1'] = args;
-  return ScaffoldNames.formatTileReference({ brand, type, name, version });
 }

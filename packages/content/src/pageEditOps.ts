@@ -198,21 +198,3 @@ export class PageEditEngine {
     return PageTreeOps.recordAction(stored, { type: 'settings', nodeId: stored.id }, next);
   }
 }
-
-/** @deprecated Use PageEditEngine.newBlocks(...) instead. */
-export function newBlocks(raw: unknown, holder: IPageDoc, at: string): IBlueprintNodeDoc[] {
-  return PageEditEngine.newBlocks(raw, holder, at);
-}
-
-/** @deprecated Use PageEditEngine.fieldsOf(...) instead. */
-export function fieldsOf(raw: unknown, prefab: IPageDoc, at: string): IPrefabField[] {
-  return PageEditEngine.fieldsOf(raw, prefab, at);
-}
-
-/** @deprecated Use PageEditEngine.applyEdits(...) instead. */
-export function applyEdits(stored: IPageDoc, rawOps: unknown, kind: 'pages' | 'prefabs' = 'pages'): IEditResult {
-  return PageEditEngine.applyEdits(stored, rawOps, kind);
-}
-
-/** @deprecated Use PageEditEngine.replacedPage(...) instead. */
-export const replacedPage = (stored: IPageDoc, next: IPageDoc): IPageDoc => PageEditEngine.replacedPage(stored, next);

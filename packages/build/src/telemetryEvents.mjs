@@ -7,7 +7,7 @@ import { MONOLITH_CONDITIONS } from './conditions.mjs';
 // custom telemetry events it emits — `<name>/<name>.events.ts` beside its component module —
 // or a palette may declare shared events via `mosetta.json` (`"telemetryEvents": "./..."`) or
 // `telemetry.events.ts`, exporting `telemetryEvents` (or default) built with
-// `defineTelemetryEvents([defineTelemetryEvent(...), ...])`. The build bundles that file and has
+// `TelemetrySchemaValidator.defineEvents([TelemetrySchemaValidator.defineEvent(...), ...])`. The build bundles that file and has
 // the host `evaluate` it into plain JSON schemas for `modules.json`.
 
 export const TELEMETRY_EVENTS_SUFFIX = '.events.ts';
@@ -21,7 +21,7 @@ export const telemetryEvents = mod.telemetryEvents ?? mod.default;
 
 function normalizeEventSchemas(raw, file) {
   if (!Array.isArray(raw)) {
-    throw new Error(`${file}: exports no \`telemetryEvents\` array (use defineTelemetryEvents([...]))`);
+    throw new Error(`${file}: exports no \`telemetryEvents\` array (use TelemetrySchemaValidator.defineEvents([...]))`);
   }
   const seen = new Set();
   const events = [];
@@ -32,7 +32,7 @@ function normalizeEventSchemas(raw, file) {
         : (typeof item.toJSON === 'function' ? item.toJSON() : item))
       : null;
     if (!schema || typeof schema !== 'object' || typeof schema.name !== 'string' || !EVENT_NAME_RE.test(schema.name)) {
-      throw new Error(`${file}: invalid telemetry event entry — use defineTelemetryEvent({...})`);
+      throw new Error(`${file}: invalid telemetry event entry — use TelemetrySchemaValidator.defineEvent({...})`);
     }
     if (!schema.fields || typeof schema.fields !== 'object' || Array.isArray(schema.fields)) {
       throw new Error(`${file}: telemetry event "${schema.name}" has invalid fields`);

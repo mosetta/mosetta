@@ -127,12 +127,12 @@ function runtimeOf(env, ctx) {
 // Exported stubs expose fetch only; runtime construction stays outside the RPC method surface.
 export class ServiceInvocation extends WorkerEntrypoint {
   fetch(request: Request) {
-    return serviceInvocationFetch(request, this.env, this.ctx, this.ctx.props, runtimeOf(this.env, this.ctx));
+    return serviceInvocationFetch(request, { env: this.env, ctx: this.ctx, props: this.ctx.props, runtime: runtimeOf(this.env, this.ctx) });
   }
 }
 export class ServiceCallback extends WorkerEntrypoint {
   fetch(request: Request) {
-    return serviceCallbackFetch(request, this.env, this.ctx, this.ctx.props, runtimeOf(this.env, this.ctx));
+    return serviceCallbackFetch(request, { env: this.env, ctx: this.ctx, props: this.ctx.props, runtime: runtimeOf(this.env, this.ctx) });
   }
 }
 
@@ -161,7 +161,14 @@ export default {
       const payload = await request.clone().json();
       const incoming = new Request(SHOP + TURN, { method: 'POST', headers: request.headers, body: JSON.stringify(payload) });
       const selected = identityConsumerOf(env);
-      const invocation = serviceConsumerOf({ delegate: (selection) => selected.delegate(request, selection) }, ctx, SHOP, PROJECT, connections, '2001:db8::7');
+      const invocation = serviceConsumerOf({
+        identity: { delegate: (selection) => selected.delegate(request, selection) },
+        ctx,
+        origin: SHOP,
+        projectId: PROJECT,
+        connections,
+        clientAddress: '2001:db8::7',
+      });
       if (!invocation) return Response.json({ error: 'native bridge unavailable' }, { status: 501 });
       const answer = await invocation.invoke(incoming, { brand: BRAND, installation: held.installation, publisher: PUBLISHER, block: null });
       const response = new Response(answer.body, answer);

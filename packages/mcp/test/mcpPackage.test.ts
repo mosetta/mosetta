@@ -14,11 +14,6 @@ import {
   McpToolError,
   McpToolPictures,
   SERVER_INSTRUCTIONS,
-  applyTextEdits,
-  contentTools,
-  editedNotes,
-  numbered,
-  serveMcp,
 } from '../src/mcp';
 
 describe('@mosetta/mcp standalone package (no Cloudflare)', () => {
@@ -35,28 +30,29 @@ describe('@mosetta/mcp standalone package (no Cloudflare)', () => {
         call: (args: Readonly<Record<string, unknown>>) => Promise.resolve({ echoed: args.text }),
       }],
     };
-    const init = await serveMcp(new Request(`https://api.test${MCP_PATH}`, {
+    const protocolServer = new McpProtocolServer(server);
+    const init = await protocolServer.serve(new Request(`https://api.test${MCP_PATH}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25' } }),
-    }), server);
+    }));
     expect(init.status).toBe(200);
     const initBody = await init.json() as { result: { serverInfo: { name: string } } };
     expect(initBody.result.serverInfo.name).toBe('mosetta-test');
 
-    const called = await serveMcp(new Request(`https://api.test${MCP_PATH}`, {
+    const called = await protocolServer.serve(new Request(`https://api.test${MCP_PATH}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'echo', arguments: { text: 'hi' } } }),
-    }), server);
+    }));
     const callBody = await called.json() as { result: { content: { text: string }[] } };
     expect(JSON.parse(callBody.result.content[0].text)).toEqual({ echoed: 'hi' });
   });
 
   it('edits code and notes cleanly without Cloudflare runtime', () => {
-    expect(numbered('a\nb\nc', 2, 2).text).toBe('2\tb\n3\tc');
-    expect(applyTextEdits({ 'a.ts': 'const x = 1;' }, [{ path: 'a.ts', old: '1', new: '2' }])).toEqual({ 'a.ts': 'const x = 2;' });
-    expect(editedNotes({ text: 'Hello world', rev: 1, at: null, by: null }, { edits: [{ old: 'world', new: 'mosetta' }], append: '- line 2' })).toBe('Hello mosetta\n- line 2');
+    expect(McpTextEditor.numbered('a\nb\nc', 2, 2).text).toBe('2\tb\n3\tc');
+    expect(McpTextEditor.applyTextEdits({ 'a.ts': 'const x = 1;' }, [{ path: 'a.ts', old: '1', new: '2' }])).toEqual({ 'a.ts': 'const x = 2;' });
+    expect(McpNotesToolset.editedNotes({ text: 'Hello world', rev: 1, at: null, by: null }, { edits: [{ old: 'world', new: 'mosetta' }], append: '- line 2' })).toBe('Hello mosetta\n- line 2');
   });
 
   it('exports OOP classes and preserves McpToolError / McpProtocolError hierarchies', () => {
@@ -113,7 +109,7 @@ describe('@mosetta/mcp standalone package (no Cloudflare)', () => {
         return Promise.resolve(Response.json({ ok: false, code: 'UNEXPECTED', message: pathname }, { status: 404 }));
       },
     };
-    const tools = contentTools(reach, { id: 'u1', via: 'oidc', login: 'alice' }, {});
+    const tools = McpContentToolset.forReach(reach, { id: 'u1', via: 'oidc', login: 'alice' }, {}).tools();
     const createPage = tools.find((tool) => tool.name === 'create_page')!;
     const result = await createPage.call({ site: 'shop', scopeId: 'common', name: 'about', pattern: '/about' }) as { draftId: string; preview: string };
     expect(result.draftId).toBe('d-000001');

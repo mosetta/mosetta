@@ -15,7 +15,7 @@ import { useEffect, useRef } from 'react';
 import { PreviewAgent, PreviewDomInspector } from './previewAgent';
 import { PreviewLandingTree } from './landing';
 import { PreviewStandInTree } from './standIn';
-import { previewBridgeIdOf, STAND_IN_ATTRIBUTE } from './previewBridgeCommon';
+import { PreviewBridgeProtocol, STAND_IN_ATTRIBUTE } from './previewBridgeCommon';
 import type { ILandingPlace } from './previewBridgeCommon';
 
 /**
@@ -38,7 +38,7 @@ function BridgeLive({ disconnected }: { disconnected: readonly string[] }) {
   // the editor's views of reference providers land in the store every application is born with
   const views = useDi(REF_VIEWS_TOKEN);
   // this module's own full name — the node to carry over every incoming tree
-  const self = previewBridgeIdOf(useComponent().reference);
+  const self = PreviewBridgeProtocol.bridgeIdOf(useComponent().reference);
   // where a block is about to go: every tree that arrives meanwhile gets the landing space too
   const landing = useRef<ILandingPlace | null>(null);
 

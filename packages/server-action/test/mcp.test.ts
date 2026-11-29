@@ -5,7 +5,7 @@
 // own): its list and calls asked with the caller's key, a picture passed on, an unreachable one
 // serving none; servers joined — the first to name a tool serves it, a call asks no server after it.
 import { describe, expect, it } from 'vitest';
-import { actionMcpTools, joinedMcpServers, resourceMetadataOf, serveMcp, signInFirst, siteActionTools, textResult, toolIdOf, toolsOfOffers } from '../src/mcp/mcp';
+import { ActionMcpToolsServer, JoinedMcpServer, McpRpcDispatcher, resourceMetadataOf, signInFirst, SiteActionToolsServer, textResult, toolIdOf, toolsOfOffers } from '../src/mcp/mcp';
 import type { ISiteOfCall } from '../src/core/core';
 import type { IMcpServer, IOfferingModule } from '../src/mcp/mcp';
 
@@ -53,7 +53,7 @@ describe('MCP over the site\'s actions', () => {
     fetch: (path, init) => fakeFetch(new URL(path, 'https://shop.example'), init) };
   const post = (body: unknown) => {
     const request = new Request('https://shop.example/mcp', { method: 'POST', headers: { authorization: 'Bearer msa_key' }, body: JSON.stringify(body) });
-    return serveMcp(request, siteActionTools(site, { name: 'Shop', instructions: 'A shop.' }));
+    return McpRpcDispatcher.serve(request, new SiteActionToolsServer(site, { name: 'Shop', instructions: 'A shop.' }));
   };
 
   it('the handshake: the revision asked for, the name and what the assistant is told', async () => {
@@ -82,7 +82,7 @@ describe('MCP over the site\'s actions', () => {
     expect((await (await post({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'nope' } })).json()).error.code).toBe(-32602);
     expect((await (await post({ jsonrpc: '2.0', id: 7, method: 'resources/list' })).json()).error.code).toBe(-32601);
     expect((await post({ jsonrpc: '2.0', method: 'notifications/initialized' })).status).toBe(202);
-    expect((await serveMcp(new Request('https://shop.example/mcp'), siteActionTools(site, { name: 'x' }))).status).toBe(405);
+    expect((await McpRpcDispatcher.serve(new Request('https://shop.example/mcp'), new SiteActionToolsServer(site, { name: 'x' }))).status).toBe(405);
   });
 
   it('nobody signed in: 401, naming where this address\'s sign-in is', () => {
@@ -112,7 +112,7 @@ describe('the tools one action serves, and servers joined', () => {
     if (body.call.name === 'read_code') return Promise.resolve(Response.json({ error: { code: 'FORBIDDEN', message: 'the site gave no way to its code' } }, { status: 403 }));
     return Promise.resolve(Response.json({ result: { content: [{ type: 'text', text: 'looked' }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }] } }));
   }) as typeof fetch;
-  const host = (only: ReadonlySet<string> | null = null) => actionMcpTools('https://shop.example/api/server-action/_ns_assistant_t_server_n_assistant_v_0_0_6/tools', { name: 'assistant', only, fetch: hostFetch });
+  const host = (only: ReadonlySet<string> | null = null) => new ActionMcpToolsServer('https://shop.example/api/server-action/_ns_assistant_t_server_n_assistant_v_0_0_6/tools', { name: 'assistant', only, fetch: hostFetch });
 
   it('lists and calls the action\'s tools through its supplied transport; a picture comes through; a refusal is the tool\'s answer', async () => {
     asked.length = 0;
@@ -130,7 +130,7 @@ describe('the tools one action serves, and servers joined', () => {
   });
 
   it('an action that cannot be reached serves no tools', async () => {
-    const down = actionMcpTools('https://shop.example/api/server-action/x/tools', { name: 'assistant', fetch: (() => Promise.resolve(new Response(null, { status: 401 }))) });
+    const down = new ActionMcpToolsServer('https://shop.example/api/server-action/x/tools', { name: 'assistant', fetch: (() => Promise.resolve(new Response(null, { status: 401 }))) });
     expect(await down.tools()).toEqual([]);
   });
 
@@ -152,7 +152,7 @@ describe('the tools one action serves, and servers joined', () => {
       calls.push(`host:${name}`);
       return host().call(name, args);
     } };
-    const joined = joinedMcpServers('Shop', [own, counted], 'About the shop.');
+    const joined = new JoinedMcpServer('Shop', [own, counted], 'About the shop.');
     expect((await joined.tools()).map((t) => [t.name, t.description])).toEqual([['list_pages', 'the palette\'s list'], ['look_at_page', 'a picture'], ['read_code', 'code']]);
     hostListed = 0;
     await joined.call('list_pages', {});
@@ -163,7 +163,7 @@ describe('the tools one action serves, and servers joined', () => {
     expect(typeof said === 'function' ? await said() : said).toBe('The palette\'s rules.\n\nAbout the shop.');
 
     const request = new Request('https://shop.example/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'look_at_page', arguments: {} } }) });
-    const answered = await (await serveMcp(request, joined)).json();
+    const answered = await (await McpRpcDispatcher.serve(request, joined)).json();
     expect(answered.result.content.map((c: { type: string }) => c.type)).toEqual(['text', 'image']);
   });
 });

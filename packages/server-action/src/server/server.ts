@@ -167,7 +167,7 @@ export type {
   IServerSide,
 } from './definitions';
 
-export { ServiceDescriber, describeServices } from './describe';
+export { ServiceDescriber } from './describe';
 export { ServerActionStreamResponder, ServerRequestScope, ServerSideRunner } from './runtime';
 
 export function defineServerSide({ services }: IServerSideDefinition): IServerSide {
@@ -184,8 +184,8 @@ export { createPlatformStartSchemas } from './platformStart';
 export type { IPlatformStartSchemas, TPlatformStartCommand, TPlatformStartInput } from './platformStart';
 export { DATABASE_TOKEN, databaseOf, parameterOf } from './database';
 export type { IDatabase, IDatabaseMeta, IDatabaseQuery, IDatabaseRpc, IDatabaseStatement, IMigration, IPreparedStatement, TDatabaseValue } from './database';
-export { BLOCK_TOKEN, CALLER_TOKEN, IDENTITY_HEADER, parseCaller, ServerActionStreamToken, siteOfRequest } from '../core/core';
+export { BLOCK_TOKEN, CALLER_TOKEN, HostContextCodec, IDENTITY_HEADER, ServerActionStreamToken } from '../core/core';
 export type { ISiteCode, ISiteOfCall, IBlock, ICaller, IDescribedAction, IDescribedHandler, IDescribedPermission, IEndpointCall, IModuleDescription } from '../core/core';
-export { ZodJsonSchemaConverter, jsonSchemaOf } from './jsonSchema';
+export { ZodJsonSchemaConverter } from './jsonSchema';
 export { CodeIoStore, CodeIoSession, CodeIoRefused, CODE_IO_ORIGIN, CODE_IO_ERROR, CODE_IO_META } from './codeIo';
 export { ServerActionError, ServerActionInvariantError } from '../errors';

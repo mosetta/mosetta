@@ -10,7 +10,7 @@ import { Mosaic } from '@mosetta/ui';
 import { useServerActionCall } from '@mosetta/react/server-action';
 import { ICON_BYTES_MAX } from '@mosetta/content/siteIcon';
 import { EditorRequestError, EditorValidationError } from '../../src/errors';
-import { announceProjectIcon } from '../workbench/projectInfo';
+import { ProjectInfoStore } from '../workbench/projectInfo';
 import { PaletteRoleActions } from '../workbench/paletteRoles';
 import { setSiteIconToken } from '../content/contentCommon';
 
@@ -81,7 +81,7 @@ export function ProjectIcon({ name, icon, editable, draw = null }: {
     setWork(kind);
     setFailure(null);
     try {
-      announceProjectIcon(await step());
+      ProjectInfoStore.announceIcon(await step());
     } catch (error) {
       setFailure(Errors.toError(error).message);
     } finally {

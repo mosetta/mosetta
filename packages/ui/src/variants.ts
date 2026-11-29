@@ -9,9 +9,6 @@ export type TVariantProps<V extends TVariantAxes> = {
   [K in keyof V]?: keyof V[K];
 } & { className?: string };
 
-/** @deprecated Use `TVariantProps` instead. */
-export type { TVariantProps as VariantProps };
-
 export interface IVariantsConfig<V extends TVariantAxes> {
   readonly base?: string;
   readonly variants: V;
@@ -31,9 +28,4 @@ export class StyleVariants {
       return ClassNames.join(base, ...picked, props?.className);
     };
   }
-}
-
-/** @deprecated Use `StyleVariants.create(config)` instead. */
-export function variants<V extends TVariantAxes>(config: IVariantsConfig<V>): (props?: TVariantProps<V>) => string {
-  return StyleVariants.create(config);
 }

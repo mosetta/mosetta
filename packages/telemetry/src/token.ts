@@ -11,14 +11,6 @@ export interface IDailyVisitorHashInput {
   readonly nowMs?: number;
 }
 
-export type TDailyVisitorHashArgs = [
-  secret: string,
-  projectId: string,
-  ip: string,
-  userAgent: string,
-  nowMs?: number,
-];
-
 function toBase64Url(bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
@@ -107,34 +99,4 @@ export class TelemetryTokenService {
     for (let i = 0; i < 12; i++) hex += digest[i].toString(16).padStart(2, '0');
     return `v_${hex}`;
   }
-}
-
-/**
- * Sign a short-lived browser ingest token (HMAC-SHA256) so telemetry-ingest can authenticate
- * projectId and traceId in memory with zero database calls.
- * @deprecated Use TelemetryTokenService.signIngestToken(...) instead.
- */
-export async function signIngestToken(payload: IIngestTokenPayload, secret: string): Promise<string> {
-  return await TelemetryTokenService.signIngestToken(payload, secret);
-}
-
-/**
- * Verify and decode a browser ingest token; returns null when malformed, tampered, or expired.
- * @deprecated Use TelemetryTokenService.verifyIngestToken(...) instead.
- */
-export async function verifyIngestToken(
-  token: string,
-  secret: string,
-  nowMs: number = Date.now(),
-): Promise<IIngestTokenPayload | null> {
-  return await TelemetryTokenService.verifyIngestToken(token, secret, nowMs);
-}
-
-/**
- * Compute a cookie-less daily visitor hash (SHA-256 with rotating day salt) without storing IP/UA.
- * @deprecated Use TelemetryTokenService.dailyVisitorHash(...) instead.
- */
-export async function dailyVisitorHash(...args: TDailyVisitorHashArgs): Promise<string> {
-  const [secret, projectId, ip, userAgent, nowMs] = args;
-  return await TelemetryTokenService.dailyVisitorHash({ secret, projectId, ip, userAgent, nowMs });
 }

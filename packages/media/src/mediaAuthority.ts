@@ -89,21 +89,3 @@ export class MediaAuthorityServer {
     });
   }
 }
-
-/** @deprecated Use `MediaAuthorityServer.serve(...)` instead. */
-export function serveMediaInternal(
-  request: Request,
-  runtimeOrFactory: TMediaRuntimeFactory,
-  props: IMediaAuthorityProps = {},
-): Promise<Response> {
-  return MediaAuthorityServer.serve(request, runtimeOrFactory, props);
-}
-
-/** @deprecated Use `MediaAuthorityServer.bind(...)` instead. */
-export function bindMediaInternal(
-  sourcePolicy: IRootSourcePolicyPort | null | undefined,
-  projectId: string,
-  source: IRootSourceAdmission,
-): Promise<IMediaAuthorityProps> {
-  return MediaAuthorityServer.bind(sourcePolicy, projectId, source);
-}

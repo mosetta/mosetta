@@ -7,10 +7,6 @@ import {
   McpNotesToolset,
   McpTextEditor,
   McpToolError,
-  applyTextEdits,
-  numbered,
-  packageFiles,
-  searchFiles,
 } from '../src/mcp';
 import type { ICodeReach, IMcpTool } from '../src/mcp';
 
@@ -24,14 +20,14 @@ describe('McpTextEditor', () => {
       to: 3,
       total: 4,
     });
-    expect(numbered('only', -5, 10)).toEqual({ text: '1\tonly', from: 1, to: 1, total: 1 });
+    expect(McpTextEditor.numbered('only', -5, 10)).toEqual({ text: '1\tonly', from: 1, to: 1, total: 1 });
     const twelve = Array.from({ length: 12 }, (_, index) => `line-${index + 1}`).join('\n');
     expect(McpTextEditor.numbered(twelve, 9, 4).text.split('\n')[0]).toBe(' 9\tline-9');
   });
 
   it('applies sequential exact-text edits and validates every failure mode', () => {
     const files = { 'a.ts': 'const a = 1;\nconst b = 1;\n', 'b.ts': 'hello' };
-    const edited = applyTextEdits(files, [
+    const edited = McpTextEditor.applyTextEdits(files, [
       { path: 'a.ts', old: 'const a = 1;', new: 'const a = 2;' },
       { path: 'a.ts', old: 'const a = 2;', new: 'const a = "$&";' },
     ]);
@@ -58,7 +54,7 @@ describe('McpTextEditor', () => {
       'tiles/b/index.ts': `${longLine}\n`,
       'package.json': '{"a": 1}',
     };
-    expect(searchFiles(files, 'const a', { ignoreCase: true, path: 'tiles/' }).matches)
+    expect(McpTextEditor.searchFiles(files, 'const a', { ignoreCase: true, path: 'tiles/' }).matches)
       .toEqual(['tiles/a/index.ts:1: export const A = 1;']);
     const truncated = McpTextEditor.searchFiles(files, 'hit');
     expect(truncated.matches[0]).toMatch(/…$/);
@@ -73,7 +69,7 @@ describe('McpTextEditor', () => {
       { name: 'package/README.md', data: new TextEncoder().encode('# Hi') },
       { name: 'package/src/index.ts', data: new TextEncoder().encode('export {};') },
     ]));
-    const unpacked = await packageFiles(tar);
+    const unpacked = await McpTextEditor.packageFiles(tar);
     expect([...unpacked.keys()].sort()).toEqual(['README.md', 'src/index.ts']);
     expect(new TextDecoder().decode(unpacked.get('README.md'))).toBe('# Hi');
   });

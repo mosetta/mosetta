@@ -214,26 +214,3 @@ export class PageOutline {
     return 1 + (node.children ?? []).reduce((n, child) => n + PageOutline.countBlocks(child), 0);
   }
 }
-
-/** @deprecated Use PageOutline.referenceParts(...) instead. */
-export function referenceParts(reference: string): { namespace: string; type: string; name: string; version: string } | null {
-  return PageOutline.referenceParts(reference);
-}
-
-/** @deprecated Use PageOutline.outlineOf(...) instead. */
-export function outlineOf(page: IPageDoc): string {
-  return PageOutline.outlineOf(page);
-}
-
-/** @deprecated Use PageOutline.nodesOf(...) instead. */
-export function nodesOf(page: IPageDoc): IPageNode[] {
-  return PageOutline.nodesOf(page);
-}
-
-/** @deprecated Use PageOutline.branchOf(...) instead. */
-export function branchOf(page: IPageDoc, id: string): { node: IBlueprintNodeDoc; refs: IResolvedRef[] } {
-  return PageOutline.branchOf(page, id);
-}
-
-/** @deprecated Use PageOutline.countBlocks(...) instead. */
-export const countBlocks = (node: IBlueprintNodeDoc): number => PageOutline.countBlocks(node);

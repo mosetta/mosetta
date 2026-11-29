@@ -1,6 +1,6 @@
-import { defineTelemetryEvent, defineTelemetryEvents } from '@mosetta/telemetry/schema';
+import { TelemetrySchemaValidator } from '@mosetta/telemetry/schema';
 
-export const telemetryQueryRunEvent = defineTelemetryEvent({
+export const telemetryQueryRunEvent = TelemetrySchemaValidator.defineEvent({
   name: 'telemetry.query.run',
   stage: 'client',
   description: 'Editor executed a telemetry filter or pipe query from the workbench bar.',
@@ -22,4 +22,4 @@ export const telemetryQueryRunEvent = defineTelemetryEvent({
   },
 });
 
-export const telemetryEvents = defineTelemetryEvents([telemetryQueryRunEvent]);
+export const telemetryEvents = TelemetrySchemaValidator.defineEvents([telemetryQueryRunEvent]);

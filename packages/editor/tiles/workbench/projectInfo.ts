@@ -94,11 +94,6 @@ export class ProjectInfoStore {
   }
 }
 
-/** @deprecated Use ProjectInfoStore.announceIcon(...) instead. */
-export function announceProjectIcon(icon: string | null): void {
-  ProjectInfoStore.announceIcon(icon);
-}
-
 /** the description, asked once; until it arrives — and where there is none — the address bar's */
 export function useProjectInfo(): IProjectInfo {
   const [info, setInfo] = useState<IProjectInfo>(ProjectInfoStore.fromLocation);

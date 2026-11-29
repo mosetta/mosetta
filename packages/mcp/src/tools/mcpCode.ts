@@ -45,33 +45,6 @@ const TILE_RE = /^[a-z][A-Za-z0-9]*$/;
 const ACTION_RE = /^[A-Za-z][A-Za-z0-9]*$/;
 const decoder = new TextDecoder();
 
-/** @deprecated Use `McpTextEditor.numbered` instead. */
-export function numbered(text: string, from = 1, lines = LINES_DEFAULT): INumberedText {
-  return McpTextEditor.numbered(text, from, lines);
-}
-
-/** @deprecated Use `McpTextEditor.applyTextEdits` instead. */
-export function applyTextEdits(
-  files: Readonly<Record<string, string>>,
-  edits: readonly ITextEdit[],
-): Record<string, string> {
-  return McpTextEditor.applyTextEdits(files, edits);
-}
-
-/** @deprecated Use `McpTextEditor.searchFiles` instead. */
-export function searchFiles(
-  files: Readonly<Record<string, string>>,
-  pattern: string,
-  options?: ISearchFilesOptions,
-): ISearchFilesResult {
-  return McpTextEditor.searchFiles(files, pattern, options);
-}
-
-/** @deprecated Use `McpTextEditor.packageFiles` instead. */
-export function packageFiles(tarball: Uint8Array): Promise<Map<string, Uint8Array>> {
-  return McpTextEditor.packageFiles(tarball);
-}
-
 /**
  * MCP toolset for checking, drafting, releasing, and testing a site's tile palette,
  * composed with `McpCodeEditToolset` for source reading, search, and edits.
@@ -286,9 +259,4 @@ export class McpCodeToolset {
     }
     return { status: res.status, tile: fullId, answer };
   }
-}
-
-/** @deprecated Use `new McpCodeToolset(reach, caller).tools()` instead. */
-export function codeTools(reach: ICodeReach, caller: IPerson): IMcpTool[] {
-  return new McpCodeToolset(reach, caller).tools();
 }

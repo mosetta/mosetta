@@ -6,7 +6,7 @@ import { CONTENT_MUTATIONS_TOKEN, HostContentMutations } from '../../content/src
 import { scopeContentFixture } from './contentToolsScopesFixture';
 import { CONTENT_TRANSPORT_TOKEN } from '../../content/src/transport';
 import type { IContentTransport } from '../../content/src/transport';
-import { CALLER_TOKEN, siteOfRequest } from '../../server-action/src/core/core';
+import { CALLER_TOKEN, HostContextCodec } from '../../server-action/src/core/core';
 import type { ICaller, ISiteOfCall } from '../../server-action/src/core/core';
 import { __createSyntheticServerActionToken, DATABASE_TOKEN, REQUEST_TOKEN, SITE_TOKEN } from '../../server-action/src/server/server';
 import { ProjectAccess } from '../../server-action/src/access/access';
@@ -40,7 +40,7 @@ function memoryContent() {
 
 function actions(caller: ICaller, request: Request, site?: ISiteOfCall, backend?: Awaited<ReturnType<typeof scopeContentFixture>>) {
   const { content, transport } = backend ?? memoryContent();
-  const callback = backend?.site(request, site) ?? site ?? siteOfRequest(request);
+  const callback = backend?.site(request, site) ?? site ?? HostContextCodec.siteOfRequest(request);
   const catalog = new CatalogService([]);
   vi.spyOn(catalog, 'entries').mockResolvedValue([{ id: ROOT, reference: { namespace: 'shop', type: 'component', name: 'page', version: '1.0.0' }, isRoot: true, hasEditor: false }]);
   const di = new DiContainer();
@@ -164,7 +164,7 @@ describe('the embedded assistant\'s scope contract', () => {
       expect(input).toEqual({ scopeId: blog, name: 'cover.png', type: 'image/png', size: 5, sha256: 'a'.repeat(64) });
       return Response.json({ upload: { method: 'PUT', url: 'https://staging.test/object', headers: {} } });
     });
-    const { call } = actions(caller, request, siteOfRequest(request, { fetch: reach }), backend);
+    const { call } = actions(caller, request, HostContextCodec.siteOfRequest(request, { fetch: reach }), backend);
     const created = await call('toolCreatePage', { scopeId: blog, name: 'about', route: '/about', root: ROOT });
     expect(created).toMatchObject({ ok: true, scopeId: blog, target: { accessVersion: 1 } });
     expect(await call('toolSharePreview', { name: 'about', draftId: created.draftId })).toMatchObject({ ok: true, url: 'https://site.test/about?previewGrant=host-created' });

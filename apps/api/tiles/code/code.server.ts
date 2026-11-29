@@ -6,7 +6,7 @@
 import { AppError } from '@mosetta/core';
 import { safeStoreKey } from '@mosetta/stores';
 import { CodeIoSession, CodeIoRefused } from '@mosetta/server-action/server';
-import { CODE_IO_BINDING, IDENTITY_HEADER, parseCaller, PUBLISH_TARGET_HEADER } from '@mosetta/server-action/core';
+import { CODE_IO_BINDING, HostContextCodec, IDENTITY_HEADER, PUBLISH_TARGET_HEADER } from '@mosetta/server-action/core';
 import type { ICallerFetch } from '@mosetta/server-action/core';
 import {
   checkPaletteBuild,
@@ -181,7 +181,7 @@ export class CodePublishController {
       id: `${at.replace(/[:.]/g, '-')}-${randomId()}`,
       at,
       target: this.target.name,
-      by: parseCaller(request.headers.get(IDENTITY_HEADER)),
+      by: HostContextCodec.parseCaller(request.headers.get(IDENTITY_HEADER)),
       tokenId: this.target.tokenId,
       provenance,
       ...result,
@@ -205,7 +205,7 @@ export class CodePublishController {
       brand: this.target.palette,
       build,
       record: {
-        by: parseCaller(request.headers.get(IDENTITY_HEADER)),
+        by: HostContextCodec.parseCaller(request.headers.get(IDENTITY_HEADER)),
         provenance: manifest.provenance as Record<string, unknown>,
       },
       contentTypeOf,

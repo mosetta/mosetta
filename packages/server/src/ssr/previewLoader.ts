@@ -5,7 +5,7 @@ import type { ILanguages } from '@mosetta/content/i18n';
 import { EMPTY_SITE_MANIFEST, MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
 import type { ISiteManifest } from '@mosetta/content/manifest';
 import { versionPath } from '@mosetta/content/paths';
-import { expandUnits, manifestPrefabLoader, prefabAsPage, prefabLoader, projectNamespaceOf, withoutDistributions } from '@mosetta/content/units';
+import { prefabAsPage, projectNamespaceOf, UnitExpander, UnitLoaders, withoutDistributions } from '@mosetta/content/units';
 import type { IBlueprintNodeDoc, IPrefabDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
 import type { IRouteMatch } from '@mosetta/core';
 import type { ConnectorHandle } from '@mosetta/stores';
@@ -60,7 +60,7 @@ export async function readPreviewDocument(options: {
     return new Response(`preview: ${previewTargetLabel(target)} not found`, { status: 404 });
   }
   const manifest = await manifestRead;
-  const ownPrefab = manifestPrefabLoader(manifest, (key) => content.get(key));
+  const ownPrefab = UnitLoaders.fromManifest(manifest, (key) => content.get(key));
   const routeBlob = new Map(manifest.routes.map((r) => [`${r.name}@${r.rev}`, r.blob]));
   const articles = {
     routes: () => Promise.resolve(manifest.routes),
@@ -77,13 +77,13 @@ export async function readPreviewDocument(options: {
   };
   const languages = languagesOfConfig(manifest.config);
   const namespace = projectNamespaceOf(manifest.config);
-  const prefabs = prefabLoader((ns) => baseOfNamespace(ns) ?? base);
+  const prefabs = UnitLoaders.fromDistribution((ns) => baseOfNamespace(ns) ?? base);
   const liveUnit = (unit: IUnitRef): Promise<IUnitSource | null> => (unit.namespace === namespace ? ownPrefab(unit.name) : prefabs(unit));
   const read: unknown = await res.json();
   const draftDoc: IBlueprintNodeDoc = target.kind === 'prefabs' ? prefabAsPage(read as IPrefabDoc) : (read as IBlueprintNodeDoc);
   const disabled = env?.DISABLED_NAMESPACES ?? [];
   const bridgeId = requestedEditorBridge(previewUrl, catalog);
-  const expanded = withoutDistributions((await expandUnits(draftDoc, liveUnit)).doc, disabled, bridgeId ? editorStandIn(bridgeId) : undefined);
+  const expanded = withoutDistributions((await UnitExpander.expand(draftDoc, liveUnit)).doc, disabled, bridgeId ? editorStandIn(bridgeId) : undefined);
   const stored = await enrichArticleLists(expanded, articles) as unknown as IBlueprint;
   const route = routeOf(stored.pattern, previewUrl, languages);
   return { doc: bridgeId ? withEditorBridge(stored, bridgeId, disabled) : stored, route, languages };

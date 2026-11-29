@@ -226,19 +226,3 @@ export class QueryAutocompleteEngine {
     return out.slice(0, maxItems);
   }
 }
-
-const DEFAULT_ENGINE = new QueryAutocompleteEngine();
-
-/** @deprecated Use QueryAutocompleteEngine.isMidToken(draft) instead. */
-export function isMidTokenDraft(draft: string): boolean {
-  return QueryAutocompleteEngine.isMidToken(draft);
-}
-
-/** @deprecated Use new QueryAutocompleteEngine().suggest(draft, catalog, maxItems) instead. */
-export function computeTelemetrySuggestions(
-  draft: string,
-  catalog: IProjectTelemetryCatalog | null,
-  maxItems = 50,
-): ITelemetrySuggestion[] {
-  return DEFAULT_ENGINE.suggest(draft, catalog, maxItems);
-}

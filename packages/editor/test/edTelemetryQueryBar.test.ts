@@ -3,7 +3,7 @@ import { AppError } from '@mosetta/core';
 import type { IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
 import type { IPipelineResult } from '@mosetta/telemetry';
 import { EditorRequestError } from '../src/errors';
-import { QueryAutocompleteEngine, computeTelemetrySuggestions, isMidTokenDraft } from '../src/telemetry/telemetryAutocomplete';
+import { QueryAutocompleteEngine } from '../src/telemetry/telemetryAutocomplete';
 import { TelemetryClient } from '../src/telemetry/telemetryClient';
 import { TelemetryFormat } from '../src/telemetry/telemetryFormat';
 import { RecentQueriesStore, TELEMETRY_RECENTS_STORAGE_KEY, type IKeyValueStorage } from '../src/telemetry/telemetryRecents';
@@ -156,11 +156,10 @@ describe('QueryAutocompleteEngine', () => {
     const groupBySuggestions = engine.suggest('event=checkout.started | count by cur', SAMPLE_CATALOG);
     expect(groupBySuggestions.map((s) => s.label)).toEqual(['currency']);
 
-    // Deprecated facades match engine output
-    expect(computeTelemetrySuggestions('level=e', SAMPLE_CATALOG).map((s) => s.label)).toEqual(['level=error']);
+    expect(engine.suggest('level=e', SAMPLE_CATALOG).map((s) => s.label)).toEqual(['level=error']);
     expect(QueryAutocompleteEngine.isMidToken('event=')).toBe(true);
     expect(QueryAutocompleteEngine.isMidToken('event=foo ')).toBe(false);
-    expect(isMidTokenDraft('event=foo | ')).toBe(true);
+    expect(QueryAutocompleteEngine.isMidToken('event=foo | ')).toBe(true);
   });
 });
 

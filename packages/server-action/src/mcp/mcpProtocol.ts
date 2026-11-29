@@ -149,15 +149,6 @@ export class McpRpcDispatcher {
   }
 }
 
-/**
- * An MCP request answered: JSON-RPC over POST, a JSON answer for each message, 202 for notifications.
- *
- * @deprecated Use McpRpcDispatcher.serve(...) instead.
- */
-export async function serveMcp(request: Request, server: IMcpServer): Promise<Response> {
-  return McpRpcDispatcher.serve(request, server);
-}
-
 /** where an assistant learns how to sign in for this address (RFC 9728 — the site's host serves it) */
 export const resourceMetadataOf = (url: URL): string => `${url.origin}/.well-known/oauth-protected-resource${url.pathname === '/' ? '' : url.pathname}`;
 

@@ -140,38 +140,3 @@ export class RefTreeResolver {
     return out;
   }
 }
-
-/** @deprecated Use RefTreeResolver.treeNodes(...) instead. */
-export function treeNodes(root: IRefTreeNode): Generator<IRefTreeNode> {
-  return RefTreeResolver.treeNodes(root);
-}
-
-/** @deprecated Use RefTreeResolver.findNode(...) instead. */
-export function findNode(root: IRefTreeNode, id: string): IRefTreeNode | null {
-  return RefTreeResolver.findNode(root, id);
-}
-
-/** @deprecated Use RefTreeResolver.reachable(...) instead. */
-export function reachableRefProviders(
-  ...args: [root: IRefTreeNode, consumerId: string, declarationOf: TDeclarationLookup, only?: string]
-): IFoundProvider[] {
-  const [root, consumerId, declarationOf, only] = args;
-  return RefTreeResolver.reachable({ root, consumerId, declarationOf, only });
-}
-
-/** @deprecated Use RefTreeResolver.find(...) instead. */
-export function findRefProvider(
-  ...args: [root: IRefTreeNode, consumerId: string, name: string, declarationOf: TDeclarationLookup]
-): IFoundProvider | null {
-  const [root, consumerId, name, declarationOf] = args;
-  return RefTreeResolver.find({ root, consumerId, name, declarationOf });
-}
-
-/** @deprecated Use RefTreeResolver.instances(...) instead. */
-export function instanceRefProviders(
-  root: IRefTreeNode,
-  consumerId: string,
-  declarationOf: TDeclarationLookup,
-): IFoundProvider[] {
-  return RefTreeResolver.instances({ root, consumerId, declarationOf });
-}

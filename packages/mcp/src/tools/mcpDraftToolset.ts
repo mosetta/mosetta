@@ -1,5 +1,5 @@
 import type { IContentMutationTarget, IPageDoc } from '@mosetta/content';
-import { applyEdits, replacedPage } from '@mosetta/content/pageEdits';
+import { PageEditEngine } from '@mosetta/content/pageEdits';
 import { McpToolError } from '../errors';
 import type { IMcpTool } from '../protocol/mcp';
 import { McpSiteCaller } from './mcpSiteCaller';
@@ -113,7 +113,7 @@ export class McpDraftToolset {
     const seq = McpToolArgs.int(args, 'seq', 1)!;
     const { doc: stored, target: savedTarget } = await this.site.draftOf({ site, kind, name, draftId });
     assertDraftTargetAndSeq(stored, savedTarget, { target, seq });
-    const { page, done } = applyEdits(stored as unknown as IPageDoc, args.ops, kind);
+    const { page, done } = PageEditEngine.applyEdits(stored as unknown as IPageDoc, args.ops, kind);
     const { warnings } = await this.site.content(site, 'savePageDraft', {
       name,
       target,
@@ -170,7 +170,7 @@ export class McpDraftToolset {
       ...(stored.title !== undefined ? { title: stored.title } : {}),
       ...(stored.baseRev !== undefined ? { baseRev: stored.baseRev } : {}),
     } as unknown as IPageDoc;
-    const page = { ...replacedPage(stored as unknown as IPageDoc, next), seq: seq + 1 };
+    const page = { ...PageEditEngine.replacedPage(stored as unknown as IPageDoc, next), seq: seq + 1 };
     const { warnings } = await this.site.content(site, 'savePageDraft', {
       name,
       target,

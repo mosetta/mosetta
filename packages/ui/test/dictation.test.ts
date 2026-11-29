@@ -4,9 +4,6 @@ import {
   Dictation,
   RecordedDictationController,
   SpeechDictationController,
-  dictationLanguages,
-  transcribeAt,
-  withSaid,
 } from '../src/dictation';
 import { DictationError, UiError } from '../src/errors';
 import type { IKeyValueStorage, ISpeechEvent, ISpeechRecognition, TSpeechRecognitionCtor } from '../src/speechDictation';
@@ -81,14 +78,14 @@ describe('Dictation utilities and HTTP transcriber', () => {
   it('deduplicates preferred languages by primary subtag and defaults to en-US', () => {
     expect(Dictation.languages(['en-US', 'en', 'ru-RU', 'ru', 'de'])).toEqual(['en-US', 'ru-RU', 'de']);
     expect(Dictation.languages([])).toEqual(['en-US']);
-    expect(dictationLanguages(['fr-CA', 'fr'])).toEqual(['fr-CA']);
+    expect(Dictation.languages(['fr-CA', 'fr'])).toEqual(['fr-CA']);
   });
 
   it('appends spoken text cleanly and formats duration clocks', () => {
     expect(Dictation.appendTranscript('Hello   ', 'world')).toBe('Hello world');
     expect(Dictation.appendTranscript('', 'world')).toBe('world');
     expect(Dictation.appendTranscript('Hello', '')).toBe('Hello');
-    expect(withSaid('Hi ', 'there')).toBe('Hi there');
+    expect(Dictation.appendTranscript('Hi ', 'there')).toBe('Hi there');
     expect(Dictation.formatClock(7)).toBe('0:07');
     expect(Dictation.formatClock(125)).toBe('2:05');
   });
@@ -109,7 +106,7 @@ describe('Dictation utilities and HTTP transcriber', () => {
 
   it('throws DictationError (AppError subclass) on HTTP errors, bad payloads, and network failures', async () => {
     const errFetch: typeof fetch = () => Promise.resolve(new Response(JSON.stringify({ error: { message: 'quota reached' } }), { status: 429 }));
-    const transcribe = transcribeAt('/api/transcribe', errFetch);
+    const transcribe = Dictation.createHttpTranscriber('/api/transcribe', errFetch);
     let caught: unknown;
     try {
       await transcribe(new Blob(['a']));

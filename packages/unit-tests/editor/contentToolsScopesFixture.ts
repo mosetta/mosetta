@@ -15,7 +15,7 @@ import { ContentTransportError } from '../../content/src/transport';
 import { requireResourceTarget } from '../../content/src/managed';
 import type { IManagedContentTransport } from '../../content/src/managed';
 import type { IStoreCapability, IStoreConnector, IListedObject, IPutMeta } from '../../stores/src/stores';
-import { siteOfRequest } from '../../server-action/src/core/core';
+import { HostContextCodec } from '../../server-action/src/core/core';
 import type { ICaller, ISiteOfCall } from '../../server-action/src/core/core';
 
 export const ROOT = '_ns_shop_t_component_n_page_v_1_0_0';
@@ -86,7 +86,7 @@ export async function scopeContentFixture(permissions: readonly string[]) {
   });
   const commands: Request[] = [];
   const commandStatuses: number[] = [];
-  const site = (request: Request, other?: ISiteOfCall): ISiteOfCall => siteOfRequest(request, { fetch: async (forwarded: Request) => {
+  const site = (request: Request, other?: ISiteOfCall): ISiteOfCall => HostContextCodec.siteOfRequest(request, { fetch: async (forwarded: Request) => {
     if (new URL(forwarded.url).pathname !== '/__mosetta__/content/commands') {
       if (!other) return new Response(null, { status: 404 });
       return other.fetch(forwarded.url, { method: forwarded.method, headers: forwarded.headers, body: await forwarded.text() });

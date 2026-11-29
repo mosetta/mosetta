@@ -56,7 +56,7 @@
 
 import type { IBlueprintNode } from '@mosetta/core';
 import type { IMountPreview, IRefProviderDeclaration, ISsrRenderChannel, TBindableType } from '@mosetta/runtime/client';
-import type { Constructable, DiContainer } from '@mosetta/di';
+import type { DiContainer, TConstructable } from '@mosetta/di';
 import type { FC } from 'react';
 
 export interface IWithComponent<T = {}> {
@@ -143,7 +143,7 @@ export interface IEditorSide<TSettings = Record<string, unknown>> extends Partia
    * container before anything renders. A preview is the real component in an arranged world:
    * these mock its surroundings, never its markup.
    */
-  readonly previewServices?: readonly Constructable[];
+  readonly previewServices?: readonly TConstructable[];
   /**
    * The block's VARIANTS — its states worth seeing side by side, as data. "Default" (the block as
    * it is placed) needs no entry: it always comes first.

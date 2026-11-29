@@ -29,18 +29,3 @@ export class AuthCookies {
     return `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${opts.maxAge}; HttpOnly; Secure; SameSite=Lax${opts.domain ? `; Domain=${opts.domain}` : ''}`;
   }
 }
-
-/** @deprecated Use `AuthCookies.values(request, name)` instead. */
-export function cookieValues(request: Request, name: string): string[] {
-  return AuthCookies.values(request, name);
-}
-
-/** @deprecated Use `AuthCookies.value(request, name)` instead. */
-export function cookieValue(request: Request, name: string): string | null {
-  return AuthCookies.value(request, name);
-}
-
-/** @deprecated Use `AuthCookies.header(name, value, opts)` instead. */
-export function cookieHeader(name: string, value: string, opts: ICookieHeaderOptions): string {
-  return AuthCookies.header(name, value, opts);
-}

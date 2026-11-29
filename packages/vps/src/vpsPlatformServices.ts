@@ -3,7 +3,7 @@ import type { IIdentityConsumerEnv } from '@mosetta/auth-service';
 import type { servePlatformProject } from '@mosetta/host-platform/wiring';
 import { IdentityError } from '@mosetta/identity';
 import {
-  connectionsOver,
+  SealedServiceConnections,
   portableServiceInstallationsOf,
   portableServiceManagementOf,
   portableServiceTechnicalOf,
@@ -47,7 +47,7 @@ export function buildPlatformServiceCall(
       primary: () => db.registryDb,
       internal: db.openInternalDatabase,
     }),
-    connections: platform.secrets ? connectionsOver(platform.secrets, project.id) : null,
+    connections: platform.secrets ? new SealedServiceConnections({ values: platform.secrets, projectId: project.id }) : null,
     installations: hasInternal ? portableServiceInstallationsOf(db.openInternalDatabase, project.id) : null,
     fetch: siteFetch,
     runAction: null,

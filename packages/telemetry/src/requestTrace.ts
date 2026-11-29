@@ -152,18 +152,6 @@ export class TelemetryHandle implements ITelemetry {
 }
 
 /**
- * Build an ITelemetry handle over any event emitter callback with bound default context.
- * @deprecated Use new TelemetryHandle(...) instead.
- */
-export function createTelemetryHandle(
-  emit: (event: ITelemetryEvent) => void,
-  context: ITelemetryContext = {},
-  flushFn?: () => Promise<void>,
-): ITelemetry {
-  return new TelemetryHandle(emit, context, flushFn);
-}
-
-/**
  * Per-request server envelope: accumulates steps (request.start -> passed -> route -> ssr -> end)
  * in memory with zero per-step I/O and flushes once at request completion.
  */

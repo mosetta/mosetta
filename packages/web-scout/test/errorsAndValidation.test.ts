@@ -4,7 +4,6 @@ import {
   ScoutError,
   ScreenshotError,
   SiteAddressValidator,
-  siteAddress,
 } from '../src/web-scout';
 
 describe('@mosetta/web-scout errors and SiteAddressValidator', () => {
@@ -69,7 +68,7 @@ describe('@mosetta/web-scout errors and SiteAddressValidator', () => {
     expect(SiteAddressValidator.parse('  acme.example/docs  ').toString()).toBe('https://acme.example/docs');
     expect(SiteAddressValidator.parse('http://example.com/a').toString()).toBe('http://example.com/a');
     expect(SiteAddressValidator.parse('https://172.32.0.1/ok').toString()).toBe('https://172.32.0.1/ok');
-    expect(siteAddress('andy-web.dev').toString()).toBe('https://andy-web.dev/');
+    expect(SiteAddressValidator.parse('andy-web.dev').toString()).toBe('https://andy-web.dev/');
 
     const invalidInputs = ['', '   ', 'javascript:alert(1)', 'ftp://example.com', 'file:///etc/passwd', 'http://'];
     for (const input of invalidInputs) {

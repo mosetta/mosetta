@@ -17,8 +17,3 @@ export class SiteIconPort implements ISiteIconPort {
     return this.platform.siteIcon({ ...ask, projectId });
   }
 }
-
-/** @deprecated Use `new SiteIconPort(platform)` instead. */
-export function siteIconOver(platform: ISiteIconPlatform): ISiteIconPort {
-  return new SiteIconPort(platform);
-}

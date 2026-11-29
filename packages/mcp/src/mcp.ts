@@ -6,10 +6,6 @@ export {
   McpProtocolServer,
   McpToolPictures,
   PICTURES,
-  base64Of,
-  callTool,
-  picturesOf,
-  serveMcp,
 } from './protocol/mcp';
 export type {
   IMcpRpcAnswer,
@@ -31,11 +27,6 @@ export {
   McpPageToolset,
   McpScoutToolset,
   McpSiteCaller,
-  contentTools,
-  editorContentModuleOf,
-  latestEditorContent,
-  meantArgs,
-  siteCaller,
 } from './tools/mcpTools';
 export type {
   ICatalogEntry,
@@ -55,11 +46,6 @@ export {
   McpCodeToolset,
   McpPaletteClient,
   McpTextEditor,
-  applyTextEdits,
-  codeTools,
-  numbered,
-  packageFiles,
-  searchFiles,
 } from './tools/mcpCode';
 export type {
   ICodeReach,
@@ -72,12 +58,9 @@ export type {
 export {
   MEMORY_INSTRUCTIONS,
   McpMemoryToolset,
-  memoryModuleOf,
-  memoryTools,
 } from './tools/mcpMemory';
 export {
   EDIT_NOTES_DESCRIPTION,
   EDIT_NOTES_SCHEMA,
   McpNotesToolset,
-  editedNotes,
 } from './tools/notesTools';

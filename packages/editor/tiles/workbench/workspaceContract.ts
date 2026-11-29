@@ -1,6 +1,6 @@
 // Public Workspace contract, state interfaces, and DI token consumed across workbench tiles.
 import { SingleDiToken } from '@mosetta/di';
-import type { ContentKind } from '@mosetta/content';
+import type { TContentKind } from '@mosetta/content';
 import type { IEditorAddress, IOpenDoc, IToolAddress } from './workbenchAddress';
 
 export interface IWorkspaceTab {
@@ -16,7 +16,7 @@ export interface IWorkspaceState {
   readonly front: string | null;
   readonly treeShown: boolean;
   readonly treeWidth: number;
-  readonly picker: ContentKind | null;
+  readonly picker: TContentKind | null;
 }
 
 export abstract class Workspace {
@@ -26,7 +26,7 @@ export abstract class Workspace {
 
   abstract readonly subscribe: (listener: () => void) => () => void;
 
-  abstract go(view: 'home' | ContentKind): void;
+  abstract go(view: 'home' | TContentKind): void;
 
   abstract open(doc: IOpenDoc): void;
 
@@ -38,7 +38,7 @@ export abstract class Workspace {
 
   abstract setTreeWidth(width: number): void;
 
-  abstract togglePicker(kind: ContentKind): void;
+  abstract togglePicker(kind: TContentKind): void;
 
   abstract closePicker(): void;
 

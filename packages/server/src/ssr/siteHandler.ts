@@ -3,7 +3,7 @@ import { isEndpointDoc } from '@mosetta/content/endpoints';
 import { languageOfPath } from '@mosetta/content/i18n';
 import type { ILanguages } from '@mosetta/content/i18n';
 import type { ISiteManifestRoute } from '@mosetta/content/manifest';
-import { expandUnits, prefabLoader, withoutDistributions } from '@mosetta/content/units';
+import { UnitExpander, UnitLoaders, withoutDistributions } from '@mosetta/content/units';
 import type { IBlueprintNodeDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
 import { CONTENT_GENERATION_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import { ConnectorHandle, parseStoreConnectors } from '@mosetta/stores';
@@ -195,9 +195,9 @@ export class SiteRequestHandler {
       const stored = await repo.doc(target.name, target.rev);
       if (!stored || isEndpointDoc(stored)) return null;
       const namespace = await repo.namespace();
-      this.sitePrefabs ??= prefabLoader((ns) => ctx.descriptor.baseOfNamespace(ns) ?? ctx.base);
+      this.sitePrefabs ??= UnitLoaders.fromDistribution((ns) => ctx.descriptor.baseOfNamespace(ns) ?? ctx.base);
       const library = this.sitePrefabs;
-      const expanded = await expandUnits(stored as unknown as IBlueprintNodeDoc, (unit) => (unit.namespace === namespace ? repo.prefab(unit.name) : library(unit)));
+      const expanded = await UnitExpander.expand(stored as unknown as IBlueprintNodeDoc, (unit) => (unit.namespace === namespace ? repo.prefab(unit.name) : library(unit)));
       return await enrichArticleLists(withoutDistributions(expanded.doc, disabled), repo) as unknown as IBlueprint;
     })();
     if (target.vouched) {

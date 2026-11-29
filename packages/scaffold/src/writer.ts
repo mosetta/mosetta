@@ -135,14 +135,3 @@ export class ScaffoldWriter {
     };
   }
 }
-
-const defaultWriter = new ScaffoldWriter();
-
-/** @deprecated Use `new ScaffoldWriter().write(...)` instead. */
-export function writeScaffoldFiles(
-  rootDir: string,
-  files: ReadonlyMap<string, string>,
-  options?: IWriteScaffoldOptions,
-): IWriteScaffoldResult {
-  return defaultWriter.write(rootDir, files, options);
-}

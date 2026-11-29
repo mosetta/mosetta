@@ -11,18 +11,9 @@
  */
 export type TStoreKind = 'content' | 'public-code' | 'private-code' | 'media';
 
-/** @deprecated Use TStoreKind instead. */
-export type { TStoreKind as StoreKind };
-
 export type TStoreOp = 'get' | 'conditionalGet' | 'list' | 'put' | 'delete';
 
-/** @deprecated Use TStoreOp instead. */
-export type { TStoreOp as StoreOp };
-
 export type TStoreIntent = 'read' | 'read-write';
-
-/** @deprecated Use TStoreIntent instead. */
-export type { TStoreIntent as StoreIntent };
 
 /** plain fetch against a base URL: get + conditionalGet, no listing, no writes */
 export interface IWebConnector {

@@ -1,7 +1,7 @@
 // Mutation server actions for pages and prefabs, forwarded through the host mutation port.
 import {
   CONTENT_MUTATIONS_TOKEN,
-  ContentSchemas,
+  TContentSchemas,
   IPageDoc,
   isEndpointDoc,
   mutationValue,
@@ -50,7 +50,7 @@ export class CreatePageAction extends ContentMutationAction<
     super();
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TPageInput & { scopeId: string }> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TPageInput & { scopeId: string }> {
     return builder.object({
       name: schemas.entityName,
       page: schemas.pageDoc,
@@ -84,7 +84,7 @@ export class SavePageDraftAction extends ContentMutationAction<TSaveInput, { war
     super();
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TSaveInput> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TSaveInput> {
     return builder.object({
       target: mutationTargetSchema(builder),
       name: schemas.entityName,
@@ -110,7 +110,7 @@ export class CreatePageDraftAction extends ContentMutationAction<TCreateDraftInp
     super();
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TCreateDraftInput> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TCreateDraftInput> {
     return builder.object({
       target: mutationTargetSchema(builder),
       name: schemas.entityName,
@@ -131,7 +131,7 @@ export class ForkPageDraftAction extends ContentMutationAction<TPageInput & { ta
     super();
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TPageInput & { target: IContentMutationTarget }> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TPageInput & { target: IContentMutationTarget }> {
     return builder.object({
       target: mutationTargetSchema(builder),
       name: schemas.entityName,
@@ -152,7 +152,7 @@ export class PublishPageAction extends ContentMutationAction<TPublishInput, { li
     super();
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TPublishInput> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TPublishInput> {
     return builder.object({
       target: mutationTargetSchema(builder),
       name: schemas.entityName,
@@ -174,7 +174,7 @@ export class DiscardPageDraftAction extends ContentMutationAction<TDraftInput & 
     super();
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TDraftInput & { target: IContentMutationTarget }> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TDraftInput & { target: IContentMutationTarget }> {
     return builder.object({
       target: mutationTargetSchema(builder),
       name: schemas.entityName,
@@ -195,7 +195,7 @@ export class DeletePageAction extends ContentMutationAction<TNameInput & { targe
     super();
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TNameInput & { target: IContentMutationTarget }> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TNameInput & { target: IContentMutationTarget }> {
     return builder.object({
       target: mutationTargetSchema(builder),
       name: schemas.entityName,
@@ -218,7 +218,7 @@ export class MovePageAction extends ContentMutationAction<
     super();
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TNameInput & { target: IContentMutationTarget; scopeId: string; newName?: string }> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TNameInput & { target: IContentMutationTarget; scopeId: string; newName?: string }> {
     return builder.object({
       target: mutationTargetSchema(builder),
       name: schemas.entityName,

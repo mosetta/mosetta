@@ -18,8 +18,6 @@ export type TEndpointKind = 'handler' | 'action';
 export type TEndpointSpec
   = | { readonly kind: 'handler'; readonly handler: string }
     | { readonly kind: 'action'; readonly action: string };
-/** @deprecated Use TEndpointSpec instead. */
-export type { TEndpointSpec as IEndpointSpec };
 
 /** an address as the runner serves it — what the roots file keeps of it */
 export interface IEndpointEntry {

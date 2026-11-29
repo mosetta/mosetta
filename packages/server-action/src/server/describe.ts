@@ -115,12 +115,3 @@ export class ServiceDescriber {
     return { actions, handlers, ...(permissions.length ? { permissions } : {}) };
   }
 }
-
-/**
- * What a module offers: every action and handler it holds, in its author's words.
- *
- * @deprecated Use ServiceDescriber.describe(...) instead.
- */
-export function describeServices(services: readonly unknown[]): IModuleDescription {
-  return ServiceDescriber.describe(services);
-}

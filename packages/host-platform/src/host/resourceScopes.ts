@@ -3,7 +3,7 @@ import { ProjectAllowances } from '@mosetta/server-action/access';
 import { StoreConnectors } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import { metaPath } from '@mosetta/content/paths';
-import type { ContentKind } from '@mosetta/content';
+import type { TContentKind } from '@mosetta/content';
 
 export interface ISavedResourceScope {
   readonly scopeId: string;
@@ -12,7 +12,7 @@ export interface ISavedResourceScope {
 
 /** Bound by the host to one project's content store, independently of request parameters. */
 export interface IResourceScopes {
-  read(kind: ContentKind, name: string): Promise<ISavedResourceScope | null>;
+  read(kind: TContentKind, name: string): Promise<ISavedResourceScope | null>;
 }
 
 export class ResourceScopeError extends AppError {
@@ -28,7 +28,7 @@ export class StoredResourceScopes implements IResourceScopes {
     this.stores = new StoreConnectors(providers, fetchImpl);
   }
 
-  async read(kind: ContentKind, name: string): Promise<ISavedResourceScope | null> {
+  async read(kind: TContentKind, name: string): Promise<ISavedResourceScope | null> {
     const store = this.stores.pick('content', 'get');
     if (!store) throw new ResourceScopeError(501);
     const response = await store.get(metaPath(kind, name));

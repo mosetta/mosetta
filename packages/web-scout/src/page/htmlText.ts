@@ -90,13 +90,3 @@ export class HtmlText {
     }
   }
 }
-
-/** @deprecated Use `HtmlText.decodeEntities` instead. */
-export function decodeEntities(text: string): string {
-  return HtmlText.decodeEntities(text);
-}
-
-/** @deprecated Use `HtmlText.resolveAbsoluteUrl` instead. */
-export function absoluteUrl(href: string, base: string): string | null {
-  return HtmlText.resolveAbsoluteUrl(href, base);
-}

@@ -10,9 +10,6 @@ import type {
   IRepositoryFileOptions,
   IRepositoryTree,
   IUserTokenOptions,
-  TInstallationTokenArgs,
-  TRepositoryFileArgs,
-  TUserTokenArgs,
 } from './githubTypes';
 import { GithubUrlParser } from './githubUrls';
 
@@ -245,45 +242,4 @@ export class GithubClient {
       await delayMs(this.retryDelayMs * (2 ** attempt));
     }
   }
-}
-
-/** @deprecated Use `new GithubClient({ fetchImpl }).createInstallationToken({ app, installationId, repository })` instead. */
-export function installationToken(...args: TInstallationTokenArgs): Promise<string> {
-  const [app, installationId, fetchImpl = fetch, repository] = args;
-  return new GithubClient({ fetchImpl }).createInstallationToken({ app, installationId, repository });
-}
-
-/** @deprecated Use `new GithubClient({ fetchImpl }).exchangeUserToken({ clientId, clientSecret, code })` instead. */
-export function userToken(...args: TUserTokenArgs): Promise<string> {
-  const [clientId, clientSecret, code, fetchImpl = fetch] = args;
-  return new GithubClient({ fetchImpl }).exchangeUserToken({ clientId, clientSecret, code });
-}
-
-/** @deprecated Use `new GithubClient({ fetchImpl }).listUserInstallations(token)` instead. */
-export function userInstallations(token: string, fetchImpl: typeof fetch = fetch): Promise<IGithubInstallation[]> {
-  return new GithubClient({ fetchImpl }).listUserInstallations(token);
-}
-
-/** @deprecated Use `new GithubClient({ fetchImpl }).listInstallationRepositories(app, installationId)` instead. */
-export function installationRepositories(
-  app: IGithubApp,
-  installationId: number,
-  fetchImpl: typeof fetch = fetch,
-): Promise<IRepository[]> {
-  return new GithubClient({ fetchImpl }).listInstallationRepositories(app, installationId);
-}
-
-/** @deprecated Use `new GithubClient({ fetchImpl }).getRepositoryTree(token, fullName)` instead. */
-export function repositoryTree(
-  token: string,
-  fullName: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<IRepositoryTree> {
-  return new GithubClient({ fetchImpl }).getRepositoryTree(token, fullName);
-}
-
-/** @deprecated Use `new GithubClient({ fetchImpl }).getRepositoryFile({ token, fullName, path })` instead. */
-export function repositoryFile(...args: TRepositoryFileArgs): Promise<string> {
-  const [token, fullName, path, fetchImpl = fetch] = args;
-  return new GithubClient({ fetchImpl }).getRepositoryFile({ token, fullName, path });
 }

@@ -1,5 +1,5 @@
 // SSE block parsing and tool-argument/result metadata extraction for AssistantChatModel.
-import type { ContentKind } from '@mosetta/content';
+import type { TContentKind } from '@mosetta/content';
 import type { IStepOption, IStepShown, TChatEvent } from './assistantChat';
 import type { TToolItem } from './assistantChatLabels';
 
@@ -45,7 +45,7 @@ export class AssistantChatCodec {
   static shownOfCall(name: string, args: unknown): IStepShown {
     const a = isObject(args) ? args : {};
     if (DOC_STEPS.has(name) && typeof a.name === 'string') {
-      const kind: ContentKind = name !== 'create_page' && a.kind === 'prefabs' ? 'prefabs' : 'pages';
+      const kind: TContentKind = name !== 'create_page' && a.kind === 'prefabs' ? 'prefabs' : 'pages';
       return { doc: { kind, name: a.name, ...(typeof a.draftId === 'string' ? { draftId: a.draftId } : {}) } };
     }
     if (name === 'show_options') return parseOptionsArg(a);

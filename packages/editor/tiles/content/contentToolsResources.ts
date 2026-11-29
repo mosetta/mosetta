@@ -1,13 +1,13 @@
 // Resource lifecycle MCP tools: create pages and prefabs, move, and delete managed resources.
 import {
   CONTENT_MUTATIONS_TOKEN,
-  ContentSchemas,
+  TContentSchemas,
   IBlueprintNodeDoc,
   IPageDoc,
   mutationValue,
 } from '@mosetta/content';
 import type { IContentMutationPort, IContentMutationTarget } from '@mosetta/content';
-import { fieldsOf, newBlocks, PageEditError } from '@mosetta/content/pageEdits';
+import { PageEditEngine, PageEditError } from '@mosetta/content/pageEdits';
 import { PREFAB_CANVAS_PATTERN } from '@mosetta/content/units';
 import { DiInject, DiServerAction, ICreateSchema } from '@mosetta/server-action/server';
 import type { ZodType } from 'zod';
@@ -37,7 +37,7 @@ class ToolCreatePage extends ContentMutationAction<TCreatePageArgs, TToolArgs> {
     super();
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TCreatePageArgs> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TCreatePageArgs> {
     return builder.object({
       scopeId: builder.string().min(1).max(200),
       name: schemas.entityName,
@@ -80,7 +80,7 @@ class ToolCreatePrefab extends ContentMutationAction<TPrefabArgs, TToolArgs> {
     super();
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TPrefabArgs> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TPrefabArgs> {
     return builder.object({
       scopeId: builder.string().min(1).max(200),
       name: schemas.entityName,
@@ -91,10 +91,10 @@ class ToolCreatePrefab extends ContentMutationAction<TPrefabArgs, TToolArgs> {
 
   protected async run({ scopeId, name, children, fields }: TPrefabArgs): Promise<TToolArgs> {
     const holder: IPageDoc = { id: name, reference: await ContentToolsSupport.pageRootOf(this.catalog), pattern: PREFAB_CANVAS_PATTERN, children: [] };
-    const tree: IPageDoc = { ...holder, children: newBlocks(children, holder, 'children') };
+    const tree: IPageDoc = { ...holder, children: PageEditEngine.newBlocks(children, holder, 'children') };
     const nested = name === PAGE_PRESET ? null : ContentToolsSupport.firstPrefabIn(tree);
     if (nested) throw new PageEditError('A prefab cannot contain another prefab');
-    const open = fields === undefined ? [] : fieldsOf(fields, tree, 'fields');
+    const open = fields === undefined ? [] : PageEditEngine.fieldsOf(fields, tree, 'fields');
     const prefab: IPageDoc = open.length ? { ...tree, fields: open } : tree;
     return {
       name,
@@ -112,7 +112,7 @@ class ToolDeleteResource extends ContentMutationAction<TTargetTool, TToolArgs> {
     super();
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TTargetTool> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TTargetTool> {
     return builder.object({ name: schemas.entityName, target: mutationTargetSchema(builder), kind: schemas.contentKind.optional() });
   }
 
@@ -128,7 +128,7 @@ class ToolMoveResource extends ContentMutationAction<TMoveTool, TToolArgs> {
     super();
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], schemas: ContentSchemas): ZodType<TMoveTool> {
+  protected inputSchema(builder: ICreateSchema['builder'], schemas: TContentSchemas): ZodType<TMoveTool> {
     return builder.object({
       name: schemas.entityName,
       target: mutationTargetSchema(builder),

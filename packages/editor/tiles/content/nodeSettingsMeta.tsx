@@ -9,7 +9,7 @@ import { useServerAction, useServerActionCall } from '@mosetta/react/server-acti
 import { EditorRequestError } from '../../src/errors';
 import { INSPECTOR_TAB_ATTRIBUTE } from '../canvas/settingsTabs';
 import type { TSettingsTab } from '../canvas/settingsTabs';
-import { announceProjectIcon } from '../workbench/projectInfo';
+import { ProjectInfoStore } from '../workbench/projectInfo';
 import { projectConfigToken, setSiteIconToken } from './contentCommon';
 
 type TMetaFieldKey = 'title' | 'description' | 'image' | 'icon' | 'date' | 'category';
@@ -40,7 +40,7 @@ function PageIconHint({ icon }: { icon: string | null }): ReactElement {
       // the picture is copied into the site's own keeping: the page's field may be emptied after
       const answer = await set({ url: icon });
       if (!answer.ok) throw new EditorRequestError(answer.message, 400);
-      announceProjectIcon(answer.icon);
+      ProjectInfoStore.announceIcon(answer.icon);
       setSaid('Every page wears it now — the project\'s icon. Empty this field to follow the project\'s from now on.');
     } catch (caught) {
       setSaid(Errors.toError(caught).message);

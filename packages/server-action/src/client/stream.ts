@@ -74,14 +74,3 @@ export class ServerActionStreamClient {
     return ServerActionStreamReader.read(response.body, onEvent, signal);
   }
 }
-
-/**
- * Calls a streaming action and reads it to its end.
- *
- * @deprecated Use ServerActionStreamClient.stream(...) instead.
- */
-export async function streamServerAction<TEvent>(
-  options: IStreamServerActionOptions<TEvent>,
-): Promise<IServerActionStreamEnd> {
-  return ServerActionStreamClient.stream(options);
-}

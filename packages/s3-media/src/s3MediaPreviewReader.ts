@@ -109,13 +109,3 @@ export class S3MediaPreviewReader {
     return this.#readDocument(previewDocPath(target));
   }
 }
-
-/** @deprecated Use `new S3MediaPreviewReader({ client, bucket, privatePrefix })` instead. */
-export function s3MediaPreviewReader(
-  client: S3Client,
-  bucket: string,
-  privatePrefix: string,
-): (target: IPreviewTarget, ownership: IResourceOwnership) => Promise<unknown> {
-  const reader = new S3MediaPreviewReader({ client, bucket, privatePrefix });
-  return (target: IPreviewTarget, ownership: IResourceOwnership): Promise<unknown> => reader.read(target, ownership);
-}

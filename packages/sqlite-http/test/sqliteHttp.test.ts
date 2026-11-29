@@ -14,10 +14,6 @@ import {
   SqlMigrationRunner,
   SqlScriptSplitter,
   SqliteValidationError,
-  applySqlMigrations,
-  decodeHranaValue,
-  encodeHranaValue,
-  splitSqlStatements,
 } from '../src/index';
 import type {
   IHranaBatchResult,
@@ -46,9 +42,9 @@ import {
   IdentitySecrets,
 } from '../../identity/src/identity';
 import {
+  BrowserSessionLocator,
   IdentityReplies,
   SqlBrowserSessionStore,
-  browserSession,
   createIdentityRuntime,
 } from '../../auth-service/src/auth-service';
 import type { IIdentityRuntime } from '../../auth-service/src/auth-service';
@@ -313,7 +309,7 @@ describe('@mosetta/sqlite-http', () => {
     vi.restoreAllMocks();
   });
 
-  describe('SqlScriptSplitter / splitSqlStatements', () => {
+  describe('SqlScriptSplitter', () => {
     it('splits DDL scripts cleanly without breaking inside trigger BEGIN...END, CASE...END, quotes, or comments', () => {
       const script = `
         -- Leading comment with ; and BEGIN; END;
@@ -335,7 +331,6 @@ describe('@mosetta/sqlite-http', () => {
       `;
 
       const statements = SqlScriptSplitter.split(script);
-      expect(statements).toEqual(splitSqlStatements(script));
       expect(statements).toHaveLength(3);
       expect(statements[0]).toContain('CREATE TABLE items');
       expect(statements[1]).toContain('CREATE TRIGGER items_audit');
@@ -348,25 +343,25 @@ describe('@mosetta/sqlite-http', () => {
 
   describe('Hrana HTTP v2 client (HranaSqlDatabase, HranaDatabaseRpc, HranaNamespacePool)', () => {
     it('encodes and decodes all Hrana v2 value types accurately', () => {
-      expect(encodeHranaValue(null)).toEqual({ type: 'null' });
-      expect(encodeHranaValue(undefined)).toEqual({ type: 'null' });
-      expect(encodeHranaValue(true)).toEqual({ type: 'integer', value: '1' });
-      expect(encodeHranaValue(false)).toEqual({ type: 'integer', value: '0' });
-      expect(encodeHranaValue(42)).toEqual({ type: 'integer', value: '42' });
-      expect(encodeHranaValue(9007199254740991)).toEqual({ type: 'integer', value: '9007199254740991' });
-      expect(encodeHranaValue(123456789012345n)).toEqual({ type: 'integer', value: '123456789012345' });
-      expect(encodeHranaValue(3.14)).toEqual({ type: 'float', value: 3.14 });
-      expect(encodeHranaValue('hello')).toEqual({ type: 'text', value: 'hello' });
+      expect(HranaValueCodec.encode(null)).toEqual({ type: 'null' });
+      expect(HranaValueCodec.encode(undefined)).toEqual({ type: 'null' });
+      expect(HranaValueCodec.encode(true)).toEqual({ type: 'integer', value: '1' });
+      expect(HranaValueCodec.encode(false)).toEqual({ type: 'integer', value: '0' });
+      expect(HranaValueCodec.encode(42)).toEqual({ type: 'integer', value: '42' });
+      expect(HranaValueCodec.encode(9007199254740991)).toEqual({ type: 'integer', value: '9007199254740991' });
+      expect(HranaValueCodec.encode(123456789012345n)).toEqual({ type: 'integer', value: '123456789012345' });
+      expect(HranaValueCodec.encode(3.14)).toEqual({ type: 'float', value: 3.14 });
+      expect(HranaValueCodec.encode('hello')).toEqual({ type: 'text', value: 'hello' });
 
       const sampleBytes = new Uint8Array([0, 1, 2, 254, 255]);
-      const encodedBlob = encodeHranaValue(sampleBytes);
+      const encodedBlob = HranaValueCodec.encode(sampleBytes);
       expect(encodedBlob).toEqual({ type: 'blob', base64: 'AAEC/v8=' });
-      expect(decodeHranaValue(encodedBlob)).toEqual(sampleBytes);
-      expect(decodeHranaValue({ type: 'null' })).toBeNull();
-      expect(decodeHranaValue({ type: 'integer', value: '-99' })).toBe(-99);
-      expect(decodeHranaValue({ type: 'float', value: 2.5 })).toBe(2.5);
-      expect(decodeHranaValue({ type: 'text', value: 'world' })).toBe('world');
-      expect(() => encodeHranaValue(Number.NaN)).toThrow(SqliteValidationError);
+      expect(HranaValueCodec.decode(encodedBlob)).toEqual(sampleBytes);
+      expect(HranaValueCodec.decode({ type: 'null' })).toBeNull();
+      expect(HranaValueCodec.decode({ type: 'integer', value: '-99' })).toBe(-99);
+      expect(HranaValueCodec.decode({ type: 'float', value: 2.5 })).toBe(2.5);
+      expect(HranaValueCodec.decode({ type: 'text', value: 'world' })).toBe('world');
+      expect(() => HranaValueCodec.encode(Number.NaN)).toThrow(SqliteValidationError);
     });
 
     it('executes queries, round-trips all value types, enforces foreign keys, and rolls back failed batches atomically', async () => {
@@ -628,7 +623,7 @@ describe('@mosetta/sqlite-http', () => {
 
       const applied = await SqlMigrationRunner.apply(db, REGISTRY_MIGRATIONS);
       expect(applied.length).toBe(REGISTRY_MIGRATIONS.length);
-      expect(await applySqlMigrations(db, REGISTRY_MIGRATIONS)).toEqual([]);
+      expect(await SqlMigrationRunner.apply(db, REGISTRY_MIGRATIONS)).toEqual([]);
 
       const fkIssues = await db.prepare('PRAGMA foreign_key_check').all();
       expect(fkIssues.results).toEqual([]);
@@ -646,16 +641,16 @@ describe('@mosetta/sqlite-http', () => {
   });
 
   describe('Node.js node:sqlite adapters (NodeSqliteDatabase, NodeSqliteDatabaseRpc, NodeSqliteProjectPool)', () => {
-    it('applies all 44 REGISTRY_MIGRATIONS via applySqlMigrations, passes PRAGMA foreign_key_check, and runs SqlBrowserSessionStore CAS', async () => {
+    it('applies all 44 REGISTRY_MIGRATIONS via SqlMigrationRunner.apply, passes PRAGMA foreign_key_check, and runs SqlBrowserSessionStore CAS', async () => {
       const nodeDb = new NodeSqliteDatabase(':memory:');
       openNodeDbs.push(nodeDb);
       const db: ISqlDatabase = nodeDb;
 
-      const applied = await applySqlMigrations(db, REGISTRY_MIGRATIONS);
+      const applied = await SqlMigrationRunner.apply(db, REGISTRY_MIGRATIONS);
       expect(applied.length).toBe(REGISTRY_MIGRATIONS.length);
       expect(applied.length).toBeGreaterThanOrEqual(44);
       // Re-running is a clean idempotent no-op
-      expect(await applySqlMigrations(db, REGISTRY_MIGRATIONS)).toEqual([]);
+      expect(await SqlMigrationRunner.apply(db, REGISTRY_MIGRATIONS)).toEqual([]);
 
       // Foreign key integrity check on migrated schema
       const fkIssues = await db.prepare('PRAGMA foreign_key_check').all();
@@ -731,7 +726,7 @@ describe('@mosetta/sqlite-http', () => {
         label: 'Node SQLite Browser',
       });
       const cookie = 'c'.repeat(43);
-      const slot = await browserSession(sessions, siteOrigin, cookie);
+      const slot = await BrowserSessionLocator.open(sessions, siteOrigin, cookie);
       const prepared = IdentityReplies.value(
         await slot.prepare({ origin: siteOrigin, projectId: created.project.id, returnTo: '/home' }),
       );

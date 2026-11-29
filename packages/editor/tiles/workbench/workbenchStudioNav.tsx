@@ -2,17 +2,17 @@
 import type { ReactElement } from 'react';
 import { Link } from '@mosetta/react';
 import { Mosaic } from '@mosetta/ui';
-import type { ContentKind } from '@mosetta/content';
+import type { TContentKind } from '@mosetta/content';
 import type { IRolePalettesState } from './paletteRoles';
 import type { IProjectInfo } from './projectInfo';
-import { scopeHref, useSelectedScope } from './selectedScope';
+import { useSelectedScope } from './selectedScope';
 import { WorkbenchAddress } from './workbenchAddress';
 import { ApiIcon, BackIcon, DistributionsIcon, PagesIcon, PrefabsIcon, WorkbenchFlags } from './workbenchIcons';
 
 export function StudioNav({ base, project }: { base: string; project: IProjectInfo }): ReactElement {
   const name = WorkbenchFlags.projectNameOf(project.host);
   const selectedScope = useSelectedScope();
-  const pathTo = (target: 'home' | 'distributions' | 'api' | ContentKind): string => scopeHref(WorkbenchAddress.pathOfView(
+  const pathTo = (target: 'home' | 'distributions' | 'api' | TContentKind): string => WorkbenchAddress.scopeHref(WorkbenchAddress.pathOfView(
     base,
     target === 'pages' || target === 'prefabs' ? { view: 'list', kind: target } : { view: target },
   ).pathname, selectedScope);
@@ -87,7 +87,7 @@ export function StudioFallback({ base, project, palettesState, selectedScope }: 
                       data-test-id="studio-retry"
                       onClick={palettesState.retry}>Try again</button>
               <Link className="workbench__button workbench__button--ghost"
-                    href={scopeHref(WorkbenchAddress.pathOfView(base, { view: 'home' }).pathname, selectedScope)}>Back to Home</Link>
+                    href={WorkbenchAddress.scopeHref(WorkbenchAddress.pathOfView(base, { view: 'home' }).pathname, selectedScope)}>Back to Home</Link>
             </div>
           </>
         )}

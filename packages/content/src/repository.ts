@@ -21,8 +21,6 @@ import { draftTitleOf, revisionTitleOf } from './names';
 import { ContentPublishSync } from './repositorySync';
 
 export type TContentErrorCode = 'NOT_FOUND' | 'ALREADY_EXISTS' | 'NO_REVISION' | 'NO_DRAFT' | 'CONFLICT' | 'MEDIA' | 'LOCKED' | 'TOO_LARGE';
-/** @deprecated Use TContentErrorCode instead. */
-export type { TContentErrorCode as ContentErrorCode };
 
 const CONTENT_ERROR_STATUS: Readonly<Record<TContentErrorCode, number>> = {
   NOT_FOUND: 404,

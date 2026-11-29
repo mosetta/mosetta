@@ -1,5 +1,5 @@
 import { DEGRADED_HEADER } from '@mosetta/router/core';
-import { BLOCK_HEADER, encodeBlock, SERVICE_CALL_HEADER } from '@mosetta/server-action/core';
+import { BLOCK_HEADER, HostContextCodec, SERVICE_CALL_HEADER } from '@mosetta/server-action/core';
 import type { IBlock } from '@mosetta/server-action/core';
 import { siteIconTagOf } from '@mosetta/content/siteIcon';
 import type { ISiteIconPointer } from '@mosetta/content/siteIcon';
@@ -124,7 +124,7 @@ export async function serveFavicon(
 /** Hands a service's calling block back to the host for cross-site forwarding. */
 export function serviceHandOver(block: IBlock | null): Response {
   const headers = new Headers({ [SERVICE_CALL_HEADER]: '1', 'cache-control': 'no-store' });
-  const word = block ? encodeBlock(block) : null;
+  const word = block ? HostContextCodec.encodeBlock(block) : null;
   if (word && word.length <= BLOCK_WORD_MAX) headers.set(BLOCK_HEADER, word);
   else if (word) console.warn(`[mosetta factory gate] the calling block's settings are too large to hand over (${word.length} bytes) — the service is told of no block`);
   return new Response(null, { status: 204, headers });

@@ -99,19 +99,3 @@ SELECT ?,p.id,?,?,?,c.source_key,c.source_generation,?,t.now_ms ${guard.select.s
     return this.commitEnsure(check, input);
   }
 }
-
-/** @deprecated Use SqlProjectPaletteEnsurer.ensure(...) instead. */
-export function ensureProjectPalette(
-  ...args: [
-    db: ISqlDatabase,
-    read: TReadProjectIo,
-    projectId: string,
-    brand: string,
-    credentialKey: string,
-    now?: () => number,
-    paletteId?: string,
-  ]
-): Promise<IEnsuredProjectPalette> {
-  const [db, read, projectId, brand, credentialKey, now = Date.now, paletteId] = args;
-  return new SqlProjectPaletteEnsurer(db, read, now).ensure({ projectId, brand, credentialKey, paletteId });
-}

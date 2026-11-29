@@ -10,7 +10,7 @@
 // (`createManual`) is a plain subscribe/snapshot pair, and cache invalidation rides along exactly
 // as it does for a panel's own mutation.
 import { DiContainer, SingleDiToken } from '@mosetta/di';
-import { ContentKind, EditingSession, IPageDoc } from '@mosetta/content';
+import { TContentKind, EditingSession, IPageDoc } from '@mosetta/content';
 import type { IContentMutationTarget } from '@mosetta/content';
 import { fullServerTileId } from '@mosetta/server-action/core';
 import {
@@ -25,7 +25,7 @@ import type { TContentActionResult } from './contentCommon';
 /** how long the session has to stay still before the draft is worth writing */
 const LULL_MS = 1000;
 
-type TSaveInput = { name: string; target: IContentMutationTarget; draftId: string; page: IPageDoc; kind?: ContentKind };
+type TSaveInput = { name: string; target: IContentMutationTarget; draftId: string; page: IPageDoc; kind?: TContentKind };
 type TSaveOutput = TContentActionResult<{ warnings: string[] }>;
 
 export class EditingAutosave {

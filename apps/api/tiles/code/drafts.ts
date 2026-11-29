@@ -3,7 +3,6 @@
 // CAS-updated `drafts/pool.json`, and a sanitized public mirror for the workbench.
 import { ApiDraftError, DraftPolicy, DraftRefused, POOL_CHANNELS_MAX } from './draftPolicy';
 import type {
-  IAddDraftOptions,
   IAddDraftResult,
   IDraftAuthorRecord,
   IDraftBuild,
@@ -270,28 +269,4 @@ export class DraftPoolManager {
     });
     await drainBody(res);
   }
-}
-
-/** @deprecated Use `DraftPolicy.normalizeChannel(raw)` instead. */
-export function normalizeChannel(raw: unknown): string {
-  return DraftPolicy.normalizeChannel(raw);
-}
-
-/** @deprecated Use `DraftPoolManager.listFrom(store)` instead. */
-export async function draftsOf(store: IDraftStore): Promise<IDraftRecord[]> {
-  return DraftPoolManager.listFrom(store);
-}
-
-/** @deprecated Use `new DraftPoolManager(stores).publish(...)` instead. */
-export async function addDraft(
-  ...args: [
-    stores: IDraftStores,
-    brand: string,
-    build: IDraftBuild,
-    record: IDraftAuthorRecord,
-    options: IAddDraftOptions,
-  ]
-): Promise<IAddDraftResult> {
-  const [stores, brand, build, record, options] = args;
-  return new DraftPoolManager(stores).publish({ brand, build, record, ...options });
 }

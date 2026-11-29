@@ -21,8 +21,3 @@ export class StartAddress {
       .replace(/-+$/, '');
   }
 }
-
-/** @deprecated Use `StartAddress.fromInput(typed)` instead. */
-export function addressFrom(typed: string): string {
-  return StartAddress.fromInput(typed);
-}

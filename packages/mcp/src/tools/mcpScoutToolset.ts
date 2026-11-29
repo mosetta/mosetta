@@ -1,6 +1,6 @@
 import { Errors } from '@mosetta/core';
 import { PREVIEW_SHARE_PATH } from '@mosetta/host-platform/internal';
-import { photograph, readablePage, ScreenshotError } from '@mosetta/web-scout';
+import { HtmlContentExtractor, PageScreenshotService, ScreenshotError } from '@mosetta/web-scout';
 import type { IBrowserBinding, IPagePhotographer, IShot } from '@mosetta/web-scout';
 import { McpToolError } from '../errors';
 import { PICTURES } from '../protocol/mcp';
@@ -112,7 +112,7 @@ export class McpScoutToolset {
       throw new McpToolError(`${url} is ${type || 'not a page'}, not a page to read`);
     }
     const html = new TextDecoder().decode(await McpMediaToolset.bytesUpTo(res, WEB_PAGE_MAX, 'the page is larger than 5 MB'));
-    return readablePage(html, res.url || url);
+    return new HtmlContentExtractor().extract(html, res.url || url);
   }
 
   private lookAtPageTool(browser: IPagePhotographer | IBrowserBinding): IMcpTool {
@@ -151,7 +151,7 @@ export class McpScoutToolset {
     const { link, shown } = url ? { link: url, shown: url } : await this.pageAddress(site, args);
     let shots: IShot[];
     try {
-      shots = await photograph(browser, link, device, screen);
+      shots = await new PageScreenshotService(browser).photograph({ url: link, device, screen });
     } catch (caught) {
       if (caught instanceof ScreenshotError) throw new McpToolError(caught.message);
       throw Errors.toError(caught);

@@ -1,7 +1,7 @@
 // Query-parameter persistence coordinator for a dock instance: restores a saved arrangement
 // from the URL on mount (falling back cleanly to the default layout) and debounces layout
 // changes back to the address bar with an unmount stop guard.
-import { parseArrangement, serializeArrangement } from '@mosetta/ui';
+import { DockArrangementCodec as WireDockArrangementCodec } from '@mosetta/ui';
 import type { DockviewApi } from 'dockview-react';
 import type { IDockPanel } from './dockCommon';
 import { DockArrangementCodec } from './dockCodec';
@@ -82,7 +82,7 @@ export class DockQueryPersistence {
     this.timer = setTimeout(() => {
       this.timer = null;
       if (this.suspended || !this.options.query) return;
-      const serialized = serializeArrangement(
+      const serialized = WireDockArrangementCodec.serialize(
         DockArrangementCodec.toArrangement(api.toJSON() as unknown as ISerializedDock),
       );
       // Emptying every panel serializes to null and removes the parameter so the next visit resets.
@@ -92,7 +92,7 @@ export class DockQueryPersistence {
 
   private restoreOrBuildDefault(api: DockviewApi): void {
     const wire = this.options.query
-      ? parseArrangement(this.options.query.get(this.options.storageKey))
+      ? WireDockArrangementCodec.parse(this.options.query.get(this.options.storageKey))
       : null;
     const stored = wire
       ? DockArrangementCodec.toDockviewJson(wire, {

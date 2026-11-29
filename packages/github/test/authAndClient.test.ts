@@ -4,13 +4,6 @@ import {
   GithubAppAuth,
   GithubClient,
   GithubError,
-  appJwt,
-  installationRepositories,
-  installationToken,
-  repositoryFile,
-  repositoryTree,
-  userInstallations,
-  userToken,
 } from '../src/github';
 
 const urlOf = (input: RequestInfo | URL): string => (
@@ -60,9 +53,6 @@ describe('@mosetta/github GithubAppAuth', () => {
       new TextEncoder().encode(`${head}.${body}`),
     );
     expect(verified).toBe(true);
-
-    const legacyJwt = await appJwt({ appId: '42', privateKey: pem }, new Date('2026-11-04T10:00:00Z'));
-    expect(legacyJwt.split('.')).toHaveLength(3);
   });
 
   it('wraps malformed PEM base64 and invalid DER keys in GithubError with parentError', async () => {
@@ -96,7 +86,6 @@ describe('@mosetta/github GithubClient auth, pagination, retries, and repository
     });
 
     expect(await client.exchangeUserToken({ clientId: 'cid', clientSecret: 'csec', code: 'good' })).toBe('ghu_123');
-    expect(await userToken('cid', 'csec', 'good', () => Promise.resolve(Response.json({ access_token: 'ghu_legacy' })))).toBe('ghu_legacy');
 
     await expect(client.exchangeUserToken({ clientId: 'cid', clientSecret: 'csec', code: 'expired' })).rejects.toSatisfy(
       (err: unknown) => AppError.isAppError<GithubError>(err, 'GITHUB_AUTH_ERROR')
@@ -153,7 +142,7 @@ describe('@mosetta/github GithubClient auth, pagination, retries, and repository
 
     const client = new GithubClient({ fetchImpl: fakeFetch });
     expect(await client.createInstallationToken({ app, installationId: 99, repository: 'alice/one' })).toBe('ghs_inst');
-    expect(await installationToken(app, 99, fakeFetch)).toBe('ghs_inst');
+    expect(await client.createInstallationToken({ app, installationId: 99 })).toBe('ghs_inst');
     expect(tokenBodies).toEqual([
       { repositories: ['one'], permissions: { contents: 'read', metadata: 'read' } },
       { permissions: { contents: 'read', metadata: 'read' } },
@@ -163,9 +152,8 @@ describe('@mosetta/github GithubClient auth, pagination, retries, and repository
       { id: 1, account: 'alice' },
       { id: 2, account: '' },
     ]);
-    expect(await userInstallations('ghu_tok', fakeFetch)).toHaveLength(2);
 
-    const repos = await installationRepositories(app, 99, fakeFetch);
+    const repos = await client.listInstallationRepositories(app, 99);
     expect(repos).toEqual([
       { fullName: 'alice/one', installationId: 99, private: false, defaultBranch: 'main', description: 'First' },
       { fullName: 'alice/two', installationId: 99, private: true, defaultBranch: 'dev', description: null },
@@ -251,20 +239,21 @@ describe('@mosetta/github GithubClient auth, pagination, retries, and repository
       return Promise.resolve(new Response('not found', { status: 404 }));
     };
 
-    expect(await repositoryTree('tok', 'acme/site', fakeFetch)).toEqual({ paths: ['src/index.ts'], truncated: false });
-    await expect(repositoryTree('tok', '../bad', fakeFetch)).rejects.toBeInstanceOf(GithubError);
+    const client = new GithubClient({ fetchImpl: fakeFetch });
+    expect(await client.getRepositoryTree('tok', 'acme/site')).toEqual({ paths: ['src/index.ts'], truncated: false });
+    await expect(client.getRepositoryTree('tok', '../bad')).rejects.toBeInstanceOf(GithubError);
 
-    expect(await repositoryFile('tok', 'acme/site', 'src/hello world.ts', fakeFetch)).toBe('export const greeting = "hi";');
-    const huge = await new GithubClient({ fetchImpl: fakeFetch }).getRepositoryFile({
+    expect(await client.getRepositoryFile({ token: 'tok', fullName: 'acme/site', path: 'src/hello world.ts' })).toBe('export const greeting = "hi";');
+    const huge = await client.getRepositoryFile({
       token: 'tok',
       fullName: 'acme/site',
       path: 'huge.txt',
     });
     expect(huge).toContain('… (50 more characters cut)');
 
-    await expect(repositoryFile('tok', 'acme/site', 'missing.ts', fakeFetch)).rejects.toSatisfy(
+    await expect(client.getRepositoryFile({ token: 'tok', fullName: 'acme/site', path: 'missing.ts' })).rejects.toSatisfy(
       (err: unknown) => AppError.isAppError<GithubError>(err, 'GITHUB_API_ERROR') && err.status === 404,
     );
-    await expect(repositoryFile('tok', 'bad-repo', 'a.ts', fakeFetch)).rejects.toBeInstanceOf(GithubError);
+    await expect(client.getRepositoryFile({ token: 'tok', fullName: 'bad-repo', path: 'a.ts' })).rejects.toBeInstanceOf(GithubError);
   });
 });
