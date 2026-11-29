@@ -28,7 +28,7 @@ export interface ITileDescriptor {
   readonly lazyDependencies?: readonly string[];
   // SRI hash of the entity's main artifact: <id>.js, or <id>.css for a css entity
   readonly integrity?: string;
-  // the key of the CODE SOURCE it is read from (ADR-0070); absent — the host's
+  // the key of the CODE SOURCE it is read from; absent — the host's
   readonly provider?: string;
 }
 
@@ -168,7 +168,7 @@ export function mosaicTileSlice(page: unknown, catalog: TTileDescriptors): TTile
 
 /**
  * Where an entity's files are, as a boot link names them: relative to the host's base (the
- * renderer prepends it), or — an entity of another code source (ADR-0070) — at that source's base,
+ * renderer prepends it), or — an entity of another code source — at that source's base,
  * absolute. `sources` — the page's table of the other sources (key → public base).
  */
 const sourcePrefix = (catalog: TTileDescriptors, sources: Readonly<Record<string, string>>, id: string): string => {

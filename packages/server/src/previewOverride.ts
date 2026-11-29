@@ -1,4 +1,4 @@
-// A PREVIEW OVERRIDE (ADR-0076): a look at the site with some of its blocks taken from DRAFT BUILDS
+// A PREVIEW OVERRIDE: a look at the site with some of its blocks taken from DRAFT BUILDS
 // of its tile palettes — `acme.button:12` (the block `button` of the palette `acme` as draft #12
 // built it), `acme:12` (every block of draft #12). A block is overridden by its NAME: a page may
 // name the button at any version, the look shows the draft's. Every side of the block goes along —

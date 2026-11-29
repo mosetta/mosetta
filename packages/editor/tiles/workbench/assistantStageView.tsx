@@ -1,4 +1,4 @@
-// The assistant's STAGE (ADR-0084): the room beside the conversation where its work shows.
+// The assistant's STAGE: the room beside the conversation where its work shows.
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import type { IChatState } from './assistantChat';

@@ -64,7 +64,7 @@ export function editorsOrGranted(
 }
 
 /**
- * The distributions the project disconnected, named for the runner on every request (ADR-0059):
+ * The distributions the project disconnected, named for the runner on every request:
  * the registry's word, set only here — one arriving from outside is dropped.
  */
 export function withDisabledDistributions(request: Request, namespaces: readonly string[]): Request {

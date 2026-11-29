@@ -1,7 +1,7 @@
 // Private catalog: private entities (server/ssr) carry descriptors of
 // the same shape as public ones: id + reference + assets + dependencies + integrity;
 // a per-entity json next to the monolith and the private/modules.json aggregate. The runner learns
-// the isolate composition from it and verifies delivery integrity. There is no router (ADR-0053):
+// the isolate composition from it and verifies delivery integrity. There is no router:
 // no router entity, no well-known alias.
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import crypto from 'node:crypto';

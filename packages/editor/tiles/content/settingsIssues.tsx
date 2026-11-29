@@ -1,5 +1,5 @@
 // WHAT DOES NOT FIT, shown where it is edited. A block that describes its settings (its catalog
-// entry's settings schema, ADR-0066) has them checked as they are written: the form's fields that
+// entry's settings schema) has them checked as they are written: the form's fields that
 // hold a value the block does not take wear a red border, and a plaque above the form names every
 // issue — a click puts the caret in its field. The draft keeps saving as before (the form writes
 // through, nothing is held back); publishing is what refuses settings that do not fit.

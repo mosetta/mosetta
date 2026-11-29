@@ -1,4 +1,4 @@
-// What the RUNNER composes an isolate from (ADR-0053: there is no router — the runner decides
+// What the RUNNER composes an isolate from (there is no router — the runner decides
 // where a request goes and builds these itself), and the words it exchanges with an isolate:
 // the reserved module names, the recomposition and hand-over headers, the env fields a site reads.
 
@@ -73,13 +73,13 @@ export const RECOMPOSE_MANIFEST_ENTRY = 'recompose.json';
 // marker of a REPLAYED request: the phase-2 isolate must use the reported modules and fail
 // clearly if they are missing — a second recompose request is forbidden (hop = 1)
 export const RECOMPOSED_HEADER = 'x-mosetta-recomposed';
-// Recomposition BY REFERENCE (ADR-0052): the site isolate answers the runner with the ids of the
+// Recomposition BY REFERENCE: the site isolate answers the runner with the ids of the
 // catalog's modules it lacks for a page (JSON `{ ids }`), not with code — the runner takes them
 // from the public code store, composes the site anew with them and replays (hop = 1); it keeps
 // what was learned for the site until the code changes.
 export const RECOMPOSE_REFS_HEADER = 'x-mosetta-recompose-refs';
 /**
- * The site's ENGINE is not the page's (ADR-0053): the page's root names another ssr facet. The
+ * The site's ENGINE is not the page's: the page's root names another ssr facet. The
  * site answers the runner with this header and the facet's id; the runner replays the request
  * in the site of that engine (hop = 1) and remembers the address for it.
  */
@@ -92,6 +92,6 @@ export const COMPOSED_ENV = 'COMPOSED';
  * The content's generation as the runner read it for THIS request (the marker every publish
  * rewrites). A site isolate keeps what it read of the live site for as long as the generation
  * stays the same, and drops it when another one arrives — the isolate itself lives on: it is
- * named by its code and its set, not by the content (ADR-0053). Set by the runner only.
+ * named by its code and its set, not by the content. Set by the runner only.
  */
 export const CONTENT_GENERATION_HEADER = 'x-mosetta-content-generation';

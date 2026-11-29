@@ -1385,7 +1385,7 @@ describe('EditingSession: blocks updated to newer versions', () => {
 });
 
 describe('EditingSession: the page draft\'s blocks from drafts', () => {
-  // the version menu writes the rules (ADR-0076): one undoable step, the root's own field
+  // the version menu writes the rules: one undoable step, the root's own field
   it('sets and clears the rules in one step each, and undo brings them back', () => {
     const session = new EditingSession();
     session.openPage('home', 'draft-abcdef', page([node('card')]));

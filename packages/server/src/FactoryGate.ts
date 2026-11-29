@@ -1,4 +1,4 @@
-// THE FACTORY GATE (ADR-0053, ADR-0071): decides where a request goes — an action line, a preview
+// THE FACTORY GATE: decides where a request goes — an action line, a preview
 // line or the site line — looks in the mosaic cache, merges the tile host descriptors of the site
 // into one factory tile descriptor, and lays the lines from the tiles they need.
 import { ISOLATE_ENTRY_MODULE, storesFromSingleOrigin } from '@mosetta/router/core';

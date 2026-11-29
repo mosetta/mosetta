@@ -1,4 +1,4 @@
-// THE VERSIONS the catalog holds (ADR-0061): every version of a distribution deployed stays in it,
+// THE VERSIONS the catalog holds: every version of a distribution deployed stays in it,
 // a page names its blocks exactly, and the editor offers the latest by default. Plain logic over
 // the catalog's entries — the picker, the Distributions tab, the tree's marks and the updates
 // window all read it.

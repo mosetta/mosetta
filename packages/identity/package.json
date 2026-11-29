@@ -2,6 +2,11 @@
   "name": "@mosetta/identity",
   "version": "0.0.43",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/identity"
+  },
   "description": "Portable Mosetta identity protocol: signed installation access passes and OIDC sign-in over Web APIs.",
   "type": "module",
   "files": [

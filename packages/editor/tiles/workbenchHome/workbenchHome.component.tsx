@@ -1,4 +1,4 @@
-// HOME of the workbench (ADR-0051 §4): the project — its name and addresses, the site itself as
+// HOME of the workbench: the project — its name and addresses, the site itself as
 // it is published, and beside it what is worth knowing at a glance. One page under
 // `/workbench/{...rest}`: whatever the sidebar's links name that no other page answers lands here.
 import { useEffect, useState } from 'react';

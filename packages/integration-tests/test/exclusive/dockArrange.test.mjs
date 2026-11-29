@@ -16,7 +16,7 @@ import { JSDOM } from 'jsdom';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
 import { createFileModuleLoader } from '../harness/fileLoader.mjs';
-import { parseArrangement } from '@mosetta/ui';
+import { DockArrangementCodec } from '@mosetta/ui';
 import { mountRoot } from '../harness/mountRoot.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -85,7 +85,7 @@ describe('dock arrange (the offered left/center/right arrangement)', () => {
   // the ADDRESS-recorded layout is the honest structural witness (DOM pixels are all 0×0 in
   // jsdom, while dockview's serialized sizes — and so the recorded percents — stay honest);
   // the write is debounced, so callers poll via until() before judging
-  const storedTree = () => parseArrangement(new dom.window.URLSearchParams(dom.window.location.search).get(PARAM));
+  const storedTree = () => DockArrangementCodec.parse(new dom.window.URLSearchParams(dom.window.location.search).get(PARAM));
   const storedColumns = () => {
     const tree = storedTree();
     if (!tree) return [];

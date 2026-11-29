@@ -1,4 +1,4 @@
-// Versions in the editor (ADR-0061): which version a branch offers, what of a page is outdated, the
+// Versions in the editor: which version a branch offers, what of a page is outdated, the
 // updates window's groups, and how a block's settings move to its new version.
 import { describe, expect, it } from 'vitest';
 import type { ICatalogEntry, IDistributionEntry, IBlueprintNodeDoc } from '../../content/src/model';

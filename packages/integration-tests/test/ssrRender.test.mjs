@@ -229,7 +229,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     const contentPrivate = `http://127.0.0.1:${contentSrv.address().port}/content/`;
 
     const ssr = await composeSsr();
-    // the SITE's preview (ADR-0053): the draft read per request through a content PROVIDER at its
+    // the SITE's preview: the draft read per request through a content PROVIDER at its
     // source key, its closure linked out of what the runner composed into the isolate (COMPOSED)
     const CONTENT_PROVIDER = {
       name: 't', store: 'content', intent: 'read',

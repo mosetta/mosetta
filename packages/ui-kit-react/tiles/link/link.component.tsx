@@ -55,7 +55,7 @@ export default defineComponentSide<ILinkSettings>({
     const { text, href, newTab, language, currentWhen } = useSettings<ILinkSettings>();
     const target = useHref(href || '/', language ? { lang: language } : undefined);
     const current = useIsCurrent(href || '/', { under: currentWhen === 'prefix' }) && currentWhen !== 'never';
-    // a link with an address moves in place (ADR-0051); one without is a word in anchor's clothes
+    // a link with an address moves in place; one without is a word in anchor's clothes
     if (!href) {
       return (
         <a {...styler.part('root')}

@@ -1,4 +1,4 @@
-// The project's database as the host grants it (ADR-0087): a stub fixed to the project through
+// The project's database as the host grants it: a stub fixed to the project through
 // ctx.exports, put into a server action's isolate alone; the capability behind it reaches the
 // project's own object by name, and says so where no namespace is bound.
 import { describe, expect, it } from 'vitest';

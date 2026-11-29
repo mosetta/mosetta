@@ -1,4 +1,4 @@
-// VERSIONS of distributions (ADR-0061): compared as the numbers they are, in either spelling.
+// VERSIONS of distributions: compared as the numbers they are, in either spelling.
 import { describe, expect, it } from 'vitest';
 import { compareVersions, encodeVersion, latestVersion, versionOfReference, withVersion } from '../src/versions';
 

@@ -1,4 +1,4 @@
-// A block's VARIANTS as the block's page shows them (ADR-0060), and the PLAYGROUND's settings —
+// A block's VARIANTS as the block's page shows them, and the PLAYGROUND's settings —
 // plain logic, no react: what the page lists, and the store its form writes into.
 //
 // The list always starts with "Default" — the block as it is placed: its default settings, or, when

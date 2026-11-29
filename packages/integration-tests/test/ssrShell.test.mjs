@@ -213,7 +213,7 @@ describe('shell as a degenerate ssr module', () => {
     previewServer.close();
   });
 
-  // THE SITE (ADR-0053): what the router used to answer is the site's now — the robots, the
+  // THE SITE: what the router used to answer is the site's now — the robots, the
   // sitemap, a stranger's 404, a deleted page's 410 — and a page of another root's engine is
   // handed back to the runner instead of rendered here
   it('the site answers robots, the sitemap, 404 and 410 itself, and hands a page of another engine over', async () => {
@@ -271,7 +271,7 @@ describe('shell as a degenerate ssr module', () => {
     }
   });
 
-  // the site is named by its code and its set, not by the content (ADR-0053): a publish reaches
+  // the site is named by its code and its set, not by the content: a publish reaches
   // it as the generation the runner read for the request — the same one keeps what was read,
   // another drops it; the site never asks the marker itself while the runner vouches for one
   it('the site keeps what it read while the runner vouches for the same generation, and reads anew on another', async () => {

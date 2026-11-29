@@ -1,4 +1,4 @@
-// A block's VARIANTS as its page lists them, and the PLAYGROUND's settings store (ADR-0060).
+// A block's VARIANTS as its page lists them, and the PLAYGROUND's settings store.
 import { describe, expect, it, vi } from 'vitest';
 import {
   atOwnVersion,

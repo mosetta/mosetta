@@ -604,7 +604,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
   // no glue artifacts anymore: the UNIVERSAL glue is embedded in the runner and
   // composed with every isolate — monoliths carry their aspects themselves.
 
-  // 6) there is NO router (ADR-0053): the runner dispatches by path and the site isolate routes —
+  // 6) there is NO router: the runner dispatches by path and the site isolate routes —
   // an authored `.router.ts` facet is a mistake to name, not a file to ignore
   const routerFacets = roots.flatMap((r) => discoverRouterModulesIn(fileSystem, r));
   if (routerFacets.length) {

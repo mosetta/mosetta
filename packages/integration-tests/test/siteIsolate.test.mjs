@@ -1,4 +1,4 @@
-// THE SITE ISOLATE end to end (ADR-0052), through the dev server and workerd: one isolate renders
+// THE SITE ISOLATE end to end, through the dev server and workerd: one isolate renders
 // the project's live pages, reading the published content itself — a project prefab expands
 // around the page's body, the document form comes from the same place; the set it is composed
 // with is the closure of the roots (derived from the live revisions on dev); a page whose blocks

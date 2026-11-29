@@ -1,4 +1,4 @@
-// A SITE'S TILE HOSTS, merged (ADR-0070): the tile host descriptors (`modules.json`) of every tile
+// A SITE'S TILE HOSTS, merged: the tile host descriptors (`modules.json`) of every tile
 // host the site's tiles come from — the platform's (the primary, first), a project's tile palettes,
 // another vendor's — as ONE factory tile descriptor, where a tile's address is its host's base and
 // the formula (`modules/<id>/<id>.js`), found by its id. A blueprint never says where its tiles lie:
@@ -14,7 +14,7 @@
 // - a tile of a host other than the primary is taken only with its TILE INTEGRITY: the bytes the
 //   factory and the browser load from there are checked against it. A tile palette descriptor and a
 //   fragment name no artifact of their own and need none.
-// - an OVERLAY (a draft build laid over a tile host for one look, ADR-0076) is taken over the merge:
+// - an OVERLAY (a draft build laid over a tile host for one look) is taken over the merge:
 //   its entities of the brands its host owns replace those under the same id and join the rest —
 //   with their integrity, like any host's but the primary's.
 

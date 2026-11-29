@@ -3,6 +3,11 @@
   "version": "0.0.43",
   "description": "React binding of the mosetta protocol: the side definers, the hooks a block reads its settings, children, route, styles and theme with, the blueprint renderer and the page root, the server-action hook and the browser start. One entry; `/start`, `/ssr` and `/server-action` stay apart to keep a block's closure small.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/react"
+  },
   "type": "commonjs",
   "exports": {
     ".": "./src/react.ts",

@@ -1,4 +1,4 @@
-// The assistant's STAGE as data (ADR-0084): what the room beside the conversation can show, read
+// The assistant's STAGE as data: what the room beside the conversation can show, read
 // off the conversation itself — the model never steers it.
 import { Errors } from '@mosetta/core';
 import { AssistantChatModel } from './assistantChat';

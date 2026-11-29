@@ -84,7 +84,7 @@ export interface IProjectRecord {
    */
   readonly palettes?: readonly string[];
   /**
-   * Those of `palettes` taken as a SERVICE (ADR-0090): their blocks render here, their server runs at
+   * Those of `palettes` taken as a SERVICE: their blocks render here, their server runs at
    * their publisher — the site takes their public code only. Read with `palettes`.
    */
   readonly servedPalettes?: readonly string[];

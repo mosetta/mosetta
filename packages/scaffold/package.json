@@ -2,6 +2,11 @@
   "name": "@mosetta/scaffold",
   "version": "0.0.3",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/scaffold"
+  },
   "description": "Pure project, tile, and workbench scaffolding templates for Mosetta apps with an atomic filesystem writer.",
   "type": "module",
   "files": [

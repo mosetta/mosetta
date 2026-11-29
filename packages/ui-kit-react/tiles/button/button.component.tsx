@@ -49,7 +49,7 @@ export default defineComponentSide<IButtonSettings>({
     const styler = useStyler();
     const { text, href, variant, size } = useSettings<IButtonSettings>();
     const className = ClassNames.join('dui-root', buttonVariants({ variant, size }));
-    // a button with an address moves in place (ADR-0051); one without stays an anchor without one
+    // a button with an address moves in place; one without stays an anchor without one
     if (!href) {
       return (
         <a {...styler.part('root')}

@@ -1,4 +1,4 @@
-// Adding a palette from another site (ADR-0090): what a person types for a publishing site becomes its origin.
+// Adding a palette from another site: what a person types for a publishing site becomes its origin.
 import { describe, expect, it } from 'vitest';
 import { PaletteServerModel } from '../tiles/content/paletteServerClient';
 

@@ -72,6 +72,44 @@ export function portResolveEsbuild(fileSystem, resolver, baseDir, conditions, wa
   // (vendor patches), so we never see their `onLoad` — yet we must know them for invalidation
   const seen = (file) => (watched?.add(file), file);
 
+  // esbuild only reads `package.json#sideEffects` for native resolution; plugin-resolved files
+  // default to `sideEffects: true` unless the plugin forwards `sideEffects: false` explicitly.
+  const packageSideEffects = new Map();
+  const resolveSideEffects = (file) => {
+    let dir = path.dirname(file);
+    const visited = [];
+    while (true) {
+      if (packageSideEffects.has(dir)) {
+        const value = packageSideEffects.get(dir);
+        for (const v of visited) packageSideEffects.set(v, value);
+        return value;
+      }
+      visited.push(dir);
+      const pkgPath = path.join(dir, 'package.json');
+      if (fileSystem.exists(pkgPath)) {
+        let value;
+        try {
+          const pkg = JSON.parse(fileSystem.readFile(pkgPath, 'utf8'));
+          if (pkg && pkg.sideEffects === false) value = false;
+        } catch {
+          // fallback: unreadable package.json keeps esbuild default sideEffects
+        }
+        for (const v of visited) packageSideEffects.set(v, value);
+        return value;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) {
+        for (const v of visited) packageSideEffects.set(v, undefined);
+        return undefined;
+      }
+      dir = parent;
+    }
+  };
+  const resolved = (file) => {
+    const target = seen(canonical(file));
+    return resolveSideEffects(target) === false ? { path: target, sideEffects: false } : { path: target };
+  };
+
   return {
     name: 'mosetta-port-resolve-esbuild',
     setup(build) {
@@ -81,10 +119,10 @@ export function portResolveEsbuild(fileSystem, resolver, baseDir, conditions, wa
         if (path.isAbsolute(args.path) || args.path.startsWith('.')) {
           const found = probeFile(fileSystem, path.resolve(fromDir, args.path),
             { directoryOnly: isDirectoryRequest(args.path) });
-          return found ? { path: seen(canonical(found)) } : null;
+          return found ? resolved(found) : null;
         }
         try {
-          return { path: seen(canonical(resolver.resolve(args.path, fromDir, conditionsFor(args.kind)))) };
+          return resolved(resolver.resolve(args.path, fromDir, conditionsFor(args.kind)));
         } catch {
           return null; // let esbuild report it itself — its message is clear
         }

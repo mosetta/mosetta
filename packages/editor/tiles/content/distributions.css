@@ -227,7 +227,7 @@
   font-size: var(--mosetta-wb-font-xs);
 }
 
-/* the version shown, once several are deployed (ADR-0061) */
+/* the version shown, once several are deployed */
 .distributions__version {
   padding: 0 2px;
   border: 1px solid #e4e4e7;
@@ -454,7 +454,7 @@
   color: #b91c1c;
 }
 
-/* a palette whose server runs at its publisher (ADR-0090) */
+/* a palette whose server runs at its publisher */
 .distributions__served-badge {
   color: #5b21b6;
   background: #ede9fe;

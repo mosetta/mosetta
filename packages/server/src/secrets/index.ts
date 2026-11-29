@@ -1,4 +1,4 @@
-// A HOST'S SECRETS (ADR-0083): what a site's server modules ask for by name (SECRETS_TOKEN of
+// A HOST'S SECRETS: what a site's server modules ask for by name (SECRETS_TOKEN of
 // @mosetta/server-action), kept by the host of the installation — not by a platform, and not by
 // Cloudflare: sealed under the host's root key (from wherever the host keeps it), stored in its SQL
 // or in an object store, resolved for a module by the narrowest scope that names it.

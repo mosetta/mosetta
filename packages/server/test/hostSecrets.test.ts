@@ -1,4 +1,4 @@
-// A HOST's secrets (ADR-0083): kept by any installation — in an object store with no database, in
+// A HOST's secrets: kept by any installation — in an object store with no database, in
 // any SQL — under a root key the host keeps wherever it keeps it; never a key made up.
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';

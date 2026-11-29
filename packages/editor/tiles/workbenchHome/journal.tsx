@@ -1,4 +1,4 @@
-// The project's JOURNAL on Home (ADR-0081): what was changed on the site and when — pages published,
+// The project's JOURNAL on Home: what was changed on the site and when — pages published,
 // blocks released, its icon — written down as the assistant changed it, kept in the site's own
 // database by the editor's memory module (memory.server.ts). Nothing to show: the card is not there.
 import { useEffect, useState } from 'react';

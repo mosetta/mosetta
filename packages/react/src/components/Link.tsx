@@ -35,7 +35,7 @@ function browsersOwn(event: MouseEvent<HTMLAnchorElement>, anchor: HTMLAnchorEle
 }
 
 /**
- * A link that moves IN PLACE (ADR-0051): an ordinary `<a href>` whose plain left click asks the
+ * A link that moves IN PLACE: an ordinary `<a href>` whose plain left click asks the
  * client router to move instead of loading a document. Where the router is inert (the server, a
  * preview, a hosted mount) or does not take the address (another origin), the browser does what
  * it always does. The same markup everywhere, so hydration never disagrees. The address is taken

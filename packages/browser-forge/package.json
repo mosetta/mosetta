@@ -2,6 +2,11 @@
   "name": "@mosetta/browser-forge",
   "version": "0.0.9",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/browser-forge"
+  },
   "description": "Browser-side tile forge: in-worker Mosetta palette builder, warm TypeScript language service, Cache API tarball store, null-origin sandbox evaluator, and portable pnpm-lock v9 resolver.",
   "type": "module",
   "files": [

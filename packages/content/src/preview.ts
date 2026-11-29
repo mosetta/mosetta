@@ -40,7 +40,7 @@ export function previewOpenTarget(url: URL): URL | null {
   return target;
 }
 
-// A LOOK WITH OVERRIDES (ADR-0076): some blocks of a site taken from DRAFT BUILDS of its tile
+// A LOOK WITH OVERRIDES: some blocks of a site taken from DRAFT BUILDS of its tile
 // palettes — `acme.button:pr-42-v2` (the block `button` of the palette `acme` from draft `pr-42-v2`),
 // `acme:pr-42-v2` (every block of draft `pr-42-v2`), several comma-separated. A block is overridden
 // by its NAME: a page may name it at any version, the look shows the draft's. The runner lays the

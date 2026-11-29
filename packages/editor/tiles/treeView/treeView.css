@@ -101,7 +101,7 @@
   line-height: 16px;
 }
 
-/* a block with a newer version (ADR-0061): its row names it, quietly blue */
+/* a block with a newer version: its row names it, quietly blue */
 .tree-view__up {
   flex: none;
   padding: 0 5px;

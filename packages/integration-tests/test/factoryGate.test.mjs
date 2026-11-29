@@ -1,4 +1,4 @@
-// THE RUNNER (ADR-0053: no router). FactoryGate decides where a request goes from data it holds
+// THE RUNNER (no router). FactoryGate decides where a request goes from data it holds
 // itself — a server action by its path, the preview of a draft by its token, any other address
 // a page of the project's SITE, composed with the closure of what the published site uses
 // (`roots.json`, derived from the live revisions when the store has none) — and executes it:

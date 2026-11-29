@@ -1,4 +1,4 @@
--- TILE PALETTES (ADR-0070 step B): a released set of tiles of one brand, a tile host of its own — the
+-- TILE PALETTES: a released set of tiles of one brand, a tile host of its own — the
 -- folder `palettes/<brand>/` of the platform's code stores. A palette belongs to a project, whose
 -- members publish into it; a project's own palette takes the project's namespace as its brand, so
 -- brands stay unique among palettes and projects alike.

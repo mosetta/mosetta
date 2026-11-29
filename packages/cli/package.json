@@ -2,6 +2,11 @@
   "name": "@mosetta/cli",
   "version": "0.0.43",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/cli"
+  },
   "description": "mosetta CLI: development server (single port, live reload, type-check companion), building a deployable tile palette and publishing it.",
   "type": "module",
   "bin": {

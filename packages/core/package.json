@@ -3,6 +3,11 @@
   "description": "mosetta core models: tile references, blueprint node trees, pages, the rule a site's tile hosts merge by, and the application error hierarchy. Framework-agnostic.",
   "version": "0.0.43",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/core"
+  },
   "type": "commonjs",
   "files": [
     "src",

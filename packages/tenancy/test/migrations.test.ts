@@ -1,5 +1,5 @@
 // The registry's schema twice: the plain SQL files wrangler applies to D1, and the module a host
-// applies to a project's database (ADR-0087). A new migration is a new file and a new entry — this
+// applies to a project's database. A new migration is a new file and a new entry — this
 // keeps anybody from forgetting one of the two.
 import fs from 'node:fs';
 import path from 'node:path';

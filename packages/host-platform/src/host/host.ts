@@ -1,4 +1,4 @@
-// THE HOST (ADR-0083): what serves ONE project once the request reached it — on the platform's
+// THE HOST: what serves ONE project once the request reached it — on the platform's
 // Workers, on a Worker of its own, or on workerd on a server of its own. Nothing of the platform's
 // is here — no registry, cabinet, GitHub, interview or assistant: the platform plugs its routes in.
 import { IdentityError } from '@mosetta/identity';

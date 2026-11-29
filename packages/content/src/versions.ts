@@ -1,4 +1,4 @@
-// VERSIONS of distributions (ADR-0061). A module's full id carries its distribution's version in
+// VERSIONS of distributions. A module's full id carries its distribution's version in
 // the encoded form (`…_v_1_2_0`), the catalog names it dotted (`1.2.0`); a deployed version never
 // changes, and versions compare as the numbers they are — `0.0.10` is after `0.0.9`.
 

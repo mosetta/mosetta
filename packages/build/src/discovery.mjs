@@ -15,7 +15,7 @@ const ENTITY_NAME_RE = /^[a-z][A-Za-z0-9]*$/;
 // the block's catalog entry.
 const NON_CLIENT_TYPES = new Set(['server', 'router', 'settings', 'events']);
 
-// A tile palette's config: `mosetta.json`. Its `brand` is whose tiles these are (ADR-0071) — on the
+// A tile palette's config: `mosetta.json`. Its `brand` is whose tiles these are — on the
 // wire it stays the namespace, the `_ns_` of every tile id, so the build carries it as `namespace`.
 export function readConfig(fileSystem, root) {
   const file = path.join(root, 'mosetta.json');
@@ -127,8 +127,8 @@ export function discoverServerModulesIn(fileSystem, root) {
 }
 
 /**
- * Discover ROUTER facets (`.router.ts`) — only to refuse them: there is no router any more
- * (ADR-0053), the build names a leftover facet instead of ignoring it.
+ * Discover ROUTER facets (`.router.ts`) — only to refuse them: there is no router any more,
+ * so the build names a leftover facet instead of ignoring it.
  */
 export function discoverRouterModulesIn(fileSystem, root) {
   return collectModules(fileSystem, root, (type) => type === 'router');

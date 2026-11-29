@@ -1,4 +1,4 @@
-// A project's DISCONNECTED distributions (ADR-0059): the Worker names them per request, the runner
+// A project's DISCONNECTED distributions: the Worker names them per request, the runner
 // composes the site without their modules (and names it apart), their actions answer no more, and
 // the site's pages lose their blocks before they render — on the server and in the browser alike.
 import { describe, expect, it } from 'vitest';

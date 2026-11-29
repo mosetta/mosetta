@@ -1,7 +1,7 @@
 // A HOST DESCRIBES ITSELF. Every installation answers its pages/content/translator routes. A
 // configured native media plane is declared explicitly; each host keeps what it can — the project's
 // secrets, the services it takes, the person's own repositories to link. (The project's notes, its
-// journal, what it links and the conversations are the editor's own code since ADR-0088; an
+// journal, what it links and the conversations are the editor's own code; an
 // assistant, its tools and dictation are a palette's the site takes — neither is the host's.) At `/__mosetta__/project` it says which, by
 // name, with the path where each answers. The editor offers what is declared, where it is declared,
 // and guesses no path: a host that declares nothing (a dev server has no description) is offered

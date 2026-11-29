@@ -1,4 +1,4 @@
-// The EDITOR page of the workbench (ADR-0051 §4): a row of tabs in a browser's manner over the
+// The EDITOR page of the workbench: a row of tabs in a browser's manner over the
 // tree and the canvas — one page under `/workbench/{kind}/{name}`, whose address names the
 // document in front and every open tab.
 import { useEffect, useState, useSyncExternalStore } from 'react';

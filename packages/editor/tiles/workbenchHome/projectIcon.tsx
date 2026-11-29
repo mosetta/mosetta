@@ -1,4 +1,4 @@
-// The project's ICON on Home (ADR-0082): its face here, in the sidebar and the cabinet, and the icon
+// The project's ICON on Home: its face here, in the sidebar and the cabinet, and the icon
 // every page wears in the browser's tab unless a page names its own. It is the site's own data: an
 // editor uploads a picture or removes it — the mosaic and the host's default stand in again — through
 // the editor's own action, and has a new one drawn where a palette of the site draws icons (the part

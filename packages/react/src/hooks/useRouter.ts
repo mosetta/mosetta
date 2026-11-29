@@ -30,7 +30,7 @@ export interface IRouterHandle {
 }
 
 /**
- * The client router (ADR-0051), the way Next hands one out: `navigate` moves to another page of
+ * The client router, the way Next hands one out: `navigate` moves to another page of
  * the site in place, `pending` says a move is in flight. Where moves do not happen in place —
  * the server, a preview realm, a hosted mount — `active` is false and `navigate` answers false:
  * a block that wants to go somewhere then lets the browser (or `useNavigate`, which loads whole).

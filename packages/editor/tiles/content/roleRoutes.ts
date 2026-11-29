@@ -1,6 +1,6 @@
 // WHERE A PALETTE PLAYS ITS PARTS (@mosetta/content/workbench): the action of a part, at this site's
 // own address — the site's server answers for a palette held as code, the host sends the call on to
-// the publisher for one taken as a service (ADR-0090). Words alone: the workbench (its hooks are in
+// the publisher for one taken as a service. Words alone: the workbench (its hooks are in
 // workbench/paletteRoles.ts) and the site's connector for assistants (mcp/mcp.server.ts) both ask here.
 import { fullServerTileId, serverActionRoute } from '@mosetta/server-action/core';
 import type { TWorkbenchRole, TWorkbenchRoles } from '@mosetta/content/workbench';

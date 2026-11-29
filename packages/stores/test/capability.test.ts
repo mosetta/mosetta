@@ -1,4 +1,4 @@
-// Store capabilities (ADR-0046): an isolate reaches a store through a stub the host granted,
+// Store capabilities: an isolate reaches a store through a stub the host granted,
 // never through its keys. The host side checks every key and the granted mode; the isolate side
 // sees a provider entry naming the stub, and nothing of what is behind it.
 import { describe, expect, it } from 'vitest';

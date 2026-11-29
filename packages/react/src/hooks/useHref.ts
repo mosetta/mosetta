@@ -62,8 +62,8 @@ export function useHrefBuilder(): (target?: string, options?: IHrefOptions) => s
 }
 
 /**
- * Go to a path of this site in the reader's language — in place through the client router
- * (ADR-0051), or by a whole document load where the router is inert or does not take the address.
+ * Go to a path of this site in the reader's language — in place through the client router,
+ * or by a whole document load where the router is inert or does not take the address.
  */
 export function useNavigate(): (target?: string, options?: IHrefOptions) => void {
   const build = useHrefBuilder();

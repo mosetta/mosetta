@@ -68,7 +68,7 @@ function findNode(node: IBlueprintNodeDoc, id: string): IBlueprintNodeDoc | null
 
 /**
  * Whether a block of `reference` may be an action's at `fullId`: a tile of the action's own palette
- * and release — in a look with overrides (ADR-0076) a block overridden runs at its draft's version.
+ * and release — in a look with overrides, a block overridden runs at its draft's version.
  */
 export function blockFitsModule(reference: string, fullId: string, overrides?: TOverrides): boolean {
   const module = SERVER_MODULE_RE.exec(fullId);

@@ -1,4 +1,4 @@
-// A distribution names itself in the catalog (ADR-0059): one entity per library that brings
+// A distribution names itself in the catalog: one entity per library that brings
 // blocks — its title, description, icon, cover and where its source lives, from its mosetta.json
 // with package.json behind the description and the source. A block's icon is `<name>.icon.svg`
 // beside its module, shipped under a name of its content; what it keeps in its settings is

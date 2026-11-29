@@ -137,7 +137,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     await Promise.all([...refs].map((ref) => loader.load(ref)));
 
     const HOLDER = '__mosettaModules__';
-    // `prepare` makes the client router live (ADR-0051): a move fetches the next page's document
+    // `prepare` makes the client router live: a move fetches the next page's document
     // from the dev server and loads its modules here, the way the browser bootstrap would
     globalThis[HOLDER] = {
       getModule: (ref) => loader.get(ref),

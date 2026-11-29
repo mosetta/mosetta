@@ -1,4 +1,4 @@
-// A LOOK WITH DRAFT BLOCKS on a project's host (ADR-0076): the site with some blocks taken from
+// A LOOK WITH DRAFT BLOCKS on a project's host: the site with some blocks taken from
 // drafts of its palettes, in ONE TAB. What the tab looks at is its address — `?previewOverride=
 // acme.button:12` (several comma-separated, `acme:12` a whole draft; empty: none yet) — kept as the
 // tab moves about the site; two tabs side by side look at two things. Whether the browser may look

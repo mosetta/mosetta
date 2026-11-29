@@ -1,4 +1,4 @@
-// The distributions the project DISCONNECTED (ADR-0059): the editor offers their blocks no more,
+// The distributions the project DISCONNECTED: the editor offers their blocks no more,
 // and the blocks a page already holds stay in it — the site leaves them out, the editor marks them
 // (the tree, the settings) and its preview shows a placeholder where each stands.
 import { useEffect, useState } from 'react';

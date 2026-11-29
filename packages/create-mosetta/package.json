@@ -2,6 +2,11 @@
   "name": "create-mosetta",
   "version": "0.0.9",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/create-mosetta"
+  },
   "description": "Create a new Mosetta project with npm create mosetta@latest.",
   "type": "module",
   "bin": {

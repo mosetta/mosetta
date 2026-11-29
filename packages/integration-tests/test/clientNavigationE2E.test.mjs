@@ -1,4 +1,4 @@
-// A client-side move end to end (ADR-0051): a real page booted in jsdom from the dev server, a
+// A client-side move end to end: a real page booted in jsdom from the dev server, a
 // click on a link block — the document of the next page is fetched, the tree swapped in place:
 // the block both pages share under one node id keeps its DOM and its state, the words of the
 // next page appear, the address and the title follow, and Back brings the first page back.

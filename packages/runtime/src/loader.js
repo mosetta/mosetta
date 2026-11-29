@@ -1,4 +1,4 @@
-// Unified factory module loader (ADR-0092). Replaces SystemJS in the browser AND MiniSystem in
+// Unified factory module loader. Replaces SystemJS in the browser AND MiniSystem in
 // SSR isolates with one ~150-line runtime.
 //
 // Artifacts are order-independent passive registrations on `globalThis.__mosetta__`:

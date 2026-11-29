@@ -32,7 +32,7 @@ export interface ICapabilityGrant {
   readonly mode: TStoreIntent;
   /**
    * Only what is PUBLISHED of a content store: a draft is neither read nor listed. The grant of
-   * an isolate that runs every block of a site (ADR-0052) — a block of anyone's library must not
+   * an isolate that runs every block of a site — a block of anyone's library must not
    * read the drafts of the project it renders.
    */
   readonly published?: boolean;

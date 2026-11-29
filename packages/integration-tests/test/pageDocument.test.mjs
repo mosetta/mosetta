@@ -1,4 +1,4 @@
-// The DOCUMENT form of a page (ADR-0051): the address with the marker answers the envelope the
+// The DOCUMENT form of a page: the address with the marker answers the envelope the
 // html would carry in #pageContent, as json, with the head the protocol writes — what a
 // client-side move fetches. The marker stays out of the route's search; what is not a page
 // answers as it always did (a plain 404), never as a document.

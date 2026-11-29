@@ -1,5 +1,5 @@
 // A PROJECT'S SECRETS and plain settings: what its server modules ask for by name — the HOST's to
-// keep (ADR-0083), on any installation: the platform's on Cloudflare, an installation of its own on
+// keep, on any installation: the platform's on Cloudflare, an installation of its own on
 // a VPS. One store for both (a flag tells them apart): a secret is sealed (./sealing.ts) and never
 // shown again, a setting is kept and shown as it is.
 //

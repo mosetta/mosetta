@@ -51,7 +51,7 @@ describe('deploy upload phases', () => {
 });
 
 // THE RELEASE PLAN: a deployed version never takes new bytes — and the catalog keeps every version
-// deployed, so pages naming an older one keep rendering (ADR-0061)
+// deployed, so pages naming an older one keep rendering
 describe('release plan', () => {
   const mod = (name, version, integrity) => ({
     id: `_ns_acme-ui_t_component_n_${name}_v_${version.replace(/\./g, '_')}`,

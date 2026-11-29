@@ -142,7 +142,7 @@ export const movePageToken = new ServerActionToken<
 /** origin kind of a palette draft channel */
 export type TPaletteDraftSource = 'github-pr' | 'gitlab-mr' | 'agent' | 'local' | 'ci';
 
-/** a draft build of a tile palette (ADR-0076), organized by channel, as the workbench shows it */
+/** a draft build of a tile palette, organized by channel, as the workbench shows it */
 export interface IPaletteDraft {
   /** immutable folder/override slug (e.g. `pr-42-v2`, `agent-john-v1`) */
   readonly id: string;

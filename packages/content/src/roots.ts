@@ -1,4 +1,4 @@
-// The project's ROOTS (ADR-0052): what every published page and prefab needs of the code, kept
+// The project's ROOTS: what every published page and prefab needs of the code, kept
 // beside the generation marker as `roots.json`. A page's entry names its root module (the ssr
 // engine follows it) and the modules its nodes reference where the server renders them; a
 // prefab's entry names the modules of its blocks. The site isolate is composed with the closure

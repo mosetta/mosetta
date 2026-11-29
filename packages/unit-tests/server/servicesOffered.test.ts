@@ -1,4 +1,4 @@
-// What a site offers other sites as services (ADR-0090): a palette whose build says so
+// What a site offers other sites as services: a palette whose build says so
 // (mosetta.json `service`) and whose `service` server tile the site holds — the publisher's own. A
 // site that takes a palette as a service holds none of its server code, so it never offers it on.
 // The parts a palette plays in a workbench (mosetta.json `workbench`) are the palette's own — said

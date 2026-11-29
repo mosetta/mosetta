@@ -2,6 +2,11 @@
   "name": "@mosetta/server",
   "version": "0.0.43",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/server"
+  },
   "description": "Portable mosetta server runtime: the factory gate, site lines, server rendering of tiles, page routing, and capability grant helpers. Consumed as TS source.",
   "type": "module",
   "files": [

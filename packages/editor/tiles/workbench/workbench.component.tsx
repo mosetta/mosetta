@@ -1,4 +1,4 @@
-// The SHELL of the workbench (ADR-0050, by pages since ADR-0051 §4): a sidebar — the project,
+// The SHELL of the workbench (routed by pages): a sidebar — the project,
 // Home / Pages / Prefabs, the documents recently opened, the account — and the content beside it.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactElement } from 'react';

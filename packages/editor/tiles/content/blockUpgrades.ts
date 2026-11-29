@@ -1,4 +1,4 @@
-// UPDATING blocks to their newer versions (ADR-0061): a page names each block at the version it was
+// UPDATING blocks to their newer versions: a page names each block at the version it was
 // placed with, a newer one is never taken by itself — the author updates in a draft, sees the
 // preview, publishes. What is outdated, how a block's settings move to its new version, and the
 // hook every panel reads it through (the tree's marks, the settings' line, the toolbar's window).
@@ -45,7 +45,7 @@ export function outdatedNodes(doc: IBlueprintNodeDoc | null, versions: ICatalogV
 }
 
 /**
- * The document with its TOOLS at their latest (ADR-0061) — what the server renders and so what a
+ * The document with its TOOLS at their latest — what the server renders and so what a
  * preview realm holds: the page names the editor's root at the version it was made with, the
  * realm runs the latest. A document with nothing to lead comes back as it is.
  */

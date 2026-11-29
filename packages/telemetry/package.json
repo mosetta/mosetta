@@ -2,6 +2,11 @@
   "name": "@mosetta/telemetry",
   "version": "0.0.1",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/telemetry"
+  },
   "description": "Unified telemetry, distributed route tracing, client batching, ingest collector, and ClickHouse/dev stores for Mosetta.",
   "type": "module",
   "files": [

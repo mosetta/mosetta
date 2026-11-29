@@ -16,7 +16,7 @@
 // Two callers, one implementation. A page boots through its script facet, which is a one-liner
 // over `startAndMount()`; a HOST (the editor showing a block, a panel showing a form) has an
 // element and a tree and asks the root module to mount it there. Rendering a distribution must
-// not require being the page — see ADR-0034.
+// not require being the page.
 //
 // react lives HERE so the `/bootstrap` core stays package-agnostic; as a script facet dependency
 // these imports are externalized like any module's — the SHARED react instance, never a bundled
@@ -59,7 +59,7 @@ export function reactRoot(Component: FC<IRootComponentProps>): IRootComponentSid
       }
       return {
         // the new tree travels as a prop; the root passes it to its page manager, which is what
-        // everything under it actually reads (ADR-0033 §7)
+        // everything under it actually reads
         render: (tree) => root.render(app(tree)),
         unmount: () => root.unmount(),
       };

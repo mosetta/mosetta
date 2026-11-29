@@ -1,4 +1,4 @@
-// The project's roots (ADR-0052): what each published page and prefab needs of the code — a
+// The project's roots: what each published page and prefab needs of the code — a
 // page's root, the modules its server-rendered nodes reference; a prefab's blocks. The site
 // isolate is composed from their union, so the rule must match the server's closure: a branch the
 // browser renders (ssr: false, lazy, a foreign provider) is not named, a prefab reference is not a

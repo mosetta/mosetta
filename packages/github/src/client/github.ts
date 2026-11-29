@@ -1,4 +1,4 @@
-import { Errors } from '@mosetta/core';
+import { AppError, Errors } from '@mosetta/core';
 import { GithubError } from '../errors';
 import { GithubAppAuth } from './githubAuth';
 import type { IGithubApp } from './githubAuth';
@@ -234,6 +234,7 @@ export class GithubClient {
         }
         await res.body?.cancel();
       } catch (caught) {
+        if (AppError.isAnyAppError(caught)) throw caught;
         const error = Errors.toError(caught);
         if (attempt >= this.maxRetries) {
           throw GithubError.networkFailed(what, error);

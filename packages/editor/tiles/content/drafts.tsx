@@ -1,4 +1,4 @@
-// A DRAFT BUILD in the workbench's Distributions (ADR-0076): a channel revision of a palette that
+// A DRAFT BUILD in the workbench's Distributions: a channel revision of a palette that
 // is no release — picked in the palette's version menu beside the released ones. It shows its
 // source metadata (PR, MR, Agent, Local, CI), its blocks, and leads to the site with it.
 import type { ReactElement } from 'react';

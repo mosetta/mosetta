@@ -51,7 +51,7 @@ function ModuleTreeNodeBody({ moduleTreeNode, ssrRendered }: IWithBlueprintNode 
   // from the PARENT's pointer would re-render every child whenever the parent's data changed
   const children = useMemo(() => (moduleTreeNode.children ?? []).map<IProvidedChild>(childComponent => {
     return {
-      // keyed by id AND module: across a client-side move (ADR-0051) the same id may name another
+      // keyed by id AND module: across a client-side move the same id may name another
       // block — a kept fiber would carry its error state and scope over
       // eslint-disable-next-line no-use-before-define -- recursive tree renderer
       child: <BlueprintNodeRenderer key={`${childComponent.id}@${childComponent.reference}`}

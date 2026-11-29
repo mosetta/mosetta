@@ -80,7 +80,7 @@ export interface IProjectRegistry extends IProjectScopesRegistry, IProjectRolesR
    */
   ensureOwnPalette(projectId: string): Promise<IPaletteRecord | null>;
   /**
-   * Another project's palette attached to the project's site as a SERVICE its publisher serves (ADR-0090):
+   * Another project's palette attached to the project's site as a SERVICE its publisher serves:
    * the site takes its public code only. false — no such project or palette.
    */
   attachServed(projectId: string, brand: string, servedBy: string): Promise<boolean>;

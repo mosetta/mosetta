@@ -11,8 +11,7 @@ code change needs no coordination with the people editing pages. The **factory**
 and its tiles together into what the visitor sees — a **mosaic**.
 
 > **Status: pre-1.0.** The protocol is the implementation — it works end to end (build, dev server,
-> editor, server rendering, server actions), but the packages are not on npm yet and the APIs still
-> move between versions.
+> editor, server rendering, server actions), though pre-1.0 APIs may still evolve between releases.
 
 ## What makes it different
 

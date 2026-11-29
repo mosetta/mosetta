@@ -1,4 +1,4 @@
-// An EDITOR TOOL over the canvas (ADR-0062, canvasTools.ts): the tool's node mounted over the stage
+// An EDITOR TOOL over the canvas (canvasTools.ts): the tool's node mounted over the stage
 // — the tree beside the canvas stays in sight — in a DI scope of its own that holds what the tool
 // works on. Each canvas mounts its own copy under an id of its own: two tabs with the tool open
 // are two tools, not one node twice.

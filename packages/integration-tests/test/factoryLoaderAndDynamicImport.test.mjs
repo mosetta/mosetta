@@ -1,4 +1,4 @@
-// ADR-0092 acceptance suite:
+// Factory module loader acceptance suite:
 //  1. Passive factory artifacts (`globalThis.__mosetta__[id] = [fn, deps]`) are order-independent
 //     (can register BEFORE the loader is created).
 //  2. Genuine lazy dynamic `import('external')` is rewritten via AST (`acorn`) to `__meta.import(...)`,
@@ -21,7 +21,7 @@ import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-describe('ADR-0092: esbuild factory toolchain, dynamic import(), native SRI, WASM parity', () => {
+describe('esbuild factory toolchain, dynamic import(), native SRI, WASM parity', () => {
   it('order-independent passive registration + cross-artifact live bindings', async () => {
     const registry = Object.create(null);
     // Simulate scripts executing BEFORE any loader exists

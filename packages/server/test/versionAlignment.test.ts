@@ -1,4 +1,4 @@
-// THE FRAMEWORK ON A PAGE (ADR-0061): one copy of each `@mosetta/*` package, at the highest version
+// THE FRAMEWORK ON A PAGE: one copy of each `@mosetta/*` package, at the highest version
 // any graph of the page names — unless the page's own rule says another.
 import { describe, expect, it } from 'vitest';
 import { alignPage, resolveRule, withLatestTools } from '../src/versionAlignment';

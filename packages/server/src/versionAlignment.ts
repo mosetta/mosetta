@@ -1,4 +1,4 @@
-// THE FRAMEWORK ON A PAGE (ADR-0061). Every block is built against some version of the framework's
+// THE FRAMEWORK ON A PAGE. Every block is built against some version of the framework's
 // packages and names it in its graph (`…_n_a_mosetta_di_v_0_0_1`); a page must run ONE copy of each
 // of them — two copies of the react binding are two sets of contexts, and a block of one never
 // finds the providers of the other. Which copy is the page's RULE: `settings.versions.shared` of its
@@ -143,7 +143,7 @@ const MODULE_REFERENCE_RE = /^(_ns_(.+?)_t_[a-z][A-Za-z0-9]*_n_.+)_v_([A-Za-z0-9
 const toolLeads = new WeakMap<TTileDescriptors, (reference: unknown) => unknown>();
 
 /**
- * TOOLS are always their latest (ADR-0046, ADR-0061): a block of an INTERNAL distribution — the
+ * TOOLS are always their latest: a block of an INTERNAL distribution — the
  * editor's page root a page is rendered in (and so the server render's engine, its ssr facet), its
  * fallback — is no content of the page, and the page names it at whatever version it was created
  * with. `leadTool(reference)` answers the latest version of such a module the catalog has; any

@@ -2,7 +2,7 @@
 // workbench's assistant, write dictation out, give the site's connector tools of its own, draw the
 // site's icon — it says so itself (`workbench` in its mosetta.json), each part an action of its
 // own, `<tile>.<action>`, whichever way a site connects it: as code, or as a service whose server
-// runs at its publisher (ADR-0090). The workbench asks the action at the site's own address either
+// runs at its publisher. The workbench asks the action at the site's own address either
 // way; no name of any palette is known to it, and no host plays any of these parts.
 
 /** the parts, by name */

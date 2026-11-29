@@ -11,7 +11,7 @@ export interface ITilesHolder {
   // loads on top of the same mechanism the initial bootstrap uses. Optional: a holder may be preload-only.
   loadModule?(moduleId: string, providerBase?: string): Promise<ILoadedTile>;
   /**
-   * The realm made ready for another page's tree (ADR-0051): its catalog slice joined, the css
+   * The realm made ready for another page's tree: its catalog slice joined, the css
    * of its eager closure in place, its modules loaded. The browser bootstrap's holder has it;
    * the server's twin and a host's do not — no client-side move happens there.
    */

@@ -1,5 +1,5 @@
 -- A PROJECT'S JOURNAL: what was changed on its site and when — pages published, blocks released,
--- its icon — written by the platform itself as the changes happen, never by a model (ADR-0081).
+-- its icon — written by the platform itself as the changes happen, never by a model.
 -- Read newest first; the notes say why, the journal says what.
 CREATE TABLE project_journal (
   project_id TEXT NOT NULL REFERENCES projects (id),

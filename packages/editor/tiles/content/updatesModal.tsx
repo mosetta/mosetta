@@ -1,4 +1,4 @@
-// "Updates on this page" (ADR-0061): the blocks of the page that have newer versions, by
+// "Updates on this page": the blocks of the page that have newer versions, by
 // distribution — from which versions to which, what each version on the way says it changed, a
 // checkbox for every block of it the page holds. "Update selected" moves them in ONE undoable step
 // of the draft; the preview and the publication are the author's check, as for any edit.

@@ -220,7 +220,7 @@ export class PublishedBlueprints {
     return languagesOfConfig((await this.loadManifest(now)).config);
   }
 
-  /** the project's roots (ADR-0052), from the manifest */
+  /** the project's roots, from the manifest */
   async roots(now = Date.now()): Promise<IBlueprintManifest> {
     return (await this.loadManifest(now)).roots;
   }

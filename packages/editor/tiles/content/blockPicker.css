@@ -50,7 +50,7 @@
 
 /* One branch per distribution, at the version on offer — and a button, because it folds. A whole
    provider is a lot of rows to scroll past when the block you want is in the next one. Its version
-   stands beside the button: a choice, once several are deployed (ADR-0061). */
+   stands beside the button: a choice, once several are deployed. */
 .block-picker__branch-head {
   display: flex;
   align-items: center;

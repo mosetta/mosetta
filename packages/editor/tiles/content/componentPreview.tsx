@@ -6,7 +6,7 @@
 // shown: a block rendered alone out of any composition is a guess, and a guess presented as "this
 // is what you are about to place" is worse than no answer.
 //
-// MOUNTED, NOT RENDERED (ADR-0034). The editor does not render the specimen with its own react —
+// MOUNTED, NOT RENDERED. The editor does not render the specimen with its own react —
 // the hosting itself is `useMountedTree`, the same one the settings panel's form goes through.
 // What this file owns is the PLAN: reading the declaration and turning it into a tree for a ROOT —
 // in order, the one the preview tree names, the one the block's own library ships, and failing
@@ -85,7 +85,7 @@ export function previewMountFor(facet: object | undefined, services: IEditorSide
   return declared;
 }
 
-/** the editor's own root — every root can host, so this is simply ours (ADR-0034 §5) */
+/** the editor's own root — every root can host, so this is simply ours */
 export const previewRootOf = ({ namespace, version }: { namespace: string; version: string }): string => `_ns_${namespace}_t_component_n_page_v_${version}`;
 
 export interface IComponentFacet {

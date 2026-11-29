@@ -42,7 +42,7 @@ function tabsOf(site: IProject, distributions: readonly IDistribution[]): ITab[]
 }
 
 /**
- * The site's icon (ADR-0082) — its face here and in its editor, and the icon of every page in the
+ * The site's icon — its face here and in its editor, and the icon of every page in the
  * browser's tab unless a page names its own: a new one drawn, a picture from an address copied in,
  * or none.
  */

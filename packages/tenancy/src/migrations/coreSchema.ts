@@ -123,7 +123,7 @@ CREATE TABLE project_secrets (
   },
   {
     name: '0007_tile_palettes',
-    sql: `-- TILE PALETTES (ADR-0070 step B): a released set of tiles of one brand, a tile host of its own — the
+    sql: `-- TILE PALETTES: a released set of tiles of one brand, a tile host of its own — the
 -- folder \`palettes/<brand>/\` of the platform's code stores. A palette belongs to a project, whose
 -- members publish into it; a project's own palette takes the project's namespace as its brand, so
 -- brands stay unique among palettes and projects alike.
@@ -188,14 +188,14 @@ CREATE TABLE project_resources (
   {
     name: '0010_project_icon',
     sql: `-- A PROJECT'S ICON: the address of a picture in its media — the project's face in the cabinet and
--- the workbench, and every page's icon unless a page names its own (ADR-0082). NULL: none chosen.
+-- the workbench, and every page's icon unless a page names its own. NULL: none chosen.
 ALTER TABLE projects ADD COLUMN icon TEXT;
 `,
   },
   {
     name: '0011_project_journal',
     sql: `-- A PROJECT'S JOURNAL: what was changed on its site and when — pages published, blocks released,
--- its icon — written by the platform itself as the changes happen, never by a model (ADR-0081).
+-- its icon — written by the platform itself as the changes happen, never by a model.
 -- Read newest first; the notes say why, the journal says what.
 CREATE TABLE project_journal (
   project_id TEXT NOT NULL REFERENCES projects (id),
@@ -214,7 +214,7 @@ CREATE INDEX project_journal_by_project ON project_journal (project_id, at);
   },
   {
     name: '0012_served_palettes',
-    sql: `-- A PALETTE TAKEN AS A SERVICE (ADR-0090): its blocks render at this site, its server runs at its
+    sql: `-- A PALETTE TAKEN AS A SERVICE: its blocks render at this site, its server runs at its
 -- publisher. Attached with the publisher's origin in served_by: the site takes the palette's public
 -- code only (its blocks, their pages), never its server code. NULL: taken as code, as before.
 ALTER TABLE palette_attachments ADD COLUMN served_by TEXT;
@@ -224,7 +224,7 @@ ALTER TABLE palette_attachments ADD COLUMN served_by TEXT;
     name: '0013_token_scope',
     sql: `-- A TOKEN'S SCOPE: what a token may open besides nothing. NULL — whatever its person may (the CLI's, a
 -- CI's). 'palette:<brand>' — one tile palette's code through the platform's API, and nothing else: no
--- site, no cabinet — the token a service gets for one turn to write a site's blocks (ADR-0090).
+-- site, no cabinet — the token a service gets for one turn to write a site's blocks.
 ALTER TABLE access_tokens ADD COLUMN scope TEXT;
 `,
   },

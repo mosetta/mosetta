@@ -1,4 +1,4 @@
-// What the FACTORY GATE lays now that there is no router (ADR-0053): a request is a server action
+// What the FACTORY GATE lays now that there is no router: a request is a server action
 // (its tile, by the path), the preview of a blueprint draft (`?previewToken`), or a page of the
 // site — and a page of the site, whichever it is, goes to the SITE LINE of the project's root
 // renderer, laid with the closure of everything the published site uses (the blueprint manifest,
@@ -32,7 +32,7 @@ export const SITE_PREVIEW_PREFIX = 'site-preview:';
 export const ACTION_ROUTE_PREFIX = '/api/server-action/';
 
 /**
- * The distributions a project has DISCONNECTED (ADR-0059), as the platform's Worker names them on
+ * The distributions a project has DISCONNECTED, as the platform's Worker names them on
  * each request — comma-separated namespaces. Per request, not per runner.
  */
 export const DISABLED_DISTRIBUTIONS_HEADER = 'x-mosetta-disabled-distributions';
@@ -84,13 +84,13 @@ export interface IFactoryTileDescriptor {
   readonly entities: readonly ITileDescriptor[];
   readonly catalog: TTileDescriptors;
   readonly graph: TDependencyGraph;
-  /** the site's code sources in order — the host first — with their public bases (ADR-0070) */
+  /** the site's code sources in order — the host first — with their public bases */
   readonly sources?: readonly ITileHostBase[];
   /** a private entity's id → the source it is read from; absent from it — not the site's */
   readonly privateTileHostOf?: ReadonlyMap<string, string>;
   /** The same trusted private catalogue used to choose the actual routed monolith. */
   readonly privateCatalog?: TTileDescriptors;
-  /** in a look with overrides (ADR-0076): the blocks led to their drafts' versions */
+  /** in a look with overrides: the blocks led to their drafts' versions */
   readonly overrides?: TOverrides;
   /** what each server module offers (its tools, its handlers), as its build described it */
   readonly offers?: ReadonlyMap<string, IModuleDescription>;

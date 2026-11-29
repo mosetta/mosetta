@@ -9,7 +9,7 @@ import { MessageChannel } from 'node:worker_threads';
 import { JSDOM } from 'jsdom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { previewSlots } from '@mosetta/react';
-import { PreviewAgent, withAgentNode } from '../../editor/tiles/previewBridge/previewAgent';
+import { PreviewAgent, PreviewDomInspector } from '../../editor/tiles/previewBridge/previewAgent';
 import { PREVIEW_HELLO, PREVIEW_PORT, PREVIEW_PROTOCOL_VERSION } from '../../editor/tiles/previewBridge/previewBridgeCommon';
 
 const PAGE = `<!doctype html><html><body>
@@ -266,7 +266,7 @@ describe('preview bridge protocol (agent side, jsdom)', () => {
       ],
     };
     const next = { id: 'home', reference: 'root', pattern: '/', children: [{ id: 'card', reference: 'card-v1', children: [] }] };
-    const merged = withAgentNode(current, next, 'agent-v1');
+    const merged = PreviewDomInspector.withAgentNode(current, next, 'agent-v1');
     expect(merged.children.map((child) => child.id), 'the agent rides on, last as always')
       .toEqual(['card', '__mosettaEditorBridge']);
     expect(merged.ssrRendered, 'and what the boot envelope added on top of the document stays').toBe(true);

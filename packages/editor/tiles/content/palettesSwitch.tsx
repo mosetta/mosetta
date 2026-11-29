@@ -1,4 +1,4 @@
-// CONNECTING AND DISCONNECTING the platform's tile palettes, in the workbench (ADR-0059): on a
+// CONNECTING AND DISCONNECTING the platform's tile palettes, in the workbench: on a
 // palette's own page, a toggle beside its name. The project's owner turns one off — its blocks leave
 // every page of the site at once, published or previewed, and the editor stops offering them; the
 // pages keep them, marked, until it is on again. Everyone who edits sees whether it is on; only an

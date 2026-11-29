@@ -1,4 +1,4 @@
-// The page as a reader gets it (ADR-0062): the files its HTML fetches, the modules they belong to,
+// The page as a reader gets it: the files its HTML fetches, the modules they belong to,
 // what each module asked for against what the page loads, the sums and the page's rules.
 import { describe, expect, it } from 'vitest';
 import {

@@ -3,6 +3,11 @@
   "version": "0.0.43",
   "description": "mosetta UI base library: shadcn-style primitives with prefix-scoped tailwind",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/ui"
+  },
   "type": "commonjs",
   "exports": {
     ".": "./src/ui.ts",

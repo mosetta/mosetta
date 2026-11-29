@@ -1,4 +1,4 @@
-// THE ICON A HOST'S SITES WEAR BY DEFAULT (ADR-0083): mosetta's own — handed to the runner with
+// THE ICON A HOST'S SITES WEAR BY DEFAULT: mosetta's own — handed to the runner with
 // every request, in a header nobody outside may set. A site with an icon of its own (its content
 // keeps it — `@mosetta/content/siteIcon`) wears that one in its place, and answers for it at
 // /favicon.ico: both are the runner's to do, on any host.
