@@ -122,10 +122,73 @@ Mosetta scales out without switching databases or re-architecting your stack:
   - **Per-project SQLite sharding:** set `SQLD_SHARDS` to distribute `app-*`/`internal-*` tenant databases linearly across multiple `sqld` shard primaries (`HranaShardRouter`).
   - **ClickHouse:** enable ClickHouse Keeper + `ReplicatedMergeTree` via `ClickHouseSqlBuilder.migrations({ cluster, replicated: true })`.
 
-## Backups
+## Backups, VPS Migration & Site Export/Import
 
-Persistent state lives in Docker volumes:
-- `sqld_data` — SQLite registry and per-project namespaces (`/var/lib/sqld`).
-- `garage_meta` & `garage_data` — object storage metadata and content/code/media blobs.
-- `deploy/vps/.env` — **critical** (`SECRETS_KEY` decrypts sealed project secrets; back it up in a
-  password manager or secret vault).
+Mosetta includes a zero-external-tools backup & portability sidecar (`@mosetta/backup`, `--profile backup`)
+that backs up your entire VPS into any S3-compatible bucket (Cloudflare R2, Backblaze B2, AWS S3,
+Hetzner Object Storage, Yandex Object Storage) and exports/imports individual sites as open-protocol
+`.tar.gz` archives.
+
+### 1. Automated offsite backups (S3 + sqld + encrypted `.env`)
+
+Set `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`,
+and a strong `BACKUP_ENCRYPTION_KEY` (store it in your password manager!) in `deploy/vps/.env`, then start:
+
+```sh
+docker compose -f deploy/vps/docker-compose.yml --profile backup up -d
+```
+
+Every `BACKUP_INTERVAL_MINUTES` (default `360` = 6 hours), the sidecar:
+1. Dumps every `sqld` namespace (`default`, `internal-*`, `app-*`) consistently via `GET /dump`,
+   gzips each dump with SHA-256 verification, and writes `snapshots/<id>/db/<ns>.sql.gz`.
+2. Incrementally syncs all 4 Garage S3 buckets (`mosetta-projects`, `mosetta-code`,
+   `mosetta-code-private`, `mosetta-cdn`) into `blobs/<bucket>/<key>`, skipping unchanged objects.
+3. Encrypts `deploy/vps/.env` with AES-256-GCM (`env.enc`) using `BACKUP_ENCRYPTION_KEY`.
+4. Writes `snapshots/<id>/manifest.json` and prunes snapshots beyond `BACKUP_RETENTION_COUNT`.
+
+Manual operations:
+
+```sh
+# Trigger an immediate snapshot
+docker compose -f deploy/vps/docker-compose.yml --profile backup run --rm backup backup
+
+# List available snapshots
+docker compose -f deploy/vps/docker-compose.yml --profile backup run --rm backup list
+
+# Verify SHA-256 of databases, blobs, and AES-256-GCM decryption of env.enc
+docker compose -f deploy/vps/docker-compose.yml --profile backup run --rm backup verify latest
+```
+
+### 2. Disaster Recovery / Migrating to a Bigger VPS
+
+1. On the new VPS, clone the repo, copy `deploy/vps/.env` (or restore it from `env.enc` using `--env-out`),
+   and start the base storage services:
+   ```sh
+   docker compose -f deploy/vps/docker-compose.yml up -d sqld garage caddy
+   node deploy/vps/bootstrap.mjs --only-garage
+   ```
+2. Restore the latest verified snapshot (databases + all 4 S3 buckets):
+   ```sh
+   docker compose -f deploy/vps/docker-compose.yml --profile backup run --rm backup restore latest
+   ```
+   *(Optional: pass `--env-out /out/.env` with `-v "$(pwd)/deploy/vps:/out"` to recover `.env` from `env.enc`.)*
+3. Start `edge-runtime`, verify `https://<PLATFORM_DOMAIN>`, and switch DNS to the new VPS IP.
+
+### 3. Single-Site Open-Protocol Export / Import (`.tar.gz`)
+
+Export any site (pages, drafts, media, and optional `app-<id>` SQLite dump — **zero host secrets**)
+into a portable `.tar.gz` archive (`manifest.json` + `content/` + `media/` + `db/app.sql`):
+
+```sh
+# Export a site by subdomain or project UUID
+docker compose -f deploy/vps/docker-compose.yml --profile backup run --rm \
+  -v "$(pwd):/out" backup export-site my-site --out /out/my-site.tar.gz
+
+# Import into another Mosetta VPS (targeting an existing project UUID)
+docker compose -f deploy/vps/docker-compose.yml --profile backup run --rm \
+  -v "$(pwd):/out" backup import-site /out/my-site.tar.gz --project-id <target-project-uuid>
+```
+
+> Persistent Docker volumes: `sqld_data` (SQLite), `garage_meta` & `garage_data` (S3 blobs),
+> and `deploy/vps/.env` (`SECRETS_KEY` decrypts sealed project secrets). For second-level RPO on `sqld`,
+> you can additionally enable `LIBSQL_BOTTOMLESS_*` S3 WAL replication in `docker-compose.yml`.
