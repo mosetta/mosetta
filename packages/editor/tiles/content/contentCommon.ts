@@ -20,9 +20,12 @@ import { ServerActionToken } from '@mosetta/server-action/core';
 
 // Domain failures are structured results (not transport 5xx): the editor UI branches on `code`
 // (NOT_FOUND / ALREADY_EXISTS / NO_REVISION / NO_DRAFT / CONFLICT / PUBLISH_VALIDATION / …).
-export type ContentActionResult<T>
+export type TContentActionResult<T>
   = | ({ readonly ok: true } & T)
   | { readonly ok: false; readonly code: string; readonly message: string; readonly issues?: string[] };
+
+/** @deprecated Use TContentActionResult instead. */
+export type { TContentActionResult as ContentActionResult };
 
 // ---- pages and prefabs ----
 
@@ -53,17 +56,17 @@ export interface IPageListEntry {
 
 export const listPagesToken = new ServerActionToken<
   IKindInput & { scopeId?: string },
-  ContentActionResult<{ pages: IPageListEntry[] }>
+  TContentActionResult<{ pages: IPageListEntry[] }>
 >({ actionName: 'listPages', serverModuleName: 'content', tags: ['pages'] });
 
 export const loadPageToken = new ServerActionToken<
   { name: string; rev?: number } & IKindInput,
-  ContentActionResult<{ page: ILoadedContent<IPageDoc>; target: IContentMutationTarget }>
+  TContentActionResult<{ page: ILoadedContent<IPageDoc>; target: IContentMutationTarget }>
 >({ actionName: 'loadPage', serverModuleName: 'content', tags: ['pages'] });
 
 export const loadPageDraftToken = new ServerActionToken<
   { name: string; draftId: string } & IKindInput,
-  ContentActionResult<{ draft: ILoadedDraft<IPageDoc>; target: IContentMutationTarget }>
+  TContentActionResult<{ draft: ILoadedDraft<IPageDoc>; target: IContentMutationTarget }>
 >({ actionName: 'loadPageDraft', serverModuleName: 'content', tags: ['pages'] });
 
 /**
@@ -72,33 +75,33 @@ export const loadPageDraftToken = new ServerActionToken<
  */
 export const createPageToken = new ServerActionToken<
   { scopeId: string; name: string; page: IPageDoc; preset?: boolean } & IKindInput,
-  ContentActionResult<{ draftId: string; target: IContentMutationTarget; started?: 'pagePreset' | 'home' }>
+  TContentActionResult<{ draftId: string; target: IContentMutationTarget; started?: 'pagePreset' | 'home' }>
 >({ actionName: 'createPage', serverModuleName: 'content', invalidates: ['pages'] });
 
 export const savePageDraftToken = new ServerActionToken<
   { name: string; target: IContentMutationTarget; draftId: string; page: IPageDoc } & IKindInput,
-  ContentActionResult<{ warnings: string[] }>
+  TContentActionResult<{ warnings: string[] }>
 >({ actionName: 'savePageDraft', serverModuleName: 'content', invalidates: ['pages'] });
 
 export const createPageDraftToken = new ServerActionToken<
   { name: string; target: IContentMutationTarget; fromRev?: number } & IKindInput,
-  ContentActionResult<{ draftId: string; target: IContentMutationTarget }>
+  TContentActionResult<{ draftId: string; target: IContentMutationTarget }>
 >({ actionName: 'createPageDraft', serverModuleName: 'content', invalidates: ['pages'] });
 
 // the conflict modal's "fork": the LOCAL working copy survives under a fresh draft identity
 export const forkPageDraftToken = new ServerActionToken<
   { name: string; target: IContentMutationTarget; page: IPageDoc } & IKindInput,
-  ContentActionResult<{ draftId: string; target: IContentMutationTarget }>
+  TContentActionResult<{ draftId: string; target: IContentMutationTarget }>
 >({ actionName: 'forkPageDraft', serverModuleName: 'content', invalidates: ['pages'] });
 
 export const publishPageToken = new ServerActionToken<
   { name: string; target: IContentMutationTarget; draftId: string; title?: string } & IKindInput,
-  ContentActionResult<{ live: number }>
+  TContentActionResult<{ live: number }>
 >({ actionName: 'publishPage', serverModuleName: 'content', invalidates: ['pages'] });
 
 export const discardPageDraftToken = new ServerActionToken<
   { name: string; target: IContentMutationTarget; draftId: string } & IKindInput,
-  ContentActionResult<{}>
+  TContentActionResult<{}>
 >({ actionName: 'discardPageDraft', serverModuleName: 'content', invalidates: ['pages'] });
 
 /** a published prefab of the project as the editor shows it: its live tree, in a page's shape */
@@ -112,30 +115,30 @@ export interface IPrefabTree {
  *  an instance's open fields; a prefab not published is left out */
 export const prefabTreesToken = new ServerActionToken<
   { names: string[] },
-  ContentActionResult<{ prefabs: IPrefabTree[] }>
+  TContentActionResult<{ prefabs: IPrefabTree[] }>
 >({ actionName: 'prefabTrees', serverModuleName: 'content', tags: ['pages'] });
 
 /** the project's content config (config.json) — which languages its addresses serve, and more */
 export const projectConfigToken = new ServerActionToken<
   {},
-  ContentActionResult<{ config: Record<string, unknown> }>
+  TContentActionResult<{ config: Record<string, unknown> }>
 >({ actionName: 'projectConfig', serverModuleName: 'content', tags: ['config'] });
 
 
 /** everything readers kept of the live site is read anew — for a change made to the store by hand */
 export const refreshLiveSiteToken = new ServerActionToken<
   {},
-  ContentActionResult<{ refreshed: boolean }>
+  TContentActionResult<{ refreshed: boolean }>
 >({ actionName: 'refreshLiveSite', serverModuleName: 'content' });
 
 export const deletePageToken = new ServerActionToken<
   { name: string; target: IContentMutationTarget } & IKindInput,
-  ContentActionResult<{}>
+  TContentActionResult<{}>
 >({ actionName: 'deletePage', serverModuleName: 'content', invalidates: ['pages'] });
 
 export const movePageToken = new ServerActionToken<
   { name: string; target: IContentMutationTarget; scopeId: string; newName?: string } & IKindInput,
-  ContentActionResult<{ target: IContentMutationTarget }>
+  TContentActionResult<{ target: IContentMutationTarget }>
 >({ actionName: 'movePage', serverModuleName: 'content', invalidates: ['pages'] });
 
 // ---- catalog ----
@@ -177,7 +180,7 @@ export interface IPaletteDrafts {
 /** the drafts of the site's own tile palettes — what a look with draft blocks takes them from */
 export const paletteDraftsToken = new ServerActionToken<
   {},
-  ContentActionResult<{ palettes: IPaletteDrafts[] }>
+  TContentActionResult<{ palettes: IPaletteDrafts[] }>
 >({ actionName: 'paletteDrafts', serverModuleName: 'content', tags: ['catalog'] });
 
 /** a tile palette that plays a part in the workbench, as the site's catalog has it: its newest version */
@@ -203,17 +206,17 @@ export interface ISiteIconAsk {
  * unless a page names its own. Kept in the site's content; the answer is its address on the site,
  * null — the site has none of its own.
  */
-export const setSiteIconToken = new ServerActionToken<ISiteIconAsk, ContentActionResult<{ icon: string | null }>>({ actionName: 'toolSetSiteIcon', serverModuleName: 'content' });
+export const setSiteIconToken = new ServerActionToken<ISiteIconAsk, TContentActionResult<{ icon: string | null }>>({ actionName: 'toolSetSiteIcon', serverModuleName: 'content' });
 
 /** the palettes of the site's catalog that play a part in the workbench — what its shell asks before it offers the assistant */
 export const paletteRolesToken = new ServerActionToken<
   {},
-  ContentActionResult<{ palettes: IPaletteRoles[] }>
+  TContentActionResult<{ palettes: IPaletteRoles[] }>
 >({ actionName: 'paletteRoles', serverModuleName: 'content', tags: ['catalog'] });
 
 export const listComponentsToken = new ServerActionToken<
   { types?: string[] },
-  ContentActionResult<{ components: ICatalogEntry[]; distributions?: IDistributionEntry[]; prefabs?: ILibraryPrefabEntry[] }>
+  TContentActionResult<{ components: ICatalogEntry[]; distributions?: IDistributionEntry[]; prefabs?: ILibraryPrefabEntry[] }>
 >({ actionName: 'listComponents', serverModuleName: 'content', tags: ['catalog'] });
 
-export const publishedPrefabsToken = new ServerActionToken<{}, ContentActionResult<{ namespace: string | null; prefabs: readonly { name: string; rev: number }[] }>>({ actionName: 'publishedPrefabs', serverModuleName: 'content', tags: ['pages'] });
+export const publishedPrefabsToken = new ServerActionToken<{}, TContentActionResult<{ namespace: string | null; prefabs: readonly { name: string; rev: number }[] }>>({ actionName: 'publishedPrefabs', serverModuleName: 'content', tags: ['pages'] });

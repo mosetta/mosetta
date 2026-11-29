@@ -1,16 +1,27 @@
 import { useRef, useState } from 'react';
+import type { ReactElement } from 'react';
 import { AppError, Errors } from '@mosetta/core';
 import type { ISitePeople, TPeopleChange } from './peopleModel';
 import type { IRoleUseShown, MembersRequestError } from './membersRepository';
 
+export interface IMemberChangeState {
+  readonly busy: boolean;
+  readonly problem: string | null;
+  readonly stale: boolean;
+  readonly uses: readonly IRoleUseShown[];
+  readonly send: (revision: number, command: TPeopleChange) => Promise<ISitePeople | null>;
+  readonly reset: () => void;
+  readonly fail: (error: unknown) => void;
+}
+
 /** No automatic replay: a conflict must be reviewed before another access mutation. */
-export function useMemberChange(change: (revision: number, command: TPeopleChange) => Promise<ISitePeople | null>) {
+export function useMemberChange(change: (revision: number, command: TPeopleChange) => Promise<ISitePeople | null>): IMemberChangeState {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [uses, setUses] = useState<readonly IRoleUseShown[]>([]);
-  const reset = () => {
+  const reset = (): void => {
     setProblem(null); setStale(false); setUses([]);
   };
   const send = async (revision: number, command: TPeopleChange): Promise<ISitePeople | null> => {
@@ -33,12 +44,20 @@ export function useMemberChange(change: (revision: number, command: TPeopleChang
       setBusy(false);
     }
   };
-  return { busy, problem, stale, uses, send, reset, fail: (error: unknown) => setProblem(Errors.toError(error).message) };
+  return {
+    busy,
+    problem,
+    stale,
+    uses,
+    send,
+    reset,
+    fail: (error: unknown): void => setProblem(Errors.toError(error).message),
+  };
 }
 
 export function MemberChangeProblem({ mutation, list, reload }: {
-  mutation: ReturnType<typeof useMemberChange>; list: ISitePeople; reload: () => Promise<void>;
-}) {
+  mutation: IMemberChangeState; list: ISitePeople; reload: () => Promise<void>;
+}): ReactElement {
   return <>
     {mutation.problem ? <p className="wb-problem"
                            role="alert">{mutation.problem}</p> : null}

@@ -12,9 +12,9 @@ import { useComponent, usePreviewType, PALETTE_PREVIEW, useSettings, parseRefere
 import { useDi } from '@mosetta/react';
 import { PAGE_MANAGER_TOKEN, REF_VIEWS_TOKEN } from '@mosetta/runtime/client';
 import { useEffect, useRef } from 'react';
-import { PreviewAgent, withAgentNode } from './previewAgent';
-import { withLanding } from './landing';
-import { withStandIns } from './standIn';
+import { PreviewAgent, PreviewDomInspector } from './previewAgent';
+import { PreviewLandingTree } from './landing';
+import { PreviewStandInTree } from './standIn';
 import { previewBridgeIdOf, STAND_IN_ATTRIBUTE } from './previewBridgeCommon';
 import type { ILandingPlace } from './previewBridgeCommon';
 
@@ -48,12 +48,16 @@ function BridgeLive({ disconnected }: { disconnected: readonly string[] }) {
       // in, as in the server's first render (standIn.ts)
       // in a look with draft blocks, the tree the editor holds names the blocks as released: led
       // to their drafts here as the page the realm was born with was (its envelope's leads)
-      applyPage: (page) => pageManager.setCurrentPage(
-        withLanding(withStandIns(withAgentNode(pageManager.getCurrentPage(), withOverrides(page, (pageManager.getCurrentPage() as { overrides?: TOverrides }).overrides), self), disconnected, self), landing.current, self),
-      ),
+      applyPage: (page) => {
+        const current = pageManager.getCurrentPage();
+        const overridden = withOverrides(page, (current as { overrides?: TOverrides }).overrides);
+        const merged = PreviewDomInspector.withAgentNode(current, overridden, self);
+        const withPlaceholders = PreviewStandInTree.withStandIns(merged, disconnected, self);
+        pageManager.setCurrentPage(PreviewLandingTree.withLanding(withPlaceholders, landing.current, self));
+      },
       applyLanding: (at) => {
         landing.current = at;
-        pageManager.setCurrentPage(withLanding(pageManager.getCurrentPage(), at, self));
+        pageManager.setCurrentPage(PreviewLandingTree.withLanding(pageManager.getCurrentPage(), at, self));
       },
       applyViews: (next) => views.set(next),
     });
@@ -73,7 +77,7 @@ function StandIn({ reference }: { reference: string }) {
   try {
     ({ name } = parseReference(reference));
   } catch {
-    // a reference that is no module's (a prefab's): shown as it is
+    // fallback: a reference that is no module's (a prefab's) is shown as it is
   }
   return (
     <div {...{ [STAND_IN_ATTRIBUTE]: reference }}

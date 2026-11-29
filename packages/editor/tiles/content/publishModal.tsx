@@ -3,6 +3,7 @@
 // this publication was about instead). Portalled to the document body inside the hosting
 // module's scope class — the pages list and the canvas both ask, each with its own stylesheet.
 import { useEffect, useRef, useState } from 'react';
+import type { ReactPortal } from 'react';
 import { createPortal } from 'react-dom';
 import { tileScopeClass, useComponent } from '@mosetta/react';
 import { MAX_REVISION_TITLE } from '@mosetta/content';
@@ -22,7 +23,7 @@ export function PublishModal({ host, noun, route, suggested, live, publishing, e
   error: string | null;
   onCancel: () => void;
   onConfirm: (title: string) => void;
-}) {
+}): ReactPortal {
   const self = useComponent().reference;
   const [title, setTitle] = useState(suggested);
   const inputRef = useRef<HTMLInputElement>(null);

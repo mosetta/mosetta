@@ -1,6 +1,7 @@
 // A DRAFT BUILD in the workbench's Distributions (ADR-0076): a channel revision of a palette that
 // is no release — picked in the palette's version menu beside the released ones. It shows its
 // source metadata (PR, MR, Agent, Local, CI), its blocks, and leads to the site with it.
+import type { ReactElement } from 'react';
 import { lookOpenHref } from '@mosetta/content/preview';
 import type { IPaletteDraft, TPaletteDraftSource } from './contentCommon';
 
@@ -41,12 +42,13 @@ const safeHref = (url: string | undefined): string | null => {
     const parsed = new URL(url);
     return parsed.protocol === 'https:' ? parsed.toString() : null;
   } catch {
+    // fallback: malformed external URLs are omitted from the draft metadata link
     return null;
   }
 };
 
 /** a draft picked in its palette's version menu: what it holds, and the site with it in a new tab */
-export function DraftVersion({ palette, draft }: { palette: string; draft: IPaletteDraft }) {
+export function DraftVersion({ palette, draft }: { palette: string; draft: IPaletteDraft }): ReactElement {
   const badge = draftSourceBadge(draft);
   const externalUrl = safeHref(draft.url);
   const metaParts = [

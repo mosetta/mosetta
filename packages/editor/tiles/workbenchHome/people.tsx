@@ -1,8 +1,9 @@
 // Home offers a summary; whole-role assignments and definitions each have their own page.
+import type { ReactElement } from 'react';
 import { Link } from '@mosetta/react';
 import { useMembers, useMembersAddress } from './membersState';
 
-export function PeopleCard() {
+export function PeopleCard(): ReactElement {
   const { data, problem } = useMembers();
   const href = useMembersAddress();
   return <div className="workbench__home-fact workbench__home-people"

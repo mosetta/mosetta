@@ -4,7 +4,7 @@
 // issue — a click puts the caret in its field. The draft keeps saving as before (the form writes
 // through, nothing is held back); publishing is what refuses settings that do not fit.
 import { useEffect } from 'react';
-import type { RefObject } from 'react';
+import type { ReactElement, RefObject } from 'react';
 import type { INodeSettingsIssue } from '@mosetta/settings/check';
 
 /** the form's field an issue is about: the field named by its path, or by a part of it (`values` for `values.t51`) */
@@ -45,7 +45,7 @@ export function SettingsIssues({ issues, container, onRemove }: {
   container: RefObject<HTMLElement | null>;
   /** takes a setting the block does not have out of the node; absent — nothing may be changed */
   onRemove?: (path: string) => void;
-}) {
+}): ReactElement | null {
   // the fields an issue is about wear the mark — kept on them when the form renders anew. After the
   // commit, not in its layout phase: the plaque stands BEFORE the form, and the form's element is
   // not in `container` yet when an earlier sibling's layout effect runs

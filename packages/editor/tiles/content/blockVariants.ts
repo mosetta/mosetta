@@ -161,6 +161,7 @@ export function isVariantSource(text: string): boolean {
     const { name, settings } = value as { name?: unknown; settings?: unknown };
     return typeof name === 'string' && typeof settings === 'object' && settings !== null && !Array.isArray(settings);
   } catch {
+    // fallback: non-JSON text is plain pasted copy, not a variant snippet
     return false;
   }
 }

@@ -31,11 +31,6 @@
       "bareErrorSubclasses": 0,
       "nonStandardTypes": 2
     },
-    "packages/editor": {
-      "rawErrors": 28,
-      "bareErrorSubclasses": 0,
-      "nonStandardTypes": 2
-    },
     "packages/identity": {
       "rawErrors": 7,
       "bareErrorSubclasses": 1,
@@ -90,21 +85,6 @@
       "rawErrors": 5,
       "bareErrorSubclasses": 2,
       "nonStandardTypes": 0
-    },
-    "apps/api": {
-      "rawErrors": 3,
-      "bareErrorSubclasses": 1,
-      "nonStandardTypes": 0
-    },
-    "apps/assistant": {
-      "rawErrors": 17,
-      "bareErrorSubclasses": 0,
-      "nonStandardTypes": 0
-    },
-    "apps/cabinet": {
-      "rawErrors": 4,
-      "bareErrorSubclasses": 0,
-      "nonStandardTypes": 0
     }
   },
   "filesOverLimit": {
@@ -124,38 +104,8 @@
     "packages/dev-runtime/src/limits.ts": 328,
     "packages/dev-runtime/src/nodeSqlStorage.ts": 430,
     "packages/di/src/container.ts": 695,
-    "packages/editor/src/embedded/embeddedEditor.tsx": 360,
-    "packages/editor/tiles/canvas/canvas.component.tsx": 2140,
-    "packages/editor/tiles/canvas/settingsPopover.tsx": 317,
-    "packages/editor/tiles/content/apiView.tsx": 912,
-    "packages/editor/tiles/content/blockPage.tsx": 383,
-    "packages/editor/tiles/content/blockPicker.tsx": 508,
-    "packages/editor/tiles/content/content.server.ts": 422,
-    "packages/editor/tiles/content/contentBase.ts": 382,
-    "packages/editor/tiles/content/contentTools.ts": 846,
-    "packages/editor/tiles/content/distributions.tsx": 385,
-    "packages/editor/tiles/content/newTileModal.tsx": 536,
-    "packages/editor/tiles/content/nodeSettings.tsx": 1305,
-    "packages/editor/tiles/content/paletteServer.tsx": 818,
-    "packages/editor/tiles/content/refsEditing.ts": 413,
-    "packages/editor/tiles/memory/memory.server.ts": 346,
-    "packages/editor/tiles/memory/memoryLogic.ts": 382,
-    "packages/editor/tiles/pageModules/pageModules.component.tsx": 741,
-    "packages/editor/tiles/pageModules/servedPage.ts": 466,
-    "packages/editor/tiles/pagesPanel/pagesPanel.component.tsx": 1769,
-    "packages/editor/tiles/previewBridge/previewAgent.ts": 486,
-    "packages/editor/tiles/telemetryMetrics/telemetryMetrics.component.tsx": 302,
-    "packages/editor/tiles/telemetryPipeline/telemetryPipeline.component.tsx": 353,
-    "packages/editor/tiles/telemetryQueryBar/telemetryQueryBar.component.tsx": 617,
-    "packages/editor/tiles/treeView/treeView.component.tsx": 515,
-    "packages/editor/tiles/workbench/assistant.tsx": 832,
-    "packages/editor/tiles/workbench/assistantChat.ts": 470,
-    "packages/editor/tiles/workbench/assistantStageView.tsx": 346,
-    "packages/editor/tiles/workbench/browserForgeBridge.ts": 315,
-    "packages/editor/tiles/workbench/workbench.component.tsx": 816,
-    "packages/editor/tiles/workbench/workspace.ts": 777,
-    "packages/editor/tiles/workbenchEditor/workbenchEditor.component.tsx": 488,
-    "packages/editor/tiles/workbenchHome/resources.tsx": 355,
+    "packages/editor/tiles/canvas/canvasOverlayController.ts": 301,
+    "packages/editor/tiles/workbench/assistantChat.ts": 301,
     "packages/react/src/serverAction.ts": 338,
     "packages/runtime/src/bootstrap.ts": 459,
     "packages/runtime/src/client/refs.ts": 320,
@@ -176,18 +126,6 @@
     "packages/vps/src/edgeRuntimeLoader.ts": 1348,
     "packages/vps/src/vpsMainWorker.ts": 1577,
     "packages/workerd/src/devContentCommands.ts": 930,
-    "packages/workerd/src/devWorker.ts": 654,
-    "apps/api/tiles/code/drafts.ts": 312,
-    "apps/assistant/tiles/assistant/assistant.server.ts": 455,
-    "apps/assistant/tiles/assistant/assistantRun.ts": 937,
-    "apps/assistant/tiles/assistant/assistantTools.ts": 368,
-    "apps/cabinet/tiles/projects/cabinet.tsx": 315,
-    "apps/cabinet/tiles/projects/projects.component.tsx": 306,
-    "apps/cabinet/tiles/start/interview.ts": 411,
-    "apps/cabinet/tiles/start/start.component.tsx": 859,
-    "apps/landing/tiles/landingCommon.ts": 599,
-    "apps/landing/tiles/opening/openingCanvas.tsx": 307,
-    "apps/landing/tiles/timeline/timelineStage.tsx": 661,
-    "apps/landing/tiles/workshop/storyCatalog.ts": 670
+    "packages/workerd/src/devWorker.ts": 654
   }
 }

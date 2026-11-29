@@ -1,251 +1,47 @@
-// The cabinet: a signed-in person's sites, and a new one — the cabinet's own code reads the account
-// from the registry and makes and removes a site (projects.server.ts).
-// Client-rendered: the answer depends on the person's session, which the browser carries.
-// Where to sign in and out is the HOST's knowledge (/__mosetta__/project names its sign-in
-// service, as it does for the workbench): this block names no domain, so it works unchanged on
-// prod, on stage and on any installation; which way the person signs in is the sign-in
-// service's own default.
-//
-// Each site wears a MOSAIC — a 4×4 pattern of tiles drawn from its name (@mosetta/ui): mosetta
-// builds pages from blocks the way a mosaic is laid from tiles; the pattern makes a site
-// recognisable at a glance and never changes while its name does not.
-//
-// A card stays COMPACT: the site and its doors (the editor, the site); in its corner the settings —
-// what a site can be set grows (distributions, its own domain, …) on a page of its own (the site
-// block) — and, for its owner, removing it: a window that asks for the site's name typed again.
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import { useEffect } from 'react';
+import type { ReactElement } from 'react';
 import { defineComponentSide, Link } from '@mosetta/react';
-import { creationAttempt } from './creationAttempt';
-import { useServerAction, useServerActionCall } from '@mosetta/react/server-action';
-import { EServerActionStart } from '@mosetta/server-action/core';
-import { ICONS, PROBLEMS, settingsPath, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from './cabinet';
-import type { IAccount, IProject } from './cabinet';
-import { createSiteToken, removeSiteToken } from './projectsCommon';
-
-/** the words for a refused action: the platform's code, else what it said */
-const problemOf = (code: string, message: string | undefined, fallback: string): string => `${PROBLEMS[code] ?? fallback}${message && !PROBLEMS[code] ? ` — ${message}` : ''}`;
+import { SignIn, TopBar, useAccount } from './cabinet';
+import type { IAccount } from './cabinet';
+import { LoadingSites, NewSiteCard, SiteCard } from './projectsCards';
 import './projects.styles.css';
 
-function Loading() {
+function ProjectsHeader({ account }: { account: IAccount | null }): ReactElement {
+  const canCreate = Boolean(account && account.limit > account.owned);
   return (
-    <div className="cab-grid"
-         aria-busy="true"
-         aria-label="Loading your sites">
-      {[0, 1, 2].map((i) => <div key={i}
-                                 className="cab-card cab-card--ghost" />)}
+    <div className="cab-heading">
+      <h1 className="cab-heading__title">Your sites</h1>
+      <span className="cab-heading__aside">
+        {canCreate && <Link className="cab-button"
+                            data-test-id="cab-move-site"
+                            href="/start">Move a site here</Link>}
+        {account && account.limit > 0 && <span className="cab-heading__count">{account.owned} of {account.limit} created</span>}
+      </span>
     </div>
   );
 }
 
-/**
- * Removing a site, asked for once more: its name typed again. Everything of it goes — its pages,
- * drafts, prefabs and media — and its address stops answering at once.
- */
-function RemoveSite({ site, onClose }: { site: IProject; onClose: () => void }) {
-  const [typed, setTyped] = useState('');
-  const [problem, setProblem] = useState<string | null>(null);
-  const named = typed.trim().toLowerCase() === site.subdomain;
-  // the cabinet's own code removes it (projects.server.ts); the account is read anew by itself once it is gone
-  const remove = useServerAction({ token: removeSiteToken, start: EServerActionStart.START_MANUAL });
-  const busy = remove.isLoading();
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [busy, onClose]);
-  useEffect(() => {
-    if (remove.isSuccess()) {
-      const said = remove.serverData;
-      if (said.ok) onClose();
-      else setProblem(problemOf(said.code, said.message, 'The site was not removed'));
-    } else if (remove.isError()) setProblem(problemOf(remove.serverError.code, remove.serverError.message, 'The site was not removed'));
-  }, [remove, onClose]);
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!named || busy) return;
-    setProblem(null);
-    remove.start?.({ id: site.id, confirm: typed.trim() });
-  };
+function ProjectsBody({ account, loading }: { account: IAccount | null; loading: boolean }): ReactElement {
+  const sites = account?.projects ?? [];
+  const atLimit = Boolean(account && account.limit <= account.owned);
+  const showGrid = Boolean(account && (sites.length || account.limit > account.owned));
   return (
-    <div className="cab-modal"
-         role="presentation"
-         onMouseDown={(event) => {
-           if (event.target === event.currentTarget && !busy) onClose();
-         }}>
-      <form className="cab-modal__card"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="cab-remove-title"
-            data-test-id="site-remove-dialog"
-            onSubmit={(event) => void submit(event)}>
-        <h2 id="cab-remove-title"
-            className="cab-modal__title">{`Remove ${site.subdomain}?`}</h2>
-        <p className="cab-modal__text">
-          <span className="cab-mono">{site.host}</span>
-          {' '}
-          stops serving and frees a site slot. Its files and history are kept, and this address stays reserved.
-          {' '}
-          This cannot be undone.
+    <>
+      <ProjectsHeader account={account} />
+      {atLimit && account ? (
+        <p className="cab-quiet">
+          {account.limit === 0 ? 'Creating sites is by invitation for now.' : `You have created all ${account.limit} of your sites.`}
         </p>
-        <label className="cab-modal__label"
-               htmlFor="cab-remove-name">
-          Type
-          {' '}
-          <span className="cab-mono">{site.subdomain}</span>
-          {' '}
-          to confirm
-        </label>
-        <input id="cab-remove-name"
-               className="cab-modal__input"
-               data-test-id="site-remove-name"
-               value={typed}
-               disabled={busy}
-               autoComplete="off"
-               spellCheck={false}
-               autoFocus
-               onChange={(event) => setTyped(event.target.value)} />
-        {problem ? <p className="cab-modal__problem"
-                      role="alert">{problem}</p> : null}
-        <div className="cab-modal__actions">
-          <button type="button"
-                  className="cab-button"
-                  disabled={busy}
-                  onClick={onClose}>Cancel</button>
-          <button type="submit"
-                  className="cab-button cab-button--danger"
-                  data-test-id="site-remove-confirm"
-                  disabled={!named || busy}>
-            {busy ? 'Removing…' : 'Remove the site'}
-          </button>
+      ) : null}
+      {loading && <LoadingSites />}
+      {account && (showGrid ? (
+        <div className="cab-grid">
+          <NewSiteCard account={account} />
+          {sites.map((site) => <SiteCard key={site.id}
+                                         site={site} />)}
         </div>
-      </form>
-    </div>
-  );
-}
-
-function SiteCard({ site }: { site: IProject }) {
-  const live = site.status === 'active';
-  const published = site.publicOrigin ? site.publicOrigin.replace(/^https:\/\//, '') : null;
-  const [removing, setRemoving] = useState(false);
-  return (
-    <article className="cab-card"
-             data-project={site.host}>
-      <div className="cab-card__head">
-        <SiteFace site={site}
-                  size={44} />
-        <div className="cab-card__title">
-          <div className="cab-card__name-row">
-            <h2 className="cab-card__name">{site.subdomain}</h2>
-            <span className="cab-chip">{site.roles.join(', ')}</span>
-          </div>
-          <span className="cab-card__host">{site.host}</span>
-          {published ? (
-            <span className="cab-card__published">
-              Published at
-              {' '}
-              <span className="cab-mono">{published}</span>
-            </span>
-          ) : null}
-        </div>
-        <div className="cab-card__corner">
-          <Link className="cab-icon-button"
-                data-test-id="site-settings-link"
-                title="Settings"
-                aria-label={`Settings of ${site.subdomain}`}
-                href={settingsPath(site)}>{ICONS.settings}</Link>
-          {site.removable ? (
-            <button type="button"
-                    className="cab-icon-button cab-icon-button--danger"
-                    data-test-id="site-remove"
-                    title="Remove the site"
-                    aria-label={`Remove ${site.subdomain}`}
-                    onClick={() => setRemoving(true)}>{ICONS.remove}</button>
-          ) : null}
-        </div>
-      </div>
-      {!live && <p className="cab-card__status">{STATUS_LABEL[site.status]}</p>}
-      {live && (
-        <div className="cab-card__actions">
-          <a className="cab-button cab-button--primary"
-             href={`https://${site.host}/workbench`}>
-            {ICONS.editor}
-            Open the editor
-          </a>
-          <a className="cab-button"
-             href={`https://${site.host}/`}>
-            {ICONS.site}
-            Open the site
-          </a>
-        </div>
-      )}
-      {removing ? <RemoveSite site={site}
-                              onClose={() => setRemoving(false)} /> : null}
-    </article>
-  );
-}
-
-function NewSite({ account }: { account: IAccount }) {
-  const [subdomain, setSubdomain] = useState('');
-  const [problem, setProblem] = useState<string | null>(null);
-  const left = account.limit - account.owned;
-  const create = useServerActionCall(createSiteToken);
-  const submitting = useRef(false);
-  const [busy, setBusy] = useState(false);
-  const submit = useCallback(async (event: FormEvent) => {
-    event.preventDefault();
-    if (submitting.current) return;
-    submitting.current = true;
-    setBusy(true);
-    setProblem(null);
-    try {
-      const attempt = await creationAttempt(account.id, 'create', { subdomain });
-      const said = await create({ requestId: attempt.requestId, subdomain });
-      if (said.ok) {
-        attempt.complete(); setSubdomain('');
-      } else setProblem(problemOf(said.code, said.message, 'The site could not be created'));
-    } catch {
-      setProblem('The creation result is unknown. Retry with the same address to check this attempt.');
-    } finally {
-      submitting.current = false;
-      setBusy(false);
-    }
-  }, [account.id, subdomain, create]);
-
-  if (left <= 0) return null;
-  // the first card of the sites: a site to come
-  return (
-    <form className="cab-card cab-new"
-          data-test-id="cab-new-site"
-          onSubmit={submit}
-          aria-busy={busy}>
-      <div className="cab-new__top">
-        <label className="cab-new__label"
-               htmlFor="cab-new-subdomain">New site</label>
-        {problem
-          ? <p className="cab-new__problem"
-               role="alert">{problem}</p>
-          : <p className="cab-new__hint">Letters, digits and hyphens. The site starts with a home page and its editor.</p>}
-      </div>
-      <div className="cab-new__row">
-        <div className="cab-new__address">
-          <input id="cab-new-subdomain"
-                 className="cab-new__input"
-                 value={subdomain}
-                 disabled={busy}
-                 placeholder="my-site"
-                 autoComplete="off"
-                 spellCheck={false}
-                 onChange={(e) => setSubdomain(e.target.value.toLowerCase())} />
-          <span className="cab-new__domain">.{account.projectsDomain}</span>
-        </div>
-        <button className="cab-button cab-button--primary"
-                type="submit"
-                disabled={busy || !subdomain.trim()}>{busy ? 'Creating…' : 'Create the site'}</button>
-      </div>
-    </form>
+      ) : <p className="cab-quiet">No sites yet.</p>)}
+    </>
   );
 }
 
@@ -253,8 +49,6 @@ export default defineComponentSide<Record<string, never>>({
   Component() {
     const { load, auth, accountUrl } = useAccount();
     const account = load.state === 'ready' ? load.account : null;
-    const sites = account?.projects ?? [];
-    // the landing's way in to moving a site: its steps, after the sign-in that brought the person here
     useEffect(() => {
       if (new URLSearchParams(window.location.search).has('onboarding')) window.location.replace('/start');
     }, []);
@@ -267,34 +61,8 @@ export default defineComponentSide<Record<string, never>>({
         <main className="cab-main">
           {load.state === 'signed-out' && <SignIn auth={auth} />}
           {load.state === 'failed' && <p className="cab-problem">Your sites could not be loaded — {load.message}. Reload the page to try again.</p>}
-          {(load.state === 'loading' || account) && (
-            <>
-              <div className="cab-heading">
-                <h1 className="cab-heading__title">Your sites</h1>
-                <span className="cab-heading__aside">
-                  {account && account.limit > account.owned && <Link className="cab-button"
-                                                                     data-test-id="cab-move-site"
-                                                                     href="/start">Move a site here</Link>}
-                  {account && account.limit > 0 && <span className="cab-heading__count">{account.owned} of {account.limit} created</span>}
-                </span>
-              </div>
-              {account && account.limit <= account.owned ? (
-                <p className="cab-quiet">
-                  {account.limit === 0 ? 'Creating sites is by invitation for now.' : `You have created all ${account.limit} of your sites.`}
-                </p>
-              ) : null}
-              {load.state === 'loading' && <Loading />}
-              {account && (sites.length || account.limit > account.owned
-                ? (
-                  <div className="cab-grid">
-                    <NewSite account={account} />
-                    {sites.map((site) => <SiteCard key={site.id}
-                                                   site={site} />)}
-                  </div>
-                )
-                : <p className="cab-quiet">No sites yet.</p>)}
-            </>
-          )}
+          {(load.state === 'loading' || account) && <ProjectsBody account={account}
+                                                                  loading={load.state === 'loading'} />}
         </main>
       </div>
     );

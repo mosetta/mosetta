@@ -1,12 +1,18 @@
 // Cabinet actions receive typed Root operations. Identity and provisioning remain on the host.
+import { Errors } from '@mosetta/core';
 import { defineServerSide, DiInject, DiServerAction, PLATFORM_TOKEN, PlatformControlError, ServerAction } from '@mosetta/server-action/server';
 import type { ICreateSchema, IPlatformOperations, IServerActionPayload } from '@mosetta/server-action/server';
 import { createSiteToken, myAccountToken, removeSiteToken } from './projectsCommon';
 import type { TCreateSite, TMyAccount, TRemoveSite } from './projectsCommon';
 
-const problem = (error: unknown) => ({ ok: false as const,
-  code: error instanceof PlatformControlError ? error.code : 'PLATFORM_UNAVAILABLE',
-  message: 'The platform operation could not be completed.' });
+const problem = (error: unknown): { readonly ok: false; readonly code: string; readonly message: string } => {
+  const err = Errors.toError(error);
+  return {
+    ok: false,
+    code: err instanceof PlatformControlError ? err.code : 'PLATFORM_UNAVAILABLE',
+    message: 'The platform operation could not be completed.',
+  };
+};
 
 @DiServerAction(myAccountToken, { description: 'The signed-in person’s sites and project quota' })
 class MyAccountAction extends ServerAction<{}, TMyAccount> {
@@ -26,8 +32,13 @@ class MyAccountAction extends ServerAction<{}, TMyAccount> {
     if (!this.platform) return { ok: false, code: 'SIGN_IN_REQUIRED', message: 'Sign in to see your sites.' };
     try {
       return { ok: true, account: await this.platform.account() };
-    } catch (error) {
-      return { ok: false, code: error instanceof PlatformControlError && error.code === 'SIGN_IN_REQUIRED' ? 'SIGN_IN_REQUIRED' : 'REGISTRY_FAILED', message: 'The account could not be loaded.' };
+    } catch (caught) {
+      const err = Errors.toError(caught);
+      return {
+        ok: false,
+        code: err instanceof PlatformControlError && err.code === 'SIGN_IN_REQUIRED' ? 'SIGN_IN_REQUIRED' : 'REGISTRY_FAILED',
+        message: 'The account could not be loaded.',
+      };
     }
   }
 }
@@ -50,8 +61,8 @@ class CreateSiteAction extends ServerAction<{ requestId: string; subdomain: stri
     if (!this.platform) return { ok: false, code: 'SIGN_IN_REQUIRED', message: 'Sign in to create a site.' };
     try {
       return { ok: true, ...await this.platform.create(input.requestId, input.subdomain) };
-    } catch (error) {
-      return problem(error);
+    } catch (caught) {
+      return problem(Errors.toError(caught));
     }
   }
 }
@@ -73,10 +84,12 @@ class RemoveSiteAction extends ServerAction<{ id: string; confirm: string }, TRe
   async action({ input }: IServerActionPayload<{ id: string; confirm: string }>): Promise<TRemoveSite> {
     if (!this.platform) return { ok: false, code: 'SIGN_IN_REQUIRED', message: 'Sign in to remove a site.' };
     try {
-      await this.platform.remove(input.id, input.confirm); return { ok: true };
-    } catch (error) {
-      return problem(error);
+      await this.platform.remove(input.id, input.confirm);
+      return { ok: true };
+    } catch (caught) {
+      return problem(Errors.toError(caught));
     }
   }
 }
+
 export default defineServerSide({ services: [MyAccountAction, CreateSiteAction, RemoveSiteAction] });

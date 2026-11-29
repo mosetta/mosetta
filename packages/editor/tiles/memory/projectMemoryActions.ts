@@ -1,0 +1,230 @@
+// Server actions for Root-bound shared project memory (notes, linked resources, and journal).
+import { DiInject, DiServerAction, ICreateSchema, ServerAction, SITE_TOKEN } from '@mosetta/server-action/server';
+import type { ISiteOfCall } from '@mosetta/server-action/core';
+import { ProjectAccess } from '@mosetta/server-action/access';
+import type { IServerActionAccess, IServerActionPayload } from '@mosetta/server-action/server';
+import { HostProjectMemory, NOTES_MAX } from '@mosetta/content';
+import type { IManagedProjectNotes, IProjectJournalEntry, IProjectMemoryTarget, IProjectNotesEdit, IProjectResource, TProjectMemoryResult } from '@mosetta/content';
+import {
+  addJournalToken,
+  createNotesToken,
+  editNotesToken,
+  linkResourceToken,
+  listResourcesToken,
+  readJournalToken,
+  readNotesToken,
+  unlinkResourceToken,
+  writeNotesToken,
+} from './memoryCommon';
+import type { TResourceLink } from './memoryCommon';
+
+// Root rechecks the original credential and saved scope; this proxy grants no project permission.
+const projectMemoryAccess = ({ caller, request }: IServerActionAccess<unknown>): boolean => !!caller && !!ProjectAccess.of(request);
+const projectMemoryReadAccess = ({ caller, request }: IServerActionAccess<unknown>): boolean => !!caller && (ProjectAccess.of(request)?.any(caller, 'content.read') ?? false);
+
+const linkSchema = (builder: ICreateSchema['builder']) => builder.union([
+  builder.object({ kind: builder.literal('github'), fullName: builder.string().min(3).max(200), installationId: builder.number().int().positive() }),
+  builder.object({ kind: builder.literal('web'), url: builder.string().min(1).max(2048) }),
+]);
+
+const memoryTargetSchema = (builder: ICreateSchema['builder']) => builder.object({
+  resourceId: builder.string().min(1).max(512), incarnation: builder.string().min(1).max(512), accessVersion: builder.number().int().positive(),
+}).strict();
+
+abstract class ProjectMemoryAction<TInput, TOutput> extends ServerAction<TInput, TOutput> {
+  protected readonly memory: HostProjectMemory;
+
+  constructor(site: ISiteOfCall) {
+    super();
+    this.memory = new HostProjectMemory(site);
+  }
+
+  authorize(access: IServerActionAccess<TInput>): boolean {
+    return projectMemoryAccess(access);
+  }
+}
+
+@DiServerAction(readNotesToken, { description: 'Reads the notes in their saved scope, with an opaque target for later edits', tool: { name: 'read_notes' }, readOnly: true })
+class ReadNotesAction extends ProjectMemoryAction<{}, { notes: IManagedProjectNotes | null }> {
+  constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
+    super(site);
+  }
+
+  override authorize(access: IServerActionAccess<{}>): boolean {
+    return projectMemoryReadAccess(access);
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({}).strict();
+  }
+
+  action() {
+    return this.memory.readNotes();
+  }
+}
+
+@DiServerAction(createNotesToken, { description: 'Creates the project notes in an explicitly selected scope', tool: { name: 'create_notes' } })
+class CreateNotesAction extends ProjectMemoryAction<{ scopeId: string; text: string }, TProjectMemoryResult> {
+  constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
+    super(site);
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({ scopeId: builder.string().min(1).max(200), text: builder.string().max(NOTES_MAX) }).strict();
+  }
+
+  action({ input }: IServerActionPayload<{ scopeId: string; text: string }>) {
+    return this.memory.createNotes(input);
+  }
+}
+
+type TWriteProjectNotes = { target: IProjectMemoryTarget | null; scopeId?: string; text: string; rev: number; byAssistant?: boolean };
+
+@DiServerAction(writeNotesToken, { description: 'Replaces the notes at the revision read; a conflict requires reload' })
+class WriteNotesAction extends ProjectMemoryAction<TWriteProjectNotes, TProjectMemoryResult> {
+  constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
+    super(site);
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({
+      target: memoryTargetSchema(builder).nullable(),
+      scopeId: builder.string().min(1).max(200).optional(),
+      text: builder.string().max(NOTES_MAX),
+      rev: builder.number().int().min(0),
+      byAssistant: builder.boolean().optional(),
+    }).strict();
+  }
+
+  action({ input }: IServerActionPayload<TWriteProjectNotes>): Promise<TProjectMemoryResult> {
+    if (input.target === null) {
+      if (!input.scopeId || input.rev !== 0) return Promise.resolve({ ok: false, code: 'INVALID_INPUT', message: 'Creation requires an explicit scope' });
+      return this.memory.createNotes({ scopeId: input.scopeId, text: input.text });
+    }
+    if (input.scopeId !== undefined) return Promise.resolve({ ok: false, code: 'INVALID_INPUT', message: 'Existing notes use their saved scope' });
+    return this.memory.saveNotes({ target: input.target, text: input.text, rev: input.rev, byAssistant: input.byAssistant });
+  }
+}
+
+@DiServerAction(editNotesToken, { description: 'Edits notes at their saved target. Exact substring edits require read; append and full replacement require edit. Replies contain no existing text or length.', tool: { name: 'edit_notes' } })
+class ToolEditNotesAction extends ProjectMemoryAction<IProjectNotesEdit, TProjectMemoryResult> {
+  constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
+    super(site);
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({
+      target: memoryTargetSchema(builder),
+      rev: builder.number().int().positive().optional(),
+      text: builder.string().max(NOTES_MAX).optional(),
+      append: builder.string().max(NOTES_MAX).optional(),
+      edits: builder.array(builder.object({ old: builder.string().min(1).max(NOTES_MAX), new: builder.string().max(NOTES_MAX) }).strict()).min(1).max(50).optional(),
+    }).strict();
+  }
+
+  action({ input }: IServerActionPayload<IProjectNotesEdit>) {
+    return this.memory.editNotes(input);
+  }
+}
+
+@DiServerAction(listResourcesToken, { description: 'Lists linked resources visible in their saved scopes', tool: { name: 'list_resources' }, readOnly: true })
+class ListResourcesAction extends ProjectMemoryAction<{}, { resources: readonly IProjectResource[] }> {
+  constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
+    super(site);
+  }
+
+  override authorize(access: IServerActionAccess<{}>): boolean {
+    return projectMemoryReadAccess(access);
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({}).strict();
+  }
+
+  action() {
+    return this.memory.listResources();
+  }
+}
+
+@DiServerAction(linkResourceToken, { description: 'Links a checked repository or web address in an explicit scope' })
+class LinkResourceAction extends ProjectMemoryAction<{ scopeId: string; link: TResourceLink }, TProjectMemoryResult> {
+  constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
+    super(site);
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({ scopeId: builder.string().min(1).max(200), link: linkSchema(builder) }).strict();
+  }
+
+  action({ input }: IServerActionPayload<{ scopeId: string; link: TResourceLink }>) {
+    return this.memory.linkResource(input);
+  }
+}
+
+@DiServerAction(unlinkResourceToken, { description: 'Unlinks a saved resource with content.delete in its saved scope; authorship grants no access' })
+class UnlinkResourceAction extends ProjectMemoryAction<{ target: IProjectMemoryTarget }, TProjectMemoryResult> {
+  constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
+    super(site);
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({ target: memoryTargetSchema(builder) }).strict();
+  }
+
+  action({ input }: IServerActionPayload<{ target: IProjectMemoryTarget }>) {
+    return this.memory.unlinkResource(input);
+  }
+}
+
+@DiServerAction(readJournalToken, { description: 'Reads visible journal entries, newest first, filtering saved scopes before the limit', tool: { name: 'read_journal' }, readOnly: true })
+class ReadJournalAction extends ProjectMemoryAction<{ limit?: number }, { entries: readonly IProjectJournalEntry[] }> {
+  constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
+    super(site);
+  }
+
+  override authorize(access: IServerActionAccess<{ limit?: number }>): boolean {
+    return projectMemoryReadAccess(access);
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({ limit: builder.number().int().min(1).max(200).optional() }).strict();
+  }
+
+  action({ input }: IServerActionPayload<{ limit?: number }>) {
+    return this.memory.readJournal(input);
+  }
+}
+
+type TAddProjectJournal = { scopeId: string; source: 'assistant' | 'editor'; action: string; summary: string };
+
+@DiServerAction(addJournalToken, { description: 'Appends a journal entry in an explicitly selected scope' })
+class AddJournalAction extends ProjectMemoryAction<TAddProjectJournal, TProjectMemoryResult> {
+  constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
+    super(site);
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({
+      scopeId: builder.string().min(1).max(200),
+      source: builder.enum(['assistant', 'editor']),
+      action: builder.string().min(1).max(100),
+      summary: builder.string().min(1).max(2000),
+    }).strict();
+  }
+
+  action({ input }: IServerActionPayload<TAddProjectJournal>) {
+    return this.memory.addJournal(input);
+  }
+}
+
+export const PROJECT_MEMORY_ACTIONS = [
+  ReadNotesAction,
+  CreateNotesAction,
+  WriteNotesAction,
+  ToolEditNotesAction,
+  ListResourcesAction,
+  LinkResourceAction,
+  UnlinkResourceAction,
+  ReadJournalAction,
+  AddJournalAction,
+] as const;

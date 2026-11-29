@@ -15,5 +15,16 @@ export const CODE_PARTS: readonly IStylerPart[] = [
   { name: 'root', label: 'Code block' },
 ];
 
-/** a language label the block shows: short, plain */
-export const languageLabel = (language: unknown): string => (typeof language === 'string' && /^[\w+#.-]{1,24}$/.test(language) ? language : '');
+const LANGUAGE_LABEL_RE = /^[\w+#.-]{1,24}$/;
+
+/** Validates and formats the short code-block language badge shown above a sample. */
+export class CodeLabelFormatter {
+  static format(language: unknown): string {
+    return typeof language === 'string' && LANGUAGE_LABEL_RE.test(language) ? language : '';
+  }
+}
+
+/** @deprecated Use CodeLabelFormatter.format(...) instead. */
+export function languageLabel(language: unknown): string {
+  return CodeLabelFormatter.format(language);
+}

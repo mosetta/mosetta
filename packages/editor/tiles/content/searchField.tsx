@@ -2,7 +2,7 @@
 // one sign every search box wears (the pages, the blocks, the reference values). The wrapper
 // takes the input's place in the layout; the input keeps its own class and gets the room for
 // the glass from the shared stylesheet.
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import './searchField.css';
 
 const GlassIcon = (
@@ -22,7 +22,7 @@ const GlassIcon = (
   </svg>
 );
 
-export function SearchField({ children, className }: { children: ReactNode; className?: string }) {
+export function SearchField({ children, className }: { children: ReactNode; className?: string }): ReactElement {
   return (
     <span className={`search-field${className ? ` ${className}` : ''}`}>
       <span className="search-field__glass">{GlassIcon}</span>

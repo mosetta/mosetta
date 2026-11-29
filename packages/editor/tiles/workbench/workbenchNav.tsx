@@ -1,0 +1,236 @@
+// Sidebar navigation and recent documents list for WorkbenchShell.
+import type { ReactElement, ReactNode } from 'react';
+import { Link } from '@mosetta/react';
+import { Mosaic } from '@mosetta/ui';
+import type { ContentKind } from '@mosetta/content';
+import { ScopePicker } from '../content/scopesView';
+import type { IProjectInfo } from './projectInfo';
+import type { IRecentEntry } from './recent';
+import { scopeHref, useSelectedScope } from './selectedScope';
+import { WorkbenchAddress } from './workbenchAddress';
+import type { TWorkbenchView } from './workbenchAddress';
+import { SidebarAccount } from './workbenchAccount';
+import {
+  ApiIcon,
+  AssistantIcon,
+  BackIcon,
+  DistributionsIcon,
+  FoldIcon,
+  HomeIcon,
+  PagesIcon,
+  PeopleIcon,
+  PinIcon,
+  PrefabsIcon,
+  RolesIcon,
+  ScopesIcon,
+  TelemetryIcon,
+  UnfoldIcon,
+  WorkbenchFlags,
+} from './workbenchIcons';
+
+export interface ISidebarProps {
+  readonly view: TWorkbenchView;
+  readonly base: string;
+  readonly compact: boolean;
+  readonly pinned: boolean;
+  readonly recent: readonly IRecentEntry[];
+  readonly project: IProjectInfo;
+  readonly assistant: boolean;
+  readonly onCompact: (compact: boolean) => void;
+  readonly onPinned: (pinned: boolean) => void;
+}
+
+type TNavTarget = 'home' | 'distributions' | 'studio' | 'api' | 'scopes' | 'people' | 'roles' | 'telemetry' | ContentKind;
+
+function NavItem({ active, href, icon, children, testId, tooltip }: {
+  active: boolean; href: string; icon: ReactNode; children: string; testId: string; tooltip?: string;
+}): ReactElement {
+  return (
+    <Link className={`workbench__nav-item${active ? ' workbench__nav-item--active' : ''}`}
+          href={href}
+          data-test-id={testId}
+          data-tooltip={tooltip}
+          aria-label={children}
+          aria-current={active ? 'page' : undefined}>
+      <span className="workbench__nav-icon">{icon}</span>
+      <span className="workbench__nav-label">{children}</span>
+    </Link>
+  );
+}
+
+function SidebarRecent({ recent, base, selectedScope }: { recent: readonly IRecentEntry[]; base: string; selectedScope: string }): ReactElement {
+  return (
+    <div className="workbench__recent"
+         data-test-id="workbench-recent">
+      <div className="workbench__recent-title">Recent</div>
+      {recent.map((entry) => (
+        <Link key={`${entry.kind}:${entry.page}`}
+              className="workbench__recent-item"
+              href={scopeHref(WorkbenchAddress.pathOfView(base, { view: 'editor', kind: entry.kind, page: entry.page }).pathname, selectedScope)}
+              data-recent-kind={entry.kind}
+              data-recent-page={entry.page}
+              data-tooltip={entry.kind === 'prefabs' ? `Open the prefab ${entry.title}` : `Open ${entry.title}`}>
+          <span className="workbench__nav-icon">{entry.kind === 'prefabs' ? PrefabsIcon : PagesIcon}</span>
+          <span className="workbench__recent-label">{entry.title}</span>
+        </Link>
+      ))}
+    </div>
+  );
+}
+
+function SidebarCapabilityLinks({ view, project, compact, assistant, pathTo }: {
+  view: TWorkbenchView; project: IProjectInfo; compact: boolean; assistant: boolean; pathTo: (target: TNavTarget) => string;
+}): ReactElement {
+  return (
+    <>
+      {project.capabilities.scopes ? <NavItem active={view.view === 'scopes'}
+                                              href={pathTo('scopes')}
+                                              testId="workbench-nav-scopes"
+                                              icon={ScopesIcon}
+                                              tooltip={compact ? 'Scopes' : undefined}>Scopes</NavItem> : null}
+      {project.capabilities.telemetry ? <NavItem active={view.view === 'telemetry'}
+                                                 href={pathTo('telemetry')}
+                                                 testId="workbench-nav-telemetry"
+                                                 icon={TelemetryIcon}
+                                                 tooltip={compact ? 'Telemetry' : undefined}>Telemetry</NavItem> : null}
+      {project.capabilities.members ? (
+        <>
+          <NavItem active={view.view === 'people'}
+                   href={pathTo('people')}
+                   testId="workbench-nav-people"
+                   icon={PeopleIcon}
+                   tooltip={compact ? 'People' : undefined}>People</NavItem>
+          <NavItem active={view.view === 'roles'}
+                   href={pathTo('roles')}
+                   testId="workbench-nav-roles"
+                   icon={RolesIcon}
+                   tooltip={compact ? 'Roles' : undefined}>Roles</NavItem>
+        </>
+      ) : null}
+      {assistant ? (
+        <NavItem active={view.view === 'studio'}
+                 href={pathTo('studio')}
+                 testId="workbench-nav-assistant"
+                 icon={AssistantIcon}
+                 tooltip={compact ? 'Assistant — ⌘J opens it over any page' : '⌘J opens it over any page'}>Assistant</NavItem>
+      ) : null}
+    </>
+  );
+}
+
+function SidebarNavLinks({ view, project, compact, assistant, pathTo }: {
+  view: TWorkbenchView; project: IProjectInfo; compact: boolean; assistant: boolean; pathTo: (target: TNavTarget) => string;
+}): ReactElement {
+  const listShown = (kind: ContentKind): boolean => (view.view === 'list' && view.kind === kind) || (view.view === 'editor' && view.kind === kind);
+  return (
+    <div className="workbench__nav">
+      {!compact && project.capabilities.scopes ? <ScopePicker /> : null}
+      <NavItem active={view.view === 'home'}
+               href={pathTo('home')}
+               testId="workbench-nav-home"
+               icon={HomeIcon}
+               tooltip={compact ? 'Home' : undefined}>Home</NavItem>
+      <NavItem active={listShown('pages')}
+               href={pathTo('pages')}
+               testId="workbench-nav-pages"
+               icon={PagesIcon}
+               tooltip={compact ? 'Pages' : undefined}>Pages</NavItem>
+      <NavItem active={listShown('prefabs')}
+               href={pathTo('prefabs')}
+               testId="workbench-nav-prefabs"
+               icon={PrefabsIcon}
+               tooltip={compact ? 'Prefabs' : undefined}>Prefabs</NavItem>
+      <NavItem active={view.view === 'api'}
+               href={pathTo('api')}
+               testId="workbench-nav-api"
+               icon={ApiIcon}
+               tooltip={compact ? 'API — the site\'s addresses for other programs' : 'Addresses other programs connect to: webhooks, feeds, assistants (MCP)'}>API</NavItem>
+      <NavItem active={view.view === 'distributions'}
+               href={pathTo('distributions')}
+               testId="workbench-nav-distributions"
+               icon={DistributionsIcon}
+               tooltip={compact ? 'Tile palettes' : undefined}>Tile palettes</NavItem>
+      <SidebarCapabilityLinks view={view}
+                              project={project}
+                              compact={compact}
+                              assistant={assistant}
+                              pathTo={pathTo} />
+    </div>
+  );
+}
+
+export function Sidebar({ view, base, compact, pinned, recent, project, assistant, onCompact, onPinned }: ISidebarProps): ReactElement {
+  const selectedScope = useSelectedScope();
+  const name = WorkbenchFlags.projectNameOf(project.host);
+  const pathTo = (target: TNavTarget): string => scopeHref(WorkbenchAddress.pathOfView(
+    base,
+    target === 'pages' || target === 'prefabs' ? { view: 'list', kind: target } : { view: target },
+  ).pathname, selectedScope);
+  return (
+    <nav className={`workbench__sidebar${compact ? ' workbench__sidebar--compact' : ''}`}
+         data-test-id="workbench-sidebar"
+         data-compact={compact || undefined}
+         data-pinned={pinned || undefined}>
+      {project.platformOrigin ? (
+        <a className="workbench__back"
+           href={project.platformOrigin}
+           data-test-id="workbench-all-projects"
+           data-tooltip={compact ? 'All projects' : undefined}
+           aria-label="All projects">
+          {BackIcon}
+          <span className="workbench__nav-label">All projects</span>
+        </a>
+      ) : null}
+      <div className="workbench__sidebar-head">
+        <Link className="workbench__project"
+              href={pathTo('home')}
+              data-test-id="workbench-project"
+              aria-label={`${name} — Home`}
+              data-tooltip={compact ? `${name} — Home` : undefined}>
+          {project.icon ? <img className="workbench__project-icon"
+                               src={project.icon}
+                               width={24}
+                               height={24}
+                               alt="" /> : <Mosaic seed={name}
+                                                   size={24} />}
+          <span className="workbench__project-name">{name}</span>
+        </Link>
+        {compact ? null : (
+          <>
+            <button type="button"
+                    className={`workbench__sidebar-button${pinned ? ' workbench__sidebar-button--on' : ''}`}
+                    data-test-id="workbench-sidebar-pin"
+                    aria-pressed={pinned}
+                    aria-label={pinned ? 'Unpin the sidebar' : 'Pin the sidebar open'}
+                    data-tooltip={pinned ? 'Unpin: the sidebar folds again when the editor opens' : 'Pin the sidebar open — it never folds on its own'}
+                    onClick={() => onPinned(!pinned)}>{PinIcon}</button>
+            <button type="button"
+                    className="workbench__sidebar-button"
+                    data-test-id="workbench-sidebar-fold"
+                    aria-label="Fold the sidebar"
+                    data-tooltip="Fold the sidebar to its icons"
+                    onClick={() => onCompact(true)}>{FoldIcon}</button>
+          </>
+        )}
+      </div>
+      {compact ? (
+        <button type="button"
+                className="workbench__sidebar-button workbench__sidebar-button--unfold"
+                data-test-id="workbench-sidebar-unfold"
+                aria-label="Unfold the sidebar"
+                data-tooltip="Unfold the sidebar"
+                onClick={() => onCompact(false)}>{UnfoldIcon}</button>
+      ) : null}
+      <SidebarNavLinks view={view}
+                       project={project}
+                       compact={compact}
+                       assistant={assistant}
+                       pathTo={pathTo} />
+      {recent.length > 0 && !compact ? <SidebarRecent recent={recent}
+                                                      base={base}
+                                                      selectedScope={selectedScope} /> : null}
+      <SidebarAccount project={project}
+                      compact={compact} />
+    </nav>
+  );
+}

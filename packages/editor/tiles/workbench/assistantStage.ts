@@ -1,9 +1,7 @@
 // The assistant's STAGE as data (ADR-0084): what the room beside the conversation can show, read
-// off the conversation itself — the model never steers it. Each step that acted on something
-// visible leaves it here: the draft it changed, the screenshots it took, the pictures it copied in,
-// the code it wrote and the draft build of it. `latest` is the scene the newest such step belongs
-// to — the stage follows it unless the person picked another.
-import { pickOf } from './assistantChat';
+// off the conversation itself — the model never steers it.
+import { Errors } from '@mosetta/core';
+import { AssistantChatModel } from './assistantChat';
 import type { IPicture, IStepDoc, IStepOptions, TChatItem, TChatLive } from './assistantChat';
 
 export type TSceneKind = 'options' | 'page' | 'code' | 'look' | 'pictures';
@@ -46,87 +44,120 @@ export interface IStage {
   readonly latest: TSceneKind | null;
 }
 
-const sameDoc = (a: IStepDoc, b: IStagePage): boolean => a.kind === b.kind && a.name === b.name && (a.draftId ?? null) === b.draftId;
+type TToolItem = Extract<TChatItem, { kind: 'tool' }>;
 
-export function stageOf(items: readonly TChatItem[], live: TChatLive | null = null): IStage {
-  let page: IStagePage | null = null;
-  // the page as the steps so far left it — read through a function, its type is what it is declared
-  const pageNow = (): IStagePage | null => page;
-  let files: string[] = [];
-  let override: string | null = null;
-  let coded = false;
-  let look: readonly IPicture[] = [];
-  const pictures: string[] = [];
-  let options: IStageOptions | null = null;
-  const optionsNow = (): IStageOptions | null => options;
-  let latest: TSceneKind | null = null;
-  for (const item of items) {
-    // the person's pick of the options shown last
-    const offered = optionsNow();
-    if (item.kind === 'user' && offered && offered.picked === null) {
-      const picked = pickOf(item.text);
-      if (picked !== null && picked < offered.items.length) options = { question: offered.question, items: offered.items, picked };
-      continue;
-    }
-    if (item.kind !== 'tool' || item.status === 'failed') continue;
-    if (item.options) {
-      options = { ...item.options, picked: null };
-      latest = 'options';
-    }
-    if (item.doc) {
-      const doc = item.doc;
-      const was = pageNow();
-      const edits: number = was ? was.edits : 0;
-      if (item.name === 'publish_page') {
-        if (item.status === 'ok') page = { kind: doc.kind, name: doc.name, draftId: null, edits: edits + 1 };
-      } else if (item.name === 'discard_draft') {
-        if (item.status === 'ok' && was && sameDoc(doc, was)) page = { kind: was.kind, name: was.name, draftId: null, edits: edits + 1 };
-      } else if (doc.draftId) {
-        const same: boolean = was !== null && sameDoc(doc, was);
-        page = { kind: doc.kind, name: doc.name, draftId: doc.draftId, edits: (same ? edits : 0) + (item.status === 'ok' ? 1 : 0) };
-      }
-      latest = 'page';
-    }
-    if (item.files) {
-      files = [...item.files, ...files.filter((file) => !item.files!.includes(file))];
-      coded = true;
-      latest = 'code';
-    }
-    if (item.name === 'check_code' || item.name === 'build_draft' || item.name === 'release_code') {
-      coded = true;
-      latest = 'code';
-    }
-    if (item.override) override = item.override;
-    if (item.pictures?.length) {
-      look = item.pictures;
-      latest = 'look';
-    }
-    if (item.media) {
-      pictures.push(item.media);
-      latest = 'pictures';
-    }
-  }
-  const writingCode = live?.kind === 'writing' && live.name === 'edit_code' ? live.chars : null;
-  if (writingCode !== null) {
-    coded = true;
-    latest = 'code';
-  }
-  if (live?.kind === 'writing' && page && (live.name === 'edit_draft' || live.name === 'create_page')) latest = 'page';
-  return {
-    page,
-    code: coded ? { files, writing: writingCode, override } : null,
-    look,
-    pictures,
-    options,
-    latest,
-  };
+interface IStageAccumulator {
+  page: IStagePage | null;
+  files: string[];
+  override: string | null;
+  coded: boolean;
+  look: readonly IPicture[];
+  pictures: string[];
+  options: IStageOptions | null;
+  latest: TSceneKind | null;
 }
 
-/** the scenes there is something to show in */
+const sameDoc = (a: IStepDoc, b: IStagePage): boolean => a.kind === b.kind && a.name === b.name && (a.draftId ?? null) === b.draftId;
+const CODE_STEP_NAMES = new Set(['check_code', 'build_draft', 'release_code']);
+
+function nextPageOfTool(was: IStagePage | null, item: TToolItem, doc: IStepDoc): IStagePage | null {
+  const edits = was ? was.edits : 0;
+  if (item.name === 'publish_page') {
+    return item.status === 'ok' ? { kind: doc.kind, name: doc.name, draftId: null, edits: edits + 1 } : was;
+  }
+  if (item.name === 'discard_draft') {
+    return item.status === 'ok' && was && sameDoc(doc, was) ? { kind: was.kind, name: was.name, draftId: null, edits: edits + 1 } : was;
+  }
+  if (!doc.draftId) return was;
+  const same = was !== null && sameDoc(doc, was);
+  return { kind: doc.kind, name: doc.name, draftId: doc.draftId, edits: (same ? edits : 0) + (item.status === 'ok' ? 1 : 0) };
+}
+
+function applyToolItem(acc: IStageAccumulator, item: TToolItem): void {
+  if (item.options) {
+    acc.options = { ...item.options, picked: null };
+    acc.latest = 'options';
+  }
+  if (item.doc) {
+    acc.page = nextPageOfTool(acc.page, item, item.doc);
+    acc.latest = 'page';
+  }
+  if (item.files) {
+    acc.files = [...item.files, ...acc.files.filter((file) => !item.files!.includes(file))];
+    acc.coded = true;
+    acc.latest = 'code';
+  }
+  if (CODE_STEP_NAMES.has(item.name)) {
+    acc.coded = true;
+    acc.latest = 'code';
+  }
+  if (item.override) acc.override = item.override;
+  if (item.pictures?.length) {
+    acc.look = item.pictures;
+    acc.latest = 'look';
+  }
+  if (item.media) {
+    acc.pictures.push(item.media);
+    acc.latest = 'pictures';
+  }
+}
+
+function applyUserPick(acc: IStageAccumulator, text: string): void {
+  if (!acc.options || acc.options.picked !== null) return;
+  const picked = AssistantChatModel.pickOf(text);
+  if (picked !== null && picked < acc.options.items.length) acc.options = { ...acc.options, picked };
+}
+
+function applyLiveState(acc: IStageAccumulator, live: TChatLive | null): number | null {
+  const writingCode = live?.kind === 'writing' && live.name === 'edit_code' ? live.chars : null;
+  if (writingCode !== null) {
+    acc.coded = true;
+    acc.latest = 'code';
+  }
+  if (live?.kind === 'writing' && acc.page && (live.name === 'edit_draft' || live.name === 'create_page')) acc.latest = 'page';
+  return writingCode;
+}
+
+/** Derives the assistant stage scenes and active focus purely from conversation items and live state. */
+export class AssistantStageModel {
+  static fromItems(items: readonly TChatItem[], live: TChatLive | null = null): IStage {
+    const acc: IStageAccumulator = { page: null, files: [], override: null, coded: false, look: [], pictures: [], options: null, latest: null };
+    for (const item of items) {
+      if (item.kind === 'user') applyUserPick(acc, item.text);
+      else if (item.kind === 'tool' && item.status !== 'failed') applyToolItem(acc, item);
+    }
+    const writingCode = applyLiveState(acc, live);
+    return {
+      page: acc.page,
+      code: acc.coded ? { files: acc.files, writing: writingCode, override: acc.override } : null,
+      look: acc.look,
+      pictures: acc.pictures,
+      options: acc.options,
+      latest: acc.latest,
+    };
+  }
+
+  /** Returns the ordered scenes that currently have content to display. */
+  static scenesOf(stage: IStage): TSceneKind[] {
+    return SCENE_ORDER.filter((kind) => {
+      switch (kind) {
+        case 'options': return stage.options !== null;
+        case 'page': return stage.page !== null;
+        case 'code': return stage.code !== null;
+        case 'look': return stage.look.length > 0;
+        case 'pictures': return stage.pictures.length > 0;
+        default: return Errors.assertNever(kind);
+      }
+    });
+  }
+}
+
+/** @deprecated Use AssistantStageModel.fromItems(...) instead. */
+export function stageOf(items: readonly TChatItem[], live: TChatLive | null = null): IStage {
+  return AssistantStageModel.fromItems(items, live);
+}
+
+/** @deprecated Use AssistantStageModel.scenesOf(...) instead. */
 export function scenesOf(stage: IStage): TSceneKind[] {
-  return SCENE_ORDER.filter((kind) => (kind === 'options' ? stage.options !== null
-    : kind === 'page' ? stage.page !== null
-      : kind === 'code' ? stage.code !== null
-        : kind === 'look' ? stage.look.length > 0
-          : stage.pictures.length > 0));
+  return AssistantStageModel.scenesOf(stage);
 }

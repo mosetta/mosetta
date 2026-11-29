@@ -4,8 +4,9 @@
 
 export type TLang = 'en' | 'ru';
 
-/** a Russian noun for a count: one, a few (2–4), many */
-function ru(n: number, one: string, few: string, many: string): string {
+/** A Russian noun form for a count: `[one, few (2–4), many]`. */
+function ru(n: number, forms: readonly [string, string, string]): string {
+  const [one, few, many] = forms;
   const tens = n % 100;
   const units = n % 10;
   if (tens >= 11 && tens <= 14) return many;
@@ -127,7 +128,7 @@ const RU: TText = {
   planDrawing: 'Составляю план…',
   planNow: 'сейчас',
   planLater: 'сделаем позже',
-  planCount: (now: number, later: number) => `${now} ${ru(now, 'страница', 'страницы', 'страниц')} сейчас · ${later} потом`,
+  planCount: (now: number, later: number) => `${now} ${ru(now, ['страница', 'страницы', 'страниц'])} сейчас · ${later} потом`,
   planAccept: 'Строим так',
   planChange: 'Поправить план',
   planChangeHint: 'Скажите, что добавить, убрать или перенести между «сейчас» и «потом».',
@@ -155,11 +156,11 @@ const RU: TText = {
   builtWith: 'Сделан на',
   on: (host) => `на ${host}`,
   pages: 'Страницы',
-  pageCount: (n) => (n === 1 ? 'одна страница' : `${n} ${ru(n, 'страница', 'страницы', 'страниц')}`),
+  pageCount: (n) => (n === 1 ? 'одна страница' : `${n} ${ru(n, ['страница', 'страницы', 'страниц'])}`),
   typefaces: 'Шрифты',
   colours: 'Цвета',
   motion: 'Движение',
-  animations: (n) => `${n} ${ru(n, 'анимация', 'анимации', 'анимаций')}`,
+  animations: (n) => `${n} ${ru(n, ['анимация', 'анимации', 'анимаций'])}`,
   drawn: 'рисованный фон',
   videos: (n) => `${n} видео`,
   articles: 'Статьи',

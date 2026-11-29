@@ -13,7 +13,7 @@
 // Its text size is the workbench scale's (workbenchScale.css): the bubble is wrapped in the scope
 // class of the module around the element — a module's css reaches only inside that class, and
 // the scale's variables with it. No getComputedStyle: it is slow, and in a test DOM it can hang.
-import { CSSProperties, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CSSProperties, ReactElement, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { placeTooltip } from './tooltipPlacement';
 
@@ -94,7 +94,7 @@ function Bubble({ target }: { target: HTMLElement }) {
  * Shows the `data-tooltip` of whatever element inside it is pointed at or focused. A layout-free
  * wrapper (display: contents) — put it around a panel's root.
  */
-export function TooltipHost({ children }: { children: ReactNode }) {
+export function TooltipHost({ children }: { children: ReactNode }): ReactElement {
   const [target, setTarget] = useState<HTMLElement | null>(null);
   const follow = useCallback((node: EventTarget | null) => setTarget(tooltipTargetOf(node)), []);
   // a target that leaves the document (its row was re-rendered away) takes its bubble along

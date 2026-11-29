@@ -1,6 +1,7 @@
 import { BrowserForgeClient, lockMatchesPackageJson } from '@mosetta/browser-forge';
-import type { IBrowserForgeAssets, IForgeBuildArtifact } from '@mosetta/browser-forge';
-import { writeTar } from '@mosetta/tar';
+import type { IBrowserForgeAssets } from '@mosetta/browser-forge';
+import { Errors } from '@mosetta/core';
+import { BrowserForgePacker } from './browserForgePacker';
 
 export const BROWSER_FORGE_TOOLS: readonly string[] = ['check_code', 'build_draft'];
 
@@ -38,91 +39,17 @@ interface IForgeDraftReply {
   readonly evicted?: readonly unknown[];
 }
 
+interface IForgeInputs {
+  readonly snapshot: number;
+  readonly files: Record<string, string>;
+  readonly packageJson: string;
+  readonly brand: string;
+  readonly released: readonly string[];
+  readonly nextVersion: string;
+  readonly frameworkBundleUrl: string | null;
+}
+
 const FORGE_BASE = '/__mosetta__/forge';
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
-
-function defaultForgeAssets(baseUrl: string): IBrowserForgeAssets {
-  const base = `${baseUrl.replace(/\/+$/, '')}/assets`;
-  return {
-    workerUrl: `${base}/worker.bundle.mjs`,
-    esbuildWasmUrl: `${base}/esbuild.wasm`,
-    typescriptUrl: `${base}/typescript.esm.mjs`,
-    tsLibsUrl: `${base}/ts-libs.tgz`,
-  };
-}
-
-function configuredForgeAssets(): IBrowserForgeAssets | null {
-  if (typeof window === 'undefined') return null;
-  const globalAssets = (window as unknown as { __MOSETTA_FORGE_ASSETS__?: Partial<IBrowserForgeAssets> }).__MOSETTA_FORGE_ASSETS__;
-  if (
-    globalAssets
-    && typeof globalAssets.workerUrl === 'string'
-    && typeof globalAssets.esbuildWasmUrl === 'string'
-    && typeof globalAssets.typescriptUrl === 'string'
-    && typeof globalAssets.tsLibsUrl === 'string'
-  ) {
-    return {
-      workerUrl: globalAssets.workerUrl,
-      esbuildWasmUrl: globalAssets.esbuildWasmUrl,
-      typescriptUrl: globalAssets.typescriptUrl,
-      tsLibsUrl: globalAssets.tsLibsUrl,
-    };
-  }
-  return null;
-}
-
-function withVersion(packageJson: string, version: string): string {
-  const pkg = JSON.parse(packageJson) as Record<string, unknown>;
-  return `${JSON.stringify({ ...pkg, version }, null, 2)}\n`;
-}
-
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', copy));
-  let hex = '';
-  for (let i = 0; i < hash.length; i++) hex += hash[i].toString(16).padStart(2, '0');
-  return hex;
-}
-
-/** Builds the exact `pushBodyOf` tar format accepted by `POST /v1/code/palettes/<brand>/draft`. */
-async function packDraftTar(
-  files: readonly IForgeBuildArtifact[],
-  meta: { readonly snapshot: number; readonly note?: string; readonly source?: string; readonly channel?: string },
-): Promise<Uint8Array> {
-  const sides = {
-    public: [] as { key: string; size: number; sha256: string }[],
-    private: [] as { key: string; size: number; sha256: string }[],
-  };
-  const catalogs: Record<'public' | 'private', unknown> = { public: [], private: [] };
-  const sorted = [...files].sort((a, b) => a.path.localeCompare(b.path));
-  const included: { name: string; data: Uint8Array }[] = [];
-  for (const { path, data } of sorted) {
-    const side = path.startsWith('public/') ? 'public' : path.startsWith('private/') ? 'private' : null;
-    if (!side) continue;
-    const key = path.slice(side.length + 1);
-    sides[side].push({ key, size: data.byteLength, sha256: await sha256Hex(data) });
-    if (key === 'modules.json') catalogs[side] = JSON.parse(decoder.decode(data));
-    included.push({ name: path, data });
-  }
-  const manifest = {
-    catalogs,
-    files: sides,
-    provenance: {
-      snapshot: meta.snapshot,
-      built: 'browser',
-      dirty: false,
-      ...(meta.source ? { source: meta.source } : {}),
-      ...(meta.channel ? { channel: meta.channel } : {}),
-      ...(meta.note ? { note: meta.note } : {}),
-    },
-  };
-  return writeTar([
-    { name: 'release.json', data: encoder.encode(JSON.stringify(manifest)) },
-    ...included,
-  ]);
-}
 
 /**
  * Workbench bridge that executes hot `check_code` and `build_draft` calls inside `BrowserForgeClient`
@@ -139,7 +66,7 @@ export class WorkbenchForgeBridge {
   private probeOk = false;
 
   constructor(private readonly baseUrl = FORGE_BASE, assets?: IBrowserForgeAssets | null) {
-    this.assets = assets ?? configuredForgeAssets();
+    this.assets = assets ?? BrowserForgePacker.configuredAssets();
     if (this.assets !== null) this.probeOk = true;
   }
 
@@ -149,14 +76,13 @@ export class WorkbenchForgeBridge {
 
   /**
    * Checks once per session whether same-origin forge assets (`/__mosetta__/forge/assets/worker.bundle.mjs`)
-   * are deployed on this site. When absent (404), silently disables browser forge so assistant turns
-   * stay on the server container with zero errors.
+   * are deployed on this site. When absent (404), disables browser forge so turns stay on the server container.
    */
   probe(): Promise<boolean> {
     if (!BrowserForgeClient.isSupported()) return Promise.resolve(false);
     if (this.assets !== null && this.probeOk) return Promise.resolve(true);
     if (this.probed) return this.probed;
-    const candidate = defaultForgeAssets(this.baseUrl);
+    const candidate = BrowserForgePacker.defaultAssets(this.baseUrl);
     this.probed = fetch(candidate.workerUrl, { method: 'HEAD' })
       .then((res) => {
         if (res.ok) {
@@ -180,125 +106,136 @@ export class WorkbenchForgeBridge {
       return { handled: false, reason: 'browser forge unavailable' };
     }
     try {
-      const [sourcesRes, releasedRes] = await Promise.all([
-        fetch(`${this.baseUrl}/sources`, { headers: { accept: 'application/json' } }),
-        fetch(`${this.baseUrl}/released`, { headers: { accept: 'application/json' } }),
-      ]);
-      if (!sourcesRes.ok || !releasedRes.ok) {
-        return { handled: false, reason: `forge endpoints unavailable (${sourcesRes.status}/${releasedRes.status})` };
-      }
-      const sources = await sourcesRes.json() as IForgeSourcesReply;
-      const released = await releasedRes.json() as IForgeReleasedReply;
-      if (typeof sources.snapshot !== 'number' || !sources.files || !released.brand || !Array.isArray(released.released)) {
-        return { handled: false, reason: 'palette has no snapshot yet' };
-      }
-
-      let snapshot = sources.snapshot;
-      let files: Record<string, string> = { ...sources.files };
-      const packageJson = files['package.json'];
-      if (!packageJson) return { handled: false, reason: 'no package.json in snapshot' };
-
-      // Ensure pnpm-lock.yaml matches package.json via lightweight JS lock endpoint
-      if (!lockMatchesPackageJson(packageJson, files['pnpm-lock.yaml'])) {
-        const lockRes = await fetch(`${this.baseUrl}/lock`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', accept: 'application/json' },
-          body: JSON.stringify({ snapshot }),
-        });
-        if (!lockRes.ok) return { handled: false, reason: `lock endpoint returned ${lockRes.status}` };
-        const lockReply = await lockRes.json() as IForgeLockReply;
-        if (!lockReply.ok) {
-          if (lockReply.fallback) return { handled: false, reason: lockReply.reason ?? 'lock fallback requested' };
-          return {
-            handled: true,
-            ok: false,
-            text: JSON.stringify({ ok: false, stage: 'install', output: lockReply.error ?? 'lock resolution failed', times: {} }),
-          };
-        }
-        if (typeof lockReply.snapshot === 'number') snapshot = lockReply.snapshot;
-        if (typeof lockReply.lockYaml === 'string') files = { ...files, 'pnpm-lock.yaml': lockReply.lockYaml };
-      }
-
-      const frameworkBundleUrl = released.frameworkBundleKey
-        ? `${this.baseUrl}/framework/${released.frameworkBundleKey}`
-        : null;
-      const client = this.ensureClient(frameworkBundleUrl);
-
-      if (name === 'check_code') {
-        const out = await client.checkPalette({ files, released: released.released, frameworkBundleUrl });
-        if (!out.ok) {
-          if (out.stage === 'lock') return { handled: false, reason: out.output };
-          return {
-            handled: true,
-            ok: true,
-            text: JSON.stringify({ ok: false, stage: out.stage ?? 'build', output: out.output, times: out.times }),
-          };
-        }
-        return {
-          handled: true,
-          ok: true,
-          text: JSON.stringify({ ok: true, snapshot, output: out.output, times: out.times, ms: out.times.totalMs, built: 'browser' }),
-        };
-      }
-
-      // build_draft: build with nextVersion in memory and push the draft tar to /__mosetta__/forge/draft
-      const version = released.nextVersion ?? '0.0.1';
-      const draftFiles = { ...files, 'package.json': withVersion(packageJson, version) };
-      const out = await client.buildDraft({ files: draftFiles, released: released.released, frameworkBundleUrl });
-      if (!out.ok) {
-        if (out.stage === 'lock') return { handled: false, reason: out.output };
-        return {
-          handled: true,
-          ok: true,
-          text: JSON.stringify({ ok: false, stage: out.stage ?? 'build', output: out.output, times: out.times }),
-        };
-      }
-
-      const rawNote = args && typeof args === 'object' && typeof (args as { note?: unknown }).note === 'string'
-        ? (args as { note: string }).note.trim().slice(0, 140)
-        : undefined;
-      const rawChannel = args && typeof args === 'object' && typeof (args as { channel?: unknown }).channel === 'string'
-        ? (args as { channel: string }).channel.trim()
-        : undefined;
-      const tarBody = await packDraftTar(out.files ?? [], {
-        snapshot,
-        source: 'agent',
-        channel: rawChannel || 'agent',
-        ...(rawNote ? { note: rawNote } : {}),
-      });
-      const copy = new Uint8Array(tarBody.byteLength);
-      copy.set(tarBody);
-      const draftRes = await fetch(`${this.baseUrl}/draft`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/x-tar', accept: 'application/json' },
-        body: copy,
-      });
-      if (!draftRes.ok) return { handled: false, reason: `draft upload returned ${draftRes.status}` };
-      const answer = await draftRes.json() as IForgeDraftReply;
-      if (typeof answer.draft?.id !== 'string' || !answer.draft.id) {
-        return { handled: true, ok: true, text: JSON.stringify({ ok: false, ...(answer.refused ? { refused: answer.refused } : { answer }) }) };
-      }
-      const override = `${released.brand}:${answer.draft.id}`;
-      return {
-        handled: true,
-        ok: true,
-        text: JSON.stringify({
-          ok: true,
-          draft: answer.draft.id,
-          channel: answer.draft.channel,
-          revision: answer.draft.revision,
-          version: answer.draft.version ?? version,
-          blocks: answer.draft.blocks,
-          override,
-          ...(typeof answer.look === 'string' ? { look: answer.look } : {}),
-          ...(Array.isArray(answer.evicted) && answer.evicted.length ? { evicted: answer.evicted } : {}),
-          built: 'browser',
-          ms: out.times.totalMs,
-        }),
-      };
-    } catch (e) {
-      return { handled: false, reason: String((e as Error)?.message ?? e) };
+      const loaded = await this.loadInputs();
+      if ('outcome' in loaded) return loaded.outcome;
+      const synced = await this.syncLockfile(loaded.inputs);
+      if ('outcome' in synced) return synced.outcome;
+      const client = this.ensureClient(synced.inputs.frameworkBundleUrl);
+      return name === 'check_code'
+        ? await this.runCheck(client, synced.inputs)
+        : await this.runBuildDraft(client, synced.inputs, args);
+    } catch (error) {
+      return { handled: false, reason: Errors.toError(error).message };
     }
+  }
+
+  private async loadInputs(): Promise<{ inputs: IForgeInputs } | { outcome: TClientToolOutcome }> {
+    const [sourcesRes, releasedRes] = await Promise.all([
+      fetch(`${this.baseUrl}/sources`, { headers: { accept: 'application/json' } }),
+      fetch(`${this.baseUrl}/released`, { headers: { accept: 'application/json' } }),
+    ]);
+    if (!sourcesRes.ok || !releasedRes.ok) {
+      return { outcome: { handled: false, reason: `forge endpoints unavailable (${sourcesRes.status}/${releasedRes.status})` } };
+    }
+    const sources = await sourcesRes.json() as IForgeSourcesReply;
+    const released = await releasedRes.json() as IForgeReleasedReply;
+    if (typeof sources.snapshot !== 'number' || !sources.files || !released.brand || !Array.isArray(released.released)) {
+      return { outcome: { handled: false, reason: 'palette has no snapshot yet' } };
+    }
+    const files: Record<string, string> = { ...sources.files };
+    const packageJson = files['package.json'];
+    if (!packageJson) return { outcome: { handled: false, reason: 'no package.json in snapshot' } };
+    return {
+      inputs: {
+        snapshot: sources.snapshot,
+        files,
+        packageJson,
+        brand: released.brand,
+        released: released.released,
+        nextVersion: released.nextVersion ?? '0.0.1',
+        frameworkBundleUrl: released.frameworkBundleKey ? `${this.baseUrl}/framework/${released.frameworkBundleKey}` : null,
+      },
+    };
+  }
+
+  private async syncLockfile(inputs: IForgeInputs): Promise<{ inputs: IForgeInputs } | { outcome: TClientToolOutcome }> {
+    if (lockMatchesPackageJson(inputs.packageJson, inputs.files['pnpm-lock.yaml'])) return { inputs };
+    const lockRes = await fetch(`${this.baseUrl}/lock`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ snapshot: inputs.snapshot }),
+    });
+    if (!lockRes.ok) return { outcome: { handled: false, reason: `lock endpoint returned ${lockRes.status}` } };
+    const reply = await lockRes.json() as IForgeLockReply;
+    if (!reply.ok) {
+      if (reply.fallback) return { outcome: { handled: false, reason: reply.reason ?? 'lock fallback requested' } };
+      return {
+        outcome: {
+          handled: true,
+          ok: false,
+          text: JSON.stringify({ ok: false, stage: 'install', output: reply.error ?? 'lock resolution failed', times: {} }),
+        },
+      };
+    }
+    return {
+      inputs: {
+        ...inputs,
+        snapshot: typeof reply.snapshot === 'number' ? reply.snapshot : inputs.snapshot,
+        files: typeof reply.lockYaml === 'string' ? { ...inputs.files, 'pnpm-lock.yaml': reply.lockYaml } : inputs.files,
+      },
+    };
+  }
+
+  private async runCheck(client: BrowserForgeClient, inputs: IForgeInputs): Promise<TClientToolOutcome> {
+    const out = await client.checkPalette({ files: inputs.files, released: inputs.released, frameworkBundleUrl: inputs.frameworkBundleUrl });
+    if (!out.ok) {
+      if (out.stage === 'lock') return { handled: false, reason: out.output };
+      return { handled: true, ok: true, text: JSON.stringify({ ok: false, stage: out.stage ?? 'build', output: out.output, times: out.times }) };
+    }
+    return {
+      handled: true,
+      ok: true,
+      text: JSON.stringify({ ok: true, snapshot: inputs.snapshot, output: out.output, times: out.times, ms: out.times.totalMs, built: 'browser' }),
+    };
+  }
+
+  private async runBuildDraft(client: BrowserForgeClient, inputs: IForgeInputs, args: unknown): Promise<TClientToolOutcome> {
+    const draftFiles = { ...inputs.files, 'package.json': BrowserForgePacker.withVersion(inputs.packageJson, inputs.nextVersion) };
+    const out = await client.buildDraft({ files: draftFiles, released: inputs.released, frameworkBundleUrl: inputs.frameworkBundleUrl });
+    if (!out.ok) {
+      if (out.stage === 'lock') return { handled: false, reason: out.output };
+      return { handled: true, ok: true, text: JSON.stringify({ ok: false, stage: out.stage ?? 'build', output: out.output, times: out.times }) };
+    }
+    const { note, channel } = BrowserForgePacker.extractDraftArgs(args);
+    const tarBody = await BrowserForgePacker.packDraftTar(out.files ?? [], {
+      snapshot: inputs.snapshot,
+      source: 'agent',
+      channel: channel || 'agent',
+      ...(note ? { note } : {}),
+    });
+    return this.uploadDraft(tarBody, inputs, out.times.totalMs);
+  }
+
+  private async uploadDraft(tarBody: Uint8Array, inputs: IForgeInputs, totalMs: number): Promise<TClientToolOutcome> {
+    const copy = new Uint8Array(tarBody.byteLength);
+    copy.set(tarBody);
+    const draftRes = await fetch(`${this.baseUrl}/draft`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-tar', accept: 'application/json' },
+      body: copy,
+    });
+    if (!draftRes.ok) return { handled: false, reason: `draft upload returned ${draftRes.status}` };
+    const answer = await draftRes.json() as IForgeDraftReply;
+    if (typeof answer.draft?.id !== 'string' || !answer.draft.id) {
+      return { handled: true, ok: true, text: JSON.stringify({ ok: false, ...(answer.refused ? { refused: answer.refused } : { answer }) }) };
+    }
+    return {
+      handled: true,
+      ok: true,
+      text: JSON.stringify({
+        ok: true,
+        draft: answer.draft.id,
+        channel: answer.draft.channel,
+        revision: answer.draft.revision,
+        version: answer.draft.version ?? inputs.nextVersion,
+        blocks: answer.draft.blocks,
+        override: `${inputs.brand}:${answer.draft.id}`,
+        ...(typeof answer.look === 'string' ? { look: answer.look } : {}),
+        ...(Array.isArray(answer.evicted) && answer.evicted.length ? { evicted: answer.evicted } : {}),
+        built: 'browser',
+        ms: totalMs,
+      }),
+    };
   }
 
   private ensureClient(frameworkBundleUrl: string | null): BrowserForgeClient {

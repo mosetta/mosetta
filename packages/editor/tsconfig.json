@@ -1,3 +1,4 @@
 {
-  "extends": "@mosetta/core/tsconfig.base.json"
+  "extends": "@mosetta/core/tsconfig.base.json",
+  "include": ["src", "tiles"]
 }

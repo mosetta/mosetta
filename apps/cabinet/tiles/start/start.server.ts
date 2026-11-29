@@ -1,5 +1,6 @@
 // Fixed Root operations keep the primary registry and provider credentials out of palette code.
 // The native host binds actual global identity independently of cabinet project membership.
+import { Errors } from '@mosetta/core';
 import { defineServerSide, DiInject, DiServerAction, PLATFORM_TOKEN, PlatformControlError, ServerAction } from '@mosetta/server-action/server';
 import type { ICreateSchema, IPlatformOperations, IServerActionPayload } from '@mosetta/server-action/server';
 import { lookToken, moveInToken, nextQuestionToken, planToken, scoutToken, transcribeToken, understandToken } from './startCommon';
@@ -162,8 +163,13 @@ class MoveInAction extends ServerAction<{ requestId: string; subdomain: string; 
   async action({ input }: IServerActionPayload<{ requestId: string; subdomain: string; onboarding: Record<string, unknown> }>): Promise<TMoveIn> {
     try {
       return { ok: true, ...await portOf(this.platform).moveIn(input.requestId, input.subdomain, input.onboarding) };
-    } catch (error) {
-      return { ok: false, code: error instanceof PlatformControlError ? error.code : 'PLATFORM_UNAVAILABLE', message: 'The site could not be created.' };
+    } catch (caught) {
+      const error = Errors.toError(caught);
+      return {
+        ok: false,
+        code: error instanceof PlatformControlError ? error.code : 'PLATFORM_UNAVAILABLE',
+        message: 'The site could not be created.',
+      };
     }
   }
 }

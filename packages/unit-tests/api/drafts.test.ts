@@ -2,7 +2,8 @@
 // immutable folders per revision, automatic removal of the channel's previous revision and pool
 // tail on every publish.
 import { describe, expect, it } from 'vitest';
-import { addDraft, DraftRefused, draftsOf, normalizeChannel } from '../../../apps/api/tiles/code/drafts';
+import { AppError } from '@mosetta/core';
+import { addDraft, ApiDraftError, DraftPolicy, DraftPoolManager, DraftRefused, draftsOf, normalizeChannel } from '../../../apps/api/tiles/code/drafts';
 import type { IDraftStore } from '../../../apps/api/tiles/code/drafts';
 
 /** an object store as R2 answers: ETags, conditional writes, listings */
@@ -209,5 +210,43 @@ describe('a palette\'s draft channels', () => {
     await expect(addDraft({ public: pub.handle, private: priv.handle }, 'acme', buildAt('0.0.2'), { by: null, provenance: {} }, options)).rejects.toThrow(DraftRefused);
     await expect(addDraft({ public: pub.handle, private: priv.handle }, 'acme', buildAt('0.0.1'), { by: null, provenance: {} }, options)).rejects.toThrow('a draft is built at the next version');
     expect(priv.writes).toEqual([]);
+  });
+
+  it('exposes DraftPoolManager, DraftPolicy, DraftRefused (AppError) and ApiDraftError', async () => {
+    const pub = store();
+    const priv = store();
+    const manager = new DraftPoolManager({ public: pub.handle, private: priv.handle });
+    expect(DraftPolicy.normalizeChannel('  PR #99  ')).toBe('pr-99');
+
+    const result = await manager.publish({
+      brand: 'acme',
+      build: buildAt('0.0.1'),
+      record: { by: { login: 'dev' }, provenance: { channel: 'pr-99', source: 'github-pr' } },
+      ...options,
+    });
+    expect(result.draft.id).toBe('pr-99-v1');
+    expect((await manager.list()).map((d) => d.id)).toEqual(['pr-99-v1']);
+
+    const refused = new DraftRefused('bad draft');
+    expect(AppError.isAppError<DraftRefused>(refused, 'DRAFT_REFUSED')).toBe(true);
+    expect(refused.status).toBe(409);
+    expect(refused.exposure).toBe('public');
+
+    const failingStore: IDraftStore = {
+      get: () => Promise.resolve(new Response('boom', { status: 503 })),
+      put: () => Promise.resolve(new Response('boom', { status: 503 })),
+      delete: () => Promise.resolve(new Response(null, { status: 204 })),
+      list: () => Promise.resolve([]),
+    };
+    await expect(DraftPoolManager.listFrom(failingStore)).rejects.toThrow(ApiDraftError);
+    try {
+      await DraftPoolManager.listFrom(failingStore);
+    } catch (caught) {
+      expect(AppError.isAppError<ApiDraftError>(caught, 'API_DRAFT_ERROR')).toBe(true);
+      if (AppError.isAppError<ApiDraftError>(caught, 'API_DRAFT_ERROR')) {
+        expect(caught.status).toBe(503);
+        expect(caught.exposure).toBe('internal');
+      }
+    }
   });
 });

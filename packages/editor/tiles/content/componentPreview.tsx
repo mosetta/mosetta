@@ -19,8 +19,9 @@
 // SIZED BY WHAT IT SHOWS, up to a ceiling, never shrinking while one preview is open.
 import { createPortal } from 'react-dom';
 import { useEffect, useState } from 'react';
+import type { ReactPortal } from 'react';
 import { TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
-import type { IMountPreview } from '@mosetta/runtime/client';
+import type { IMountPreview, ITilesHolder } from '@mosetta/runtime/client';
 import type { IBlueprintNode } from '@mosetta/core';
 import { PALETTE_PREVIEW, useComponent } from '@mosetta/react';
 import { useDi } from '@mosetta/react';
@@ -62,7 +63,7 @@ export interface IPreviewTarget {
   readonly latest?: TLatestOf;
 }
 
-export const editorReferenceOf = (reference: string) => reference.replace('_t_component_', '_t_editor_');
+export const editorReferenceOf = (reference: string): string => reference.replace('_t_component_', '_t_editor_');
 
 /** the mount option every specimen gets: "you are a palette preview" (IMountOptions.preview) */
 const PALETTE_MOUNT: IMountPreview = { type: PALETTE_PREVIEW };
@@ -85,7 +86,7 @@ export function previewMountFor(facet: object | undefined, services: IEditorSide
 }
 
 /** the editor's own root — every root can host, so this is simply ours (ADR-0034 §5) */
-export const previewRootOf = ({ namespace, version }: { namespace: string; version: string }) => `_ns_${namespace}_t_component_n_page_v_${version}`;
+export const previewRootOf = ({ namespace, version }: { namespace: string; version: string }): string => `_ns_${namespace}_t_component_n_page_v_${version}`;
 
 export interface IComponentFacet {
   defaultSettings?: () => Record<string, unknown>;
@@ -104,10 +105,42 @@ type TPlan
   | { readonly status: 'failed' }
   | { readonly status: 'ready'; readonly spec: IMountSpec };
 
+async function loadDeclaredPreview(
+  holder: ITilesHolder,
+  target: IPreviewTarget,
+  self: { namespace: string; version: string },
+): Promise<TPlan> {
+  const [editor, component] = await Promise.all([
+    loadModule(holder, editorReferenceOf(target.reference), target.base),
+    loadModule(holder, target.reference, target.base),
+  ]);
+  const loaded = editor?.module as IEditorFacet | undefined;
+  const facet = loaded ? atOwnVersion(loaded, target.reference, target.latest) : undefined;
+  const spec = facet?.preview;
+  if (!spec) return { status: 'none' };
+  const declared: IPreviewTree = spec === 'self'
+    ? {
+      children: [{
+        id: '__preview-node',
+        reference: target.reference,
+        settings: (component?.module as IComponentFacet | undefined)?.defaultSettings?.() ?? {},
+        children: [],
+      }],
+    }
+    : spec;
+  const rootReference = declared.reference ?? target.libraryRoot ?? previewRootOf(self);
+  return {
+    status: 'ready',
+    spec: {
+      rootReference,
+      tree: hostedPage(rootReference, declared.children, hostFallbackOf(self)),
+      preview: previewMountFor(loaded, loaded?.previewServices),
+    },
+  };
+}
+
 /**
  * Reads the declaration and turns it into a mount spec — what to show, and whose root shows it.
- * Everything here is data and module loading — no rendering of anyone else's UI, no mounting:
- * the spec goes to `useMountedTree`, which owns the application.
  */
 export function usePreviewPlan(target: IPreviewTarget | null, self: { namespace: string; version: string }): TPlan {
   const holder = useDi(TILES_HOLDER_TOKEN);
@@ -125,47 +158,14 @@ export function usePreviewPlan(target: IPreviewTarget | null, self: { namespace:
       return undefined;
     }
     setPlan({ status: 'looking' });
-    void (async () => {
-      try {
-        const [editor, component] = await Promise.all([
-          loadModule(holder, editorReferenceOf(target.reference), target.base),
-          loadModule(holder, target.reference, target.base),
-        ]);
-        const loaded = editor?.module as IEditorFacet | undefined;
-        // the facet's own blocks at the facet's own version — the preview was written at some earlier one
-        const facet = loaded ? atOwnVersion(loaded, target.reference, target.latest) : undefined;
-        const spec = facet?.preview;
-        if (!spec) {
-          if (alive) setPlan({ status: 'none' });
-          return;
-        }
-        const declared: IPreviewTree = spec === 'self'
-          ? {
-            children: [{
-              id: '__preview-node',
-              reference: target.reference,
-              settings: (component?.module as IComponentFacet | undefined)?.defaultSettings?.() ?? {},
-              children: [],
-            }],
-          }
-          : spec;
-        // whose root: the one the declaration names, the block's own library, or ours
-        const rootReference = declared.reference ?? target.libraryRoot ?? previewRootOf(self);
-        if (alive) {
-          setPlan({
-            status: 'ready',
-            spec: {
-              rootReference,
-              tree: hostedPage(rootReference, declared.children, hostFallbackOf(self)),
-              // keyed by the LOADED facet: its identity is what keeps one application across rows
-              preview: previewMountFor(loaded, loaded?.previewServices),
-            },
-          });
-        }
-      } catch {
+    void loadDeclaredPreview(holder, target, self)
+      .then((next) => {
+        if (alive) setPlan(next);
+      })
+      .catch(() => {
+        // fallback: preview load failures transition the plan to failed for the UI banner
         if (alive) setPlan({ status: 'failed' });
-      }
-    })();
+      });
     return () => {
       alive = false;
     };
@@ -193,7 +193,7 @@ function place(anchor: IPreviewTarget['anchor'], size: { width: number; height: 
  * markup portalled onto the body would otherwise arrive with no styles at all. Pointer-transparent:
  * something to look at, never to reach, so it can never steal the hover that opened it.
  */
-export function ComponentPreview({ target }: { target: IPreviewTarget | null }) {
+export function ComponentPreview({ target }: { target: IPreviewTarget | null }): ReactPortal {
   const self = useComponent().reference;
   const plan = usePreviewPlan(target, self);
   // a null spec leaves the application as it is — the bubble outlives the hover on purpose

@@ -17,20 +17,26 @@
 // The documentation site's code sample: a figure with a bar (the language, a copy button) over the
 // code itself. The colours are the theme's, so it follows the site's light and dark themes.
 import { useState } from 'react';
+import type { ReactElement } from 'react';
 import { defineComponentSide, useSettings, useStyler } from '@mosetta/react';
 import '@mosetta/ui/base.css';
 import './code.styles.css';
-import { languageLabel } from './codeCommon';
+import { CodeLabelFormatter } from './codeCommon';
 import type { ICodeSettings } from './codeCommon';
 
 /** the copy button: says "Copied" for a moment once the code is on the clipboard */
-function CopyButton({ code }: { readonly code: string }) {
+function CopyButton({ code }: { readonly code: string }): ReactElement {
   const [copied, setCopied] = useState(false);
-  const copy = () => {
-    void navigator.clipboard?.writeText(code).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    }, () => undefined);
+  const copy = (): void => {
+    void navigator.clipboard?.writeText(code).then(
+      () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      },
+      () => {
+        // fallback: clipboard write may be unavailable or denied in restricted contexts
+      },
+    );
   };
   return (
     <button type="button"
@@ -44,7 +50,7 @@ export default defineComponentSide<ICodeSettings>({
     const styler = useStyler();
     const { code, language } = useSettings<ICodeSettings>();
     const text = typeof code === 'string' ? code : '';
-    const label = languageLabel(language);
+    const label = CodeLabelFormatter.format(language);
     return (
       <figure {...styler.part('root')}
               className="dui-root docs-code">

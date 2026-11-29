@@ -1,12 +1,11 @@
+import { Errors } from '@mosetta/core';
 import { defineComponentSide, markInternalTile, useSettings } from '@mosetta/react';
-import type { IPipelineResult } from '@mosetta/telemetry';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { useHostCapability } from '../workbench/projectInfo';
+import { TelemetryClient } from '../../src/telemetry/telemetryClient';
 import {
-  beginTelemetryFetch,
-  defaultFromForQuery,
-  readTelemetryError,
-  TTelemetryWindow,
+  telemetryStateStore,
+  type TTelemetryWindow,
   useTelemetryQueryState,
 } from '../../src/telemetry/telemetryState';
 import '../content/workbenchScale.css';
@@ -19,7 +18,7 @@ interface ITelemetryKpisSettings {
 
 const EMPTY_KPI = { rootTraces: 0, rootVisitors: 0, totalEvents: 0, totalErrors: 0 };
 
-function TelemetryKpis() {
+function TelemetryKpis(): ReactElement | null {
   const settings = useSettings<ITelemetryKpisSettings>();
   const endpoint = useHostCapability('telemetry');
   const { q, rev } = useTelemetryQueryState({ query: settings.query, window: settings.window });
@@ -29,17 +28,12 @@ function TelemetryKpis() {
   useEffect(() => {
     if (!endpoint) return undefined;
     const ctrl = new AbortController();
-    const done = beginTelemetryFetch();
-    const params = new URLSearchParams();
-    const from = defaultFromForQuery(q);
-    if (from) params.set('from', from);
-    if (q.trim()) params.set('q', q.trim());
+    const done = telemetryStateStore.beginFetch();
+    const client = new TelemetryClient(endpoint);
 
     setError(null);
-    fetch(`${endpoint}/pipeline?${params.toString()}`, { signal: ctrl.signal })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(await readTelemetryError(res, 'KPI load failed'));
-        const data = await res.json() as IPipelineResult;
+    client.fetchPipeline({ query: q, signal: ctrl.signal })
+      .then((data) => {
         setCounts({
           rootTraces: data.rootTraces,
           rootVisitors: data.rootVisitors,
@@ -47,9 +41,9 @@ function TelemetryKpis() {
           totalErrors: data.totalErrors,
         });
       })
-      .catch((err) => {
+      .catch((err: unknown) => {
         if (ctrl.signal.aborted) return;
-        setError(err instanceof Error ? err.message : 'Failed to load KPIs');
+        setError(Errors.toError(err).message || 'Failed to load KPIs');
       })
       .finally(() => {
         done();

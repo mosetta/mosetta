@@ -7,10 +7,11 @@
 // application a new tree (IMountHandle.render), and only a different ROOT — a provider on another
 // binding — or a different element is worth building a new application for.
 import { Errors } from '@mosetta/core';
-import type { DiContainer } from '@mosetta/di';
-import type { ITilesHolder, IMountPreview } from '@mosetta/runtime/client';
-import type { IMountHandle, IRootComponentSide } from '@mosetta/react';
 import type { IBlueprintNode } from '@mosetta/core';
+import type { DiContainer } from '@mosetta/di';
+import type { IMountHandle, IRootComponentSide } from '@mosetta/react';
+import type { IMountPreview, ITilesHolder } from '@mosetta/runtime/client';
+import { EditorUnavailableError } from '../../src/errors';
 
 /**
  * What a HOST shows in place of anything it mounted that failed to render: the editor's own
@@ -42,7 +43,7 @@ const fallbackOf = (tree: IBlueprintNode): string | null => {
   return typeof named === 'string' ? named : null;
 };
 
-export async function loadModule(holder: ITilesHolder, reference: string, base?: string) {
+export async function loadModule(holder: ITilesHolder, reference: string, base?: string): Promise<ReturnType<ITilesHolder['getModule']> | undefined> {
   const loaded = holder.loadModule ? await holder.loadModule(reference, base) : holder.getModule(reference);
   return loaded?.error ? undefined : loaded;
 }
@@ -69,6 +70,20 @@ export class MountedTree {
     private readonly parentDi?: DiContainer,
   ) {}
 
+  private needsRemount(spec: IMountSpec, current: HTMLElement): boolean {
+    if (!this.app) return false;
+    return this.app.root !== spec.rootReference || this.app.element !== current || this.app.preview !== spec.preview;
+  }
+
+  private async loadRootModule(spec: IMountSpec): Promise<IRootComponentSide | undefined> {
+    const fallback = fallbackOf(spec.tree);
+    const [root] = await Promise.all([
+      loadModule(this.holder, spec.rootReference),
+      fallback ? loadModule(this.holder, fallback) : undefined,
+    ]);
+    return root?.module as IRootComponentSide | undefined;
+  }
+
   /**
    * Put the spec's tree into the provider's element. Resolves `true` when the tree is showing,
    * `false` when the call was superseded (a newer show, cancel or dispose) or the element was
@@ -78,39 +93,24 @@ export class MountedTree {
     const turn = ++this.turn;
     const current = element();
     if (!current) return false;
-    // An element the panel replaced looks exactly like a form that renders nothing: the old
-    // application keeps writing into a node no longer in the document. A different ROOT — a
-    // provider on another binding — is a second reason to start over, and a different PREVIEW
-    // declaration is the third: it is consumed ONCE, at mount (its services register into the
-    // newborn container), so a new one can only take effect in a new application. Hosts keep the
-    // declaration's identity stable for as long as they mean the same thing.
-    if (this.app
-      && (this.app.root !== spec.rootReference || this.app.element !== current
-        || this.app.preview !== spec.preview)) {
-      this.app.handle.unmount();
+    if (this.needsRemount(spec, current)) {
+      this.app!.handle.unmount();
       this.app = null;
     }
     if (this.app) {
       this.app.handle.render(spec.tree);
       return true;
     }
-    let root;
+    let module: IRootComponentSide | undefined;
     try {
-      // the fallback rides along: the tree renderer reads it from the holder WITHOUT loading
-      // (it must not throw while handling an error), so it has to be there before anything fails
-      const fallback = fallbackOf(spec.tree);
-      [root] = await Promise.all([
-        loadModule(this.holder, spec.rootReference),
-        fallback ? loadModule(this.holder, fallback) : undefined,
-      ]);
+      module = await this.loadRootModule(spec);
     } catch (caught) {
       if (turn !== this.turn) return false;
       throw Errors.toError(caught);
     }
-    const module = root?.module as IRootComponentSide | undefined;
     if (typeof module?.mount !== 'function') {
       if (turn !== this.turn) return false;
-      throw new Error(`host: ${spec.rootReference} cannot mount anything`);
+      throw new EditorUnavailableError(`host: ${spec.rootReference} cannot mount anything`);
     }
     const fresh = element();
     if (turn !== this.turn || !fresh) return false;

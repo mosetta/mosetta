@@ -1,6 +1,11 @@
 // The questions every move starts with, in order — after them the model asks on.
 import { describe, expect, it } from 'vitest';
-import { addressOf, fixed, fixedQuestion, languageOf, presetAnswer, presetOf, rankRepositories, roleOf, scopeOf, wishAnswer } from '../../../apps/cabinet/tiles/start/interview';
+import { addressOf, fixed, fixedQuestion, InterviewEngine, languageOf, presetAnswer, presetOf, rankRepositories, roleOf, scopeOf, wishAnswer } from '../../../apps/cabinet/tiles/start/interview';
+import { StartAddress } from '../../../apps/cabinet/tiles/start/startAddress';
+import { CabinetHelpers } from '../../../apps/cabinet/tiles/projects/cabinetModel';
+import { CabinetError } from '../../../apps/cabinet/tiles/projects/cabinetErrors';
+import { SecretsPolicy, SiteSecretsClient } from '../../../apps/cabinet/tiles/site/secretsClient';
+import { AppError } from '@mosetta/core';
 import type { IPick } from '../../../apps/cabinet/tiles/start/interview';
 
 const pick = (id: string, option: number | null, answer = `#${option}`): IPick => ({ id, question: id, answer, option });
@@ -77,6 +82,28 @@ describe('the interview\'s first questions', () => {
     expect(wishAnswer(vague, 'language', 'en')).toEqual({ value: 'German', option: null });
     expect(wishAnswer(vague, 'has-site', 'en')).toBeNull();
     expect(wishAnswer(vague, 'scope', 'en')).toBeNull();
+  });
+
+  it('exposes InterviewEngine, StartAddress, CabinetHelpers, SiteSecretsClient, and CabinetError (AppError)', async () => {
+    expect(InterviewEngine.fixedQuestion([], 'en')?.id).toBe('language');
+    expect(StartAddress.fromInput('https://www.FluencyPal.com/en')).toBe('fluencypal');
+    expect(CabinetHelpers.settingsPath({ subdomain: 'shop' }, 'secrets')).toBe('/sites/shop/secrets');
+    expect(SecretsPolicy.buildScope('shop', 'booking')).toBe('/shop/booking');
+    expect(SecretsPolicy.validateName('bad-name')).toContain('D1_TOKEN');
+
+    const failingFetch = () => Promise.resolve(new Response(JSON.stringify({ error: { code: 'FORBIDDEN', message: 'owner only' } }), { status: 403 }));
+    const client = new SiteSecretsClient('shop', failingFetch);
+    try {
+      await client.list();
+      expect.unreachable('should throw CabinetError');
+    } catch (caught) {
+      expect(caught).toBeInstanceOf(CabinetError);
+      expect(AppError.isAppError<CabinetError>(caught, 'CABINET_ERROR')).toBe(true);
+      if (AppError.isAppError<CabinetError>(caught, 'CABINET_ERROR')) {
+        expect(caught.status).toBe(403);
+        expect(caught.message).toBe('owner only');
+      }
+    }
   });
 });
 

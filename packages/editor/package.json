@@ -8,6 +8,14 @@
     "url": "git+https://github.com/mosetta/mosetta.git",
     "directory": "packages/editor"
   },
+  "files": [
+    "src",
+    "tiles",
+    "prefabs",
+    "mosetta.json",
+    "README.md",
+    "docs.md"
+  ],
   "exports": {
     ".": "./mosetta.json",
     "./embedded": "./src/embedded/index.ts",

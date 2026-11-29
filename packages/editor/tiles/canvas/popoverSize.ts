@@ -1,62 +1,14 @@
-// The settings popover's size is the author's: a grip in its free corner resizes it, and the
-// size they last asked for is remembered (localStorage) for every popover after. It is a WISH,
-// not a fixed box — placePopover still fits it beside the block, and a popover opened by a
-// screen edge or in the dock corner gets only the room there is. Plain geometry, stage pixels.
+// Persists the author's wished settings-popover size and computes grip-corner resize geometry.
 import type { IPopoverPlacement } from './popoverPlacement';
 
 export interface IPopoverSize {
   readonly width: number;
-  /** null — as tall as the form, up to the room there is */
   readonly height: number | null;
 }
 
-export const DEFAULT_POPOVER_SIZE: IPopoverSize = { width: 340, height: null };
-export const MIN_POPOVER_WIDTH = 240;
-export const MIN_POPOVER_HEIGHT = 120;
-
-const STORAGE_KEY = 'mosetta:editor:settings-popover-size';
-
-const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
-
-/** the remembered size; anything unreadable (no storage, a private window, junk) is the default */
-export function readPopoverSize(storage: Pick<Storage, 'getItem'> | null | undefined): IPopoverSize {
-  try {
-    const raw = storage?.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_POPOVER_SIZE;
-    const parsed = JSON.parse(raw) as { width?: unknown; height?: unknown };
-    if (!finite(parsed.width)) return DEFAULT_POPOVER_SIZE;
-    return {
-      width: Math.max(MIN_POPOVER_WIDTH, parsed.width),
-      height: finite(parsed.height) ? Math.max(MIN_POPOVER_HEIGHT, parsed.height) : null,
-    };
-  } catch {
-    return DEFAULT_POPOVER_SIZE;
-  }
-}
-
-export function writePopoverSize(storage: Pick<Storage, 'setItem'> | null | undefined, size: IPopoverSize): void {
-  try {
-    storage?.setItem(STORAGE_KEY, JSON.stringify(size));
-  } catch {
-    // no storage (a private window, a quota) — the size lives until the page reloads
-  }
-}
-
-/** which corner is free to move: the one away from the block and from the stage edge it hugs */
 export interface IGripCorner {
   readonly horizontal: 'left' | 'right';
   readonly vertical: 'top' | 'bottom';
-}
-
-export function gripCornerOf(placement: IPopoverPlacement): IGripCorner {
-  return {
-    // left of the block, or docked to the right edge: the right edge stays, the left one moves.
-    // Above the block the grip rides the TOP edge, and its right end belongs to the close button
-    // — there the left edge moves (a popover above or below is only clamped sideways anyway)
-    horizontal: placement.side === 'left' || placement.side === 'dock' || placement.fromBottom ? 'left' : 'right',
-    // above the block the popover hangs from its bottom edge — the top one moves
-    vertical: placement.fromBottom ? 'top' : 'bottom',
-  };
 }
 
 export interface IResizedBox {
@@ -65,23 +17,100 @@ export interface IResizedBox {
   readonly height: number;
 }
 
-/**
- * The box while its grip is dragged by (dx, dy) from where the drag started: the edges opposite
- * the grip stay put, the size follows the pointer within the room the placement had.
- */
+export interface IResizeBoxOptions {
+  readonly placement: IPopoverPlacement;
+  readonly start: { readonly width: number; readonly height: number };
+  readonly delta: { readonly dx: number; readonly dy: number };
+  readonly stage: { readonly width: number };
+  readonly margin?: number;
+}
+
+export const DEFAULT_POPOVER_SIZE: IPopoverSize = { width: 340, height: null };
+export const MIN_POPOVER_WIDTH = 240;
+export const MIN_POPOVER_HEIGHT = 120;
+
+const STORAGE_KEY = 'mosetta:editor:settings-popover-size';
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+
+/** Reads/writes persisted popover size preferences and computes grip-drag geometry. */
+export class PopoverSizeStore {
+  static localStorageOrNull(): Storage | null {
+    try {
+      return typeof window === 'undefined' ? null : window.localStorage;
+    } catch {
+      // fallback: sandboxed or blocked storage returns null so defaults apply
+      return null;
+    }
+  }
+
+  static read(storage: Pick<Storage, 'getItem'> | null | undefined): IPopoverSize {
+    try {
+      const raw = storage?.getItem(STORAGE_KEY);
+      if (!raw) return DEFAULT_POPOVER_SIZE;
+      const parsed = JSON.parse(raw) as { width?: unknown; height?: unknown };
+      if (!finite(parsed.width)) return DEFAULT_POPOVER_SIZE;
+      return {
+        width: Math.max(MIN_POPOVER_WIDTH, parsed.width),
+        height: finite(parsed.height) ? Math.max(MIN_POPOVER_HEIGHT, parsed.height) : null,
+      };
+    } catch {
+      // fallback: unreadable or corrupt storage payload resets to default popover size
+      return DEFAULT_POPOVER_SIZE;
+    }
+  }
+
+  static write(storage: Pick<Storage, 'setItem'> | null | undefined, size: IPopoverSize): void {
+    try {
+      storage?.setItem(STORAGE_KEY, JSON.stringify(size));
+    } catch {
+      // safe: blocked storage or quota exceeded only forfeits persistence across reloads
+    }
+  }
+
+  static gripCornerOf(placement: IPopoverPlacement): IGripCorner {
+    return {
+      horizontal: placement.side === 'left' || placement.side === 'dock' || placement.fromBottom ? 'left' : 'right',
+      vertical: placement.fromBottom ? 'top' : 'bottom',
+    };
+  }
+
+  static resizeBox({ placement, start, delta, stage, margin = 8 }: IResizeBoxOptions): IResizedBox {
+    const corner = PopoverSizeStore.gripCornerOf(placement);
+    const right = placement.x + placement.width;
+    const maxWidth = corner.horizontal === 'right' ? stage.width - margin - placement.x : right - margin;
+    const wanted = start.width + (corner.horizontal === 'right' ? delta.dx : -delta.dx);
+    const width = Math.max(Math.min(MIN_POPOVER_WIDTH, maxWidth), Math.min(maxWidth, wanted));
+    const tall = start.height + (corner.vertical === 'bottom' ? delta.dy : -delta.dy);
+    const height = Math.max(Math.min(MIN_POPOVER_HEIGHT, placement.maxHeight), Math.min(placement.maxHeight, tall));
+    return { x: corner.horizontal === 'right' ? placement.x : right - width, width, height };
+  }
+}
+
+/** @deprecated Use PopoverSizeStore.read(...) instead. */
+export function readPopoverSize(storage: Pick<Storage, 'getItem'> | null | undefined): IPopoverSize {
+  return PopoverSizeStore.read(storage);
+}
+
+/** @deprecated Use PopoverSizeStore.write(...) instead. */
+export function writePopoverSize(storage: Pick<Storage, 'setItem'> | null | undefined, size: IPopoverSize): void {
+  PopoverSizeStore.write(storage, size);
+}
+
+/** @deprecated Use PopoverSizeStore.gripCornerOf(...) instead. */
+export function gripCornerOf(placement: IPopoverPlacement): IGripCorner {
+  return PopoverSizeStore.gripCornerOf(placement);
+}
+
+/** @deprecated Use PopoverSizeStore.resizeBox(...) instead. */
 export function resizeBox(
-  placement: IPopoverPlacement,
-  start: { readonly width: number; readonly height: number },
-  delta: { readonly dx: number; readonly dy: number },
-  stage: { readonly width: number },
-  margin = 8,
+  ...args: [
+    placement: IPopoverPlacement,
+    start: { readonly width: number; readonly height: number },
+    delta: { readonly dx: number; readonly dy: number },
+    stage: { readonly width: number },
+    margin?: number,
+  ]
 ): IResizedBox {
-  const corner = gripCornerOf(placement);
-  const right = placement.x + placement.width; // the fixed edge when the grip is on the left
-  const maxWidth = corner.horizontal === 'right' ? stage.width - margin - placement.x : right - margin;
-  const wanted = start.width + (corner.horizontal === 'right' ? delta.dx : -delta.dx);
-  const width = Math.max(Math.min(MIN_POPOVER_WIDTH, maxWidth), Math.min(maxWidth, wanted));
-  const tall = start.height + (corner.vertical === 'bottom' ? delta.dy : -delta.dy);
-  const height = Math.max(Math.min(MIN_POPOVER_HEIGHT, placement.maxHeight), Math.min(placement.maxHeight, tall));
-  return { x: corner.horizontal === 'right' ? placement.x : right - width, width, height };
+  const [placement, start, delta, stage, margin] = args;
+  return PopoverSizeStore.resizeBox({ placement, start, delta, stage, margin });
 }

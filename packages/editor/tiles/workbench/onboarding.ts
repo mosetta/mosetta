@@ -1,9 +1,6 @@
 // MOVING A SITE IN, as the workbench sees it: a site the cabinet just made to move another one in
-// opens with `?onboarding` in its address. The workbench takes the task waiting for it — once; it
-// was left in the site's own content for the person who started it, and the site's memory (the
-// editor's own module) hands it over — and sets the assistant to it. A line of steps over the conversation follows the assistant's work: reading
-// the old site, building the home page, checking the look, then the person's turn. The line stays
-// for this tab of this site until the person puts it away; the task itself is sent only once.
+// opens with `?onboarding` in its address. The workbench takes the task waiting for it once and
+// tracks the assistant's progress through a line of steps over the conversation.
 import type { TChatItem } from './assistantChat';
 
 export const ONBOARDING_PARAM = 'onboarding';
@@ -15,44 +12,6 @@ export interface IOnboardingTask {
   readonly from: string | null;
 }
 
-/** the task waiting for this person on this site, taken from the site's memory; null — nothing waits (or it was taken) */
-export async function takeOnboarding(take: () => Promise<{ task: IOnboardingTask | null }>): Promise<IOnboardingTask | null> {
-  try {
-    const { task } = await take();
-    return task && typeof task.task === 'string' && task.task ? { task: task.task, from: typeof task.from === 'string' ? task.from : null } : null;
-  } catch {
-    return null;
-  }
-}
-
-/** the steps line, kept for this tab of this site: where the site comes from */
-const storageKey = (): string => `mosetta-onboarding:${window.location.host}`;
-
-export function readOnboarding(): { from: string | null } | null {
-  try {
-    const raw = window.sessionStorage.getItem(storageKey());
-    if (!raw) return null;
-    const held = JSON.parse(raw) as { from?: unknown };
-    return { from: typeof held.from === 'string' ? held.from : null };
-  } catch {
-    return null;
-  }
-}
-
-export function writeOnboarding(value: { from: string | null } | null): void {
-  try {
-    if (value) window.sessionStorage.setItem(storageKey(), JSON.stringify(value));
-    else window.sessionStorage.removeItem(storageKey());
-  } catch { /* storage denied: the line lasts as long as the page */ }
-}
-
-/** the address without `?onboarding` — a reload asks for nothing again */
-export function withoutOnboardingParam(href: string): string {
-  const url = new URL(href);
-  url.searchParams.delete(ONBOARDING_PARAM);
-  return `${url.pathname}${url.search}${url.hash}`;
-}
-
 export type TStepState = 'done' | 'active' | 'waiting' | 'stopped';
 
 export interface IOnboardingStep {
@@ -61,58 +20,153 @@ export interface IOnboardingStep {
   readonly state: TStepState;
 }
 
-// what the assistant does at each step of moving a site in, by the tools it calls
-// (reading the code or a package to learn how is still reading)
 const WRITING = new Set(['edit_code', 'check_code', 'build_draft', 'release_code']);
 const BUILDING = new Set(['create_page', 'create_draft', 'edit_draft', 'save_draft', 'create_prefab', 'upload_media_from_url', 'media_upload_url']);
-
 const ORDER: readonly IOnboardingStep['id'][] = ['read', 'choose', 'blocks', 'pages', 'compare', 'yours'];
 
-/** options shown that the person has not picked from yet — the next turn is theirs, a pick */
-export function waitingForPick(items: readonly TChatItem[]): boolean {
-  let waiting = false;
-  for (const item of items) {
-    if (item.kind === 'tool' && item.name === 'show_options' && item.status === 'ok') waiting = true;
-    else if (item.kind === 'user') waiting = false;
-  }
-  return waiting;
+const storageKey = (): string => `mosetta-onboarding:${window.location.host}`;
+
+function stepIdOfTool(name: string, beforeOrAtLastOptions: boolean, built: boolean): IOnboardingStep['id'] | null {
+  if (beforeOrAtLastOptions) return 'choose';
+  if (WRITING.has(name)) return 'blocks';
+  if (BUILDING.has(name)) return 'pages';
+  if (name === 'look_at_page' && built) return 'compare';
+  return null;
 }
 
-/**
- * Where the assistant is in moving the site in, from what the conversation shows — the furthest
- * step it has reached, read from its tools in order: a look at a page before anything was built is
- * reading the old site, after it is comparing. A new site (none moved in) starts with options to
- * pick a direction from; while they wait for a pick, picking is the step.
- */
-export function onboardingSteps(items: readonly TChatItem[], working: boolean, from: string | null): IOnboardingStep[] {
-  const labels: Record<IOnboardingStep['id'], string> = {
-    read: 'Reading your site',
-    choose: 'Picking a direction',
-    blocks: 'Writing its blocks',
-    pages: 'Building the pages',
-    compare: from ? 'Comparing with your site' : 'Checking the look',
-    yours: 'Your turn',
-  };
-  const shown = ORDER.filter((id) => (from ? id !== 'choose' : id !== 'read'));
-  let reached = shown.indexOf(from ? 'read' : 'choose');
-  let built = false;
-  // a new site's options are drafts too: what was made for them is picking a direction, not building
-  const lastOptions = from ? -1 : items.findLastIndex((item) => item.kind === 'tool' && item.name === 'show_options');
-  for (const [at, item] of items.entries()) {
-    if (item.kind !== 'tool') continue;
-    const id: IOnboardingStep['id'] | null = at <= lastOptions ? 'choose'
-      : WRITING.has(item.name) ? 'blocks'
-        : BUILDING.has(item.name) ? 'pages'
-          : item.name === 'look_at_page' && built ? 'compare'
-            : null;
-    if (id === 'blocks' || id === 'pages') built = true;
-    if (id) reached = Math.max(reached, shown.indexOf(id));
+function stepStateOf(index: number, reached: number, stopped: boolean): TStepState {
+  if (index < reached) return 'done';
+  if (index === reached) return stopped ? 'stopped' : 'active';
+  return 'waiting';
+}
+
+/** Manages one-shot onboarding task handoff, tab persistence, and conversation progress steps. */
+export class WorkbenchOnboarding {
+  /** Takes the one-shot onboarding task from site memory, returning null when absent or unreachable. */
+  static async take(take: () => Promise<{ task: IOnboardingTask | null }>): Promise<IOnboardingTask | null> {
+    try {
+      const { task } = await take();
+      return task && typeof task.task === 'string' && task.task
+        ? { task: task.task, from: typeof task.from === 'string' ? task.from : null }
+        : null;
+    } catch {
+      // fallback: missing or unreachable onboarding task simply starts normal workbench mode
+      return null;
+    }
   }
-  // the turn ended in an error: it stopped where it was, it did not finish
-  const stopped = !working && items[items.length - 1]?.kind === 'error';
-  // options waiting for the person's pick: picking is where it stands, not the end
-  const picking = !working && !from && waitingForPick(items);
-  if (!working && items.length && !stopped && !picking) reached = shown.indexOf('yours');
-  if (picking) reached = shown.indexOf('choose');
-  return shown.map((id, i) => ({ id, label: labels[id], state: i < reached ? 'done' : i === reached ? (stopped ? 'stopped' : 'active') : 'waiting' }));
+
+  static read(): { from: string | null } | null {
+    try {
+      const raw = window.sessionStorage.getItem(storageKey());
+      if (!raw) return null;
+      const held = JSON.parse(raw) as { from?: unknown };
+      return { from: typeof held.from === 'string' ? held.from : null };
+    } catch {
+      // fallback: denied or malformed sessionStorage treats onboarding banner as dismissed
+      return null;
+    }
+  }
+
+  static write(value: { from: string | null } | null): void {
+    try {
+      if (value) window.sessionStorage.setItem(storageKey(), JSON.stringify(value));
+      else window.sessionStorage.removeItem(storageKey());
+    } catch {
+      // safe: storage denied; onboarding state remains in memory for the current page
+    }
+  }
+
+  /** Strips `?onboarding` from `href` so a reload does not re-trigger task handoff. */
+  static withoutParam(href: string): string {
+    const url = new URL(href);
+    url.searchParams.delete(ONBOARDING_PARAM);
+    return `${url.pathname}${url.search}${url.hash}`;
+  }
+
+  /** True when the assistant showed options that the person has not answered yet. */
+  static waitingForPick(items: readonly TChatItem[]): boolean {
+    let waiting = false;
+    for (const item of items) {
+      if (item.kind === 'tool' && item.name === 'show_options' && item.status === 'ok') waiting = true;
+      else if (item.kind === 'user') waiting = false;
+    }
+    return waiting;
+  }
+
+  /** Computes the ordered onboarding progress steps from the conversation's tool history. */
+  static steps(items: readonly TChatItem[], working: boolean, from: string | null): IOnboardingStep[] {
+    const labels: Record<IOnboardingStep['id'], string> = {
+      read: 'Reading your site',
+      choose: 'Picking a direction',
+      blocks: 'Writing its blocks',
+      pages: 'Building the pages',
+      compare: from ? 'Comparing with your site' : 'Checking the look',
+      yours: 'Your turn',
+    };
+    const shown = ORDER.filter((id) => (from ? id !== 'choose' : id !== 'read'));
+    const stopped = !working && items[items.length - 1]?.kind === 'error';
+    const reached = WorkbenchOnboarding.reachedIndex({ items, shown, working, from, stopped });
+    return shown.map((id, index) => ({ id, label: labels[id], state: stepStateOf(index, reached, stopped) }));
+  }
+
+  private static reachedIndex(options: {
+    readonly items: readonly TChatItem[];
+    readonly shown: readonly IOnboardingStep['id'][];
+    readonly working: boolean;
+    readonly from: string | null;
+    readonly stopped: boolean;
+  }): number {
+    const { items, shown, working, from, stopped } = options;
+    const picking = !working && !from && WorkbenchOnboarding.waitingForPick(items);
+    if (picking) return shown.indexOf('choose');
+    if (!working && items.length && !stopped) return shown.indexOf('yours');
+    return WorkbenchOnboarding.furthestToolIndex(items, shown, from);
+  }
+
+  private static furthestToolIndex(
+    items: readonly TChatItem[],
+    shown: readonly IOnboardingStep['id'][],
+    from: string | null,
+  ): number {
+    let reached = shown.indexOf(from ? 'read' : 'choose');
+    let built = false;
+    const lastOptions = from ? -1 : items.findLastIndex((item) => item.kind === 'tool' && item.name === 'show_options');
+    for (const [at, item] of items.entries()) {
+      if (item.kind !== 'tool') continue;
+      const id = stepIdOfTool(item.name, at <= lastOptions, built);
+      if (id === 'blocks' || id === 'pages') built = true;
+      if (id) reached = Math.max(reached, shown.indexOf(id));
+    }
+    return reached;
+  }
+}
+
+/** @deprecated Use WorkbenchOnboarding.take(...) instead. */
+export function takeOnboarding(take: () => Promise<{ task: IOnboardingTask | null }>): Promise<IOnboardingTask | null> {
+  return WorkbenchOnboarding.take(take);
+}
+
+/** @deprecated Use WorkbenchOnboarding.read() instead. */
+export function readOnboarding(): { from: string | null } | null {
+  return WorkbenchOnboarding.read();
+}
+
+/** @deprecated Use WorkbenchOnboarding.write(...) instead. */
+export function writeOnboarding(value: { from: string | null } | null): void {
+  WorkbenchOnboarding.write(value);
+}
+
+/** @deprecated Use WorkbenchOnboarding.withoutParam(...) instead. */
+export function withoutOnboardingParam(href: string): string {
+  return WorkbenchOnboarding.withoutParam(href);
+}
+
+/** @deprecated Use WorkbenchOnboarding.waitingForPick(...) instead. */
+export function waitingForPick(items: readonly TChatItem[]): boolean {
+  return WorkbenchOnboarding.waitingForPick(items);
+}
+
+/** @deprecated Use WorkbenchOnboarding.steps(...) instead. */
+export function onboardingSteps(items: readonly TChatItem[], working: boolean, from: string | null): IOnboardingStep[] {
+  return WorkbenchOnboarding.steps(items, working, from);
 }

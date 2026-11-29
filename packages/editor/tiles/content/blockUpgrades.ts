@@ -117,7 +117,11 @@ export async function upgradedSettings(holder: ITilesHolder, node: IOutdatedNode
 }
 
 /** the session's change for each node, settings migrated — what `upgradeNodes` takes in one step */
-export async function upgradeChanges(holder: ITilesHolder, nodes: readonly IOutdatedNode[], components: readonly ICatalogEntry[]) {
+export async function upgradeChanges(
+  holder: ITilesHolder,
+  nodes: readonly IOutdatedNode[],
+  components: readonly ICatalogEntry[],
+): Promise<{ nodeId: string; reference: string; settings: Record<string, unknown> }[]> {
   return Promise.all(nodes.map(async (node) => ({
     nodeId: node.nodeId,
     reference: node.upgrade.to,

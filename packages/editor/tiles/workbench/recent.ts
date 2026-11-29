@@ -16,52 +16,82 @@ const RECENT_KEY = 'mosetta-workbench-recent';
 /** the window event a write raises: the sidebar (another block) re-reads on it */
 export const RECENT_EVENT = 'mosetta-workbench-recent';
 
-type TRecentHost = Pick<Window, 'localStorage'> & Partial<Pick<Window, 'dispatchEvent' | 'addEventListener' | 'removeEventListener'>>;
+export type TRecentHost = Pick<Window, 'localStorage'> & Partial<Pick<Window, 'dispatchEvent' | 'addEventListener' | 'removeEventListener'>>;
 
 const isEntry = (value: unknown): value is IRecentEntry => typeof value === 'object' && value !== null
   && ((value as IRecentEntry).kind === 'pages' || (value as IRecentEntry).kind === 'prefabs')
   && typeof (value as IRecentEntry).page === 'string' && typeof (value as IRecentEntry).title === 'string'
   && typeof (value as IRecentEntry).at === 'number';
 
+/** Stores and broadcasts recently opened pages and prefabs in browser localStorage. */
+export class RecentDocumentsStore {
+  static read(host: Pick<Window, 'localStorage'>): IRecentEntry[] {
+    try {
+      const raw = host.localStorage.getItem(RECENT_KEY);
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter(isEntry).slice(0, RECENT_LIMIT) : [];
+    } catch {
+      // fallback: storage denied or corrupted JSON degrades to an empty recent list
+      return [];
+    }
+  }
+
+  static write(host: TRecentHost, entries: readonly IRecentEntry[]): void {
+    try {
+      host.localStorage.setItem(RECENT_KEY, JSON.stringify(entries.slice(0, RECENT_LIMIT)));
+    } catch {
+      // safe: storage denied or quota exceeded; recent list stays ephemeral for this page
+    }
+    try {
+      host.dispatchEvent?.(new Event(RECENT_EVENT));
+    } catch {
+      // safe: minimal host without Event/dispatchEvent has no sibling listeners to notify
+    }
+  }
+
+  /** Moves a just-opened document to the front of the recent list. */
+  static note(host: TRecentHost, entry: IRecentEntry): IRecentEntry[] {
+    const next = [entry, ...RecentDocumentsStore.read(host).filter((known) => !(known.kind === entry.kind && known.page === entry.page))].slice(0, RECENT_LIMIT);
+    RecentDocumentsStore.write(host, next);
+    return next;
+  }
+
+  /** Removes a deleted page or prefab from the recent list and returns the removed entry, if any. */
+  static forget(host: TRecentHost, doc: { kind: ContentKind; page: string }): IRecentEntry | null {
+    const current = RecentDocumentsStore.read(host);
+    const known = current.find((entry) => entry.kind === doc.kind && entry.page === doc.page) ?? null;
+    if (known) RecentDocumentsStore.write(host, current.filter((entry) => !(entry.kind === doc.kind && entry.page === doc.page)));
+    return known;
+  }
+
+  /** Subscribes `listener` to recent-list updates on `host`; returns the unsubscribe callback. */
+  static subscribe(host: TRecentHost, listener: () => void): () => void {
+    host.addEventListener?.(RECENT_EVENT, listener);
+    return () => host.removeEventListener?.(RECENT_EVENT, listener);
+  }
+}
+
+/** @deprecated Use RecentDocumentsStore.read(...) instead. */
 export function readRecent(host: Pick<Window, 'localStorage'>): IRecentEntry[] {
-  try {
-    const raw = host.localStorage.getItem(RECENT_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.filter(isEntry).slice(0, RECENT_LIMIT) : [];
-  } catch {
-    return []; // a document that denies storage, or a list someone mangled by hand
-  }
+  return RecentDocumentsStore.read(host);
 }
 
+/** @deprecated Use RecentDocumentsStore.write(...) instead. */
 export function writeRecent(host: TRecentHost, entries: readonly IRecentEntry[]): void {
-  try {
-    host.localStorage.setItem(RECENT_KEY, JSON.stringify(entries.slice(0, RECENT_LIMIT)));
-  } catch {
-    // nothing to do: the list lives for the page only
-  }
-  try {
-    host.dispatchEvent?.(new Event(RECENT_EVENT));
-  } catch {
-    // a host without events: no reader to tell
-  }
+  RecentDocumentsStore.write(host, entries);
 }
 
-/** a document just opened goes first; the same page known before moves up */
+/** @deprecated Use RecentDocumentsStore.note(...) instead. */
 export function noteRecent(host: TRecentHost, entry: IRecentEntry): IRecentEntry[] {
-  const next = [entry, ...readRecent(host).filter((known) => !(known.kind === entry.kind && known.page === entry.page))].slice(0, RECENT_LIMIT);
-  writeRecent(host, next);
-  return next;
+  return RecentDocumentsStore.note(host, entry);
 }
 
-/** the entry of a page that is gone, removed; what it was called, for a notice */
+/** @deprecated Use RecentDocumentsStore.forget(...) instead. */
 export function forgetRecent(host: TRecentHost, doc: { kind: ContentKind; page: string }): IRecentEntry | null {
-  const known = readRecent(host).find((entry) => entry.kind === doc.kind && entry.page === doc.page) ?? null;
-  if (known) writeRecent(host, readRecent(host).filter((entry) => !(entry.kind === doc.kind && entry.page === doc.page)));
-  return known;
+  return RecentDocumentsStore.forget(host, doc);
 }
 
-/** the list as a store: `listener` runs on every write in this window; returns the unsubscribe */
+/** @deprecated Use RecentDocumentsStore.subscribe(...) instead. */
 export function subscribeRecent(host: TRecentHost, listener: () => void): () => void {
-  host.addEventListener?.(RECENT_EVENT, listener);
-  return () => host.removeEventListener?.(RECENT_EVENT, listener);
+  return RecentDocumentsStore.subscribe(host, listener);
 }

@@ -4,6 +4,7 @@
 // actions that offer themselves as tools, and the tools a palette serves of its own (the part
 // `tools` it plays for the site: the assistant's).
 import { useEffect, useMemo, useState } from 'react';
+import type { ReactElement } from 'react';
 import { defineEditorSide, useEditorEndpoint, useSettingsDraft } from '@mosetta/react';
 import { paletteToolIdOf, toolIdOf } from '@mosetta/server-action/mcp';
 import type { IMcpTool, IOfferingModule } from '@mosetta/server-action/mcp';
@@ -92,7 +93,7 @@ function useToolsServed(): Map<string, IToolOffered[]> | null {
 }
 
 /** how an assistant is pointed at this connector — what the person pastes where */
-function ConnectHint({ url }: { url: string }) {
+function ConnectHint({ url }: { url: string }): ReactElement {
   const name = new URL(url).hostname.split('.')[0] || 'site';
   return (
     <details className="mcp-form__connect"
@@ -107,7 +108,85 @@ function ConnectHint({ url }: { url: string }) {
   );
 }
 
-function Endpoint() {
+function SignInFieldset({ signIn, onChange }: { signIn: IMcpSettings['signIn']; onChange: (next: IMcpSettings['signIn']) => void }): ReactElement {
+  return (
+    <fieldset className="mcp-form__field">
+      <legend className="mcp-form__label">Who may connect</legend>
+      <label className="mcp-form__choice">
+        <input type="radio"
+               name="mcp-sign-in"
+               checked={signIn !== 'optional'}
+               onChange={() => onChange(undefined)} />
+        <span>Whoever signs in to the site — each tool still decides what that person may do</span>
+      </label>
+      <label className="mcp-form__choice">
+        <input type="radio"
+               name="mcp-sign-in"
+               checked={signIn === 'optional'}
+               onChange={() => onChange('optional')} />
+        <span>Anybody — for tools open to everyone</span>
+      </label>
+    </fieldset>
+  );
+}
+
+function ToolsFieldset({ offered, only, all, onChange }: {
+  offered: Map<string, IToolOffered[]> | null;
+  only: readonly string[] | null;
+  all: readonly string[];
+  onChange: (next: readonly string[] | undefined) => void;
+}): ReactElement {
+  return (
+    <fieldset className="mcp-form__field"
+              data-test-id="mcp-form-tools">
+      <legend className="mcp-form__label">Tools</legend>
+      <label className="mcp-form__choice">
+        <input type="radio"
+               name="mcp-tools"
+               data-test-id="mcp-form-tools-all"
+               checked={only === null}
+               onChange={() => onChange(undefined)} />
+        <span>Every tool of the site&apos;s palettes — a palette connected later brings its own</span>
+      </label>
+      <label className="mcp-form__choice">
+        <input type="radio"
+               name="mcp-tools"
+               data-test-id="mcp-form-tools-only"
+               checked={only !== null}
+               onChange={() => onChange([...all])} />
+        <span>Only these:</span>
+      </label>
+      {offered === null ? <span className="mcp-form__hint">Reading the site&apos;s tools…</span> : null}
+      {offered !== null && !offered.size ? <span className="mcp-form__hint">The site&apos;s palettes offer no tool yet.</span> : null}
+      {[...(offered ?? new Map<string, IToolOffered[]>())].map(([palette, tools]) => (
+        <div key={palette}
+             className="mcp-form__group">
+          <span className="mcp-form__palette">{palette}</span>
+          {tools.map((tool) => (
+            <label key={tool.id}
+                   className="mcp-form__tool">
+              <input type="checkbox"
+                     data-test-id={`mcp-form-tool-${tool.name}`}
+                     disabled={only === null}
+                     checked={only === null || only.includes(tool.id)}
+                     onChange={(e) => {
+                       const next = new Set(only ?? all);
+                       if (e.target.checked) next.add(tool.id);
+                       else next.delete(tool.id);
+                       onChange([...next]);
+                     }} />
+              <span className="mcp-form__tool-name">{tool.name}</span>
+              {tool.readOnly ? <span className="mcp-form__badge">reads</span> : null}
+              <span className="mcp-form__tool-about">{tool.description}</span>
+            </label>
+          ))}
+        </div>
+      ))}
+    </fieldset>
+  );
+}
+
+function Endpoint(): ReactElement {
   const { draft, update } = useSettingsDraft<IMcpSettings>();
   const endpoint = useEditorEndpoint();
   const offered = useToolsServed();
@@ -138,69 +217,12 @@ function Endpoint() {
                   value={draft.instructions ?? ''}
                   onChange={(next) => update({ instructions: next || undefined })} />
       </div>
-      <fieldset className="mcp-form__field">
-        <legend className="mcp-form__label">Who may connect</legend>
-        <label className="mcp-form__choice">
-          <input type="radio"
-                 name="mcp-sign-in"
-                 checked={draft.signIn !== 'optional'}
-                 onChange={() => update({ signIn: undefined })} />
-          <span>Whoever signs in to the site — each tool still decides what that person may do</span>
-        </label>
-        <label className="mcp-form__choice">
-          <input type="radio"
-                 name="mcp-sign-in"
-                 checked={draft.signIn === 'optional'}
-                 onChange={() => update({ signIn: 'optional' })} />
-          <span>Anybody — for tools open to everyone</span>
-        </label>
-      </fieldset>
-      <fieldset className="mcp-form__field"
-                data-test-id="mcp-form-tools">
-        <legend className="mcp-form__label">Tools</legend>
-        <label className="mcp-form__choice">
-          <input type="radio"
-                 name="mcp-tools"
-                 data-test-id="mcp-form-tools-all"
-                 checked={only === null}
-                 onChange={() => update({ tools: undefined })} />
-          <span>Every tool of the site's palettes — a palette connected later brings its own</span>
-        </label>
-        <label className="mcp-form__choice">
-          <input type="radio"
-                 name="mcp-tools"
-                 data-test-id="mcp-form-tools-only"
-                 checked={only !== null}
-                 onChange={() => update({ tools: all })} />
-          <span>Only these:</span>
-        </label>
-        {offered === null ? <span className="mcp-form__hint">Reading the site's tools…</span> : null}
-        {offered !== null && !offered.size ? <span className="mcp-form__hint">The site's palettes offer no tool yet.</span> : null}
-        {[...(offered ?? new Map<string, IToolOffered[]>())].map(([palette, tools]) => (
-          <div key={palette}
-               className="mcp-form__group">
-            <span className="mcp-form__palette">{palette}</span>
-            {tools.map((tool) => (
-              <label key={tool.id}
-                     className="mcp-form__tool">
-                <input type="checkbox"
-                       data-test-id={`mcp-form-tool-${tool.name}`}
-                       disabled={only === null}
-                       checked={only === null || only.includes(tool.id)}
-                       onChange={(e) => {
-                         const next = new Set(only ?? all);
-                         if (e.target.checked) next.add(tool.id);
-                         else next.delete(tool.id);
-                         update({ tools: [...next] });
-                       }} />
-                <span className="mcp-form__tool-name">{tool.name}</span>
-                {tool.readOnly ? <span className="mcp-form__badge">reads</span> : null}
-                <span className="mcp-form__tool-about">{tool.description}</span>
-              </label>
-            ))}
-          </div>
-        ))}
-      </fieldset>
+      <SignInFieldset signIn={draft.signIn}
+                      onChange={(signIn) => update({ signIn })} />
+      <ToolsFieldset offered={offered}
+                     only={only}
+                     all={all}
+                     onChange={(tools) => update({ tools })} />
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { MemoryGithubInstallations, MemoryRegistry } from '../../tenancy/src/tenancy';
 import type { IProjectRecord } from '../../tenancy/src/tenancy';
 import type { IContentStore, IProvisioning } from '../../host-platform/src/platform';
-import { moveIn, RESOURCES_SEED_KEY } from '../../../apps/cabinet/tiles/start/moveInLogic';
+import { moveIn, MoveInService, RESOURCES_SEED_KEY } from '../../../apps/cabinet/tiles/start/moveInLogic';
 import type { IIconBrief } from '../../../apps/cabinet/tiles/start/moveInLogic';
 
 const owner = { id: 'u_octocat', via: 'github', login: 'Octocat' };
@@ -100,5 +100,18 @@ describe('moving a site in, as the cabinet\'s own code', () => {
     const made = await moveIn(world, owner, 'acme', { from: 'acme.com', about: 'A shop', facts: { icon: 'https://acme.com/favicon.ico', colors: ['#111', 3], title: 'Acme' } });
     expect(made.ok).toBe(true);
     expect(briefs).toEqual([{ url: 'https://acme.com/favicon.ico', about: 'A shop — Acme', colors: ['#111'] }]);
+  });
+
+  it('executes directly via MoveInService OOP class', async () => {
+    const { registry, p } = await platform();
+    await registry.setProjectLimit(owner, 1);
+    const service = new MoveInService({ p, installations: new MemoryGithubInstallations() });
+    const result = await service.execute({ person: owner, subdomain: 'shop', given: { from: 'shop.example', about: 'Store' } });
+    expect(result).toMatchObject({ ok: true, host: 'shop.mosetta.app', onboarding: true });
+    expect(MoveInService.iconBriefOf({ title: 'Shop', colors: ['#fff'] }, 'Store')).toEqual({
+      url: null,
+      about: 'Store — Shop',
+      colors: ['#fff'],
+    });
   });
 });

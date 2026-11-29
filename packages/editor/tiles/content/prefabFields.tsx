@@ -6,6 +6,7 @@
 //
 // In the prefab, a block's settings can be OPENED: "each page sets this". The prefab's document
 // keeps the list (node, setting, label) — one undoable step per change, like any other edit.
+import type { ReactElement } from 'react';
 import { EditingSession, FIELDS_SETTING, findNodeDoc } from '@mosetta/content';
 import type { IBlueprintNodeDoc, IPrefabField } from '@mosetta/content';
 import type { IPrefabTree } from './contentCommon';
@@ -58,7 +59,7 @@ export function PrefabInstanceForm({ session, node, prefab, only }: {
   node: IBlueprintNodeDoc;
   prefab: IPrefabTree | null;
   only?: string;
-}) {
+}): ReactElement | null {
   if (!prefab) {
     return (
       <div className="settings__hint"
@@ -114,7 +115,7 @@ export function OpenFieldsForm({ session, doc, node }: {
   session: EditingSession;
   doc: IBlueprintNodeDoc & { fields?: readonly IPrefabField[] };
   node: IBlueprintNodeDoc;
-}) {
+}): ReactElement | null {
   const settings = Object.entries(node.settings ?? {})
     .filter(([key, value]) => !NOT_OPENABLE.has(key) && (value === null || typeof value !== 'object'));
   if (!settings.length) return null;

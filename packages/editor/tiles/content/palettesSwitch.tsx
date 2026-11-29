@@ -5,6 +5,7 @@
 // owner switches; the base palette stays on. The host answers where it declares `palettes` — it
 // holds the switch and checks who may turn it; a host that declares none (a dev server): no toggle.
 import { useCallback, useEffect, useState } from 'react';
+import type { ReactElement } from 'react';
 import { useHostCapability } from '../workbench/projectInfo';
 
 interface ISwitchable {
@@ -53,6 +54,7 @@ export function usePalettesSwitch(): { switches: IPalettesSwitch | null; set: (n
       window.location.reload();
       return null;
     } catch {
+      // fallback: network failure is returned to the caller as an inline message
       return 'the platform could not be reached';
     }
   }, [path, switches]);
@@ -64,7 +66,7 @@ export function usePalettesSwitch(): { switches: IPalettesSwitch | null; set: (n
  * saying what that does; the base palette's stays on; anyone else sees it and cannot turn it.
  * Nothing for a palette the platform does not switch (a project's own).
  */
-export function PaletteToggle({ namespace, title, switches, onSet }: { namespace: string; title: string; switches: IPalettesSwitch; onSet: (namespace: string, on: boolean) => Promise<string | null> }) {
+export function PaletteToggle({ namespace, title, switches, onSet }: { namespace: string; title: string; switches: IPalettesSwitch; onSet: (namespace: string, on: boolean) => Promise<string | null> }): ReactElement | null {
   const [asking, setAsking] = useState(false);
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);

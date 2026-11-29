@@ -6,6 +6,7 @@
 // The same picker the palette panel shows (content/blockPicker.tsx). Placed like the settings
 // popover (popoverPlacement.ts) — beside the "+" where there is room, never over it. A pick
 // inserts and spends the place, which closes the popover; Escape or × give the place back.
+import type { ReactElement } from 'react';
 import type { EditingSession, IInsertionPoint } from '@mosetta/content';
 import { BlockPicker } from '../content/blockPicker';
 import type { IPopoverPlacement } from './popoverPlacement';
@@ -14,10 +15,10 @@ import type { IPopoverPlacement } from './popoverPlacement';
 const INSERT_POPOVER_HEIGHT = 420;
 
 export function InsertPopover({ session, point, placement }: {
-  session: EditingSession;
-  point: IInsertionPoint;
-  placement: IPopoverPlacement;
-}) {
+  readonly session: EditingSession;
+  readonly point: IInsertionPoint;
+  readonly placement: IPopoverPlacement;
+}): ReactElement {
   const close = () => session.setInsertionPoint(null);
   const style = {
     left: `${placement.x}px`,

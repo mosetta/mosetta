@@ -14,13 +14,21 @@ import {
   SERVER_DATA_MANAGER,
 } from '@mosetta/server-action/client';
 import type { ITileReference } from '@mosetta/core';
-import { ContentActionResult, forkPageDraftToken, loadPageDraftToken } from './contentCommon';
+import { forkPageDraftToken, loadPageDraftToken } from './contentCommon';
+import type { TContentActionResult } from './contentCommon';
 import { EditingNotices, noticesOf } from './editingNotices';
 
 type TForkInput = { name: string; target: IContentMutationTarget; page: IPageDoc; kind?: ContentKind };
-type TForkOutput = ContentActionResult<{ draftId: string; target: IContentMutationTarget }>;
+type TForkOutput = TContentActionResult<{ draftId: string; target: IContentMutationTarget }>;
 type TReloadInput = { name: string; draftId: string; kind?: ContentKind };
-type TReloadOutput = ContentActionResult<{ draft: ILoadedDraft<IPageDoc>; target: IContentMutationTarget }>;
+type TReloadOutput = TContentActionResult<{ draft: ILoadedDraft<IPageDoc>; target: IContentMutationTarget }>;
+
+export interface IEditingConflictsDeps {
+  readonly session: EditingSession;
+  readonly fork: IServerDataHandle<TForkOutput, TForkInput>;
+  readonly reload: IServerDataHandle<TReloadOutput, TReloadInput>;
+  readonly notices: EditingNotices | null;
+}
 
 const STYLE = `
 .mosetta-conflict { position: fixed; inset: 0; z-index: 2147483090; display: flex; align-items: center;
@@ -54,12 +62,19 @@ export class EditingConflicts {
    * canvas switch mid-request must not open the result into the other canvas's session */
   private resolveInto: { openPage: EditingSession['openPage']; pageName: string; kind: ContentKind } | null = null;
 
-  constructor(
-    private readonly session: EditingSession,
-    private readonly fork: IServerDataHandle<TForkOutput, TForkInput>,
-    private readonly reload: IServerDataHandle<TReloadOutput, TReloadInput>,
-    private readonly notices: EditingNotices | null,
-  ) {
+  private readonly session: EditingSession;
+
+  private readonly fork: IServerDataHandle<TForkOutput, TForkInput>;
+
+  private readonly reload: IServerDataHandle<TReloadOutput, TReloadInput>;
+
+  private readonly notices: EditingNotices | null;
+
+  constructor(deps: IEditingConflictsDeps) {
+    this.session = deps.session;
+    this.fork = deps.fork;
+    this.reload = deps.reload;
+    this.notices = deps.notices;
     this.session.subscribe(this.onSessionChanged);
     this.fork.subscribe(this.onForkSettled);
     this.reload.subscribe(this.onReloadSettled);
@@ -224,5 +239,5 @@ export function ensureEditingConflicts(di: DiContainer, session: EditingSession,
     actionName: loadPageDraftToken.actionName,
     invalidates: loadPageDraftToken.invalidates ?? [],
   });
-  di.registerValueOfToken(EDITING_CONFLICTS_TOKEN, new EditingConflicts(session, fork, reload, noticesOf(di)));
+  di.registerValueOfToken(EDITING_CONFLICTS_TOKEN, new EditingConflicts({ session, fork, reload, notices: noticesOf(di) }));
 }

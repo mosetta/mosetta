@@ -19,13 +19,14 @@ import {
   SERVER_DATA_MANAGER,
 } from '@mosetta/server-action/client';
 import type { ITileReference } from '@mosetta/core';
-import { ContentActionResult, savePageDraftToken } from './contentCommon';
+import { savePageDraftToken } from './contentCommon';
+import type { TContentActionResult } from './contentCommon';
 
 /** how long the session has to stay still before the draft is worth writing */
 const LULL_MS = 1000;
 
 type TSaveInput = { name: string; target: IContentMutationTarget; draftId: string; page: IPageDoc; kind?: ContentKind };
-type TSaveOutput = ContentActionResult<{ warnings: string[] }>;
+type TSaveOutput = TContentActionResult<{ warnings: string[] }>;
 
 export class EditingAutosave {
   private timer: ReturnType<typeof setTimeout> | null = null;

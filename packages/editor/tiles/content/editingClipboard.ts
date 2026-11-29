@@ -33,28 +33,37 @@ export function serializeBlocks(blocks: readonly IBlueprintNodeDoc[]): string {
   return JSON.stringify({ mosetta: CLIPBOARD_MARK, version: 1, blocks });
 }
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+interface IRawNodeShape {
+  readonly id: string;
+  readonly reference: string;
+  readonly children: readonly unknown[];
+  readonly slot?: string;
+  readonly settings?: Record<string, unknown>;
+  readonly ssr?: boolean;
+}
+
+function validateNodeShape(node: unknown): IRawNodeShape | null {
+  if (!isPlainObject(node)) return null;
+  const { id, reference, children, slot, settings, ssr } = node;
+  if (typeof id !== 'string' || !id) return null;
+  if (typeof reference !== 'string' || !CANONICAL_REFERENCE_RE.test(reference)) return null;
+  if (!Array.isArray(children)) return null;
+  if (slot !== undefined && (typeof slot !== 'string' || !slot)) return null;
+  if (settings !== undefined && !isPlainObject(settings)) return null;
+  if (ssr !== undefined && typeof ssr !== 'boolean') return null;
+  return { id, reference, children, slot, settings, ssr };
+}
+
 /**
- * Rebuild one arriving node from its KNOWN fields alone, or refuse it. The clipboard is a TRUST
- * BOUNDARY — any program can write it, and the marker only says "shaped like ours", not "sane".
- * The invariant this enforces: whatever a paste admits must also pass the server's zod on the
- * next autosave — a paste that bricks the saving of the draft is worse than no paste at all.
- * So: canonical reference, typed fields, junk keys dropped, depth and node budgets enforced.
+ * Rebuild one arriving node from its KNOWN fields alone, or refuse it.
  */
 function sanitizeNode(node: unknown, depth: number, budget: { left: number }): IBlueprintNodeDoc | null {
   if (depth > MAX_BLOCK_DEPTH || budget.left <= 0) return null;
   budget.left -= 1;
-  if (typeof node !== 'object' || node === null || Array.isArray(node)) return null;
-  const shape = node as {
-    id?: unknown; reference?: unknown; children?: unknown;
-    slot?: unknown; settings?: unknown; ssr?: unknown;
-  };
-  if (typeof shape.id !== 'string' || !shape.id) return null;
-  if (typeof shape.reference !== 'string' || !CANONICAL_REFERENCE_RE.test(shape.reference)) return null;
-  if (!Array.isArray(shape.children)) return null;
-  if (shape.slot !== undefined && (typeof shape.slot !== 'string' || !shape.slot)) return null;
-  if (shape.settings !== undefined
-    && (typeof shape.settings !== 'object' || shape.settings === null || Array.isArray(shape.settings))) return null;
-  if (shape.ssr !== undefined && typeof shape.ssr !== 'boolean') return null;
+  const shape = validateNodeShape(node);
+  if (!shape) return null;
   const children: IBlueprintNodeDoc[] = [];
   for (const child of shape.children) {
     const clean = sanitizeNode(child, depth + 1, budget);
@@ -94,6 +103,7 @@ export function parseBlocks(text: string): IBlueprintNodeDoc[] | null {
     }
     return blocks;
   } catch {
+    // fallback: clipboard text that is not valid JSON falls through to plain-text paste
     return null;
   }
 }

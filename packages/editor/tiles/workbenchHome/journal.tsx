@@ -2,6 +2,7 @@
 // blocks released, its icon — written down as the assistant changed it, kept in the site's own
 // database by the editor's memory module (memory.server.ts). Nothing to show: the card is not there.
 import { useEffect, useState } from 'react';
+import type { ReactElement } from 'react';
 import { useServerActionCall } from '@mosetta/react/server-action';
 import { readJournalToken } from '../memory/memoryCommon';
 import type { IJournalEntry } from '../memory/memoryCommon';
@@ -21,7 +22,7 @@ export function agoOf(at: string, now: number = Date.now()): string {
 }
 
 /** what changed lately */
-export function JournalCard() {
+export function JournalCard(): ReactElement | null {
   const read = useServerActionCall(readJournalToken);
   const [entries, setEntries] = useState<readonly IJournalEntry[] | null>(null);
   useEffect(() => {

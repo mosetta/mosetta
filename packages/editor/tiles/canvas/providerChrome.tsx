@@ -8,7 +8,7 @@
 // as `subject`, through the same mount the settings use for forms. The blocks of the project's
 // prefabs count too — the site's theme lives in its theme prefab. The canvas knows no provider.
 // A provider brings one control per address, not per node (chromeNodes.ts).
-import { ReactNode, useEffect, useMemo, useState } from 'react';
+import { ReactElement, ReactNode, useEffect, useMemo, useState } from 'react';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { useComponent, useDi } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
@@ -18,7 +18,7 @@ import { hostedPage, hostFallbackOf } from '../content/mountedTree';
 import { useMountedTree } from '../content/useMountedTree';
 import { formRootOf } from '../content/formRoot';
 import { ensureRefsEditing } from '../content/refsEditing';
-import { chromeNodes } from './chromeNodes';
+import { ChromeNodeSelector } from './chromeNodes';
 import type { IChromeNode } from './chromeNodes';
 import { useProjectPrefabs } from '../content/projectPrefabs';
 
@@ -169,7 +169,7 @@ export function useChromeNodes(doc: IBlueprintNodeDoc | null): { chromes: readon
   const catalog = useServerAction({ token: listComponentsToken, input: {} });
   const components: readonly ICatalogEntry[] = catalog.isSuccess() && catalog.serverData.ok ? catalog.serverData.components : [];
   const chromes = doc
-    ? chromeNodes(
+    ? ChromeNodeSelector.select(
       nodesWithPrefabs(doc, (reference) => project.treeOf(reference)?.doc ?? null),
       (reference) => refs.declarations(reference),
       (reference) => components.find((c) => c.id === reference)?.hasEditor === true,
@@ -179,7 +179,7 @@ export function useChromeNodes(doc: IBlueprintNodeDoc | null): { chromes: readon
 }
 
 /** the open control's card, in the stage's corner */
-export function ChromeCard({ node, rootReference }: { node: IChromeNode; rootReference: string }) {
+export function ChromeCard({ node, rootReference }: { readonly node: IChromeNode; readonly rootReference: string }): ReactElement {
   return (
     <div className="canvas-view__chrome"
          data-test-id="canvas-provider-chrome"

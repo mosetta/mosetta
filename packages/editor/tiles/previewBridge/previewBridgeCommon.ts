@@ -20,19 +20,6 @@ export const PREVIEW_PROTOCOL_VERSION = 1;
 const PREVIEW_BRIDGE_NAME = 'previewBridge';
 
 /**
- * The agent's full id, derived from ANY reference of the same editor build (in practice: the
- * canvas's own, through useComponent). Namespace and version are shared — only the name differs —
- * so the agent that rides into the preview is exactly the build that will talk to it, and the two
- * halves of the protocol can never drift apart in version.
- *
- * The editor naming its own module is also what keeps the render runtime free of any knowledge
- * about the editor: it is told which entity to attach, it does not go looking for one.
- */
-export function previewBridgeIdOf({ namespace, version }: ITileReference): string {
-  return `_ns_${namespace}_t_component_n_${PREVIEW_BRIDGE_NAME}_v_${version}`;
-}
-
-/**
  * The id of the LANDING SPACE: a little emptiness the agent puts into its own copy of the page
  * where a block is about to go, so the overlay can frame the very spot (`landing` below). Outside
  * the `node-<n>` space the editor hands out, like the agent's own node; no document ever holds it.
@@ -65,14 +52,36 @@ export interface IPreviewPortOffer {
   readonly protocol: number;
 }
 
-export function isPreviewHello(data: unknown): data is IPreviewHello {
-  const message = data as IPreviewHello | null;
-  return !!message && message.mosetta === PREVIEW_HELLO && message.protocol === PREVIEW_PROTOCOL_VERSION;
+/** Protocol helpers for the editor <-> preview MessageChannel handshake and bridge identity. */
+export class PreviewBridgeProtocol {
+  static bridgeIdOf({ namespace, version }: ITileReference): string {
+    return `_ns_${namespace}_t_component_n_${PREVIEW_BRIDGE_NAME}_v_${version}`;
+  }
+
+  static isHello(data: unknown): data is IPreviewHello {
+    const message = data as IPreviewHello | null;
+    return !!message && message.mosetta === PREVIEW_HELLO && message.protocol === PREVIEW_PROTOCOL_VERSION;
+  }
+
+  static isPortOffer(data: unknown): data is IPreviewPortOffer {
+    const message = data as IPreviewPortOffer | null;
+    return !!message && message.mosetta === PREVIEW_PORT && message.protocol === PREVIEW_PROTOCOL_VERSION;
+  }
 }
 
+/** @deprecated Use PreviewBridgeProtocol.bridgeIdOf(...) instead. */
+export function previewBridgeIdOf(reference: ITileReference): string {
+  return PreviewBridgeProtocol.bridgeIdOf(reference);
+}
+
+/** @deprecated Use PreviewBridgeProtocol.isHello(...) instead. */
+export function isPreviewHello(data: unknown): data is IPreviewHello {
+  return PreviewBridgeProtocol.isHello(data);
+}
+
+/** @deprecated Use PreviewBridgeProtocol.isPortOffer(...) instead. */
 export function isPreviewPortOffer(data: unknown): data is IPreviewPortOffer {
-  const message = data as IPreviewPortOffer | null;
-  return !!message && message.mosetta === PREVIEW_PORT && message.protocol === PREVIEW_PROTOCOL_VERSION;
+  return PreviewBridgeProtocol.isPortOffer(data);
 }
 
 /** where a tree node landed on screen; `depth` breaks ties when boxes nest exactly */

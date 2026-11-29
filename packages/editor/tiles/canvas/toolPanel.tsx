@@ -6,7 +6,7 @@ import { BlueprintNodeRenderer, ProvideDiScope, useDi, useDiScope } from '@moset
 import { BlockScope, DI_CONTAINER_TOKEN } from '@mosetta/di';
 import type { EditingSession } from '@mosetta/content';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { RefObject } from 'react';
+import type { ReactElement, RefObject } from 'react';
 import { CANVAS_TOOL_TOKEN } from './canvasTools';
 import type { IToolNode } from './canvasTools';
 
@@ -14,17 +14,14 @@ import type { IToolNode } from './canvasTools';
 const FONTS_PATIENCE_MS = 30_000;
 
 export function ToolPanel({ node, instance, session, previewHref, frame, state, onClose }: {
-  node: IToolNode;
-  /** the canvas's own name — the mounted node's id is the tool's and this */
-  instance: string;
-  session: EditingSession;
-  previewHref: string;
-  /** the canvas's preview frame */
-  frame: RefObject<HTMLIFrameElement | null>;
-  /** where the tool's own state is kept — the canvas hands it to the workbench's address */
-  state: { read(): string | null; write(state: string | null): void };
-  onClose: () => void;
-}) {
+  readonly node: IToolNode;
+  readonly instance: string;
+  readonly session: EditingSession;
+  readonly previewHref: string;
+  readonly frame: RefObject<HTMLIFrameElement | null>;
+  readonly state: { read(): string | null; write(state: string | null): void };
+  readonly onClose: () => void;
+}): ReactElement {
   const di = useDi(DI_CONTAINER_TOKEN);
   const parentScope = useDiScope();
   // read through, so the scope made once keeps answering the current ones
@@ -47,7 +44,8 @@ export function ToolPanel({ node, instance, session, previewHref, frame, state, 
           try {
             document = frame.current?.contentWindow?.document;
           } catch {
-            return []; // a frame of another origin keeps its document to itself
+            // fallback: a cross-origin preview frame keeps its document private
+            return [];
           }
           // the preview's own document, not the blank one a frame starts with
           if (document && document.readyState === 'complete' && document.location.href !== 'about:blank') {
