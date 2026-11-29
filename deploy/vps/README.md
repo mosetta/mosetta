@@ -92,6 +92,36 @@ Let's Encrypt requires either DNS-01 or on-demand TLS for wildcard/dynamic subdo
 - **Alternative:** enable Caddy's `on_demand_tls` with an `ask` endpoint verifying active project
   subdomains before issuing per-host certificates.
 
+## Horizontal Scaling (1 VPS → 2 VPS → 3+ VPS)
+
+Mosetta scales out without switching databases or re-architecting your stack:
+
+- **1 VPS (default):** `docker compose -f deploy/vps/docker-compose.yml up -d` — everything on one box (~500 MiB RAM).
+- **2+ VPS (add compute & local read-replicas in minutes):**
+  1. Connect your VPS nodes over a private mesh (e.g. WireGuard `10.10.0.1`, `10.10.0.2`, ... or private VPC).
+  2. On the **Primary VPS**, set `CLUSTER_BIND_IP=10.10.0.1` and a random `NATS_AUTH_TOKEN` in `deploy/vps/.env`, then start with the cluster overlay:
+     ```sh
+     docker compose -f deploy/vps/docker-compose.yml -f deploy/vps/docker-compose.cluster.yml up -d
+     ```
+     This launches **NATS (WebSocket + JetStream)** for distributed rate limiting and instant cross-node cache invalidation, and exposes `sqld` gRPC (`:5001`), `sqld` admin (`:8081`), `garage` (`:3900`/`:3902`), `nats` (`:8080`), and `clickhouse` (`:8123`) strictly on `CLUSTER_BIND_IP`.
+  3. On each **Worker VPS**, copy `deploy/vps/.env.worker.example` to `deploy/vps/.env.worker`, set `PRIMARY_HOST=10.10.0.1`, `WORKER_BIND_IP=10.10.0.2`, `VPS_NODE_ID=vps-worker-2`, plus the shared keys from Primary `.env`, and run:
+     ```sh
+     docker compose -f deploy/vps/docker-compose.worker.yml --env-file deploy/vps/.env.worker up -d
+     ```
+     Each worker automatically runs its own stateless `edge-runtime` plus a local **`sqld` read-replica** (`SQLD_NODE=replica`, sub-millisecond local reads + transparent write forwarding to Primary over gRPC).
+  4. Register the worker in `deploy/vps/edge-upstreams.caddy` on the Primary VPS and reload Caddy with zero downtime:
+     ```caddyfile
+     to edge-runtime:9000 10.10.0.2:9000
+     ```
+     ```sh
+     docker compose -f deploy/vps/docker-compose.yml exec caddy caddy reload --config /etc/caddy/Caddyfile
+     ```
+     Caddy actively probes `/__mosetta_vps_health__` every 5s and automatically removes unhealthy workers from rotation.
+- **3+ VPS (full storage & telemetry HA):**
+  - **Garage v2:** assign 3+ zones in `garage layout` with `replication_factor = 3` (survives any node outage for both reads and writes), or point `.env` to external S3/R2.
+  - **Per-project SQLite sharding:** set `SQLD_SHARDS` to distribute `app-*`/`internal-*` tenant databases linearly across multiple `sqld` shard primaries (`HranaShardRouter`).
+  - **ClickHouse:** enable ClickHouse Keeper + `ReplicatedMergeTree` via `ClickHouseSqlBuilder.migrations({ cluster, replicated: true })`.
+
 ## Backups
 
 Persistent state lives in Docker volumes:

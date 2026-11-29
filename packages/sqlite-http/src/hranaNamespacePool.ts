@@ -27,9 +27,9 @@ export class HranaNamespacePool {
 
   constructor(private readonly config: IHranaNamespacePoolConfig) {
     const fallbackBaseUrl = config.namespaceBaseUrl?.trim() || config.baseUrl?.trim();
-    if (!fallbackBaseUrl && !config.urlForNamespace) {
+    if (!fallbackBaseUrl && !config.urlForNamespace && !config.shardRouter) {
       throw new SqliteValidationError(
-        'HranaNamespacePool requires baseUrl, namespaceBaseUrl, or urlForNamespace',
+        'HranaNamespacePool requires baseUrl, namespaceBaseUrl, urlForNamespace, or shardRouter',
         { field: 'baseUrl' },
       );
     }
@@ -61,25 +61,28 @@ export class HranaNamespacePool {
    */
   async provision(projectId: string): Promise<IHranaNamespaceProvisionResult> {
     const namespace = this.namespaceFor(projectId);
-    const adminUrl = this.config.adminUrl;
+    const shard = this.config.shardRouter?.shardFor(projectId);
+    const adminUrl = shard?.adminUrl ?? this.config.adminUrl;
+    const adminToken = shard?.adminAuthToken ?? this.config.adminAuthToken;
     if (!adminUrl) {
       throw new SqliteValidationError(
         'Cannot provision namespace: adminUrl is not configured on HranaNamespacePool',
         { field: 'adminUrl' },
       );
     }
-    if (this.provisioned.has(namespace)) {
+    const provisionKey = shard ? `${shard.id}:${namespace}` : namespace;
+    if (this.provisioned.has(provisionKey)) {
       return { namespace, created: false };
     }
-    const existing = this.inflightProvisions.get(namespace);
+    const existing = this.inflightProvisions.get(provisionKey);
     if (existing) return existing;
 
-    const promise = this.requestProvision(adminUrl, namespace);
-    this.inflightProvisions.set(namespace, promise);
+    const promise = this.requestProvision({ adminUrl, namespace, provisionKey, adminToken });
+    this.inflightProvisions.set(provisionKey, promise);
     try {
       return await promise;
     } finally {
-      this.inflightProvisions.delete(namespace);
+      this.inflightProvisions.delete(provisionKey);
     }
   }
 
@@ -87,7 +90,7 @@ export class HranaNamespacePool {
     const namespace = this.namespaceFor(projectId);
     let rpc = this.rpcs.get(namespace);
     if (!rpc) {
-      rpc = new HranaDatabaseRpc(this.clientConfigFor(namespace));
+      rpc = new HranaDatabaseRpc(this.clientConfigFor(projectId, namespace));
       this.rpcs.set(namespace, rpc);
     }
     return rpc;
@@ -98,7 +101,8 @@ export class HranaNamespacePool {
   }
 
   async ensureRpcFor(projectId: string): Promise<HranaDatabaseRpc> {
-    if (this.config.adminUrl) {
+    const shard = this.config.shardRouter?.shardFor(projectId);
+    if (shard?.adminUrl ?? this.config.adminUrl) {
       await this.provision(projectId);
     }
     return this.rpcFor(projectId);
@@ -114,10 +118,24 @@ export class HranaNamespacePool {
     this.inflightProvisions.clear();
   }
 
-  private clientConfigFor(namespace: string): IHranaClientConfig {
+  private clientConfigFor(projectId: string, namespace: string): IHranaClientConfig {
+    const shard = this.config.shardRouter?.shardFor(projectId);
     const authToken = this.config.authTokenForNamespace
       ? this.config.authTokenForNamespace(namespace)
-      : this.config.authToken;
+      : (shard?.authToken ?? this.config.authToken);
+
+    if (shard) {
+      return {
+        url: shard.namespaceUrl ?? shard.url,
+        namespace,
+        namespaceMode: shard.namespaceMode ?? this.config.namespaceMode ?? 'header',
+        namespaceHeader: this.config.namespaceHeader,
+        authToken,
+        headers: this.config.headers,
+        foreignKeys: this.config.foreignKeys,
+        fetchImpl: this.fetchImpl,
+      };
+    }
 
     if (this.config.urlForNamespace) {
       return {
@@ -141,15 +159,18 @@ export class HranaNamespacePool {
     };
   }
 
-  private async requestProvision(
-    adminUrl: string,
-    namespace: string,
-  ): Promise<IHranaNamespaceProvisionResult> {
+  private async requestProvision(options: {
+    readonly adminUrl: string;
+    readonly namespace: string;
+    readonly provisionKey: string;
+    readonly adminToken?: string;
+  }): Promise<IHranaNamespaceProvisionResult> {
+    const { adminUrl, namespace, provisionKey, adminToken } = options;
     const adminBase = HranaUrlBuilder.normalizeHttpBaseUrl(adminUrl);
     const url = `${adminBase}/v1/namespaces/${encodeURIComponent(namespace)}/create`;
     const headers: Record<string, string> = { 'content-type': 'application/json' };
-    if (this.config.adminAuthToken) {
-      headers.authorization = `Bearer ${this.config.adminAuthToken}`;
+    if (adminToken) {
+      headers.authorization = `Bearer ${adminToken}`;
     }
 
     let response: Response;
@@ -164,12 +185,12 @@ export class HranaNamespacePool {
     }
 
     if (response.ok) {
-      this.provisioned.add(namespace);
+      this.provisioned.add(provisionKey);
       return { namespace, created: true };
     }
     const detail = (await response.text()).trim();
     if (response.status === 409 || /already\s+exists/i.test(detail)) {
-      this.provisioned.add(namespace);
+      this.provisioned.add(provisionKey);
       return { namespace, created: false };
     }
     throw new HranaError(

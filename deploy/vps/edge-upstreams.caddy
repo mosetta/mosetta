@@ -1,0 +1,5 @@
+# Upstream list for Caddy reverse_proxy to Mosetta edge-runtime nodes.
+# Single-VPS default: local container only.
+# Multi-VPS cluster: add worker private IPs (e.g. WireGuard) and reload Caddy:
+#   to edge-runtime:9000 10.10.0.2:9000 10.10.0.3:9000
+to edge-runtime:9000

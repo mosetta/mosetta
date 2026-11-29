@@ -58,6 +58,8 @@ export class VpsInternalLoopback {
 
   private readonly internalS3Client: S3Client | null;
 
+  private readonly externalOidcHost: string;
+
   private dispatchInternal: (request: Request) => Promise<Response> = () => Promise.resolve(
     new Response('Service unavailable', { status: 503 }),
   );
@@ -67,6 +69,16 @@ export class VpsInternalLoopback {
     this.baseFetch = options.baseFetch;
     this.now = options.now;
     this.devIdp = options.devIdp;
+    let oidcHost = '';
+    const oidcIssuer = this.cfg.env.OIDC_ISSUER?.trim();
+    if (oidcIssuer) {
+      try {
+        oidcHost = new URL(oidcIssuer).hostname.toLowerCase();
+      } catch {
+        // safe: ignore invalid OIDC_ISSUER when computing external host exclusion
+      }
+    }
+    this.externalOidcHost = oidcHost;
     this.internalS3Client = this.cfg.s3InternalEndpoint && this.cfg.s3Credentials
       ? new S3Client({
         internalEndpoint: `${this.cfg.s3InternalEndpoint}/`,
@@ -130,6 +142,8 @@ export class VpsInternalLoopback {
   }
 
   private isInternalPlatformHost(host: string): boolean {
+    if (this.cfg.idpHost && host === this.cfg.idpHost) return false;
+    if (this.externalOidcHost && host === this.externalOidcHost) return false;
     return Boolean(
       (this.cfg.authHost && host === this.cfg.authHost)
       || (this.cfg.apiHost && host === this.cfg.apiHost)

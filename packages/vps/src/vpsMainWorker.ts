@@ -3,9 +3,9 @@ import type { IHttpFetcher } from '@mosetta/host-platform/internal';
 import { createDevIdp } from './devIdp';
 import type { IDevIdp } from './devIdp';
 import { EdgeRuntimeWorkerLoader, VPS_CAPABILITY_PATH } from './edgeRuntimeLoader';
-import { InMemoryRateLimiter } from './rateLimiter';
 import { VpsApiGateway } from './vpsApiGateway';
 import { VpsAuthRouter } from './vpsAuthService';
+import { VpsClusterCoordinator } from './vpsClusterCoordinator';
 import { VpsDatabaseRegistry } from './vpsDatabaseRegistry';
 import {
   VPS_HEALTH_PATH,
@@ -61,6 +61,7 @@ function createOptionalDevIdp(cfg: IVpsResolvedConfig, now?: () => number): IDev
 interface IHostDispatcherDeps {
   readonly cfg: IVpsResolvedConfig;
   readonly loader: EdgeRuntimeWorkerLoader;
+  readonly cluster: VpsClusterCoordinator;
   readonly devIdp: IDevIdp | null;
   readonly authRouter: VpsAuthRouter;
   readonly apiGateway: VpsApiGateway;
@@ -94,13 +95,22 @@ function routeHostRequest(deps: IHostDispatcherDeps, request: Request, host: str
 }
 
 function createHostDispatcher(deps: IHostDispatcherDeps): (rawRequest: Request) => Promise<Response> {
-  const { cfg, loader } = deps;
+  const { cfg, loader, cluster } = deps;
   return async (rawRequest: Request): Promise<Response> => {
     const request = normalizeExternalProto(rawRequest, cfg.scheme);
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === VPS_HEALTH_PATH) {
       return Response.json(
-        { ok: true, mode: 'vps', devIdp: cfg.devIdpEnabled },
+        {
+          ok: true,
+          mode: 'vps',
+          devIdp: cfg.devIdpEnabled,
+          nodeId: cluster.nodeId,
+          cluster: {
+            natsConfigured: cluster.natsConfigured,
+            natsConnected: cluster.natsConnected,
+          },
+        },
         { status: 200, headers: { 'cache-control': 'no-store' } },
       );
     }
@@ -114,6 +124,37 @@ function createHostDispatcher(deps: IHostDispatcherDeps): (rawRequest: Request) 
       return loader.handleCapabilityRequest(request);
     }
     return routeHostRequest(deps, request, url.hostname.toLowerCase());
+  };
+}
+
+function createVpsLoader(options: {
+  readonly env: IVpsEnv;
+  readonly cfg: IVpsResolvedConfig;
+  readonly runtime: IVpsRuntime;
+  readonly publicReadFetch: (req: Request) => Promise<Response>;
+}): EdgeRuntimeWorkerLoader {
+  const { env, cfg, runtime, publicReadFetch } = options;
+  return runtime.loader ?? new EdgeRuntimeWorkerLoader(runtime.edgeHost, {
+    isolatesDir: env.EDGE_ISOLATES_DIR?.trim() || '/var/lib/mosetta/isolates',
+    maxWarmIsolates: parsePositiveInt(env.EDGE_MAX_WARM_ISOLATES, 64),
+    capPort: parsePositiveInt(env.EDGE_CAP_PORT, parsePositiveInt(env.PORT, 9000)),
+    now: runtime.now,
+    publicReadOrigins: [cfg.codeOrigin, cfg.cdnOrigin].filter(Boolean),
+    publicReadFetch,
+  });
+}
+
+function createIdentityConsumerEnv(
+  env: IVpsEnv,
+  cfg: IVpsResolvedConfig,
+  authFetcher: IHttpFetcher,
+): IIdentityConsumerEnv {
+  return {
+    IDENTITY_ISSUER: cfg.authOrigin || undefined,
+    IDENTITY_AUDIENCE: env.IDENTITY_AUDIENCE?.trim() || 'mosetta',
+    AUTHORIZATION_TTL_MS: env.AUTHORIZATION_TTL_MS,
+    IDENTITY_INTERNAL_SECRET: cfg.internalSecret,
+    IDENTITY_AUTHORITY: authFetcher,
   };
 }
 
@@ -136,23 +177,23 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
   const nowFn = runtime.now ?? Date.now;
   const devIdp = createOptionalDevIdp(cfg, runtime.now);
   const loopback = new VpsInternalLoopback({ config: cfg, baseFetch, now: nowFn, devIdp });
+  const loader = createVpsLoader({ env, cfg, runtime, publicReadFetch: loopback.publicReadFetch });
 
-  const loader = runtime.loader ?? new EdgeRuntimeWorkerLoader(runtime.edgeHost, {
-    isolatesDir: env.EDGE_ISOLATES_DIR?.trim() || '/var/lib/mosetta/isolates',
-    maxWarmIsolates: parsePositiveInt(env.EDGE_MAX_WARM_ISOLATES, 64),
-    capPort: parsePositiveInt(env.EDGE_CAP_PORT, parsePositiveInt(env.PORT, 9000)),
-    now: runtime.now,
-    publicReadOrigins: [cfg.codeOrigin, cfg.cdnOrigin].filter(Boolean),
-    publicReadFetch: loopback.publicReadFetch,
-  });
-
-  const rateLimiter = runtime.rateLimiter ?? new InMemoryRateLimiter({ now: runtime.now });
   const db = new VpsDatabaseRegistry({
     config: cfg,
     runtime,
     mediaProfile: providers.mediaProfile,
     baseFetch,
     now: nowFn,
+  });
+
+  const cluster = new VpsClusterCoordinator({
+    env,
+    registryDb: db.registryDb,
+    cacheScopeKey: 'vps',
+    rateLimiter: runtime.rateLimiter,
+    webSocketFactory: runtime.natsWebSocketFactory,
+    now: runtime.now,
   });
 
   // Forward-declared in-process fetchers so auth <-> platform <-> api avoid extra TCP/TLS hops.
@@ -163,21 +204,15 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
   const authFetcher: IHttpFetcher = { fetch: (req) => authRouterRef.handle(req) };
   const apiFetcher: IHttpFetcher = { fetch: (req) => apiGatewayRef.handle(req) };
   const platformFetcher: IHttpFetcher = { fetch: (req) => platformHostRef.handlePlatformRequest(req) };
-
-  const identityConsumerEnv: IIdentityConsumerEnv = {
-    IDENTITY_ISSUER: cfg.authOrigin || undefined,
-    IDENTITY_AUDIENCE: env.IDENTITY_AUDIENCE?.trim() || 'mosetta',
-    AUTHORIZATION_TTL_MS: env.AUTHORIZATION_TTL_MS,
-    IDENTITY_INTERNAL_SECRET: cfg.internalSecret,
-    IDENTITY_AUTHORITY: authFetcher,
-  };
+  const identityConsumerEnv = createIdentityConsumerEnv(env, cfg, authFetcher);
 
   const authorities = new VpsPlatformAuthorities({
     config: cfg,
     providers,
     db,
     loader,
-    rateLimiter,
+    rateLimiter: cluster.rateLimiter,
+    onPublicProjectInvalidated: cluster.onPublicProjectInvalidated,
     apiFetcher,
     identityConsumerEnv,
     fetchImpl: loopback.fetch,
@@ -186,7 +221,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
   const authRouter = new VpsAuthRouter({
     config: cfg,
     devIdp,
-    registryDb: db.registryDb,
+    registryDb: db.strongRegistryDb,
     platformFetcher,
     fetchImpl: loopback.fetch,
     now: runtime.now,
@@ -219,13 +254,16 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
   });
   platformHostRef = platformHost;
 
-  const handler = createHostDispatcher({ cfg, loader, devIdp, authRouter, apiGateway, platformHost });
+  const handler = createHostDispatcher({ cfg, loader, cluster, devIdp, authRouter, apiGateway, platformHost });
   loopback.setDispatch(handler);
 
   return Object.assign(handler, {
     loader,
     devIdp,
     internalFetch: loopback.fetch,
-    dispose: () => loader.dispose(),
+    dispose: () => {
+      cluster.dispose();
+      loader.dispose();
+    },
   });
 }

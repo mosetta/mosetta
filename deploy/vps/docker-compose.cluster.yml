@@ -1,0 +1,56 @@
+# Multi-VPS cluster overlay for the Mosetta Primary node.
+#
+# Starts NATS (WebSocket + JetStream) and exposes internal cluster ports STRICTLY on
+# CLUSTER_BIND_IP (a private WireGuard / Tailscale / VPC interface — NEVER 0.0.0.0).
+#
+# Usage on Primary VPS:
+#   docker compose -f deploy/vps/docker-compose.yml -f deploy/vps/docker-compose.cluster.yml up -d
+#
+# Optional telemetry + builder profiles work identically:
+#   docker compose -f deploy/vps/docker-compose.yml -f deploy/vps/docker-compose.cluster.yml --profile telemetry up -d
+
+services:
+  nats:
+    image: nats:2-alpine
+    restart: unless-stopped
+    command:
+      - -c
+      - /etc/nats/nats.conf
+    environment:
+      NATS_AUTH_TOKEN: ${NATS_AUTH_TOKEN:?Set NATS_AUTH_TOKEN in .env for cluster mode}
+    ports:
+      - "${CLUSTER_BIND_IP:?Set CLUSTER_BIND_IP (private WireGuard/VPC IP) in .env}:8080:8080"
+      - "${CLUSTER_BIND_IP}:4222:4222"
+    volumes:
+      - ./nats.conf:/etc/nats/nats.conf:ro
+      - nats_data:/data
+    networks:
+      - mosetta
+
+  edge-runtime:
+    environment:
+      NATS_URL: ${NATS_URL:-ws://nats:8080}
+      NATS_AUTH_TOKEN: ${NATS_AUTH_TOKEN:?Set NATS_AUTH_TOKEN in .env for cluster mode}
+      VPS_NODE_ID: ${VPS_NODE_ID:-vps-primary}
+    depends_on:
+      - sqld
+      - garage
+      - nats
+
+  sqld:
+    ports:
+      - "${CLUSTER_BIND_IP}:5001:5001"
+      - "${CLUSTER_BIND_IP}:8088:8080"
+      - "${CLUSTER_BIND_IP}:8081:8081"
+
+  garage:
+    ports:
+      - "${CLUSTER_BIND_IP}:3900:3900"
+      - "${CLUSTER_BIND_IP}:3902:3902"
+
+  clickhouse:
+    ports:
+      - "${CLUSTER_BIND_IP}:8123:8123"
+
+volumes:
+  nats_data:

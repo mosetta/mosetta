@@ -41,6 +41,8 @@ export {
   unavailableCapabilityResponse,
 } from './exportsBridge';
 export type { IVpsHostExports, IVpsHostExportsOptions } from './exportsBridge';
+export { VpsClusterCoordinator } from './vpsClusterCoordinator';
+export type { IVpsClusterCoordinatorOptions } from './vpsClusterCoordinator';
 export { VPS_HEALTH_PATH, createVpsMainHandler } from './vpsMainWorker';
 export type {
   IVpsEnv,

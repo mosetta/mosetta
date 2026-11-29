@@ -24,6 +24,7 @@ services:
       S3_BUCKET_CDN: ${S3_BUCKET_CDN:-mosetta-cdn}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./edge-upstreams.caddy:/etc/caddy/edge-upstreams.caddy:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
@@ -52,6 +53,10 @@ services:
       SQLD_NAMESPACE_URL: ${SQLD_NAMESPACE_URL:-http://caddy:8082}
       SQLD_NAMESPACE_MODE: ${SQLD_NAMESPACE_MODE:-path}
       SQLD_ADMIN_URL: ${SQLD_ADMIN_URL:-http://sqld:8081}
+      SQLD_SHARDS: ${SQLD_SHARDS:-}
+      NATS_URL: ${NATS_URL:-}
+      NATS_AUTH_TOKEN: ${NATS_AUTH_TOKEN:-}
+      VPS_NODE_ID: ${VPS_NODE_ID:-vps-primary}
       S3_INTERNAL_ENDPOINT: ${S3_INTERNAL_ENDPOINT:-http://garage:3900}
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-https://s3.${PLATFORM_DOMAIN}}
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
@@ -96,7 +101,7 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - "curl -fsS http://127.0.0.1:9000/__mosetta_vps_health__ || wget -qO- http://127.0.0.1:9000/__mosetta_vps_health__"
+        - "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9000 && printf \"GET /__mosetta_vps_health__ HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && head -n1 <&3 | grep -q \"200\"'"
       interval: 15s
       timeout: 5s
       retries: 5
@@ -115,6 +120,8 @@ services:
       - 0.0.0.0:8080
       - --admin-listen-addr
       - 0.0.0.0:8081
+      - --grpc-listen-addr
+      - 0.0.0.0:5001
       - --enable-namespaces
     environment:
       SQLD_NODE: primary

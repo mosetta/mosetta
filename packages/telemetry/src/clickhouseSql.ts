@@ -9,6 +9,10 @@ import type { ITelemetryAttrFilter } from './types';
 export interface IClickHouseMigrationsOptions {
   readonly retentionDays?: number;
   readonly rollupRetentionDays?: number;
+  /** Optional ClickHouse cluster name for `ON CLUSTER <name>` DDL in multi-node setups. */
+  readonly cluster?: string;
+  /** When `true`, creates `ReplicatedMergeTree` / `ReplicatedAggregatingMergeTree` tables (requires ClickHouse Keeper). */
+  readonly replicated?: boolean;
 }
 
 export interface IClickHouseWhereInput {
@@ -84,8 +88,19 @@ export class ClickHouseSqlBuilder {
   static migrations(options: IClickHouseMigrationsOptions = {}): readonly string[] {
     const rawDays = Math.max(1, Math.trunc(options.retentionDays ?? 14));
     const rollupDays = Math.max(7, Math.trunc(options.rollupRetentionDays ?? 90));
+    const clusterName = options.cluster?.trim() || '';
+    if (clusterName && !/^[a-zA-Z0-9_]+$/.test(clusterName)) {
+      throw new TelemetryQueryError(`Invalid ClickHouse cluster name: ${JSON.stringify(clusterName)}`, 0);
+    }
+    const onCluster = clusterName ? ` ON CLUSTER ${clusterName}` : '';
+    const eventsEngine = options.replicated
+      ? 'ReplicatedMergeTree(\'/clickhouse/tables/{shard}/telemetry_events\', \'{replica}\')'
+      : 'MergeTree';
+    const rollupsEngine = options.replicated
+      ? 'ReplicatedAggregatingMergeTree(\'/clickhouse/tables/{shard}/telemetry_stage_rollups\', \'{replica}\')'
+      : 'AggregatingMergeTree';
     return [
-      `CREATE TABLE IF NOT EXISTS telemetry_events (
+      `CREATE TABLE IF NOT EXISTS telemetry_events${onCluster} (
       ts                DateTime64(3, 'UTC'),
       project_id        LowCardinality(String),
       trace_id          String,
@@ -117,12 +132,12 @@ export class ClickHouseSqlBuilder {
       INDEX idx_attr_keys mapKeys(attrs_str)   TYPE bloom_filter(0.01) GRANULARITY 4,
       INDEX idx_attr_vals mapValues(attrs_str) TYPE bloom_filter(0.01) GRANULARITY 4
     )
-    ENGINE = MergeTree
+    ENGINE = ${eventsEngine}
     PARTITION BY toYYYYMMDD(ts)
     ORDER BY (project_id, name, route, ts, trace_id)
     TTL toDateTime(ts) + INTERVAL ${rawDays} DAY DELETE`,
 
-      `CREATE TABLE IF NOT EXISTS telemetry_stage_rollups (
+      `CREATE TABLE IF NOT EXISTS telemetry_stage_rollups${onCluster} (
       bucket       DateTime('UTC'),
       project_id   LowCardinality(String),
       route        LowCardinality(String),
@@ -134,12 +149,12 @@ export class ClickHouseSqlBuilder {
       errors       AggregateFunction(sum, UInt64),
       durations    AggregateFunction(quantilesTDigest(0.5, 0.95), Float32)
     )
-    ENGINE = AggregatingMergeTree
+    ENGINE = ${rollupsEngine}
     PARTITION BY toYYYYMM(bucket)
     ORDER BY (project_id, route, bucket, name, stage)
     TTL bucket + INTERVAL ${rollupDays} DAY DELETE`,
 
-      `CREATE MATERIALIZED VIEW IF NOT EXISTS telemetry_stage_rollups_mv
+      `CREATE MATERIALIZED VIEW IF NOT EXISTS telemetry_stage_rollups_mv${onCluster}
     TO telemetry_stage_rollups AS
     SELECT
       toStartOfMinute(ts) AS bucket,

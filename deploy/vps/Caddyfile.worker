@@ -1,0 +1,12 @@
+# Internal-only sqld-replica namespace router for Mosetta Worker VPS nodes.
+# Never publish :8082 on host interfaces.
+:8082 {
+	@ns path_regexp ns ^/ns/([a-zA-Z0-9_-]+)(/.*)$
+	handle @ns {
+		rewrite * {re.ns.2}
+		reverse_proxy sqld-replica:8080 {
+			header_up Host {re.ns.1}.sqld
+		}
+	}
+	respond 404
+}

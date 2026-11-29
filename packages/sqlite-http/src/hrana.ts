@@ -15,6 +15,8 @@ export { HranaValueCodec } from './hranaCodec';
 export { HranaDatabaseRpc, HranaSqlDatabase, HranaStatement } from './hranaDatabase';
 export type { IHranaStatementConfig } from './hranaDatabase';
 export { HranaNamespacePool } from './hranaNamespacePool';
+export { HranaShardRouter } from './hranaShardRouter';
+export type { IHranaShardEndpoint, IHranaShardRouterOptions } from './hranaShardRouter';
 export { HranaPipelineClient } from './hranaPipelineClient';
 export { HranaUrlBuilder } from './hranaProtocol';
 export type {

@@ -24,7 +24,13 @@ api.{$PLATFORM_DOMAIN},
 		}
 	}
 
-	reverse_proxy edge-runtime:9000 {
+	reverse_proxy {
+		import /etc/caddy/edge-upstreams.caddy
+		lb_policy round_robin
+		health_uri /__mosetta_vps_health__
+		health_interval 5s
+		health_timeout 3s
+		fail_duration 15s
 		header_up X-Real-IP {remote_host}
 		header_up X-Forwarded-For {remote_host}
 	}

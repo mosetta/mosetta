@@ -95,6 +95,18 @@ export interface IHranaNamespacePoolConfig {
   readonly baseUrl?: string;
   /** Optional separate base URL for tenant namespaces (e.g. `http://caddy:8082` in `path` mode); falls back to `baseUrl`. */
   readonly namespaceBaseUrl?: string;
+  /** Optional custom shard router mapping projectId to dedicated sqld shard endpoints. */
+  readonly shardRouter?: {
+    shardFor(projectId: string): {
+      readonly id: string;
+      readonly url: string;
+      readonly namespaceUrl?: string;
+      readonly namespaceMode?: 'header' | 'subdomain' | 'path';
+      readonly adminUrl?: string;
+      readonly authToken?: string;
+      readonly adminAuthToken?: string;
+    };
+  };
   /** Custom URL builder per normalized namespace. */
   readonly urlForNamespace?: (namespace: string) => string;
   /** Namespace routing mode when using `baseUrl` / `namespaceBaseUrl` (`header` default, `subdomain`, or `path`). */

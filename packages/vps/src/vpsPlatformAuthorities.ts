@@ -56,6 +56,7 @@ export interface IVpsPlatformAuthoritiesOptions {
   readonly db: VpsDatabaseRegistry;
   readonly loader: EdgeRuntimeWorkerLoader;
   readonly rateLimiter: IRateLimiter;
+  readonly onPublicProjectInvalidated?: (subdomain: string) => void;
   readonly apiFetcher: IHttpFetcher;
   readonly identityConsumerEnv: IIdentityConsumerEnv;
   readonly fetchImpl: typeof fetch;
@@ -102,7 +103,7 @@ export class VpsPlatformAuthorities {
   };
 
   readonly secretsOf = (): ReturnType<typeof projectSecretsOf> => projectSecretsOf(
-    this.opts.db.registryDb,
+    this.opts.db.strongRegistryDb,
     { SECRETS_KEY: this.opts.config.env.SECRETS_KEY },
   );
 
@@ -110,11 +111,12 @@ export class VpsPlatformAuthorities {
     portablePlatformConfigOf(
       this.platformEnvOf(),
       {
-        registryDb: this.opts.db.registryDb,
+        registryDb: options?.freshRegistry ? this.opts.db.strongRegistryDb : this.opts.db.registryDb,
         publicActions: this.opts.rateLimiter,
         secrets: this.secretsOf(),
         cacheBinding: this.opts.db.registryDb,
         cacheScopeKey: 'vps',
+        onPublicProjectInvalidated: this.opts.onPublicProjectInvalidated,
         scheme: this.opts.config.scheme,
         telemetryFlushIntervalMs: 1500,
       },
@@ -124,19 +126,19 @@ export class VpsPlatformAuthorities {
 
   readonly personalConfigOf = (): ReturnType<typeof personalPlatformConfigOf> => personalPlatformConfigOf(
     this.platformEnvOf(),
-    () => this.opts.db.registryDb,
+    () => this.opts.db.strongRegistryDb,
   );
 
   readonly contentSourcePolicyOf = (): IRootSourcePolicyPort | undefined => platformContentSourcePolicyOf(
     this.platformEnvOf(),
-    () => this.opts.db.registryDb,
+    () => this.opts.db.strongRegistryDb,
   );
 
   authorityCtx(platform: IPortablePlatformConfig): Parameters<typeof portablePlatformProjectMemoryFor>[1] {
     const { db, identityConsumerEnv, fetchImpl } = this.opts;
-    if (!db.registryDb) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    if (!db.strongRegistryDb) throw new IdentityError('IDENTITY_UNAVAILABLE');
     return {
-      database: db.registryDb,
+      database: db.strongRegistryDb,
       platform,
       verifier: identityVerifierOf(identityConsumerEnv),
       ttlMs: identityConsumerConfigOf(identityConsumerEnv).ttlMs,
@@ -148,12 +150,12 @@ export class VpsPlatformAuthorities {
 
   readonly mediaRuntimeOf = (): IPortableMediaRuntime => {
     const { config: cfg, providers, db, identityConsumerEnv } = this.opts;
-    if (!db.registryDb || !db.s3MediaBackend || !providers.platformProvidersRaw) {
+    if (!db.strongRegistryDb || !db.s3MediaBackend || !providers.platformProvidersRaw) {
       throw new IdentityError('IDENTITY_UNAVAILABLE');
     }
     const template = parseStoreTemplate(providers.platformProvidersRaw);
     return {
-      database: db.registryDb,
+      database: db.strongRegistryDb,
       backend: db.s3MediaBackend,
       permissions: projectPermissions,
       verifier: () => ({
@@ -169,7 +171,7 @@ export class VpsPlatformAuthorities {
   readonly controlAuthority = (): ReturnType<typeof portablePlatformControlAuthorityOf> => {
     const { config: cfg, providers, db, identityConsumerEnv, fetchImpl } = this.opts;
     return portablePlatformControlAuthorityOf({
-      database: db.registryDb,
+      database: db.strongRegistryDb,
       cabinetProjectId: db.currentCabinetProjectIdSync(),
       hasSourcePolicyConfig: Boolean((cfg.env.ROOT_SOURCE_MODE?.trim() || 'origin') === 'origin'),
       policies: () => personalPlatformRuntimeOf(this.personalConfigOf())?.policies(),
@@ -208,9 +210,9 @@ export class VpsPlatformAuthorities {
 
   readonly previewReadConfigOf = (): ReturnType<typeof portablePlatformPreviewReadConfigOf> => {
     const { config: cfg, db } = this.opts;
-    if (!db.registryDb) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    if (!db.strongRegistryDb) throw new IdentityError('IDENTITY_UNAVAILABLE');
     return portablePlatformPreviewReadConfigOf(
-      db.registryDb,
+      db.strongRegistryDb,
       this.platformConfigOf(),
       cfg.env.PREVIEW_SIGNING_KEY?.trim() || '',
     );
@@ -256,18 +258,18 @@ export class VpsPlatformAuthorities {
 
   readonly projectAuthorizationSource = (): ReturnType<typeof portableProjectAuthorizationSourceOf> => (
     portableProjectAuthorizationSourceOf({
-      database: () => this.opts.db.registryDb,
+      database: () => this.opts.db.strongRegistryDb,
       platform: () => this.platformConfigOf({ freshRegistry: true }),
     })
   );
 
   readonly mediaAvailable = async (projectId: string): Promise<boolean> => {
     const { providers, db } = this.opts;
-    if (!db.registryDb || !db.s3MediaBackend || !providers.platformProvidersRaw) return false;
+    if (!db.strongRegistryDb || !db.s3MediaBackend || !providers.platformProvidersRaw) return false;
     try {
       const template = parseStoreTemplate(providers.platformProvidersRaw);
       return await PortableMediaRuntime.isAvailable(projectId, {
-        database: db.registryDb,
+        database: db.strongRegistryDb,
         backend: db.s3MediaBackend,
         providers: (project) => providersFor(template, project),
       });

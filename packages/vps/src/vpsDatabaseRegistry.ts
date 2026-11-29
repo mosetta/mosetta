@@ -2,7 +2,7 @@ import { S3MediaStorageBackend } from '@mosetta/s3-media';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import type { TDatabaseGrant } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
-import { HranaDatabaseRpc, HranaNamespacePool, HranaSqlDatabase } from '@mosetta/sqlite-http';
+import { HranaDatabaseRpc, HranaNamespacePool, HranaShardRouter, HranaSqlDatabase } from '@mosetta/sqlite-http';
 import { SqlRegistry } from '@mosetta/tenancy';
 import type { IManagedMediaProfile, ISqlDatabase } from '@mosetta/tenancy';
 import { optStr } from './vpsEnvConfig';
@@ -18,23 +18,28 @@ export interface IVpsDatabaseRegistryOptions {
 
 interface ISqldConfig {
   readonly url?: string;
+  readonly primaryUrl?: string;
   readonly namespaceUrl?: string;
   readonly namespaceMode: 'header' | 'subdomain' | 'path';
   readonly token?: string;
   readonly adminUrl?: string;
   readonly adminToken?: string;
+  readonly shardRouter: HranaShardRouter | null;
 }
 
 function resolveSqldConfig(env: IVpsEnv): ISqldConfig {
   const url = optStr(env.SQLD_URL);
+  const primaryUrl = optStr(env.SQLD_PRIMARY_URL);
   const namespaceUrl = optStr(env.SQLD_NAMESPACE_URL);
   return {
     url,
+    primaryUrl,
     namespaceUrl: namespaceUrl ?? url,
     namespaceMode: env.SQLD_NAMESPACE_MODE ?? (namespaceUrl ? 'path' : 'header'),
     token: optStr(env.SQLD_AUTH_TOKEN),
     adminUrl: optStr(env.SQLD_ADMIN_URL),
     adminToken: optStr(env.SQLD_ADMIN_AUTH_TOKEN),
+    shardRouter: HranaShardRouter.parse(env.SQLD_SHARDS),
   };
 }
 
@@ -43,10 +48,11 @@ function createNamespacePool(
   namespacePrefix: string,
   baseFetch: typeof fetch,
 ): IVpsNamespaceDatabasePool | null {
-  if (!sqld.url && !sqld.namespaceUrl) return null;
+  if (!sqld.url && !sqld.namespaceUrl && !sqld.shardRouter) return null;
   return new HranaNamespacePool({
     baseUrl: sqld.url,
     namespaceBaseUrl: sqld.namespaceUrl,
+    shardRouter: sqld.shardRouter ?? undefined,
     authToken: sqld.token,
     namespaceMode: sqld.namespaceMode,
     namespacePrefix,
@@ -95,7 +101,11 @@ export function vpsDatabaseGrant(projectId: string, ctx?: IHostContext): TDataba
  * and cached `cabinet` project ID discovery.
  */
 export class VpsDatabaseRegistry {
+  /** Local (or replica) registry SQL handle used for low-latency public site routing. */
   readonly registryDb: ISqlDatabase | null;
+
+  /** Strongly-consistent primary registry SQL handle used for auth, revocations, and control-plane mutations. */
+  readonly strongRegistryDb: ISqlDatabase | null;
 
   readonly registryRpc: IDatabaseRpc | null;
 
@@ -116,8 +126,13 @@ export class VpsDatabaseRegistry {
     const sqld = resolveSqldConfig(config.env);
     this.registryDb = runtime.registryDb
       ?? (sqld.url ? new HranaSqlDatabase({ url: sqld.url, authToken: sqld.token, fetchImpl: baseFetch }) : null);
+    this.strongRegistryDb = runtime.registryDb
+      ?? (sqld.primaryUrl && sqld.primaryUrl !== sqld.url
+        ? new HranaSqlDatabase({ url: sqld.primaryUrl, authToken: sqld.token, fetchImpl: baseFetch })
+        : this.registryDb);
+    const rpcUrl = sqld.primaryUrl ?? sqld.url;
     this.registryRpc = runtime.registryRpc
-      ?? (sqld.url ? new HranaDatabaseRpc({ url: sqld.url, authToken: sqld.token, fetchImpl: baseFetch }) : null);
+      ?? (rpcUrl ? new HranaDatabaseRpc({ url: rpcUrl, authToken: sqld.token, fetchImpl: baseFetch }) : null);
     this.appDbPool = runtime.appDbPool ?? createNamespacePool(sqld, 'app-', baseFetch);
     this.internalDbPool = runtime.internalDbPool ?? createNamespacePool(sqld, 'internal-', baseFetch);
     this.s3MediaBackend = createMediaBackend(options);

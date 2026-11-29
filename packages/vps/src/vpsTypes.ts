@@ -1,3 +1,4 @@
+import type { INatsWebSocketLike } from '@mosetta/cluster-nats';
 import type { IRateLimiter } from '@mosetta/host-platform/host';
 import type { IRootProjectTemplateData } from '@mosetta/host-platform/wiring';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
@@ -13,11 +14,17 @@ export interface IVpsEnv {
   readonly PLATFORM_DOMAIN?: string;
   readonly PROJECTS_DOMAIN?: string;
   readonly SQLD_URL?: string;
+  /** Optional primary sqld Hrana URL for strongly-consistent auth/control-plane queries on replica workers. */
+  readonly SQLD_PRIMARY_URL?: string;
   readonly SQLD_NAMESPACE_URL?: string;
   readonly SQLD_AUTH_TOKEN?: string;
   readonly SQLD_ADMIN_URL?: string;
   readonly SQLD_ADMIN_AUTH_TOKEN?: string;
   readonly SQLD_NAMESPACE_MODE?: 'header' | 'subdomain' | 'path';
+  readonly SQLD_SHARDS?: string;
+  readonly NATS_URL?: string;
+  readonly NATS_AUTH_TOKEN?: string;
+  readonly VPS_NODE_ID?: string;
   readonly S3_INTERNAL_ENDPOINT?: string;
   readonly S3_PUBLIC_ENDPOINT?: string;
   readonly S3_ACCESS_KEY_ID?: string;
@@ -97,6 +104,7 @@ export interface IVpsRuntime {
   readonly appDbPool?: IVpsNamespaceDatabasePool;
   readonly internalDbPool?: IVpsNamespaceDatabasePool;
   readonly rateLimiter?: IRateLimiter;
+  readonly natsWebSocketFactory?: (url: string) => INatsWebSocketLike;
   readonly fetchImpl?: typeof fetch;
   readonly waitUntil?: (work: Promise<unknown>) => void;
   readonly now?: () => number;

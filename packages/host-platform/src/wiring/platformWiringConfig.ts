@@ -104,6 +104,8 @@ export interface IPlatformPorts {
   /** Optional cache key object (e.g. DB binding) for short-TTL public project record caching. */
   readonly cacheBinding?: object | null;
   readonly cacheScopeKey?: string;
+  /** Optional cross-node callback invoked whenever a public project cache entry is invalidated. */
+  readonly onPublicProjectInvalidated?: (subdomain: string) => void;
   /** Public URL scheme for derived origins (default: `'https'`). */
   readonly scheme?: 'http' | 'https';
   readonly telemetryFlushIntervalMs?: number;
@@ -258,7 +260,12 @@ export function portablePlatformConfigOf(
     platformDomain,
     cabinetOrigin: cabinetOriginOf(env, platformDomain, scheme),
     registry,
-    invalidatePublicProject: cacheBinding ? (subdomain) => invalidatePublicProjectRecord(cacheBinding, subdomain, ports.cacheScopeKey) : undefined,
+    invalidatePublicProject: cacheBinding || ports.onPublicProjectInvalidated
+      ? (subdomain) => {
+        invalidatePublicProjectRecord(cacheBinding, subdomain, ports.cacheScopeKey);
+        ports.onPublicProjectInvalidated?.(subdomain);
+      }
+      : undefined,
     githubInstallations: new SqlGithubInstallations(ports.registryDb!),
     secrets: ports.secrets ?? null,
     storeTemplate: parseStoreTemplate(env.PLATFORM_PROVIDERS),

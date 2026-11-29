@@ -901,7 +901,12 @@ describe('createVpsMainHandler host routing', () => {
     const prodHandler = createVpsMainHandler({ ...baseEnv, DEV_IDP_ENABLED: '0' });
     const healthRes = await prodHandler(new Request(`https://mosetta.localhost${VPS_HEALTH_PATH}`));
     expect(healthRes.status).toBe(200);
-    expect(await healthRes.json()).toEqual({ ok: true, mode: 'vps', devIdp: false });
+    expect(await healthRes.json()).toMatchObject({
+      ok: true,
+      mode: 'vps',
+      devIdp: false,
+      cluster: { natsConfigured: false, natsConnected: false },
+    });
 
     // Dev IdP must be 404 when DEV_IDP_ENABLED !== '1'.
     const idpBlocked = await prodHandler(new Request('https://idp.mosetta.localhost/.well-known/openid-configuration'));
@@ -920,7 +925,12 @@ describe('createVpsMainHandler host routing', () => {
     // When DEV_IDP_ENABLED === '1', idp.<PLATFORM_DOMAIN> serves OIDC discovery.
     const localHandler = createVpsMainHandler({ ...baseEnv, DEV_IDP_ENABLED: '1' });
     const localHealth = await localHandler(new Request(`https://mosetta.localhost${VPS_HEALTH_PATH}`));
-    expect(await localHealth.json()).toEqual({ ok: true, mode: 'vps', devIdp: true });
+    expect(await localHealth.json()).toMatchObject({
+      ok: true,
+      mode: 'vps',
+      devIdp: true,
+      cluster: { natsConfigured: false, natsConnected: false },
+    });
     const idpDiscovery = await localHandler(new Request('https://idp.mosetta.localhost/.well-known/openid-configuration'));
     expect(idpDiscovery.status).toBe(200);
     expect((await idpDiscovery.json()).issuer).toBe('https://idp.mosetta.localhost');
