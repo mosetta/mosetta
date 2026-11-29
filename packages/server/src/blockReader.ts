@@ -13,6 +13,7 @@ import { MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
 import type { ISiteManifest } from '@mosetta/content/manifest';
 import { expandUnits, manifestPrefabLoader, projectNamespaceOf } from '@mosetta/content/units';
 import type { IBlueprintNodeDoc, IUnitRef, IUnitSource } from '@mosetta/content/units';
+import { LruCache } from './internal/lruCache';
 import { parsePreviewToken, previewDocPath } from './previewToken';
 import type { TOverrides } from './previewOverride';
 
@@ -20,6 +21,14 @@ export { BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER };
 
 /** a read of the content store: what lies under the key */
 export type TContentGet = (key: string) => Promise<Response>;
+
+/** Context for resolving a calling block from content storage. */
+export interface IBlockReadOptions {
+  readonly store: string;
+  readonly draftAccess: boolean;
+  readonly generation: string | null;
+  readonly overrides?: TOverrides;
+}
 
 const SERVER_MODULE_RE = /^_ns_(.+?)_t_server_n_([A-Za-z0-9]+)_v_([A-Za-z0-9_]+)$/;
 const COMPONENT_RE = /^_ns_(.+?)_t_component_n_([A-Za-z0-9]+)_v_([A-Za-z0-9_]+)$/;
@@ -30,7 +39,7 @@ const DOCS_KEPT = 32;
 /** parsed manifests kept, by the content's generation — a publish is a new generation */
 const MANIFESTS_KEPT = 128;
 
-const json = async (res: Promise<Response>): Promise<unknown> => {
+async function readJson(res: Promise<Response>): Promise<unknown> {
   const answer = await res;
   if (!answer.ok) {
     await answer.body?.cancel();
@@ -39,11 +48,14 @@ const json = async (res: Promise<Response>): Promise<unknown> => {
   try {
     return await answer.json();
   } catch {
+    // fallback: unreadable or malformed JSON is treated as no document
     return null;
   }
-};
+}
 
-const isNode = (value: unknown): value is IBlueprintNodeDoc => typeof value === 'object' && value !== null && typeof (value as { reference?: unknown }).reference === 'string';
+function isNode(value: unknown): value is IBlueprintNodeDoc {
+  return typeof value === 'object' && value !== null && typeof (value as { reference?: unknown }).reference === 'string';
+}
 
 function findNode(node: IBlueprintNodeDoc, id: string): IBlueprintNodeDoc | null {
   if (node.id === id) return node;
@@ -52,13 +64,6 @@ function findNode(node: IBlueprintNodeDoc, id: string): IBlueprintNodeDoc | null
     if (found) return found;
   }
   return null;
-}
-
-/** kept under the key, the oldest dropped past `max` */
-function keep<TValue>(map: Map<string, TValue>, key: string, value: TValue, max: number): void {
-  map.delete(key);
-  map.set(key, value);
-  if (map.size > max) map.delete(map.keys().next().value!);
 }
 
 /**
@@ -75,9 +80,9 @@ export function blockFitsModule(reference: string, fullId: string, overrides?: T
 
 /** the calling block's reader; one per runner, keeping the manifests and blobs it read */
 export class BlockReader {
-  private readonly docs = new Map<string, IBlueprintNodeDoc>();
+  private readonly docs = new LruCache<string, IBlueprintNodeDoc>(DOCS_KEPT);
 
-  private readonly manifests = new Map<string, ISiteManifest>();
+  private readonly manifests = new LruCache<string, ISiteManifest>(MANIFESTS_KEPT);
 
   /**
    * The block an action at `fullId` is called from, by the call's origin (`page=…&node=…`,
@@ -85,68 +90,71 @@ export class BlockReader {
    * serves several projects); `generation` — the content's, when the runner knows it (what a
    * site's manifest is kept by).
    */
-  async read(origin: string, fullId: string, get: TContentGet, { store, draftAccess, generation, overrides }: { store: string; draftAccess: boolean; generation: string | null; overrides?: TOverrides }): Promise<IBlock | null> {
+  async read(...args: [origin: string, fullId: string, get: TContentGet, options: IBlockReadOptions]): Promise<IBlock | null> {
+    const [origin, fullId, get, options] = args;
     const module = SERVER_MODULE_RE.exec(fullId);
     const asked = new URLSearchParams(origin);
     const node = asked.get('node');
     if (!module || !node || node.length > NODE_ID_MAX) return null;
-    let page: string;
-    let doc: IBlueprintNodeDoc | null;
-    let draft = false;
     let loadedManifest: ISiteManifest | null | undefined;
     const ensureManifest = async (): Promise<ISiteManifest | null> => {
-      if (loadedManifest !== undefined) return loadedManifest;
-      loadedManifest = await this.manifestOf(store, get, generation);
+      if (loadedManifest === undefined) {
+        loadedManifest = await this.manifestOf(options.store, get, options.generation);
+      }
       return loadedManifest;
     };
+    const resolved = await this.resolveDocument(asked, { get, options, ensureManifest });
+    if (!resolved) return null;
+    // a node inside a prefab is named `<prefab node>/<inner>`: found where the page is expanded
+    const tree = node.includes('/') ? (await expandUnits(resolved.doc, this.ownPrefabs(await ensureManifest(), get))).doc : resolved.doc;
+    const found = findNode(tree, node);
+    if (!found || !blockFitsModule(found.reference, fullId, options.overrides)) return null;
+    const settings = found.settings && typeof found.settings === 'object' && !Array.isArray(found.settings) ? found.settings : {};
+    return { page: resolved.page, node, reference: found.reference, settings, draft: resolved.draft };
+  }
+
+  private async resolveDocument(
+    asked: URLSearchParams,
+    ctx: { readonly get: TContentGet; readonly options: IBlockReadOptions; readonly ensureManifest: () => Promise<ISiteManifest | null> },
+  ): Promise<{ readonly page: string; readonly doc: IBlueprintNodeDoc; readonly draft: boolean } | null> {
     const preview = asked.get('preview');
     if (preview !== null) {
       const target = parsePreviewToken(preview);
       if (!target || target.kind !== 'pages') return null;
-      page = target.page;
-      if (draftAccess) {
-        const read = await json(get(previewDocPath(target)));
-        doc = isNode(read) ? read : null;
-        draft = target.rev === undefined;
-      } else {
-        doc = await this.live(store, page, get, await ensureManifest());
+      if (ctx.options.draftAccess) {
+        const read = await readJson(ctx.get(previewDocPath(target)));
+        return isNode(read) ? { page: target.page, doc: read, draft: target.rev === undefined } : null;
       }
-    } else {
-      const named = asked.get('page');
-      if (!named || !PAGE_NAME_RE.test(named)) return null;
-      page = named;
-      doc = await this.live(store, page, get, await ensureManifest());
+      const doc = await this.live({ store: ctx.options.store, page: target.page, get: ctx.get, manifest: await ctx.ensureManifest() });
+      return doc ? { page: target.page, doc, draft: false } : null;
     }
-    if (!doc) return null;
-    // a node inside a prefab is named `<prefab node>/<inner>`: found where the page is expanded
-    const tree = node.includes('/') ? (await expandUnits(doc, this.ownPrefabs(await ensureManifest(), get))).doc : doc;
-    const found = findNode(tree, node);
-    if (!found || !blockFitsModule(found.reference, fullId, overrides)) return null;
-    const settings = found.settings && typeof found.settings === 'object' && !Array.isArray(found.settings) ? found.settings : {};
-    return { page, node, reference: found.reference, settings, draft };
+    const named = asked.get('page');
+    if (!named || !PAGE_NAME_RE.test(named)) return null;
+    const doc = await this.live({ store: ctx.options.store, page: named, get: ctx.get, manifest: await ctx.ensureManifest() });
+    return doc ? { page: named, doc, draft: false } : null;
   }
 
   private async manifestOf(store: string, get: TContentGet, generation: string | null): Promise<ISiteManifest | null> {
     const pointer = generation ? `${generation}|${store}` : null;
     if (pointer) {
-      const cached = this.manifests.get(pointer);
+      const cached = this.manifests.peek(pointer);
       if (cached) return cached;
     }
-    const parsed = parseSiteManifest(await json(get(MANIFEST_PATH)));
-    if (parsed && pointer) keep(this.manifests, pointer, parsed, MANIFESTS_KEPT);
+    const parsed = parseSiteManifest(await readJson(get(MANIFEST_PATH)));
+    if (parsed && pointer) this.manifests.set(pointer, parsed);
     return parsed;
   }
 
   /** a page's live document via its manifest blob key — immutable blobs are kept */
-  private async live(store: string, page: string, get: TContentGet, manifest: ISiteManifest | null): Promise<IBlueprintNodeDoc | null> {
-    const route = manifest?.routes.find((r) => r.name === page);
+  private async live(input: { readonly store: string; readonly page: string; readonly get: TContentGet; readonly manifest: ISiteManifest | null }): Promise<IBlueprintNodeDoc | null> {
+    const route = input.manifest?.routes.find((r) => r.name === input.page);
     if (!route) return null;
-    const key = `${store}|${route.blob}`;
-    const kept = this.docs.get(key);
+    const key = `${input.store}|${route.blob}`;
+    const kept = this.docs.peek(key);
     if (kept) return kept;
-    const read = await json(get(route.blob));
+    const read = await readJson(input.get(route.blob));
     if (!isNode(read)) return null;
-    keep(this.docs, key, read, DOCS_KEPT);
+    this.docs.set(key, read);
     return read;
   }
 

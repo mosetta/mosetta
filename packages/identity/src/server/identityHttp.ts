@@ -41,6 +41,7 @@ export class IdentityHttpHandler {
       const query = await IdentityHttpHandler.query(request);
       return IdentityHttpHandler.json(await this.service.current(token, query.projectId, { fresh: query.fresh }));
     } catch (error) {
+      // safe: HTTP boundary converts internal/unknown failures into safe IdentityError JSON responses
       const failure = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
       return IdentityHttpHandler.json({ error: { code: failure.code, message: failure.message } }, failure.status);
     }

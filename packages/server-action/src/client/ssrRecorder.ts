@@ -33,7 +33,8 @@ export function seedManagerFromDocument(manager: ServerDataManager): void {
   try {
     parsed = JSON.parse(script.textContent) as Record<string, TActionCacheEntry>;
   } catch {
-    return; // a mangled cache is a missing cache — queries just fetch
+    // fallback: a mangled cache is treated as a missing cache — queries just fetch
+    return;
   }
   for (const [key, entry] of Object.entries(parsed)) {
     manager.seedQuery(key, entry.error
@@ -71,8 +72,7 @@ export class SsrActionRecorder {
       this.channel.addToHead(ACTION_CACHE_HEAD_KEY, 'script',
         { type: 'application/json', id: ACTION_CACHE_ELEMENT_ID }, json);
     } catch {
-      // unserializable output (custom serializer territory) — drop it from the cache; the page
-      // still renders, the client just refetches this one
+      // fallback: unserializable output is dropped from the SSR cache so the client refetches it
       delete this.results[key];
     }
     this.channel.completeAction();

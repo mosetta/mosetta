@@ -1,0 +1,178 @@
+import { SingleDiToken } from '@mosetta/di';
+
+// ---- canonical naming ----
+// MUST agree with cli/runtime/naming.js (the build-side single source of truth for artifact ids).
+export const normalizeVersion = (v: string): string => String(v).trim().replace(/[^a-zA-Z0-9]/g, '_');
+
+/** canonical full-id of a SERVER module: _ns_<ns>_t_server_n_<name>_v_<normalized-version> */
+export function fullServerTileId({ namespace, name, version }: {
+  readonly namespace: string;
+  readonly name: string;
+  readonly version: string;
+}): string {
+  return `_ns_${namespace}_t_server_n_${name}_v_${normalizeVersion(version)}`;
+}
+
+// ---- request / result shapes ----
+export interface IServerActionRequest {
+  /** canonical full-id of the target server module (direct file addressing) */
+  readonly fullId: string;
+  readonly actionName: string;
+  readonly input: unknown;
+  /** where the call comes from — the page and the node (blockOrigin) — absent outside a page */
+  readonly origin?: string | null;
+}
+
+// The error shape ON THE WIRE — exactly what the isolate glue returns ({ error: { code, ... } });
+// transport-level failures are mapped into the same shape by the client executor.
+export interface IServerActionError {
+  readonly code: string;
+  /** The original private callback refusal after an action stream has already begun. */
+  readonly status?: number;
+  readonly message?: string;
+  readonly issues?: unknown[];
+}
+
+export interface IServerActionResult<TOutput = unknown> {
+  readonly requestHash: string;
+  readonly output?: TOutput;
+  readonly error?: IServerActionError;
+}
+
+export interface IContent<T> {
+  readonly contentType: string;
+  readonly serializerName: string;
+  readonly content: T;
+}
+
+// ---- when the action fires ----
+export enum EServerActionStart {
+  START_FROM_SERVER = 'START_FROM_SERVER',
+  START_FROM_CLIENT = 'START_FROM_CLIENT',
+  START_MANUAL = 'START_MANUAL',
+}
+
+// ---- serializers (Web-API; no node:stream / IncomingMessage) ----
+export abstract class ClientSerializer {
+  protected constructor(readonly serializerName: string) {}
+
+  abstract serializeIntoRequestBody(objectContent: object): Promise<IContent<BodyInit>>;
+
+  abstract parseFromString(content: IContent<string>): Promise<object>;
+
+  abstract parseFromResponse(response: Response): Promise<object>;
+}
+
+export abstract class ServerSerializer {
+  protected constructor(readonly serializerName: string) {}
+
+  abstract parse(request: Request): Promise<object>;
+
+  abstract serializeIntoString(body: object): Promise<IContent<string>>;
+}
+
+export class JsonClientSerializer extends ClientSerializer {
+  constructor() {
+    super('json');
+  }
+
+  serializeIntoRequestBody(objectContent: object): Promise<IContent<BodyInit>> {
+    return Promise.resolve({
+      content: JSON.stringify(objectContent),
+      contentType: 'application/json',
+      serializerName: this.serializerName,
+    });
+  }
+
+  parseFromString(content: IContent<string>): Promise<object> {
+    return Promise.resolve(JSON.parse(content.content) as object);
+  }
+
+  async parseFromResponse(response: Response): Promise<object> {
+    return (await response.json()) as object;
+  }
+}
+
+export class JsonServerSerializer extends ServerSerializer {
+  constructor() {
+    super('json');
+  }
+
+  async parse(request: Request): Promise<object> {
+    return (await request.json()) as object;
+  }
+
+  serializeIntoString(body: object): Promise<IContent<string>> {
+    return Promise.resolve({
+      content: JSON.stringify(body),
+      contentType: 'application/json',
+      serializerName: this.serializerName,
+    });
+  }
+}
+
+// ---- token: the client/server contract carrier ----
+export class ServerActionToken<TIn extends {}, TOut> {
+  readonly inputType!: TIn;
+
+  readonly outputType!: TOut;
+
+  readonly actionName: string;
+
+  /**
+   * Name of the SERVER module implementing this action. Omitted -> the calling component's own name.
+   */
+  readonly serverModuleName?: string;
+
+  /** cache tags this action's QUERY results are labeled with */
+  readonly tags?: readonly string[];
+
+  /** cache tags a successful MUTATION of this action invalidates */
+  readonly invalidates?: readonly string[];
+
+  readonly customSerializer?: ClientSerializer;
+
+  constructor({
+    actionName,
+    serverModuleName,
+    tags,
+    invalidates,
+    customSerializer,
+  }: {
+    readonly actionName: string;
+    readonly serverModuleName?: string;
+    readonly tags?: readonly string[];
+    readonly invalidates?: readonly string[];
+    readonly customSerializer?: ClientSerializer;
+  }) {
+    this.actionName = actionName;
+    this.serverModuleName = serverModuleName;
+    this.tags = tags;
+    this.invalidates = invalidates;
+    this.customSerializer = customSerializer;
+  }
+}
+
+// ---- client-side transport abstraction + DI tokens ----
+export interface IExecuteServerActionOptions {
+  readonly request: IServerActionRequest;
+  readonly requestHash: string;
+  readonly customSerializer?: ClientSerializer;
+  /** cancellation (queries only — a sent mutation must land: the server write already happened) */
+  readonly signal?: AbortSignal;
+}
+
+export abstract class ServerActionExecutor {
+  abstract executeServerAction<TOutput>(
+    options: IExecuteServerActionOptions,
+  ): Promise<IServerActionResult<TOutput>>;
+}
+
+export const CLIENT_SERIALIZER_TOKEN = new SingleDiToken<ClientSerializer>('CLIENT_SERIALIZER_TOKEN');
+
+export const SERVER_ACTION_EXECUTOR_TOKEN = new SingleDiToken<ServerActionExecutor>('SERVER_ACTION_EXECUTOR_TOKEN');
+
+// ---- route: /api/server-action/<server-module-full-id>/<actionName> ----
+export function serverActionRoute(fullId: string, actionName: string): string {
+  return `/${['api', 'server-action', fullId, actionName].join('/')}`;
+}

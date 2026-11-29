@@ -203,6 +203,28 @@ const queryString = (entries: Iterable<[string, string]>): string => {
   return s ? `?${s}` : '';
 };
 
+function mergeCurrentQuery(
+  search: Readonly<Record<string, string>>,
+  patch?: Readonly<Record<string, string | null>>,
+): string {
+  const merged = new Map(Object.entries(search));
+  for (const [key, value] of Object.entries(patch ?? {})) {
+    if (value === null) merged.delete(key);
+    else merged.set(key, value);
+  }
+  return queryString(merged);
+}
+
+function resolveTargetQuery(partsSearch: string, query?: Readonly<Record<string, string | null>>): string {
+  if (!query) return partsSearch;
+  return queryString(Object.entries(query).filter((e): e is [string, string] => e[1] !== null));
+}
+
+function writeAddressedPath(path: string, context: IHrefContext, lang: string): string {
+  const { addressing } = context;
+  return addressing ? languageScheme(addressing.scheme).write(path, lang, addressing) : path;
+}
+
 /**
  * The address a block links to: `target` is a path of this site as its author wrote it (`/blog`,
  * `blog/x` relative to the page, `?page=2`), or nothing for the current page; the language goes
@@ -211,22 +233,14 @@ const queryString = (entries: Iterable<[string, string]>): string => {
  */
 export function resolveHref(context: IHrefContext, target?: string, options: IHrefOptions = {}): string {
   if (target !== undefined && (EXTERNAL_RE.test(target) || target.startsWith('#'))) return target;
-  const addressing = context.addressing;
-  const lang = options.lang ?? context.lang ?? addressing?.defaultLanguage ?? '';
-  const write = (path: string): string => (addressing ? languageScheme(addressing.scheme).write(path, lang, addressing) : path);
+  const lang = options.lang ?? context.lang ?? context.addressing?.defaultLanguage ?? '';
+  const currentPath = context.path || '/';
   if (target === undefined || target === '') {
-    const merged = new Map(Object.entries(context.search));
-    for (const [key, value] of Object.entries(options.query ?? {})) {
-      if (value === null) merged.delete(key);
-      else merged.set(key, value);
-    }
-    return `${write(context.path || '/')}${queryString(merged)}`;
+    return `${writeAddressedPath(currentPath, context, lang)}${mergeCurrentQuery(context.search, options.query)}`;
   }
-  const parts = partsOf(target, context.path || '/');
-  const own = options.query
-    ? queryString(Object.entries(options.query).filter((e): e is [string, string] => e[1] !== null))
-    : parts.search;
-  return `${write(parts.path)}${own}${parts.hash}`;
+  const parts = partsOf(target, currentPath);
+  const own = resolveTargetQuery(parts.search, options.query);
+  return `${writeAddressedPath(parts.path, context, lang)}${own}${parts.hash}`;
 }
 
 /** whether a path (as its author wrote it) is where the reader is — exactly, or anywhere under it */

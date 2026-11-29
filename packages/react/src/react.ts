@@ -5,6 +5,7 @@
 // construction. The subpaths that remain (`/start`, `/ssr`, `/server-action`) stay out for
 // closure reasons — react-dom and the action client must not ride into every block — and they
 // link THIS artifact externally.
+export * from './errors';
 export * from './utils/definers';
 export * from './hooks/di';
 export * from './utils/ProvidedContext';

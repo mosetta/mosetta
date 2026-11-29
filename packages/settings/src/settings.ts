@@ -137,7 +137,10 @@ export { z };
  */
 
 /** whether two types agree — each assignable to the other (readonly aside) */
-export type Agrees<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+export type TAgrees<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+/** @deprecated Use TAgrees instead. */
+export type { TAgrees as Agrees };
 
 /**
  * The schema of a block's settings, checked against the block's settings type: a schema that says
@@ -145,9 +148,11 @@ export type Agrees<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : 
  *
  *   export const settings = settingsOf<IHeadingSettings>()(z.object({ … }));
  */
-export function settingsOf<TSettings>() {
+export function settingsOf<TSettings>(): <S extends z.ZodType>(
+  schema: S & (TAgrees<z.output<S>, TSettings> extends true ? unknown : { 'the schema disagrees with the settings type': z.output<S> }),
+) => S {
   return <S extends z.ZodType>(
-    schema: S & (Agrees<z.output<S>, TSettings> extends true ? unknown : { 'the schema disagrees with the settings type': z.output<S> }),
+    schema: S & (TAgrees<z.output<S>, TSettings> extends true ? unknown : { 'the schema disagrees with the settings type': z.output<S> }),
   ): S => schema;
 }
 

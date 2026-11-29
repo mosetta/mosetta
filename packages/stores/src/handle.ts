@@ -1,24 +1,26 @@
+import { StoreCapabilityNotGrantedError, StoreListError, StoreOpError } from './errors';
 import { parseListing } from './listing';
 import { opsOf, stubOf } from './model';
 import { encodeKey, presignUrl, signRequest } from './sigv4';
 import type { IStoreCapability } from './capability';
-import type { IListedObject, IStoreConnector, IPutMeta, IS3Credentials, StoreOp } from './model';
+import type { IListedObject, IPutMeta, IS3Connector, IS3Credentials, IStoreConnector, TStoreOp } from './model';
+
+export { StoreOpError } from './errors';
+
+interface ISendRequestOptions {
+  readonly method: string;
+  readonly url: string;
+  readonly body?: string | Uint8Array;
+  readonly extraHeaders?: Record<string, string>;
+}
 
 // A handle is five operations over a concrete connector. The provider is a dumb pipe: mapping
 // statuses to domain errors and policy (revision rules) live with the consumer, ABOVE the
 // transport. If the s3 connector has credentials, every request is SigV4-signed: the same
 // signing code works against the dev imitation and real R2/S3. A CAPABILITY connector has
 // neither address nor keys: every operation is a call on the stub the host granted (capability.ts).
-
-/** an operation the provider does not have was requested — a SELECTION error, not a network one */
-export class StoreOpError extends Error {
-  constructor(provider: IStoreConnector, op: StoreOp) {
-    super(`provider "${provider.name}" (${provider.store}, ${provider.connector.transport}) does not support "${op}"`);
-  }
-}
-
 export class ConnectorHandle {
-  readonly ops: ReadonlySet<StoreOp>;
+  readonly ops: ReadonlySet<TStoreOp>;
 
   private readonly fetchImpl: typeof fetch;
 
@@ -35,7 +37,7 @@ export class ConnectorHandle {
     this.require('get');
     const stub = this.capability();
     if (stub) return stub.get(key);
-    return this.send('GET', this.urlFor(key));
+    return this.send({ method: 'GET', url: this.urlFor(key) });
   }
 
   /** conditional read: a 304 on ETag match is returned as is — revalidation is the consumer's job */
@@ -43,7 +45,7 @@ export class ConnectorHandle {
     this.require('conditionalGet');
     const stub = this.capability();
     if (stub) return stub.conditionalGet(key, etag);
-    return this.send('GET', this.urlFor(key), undefined, etag ? { 'If-None-Match': etag } : {});
+    return this.send({ method: 'GET', url: this.urlFor(key), extraHeaders: etag ? { 'If-None-Match': etag } : {} });
   }
 
   /**
@@ -61,8 +63,8 @@ export class ConnectorHandle {
     do {
       const query = `list-type=2&prefix=${encodeURIComponent(`${folder}${prefix}`)}`
         + (token ? `&continuation-token=${encodeURIComponent(token)}` : '');
-      const res = await this.send('GET', `${endpoint}${bucket}/?${query}`);
-      if (!res.ok) throw new Error(`provider "${this.provider.name}": list ${prefix} failed (${res.status})`);
+      const res = await this.send({ method: 'GET', url: `${endpoint}${bucket}/?${query}` });
+      if (!res.ok) throw new StoreListError(this.provider.name, prefix, res.status);
       const page = parseListing(await res.text());
       // the connector's folder is the handle's business: listings come back store-relative
       out.push(...(folder ? page.contents.map((o) => ({ ...o, key: o.key.slice(folder.length) })) : page.contents));
@@ -82,19 +84,19 @@ export class ConnectorHandle {
     this.require('put');
     const stub = this.capability();
     if (stub) return stub.put(key, body, meta);
-    const headers: Record<string, string> = {};
-    if (meta.contentType) headers['content-type'] = meta.contentType;
-    if (meta.cacheControl) headers['cache-control'] = meta.cacheControl;
-    if (meta.ifMatch) headers['if-match'] = meta.ifMatch;
-    if (meta.ifNoneMatch) headers['if-none-match'] = meta.ifNoneMatch;
-    return this.send('PUT', this.urlFor(key), body, headers);
+    const extraHeaders: Record<string, string> = {};
+    if (meta.contentType) extraHeaders['content-type'] = meta.contentType;
+    if (meta.cacheControl) extraHeaders['cache-control'] = meta.cacheControl;
+    if (meta.ifMatch) extraHeaders['if-match'] = meta.ifMatch;
+    if (meta.ifNoneMatch) extraHeaders['if-none-match'] = meta.ifNoneMatch;
+    return this.send({ method: 'PUT', url: this.urlFor(key), body, extraHeaders });
   }
 
   delete(key: string): Promise<Response> {
     this.require('delete');
     const stub = this.capability();
     if (stub) return stub.delete(key);
-    return this.send('DELETE', this.urlFor(key));
+    return this.send({ method: 'DELETE', url: this.urlFor(key) });
   }
 
   /**
@@ -122,12 +124,8 @@ export class ConnectorHandle {
     return presignUrl({ method: 'PUT', url: this.urlFor(key), credentials, headers, expiresSeconds });
   }
 
-  private async send(
-    method: string,
-    url: string,
-    body?: string | Uint8Array,
-    extraHeaders: Record<string, string> = {},
-  ): Promise<Response> {
+  private async send(options: ISendRequestOptions): Promise<Response> {
+    const { method, url, body, extraHeaders = {} } = options;
     const credentials = this.credentials();
     const signed = credentials ? await signRequest({ method, url, credentials, body }) : {};
     // bytes travel as a detached ArrayBuffer — a Uint8Array view is not a BodyInit under strict lib typings
@@ -140,7 +138,7 @@ export class ConnectorHandle {
     const { connector } = this.provider;
     if (connector.transport !== 'capability') return null;
     const stub = stubOf(connector) as IStoreCapability | undefined;
-    if (!stub) throw new Error(`provider "${this.provider.name}": capability "${connector.binding}" was not granted`);
+    if (!stub) throw new StoreCapabilityNotGrantedError(this.provider.name, connector.binding);
     return stub;
   }
 
@@ -149,13 +147,13 @@ export class ConnectorHandle {
     return connector.transport === 's3' ? connector.credentials ?? null : null;
   }
 
-  private s3() {
+  private s3(): IS3Connector {
     const { connector } = this.provider;
     if (connector.transport !== 's3') throw new StoreOpError(this.provider, 'list');
     return connector;
   }
 
-  private require(op: StoreOp): void {
+  private require(op: TStoreOp): void {
     if (!this.ops.has(op)) throw new StoreOpError(this.provider, op);
   }
 }

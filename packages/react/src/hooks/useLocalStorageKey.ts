@@ -10,19 +10,25 @@ import { useForceRerender } from './useForceRerender';
  * of a preference. Where there is no window at all — a server render — the initial value stands
  * and nothing is written; the first client render agrees with it, so hydration is unaffected.
  */
+export interface ILocalStorageState<T> {
+  readonly value: T;
+  readonly setValue: (value: T) => void;
+}
+
 function storage(): Storage | null {
   try {
     return typeof window === 'undefined' ? null : window.localStorage;
   } catch {
-    return null; // a document that denies storage (sandboxed iframe, blocked cookies)
+    // fallback: a document that denies storage (sandboxed iframe, blocked cookies) falls back to initialValue
+    return null;
   }
 }
 
-export function useLocalStorageKey<T>(key: string, initialValue: T) {
+export function useLocalStorageKey<T>(key: string, initialValue: T): ILocalStorageState<T> {
   const [firstRender, setFirstRender] = useState(true);
   const { rerender } = useForceRerender(key);
 
-  function setValueToStorage(value: T) {
+  function setValueToStorage(value: T): string {
     const serialized = JSON.stringify(value);
 
     storage()?.setItem(key, serialized);
@@ -49,7 +55,7 @@ export function useLocalStorageKey<T>(key: string, initialValue: T) {
     value: firstRender
       ? initialValue
       : getValueFromStorage(),
-    setValue: (value: T) => {
+    setValue: (value: T): void => {
       setValueToStorage(value);
       rerender(key);
     },

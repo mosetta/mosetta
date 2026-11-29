@@ -9,6 +9,7 @@ import { StoreConnectors, parseStoreConnectors } from '@mosetta/stores';
 import type { IStoreConnector, ConnectorHandle, StoreOp } from '@mosetta/stores';
 import { metaPath } from './paths';
 import type { ContentKind } from './model';
+import { ContentBaseError } from './errors';
 import { requireResourceTarget, RESOURCE_TARGET_HEADER } from './managed';
 import type { IManagedContentRead, IManagedContentObject } from './managed';
 
@@ -31,12 +32,20 @@ export const CONTENT_TRANSPORT_TOKEN = new SingleDiToken<IContentTransport>('CON
 
 // Thrown on non-ok transport responses; `status` lets the repository map the provider's state-machine
 // enforcement (409 = immutable revision) to a domain error.
-export class ContentTransportError extends Error {
+export class ContentTransportError extends ContentBaseError {
+  override readonly status: number;
+
   constructor(
-    readonly status: number,
+    status: number,
     message: string,
   ) {
-    super(message);
+    super({
+      appErrorType: 'CONTENT_TRANSPORT_ERROR',
+      message,
+      status,
+      exposure: 'internal',
+    });
+    this.status = status;
   }
 }
 

@@ -1,4 +1,4 @@
-export { IdentityError } from './errors/identityError';
+export { IdentityError, IdentityInvitationError } from './errors/identityError';
 export type { TIdentityErrorCode } from './errors/identityError';
 export { AccessKeyRepository } from './keys/accessKeys';
 export { AccessPassPolicy, ACCESS_PASS_TYPE, PROGRAM_KEY_TTL_PRESETS, STATIC_PROGRAM_MAX_TTL_SECONDS } from './access/policy';

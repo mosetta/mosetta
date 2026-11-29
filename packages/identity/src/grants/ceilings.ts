@@ -36,7 +36,15 @@ export class GrantCeilings {
     return out;
   }
 
-  static current(ceiling: readonly IProjectAllowance[], projectId: string, scopeIds: readonly string[], operations: readonly IOperationDefinition[]): IProjectAllowance[] {
+  static current(
+    ...args: [
+      ceiling: readonly IProjectAllowance[],
+      projectId: string,
+      scopeIds: readonly string[],
+      operations: readonly IOperationDefinition[],
+    ]
+  ): IProjectAllowance[] {
+    const [ceiling, projectId, scopeIds, operations] = args;
     const scopes = new Set(scopeIds);
     const known = new Map(operations.map((operation) => [operation.name, operation.target]));
     return ceiling.filter((one) => one.projectId === projectId

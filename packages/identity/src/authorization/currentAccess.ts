@@ -1,5 +1,5 @@
 import { IdentityError } from '../errors/identityError';
-import { normalizeRemoteStamp } from '../clock';
+import { IdentityClock } from '../clock';
 import type { IBoundedStamp } from '../clock';
 import { ProjectAccessRevisions } from './accessRevision';
 import { ProjectCataloguePolicy } from './projectCatalogue';
@@ -16,23 +16,58 @@ import type { ICurrentProjectAccess, ICurrentProjectAccessReader, IProjectAuthor
 export class CurrentProjectAccess implements ICurrentProjectAccessReader {
   private readonly identity: CurrentIdentity;
 
+  private readonly projects: IProjectAuthorizationSource;
+
+  private readonly now: () => number;
+
+  private readonly ttlMs: number;
+
+  private readonly observed?: TIdentityVerifiedUse;
+
   constructor(
-    sessions: IIdentitySessions,
-    grants: IIdentityGrants,
-    private readonly projects: IProjectAuthorizationSource,
-    private readonly now: () => number = Date.now,
-    private readonly ttlMs = 10_000,
-    private readonly observed?: TIdentityVerifiedUse,
+    ...args: [
+      sessions: IIdentitySessions,
+      grants: IIdentityGrants,
+      projects: IProjectAuthorizationSource,
+      now?: () => number,
+      ttlMs?: number,
+      observed?: TIdentityVerifiedUse,
+    ]
   ) {
+    const [sessions, grants, projects, now = Date.now, ttlMs = 10_000, observed] = args;
+    this.projects = projects;
+    this.now = now;
+    this.ttlMs = ttlMs;
+    this.observed = observed;
     this.identity = new CurrentIdentity(sessions, grants, now);
     if (!Number.isSafeInteger(ttlMs) || ttlMs < 0) throw new IdentityError('INVALID_CONFIG');
   }
 
   private sourceMetadata(source: Awaited<ReturnType<IProjectAuthorizationSource['read']>>, projectId: string): IBoundedStamp {
     if (!source || typeof source !== 'object' || source.projectId !== projectId) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    const stamp = normalizeRemoteStamp(source.checkedAtMs, source.expiresAtMs, this.now());
+    const stamp = IdentityClock.normalizeRemoteStamp({ checkedAtMs: source.checkedAtMs, expiresAtMs: source.expiresAtMs, now: this.now() });
     ProjectAccessRevisions.require(source.accessRevision);
     return stamp;
+  }
+
+  private async loadSource(personId: string, projectId: string, fresh: boolean): Promise<{ readonly source: IProjectAuthorizationSnapshot; readonly stamp: IBoundedStamp }> {
+    let source = await this.projects.read(personId, projectId, fresh);
+    let stamp = this.sourceMetadata(source, projectId);
+    if (!fresh && Math.min(stamp.checkedAtMs + this.ttlMs, stamp.expiresAtMs) <= this.now()) {
+      // A shorter authority TTL must also bypass an older operation catalogue once.
+      source = await this.projects.read(personId, projectId, true);
+      stamp = this.sourceMetadata(source, projectId);
+    }
+    // A zero decision TTL means no retained decision, never permission to use expired source data.
+    if (stamp.expiresAtMs <= this.now()) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    return { source, stamp };
+  }
+
+  private verifyWindow(proof: IAccessProof, stamp: IBoundedStamp, bounds: { readonly started: number; readonly expiresAtMs: number }): void {
+    const completed = this.now();
+    if (!Number.isSafeInteger(completed) || completed < bounds.started) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    if (proof.expiresAt * 1000 <= completed) throw new IdentityError('INVALID_PASS');
+    if (stamp.expiresAtMs <= completed || (this.ttlMs > 0 && bounds.expiresAtMs <= completed)) throw new IdentityError('IDENTITY_UNAVAILABLE');
   }
 
   async read(proof: IAccessProof, projectId: string, options: { readonly fresh?: boolean } = {}): Promise<ICurrentProjectAccess> {
@@ -51,16 +86,7 @@ export class CurrentProjectAccess implements ICurrentProjectAccessReader {
     if (proof.expiresAt * 1000 <= started) throw new IdentityError('INVALID_PASS');
     if (!ProjectAllowances.isId(projectId)) throw new IdentityError('INVALID_REQUEST');
     const { session, grants: chain, checkedAtMs: identityCheckedAtMs } = await this.identity.read(proof);
-    const fresh = options.fresh === true || this.ttlMs === 0;
-    let source = await this.projects.read(proof.personId, projectId, fresh);
-    let stamp = this.sourceMetadata(source, projectId);
-    if (!fresh && Math.min(stamp.checkedAtMs + this.ttlMs, stamp.expiresAtMs) <= this.now()) {
-      // A shorter authority TTL must also bypass an older operation catalogue once.
-      source = await this.projects.read(proof.personId, projectId, true);
-      stamp = this.sourceMetadata(source, projectId);
-    }
-    // A zero decision TTL means no retained decision, never permission to use expired source data.
-    if (stamp.expiresAtMs <= this.now()) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    const { source, stamp } = await this.loadSource(proof.personId, projectId, options.fresh === true || this.ttlMs === 0);
     const policy = new AccessPolicy(projectId, source.scopeIds);
     let may = ProjectAllowances.of({ may: source.may }).filter((one) => one.projectId === projectId);
     for (const grant of chain) may = policy.intersect({ may }, GrantCeilings.current(grant.ceiling, projectId, source.scopeIds, source.operations));
@@ -73,10 +99,7 @@ export class CurrentProjectAccess implements ICurrentProjectAccessReader {
       ...(proof.grantId ? { grantId: proof.grantId } : {}), projectId, accessRevision: source.accessRevision, scopeIds: [...source.scopeIds], may, checkedAtMs, expiresAtMs };
     await this.observed?.(proof, identityCheckedAtMs);
     // A sampled SQL write may wait; it cannot make an expired decision usable.
-    const completed = this.now();
-    if (!Number.isSafeInteger(completed) || completed < started) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    if (proof.expiresAt * 1000 <= completed) throw new IdentityError('INVALID_PASS');
-    if (stamp.expiresAtMs <= completed || this.ttlMs > 0 && expiresAtMs <= completed) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    this.verifyWindow(proof, stamp, { started, expiresAtMs });
     return { current, source, sourceExpiresAtMs: stamp.expiresAtMs };
   }
 }

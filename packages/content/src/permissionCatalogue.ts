@@ -56,34 +56,45 @@ export class PermissionCatalogue {
     }
   }
 
+  private static parseDistributionEntry(descriptor: unknown): { readonly brand: string; readonly version: string; readonly permissions: unknown } | null {
+    if (!descriptor || typeof descriptor !== 'object') return null;
+    const raw = descriptor as { id?: unknown; reference?: { type?: unknown; namespace?: unknown; version?: unknown }; permissions?: unknown };
+    if (raw.reference?.type !== 'distribution') return null;
+    const { namespace: brand, version } = raw.reference;
+    const validBrand = typeof brand === 'string' && /^[a-z][a-z0-9-]{0,62}$/.test(brand);
+    const validVersion = typeof version === 'string' && Boolean(version) && version.length <= 128;
+    if (!validBrand || !validVersion || raw.id !== `_ns_${brand}_t_distribution_n_${brand}_v_${encodeVersion(version)}`) {
+      throw new PermissionCatalogueError('distribution', 'invalid identity in permission descriptor');
+    }
+    return { brand, version, permissions: raw.permissions };
+  }
+
+  private static validatePalettePermissions(brand: string, permissions: unknown): IPalettePermissions {
+    if (permissions === undefined) return { brand, permissions: [] };
+    if (!Array.isArray(permissions) || permissions.length > 200) {
+      throw new PermissionCatalogueError(brand, 'requires at most 200 declared operations');
+    }
+    for (const permission of permissions as unknown[]) {
+      if (!permission || typeof permission !== 'object' || Array.isArray(permission)
+        || Object.keys(permission).some((key) => !['name', 'title', 'about', 'target'].includes(key))) {
+        throw new PermissionCatalogueError(brand, 'invalid operation declaration');
+      }
+    }
+    return { brand, permissions: permissions as IPermissionDefinition[] };
+  }
+
   /** The newest released descriptor defines a palette's current operations, including removals. */
   static fromDescriptors(descriptors: readonly unknown[], disabled: readonly string[] = []): PermissionCatalogue {
     const newest = new Map<string, { version: string; permissions: unknown }>();
     for (const descriptor of descriptors) {
-      if (!descriptor || typeof descriptor !== 'object') continue;
-      const raw = descriptor as { id?: unknown; reference?: { type?: unknown; namespace?: unknown; version?: unknown }; permissions?: unknown };
-      if (raw.reference?.type !== 'distribution') continue;
-      const { namespace: brand, version } = raw.reference;
-      if (typeof brand !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(brand)
-        || typeof version !== 'string' || !version || version.length > 128
-        || raw.id !== `_ns_${brand}_t_distribution_n_${brand}_v_${encodeVersion(version)}`) {
-        throw new PermissionCatalogueError('distribution', 'invalid identity in permission descriptor');
+      const parsed = PermissionCatalogue.parseDistributionEntry(descriptor);
+      if (!parsed || disabled.includes(parsed.brand)) continue;
+      const held = newest.get(parsed.brand);
+      if (!held || compareVersions(parsed.version, held.version) > 0) {
+        newest.set(parsed.brand, { version: parsed.version, permissions: parsed.permissions });
       }
-      if (disabled.includes(brand)) continue;
-      const held = newest.get(brand);
-      if (!held || compareVersions(version, held.version) > 0) newest.set(brand, { version, permissions: raw.permissions });
     }
-    return new PermissionCatalogue([...newest].map(([brand, { permissions }]) => {
-      if (permissions === undefined) return { brand, permissions: [] };
-      if (!Array.isArray(permissions) || permissions.length > 200) throw new PermissionCatalogueError(brand, 'requires at most 200 declared operations');
-      for (const permission of permissions as unknown[]) {
-        if (!permission || typeof permission !== 'object' || Array.isArray(permission)
-          || Object.keys(permission).some((key) => !['name', 'title', 'about', 'target'].includes(key))) {
-          throw new PermissionCatalogueError(brand, 'invalid operation declaration');
-        }
-      }
-      return { brand, permissions: permissions as IPermissionDefinition[] };
-    }));
+    return new PermissionCatalogue([...newest].map(([brand, { permissions }]) => PermissionCatalogue.validatePalettePermissions(brand, permissions)));
   }
 
   private add(permission: IPermissionDefinition): void {

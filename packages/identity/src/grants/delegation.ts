@@ -1,11 +1,12 @@
 import { AccessPassIssuer, AccessPassVerifier } from '../access/accessPass';
-import { AccessPassPolicy, identityNow } from '../access/policy';
+import { AccessPassPolicy } from '../access/policy';
 import { AccessKeyRepository } from '../keys/accessKeys';
 import { CurrentIdentity } from '../authorization/currentIdentity';
 import { AccessPolicy, ProjectAllowances } from '../authorization/policy';
 import { GrantCeilings } from './ceilings';
 import { IdentityError } from '../errors/identityError';
 import { IdentitySecrets } from '../secrets/identitySecrets';
+import { IdentityValidation } from '../validation';
 import type { TIdentityClock } from '../access/model';
 import type { ICurrentProjectAccessReader, IProjectAuthorizationSource } from '../authorization/currentModel';
 import type { IProjectAllowance } from '../authorization/policy';
@@ -35,39 +36,79 @@ export interface IIdentityDelegationTransport {
 
 /** Optional private narrowing within an installation; ordinary trusted API calls keep their shared pass. */
 export class IdentityDelegation {
+  private readonly policy: AccessPassPolicy;
+
+  private readonly keys: AccessKeyRepository;
+
+  private readonly verifier: AccessPassVerifier;
+
+  private readonly identity: CurrentIdentity;
+
+  private readonly current: ICurrentProjectAccessReader;
+
+  private readonly projects: IProjectAuthorizationSource;
+
+  private readonly grants: IIdentityGrants;
+
+  private readonly now: TIdentityClock;
+
   constructor(
-    private readonly policy: AccessPassPolicy,
-    private readonly keys: AccessKeyRepository,
-    private readonly verifier: AccessPassVerifier,
-    private readonly identity: CurrentIdentity,
-    private readonly current: ICurrentProjectAccessReader,
-    private readonly projects: IProjectAuthorizationSource,
-    private readonly grants: IIdentityGrants,
-    private readonly now: TIdentityClock = identityNow,
-  ) {}
+    ...args: [
+      policy: AccessPassPolicy,
+      keys: AccessKeyRepository,
+      verifier: AccessPassVerifier,
+      identity: CurrentIdentity,
+      current: ICurrentProjectAccessReader,
+      projects: IProjectAuthorizationSource,
+      grants: IIdentityGrants,
+      now?: TIdentityClock,
+    ]
+  ) {
+    const [policy, keys, verifier, identity, current, projects, grants, now = AccessPassPolicy.now] = args;
+    this.policy = policy;
+    this.keys = keys;
+    this.verifier = verifier;
+    this.identity = identity;
+    this.current = current;
+    this.projects = projects;
+    this.grants = grants;
+    this.now = now;
+  }
+
+  private static isUniqueList<T extends string>(value: unknown, check: (one: unknown) => one is T): value is readonly T[] {
+    return Array.isArray(value) && value.length <= 4096 && value.every(check) && new Set(value).size === value.length;
+  }
+
+  private static isConcretePermission(one: unknown): one is string {
+    return ProjectAllowances.isPermission(one) && one !== '*';
+  }
+
+  private static parseProject(value: unknown, seen: Set<string>): IIdentityDelegationProject {
+    if (!IdentityValidation.isPlainObject(value) || !IdentityValidation.hasOnlyKeys(value, ['projectId', 'scopeIds', 'permissions'])) {
+      throw new IdentityError('INVALID_REQUEST');
+    }
+    if (!ProjectAllowances.isId(value.projectId) || seen.has(value.projectId)) throw new IdentityError('INVALID_REQUEST');
+    if (value.scopeIds !== undefined && !IdentityDelegation.isUniqueList(value.scopeIds, ProjectAllowances.isId)) {
+      throw new IdentityError('INVALID_REQUEST');
+    }
+    if (value.permissions !== undefined && !IdentityDelegation.isUniqueList(value.permissions, IdentityDelegation.isConcretePermission)) {
+      throw new IdentityError('INVALID_REQUEST');
+    }
+    seen.add(value.projectId);
+    return {
+      projectId: value.projectId,
+      ...(value.scopeIds === undefined ? {} : { scopeIds: [...value.scopeIds] }),
+      ...(value.permissions === undefined ? {} : { permissions: [...value.permissions] }),
+    };
+  }
 
   private static selections(input: IIdentityDelegationRequest): readonly IIdentityDelegationProject[] {
-    if (!input || typeof input !== 'object' || Array.isArray(input)
-      || Object.keys(input).some((key) => !['via', 'projects'].includes(key)) || !AccessPassPolicy.text(input.via)
-      || !Array.isArray(input.projects) || !input.projects.length || input.projects.length > 128) throw new IdentityError('INVALID_REQUEST');
-    const seen = new Set<string>();
-    const selected: IIdentityDelegationProject[] = [];
-    for (const value of input.projects as unknown[]) {
-      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new IdentityError('INVALID_REQUEST');
-      const project = value as Record<string, unknown>;
-      if (Object.keys(project).some((key) => !['projectId', 'scopeIds', 'permissions'].includes(key))
-        || !ProjectAllowances.isId(project.projectId) || seen.has(project.projectId)
-        || project.scopeIds !== undefined && (!Array.isArray(project.scopeIds) || project.scopeIds.length > 4096
-          || !project.scopeIds.every(ProjectAllowances.isId) || new Set(project.scopeIds).size !== project.scopeIds.length)
-        || project.permissions !== undefined && (!Array.isArray(project.permissions) || project.permissions.length > 4096
-          || !project.permissions.every((one: unknown) => ProjectAllowances.isPermission(one) && one !== '*')
-          || new Set(project.permissions).size !== project.permissions.length)) throw new IdentityError('INVALID_REQUEST');
-      seen.add(project.projectId);
-      selected.push({ projectId: project.projectId,
-        ...(project.scopeIds === undefined ? {} : { scopeIds: [...project.scopeIds] }),
-        ...(project.permissions === undefined ? {} : { permissions: [...project.permissions as string[]] }) });
+    if (!IdentityValidation.isPlainObject(input) || !IdentityValidation.hasOnlyKeys(input, ['via', 'projects'])
+      || !AccessPassPolicy.text(input.via) || !Array.isArray(input.projects) || !input.projects.length || input.projects.length > 128) {
+      throw new IdentityError('INVALID_REQUEST');
     }
-    return selected;
+    const seen = new Set<string>();
+    return (input.projects as unknown[]).map((value) => IdentityDelegation.parseProject(value, seen));
   }
 
   async issue(token: string, input: IIdentityDelegationRequest): Promise<IIdentityDelegatedAccess> {

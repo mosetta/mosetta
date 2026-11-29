@@ -198,20 +198,6 @@
       }
     },
     {
-      "files": [
-        "packages/server/src/ssr/ssr.ts",
-        "packages/server/src/ssr/miniSystem.ts",
-        "packages/runtime/src/bootstrap.ts"
-      ],
-      "rules": {
-        "typescript/no-unsafe-assignment": "off",
-        "typescript/no-unsafe-call": "off",
-        "typescript/no-unsafe-member-access": "off",
-        "typescript/no-unsafe-return": "off",
-        "typescript/no-redundant-type-constituents": "off"
-      }
-    },
-    {
       "files": ["packages/**/*.{ts,tsx}", "apps/**/*.{ts,tsx}"],
       "rules": {
         "no-restricted-imports": ["error", {
@@ -301,7 +287,17 @@
     },
     {
       "files": [
-        "packages/core/src/errors/**/*.ts",
+        "packages/core/src/**/*.ts",
+        "packages/di/src/**/*.ts",
+        "packages/identity/src/**/*.ts",
+        "packages/settings/src/**/*.ts",
+        "packages/router/src/**/*.ts",
+        "packages/stores/src/**/*.ts",
+        "packages/runtime/src/**/*.ts",
+        "packages/react/src/**/*.{ts,tsx}",
+        "packages/server-action/src/**/*.ts",
+        "packages/content/src/**/*.ts",
+        "packages/server/src/**/*.ts",
         "packages/scaffold/src/**/*.ts",
         "packages/services/src/**/*.ts",
         "packages/mcp/src/**/*.ts",

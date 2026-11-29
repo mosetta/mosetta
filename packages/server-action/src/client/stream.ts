@@ -1,10 +1,9 @@
-// A streaming action called from anywhere with a `fetch` — the browser (the React hook is a thin
-// shell over this), a server, a script: POST the input to the action's address, read its events as
-// they come, answer how the stream ended. Never rejects with what the server said or how the way
-// broke: a refusal before the stream, a failure along it, a cut — all are the answer.
+// A streaming action called from anywhere with a `fetch` — POST the input to the action's address,
+// read its events as they come, answer how the stream ended. Never rejects on server/network failure.
+import { Errors } from '@mosetta/core';
 import {
   BLOCK_ORIGIN_HEADER,
-  readServerActionStream,
+  ServerActionStreamReader,
   serverActionRoute,
   STREAM_CONTENT_TYPE,
 } from '../core/core';
@@ -31,41 +30,58 @@ async function refusalOf(response: Response): Promise<IServerActionError> {
     const said = (JSON.parse(raw) as { error?: IServerActionError }).error;
     if (said && typeof said.code === 'string') return said;
   } catch {
-    // not the actions' JSON: a proxy's page, a crash in plain text — its words are the clue
+    // fallback: non-JSON refusal body is surfaced via status code and raw snippet
   }
   return { code: `SERVER_ACTION_HTTP_${response.status}`, message: raw.trim().slice(0, 300) || response.statusText };
 }
 
-/** calls a streaming action and reads it to its end */
-export async function streamServerAction<TEvent>(options: IStreamServerActionOptions<TEvent>): Promise<IServerActionStreamEnd> {
-  const { request, onEvent, signal } = options;
-  const route = serverActionRoute(request.fullId, request.actionName);
-  const address = options.base ? new URL(route, options.base).toString() : route;
-  const fetchImpl = options.fetchImpl ?? fetch.bind(globalThis);
-  let response: Response;
-  try {
-    response = await fetchImpl(address, {
-      method: 'POST',
-      body: JSON.stringify(request.input ?? {}),
-      headers: {
-        ...options.headers,
-        'content-type': 'application/json',
-        accept: STREAM_CONTENT_TYPE,
-        ...(request.origin ? { [BLOCK_ORIGIN_HEADER]: request.origin } : {}),
-      },
-      signal,
-    });
-  } catch (e) {
-    if (signal?.aborted) return { stopped: true };
-    return { error: { code: 'SERVER_ACTION_NETWORK', message: String((e as Error)?.message ?? e) } };
+function buildStreamHeaders<TEvent>(options: IStreamServerActionOptions<TEvent>): Record<string, string> {
+  return {
+    ...options.headers,
+    'content-type': 'application/json',
+    accept: STREAM_CONTENT_TYPE,
+    ...(options.request.origin ? { [BLOCK_ORIGIN_HEADER]: options.request.origin } : {}),
+  };
+}
+
+/** Calls a streaming action over HTTP and reads its SSE events to completion. */
+export class ServerActionStreamClient {
+  static async stream<TEvent>(options: IStreamServerActionOptions<TEvent>): Promise<IServerActionStreamEnd> {
+    const { request, onEvent, signal } = options;
+    const route = serverActionRoute(request.fullId, request.actionName);
+    const address = options.base ? new URL(route, options.base).toString() : route;
+    const fetchImpl = options.fetchImpl ?? fetch.bind(globalThis);
+    let response: Response;
+    try {
+      response = await fetchImpl(address, {
+        method: 'POST',
+        body: JSON.stringify(request.input ?? {}),
+        headers: buildStreamHeaders(options),
+        signal,
+      });
+    } catch (caught) {
+      if (signal?.aborted) return { stopped: true };
+      return { error: { code: 'SERVER_ACTION_NETWORK', message: Errors.toError(caught).message } };
+    }
+    if (!response.ok) {
+      return signal?.aborted ? { stopped: true } : { error: await refusalOf(response) };
+    }
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!response.body || !contentType.startsWith(STREAM_CONTENT_TYPE)) {
+      await response.body?.cancel().catch(() => undefined);
+      return { error: { code: 'SERVER_ACTION_NOT_A_STREAM', message: 'the action answered with one result, not a stream' } };
+    }
+    return ServerActionStreamReader.read(response.body, onEvent, signal);
   }
-  if (!response.ok) {
-    if (signal?.aborted) return { stopped: true };
-    return { error: await refusalOf(response) };
-  }
-  if (!response.body || !(response.headers.get('content-type') ?? '').startsWith(STREAM_CONTENT_TYPE)) {
-    await response.body?.cancel().catch(() => undefined);
-    return { error: { code: 'SERVER_ACTION_NOT_A_STREAM', message: 'the action answered with one result, not a stream' } };
-  }
-  return readServerActionStream(response.body, onEvent, signal);
+}
+
+/**
+ * Calls a streaming action and reads it to its end.
+ *
+ * @deprecated Use ServerActionStreamClient.stream(...) instead.
+ */
+export async function streamServerAction<TEvent>(
+  options: IStreamServerActionOptions<TEvent>,
+): Promise<IServerActionStreamEnd> {
+  return ServerActionStreamClient.stream(options);
 }

@@ -26,7 +26,10 @@ export class MemoryIdentityAuthorizationRequests implements IIdentityAuthorizati
     return bound?.view?.personId === view.personId && bound.view.sessionId === view.sessionId ? bound : null;
   }
 
-  take(hash: string, personId: string, sessionId: string, now: number): Promise<IIdentityAuthorizationRequest | null> {
+  take(
+    ...args: [hash: string, personId: string, sessionId: string, now: number]
+  ): Promise<IIdentityAuthorizationRequest | null> {
+    const [hash, personId, sessionId, now] = args;
     const row = this.requests.get(hash);
     if (!row || row.expiresAt <= now || row.view?.personId !== personId || row.view.sessionId !== sessionId) return Promise.resolve(null);
     this.requests.delete(hash);

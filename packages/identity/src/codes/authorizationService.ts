@@ -8,6 +8,7 @@ import { AccessPolicy, ProjectAllowances } from '../authorization/policy';
 import type { IProjectAllowance } from '../authorization/policy';
 import { GrantCeilings } from '../grants/ceilings';
 import { IdentityRedirects } from '../oauth/redirectUris';
+import { IdentityValidation } from '../validation';
 import type { IAccessProof } from '../access/model';
 import type { ICurrentProjectAccess, ICurrentProjectAccessReader } from '../authorization/currentModel';
 import type { IIdentityAuthorizationRequest, IIdentityConsentTemplate } from './authorizationModel';
@@ -29,16 +30,47 @@ export interface IProgramApproveOptions {
   readonly staticPass?: boolean;
   readonly programTtlSeconds?: number;
 }
+
+interface IOperationSelection {
+  readonly template: number;
+  readonly index: number;
+}
+
 export class IdentityAuthorizationService {
+  private readonly verifier: AccessPassVerifier;
+
+  private readonly identity: CurrentIdentity;
+
+  private readonly requests: IdentityAuthorizationRequests;
+
+  private readonly clients: IdentityOAuthClients;
+
+  private readonly codes: IdentityAuthorizationCodes;
+
+  private readonly current: ICurrentProjectAccessReader;
+
+  private readonly source: IIdentityConsentSource;
+
   constructor(
-    private readonly verifier: AccessPassVerifier,
-    private readonly identity: CurrentIdentity,
-    private readonly requests: IdentityAuthorizationRequests,
-    private readonly clients: IdentityOAuthClients,
-    private readonly codes: IdentityAuthorizationCodes,
-    private readonly current: ICurrentProjectAccessReader,
-    private readonly source: IIdentityConsentSource,
-  ) {}
+    ...args: [
+      verifier: AccessPassVerifier,
+      identity: CurrentIdentity,
+      requests: IdentityAuthorizationRequests,
+      clients: IdentityOAuthClients,
+      codes: IdentityAuthorizationCodes,
+      current: ICurrentProjectAccessReader,
+      source: IIdentityConsentSource,
+    ]
+  ) {
+    const [verifier, identity, requests, clients, codes, current, source] = args;
+    this.verifier = verifier;
+    this.identity = identity;
+    this.requests = requests;
+    this.clients = clients;
+    this.codes = codes;
+    this.current = current;
+    this.source = source;
+  }
 
   private async proof(token: string): Promise<IAccessProof> {
     const proof = await this.verifier.verify(token);
@@ -47,20 +79,22 @@ export class IdentityAuthorizationService {
     return proof;
   }
 
-  async programRequest(input: IProgramAuthorizationInput) {
-    if (!input || typeof input !== 'object' || Array.isArray(input)
-      || Object.keys(input).some((key) => !['clientId', 'redirectUri', 'challenge', 'state', 'resource'].includes(key))) throw new IdentityError('INVALID_REQUEST');
+  async programRequest(input: IProgramAuthorizationInput): Promise<{ nonce: string; expiresAt: number }> {
+    if (!IdentityValidation.isPlainObject(input)
+      || !IdentityValidation.hasOnlyKeys(input, ['clientId', 'redirectUri', 'challenge', 'state', 'resource'])) {
+      throw new IdentityError('INVALID_REQUEST');
+    }
     const client = await this.clients.read(input.clientId);
     if (!client || !client.grantTypes.includes('authorization_code') || !client.redirectUris.includes(input.redirectUri)) throw new IdentityError('INVALID_REQUEST');
     return this.requests.create({ ...input, mode: 'program', label: client.name });
   }
 
-  async browserRequest(input: { readonly origin: string; readonly projectId?: string; readonly challenge: string; readonly state: string }) {
-    if (!input || typeof input !== 'object' || Array.isArray(input)
-      || Object.keys(input).some((key) => !['origin', 'projectId', 'challenge', 'state'].includes(key))
+  async browserRequest(input: { readonly origin: string; readonly projectId?: string; readonly challenge: string; readonly state: string }): Promise<{ nonce: string; expiresAt: number }> {
+    if (!IdentityValidation.isPlainObject(input)
+      || !IdentityValidation.hasOnlyKeys(input, ['origin', 'projectId', 'challenge', 'state'])
       || !IdentityRedirects.valid(input.origin)) throw new IdentityError('INVALID_REQUEST');
     const origin = new URL(input.origin).origin;
-    if (input.origin !== origin || !IdentityRedirects.valid(origin)) throw new IdentityError('INVALID_REQUEST');
+    if (input.origin !== origin) throw new IdentityError('INVALID_REQUEST');
     if (!await this.source.browser(origin, input.projectId)) throw new IdentityError('INVALID_REQUEST');
     return this.requests.create({ mode: 'browser', clientId: 'browser:' + origin, redirectUri: origin + '/__mosetta__/identity/callback',
       challenge: input.challenge, state: input.state, label: 'Mosetta',
@@ -118,34 +152,49 @@ export class IdentityAuthorizationService {
     }
   }
 
-  private async ceiling(request: IIdentityAuthorizationRequest, proof: IAccessProof, selected: readonly string[], operations: readonly { readonly template: number; readonly index: number }[]) {
+  private static validateSelections(selected: readonly string[], operations: readonly IOperationSelection[]): void {
     if (!Array.isArray(selected) || selected.length > 256 || !selected.every((one) => typeof one === 'string')
       || new Set(selected).size !== selected.length) throw new IdentityError('INVALID_REQUEST');
-    if (!Array.isArray(operations) || selected.length + operations.length > 256 || operations.some((one: { readonly template: number; readonly index: number }) => !one
-      || !Number.isSafeInteger(one.template) || one.template < 0 || !Number.isSafeInteger(one.index) || one.index < 0)
-      || new Set(operations.map((one: { readonly template: number; readonly index: number }) => one.template + ':' + one.index)).size !== operations.length) throw new IdentityError('INVALID_REQUEST');
-    if (request.mode === 'browser') {
-      if (!await this.source.browser(new URL(request.redirectUri).origin, request.browserProjectId)) throw new IdentityError('FORBIDDEN');
-      if (selected.length || operations.length) throw new IdentityError('INVALID_REQUEST');
+    const validOp = (one: IOperationSelection): boolean => !!one
+      && IdentityValidation.isSafeIntInRange(one.template, 0) && IdentityValidation.isSafeIntInRange(one.index, 0);
+    if (!Array.isArray(operations) || selected.length + operations.length > 256 || !operations.every(validOp)
+      || new Set(operations.map((one: IOperationSelection) => one.template + ':' + one.index)).size !== operations.length) {
+      throw new IdentityError('INVALID_REQUEST');
+    }
+  }
+
+  private async ceiling(input: {
+    readonly request: IIdentityAuthorizationRequest;
+    readonly proof: IAccessProof;
+    readonly selected: readonly string[];
+    readonly operations: readonly IOperationSelection[];
+  }): Promise<IProjectAllowance[] | null> {
+    IdentityAuthorizationService.validateSelections(input.selected, input.operations);
+    if (input.request.mode === 'browser') {
+      if (!await this.source.browser(new URL(input.request.redirectUri).origin, input.request.browserProjectId)) throw new IdentityError('FORBIDDEN');
+      if (input.selected.length || input.operations.length) throw new IdentityError('INVALID_REQUEST');
       return null;
     }
-    const templates = request.view?.templates ?? [];
-    const chosen = selected.map((id) => templates.find((one) => one.id === id));
-    const atomic = operations.map((one: { readonly template: number; readonly index: number }) => templates[one.template]?.may[one.index]);
-    if (!chosen.length && !atomic.length || chosen.some((one) => !one) || atomic.some((one) => !one)) throw new IdentityError('INVALID_REQUEST');
+    const templates = input.request.view?.templates ?? [];
+    const chosen = input.selected.map((id) => templates.find((one) => one.id === id));
+    const atomic = input.operations.map((one) => templates[one.template]?.may[one.index]);
+    if ((!chosen.length && !atomic.length) || chosen.some((one) => !one) || atomic.some((one) => !one)) throw new IdentityError('INVALID_REQUEST');
     const may = GrantCeilings.parse(ProjectAllowances.unique([...chosen.flatMap((one) => one!.may), ...atomic]));
     if (!may?.length) throw new IdentityError('INVALID_REQUEST');
-    await this.verifyProjectCoverage(proof, may);
+    await this.verifyProjectCoverage(input.proof, may);
     return may;
   }
 
   async approve(
-    nonce: string,
-    token: string,
-    selected: readonly string[],
-    operations: readonly { readonly template: number; readonly index: number }[] = [],
-    options?: IProgramApproveOptions,
+    ...args: [
+      nonce: string,
+      token: string,
+      selected: readonly string[],
+      operations?: readonly IOperationSelection[],
+      options?: IProgramApproveOptions,
+    ]
   ): Promise<string> {
+    const [nonce, token, selected, operations = [], options] = args;
     const started = Date.now();
     let phase = 'proof';
     try {
@@ -155,7 +204,7 @@ export class IdentityAuthorizationService {
       if (request.view?.personId !== proof.personId || request.view.sessionId !== proof.sessionId) throw new IdentityError('INVALID_PASS');
       if (options && (request.mode !== 'program' || typeof options !== 'object' || Array.isArray(options))) throw new IdentityError('INVALID_REQUEST');
       phase = 'ceiling';
-      const ceiling = await this.ceiling(request, proof, selected, operations);
+      const ceiling = await this.ceiling({ request, proof, selected, operations });
       phase = 'take';
       const taken = await this.requests.take(nonce, proof);
       phase = 'issue';

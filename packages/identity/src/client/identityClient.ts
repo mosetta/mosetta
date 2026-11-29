@@ -22,12 +22,28 @@ export interface IIdentityPersonAccess {
 
 /** Verifies locally on every call; neither its cache nor its result retains the raw bearer. */
 export class IdentityClient {
+  private readonly verifier: AccessPassVerifier;
+
+  private readonly transport: IIdentityTransport;
+
+  private readonly cache: CurrentProjectAccessCache;
+
+  private readonly profiles: IdentityProfiles;
+
   constructor(
-    private readonly verifier: AccessPassVerifier,
-    private readonly transport: IIdentityTransport,
-    private readonly cache = new CurrentProjectAccessCache(null),
-    private readonly profiles = new IdentityProfiles(),
-  ) {}
+    ...args: [
+      verifier: AccessPassVerifier,
+      transport: IIdentityTransport,
+      cache?: CurrentProjectAccessCache,
+      profiles?: IdentityProfiles,
+    ]
+  ) {
+    const [verifier, transport, cache = new CurrentProjectAccessCache(null), profiles = new IdentityProfiles()] = args;
+    this.verifier = verifier;
+    this.transport = transport;
+    this.cache = cache;
+    this.profiles = profiles;
+  }
 
   async resolve(token: string, projectId: string, options: { readonly fresh?: boolean } = {}): Promise<IResolvedAccess> {
     const proof = await this.verifier.verify(token);

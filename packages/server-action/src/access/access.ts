@@ -34,6 +34,7 @@ export class ProjectAccess {
     try {
       return ProjectAccess.context(JSON.parse(value));
     } catch {
+      // fallback: malformed project-access header is treated as absent
       return null;
     }
   }

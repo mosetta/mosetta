@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { ReactElement } from 'react';
 import { createAppContainer, PAGE_MANAGER_TOKEN, ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { usePageOf } from '../hooks/usePage';
 import type { IRootComponentProps } from '../utils/definers';
@@ -8,7 +9,7 @@ import { BlueprintRoot } from './BlueprintNodeRenderer';
 // the root body fully generic (optional slices self-wire from their hooks), an app's root module
 // shrinks to a one-liner over this component. Custom chrome / extra DI registrations — write your
 // own Component against the same IRootComponentProps contract.
-export function DefaultRootComponent(props: IRootComponentProps) {
+export function DefaultRootComponent(props: IRootComponentProps): ReactElement {
   // fresh container per mount — on the server that is per request/render of a cached isolate;
   // the WHOLE props object goes in so the server's ssrChannel rides along
   const [di] = useState(() => createAppContainer(props));

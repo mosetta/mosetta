@@ -83,6 +83,19 @@ export function draftRejection(oldDoc: unknown, next: unknown): string | null {
     : `draft seq ${seq as number} does not follow stored seq ${stored as number} (concurrent edit?)`;
 }
 
+function checkImmutableRevisions(
+  oldVersions: Readonly<Record<string, RevisionStatus>> | undefined,
+  nextVersions: Readonly<Record<string, string>>,
+): string | null {
+  for (const [rev, status] of Object.entries(oldVersions ?? {})) {
+    if (!IMMUTABLE.has(status)) continue;
+    const nextStatus = nextVersions[rev];
+    if (!nextStatus) return `immutable revision ${rev} cannot be removed`;
+    if (status === 'archived' && nextStatus !== 'archived') return `archived revision ${rev} cannot be re-published`;
+  }
+  return null;
+}
+
 /**
  * Why the proposed meta is illegal (or `null` when it is legal). Immutable revisions must survive
  * any rewrite: they cannot be removed, turned back into drafts, or re-published; `live` must point
@@ -103,13 +116,7 @@ export function metaRejection(oldMeta: IContentMeta | null, next: unknown): stri
   if (published.length > 1) return 'more than one published revision';
   const expectedLive = published.length === 1 ? Number(published[0][0]) : null;
   if (meta.live !== expectedLive) return 'live must point at the published revision';
-  for (const [rev, status] of Object.entries(oldMeta?.versions ?? {})) {
-    if (!IMMUTABLE.has(status)) continue;
-    const nextStatus = (meta.versions as Record<string, string>)[rev];
-    if (!nextStatus) return `immutable revision ${rev} cannot be removed`;
-    if (status === 'archived' && nextStatus !== 'archived') return `archived revision ${rev} cannot be re-published`;
-  }
-  return null;
+  return checkImmutableRevisions(oldMeta?.versions, meta.versions as Record<string, string>);
 }
 
 /** revision status per the meta (for immutability checks and serving published documents) */

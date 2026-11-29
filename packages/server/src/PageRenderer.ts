@@ -1,11 +1,9 @@
+import { safeScriptJson, withSlash } from './internal/httpHelpers';
 import { collectBrowserBoot, tileDescriptorsOf, mosaicTileSlice } from './scriptEntries';
 import { alignPage } from './versionAlignment';
 import type { IBlueprint, IPageRenderer, IRenderOptions } from './types';
 
-// embed JSON safely inside <script> (prevent </script> / <!-- breakout)
-const safeJson = (v: unknown): string => JSON.stringify(v).replace(/</g, '\\u003c');
 const escapeHtml = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-const withSlash = (u: string): string => (u.endsWith('/') ? u : u + '/');
 
 // SPA shell for SSG/static hosting: page tree JSON + the boot scripts; the client draws the
 // content. base '' → relative refs from the public root, and NO hostBase is stamped — the runtime
@@ -13,7 +11,7 @@ const withSlash = (u: string): string => (u.endsWith('/') ? u : u + '/');
 // uses the ssr module (shellElement) instead; this string renderer stays the pure-provider-hosting
 // case. Boot: preload hints for the transitive closure + stylesheets of the
 // styled non-lazy tree, then #pageContent FIRST among boot scripts (the resolver prolog reads
-// it), the loader co-located with the root's script facet, one systemjs-module entry per script
+// it), the loader co-located with the root's script facet, one mosetta-module entry per script
 // facet of the tree. A root without a listed facet ships with the page data embedded but NO
 // boot scripts.
 export class ShellRenderer implements IPageRenderer {
@@ -39,7 +37,7 @@ export class ShellRenderer implements IPageRenderer {
     const sheet = (l: { integrity?: string }): string => (l.integrity ? sri(l) : ' crossorigin="anonymous"');
     const links = boot.preloadPaths.map((l) => `\n<link rel="preload" as="script" href="${base}${l.path}"${sri(l)}>`).join('')
       + boot.stylePaths.map((l) => `\n<link rel="stylesheet" href="${base}${l.path}"${sheet(l)}>`).join('');
-    const bootTags = `\n<script id="pageContent" type="application/json">${safeJson(envelope)}</script>`
+    const bootTags = `\n<script id="pageContent" type="application/json">${safeScriptJson(envelope)}</script>`
       + (boot.scriptEntries
         ? `\n<script src="${base}${boot.loaderPath}" crossorigin="anonymous"></script>`
           + boot.entryLinks.map((l) => `\n<script type="mosetta-module" src="${base}${l.path}"${sri(l)}></script>`).join('')

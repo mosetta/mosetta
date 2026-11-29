@@ -1,4 +1,5 @@
 import { IdentityError } from '../errors/identityError';
+import { IdentityValidation } from '../validation';
 import type { IAccessIssue, IAccessPolicy, TAccessKind } from './model';
 
 export const ACCESS_PASS_TYPE = 'mosetta-access+jwt';
@@ -15,10 +16,6 @@ export const PROGRAM_KEY_TTL_PRESETS = {
 
 export type TProgramKeyExpiry = keyof typeof PROGRAM_KEY_TTL_PRESETS | 'oauth';
 
-export function identityNow(): number {
-  return Math.floor(Date.now() / 1000);
-}
-
 /** Pure validity rules shared by issuance and local verification. */
 export class AccessPassPolicy {
   readonly issuer: string;
@@ -34,25 +31,20 @@ export class AccessPassPolicy {
     this.audience = policy.audience;
     this.ttlSeconds = policy.ttlSeconds ?? 600;
     this.clockSkewSeconds = policy.clockSkewSeconds ?? 0;
-    let issuer: URL;
-    try {
-      issuer = new URL(policy.issuer);
-    } catch {
-      throw new IdentityError('INVALID_CONFIG');
-    }
-    const local = ['localhost', '127.0.0.1', '[::1]'].includes(issuer.hostname);
-    if (issuer.protocol !== 'https:' && !(issuer.protocol === 'http:' && local)
-      || !AccessPassPolicy.text(policy.issuer, 2048) || issuer.username || issuer.password || issuer.search || issuer.hash
-      || !AccessPassPolicy.text(policy.audience, 512)
-      || !Number.isSafeInteger(this.ttlSeconds) || this.ttlSeconds < 1
-      || !Number.isSafeInteger(this.clockSkewSeconds) || this.clockSkewSeconds < 0 || this.clockSkewSeconds > 60) {
+    const issuerUrl = IdentityValidation.parseAllowedUrl(policy.issuer);
+    if (!issuerUrl || !AccessPassPolicy.text(policy.audience, 512)
+      || !IdentityValidation.isSafeIntInRange(this.ttlSeconds, 1)
+      || !IdentityValidation.isSafeIntInRange(this.clockSkewSeconds, 0, 60)) {
       throw new IdentityError('INVALID_CONFIG');
     }
   }
 
+  static now(): number {
+    return Math.floor(Date.now() / 1000);
+  }
+
   static text(value: unknown, max = 200): value is string {
-    // eslint-disable-next-line no-control-regex
-    return typeof value === 'string' && !!value && value.length <= max && value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value);
+    return IdentityValidation.isText(value, max);
   }
 
   static kind(value: unknown): value is TAccessKind {
@@ -63,26 +55,48 @@ export class AccessPassPolicy {
     return Array.isArray(value) && value.length <= 8 && value.every((one) => AccessPassPolicy.text(one));
   }
 
-  deadline(input: IAccessIssue, now: number): number {
-    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new IdentityError('INVALID_ISSUANCE');
-    const parent = input.parent;
-    if (input.via !== undefined && !AccessPassPolicy.chain(input.via)
-      || parent !== undefined && (!parent || typeof parent !== 'object' || !AccessPassPolicy.chain(parent.via))) throw new IdentityError('INVALID_ISSUANCE');
-    const via = [...parent?.via ?? [], ...input.via ?? []];
+  private static validateIssueCore(input: IAccessIssue, now: number): void {
+    const validStatic = input.staticPass === undefined || (input.staticPass === true && input.kind === 'program');
+    const validGrant = input.kind === 'session' ? input.grantId === undefined : AccessPassPolicy.text(input.grantId);
     if (!AccessPassPolicy.text(input.personId) || !AccessPassPolicy.text(input.sessionId)
-      || !AccessPassPolicy.kind(input.kind) || !Number.isSafeInteger(now) || now < 0
+      || !AccessPassPolicy.kind(input.kind) || !IdentityValidation.isSafeIntInRange(now, 0)
       || !Number.isSafeInteger(input.sessionExpiresAt) || input.sessionExpiresAt <= now
-      || !AccessPassPolicy.chain(via)
-      || (input.staticPass !== undefined && (input.staticPass !== true || input.kind !== 'program'))
-      || (input.kind === 'session' ? input.grantId !== undefined : !AccessPassPolicy.text(input.grantId))
-      || (input.kind === 'delegated') !== (parent !== undefined)
-      || (input.recipientAudience !== undefined && (input.kind !== 'delegated' || !AccessPassPolicy.text(input.recipientAudience, 512)))
-      || (parent && (parent.personId !== input.personId || parent.sessionId !== input.sessionId
-        || parent.issuer !== this.issuer || parent.audience !== this.audience
-        || !Number.isSafeInteger(parent.expiresAt) || parent.expiresAt <= now))) {
+      || !validStatic || !validGrant) {
       throw new IdentityError('INVALID_ISSUANCE');
     }
+  }
+
+  private validateDelegation(input: IAccessIssue, now: number): void {
+    const parent = input.parent;
+    const validRecipient = input.recipientAudience === undefined
+      || (input.kind === 'delegated' && AccessPassPolicy.text(input.recipientAudience, 512));
+    if ((input.kind === 'delegated') !== (parent !== undefined) || !validRecipient) {
+      throw new IdentityError('INVALID_ISSUANCE');
+    }
+    if (!parent) return;
+    if (parent.personId !== input.personId || parent.sessionId !== input.sessionId
+      || parent.issuer !== this.issuer || parent.audience !== this.audience
+      || !Number.isSafeInteger(parent.expiresAt) || parent.expiresAt <= now) {
+      throw new IdentityError('INVALID_ISSUANCE');
+    }
+  }
+
+  deadline(input: IAccessIssue, now: number): number {
+    if (!IdentityValidation.isPlainObject(input)) throw new IdentityError('INVALID_ISSUANCE');
+    const parent = input.parent;
+    if (input.via !== undefined && !AccessPassPolicy.chain(input.via)) throw new IdentityError('INVALID_ISSUANCE');
+    if (parent !== undefined && (!IdentityValidation.isPlainObject(parent) || !AccessPassPolicy.chain(parent.via))) {
+      throw new IdentityError('INVALID_ISSUANCE');
+    }
+    if (!AccessPassPolicy.chain([...parent?.via ?? [], ...input.via ?? []])) throw new IdentityError('INVALID_ISSUANCE');
+    AccessPassPolicy.validateIssueCore(input, now);
+    this.validateDelegation(input, now);
     const maxTtl = input.staticPass ? STATIC_PROGRAM_MAX_TTL_SECONDS : this.ttlSeconds;
     return Math.min(now + maxTtl, input.sessionExpiresAt, parent?.expiresAt ?? Infinity);
   }
+}
+
+/** @deprecated Use AccessPassPolicy.now() instead. */
+export function identityNow(): number {
+  return AccessPassPolicy.now();
 }

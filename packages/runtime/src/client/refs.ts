@@ -1,5 +1,25 @@
-import { SingleDiToken } from '@mosetta/di';
 import type { IRouteMatch } from '@mosetta/core';
+
+export {
+  documentOf,
+  findNode,
+  findRefProvider,
+  INSTANCE_REF_PREFIX,
+  instanceRefProviders,
+  providerAddressOf,
+  reachableRefProviders,
+  RefTreeResolver,
+  treeNodes,
+} from './refLookup';
+export type {
+  IFindRefProviderOptions,
+  IFoundProvider,
+  IReachableRefProvidersOptions,
+  IRefTreeNode,
+  TDeclarationLookup,
+} from './refLookup';
+export { MemoryRefViews, REF_VIEWS_TOKEN } from './refViews';
+export type { IRefViews } from './refViews';
 
 // REFERENCES IN SETTINGS. A setting's value may be a literal or a reference to a value another
 // block hands out: `{ "$ref": "i18n/k3" }` — provider name, slash, key. The block that hands it
@@ -43,16 +63,16 @@ export interface IRefEntry {
   readonly value: unknown;
 }
 
-/**
- * A provider's values, as pure functions over its OWN settings. Pure on purpose: the page runs
- * them while rendering, the editor runs them on the document it holds — one code, two realms.
- */
 /** where a value a provider is asked to keep comes from: a node's setting */
 export interface IRefOrigin {
   readonly node: string;
   readonly setting: string;
 }
 
+/**
+ * A provider's values, as pure functions over its OWN settings. Pure on purpose: the page runs
+ * them while rendering, the editor runs them on the document it holds — one code, two realms.
+ */
 export interface IRefAdapter<TSettings = Record<string, unknown>> {
   read(settings: TSettings, key: string, ctx: IRefContext): unknown;
   /** the provider's settings with `key` holding `value` */
@@ -125,151 +145,6 @@ export function canBind(fieldType: TBindableType | null, providerType: TBindable
   return fieldType !== null && providerType !== undefined && fieldType === providerType;
 }
 
-/** the part of a tree node the lookup reads */
-export interface IRefTreeNode {
-  readonly id: string;
-  readonly reference: string;
-  readonly settings?: Record<string, unknown>;
-  readonly children?: readonly IRefTreeNode[];
-}
-
-/**
- * The document a node belongs to. A layout's blocks are expanded into the page with their ids
- * prefixed by the layout node's id (`n1/hdr`, see the content package's unit expansion), a page's
- * own blocks keep bare ids. References never cross documents: an article's words are stored in
- * the article, a layout's in the layout.
- */
-export const documentOf = (id: string): string => {
-  const at = id.indexOf('/');
-  return at > 0 ? id.slice(0, at) : '';
-};
-
-/** an instance address: `#<node id>` */
-export const INSTANCE_REF_PREFIX = '#';
-
-/** how a reference names this provider node: its role, or `#<id>` (the id inside its own document) */
-export function providerAddressOf(declaration: IRefProviderDeclaration, nodeId: string): string {
-  if (declaration.addressedBy !== 'id') return declaration.name;
-  const doc = documentOf(nodeId);
-  return `${INSTANCE_REF_PREFIX}${doc ? nodeId.slice(doc.length + 1) : nodeId}`;
-}
-
-const parentMaps = new WeakMap<IRefTreeNode, Map<string, IRefTreeNode>>();
-
-function parentsOf(root: IRefTreeNode): Map<string, IRefTreeNode> {
-  let parents = parentMaps.get(root);
-  if (!parents) {
-    parents = new Map();
-    const walk = (node: IRefTreeNode) => {
-      for (const child of node.children ?? []) {
-        parents!.set(child.id, node);
-        walk(child);
-      }
-    };
-    walk(root);
-    parentMaps.set(root, parents);
-  }
-  return parents;
-}
-
-/** every node of the tree, depth first */
-export function* treeNodes(root: IRefTreeNode): Generator<IRefTreeNode> {
-  yield root;
-  for (const child of root.children ?? []) yield* treeNodes(child);
-}
-
-export function findNode(root: IRefTreeNode, id: string): IRefTreeNode | null {
-  if (root.id === id) return root;
-  const parent = parentsOf(root).get(id);
-  return parent?.children?.find((child) => child.id === id) ?? null;
-}
-
-export interface IFoundProvider {
-  readonly node: IRefTreeNode;
-  readonly provides: IRefProviderDeclaration;
-  /** how a reference addresses it: the role, or `#<id>` */
-  readonly name: string;
-}
-
-/**
- * Every provider `consumerId` can reach, nearest first, one per name. LEXICAL, by the document:
- * a provider serves its parent's subtree (its siblings and everything under them) and its own;
- * walking up from the consumer, the nearest level that holds a name wins it, children before
- * the level's own node. Only providers of the consumer's own document count. A pure function of
- * the tree — the same answer on the server, in the browser and in the editor, whatever order
- * things render in.
- */
-export function reachableRefProviders(
-  root: IRefTreeNode,
-  consumerId: string,
-  declarationOf: (reference: string) => IRefProviderDeclaration | null | undefined,
-  only?: string,
-): IFoundProvider[] {
-  const doc = documentOf(consumerId);
-  const parents = parentsOf(root);
-  const found: IFoundProvider[] = [];
-  const names = new Set<string>();
-  const consider = (node: IRefTreeNode): boolean => {
-    if (documentOf(node.id) !== doc) return false;
-    const declaration = declarationOf(node.reference);
-    // instance providers are addressed by id wherever they sit — not by the nearest-role walk
-    if (!declaration || declaration.addressedBy === 'id') return false;
-    const name = declaration.name;
-    if (names.has(name) || (only !== undefined && name !== only)) return false;
-    names.add(name);
-    found.push({ node, provides: declaration, name });
-    return only !== undefined;
-  };
-  let level: IRefTreeNode | null | undefined = findNode(root, consumerId);
-  let first = true;
-  while (level) {
-    for (const child of level.children ?? []) {
-      if (child.id !== consumerId && consider(child)) return found;
-    }
-    if (!first && consider(level)) return found;
-    first = false;
-    level = parents.get(level.id);
-  }
-  return found;
-}
-
-/**
- * The provider a reference named `name` in `consumerId`'s settings resolves against: the nearest
- * one playing that role, or — for `#<id>` — that node of the consumer's own document, wherever it
- * sits, as long as it provides by instance.
- */
-export function findRefProvider(
-  root: IRefTreeNode,
-  consumerId: string,
-  name: string,
-  declarationOf: (reference: string) => IRefProviderDeclaration | null | undefined,
-): IFoundProvider | null {
-  if (name.startsWith(INSTANCE_REF_PREFIX)) {
-    const doc = documentOf(consumerId);
-    const id = name.slice(INSTANCE_REF_PREFIX.length);
-    const node = findNode(root, doc ? `${doc}/${id}` : id);
-    const declaration = node ? declarationOf(node.reference) : null;
-    return node && declaration?.addressedBy === 'id' ? { node, provides: declaration, name } : null;
-  }
-  return reachableRefProviders(root, consumerId, declarationOf, name)[0] ?? null;
-}
-
-/** every instance-addressed provider of `consumerId`'s document — what a picker offers beside the reachable roles */
-export function instanceRefProviders(
-  root: IRefTreeNode,
-  consumerId: string,
-  declarationOf: (reference: string) => IRefProviderDeclaration | null | undefined,
-): IFoundProvider[] {
-  const doc = documentOf(consumerId);
-  const out: IFoundProvider[] = [];
-  for (const node of treeNodes(root)) {
-    if (node.id === consumerId || documentOf(node.id) !== doc) continue;
-    const declaration = declarationOf(node.reference);
-    if (declaration?.addressedBy === 'id') out.push({ node, provides: declaration, name: providerAddressOf(declaration, node.id) });
-  }
-  return out;
-}
-
 /** every reference in a settings object resolved (top-level values only); the same object when none */
 export function resolveRefs(
   settings: Record<string, unknown>,
@@ -282,38 +157,4 @@ export function resolveRefs(
     out[field] = resolve(value);
   }
   return out ?? settings;
-}
-
-/**
- * The views the editor chose for providers, by provider name (i18n → { lang: 'ru' }). Every
- * application gets an empty store at birth; in a preview the editor's bridge fills it, on a live
- * page it stays empty — every view is null there.
- */
-export interface IRefViews {
-  snapshot(): Readonly<Record<string, unknown>>;
-  subscribe(listener: () => void): () => void;
-  set(views: Readonly<Record<string, unknown>>): void;
-}
-
-export const REF_VIEWS_TOKEN = new SingleDiToken<IRefViews>('REF_VIEWS_TOKEN');
-
-export class MemoryRefViews implements IRefViews {
-  private views: Readonly<Record<string, unknown>> = Object.freeze({});
-
-  private readonly listeners = new Set<() => void>();
-
-  readonly snapshot = (): Readonly<Record<string, unknown>> => this.views;
-
-  readonly subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  };
-
-  set(views: Readonly<Record<string, unknown>>): void {
-    if (views === this.views) return;
-    this.views = views;
-    for (const listener of [...this.listeners]) listener();
-  }
 }

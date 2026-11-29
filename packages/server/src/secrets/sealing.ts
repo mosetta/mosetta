@@ -7,6 +7,10 @@
 // (KMS) seals and opens behind the same two calls. The key here comes from a provider the host
 // names (secretsKeyOf: Cloudflare Secrets Store on the platform, a secret of the host's own on an
 // installation of its own); it is imported once, not extractable.
+import { Errors } from '@mosetta/core';
+import { SealingKeyError, ServerProtocolError } from '../errors';
+
+export { SealingKeyError };
 
 export interface ISealer {
   /** the value sealed for its place: `v1.<iv>.<ciphertext>`, base64url */
@@ -33,8 +37,6 @@ function fromBase64(text: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-export class SealingKeyError extends Error {}
-
 /**
  * The sealer over a root key given as base64 of 32 random bytes (`openssl rand -base64 32`). The
  * key is asked for and imported once — the PROMISE is kept, so a cold start's concurrent requests
@@ -47,8 +49,9 @@ export function aesGcmSealer(keyMaterial: () => Promise<string>): ISealer {
       let raw: Uint8Array<ArrayBuffer>;
       try {
         raw = fromBase64((await keyMaterial()).trim());
-      } catch (e) {
-        throw new SealingKeyError(`the root key cannot be read (${String((e as Error)?.message ?? e)})`);
+      } catch (caught) {
+        const error = Errors.toError(caught);
+        throw new SealingKeyError(`the root key cannot be read (${error.message})`, error);
       }
       if (raw.byteLength !== 32) throw new SealingKeyError(`the root key is ${raw.byteLength} bytes — 32 random bytes in base64 are expected`);
       return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
@@ -68,7 +71,13 @@ export function aesGcmSealer(keyMaterial: () => Promise<string>): ISealer {
     },
     async open(sealed, place) {
       const parts = SEALED_RE.exec(sealed);
-      if (!parts) throw new Error('not a sealed value');
+      if (!parts) {
+        throw new ServerProtocolError({
+          appErrorType: 'INVALID_SEALED_VALUE',
+          message: 'not a sealed value',
+          status: 400,
+        });
+      }
       const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromBase64(parts[1]), additionalData: encoder.encode(place) }, await keyOf(), fromBase64(parts[2]));
       return new TextDecoder().decode(plain);
     },

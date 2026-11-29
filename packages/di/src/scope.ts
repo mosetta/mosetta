@@ -1,10 +1,10 @@
-import { Constructable } from './constructable';
-import { DiInvalidScopeError } from './errors';
+import { TConstructable } from './constructable';
+import { DiInvalidScopeError, DiScopePrototypeError } from './errors';
 
-type GetScopeNameGetter = (() => string) | undefined;
+type TScopeNameGetter = (() => string) | undefined;
 
 export abstract class Scope {
-  static getScopeNameOf(scopeType: Constructable<Scope>) {
+  static getScopeNameOf(scopeType: TConstructable<Scope>): string {
     return Scope.getScopeNameGetter(scopeType.prototype)!.call({});
   }
 
@@ -12,7 +12,7 @@ export abstract class Scope {
 
   private static getScopeNameGetter(
     prototype: unknown,
-  ): GetScopeNameGetter {
+  ): TScopeNameGetter {
     return Object.getOwnPropertyDescriptor(prototype, 'scopeName')?.get;
   }
 
@@ -40,13 +40,13 @@ export abstract class Scope {
 
   private getConstructorOfPrototype(prototype: unknown): Function {
     if (!prototype || typeof prototype !== 'object' || !('constructor' in prototype)) {
-      throw new Error(`constructor of ${prototype as string} not found`);
+      throw new DiScopePrototypeError(prototype);
     }
 
     return prototype.constructor;
   }
 
-  get fullScopeName() {
+  get fullScopeName(): string {
     let final = this.scopeName;
     let proto = this.getPrototype(this.getPrototype(this));
 
@@ -65,18 +65,10 @@ export abstract class Scope {
   }
 
   /**
-   * @description Is the B scope a child class of A scope
-   *
-   * we cant rely on instanceOf
-   * because of different code sources
-   *
-   * (and different "instances" of Scope class)
-   *
-   * @param {Scope} possibleParent
+   * Checks whether this scope inherits from `possibleParent` by comparing scope name chains,
+   * avoiding `instanceof` across separate copies of the Scope class.
    */
-  inScopeOf(possibleParent: Constructable<Scope>) {
-    // TODO: add validation on input type
-
+  inScopeOf(possibleParent: TConstructable<Scope>): boolean {
     const parentScopeName = Scope.getScopeNameOf(possibleParent);
     const currentScopeName = this.fullScopeName;
 
@@ -85,11 +77,11 @@ export abstract class Scope {
       || currentScopeName.includes(`${Scope.separator}${parentScopeName}`);
   }
 
-  toString() {
+  toString(): string {
     return `${this.getConstructorOfPrototype(this.getPrototype(this)).name}:${this.fullScopeName}:${this.scopeId}`;
   }
 
-  private generateScopeId() {
+  private generateScopeId(): string {
     let scopeRow = '';
     let scope = this.parentScope;
 
@@ -102,18 +94,16 @@ export abstract class Scope {
   }
 }
 
-// todo: asdasd
-
 export class GlobalScope extends Scope {
   private static __singleton?: GlobalScope;
 
-  static singleton() {
+  static singleton(): GlobalScope {
     // Lazy: constructing the singleton calls crypto.randomUUID() (scope id), which workerd forbids during
     // top-level module evaluation (only inside a request context). Defer creation to first use.
     return (GlobalScope.__singleton ??= new GlobalScope(undefined));
   }
 
-  get scopeName() {
+  get scopeName(): string {
     return 'globalScope';
   }
 }
@@ -125,7 +115,7 @@ export class GlobalScope extends Scope {
  * globally-declared class services stay reachable from inside any block.
  */
 export class BlockScope extends GlobalScope {
-  get scopeName() {
+  get scopeName(): string {
     return 'blockScope';
   }
 }

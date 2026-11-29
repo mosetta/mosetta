@@ -1,42 +1,66 @@
 import { IdentityError } from '../errors/identityError';
-import { AccessPassPolicy, identityNow } from '../access/policy';
+import { AccessPassPolicy } from '../access/policy';
 import { IdentitySecrets } from '../secrets/identitySecrets';
 import { IdentityRedirects } from '../oauth/redirectUris';
 import { GrantCeilings } from '../grants/ceilings';
+import { IdentityValidation } from '../validation';
 import type { IAccessProof, TIdentityClock } from '../access/model';
-import type { IIdentityAuthorizationInput, IIdentityAuthorizationRequest, IIdentityAuthorizationRequests, IIdentityConsentView } from './authorizationModel';
+import type { IIdentityAuthorizationInput, IIdentityAuthorizationRequest, IIdentityAuthorizationRequests, IIdentityConsentTemplate, IIdentityConsentView } from './authorizationModel';
+
+const CREATE_KEYS = ['mode', 'clientId', 'redirectUri', 'challenge', 'state', 'label', 'resource', 'browserProjectId'] as const;
 
 /** Server-owned permission proposals and one-use confirmation, never client-asserted grants. */
 export class IdentityAuthorizationRequests {
-  constructor(private readonly store: IIdentityAuthorizationRequests, private readonly now: TIdentityClock = identityNow, private readonly ttlSeconds = 600) {
-    if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > 3600) throw new IdentityError('INVALID_CONFIG');
+  constructor(private readonly store: IIdentityAuthorizationRequests, private readonly now: TIdentityClock = AccessPassPolicy.now, private readonly ttlSeconds = 600) {
+    if (!IdentityValidation.isSafeIntInRange(ttlSeconds, 1, 3600)) throw new IdentityError('INVALID_CONFIG');
+  }
+
+  private static parseTemplate(item: unknown, seen: Set<string>): IIdentityConsentTemplate | null {
+    if (!IdentityValidation.isPlainObject(item)) return null;
+    const may = GrantCeilings.parse(item.may);
+    if (!AccessPassPolicy.text(item.id, 512) || seen.has(item.id) || !AccessPassPolicy.text(item.name, 200)
+      || !AccessPassPolicy.text(item.projectId) || !AccessPassPolicy.text(item.projectName, 200)
+      || !may || may.some((one) => one.projectId !== item.projectId)) return null;
+    seen.add(item.id);
+    return { id: item.id, name: item.name, projectId: item.projectId, projectName: item.projectName, may };
   }
 
   static view(input: unknown): IIdentityConsentView | null {
-    if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-    const value = input as Record<string, unknown>;
-    if (!AccessPassPolicy.text(value.personId) || !AccessPassPolicy.text(value.sessionId)
-      || !Array.isArray(value.templates) || value.templates.length > 256) return null;
-    const templates = [];
+    if (!IdentityValidation.isPlainObject(input)) return null;
+    if (!AccessPassPolicy.text(input.personId) || !AccessPassPolicy.text(input.sessionId)
+      || !Array.isArray(input.templates) || input.templates.length > 256) return null;
+    const templates: IIdentityConsentTemplate[] = [];
     const seen = new Set<string>();
     let size = 0;
-    for (const item of value.templates as unknown[]) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
-      const template = item as Record<string, unknown>;
-      const may = GrantCeilings.parse(template.may);
-      if (!AccessPassPolicy.text(template.id, 512) || seen.has(template.id) || !AccessPassPolicy.text(template.name, 200)
-        || !AccessPassPolicy.text(template.projectId) || !AccessPassPolicy.text(template.projectName, 200)
-        || !may || may.some((one) => one.projectId !== template.projectId)) return null;
-      size += may.length;
+    for (const item of input.templates as unknown[]) {
+      const template = IdentityAuthorizationRequests.parseTemplate(item, seen);
+      if (!template) return null;
+      size += template.may.length;
       if (size > 16_384) return null;
-      seen.add(template.id);
-      templates.push({ id: template.id, name: template.name, projectId: template.projectId, projectName: template.projectName, may });
+      templates.push(template);
     }
-    return { personId: value.personId, sessionId: value.sessionId, templates };
+    return { personId: input.personId, sessionId: input.sessionId, templates };
+  }
+
+  private static hasValidOptionals(input: IIdentityAuthorizationInput): boolean {
+    if (input.resource !== undefined && !IdentityRedirects.valid(input.resource)) return false;
+    return input.browserProjectId === undefined || (input.mode === 'browser' && AccessPassPolicy.text(input.browserProjectId));
+  }
+
+  private static validateInput(input: IIdentityAuthorizationInput): void {
+    if (!IdentityValidation.isPlainObject(input) || !IdentityValidation.hasOnlyKeys(input, CREATE_KEYS)) {
+      throw new IdentityError('INVALID_REQUEST');
+    }
+    if ((input.mode !== 'browser' && input.mode !== 'program') || !AccessPassPolicy.text(input.clientId, 512)
+      || !IdentityRedirects.valid(input.redirectUri) || !IdentitySecrets.isToken(input.challenge)
+      || typeof input.state !== 'string' || input.state.length > 2048 || !AccessPassPolicy.text(input.label, 200)
+      || !IdentityAuthorizationRequests.hasValidOptionals(input)) {
+      throw new IdentityError('INVALID_REQUEST');
+    }
   }
 
   private hash(nonce: string): Promise<string> {
-    if (typeof nonce !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(nonce)) return Promise.reject(new IdentityError('INVALID_REQUEST'));
+    if (!IdentitySecrets.isToken(nonce)) return Promise.reject(new IdentityError('INVALID_REQUEST'));
     return IdentitySecrets.hash(nonce);
   }
 
@@ -47,15 +71,9 @@ export class IdentityAuthorizationRequests {
   }
 
   async create(input: IIdentityAuthorizationInput): Promise<{ nonce: string; expiresAt: number }> {
-    if (!input || typeof input !== 'object' || Array.isArray(input)
-      || Object.keys(input).some((key) => !['mode', 'clientId', 'redirectUri', 'challenge', 'state', 'label', 'resource', 'browserProjectId'].includes(key))
-      || input.mode !== 'browser' && input.mode !== 'program' || !AccessPassPolicy.text(input.clientId, 512)
-      || !IdentityRedirects.valid(input.redirectUri) || typeof input.challenge !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(input.challenge)
-      || typeof input.state !== 'string' || input.state.length > 2048 || !AccessPassPolicy.text(input.label, 200)
-      || input.resource !== undefined && !IdentityRedirects.valid(input.resource)
-      || input.browserProjectId !== undefined && (input.mode !== 'browser' || !AccessPassPolicy.text(input.browserProjectId))) throw new IdentityError('INVALID_REQUEST');
+    IdentityAuthorizationRequests.validateInput(input);
     const now = this.now();
-    if (!Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(now + this.ttlSeconds)) throw new IdentityError('INVALID_CONFIG');
+    if (!IdentityValidation.isSafeIntInRange(now, 0) || !Number.isSafeInteger(now + this.ttlSeconds)) throw new IdentityError('INVALID_CONFIG');
     const nonce = IdentitySecrets.random();
     const expiresAt = now + this.ttlSeconds;
     await this.store.create({ mode: input.mode, clientId: input.clientId, redirectUri: input.redirectUri, challenge: input.challenge,

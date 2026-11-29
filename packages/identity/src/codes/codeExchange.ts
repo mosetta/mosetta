@@ -1,7 +1,8 @@
 import { IdentityError } from '../errors/identityError';
 import { IdentityAuthorizationCodes } from './authorizationCodes';
 import { IdentitySessionManager } from '../sessions/sessionManager';
-import { identityNow } from '../access/policy';
+import { AccessPassPolicy } from '../access/policy';
+import { IdentityValidation } from '../validation';
 import type { TIdentityClock } from '../access/model';
 import type { IIdentitySessions, IIdentityTokens } from '../sessions/model';
 import type { IIdentityCode, TIdentityCodeMode } from './model';
@@ -15,16 +16,32 @@ export interface IIdentityCodeExchange {
 
 /** Browser exchange and public program exchange can never choose each other's session kind. */
 export class IdentityCodeExchange {
+  private readonly codes: IdentityAuthorizationCodes;
+
+  private readonly sessions: IIdentitySessions;
+
+  private readonly manager: IdentitySessionManager;
+
+  private readonly now: TIdentityClock;
+
   constructor(
-    private readonly codes: IdentityAuthorizationCodes,
-    private readonly sessions: IIdentitySessions,
-    private readonly manager: IdentitySessionManager,
-    private readonly now: TIdentityClock = identityNow,
-  ) {}
+    ...args: [
+      codes: IdentityAuthorizationCodes,
+      sessions: IIdentitySessions,
+      manager: IdentitySessionManager,
+      now?: TIdentityClock,
+    ]
+  ) {
+    const [codes, sessions, manager, now = AccessPassPolicy.now] = args;
+    this.codes = codes;
+    this.sessions = sessions;
+    this.manager = manager;
+    this.now = now;
+  }
 
   private async consume(input: IIdentityCodeExchange, mode: TIdentityCodeMode): Promise<IIdentityCode> {
-    if (!input || typeof input !== 'object' || Array.isArray(input)
-      || Object.keys(input).some((key) => !['code', 'clientId', 'redirectUri', 'verifier'].includes(key))) throw new IdentityError('INVALID_PASS');
+    if (!IdentityValidation.isPlainObject(input)
+      || !IdentityValidation.hasOnlyKeys(input, ['code', 'clientId', 'redirectUri', 'verifier'])) throw new IdentityError('INVALID_PASS');
     const record = await this.codes.consume(input.code, input.clientId, input.redirectUri, input.verifier, mode);
     const parent = await this.sessions.read(record.sessionId);
     if (!parent || parent.id !== record.sessionId || parent.personId !== record.personId || parent.kind !== 'session'

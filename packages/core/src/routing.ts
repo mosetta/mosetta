@@ -1,3 +1,4 @@
+import { AppError } from './errors/appError';
 import type { IRouteMatch } from './models/pageModels';
 
 // What the BROWSER and the server share about addresses: the pattern matcher (a page's route
@@ -82,6 +83,21 @@ export interface IParsedPattern {
   readonly query: readonly TQueryRule[];
 }
 
+/** Raised when a route pattern violates syntax invariants (duplicate capture name or multiple rest segments). */
+export class RoutePatternError extends AppError {
+  readonly pattern: string;
+
+  constructor(pattern: string, detail: string) {
+    super({
+      appErrorType: 'INVALID_ROUTE_PATTERN',
+      message: `route pattern "${pattern}": ${detail}`,
+      status: 400,
+      exposure: 'public',
+    });
+    this.pattern = pattern;
+  }
+}
+
 const PARAM_RE = /^\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
 const REST_RE = /^\{\.\.\.([A-Za-z_][A-Za-z0-9_]*)\}$/;
 
@@ -89,6 +105,7 @@ const safeDecode = (s: string): string => {
   try {
     return decodeURIComponent(s);
   } catch {
+    // fallback: malformed percent-encoding keeps the raw path segment
     return s;
   }
 };
@@ -102,7 +119,7 @@ export function parsePattern(pattern: string): IParsedPattern {
   const search = at === -1 ? '' : pattern.slice(at + 1);
   const names = new Set<string>();
   const claim = (name: string): string => {
-    if (names.has(name)) throw new Error(`route pattern "${pattern}": {${name}} is captured twice`);
+    if (names.has(name)) throw new RoutePatternError(pattern, `{${name}} is captured twice`);
     names.add(name);
     return name;
   };
@@ -113,7 +130,7 @@ export function parsePattern(pattern: string): IParsedPattern {
     return param ? { kind: 'param', name: claim(param[1]) } : { kind: 'literal', text: raw };
   });
   // one rest at most: with two, the split between them would be a guess
-  if (segments.filter((s) => s.kind === 'rest').length > 1) throw new Error(`route pattern "${pattern}": only one {...rest} segment`);
+  if (segments.filter((s) => s.kind === 'rest').length > 1) throw new RoutePatternError(pattern, 'only one {...rest} segment');
   const query: TQueryRule[] = [];
   new URLSearchParams(search).forEach((value, key) => {
     const param = PARAM_RE.exec(value);

@@ -100,6 +100,15 @@ export class FactoryPublishedCapability extends PublishedContentCapability {
   }
 }
 
+/** Options for constructing a `PreviewReadCapability`. */
+export interface IPreviewReadCapabilityOptions {
+  readonly raw: IStoreCapability;
+  readonly grant: ICapabilityGrant;
+  readonly selected: string;
+  readonly view: IPreviewReadView;
+  readonly fallback?: IStoreCapability | null;
+}
+
 /** A technical preview is one sealed saved target, not an alternate identity/Owner credential. */
 export class PreviewReadCapability extends FactoryPublishedCapability {
   readonly #private: ManagedStoreReadCapability;
@@ -108,8 +117,11 @@ export class PreviewReadCapability extends FactoryPublishedCapability {
 
   readonly #fallback: IStoreCapability | null;
 
-  constructor(raw: IStoreCapability, grant: ICapabilityGrant, selected: string, view: IPreviewReadView, fallback: IStoreCapability | null = null) {
-    super(raw); this.#private = new ManagedStoreReadCapability(view.reader, grant); this.#selected = selected; this.#fallback = fallback;
+  constructor(options: IPreviewReadCapabilityOptions) {
+    super(options.raw);
+    this.#private = new ManagedStoreReadCapability(options.view.reader, options.grant);
+    this.#selected = options.selected;
+    this.#fallback = options.fallback ?? null;
   }
 
   override get(key: string): Promise<Response> {

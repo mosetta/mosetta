@@ -59,6 +59,7 @@ import { ProvidedContext } from '../utils/ProvidedContext';
 import { parseReference } from '../utils/tileReference';
 import { previewSlots, slotKey, SlotMarker } from '../utils/previewSlots';
 import { useResolvedSettings } from './useResolvedSettings';
+import { ReactBindingError } from '../errors';
 
 export interface IProvidedChild {
   readonly slot: string;
@@ -140,7 +141,13 @@ function useNodeState(): INodeState {
   const { id } = useNode();
   const di = useDi(DI_CONTAINER_TOKEN);
   const state = nodeStatesOf(di).get(id);
-  if (!state) throw new Error(`node "${id}" has a pointer but no state — was it rendered outside the tree renderer?`);
+  if (!state) {
+    throw new ReactBindingError({
+      appErrorType: 'REACT_NODE_STATE_MISSING',
+      message: `node "${id}" has a pointer but no state — was it rendered outside the tree renderer?`,
+      details: { nodeId: id },
+    });
+  }
   return state;
 }
 

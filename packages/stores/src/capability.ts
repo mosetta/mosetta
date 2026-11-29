@@ -10,8 +10,12 @@
 // This file is platform-neutral: `StoreCapabilityCore` is what the host's entrypoint class
 // delegates to (the entrypoint itself extends `WorkerEntrypoint` and lives with the host), and
 // `capabilityView` is how the host turns its registry into what an isolate may see.
+import { Errors } from '@mosetta/core';
+import { CapabilityError } from './errors';
 import { ConnectorHandle } from './handle';
-import type { IListedObject, IStoreConnector, IPutMeta, StoreIntent } from './model';
+import type { IListedObject, IPutMeta, IStoreConnector, TStoreIntent } from './model';
+
+export { CapabilityError } from './errors';
 
 /** what an isolate may call on a store stub — the shape the host's entrypoint implements */
 export interface IStoreCapability {
@@ -25,7 +29,7 @@ export interface IStoreCapability {
 /** what the host grants: one provider of its registry, in one mode — the stub's props */
 export interface ICapabilityGrant {
   readonly provider: IStoreConnector;
-  readonly mode: StoreIntent;
+  readonly mode: TStoreIntent;
   /**
    * Only what is PUBLISHED of a content store: a draft is neither read nor listed. The grant of
    * an isolate that runs every block of a site (ADR-0052) — a block of anyone's library must not
@@ -42,9 +46,6 @@ export function isDraftKey(key: string): boolean {
 
 /** how a host turns a grant into something an isolate's env can carry (an RPC stub) */
 export type TCapabilityGrant = (grant: ICapabilityGrant) => unknown;
-
-/** a request the capability refuses — the key is not a plain store key, or the mode forbids it */
-export class CapabilityError extends Error {}
 
 /**
  * A store key as a capability accepts it: relative, `/`-separated, no empty, `.` or `..` segment.
@@ -72,18 +73,31 @@ export function safeStoreKey(key: string, { allowEmpty = false, allowTrailingSla
   return key;
 }
 
-/**
- * The HOST side of a store capability: the granted provider (keys included) and mode. Every call
- * is checked — the key is a plain store key, a write needs a read-write grant — and then goes
- * through an ordinary provider handle, which signs it and keeps it inside the provider's folder.
- */
 /** Root-owned personal originals remain private archives; no runtime adoption or aliases. */
 export function isPersonalMemoryKey(key: string): boolean {
   return key === 'conversations' || key.startsWith('conversations/') || key === 'task.json' || key === 'onboarding.json';
 }
 
-const privateMediaKey = (key: string) => key === '__mosetta_media__' || key.startsWith('__mosetta_media__/');
+const privateMediaKey = (key: string): boolean => key === '__mosetta_media__' || key.startsWith('__mosetta_media__/');
 
+function resolveWebEffectiveKey(baseUrl: string, key: string): string {
+  // HTTP normalizes encoded dot segments and the destination decodes its object path.
+  // Validate that effective key too; S3 encodes literal percent characters itself.
+  const base = new URL(baseUrl);
+  const target = new URL(baseUrl + key);
+  if (!target.pathname.startsWith(base.pathname)) throw new CapabilityError('Store key left its provider');
+  try {
+    return decodeURIComponent(target.pathname.slice(base.pathname.length)).replace(/^\/+/, '');
+  } catch (caught) {
+    throw new CapabilityError('Invalid store key', Errors.toError(caught));
+  }
+}
+
+/**
+ * The HOST side of a store capability: the granted provider (keys included) and mode. Every call
+ * is checked — the key is a plain store key, a write needs a read-write grant — and then goes
+ * through an ordinary provider handle, which signs it and keeps it inside the provider's folder.
+ */
 export class StoreCapabilityCore implements IStoreCapability {
   // TRUE private fields: the grant holds the keys, and a `#` field is invisible to anything that
   // walks the object — JSON, structured clone, a curious `Object.keys`
@@ -126,33 +140,11 @@ export class StoreCapabilityCore implements IStoreCapability {
   /** a published-only grant refuses a draft before any request is made */
   #readable(key: string): string {
     if (privateMediaKey(key)) throw new CapabilityError('Private media requires Root media commands');
-    const mediaConnector = this.#grant.provider.connector;
-    if (mediaConnector.transport === 'web') {
-      const base = new URL(mediaConnector.url); const target = new URL(mediaConnector.url + key);
-      if (!target.pathname.startsWith(base.pathname)) throw new CapabilityError('Store key left its provider');
-      let effective: string; try {
-        effective = decodeURIComponent(target.pathname.slice(base.pathname.length)).replace(/^\/+/, '');
-      } catch {
-        throw new CapabilityError('Invalid store key');
-      }
-      if (privateMediaKey(effective)) throw new CapabilityError('Private media requires Root media commands');
-    }
-    if (this.#grant.provider.store === 'content') {
-      let addressed = key;
-      const connector = this.#grant.provider.connector;
-      if (connector.transport === 'web') {
-        // HTTP normalizes encoded dot segments and the destination decodes its object path.
-        // Validate that effective key too; S3 encodes literal percent characters itself.
-        const base = new URL(connector.url);
-        const target = new URL(connector.url + key);
-        if (!target.pathname.startsWith(base.pathname)) throw new CapabilityError('Managed content key left its provider');
-        try {
-          addressed = decodeURIComponent(target.pathname.slice(base.pathname.length)).replace(/^\/+/, '');
-        } catch {
-          throw new CapabilityError('Invalid managed content key');
-        }
-      }
-      if (isPersonalMemoryKey(addressed)) throw new CapabilityError('Personal memory requires its private Root port');
+    const connector = this.#grant.provider.connector;
+    const effective = connector.transport === 'web' ? resolveWebEffectiveKey(connector.url, key) : key;
+    if (privateMediaKey(effective)) throw new CapabilityError('Private media requires Root media commands');
+    if (this.#grant.provider.store === 'content' && isPersonalMemoryKey(effective)) {
+      throw new CapabilityError('Personal memory requires its private Root port');
     }
     if (this.#grant.published && isDraftKey(key)) throw new CapabilityError(`store "${this.#grant.provider.name}": drafts are not granted`);
     return key;
@@ -189,7 +181,7 @@ export function actionGrantIndexOf(binding: string): number | null {
 }
 
 /** the mode an isolate gets: never more than the provider's own intent, never more than asked */
-export function effectiveMode(provider: IStoreConnector, mode: StoreIntent): StoreIntent {
+export function effectiveMode(provider: IStoreConnector, mode: TStoreIntent): TStoreIntent {
   return mode === 'read-write' && provider.intent === 'read-write' ? 'read-write' : 'read';
 }
 
@@ -200,7 +192,7 @@ export function effectiveMode(provider: IStoreConnector, mode: StoreIntent): Sto
  */
 export function capabilityView(
   registry: readonly IStoreConnector[],
-  mode: StoreIntent,
+  mode: TStoreIntent,
   grant: TCapabilityGrant,
 ): { providers: IStoreConnector[]; bindings: Record<string, unknown> } {
   const providers: IStoreConnector[] = [];

@@ -13,21 +13,42 @@ export class MemoryIdentitySessions implements IIdentitySessions, IIdentityGrant
 
   private readonly grants = new Map<string, IIdentityGrant>();
 
+  private static matchesProgramGrant(session: IIdentitySession, valid: IIdentityGrant | null): boolean {
+    return !!valid && valid.kind === 'program' && valid.id === session.grantId
+      && valid.personId === session.personId && valid.sessionId === session.id
+      && valid.expiresAt === session.expiresAt && valid.issuedAt === session.createdAt && valid.revokedAt === null;
+  }
+
+  private static matchesParentGrant(valid: IIdentityGrant, parent: IIdentityGrant | null | undefined): boolean {
+    if (valid.parentId === undefined) return true;
+    return !!parent && parent.personId === valid.personId && parent.sessionId === valid.sessionId
+      && parent.revokedAt === null && parent.expiresAt >= valid.expiresAt;
+  }
+
+  private static canAttachGrant(valid: IIdentityGrant, session: IIdentitySession | undefined, parent: IIdentityGrant | null | undefined): boolean {
+    if (valid.kind !== 'delegated' || valid.revokedAt !== null || !session || session.personId !== valid.personId) return false;
+    if (session.revokedAt !== null || session.createdAt > valid.issuedAt || session.expiresAt < valid.expiresAt || session.expiresAt <= valid.issuedAt) return false;
+    if (session.kind === 'program' && valid.parentId === undefined) return false;
+    return MemoryIdentitySessions.matchesParentGrant(valid, parent);
+  }
+
   create(session: IIdentitySession, refreshHash: string, grant: IIdentityGrant | null): Promise<void> {
     const valid = grant === null ? null : IdentityGrantPolicy.copy(grant);
-    if (session.kind === 'program' ? !valid || valid.kind !== 'program' || valid.id !== session.grantId
-      || valid.personId !== session.personId || valid.sessionId !== session.id || valid.expiresAt !== session.expiresAt
-      || valid.issuedAt !== session.createdAt || valid.revokedAt !== null : grant !== null) {
-      return Promise.reject(new IdentityError('INVALID_ISSUANCE'));
+    const matches = session.kind === 'program' ? MemoryIdentitySessions.matchesProgramGrant(session, valid) : grant === null;
+    if (!matches) return Promise.reject(new IdentityError('INVALID_ISSUANCE'));
+    if (this.sessions.has(session.id) || this.refreshes.has(refreshHash) || (valid && this.grants.has(valid.id))) {
+      return Promise.reject(new IdentityError('IDENTITY_UNAVAILABLE'));
     }
-    if (this.sessions.has(session.id) || this.refreshes.has(refreshHash) || valid && this.grants.has(valid.id)) return Promise.reject(new IdentityError('IDENTITY_UNAVAILABLE'));
     this.sessions.set(session.id, { ...session });
     this.refreshes.set(refreshHash, { sessionId: session.id, used: false });
     if (valid) this.grants.set(valid.id, valid);
     return Promise.resolve();
   }
 
-  createProgram(session: IIdentitySession, hash: string, grant: IIdentityGrant, approval: IIdentityCode, now: number): Promise<void> {
+  createProgram(
+    ...args: [session: IIdentitySession, hash: string, grant: IIdentityGrant, approval: IIdentityCode, now: number]
+  ): Promise<void> {
+    const [session, hash, grant, approval, now] = args;
     const parent = this.sessions.get(approval.sessionId);
     if (!ProgramFamilyApproval.matches(session, grant, approval, now) || !parent || parent.kind !== 'session'
       || parent.personId !== approval.personId || parent.revokedAt !== null || parent.createdAt > approval.createdAt
@@ -36,7 +57,10 @@ export class MemoryIdentitySessions implements IIdentitySessions, IIdentityGrant
     return this.create(session, hash, grant);
   }
 
-  branch(sessionId: string, personId: string, refreshHash: string, now: number): Promise<IIdentitySession | null> {
+  branch(
+    ...args: [sessionId: string, personId: string, refreshHash: string, now: number]
+  ): Promise<IIdentitySession | null> {
+    const [sessionId, personId, refreshHash, now] = args;
     const session = this.sessions.get(sessionId);
     if (!session || session.personId !== personId || session.kind !== 'session' || session.revokedAt !== null || session.expiresAt <= now) return Promise.resolve(null);
     if (this.refreshes.has(refreshHash)) return Promise.reject(new IdentityError('IDENTITY_UNAVAILABLE'));
@@ -88,13 +112,9 @@ export class MemoryIdentitySessions implements IIdentitySessions, IIdentityGrant
 
   createGrant(grant: IIdentityGrant): Promise<void> {
     const valid = IdentityGrantPolicy.copy(grant);
-    const session = valid && this.sessions.get(valid.sessionId);
+    const session = valid ? this.sessions.get(valid.sessionId) : undefined;
     const parent = valid?.parentId === undefined ? null : this.grants.get(valid.parentId);
-    if (!valid || valid.kind !== 'delegated' || valid.revokedAt !== null || !session || session.personId !== valid.personId
-      || session.revokedAt !== null || session.createdAt > valid.issuedAt || session.expiresAt < valid.expiresAt || session.expiresAt <= valid.issuedAt
-      || valid.parentId !== undefined && (!parent || parent.personId !== valid.personId || parent.sessionId !== valid.sessionId
-        || parent.revokedAt !== null || parent.expiresAt < valid.expiresAt)
-      || session.kind === 'program' && valid.parentId === undefined) return Promise.reject(new IdentityError('INVALID_ISSUANCE'));
+    if (!valid || !MemoryIdentitySessions.canAttachGrant(valid, session, parent)) return Promise.reject(new IdentityError('INVALID_ISSUANCE'));
     if (this.grants.has(valid.id)) return Promise.reject(new IdentityError('IDENTITY_UNAVAILABLE'));
     this.grants.set(valid.id, valid);
     return Promise.resolve();

@@ -218,13 +218,13 @@ export const INSPECTOR_TAB_ATTRIBUTE = 'data-inspector-tab';
  * `editorChrome`. A `tab` puts the section under that tab of the settings (no box of its own: the
  * wrapper is `display: contents`).
  */
-export function BlockInspector({ tab, children }: { tab?: TInspectorTab; children?: ReactNode }) {
+export function BlockInspector({ tab, children }: { tab?: TInspectorTab; children?: ReactNode }): ReactNode {
   if (useEditorPlacement() !== 'settings') return null;
   return tab
     ? createElement('div', { [INSPECTOR_TAB_ATTRIBUTE]: tab, style: { display: 'contents' } }, children)
     : createElement(Fragment, null, children);
 }
 
-export function PageInspector({ children }: { children?: ReactNode }) {
+export function PageInspector({ children }: { children?: ReactNode }): ReactNode {
   return useEditorPlacement() === 'chrome' ? createElement(Fragment, null, children) : null;
 }

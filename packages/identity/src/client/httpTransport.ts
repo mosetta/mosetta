@@ -1,4 +1,5 @@
 import { IdentityError } from '../errors/identityError';
+import { IdentityValidation } from '../validation';
 import { ProjectAccessRevisions } from '../authorization/accessRevision';
 import type { ICurrentProjectAccess } from '../authorization/currentModel';
 import type { IIdentityProfile } from '../server/identityService';
@@ -9,16 +10,9 @@ export class IdentityHttpTransport implements IIdentityTransport {
   private readonly origin: string;
 
   constructor(origin: string, private readonly fetchImpl: typeof fetch = (input, init) => fetch(input, init), private readonly timeoutMs = 5000) {
-    try {
-      const url = new URL(origin);
-      const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-      if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)
-        || url.username || url.password || url.search || url.hash || url.pathname !== '/'
-        || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000) throw new IdentityError('INVALID_CONFIG');
-      this.origin = url.origin;
-    } catch {
-      throw new IdentityError('INVALID_CONFIG');
-    }
+    const url = IdentityValidation.parseAllowedUrl(origin, { requireText: false, requireRootPath: true });
+    if (!url || !IdentityValidation.isSafeIntInRange(timeoutMs, 1, 60_000)) throw new IdentityError('INVALID_CONFIG');
+    this.origin = url.origin;
   }
 
   private async request(path: string, token: string, body?: unknown): Promise<unknown> {

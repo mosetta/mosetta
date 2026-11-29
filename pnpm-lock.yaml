@@ -1030,7 +1030,11 @@ importers:
         specifier: '*'
         version: 5.9.3
 
-  packages/router: {}
+  packages/router:
+    dependencies:
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/runtime:
     dependencies:
@@ -1109,6 +1113,9 @@ importers:
 
   packages/server-action:
     dependencies:
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
       '@mosetta/di':
         specifier: workspace:*
         version: link:../di
@@ -1191,7 +1198,11 @@ importers:
         specifier: '*'
         version: 26.1.1
 
-  packages/stores: {}
+  packages/stores:
+    dependencies:
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/tar: {}
 

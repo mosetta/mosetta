@@ -15,9 +15,11 @@
 export type TEndpointKind = 'handler' | 'action';
 
 /** what makes a page document an address: a handler of the root module, or one of its actions */
-export type IEndpointSpec
+export type TEndpointSpec
   = | { readonly kind: 'handler'; readonly handler: string }
-  | { readonly kind: 'action'; readonly action: string };
+    | { readonly kind: 'action'; readonly action: string };
+/** @deprecated Use TEndpointSpec instead. */
+export type { TEndpointSpec as IEndpointSpec };
 
 /** an address as the runner serves it — what the roots file keeps of it */
 export interface IEndpointEntry {
@@ -45,7 +47,7 @@ export function isReservedRoute(pattern: string): boolean {
 }
 
 /** the document's address, when it is one — null for a page */
-export function endpointSpecOf(doc: unknown): IEndpointSpec | null {
+export function endpointSpecOf(doc: unknown): TEndpointSpec | null {
   const spec = (doc as { endpoint?: { kind?: unknown; handler?: unknown; action?: unknown } } | null)?.endpoint;
   if (spec?.kind === 'handler' && typeof spec.handler === 'string') return { kind: 'handler', handler: spec.handler };
   if (spec?.kind === 'action' && typeof spec.action === 'string') return { kind: 'action', action: spec.action };
@@ -53,7 +55,7 @@ export function endpointSpecOf(doc: unknown): IEndpointSpec | null {
 }
 
 /** what of the module answers at an address: the handler's or the action's name */
-const nameOf = (spec: IEndpointSpec): string => (spec.kind === 'handler' ? spec.handler : spec.action);
+const nameOf = (spec: TEndpointSpec): string => (spec.kind === 'handler' ? spec.handler : spec.action);
 
 export const isEndpointDoc = (doc: unknown): boolean => {
   const spec = (doc as { endpoint?: unknown } | null)?.endpoint;

@@ -9,10 +9,12 @@ export interface IModuleMeta {
 }
 
 export type TModuleFactory = (
-  require: (id: string) => unknown,
-  exports: Record<string, unknown>,
-  module: { exports: unknown },
-  meta: IModuleMeta,
+  ...args: [
+    require: (id: string) => unknown,
+    exports: Record<string, unknown>,
+    module: { exports: unknown },
+    meta: IModuleMeta,
+  ]
 ) => void;
 
 export type TFactoryTuple = readonly [TModuleFactory, readonly string[]];

@@ -1,9 +1,9 @@
 import { ILoadedTile, TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import { useDi } from './di';
+import { ReactBindingError } from '../errors';
 
 
 export function useTile<T>(reference: string): T {
-  // TODO: validate provider
   const holder = useDi(TILES_HOLDER_TOKEN);
   const moduleValue = holder.getModule(reference);
 
@@ -15,7 +15,11 @@ export function useTile<T>(reference: string): T {
       // eslint-disable-next-line @typescript-eslint/only-throw-error -- Suspense protocol: throw the promise
       throw holder.loadModule(reference);
     }
-    throw new Error(`Cannot find module [${reference}]`);
+    throw new ReactBindingError({
+      appErrorType: 'REACT_TILE_NOT_FOUND',
+      message: `Cannot find module [${reference}]`,
+      details: { reference },
+    });
   }
 
   // A safely-loaded module carries its failure as data (load/exec error). Re-throw it so the
@@ -27,7 +31,11 @@ export function useTile<T>(reference: string): T {
   const clientModule = moduleValue as ILoadedTile<T>;
 
   if (!clientModule.module) {
-    throw new Error(`Cannot find module content for [${reference}]`);
+    throw new ReactBindingError({
+      appErrorType: 'REACT_TILE_EMPTY',
+      message: `Cannot find module content for [${reference}]`,
+      details: { reference },
+    });
   }
 
   return clientModule.module;

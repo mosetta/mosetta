@@ -25,3 +25,10 @@ export class IdentityError extends AppError {
     return new IdentityError(typeof code === 'string' && Object.hasOwn(failures, code) ? code as TIdentityErrorCode : 'IDENTITY_UNAVAILABLE');
   }
 }
+
+/** Public client error for project invitation HTTP responses and malformed payloads. */
+export class IdentityInvitationError extends AppError {
+  constructor(message: string, status = 502) {
+    super({ appErrorType: 'IDENTITY_INVITATION_ERROR', message, status, exposure: 'public' });
+  }
+}

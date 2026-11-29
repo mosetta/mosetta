@@ -1,6 +1,6 @@
 import { IdentityError } from '../errors/identityError';
-import { normalizeRemoteStamp } from '../clock';
-import { AccessPassPolicy } from '../access/policy';
+import { IdentityClock } from '../clock';
+import { IdentityValidation } from '../validation';
 import type { IResolvedAccess } from './identityClient';
 import type { IIdentityPerson, IIdentityProfile } from '../server/identityService';
 
@@ -16,35 +16,38 @@ export class IdentityCallerProfiles {
   private readonly kept = new Map<string, IKeptProfile>();
 
   constructor(private readonly now: () => number = Date.now, private readonly maxEntries = 512) {
-    if (!Number.isSafeInteger(maxEntries) || maxEntries < 1 || maxEntries > 10_000) throw new IdentityError('INVALID_CONFIG');
+    if (!IdentityValidation.isSafeIntInRange(maxEntries, 1, 10_000)) throw new IdentityError('INVALID_CONFIG');
+  }
+
+  private time(): number {
+    const time = this.now();
+    if (!IdentityValidation.isSafeIntInRange(time, 0)) throw new IdentityError('INVALID_CONFIG');
+    return time;
+  }
+
+  private static matchesHeld(held: IKeptProfile | undefined, current: IResolvedAccess['current'], time: number): held is IKeptProfile {
+    return !!held && held.checkedAtMs === current.checkedAtMs && held.currentExpiresAtMs === current.expiresAtMs
+      && held.checkedAtMs <= time && held.expiresAtMs > time;
   }
 
   async read(resolved: IResolvedAccess, load: () => Promise<IIdentityProfile>, options: { readonly fresh?: boolean } = {}): Promise<IIdentityPerson> {
     const { proof, current } = resolved;
     const key = JSON.stringify([proof, current.projectId]);
-    const held = this.kept.get(key);
-    const time = this.now();
-    if (!Number.isSafeInteger(time) || time < 0) throw new IdentityError('INVALID_CONFIG');
+    const time = this.time();
     if (proof.expiresAt * 1000 <= time) throw new IdentityError('INVALID_PASS');
-    if (!options.fresh && current.cacheable && held && held.checkedAtMs === current.checkedAtMs
-      && held.currentExpiresAtMs === current.expiresAtMs && held.checkedAtMs <= time && held.expiresAtMs > time) return { ...held.person };
+    const held = this.kept.get(key);
+    if (!options.fresh && current.cacheable && IdentityCallerProfiles.matchesHeld(held, current, time)) return { ...held.person };
     this.kept.delete(key);
-    const person = await load();
-    if (!person || person.id !== proof.personId || !AccessPassPolicy.text(person.login, 512)
-      || !AccessPassPolicy.text(person.via, 2048)) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    const checked = this.now();
-    if (!Number.isSafeInteger(checked) || checked < 0) throw new IdentityError('INVALID_CONFIG');
+    const loaded = await load();
+    const result = IdentityValidation.extractPerson(loaded, proof.personId);
+    if (!result) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    const checked = this.time();
     if (proof.expiresAt * 1000 <= checked) throw new IdentityError('INVALID_PASS');
     if (current.cacheable && current.expiresAtMs <= checked) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    const result = { id: person.id, login: person.login, via: person.via };
-    const fields = ['cacheable', 'checkedAtMs', 'expiresAtMs'] as const;
-    const supplied = fields.some((field) => field in person);
-    if (supplied && (!fields.every((field) => Object.hasOwn(person, field)) || typeof person.cacheable !== 'boolean')) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    const stamp = supplied ? normalizeRemoteStamp(person.checkedAtMs, person.expiresAtMs, checked) : null;
-    if (stamp && person.cacheable && stamp.expiresAtMs <= checked) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    if (current.cacheable && stamp && person.cacheable) {
+    const { stamp, cacheable } = IdentityClock.readProfileStamp(loaded, checked);
+    if (current.cacheable && stamp && cacheable) {
       const expiresAtMs = Math.min(current.expiresAtMs, stamp.expiresAtMs, proof.expiresAt * 1000);
-      if (this.kept.size >= this.maxEntries) this.kept.delete(this.kept.keys().next().value!);
+      IdentityValidation.evictOldestIfFull(this.kept, this.maxEntries);
       this.kept.set(key, { person: { ...result }, checkedAtMs: current.checkedAtMs, currentExpiresAtMs: current.expiresAtMs, expiresAtMs });
     }
     return result;

@@ -5,22 +5,50 @@ import { IdentitySecrets } from '../secrets/identitySecrets';
 import { GrantCeilings } from '../grants/ceilings';
 import type { IIdentityGrant } from '../grants/model';
 import { AccessPassIssuer } from '../access/accessPass';
-import { AccessPassPolicy, STATIC_PROGRAM_MAX_TTL_SECONDS, identityNow } from '../access/policy';
+import { AccessPassPolicy, STATIC_PROGRAM_MAX_TTL_SECONDS } from '../access/policy';
 import { AccessKeyRepository } from '../keys/accessKeys';
+import { IdentityValidation } from '../validation';
 import type { TIdentityClock } from '../access/model';
+import type { IProjectAllowance } from '../authorization/policy';
 import type { IIdentitySession, IIdentitySessions, IIdentityTokens, IOpenSession } from './model';
+
+const OPEN_KEYS = ['personId', 'kind', 'grant', 'label', 'clientId', 'ttlSeconds', 'staticPass'] as const;
 
 /** Refresh rotation never changes the absolute session deadline or its consent reference. */
 export class IdentitySessionManager {
+  private readonly policy: AccessPassPolicy;
+
+  private readonly keys: AccessKeyRepository;
+
+  private readonly sessions: IIdentitySessions;
+
+  private readonly now: TIdentityClock;
+
+  private readonly ttlSeconds: number;
+
+  private readonly newId: () => string;
+
+  private readonly newSecret: () => string;
+
   constructor(
-    private readonly policy: AccessPassPolicy,
-    private readonly keys: AccessKeyRepository,
-    private readonly sessions: IIdentitySessions,
-    private readonly now: TIdentityClock = identityNow,
-    private readonly ttlSeconds = 30 * 86400,
-    private readonly newId: () => string = () => crypto.randomUUID(),
-    private readonly newSecret: () => string = IdentitySecrets.random,
+    ...args: [
+      policy: AccessPassPolicy,
+      keys: AccessKeyRepository,
+      sessions: IIdentitySessions,
+      now?: TIdentityClock,
+      ttlSeconds?: number,
+      newId?: () => string,
+      newSecret?: () => string,
+    ]
   ) {
+    const [policy, keys, sessions, now = AccessPassPolicy.now, ttlSeconds = 30 * 86400, newId = (): string => crypto.randomUUID(), newSecret = IdentitySecrets.random] = args;
+    this.policy = policy;
+    this.keys = keys;
+    this.sessions = sessions;
+    this.now = now;
+    this.ttlSeconds = ttlSeconds;
+    this.newId = newId;
+    this.newSecret = newSecret;
     if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds < 1) throw new IdentityError('INVALID_CONFIG');
   }
 
@@ -37,8 +65,39 @@ export class IdentitySessionManager {
 
   private secret(): string {
     const secret = this.newSecret();
-    if (!/^[A-Za-z0-9_-]{43}$/.test(secret)) throw new IdentityError('INVALID_CONFIG');
+    if (!IdentitySecrets.isToken(secret)) throw new IdentityError('INVALID_CONFIG');
     return secret;
+  }
+
+  private static validateGrantInput(input: IOpenSession): IProjectAllowance[] | null {
+    if (input.kind === 'session') {
+      if (input.grant !== undefined) throw new IdentityError('INVALID_ISSUANCE');
+      return null;
+    }
+    if (!IdentityValidation.isPlainObject(input.grant) || !IdentityValidation.hasOnlyKeys(input.grant, ['id', 'ceiling'])
+      || !AccessPassPolicy.text(input.grant.id)) throw new IdentityError('INVALID_ISSUANCE');
+    const ceiling = GrantCeilings.parse(input.grant.ceiling);
+    if (!ceiling) throw new IdentityError('INVALID_ISSUANCE');
+    return ceiling;
+  }
+
+  private static isValidTtlOption(input: IOpenSession): boolean {
+    if (input.ttlSeconds === undefined) return true;
+    if (input.kind === 'program' && !input.staticPass) return false;
+    const maxCustomTtl = input.kind === 'program' ? STATIC_PROGRAM_MAX_TTL_SECONDS : 365 * 86400;
+    return IdentityValidation.isSafeIntInRange(input.ttlSeconds, 1, maxCustomTtl);
+  }
+
+  private static validateOpenInput(input: IOpenSession): IProjectAllowance[] | null {
+    if (!IdentityValidation.isPlainObject(input) || !IdentityValidation.hasOnlyKeys(input, OPEN_KEYS)) throw new IdentityError('INVALID_ISSUANCE');
+    const validClient = input.clientId === undefined || (input.kind === 'program' && AccessPassPolicy.text(input.clientId, 512));
+    const validStatic = input.staticPass === undefined || (input.staticPass === true && input.kind === 'program');
+    if (!AccessPassPolicy.text(input.personId) || !AccessPassPolicy.text(input.label, 200)
+      || (input.kind !== 'session' && input.kind !== 'program') || !validClient || !validStatic
+      || !IdentitySessionManager.isValidTtlOption(input)) {
+      throw new IdentityError('INVALID_ISSUANCE');
+    }
+    return IdentitySessionManager.validateGrantInput(input);
   }
 
   open(input: IOpenSession): Promise<IIdentityTokens> {
@@ -48,7 +107,7 @@ export class IdentitySessionManager {
   /** Only the consumed-code exchange calls this; no ordinary-open fallback is permitted. */
   openProgram(approval: IIdentityCode): Promise<IIdentityTokens> {
     const code: IIdentityCode = { ...approval, ceiling: GrantCeilings.parse(approval?.ceiling) };
-    if (code.mode !== 'program' || !/^[a-f0-9]{64}$/.test(code.hash) || !code.ceiling?.length) return Promise.reject(new IdentityError('INVALID_PASS'));
+    if (code.mode !== 'program' || !IdentitySecrets.isHash(code.hash) || !code.ceiling?.length) return Promise.reject(new IdentityError('INVALID_PASS'));
     return this.openWith({ personId: code.personId, kind: 'program', label: code.label, clientId: code.clientId,
       grant: { id: 'approval_' + code.hash, ceiling: code.ceiling },
       ...(code.staticPass ? { staticPass: true } : {}),
@@ -57,27 +116,16 @@ export class IdentitySessionManager {
 
   private async openWith(input: IOpenSession, approval?: IIdentityCode): Promise<IIdentityTokens> {
     if (approval && typeof this.sessions.createProgram !== 'function') throw new IdentityError('INVALID_CONFIG');
-    const maxCustomTtl = input?.kind === 'program' ? STATIC_PROGRAM_MAX_TTL_SECONDS : 365 * 86400;
-    if (!input || typeof input !== 'object' || Array.isArray(input)
-      || Object.keys(input).some((key) => !['personId', 'kind', 'grant', 'label', 'clientId', 'ttlSeconds', 'staticPass'].includes(key))
-      || !AccessPassPolicy.text(input.personId) || !AccessPassPolicy.text(input.label, 200)
-      || input.grant !== undefined && (!input.grant || typeof input.grant !== 'object' || Array.isArray(input.grant)
-        || Object.keys(input.grant).some((key) => !['id', 'ceiling'].includes(key)))
-      || input.kind !== 'session' && input.kind !== 'program'
-      || input.clientId !== undefined && (input.kind !== 'program' || !AccessPassPolicy.text(input.clientId, 512))
-      || input.staticPass !== undefined && (input.staticPass !== true || input.kind !== 'program')
-      || input.ttlSeconds !== undefined && ((input.kind === 'program' && !input.staticPass) || !Number.isSafeInteger(input.ttlSeconds) || input.ttlSeconds < 1 || input.ttlSeconds > maxCustomTtl)
-      || (input.kind === 'session' ? input.grant !== undefined : !AccessPassPolicy.text(input.grant?.id) || !GrantCeilings.parse(input.grant?.ceiling))) throw new IdentityError('INVALID_ISSUANCE');
+    const ceiling = IdentitySessionManager.validateOpenInput(input);
     const now = this.now();
     const id = this.newId();
     const ttl = input.ttlSeconds ?? this.ttlSeconds;
-    if (!AccessPassPolicy.text(id) || !Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(now + ttl)) throw new IdentityError('INVALID_CONFIG');
+    if (!AccessPassPolicy.text(id) || !IdentityValidation.isSafeIntInRange(now, 0) || !Number.isSafeInteger(now + ttl)) throw new IdentityError('INVALID_CONFIG');
     const session: IIdentitySession = { id, personId: input.personId, kind: input.kind, label: input.label,
       createdAt: now, expiresAt: now + ttl, revokedAt: null, ...(input.grant ? { grantId: input.grant.id } : {}),
       ...(input.clientId === undefined ? {} : { clientId: input.clientId }) };
-    const grant: IIdentityGrant | null = input.grant ? { id: input.grant.id, personId: session.personId, sessionId: session.id,
-      kind: 'program', audience: this.policy.audience, ceiling: GrantCeilings.parse(input.grant.ceiling)!,
-      issuedAt: now, expiresAt: session.expiresAt, revokedAt: null } : null;
+    const grant: IIdentityGrant | null = input.grant && ceiling ? { id: input.grant.id, personId: session.personId, sessionId: session.id,
+      kind: 'program', audience: this.policy.audience, ceiling, issuedAt: now, expiresAt: session.expiresAt, revokedAt: null } : null;
     const refresh = this.secret();
     const tokens = await this.tokens(session, refresh, input.staticPass === true);
     const hash = await IdentitySecrets.hash(refresh);
@@ -108,7 +156,7 @@ export class IdentitySessionManager {
   }
 
   async refresh(token: string): Promise<IIdentityTokens> {
-    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new IdentityError('INVALID_PASS');
+    if (!IdentitySecrets.isToken(token)) throw new IdentityError('INVALID_PASS');
     const replacement = this.secret();
     if (replacement === token) throw new IdentityError('INVALID_CONFIG');
     const now = this.now();

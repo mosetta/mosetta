@@ -2,6 +2,8 @@
 // private staging bucket first. A signed PUT grants no public asset. Root separately verifies
 // the actual stored bytes and fresh publication rights before streaming to its fixed media/ key.
 // These types/rules carry no authorization claims, credentials or general store operations.
+import { ContentInvariantError } from './errors';
+
 const IMAGE_TYPES: Record<string, string> = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
@@ -59,7 +61,7 @@ export function mediaIssue(type: string, size: number): string | null {
  */
 export function mediaObjectKey(name: string, type: string, now: Date = new Date()): string {
   const ext = IMAGE_TYPES[type] ?? VIDEO_TYPES[type];
-  if (!ext) throw new Error(`media: unsupported type ${type}`);
+  if (!ext) throw new ContentInvariantError('MEDIA_UNSUPPORTED_TYPE', `media: unsupported type ${type}`);
   const base = name.replace(/\.[^.]*$/, '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'media';
   const stamp = now.getTime().toString(36);
   const yyyy = now.getUTCFullYear();
@@ -112,7 +114,7 @@ export interface IMediaResourcePort {
 const MEDIA_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 export const isMediaTarget = (value: IMediaResourceTarget): boolean => Boolean(value && MEDIA_UUID.test(value.resourceId) && MEDIA_UUID.test(value.incarnation));
 export const mediaReference = (value: IMediaResourceTarget): string => {
-  if (!isMediaTarget(value)) throw new Error('Invalid media reference');
+  if (!isMediaTarget(value)) throw new ContentInvariantError('MEDIA_INVALID_REFERENCE', 'Invalid media reference');
   return `${MEDIA_RESOURCE_PATH}${value.resourceId}/${value.incarnation}`;
 };
 /** Only an exact canonical relative reference; arbitrary URLs and embedded text are not capabilities. */
@@ -126,11 +128,11 @@ export function parseMediaReference(value: string): IMediaResourceTarget | null 
 export function mediaReferences(document: unknown): IMediaResourceTarget[] {
   const refs = new Map<string, IMediaResourceTarget>(); let visited = 0;
   const visit = (value: unknown, depth: number): void => {
-    if (++visited > 100_000 || depth > 128) throw new Error('Media reference scan limit');
+    if (++visited > 100_000 || depth > 128) throw new ContentInvariantError('MEDIA_SCAN_LIMIT', 'Media reference scan limit');
     if (typeof value === 'string') {
       const target = parseMediaReference(value); if (target) refs.set(mediaReference(target), target);
     } else if (Array.isArray(value)) for (const child of value) visit(child, depth + 1);
     else if (value && typeof value === 'object') for (const child of Object.values(value)) visit(child, depth + 1);
   };
-  visit(document, 0); if (refs.size > 128) throw new Error('Too many media references'); return [...refs.values()];
+  visit(document, 0); if (refs.size > 128) throw new ContentInvariantError('MEDIA_TOO_MANY_REFERENCES', 'Too many media references'); return [...refs.values()];
 }

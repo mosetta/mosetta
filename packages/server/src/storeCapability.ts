@@ -36,7 +36,12 @@ export interface IHostContext {
  */
 export function grantThrough(ctx: IHostContext | undefined, managedRead?: IManagedStoreReadPort, previewRead?: IPreviewReadView): TRequestStoreGrant | undefined {
   const entrypoint = ctx?.exports?.StoreCapability as ((options: { props: IHostStoreGrant }) => unknown) | undefined;
-  return typeof entrypoint === 'function' ? Object.assign((grant: Parameters<TRequestStoreGrant>[0], request: Request, view: Parameters<TRequestStoreGrant>[2], assets?: Parameters<TRequestStoreGrant>[3]) => entrypoint({ props: storeGrantFor(grant, request, view, assets, managedRead, previewRead) }), { viewKey: previewRead?.isolationKey ?? null }) : undefined;
+  if (typeof entrypoint !== 'function') return undefined;
+  const grantFn = (...args: Parameters<TRequestStoreGrant>): unknown => {
+    const [grant, request, view, assets] = args;
+    return entrypoint({ props: storeGrantFor(grant, request, view, assets, managedRead, previewRead) });
+  };
+  return Object.assign(grantFn, { viewKey: previewRead?.isolationKey ?? null });
 }
 
 export type { IManagedStoreReadPort, IMaterializedStoreAsset } from './storeBoundary';

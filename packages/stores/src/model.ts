@@ -9,11 +9,20 @@
  *   public-code (a project that owns its distribution); with one, they go to the project's own
  *   media folder — a shared distribution's code folder is nobody's to upload into.
  */
-export type StoreKind = 'content' | 'public-code' | 'private-code' | 'media';
+export type TStoreKind = 'content' | 'public-code' | 'private-code' | 'media';
 
-export type StoreOp = 'get' | 'conditionalGet' | 'list' | 'put' | 'delete';
+/** @deprecated Use TStoreKind instead. */
+export type { TStoreKind as StoreKind };
 
-export type StoreIntent = 'read' | 'read-write';
+export type TStoreOp = 'get' | 'conditionalGet' | 'list' | 'put' | 'delete';
+
+/** @deprecated Use TStoreOp instead. */
+export type { TStoreOp as StoreOp };
+
+export type TStoreIntent = 'read' | 'read-write';
+
+/** @deprecated Use TStoreIntent instead. */
+export type { TStoreIntent as StoreIntent };
 
 /** plain fetch against a base URL: get + conditionalGet, no listing, no writes */
 export interface IWebConnector {
@@ -62,9 +71,9 @@ export type TConnector = IWebConnector | IS3Connector | ICapabilityConnector;
 export interface IStoreConnector {
   /** for humans and logs; an id will arrive together with the control plane */
   readonly name: string;
-  readonly store: StoreKind;
+  readonly store: TStoreKind;
   /** a DECLARATION of intent — real rights are held by the store (credentials may grant less) */
-  readonly intent: StoreIntent;
+  readonly intent: TStoreIntent;
   readonly connector: TConnector;
   /**
    * The TILE HOST a code store belongs to: a site's tiles may come from several — the platform's,
@@ -96,14 +105,14 @@ export interface IPutMeta {
   readonly ifNoneMatch?: '*';
 }
 
-const STORES: readonly StoreKind[] = ['content', 'public-code', 'private-code', 'media'];
+const STORES: readonly TStoreKind[] = ['content', 'public-code', 'private-code', 'media'];
 
 /** operations are derived from the connector and the intent — the provider-selection contract */
-export function opsOf(provider: IStoreConnector): ReadonlySet<StoreOp> {
+export function opsOf(provider: IStoreConnector): ReadonlySet<TStoreOp> {
   if (provider.connector.transport === 'web') return new Set(['get', 'conditionalGet']);
   // s3 and capability alike: listing and reads; writes only with a read-write intent (a
   // capability's host enforces the same on its side — the intent here only steers selection)
-  const ops: StoreOp[] = ['get', 'conditionalGet', 'list'];
+  const ops: TStoreOp[] = ['get', 'conditionalGet', 'list'];
   if (provider.intent === 'read-write') ops.push('put', 'delete');
   return new Set(ops);
 }
@@ -121,28 +130,48 @@ export function clientProjection(providers: readonly IStoreConnector[]): IStoreC
   return providers.filter(clientSafe);
 }
 
+interface IRawConnector {
+  readonly transport?: unknown;
+  readonly url?: unknown;
+  readonly endpoint?: unknown;
+  readonly bucket?: unknown;
+  readonly prefix?: unknown;
+  readonly credentials?: unknown;
+  readonly binding?: unknown;
+}
+
+function parseS3Credentials(value: unknown): IS3Credentials | null | undefined {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== 'object') return null;
+  const creds = value as { accessKeyId?: unknown; secretAccessKey?: unknown };
+  if (typeof creds.accessKeyId !== 'string' || typeof creds.secretAccessKey !== 'string') return null;
+  return { accessKeyId: creds.accessKeyId, secretAccessKey: creds.secretAccessKey };
+}
+
+function parseS3Connector(raw: IRawConnector): IS3Connector | null {
+  if (typeof raw.endpoint !== 'string' || raw.endpoint === '') return null;
+  if (typeof raw.bucket !== 'string' || raw.bucket === '') return null;
+  if (raw.prefix !== undefined && (typeof raw.prefix !== 'string' || (raw.prefix !== '' && !raw.prefix.endsWith('/')))) return null;
+  const credentials = parseS3Credentials(raw.credentials);
+  if (credentials === null) return null;
+  return {
+    transport: 's3',
+    endpoint: raw.endpoint,
+    bucket: raw.bucket,
+    ...(typeof raw.prefix === 'string' && raw.prefix !== '' ? { prefix: raw.prefix } : {}),
+    ...(credentials ? { credentials } : {}),
+  };
+}
+
 function asConnector(value: unknown): TConnector | null {
-  const c = value as { transport?: unknown; url?: unknown; endpoint?: unknown; bucket?: unknown; prefix?: unknown; credentials?: unknown; binding?: unknown };
+  const c = value as IRawConnector | null | undefined;
   if (c?.transport === 'capability') {
     return typeof c.binding === 'string' && /^[A-Z][A-Z0-9_]*$/.test(c.binding) ? { transport: 'capability', binding: c.binding } : null;
   }
   if (c?.transport === 'web') {
     return typeof c.url === 'string' && c.url !== '' ? { transport: 'web', url: c.url } : null;
   }
-  if (c?.transport === 's3') {
-    if (typeof c.endpoint !== 'string' || c.endpoint === '') return null;
-    if (typeof c.bucket !== 'string' || c.bucket === '') return null;
-    if (c.prefix !== undefined && (typeof c.prefix !== 'string' || (c.prefix !== '' && !c.prefix.endsWith('/')))) return null;
-    const creds = c.credentials as { accessKeyId?: unknown; secretAccessKey?: unknown } | undefined;
-    if (creds !== undefined && (typeof creds?.accessKeyId !== 'string' || typeof creds?.secretAccessKey !== 'string')) return null;
-    return {
-      transport: 's3',
-      endpoint: c.endpoint,
-      bucket: c.bucket,
-      ...(typeof c.prefix === 'string' && c.prefix !== '' ? { prefix: c.prefix } : {}),
-      ...(creds ? { credentials: { accessKeyId: creds.accessKeyId as string, secretAccessKey: creds.secretAccessKey as string } } : {}),
-    };
-  }
+  if (c?.transport === 's3') return parseS3Connector(c);
   return null;
 }
 
@@ -152,6 +181,29 @@ const STUBS = new WeakMap<ICapabilityConnector, unknown>();
 /** the stub behind a capability connector, or undefined when it was parsed without bindings */
 export function stubOf(connector: ICapabilityConnector): unknown {
   return STUBS.get(connector);
+}
+
+function parseConnectorEntry(entry: unknown, bindings?: Record<string, unknown>): IStoreConnector | null {
+  const p = entry as { name?: unknown; store?: unknown; intent?: unknown; connector?: unknown; source?: unknown } | null | undefined;
+  if (typeof p?.name !== 'string' || p.name === '') return null;
+  if (!STORES.includes(p.store as TStoreKind)) return null;
+  if (p.intent !== 'read' && p.intent !== 'read-write') return null;
+  // a store of a source whose key is malformed is dropped whole — never taken for the host's
+  if (p.source !== undefined && (typeof p.source !== 'string' || !SOURCE_RE.test(p.source))) return null;
+  const connector = asConnector(p.connector);
+  if (!connector) return null;
+  if (connector.transport === 'capability') {
+    const stub = bindings?.[connector.binding];
+    if (!stub) return null;
+    STUBS.set(connector, stub);
+  }
+  return {
+    name: p.name,
+    store: p.store as TStoreKind,
+    intent: p.intent,
+    connector,
+    ...(typeof p.source === 'string' ? { source: p.source } : {}),
+  };
 }
 
 /**
@@ -168,20 +220,8 @@ export function parseStoreConnectors(value: unknown, bindings?: Record<string, u
   if (!Array.isArray(value)) return [];
   const out: IStoreConnector[] = [];
   for (const entry of value) {
-    const p = entry as { name?: unknown; store?: unknown; intent?: unknown; connector?: unknown; source?: unknown };
-    if (typeof p?.name !== 'string' || p.name === '') continue;
-    if (!STORES.includes(p.store as StoreKind)) continue;
-    if (p.intent !== 'read' && p.intent !== 'read-write') continue;
-    // a store of a source whose key is malformed is dropped whole — never taken for the host's
-    if (p.source !== undefined && (typeof p.source !== 'string' || !SOURCE_RE.test(p.source))) continue;
-    const connector = asConnector(p.connector);
-    if (!connector) continue;
-    if (connector.transport === 'capability') {
-      const stub = bindings?.[connector.binding];
-      if (!stub) continue;
-      STUBS.set(connector, stub);
-    }
-    out.push({ name: p.name, store: p.store as StoreKind, intent: p.intent, connector, ...(typeof p.source === 'string' ? { source: p.source } : {}) });
+    const parsed = parseConnectorEntry(entry, bindings);
+    if (parsed) out.push(parsed);
   }
   return out;
 }

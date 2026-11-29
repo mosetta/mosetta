@@ -165,13 +165,24 @@ export interface IRoleIssue {
 
 /** Validates a project's complete role graph and expands whole-role assignments. */
 export class RolePolicy {
+  readonly projectId: string;
+
   private readonly roles = new Map<string, IRoleDefinition>();
 
   private readonly problems: IRoleIssue[] = [];
 
   private readonly invalid = new Set<string>();
 
-  constructor(readonly projectId: string, roles: readonly IRoleDefinition[], scopeIds: readonly string[], operations: readonly IOperationDefinition[]) {
+  constructor(
+    ...args: [
+      projectId: string,
+      roles: readonly IRoleDefinition[],
+      scopeIds: readonly string[],
+      operations: readonly IOperationDefinition[],
+    ]
+  ) {
+    const [projectId, roles, scopeIds, operations] = args;
+    this.projectId = projectId;
     const scopes = new Set(scopeIds);
     const catalogue = new Map(operations.map((operation) => [operation.name, operation.target]));
     for (const role of roles) {

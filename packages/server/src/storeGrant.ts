@@ -2,8 +2,8 @@ import { ClosedStoreCapability, FactoryPublishedCapability, ManagedStoreReadCapa
 import type { IManagedStoreReadPort, IMaterializedStoreAsset } from './storeBoundary';
 import { CapabilityError, StoreCapabilityCore } from '@mosetta/stores';
 import type { ICapabilityGrant, IStoreCapability } from '@mosetta/stores';
+import { previewTokenFromRequest } from './internal/httpHelpers';
 import { parsePreviewToken, previewDocPath } from './previewToken';
-import { BLOCK_ORIGIN_HEADER } from '@mosetta/server-action/core';
 import type { IPreviewReadView } from './previewGrant';
 import type { TStoreView } from './factory/shared';
 
@@ -16,12 +16,28 @@ export interface IHostStoreGrant extends ICapabilityGrant {
   readonly assets?: readonly IMaterializedStoreAsset[];
 }
 
-export function storeGrantFor(grant: ICapabilityGrant, request: Request, view: TStoreView, assets: readonly IMaterializedStoreAsset[] = [], managedRead?: IManagedStoreReadPort, previewRead?: IPreviewReadView): IHostStoreGrant {
-  const selected = new URL(request.url).searchParams.get('previewToken') ?? new URLSearchParams(request.headers.get(BLOCK_ORIGIN_HEADER) ?? '').get('preview');
+export function storeGrantFor(
+  ...args: [
+    grant: ICapabilityGrant,
+    request: Request,
+    view: TStoreView,
+    assets?: readonly IMaterializedStoreAsset[],
+    managedRead?: IManagedStoreReadPort,
+    previewRead?: IPreviewReadView,
+  ]
+): IHostStoreGrant {
+  const [grant, request, view, assets = [], managedRead, previewRead] = args;
+  const selected = previewTokenFromRequest(request);
   const target = previewRead && selected ? parsePreviewToken(selected) : null;
   return {
-    provider: grant.provider, mode: grant.mode, ...(grant.published ? { published: true } : {}),
-    view, assets, ...(previewRead ? { previewRead } : {}), ...(managedRead ? { managedRead } : {}), ...(target ? { previewKey: previewDocPath(target) } : {}),
+    provider: grant.provider,
+    mode: grant.mode,
+    ...(grant.published ? { published: true } : {}),
+    view,
+    assets,
+    ...(previewRead ? { previewRead } : {}),
+    ...(managedRead ? { managedRead } : {}),
+    ...(target ? { previewKey: previewDocPath(target) } : {}),
   };
 }
 
@@ -33,7 +49,15 @@ export function createStoreCapability(grant: IHostStoreGrant, fetchImpl?: typeof
   if (!['action', 'public', 'preview'].includes(grant.view)) throw new CapabilityError('Missing content access context');
   if (grant.published || grant.view === 'public') return new FactoryPublishedCapability(raw);
   const managed = grant.managedRead ? new ManagedStoreReadCapability(grant.managedRead, grant) : null;
-  if (grant.previewKey && grant.previewRead) return new PreviewReadCapability(raw, grant, grant.previewKey, grant.previewRead, grant.view === 'action' ? managed : null);
+  if (grant.previewKey && grant.previewRead) {
+    return new PreviewReadCapability({
+      raw,
+      grant,
+      selected: grant.previewKey,
+      view: grant.previewRead,
+      fallback: grant.view === 'action' ? managed : null,
+    });
+  }
   if (grant.view === 'preview') return new FactoryPublishedCapability(raw);
   return managed ?? new ClosedStoreCapability();
 }

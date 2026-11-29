@@ -113,7 +113,8 @@ export class ThemeControl implements IThemeControl {
     try {
       this.chosen = view.localStorage.getItem(themeStorageName(this.settings.storageKey));
     } catch {
-      this.chosen = null; // storage denied (a sandboxed frame, blocked cookies)
+      // fallback: storage denied (a sandboxed frame, blocked cookies) falls back to system/default theme
+      this.chosen = null;
     }
     const media = view.matchMedia?.(DARK_QUERY);
     if (media) {
@@ -146,7 +147,7 @@ export class ThemeControl implements IThemeControl {
         if (known) view.localStorage.setItem(name, known);
         else view.localStorage.removeItem(name);
       } catch {
-        // not kept — the pick still holds for this visit
+        // safe: storage denied — the chosen theme still holds for the active visit
       }
       if (known) view.document.documentElement.setAttribute(attribute, known);
       else view.document.documentElement.removeAttribute(attribute);

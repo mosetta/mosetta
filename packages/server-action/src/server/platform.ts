@@ -1,4 +1,5 @@
 import { SingleDiToken } from '@mosetta/di';
+import { ServerActionError } from '../errors';
 import type { ICallerFetch } from '../core/callerFetch';
 import type { TPlatformStartCommand, TPlatformStartInput } from './platformStart';
 
@@ -79,9 +80,17 @@ export interface IPlatformOperations {
 }
 export const PLATFORM_TOKEN = new SingleDiToken<IPlatformOperations | null>('PLATFORM_TOKEN');
 
-export class PlatformControlError extends Error {
-  constructor(readonly code: string) {
-    super('The private platform operation was refused.');
+export class PlatformControlError extends ServerActionError {
+  readonly code: string;
+
+  constructor(code: string) {
+    super({
+      appErrorType: code,
+      message: 'The private platform operation was refused.',
+      status: 502,
+      exposure: 'public',
+    });
+    this.code = code;
   }
 }
 

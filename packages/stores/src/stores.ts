@@ -11,8 +11,20 @@ export type {
   StoreOp,
   StoreKind,
   TConnector,
+  TStoreIntent,
+  TStoreKind,
+  TStoreOp,
 } from './model';
-export { ConnectorHandle, StoreOpError } from './handle';
+export {
+  CapabilityError,
+  StoreCapabilityNotGrantedError,
+  StoreError,
+  StoreListError,
+  StoreOpError,
+  StorePresignError,
+} from './errors';
+export type { IStoreErrorOptions } from './errors';
+export { ConnectorHandle } from './handle';
 export { parseListing } from './listing';
 export type { IListingPage } from './listing';
 export { StoreConnectors } from './manager';
@@ -25,13 +37,11 @@ export {
   actionGrantBinding,
   actionGrantIndexOf,
   capabilityBinding,
-  CapabilityError,
   capabilityView,
   effectiveMode,
+  isPersonalMemoryKey,
   registryIndexOf,
   safeStoreKey,
   StoreCapabilityCore,
 } from './capability';
 export type { ICapabilityGrant, IStoreCapability, TCapabilityGrant } from './capability';
-
-export { isPersonalMemoryKey } from './capability';

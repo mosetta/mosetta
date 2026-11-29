@@ -1,0 +1,197 @@
+import type { IBlueprintManifest } from '@mosetta/content/roots';
+import type { ISiteManifest } from '@mosetta/content/manifest';
+import type { ILineInstruction } from '@mosetta/router/core';
+import { BLOCK_GIVEN_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, encodeEndpoint, parseBlock, serverActionRoute, SERVICE_CALL_HEADER } from '@mosetta/server-action/core';
+import type { IBlock } from '@mosetta/server-action/core';
+import type { IStoreConnector, StoreConnectors } from '@mosetta/stores';
+import type { BlockReader } from '../blockReader';
+import { blockFitsModule } from '../blockReader';
+import type { LruCache } from '../internal/lruCache';
+import type { IPreviewOverride, TOverrides } from '../previewOverride';
+import type { ServerTiming } from '../serverTiming';
+import { ACTION_ROUTE_PREFIX, actionLineInstruction, defaultRootRendererOf, disabledDistributionsOf, manifestAtLatestTools, normalizedSiteUrl, siteLineInstruction, siteLineSet } from '../siteComposition';
+import { actionCallOf, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf, servicesOffered } from '../siteEndpoints';
+import type { IMatchedEndpoint } from '../siteEndpoints';
+import type { IResponseCache } from '../types';
+import { serviceHandOver } from './gateTelemetry';
+import type { LineRunner } from './lineRunner';
+import { EMPTY_FTD, text } from './shared';
+import type { IGrants, StoreResolver } from './shared';
+import { ignoredQueryOfManifest } from './siteKnowledge';
+import type { SiteKnowledge } from './siteKnowledge';
+
+/** STAGE 1's answer: the site a request is for */
+export interface ISiteAsked {
+  readonly selector: string;
+  readonly registry: readonly IStoreConnector[];
+  readonly manager: StoreConnectors;
+  readonly resolver: StoreResolver;
+  readonly override: IPreviewOverride | null;
+  readonly tab: IPreviewOverride | null;
+  readonly epoch: string;
+  readonly generation: string | null;
+  readonly manifest?: ISiteManifest | null;
+}
+
+/** STAGE 2's answer: where the request goes */
+export interface ILineChosen {
+  readonly iso: ILineInstruction;
+  readonly url: URL;
+  readonly preview: boolean;
+  readonly address: string;
+  readonly disabled: readonly string[];
+  readonly vouched: string | null;
+  readonly block: IBlock | null;
+  readonly endpointWord: string | null;
+  readonly call?: { readonly url: string; readonly method: string; readonly body: string | null };
+}
+
+/** Shared collaborators passed from `FactoryGate` into pipeline stage helpers. */
+export interface IGateDeps {
+  readonly scope: string;
+  readonly mosaicCache: IResponseCache | null;
+  readonly knowledge: SiteKnowledge;
+  readonly lines: LineRunner;
+  readonly blocks: BlockReader;
+  readonly engines: LruCache<string, string>;
+}
+
+type TBaseChosen = Omit<ILineChosen, 'iso' | 'block' | 'endpointWord'>;
+
+/** Builds a site line instruction for a project engine (live or preview). */
+export async function buildSiteLine(
+  deps: IGateDeps,
+  options: {
+    readonly site: ISiteAsked;
+    readonly preview: boolean;
+    readonly engine: string | null;
+    readonly url: URL;
+    readonly disabled: readonly string[];
+    readonly readAlready?: IBlueprintManifest | null;
+  },
+): Promise<ILineInstruction | Response> {
+  const { site, preview, engine, url, disabled, readAlready } = options;
+  const [read, written] = await Promise.all([
+    deps.knowledge.tileDescriptorFor({ manager: site.manager, registry: site.registry, selector: site.selector, epoch: site.epoch, override: site.override }),
+    readAlready !== undefined ? readAlready : deps.knowledge.blueprintManifestFor(site.manager, site.selector, site.generation),
+  ]);
+  const snap = read ?? EMPTY_FTD;
+  if (!written) return text(503, 'mosetta factory gate: the content store did not answer — try again');
+  const roots = manifestAtLatestTools(written, snap.catalog, snap.overrides);
+  const chosen = engine ?? defaultRootRendererOf(roots) ?? (preview ? await deps.knowledge.previewRootRenderer(site.manager, url, snap.catalog) : null);
+  if (!chosen) return text(404, 'mosetta factory gate: nothing is published here');
+  return siteLineInstruction({
+    engine: chosen,
+    preview,
+    set: siteLineSet(roots, snap, chosen, disabled),
+    registry: site.registry,
+    snap,
+    disabled,
+    ...(site.override && snap.overrides ? { override: { key: site.override.key, overrides: snap.overrides, look: site.tab?.key ?? null } } : {}),
+  });
+}
+
+async function serveActionOffers(
+  deps: IGateDeps,
+  ctx: { readonly site: ISiteAsked; readonly disabled: readonly string[]; readonly timing: ServerTiming },
+): Promise<Response> {
+  const snap = await ctx.timing.measure('catalog', () => deps.knowledge.tileDescriptorFor({
+    manager: ctx.site.manager, registry: ctx.site.registry, selector: ctx.site.selector, epoch: ctx.site.epoch,
+  }));
+  if (!snap) return text(503, 'mosetta factory gate: the catalogs did not answer — try again');
+  const services = servicesOffered(snap.entities, (id) => snap.privateTileHostOf?.has(id) ?? false);
+  return new Response(JSON.stringify({ modules: offersOf(snap.offers ?? new Map(), ctx.disabled), ...(services.length ? { services } : {}) }), {
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  });
+}
+
+async function resolveEndpointLine(
+  deps: IGateDeps,
+  ctx: {
+    readonly request: Request;
+    readonly site: ISiteAsked;
+    readonly grants: IGrants;
+    readonly timing: ServerTiming;
+    readonly chosen: TBaseChosen;
+    readonly matched: IMatchedEndpoint;
+  },
+): Promise<ILineChosen | Response> {
+  const { request, site, grants, timing, chosen, matched } = ctx;
+  const snap = await timing.measure('catalog', () => deps.knowledge.tileDescriptorFor({
+    manager: site.manager, registry: site.registry, selector: site.selector, epoch: site.epoch,
+  }));
+  const endpoint = ledEndpoint(matched, serverToolLeadOf(snap?.catalog ?? {}, snap?.privateTileHostOf?.keys() ?? []));
+  const { module, kind } = endpoint.entry;
+  const path = serverActionRoute(module, (kind === 'action' ? endpoint.entry.action : endpoint.entry.handler) ?? '');
+  const iso = actionLineInstruction(path, site.registry, chosen.disabled, grants.actions, snap);
+  if (iso instanceof Response) return iso;
+  return kind === 'action'
+    ? { ...chosen, iso, block: null, endpointWord: null, call: actionCallOf(request, chosen.url, path) }
+    : { ...chosen, iso, block: null, endpointWord: encodeEndpoint(endpointCallOf(endpoint)) };
+}
+
+async function resolveActionLine(
+  deps: IGateDeps,
+  ctx: { readonly request: Request; readonly site: ISiteAsked; readonly grants: IGrants; readonly timing: ServerTiming; readonly chosen: TBaseChosen },
+): Promise<ILineChosen | Response> {
+  const { request, site, grants, timing, chosen } = ctx;
+  const fullId = chosen.url.pathname.slice(ACTION_ROUTE_PREFIX.length).split('/').filter(Boolean)[0] ?? '';
+  const from = request.headers.get(BLOCK_ORIGIN_HEADER);
+  const content = from ? site.manager.pick('content', 'get') : null;
+  const readBlock = (overrides?: TOverrides): Promise<IBlock | null> => (from && content
+    ? timing.measure('block', () => deps.blocks.read(from, fullId, (key) => content.get(key), {
+      store: site.selector,
+      draftAccess: request.headers.get(DRAFT_ACCESS_HEADER) === '1',
+      generation: site.generation,
+      overrides,
+    }))
+    : Promise.resolve(null));
+  if (request.headers.has(SERVICE_CALL_HEADER)) return serviceHandOver(await readBlock());
+  const snap = await timing.measure('catalog', () => deps.knowledge.tileDescriptorFor({
+    manager: site.manager, registry: site.registry, selector: site.selector, epoch: site.epoch, override: site.override,
+  }));
+  const iso = actionLineInstruction(chosen.url.pathname, site.registry, chosen.disabled, grants.actions, snap);
+  if (iso instanceof Response) return iso;
+  const given = request.headers.get(BLOCK_GIVEN_HEADER);
+  if (given !== null) {
+    const block = parseBlock(given);
+    return { ...chosen, iso, block: block && blockFitsModule(block.reference, fullId) ? block : null, endpointWord: null };
+  }
+  return { ...chosen, iso, block: await readBlock(snap?.overrides), endpointWord: null };
+}
+
+async function resolveWrittenManifest(deps: IGateDeps, site: ISiteAsked, preview: boolean): Promise<IBlueprintManifest | null | undefined> {
+  if (site.manifest !== undefined) return site.manifest ? site.manifest.roots : null;
+  if (preview) return undefined;
+  return deps.knowledge.blueprintManifestFor(site.manager, site.selector, site.generation);
+}
+
+/** STAGE 2 — routes the request to offers, a site endpoint, a server action, or the site line. */
+export async function chooseLineFor(
+  deps: IGateDeps,
+  ctx: { readonly request: Request; readonly site: ISiteAsked; readonly grants: IGrants; readonly timing: ServerTiming },
+): Promise<ILineChosen | Response> {
+  const { request, site, grants, timing } = ctx;
+  const asked = new URL(request.url);
+  const action = asked.pathname.startsWith(ACTION_ROUTE_PREFIX);
+  const ignored = site.manifest !== undefined
+    ? ignoredQueryOfManifest(site.manifest)
+    : await deps.knowledge.ignoredQueryFor(site.manager, site.selector, site.generation);
+  const url = action ? asked : normalizedSiteUrl(asked, ignored);
+  const preview = url.searchParams.has('previewToken');
+  const address = `${deps.scope}|${site.selector}:${site.epoch}:${preview ? 'preview' : 'live'}:${url.pathname}`;
+  const disabled = disabledDistributionsOf(request.headers);
+  const chosen: TBaseChosen = { url, preview, address, disabled, vouched: !action && !preview ? site.generation : null };
+
+  if (action && url.pathname === ACTION_ROUTE_PREFIX && (request.method === 'GET' || request.method === 'HEAD')) {
+    return serveActionOffers(deps, { site, disabled, timing });
+  }
+  if (action) return resolveActionLine(deps, { request, site, grants, timing, chosen });
+  const written = await resolveWrittenManifest(deps, site, preview);
+  const matched = !preview && written ? matchEndpoint(written, url) : null;
+  if (matched) return resolveEndpointLine(deps, { request, site, grants, timing, chosen, matched });
+  const iso = await timing.measure('route', () => buildSiteLine(deps, {
+    site, preview, engine: deps.engines.peek(address) ?? null, url, disabled, readAlready: written,
+  }));
+  return iso instanceof Response ? iso : { ...chosen, iso, block: null, endpointWord: null };
+}

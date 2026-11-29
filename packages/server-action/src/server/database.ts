@@ -39,13 +39,7 @@
  */
 
 import { SingleDiToken } from '@mosetta/di';
-
-// THE PROJECT'S DATABASE as a server action sees it: the host grants the isolate a capability (an
-// RPC stub, `DATABASE` in its env) fixed to this project's own database — the isolate names no
-// database and holds no key to any; whatever it asks reaches its own and nothing else. The stub
-// speaks two words, `query` and `batch`, in rows and columns; the D1-shaped client below is built
-// over them here, in the isolate, so that code written for D1 (and the ORM drivers written for it)
-// runs unchanged.
+import { ServerActionInvariantError } from '../errors';
 
 /** a value a parameter or a cell may hold */
 export type TDatabaseValue = string | number | boolean | null | ArrayBuffer;
@@ -123,6 +117,11 @@ export const DATABASE_TOKEN = new SingleDiToken<IDatabase>('DATABASE_TOKEN');
 
 const NO_DATABASE = 'no database here: the host runs this module without one';
 
+const unavailableDatabaseError = (): ServerActionInvariantError => new ServerActionInvariantError('DATABASE_UNAVAILABLE', NO_DATABASE, {
+  status: 503,
+  exposure: 'internal',
+});
+
 /** a parameter as the stub takes it: a boolean becomes 1 or 0 (SQLite has no booleans), undefined null */
 export function parameterOf(value: unknown): unknown {
   if (value === undefined) return null;
@@ -130,12 +129,21 @@ export function parameterOf(value: unknown): unknown {
   return value;
 }
 
-const metaOf = (q: IDatabaseQuery): IDatabaseMeta => ({ changes: q.changes, last_row_id: q.lastRowId, rows_read: q.rowsRead, rows_written: q.rowsWritten });
+const metaOf = (q: IDatabaseQuery): IDatabaseMeta => ({
+  changes: q.changes,
+  last_row_id: q.lastRowId,
+  rows_read: q.rowsRead,
+  rows_written: q.rowsWritten,
+});
 
 /** a row as an object, by the columns */
 const objectOf = (columns: readonly string[], row: readonly unknown[]): Record<string, unknown> => Object.fromEntries(columns.map((name, i) => [name, row[i]]));
 
-const asResult = <T>(q: IDatabaseQuery) => ({ results: q.rows.map((row) => objectOf(q.columns, row) as T), success: true as const, meta: metaOf(q) });
+const asResult = <T>(q: IDatabaseQuery): { results: T[]; success: true; meta: IDatabaseMeta } => ({
+  results: q.rows.map((row) => objectOf(q.columns, row) as T),
+  success: true as const,
+  meta: metaOf(q),
+});
 
 /** a statement bound to its parameters, sent through the stub when read or run */
 class PreparedStatement implements IPreparedStatement {
@@ -151,11 +159,17 @@ class PreparedStatement implements IPreparedStatement {
     if (!row) return null;
     if (column === undefined) return objectOf(q.columns, row) as T;
     const at = q.columns.indexOf(column);
-    if (at < 0) throw new Error(`no column "${column}" in the answer (columns: ${q.columns.join(', ') || 'none'})`);
+    if (at < 0) {
+      throw new ServerActionInvariantError(
+        'DATABASE_COLUMN_NOT_FOUND',
+        `no column "${column}" in the answer (columns: ${q.columns.join(', ') || 'none'})`,
+        { status: 400, exposure: 'internal' },
+      );
+    }
     return row[at] as T;
   }
 
-  async all<T>() {
+  async all<T>(): Promise<{ results: T[]; success: true; meta: IDatabaseMeta }> {
     return asResult<T>(await this.rpc.query(this.sql, this.params));
   }
 
@@ -165,7 +179,7 @@ class PreparedStatement implements IPreparedStatement {
     return options?.columnNames ? [[...q.columns] as unknown as T, ...rows] : rows;
   }
 
-  async run() {
+  async run(): Promise<{ success: true; meta: IDatabaseMeta }> {
     const q = await this.rpc.query(this.sql, this.params);
     return { success: true as const, meta: metaOf(q) };
   }
@@ -176,26 +190,40 @@ export function databaseOf(binding: unknown): IDatabase {
   const rpc = binding as IDatabaseRpc | null | undefined;
   if (typeof rpc?.query !== 'function' || typeof rpc.batch !== 'function') {
     const refuse = (): never => {
-      throw new Error(NO_DATABASE);
+      throw unavailableDatabaseError();
     };
-    return { prepare: refuse, batch: () => Promise.reject(new Error(NO_DATABASE)), exec: () => Promise.reject(new Error(NO_DATABASE)), migrate: () => Promise.reject(new Error(NO_DATABASE)) };
+    return {
+      prepare: refuse,
+      batch: () => Promise.reject(unavailableDatabaseError()),
+      exec: () => Promise.reject(unavailableDatabaseError()),
+      migrate: () => Promise.reject(unavailableDatabaseError()),
+    };
   }
   return {
     prepare: (sql) => new PreparedStatement(rpc, sql),
     async migrate(migrations) {
-      if (typeof rpc.migrate !== 'function') throw new Error('this host\'s database takes no migrations');
+      if (typeof rpc.migrate !== 'function') {
+        throw new ServerActionInvariantError('DATABASE_MIGRATIONS_UNSUPPORTED', 'this host\'s database takes no migrations', {
+          status: 501,
+          exposure: 'internal',
+        });
+      }
       return { applied: await rpc.migrate(migrations) };
     },
     async batch<T>(statements: IPreparedStatement[]) {
       const asked = statements.map((s) => {
-        if (!(s instanceof PreparedStatement)) throw new Error('batch takes statements made by this database\'s prepare()');
+        if (!(s instanceof PreparedStatement)) {
+          throw new ServerActionInvariantError('DATABASE_INVALID_STATEMENT', 'batch takes statements made by this database\'s prepare()', {
+            status: 400,
+            exposure: 'internal',
+          });
+        }
         return { sql: s.sql, params: s.params };
       });
       return (await rpc.batch(asked)).map((q) => asResult<T>(q));
     },
     async exec(script) {
       const q = await rpc.query(script, []);
-      // the statements of the script, as D1 counts them: the ones with words in them
       const count = script.split(';').filter((part) => part.trim().length > 0).length;
       return { count, meta: metaOf(q) };
     },

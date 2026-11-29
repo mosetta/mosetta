@@ -1,15 +1,15 @@
-import { Constructable } from './constructable';
+import { TConstructable } from './constructable';
 import { DiParamNotDefinedError } from './errors';
 import { asScopable, asTokenable, setDependency } from './modifiers';
 import { GlobalScope, Scope } from './scope';
 import { MultiDiToken, SingleDiToken } from './tokens';
 
-export function DiService<T = unknown>(token: SingleDiToken<T>) {
+export function DiService<T = unknown>(token: SingleDiToken<T>): (target: TConstructable<T>) => void {
   if (!token) {
     throw new DiParamNotDefinedError('DiService', 'token');
   }
 
-  return function (target: Constructable<T>) {
+  return function (target: TConstructable<T>): void {
     const tokenable = asTokenable(target);
 
     if (!tokenable.__singleTokens) {
@@ -22,12 +22,12 @@ export function DiService<T = unknown>(token: SingleDiToken<T>) {
   };
 }
 
-export function DiScope<T = unknown>(scope: Constructable<Scope>) {
+export function DiScope<T = unknown>(scope: TConstructable<Scope>): (target: TConstructable<T>) => void {
   if (!scope) {
     throw new DiParamNotDefinedError('DiScope', 'scope');
   }
 
-  return function (target: Constructable<T>) {
+  return function (target: TConstructable<T>): void {
     asScopable(target).__scope = scope;
   };
 }
@@ -35,7 +35,7 @@ export function DiScope<T = unknown>(scope: Constructable<Scope>) {
 export function DiInject<Injected>(
   token: SingleDiToken<Injected>,
 ): (
-  object: Constructable<unknown>,
+  object: TConstructable<unknown>,
   propertyName: string | undefined,
   index: number,
 ) => void {
@@ -44,16 +44,16 @@ export function DiInject<Injected>(
   }
 
   return function DiInjectImplementation(
-    object: Constructable<unknown>,
+    object: TConstructable<unknown>,
     _propertyName: string | undefined,
     index: number,
-  ) {
+  ): void {
     setDependency(object, index, token);
   };
 }
 
 export function DiMultiInject<T>(token: MultiDiToken<T>): (
-  object: Constructable<unknown>,
+  object: TConstructable<unknown>,
   propertyName: string | undefined,
   index: number,
 ) => void {
@@ -62,20 +62,20 @@ export function DiMultiInject<T>(token: MultiDiToken<T>): (
   }
 
   return function DiMultiInjectImplementation(
-    object: Constructable<unknown>,
+    object: TConstructable<unknown>,
     _propertyName?: string,
     index?: number,
-  ) {
+  ): void {
     setDependency(object, index, token);
   };
 }
 
-export function DiMultiService<T = unknown>(token: MultiDiToken<T>) {
+export function DiMultiService<T = unknown>(token: MultiDiToken<T>): (target: TConstructable<T>) => void {
   if (!token) {
     throw new DiParamNotDefinedError('DiMultiService', 'token');
   }
 
-  return function (target: Constructable<T>) {
+  return function (target: TConstructable<T>): void {
     const tokenable = asTokenable(target);
 
     if (!tokenable.__multiTokens) {

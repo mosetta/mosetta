@@ -6,6 +6,7 @@
 // Scopes are paths — `/` (the whole project), `/<namespace>` (a distribution), `/<namespace>/<module>`
 // (one server module, without its version, so a new version keeps its secrets). A module is given
 // the narrowest scope that names a value, like a CSS cascade: three lookups by prefix, no tree.
+import { SecretValidationError } from '../errors';
 import { sealPlace } from './sealing';
 import type { ISealer } from './sealing';
 
@@ -139,8 +140,9 @@ export class ProjectSecrets {
   }
 
   /** the value a module of `namespace` named `module` is given for `name` — the narrowest scope's — or null */
-  async resolve(projectId: string, namespace: string, module: string, name: string): Promise<string | null> {
-    if (secretNameIssue(name)) throw new Error(`${name} is not a name a secret may have — UPPER_SNAKE_CASE`);
+  async resolve(...args: [projectId: string, namespace: string, module: string, name: string]): Promise<string | null> {
+    const [projectId, namespace, module, name] = args;
+    if (secretNameIssue(name)) throw new SecretValidationError(`${name} is not a name a secret may have — UPPER_SNAKE_CASE`);
     const key = `${projectId}\n${namespace}/${module}\n${name}`;
     const kept = this.opened.get(key);
     if (kept && this.now() - kept.at < this.cacheMs) return kept.value;
@@ -158,9 +160,10 @@ export class ProjectSecrets {
    * What the HOST keeps for itself (the keys of the services the site takes): sealed, in a scope no
    * module's lookup ever reaches and no setting of the site's may name.
    */
-  async hold(projectId: string, name: string, value: string, by: string | null): Promise<void> {
+  async hold(...args: [projectId: string, name: string, value: string, by: string | null]): Promise<void> {
+    const [projectId, name, value, by] = args;
     const issue = secretNameIssue(name) ?? (value.length > SECRET_VALUE_MAX ? `a value holds ${SECRET_VALUE_MAX} characters at most` : null);
-    if (issue) throw new Error(issue);
+    if (issue) throw new SecretValidationError(issue);
     await this.store.put(projectId, {
       scope: HOST_HELD_SCOPE,
       name,

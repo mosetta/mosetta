@@ -82,7 +82,10 @@ export function rootsEntryOf(kind: ContentKind, doc: unknown): IRootsEntry {
 }
 
 /** the file with one entity's entry set (or removed, `entry` null) */
-export function withRootsEntry(file: IBlueprintManifest, kind: ContentKind, name: string, entry: IRootsEntry | null): IBlueprintManifest {
+export function withRootsEntry(
+  ...args: [file: IBlueprintManifest, kind: ContentKind, name: string, entry: IRootsEntry | null]
+): IBlueprintManifest {
+  const [file, kind, name, entry] = args;
   const own = { ...file[kind] };
   if (entry) own[name] = entry;
   else delete own[name];

@@ -1,5 +1,6 @@
 // Portable project database grant helpers and SQLite parameter normalization.
 // The runtime-specific DurableObject and WorkerEntrypoint shells live in `@mosetta/workerd/database`.
+import { DatabaseParameterError } from '../errors';
 import type { TDatabaseGrant } from '../factory/shared';
 import type { IHostContext } from '../storeCapability';
 
@@ -14,7 +15,7 @@ export function sqliteParameterOf(value: unknown): unknown {
   if (value === undefined) return null;
   if (typeof value === 'boolean') return value ? 1 : 0;
   if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return value;
-  throw new Error(`a parameter may be null, a number, a string, a boolean or bytes — not ${typeof value}`);
+  throw new DatabaseParameterError(`a parameter may be null, a number, a string, a boolean or bytes — not ${typeof value}`);
 }
 
 /**

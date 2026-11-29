@@ -135,6 +135,31 @@ export interface IOfferedService {
   readonly workbench?: TWorkbenchRoles;
 }
 
+interface IServiceDistributionEntity {
+  readonly reference?: { readonly type?: string; readonly namespace?: string; readonly version?: string };
+  readonly title?: unknown;
+  readonly description?: unknown;
+  readonly service?: { readonly grant?: unknown };
+  readonly workbench?: Record<string, unknown>;
+}
+
+function parseOfferedService(entity: unknown, holds: (id: string) => boolean): IOfferedService | null {
+  const e = entity as IServiceDistributionEntity | null;
+  const ref = e?.reference;
+  if (ref?.type !== 'distribution' || !ref.namespace || !ref.version || !Array.isArray(e?.service?.grant)) return null;
+  const serviceId = `_ns_${ref.namespace}_t_server_n_service_v_${ref.version.replace(/[^a-zA-Z0-9]/g, '_')}`;
+  if (!holds(serviceId)) return null;
+  const workbench = workbenchRolesOf(e.workbench);
+  return {
+    brand: ref.namespace,
+    version: ref.version,
+    title: typeof e.title === 'string' ? e.title : ref.namespace,
+    ...(typeof e.description === 'string' ? { description: e.description } : {}),
+    grant: e.service.grant.filter((g): g is string => typeof g === 'string'),
+    ...(workbench ? { workbench } : {}),
+  };
+}
+
 /**
  * The palettes this site offers as services: a distribution that says so (`service`) and whose
  * `service` server tile this site holds — the publisher's own (a site that takes a palette as a
@@ -143,20 +168,11 @@ export interface IOfferedService {
 export function servicesOffered(entities: readonly unknown[], holds: (id: string) => boolean): IOfferedService[] {
   const newest = new Map<string, IOfferedService>();
   for (const entity of entities) {
-    const e = entity as { reference?: { type?: string; namespace?: string; version?: string }; title?: unknown; description?: unknown; service?: { grant?: unknown }; workbench?: Record<string, unknown> } | null;
-    const ref = e?.reference;
-    if (ref?.type !== 'distribution' || !ref.namespace || !ref.version || !Array.isArray(e?.service?.grant)) continue;
-    if (!holds(`_ns_${ref.namespace}_t_server_n_service_v_${ref.version.replace(/[^a-zA-Z0-9]/g, '_')}`)) continue;
-    const held = newest.get(ref.namespace);
-    if (held && compareVersions(held.version, ref.version) >= 0) continue;
-    newest.set(ref.namespace, {
-      brand: ref.namespace,
-      version: ref.version,
-      title: typeof e.title === 'string' ? e.title : ref.namespace,
-      ...(typeof e.description === 'string' ? { description: e.description } : {}),
-      grant: e.service.grant.filter((g): g is string => typeof g === 'string'),
-      ...(workbenchRolesOf(e.workbench) ? { workbench: workbenchRolesOf(e.workbench)! } : {}),
-    });
+    const offered = parseOfferedService(entity, holds);
+    if (!offered) continue;
+    const held = newest.get(offered.brand);
+    if (held && compareVersions(held.version, offered.version) >= 0) continue;
+    newest.set(offered.brand, offered);
   }
   return [...newest.values()].sort((a, b) => a.brand.localeCompare(b.brand));
 }

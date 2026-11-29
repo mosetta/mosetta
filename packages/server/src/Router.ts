@@ -36,6 +36,7 @@ export class PatternRouter {
       try {
         parsed = parsePattern(pattern);
       } catch {
+        // safe: a malformed pattern (e.g. a rest segment in the middle) is skipped rather than throwing
         parsed = null;
       }
       this.parsed.set(pattern, parsed);

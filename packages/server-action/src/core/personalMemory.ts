@@ -1,4 +1,5 @@
 import { SingleDiToken } from '@mosetta/di';
+import { ServerActionError } from '../errors';
 import type { ICallerFetch } from './callerFetch';
 
 export interface IPersonalConversationHead { readonly id: string; readonly title: string; readonly updatedAt: string }
@@ -17,10 +18,31 @@ export interface IPersonalMemory {
 }
 export const PERSONAL_MEMORY_TOKEN = new SingleDiToken<IPersonalMemory>('PERSONAL_MEMORY_TOKEN');
 
-export class PersonalMemoryError extends Error {
-  constructor(readonly status: number, readonly code: string) {
-    super('The personal memory request could not be completed');
+const ALLOWED_STATUSES = new Set([400, 401, 403, 409, 413, 503]);
+
+export class PersonalMemoryError extends ServerActionError {
+  override readonly status: number;
+
+  readonly code: string;
+
+  constructor(status: number, code: string) {
+    super({
+      appErrorType: code,
+      message: 'The personal memory request could not be completed',
+      status,
+      exposure: 'public',
+    });
+    this.status = status;
+    this.code = code;
   }
+}
+
+function readErrorCode(payload: unknown): string {
+  if (!payload || typeof payload !== 'object' || !('error' in payload)) return 'PERSONAL_MEMORY_UNAVAILABLE';
+  const err = (payload as { readonly error?: unknown }).error;
+  if (!err || typeof err !== 'object' || !('code' in err)) return 'PERSONAL_MEMORY_UNAVAILABLE';
+  const code = (err as { readonly code?: unknown }).code;
+  return typeof code === 'string' ? code : 'PERSONAL_MEMORY_UNAVAILABLE';
 }
 
 /** No URL, person, folder or credential selector; one transport attempt per operation. */
@@ -35,17 +57,22 @@ export class PersonalMemoryClient implements IPersonalMemory {
     if (!this.port) throw new PersonalMemoryError(503, 'PERSONAL_MEMORY_UNAVAILABLE');
     let response: Response;
     try {
-      response = await this.port.fetch(new Request('https://personal-memory.invalid/v1/personal-memory', { method: 'POST',
-        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ command, input, operationId: crypto.randomUUID() }) }));
+      response = await this.port.fetch(new Request('https://personal-memory.invalid/v1/personal-memory', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ command, input, operationId: crypto.randomUUID() }),
+      }));
     } catch {
       throw new PersonalMemoryError(503, 'PERSONAL_MEMORY_UNAVAILABLE');
     }
     if (!response.ok) {
       let code = 'PERSONAL_MEMORY_UNAVAILABLE';
       try {
-        const error: unknown = await response.json(); if (error && typeof error === 'object' && 'error' in error && error.error && typeof error.error === 'object' && 'code' in error.error && typeof error.error.code === 'string') code = error.error.code;
-      } catch { /* No retry of an unknown committed write. */ }
-      throw new PersonalMemoryError([400, 401, 403, 409, 413, 503].includes(response.status) ? response.status : 503, code);
+        code = readErrorCode(await response.json());
+      } catch {
+        // fallback: unreadable error body still surfaces as PERSONAL_MEMORY_UNAVAILABLE without retrying
+      }
+      throw new PersonalMemoryError(ALLOWED_STATUSES.has(response.status) ? response.status : 503, code);
     }
     try {
       return await response.json() as T;

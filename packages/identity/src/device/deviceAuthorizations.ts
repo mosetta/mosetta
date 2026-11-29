@@ -1,22 +1,63 @@
 import { IdentityError } from '../errors/identityError';
 import { IdentitySecrets } from '../secrets/identitySecrets';
 import { IdentityAuthorizationCodes } from '../codes/authorizationCodes';
-import { AccessPassPolicy, identityNow } from '../access/policy';
+import { AccessPassPolicy } from '../access/policy';
 import { IdentityRedirects } from '../oauth/redirectUris';
+import { IdentityValidation } from '../validation';
 import { DEVICE_GRANT, IdentityDeviceError } from './model';
 import type { TIdentityClock } from '../access/model';
 import type { IdentityAuthorizationService } from '../codes/authorizationService';
-import type { IdentityOAuthClients } from '../oauth/clients';
+import type { IIdentityOAuthClient, IdentityOAuthClients } from '../oauth/clients';
 import type { IdentityProgramTokens } from '../oauth/programTokens';
+import type { IIdentityTokens } from '../sessions/model';
 import type { IIdentityDevices } from './model';
 
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
+export interface IDeviceStartResponse {
+  readonly device_code: string;
+  readonly user_code: string;
+  readonly verification_uri: string;
+  readonly verification_uri_complete: string;
+  readonly expires_in: number;
+  readonly interval: number;
+}
+
 /** Device transport reuses the ordinary program consent and PKCE code exchange. */
 export class IdentityDeviceAuthorizations {
-  constructor(private readonly origin: string, private readonly devices: IIdentityDevices,
-    private readonly clients: IdentityOAuthClients, private readonly authorization: IdentityAuthorizationService,
-    private readonly programs: IdentityProgramTokens, private readonly codes: IdentityAuthorizationCodes, private readonly now: TIdentityClock = identityNow) {
+  private readonly origin: string;
+
+  private readonly devices: IIdentityDevices;
+
+  private readonly clients: IdentityOAuthClients;
+
+  private readonly authorization: IdentityAuthorizationService;
+
+  private readonly programs: IdentityProgramTokens;
+
+  private readonly codes: IdentityAuthorizationCodes;
+
+  private readonly now: TIdentityClock;
+
+  constructor(
+    ...args: [
+      origin: string,
+      devices: IIdentityDevices,
+      clients: IdentityOAuthClients,
+      authorization: IdentityAuthorizationService,
+      programs: IdentityProgramTokens,
+      codes: IdentityAuthorizationCodes,
+      now?: TIdentityClock,
+    ]
+  ) {
+    const [origin, devices, clients, authorization, programs, codes, now = AccessPassPolicy.now] = args;
+    this.origin = origin;
+    this.devices = devices;
+    this.clients = clients;
+    this.authorization = authorization;
+    this.programs = programs;
+    this.codes = codes;
+    this.now = now;
     if (!IdentityRedirects.valid(origin) || new URL(origin).origin !== origin) throw new IdentityError('INVALID_CONFIG');
   }
 
@@ -24,25 +65,21 @@ export class IdentityDeviceAuthorizations {
     return this.origin;
   }
 
-  private async client(id: string) {
+  private async client(id: string): Promise<IIdentityOAuthClient> {
     const client = await this.clients.read(id);
     if (!client || !client.grantTypes.includes(DEVICE_GRANT) || !client.grantTypes.includes('authorization_code')
       || !client.redirectUris.includes(this.origin + '/device/complete')) throw new IdentityError('INVALID_PASS');
     return client;
   }
 
-  private static secret(value: string): boolean {
-    return typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
-  }
-
   private static userCode(): string {
     return [...crypto.getRandomValues(new Uint8Array(8))].map((one) => ALPHABET[one & 31]).join('');
   }
 
-  async start(input: { clientId: string; challenge: string; resource?: string }) {
-    if (!input || Object.keys(input).some((one) => !['clientId', 'challenge', 'resource'].includes(one))
-      || !IdentityDeviceAuthorizations.secret(input.challenge)
-      || input.resource !== undefined && !IdentityRedirects.valid(input.resource)) throw new IdentityError('INVALID_REQUEST');
+  async start(input: { clientId: string; challenge: string; resource?: string }): Promise<IDeviceStartResponse> {
+    if (!IdentityValidation.isPlainObject(input) || !IdentityValidation.hasOnlyKeys(input, ['clientId', 'challenge', 'resource'])
+      || !IdentitySecrets.isToken(input.challenge)
+      || (input.resource !== undefined && !IdentityRedirects.valid(input.resource))) throw new IdentityError('INVALID_REQUEST');
     const client = await this.client(input.clientId);
     const deviceCode = IdentitySecrets.random();
     const userCode = IdentityDeviceAuthorizations.userCode();
@@ -65,13 +102,13 @@ export class IdentityDeviceAuthorizations {
     if (typeof code !== 'string' || !/^[0-9A-HJKMNP-TV-Z]{4}-?[0-9A-HJKMNP-TV-Z]{4}$/i.test(code)) throw new IdentityError('INVALID_REQUEST');
     const device = await this.devices.byUser(await IdentitySecrets.hash(code.replace('-', '').toUpperCase()), this.now());
     if (!device || device.status !== 'pending' || device.consumedAt !== null || device.expiresAt <= this.now()
-      || !IdentityDeviceAuthorizations.secret(device.authorizationNonce)) throw new IdentityError('INVALID_REQUEST');
+      || !IdentitySecrets.isToken(device.authorizationNonce)) throw new IdentityError('INVALID_REQUEST');
     await this.client(device.clientId);
     return this.origin + '/authorize?request=' + device.authorizationNonce;
   }
 
   async complete(state: string, code: string | null): Promise<void> {
-    if (!IdentityDeviceAuthorizations.secret(state) || code !== null && !IdentityDeviceAuthorizations.secret(code)) throw new IdentityError('INVALID_REQUEST');
+    if (!IdentitySecrets.isToken(state) || (code !== null && !IdentitySecrets.isToken(code))) throw new IdentityError('INVALID_REQUEST');
     const hash = await IdentitySecrets.hash(state);
     const device = await this.devices.byState(hash, this.now());
     if (!device || device.status !== 'pending' || device.consumedAt !== null) throw new IdentityError('INVALID_REQUEST');
@@ -82,9 +119,9 @@ export class IdentityDeviceAuthorizations {
     if (!await this.devices.complete(hash, code, this.now())) throw new IdentityError('INVALID_REQUEST');
   }
 
-  async poll(input: { clientId: string; deviceCode: string; verifier: string }) {
-    if (!input || Object.keys(input).some((one) => !['clientId', 'deviceCode', 'verifier'].includes(one))
-      || !AccessPassPolicy.text(input.clientId, 512) || !IdentityDeviceAuthorizations.secret(input.deviceCode)) throw new IdentityDeviceError('invalid_grant');
+  async poll(input: { clientId: string; deviceCode: string; verifier: string }): Promise<IIdentityTokens> {
+    if (!IdentityValidation.isPlainObject(input) || !IdentityValidation.hasOnlyKeys(input, ['clientId', 'deviceCode', 'verifier'])
+      || !AccessPassPolicy.text(input.clientId, 512) || !IdentitySecrets.isToken(input.deviceCode)) throw new IdentityDeviceError('invalid_grant');
     await this.client(input.clientId);
     const challenge = await IdentityAuthorizationCodes.challenge(input.verifier);
     const result = await this.devices.poll(await IdentitySecrets.hash(input.deviceCode), input.clientId, challenge, this.now());

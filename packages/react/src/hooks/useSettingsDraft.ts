@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { SingleDiToken } from '@mosetta/di';
 import { PARENT_DI_TOKEN } from '@mosetta/runtime/client';
 import { useDi } from './di';
+import { ReactBindingError } from '../errors';
 
 // The `.editor.tsx` facet contract: the HOST owns the draft of the edited node's settings, the
 // facet form reads it and mutates through `update(patch)` (shallow merge). Save and validation
@@ -102,7 +103,10 @@ export function useSettingsDraft<TSettings>(): ISettingsDraft<TSettings> {
     ? (parent.getByToken(SETTINGS_DRAFT_TOKEN) as ISettingsDraftContract<TSettings>)
     : undefined;
   if (!contract) {
-    throw new Error('useSettingsDraft: no parent application provides a settings draft (an editor facet is mounted BY a workbench, which registers the draft in its own container)');
+    throw new ReactBindingError({
+      appErrorType: 'REACT_SETTINGS_DRAFT_MISSING',
+      message: 'useSettingsDraft: no parent application provides a settings draft (an editor facet is mounted BY a workbench, which registers the draft in its own container)',
+    });
   }
   const snapshot = useCallback(() => contract.snapshot(), [contract]);
   const draft = useSyncExternalStore(contract.subscribe, snapshot, snapshot);

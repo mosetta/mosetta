@@ -8,12 +8,28 @@ import type { IIdentitySessions, IIdentityTokens } from '../sessions/model';
 
 /** Public OAuth exchanges accept program families bound to the registered client only. */
 export class IdentityProgramTokens {
+  private readonly clients: IdentityOAuthClients;
+
+  private readonly codes: IdentityCodeExchange;
+
+  private readonly sessions: IIdentitySessions;
+
+  private readonly manager: IdentitySessionManager;
+
   constructor(
-    private readonly clients: IdentityOAuthClients,
-    private readonly codes: IdentityCodeExchange,
-    private readonly sessions: IIdentitySessions,
-    private readonly manager: IdentitySessionManager,
-  ) {}
+    ...args: [
+      clients: IdentityOAuthClients,
+      codes: IdentityCodeExchange,
+      sessions: IIdentitySessions,
+      manager: IdentitySessionManager,
+    ]
+  ) {
+    const [clients, codes, sessions, manager] = args;
+    this.clients = clients;
+    this.codes = codes;
+    this.sessions = sessions;
+    this.manager = manager;
+  }
 
   async exchange(input: IIdentityCodeExchange): Promise<IIdentityTokens> {
     const client = await this.clients.read(input?.clientId);
@@ -22,7 +38,7 @@ export class IdentityProgramTokens {
   }
 
   async refresh(clientId: string, token: string): Promise<IIdentityTokens> {
-    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new IdentityError('INVALID_PASS');
+    if (!IdentitySecrets.isToken(token)) throw new IdentityError('INVALID_PASS');
     const client = await this.clients.read(clientId);
     if (!client || !client.grantTypes.includes('refresh_token')) throw new IdentityError('INVALID_PASS');
     const family = await this.sessions.readRefresh(await IdentitySecrets.hash(token));

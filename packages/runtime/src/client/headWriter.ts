@@ -55,7 +55,8 @@ export class NullHeadWriter implements IHeadWriter {
 }
 
 export class DomHeadWriter implements IHeadWriter {
-  addToHead(key: string, tag: string, attributes: Record<string, string>, html?: string): void {
+  addToHead(...args: [key: string, tag: string, attributes: Record<string, string>, html?: string]): void {
+    const [key, tag, attributes, html] = args;
     if (typeof document === 'undefined') return;
     const next = document.createElement(tag);
     next.setAttribute(HEAD_KEY_ATTRIBUTE, key);

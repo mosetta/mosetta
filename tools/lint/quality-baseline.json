@@ -11,69 +11,14 @@
       "bareErrorSubclasses": 0,
       "nonStandardTypes": 3
     },
-    "packages/content": {
-      "rawErrors": 8,
-      "bareErrorSubclasses": 7,
-      "nonStandardTypes": 6
-    },
-    "packages/core": {
-      "rawErrors": 2,
-      "bareErrorSubclasses": 0,
-      "nonStandardTypes": 0
-    },
     "packages/dev-runtime": {
       "rawErrors": 38,
       "bareErrorSubclasses": 3,
       "nonStandardTypes": 0
     },
-    "packages/di": {
-      "rawErrors": 1,
-      "bareErrorSubclasses": 0,
-      "nonStandardTypes": 2
-    },
-    "packages/identity": {
-      "rawErrors": 7,
-      "bareErrorSubclasses": 1,
-      "nonStandardTypes": 0
-    },
-    "packages/react": {
-      "rawErrors": 7,
-      "bareErrorSubclasses": 1,
-      "nonStandardTypes": 0
-    },
-    "packages/router": {
-      "rawErrors": 1,
-      "bareErrorSubclasses": 0,
-      "nonStandardTypes": 1
-    },
-    "packages/runtime": {
-      "rawErrors": 3,
-      "bareErrorSubclasses": 0,
-      "nonStandardTypes": 0
-    },
     "packages/scaffold": {
       "rawErrors": 0,
       "bareErrorSubclasses": 0,
-      "nonStandardTypes": 3
-    },
-    "packages/server": {
-      "rawErrors": 27,
-      "bareErrorSubclasses": 3,
-      "nonStandardTypes": 1
-    },
-    "packages/server-action": {
-      "rawErrors": 15,
-      "bareErrorSubclasses": 4,
-      "nonStandardTypes": 2
-    },
-    "packages/settings": {
-      "rawErrors": 0,
-      "bareErrorSubclasses": 0,
-      "nonStandardTypes": 1
-    },
-    "packages/stores": {
-      "rawErrors": 3,
-      "bareErrorSubclasses": 2,
       "nonStandardTypes": 3
     },
     "packages/vps": {
@@ -90,12 +35,6 @@
   "filesOverLimit": {
     "packages/browser-forge/src/lockResolver.ts": 581,
     "packages/browser-forge/src/nodeApiBrowser.ts": 409,
-    "packages/content/src/editing.ts": 1321,
-    "packages/content/src/model.ts": 337,
-    "packages/content/src/pageEdits.ts": 527,
-    "packages/content/src/repository.ts": 367,
-    "packages/content/src/units.ts": 420,
-    "packages/core/src/theme.ts": 358,
     "packages/dev-runtime/src/devContent.ts": 1645,
     "packages/dev-runtime/src/devMemory.ts": 391,
     "packages/dev-runtime/src/devServer.ts": 2063,
@@ -103,25 +42,8 @@
     "packages/dev-runtime/src/isolateWorkerSource.ts": 962,
     "packages/dev-runtime/src/limits.ts": 328,
     "packages/dev-runtime/src/nodeSqlStorage.ts": 430,
-    "packages/di/src/container.ts": 695,
     "packages/editor/tiles/canvas/canvasOverlayController.ts": 301,
     "packages/editor/tiles/workbench/assistantChat.ts": 301,
-    "packages/react/src/serverAction.ts": 338,
-    "packages/runtime/src/bootstrap.ts": 459,
-    "packages/runtime/src/client/refs.ts": 320,
-    "packages/runtime/src/client/router.ts": 462,
-    "packages/server/src/FactoryGate.ts": 664,
-    "packages/server/src/PagesRepository.ts": 319,
-    "packages/server/src/devContent.ts": 426,
-    "packages/server/src/factory/lineRunner.ts": 509,
-    "packages/server/src/factory/shared.ts": 390,
-    "packages/server/src/factory/siteKnowledge.ts": 349,
-    "packages/server/src/siteComposition.ts": 313,
-    "packages/server/src/ssr/ssr.ts": 868,
-    "packages/server-action/src/core/core.ts": 674,
-    "packages/server-action/src/mcp/mcp.ts": 403,
-    "packages/server-action/src/server/server.ts": 796,
-    "packages/settings/src/check.ts": 356,
     "packages/vps/src/devIdp.ts": 422,
     "packages/vps/src/edgeRuntimeLoader.ts": 1348,
     "packages/vps/src/vpsMainWorker.ts": 1577,

@@ -61,7 +61,7 @@ export class HostProjectMemory implements IProjectMemory {
         const body = await response.json() as { error?: { code?: unknown } };
         if (typeof body?.error?.code === 'string') code = body.error.code;
       } catch {
-        // A malformed error response never becomes an empty document.
+        // fallback: malformed error response keeps PROJECT_MEMORY_UNAVAILABLE code
       }
       throw new CallerFetchError(response.status, code, 'The project memory request could not be completed');
     }

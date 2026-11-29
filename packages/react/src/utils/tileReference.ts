@@ -2,6 +2,7 @@
 // the composer (parts → the css scope class, which IS the full id). Mirrors cli/runtime/naming —
 // the react binding only ever needs these two directions.
 import type { ITileReference } from '@mosetta/core';
+import { ReactBindingError } from '../errors';
 
 enum EModuleNameTokens {
   NAMESPACE = '_ns_',
@@ -30,7 +31,11 @@ export function parseReference(reference: string): ITileReference {
   const tokens = MODULE_NAME_REGEX.exec(reference)?.groups;
 
   if (!tokens) {
-    throw new Error(`Invalid module reference: ${reference}`);
+    throw new ReactBindingError({
+      appErrorType: 'REACT_INVALID_TILE_REFERENCE',
+      message: `Invalid module reference: ${reference}`,
+      details: { reference },
+    });
   }
 
   return {

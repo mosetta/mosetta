@@ -5,7 +5,8 @@ import { IdentityBodies } from '../server/bodies';
 import { IdentityOAuthClients } from './clients';
 import { IdentityProgramTokens } from './programTokens';
 import { IdentityRedirects } from './redirectUris';
-import { identityNow } from '../access/policy';
+import { AccessPassPolicy } from '../access/policy';
+import { IdentityValidation } from '../validation';
 import type { TIdentityClock } from '../access/model';
 import type { IIdentityTokens } from '../sessions/model';
 import type { TIdentityOAuthGrant } from './clients';
@@ -16,15 +17,31 @@ const cors = { 'access-control-allow-origin': '*', 'access-control-allow-methods
 export class IdentityOAuthHttp {
   private readonly origin: string;
 
-  constructor(origin: string, private readonly clients: IdentityOAuthClients, private readonly programs: IdentityProgramTokens,
-    private readonly now: TIdentityClock = identityNow, private readonly devices: IdentityDeviceAuthorizations | null = null) {
-    try {
-      const url = new URL(origin);
-      if (!IdentityRedirects.valid(origin) || url.pathname !== '/' || url.search) throw new IdentityError('INVALID_CONFIG');
-      this.origin = url.origin;
-    } catch {
-      throw new IdentityError('INVALID_CONFIG');
-    }
+  private readonly clients: IdentityOAuthClients;
+
+  private readonly programs: IdentityProgramTokens;
+
+  private readonly now: TIdentityClock;
+
+  private readonly devices: IdentityDeviceAuthorizations | null;
+
+  constructor(
+    ...args: [
+      origin: string,
+      clients: IdentityOAuthClients,
+      programs: IdentityProgramTokens,
+      now?: TIdentityClock,
+      devices?: IdentityDeviceAuthorizations | null,
+    ]
+  ) {
+    const [origin, clients, programs, now = AccessPassPolicy.now, devices = null] = args;
+    this.clients = clients;
+    this.programs = programs;
+    this.now = now;
+    this.devices = devices;
+    const url = IdentityValidation.parseAllowedUrl(origin, { requireRootPath: true });
+    if (!url) throw new IdentityError('INVALID_CONFIG');
+    this.origin = url.origin;
   }
 
   private static json(value: unknown, status = 200): Response {
@@ -44,15 +61,14 @@ export class IdentityOAuthHttp {
 
   private async register(request: Request): Promise<Response> {
     const input = await IdentityBodies.json(request, 65_536);
-    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new IdentityError('INVALID_REQUEST');
-    const value = input as Record<string, unknown>;
-    if (Object.keys(value).some((key) => ['mode', 'kind', 'personId', 'sessionId', 'may', 'ceiling', 'roles'].includes(key))
-      || value.token_endpoint_auth_method !== undefined && value.token_endpoint_auth_method !== 'none'
-      || value.response_types !== undefined && (!Array.isArray(value.response_types) || value.response_types.length !== 1 || value.response_types[0] !== 'code')) {
+    if (!IdentityValidation.isPlainObject(input)) throw new IdentityError('INVALID_REQUEST');
+    if (Object.keys(input).some((key) => ['mode', 'kind', 'personId', 'sessionId', 'may', 'ceiling', 'roles'].includes(key))
+      || input.token_endpoint_auth_method !== undefined && input.token_endpoint_auth_method !== 'none'
+      || input.response_types !== undefined && (!Array.isArray(input.response_types) || input.response_types.length !== 1 || input.response_types[0] !== 'code')) {
       return IdentityOAuthHttp.error('invalid_client_metadata');
     }
-    const client = await this.clients.register({ name: value.client_name === undefined ? 'Application' : value.client_name as string, redirectUris: value.redirect_uris as string[],
-      ...(value.grant_types === undefined ? {} : { grantTypes: value.grant_types as TIdentityOAuthGrant[] }) });
+    const client = await this.clients.register({ name: input.client_name === undefined ? 'Application' : input.client_name as string, redirectUris: input.redirect_uris as string[],
+      ...(input.grant_types === undefined ? {} : { grantTypes: input.grant_types as TIdentityOAuthGrant[] }) });
     return IdentityOAuthHttp.json({ client_id: client.id, client_name: client.name, redirect_uris: client.redirectUris,
       client_id_issued_at: client.createdAt, grant_types: client.grantTypes, response_types: ['code'], token_endpoint_auth_method: 'none' }, 201);
   }
@@ -65,7 +81,7 @@ export class IdentityOAuthHttp {
   private async token(request: Request): Promise<Response> {
     if (request.headers.has('authorization')) return IdentityOAuthHttp.error('invalid_client', 401);
     const value = await IdentityBodies.form(request, 16_384);
-    if (Object.keys(value).some((key) => !['grant_type', 'client_id', 'code', 'redirect_uri', 'code_verifier', 'refresh_token', 'resource', 'scope', 'device_code'].includes(key))) {
+    if (!IdentityValidation.hasOnlyKeys(value, ['grant_type', 'client_id', 'code', 'redirect_uri', 'code_verifier', 'refresh_token', 'resource', 'scope', 'device_code'])) {
       return IdentityOAuthHttp.error('invalid_request');
     }
     if (value.scope) return IdentityOAuthHttp.error('invalid_scope');
@@ -84,29 +100,37 @@ export class IdentityOAuthHttp {
     return IdentityOAuthHttp.error('unsupported_grant_type');
   }
 
+  private async deviceAuthorization(request: Request): Promise<Response> {
+    if (request.headers.has('authorization')) return IdentityOAuthHttp.error('invalid_client', 401);
+    const value = await IdentityBodies.form(request, 16_384);
+    if (!IdentityValidation.hasOnlyKeys(value, ['client_id', 'code_challenge', 'code_challenge_method', 'resource'])
+      || value.code_challenge_method !== 'S256') return IdentityOAuthHttp.error('invalid_request');
+    return IdentityOAuthHttp.json(await this.devices!.start({ clientId: value.client_id, challenge: value.code_challenge,
+      ...(value.resource ? { resource: value.resource } : {}) }));
+  }
+
+  private static mapError(error: unknown, path: string): Response {
+    if (error instanceof IdentityDeviceError) return IdentityOAuthHttp.error(error.code);
+    if (error instanceof IdentityError && error.code === 'INVALID_PASS') return IdentityOAuthHttp.error('invalid_grant');
+    if (error instanceof IdentityError && error.code === 'INVALID_REQUEST') return IdentityOAuthHttp.error(path === '/register' ? 'invalid_client_metadata' : 'invalid_request');
+    return IdentityOAuthHttp.error('temporarily_unavailable', 503);
+  }
+
   async handle(request: Request): Promise<Response | null> {
-    const path = new URL(request.url).pathname;
+    const url = new URL(request.url);
+    const path = url.pathname;
     if (!['/.well-known/oauth-authorization-server', '/register', '/token', ...(this.devices ? ['/device_authorization'] : [])].includes(path)) return null;
-    if (new URL(request.url).origin !== this.origin) return new Response(null, { status: 404 });
+    if (url.origin !== this.origin) return new Response(null, { status: 404 });
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     const method = path === '/.well-known/oauth-authorization-server' ? 'GET' : 'POST';
     if (request.method !== method) return new Response(null, { status: 405, headers: { ...cors, allow: method, 'cache-control': 'no-store' } });
     try {
       if (path === '/.well-known/oauth-authorization-server') return this.metadata();
-      if (path === '/device_authorization') {
-        if (request.headers.has('authorization')) return IdentityOAuthHttp.error('invalid_client', 401);
-        const value = await IdentityBodies.form(request, 16_384);
-        if (Object.keys(value).some((key) => !['client_id', 'code_challenge', 'code_challenge_method', 'resource'].includes(key))
-          || value.code_challenge_method !== 'S256') return IdentityOAuthHttp.error('invalid_request');
-        return IdentityOAuthHttp.json(await this.devices!.start({ clientId: value.client_id, challenge: value.code_challenge,
-          ...(value.resource ? { resource: value.resource } : {}) }));
-      }
+      if (path === '/device_authorization') return await this.deviceAuthorization(request);
       return path === '/register' ? await this.register(request) : await this.token(request);
     } catch (error) {
-      if (error instanceof IdentityDeviceError) return IdentityOAuthHttp.error(error.code);
-      if (error instanceof IdentityError && error.code === 'INVALID_PASS') return IdentityOAuthHttp.error('invalid_grant');
-      if (error instanceof IdentityError && error.code === 'INVALID_REQUEST') return IdentityOAuthHttp.error(path === '/register' ? 'invalid_client_metadata' : 'invalid_request');
-      return IdentityOAuthHttp.error('temporarily_unavailable', 503);
+      // safe: OAuth HTTP boundary translates internal errors to RFC 6749 JSON error responses
+      return IdentityOAuthHttp.mapError(error, path);
     }
   }
 }

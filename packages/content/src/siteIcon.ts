@@ -8,6 +8,7 @@
 // with the picture, so it may be kept), and its pages link to that address. An SVG is kept only made
 // safe — shapes alone; any other picture as its bytes. Whoever may write the site's content sets it:
 // the editor's own action (a tool of the site's assistants too), or whoever seeds a new site.
+import { ContentBaseError } from './errors';
 import { ICON_PATH, iconDataPath } from './paths';
 
 /** what an SVG icon may weigh — a picture of a few shapes, never a page */
@@ -39,7 +40,16 @@ export type TSiteIconPicture
   | { readonly type: string; readonly base64: string };
 
 /** a picture that is no icon — the reason in words for whoever gave it (a person, a model) */
-export class SiteIconError extends Error {}
+export class SiteIconError extends ContentBaseError {
+  constructor(message: string) {
+    super({
+      appErrorType: 'SITE_ICON_INVALID',
+      message,
+      status: 400,
+      exposure: 'public',
+    });
+  }
+}
 
 /** what keeping an icon needs of the site's content: JSON documents by path */
 export interface ISiteIconDocuments {
@@ -99,6 +109,7 @@ export function siteIconPictureOf(doc: unknown): { readonly type: string; readon
   try {
     return { type: held.type, body: Uint8Array.from(atob(held.base64), (c) => c.charCodeAt(0)) };
   } catch {
+    // fallback: corrupted base64 icon payload is treated as missing
     return null;
   }
 }

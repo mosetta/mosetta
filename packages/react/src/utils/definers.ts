@@ -222,19 +222,19 @@ export interface IRootComponentSide {
   mount: (element: HTMLElement, options: IMountOptions) => IMountHandle;
 }
 
-export function defineRootComponentSide(module: IRootComponentSide) {
+export function defineRootComponentSide(module: IRootComponentSide): IRootComponentSide {
   return module;
 }
 
-export function defineComponentSide<TSettings>(module: IComponentSide<TSettings>) {
+export function defineComponentSide<TSettings>(module: IComponentSide<TSettings>): IComponentSide<TSettings> {
   return module;
 }
 
-export function defineEditorSide<TSettings = Record<string, unknown>>(module: IEditorSide<TSettings>) {
+export function defineEditorSide<TSettings = Record<string, unknown>>(module: IEditorSide<TSettings>): IEditorSide<TSettings> {
   return module;
 }
 
-export function defineFallbackSide<TSettings>(module: IFallbackSide<TSettings>) {
+export function defineFallbackSide<TSettings>(module: IFallbackSide<TSettings>): IFallbackSide<TSettings> {
   return module;
 }
 

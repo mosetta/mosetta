@@ -9,7 +9,7 @@ export class SingleDiToken<T> {
   }
 
   static isSingleToken<T>(token: unknown): token is SingleDiToken<T> {
-    return !!token
+    return token !== null
       && typeof token === 'object'
       && Object.hasOwn(token, 'singleTokenName');
   }
@@ -18,7 +18,7 @@ export class SingleDiToken<T> {
     return SingleDiToken.isSingleToken(possibleToken) && possibleToken.singleTokenName === this.singleTokenName;
   }
 
-  toString() {
+  toString(): string {
     return `SingleDiToken(${this.singleTokenName})`;
   }
 }
@@ -34,7 +34,7 @@ export class MultiDiToken<T> {
   }
 
   static isMultiToken<T>(token: unknown): token is MultiDiToken<T> {
-    return !!token
+    return token !== null
       && typeof token === 'object'
       && Object.hasOwn(token, 'multiTokenName');
   }
@@ -43,10 +43,12 @@ export class MultiDiToken<T> {
     return MultiDiToken.isMultiToken(possibleToken) && possibleToken.multiTokenName === this.multiTokenName;
   }
 
-  toString() {
+  toString(): string {
     return `MultiDiToken(${this.multiTokenName})`;
   }
 }
 
+export type TAnyDiToken<T = unknown> = SingleDiToken<T> | MultiDiToken<T>;
 
-export type AnyDiToken<T = unknown> = SingleDiToken<T> | MultiDiToken<T>;
+/** @deprecated Use TAnyDiToken instead. */
+export type { TAnyDiToken as AnyDiToken };

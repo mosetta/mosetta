@@ -1,12 +1,12 @@
 import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import {
-  findRefProvider,
   isRefValue,
   TILES_HOLDER_TOKEN,
   PAGE_MANAGER_TOKEN,
   parseRef,
   REF_VIEWS_TOKEN,
+  RefTreeResolver,
   resolveRefs,
 } from '@mosetta/runtime/client';
 import type { ITilesHolder, IRefProviderDeclaration, IRefTreeNode, IRefValue } from '@mosetta/runtime/client';
@@ -16,35 +16,70 @@ import { useDi } from './di';
 const NO_VIEWS: Readonly<Record<string, unknown>> = Object.freeze({});
 const NO_SUBSCRIPTION = () => () => {};
 
-/** what a loaded component module declares it provides; nothing for a module not loaded (yet) */
-export function declarationOf(holder: ITilesHolder | null, reference: string): IRefProviderDeclaration | null {
-  if (!holder) return null;
-  try {
-    const loaded = holder.getModule(reference) as { module?: { provides?: IRefProviderDeclaration } } | undefined;
-    return loaded?.module?.provides ?? null;
-  } catch {
-    return null;
+export interface IReadRefOptions {
+  readonly page: IRefTreeNode;
+  readonly consumerId: string;
+  readonly ref: IRefValue;
+  readonly holder: ITilesHolder | null;
+  readonly views: Readonly<Record<string, unknown>>;
+  readonly route: IRouteMatch | null;
+}
+
+/**
+ * Resolves reference values against the blueprint tree's lexical providers.
+ */
+export class RefValueReader {
+  /** What a loaded component module declares it provides; null when not loaded yet. */
+  static declarationOf(holder: ITilesHolder | null, reference: string): IRefProviderDeclaration | null {
+    if (!holder) return null;
+    try {
+      const loaded = holder.getModule(reference) as { module?: { provides?: IRefProviderDeclaration } } | undefined;
+      return loaded?.module?.provides ?? null;
+    } catch {
+      // fallback: an unloaded or failed provider tile yields no declaration
+      return null;
+    }
+  }
+
+  /** Read one reference against the tree by locating its provider lexically and querying its adapter. */
+  static read(options: IReadRefOptions): unknown {
+    const { page, consumerId, ref, holder, views, route } = options;
+    const parsed = parseRef(ref.$ref);
+    if (!parsed) return undefined;
+    const found = RefTreeResolver.find({
+      root: page,
+      consumerId,
+      name: parsed.name,
+      declarationOf: (reference) => RefValueReader.declarationOf(holder, reference),
+    });
+    if (!found) return undefined;
+    try {
+      return found.provides.refs.read(found.node.settings ?? {}, parsed.key, { view: views[parsed.name] ?? null, route });
+    } catch {
+      // fallback: a provider adapter bug must not take the consumer down with it
+      return undefined;
+    }
   }
 }
 
-/** one reference read against the tree: the provider found lexically, its adapter asked */
+/** @deprecated Use RefValueReader.declarationOf(...) instead. */
+export function declarationOf(holder: ITilesHolder | null, reference: string): IRefProviderDeclaration | null {
+  return RefValueReader.declarationOf(holder, reference);
+}
+
+/** @deprecated Use RefValueReader.read(...) instead. */
 export function readRef(
-  page: IRefTreeNode,
-  consumerId: string,
-  ref: IRefValue,
-  holder: ITilesHolder | null,
-  views: Readonly<Record<string, unknown>>,
-  route: IRouteMatch | null,
+  ...args: [
+    page: IRefTreeNode,
+    consumerId: string,
+    ref: IRefValue,
+    holder: ITilesHolder | null,
+    views: Readonly<Record<string, unknown>>,
+    route: IRouteMatch | null,
+  ]
 ): unknown {
-  const parsed = parseRef(ref.$ref);
-  if (!parsed) return undefined;
-  const found = findRefProvider(page, consumerId, parsed.name, (reference) => declarationOf(holder, reference));
-  if (!found) return undefined;
-  try {
-    return found.provides.refs.read(found.node.settings ?? {}, parsed.key, { view: views[parsed.name] ?? null, route });
-  } catch {
-    return undefined; // a provider's bug must not take the consumer down with it
-  }
+  const [page, consumerId, ref, holder, views, route] = args;
+  return RefValueReader.read({ page, consumerId, ref, holder, views, route });
 }
 
 interface IResolved {
@@ -57,9 +92,7 @@ interface IResolved {
 
 /**
  * A node's settings with every reference replaced by the value its provider hands out.
- * SUBSCRIBED to the page and to the editor's views: the provider is another node, and editing
- * it (a translation typed in the editor) must reach this consumer, whose own node did not
- * change. Settings without references come back untouched, with no subscription at all.
+ * Subscribed to the page and to the editor's views so provider edits reach consumers.
  */
 export function useResolvedSettings(nodeId: string, raw: Record<string, unknown>): Record<string, unknown> {
   const di = useDi(DI_CONTAINER_TOKEN);
@@ -87,7 +120,7 @@ export function useResolvedSettings(nodeId: string, raw: Record<string, unknown>
     const route = (page as { route?: IRouteMatch }).route ?? null;
     const values: unknown[] = [];
     const result = resolveRefs(raw, (ref) => {
-      const value = readRef(page, nodeId, ref, holder, viewSnapshot, route);
+      const value = RefValueReader.read({ page, consumerId: nodeId, ref, holder, views: viewSnapshot, route });
       values.push(value);
       return value;
     });

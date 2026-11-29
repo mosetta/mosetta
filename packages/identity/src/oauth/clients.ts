@@ -1,7 +1,8 @@
 import { DEVICE_GRANT } from '../device/model';
 import { IdentityError } from '../errors/identityError';
-import { AccessPassPolicy, identityNow } from '../access/policy';
+import { AccessPassPolicy } from '../access/policy';
 import { IdentitySecrets } from '../secrets/identitySecrets';
+import { IdentityValidation } from '../validation';
 import { IdentityRedirects } from './redirectUris';
 import type { TIdentityClock } from '../access/model';
 
@@ -24,25 +25,36 @@ export interface IIdentityOAuthClients {
 
 /** Public registrations represent programs only; trusted browser clients use a private flow. */
 export class IdentityOAuthClients {
-  constructor(private readonly store: IIdentityOAuthClients, private readonly now: TIdentityClock = identityNow) {}
+  constructor(private readonly store: IIdentityOAuthClients, private readonly now: TIdentityClock = AccessPassPolicy.now) {}
+
+  private static validRedirects(value: unknown): value is readonly string[] {
+    return Array.isArray(value) && value.length > 0 && value.length <= 16
+      && value.every(IdentityRedirects.valid) && new Set(value).size === value.length;
+  }
+
+  private static validGrants(value: unknown): value is readonly TIdentityOAuthGrant[] {
+    return Array.isArray(value) && value.length > 0 && value.length <= 3
+      && value.includes('authorization_code')
+      && value.every((one) => supportedGrants.includes(one as TIdentityOAuthGrant))
+      && new Set(value).size === value.length;
+  }
 
   static copy(input: unknown): IIdentityOAuthClient | null {
-    if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-    const value = input as Record<string, unknown>;
-    if (!AccessPassPolicy.text(value.id, 512) || !AccessPassPolicy.text(value.name, 200)
-      || !Array.isArray(value.redirectUris) || !value.redirectUris.length || value.redirectUris.length > 16
-      || !value.redirectUris.every(IdentityRedirects.valid) || new Set(value.redirectUris).size !== value.redirectUris.length
-      || !Array.isArray(value.grantTypes) || !value.grantTypes.length || value.grantTypes.length > 3
-      || !value.grantTypes.includes('authorization_code')
-      || !value.grantTypes.every((one) => supportedGrants.includes(one as TIdentityOAuthGrant)) || new Set(value.grantTypes).size !== value.grantTypes.length
-      || !Number.isSafeInteger(value.createdAt) || (value.createdAt as number) < 0) return null;
-    return { id: value.id, name: value.name, redirectUris: [...value.redirectUris] as string[], createdAt: value.createdAt as number,
-      grantTypes: [...(value.grantTypes as TIdentityOAuthGrant[])] };
+    if (!IdentityValidation.isPlainObject(input)) return null;
+    if (!AccessPassPolicy.text(input.id, 512) || !AccessPassPolicy.text(input.name, 200)
+      || !IdentityOAuthClients.validRedirects(input.redirectUris)
+      || !IdentityOAuthClients.validGrants(input.grantTypes)
+      || !IdentityValidation.isSafeIntInRange(input.createdAt, 0)) return null;
+    return {
+      id: input.id, name: input.name, redirectUris: [...input.redirectUris],
+      createdAt: input.createdAt, grantTypes: [...input.grantTypes],
+    };
   }
 
   async register(input: { readonly name: string; readonly redirectUris: readonly string[]; readonly grantTypes?: readonly TIdentityOAuthGrant[] }): Promise<IIdentityOAuthClient> {
-    if (!input || typeof input !== 'object' || Array.isArray(input)
-      || Object.keys(input).some((one) => !['name', 'redirectUris', 'grantTypes'].includes(one))) throw new IdentityError('INVALID_REQUEST');
+    if (!IdentityValidation.isPlainObject(input) || !IdentityValidation.hasOnlyKeys(input, ['name', 'redirectUris', 'grantTypes'])) {
+      throw new IdentityError('INVALID_REQUEST');
+    }
     const client = IdentityOAuthClients.copy({ id: 'client_' + IdentitySecrets.random(), name: input.name, redirectUris: input.redirectUris,
       grantTypes: input.grantTypes ?? ['authorization_code', 'refresh_token'], createdAt: this.now() });
     if (!client) throw new IdentityError('INVALID_REQUEST');

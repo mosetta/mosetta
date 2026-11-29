@@ -47,7 +47,8 @@ export class HeadChannel {
   constructor(private readonly timeoutMs: number) {}
 
   /** key = tag identity: dedup, last write wins */
-  addToHead(key: string, tag: string, attributes: Record<string, string>, html?: string): void {
+  addToHead(...args: [key: string, tag: string, attributes: Record<string, string>, html?: string]): void {
+    const [key, tag, attributes, html] = args;
     this.tags.set(key, { tag, attributes, html });
   }
 

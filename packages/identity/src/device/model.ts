@@ -1,3 +1,5 @@
+import { AppError } from '@mosetta/core';
+
 export const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 export type TDeviceStatus = 'pending' | 'approved' | 'denied';
 export type TDevicePoll = TDeviceStatus | 'slow_down';
@@ -32,8 +34,8 @@ export interface IIdentityDevices {
 }
 
 export type TDeviceError = 'authorization_pending' | 'slow_down' | 'access_denied' | 'expired_token' | 'invalid_grant';
-export class IdentityDeviceError extends Error {
+export class IdentityDeviceError extends AppError {
   constructor(readonly code: TDeviceError) {
-    super(code);
+    super({ appErrorType: `IDENTITY_DEVICE_${code.toUpperCase()}`, message: code, status: 400, exposure: 'public' });
   }
 }

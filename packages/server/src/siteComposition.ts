@@ -2,8 +2,7 @@
 // (its tile, by the path), the preview of a blueprint draft (`?previewToken`), or a page of the
 // site — and a page of the site, whichever it is, goes to the SITE LINE of the project's root
 // renderer, laid with the closure of everything the published site uses (the blueprint manifest,
-// `roots.json`). Pure functions of data the gate holds itself (its store connectors, the factory
-// tile descriptor, the manifest); no tile decides where a request goes.
+// `roots.json`). Pure functions of data the gate holds itself; no tile decides where a request goes.
 import { actionGrantBinding, capabilityBinding, publicBaseOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import { CATALOG_MODULE, CATALOG_MODULE_ENV, ISOLATE_ENTRY_MODULE } from '@mosetta/router/core';
@@ -13,13 +12,17 @@ import { EMPTY_ROOTS, referencesOfRoots } from '@mosetta/content/roots';
 import type { IRootsEntry, IBlueprintManifest } from '@mosetta/content/roots';
 import { MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
 import { isIgnoredQuery } from '@mosetta/content/queryPolicy';
-import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
+import { DOCUMENT_QUERY_PARAM, Errors } from '@mosetta/core';
+import { BlueprintManifestUnreadable } from './errors';
+import { jsonErrorResponse } from './internal/httpHelpers';
 import { artifactPath, closureHash, isCssEntityId, isRuntimeSubstitutedId, resolveClosure, ssrFullIdOf } from './router/closure';
 import type { TDependencyGraph } from './router/closure';
 import type { ITileDescriptor, TTileDescriptors } from './scriptEntries';
 import { toolLeadOf } from './versionAlignment';
 import { overriddenReference } from './previewOverride';
 import type { TOverrides } from './previewOverride';
+
+export { BlueprintManifestUnreadable };
 
 /** the live site of a project: every page, one isolate per engine and set */
 export const SITE_PREFIX = 'site:';
@@ -30,8 +33,7 @@ export const ACTION_ROUTE_PREFIX = '/api/server-action/';
 
 /**
  * The distributions a project has DISCONNECTED (ADR-0059), as the platform's Worker names them on
- * each request — comma-separated namespaces. Per request, not per runner: the runner is kept warm
- * per project, the setting changes under it. Anything else set it is dropped by the Worker.
+ * each request — comma-separated namespaces. Per request, not per runner.
  */
 export const DISABLED_DISTRIBUTIONS_HEADER = 'x-mosetta-disabled-distributions';
 
@@ -43,13 +45,13 @@ export function disabledDistributionsOf(headers: Headers): string[] {
 }
 
 /** a module of a disconnected distribution: authored under one of the namespaces */
-const disconnected = (id: string, disabled: readonly string[]): boolean => {
+function disconnected(id: string, disabled: readonly string[]): boolean {
   const namespace = /^_ns_(.+?)_t_/.exec(id)?.[1];
   return namespace !== undefined && disabled.includes(namespace);
-};
+}
+
 /**
  * Public page renders are anonymous: their actions and HTML may enter a shared edge cache.
- * Even a stable user ID without project allowances could open private identity-based data.
  * Actions called directly and the site's API addresses keep their authenticated caller.
  */
 export function pageCallerWord(_word: string | null): null {
@@ -62,10 +64,8 @@ export const CACHE_KEY_PARAM = '__mosetta_rev';
 const RESERVED_QUERY = new Set(['previewToken', 'editorBridge', DOCUMENT_QUERY_PARAM]);
 
 /**
- * A page's address as the site renders it and the edge keeps it: the parameters the project
- * ignores taken off (`queryPolicy` of @mosetta/content), the runner's own key parameter too, the
- * rest sorted by name — `?b=2&a=1` and `?a=1&b=2` are one page. The sort is stable: repeated
- * names keep their order (`?tag=x&tag=y` is not `?tag=y&tag=x`).
+ * A page's address as the site renders it and the edge keeps it: ignored query parameters and
+ * the runner's own key parameter stripped, remaining parameters sorted stably by name.
  */
 export function normalizedSiteUrl(url: URL, ignored: readonly string[]): URL {
   const params = new URLSearchParams();
@@ -111,32 +111,31 @@ export interface IBlueprintManifestSource {
 }
 
 /** a private module's ref, read from its source (the host's when it is the host's or unknown) */
-const privateRef = (fullId: string, snap: IFactoryTileDescriptor | null): IArtifactRef => {
+function privateRef(fullId: string, snap: IFactoryTileDescriptor | null): IArtifactRef {
   const source = snap?.privateTileHostOf?.get(fullId);
   const host = snap?.sources?.[0]?.key;
   const integrity = snap?.privateCatalog?.[fullId]?.integrity;
-  return { store: 'provider-private', path: `modules/${fullId}/${fullId}.js`, ...(integrity ? { integrity } : {}), ...(source && source !== host ? { provider: source } : {}) };
-};
-
-/** the roots could not be READ (the store failed, not answered "none"): nothing to cache */
-export class BlueprintManifestUnreadable extends Error {}
-
-/** a store answer that is a failure, not an absence */
-const failed = (res: Response): boolean => !res.ok && res.status !== 404;
+  return {
+    store: 'provider-private',
+    path: `modules/${fullId}/${fullId}.js`,
+    ...(integrity ? { integrity } : {}),
+    ...(source && source !== host ? { provider: source } : {}),
+  };
+}
 
 /**
  * The project's roots from the atomic site manifest (`manifest.json`). A missing manifest (`404`)
- * means nothing is published yet (`EMPTY_ROOTS`); a store failure (unreachable, 5xx, malformed
- * manifest) throws `BlueprintManifestUnreadable` so a failure is never kept as the site's truth.
+ * means nothing is published yet (`EMPTY_ROOTS`); a store failure throws `BlueprintManifestUnreadable`.
  */
 export async function blueprintManifestOf(source: IBlueprintManifestSource): Promise<IBlueprintManifest> {
   let res: Response;
   try {
     res = await source.get(MANIFEST_PATH);
-  } catch (e) {
-    throw new BlueprintManifestUnreadable(`${MANIFEST_PATH}: ${(e as Error).message ?? e}`);
+  } catch (caught) {
+    const error = Errors.toError(caught);
+    throw new BlueprintManifestUnreadable(`${MANIFEST_PATH}: ${error.message}`, error);
   }
-  if (failed(res)) {
+  if (!res.ok && res.status !== 404) {
     await res.body?.cancel();
     throw new BlueprintManifestUnreadable(`${MANIFEST_PATH}: ${res.status}`);
   }
@@ -147,8 +146,9 @@ export async function blueprintManifestOf(source: IBlueprintManifestSource): Pro
   let raw: unknown;
   try {
     raw = await res.json();
-  } catch (e) {
-    throw new BlueprintManifestUnreadable(`${MANIFEST_PATH}: ${(e as Error).message ?? e}`);
+  } catch (caught) {
+    const error = Errors.toError(caught);
+    throw new BlueprintManifestUnreadable(`${MANIFEST_PATH}: ${error.message}`, error);
   }
   const manifest = parseSiteManifest(raw);
   if (!manifest) throw new BlueprintManifestUnreadable(`${MANIFEST_PATH}: malformed manifest`);
@@ -156,10 +156,8 @@ export async function blueprintManifestOf(source: IBlueprintManifestSource): Pro
 }
 
 /**
- * The roots file with its TOOLS at their latest (versionAlignment.ts): a page's root is the editor's
- * page block at whatever version it was created with, and the site renders it — and picks its
- * engine — at the latest the catalog has, like every other tool. Content references stay — but in
- * a look with overrides, the blocks overridden lead to their drafts.
+ * The roots file with its TOOLS at their latest (versionAlignment.ts); in a look with overrides,
+ * overridden blocks lead to their drafts.
  */
 export function manifestAtLatestTools(roots: IBlueprintManifest, catalog: TTileDescriptors, overrides?: TOverrides): IBlueprintManifest {
   const tools = toolLeadOf(catalog);
@@ -187,20 +185,17 @@ export function defaultRootRendererOf(roots: IBlueprintManifest): string | null 
 }
 
 /**
- * The site's map for one ENGINE: the closure of what its pages (those whose root is of this
- * engine) and every published prefab name, by the catalog's graph — two engines' sites do not
- * carry each other's pages. Without what the ssr runtime provides itself (the react family),
- * without css, without an id the catalog does not hold (a roots file older than the code: the
- * page that names it learns what is missing by recomposition). Named by the set, its entities'
- * integrity included.
+ * The site's map for one ENGINE: the closure of what its pages and every published prefab name,
+ * excluding css, runtime-substituted packages, disconnected distributions, and absent catalog ids.
  */
-export function siteLineSet(roots: IBlueprintManifest, snap: IFactoryTileDescriptor, engine: string, disabled: readonly string[] = []): { siblings: Record<string, IArtifactRef>; hash: string } {
+export function siteLineSet(
+  ...args: [roots: IBlueprintManifest, snap: IFactoryTileDescriptor, engine: string, disabled?: readonly string[]]
+): { siblings: Record<string, IArtifactRef>; hash: string } {
+  const [roots, snap, engine, disabled = []] = args;
   const own: IBlueprintManifest = {
     ...roots,
     pages: Object.fromEntries(Object.entries(roots.pages).filter(([, entry]) => ssrFullIdOf(entry.root) === engine)),
   };
-  // a disconnected distribution's modules are not composed: its blocks leave the pages (the site
-  // prunes them) and nothing asks for them
   const closure = resolveClosure(referencesOfRoots(own), snap.graph)
     .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id) && snap.catalog[id] !== undefined && !disconnected(id, disabled));
   const siblings: Record<string, IArtifactRef> = {};
@@ -208,7 +203,6 @@ export function siteLineSet(roots: IBlueprintManifest, snap: IFactoryTileDescrip
     const { integrity, provider } = snap.catalog[id] ?? {};
     siblings[`${id}.js`] = { store: 'provider-public', path: artifactPath(id), ...(integrity ? { integrity } : {}), ...(provider ? { provider } : {}) };
   }
-  // named by what is disconnected too: a site composed before a distribution went off is another site
   return { siblings, hash: closureHash([...closure.map((id) => `${id}|${snap.catalog[id]?.integrity ?? ''}`), ...disabled.map((n) => `off:${n}`)]) };
 }
 
@@ -225,81 +219,63 @@ export function actionGrantRefs(grants: readonly IStoreConnector[]): IStoreConne
 }
 
 /**
- * A server action: its module by the path; a malformed path is answered at once. `grants` — what
- * the host grants actions only (stores they write on its behalf) — follow the registry.
- *
- * `snap` — the site's catalogs: a module runs only when a private catalog of one of the site's
- * code sources names it (ADR-0070), read from that source. A module merely lying in a store —
- * another project's, say — is no module of this site. Null — the catalogs could not be read: no
- * action runs on a guess.
+ * A server action: its module by the path; a malformed path is answered at once.
+ * Runs only when a private catalog of one of the site's code sources names the module.
  */
-export function actionLineInstruction(pathname: string, registry: readonly IStoreConnector[], disabled: readonly string[] = [], grants: readonly IStoreConnector[] = [], snap: IFactoryTileDescriptor | null = null): ILineInstruction | Response {
+export function actionLineInstruction(
+  ...args: [
+    pathname: string,
+    registry: readonly IStoreConnector[],
+    disabled?: readonly string[],
+    grants?: readonly IStoreConnector[],
+    snap?: IFactoryTileDescriptor | null,
+  ]
+): ILineInstruction | Response {
+  const [pathname, registry, disabled = [], grants = [], snap = null] = args;
   const [fullId, actionName] = pathname.slice(ACTION_ROUTE_PREFIX.length).split('/').filter(Boolean);
   if (!fullId || !actionName || !/^[A-Za-z0-9_.-]+$/.test(fullId)) {
-    return new Response(JSON.stringify({ error: { code: 'BAD_SERVER_ACTION_ROUTE' } }), {
-      status: 400,
-      headers: { 'content-type': 'application/json; charset=utf-8' },
-    });
+    return jsonErrorResponse(400, { code: 'BAD_SERVER_ACTION_ROUTE' });
   }
-  // a disconnected distribution's actions answer no more, like its blocks render no more
   if (disconnected(fullId, disabled)) {
-    return new Response(JSON.stringify({ error: { code: 'DISTRIBUTION_DISCONNECTED' } }), {
-      status: 404,
-      headers: { 'content-type': 'application/json; charset=utf-8' },
-    });
+    return jsonErrorResponse(404, { code: 'DISTRIBUTION_DISCONNECTED' });
   }
   if (!snap?.privateTileHostOf) {
-    return new Response(JSON.stringify({ error: { code: 'CATALOG_UNREADABLE' } }), {
-      status: 503,
-      headers: { 'content-type': 'application/json; charset=utf-8', 'retry-after': '5' },
-    });
+    return jsonErrorResponse(503, { code: 'CATALOG_UNREADABLE' }, { 'retry-after': '5' });
   }
   if (!snap.privateTileHostOf.has(fullId)) {
-    return new Response(JSON.stringify({ error: { code: 'ARTIFACT_NOT_FOUND', name: fullId } }), {
-      status: 404,
-      headers: { 'content-type': 'application/json; charset=utf-8' },
-    });
+    return jsonErrorResponse(404, { code: 'ARTIFACT_NOT_FOUND', name: fullId });
   }
   return {
     cacheId: `sa:${fullId}`,
     modules: { [ISOLATE_ENTRY_MODULE]: privateRef(fullId, snap) },
-    // the registry by capability — the runner grants an action read-write where the store allows it;
-    // beside it the site's tile hosts, the primary first (where the editor reads every tile from)
     data: {
       PROVIDER_ORIGIN: publicBaseOf(registry),
       PROVIDERS: [...capabilityRefs(registry), ...actionGrantRefs(grants)],
-      // the sources the site publishes against: a draft laid over for a look is none of them
       ...(snap.sources?.length ? { TILE_HOSTS: snap.sources.filter((source) => !source.overlay).map(({ key, publicBase }) => ({ key, publicBase })) } : {}),
     },
   };
 }
 
+/** Options for constructing a site line instruction. */
+export interface ISiteLineInstructionOptions {
+  readonly engine: string;
+  readonly preview: boolean;
+  readonly set: { readonly siblings: Record<string, IArtifactRef>; readonly hash: string };
+  readonly registry: readonly IStoreConnector[];
+  readonly snap: IFactoryTileDescriptor;
+  readonly disabled?: readonly string[];
+  readonly override?: { readonly key: string; readonly overrides: TOverrides; readonly look?: string | null };
+}
+
 /** the site (or its preview) of one engine, composed with the site's set */
-export function siteLineInstruction(opts: {
-  engine: string;
-  preview: boolean;
-  set: { siblings: Record<string, IArtifactRef>; hash: string };
-  registry: readonly IStoreConnector[];
-  snap: IFactoryTileDescriptor;
-  /** the distributions the project disconnected — the site prunes their blocks from its pages */
-  disabled?: readonly string[];
-  /**
-   * a look with overrides (ADR-0076): the blocks led to their drafts, named by its rules — the tab's
-   * look among them (`look`: what the page's actions are called with; a page draft's own the runner
-   * reads again for them)
-   */
-  override?: { key: string; overrides: TOverrides; look?: string | null };
-}): ILineInstruction {
+export function siteLineInstruction(opts: ISiteLineInstructionOptions): ILineInstruction {
   const { engine, preview, set, registry, snap, disabled = [], override } = opts;
   const content = capabilityRefs(registry).find((p) => p.store === 'content');
   return {
     cacheId: `${preview ? SITE_PREVIEW_PREFIX : SITE_PREFIX}${engine}:${set.hash}${override ? `+o:${override.key}` : ''}`,
     modules: { [ISOLATE_ENTRY_MODULE]: privateRef(engine, snap), ...set.siblings },
-    // the catalog travels as a module, not in the env: the env is capped at 1 MiB, and the whole
-    // platform's catalog in every site's env would take every site down together once it grows
     sources: { [CATALOG_MODULE]: `export default ${JSON.stringify(snap.entities)};` },
     data: {
-      // every code source, the host first: an entity of another carries its key in the catalog
       PROVIDERS: snap.sources?.length ? snap.sources.map(({ key, publicBase }) => ({ key, publicBase })) : [{ publicBase: publicBaseOf(registry) }],
       [CATALOG_MODULE_ENV]: CATALOG_MODULE,
       ...(content ? { CONTENT_PROVIDER: content } : {}),

@@ -1,0 +1,94 @@
+import type { ILanguages } from '@mosetta/content/i18n';
+import type { TOverrides } from '../previewOverride';
+import type { fullGraphOf, IBrowserBoot, TTileDescriptors } from '../scriptEntries';
+import type { IHeadTag } from '../seo';
+import type { IBlueprint } from '../types';
+import type { IHeadEntry } from './headChannel';
+
+/**
+ * What a binding hands the engine: runtime-substituted namespaces and a shell stream renderer.
+ */
+export interface ISsrBinding {
+  readonly substitutions: Readonly<Record<string, unknown>>;
+  renderShell(request: IShellRequest): Promise<ReadableStream>;
+}
+
+/** The page envelope stamped into `#pageContent` and handed to the server-rendered root. */
+export type TMosaicEnvelope = IBlueprint & { hostBase: string; ssrRendered: boolean };
+
+/** The per-request head channel carried on the root's props. */
+export interface IShellChannel {
+  addToHead(...args: [key: string, tag: string, attributes: Record<string, string>, html?: string]): void;
+  beginAction(): void;
+  completeAction(): void;
+  shipSettings(nodeId: string, settings: Record<string, unknown>): void;
+  readonly requestOrigin: string;
+}
+
+export interface IShellRequest {
+  readonly envelope: TMosaicEnvelope;
+  readonly preview: boolean;
+  readonly boot: IBrowserBoot;
+  readonly app: { Component: unknown } | null;
+  readonly channel: IShellChannel;
+  waitHead(): Promise<void>;
+  headTags(): ReadonlyArray<[string, IHeadEntry]>;
+  readonly signal: AbortSignal;
+}
+
+/** Snapshot of a code source at composition time: its key (none for the host), base, and catalog entities. */
+export interface ITileHostSnapshot {
+  readonly key?: string;
+  readonly publicBase?: string;
+  readonly modules?: readonly unknown[];
+}
+
+export interface ISiteLineEnv {
+  readonly PROVIDERS?: readonly ITileHostSnapshot[];
+  readonly CATALOG_MODULE?: string;
+  readonly PAGE?: IBlueprint;
+  readonly PREVIEW?: boolean;
+  readonly LANGUAGES?: ILanguages;
+  readonly CONTENT_PROVIDER?: unknown;
+  readonly SITE?: boolean;
+  readonly DISABLED_NAMESPACES?: readonly string[];
+  readonly OVERRIDES?: TOverrides;
+  readonly LOOK?: string;
+  readonly COMPOSED?: readonly string[];
+  readonly SITE_ENGINE?: string;
+}
+
+export interface IRootRenderer {
+  fetch(request: Request, env?: ISiteLineEnv): Promise<Response>;
+}
+
+/** The ILoadedTile shape the client's `useTile` consumes (module or error — never throws on load). */
+export interface IHeldModule {
+  readonly reference: string;
+  readonly module?: unknown;
+  readonly error?: Error;
+}
+
+export interface ILinkedClosure {
+  readonly app: { Component: unknown } | null;
+}
+
+/** The isolate's catalog, its full dependency graph, and where each entity's code lies. */
+export interface ILineTileDescriptor {
+  readonly catalog: TTileDescriptors;
+  readonly graph: ReturnType<typeof fullGraphOf>;
+  readonly tileHostBases: Readonly<Record<string, string>>;
+  readonly baseOf: (id: string) => string | undefined;
+  readonly baseOfNamespace: (namespace: string) => string | undefined;
+}
+
+export interface IShellOptions {
+  readonly envelope: TMosaicEnvelope;
+  readonly preview: boolean;
+  readonly degraded?: boolean;
+  readonly matchedRoute?: string;
+  readonly matchedPage?: string;
+  readonly seo?: readonly IHeadTag[];
+  readonly boot: IBrowserBoot;
+  readonly app: { Component: unknown } | null;
+}

@@ -5,6 +5,7 @@
 // later. No more hand-rolled createContext pairs, each fragile in its own way.
 import { createContext, ReactNode, useContext, useMemo } from 'react';
 import type { FC } from 'react';
+import { ReactBindingError } from '../errors';
 
 interface IBox<T> {
   readonly value: T;
@@ -37,7 +38,11 @@ export class ProvidedContext<T> {
     function use(): T {
       const box = useContext(context);
       if (box === null) {
-        throw new Error(`context "${name}" is not provided here — the tree above is missing its Provide`);
+        throw new ReactBindingError({
+          appErrorType: 'REACT_CONTEXT_MISSING',
+          message: `context "${name}" is not provided here — the tree above is missing its Provide`,
+          details: { contextName: name },
+        });
       }
       return box.value;
     }

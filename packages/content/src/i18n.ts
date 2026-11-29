@@ -35,7 +35,8 @@ export interface ILanguageOfPath {
   readonly prefixed: boolean;
 }
 
-import { languageScheme } from '@mosetta/core';
+import { Errors, languageScheme } from '@mosetta/core';
+import { ContentInvariantError } from './errors';
 
 export { isRightToLeft, pathInLanguage } from '@mosetta/core';
 
@@ -135,6 +136,39 @@ const jsonResponse = (body: unknown, status: number): Response => new Response(J
   headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
 });
 
+function isValidTranslateItem(item: ITranslateItem): boolean {
+  const validBase = Boolean(item) && typeof item.id === 'string' && typeof item.text === 'string' && Boolean(item.text.trim());
+  const validRole = item.role === undefined || (typeof item.role === 'string' && item.role.length <= MAX_TRANSLATE_ROLE);
+  return validBase && validRole;
+}
+
+function parseTranslateContext(rawContext: unknown): ITranslateContext | null {
+  const raw = (rawContext ?? {}) as Record<string, unknown>;
+  const contextText = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+  const context: ITranslateContext = { page: contextText(raw.page), instructions: contextText(raw.instructions) };
+  if ((context.page?.length ?? 0) > MAX_TRANSLATE_CONTEXT || (context.instructions?.length ?? 0) > MAX_TRANSLATE_CONTEXT) {
+    return null;
+  }
+  return context;
+}
+
+function parseTranslatePayload(body: ITranslateRequest):
+  | { readonly ok: true; readonly from: string; readonly to: string; readonly items: readonly ITranslateItem[]; readonly context: ITranslateContext }
+  | { readonly ok: false; readonly code: 'BAD_LANGUAGES' | 'BAD_ITEMS' | 'BAD_CONTEXT' } {
+  const { from, to } = body ?? {};
+  if (typeof from !== 'string' || !CODE_RE.test(from) || typeof to !== 'string' || !CODE_RE.test(to) || from === to) {
+    return { ok: false, code: 'BAD_LANGUAGES' };
+  }
+  const items: readonly ITranslateItem[] = Array.isArray(body.items) ? (body.items as ITranslateItem[]) : [];
+  const totalChars = items.reduce((n, i) => n + (typeof i?.text === 'string' ? i.text.length : 0), 0);
+  if (!items.length || items.length > MAX_TRANSLATE_ITEMS || !items.every(isValidTranslateItem) || totalChars > MAX_TRANSLATE_CHARS) {
+    return { ok: false, code: 'BAD_ITEMS' };
+  }
+  const context = parseTranslateContext(body.context);
+  if (!context) return { ok: false, code: 'BAD_CONTEXT' };
+  return { ok: true, from, to, items, context };
+}
+
 /**
  * The endpoint every host shares: validates the request, asks the translator, answers item by
  * item. The host decides WHO may call it (an editor's session on the platform, anyone in dev)
@@ -147,31 +181,20 @@ export async function handleTranslate(request: Request, translator: ITranslator 
   try {
     body = (await request.json()) as ITranslateRequest;
   } catch {
+    // fallback: malformed JSON returns 400 BAD_JSON response
     return jsonResponse({ error: { code: 'BAD_JSON' } }, 400);
   }
-  const { from, to } = body ?? {};
-  if (typeof from !== 'string' || !CODE_RE.test(from) || typeof to !== 'string' || !CODE_RE.test(to) || from === to) {
-    return jsonResponse({ error: { code: 'BAD_LANGUAGES' } }, 400);
-  }
-  const items: readonly ITranslateItem[] = Array.isArray(body.items) ? (body.items as ITranslateItem[]) : [];
-  if (!items.length || items.length > MAX_TRANSLATE_ITEMS
-    || items.some((i) => !i || typeof i.id !== 'string' || typeof i.text !== 'string' || !i.text.trim())
-    || items.some((i) => i.role !== undefined && (typeof i.role !== 'string' || i.role.length > MAX_TRANSLATE_ROLE))
-    || items.reduce((n, i) => n + i.text.length, 0) > MAX_TRANSLATE_CHARS) {
-    return jsonResponse({ error: { code: 'BAD_ITEMS' } }, 400);
-  }
-  const raw = (body.context ?? {}) as Record<string, unknown>;
-  const contextText = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
-  const context: ITranslateContext = { page: contextText(raw.page), instructions: contextText(raw.instructions) };
-  if ((context.page?.length ?? 0) > MAX_TRANSLATE_CONTEXT || (context.instructions?.length ?? 0) > MAX_TRANSLATE_CONTEXT) {
-    return jsonResponse({ error: { code: 'BAD_CONTEXT' } }, 400);
-  }
+  const parsed = parseTranslatePayload(body);
+  if (!parsed.ok) return jsonResponse({ error: { code: parsed.code } }, 400);
   try {
-    const texts = await translator.translate(items.map((i) => ({ text: i.text, ...(i.role ? { role: i.role } : {}) })), from, to, context);
-    if (texts.length !== items.length) throw new Error(`translator answered ${texts.length} of ${items.length}`);
-    const answer: ITranslateResponse = { items: items.map((item, i) => ({ id: item.id, text: texts[i] })) };
+    const segments = parsed.items.map((i) => ({ text: i.text, ...(i.role ? { role: i.role } : {}) }));
+    const texts = await translator.translate(segments, parsed.from, parsed.to, parsed.context);
+    if (texts.length !== parsed.items.length) {
+      throw new ContentInvariantError('TRANSLATION_COUNT_MISMATCH', `translator answered ${texts.length} of ${parsed.items.length}`, { status: 502 });
+    }
+    const answer: ITranslateResponse = { items: parsed.items.map((item, i) => ({ id: item.id, text: texts[i] })) };
     return jsonResponse(answer, 200);
-  } catch (e) {
-    return jsonResponse({ error: { code: 'TRANSLATION_FAILED', message: String((e as Error)?.message ?? e) } }, 502);
+  } catch (caught) {
+    return jsonResponse({ error: { code: 'TRANSLATION_FAILED', message: Errors.toError(caught).message } }, 502);
   }
 }

@@ -23,7 +23,8 @@ export function useAddToHead(): IHeadWriter['addToHead'] {
   return useMemo(() => {
     const write = writer.addToHead.bind(writer);
     const warned = new Set<string>();
-    return (key, tag, attributes, html) => {
+    return (...args) => {
+      const [key, tag, attributes, html] = args;
       if (RESERVED_HEAD_KEYS.has(key)) {
         if (!warned.has(key)) {
           warned.add(key);

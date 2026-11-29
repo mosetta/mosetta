@@ -4,3 +4,4 @@
 export * from './verdictTypes';
 export * from './stores';
 export * from './universalGlue';
+export * from './errors';

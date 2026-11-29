@@ -11,7 +11,7 @@ export interface IStorePair {
 }
 
 // a provider's pair — same shape, kept as a named alias for the authoring surface
-export type IProviderStores = IStorePair;
+export interface IProviderStores extends IStorePair {}
 
 export interface IRouterStores {
   // [0] is the app's primary provider (the app's own distribution)

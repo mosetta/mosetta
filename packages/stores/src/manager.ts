@@ -1,7 +1,7 @@
 import { ConnectorHandle } from './handle';
 import { opsOf } from './model';
 import { tileHostOf } from './tileHosts';
-import type { IStoreConnector, StoreOp, StoreKind } from './model';
+import type { IStoreConnector, TStoreKind, TStoreOp } from './model';
 
 /**
  * A list of store connectors + selection by store and REQUIRED OPERATIONS. The consumer never asks
@@ -18,13 +18,13 @@ export class StoreConnectors {
   }
 
   /** the store's first connector with ALL required operations; none — null (not an error) */
-  pick(store: StoreKind, ...need: StoreOp[]): ConnectorHandle | null {
+  pick(store: TStoreKind, ...need: TStoreOp[]): ConnectorHandle | null {
     const hit = this.connectors.find((p) => p.store === store && need.every((op) => opsOf(p).has(op)));
     return hit ? new ConnectorHandle(hit, this.fetchImpl) : null;
   }
 
   /** the same, among the stores of one tile host (`tileHostOf`) */
-  pickIn(tileHost: string, store: StoreKind, ...need: StoreOp[]): ConnectorHandle | null {
+  pickIn(tileHost: string, store: TStoreKind, ...need: TStoreOp[]): ConnectorHandle | null {
     const hit = this.connectors.find((p) => tileHostOf(p) === tileHost && p.store === store && need.every((op) => opsOf(p).has(op)));
     return hit ? new ConnectorHandle(hit, this.fetchImpl) : null;
   }

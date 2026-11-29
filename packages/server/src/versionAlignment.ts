@@ -53,44 +53,64 @@ export interface IAlignedPage<TDoc> {
  * keeps its rule exactly as written: its neighbours, built alike, share the realm on a client-side
  * move. `remap` — each id of a settled package at another version → the rule's id.
  */
-export function resolveRule(shared: TShared | undefined, packageIds: Iterable<string>): { shared: Record<string, IRule>; remap: Map<string, string> } {
-  const rules: Record<string, IRule> = { ...DEFAULT_SHARED, ...(shared ?? {}) };
-  const wildcards = Object.entries(rules).flatMap(([key, rule]) => {
-    const prefix = prefixOf(key);
-    return prefix ? [{ prefix, rule }] : [];
-  });
-  const ownKeyOf = new Map(Object.keys(rules).filter((key) => !prefixOf(key)).map((key) => [normalizeSpecifier(key), key]));
-  // the versions of each package the page's graphs name
+interface IWildcardRule {
+  readonly prefix: string;
+  readonly rule: IRule;
+}
+
+function collectPackageVersions(packageIds: Iterable<string>): Map<string, Set<string>> {
   const versions = new Map<string, Set<string>>();
   for (const id of packageIds) {
     const parsed = parseDependencyFullId(id);
     if (!parsed) continue;
-    versions.set(parsed.normSpecifier, (versions.get(parsed.normSpecifier) ?? new Set()).add(parsed.normVersion));
+    const seen = versions.get(parsed.normSpecifier) ?? new Set<string>();
+    seen.add(parsed.normVersion);
+    versions.set(parsed.normSpecifier, seen);
   }
-  // the page's own rule as it is — but a `highest` is no version a resolver can load
+  return versions;
+}
+
+function stripHighestRules(rules: Record<string, IRule>): Record<string, IRule> {
   const resolved: Record<string, IRule> = {};
   for (const [key, rule] of Object.entries(rules)) {
     if (prefixOf(key)) continue;
     const { version, pin, ...rest } = rule;
     resolved[key] = { ...rest, ...(version && version !== HIGHEST ? { version } : {}), ...(pin && pin !== HIGHEST ? { pin } : {}) };
   }
+  return resolved;
+}
+
+function settlePackageVersion(rule: IRule, seen: Set<string>): { readonly version: string; readonly settled: string[]; readonly target: string } | null {
+  const wanted = rule.pin ?? rule.version;
+  const version = wanted === HIGHEST ? [...seen].sort((a, b) => compareVersions(b, a))[0] : wanted;
+  if (!version) return null;
+  const target = normalizeVersion(version);
+  const settled = [...seen].filter((at) => at !== target);
+  return settled.length ? { version, settled, target } : null;
+}
+
+export function resolveRule(shared: TShared | undefined, packageIds: Iterable<string>): { shared: Record<string, IRule>; remap: Map<string, string> } {
+  const rules: Record<string, IRule> = { ...DEFAULT_SHARED, ...(shared ?? {}) };
+  const wildcards: IWildcardRule[] = Object.entries(rules).flatMap(([key, rule]) => {
+    const prefix = prefixOf(key);
+    return prefix ? [{ prefix, rule }] : [];
+  });
+  const ownKeyOf = new Map(Object.keys(rules).filter((key) => !prefixOf(key)).map((key) => [normalizeSpecifier(key), key]));
+  const versions = collectPackageVersions(packageIds);
+  const resolved = stripHighestRules(rules);
   const remap = new Map<string, string>();
   for (const [specifier, seen] of versions) {
     const own = ownKeyOf.get(specifier);
     const wildcard = wildcards.find((w) => specifier.startsWith(w.prefix))?.rule;
     if (!own && !wildcard) continue;
-    // the package's own rule over the family's: `@mosetta/di: { singleton: true }` keeps the
-    // family's `highest`, a version of its own wins
     const rule: IRule = { ...(wildcard ?? {}), ...(own ? rules[own] : {}) };
-    const wanted = rule.pin ?? rule.version;
-    const version = wanted === HIGHEST ? [...seen].sort((a, b) => compareVersions(b, a))[0] : wanted;
-    if (!version) continue;
-    const target = normalizeVersion(version);
-    const settled = [...seen].filter((at) => at !== target);
-    if (!settled.length) continue;
-    for (const at of settled) remap.set(`_ns_package_t_package_n_${specifier}_v_${at}`, `_ns_package_t_package_n_${specifier}_v_${target}`);
+    const outcome = settlePackageVersion(rule, seen);
+    if (!outcome) continue;
+    for (const at of outcome.settled) {
+      remap.set(`_ns_package_t_package_n_${specifier}_v_${at}`, `_ns_package_t_package_n_${specifier}_v_${outcome.target}`);
+    }
     const { version: _version, pin: _pin, ...rest } = rule;
-    resolved[own ?? specifier] = { ...rest, version: version.replace(/_/g, '.') };
+    resolved[own ?? specifier] = { ...rest, version: outcome.version.replace(/_/g, '.') };
   }
   return { shared: resolved, remap };
 }

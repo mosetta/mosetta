@@ -202,24 +202,34 @@ export function cleanStyleValue(value: unknown): string | null {
   return v;
 }
 
+function cleanStateDeclarations(decls: unknown): TStyleDeclarations | null {
+  if (!decls || typeof decls !== 'object') return null;
+  const clean: Record<string, string> = {};
+  for (const [name, value] of Object.entries(decls as Record<string, unknown>)) {
+    const v = KNOWN.has(name) ? cleanStyleValue(value) : null;
+    if (v !== null) clean[name] = v;
+  }
+  return Object.keys(clean).length ? clean : null;
+}
+
+function cleanPartStyles(states: unknown): TPartStyles | null {
+  if (!states || typeof states !== 'object') return null;
+  const partOut: Partial<Record<TStyleState, TStyleDeclarations>> = {};
+  for (const state of STYLE_STATES) {
+    const clean = cleanStateDeclarations((states as Record<string, unknown>)[state]);
+    if (clean) partOut[state] = clean;
+  }
+  return Object.keys(partOut).length ? partOut : null;
+}
+
 /** the styles as they may be rendered: known parts shape, known states, known properties, clean values */
 export function cleanStyles(styles: unknown): TStyles {
   if (!styles || typeof styles !== 'object' || Array.isArray(styles)) return {};
   const out: Record<string, TPartStyles> = {};
   for (const [part, states] of Object.entries(styles as Record<string, unknown>)) {
-    if (!/^[a-z][A-Za-z0-9]*$/.test(part) || !states || typeof states !== 'object') continue;
-    const partOut: Partial<Record<TStyleState, TStyleDeclarations>> = {};
-    for (const state of STYLE_STATES) {
-      const decls = (states as Record<string, unknown>)[state];
-      if (!decls || typeof decls !== 'object') continue;
-      const clean: Record<string, string> = {};
-      for (const [name, value] of Object.entries(decls as Record<string, unknown>)) {
-        const v = KNOWN.has(name) ? cleanStyleValue(value) : null;
-        if (v !== null) clean[name] = v;
-      }
-      if (Object.keys(clean).length) partOut[state] = clean;
-    }
-    if (Object.keys(partOut).length) out[part] = partOut;
+    if (!/^[a-z][A-Za-z0-9]*$/.test(part)) continue;
+    const partOut = cleanPartStyles(states);
+    if (partOut) out[part] = partOut;
   }
   return out;
 }

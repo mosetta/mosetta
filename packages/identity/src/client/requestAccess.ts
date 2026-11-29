@@ -33,8 +33,28 @@ export class IdentityRequestAccess {
   // This consumer belongs to one host event. Never retain it in a shared configuration cache.
   private readonly credentials = new WeakMap<Request, Promise<string | null>>();
 
-  constructor(private readonly client: IdentityClient, private readonly browser?: IIdentityBrowserAccess,
-    private readonly delegation?: IIdentityDelegationTransport, private readonly profiles = new IdentityCallerProfiles()) {}
+  private readonly client: IdentityClient;
+
+  private readonly browser?: IIdentityBrowserAccess;
+
+  private readonly delegation?: IIdentityDelegationTransport;
+
+  private readonly profiles: IdentityCallerProfiles;
+
+  constructor(
+    ...args: [
+      client: IdentityClient,
+      browser?: IIdentityBrowserAccess,
+      delegation?: IIdentityDelegationTransport,
+      profiles?: IdentityCallerProfiles,
+    ]
+  ) {
+    const [client, browser, delegation, profiles = new IdentityCallerProfiles()] = args;
+    this.client = client;
+    this.browser = browser;
+    this.delegation = delegation;
+    this.profiles = profiles;
+  }
 
   private credential(request: Request): Promise<string | null> {
     let selected = this.credentials.get(request);

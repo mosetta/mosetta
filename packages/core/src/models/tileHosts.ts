@@ -150,6 +150,60 @@ function ownersOf(parts: readonly ITileHostDescriptors<ITileDescriptorLike>[]): 
   return owners;
 }
 
+interface IMergeSideState<T extends ITileDescriptorLike> {
+  readonly taken: Map<string, T>;
+  readonly tileHostOf: Map<string, string>;
+  readonly host: string | undefined;
+  readonly owners: ReadonlyMap<string, string>;
+  readonly say: (line: string) => void;
+}
+
+function takeBaseEntity<T extends ITileDescriptorLike>(
+  state: IMergeSideState<T>,
+  partKey: string,
+  entity: T,
+): void {
+  if (!entity || typeof entity.id !== 'string') return;
+  const ns = brandOfId(entity.id);
+  const owner = ns && ns !== SHARED_NAMESPACE ? state.owners.get(ns) : undefined;
+  if (owner && owner !== partKey) {
+    state.say(`${partKey}: ${ns} belongs to ${owner} — its entities of ${ns} are not taken`);
+    return;
+  }
+  if (partKey !== state.host && !vouched(entity)) {
+    state.say(`${partKey}: ${entity.id} names no integrity — not taken`);
+    return;
+  }
+  const held = state.taken.get(entity.id);
+  if (held) {
+    if (held.integrity !== entity.integrity) {
+      state.say(`${entity.id}: ${partKey} has other bytes than ${state.tileHostOf.get(entity.id)} — the first stands`);
+    }
+    return;
+  }
+  state.taken.set(entity.id, partKey === state.host ? entity : { ...entity, provider: partKey });
+  state.tileHostOf.set(entity.id, partKey);
+}
+
+function takeOverlayEntity<T extends ITileDescriptorLike>(
+  state: IMergeSideState<T>,
+  overlay: ITileHostDescriptors<T>,
+  entity: T,
+): void {
+  if (!entity || typeof entity.id !== 'string') return;
+  const ns = brandOfId(entity.id);
+  if (ns !== SHARED_NAMESPACE && (!ns || state.owners.get(ns) !== overlay.over)) {
+    state.say(`${overlay.key}: ${entity.id} is no tile of ${String(overlay.over)} — not taken`);
+    return;
+  }
+  if (!vouched(entity)) {
+    state.say(`${overlay.key}: ${entity.id} names no integrity — not taken`);
+    return;
+  }
+  state.taken.set(entity.id, { ...entity, provider: overlay.key });
+  state.tileHostOf.set(entity.id, overlay.key);
+}
+
 export function mergeTileHosts<T extends ITileDescriptorLike>(all: readonly ITileHostDescriptors<T>[]): IMergedTileHosts<T> {
   const parts = all.filter((part) => part.over === undefined);
   const overlays = all.filter((part) => part.over !== undefined);
@@ -162,48 +216,15 @@ export function mergeTileHosts<T extends ITileDescriptorLike>(all: readonly ITil
     said.add(line);
     warnings.push(line);
   };
-  const side = (pick: (part: ITileHostDescriptors<T>) => readonly T[]): IMergedDescriptors<T> => {
-    const taken = new Map<string, T>();
-    const tileHostOf = new Map<string, string>();
+  const mergeSide = (pick: (part: ITileHostDescriptors<T>) => readonly T[]): IMergedDescriptors<T> => {
+    const state: IMergeSideState<T> = { taken: new Map(), tileHostOf: new Map(), host, owners, say };
     for (const part of parts) {
-      for (const entity of pick(part)) {
-        if (!entity || typeof entity.id !== 'string') continue;
-        const ns = brandOfId(entity.id);
-        const owner = ns && ns !== SHARED_NAMESPACE ? owners.get(ns) : undefined;
-        if (owner && owner !== part.key) {
-          say(`${part.key}: ${ns} belongs to ${owner} — its entities of ${ns} are not taken`);
-          continue;
-        }
-        if (part.key !== host && !vouched(entity)) {
-          say(`${part.key}: ${entity.id} names no integrity — not taken`);
-          continue;
-        }
-        const held = taken.get(entity.id);
-        if (held) {
-          if (held.integrity !== entity.integrity) say(`${entity.id}: ${part.key} has other bytes than ${tileHostOf.get(entity.id)} — the first stands`);
-          continue;
-        }
-        taken.set(entity.id, part.key === host ? entity : { ...entity, provider: part.key });
-        tileHostOf.set(entity.id, part.key);
-      }
+      for (const entity of pick(part)) takeBaseEntity(state, part.key, entity);
     }
     for (const overlay of overlays) {
-      for (const entity of pick(overlay)) {
-        if (!entity || typeof entity.id !== 'string') continue;
-        const ns = brandOfId(entity.id);
-        if (ns !== SHARED_NAMESPACE && (!ns || owners.get(ns) !== overlay.over)) {
-          say(`${overlay.key}: ${entity.id} is no tile of ${String(overlay.over)} — not taken`);
-          continue;
-        }
-        if (!vouched(entity)) {
-          say(`${overlay.key}: ${entity.id} names no integrity — not taken`);
-          continue;
-        }
-        taken.set(entity.id, { ...entity, provider: overlay.key });
-        tileHostOf.set(entity.id, overlay.key);
-      }
+      for (const entity of pick(overlay)) takeOverlayEntity(state, overlay, entity);
     }
-    return { entities: [...taken.values()], tileHostOf };
+    return { entities: [...state.taken.values()], tileHostOf: state.tileHostOf };
   };
-  return { public: side((p) => p.public), private: side((p) => p.private), warnings };
+  return { public: mergeSide((p) => p.public), private: mergeSide((p) => p.private), warnings };
 }

@@ -1,9 +1,7 @@
-// deep import ON PURPOSE: the core ROOT barrel re-exports the client layer,
-// which imports @mosetta/di back — the ./errors leaf keeps the file graph acyclic
 import { AppError } from '@mosetta/core';
-import { Constructable } from './constructable';
+import { TConstructable } from './constructable';
 import { Scope } from './scope';
-import { AnyDiToken, MultiDiToken, SingleDiToken } from './tokens';
+import { MultiDiToken, SingleDiToken, TAnyDiToken } from './tokens';
 
 export class DiUnknownTokenTypeError extends AppError {
   constructor(
@@ -12,14 +10,14 @@ export class DiUnknownTokenTypeError extends AppError {
   ) {
     super({
       appErrorType: 'DI_UNKNOWN_TOKEN_TYPE',
-      message: `Unknown token type: ${token as string}\n\tScope: ${scope.toString()}`,
+      message: `Unknown token type: ${String(token)}\n\tScope: ${scope.toString()}`,
     });
   }
 }
 
 export class DiTokenNotFoundError extends AppError {
   constructor(
-    readonly token: AnyDiToken,
+    readonly token: TAnyDiToken,
     readonly scope: Scope,
   ) {
     super({
@@ -50,7 +48,7 @@ export class DiScopeNotRegisteredError extends AppError {
 export class DiMultiTokenImplementationAlreadyRegisteredError extends AppError {
   constructor(
     readonly tokenName: string,
-    readonly implementation: Constructable<unknown>,
+    readonly implementation: TConstructable<unknown>,
   ) {
     super({
       appErrorType: 'DI_MULTI_TOKEN_IMPLEMENTATION_ALREADY_REGISTERED',
@@ -71,11 +69,10 @@ export class DiParamNotDefinedError extends AppError {
   }
 }
 
-// expand error message
 export class DiOutOfScopeError extends AppError {
   constructor(
     readonly scope: Scope,
-    readonly requestedScope: Constructable<Scope>,
+    readonly requestedScope: TConstructable<Scope>,
   ) {
     super({
       appErrorType: 'DI_OUT_OF_SCOPE',
@@ -98,7 +95,7 @@ export class DiMultipleImplementationOfSingleTokenError extends AppError {
 
 export class DiInvalidServiceError extends AppError {
   constructor(
-    readonly service: Constructable,
+    readonly service: TConstructable,
   ) {
     super({
       appErrorType: 'DI_INVALID_SERVICE',
@@ -116,11 +113,20 @@ export class DiInvalidScopeError extends AppError {
   }
 }
 
+export class DiScopePrototypeError extends AppError {
+  constructor(prototype: unknown) {
+    super({
+      appErrorType: 'DI_INVALID_SCOPE_PROTOTYPE',
+      message: `constructor of ${String(prototype)} not found`,
+    });
+  }
+}
+
 export class DiGetByTokenFatalError extends AppError {
   constructor(
-    readonly token: AnyDiToken,
+    readonly token: TAnyDiToken,
     readonly scope: Scope,
-    readonly implementation?: Constructable,
+    readonly implementation?: TConstructable,
   ) {
     super({
       appErrorType: 'DI_GET_BY_TOKEN_FATAL',
@@ -134,10 +140,10 @@ export class DiGetByTokenFatalError extends AppError {
 }
 
 export class DiCircularDependencyError extends AppError {
-  readonly tokens: AnyDiToken[] = [];
+  readonly tokens: TAnyDiToken[] = [];
 
   constructor(
-    readonly implementation: Constructable,
+    readonly implementation: TConstructable,
     readonly scope: Scope,
   ) {
     super({
@@ -146,9 +152,7 @@ export class DiCircularDependencyError extends AppError {
     });
   }
 
-  addTokenToPath(token: SingleDiToken<unknown> | MultiDiToken<unknown>) {
+  addTokenToPath(token: SingleDiToken<unknown> | MultiDiToken<unknown>): void {
     this.tokens.push(token);
   }
 }
-
-

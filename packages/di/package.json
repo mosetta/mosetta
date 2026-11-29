@@ -14,5 +14,10 @@
   },
   "publishConfig": {
     "access": "public"
-  }
+  },
+  "files": [
+    "src",
+    "README.md",
+    "docs.md"
+  ]
 }

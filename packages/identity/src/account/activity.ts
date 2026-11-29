@@ -1,4 +1,5 @@
 import { MAX_CLOCK_SKEW_MS } from '../clock';
+import { IdentityValidation } from '../validation';
 import type { IAccessProof } from '../access/model';
 
 export type TIdentityVerifiedUse = (proof: IAccessProof, checkedAtMs: number) => Promise<void>;
@@ -15,12 +16,12 @@ export class IdentityActivitySamples {
     const key = JSON.stringify([proof.issuer, proof.audience, proof.personId, proof.sessionId]);
     if ((this.next.get(key) ?? 0) > time) return;
     this.next.delete(key);
-    if (this.next.size >= this.max) this.next.delete(this.next.keys().next().value!);
+    IdentityValidation.evictOldestIfFull(this.next, this.max);
     this.next.set(key, time + this.intervalMs);
     try {
       await write();
     } catch {
-      // Activity is sampled observability, never an authorization or retry/TTL mechanism.
+      // safe: activity is sampled observability, never an authorization or retry/TTL mechanism
     }
   }
 }

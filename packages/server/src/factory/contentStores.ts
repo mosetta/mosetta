@@ -1,22 +1,32 @@
 import { ConnectorHandle, parseStoreConnectors, StoreConnectors } from '@mosetta/stores';
 import type { IStoreConnector, StoreKind, StoreOp } from '@mosetta/stores';
+import { IDENTITY_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
+import { PROJECT_ACCESS_HEADER } from '@mosetta/server-action/access';
+import { previewTokenFromRequest } from '../internal/httpHelpers';
 import { inwardHeaders } from './shared';
 import type { TRequestStoreGrant } from './shared';
-import { BLOCK_ORIGIN_HEADER, IDENTITY_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
-import { PROJECT_ACCESS_HEADER } from '@mosetta/server-action/access';
+
+/** Options for constructing `FactoryContentStores`. */
+export interface IFactoryContentStoresOptions {
+  readonly registry: readonly IStoreConnector[];
+  readonly fetchImpl: typeof fetch;
+  readonly grant: TRequestStoreGrant;
+  readonly request: Request;
+}
 
 /** Factory pre-reads have the same public/verified-preview policy as the eventual isolate. */
 export class FactoryContentStores extends StoreConnectors {
   private readonly content: ConnectorHandle | null;
 
-  constructor(registry: readonly IStoreConnector[], fetchImpl: typeof fetch, grant: TRequestStoreGrant, request: Request) {
+  constructor(options: IFactoryContentStoresOptions) {
+    const { registry, fetchImpl, grant, request } = options;
     super(registry, fetchImpl);
     const provider = registry.find((one) => one.store === 'content');
     if (!provider) {
-      this.content = null; return;
+      this.content = null;
+      return;
     }
-    const selected = new URL(request.url).searchParams.get('previewToken')
-      ?? new URLSearchParams(request.headers.get(BLOCK_ORIGIN_HEADER) ?? '').get('preview');
+    const selected = previewTokenFromRequest(request);
     const headers = inwardHeaders(request.headers);
     for (const name of ['authorization', IDENTITY_HEADER, SITE_HEADER, PROJECT_ACCESS_HEADER]) headers.delete(name);
     // Pre-reads use public data or a host-held preview port, never the visitor's credentials.

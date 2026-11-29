@@ -14,6 +14,7 @@
 // is open — that is, after mount. Markers appearing during the first client render would disagree
 // with the server's HTML and break hydration.
 import { useEffect } from 'react';
+import type { ReactElement } from 'react';
 
 /** what a module told the editor about a place it opened for children */
 export interface ISlotDeclaration {
@@ -105,7 +106,7 @@ export const DEFAULT_MARKER_HEIGHT = 15;
  * only under an armed preview, so the room it takes is room in the EDITOR's view of the page,
  * never in the published one.
  */
-export function SlotMarker({ height, ...declaration }: ISlotDeclaration & { height?: number }) {
+export function SlotMarker({ height, ...declaration }: ISlotDeclaration & { height?: number }): ReactElement {
   const { ownerId, slot, max, min, filled } = declaration;
   useEffect(
     () => previewSlots.register({ ownerId, slot, max, min, filled }),

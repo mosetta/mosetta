@@ -40,7 +40,10 @@ export class MemoryIdentityDevices implements IIdentityDevices {
     return Promise.resolve(true);
   }
 
-  poll(hash: string, clientId: string, challenge: string, now: number) {
+  poll(
+    ...args: [hash: string, clientId: string, challenge: string, now: number]
+  ): Promise<{ device: IIdentityDevice; result: TDevicePoll } | null> {
+    const [hash, clientId, challenge, now] = args;
     const device = this.records.get(hash);
     if (!device || device.clientId !== clientId || device.challenge !== challenge || device.expiresAt <= now || device.consumedAt !== null) return Promise.resolve(null);
     const result: TDevicePoll = device.nextPollAt > now ? 'slow_down' : device.status;

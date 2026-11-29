@@ -91,7 +91,7 @@ class LocationQueryParams extends QueryParams {
     try {
       this.host.history.replaceState(this.host.history.state, '', url.href);
     } catch {
-      // some browsers throttle replaceState (Safari: ~100 per 30s) and THROW past the limit —
+      // safe: some browsers throttle replaceState (Safari: ~100 per 30s) and throw past the limit —
       // the address is a convenience, never correctness, so a dropped write stays dropped
     }
   }

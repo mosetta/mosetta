@@ -30,5 +30,11 @@
   },
   "publishConfig": {
     "access": "public"
-  }
+  },
+  "files": [
+    "src",
+    "AUTHORING.md",
+    "README.md",
+    "docs.md"
+  ]
 }

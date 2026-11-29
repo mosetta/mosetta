@@ -1,7 +1,6 @@
 import { EMPTY_SITE_MANIFEST, MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
-import type { ISiteManifest, ISiteManifestConfig, ISiteManifestRoute } from '@mosetta/content/manifest';
+import type { ISiteManifest, ISiteManifestRoute } from '@mosetta/content/manifest';
 import { versionPath } from '@mosetta/content/paths';
-import { parseLanguages } from '@mosetta/content/i18n';
 import type { ILanguages } from '@mosetta/content/i18n';
 import { manifestPrefabLoader, projectNamespaceOf } from '@mosetta/content/units';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
@@ -9,6 +8,8 @@ import type { IUnitSource } from '@mosetta/content/units';
 import type { IPageMeta } from '@mosetta/content/articleLists';
 import { StoreConnectors } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
+import { languagesOfConfig } from './internal/httpHelpers';
+import { ByteBudgetCache, LruCache } from './internal/lruCache';
 import type { IBlueprint } from './types';
 
 /**
@@ -26,18 +27,9 @@ const PIN_MAX_MS = 60_000;
 
 /**
  * How much published JSON the repository keeps of revision documents, least recently used out
- * first. A site isolate lives long and reads many pages (a crawler reads them all); without a
- * bound every revision ever read stayed, until the isolate ran out of memory. A document larger
- * than half of it is read anew each time rather than pushing everything else out.
+ * first. A document larger than half of it is read anew each time rather than evicting everything.
  */
 export const DOCS_BUDGET_BYTES = 8 * 1024 * 1024;
-
-/** a map that forgets its oldest entry past `max` */
-function bounded<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
-  map.delete(key);
-  map.set(key, value);
-  if (map.size > max) map.delete(map.keys().next().value!);
-}
 
 /** how many page metas (what an article list shows of a page) are kept */
 const METAS_MAX = 4096;
@@ -48,27 +40,19 @@ const METAS_MAX = 4096;
  */
 const VOUCH_MAX_MS = 600_000;
 
-/** parse languages from manifest.config (supports both `string[]` and `{ languages, defaultLanguage }`) */
-function languagesOfConfig(config: ISiteManifestConfig): ILanguages {
-  return Array.isArray(config.languages) ? parseLanguages(config) : parseLanguages(config.languages);
-}
-
 /** Cached public values for one project. Contains no RPC stubs or in-flight I/O. */
 export class PublishedBlueprintCache {
   manifest: { at: number; value: ISiteManifest } | null = null;
 
-  readonly docs = new Map<string, { doc: IBlueprint; bytes: number }>();
-
-  docsBytes = 0;
+  readonly docs = new ByteBudgetCache<string, IBlueprint>(DOCS_BUDGET_BYTES);
 
   /** a page's own words, by blob key — kept apart from the document they came from */
-  readonly metas = new Map<string, IPageMeta | null>();
+  readonly metas = new LruCache<string, IPageMeta | null>(METAS_MAX);
 
   /** the JSON size of a revision document, by blob key — what a cache of pages weighs them by */
-  readonly sizes = new Map<string, number>();
+  readonly sizes = new LruCache<string, number>(METAS_MAX);
 
-  // the project's prefabs as READ — values, never another request's promise in flight (its I/O
-  // dies with that request, and a waiter would hang)
+  // the project's prefabs as READ — values, never another request's promise in flight
   readonly prefabs = new Map<string, IUnitSource | null>();
 
   /** the manifest ETag / vouched generation tag as last seen; null — none (everything is read anew) */
@@ -101,10 +85,8 @@ export class PublishedBlueprints {
   }
 
   /**
-   * The generation as the caller vouches for it on this request — the runner, which asks the
-   * manifest itself on every request (ADR-0053). The same one keeps everything, for as long as the
-   * reader lives; another one drops what the live site was read as. Nothing is asked here.
-   * True — it was another generation: what was read is gone.
+   * The generation as the caller vouches for it on this request. The same one keeps everything;
+   * another one drops what the live site was read as. True when the generation changed.
    */
   vouch(tag: string, now = Date.now()): boolean {
     this.freshForRequest = false;
@@ -130,37 +112,45 @@ export class PublishedBlueprints {
     const canRevalidate = known !== null && this.cache.manifest !== null && now - known.at < PIN_MAX_MS;
     try {
       const res = await handle.conditionalGet(MANIFEST_PATH, canRevalidate ? known.tag : null);
-      if (res.status === 304 && canRevalidate) {
-        await res.body?.cancel();
-        return;
-      }
-      if (res.status === 404) {
-        await res.body?.cancel();
-        this.drop();
-        this.cache.manifest = { at: now, value: EMPTY_SITE_MANIFEST };
-        this.cache.generation = null;
-        this.freshForRequest = true;
-        return;
-      }
-      if (!res.ok) {
-        await res.body?.cancel();
-        this.cache.generation = null;
-        return;
-      }
-      const etag = res.headers.get('ETag');
-      const parsed = parseSiteManifest(await res.json());
-      if (!parsed) {
-        this.cache.generation = null;
-        return;
-      }
-      if (etag !== null && canRevalidate && known.tag === etag) return;
-      this.drop();
-      this.cache.manifest = { at: now, value: parsed };
-      this.cache.generation = etag !== null ? { tag: etag, at: now } : null;
-      this.freshForRequest = true;
+      await this.applyRefreshResponse(res, { now, canRevalidate, knownTag: known?.tag ?? null });
     } catch {
+      // fallback: transient network failure drops pinned generation so the next request re-reads
       this.cache.generation = null;
     }
+  }
+
+  private async applyRefreshResponse(
+    res: Response,
+    state: { readonly now: number; readonly canRevalidate: boolean; readonly knownTag: string | null },
+  ): Promise<void> {
+    if (res.status === 304 && state.canRevalidate) {
+      await res.body?.cancel();
+      return;
+    }
+    if (res.status === 404) {
+      await res.body?.cancel();
+      this.drop();
+      this.cache.manifest = { at: state.now, value: EMPTY_SITE_MANIFEST };
+      this.cache.generation = null;
+      this.freshForRequest = true;
+      return;
+    }
+    if (!res.ok) {
+      await res.body?.cancel();
+      this.cache.generation = null;
+      return;
+    }
+    const etag = res.headers.get('ETag');
+    const parsed = parseSiteManifest(await res.json());
+    if (!parsed) {
+      this.cache.generation = null;
+      return;
+    }
+    if (etag !== null && state.canRevalidate && state.knownTag === etag) return;
+    this.drop();
+    this.cache.manifest = { at: state.now, value: parsed };
+    this.cache.generation = etag !== null ? { tag: etag, at: state.now } : null;
+    this.freshForRequest = true;
   }
 
   /** what the live site was read as — all but the immutable document blobs, which never change */
@@ -184,29 +174,35 @@ export class PublishedBlueprints {
     const handle = this.manager.pick('content', 'get');
     if (!handle) return Promise.resolve(this.cache.manifest?.value ?? EMPTY_SITE_MANIFEST);
     const fallback = this.cache.manifest?.value ?? EMPTY_SITE_MANIFEST;
-    const promise = (async (): Promise<ISiteManifest> => {
-      try {
-        const res = await handle.get(MANIFEST_PATH);
-        let parsed: ISiteManifest;
-        if (res.status === 404) {
-          await res.body?.cancel();
-          parsed = EMPTY_SITE_MANIFEST;
-        } else if (res.ok) {
-          parsed = parseSiteManifest(await res.json()) ?? fallback;
-        } else {
-          await res.body?.cancel();
-          return fallback;
-        }
-        if (round === this.cache.round) this.cache.manifest = { at: now, value: parsed };
-        return parsed;
-      } catch {
-        return fallback; // store unreachable — better the previous manifest than a crash
-      }
-    })().finally(() => {
+    const promise = this.fetchManifestOnce(handle, { now, round, fallback }).finally(() => {
       if (this.inflightManifest?.promise === promise) this.inflightManifest = null;
     });
     this.inflightManifest = { round, promise };
     return promise;
+  }
+
+  private async fetchManifestOnce(
+    handle: { get(key: string): Promise<Response> },
+    state: { readonly now: number; readonly round: number; readonly fallback: ISiteManifest },
+  ): Promise<ISiteManifest> {
+    try {
+      const res = await handle.get(MANIFEST_PATH);
+      let parsed: ISiteManifest;
+      if (res.status === 404) {
+        await res.body?.cancel();
+        parsed = EMPTY_SITE_MANIFEST;
+      } else if (res.ok) {
+        parsed = parseSiteManifest(await res.json()) ?? state.fallback;
+      } else {
+        await res.body?.cancel();
+        return state.fallback;
+      }
+      if (state.round === this.cache.round) this.cache.manifest = { at: state.now, value: parsed };
+      return parsed;
+    } catch {
+      // fallback: store unreachable — serve the previous manifest rather than crashing the request
+      return state.fallback;
+    }
   }
 
   /** the route table; while fresh the already-parsed one is returned */
@@ -241,7 +237,6 @@ export class PublishedBlueprints {
     if (this.cache.generation && this.cache.prefabs.has(name)) return this.cache.prefabs.get(name) ?? null;
     const round = this.cache.round;
     const manifest = await this.loadManifest(Date.now());
-    // a failed read throws and is not kept
     const unit = await manifestPrefabLoader(manifest, (key) => handle.get(key))(name);
     if (this.cache.generation && round === this.cache.round) this.cache.prefabs.set(name, unit);
     return unit;
@@ -259,13 +254,12 @@ export class PublishedBlueprints {
    */
   async meta(name: string, rev: number, blob?: string): Promise<IPageMeta | null> {
     const key = this.docKey(name, rev, blob);
-    if (this.cache.metas.has(key)) return this.cache.metas.get(key) ?? null;
-    const kept = this.cache.docs.get(key)?.doc;
+    if (this.cache.metas.has(key)) return this.cache.metas.peek(key) ?? null;
+    const kept = this.cache.docs.peek(key);
     const doc = kept ?? (await this.read(key))?.doc ?? null;
     const raw = (doc as { meta?: unknown } | null)?.meta;
     const meta = raw && typeof raw === 'object' ? raw as IPageMeta : null;
-    // a revision never changes: its meta is kept (unknown revisions are asked again)
-    if (doc) bounded(this.cache.metas, key, meta, METAS_MAX);
+    if (doc) this.cache.metas.set(key, meta);
     return meta;
   }
 
@@ -273,23 +267,10 @@ export class PublishedBlueprints {
   async doc(name: string, rev: number, blob?: string): Promise<IBlueprint | null> {
     const key = this.docKey(name, rev, blob);
     const known = this.cache.docs.get(key);
-    if (known) {
-      this.cache.docs.delete(key);
-      this.cache.docs.set(key, known);
-      return known.doc;
-    }
+    if (known) return known;
     const read = await this.read(key);
     if (!read) return null;
-    if (read.bytes <= DOCS_BUDGET_BYTES / 2) {
-      this.cache.docsBytes -= this.cache.docs.get(key)?.bytes ?? 0;
-      this.cache.docs.set(key, read);
-      this.cache.docsBytes += read.bytes;
-      while (this.cache.docsBytes > DOCS_BUDGET_BYTES) {
-        const [oldest, entry] = this.cache.docs.entries().next().value!;
-        this.cache.docs.delete(oldest);
-        this.cache.docsBytes -= entry.bytes;
-      }
-    }
+    this.cache.docs.set(key, read.doc, read.bytes);
     return read.doc;
   }
 
@@ -300,7 +281,7 @@ export class PublishedBlueprints {
 
   /** the JSON size of a revision document read before; undefined — not read (or forgotten) */
   sizeOf(name: string, rev: number, blob?: string): number | undefined {
-    return this.cache.sizes.get(this.docKey(name, rev, blob));
+    return this.cache.sizes.peek(this.docKey(name, rev, blob));
   }
 
   private async read(key: string): Promise<{ doc: IBlueprint; bytes: number } | null> {
@@ -312,7 +293,7 @@ export class PublishedBlueprints {
       return null;
     }
     const text = await res.text();
-    bounded(this.cache.sizes, key, text.length, METAS_MAX);
+    this.cache.sizes.set(key, text.length);
     return { doc: JSON.parse(text) as IBlueprint, bytes: text.length };
   }
 }

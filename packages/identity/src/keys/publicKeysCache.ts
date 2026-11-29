@@ -52,39 +52,54 @@ export class PublicAccessKeysCache {
     }
   }
 
+  private validHeld(checked: number): AccessKeyRepository | null {
+    const held = this.held;
+    return held && held.checkedAt <= checked && held.expiresAt > checked ? held.keys : null;
+  }
+
+  private async waitInFlight(waitUntil: number, state: { waiting: boolean }): Promise<void> {
+    if (!state.waiting) {
+      if (this.waiters >= 256) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      this.waiters++;
+      state.waiting = true;
+    }
+    const remaining = waitUntil - Date.now();
+    if (remaining <= 0) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    // The timer belongs to this request. Only completed public data crosses requests.
+    await new Promise<void>((resolve) => setTimeout(resolve, Math.min(25, remaining)));
+  }
+
+  private checkCacheOrCooldown(kid: string, checked: number): AccessKeyRepository | 'load' | 'wait' {
+    const valid = this.validHeld(checked);
+    if (valid && valid.jwks().keys.some((key) => key.kid === kid)) return valid;
+    if (checked < this.retryAfter) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    if (valid && checked < this.nextAttempt) throw new IdentityError('INVALID_PASS');
+    if (this.loading && this.loading.until > checked) return 'wait';
+    if (!valid) this.held = null;
+    return 'load';
+  }
+
   private async resolve(kid: string, read: () => Promise<unknown>): Promise<CryptoKey> {
     if (!AccessPassPolicy.text(kid, 128)) throw new IdentityError('INVALID_PASS');
     const started = this.now();
     if (!Number.isSafeInteger(started) || started < 0) throw new IdentityError('INVALID_CONFIG');
     const waitUntil = Date.now() + this.cooldownMs;
-    let waiting = false;
+    const state = { waiting: false };
     try {
       while (true) {
-        const checked = this.now();
-        const held = this.held;
-        const valid = held && held.checkedAt <= checked && held.expiresAt > checked;
-        if (valid && held.keys.jwks().keys.some((key) => key.kid === kid)) return this.key(held.keys, kid);
-        if (checked < this.retryAfter) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        if (valid && checked < this.nextAttempt) throw new IdentityError('INVALID_PASS');
-        if (this.loading && this.loading.until > checked) {
-          if (!waiting && this.waiters >= 256) throw new IdentityError('IDENTITY_UNAVAILABLE');
-          if (!waiting) {
-            this.waiters++; waiting = true;
-          }
-          const remaining = waitUntil - Date.now();
-          if (remaining <= 0) throw new IdentityError('IDENTITY_UNAVAILABLE');
-          // The timer belongs to this request. Only completed public data crosses requests.
-          await new Promise<void>((resolve) => setTimeout(resolve, Math.min(25, remaining)));
+        const decision = this.checkCacheOrCooldown(kid, this.now());
+        if (decision === 'wait') {
+          await this.waitInFlight(waitUntil, state);
           continue;
         }
-        if (waiting && Date.now() >= waitUntil) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        if (!valid) this.held = null;
+        if (decision !== 'load') return this.key(decision, kid);
+        if (state.waiting && Date.now() >= waitUntil) throw new IdentityError('IDENTITY_UNAVAILABLE');
         const loaded = await this.load(read, started);
         if (this.ttlMs > 0 && started + this.ttlMs <= this.now()) throw new IdentityError('IDENTITY_UNAVAILABLE');
         return this.key(loaded, kid);
       }
     } finally {
-      if (waiting) this.waiters--;
+      if (state.waiting) this.waiters--;
     }
   }
 

@@ -12,6 +12,7 @@
 // shows them as cancelled, not as zombie in-flights). Mutations are NEVER aborted: by the time anyone
 // could cancel, the write is already on the server, and skipping the .then would lose `invalidate`.
 import { DiInject, DiService, SingleDiToken } from '@mosetta/di';
+import { ServerActionInvariantError } from '../errors';
 import {
   ClientSerializer,
   IServerActionRequest,
@@ -183,7 +184,13 @@ export class ServerDataManager {
 
   snapshot<TOut>(key: string): ServerData<TOut> {
     const entry = this.entries.get(key);
-    if (!entry) throw new Error(`server-action query ${key} was not ensured before read`);
+    if (!entry) {
+      throw new ServerActionInvariantError(
+        'SERVER_ACTION_QUERY_NOT_ENSURED',
+        `server-action query ${key} was not ensured before read`,
+        { status: 500, exposure: 'internal' },
+      );
+    }
     return entry.current as ServerData<TOut>;
   }
 

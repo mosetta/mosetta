@@ -15,11 +15,12 @@
     "./access": "./src/access/access.ts"
   },
   "dependencies": {
+    "@mosetta/core": "workspace:*",
     "@mosetta/di": "workspace:*",
     "@mosetta/identity": "workspace:*",
-    "@mosetta/stores": "workspace:*",
     "@mosetta/router": "workspace:*",
     "@mosetta/runtime": "workspace:*",
+    "@mosetta/stores": "workspace:*",
     "@mosetta/telemetry": "workspace:*",
     "react": "*",
     "zod": "^3"

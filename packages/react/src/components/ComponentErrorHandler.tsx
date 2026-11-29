@@ -1,4 +1,4 @@
-import { Component, ErrorInfo, PropsWithChildren, useEffect, useMemo } from 'react';
+import { Component, ErrorInfo, PropsWithChildren, ReactNode, useEffect, useMemo } from 'react';
 
 import { INodePointer, IWithError, nodeStatesOf, ProvideNode } from '../hooks/NodeContext';
 import { usePage } from '../hooks/usePage';
@@ -25,6 +25,7 @@ function FallbackRenderer({ error, moduleTreeNode, ssrRendered }: IWithError & O
       try {
         parsed = parseReference(ref);
       } catch {
+        // fallback: an unparseable tile reference degrades to empty parsed metadata for telemetry
         parsed = null;
       }
     }
@@ -77,16 +78,15 @@ export class ComponentErrorHandler extends Component<TBoundaryProps, IWithError>
     };
   }
 
-  static getDerivedStateFromError(error: Error) {
+  static getDerivedStateFromError(error: Error): IWithError {
     return { error };
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    // TODO: log error here
+  componentDidCatch(_error: Error, _errorInfo: ErrorInfo): void {
+    // Telemetry error reporting runs in FallbackRenderer where DI context is available.
   }
 
-  render() {
+  render(): ReactNode {
     if (this.state.error) {
       return <FallbackRenderer error={this.state.error}
                                moduleTreeNode={this.props.moduleTreeNode}

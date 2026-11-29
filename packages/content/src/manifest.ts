@@ -154,84 +154,90 @@ export const sortManifestRoutes = (routes: readonly ISiteManifestRoute[]): ISite
 );
 
 /** Valid blob target in a manifest: either an immutable `blobs/<sha256>.json` or a dev `versions/<rev>.json`. */
-export function manifestBlobAllowed(kind: ContentKind, name: string, rev: number, blob: unknown): blob is string {
+export function manifestBlobAllowed(
+  ...args: [kind: ContentKind, name: string, rev: number, blob: unknown]
+): boolean {
+  const [kind, name, rev, blob] = args;
   if (typeof blob !== 'string') return false;
   return isBlobPath(blob) || blob === versionPath(kind, name, rev);
+}
+
+function parseManifestConfig(raw: unknown): ISiteManifestConfig {
+  const rawConfig = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  const ignored = Array.isArray(rawConfig.ignoredQueryParams)
+    ? rawConfig.ignoredQueryParams.filter((one): one is string => typeof one === 'string' && one.length > 0)
+    : undefined;
+  return {
+    ...(rawConfig.languages !== undefined ? { languages: rawConfig.languages } : {}),
+    ...(typeof rawConfig.namespace === 'string' || rawConfig.namespace === null ? { namespace: rawConfig.namespace } : {}),
+    ...(ignored !== undefined ? { ignoredQueryParams: ignored } : {}),
+  };
+}
+
+function parseManifestIcon(raw: unknown): ISiteManifestIcon | null | 'invalid' {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) return 'invalid';
+  const rawIcon = raw as Record<string, unknown>;
+  if (typeof rawIcon.tag !== 'string' || !ICON_TAG_RE.test(rawIcon.tag)
+    || typeof rawIcon.type !== 'string' || !rawIcon.type) return 'invalid';
+  return { tag: rawIcon.tag, type: rawIcon.type };
+}
+
+function parseManifestRoute(item: unknown): ISiteManifestRoute | null {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+  const r = item as Record<string, unknown>;
+  if (typeof r.pattern !== 'string' || !r.pattern.startsWith('/')) return null;
+  if (typeof r.name !== 'string' || !ENTITY_NAME_RE.test(r.name)) return null;
+  if (typeof r.rev !== 'number' || !Number.isSafeInteger(r.rev) || r.rev < 1) return null;
+  if (!manifestBlobAllowed('pages', r.name, r.rev, r.blob)) return null;
+  const endpoint = r.endpoint === 'handler' || r.endpoint === 'action' ? r.endpoint : undefined;
+  return { pattern: r.pattern, name: r.name, rev: r.rev, blob: r.blob as string, ...(endpoint ? { endpoint } : {}) };
+}
+
+function parseSingleManifestPrefab(name: string, value: unknown): ISiteManifestPrefab | null {
+  if (!ENTITY_NAME_RE.test(name) || !value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const p = value as Record<string, unknown>;
+  if (typeof p.rev !== 'number' || !Number.isSafeInteger(p.rev) || p.rev < 1) return null;
+  if (!manifestBlobAllowed('prefabs', name, p.rev, p.blob)) return null;
+  const type = p.type === 'page' || p.type === 'unit' ? p.type : undefined;
+  const endpoint = p.endpoint === 'handler' || p.endpoint === 'action' ? p.endpoint : undefined;
+  return { rev: p.rev, blob: p.blob as string, ...(type ? { type } : {}), ...(endpoint ? { endpoint } : {}) };
+}
+
+function parseManifestPrefabs(raw: unknown): Record<string, ISiteManifestPrefab> {
+  const prefabs: Record<string, ISiteManifestPrefab> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return prefabs;
+  for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
+    const parsed = parseSingleManifestPrefab(name, value);
+    if (parsed) prefabs[name] = parsed;
+  }
+  return prefabs;
 }
 
 /** Strictly parse a site manifest; returns `null` if malformed. */
 export function parseSiteManifest(raw: unknown): ISiteManifest | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const data = raw as Record<string, unknown>;
-  if (data.version !== 1) return null;
-  if (typeof data.revision !== 'number' || !Number.isSafeInteger(data.revision) || data.revision < 0) return null;
-  if (typeof data.generation !== 'string') return null;
+  if (data.version !== 1 || typeof data.revision !== 'number' || !Number.isSafeInteger(data.revision) || data.revision < 0) return null;
+  if (typeof data.generation !== 'string' || !Array.isArray(data.routes)) return null;
+  const icon = parseManifestIcon(data.icon);
+  if (icon === 'invalid') return null;
 
-  const rawConfig = data.config && typeof data.config === 'object' && !Array.isArray(data.config)
-    ? data.config as Record<string, unknown>
-    : {};
-  const ignored = Array.isArray(rawConfig.ignoredQueryParams)
-    ? rawConfig.ignoredQueryParams.filter((one): one is string => typeof one === 'string' && one.length > 0)
-    : undefined;
-  const config: ISiteManifestConfig = {
-    ...(rawConfig.languages !== undefined ? { languages: rawConfig.languages } : {}),
-    ...(typeof rawConfig.namespace === 'string' || rawConfig.namespace === null ? { namespace: rawConfig.namespace } : {}),
-    ...(ignored !== undefined ? { ignoredQueryParams: ignored } : {}),
-  };
+  const routes = data.routes.map(parseManifestRoute).filter((r): r is ISiteManifestRoute => r !== null);
+  const gone = Array.isArray(data.gone)
+    ? data.gone.filter((pattern): pattern is string => typeof pattern === 'string' && pattern.startsWith('/'))
+    : [];
 
-  let icon: ISiteManifestIcon | null = null;
-  if (data.icon !== null && data.icon !== undefined) {
-    if (typeof data.icon !== 'object' || Array.isArray(data.icon)) return null;
-    const rawIcon = data.icon as Record<string, unknown>;
-    if (typeof rawIcon.tag !== 'string' || !ICON_TAG_RE.test(rawIcon.tag)
-      || typeof rawIcon.type !== 'string' || !rawIcon.type) return null;
-    icon = { tag: rawIcon.tag, type: rawIcon.type };
-  }
-
-  if (!Array.isArray(data.routes)) return null;
-  const routes: ISiteManifestRoute[] = [];
-  for (const item of data.routes) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    const r = item as Record<string, unknown>;
-    if (typeof r.pattern !== 'string' || !r.pattern.startsWith('/')) continue;
-    if (typeof r.name !== 'string' || !ENTITY_NAME_RE.test(r.name)) continue;
-    if (typeof r.rev !== 'number' || !Number.isSafeInteger(r.rev) || r.rev < 1) continue;
-    if (!manifestBlobAllowed('pages', r.name, r.rev, r.blob)) continue;
-    const endpoint = r.endpoint === 'handler' || r.endpoint === 'action' ? r.endpoint : undefined;
-    routes.push({ pattern: r.pattern, name: r.name, rev: r.rev, blob: r.blob, ...(endpoint ? { endpoint } : {}) });
-  }
-
-  const gone: string[] = [];
-  if (Array.isArray(data.gone)) {
-    for (const pattern of data.gone) {
-      if (typeof pattern === 'string' && pattern.startsWith('/')) gone.push(pattern);
-    }
-  }
-
-  const prefabs: Record<string, ISiteManifestPrefab> = {};
-  if (data.prefabs && typeof data.prefabs === 'object' && !Array.isArray(data.prefabs)) {
-    for (const [name, value] of Object.entries(data.prefabs as Record<string, unknown>)) {
-      if (!ENTITY_NAME_RE.test(name) || !value || typeof value !== 'object' || Array.isArray(value)) continue;
-      const p = value as Record<string, unknown>;
-      if (typeof p.rev !== 'number' || !Number.isSafeInteger(p.rev) || p.rev < 1) continue;
-      if (!manifestBlobAllowed('prefabs', name, p.rev, p.blob)) continue;
-      const type = p.type === 'page' || p.type === 'unit' ? p.type : undefined;
-      const endpoint = p.endpoint === 'handler' || p.endpoint === 'action' ? p.endpoint : undefined;
-      prefabs[name] = { rev: p.rev, blob: p.blob, ...(type ? { type } : {}), ...(endpoint ? { endpoint } : {}) };
-    }
-  }
-
-  const roots = data.roots !== undefined ? parseRoots(data.roots) : EMPTY_ROOTS;
   return {
     version: 1,
     revision: data.revision,
     generation: data.generation,
-    config,
+    config: parseManifestConfig(data.config),
     icon,
     routes: sortManifestRoutes(routes),
     gone: [...new Set(gone)].sort(),
-    prefabs,
-    roots,
+    prefabs: parseManifestPrefabs(data.prefabs),
+    roots: data.roots !== undefined ? parseRoots(data.roots) : EMPTY_ROOTS,
   };
 }
 

@@ -1,12 +1,13 @@
 import type { TIdentityVerifiedUse } from '../account/activity';
+import type { IPublicAccessKey } from '../access/model';
 import { AccessKeyRepository } from '../keys/accessKeys';
 import { AccessPassVerifier } from '../access/accessPass';
 import { CurrentIdentity } from '../authorization/currentIdentity';
 import { IdentitySessionManager } from '../sessions/sessionManager';
 import { IdentityError } from '../errors/identityError';
+import { IdentityValidation } from '../validation';
 import type { ICurrentProjectAccess, ICurrentProjectAccessReader } from '../authorization/currentModel';
 import type { IIdentityTokens } from '../sessions/model';
-import { AccessPassPolicy } from '../access/policy';
 
 export interface IIdentityPerson {
   readonly id: string;
@@ -27,17 +28,47 @@ export interface IIdentityDirectory {
 
 /** Shared identity service. All status requests verify the bearer here as well as at the host. */
 export class IdentityService {
+  private readonly keys: AccessKeyRepository;
+
+  private readonly verifier: AccessPassVerifier;
+
+  private readonly identity: CurrentIdentity;
+
+  private readonly capabilities: ICurrentProjectAccessReader;
+
+  private readonly sessions: IdentitySessionManager;
+
+  private readonly directory: IIdentityDirectory;
+
+  private readonly profileTtlMs: number;
+
+  private readonly now: () => number;
+
+  private readonly observed?: TIdentityVerifiedUse;
+
   constructor(
-    private readonly keys: AccessKeyRepository,
-    private readonly verifier: AccessPassVerifier,
-    private readonly identity: CurrentIdentity,
-    private readonly capabilities: ICurrentProjectAccessReader,
-    private readonly sessions: IdentitySessionManager,
-    private readonly directory: IIdentityDirectory,
-    private readonly profileTtlMs = 10_000,
-    private readonly now: () => number = Date.now,
-    private readonly observed?: TIdentityVerifiedUse,
+    ...args: [
+      keys: AccessKeyRepository,
+      verifier: AccessPassVerifier,
+      identity: CurrentIdentity,
+      capabilities: ICurrentProjectAccessReader,
+      sessions: IdentitySessionManager,
+      directory: IIdentityDirectory,
+      profileTtlMs?: number,
+      now?: () => number,
+      observed?: TIdentityVerifiedUse,
+    ]
   ) {
+    const [keys, verifier, identity, capabilities, sessions, directory, profileTtlMs = 10_000, now = Date.now, observed] = args;
+    this.keys = keys;
+    this.verifier = verifier;
+    this.identity = identity;
+    this.capabilities = capabilities;
+    this.sessions = sessions;
+    this.directory = directory;
+    this.profileTtlMs = profileTtlMs;
+    this.now = now;
+    this.observed = observed;
     if (!Number.isSafeInteger(profileTtlMs) || profileTtlMs < 0) throw new IdentityError('INVALID_CONFIG');
   }
 
@@ -50,7 +81,14 @@ export class IdentityService {
     }
   }
 
-  jwks() {
+  private verifyProfileWindow(credentialEnd: number, expiresAtMs: number, minTime: number): void {
+    const completed = this.now();
+    if (!Number.isSafeInteger(completed) || completed < minTime) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    if (credentialEnd <= completed) throw new IdentityError('INVALID_PASS');
+    if (this.profileTtlMs > 0 && expiresAtMs <= completed) throw new IdentityError('IDENTITY_UNAVAILABLE');
+  }
+
+  jwks(): { readonly keys: readonly IPublicAccessKey[] } {
     return this.keys.jwks();
   }
 
@@ -61,25 +99,24 @@ export class IdentityService {
     });
   }
 
+  private async loadProfile(token: string): Promise<IIdentityProfile> {
+    const proof = await this.verifier.verify(token);
+    const status = await this.identity.read(proof);
+    const person = IdentityValidation.extractPerson(await this.directory.person(proof.personId), proof.personId);
+    if (!person) throw new IdentityError('INVALID_PASS');
+    const time = this.now();
+    if (!Number.isSafeInteger(time) || time < status.checkedAtMs) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    const credentialEnd = Math.min(proof.expiresAt, status.session.expiresAt, ...status.grants.map((grant) => grant.expiresAt)) * 1000;
+    if (credentialEnd <= time) throw new IdentityError('INVALID_PASS');
+    const expiresAtMs = Math.min(status.checkedAtMs + this.profileTtlMs, credentialEnd);
+    if (!Number.isSafeInteger(expiresAtMs) || (this.profileTtlMs > 0 && expiresAtMs <= time)) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    await this.observed?.(proof, status.checkedAtMs);
+    this.verifyProfileWindow(credentialEnd, expiresAtMs, time);
+    return { ...person, cacheable: this.profileTtlMs > 0, checkedAtMs: status.checkedAtMs, expiresAtMs };
+  }
+
   async profile(token: string): Promise<IIdentityProfile> {
-    return IdentityService.available(async () => {
-      const proof = await this.verifier.verify(token);
-      const status = await this.identity.read(proof);
-      const person = await this.directory.person(proof.personId);
-      if (!person || person.id !== proof.personId || !AccessPassPolicy.text(person.login, 512) || !AccessPassPolicy.text(person.via, 2048)) throw new IdentityError('INVALID_PASS');
-      const time = this.now();
-      if (!Number.isSafeInteger(time) || time < status.checkedAtMs) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      const credentialEnd = Math.min(proof.expiresAt, status.session.expiresAt, ...status.grants.map((grant) => grant.expiresAt)) * 1000;
-      if (credentialEnd <= time) throw new IdentityError('INVALID_PASS');
-      const expiresAtMs = Math.min(status.checkedAtMs + this.profileTtlMs, credentialEnd);
-      if (!Number.isSafeInteger(expiresAtMs) || this.profileTtlMs > 0 && expiresAtMs <= time) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      await this.observed?.(proof, status.checkedAtMs);
-      const completed = this.now();
-      if (!Number.isSafeInteger(completed) || completed < time) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      if (credentialEnd <= completed) throw new IdentityError('INVALID_PASS');
-      if (this.profileTtlMs > 0 && expiresAtMs <= completed) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      return { id: person.id, login: person.login, via: person.via, cacheable: this.profileTtlMs > 0, checkedAtMs: status.checkedAtMs, expiresAtMs };
-    });
+    return IdentityService.available(() => this.loadProfile(token));
   }
 
   /** Trusted server transport only; browser and public OAuth flows choose their own delivery. */

@@ -45,6 +45,7 @@ export class PublishedContentCapability implements IStoreCapability {
     try {
       raw = await response.json();
     } catch {
+      // fallback: malformed manifest JSON is treated as absent
       return null;
     }
     return parseSiteManifest(raw);
@@ -54,9 +55,7 @@ export class PublishedContentCapability implements IStoreCapability {
     return `"manifest:${manifest.generation || String(manifest.revision)}"`;
   }
 
-  private async readProjected(key: string, etag: string | null): Promise<Response> {
-    const manifest = await this.readManifest();
-    if (!manifest) return missing();
+  private projectVirtual(manifest: ISiteManifest, key: string, etag: string | null): Response | null {
     if (key === GENERATION_PATH) {
       const tag = this.generationEtag(manifest);
       if (etag !== null && etag === tag) return new Response(null, { status: 304, headers: { etag: tag } });
@@ -65,6 +64,34 @@ export class PublishedContentCapability implements IStoreCapability {
     if (key === ROOTS_PATH) return Response.json(manifest.roots);
     if (key === CONFIG_PATH) return Response.json(manifest.config);
     if (key === ICON_PATH) return manifest.icon ? Response.json(manifest.icon) : missing();
+    return null;
+  }
+
+  private projectMeta(manifest: ISiteManifest, collection: 'pages' | 'prefabs', name: string): Response {
+    if (collection === 'pages') {
+      const route = manifest.routes.find((one) => one.name === name);
+      if (!route) return missing();
+      return Response.json({
+        live: route.rev,
+        versions: { [route.rev]: 'published' },
+        ...(route.endpoint ? { endpoint: route.endpoint } : {}),
+      });
+    }
+    const prefab = manifest.prefabs[name];
+    if (!prefab) return missing();
+    return Response.json({
+      live: prefab.rev,
+      versions: { [prefab.rev]: 'published' },
+      ...(prefab.type ? { type: prefab.type } : {}),
+      ...(prefab.endpoint ? { endpoint: prefab.endpoint } : {}),
+    });
+  }
+
+  private async readProjected(key: string, etag: string | null): Promise<Response> {
+    const manifest = await this.readManifest();
+    if (!manifest) return missing();
+    const virtual = this.projectVirtual(manifest, key, etag);
+    if (virtual) return virtual;
 
     const allowed = manifestVisibleKeys(manifest);
     if (allowed.has(key)) {
@@ -73,25 +100,7 @@ export class PublishedContentCapability implements IStoreCapability {
 
     const target = parseContentPath(key);
     if (!target) return missing();
-    if (target.kind === 'meta') {
-      if (target.collection === 'pages') {
-        const route = manifest.routes.find((one) => one.name === target.name);
-        if (!route) return missing();
-        return Response.json({
-          live: route.rev,
-          versions: { [route.rev]: 'published' },
-          ...(route.endpoint ? { endpoint: route.endpoint } : {}),
-        });
-      }
-      const prefab = manifest.prefabs[target.name];
-      if (!prefab) return missing();
-      return Response.json({
-        live: prefab.rev,
-        versions: { [prefab.rev]: 'published' },
-        ...(prefab.type ? { type: prefab.type } : {}),
-        ...(prefab.endpoint ? { endpoint: prefab.endpoint } : {}),
-      });
-    }
+    if (target.kind === 'meta') return this.projectMeta(manifest, target.collection, target.name);
     if (target.kind === 'version') {
       const blob = target.collection === 'pages'
         ? manifest.routes.find((one) => one.name === target.name && one.rev === target.rev)?.blob

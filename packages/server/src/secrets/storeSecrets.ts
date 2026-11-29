@@ -2,6 +2,7 @@
 // MinIO, an S3 bucket, a folder): every entry of a project in one JSON object, the secrets' values
 // sealed (./sealing.ts) as anywhere else. A change reads and writes the whole object — a project's
 // secrets are a handful, set by its owner now and then, never written by its visitors.
+import { SecretStoreError, SecretValidationError } from '../errors';
 import type { ISecretEntry, ISecretsStore } from './projectSecrets';
 
 /** what the store needs of the object store: the project's place in it, read and written whole */
@@ -20,7 +21,9 @@ export class StoreSecrets implements ISecretsStore {
   constructor(private readonly objects: ISecretsObjects, private readonly prefix = 'secrets/') {}
 
   private keyOf(projectId: string): string {
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(projectId)) throw new Error(`${projectId} is not a project's id a store keeps secrets under`);
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(projectId)) {
+      throw new SecretValidationError(`${projectId} is not a project's id a store keeps secrets under`);
+    }
     return `${this.prefix}${projectId}.json`;
   }
 
@@ -32,7 +35,7 @@ export class StoreSecrets implements ISecretsStore {
     }
     if (!res.ok) {
       await res.body?.cancel();
-      throw new Error(`the secrets could not be read: ${res.status}`);
+      throw new SecretStoreError(`the secrets could not be read: ${res.status}`);
     }
     const held = await res.json().catch(() => null) as { entries?: unknown } | null;
     return Array.isArray(held?.entries) ? held.entries.filter(isEntry).map((e) => ({ ...e, keyVersion: Number(e.keyVersion) || 0, updatedBy: e.updatedBy ?? null })) : [];
@@ -41,7 +44,7 @@ export class StoreSecrets implements ISecretsStore {
   private async write(projectId: string, entries: readonly ISecretEntry[]): Promise<void> {
     const res = await this.objects.put(this.keyOf(projectId), JSON.stringify({ entries }), { contentType: 'application/json; charset=utf-8' });
     await res.body?.cancel();
-    if (!res.ok) throw new Error(`the secrets could not be written: ${res.status}`);
+    if (!res.ok) throw new SecretStoreError(`the secrets could not be written: ${res.status}`);
   }
 
   async put(projectId: string, entry: ISecretEntry): Promise<void> {

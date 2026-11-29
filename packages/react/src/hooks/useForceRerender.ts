@@ -2,11 +2,15 @@ import { useEffect, useState } from 'react';
 
 const forceRerenderCallbacks: Array<(path: string) => void> = [];
 
-export function useForceRerender(path: string) {
+export interface IForceRerenderHandle {
+  rerender(path: string): void;
+}
+
+export function useForceRerender(path: string): IForceRerenderHandle {
   const [, setRenderCounter] = useState(0);
 
   useEffect(() => {
-    function rerender(currentPath: string) {
+    function rerender(currentPath: string): void {
       if (path === currentPath) {
         setRenderCounter(r => r + 1);
       }
@@ -20,9 +24,9 @@ export function useForceRerender(path: string) {
   }, []);
 
   return {
-    rerender(path: string) {
-      for (let setRender of forceRerenderCallbacks) {
-        setRender(path);
+    rerender(nextPath: string): void {
+      for (const setRender of forceRerenderCallbacks) {
+        setRender(nextPath);
       }
     },
   };
