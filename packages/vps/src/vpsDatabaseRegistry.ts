@@ -1,0 +1,153 @@
+import { S3MediaStorageBackend } from '@mosetta/s3-media';
+import type { IDatabaseRpc } from '@mosetta/server-action/server';
+import type { TDatabaseGrant } from '@mosetta/server/factoryGate';
+import type { IHostContext } from '@mosetta/server/storeCapability';
+import { HranaDatabaseRpc, HranaNamespacePool, HranaSqlDatabase } from '@mosetta/sqlite-http';
+import { SqlRegistry } from '@mosetta/tenancy';
+import type { IManagedMediaProfile, ISqlDatabase } from '@mosetta/tenancy';
+import { optStr } from './vpsEnvConfig';
+import type { IVpsEnv, IVpsNamespaceDatabasePool, IVpsResolvedConfig, IVpsRuntime } from './vpsEnvConfig';
+
+export interface IVpsDatabaseRegistryOptions {
+  readonly config: IVpsResolvedConfig;
+  readonly runtime: IVpsRuntime;
+  readonly mediaProfile: IManagedMediaProfile | null;
+  readonly baseFetch: typeof fetch;
+  readonly now: () => number;
+}
+
+interface ISqldConfig {
+  readonly url?: string;
+  readonly namespaceUrl?: string;
+  readonly namespaceMode: 'header' | 'subdomain' | 'path';
+  readonly token?: string;
+  readonly adminUrl?: string;
+  readonly adminToken?: string;
+}
+
+function resolveSqldConfig(env: IVpsEnv): ISqldConfig {
+  const url = optStr(env.SQLD_URL);
+  const namespaceUrl = optStr(env.SQLD_NAMESPACE_URL);
+  return {
+    url,
+    namespaceUrl: namespaceUrl ?? url,
+    namespaceMode: env.SQLD_NAMESPACE_MODE ?? (namespaceUrl ? 'path' : 'header'),
+    token: optStr(env.SQLD_AUTH_TOKEN),
+    adminUrl: optStr(env.SQLD_ADMIN_URL),
+    adminToken: optStr(env.SQLD_ADMIN_AUTH_TOKEN),
+  };
+}
+
+function createNamespacePool(
+  sqld: ISqldConfig,
+  namespacePrefix: string,
+  baseFetch: typeof fetch,
+): IVpsNamespaceDatabasePool | null {
+  if (!sqld.url && !sqld.namespaceUrl) return null;
+  return new HranaNamespacePool({
+    baseUrl: sqld.url,
+    namespaceBaseUrl: sqld.namespaceUrl,
+    authToken: sqld.token,
+    namespaceMode: sqld.namespaceMode,
+    namespacePrefix,
+    adminUrl: sqld.adminUrl,
+    adminAuthToken: sqld.adminToken,
+    fetchImpl: baseFetch,
+  });
+}
+
+function createMediaBackend(options: IVpsDatabaseRegistryOptions): S3MediaStorageBackend | null {
+  if (!options.mediaProfile) return null;
+  const { config, runtime, baseFetch } = options;
+  return new S3MediaStorageBackend({
+    profile: options.mediaProfile,
+    internalEndpoint: optStr(config.s3InternalEndpoint),
+    presignEndpoint: optStr(config.s3PublicEndpoint),
+    region: config.s3Region,
+    credentials: config.s3Credentials ?? undefined,
+    allowInsecureEndpoints: config.allowInsecure,
+    fetch: baseFetch,
+    now: runtime.now,
+  });
+}
+
+function lazyRpcFor(pool: IVpsNamespaceDatabasePool | null, projectId: string): IDatabaseRpc | null {
+  if (!pool) return null;
+  if (typeof pool.ensureRpcFor !== 'function') return pool.rpcFor(projectId);
+  const ensure = (): Promise<IDatabaseRpc> => pool.ensureRpcFor!(projectId);
+  return {
+    query: async (sql, params) => (await ensure()).query(sql, params),
+    batch: async (statements) => (await ensure()).batch(statements),
+    migrate: async (migrations) => (await ensure()).migrate(migrations),
+  };
+}
+
+/** Builds a portable database grant bound to the VPS `DatabaseCapability` host export. */
+export function vpsDatabaseGrant(projectId: string, ctx?: IHostContext): TDatabaseGrant | undefined {
+  const entrypoint = ctx?.exports?.DatabaseCapability as
+    ((options: { readonly props: { readonly project: string } }) => unknown) | undefined;
+  if (typeof entrypoint !== 'function' || !projectId) return undefined;
+  return () => entrypoint({ props: { project: projectId } });
+}
+
+/**
+ * Owns VPS registry SQL connections, per-project Hrana namespace pools, S3 media backend,
+ * and cached `cabinet` project ID discovery.
+ */
+export class VpsDatabaseRegistry {
+  readonly registryDb: ISqlDatabase | null;
+
+  readonly registryRpc: IDatabaseRpc | null;
+
+  readonly appDbPool: IVpsNamespaceDatabasePool | null;
+
+  readonly internalDbPool: IVpsNamespaceDatabasePool | null;
+
+  readonly s3MediaBackend: S3MediaStorageBackend | null;
+
+  private readonly explicitCabinetProject: string | undefined;
+
+  private readonly now: () => number;
+
+  private discoveredCabinetId: { readonly value: string | null; readonly at: number } | null = null;
+
+  constructor(options: IVpsDatabaseRegistryOptions) {
+    const { config, runtime, baseFetch, now } = options;
+    const sqld = resolveSqldConfig(config.env);
+    this.registryDb = runtime.registryDb
+      ?? (sqld.url ? new HranaSqlDatabase({ url: sqld.url, authToken: sqld.token, fetchImpl: baseFetch }) : null);
+    this.registryRpc = runtime.registryRpc
+      ?? (sqld.url ? new HranaDatabaseRpc({ url: sqld.url, authToken: sqld.token, fetchImpl: baseFetch }) : null);
+    this.appDbPool = runtime.appDbPool ?? createNamespacePool(sqld, 'app-', baseFetch);
+    this.internalDbPool = runtime.internalDbPool ?? createNamespacePool(sqld, 'internal-', baseFetch);
+    this.s3MediaBackend = createMediaBackend(options);
+    this.explicitCabinetProject = optStr(config.env.CABINET_PROJECT);
+    this.now = now;
+  }
+
+  readonly openAppDatabase = (projectId: string): IDatabaseRpc | null => lazyRpcFor(this.appDbPool, projectId);
+
+  readonly openInternalDatabase = (projectId: string): IDatabaseRpc | null => lazyRpcFor(this.internalDbPool, projectId);
+
+  readonly currentCabinetProjectIdSync = (): string | undefined => this.explicitCabinetProject
+    || this.discoveredCabinetId?.value
+    || undefined;
+
+  async resolveCabinetProjectId(): Promise<string | undefined> {
+    if (this.explicitCabinetProject) return this.explicitCabinetProject;
+    if (!this.registryDb) return undefined;
+    const at = this.now();
+    if (this.discoveredCabinetId && at - this.discoveredCabinetId.at < 10_000) {
+      return this.discoveredCabinetId.value ?? undefined;
+    }
+    try {
+      const found = await new SqlRegistry(this.registryDb).bySubdomain('cabinet');
+      const id = found?.status === 'active' && found.ready === true ? found.id : null;
+      this.discoveredCabinetId = { value: id, at };
+      return id ?? undefined;
+    } catch {
+      // fallback: transient registry lookup failure defers cabinet discovery
+      return undefined;
+    }
+  }
+}

@@ -1,4 +1,6 @@
 import { runWithRootRequest } from './edgeRuntimeLoader';
+import { VpsRuntimeError } from './errors';
+import { parsePositiveInt } from './vpsEnvConfig';
 import { createVpsMainHandler } from './vpsMainWorker';
 import type { IVpsEnv } from './vpsMainWorker';
 
@@ -15,13 +17,12 @@ interface IEdgeRuntimeWaitUntil {
 
 const denoRuntime = (globalThis as { readonly Deno?: IDenoServeRuntime }).Deno;
 if (!denoRuntime) {
-  throw new Error('packages/vps/src/denoEntry.ts must run inside Deno / supabase/edge-runtime');
+  throw new VpsRuntimeError('packages/vps/src/denoEntry.ts must run inside Deno / supabase/edge-runtime');
 }
 
 const rawEnv = denoRuntime.env.toObject();
 const env = rawEnv as unknown as IVpsEnv;
-const parsedPort = Number(rawEnv.PORT ?? rawEnv.EDGE_CAP_PORT ?? '9000');
-const port = Number.isSafeInteger(parsedPort) && parsedPort > 0 ? parsedPort : 9000;
+const port = parsePositiveInt(rawEnv.PORT ?? rawEnv.EDGE_CAP_PORT, 9000);
 
 const edgeGlobal = (globalThis as { readonly EdgeRuntime?: IEdgeRuntimeWaitUntil }).EdgeRuntime;
 const handler = createVpsMainHandler(env, {

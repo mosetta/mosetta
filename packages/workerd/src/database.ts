@@ -11,6 +11,7 @@ import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
 import type { IDatabaseQuery, IDatabaseRpc, IDatabaseStatement, IMigration } from '@mosetta/server-action/server';
 import { databaseThrough, sqliteParameterOf } from '@mosetta/server/database';
 import type { IDatabaseGrantProps } from '@mosetta/server/database';
+import { WorkerdDatabaseError } from './errors';
 
 /** the Durable Object namespace of `ProjectDatabase`, narrowed to the calls made of it */
 export interface IProjectDatabaseNamespace {
@@ -95,7 +96,9 @@ export class DatabaseCapability extends WorkerEntrypoint<IDatabaseEnv, IDatabase
 
   #own(): IDatabaseRpc {
     const namespace = this.env.PROJECT_DATABASE;
-    if (!namespace) throw new Error('no database here: this host has no PROJECT_DATABASE bound');
+    if (!namespace) {
+      throw new WorkerdDatabaseError('DATABASE_NOT_BOUND', 'no database here: this host has no PROJECT_DATABASE bound');
+    }
     return namespace.get(namespace.idFromName(this.ctx.props.project));
   }
 }

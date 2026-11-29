@@ -1,39 +1,78 @@
 import { PROJECT_MEMORY_PATH } from '@mosetta/content';
-import type { IDevContentEnv, IDevContentPrincipal } from './devContentCommands';
-import { DEV_CONTENT_PROFILE } from './devContentCommands';
-import { DevProjectMemoryFailure, parseDevProjectMemoryCommand } from './devProjectMemory';
+import { DEV_CONTENT_PROFILE } from './devContentTypes';
+import type { IDevContentEnv, IDevContentPrincipal } from './devContentTypes';
+import { parseDevProjectMemoryCommand } from './devProjectMemory';
+import type { TDevProjectMemoryCommand } from './devProjectMemory';
+import { isHex64, noStoreJson, utf8ByteLength } from './devShared';
+import { devMemoryFailure } from './errors';
 
-const json = (status: number, body: unknown) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
 export const DEV_MEMORY_REVOKE_PATH = '/__mosetta__/dev/session/revoke';
 
-/** The canonical path and principal are selected by devWorker, never decoded or trusted from JSON. */
-export async function handleDevProjectMemory(request: Request, env: IDevContentEnv, principal: IDevContentPrincipal | null, path: string): Promise<Response | null> {
-  if (![PROJECT_MEMORY_PATH, DEV_MEMORY_REVOKE_PATH].includes(path)) return null;
-  if (env.DEV_CONTENT_PROFILE !== DEV_CONTENT_PROFILE || !env.DEV_CONTENT_PROJECT || !env.DEV_CONTENT_ROOT) return json(503, { error: { code: 'LOCAL_PROFILE_REQUIRED' } });
-  if (!principal || !/^[a-f0-9]{64}$/.test(principal.session)) return json(403, { error: { code: 'LOCAL_WRITE_PRINCIPAL_REQUIRED' } });
-  if (request.method !== 'POST') return json(405, { error: { code: 'METHOD' } });
-  if (new URL(request.url).search) return json(400, { error: { code: 'INVALID_REQUEST' } });
-  if (request.headers.has('cookie') && request.headers.get('origin') !== new URL(request.url).origin) return json(403, { error: { code: 'LOCAL_CALLBACK_REFUSED' } });
-  const project = env.DEV_CONTENT_PROJECT.get(env.DEV_CONTENT_PROJECT.idFromName(env.DEV_CONTENT_ROOT));
-  if (path === DEV_MEMORY_REVOKE_PATH) {
-    if (await request.text()) return json(400, { error: { code: 'INVALID_REQUEST' } });
-    const reply = await project.revokeSession(principal);
-    return json(reply.status, reply.body);
+const MAX_MEMORY_BODY_BYTES = 64 * 1024;
+
+function preflightMemoryRequest(
+  request: Request,
+  env: IDevContentEnv,
+  principal: IDevContentPrincipal | null,
+): Response | null {
+  if (env.DEV_CONTENT_PROFILE !== DEV_CONTENT_PROFILE || !env.DEV_CONTENT_PROJECT || !env.DEV_CONTENT_ROOT) {
+    return noStoreJson(503, { error: { code: 'LOCAL_PROFILE_REQUIRED' } });
   }
-  if (Number(request.headers.get('content-length') ?? 0) > 64 * 1024) return json(413, { error: { code: 'TOO_LARGE' } });
-  if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return json(400, { error: { code: 'INVALID_REQUEST' } });
+  if (!principal || !isHex64(principal.session)) {
+    return noStoreJson(403, { error: { code: 'LOCAL_WRITE_PRINCIPAL_REQUIRED' } });
+  }
+  if (request.method !== 'POST') {
+    return noStoreJson(405, { error: { code: 'METHOD' } });
+  }
+  const url = new URL(request.url);
+  if (url.search) {
+    return noStoreJson(400, { error: { code: 'INVALID_REQUEST' } });
+  }
+  if (request.headers.has('cookie') && request.headers.get('origin') !== url.origin) {
+    return noStoreJson(403, { error: { code: 'LOCAL_CALLBACK_REFUSED' } });
+  }
+  return null;
+}
+
+async function parseMemoryCommandBody(request: Request): Promise<TDevProjectMemoryCommand | Response> {
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_MEMORY_BODY_BYTES) {
+    return noStoreJson(413, { error: { code: 'TOO_LARGE' } });
+  }
+  if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+    return noStoreJson(400, { error: { code: 'INVALID_REQUEST' } });
+  }
   const text = await request.text();
-  if (new TextEncoder().encode(text).length > 64 * 1024) return json(413, { error: { code: 'TOO_LARGE' } });
-  let command;
-  try {
-    command = parseDevProjectMemoryCommand(JSON.parse(text));
-  } catch {
-    return json(400, { error: { code: 'INVALID_REQUEST' } });
+  if (utf8ByteLength(text) > MAX_MEMORY_BODY_BYTES) {
+    return noStoreJson(413, { error: { code: 'TOO_LARGE' } });
   }
   try {
-    const reply = await project.projectMemory(principal, command);
-    return json(reply.status, reply.body);
+    return parseDevProjectMemoryCommand(JSON.parse(text));
+  } catch {
+    // safe: malformed JSON or schema validation failure maps to 400 INVALID_REQUEST
+    return noStoreJson(400, { error: { code: 'INVALID_REQUEST' } });
+  }
+}
+
+/** The canonical path and principal are selected by devWorker, never decoded or trusted from JSON. */
+export async function handleDevProjectMemory(
+  ...[request, env, principal, path]: [request: Request, env: IDevContentEnv, principal: IDevContentPrincipal | null, path: string]
+): Promise<Response | null> {
+  if (path !== PROJECT_MEMORY_PATH && path !== DEV_MEMORY_REVOKE_PATH) return null;
+  const rejected = preflightMemoryRequest(request, env, principal);
+  if (rejected) return rejected;
+  const project = env.DEV_CONTENT_PROJECT!.get(env.DEV_CONTENT_PROJECT!.idFromName(env.DEV_CONTENT_ROOT!));
+  if (path === DEV_MEMORY_REVOKE_PATH) {
+    if (await request.text()) return noStoreJson(400, { error: { code: 'INVALID_REQUEST' } });
+    const reply = await project.revokeSession(principal!);
+    return noStoreJson(reply.status, reply.body);
+  }
+  const parsed = await parseMemoryCommandBody(request);
+  if (parsed instanceof Response) return parsed;
+  try {
+    const reply = await project.projectMemory(principal!, parsed);
+    return noStoreJson(reply.status, reply.body);
   } catch (error) {
-    return error instanceof DevProjectMemoryFailure ? json(error.status, { error: { code: error.code } }) : json(503, { error: { code: 'LOCAL_MEMORY_UNAVAILABLE' } });
+    // fallback: translate DevProjectMemoryFailure or unexpected actor failures into wire JSON
+    return devMemoryFailure(error);
   }
 }

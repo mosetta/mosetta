@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { OidcProvider } from '../../identity/src/identity';
-import type { IOidcAttempt, IOidcAttemptStore } from '../../identity/src/identity';
-import { UNIVERSAL_GLUE_SOURCE } from '../../router/src/core/universalGlue';
-import type { IStoreCapability } from '../../stores/src/capability';
-import type { IDatabaseRpc } from '../../server-action/src/server/database';
-import type { IWorkerCode } from '../../server/src/types';
+import { OidcProvider } from '@mosetta/identity';
+import type { IOidcAttempt, IOidcAttemptStore } from '@mosetta/identity';
+import { UNIVERSAL_GLUE_SOURCE } from '@mosetta/router/core';
+import type { IDatabaseRpc } from '@mosetta/server-action/server';
+import type { IWorkerCode } from '@mosetta/server/types';
+import type { IStoreCapability } from '@mosetta/stores';
 import {
   DEV_IDP_PERSONAS,
   EdgeRuntimeWorkerLoader,
@@ -27,8 +27,8 @@ import {
   createVpsHostExports,
   createVpsMainHandler,
   isBlockedInternalUrl,
-} from '../../vps/src/vps';
-import type { IEdgeRuntimeCreateOptions, IEdgeRuntimeHost, IEdgeRuntimeWorker } from '../../vps/src/vps';
+} from '../src/vps';
+import type { IEdgeRuntimeCreateOptions, IEdgeRuntimeHost, IEdgeRuntimeWorker } from '../src/vps';
 
 function createMemoryEdgeHost(
   workerFactory: (options: IEdgeRuntimeCreateOptions, files: Map<string, string | Uint8Array>) => IEdgeRuntimeWorker,

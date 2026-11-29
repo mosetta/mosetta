@@ -11,11 +11,11 @@ import {
   createPrefixedMemoryFetcher,
   IntersectionLimitError,
   toMemoryFileMap,
-} from '../../dev-runtime/src/dev-runtime';
-import { devContentFailure } from '../../dev-runtime/src/devContent';
-import { createDevSecrets, devSecretOf } from '../../dev-runtime/src/devSecrets';
-import { createDiskFetcher } from '../../dev-runtime/src/diskFetcher';
-import { NodeProjectDatabase, openNodeSqlStorage } from '../../dev-runtime/src/nodeSqlStorage';
+} from '../src/dev-runtime';
+import { devContentFailure } from '../src/devContent';
+import { createDevSecrets, devSecretOf } from '../src/devSecrets';
+import { createDiskFetcher } from '../src/diskFetcher';
+import { NodeProjectDatabase, openNodeSqlStorage } from '../src/nodeSqlStorage';
 
 const tempDirs: string[] = [];
 

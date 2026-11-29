@@ -3,6 +3,7 @@
 // eliminating temporary `/tmp/mosetta-static-*` directories and 40ms/200ms filesystem polling.
 import crypto from 'node:crypto';
 import type { IFetcher } from './diskFetcher';
+import { toRequest } from './fetcherUtils';
 import { createMemoryFetcher } from './memoryFetcher';
 import type { TMemoryFileInit } from './memoryFetcher';
 
@@ -23,31 +24,18 @@ export interface IPublishResult {
 }
 
 export interface IMemoryBuildStore {
-  /** Current normalized artifact map (`current/public/...`, `current/private/...`, etc.). */
   readonly files: ReadonlyMap<string, Uint8Array>;
-  /** `IFetcher` serving current artifacts (plus synthetic `dev.json` / `reload` for compatibility). */
   readonly fetcher: IFetcher;
-  /** Atomically swaps the served build tree in RAM while preserving `last-modified` on unchanged files. */
   publish(files: TMemoryFileInit): IPublishResult;
-  /** Marks a rebuild in progress; requests awaiting `waitUnlocked()` pause until `unlock()`. */
   lock(): void;
-  /** Releases the rebuild gate, waking all waiting requests immediately (0 ms). */
   unlock(): void;
-  /** Returns true while a rebuild lock is active. */
   isLocked(): boolean;
-  /** Resolves immediately if unlocked, or as soon as `unlock()`, `signal`, or `timeoutMs` fires. */
   waitUnlocked(signal?: AbortSignal, timeoutMs?: number): Promise<void>;
-  /** Records a build, TypeScript, or runtime error (or clears it with null/empty) and pushes status immediately. */
   report(section: 'build' | 'typescript' | 'runtime', message: string | null | undefined): void;
-  /** Increments the code-edit reload counter and pushes reload immediately to all SSE listeners. */
   bumpReload(): void;
-  /** Current build/typecheck status snapshot. */
   status(): IDevBuildStatus;
-  /** Compact JSON string of `status()`. */
   statusJson(): string;
-  /** Current code-edit reload generation. */
   reloadCount(): number;
-  /** Subscribes to instant `'status'` and `'reload'` notifications; returns unsubscribe function. */
   subscribe(listener: TDevBuildStoreListener): () => void;
 }
 
@@ -84,56 +72,110 @@ function toBytes(value: Uint8Array | string): Uint8Array {
     : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
 }
 
-export function createMemoryBuildStore(initialFiles?: TMemoryFileInit): IMemoryBuildStore {
-  let tracked = new Map<string, ITrackedEntry>();
-  let currentFiles = new Map<string, Uint8Array>();
-  let innerFetcher: IFetcher = createMemoryFetcher(currentFiles, { writable: false });
+function syntheticBytesResponse(text: string, method: string): Response {
+  const bytes = TEXT_ENCODER.encode(text);
+  return new Response(method === 'HEAD' ? null : bytes, {
+    status: 200,
+    headers: {
+      'content-type': 'application/octet-stream',
+      'content-length': String(bytes.byteLength),
+    },
+  });
+}
 
-  let locked = false;
-  let unlockWaiters: Array<() => void> = [];
-  let reloads = 0;
-  let buildError: string | null = null;
-  let typescriptError: string | null = null;
-  let runtimeError: string | null = null;
-  let currentStatus: IDevBuildStatus = { ok: true, build: null, typescript: null, runtime: null, stamp: '' };
-  let currentStatusJson = JSON.stringify(currentStatus);
+class MemoryBuildStoreImpl implements IMemoryBuildStore {
+  private tracked = new Map<string, ITrackedEntry>();
 
-  const listeners = new Set<TDevBuildStoreListener>();
+  private currentFiles = new Map<string, Uint8Array>();
 
-  const notify = (event: TDevBuildStoreEvent): void => {
-    for (const listener of listeners) {
+  private innerFetcher: IFetcher = createMemoryFetcher(this.currentFiles, { writable: false });
+
+  private locked = false;
+
+  private unlockWaiters: Array<() => void> = [];
+
+  private reloads = 0;
+
+  private buildError: string | null = null;
+
+  private typescriptError: string | null = null;
+
+  private runtimeError: string | null = null;
+
+  private currentStatus: IDevBuildStatus = { ok: true, build: null, typescript: null, runtime: null, stamp: '' };
+
+  private currentStatusJson = JSON.stringify(this.currentStatus);
+
+  private readonly listeners = new Set<TDevBuildStoreListener>();
+
+  readonly fetcher: IFetcher;
+
+  constructor(initialFiles?: TMemoryFileInit) {
+    this.fetcher = {
+      fetch: (input: string | Request, init?: RequestInit): Promise<Response> => this.handleFetch(input, init),
+    };
+    if (initialFiles) {
+      this.publish(initialFiles);
+    }
+  }
+
+  get files(): ReadonlyMap<string, Uint8Array> {
+    return this.currentFiles;
+  }
+
+  private notify(event: TDevBuildStoreEvent): void {
+    for (const listener of this.listeners) {
       try {
         listener(event);
       } catch {
-        // Isolate subscriber errors so one broken stream cannot affect others.
+        // safe: isolate subscriber errors so one broken stream cannot affect others.
       }
     }
-  };
+  }
 
-  const recomputeStatus = (): void => {
-    const ok = !buildError && !typescriptError && !runtimeError;
-    const effectiveBuild = buildError ?? runtimeError;
+  private recomputeStatus(): void {
+    const ok = !this.buildError && !this.typescriptError && !this.runtimeError;
+    const effectiveBuild = this.buildError ?? this.runtimeError;
     const stamp = ok
       ? ''
-      : sha1Hex(`${buildError ?? ''}\u0000${typescriptError ?? ''}\u0000${runtimeError ?? ''}`).slice(0, 12);
+      : sha1Hex(`${this.buildError ?? ''}\u0000${this.typescriptError ?? ''}\u0000${this.runtimeError ?? ''}`).slice(0, 12);
     const next: IDevBuildStatus = {
       ok,
       build: effectiveBuild,
-      typescript: typescriptError,
-      runtime: runtimeError,
+      typescript: this.typescriptError,
+      runtime: this.runtimeError,
       stamp,
     };
     const nextJson = JSON.stringify(next);
-    if (nextJson === currentStatusJson) return;
-    currentStatus = next;
-    currentStatusJson = nextJson;
-    notify('status');
-  };
+    if (nextJson === this.currentStatusJson) return;
+    this.currentStatus = next;
+    this.currentStatusJson = nextJson;
+    this.notify('status');
+  }
 
-  const publish = (nextInit: TMemoryFileInit): IPublishResult => {
-    const entries = nextInit instanceof Map
-      ? [...nextInit.entries()]
-      : Object.entries(nextInit);
+  private async handleFetch(input: string | Request, init?: RequestInit): Promise<Response> {
+    const request = toRequest(input, init);
+    const rel = decodeURIComponent(new URL(request.url).pathname).replace(/^\/+/, '').replace(/\/+$/, '');
+    const method = request.method.toUpperCase();
+    if (rel === 'dev.json') return syntheticBytesResponse(this.currentStatusJson, method);
+    if (rel === 'reload') return syntheticBytesResponse(String(this.reloads), method);
+    if (rel === 'lock') {
+      return this.locked ? new Response('locked', { status: 200 }) : new Response('not found', { status: 404 });
+    }
+    const response = await this.innerFetcher.fetch(request);
+    if (response.status === 200) {
+      const entry = this.tracked.get(rel);
+      if (entry) {
+        const headers = new Headers(response.headers);
+        headers.set('last-modified', entry.lastModified);
+        return new Response(response.body, { status: response.status, headers });
+      }
+    }
+    return response;
+  }
+
+  publish(nextInit: TMemoryFileInit): IPublishResult {
+    const entries = nextInit instanceof Map ? [...nextInit.entries()] : Object.entries(nextInit);
     const nextTracked = new Map<string, ITrackedEntry>();
     const nextFiles = new Map<string, Uint8Array>();
     const nowUtc = new Date().toUTCString();
@@ -145,7 +187,7 @@ export function createMemoryBuildStore(initialFiles?: TMemoryFileInit): IMemoryB
       if (!key) continue;
       const bytes = toBytes(rawValue);
       const hash = sha1Hex(bytes);
-      const prev = tracked.get(key);
+      const prev = this.tracked.get(key);
       if (prev && prev.hash === hash) {
         nextTracked.set(key, prev);
         nextFiles.set(key, prev.bytes);
@@ -158,132 +200,89 @@ export function createMemoryBuildStore(initialFiles?: TMemoryFileInit): IMemoryB
       }
     }
 
-    // Single atomic reference swap in memory.
-    tracked = nextTracked;
-    currentFiles = nextFiles;
-    innerFetcher = createMemoryFetcher(currentFiles, { writable: false });
-    runtimeError = null;
-    recomputeStatus();
+    this.tracked = nextTracked;
+    this.currentFiles = nextFiles;
+    this.innerFetcher = createMemoryFetcher(this.currentFiles, { writable: false });
+    this.runtimeError = null;
+    this.recomputeStatus();
     return { written, unchanged };
-  };
-
-  if (initialFiles) {
-    publish(initialFiles);
   }
 
-  const fetcher: IFetcher = {
-    async fetch(input: string | Request, init?: RequestInit): Promise<Response> {
-      const request = input instanceof Request
-        ? (init ? new Request(input, init) : input)
-        : new Request(input, init);
-      const rel = decodeURIComponent(new URL(request.url).pathname).replace(/^\/+/, '').replace(/\/+$/, '');
-      if (rel === 'dev.json') {
-        const bytes = TEXT_ENCODER.encode(currentStatusJson);
-        return new Response(request.method.toUpperCase() === 'HEAD' ? null : bytes, {
-          status: 200,
-          headers: {
-            'content-type': 'application/octet-stream',
-            'content-length': String(bytes.byteLength),
-          },
-        });
-      }
-      if (rel === 'reload') {
-        const bytes = TEXT_ENCODER.encode(String(reloads));
-        return new Response(request.method.toUpperCase() === 'HEAD' ? null : bytes, {
-          status: 200,
-          headers: {
-            'content-type': 'application/octet-stream',
-            'content-length': String(bytes.byteLength),
-          },
-        });
-      }
-      if (rel === 'lock') {
-        return locked
-          ? new Response('locked', { status: 200 })
-          : new Response('not found', { status: 404 });
-      }
-      const response = await innerFetcher.fetch(request);
-      if (response.status === 200) {
-        const entry = tracked.get(rel);
-        if (entry) {
-          const headers = new Headers(response.headers);
-          headers.set('last-modified', entry.lastModified);
-          return new Response(response.body, { status: response.status, headers });
-        }
-      }
-      return response;
-    },
-  };
+  lock(): void {
+    this.locked = true;
+  }
 
-  return {
-    get files(): ReadonlyMap<string, Uint8Array> {
-      return currentFiles;
-    },
-    fetcher,
-    publish,
-    lock(): void {
-      locked = true;
-    },
-    unlock(): void {
-      if (!locked) return;
-      locked = false;
-      const waiters = unlockWaiters;
-      unlockWaiters = [];
-      for (const wake of waiters) wake();
-    },
-    isLocked(): boolean {
-      return locked;
-    },
-    waitUnlocked(signal?: AbortSignal, timeoutMs = 5000): Promise<void> {
-      if (!locked || signal?.aborted) return Promise.resolve();
-      return new Promise<void>((resolve) => {
-        let settled = false;
-        let timer: ReturnType<typeof setTimeout> | null = null;
-        const done = () => {
-          if (settled) return;
-          settled = true;
-          if (timer !== null) clearTimeout(timer);
-          signal?.removeEventListener('abort', done);
-          const idx = unlockWaiters.indexOf(done);
-          if (idx >= 0) unlockWaiters.splice(idx, 1);
-          resolve();
-        };
-        unlockWaiters.push(done);
-        if (timeoutMs > 0 && Number.isFinite(timeoutMs)) {
-          timer = setTimeout(done, timeoutMs);
-        }
-        signal?.addEventListener('abort', done, { once: true });
-      });
-    },
-    report(section: 'build' | 'typescript' | 'runtime', message: string | null | undefined): void {
-      const value = message ? String(message) : null;
-      if (section === 'build') {
-        buildError = value;
-      } else if (section === 'typescript') {
-        typescriptError = value;
-      } else {
-        runtimeError = value;
-      }
-      recomputeStatus();
-    },
-    bumpReload(): void {
-      reloads += 1;
-      notify('reload');
-    },
-    status(): IDevBuildStatus {
-      return currentStatus;
-    },
-    statusJson(): string {
-      return currentStatusJson;
-    },
-    reloadCount(): number {
-      return reloads;
-    },
-    subscribe(listener: TDevBuildStoreListener): () => void {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
+  unlock(): void {
+    if (!this.locked) return;
+    this.locked = false;
+    const waiters = this.unlockWaiters;
+    this.unlockWaiters = [];
+    for (const wake of waiters) wake();
+  }
+
+  isLocked(): boolean {
+    return this.locked;
+  }
+
+  waitUnlocked(signal?: AbortSignal, timeoutMs = 5000): Promise<void> {
+    if (!this.locked || signal?.aborted) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const done = (): void => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) clearTimeout(timer);
+        signal?.removeEventListener('abort', done);
+        const idx = this.unlockWaiters.indexOf(done);
+        if (idx >= 0) this.unlockWaiters.splice(idx, 1);
+        resolve();
       };
-    },
-  };
+      this.unlockWaiters.push(done);
+      if (timeoutMs > 0 && Number.isFinite(timeoutMs)) {
+        timer = setTimeout(done, timeoutMs);
+      }
+      signal?.addEventListener('abort', done, { once: true });
+    });
+  }
+
+  report(section: 'build' | 'typescript' | 'runtime', message: string | null | undefined): void {
+    const value = message ? String(message) : null;
+    if (section === 'build') {
+      this.buildError = value;
+    } else if (section === 'typescript') {
+      this.typescriptError = value;
+    } else {
+      this.runtimeError = value;
+    }
+    this.recomputeStatus();
+  }
+
+  bumpReload(): void {
+    this.reloads += 1;
+    this.notify('reload');
+  }
+
+  status(): IDevBuildStatus {
+    return this.currentStatus;
+  }
+
+  statusJson(): string {
+    return this.currentStatusJson;
+  }
+
+  reloadCount(): number {
+    return this.reloads;
+  }
+
+  subscribe(listener: TDevBuildStoreListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+}
+
+export function createMemoryBuildStore(initialFiles?: TMemoryFileInit): IMemoryBuildStore {
+  return new MemoryBuildStoreImpl(initialFiles);
 }

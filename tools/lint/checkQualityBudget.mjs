@@ -57,7 +57,8 @@ function measureRepo() {
       for (const file of files) {
         const rel = path.relative(root, file).split(path.sep).join('/');
         const text = fs.readFileSync(file, 'utf8');
-        const lines = text.split('\n').length;
+        const rawLines = text.split('\n');
+        const lines = rawLines.length > 0 && rawLines[rawLines.length - 1] === '' ? rawLines.length - 1 : rawLines.length;
 
         if (lines > MAX_PROD_FILE_LINES) {
           filesOverLimit[rel] = lines;
@@ -71,10 +72,10 @@ function measureRepo() {
           bareErrorSubclasses += (text.match(/\bclass\s+\w+\s+extends\s+Error\b/g) || []).length;
         }
 
-        for (const match of text.matchAll(/\bexport\s+interface\s+([A-Za-z0-9_]+)/g)) {
+        for (const match of text.matchAll(/^export\s+interface\s+([A-Za-z0-9_]+)/gm)) {
           if (!/^I[A-Z]/.test(match[1])) nonStandardTypes += 1;
         }
-        for (const match of text.matchAll(/\bexport\s+type\s+([A-Za-z0-9_]+)/g)) {
+        for (const match of text.matchAll(/^export\s+type\s+([A-Za-z0-9_]+)/gm)) {
           if (!/^T[A-Z]/.test(match[1])) nonStandardTypes += 1;
         }
       }

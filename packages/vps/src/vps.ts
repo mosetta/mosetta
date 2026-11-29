@@ -1,7 +1,15 @@
 export { VPS_CLIENT_IP_HEADER, caddyClientIp } from './clientIp';
 export { InMemoryRateLimiter } from './rateLimiter';
 export type { IInMemoryRateLimiterOptions } from './rateLimiter';
-export { DEV_IDP_PERSONAS, createDevIdp } from './devIdp';
+export {
+  VpsConfigError,
+  VpsError,
+  VpsIdpError,
+  VpsRuntimeError,
+  VpsStorageError,
+} from './errors';
+export type { IVpsErrorMetadata, IVpsErrorOptions, TVpsAppErrorType } from './errors';
+export { DEV_IDP_PERSONAS, DevIdpService, createDevIdp } from './devIdp';
 export type { IDevIdp, IDevIdpConfig, IDevIdpPersona } from './devIdp';
 export {
   EdgeRuntimeWorkerLoader,

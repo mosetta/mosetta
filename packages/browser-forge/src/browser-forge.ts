@@ -1,9 +1,21 @@
+export {
+  BrowserForgeError,
+  ForgeBuildError,
+  ForgeFsError,
+  ForgeLockError,
+} from './errors';
+export type {
+  IBrowserForgeErrorOptions,
+  IForgeErrorMetadata,
+  TBrowserForgeErrorType,
+} from './errors';
 export { builtinModules, bytesToBase64, bytesToHex, crypto, path } from './nodeApiBrowser';
-export type { IBrowserCrypto, IBrowserHash, IBrowserPath } from './nodeApiBrowser';
+export type { IBrowserCrypto, IBrowserHash, IBrowserParsedPath, IBrowserPath } from './nodeApiBrowser';
 export { MutableMemoryFileSystem, normalizeVirtualPath } from './mutableMemoryFileSystem';
-export type { IDirEntry } from './mutableMemoryFileSystem';
+export type { IDirEntry, ISyncPrefixDiff } from './mutableMemoryFileSystem';
 export {
   compareSemver,
+  depPathToFilename,
   isSupportedRange,
   isValidNpmPackageName,
   lockMatchesPackageJson,
@@ -18,11 +30,12 @@ export type {
   ILockResolveOptions,
   INpmAbbreviatedMetadata,
   INpmAbbreviatedVersion,
+  ISemver,
   TLockResolveResult,
   TMetadataFetcher,
 } from './lockResolver';
 export { packageCacheKey, PackageStore, verifyIntegrity } from './packageStore';
-export type { ICacheLike, IHydrationReport, IPackageStoreOptions } from './packageStore';
+export type { ICacheLike, IHydratePackagesOptions, IHydrationReport, IPackageStoreOptions } from './packageStore';
 export { PaletteTypeChecker } from './tsLanguageService';
 export type { IPackageResolverLike, ITypecheckResult, ITypeDiagnostic, ITsLanguageServiceOptions } from './tsLanguageService';
 export { buildSandboxSrcdoc, createDomSandboxEvaluator, createPortEvaluate } from './sandboxEvaluate';

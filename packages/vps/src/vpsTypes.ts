@@ -1,0 +1,146 @@
+import type { IRateLimiter } from '@mosetta/host-platform/host';
+import type { IRootProjectTemplateData } from '@mosetta/host-platform/wiring';
+import type { IDatabaseRpc } from '@mosetta/server-action/server';
+import type { IS3Credentials } from '@mosetta/stores';
+import type { ISqlDatabase } from '@mosetta/tenancy';
+import type { IDevIdp } from './devIdp';
+import type { EdgeRuntimeWorkerLoader, IEdgeRuntimeHost } from './edgeRuntimeLoader';
+
+export const VPS_HEALTH_PATH = '/__mosetta_vps_health__';
+
+/** Standard VPS / local-docker environment contract shared with `deploy/vps` and `deploy/local`. */
+export interface IVpsEnv {
+  readonly PLATFORM_DOMAIN?: string;
+  readonly PROJECTS_DOMAIN?: string;
+  readonly SQLD_URL?: string;
+  readonly SQLD_NAMESPACE_URL?: string;
+  readonly SQLD_AUTH_TOKEN?: string;
+  readonly SQLD_ADMIN_URL?: string;
+  readonly SQLD_ADMIN_AUTH_TOKEN?: string;
+  readonly SQLD_NAMESPACE_MODE?: 'header' | 'subdomain' | 'path';
+  readonly S3_INTERNAL_ENDPOINT?: string;
+  readonly S3_PUBLIC_ENDPOINT?: string;
+  readonly S3_ACCESS_KEY_ID?: string;
+  readonly S3_SECRET_ACCESS_KEY?: string;
+  readonly S3_REGION?: string;
+  readonly S3_BUCKET_PROJECTS?: string;
+  readonly S3_BUCKET_CODE?: string;
+  readonly S3_BUCKET_CODE_PRIVATE?: string;
+  readonly S3_BUCKET_CDN?: string;
+  readonly GARAGE_WEB_ENDPOINT?: string;
+  readonly GARAGE_WEB_DOMAIN?: string;
+  readonly CODE_PUBLIC_ORIGIN?: string;
+  readonly CDN_PUBLIC_ORIGIN?: string;
+  readonly SECRETS_KEY?: string;
+  readonly PLATFORM_INTERNAL_SECRET?: string;
+  readonly IDENTITY_INTERNAL_SECRET?: string;
+  readonly IDENTITY_SIGNING_KEYS?: string;
+  readonly IDENTITY_ACTIVE_KID?: string;
+  readonly IDENTITY_AUDIENCE?: string;
+  readonly AUTHORIZATION_TTL_MS?: string;
+  readonly INVITATION_TTL_SECONDS?: string;
+  readonly LONG_SESSION_SUBJECTS?: string;
+  readonly PREVIEW_SIGNING_KEY?: string;
+  readonly COOKIE_SIGNING_KEY?: string;
+  readonly OIDC_ISSUER?: string;
+  readonly OIDC_CLIENT_ID?: string;
+  readonly OIDC_CLIENT_SECRET?: string;
+  readonly OIDC_CLIENT_AUTH?: 'client_secret_post' | 'client_secret_basic';
+  readonly OIDC_IDENTITY_ADAPTER?: 'none' | 'workos';
+  readonly WORKOS_API_KEY?: string;
+  readonly DEV_IDP_ENABLED?: string;
+  readonly DEV_IDP_ORIGIN?: string;
+  readonly DEV_IDP_PRIVATE_JWK?: string;
+  readonly BUILDER_URL?: string;
+  readonly BUILDER_VERSION?: string;
+  readonly EDGE_ISOLATES_DIR?: string;
+  readonly EDGE_MAX_WARM_ISOLATES?: string;
+  readonly EDGE_CAP_PORT?: string;
+  readonly CABINET_PROJECT?: string;
+  readonly CABINET_SITE?: string;
+  readonly LANDING_SITE?: string;
+  readonly PLATFORM_PROVIDERS?: string;
+  readonly API_PROVIDERS?: string;
+  readonly PUBLISH_TARGETS?: string;
+  readonly DEFAULT_SERVICES?: string;
+  readonly EDIT_PAGES?: string;
+  readonly ALLOWED_IPS?: string;
+  readonly ROOT_SOURCE_MODE?: string;
+  readonly ROOT_PROJECT_TEMPLATE?: string | IRootProjectTemplateData;
+  readonly OPERATOR_PERMISSION?: string;
+  readonly NPM_REGISTRY?: string;
+  readonly GITHUB_APP_ID?: string;
+  readonly GITHUB_APP_PRIVATE_KEY?: string;
+  readonly SCREENSHOT_SERVICE_URL?: string;
+  readonly SCREENSHOT_SERVICE_TOKEN?: string;
+  readonly TELEMETRY_INGEST_URL?: string;
+  readonly TELEMETRY_INGEST_SECRET?: string;
+  readonly TELEMETRY_BROWSER_INGEST_URL?: string;
+  readonly CLOUDFLARE_API_TOKEN?: string;
+  readonly CLOUDFLARE_ACCOUNT_ID?: string;
+  readonly PUBLIC_SCHEME?: 'http' | 'https';
+  readonly ALLOW_INSECURE_ENDPOINTS?: string;
+  readonly PORT?: string;
+}
+
+export interface IVpsNamespaceDatabasePool {
+  rpcFor(projectId: string): IDatabaseRpc;
+  ensureRpcFor?(projectId: string): Promise<IDatabaseRpc>;
+}
+
+/** Injectable runtime overrides for testing or custom embeddings of `createVpsMainHandler`. */
+export interface IVpsRuntime {
+  readonly loader?: EdgeRuntimeWorkerLoader;
+  readonly edgeHost?: IEdgeRuntimeHost;
+  readonly registryDb?: ISqlDatabase;
+  readonly registryRpc?: IDatabaseRpc;
+  readonly appDbPool?: IVpsNamespaceDatabasePool;
+  readonly internalDbPool?: IVpsNamespaceDatabasePool;
+  readonly rateLimiter?: IRateLimiter;
+  readonly fetchImpl?: typeof fetch;
+  readonly waitUntil?: (work: Promise<unknown>) => void;
+  readonly now?: () => number;
+}
+
+export type TVpsMainHandler = ((request: Request) => Promise<Response>) & {
+  readonly loader: EdgeRuntimeWorkerLoader;
+  readonly devIdp: IDevIdp | null;
+  readonly internalFetch: typeof fetch;
+  dispose(): void;
+};
+
+/** Pre-resolved VPS configuration parsed once from `IVpsEnv`. */
+export interface IVpsResolvedConfig {
+  readonly env: IVpsEnv;
+  readonly platformDomain: string;
+  readonly projectsDomain: string;
+  readonly scheme: 'http' | 'https';
+  readonly allowInsecure: boolean;
+  readonly devIdpEnabled: boolean;
+  readonly authHost: string;
+  readonly apiHost: string;
+  readonly idpHost: string;
+  readonly cabinetHost: string;
+  readonly authOrigin: string;
+  readonly apiOrigin: string;
+  readonly cabinetOrigin: string;
+  readonly devIdpOrigin: string;
+  readonly internalSecret: string | undefined;
+  readonly s3InternalEndpoint: string;
+  readonly s3PublicEndpoint: string;
+  readonly s3ProviderEndpoint: string;
+  readonly s3InternalVirtualOrigin: string;
+  readonly s3Credentials: IS3Credentials | null;
+  readonly s3Region: string;
+  readonly projectsBucket: string;
+  readonly codeBucket: string;
+  readonly codePrivateBucket: string;
+  readonly cdnBucket: string;
+  readonly garageWebEndpoint: string;
+  readonly garageWebDomain: string;
+  readonly codeOrigin: string;
+  readonly cdnOrigin: string;
+  readonly mediaCdnOrigin: string;
+  readonly platformCodeBase: string;
+  readonly templateData: IRootProjectTemplateData;
+}

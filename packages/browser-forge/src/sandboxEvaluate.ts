@@ -1,3 +1,5 @@
+import { ForgeBuildError } from './errors';
+
 /**
  * Null-origin sandboxed evaluator for untrusted palette code (`describeSettings` and server-side
  * `offersOf`). Runs bundled ESM inside a hidden `<iframe sandbox="allow-scripts">` (NO
@@ -24,13 +26,7 @@ export interface ISandboxEvaluator {
   dispose(): void;
 }
 
-/**
- * Generates the self-contained `srcdoc` HTML for the null-origin sandboxed iframe.
- * Accepts a single `MessagePort` transferred via `window.onmessage` with `{ type: 'mosetta-sandbox-init' }`,
- * then handles `exports` (settings schema modules) and `describeServer` (`x-mosetta-describe: 1`).
- */
-export function buildSandboxSrcdoc(): string {
-  return `<!doctype html>
+const SANDBOX_SRCDOC = `<!doctype html>
 <html><head><meta charset="utf-8"></head><body><script type="module">
 let port = null;
 
@@ -94,6 +90,14 @@ window.addEventListener('message', (event) => {
   port.postMessage({ type: 'mosetta-sandbox-ready' });
 });
 </script></body></html>`;
+
+/**
+ * Generates the self-contained `srcdoc` HTML for the null-origin sandboxed iframe.
+ * Accepts a single `MessagePort` transferred via `window.onmessage` with `{ type: 'mosetta-sandbox-init' }`,
+ * then handles `exports` (settings schema modules) and `describeServer` (`x-mosetta-describe: 1`).
+ */
+export function buildSandboxSrcdoc(): string {
+  return SANDBOX_SRCDOC;
 }
 
 /**
@@ -104,17 +108,20 @@ export async function createDomSandboxEvaluator(doc: Document = document, timeou
   const iframe = doc.createElement('iframe');
   iframe.setAttribute('sandbox', 'allow-scripts');
   iframe.style.display = 'none';
-  iframe.srcdoc = buildSandboxSrcdoc();
+  iframe.srcdoc = SANDBOX_SRCDOC;
 
   const channel = new MessageChannel();
 
   await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('sandbox evaluator timed out on startup')), timeoutMs);
+    const timer = setTimeout(() => reject(new ForgeBuildError('sandbox evaluator timed out on startup', {
+      retryable: true,
+      details: { timeoutMs },
+    })), timeoutMs);
     const onLoad = (): void => {
       const target = iframe.contentWindow;
       if (!target) {
         clearTimeout(timer);
-        reject(new Error('sandbox iframe has no contentWindow'));
+        reject(new ForgeBuildError('sandbox iframe has no contentWindow'));
         return;
       }
       channel.port1.onmessage = (ev: MessageEvent) => {
@@ -155,37 +162,36 @@ export function createPortEvaluate(port: MessagePort, timeoutMs = 10_000): (jsCo
     if (!waiter) return;
     pending.delete(msg.id);
     if (msg.ok) waiter.resolve(msg.value);
-    else waiter.reject(new Error(msg.error ?? 'sandbox evaluate failed'));
+    else waiter.reject(new ForgeBuildError(msg.error ?? 'sandbox evaluate failed'));
   };
 
   const ask = (kind: IEvalRequest['kind'], jsCode: string): Promise<unknown> => new Promise((resolve, reject) => {
     const id = seq++;
     const timer = setTimeout(() => {
       pending.delete(id);
-      reject(new Error(`sandbox evaluate (${kind}) timed out after ${timeoutMs}ms`));
+      reject(new ForgeBuildError(`sandbox evaluate (${kind}) timed out after ${timeoutMs}ms`, {
+        retryable: true,
+        details: { kind, timeoutMs },
+      }));
     }, timeoutMs);
     pending.set(id, {
       resolve: (v) => {
-        clearTimeout(timer); resolve(v); 
+        clearTimeout(timer);
+        resolve(v);
       },
       reject: (e) => {
-        clearTimeout(timer); reject(e); 
+        clearTimeout(timer);
+        reject(e);
       },
     });
     port.postMessage({ id, kind, jsCode } satisfies IEvalRequest);
   });
 
   return async (jsCode: string): Promise<Record<string, unknown>> => {
-    // 1. Settings schema bundle (`describeSettings` exports `settings` + `settingsJsonSchema`)
     if (jsCode.includes('settingsJsonSchema')) {
       const schema = await ask('describeSettings', jsCode);
-      if (!schema) return {};
-      return {
-        settings: schema,
-        settingsJsonSchema: (s: unknown) => s,
-      };
+      return schema ? { settings: schema, settingsJsonSchema: (s: unknown) => s } : {};
     }
-    // 2. Server action monolith (`offersOf` calls `mod.default.fetch` with `x-mosetta-describe: 1`)
     if (jsCode.includes('x-mosetta-describe')) {
       const described = await ask('describeServer', jsCode);
       if (!described) return {};

@@ -321,7 +321,13 @@
         "apps/cabinet/tiles/**/*.{ts,tsx}",
         "apps/api/tiles/**/*.{ts,tsx}",
         "apps/landing/tiles/**/*.{ts,tsx}",
-        "apps/docs/tiles/**/*.{ts,tsx}"
+        "apps/docs/tiles/**/*.{ts,tsx}",
+        "packages/dev-runtime/src/**/*.ts",
+        "packages/vps/src/**/*.ts",
+        "packages/workerd/src/**/*.ts",
+        "packages/cloudflare/src/**/*.ts",
+        "packages/browser-forge/src/**/*.ts",
+        "packages/framework/tiles/**/*.{ts,tsx}"
       ],
       "rules": {
         "max-lines": ["error", { "max": 300, "skipBlankLines": false, "skipComments": false }],

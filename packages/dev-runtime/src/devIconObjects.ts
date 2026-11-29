@@ -1,7 +1,6 @@
 // Managed-local site icon storage backed by `ISqlStorage` (no Durable Objects).
+import { isIconStorageKey, sha256Hex } from './devUtils';
 import type { ISqlStorage } from './nodeSqlStorage';
-
-const fixed = (key: string) => key === 'icon.json' || key === 'generation.json' || /^icons\/[a-f0-9]{12}\.json$/.test(key);
 
 /** Private to the managed-local content project. No application SQL or writable APP binding is exposed. */
 export class DevIconObjects {
@@ -13,7 +12,7 @@ export class DevIconObjects {
     const request = new Request(input, init);
     const url = new URL(request.url);
     const key = url.pathname.slice(1);
-    if (!fixed(key) || url.search || url.hash) return new Response(null, { status: 403 });
+    if (!isIconStorageKey(key) || url.search || url.hash) return new Response(null, { status: 403 });
     if (request.method === 'GET') {
       const row = this.storage.transaction(() => {
         this.current();
@@ -27,9 +26,7 @@ export class DevIconObjects {
     }
     if (request.method !== 'PUT') return new Response(null, { status: 403 });
     const body = await request.text();
-    const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body)))]
-      .map((one) => one.toString(16).padStart(2, '0'))
-      .join('');
+    const hash = await sha256Hex(body);
     return this.storage.transaction(() => {
       // The body/hash preparation does not extend the actor's original principal deadline.
       this.current();
@@ -43,7 +40,7 @@ export class DevIconObjects {
         'INSERT INTO dev_site_icon_objects (key, body, etag) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET body = excluded.body, etag = excluded.etag',
         key,
         body,
-        '"' + hash + '"',
+        `"${hash}"`,
       );
       return new Response(null, { status: 204 });
     });

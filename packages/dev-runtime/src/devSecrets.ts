@@ -1,9 +1,11 @@
 // Local dev secrets reader backed by `<appRoot>/.mosetta/secrets.json` (read per call).
 // Pure JS/Node factory — no Cloudflare WorkerEntrypoint.
+import { Errors } from '@mosetta/core';
 import type { TSecretsGrant } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import { createDiskFetcher } from './diskFetcher';
 import type { IFetcher } from './diskFetcher';
+import { DevSecretsError } from './errors';
 
 export interface IDevSecretsEnv {
   /** Read-only fetcher over the project's `.mosetta/` directory. */
@@ -22,7 +24,9 @@ export interface IDevSecretsCapability {
 const NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 /** The value of the narrowest scope naming `name` for a module, out of the file's object; null — none. */
-export function devSecretOf(file: unknown, namespace: string, module: string, name: string): string | null {
+export function devSecretOf(
+  ...[file, namespace, module, name]: [file: unknown, namespace: string, module: string, name: string]
+): string | null {
   if (!file || typeof file !== 'object') return null;
   const scopes = namespace && module
     ? [`/${namespace}/${module}`, `/${namespace}`, '/']
@@ -52,17 +56,20 @@ export function createDevSecrets(
   return {
     async get(name: string): Promise<string | null> {
       if (!NAME_RE.test(name)) {
-        throw new Error(`${name} is not a name a secret may have — UPPER_SNAKE_CASE`);
+        throw new DevSecretsError('INVALID_SECRET_NAME', `${name} is not a name a secret may have — UPPER_SNAKE_CASE`);
       }
       if (!folder) return null;
       const res = await folder.fetch('http://secrets/secrets.json');
       if (res.status === 404) return null;
-      if (!res.ok) throw new Error(`.mosetta/secrets.json cannot be read (${res.status})`);
+      if (!res.ok) {
+        throw new DevSecretsError('SECRETS_READ_FAILED', `.mosetta/secrets.json cannot be read (${res.status})`);
+      }
       let file: unknown;
       try {
         file = JSON.parse(await res.text());
       } catch (e) {
-        throw new Error(`.mosetta/secrets.json is not JSON (${String((e as Error)?.message ?? e)})`);
+        const cause = Errors.toError(e);
+        throw new DevSecretsError('SECRETS_INVALID_JSON', `.mosetta/secrets.json is not JSON (${cause.message})`, cause);
       }
       return devSecretOf(file, props.namespace, props.module, name);
     },

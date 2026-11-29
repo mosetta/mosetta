@@ -15,6 +15,7 @@
   "dependencies": {
     "@mosetta/auth-service": "workspace:*",
     "@mosetta/content": "workspace:*",
+    "@mosetta/core": "workspace:*",
     "@mosetta/host-platform": "workspace:*",
     "@mosetta/identity": "workspace:*",
     "@mosetta/mcp": "workspace:*",

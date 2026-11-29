@@ -47,6 +47,7 @@ export default {
         schema: [],
       },
       create(context) {
+        if (context.filename?.endsWith('.d.ts')) return {};
         return {
           MemberExpression(node) {
             if (node.object?.type === 'Identifier' && node.object.name === 'env') {
@@ -103,6 +104,7 @@ export default {
         schema: [],
       },
       create(context) {
+        if (context.filename?.endsWith('.d.ts')) return {};
         return {
           NewExpression(node) {
             if (node.callee?.type === 'Identifier' && RAW_ERROR_CONSTRUCTORS.has(node.callee.name)) {
@@ -143,6 +145,7 @@ export default {
         schema: [],
       },
       create(context) {
+        if (context.filename?.endsWith('.d.ts')) return {};
         return {
           CatchClause(node) {
             if (!node.body) return;
@@ -164,6 +167,7 @@ export default {
         schema: [],
       },
       create(context) {
+        if (context.filename?.endsWith('.d.ts')) return {};
         return {
           ExportNamedDeclaration(node) {
             const decl = node.declaration;

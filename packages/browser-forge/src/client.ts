@@ -1,3 +1,4 @@
+import { ForgeBuildError } from './errors';
 import type { ITypeDiagnostic } from './tsLanguageService';
 import type { IHydrationReport } from './packageStore';
 import { createDomSandboxEvaluator } from './sandboxEvaluate';
@@ -112,12 +113,16 @@ export class BrowserForgeClient {
 
   /** Terminate the worker and sandbox iframe immediately to free memory. */
   dispose(): void {
+    this.teardown(new ForgeBuildError('browser forge disposed'));
+  }
+
+  private teardown(reason: Error): void {
     if (this.idleTimer !== null) {
       clearTimeout(this.idleTimer);
       this.idleTimer = null;
     }
     for (const waiter of this.pending.values()) {
-      waiter.reject(new Error('browser forge disposed'));
+      waiter.reject(reason);
     }
     this.pending.clear();
     this.worker?.terminate();
@@ -153,13 +158,10 @@ export class BrowserForgeClient {
         if (!waiter) return;
         this.pending.delete(msg.id);
         if (msg.ok) waiter.resolve(msg.result);
-        else waiter.reject(new Error(msg.error ?? 'browser forge worker error'));
+        else waiter.reject(new ForgeBuildError(msg.error ?? 'browser forge worker error'));
       };
       worker.onerror = (ev: ErrorEvent) => {
-        const err = new Error(ev.message || 'browser forge worker crashed');
-        this.dispose();
-        for (const waiter of this.pending.values()) waiter.reject(err);
-        this.pending.clear();
+        this.teardown(new ForgeBuildError(ev.message || 'browser forge worker crashed', { retryable: true }));
       };
 
       const sandbox = await createDomSandboxEvaluator(document, this.timeoutMs);
@@ -195,22 +197,28 @@ export class BrowserForgeClient {
   }
 
   private callWorker(op: string, payload: Record<string, unknown>, transfer: Transferable[] = []): Promise<unknown> {
-    if (!this.worker) return Promise.reject(new Error('browser forge worker is not running'));
+    const worker = this.worker;
+    if (!worker) return Promise.reject(new ForgeBuildError('browser forge worker is not running'));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`browser forge op "${op}" timed out after ${this.timeoutMs}ms`));
+        reject(new ForgeBuildError(`browser forge op "${op}" timed out after ${this.timeoutMs}ms`, {
+          retryable: true,
+          details: { op, timeoutMs: this.timeoutMs },
+        }));
       }, this.timeoutMs);
       this.pending.set(id, {
         resolve: (value) => {
-          clearTimeout(timer); resolve(value); 
+          clearTimeout(timer);
+          resolve(value);
         },
         reject: (err) => {
-          clearTimeout(timer); reject(err); 
+          clearTimeout(timer);
+          reject(err);
         },
       });
-      this.worker!.postMessage({ id, op, payload, ...(transfer.length ? { port: transfer[0] } : {}) }, transfer);
+      worker.postMessage({ id, op, payload, ...(transfer.length ? { port: transfer[0] } : {}) }, transfer);
     });
   }
 }

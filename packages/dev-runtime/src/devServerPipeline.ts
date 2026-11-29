@@ -1,0 +1,205 @@
+// Request-pipeline helpers for `serveDev`: principal resolution, protected routes, static assets, and sanitization.
+import { PROJECT_MEMORY_PATH } from '@mosetta/content';
+import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n';
+import { MEDIA_PREFIX } from '@mosetta/content/media';
+import { PUBLISHED_PREFIX } from '@mosetta/content/paths';
+import { PREVIEW_OPEN_PATH, previewOpenTarget } from '@mosetta/content/preview';
+import { ProjectAccess } from '@mosetta/server-action/access';
+import { BLOCK_GIVEN_HEADER, DRAFT_ACCESS_HEADER, IDENTITY_HEADER, SERVICE_CALL_HEADER } from '@mosetta/server-action/core';
+import { handleContent } from '@mosetta/server/devContent';
+import { handleMediaUpload, MEDIA_COMPLETE_PATH, MEDIA_UPLOAD_PATH } from '@mosetta/server/mediaUpload';
+import { connectorsFromSingleOrigin } from '@mosetta/stores';
+import {
+  DEV_CONTENT_PROFILE,
+  DEV_INFO_PATH,
+  devContentContext,
+  devPublicPublished,
+  handleDevContentCommands,
+  handleDevContentInfo,
+  handleDevSiteIcon,
+  hasDevSessionCookie,
+} from './devContent';
+import type { IDevContentPrincipal } from './devContent';
+import { DEV_MEMORY_REVOKE_PATH, handleDevProjectMemory } from './devMemory';
+import { authorizeDevRequest, managedContentEnv, rawContentWrite, verifiedDevWrite } from './devServerAuth';
+import { sseReload } from './devServerSse';
+import { diskGet, keyFor, serveMedia, serveObject, serveS3, waitUnlocked } from './devServerStorage';
+import { handleDevTiles } from './devServerTiles';
+import {
+  CONTENT_PUBLIC_PREFIX,
+  CORS,
+  CURRENT,
+  DEV_CALLER,
+  PROVIDERS_PATH,
+  RELOAD_PATH,
+  STATUS_PATH,
+} from './devServerTypes';
+import type { IDevEnv, IDevRuntimeState } from './devServerTypes';
+import { sha256Hex } from './devUtils';
+import { handleVirtualPublicContent } from './devVirtualWorkbench';
+
+const withCors = (answered: Response): Response => new Response(answered.body, {
+  status: answered.status,
+  headers: { ...CORS, ...Object.fromEntries(answered.headers) },
+});
+
+export async function resolveDevPrincipal(
+  request: Request,
+  url: URL,
+  options: { readonly env: IDevEnv; readonly state: IDevRuntimeState; readonly reqPath: string; readonly privatePrincipal?: IDevContentPrincipal },
+): Promise<IDevContentPrincipal | null> {
+  if (options.privatePrincipal) return options.privatePrincipal;
+  const { env, state, reqPath } = options;
+  const protectedCall = [PROJECT_MEMORY_PATH, DEV_MEMORY_REVOKE_PATH, '/__mosetta__/site/icon'].includes(reqPath)
+    || reqPath.startsWith('/api/server-action')
+    || reqPath === '/__mosetta__/content/commands'
+    || reqPath === '/__mosetta__/project'
+    || reqPath === DEV_INFO_PATH;
+  if (protectedCall) {
+    return devContentContext(request, env, await verifiedDevWrite(request, url, { env, state }));
+  }
+  const previewNavigation = request.method === 'GET'
+    && (reqPath === PREVIEW_OPEN_PATH || url.searchParams.has('previewToken'));
+  return previewNavigation ? devContentContext(request, env, false) : null;
+}
+
+export async function handleProtectedDevRoutes(
+  request: Request,
+  url: URL,
+  options: { readonly env: IDevEnv; readonly state: IDevRuntimeState; readonly reqPath: string; readonly principal: IDevContentPrincipal | null },
+): Promise<Response | null> {
+  const { env, state, reqPath, principal } = options;
+  const memory = await handleDevProjectMemory(request, env, principal, reqPath);
+  if (memory) return memory;
+  const icon = await handleDevSiteIcon(request, env, principal, reqPath);
+  if (icon) return icon;
+  const command = await handleDevContentCommands(request, env, principal, reqPath);
+  if (command) return command;
+  const information = handleDevContentInfo(request, env, principal, reqPath);
+  if (information) return information;
+  const devTiles = await handleDevTiles(request, url, { env, reqPath });
+  if (devTiles) return devTiles;
+  if (rawContentWrite(request, reqPath)) return new Response('Use typed content commands', { status: 403, headers: CORS });
+  return authorizeDevRequest(request, url, { env, state, reqPath });
+}
+
+export async function handleDevFilesEndpoints(
+  request: Request,
+  url: URL,
+  options: { readonly env: IDevEnv; readonly reqPath: string; readonly shutdownSignal?: AbortSignal },
+): Promise<Response | null> {
+  const { env, reqPath, shutdownSignal } = options;
+  if (!env.FILES) return null;
+  if (reqPath === RELOAD_PATH) {
+    const combined = shutdownSignal && request.signal
+      ? AbortSignal.any([shutdownSignal, request.signal])
+      : (shutdownSignal ?? request.signal);
+    return sseReload(env, combined);
+  }
+  if (reqPath === STATUS_PATH) {
+    const headers = { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' };
+    if (env.BUILD_STORE) return new Response(env.BUILD_STORE.statusJson(), { headers });
+    const res = await diskGet(env, 'dev.json');
+    return new Response(res.ok ? res.body : '{"ok":true}', { headers });
+  }
+  await waitUnlocked(env, shutdownSignal);
+  if (reqPath === PROVIDERS_PATH) {
+    return new Response(JSON.stringify(connectorsFromSingleOrigin(url.origin)), {
+      headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' },
+    });
+  }
+  return null;
+}
+
+async function serveStaticAsset(request: Request, env: IDevEnv, reqPath: string): Promise<Response | null> {
+  if (request.method !== 'GET') return null;
+  if (reqPath.startsWith(`/${MEDIA_PREFIX}`)) {
+    const media = await serveMedia(env, reqPath.slice(MEDIA_PREFIX.length + 1));
+    if (media) return media;
+  }
+  const key = env.FILES ? keyFor(reqPath) : null;
+  if (!env.FILES || !key) return null;
+  const extra: Record<string, string> = {};
+  if (key.startsWith('public/') && key.endsWith('.js')) {
+    const rel = key.slice('public/'.length);
+    const map = await diskGet(env, `${CURRENT}/private/${rel}.map`);
+    if (map.ok) extra.SourceMap = `/private/${rel.split('/').map(encodeURIComponent).join('/')}.map`;
+    await map.arrayBuffer();
+  }
+  return serveObject(env, key, { request, extraHeaders: extra });
+}
+
+async function serveManagedPublishedIndex(request: Request, env: IDevEnv, reqPath: string): Promise<Response | null> {
+  if (env.DEV_CONTENT_PROFILE !== DEV_CONTENT_PROFILE || reqPath !== CONTENT_PUBLIC_PREFIX + PUBLISHED_PREFIX || request.method !== 'GET') {
+    return null;
+  }
+  const body = JSON.stringify(await devPublicPublished(env));
+  const etag = `"${await sha256Hex(body)}"`;
+  const headers = { ...CORS, ETag: etag, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' };
+  const unchanged = request.headers.get('if-none-match') === etag;
+  return new Response(unchanged ? null : body, { status: unchanged ? 304 : 200, headers });
+}
+
+export async function handleStaticAndContentRoutes(
+  request: Request,
+  url: URL,
+  options: { readonly env: IDevEnv; readonly reqPath: string; readonly principal: IDevContentPrincipal | null },
+): Promise<Response | null> {
+  const { env, reqPath, principal } = options;
+  const s3 = await serveS3(request, url, { env, reqPath });
+  if (s3) return s3;
+  if (reqPath === TRANSLATE_PATH) return withCors(await handleTranslate(request, echoTranslator));
+  if (reqPath === PREVIEW_OPEN_PATH) {
+    if (env.DEV_CONTENT_PROFILE === DEV_CONTENT_PROFILE && !principal) return new Response('Local session required', { status: 403 });
+    const target = previewOpenTarget(url);
+    return target ? Response.redirect(target.toString(), 302) : new Response('preview: previewToken and path, please', { status: 400 });
+  }
+  if (url.pathname === MEDIA_UPLOAD_PATH || url.pathname === MEDIA_COMPLETE_PATH) {
+    return withCors(await handleMediaUpload(request, null));
+  }
+  const asset = await serveStaticAsset(request, env, reqPath);
+  if (asset) return asset;
+  const managedIndex = await serveManagedPublishedIndex(request, env, reqPath);
+  if (managedIndex) return managedIndex;
+  const contentEnv = managedContentEnv(env);
+  const virtualContent = await handleVirtualPublicContent(request, { env, contentEnv, reqPath });
+  return virtualContent ?? handleContent(request, url, contentEnv, reqPath);
+}
+
+export function sanitizeForwardRequest(request: Request, principal: IDevContentPrincipal | null): Request {
+  const headers = new Headers(request.headers);
+  headers.delete(IDENTITY_HEADER);
+  headers.delete(DRAFT_ACCESS_HEADER);
+  if (principal) {
+    headers.delete('authorization');
+    headers.delete('x-amz-security-token');
+    headers.set(IDENTITY_HEADER, DEV_CALLER);
+    headers.set(DRAFT_ACCESS_HEADER, '1');
+  }
+  headers.delete(SERVICE_CALL_HEADER);
+  headers.delete(BLOCK_GIVEN_HEADER);
+  const safeUrl = new URL(request.url);
+  if (principal) {
+    for (const name of [...safeUrl.searchParams.keys()]) {
+      if (name.toLowerCase().startsWith('x-amz-')) safeUrl.searchParams.delete(name);
+    }
+  }
+  const init: RequestInit & { duplex?: 'half' } = { headers };
+  if (request.body !== null && request.method !== 'GET' && request.method !== 'HEAD') init.duplex = 'half';
+  return ProjectAccess.withContext(
+    new Request(safeUrl, new Request(request, init)),
+    { projectId: 'dev', scopeIds: principal ? ['common'] : [] },
+  );
+}
+
+export async function needsWorkbenchLoginGuide(
+  request: Request,
+  url: URL,
+  options: { readonly env: IDevEnv; readonly reqPath: string },
+): Promise<boolean> {
+  const { env, reqPath } = options;
+  if (request.method !== 'GET' || env.DEV_CONTENT_PROFILE !== DEV_CONTENT_PROFILE) return false;
+  if (reqPath !== '/workbench' && !reqPath.startsWith('/workbench/')) return false;
+  if (!(request.headers.get('accept') ?? '').includes('text/html') || url.searchParams.has('__mosetta_doc')) return false;
+  return !(await hasDevSessionCookie(request, env));
+}

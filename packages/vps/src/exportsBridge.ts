@@ -16,6 +16,7 @@ import { createStoreCapability } from '@mosetta/server/storeGrant';
 import type { IHostStoreGrant } from '@mosetta/server/storeGrant';
 import type { IServiceInvocationProps } from '@mosetta/services';
 import type { IStoreCapability } from '@mosetta/stores';
+import { VpsConfigError, VpsStorageError } from './errors';
 
 export interface IVpsHostExportsOptions {
   /** Fetch implementation for store capabilities (defaults to `capabilityFetchOf()`). */
@@ -52,13 +53,31 @@ export interface IVpsHostExports extends Record<string, unknown> {
   readonly PreviewRead?: (options: { readonly props: IPreviewInvocationProps }) => ICallerFetch;
 }
 
-function fetcherFactory<TProps>(
-  handler: ((request: Request, props: TProps) => Promise<Response>) | undefined,
-): ((options: { readonly props: TProps }) => ICallerFetch) | undefined {
-  if (!handler) return undefined;
+function makeFetcherFactory<TProps>(
+  handler: (request: Request, props: TProps) => Promise<Response>,
+): (options: { readonly props: TProps }) => ICallerFetch {
   return ({ props }) => ({
     fetch: (request: Request) => handler(request, props),
   });
+}
+
+function attachOptionalFetchers(
+  target: Record<string, unknown>,
+  options: IVpsHostExportsOptions,
+): void {
+  const entries: ReadonlyArray<readonly [string, ((req: Request, props: never) => Promise<Response>) | undefined]> = [
+    ['CallerOutbound', options.callerOutbound],
+    ['PersonalMemory', options.personalMemory],
+    ['PlatformControl', options.platformControl],
+    ['CodeIo', options.codeIo],
+    ['ServiceInvocation', options.serviceInvocation],
+    ['ServiceCallback', options.serviceCallback],
+    ['ResourceReadInvocation', options.resourceReadInvocation],
+    ['PreviewRead', options.previewRead],
+  ];
+  for (const [key, handler] of entries) {
+    if (handler) target[key] = makeFetcherFactory(handler);
+  }
 }
 
 /**
@@ -71,7 +90,7 @@ export function createVpsHostExports(options: IVpsHostExportsOptions): IVpsHostE
     DatabaseCapability: ({ props }) => {
       const open = (): IDatabaseRpc => {
         const db = options.projectDatabase?.(props.project) ?? null;
-        if (!db) throw new Error('No project database is configured for this host');
+        if (!db) throw new VpsStorageError('No project database is configured for this host');
         return db;
       };
       return {
@@ -83,23 +102,18 @@ export function createVpsHostExports(options: IVpsHostExportsOptions): IVpsHostE
     SecretsCapability: ({ props }) => ({
       async get(name: string): Promise<string | null> {
         const secrets = options.secrets?.() ?? null;
-        if (!secrets) throw new Error(`No secrets are configured on this host (requested ${name})`);
+        if (!secrets) {
+          throw new VpsConfigError(`No secrets are configured on this host (requested ${name})`);
+        }
         const cabinetId = options.cabinetProjectId?.()?.trim();
         if (cabinetId && cabinetId === props.project) {
-          throw new Error('Cabinet secrets require a typed Root operation');
+          throw new VpsConfigError('Cabinet secrets require a typed Root operation', { status: 403 });
         }
         return secrets.resolve(props.project, props.namespace, props.module, name);
       },
     }),
-    ...(options.callerOutbound ? { CallerOutbound: fetcherFactory(options.callerOutbound) } : {}),
-    ...(options.personalMemory ? { PersonalMemory: fetcherFactory(options.personalMemory) } : {}),
-    ...(options.platformControl ? { PlatformControl: fetcherFactory(options.platformControl) } : {}),
-    ...(options.codeIo ? { CodeIo: fetcherFactory(options.codeIo) } : {}),
-    ...(options.serviceInvocation ? { ServiceInvocation: fetcherFactory(options.serviceInvocation) } : {}),
-    ...(options.serviceCallback ? { ServiceCallback: fetcherFactory(options.serviceCallback) } : {}),
-    ...(options.resourceReadInvocation ? { ResourceReadInvocation: fetcherFactory(options.resourceReadInvocation) } : {}),
-    ...(options.previewRead ? { PreviewRead: fetcherFactory(options.previewRead) } : {}),
   };
+  attachOptionalFetchers(exportsObj, options);
   return exportsObj;
 }
 

@@ -1,3 +1,4 @@
+import { ForgeFsError } from './errors';
 import { path } from './nodeApiBrowser';
 
 const encoder = new TextEncoder();
@@ -8,6 +9,12 @@ export interface IDirEntry {
   readonly isDirectory: boolean;
 }
 
+export interface ISyncPrefixDiff {
+  readonly added: readonly string[];
+  readonly updated: readonly string[];
+  readonly removed: readonly string[];
+}
+
 /**
  * Normalize an absolute virtual path and drop any trailing slash (except root `/`).
  * Prevents directory lookup mismatches when TypeScript resolves relative `./` imports.
@@ -15,12 +22,6 @@ export interface IDirEntry {
 export function normalizeVirtualPath(filePath: string): string {
   const normalized = path.normalize(filePath);
   return normalized.length > 1 && normalized.endsWith('/') ? normalized.slice(0, -1) : normalized;
-}
-
-function enoent(message: string): Error {
-  const err = new Error(`ENOENT: ${message}`) as Error & { code: string };
-  err.code = 'ENOENT';
-  return err;
 }
 
 /**
@@ -40,24 +41,11 @@ export class MutableMemoryFileSystem {
   private clock = 1;
 
   set(file: string, bytes: Uint8Array): number {
-    const normalized = normalizeVirtualPath(file);
-    this.files.set(normalized, bytes);
-    this.textCache.delete(normalized);
-    const stamp = ++this.clock;
-    this.mtimes.set(normalized, stamp);
-    this.indexAncestors(normalized);
-    return stamp;
+    return this.commitWrite(normalizeVirtualPath(file), bytes);
   }
 
   writeText(file: string, text: string): number {
-    const normalized = normalizeVirtualPath(file);
-    const bytes = encoder.encode(text);
-    this.files.set(normalized, bytes);
-    this.textCache.set(normalized, text);
-    const stamp = ++this.clock;
-    this.mtimes.set(normalized, stamp);
-    this.indexAncestors(normalized);
-    return stamp;
+    return this.commitWrite(normalizeVirtualPath(file), encoder.encode(text), text);
   }
 
   readText(file: string): string | undefined {
@@ -77,11 +65,12 @@ export class MutableMemoryFileSystem {
     const normalized = normalizeVirtualPath(file);
     if (encoding) {
       const text = this.readText(normalized);
-      if (text !== undefined) return text;
+      if (text === undefined) throw ForgeFsError.enoent(normalized);
+      return text;
     }
     const bytes = this.files.get(normalized);
-    if (bytes === undefined) throw enoent(normalized);
-    return encoding ? decoder.decode(bytes) : bytes;
+    if (bytes === undefined) throw ForgeFsError.enoent(normalized);
+    return bytes;
   }
 
   readJson(file: string): unknown {
@@ -96,7 +85,7 @@ export class MutableMemoryFileSystem {
   readDir(dir: string): IDirEntry[] {
     const normalized = normalizeVirtualPath(dir);
     const listing = this.children.get(normalized);
-    if (!listing) throw enoent(`${normalized} is not a directory`);
+    if (!listing) throw ForgeFsError.enoent(`${normalized} is not a directory`);
     return [...listing].map(([name, isDirectory]) => ({ name, isDirectory }));
   }
 
@@ -106,7 +95,7 @@ export class MutableMemoryFileSystem {
 
   realPath(file: string): string {
     const normalized = normalizeVirtualPath(file);
-    if (!this.exists(normalized)) throw enoent(normalized);
+    if (!this.exists(normalized)) throw ForgeFsError.enoent(normalized);
     return normalized;
   }
 
@@ -142,16 +131,11 @@ export class MutableMemoryFileSystem {
   }
 
   /** Replace all files under a directory prefix cleanly (e.g., syncing a palette snapshot). */
-  syncPrefix(prefix: string, nextFiles: Readonly<Record<string, string>>): {
-    readonly added: readonly string[];
-    readonly updated: readonly string[];
-    readonly removed: readonly string[];
-  } {
+  syncPrefix(prefix: string, nextFiles: Readonly<Record<string, string>>): ISyncPrefixDiff {
     const base = normalizeVirtualPath(prefix);
     const wanted = new Map<string, string>();
     for (const [rel, text] of Object.entries(nextFiles)) {
-      const abs = normalizeVirtualPath(path.join(base, rel));
-      wanted.set(abs, text);
+      wanted.set(normalizeVirtualPath(path.join(base, rel)), text);
     }
     const added: string[] = [];
     const updated: string[] = [];
@@ -175,6 +159,16 @@ export class MutableMemoryFileSystem {
       }
     }
     return { added, updated, removed };
+  }
+
+  private commitWrite(normalized: string, bytes: Uint8Array, text?: string): number {
+    this.files.set(normalized, bytes);
+    if (text === undefined) this.textCache.delete(normalized);
+    else this.textCache.set(normalized, text);
+    const stamp = ++this.clock;
+    this.mtimes.set(normalized, stamp);
+    this.indexAncestors(normalized);
+    return stamp;
   }
 
   private indexAncestors(normalized: string): void {

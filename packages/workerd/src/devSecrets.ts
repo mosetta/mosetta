@@ -10,8 +10,10 @@
 // The file is read on every ask: an edit is seen at once, without a restart. The dev host re-exports
 // `DevSecrets` and hands `devSecretsThrough(ctx)` to the runner, as the platform does its own.
 import { WorkerEntrypoint } from 'cloudflare:workers';
+import { Errors } from '@mosetta/core';
 import type { TSecretsGrant } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
+import { WorkerdSecretError } from './errors';
 
 interface IFetcher {
   fetch(input: string | Request, init?: RequestInit): Promise<Response>;
@@ -30,7 +32,9 @@ export interface IDevSecretsProps {
 const NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 /** the value of the narrowest scope naming `name` for a module, out of the file's object; null — none */
-export function devSecretOf(file: unknown, namespace: string, module: string, name: string): string | null {
+export function devSecretOf(
+  ...[file, namespace, module, name]: [file: unknown, namespace: string, module: string, name: string]
+): string | null {
   if (!file || typeof file !== 'object') return null;
   for (const scope of [`/${namespace}/${module}`, `/${namespace}`, '/']) {
     const values = (file as Record<string, unknown>)[scope];
@@ -42,17 +46,36 @@ export function devSecretOf(file: unknown, namespace: string, module: string, na
 
 export class DevSecrets extends WorkerEntrypoint<IDevSecretsEnv, IDevSecretsProps> {
   async get(name: string): Promise<string | null> {
-    if (!NAME_RE.test(name)) throw new Error(`${name} is not a name a secret may have — UPPER_SNAKE_CASE`);
+    if (!NAME_RE.test(name)) {
+      throw new WorkerdSecretError({
+        appErrorType: 'INVALID_SECRET_NAME',
+        message: `${name} is not a name a secret may have — UPPER_SNAKE_CASE`,
+        status: 400,
+        exposure: 'public',
+      });
+    }
     const folder = this.env.DEV_SECRETS;
     if (!folder) return null;
     const res = await folder.fetch('http://secrets/secrets.json');
     if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`.mosetta/secrets.json cannot be read (${res.status})`);
+    if (!res.ok) {
+      throw new WorkerdSecretError({
+        appErrorType: 'SECRETS_UNREADABLE',
+        message: `.mosetta/secrets.json cannot be read (${res.status})`,
+        status: 503,
+      });
+    }
     let file: unknown;
     try {
       file = JSON.parse(await res.text());
-    } catch (e) {
-      throw new Error(`.mosetta/secrets.json is not JSON (${String((e as Error)?.message ?? e)})`);
+    } catch (caught) {
+      const cause = Errors.toError(caught);
+      throw new WorkerdSecretError({
+        appErrorType: 'SECRETS_INVALID_JSON',
+        message: `.mosetta/secrets.json is not JSON (${cause.message})`,
+        status: 500,
+        parentError: cause,
+      });
     }
     return devSecretOf(file, this.ctx.props.namespace, this.ctx.props.module, name);
   }

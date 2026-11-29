@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@mosetta/content": "workspace:*",
+    "@mosetta/core": "workspace:*",
     "@mosetta/server": "workspace:*",
     "@mosetta/server-action": "workspace:*",
     "@mosetta/settings": "workspace:*",

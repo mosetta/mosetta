@@ -19,6 +19,7 @@
     "./client": "./src/client.ts"
   },
   "dependencies": {
+    "@mosetta/core": "workspace:*",
     "@mosetta/tar": "workspace:*",
     "yaml": "^2.9.0"
   },

@@ -1,7 +1,12 @@
-import { gunzip, parseTar } from '@mosetta/tar';
-import { bytesToBase64, path } from './nodeApiBrowser';
+import { parseTar } from '@mosetta/tar';
+import { ForgeLockError } from './errors';
+import { path } from './nodeApiBrowser';
 import type { ILockPackageEntry } from './lockResolver';
 import type { MutableMemoryFileSystem } from './mutableMemoryFileSystem';
+import { packageCacheKey, toOwnedUint8Array, unpackTarballToFs, verifyIntegrity } from './tarballIntegrity';
+import type { IReadyTarball } from './tarballIntegrity';
+
+export { packageCacheKey, verifyIntegrity };
 
 /** Subset of the Web Cache API required by PackageStore (easily mocked in unit tests). */
 export interface ICacheLike {
@@ -26,6 +31,11 @@ export interface IPackageStoreOptions {
   readonly maxBytes?: number;
 }
 
+export interface IHydratePackagesOptions {
+  readonly concurrency?: number;
+  readonly frameworkBundleUrl?: string | null;
+}
+
 export interface IHydrationReport {
   readonly total: number;
   readonly fromCache: number;
@@ -34,46 +44,13 @@ export interface IHydrationReport {
   readonly unpackedFiles: number;
 }
 
-const INDEX_KEY = 'https://mosetta-forge.cache/__lru_index__.json';
-const CACHE_PREFIX = 'https://mosetta-forge.cache/pkg/';
-
 interface ILruEntry {
   readonly key: string;
   readonly size: number;
   readonly touchedAt: number;
 }
 
-const stripLeadingSegment = (name: string): string => {
-  const cleaned = name.replace(/^\.\//, '');
-  const idx = cleaned.indexOf('/');
-  return idx >= 0 ? cleaned.slice(idx + 1) : cleaned;
-};
-
-/**
- * Verifies a subresource integrity string (`sha512-...` or `sha256-...`) using Web Crypto.
- * Returns `true` when `expected` is null/empty (e.g. local untagged test tarballs), or throws on mismatch.
- */
-export async function verifyIntegrity(bytes: Uint8Array, expected: string | null | undefined, label: string): Promise<void> {
-  if (!expected) return;
-  const trimmed = expected.trim();
-  const dash = trimmed.indexOf('-');
-  if (dash <= 0) throw new Error(`package store: malformed integrity "${trimmed}" for ${label}`);
-  const algRaw = trimmed.slice(0, dash).toLowerCase();
-  const digestExpected = trimmed.slice(dash + 1);
-  const webAlg = algRaw === 'sha512' ? 'SHA-512' : algRaw === 'sha256' ? 'SHA-256' : null;
-  if (!webAlg) throw new Error(`package store: unsupported integrity algorithm "${algRaw}" for ${label}`);
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const raw = new Uint8Array(await globalThis.crypto.subtle.digest(webAlg, copy));
-  const actual = bytesToBase64(raw);
-  if (actual !== digestExpected) {
-    throw new Error(`package store: integrity mismatch for ${label} (expected ${algRaw}-${digestExpected.slice(0, 12)}…, got ${actual.slice(0, 12)}…)`);
-  }
-}
-
-export function packageCacheKey(name: string, version: string): string {
-  return `${CACHE_PREFIX}${encodeURIComponent(name)}@${encodeURIComponent(version)}.tgz`;
-}
+const INDEX_KEY = 'https://mosetta-forge.cache/__lru_index__.json';
 
 /**
  * Stores raw immutable npm `.tgz` tarballs in browser `Cache API` (never unpacked file-by-file),
@@ -109,16 +86,13 @@ export class PackageStore {
     const res = await this.fetchImpl(bundleUrl);
     if (!res.ok) return 0;
     const tarBytes = new Uint8Array(await res.arrayBuffer());
-    const entries = parseTar(tarBytes);
     let stored = 0;
-    for (const entry of entries) {
+    for (const entry of parseTar(tarBytes)) {
       if (!entry.name.endsWith('.tgz')) continue;
       const base = entry.name.slice(0, -4);
       const cut = base.lastIndexOf('@');
       if (cut <= 0) continue;
-      const name = base.slice(0, cut);
-      const version = base.slice(cut + 1);
-      await this.putTarball(name, version, entry.data);
+      await this.putTarball(base.slice(0, cut), base.slice(cut + 1), entry.data);
       stored++;
     }
     this.bundleLoadedUrl = bundleUrl;
@@ -141,9 +115,7 @@ export class PackageStore {
     const key = packageCacheKey(name, version);
     this.memoryFallback.set(key, bytes);
     if (!this.cache) return;
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    await this.cache.put(key, new Response(copy, {
+    await this.cache.put(key, new Response(toOwnedUint8Array(bytes), {
       headers: {
         'content-type': 'application/gzip',
         'cache-control': 'public, max-age=31536000, immutable',
@@ -157,23 +129,36 @@ export class PackageStore {
    * tarballs from the framework mega-bundle first and then individually via `tarballUrl`.
    */
   async hydratePackages(
+    ...[fs, rootDir, packages, opts]: [
+      fs: MutableMemoryFileSystem,
+      rootDir: string,
+      packages: readonly ILockPackageEntry[],
+      options?: IHydratePackagesOptions,
+    ]
+  ): Promise<IHydrationReport> {
+    const concurrency = opts?.concurrency ?? 8;
+    const frameworkBundleUrl = opts?.frameworkBundleUrl ?? this.options.frameworkBundleUrl;
+    const { ready, missing, fromCache } = await this.partitionCachedPackages(fs, rootDir, packages);
+    const { stillMissing, fromBundle } = await this.hydrateFromBundle(missing, ready, frameworkBundleUrl);
+    const fromNetwork = await this.fetchMissingTarballs(stillMissing, ready, concurrency);
+
+    let unpackedFiles = 0;
+    for (const item of ready) {
+      unpackedFiles += await unpackTarballToFs(fs, rootDir, item);
+    }
+    return { total: packages.length, fromCache, fromBundle, fromNetwork, unpackedFiles };
+  }
+
+  private async partitionCachedPackages(
     fs: MutableMemoryFileSystem,
     rootDir: string,
     packages: readonly ILockPackageEntry[],
-    { concurrency = 8, frameworkBundleUrl = this.options.frameworkBundleUrl }: { readonly concurrency?: number; readonly frameworkBundleUrl?: string | null } = {},
-  ): Promise<IHydrationReport> {
-    let fromCache = 0;
-    let fromBundle = 0;
-    let fromNetwork = 0;
-    let unpackedFiles = 0;
-
-    // Check which packages are missing before fetching the framework bundle
+  ): Promise<{ readonly ready: IReadyTarball[]; readonly missing: ILockPackageEntry[]; readonly fromCache: number }> {
+    const ready: IReadyTarball[] = [];
     const missing: ILockPackageEntry[] = [];
-    const ready: { entry: ILockPackageEntry; bytes: Uint8Array }[] = [];
-
+    let fromCache = 0;
     for (const entry of packages) {
-      const targetDir = path.join(rootDir, entry.dirRel);
-      if (fs.exists(path.join(targetDir, 'package.json'))) {
+      if (fs.exists(path.join(rootDir, entry.dirRel, 'package.json'))) {
         fromCache++;
         continue;
       }
@@ -185,80 +170,67 @@ export class PackageStore {
         missing.push(entry);
       }
     }
+    return { ready, missing, fromCache };
+  }
 
-    // If anything is missing and a framework bundle URL is configured, warm it once
-    const stillMissing: ILockPackageEntry[] = [];
-    if (missing.length && frameworkBundleUrl && this.bundleLoadedUrl !== frameworkBundleUrl) {
-      await this.warmFrameworkBundle(frameworkBundleUrl);
-      for (const entry of missing) {
-        const cached = await this.getTarball(entry.name, entry.version);
-        if (cached) {
-          await verifyIntegrity(cached, entry.integrity, `${entry.name}@${entry.version}`);
-          ready.push({ entry, bytes: cached });
-          fromBundle++;
-        } else {
-          stillMissing.push(entry);
-        }
-      }
-    } else {
-      stillMissing.push(...missing);
+  private async hydrateFromBundle(
+    missing: readonly ILockPackageEntry[],
+    ready: IReadyTarball[],
+    bundleUrl: string | null | undefined,
+  ): Promise<{ readonly stillMissing: ILockPackageEntry[]; readonly fromBundle: number }> {
+    if (!missing.length || !bundleUrl || this.bundleLoadedUrl === bundleUrl) {
+      return { stillMissing: [...missing], fromBundle: 0 };
     }
+    await this.warmFrameworkBundle(bundleUrl);
+    const stillMissing: ILockPackageEntry[] = [];
+    let fromBundle = 0;
+    for (const entry of missing) {
+      const cached = await this.getTarball(entry.name, entry.version);
+      if (cached) {
+        await verifyIntegrity(cached, entry.integrity, `${entry.name}@${entry.version}`);
+        ready.push({ entry, bytes: cached });
+        fromBundle++;
+      } else {
+        stillMissing.push(entry);
+      }
+    }
+    return { stillMissing, fromBundle };
+  }
 
-    // Fetch remaining packages individually with bounded concurrency
+  private async fetchMissingTarballs(
+    missing: readonly ILockPackageEntry[],
+    ready: IReadyTarball[],
+    concurrency: number,
+  ): Promise<number> {
     let cursor = 0;
+    let fetched = 0;
     const worker = async (): Promise<void> => {
-      while (cursor < stillMissing.length) {
-        const entry = stillMissing[cursor++];
-        const url = this.options.tarballUrl(entry.name, entry.version);
-        const res = await this.fetchImpl(url);
+      while (cursor < missing.length) {
+        const entry = missing[cursor++];
+        const res = await this.fetchImpl(this.options.tarballUrl(entry.name, entry.version));
         if (!res.ok) {
-          throw new Error(`package store: failed to fetch ${entry.name}@${entry.version} (HTTP ${res.status})`);
+          throw new ForgeLockError(`package store: failed to fetch ${entry.name}@${entry.version} (HTTP ${res.status})`, {
+            status: res.status,
+            retryable: res.status >= 500 || res.status === 429,
+            details: { name: entry.name, version: entry.version, httpStatus: res.status },
+          });
         }
         const bytes = new Uint8Array(await res.arrayBuffer());
         await verifyIntegrity(bytes, entry.integrity, `${entry.name}@${entry.version}`);
         await this.putTarball(entry.name, entry.version, bytes);
         ready.push({ entry, bytes });
-        fromNetwork++;
+        fetched++;
       }
     };
-    const workers = Math.min(concurrency, stillMissing.length);
-    if (workers > 0) {
-      await Promise.all(Array.from({ length: workers }, () => worker()));
-    }
-
-    // Unpack tarballs into MutableMemoryFileSystem at exact .pnpm paths (+ @types & csstype mirrors for TS)
-    for (const { entry, bytes } of ready) {
-      const targetDir = path.join(rootDir, entry.dirRel);
-      const mirrorTypes = entry.name.startsWith('@types/') || entry.name === 'csstype';
-      const typesMirrorDir = mirrorTypes ? path.join(rootDir, 'node_modules', entry.name) : null;
-      const tarBytes = await gunzip(bytes);
-      for (const file of parseTar(tarBytes)) {
-        if (!file.name || file.name.endsWith('/')) continue;
-        const rel = stripLeadingSegment(file.name);
-        if (!rel || rel.startsWith('..') || rel.includes('/../')) continue;
-        fs.set(path.join(targetDir, rel), file.data);
-        if (typesMirrorDir && (rel.endsWith('.d.ts') || rel === 'package.json')) {
-          fs.set(path.join(typesMirrorDir, rel), file.data);
-        }
-        unpackedFiles++;
-      }
-    }
-
-    return {
-      total: packages.length,
-      fromCache,
-      fromBundle,
-      fromNetwork,
-      unpackedFiles,
-    };
+    const workers = Math.min(concurrency, missing.length);
+    if (workers > 0) await Promise.all(Array.from({ length: workers }, () => worker()));
+    return fetched;
   }
 
   private async recordLru(key: string, size: number): Promise<void> {
     if (!this.cache) return;
-    const index = await this.readLruIndex();
-    const filtered = index.filter((item) => item.key !== key);
+    const filtered = (await this.readLruIndex()).filter((item) => item.key !== key);
     filtered.push({ key, size, touchedAt: Date.now() });
-
     let totalBytes = filtered.reduce((sum, item) => sum + item.size, 0);
     while (filtered.length > this.maxEntries || totalBytes > this.maxBytes) {
       const evicted = filtered.shift();
@@ -280,6 +252,7 @@ export class PackageStore {
       const parsed = await res.json() as unknown;
       return Array.isArray(parsed) ? parsed as ILruEntry[] : [];
     } catch {
+      // fallback: corrupt LRU index in Cache API resets cleanly to empty
       return [];
     }
   }

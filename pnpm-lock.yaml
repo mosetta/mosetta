@@ -446,6 +446,9 @@ importers:
 
   packages/browser-forge:
     dependencies:
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
       '@mosetta/tar':
         specifier: workspace:*
         version: link:../tar
@@ -628,6 +631,9 @@ importers:
       '@mosetta/content':
         specifier: workspace:*
         version: link:../content
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
       '@mosetta/scaffold':
         specifier: workspace:*
         version: link:../scaffold
@@ -1326,6 +1332,9 @@ importers:
       '@mosetta/content':
         specifier: workspace:*
         version: link:../content
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
       '@mosetta/host-platform':
         specifier: workspace:*
         version: link:../host-platform
@@ -1378,6 +1387,9 @@ importers:
       '@mosetta/content':
         specifier: workspace:*
         version: link:../content
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
       '@mosetta/server':
         specifier: workspace:*
         version: link:../server
