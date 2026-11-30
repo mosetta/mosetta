@@ -39,6 +39,17 @@ export type {
   IUpdateExternalTileHostPatch,
   TAddExternalTileHostResult,
 } from './externalTileHosts';
+export {
+  MemoryProjectDomainsStore,
+  ProjectDomainName,
+  SqlProjectDomainsStore,
+} from './projectDomains';
+export type {
+  IProjectDomainRecord,
+  IProjectDomainsStore,
+  TAddProjectDomainResult,
+  TProjectDomainStatus,
+} from './projectDomains';
 export type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 export { ScopeFields } from './scopes';
 export type { IProjectScope, IScopeFields, TScopeWriteResult, IProjectScopesRegistry } from './scopes';

@@ -25,8 +25,9 @@ import { VpsInternalLoopback } from './vpsInternalLoopback';
 import { VpsPlatformAuthorities } from './vpsPlatformAuthorities';
 import { VpsPlatformHost } from './vpsPlatformHost';
 import { resolveVpsProviders } from './vpsProviders';
+import { VPS_TLS_ASK_PATH, handleVpsTlsAsk } from './vpsTlsAsk';
 
-export { VPS_HEALTH_PATH };
+export { VPS_HEALTH_PATH, VPS_TLS_ASK_PATH };
 export type { IVpsEnv, IVpsNamespaceDatabasePool, IVpsRuntime, TVpsMainHandler };
 
 function normalizeExternalProto(request: Request, scheme: 'http' | 'https'): Request {
@@ -60,6 +61,7 @@ function createOptionalDevIdp(cfg: IVpsResolvedConfig, now?: () => number): IDev
 
 interface IHostDispatcherDeps {
   readonly cfg: IVpsResolvedConfig;
+  readonly db: VpsDatabaseRegistry;
   readonly loader: EdgeRuntimeWorkerLoader;
   readonly cluster: VpsClusterCoordinator;
   readonly devIdp: IDevIdp | null;
@@ -81,7 +83,7 @@ function isProjectsHost(host: string, projectsDomain: string): boolean {
 }
 
 function routeHostRequest(deps: IHostDispatcherDeps, request: Request, host: string): Promise<Response> {
-  const { cfg, devIdp, authRouter, apiGateway, platformHost } = deps;
+  const { cfg, db, devIdp, authRouter, apiGateway, platformHost } = deps;
   if (matchesHost(host, cfg.idpHost)) {
     return devIdp ? devIdp.fetch(request) : Promise.resolve(notFoundResponse());
   }
@@ -91,11 +93,11 @@ function routeHostRequest(deps: IHostDispatcherDeps, request: Request, host: str
     return platformHost.serveCabinet(request);
   }
   if (isProjectsHost(host, cfg.projectsDomain)) return platformHost.handlePlatformRequest(request);
-  return Promise.resolve(notFoundResponse());
+  return db.registryDb ? platformHost.handlePlatformRequest(request) : Promise.resolve(notFoundResponse());
 }
 
 function createHostDispatcher(deps: IHostDispatcherDeps): (rawRequest: Request) => Promise<Response> {
-  const { cfg, loader, cluster } = deps;
+  const { cfg, db, loader, cluster } = deps;
   return async (rawRequest: Request): Promise<Response> => {
     const request = normalizeExternalProto(rawRequest, cfg.scheme);
     const url = new URL(request.url);
@@ -122,6 +124,9 @@ function createHostDispatcher(deps: IHostDispatcherDeps): (rawRequest: Request) 
         );
       }
       return loader.handleCapabilityRequest(request);
+    }
+    if (url.pathname === VPS_TLS_ASK_PATH) {
+      return handleVpsTlsAsk(request, { config: cfg, registryDb: db.registryDb });
     }
     return routeHostRequest(deps, request, url.hostname.toLowerCase());
   };
@@ -164,11 +169,12 @@ function createIdentityConsumerEnv(
  * Routes:
  * - `GET /__mosetta_vps_health__`: liveness + mode probe
  * - `/__mosetta_vps_cap__`: loopback-only capability bridge for dynamic user isolates
+ * - `/__mosetta_vps_tls_ask__`: internal Caddy `on_demand_tls` domain approval endpoint
  * - `idp.<PLATFORM_DOMAIN>`: opt-in local Dev OIDC IdP (strictly gated by `DEV_IDP_ENABLED === '1'`)
  * - `auth.<PLATFORM_DOMAIN>`: `@mosetta/auth-service` (`AuthServiceHttp`)
  * - `api.<PLATFORM_DOMAIN>`: `@mosetta/host-platform` API gateway + `@mosetta/mcp`
  * - `platform.<PLATFORM_DOMAIN>` / `<PLATFORM_DOMAIN>`: cabinet & front-door host
- * - `*.<PROJECTS_DOMAIN>` / `<PROJECTS_DOMAIN>`: shared multi-tenant platform host
+ * - `*.<PROJECTS_DOMAIN>`, `<PROJECTS_DOMAIN>`, and verified custom domains: shared multi-tenant platform host
  */
 export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): TVpsMainHandler {
   const cfg = resolveVpsConfig(env);
@@ -254,7 +260,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
   });
   platformHostRef = platformHost;
 
-  const handler = createHostDispatcher({ cfg, loader, cluster, devIdp, authRouter, apiGateway, platformHost });
+  const handler = createHostDispatcher({ cfg, db, loader, cluster, devIdp, authRouter, apiGateway, platformHost });
   loopback.setDispatch(handler);
 
   return Object.assign(handler, {

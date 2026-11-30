@@ -169,12 +169,11 @@ export function publicRegistryFor(
     records = new Map();
     publicProjectRecords.set(cacheBinding, records);
   }
-  const bySubdomain = async (subdomain: string): Promise<IProjectRecord | null> => {
-    const cacheKey = `${scopeKey}\0${subdomain}`;
+  const cachedLookup = async (cacheKey: string, load: () => Promise<IProjectRecord | null>): Promise<IProjectRecord | null> => {
     const now = Date.now();
     const hit = records.get(cacheKey);
     if (hit && now - hit.at < PUBLIC_PROJECT_TTL_MS) return hit.value;
-    const loaded = await inner.bySubdomain(subdomain);
+    const loaded = await load();
     if (loaded && loaded.status === 'active' && loaded.ready === true) {
       if (records.size >= 256) records.delete(records.keys().next().value!);
       records.set(cacheKey, { at: now, value: loaded });
@@ -183,9 +182,12 @@ export function publicRegistryFor(
     }
     return loaded;
   };
+  const bySubdomain = (subdomain: string): Promise<IProjectRecord | null> => cachedLookup(`${scopeKey}\0${subdomain}`, () => inner.bySubdomain(subdomain));
+  const byCustomDomain = (domain: string): Promise<IProjectRecord | null> => cachedLookup(`${scopeKey}\0domain:${domain.trim().toLowerCase()}`, () => inner.byCustomDomain(domain));
   return new Proxy(inner, {
     get(target, prop, receiver) {
       if (prop === 'bySubdomain') return bySubdomain;
+      if (prop === 'byCustomDomain') return byCustomDomain;
       const value = Reflect.get(target, prop, receiver) as unknown;
       return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
     },
@@ -200,13 +202,14 @@ export function invalidatePublicProjectRecord(
   if (!cacheBinding) return;
   const records = publicProjectRecords.get(cacheBinding);
   if (!records) return;
+  const normalized = subdomain.trim().toLowerCase();
   if (scopeKey !== undefined) {
     records.delete(`${scopeKey}\0${subdomain}`);
+    records.delete(`${scopeKey}\0domain:${normalized}`);
     return;
   }
-  const suffix = `\0${subdomain}`;
   for (const key of [...records.keys()]) {
-    if (key.endsWith(suffix)) records.delete(key);
+    if (key.endsWith(`\0${subdomain}`) || key.endsWith(`\0domain:${normalized}`)) records.delete(key);
   }
 }
 

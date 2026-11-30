@@ -59,6 +59,15 @@ export type { IPalettesHere } from './platform/palettesSwitch';
 export { EXTERNAL_TILE_HOSTS_PATH, handleExternalTileHosts } from './platform/externalTileHostsHttp';
 export type { IExternalTileHostsHere } from './platform/externalTileHostsHttp';
 export {
+  DOMAINS_PATH,
+  DnsOwnershipVerifier,
+  handleProjectDomains,
+} from './platform/projectDomainsHttp';
+export type {
+  IProjectDomainsHere,
+  TDnsVerifyResult,
+} from './platform/projectDomainsHttp';
+export {
   SITE_EXPORT_PATH,
   SITE_IMPORT_MAX_BYTES,
   SITE_IMPORT_PATH,

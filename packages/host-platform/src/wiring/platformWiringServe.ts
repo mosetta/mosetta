@@ -42,7 +42,8 @@ export async function isPlatformSite(
   projectsDomain: string,
 ): Promise<boolean> {
   const sub = subdomainOf(hostname, projectsDomain);
-  return sub !== null && await config.registry.bySubdomain(sub).catch(() => null) !== null;
+  if (sub !== null) return await config.registry.bySubdomain(sub).catch(() => null) !== null;
+  return await config.registry.byCustomDomain(hostname).catch(() => null) !== null;
 }
 
 export interface IPlatformServeOptions {
@@ -128,8 +129,14 @@ async function resolvePlatformTarget(
     return Response.redirect(platform.cabinetOrigin ? `${platform.cabinetOrigin}/` : 'https://example.com/', 302);
   }
   const subdomain = subdomainOf(host, platform.projectsDomain);
-  if (!subdomain) return resolveMovedOrMissing(url, platform, options.scheme);
-  const project = await options.timing.measure('project', () => platform.registry.bySubdomain(subdomain));
+  let project: IProjectRecord | null;
+  if (subdomain) {
+    project = await options.timing.measure('project', () => platform.registry.bySubdomain(subdomain));
+  } else {
+    const custom = options.service ? null : await options.timing.measure('project', () => platform.registry.byCustomDomain(host));
+    if (!custom) return resolveMovedOrMissing(url, platform, options.scheme);
+    project = custom;
+  }
   if (!project || project.status !== 'active' || project.ready !== true) return plainText(404, `There is no site at ${host}.`);
   if (project.mode !== 'shared') {
     return options.service

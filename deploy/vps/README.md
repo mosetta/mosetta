@@ -20,7 +20,7 @@ Cloudflare bindings, zero Durable Objects.
 - DNS records pointing to your VPS IP:
   - `A` / `AAAA`: `<PLATFORM_DOMAIN>`, `platform.<PLATFORM_DOMAIN>`, `auth.<PLATFORM_DOMAIN>`,
     `api.<PLATFORM_DOMAIN>`, `code.<PLATFORM_DOMAIN>`, `cdn.<PLATFORM_DOMAIN>`, `s3.<PLATFORM_DOMAIN>`
-  - Wildcard `A` / `AAAA`: `*.<PROJECTS_DOMAIN>`
+  - Wildcard `A` / `AAAA`: `*.<PROJECTS_DOMAIN>` (plus `A` / `AAAA` or `CNAME` records for any custom site domains)
 - An OIDC provider (Pocket ID, Authentik, Keycloak, Google, WorkOS, etc.) with callback URL
   `https://auth.<PLATFORM_DOMAIN>/callback/oidc`.
 
@@ -84,13 +84,38 @@ To use AWS S3, Yandex Object Storage, Hetzner Object Storage, or Cloudflare R2 i
    `S3_REGION`, `CODE_PUBLIC_ORIGIN`, and `CDN_PUBLIC_ORIGIN` in `deploy/vps/.env`.
 5. Run `node deploy/vps/bootstrap.mjs --skip-garage`.
 
-## Wildcard TLS for `*.<PROJECTS_DOMAIN>`
+## Automatic TLS for `*.<PROJECTS_DOMAIN>` & Custom Domains
 
-Let's Encrypt requires either DNS-01 or on-demand TLS for wildcard/dynamic subdomains:
-- **Recommended:** build Caddy with your DNS provider module (e.g. `caddy-dns/cloudflare`,
-  `caddy-dns/hetzner`, `caddy-dns/route53`) and configure `tls { dns ... }` in `deploy/vps/Caddyfile`.
-- **Alternative:** enable Caddy's `on_demand_tls` with an `ask` endpoint verifying active project
-  subdomains before issuing per-host certificates.
+`deploy/vps/Caddyfile` enables Caddy's **`on_demand_tls`** out of the box using the standard
+`caddy:2-alpine` image — no custom Caddy build or DNS provider API token is required:
+
+1. Core platform hosts (`<PLATFORM_DOMAIN>`, `platform.*`, `auth.*`, `api.*`, `s3.*`, `code.*`,
+   `cdn.*`) obtain standard Let's Encrypt certificates automatically.
+2. Any `*.<PROJECTS_DOMAIN>` site subdomain or custom domain hits the catch-all `https://` block
+   with `tls { on_demand }`. Before issuing a certificate, Caddy calls
+   `http://edge-runtime:9000/__mosetta_vps_tls_ask__?domain=<host>` over the private Docker bridge.
+3. `edge-runtime` returns `200 OK` only for system hosts, active shared project subdomains, and
+   verified custom domains (`404` otherwise, preventing ACME rate-limit abuse). External requests
+   to `/__mosetta_vps_tls_ask__` are rejected with `403` at both Caddy and `edge-runtime`.
+4. To attach a custom domain to a site, point its `A` / `AAAA` (or `CNAME`) record at your VPS and
+   complete the DNS TXT verification in Mosetta Cabinet — HTTPS activates automatically on the
+   first request.
+
+### Optional: DNS-01 Wildcard Certificate for `*.<PROJECTS_DOMAIN>`
+
+Advanced operators hosting hundreds of project subdomains who prefer a single wildcard certificate
+for `*.<PROJECTS_DOMAIN>` (while keeping `https://` `on_demand` for custom domains) can build
+Caddy with their DNS provider module (e.g. `caddy-dns/cloudflare`, `caddy-dns/hetzner`,
+`caddy-dns/route53`) and add an explicit site block to `deploy/vps/Caddyfile`:
+
+```caddyfile
+*.{$PROJECTS_DOMAIN} {
+	tls {
+		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+	}
+	import mosetta_edge
+}
+```
 
 ## Horizontal Scaling (1 VPS → 2 VPS → 3+ VPS)
 

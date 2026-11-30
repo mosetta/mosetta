@@ -1,20 +1,29 @@
 # Mosetta self-hosted VPS reverse proxy (Caddy v2).
 #
 # Routes:
-#   - Platform & tenant apps -> edge-runtime:9000
+#   - Platform hosts, `*.{$PROJECTS_DOMAIN}`, and verified custom domains -> edge-runtime:9000
 #   - S3 API (presigned PUTs) -> garage:3900 (original Host preserved for SigV4)
 #   - Public tile palettes (code.*) & media CDN (cdn.*) -> garage:3902 (Garage s3_web)
 #   - Internal sqld namespace router (:8082, never published on host ports) -> sqld:8080
 #
-# Wildcard TLS note:
-#   Automatic Let's Encrypt certificates for `*.{$PROJECTS_DOMAIN}` require either a Caddy DNS-01
-#   plugin or on-demand TLS. See deploy/vps/README.md for DNS-01 / on-demand TLS setup.
+# TLS:
+#   - Core platform hosts obtain standard Let's Encrypt certificates automatically.
+#   - Dynamic `*.{$PROJECTS_DOMAIN}` subdomains and verified custom domains use Caddy `on_demand_tls`
+#     gated by `edge-runtime:9000/__mosetta_vps_tls_ask__` over the private Docker bridge.
+#   - Advanced operators who prefer a DNS-01 wildcard cert for `*.{$PROJECTS_DOMAIN}` can add a
+#     provider-specific site block; see deploy/vps/README.md.
 
-{$PLATFORM_DOMAIN},
-platform.{$PLATFORM_DOMAIN},
-auth.{$PLATFORM_DOMAIN},
-api.{$PLATFORM_DOMAIN},
-*.{$PROJECTS_DOMAIN} {
+{
+	on_demand_tls {
+		ask http://edge-runtime:9000/__mosetta_vps_tls_ask__
+	}
+}
+
+(mosetta_edge) {
+	# Block external access to the internal TLS approval endpoint (defense in depth alongside edge-runtime).
+	@internal_tls_ask path /__mosetta_vps_tls_ask__ /__mosetta_vps_tls_ask__/*
+	respond @internal_tls_ask 403
+
 	# Browser telemetry beacons bypass edge-runtime completely (zero worker load, first-party URL).
 	@telemetry path /__mosetta__/t
 	handle @telemetry {
@@ -34,6 +43,13 @@ api.{$PLATFORM_DOMAIN},
 		header_up X-Real-IP {remote_host}
 		header_up X-Forwarded-For {remote_host}
 	}
+}
+
+{$PLATFORM_DOMAIN},
+platform.{$PLATFORM_DOMAIN},
+auth.{$PLATFORM_DOMAIN},
+api.{$PLATFORM_DOMAIN} {
+	import mosetta_edge
 }
 
 s3.{$PLATFORM_DOMAIN} {
@@ -94,6 +110,15 @@ cdn.{$PLATFORM_DOMAIN} {
 	reverse_proxy garage:3902 {
 		header_up Host {$S3_BUCKET_CDN:mosetta-cdn}.web.garage.internal
 	}
+}
+
+# Catch-all HTTPS server for `*.{$PROJECTS_DOMAIN}` and verified custom domains.
+# Specific platform/S3/CDN site blocks above always take precedence over this fallback.
+https:// {
+	tls {
+		on_demand
+	}
+	import mosetta_edge
 }
 
 # Internal-only sqld namespace router (Docker bridge network only; never publish :8082 on host).

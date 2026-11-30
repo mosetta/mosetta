@@ -3,6 +3,7 @@
 // owner, within the owner's limit) is atomic INSIDE the adapter. So an adapter can be written over
 // D1, Postgres, or anything else that can keep those promises — the contract tests say which.
 import type { IExternalTileHostsStore } from './externalTileHosts';
+import type { IProjectDomainsStore } from './projectDomains';
 import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IProjectRole, IUserRecord, IUserRef, TProjectMode, TProjectStatus, IProjectStorage } from './model';
 import type { IProjectScopesRegistry } from './scopes';
 import type { IProjectRolesRegistry } from './roleRegistry';
@@ -43,6 +44,8 @@ export type TEnsurePaletteResult
 export interface IProjectRegistry extends IProjectScopesRegistry, IProjectRolesRegistry {
   /** the project at `<subdomain>.<platform domain>`, or null */
   bySubdomain(subdomain: string): Promise<IProjectRecord | null>;
+  /** the project bound to a verified custom domain (e.g. `shop.example.com`), or null */
+  byCustomDomain(domain: string): Promise<IProjectRecord | null>;
   byId(id: string): Promise<IProjectRecord | null>;
   /** the project whose namespace — the brand of its prefabs and its own tile palette — this is, or null */
   byNamespace(namespace: string): Promise<IProjectRecord | null>;
@@ -89,6 +92,8 @@ export interface IProjectRegistry extends IProjectScopesRegistry, IProjectRolesR
   detachServed(projectId: string, brand: string): Promise<void>;
   /** External public HTTPS tile hosts attached to a project. */
   readonly externalTileHosts: IExternalTileHostsStore;
+  /** Custom domains attached to a project. */
+  readonly domains: IProjectDomainsStore;
 
   /** the projects a person holds a role on, with the roles they hold there, newest first */
   listFor(user: IUserRef): Promise<IMembership[]>;

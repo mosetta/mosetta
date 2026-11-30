@@ -8,6 +8,7 @@
 // `membersTtlMs`: a role taken back elsewhere is lost that much later. A mutation through this wrapper drops what
 // it cached; a mutation elsewhere (another isolate) shows after the TTL at the latest.
 import type { IExternalTileHostsStore } from './externalTileHosts';
+import type { IProjectDomainsStore } from './projectDomains';
 import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IProjectRole, IUserRecord, IUserRef, TProjectStatus } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 import { ScopeFields } from './scopes';
@@ -26,6 +27,8 @@ export interface ICacheOptions {
 export class CachedRegistry implements IProjectRegistry {
   private readonly cache = new Map<string, { at: number; value: IProjectRecord | null }>();
 
+  private readonly domainCache = new Map<string, { at: number; value: IProjectRecord | null }>();
+
   private readonly memberLists = new Map<string, { at: number; value: Promise<IMember[]> }>();
 
   private readonly roleLists = new Map<string, { at: number; value: Promise<IProjectRole[]> }>();
@@ -42,28 +45,54 @@ export class CachedRegistry implements IProjectRegistry {
 
   readonly externalTileHosts: IExternalTileHostsStore;
 
+  readonly domains: IProjectDomainsStore;
+
   constructor(private readonly inner: IProjectRegistry, { ttlMs = 30_000, missTtlMs = 2_000, membersTtlMs = 10_000, now = Date.now }: ICacheOptions = {}) {
     this.ttlMs = ttlMs;
     this.membersTtlMs = membersTtlMs;
     this.missTtlMs = missTtlMs;
     this.now = now;
+    const clearProjects = (): void => {
+      this.cache.clear();
+      this.domainCache.clear();
+    };
     this.externalTileHosts = {
       list: (projectId) => this.inner.externalTileHosts.list(projectId),
       add: async (projectId, input) => {
         const res = await this.inner.externalTileHosts.add(projectId, input);
-        if (res.ok) this.cache.clear();
+        if (res.ok) clearProjects();
         return res;
       },
       update: async (projectId, id, patch) => {
         const res = await this.inner.externalTileHosts.update(projectId, id, patch);
-        if (res) this.cache.clear();
+        if (res) clearProjects();
         return res;
       },
       remove: async (projectId, id) => {
         const res = await this.inner.externalTileHosts.remove(projectId, id);
-        if (res) this.cache.clear();
+        if (res) clearProjects();
         return res;
       },
+    };
+    this.domains = {
+      list: (projectId) => this.inner.domains.list(projectId),
+      byId: (projectId, id) => this.inner.domains.byId(projectId, id),
+      add: async (projectId, rawDomain) => {
+        const res = await this.inner.domains.add(projectId, rawDomain);
+        if (res.ok) clearProjects();
+        return res;
+      },
+      markVerified: async (projectId, id) => {
+        const res = await this.inner.domains.markVerified(projectId, id);
+        if (res) clearProjects();
+        return res;
+      },
+      remove: async (projectId, id) => {
+        const res = await this.inner.domains.remove(projectId, id);
+        if (res) clearProjects();
+        return res;
+      },
+      findVerifiedProjectId: (domain) => this.inner.domains.findVerifiedProjectId(domain),
     };
   }
 
@@ -72,6 +101,15 @@ export class CachedRegistry implements IProjectRegistry {
     if (hit && this.now() - hit.at < (hit.value ? this.ttlMs : this.missTtlMs)) return hit.value;
     const value = await this.inner.bySubdomain(subdomain);
     this.cache.set(subdomain, { at: this.now(), value });
+    return value;
+  }
+
+  async byCustomDomain(domain: string): Promise<IProjectRecord | null> {
+    const key = domain.trim().toLowerCase();
+    const hit = this.domainCache.get(key);
+    if (hit && this.now() - hit.at < (hit.value ? this.ttlMs : this.missTtlMs)) return hit.value;
+    const value = await this.inner.byCustomDomain(key);
+    this.domainCache.set(key, { at: this.now(), value });
     return value;
   }
 
@@ -98,6 +136,7 @@ export class CachedRegistry implements IProjectRegistry {
   async remove(id: string): Promise<boolean> {
     const result = await this.inner.remove(id);
     this.cache.clear();
+    this.domainCache.clear();
     this.memberLists.clear();
     this.roleLists.clear();
     this.scopeLists.clear();

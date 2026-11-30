@@ -30,6 +30,7 @@ import type { ISqlDatabase, ISqlStatement } from './sql/database';
 import { PALETTE_ORDER, PROJECT_COLUMNS, PROJECT_WITH_PALETTES, SqlRegistryMappers } from './sql/mappers';
 import type { IProjectRow, IProjectWithPaletteRow } from './sql/mappers';
 import { SqlExternalTileHostsStore } from './externalTileHosts';
+import { SqlProjectDomainsStore } from './projectDomains';
 import { SqlPaletteStore } from './sql/sqlPaletteStore';
 import { SqlUserAndScopeStore } from './sql/sqlUserAndScopeStore';
 
@@ -46,10 +47,13 @@ export class SqlRegistry implements IProjectRegistry {
 
   readonly externalTileHosts: SqlExternalTileHostsStore;
 
+  readonly domains: SqlProjectDomainsStore;
+
   constructor(private readonly db: ISqlDatabase, { now = () => new Date().toISOString(), newId = () => crypto.randomUUID() }: IRegistryClock = {}) {
     this.now = now;
     this.newId = newId;
     this.externalTileHosts = new SqlExternalTileHostsStore(this.db, this.now, this.newId);
+    this.domains = new SqlProjectDomainsStore(this.db, this.now, this.newId);
     this.paletteStore = new SqlPaletteStore({
       db: this.db,
       now: this.now,
@@ -70,6 +74,11 @@ export class SqlRegistry implements IProjectRegistry {
     const { results } = await this.db.prepare(`${PROJECT_WITH_PALETTES} WHERE p.subdomain = ? ${PALETTE_ORDER}`)
       .bind(subdomain).all<IProjectWithPaletteRow>();
     return SqlRegistryMappers.projectWithPalettes(results);
+  }
+
+  async byCustomDomain(domain: string): Promise<IProjectRecord | null> {
+    const projectId = await this.domains.findVerifiedProjectId(domain);
+    return projectId ? this.byId(projectId) : null;
   }
 
   async byId(id: string): Promise<IProjectRecord | null> {
@@ -144,6 +153,7 @@ export class SqlRegistry implements IProjectRegistry {
       // Its own palettes go with it, detached from every site first.
       this.db.prepare('DELETE FROM palette_attachments WHERE project_id = ? OR brand IN (SELECT brand FROM tile_palettes WHERE project_id = ?)').bind(id, id),
       this.db.prepare('DELETE FROM project_external_tile_hosts WHERE project_id = ?').bind(id),
+      this.db.prepare('DELETE FROM project_domains WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM tile_palettes WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM grants WHERE project_id = ?').bind(id),
       this.db.prepare('DELETE FROM project_roles WHERE project_id = ?').bind(id),

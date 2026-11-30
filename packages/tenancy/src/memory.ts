@@ -8,6 +8,7 @@ import type {
   IProjectRole, IRoleGrant, IUserRecord, IUserRef, TProjectStatus,
 } from './model';
 import { MemoryExternalTileHostsStore } from './externalTileHosts';
+import { MemoryProjectDomainsStore } from './projectDomains';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 import { ProjectRoleChanges } from './roleChanges';
 import type { IProjectRoleState, IRoleActor, TRoleChange } from './roleChanges';
@@ -57,6 +58,8 @@ export class MemoryRegistry implements IProjectRegistry {
 
   readonly externalTileHosts: MemoryExternalTileHostsStore;
 
+  readonly domains: MemoryProjectDomainsStore;
+
   constructor({ now = () => new Date().toISOString(), newId = () => crypto.randomUUID(), people = [] }: IMemoryRegistryOptions = {}) {
     this.now = now;
     this.newId = newId;
@@ -64,6 +67,7 @@ export class MemoryRegistry implements IProjectRegistry {
     this.paletteStore = new MemoryPaletteStore({ now: this.now, newId: this.newId, projects: this.projects });
     this.scopeStore = new MemoryScopeStore({ now: this.now, newId: this.newId, roleRevisions: this.roleRevisions });
     this.externalTileHosts = new MemoryExternalTileHostsStore((id) => this.projects.has(id), this.now, this.newId);
+    this.domains = new MemoryProjectDomainsStore((id) => this.projects.has(id), this.now, this.newId);
   }
 
   private hydrate(project: IProjectRecord | undefined): IProjectRecord | null {
@@ -73,17 +77,16 @@ export class MemoryRegistry implements IProjectRegistry {
     return externalTileHosts.length > 0 ? { ...withPalettes, externalTileHosts } : withPalettes;
   }
 
-  bySubdomain(subdomain: string): Promise<IProjectRecord | null> {
-    return Promise.resolve(this.hydrate([...this.projects.values()].find((p) => p.subdomain === subdomain)));
-  }
+  bySubdomain = (subdomain: string): Promise<IProjectRecord | null> => Promise.resolve(this.hydrate([...this.projects.values()].find((p) => p.subdomain === subdomain)));
 
-  byId(id: string): Promise<IProjectRecord | null> {
-    return Promise.resolve(this.hydrate(this.projects.get(id)));
-  }
+  byCustomDomain = async (domain: string): Promise<IProjectRecord | null> => {
+    const projectId = await this.domains.findVerifiedProjectId(domain);
+    return projectId ? this.byId(projectId) : null;
+  };
 
-  byNamespace(namespace: string): Promise<IProjectRecord | null> {
-    return Promise.resolve(this.hydrate([...this.projects.values()].find((p) => p.namespace === namespace)));
-  }
+  byId = (id: string): Promise<IProjectRecord | null> => Promise.resolve(this.hydrate(this.projects.get(id)));
+
+  byNamespace = (namespace: string): Promise<IProjectRecord | null> => Promise.resolve(this.hydrate([...this.projects.values()].find((p) => p.namespace === namespace)));
 
   /** Count universal ownership through includes too; invalid definitions never reduce a quota. */
   private ownsProject(projectId: string, userId: string): boolean {
@@ -150,6 +153,7 @@ export class MemoryRegistry implements IProjectRegistry {
     this.scopeStore.removeProject(id);
     this.paletteStore.removeProject(id);
     this.externalTileHosts.clearProject(id);
+    this.domains.clearProject(id);
     return Promise.resolve(true);
   }
 
@@ -279,19 +283,11 @@ export class MemoryRegistry implements IProjectRegistry {
     return new ProjectRoleRegistry(store, operations).change(projectId, revision, actor, change);
   }
 
-  signIn(identity: IIdentity): Promise<IUserRecord> {
-    return Promise.resolve(this.userStore.signIn(identity));
-  }
+  signIn = (identity: IIdentity): Promise<IUserRecord> => Promise.resolve(this.userStore.signIn(identity));
 
-  personAt(issuer: string, login: string): Promise<IUserRecord> {
-    return Promise.resolve(this.userStore.personAt(issuer, login));
-  }
+  personAt = (issuer: string, login: string): Promise<IUserRecord> => Promise.resolve(this.userStore.personAt(issuer, login));
 
-  user(user: IUserRef): Promise<IUserRecord | null> {
-    return Promise.resolve(this.userStore.user(user));
-  }
+  user = (user: IUserRef): Promise<IUserRecord | null> => Promise.resolve(this.userStore.user(user));
 
-  setProjectLimit(user: IUserRef, limit: number): Promise<IUserRecord | null> {
-    return Promise.resolve(this.userStore.setProjectLimit(user, limit));
-  }
+  setProjectLimit = (user: IUserRef, limit: number): Promise<IUserRecord | null> => Promise.resolve(this.userStore.setProjectLimit(user, limit));
 }

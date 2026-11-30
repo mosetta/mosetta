@@ -12,6 +12,7 @@ import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/core';
 import { CabinetHelpers, DomainSettings, ICONS, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount, IDistribution, IProject } from '../projects/cabinet';
+import { CustomDomainsSettings } from './domains';
 import { PortabilitySettings } from './portability';
 import { SecretsSettings } from './secrets';
 import { siteIconToken } from './siteCommon';
@@ -41,7 +42,12 @@ function tabsOf(site: IProject, distributions: readonly IDistribution[]): ITab[]
     {
       id: 'domain',
       title: 'Your domain',
-      render: () => <DomainSettings site={site} />,
+      render: () => (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <CustomDomainsSettings site={site} />
+          <DomainSettings site={site} />
+        </div>
+      ),
     },
   ];
 }

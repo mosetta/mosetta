@@ -20,6 +20,8 @@ import { mayHere } from '../host/people';
 import { ProjectPermissionsUnavailable } from '../permissions/projectPermissions';
 import { personOf } from '../tokens/tokens';
 import type { IFrontDoor, ISiteFront } from './frontDoor';
+import { DOMAINS_PATH, handleProjectDomains } from './projectDomainsHttp';
+import type { IProjectDomainsHere } from './projectDomainsHttp';
 import { EXTERNAL_TILE_HOSTS_PATH, handleExternalTileHosts } from './externalTileHostsHttp';
 import type { IExternalTileHostsHere } from './externalTileHostsHttp';
 import {
@@ -112,6 +114,8 @@ export interface IProjectConfig extends IHostConfig {
   readonly externalTileHosts?: IExternalTileHostsHere | null;
   /** portable single-site .tar.gz export/import port; absent — returns 501 */
   readonly sitePortability?: ISitePortabilityHere | null;
+  /** custom domains attached to this project; absent — returns 501 */
+  readonly domains?: IProjectDomainsHere | null;
   /** the project's people and roles, managed from its site; absent — no list of them here */
   readonly members?: IMembersHere | null;
   readonly scopes?: IScopesHere | null;
@@ -140,6 +144,7 @@ const EXACT_PLATFORM_ROUTES: Readonly<Record<string, TPlatformRouteHandler>> = {
   [EXTERNAL_TILE_HOSTS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleExternalTileHosts(request, config.externalTileHosts, mayHere(config, session.sub, 'palettes.manage'))),
   [SITE_EXPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteExport(request, config.sitePortability, mayHere(config, session.sub, 'secrets.manage'))),
   [SITE_IMPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteImport(request, config.sitePortability, mayHere(config, session.sub, 'secrets.manage'))),
+  [DOMAINS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleProjectDomains(request, config.domains, mayHere(config, session.sub, 'secrets.manage'))),
   [MEMBERS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleMembers(request, config.members, { userId: session.sub, ceiling: config.people.get(session.sub) ?? [] })),
   [SCOPES_PATH]: (request, config) => editorsOnly(request, config, (session) => handleScopes(request, config.scopes, { userId: session.sub, ceiling: config.people.get(session.sub) ?? [] })),
 };

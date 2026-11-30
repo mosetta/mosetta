@@ -70,6 +70,22 @@ function palettesOf(
   };
 }
 
+function domainsOf(
+  platform: IPortablePlatformConfig,
+  project: IProjectRecord,
+): NonNullable<IProjectConfig['domains']> {
+  return {
+    list: () => platform.registry.domains.list(project.id),
+    byId: (id) => platform.registry.domains.byId(project.id, id),
+    add: (rawDomain) => platform.registry.domains.add(project.id, rawDomain),
+    markVerified: (id) => platform.registry.domains.markVerified(project.id, id),
+    remove: (id) => platform.registry.domains.remove(project.id, id),
+    cnameTarget: platform.platformDomain ? `sites.${platform.platformDomain}` : platform.projectsDomain,
+    disallowedSuffixes: [platform.projectsDomain, ...(platform.platformDomain ? [platform.platformDomain] : [])],
+    invalidate: (domain) => platform.invalidatePublicProject?.(domain),
+  };
+}
+
 /** Derives a project's runtime config from the shared platform config and project record. */
 export function projectConfigFor(
   ...args: [
@@ -116,6 +132,7 @@ export function projectConfigFor(
       remove: (id) => platform.registry.externalTileHosts.remove(project.id, id),
     },
     sitePortability: platform.sitePortabilityFor?.(project) ?? null,
+    domains: domainsOf(platform, project),
     members: membersOf(platform, project),
     scopes: {
       state: () => platform.registry.roleState(project.id),
