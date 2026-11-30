@@ -38,7 +38,7 @@ jobs:
       - run: pnpm test:unit --reporter=default --reporter=json --outputFile=reports/unit.json
       - name: Unit report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unit-report
           path: reports/unit.json
@@ -60,7 +60,7 @@ jobs:
         run: pnpm test:integration --no-file-parallelism --shard=${{ matrix.shard }}/4 --reporter=default --reporter=json --outputFile=reports/integration-${{ matrix.shard }}.json
       - name: Shard report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: integration-report-${{ matrix.shard }}
           path: reports/integration-${{ matrix.shard }}.json
@@ -78,7 +78,7 @@ jobs:
       - run: pnpm test:integration:exclusive --reporter=default --reporter=json --outputFile=reports/exclusive.json
       - name: Exclusive report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: exclusive-report
           path: reports/exclusive.json
