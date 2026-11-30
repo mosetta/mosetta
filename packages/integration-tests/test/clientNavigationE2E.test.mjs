@@ -110,7 +110,7 @@ describe('client navigation e2e', () => {
   it('a module loaded later is handed over with its stylesheets applied — never rendered raw', async () => {
     // the kit's button stands on neither page: its css (the kit's button and base sheets) is not in
     // the document — the case of the editor's tree and canvas, mounted after the page booted
-    const BUTTON = '_ns_mosetta-ui_t_component_n_button_v_0_0_8';
+    const BUTTON = '_ns_mosetta-ui_t_component_n_button_v_0_0_9';
     const sheets = () => [...win.document.querySelectorAll('link[rel="stylesheet"]')];
     const before = new Set(sheets());
     const loaded = await win.__mosettaModules__.loadModule(BUTTON);
@@ -125,7 +125,7 @@ describe('client navigation e2e', () => {
   it('a module is not seen before its stylesheets are in place — not even by a render that comes early', async () => {
     // the trap the editor's canvas fell into: its code was in, its sheet on the way, and a render
     // retried by a neighbour's sheet arriving found it through getModule and drew it raw
-    const TABLE = '_ns_mosetta-ui_t_component_n_table_v_0_0_8';
+    const TABLE = '_ns_mosetta-ui_t_component_n_table_v_0_0_9';
     const holder = win.__mosettaModules__;
     const sheets = () => [...win.document.querySelectorAll('link[rel="stylesheet"]')];
     const before = new Set(sheets());

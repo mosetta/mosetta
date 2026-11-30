@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/react",
-  "version": "0.0.43",
+  "version": "0.0.44",
   "description": "React binding of the mosetta protocol: the side definers, the hooks a block reads its settings, children, route, styles and theme with, the blueprint renderer and the page root, the server-action hook and the browser start. One entry; `/start`, `/ssr` and `/server-action` stay apart to keep a block's closure small.",
   "license": "MIT",
   "repository": {

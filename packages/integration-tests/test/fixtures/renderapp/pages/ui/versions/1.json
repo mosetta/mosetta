@@ -22,36 +22,36 @@
       "children": [
         {
           "id": "title",
-          "reference": "_ns_mosetta-ui_t_component_n_heading_v_0_0_8",
+          "reference": "_ns_mosetta-ui_t_component_n_heading_v_0_0_9",
           "settings": { "text": "UI Kit demo", "level": 1 },
           "children": []
         },
         {
           "id": "subtitle",
-          "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_8",
+          "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_9",
           "settings": { "text": "built from mosetta-ui", "tone": "muted", "size": "sm" },
           "children": []
         },
         {
           "id": "buy",
-          "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_8",
+          "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_9",
           "settings": { "text": "Buy now", "href": "/buy", "variant": "destructive", "size": "lg" },
           "children": []
         },
         {
           "id": "promo",
-          "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_8",
+          "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_9",
           "settings": { "title": "Deal of the week", "description": "today only" },
           "children": [
             {
               "id": "promo-text",
-              "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_8",
+              "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_9",
               "settings": { "text": "inside the card", "tone": "default", "size": "default" },
               "children": []
             },
             {
               "id": "promo-cta",
-              "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_8",
+              "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_9",
               "slot": "footer",
               "settings": { "text": "Add to cart", "href": "/cart", "variant": "default", "size": "sm" },
               "children": []
@@ -60,7 +60,7 @@
         },
         {
           "id": "pic",
-          "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_8",
+          "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_9",
           "settings": { "src": "", "alt": "", "rounded": true },
           "children": []
         }

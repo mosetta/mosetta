@@ -37,7 +37,7 @@ import { ClientPreviewFrameHost } from './clientPreviewHost';
 import { EmbeddedDocuments, InMemoryEditorBackend } from './inMemoryBackend';
 import { LocalTilesHolder } from './localTilesHolder';
 
-const DEFAULT_EDITOR_VERSION = '0.0.95';
+const DEFAULT_EDITOR_VERSION = '0.0.96';
 const EDITOR_VERSION_PATTERNS = [
   /_ns_mosetta-editor_t_[a-zA-Z]+_n_[a-zA-Z0-9_-]+_v_(\d+_\d+_\d+)/,
   /_ns_package_t_package_n_a_mosetta_editor_[^"'\s/]*_v_(\d+_\d+_\d+)/,
