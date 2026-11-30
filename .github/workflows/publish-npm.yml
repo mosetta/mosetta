@@ -47,7 +47,7 @@ jobs:
         run: pnpm run docs
 
       - name: Create Release PR or Publish to npm
-        uses: changesets/action@v1
+        uses: changesets/action@v2
         with:
           version: pnpm run release:version
           publish: pnpm run release:publish -- --access public --provenance --no-git-checks
