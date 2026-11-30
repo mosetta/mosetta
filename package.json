@@ -43,7 +43,6 @@
     "oxlint": "^1.94.0",
     "oxlint-tsgolint": "^7.0.2007",
     "typescript": "^5",
-    "vitest": "^3.2.0",
-    "wrangler": "4.136.1"
+    "vitest": "^3.2.0"
   }
 }

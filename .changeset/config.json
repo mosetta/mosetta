@@ -6,7 +6,6 @@
     [
       "@mosetta/build",
       "@mosetta/cli",
-      "@mosetta/cloudflare",
       "@mosetta/content",
       "@mosetta/core",
       "@mosetta/di",
@@ -30,7 +29,6 @@
   "updateInternalDependencies": "patch",
   "ignore": [
     "@mosetta/api",
-    "@mosetta/assistant",
     "@mosetta/docs-site",
     "@mosetta/builder",
     "@mosetta/blog-kit",
@@ -38,8 +36,6 @@
     "@mosetta/i18n-kit",
     "@mosetta/ui-kit-react",
     "@mosetta/cabinet",
-    "@mosetta/lab",
-    "@mosetta/landing",
     "@mosetta/platform",
     "@mosetta/playground",
     "@mosetta/integration-tests",
