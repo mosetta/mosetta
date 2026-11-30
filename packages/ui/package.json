@@ -33,7 +33,7 @@
     "react": "*"
   },
   "devDependencies": {
-    "@tailwindcss/cli": "^4.3.3",
+    "@tailwindcss/cli": "^4.3.5",
     "@types/react": "*",
     "tailwindcss": "^4",
     "typescript": "*"
