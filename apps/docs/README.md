@@ -24,8 +24,8 @@ framework's code.
 ## Building and publishing
 
 ```bash
-node ../../packages/cli/bin/mosetta.mjs build --root . --released https://code.mosetta.dev/platform/modules.json
-node ../../packages/cli/bin/mosetta.mjs push --root . --target stage
+node ../../packages/cli/bin/mosetta.mjs build --root . --released https://code.mosetta.org/platform/modules.json
+node ../../packages/cli/bin/mosetta.mjs push --root .
 ```
 
 Pages are laid out by `tools/docs/compose.mjs` from `apps/docs/guides/` and the repository's

@@ -136,14 +136,19 @@ const data = useServerAction({ token: greetToken, input: { q: 'world' } });
 Actions run in action lines (workerd Worker Loader) — untrusted by construction, with privileges
 handed in explicitly rather than assumed.
 
-## Tile palettes
+## Tile palettes & decentralized hosts
 
 `mosetta build` produces a deployable tile palette:
 
-- `dist/public/` — everything the browser may see: tile side artifacts with their tile descriptors,
-  shared package tiles, stylesheets, per-route HTML. Deploy it to a CDN or any static host.
+- `dist/public/` — everything the browser may see: tile side artifacts, `modules.json` descriptor,
+  shared package tiles, stylesheets, per-route HTML, and an auto-generated interactive `index.html`
+  showcase page for every exported tile. Deploy it to any CDN, S3 bucket, or GitHub Pages.
 - `dist/private/` — server-only artifacts (server sides, root renderers). Deploy it to private
   storage; it never reaches the browser.
+- `mosetta build --spa` — emits a standalone client-only SPA bundle (`index.html` + `spa-config.json`)
+  that mounts directly on static hosting and loads tiles from any external palette URL.
+- `<MosaicProvider />` & `<Mosaic />` (`@mosetta/react/mosaic`) — embed a blueprint and external tile
+  palettes inside any existing React, Vite, or Next.js application.
 
 Artifacts are named `System.register` units. A formula resolver maps a tile's full id to its URL, so
 no import map has to be shipped or regenerated, and tiles from different tile hosts resolve
@@ -154,7 +159,21 @@ content write channel and live reload on one port, while node only builds and wa
 makes the dev server tunnelable — a production site can take tiles straight from a developer's
 machine.
 
-## Quick start
+## 2-Minute Quickstart
+
+Create a standalone project anywhere with Node 22+:
+
+```sh
+npm create mosetta@latest my-site
+cd my-site
+npm install
+npx mosetta dev                  # visual editor + live SSR dev server
+```
+
+Or explore the full two-palette storefront showcase in [`examples/merch-shop/`](examples/merch-shop/README.md)
+(separate UI Kit palette + storefront palette with SQLite Server Actions, auto showcase, and `--spa` mode).
+
+### Developing inside this monorepo
 
 Requirements: Node 22+ and pnpm 9 (pinned through `packageManager`).
 
@@ -163,16 +182,22 @@ pnpm install
 pnpm dev:playground              # fast single-app dev server with editor on http://127.0.0.1:3000 (no Docker)
 ```
 
-## Local Development & Deployment Targets
+## Self-Hosting & Deployment Targets
 
 Mosetta separates portable application code from infrastructure adapters under `deploy/`:
 
 | Mode | Command / Directory | When to use |
 |---|---|---|
 | **Single-app dev** | `pnpm dev:playground` | Fast tile and page iteration directly on `workerd` — zero Docker required. |
+| **Static SPA / CDN** | `mosetta build --spa` | Client-only site loading tiles from any static CDN or S3 URL — zero platform backend needed. |
 | **Full local platform** | `pnpm dev:platform` (`deploy/local/`) | Full multi-tenant stack (`supabase/edge-runtime` + `sqld` + `Garage v2` + `Caddy` + built-in `dev-idp`) at `https://*.mosetta.localhost`. Stop with `pnpm dev:platform:down`, reset with `pnpm dev:platform:reset`. |
-| **Self-hosted VPS** | [`deploy/vps/`](deploy/vps/README.md) | Production Docker Compose stack on any Linux VPS (with bundled `sqld` & `Garage v2`, or external S3 & OIDC). |
-| **Cloudflare Workers** | [`deploy/cloudflare/`](deploy/cloudflare/README.md) | Cloudflare Workers, D1, R2, and Durable Objects deployment manifests (`*.wrangler.jsonc`). |
+| **Self-hosted VPS** | [`deploy/vps/`](deploy/vps/README.md) | One-command Linux VPS installer (`install.sh`) using prebuilt GHCR multi-arch images, automatic HTTPS & custom site domains (`on_demand_tls`), optional Pocket ID passkey OIDC (`--profile idp`), and encrypted offsite S3 backups (`--profile backup`). |
+
+Deploy a production VPS in one command (Docker only, no git checkout or Node required):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mosetta/mosetta/main/deploy/vps/install.sh | sh
+```
 
 A site is a folder with `mosetta.json` (its tile brand + the tile palettes it uses), `tiles/` and
 `pages/`:
@@ -189,12 +214,16 @@ A site is a folder with `mosetta.json` (its tile brand + the tile palettes it us
 ### CLI
 
 ```
-mosetta dev   [--root <dir>] [--port <n>] [--write] [--no-typecheck]
-mosetta build [--root <dir>] [--out <dir>] [--no-typecheck]
+mosetta init   [dir] [--template starter|blank|blog] [--brand <name>] [--yes]
+mosetta dev    [--root <dir>] [--port <n>] [--write] [--no-typecheck]
+mosetta build  [--root <dir>] [--out <dir>] [--spa] [--tile-host <brand=url>] [--no-typecheck]
+mosetta export --site <id|domain> [--out <file.tar.gz>]
+mosetta import <file.tar.gz> [--site <id|domain>]
 ```
 
 `dev` builds in memory (`--write` mirrors the build to `dist/` for inspection) and type-checks in a
-watch companion; `build` gates the production output on a clean type check.
+watch companion; `build` gates the production output on a clean type check. Sites can be exported
+as portable `mosetta-site-v1` `.tar.gz` archives and imported onto any other Mosetta host.
 
 ## Words
 

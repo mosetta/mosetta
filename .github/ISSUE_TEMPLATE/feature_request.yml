@@ -1,0 +1,23 @@
+name: Feature request
+description: Propose a new capability, protocol improvement, or self-hosting enhancement.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to build or operate, and where does Mosetta fall short today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Sketch the API, CLI command, tile contract, or deployment behavior you envision.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Have you tried solving this with an external tile palette or standalone package?

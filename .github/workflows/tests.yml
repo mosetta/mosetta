@@ -1,6 +1,8 @@
 name: tests
 
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -17,10 +19,10 @@ env:
 jobs:
   checks:
     name: Lint, types and documentation
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-tests
       - run: pnpm lint
       - run: pnpm typecheck
@@ -28,10 +30,10 @@ jobs:
 
   unit:
     name: Unit tests
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-tests
       - run: pnpm test:unit --reporter=default --reporter=json --outputFile=reports/unit.json
       - name: Unit report
@@ -45,14 +47,14 @@ jobs:
 
   integration:
     name: Integration ${{ matrix.shard }}/4
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-tests
       - name: Run this shard
         run: pnpm test:integration --shard=${{ matrix.shard }}/4 --reporter=default --reporter=json --outputFile=reports/integration-${{ matrix.shard }}.json
@@ -68,10 +70,10 @@ jobs:
   # Exclusive fixtures share files only inside their runner. Other jobs have separate checkouts.
   exclusive:
     name: Exclusive integration tests
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-tests
       - run: pnpm test:integration:exclusive --reporter=default --reporter=json --outputFile=reports/exclusive.json
       - name: Exclusive report

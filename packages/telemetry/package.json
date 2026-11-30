@@ -32,5 +32,8 @@
   },
   "dependencies": {
     "@mosetta/core": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

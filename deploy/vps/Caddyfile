@@ -20,6 +20,14 @@
 }
 
 (mosetta_edge) {
+	# Baseline security headers (avoid X-Frame-Options: DENY because the visual editor embeds live previews in iframes).
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "interest-cohort=()"
+		-Server
+	}
+
 	# Block external access to the internal TLS approval endpoint (defense in depth alongside edge-runtime).
 	@internal_tls_ask path /__mosetta_vps_tls_ask__ /__mosetta_vps_tls_ask__/*
 	respond @internal_tls_ask 403
