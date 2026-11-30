@@ -729,13 +729,232 @@ function buildCabinetEntities(resolver) {
   return [...prefabs, ...pages];
 }
 
+function buildWelcomeHomeChildren(resolver) {
+  const sectionRef = resolver.require('mosetta-ui', 'component', 'section');
+  const stackRef = resolver.require('mosetta-ui', 'component', 'stack');
+  const columnsRef = resolver.require('mosetta-ui', 'component', 'columns');
+  const cardRef = resolver.require('mosetta-ui', 'component', 'card');
+  const headingRef = resolver.require('mosetta-ui', 'component', 'heading');
+  const textRef = resolver.require('mosetta-ui', 'component', 'text');
+  const buttonRef = resolver.require('mosetta-ui', 'component', 'button');
+  const listRef = resolver.require('mosetta-ui', 'component', 'list');
+  const itemRef = resolver.require('mosetta-ui', 'component', 'item');
+  const themeSwitchRef = resolver.require('mosetta-ui', 'component', 'themeSwitch');
+
+  return [
+    {
+      id: 'welcome-hero',
+      reference: sectionRef,
+      settings: {},
+      children: [
+        {
+          id: 'hero-stack',
+          reference: stackRef,
+          settings: { direction: 'vertical', gap: 'lg', align: 'start' },
+          children: [
+            {
+              id: 'hero-topbar',
+              reference: stackRef,
+              settings: { direction: 'horizontal', gap: 'md', align: 'center' },
+              children: [
+                {
+                  id: 'hero-eyebrow',
+                  reference: textRef,
+                  settings: { text: '**Mosetta Starter** · Modular Tiles & Blueprints', tone: 'muted', size: 'sm' },
+                  children: [],
+                },
+                {
+                  id: 'hero-theme-switch',
+                  reference: themeSwitchRef,
+                  settings: { look: 'toggle', showSystem: true, systemLabel: 'System' },
+                  children: [],
+                },
+              ],
+            },
+            {
+              id: 'home-title',
+              reference: headingRef,
+              settings: { text: 'Your Mosetta site is live', level: 1 },
+              children: [],
+            },
+            {
+              id: 'home-note',
+              reference: textRef,
+              settings: {
+                text: 'Every block on this page is a real editable tile. Open the visual editor to rewrite copy, rearrange sections, connect external tile palettes by URL, or publish changes instantly without rebuilding.',
+                tone: 'muted',
+                size: 'lg',
+              },
+              children: [],
+            },
+            {
+              id: 'hero-actions',
+              reference: stackRef,
+              settings: { direction: 'horizontal', gap: 'md', align: 'center' },
+              children: [
+                {
+                  id: 'cta-workbench',
+                  reference: buttonRef,
+                  settings: { text: 'Open Visual Editor', href: '/workbench', variant: 'default', size: 'lg' },
+                  children: [],
+                },
+                {
+                  id: 'cta-palettes',
+                  reference: buttonRef,
+                  settings: { text: 'Manage Tile Palettes', href: '/workbench/palettes', variant: 'outline', size: 'lg' },
+                  children: [],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'welcome-steps',
+      reference: sectionRef,
+      settings: {},
+      children: [
+        {
+          id: 'steps-grid',
+          reference: columnsRef,
+          settings: { template: 'repeat(3, 1fr)', gap: '20px', align: 'stretch', stackOnMobile: true },
+          children: [
+            {
+              id: 'step-edit',
+              reference: cardRef,
+              settings: {
+                title: '1. Edit visually',
+                description: 'Blueprints are content, not deploys.',
+              },
+              children: [
+                {
+                  id: 'step-edit-body',
+                  reference: textRef,
+                  settings: {
+                    text: 'Click any heading, card, or layout in `/workbench` to update settings and publish a new revision in seconds.',
+                    tone: 'muted',
+                    size: 'sm',
+                  },
+                  children: [],
+                },
+                {
+                  id: 'step-edit-cta',
+                  reference: buttonRef,
+                  slot: 'footer',
+                  settings: { text: 'Open Workbench', href: '/workbench', variant: 'secondary', size: 'sm' },
+                  children: [],
+                },
+              ],
+            },
+            {
+              id: 'step-palettes',
+              reference: cardRef,
+              settings: {
+                title: '2. Compose tile palettes',
+                description: 'Mix local tiles and external HTTPS palettes.',
+              },
+              children: [
+                {
+                  id: 'step-palettes-body',
+                  reference: textRef,
+                  settings: {
+                    text: 'Attach any public HTTPS tile host serving `modules.json`, or build custom React + SQLite tiles locally with `npx create-mosetta@latest`.',
+                    tone: 'muted',
+                    size: 'sm',
+                  },
+                  children: [],
+                },
+                {
+                  id: 'step-palettes-cta',
+                  reference: buttonRef,
+                  slot: 'footer',
+                  settings: { text: 'Tile Palettes', href: '/workbench/palettes', variant: 'outline', size: 'sm' },
+                  children: [],
+                },
+              ],
+            },
+            {
+              id: 'step-portable',
+              reference: cardRef,
+              settings: {
+                title: '3. Own & export your site',
+                description: 'Open protocol with zero vendor lock-in.',
+              },
+              children: [
+                {
+                  id: 'step-portable-body',
+                  reference: textRef,
+                  settings: {
+                    text: 'Bind your own custom domain via `CNAME`, or export pages, media, and SQLite app data anytime as a standard `.tar.gz` archive.',
+                    tone: 'muted',
+                    size: 'sm',
+                  },
+                  children: [],
+                },
+                {
+                  id: 'step-portable-cta',
+                  reference: buttonRef,
+                  slot: 'footer',
+                  settings: { text: 'Publish & Share', href: '/workbench', variant: 'ghost', size: 'sm' },
+                  children: [],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'welcome-sample',
+      reference: sectionRef,
+      settings: {},
+      children: [
+        {
+          id: 'sample-card',
+          reference: cardRef,
+          settings: {
+            title: 'Starter checklist — edit or delete this section',
+            description: 'Try editing these items in the visual editor to see live preview and instant publishing.',
+          },
+          children: [
+            {
+              id: 'sample-list',
+              reference: listRef,
+              settings: { ordered: false },
+              children: [
+                {
+                  id: 'sample-item-1',
+                  reference: itemRef,
+                  settings: { text: 'Replace the hero heading above with your product or brand name.' },
+                  children: [],
+                },
+                {
+                  id: 'sample-item-2',
+                  reference: itemRef,
+                  settings: { text: 'Toggle light and dark theme tokens using the switch in the top bar or `prefabs/theme`.' },
+                  children: [],
+                },
+                {
+                  id: 'sample-item-3',
+                  reference: itemRef,
+                  settings: { text: 'Run `mosetta dev` locally to author custom React tiles and SQLite server actions.' },
+                  children: [],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  ];
+}
+
 function buildTemplateEntities(resolver) {
   const playgroundDir = path.join(REPO_ROOT, 'apps', 'playground');
   const pageRootRef = resolver.require('mosetta-editor', 'component', 'page');
   const hostFallbackRef = resolver.require('mosetta-editor', 'component', 'hostFallback');
   const mcpServerRef = resolver.require('mosetta-editor', 'server', 'mcp');
-  const headingRef = resolver.require('mosetta-ui', 'component', 'heading');
-  const textRef = resolver.require('mosetta-ui', 'component', 'text');
 
   const loadPlaygroundDoc = (relPath, kind) => {
     const raw = JSON.parse(fs.readFileSync(path.join(playgroundDir, relPath), 'utf8'));
@@ -764,32 +983,15 @@ function buildTemplateEntities(resolver) {
         fallback: hostFallbackRef,
         ssr: true,
         meta: {
-          title: 'New site',
-          description: 'Built with Mosetta.',
+          title: 'Welcome — Mosetta',
+          description: 'A modular Mosetta site ready for visual editing and custom tiles.',
         },
         settings: { versions: SHARED_RUNTIME_VERSIONS },
         children: [
           {
             id: 'site',
             reference: '_ns_template_t_prefab_n_theme_v_live',
-            children: [
-              {
-                id: 'home-title',
-                reference: headingRef,
-                children: [],
-                settings: { text: 'Welcome', level: 1 },
-              },
-              {
-                id: 'home-note',
-                reference: textRef,
-                children: [],
-                settings: {
-                  text: 'Edit this site in the workbench at /workbench.',
-                  tone: 'muted',
-                  size: 'default',
-                },
-              },
-            ],
+            children: buildWelcomeHomeChildren(resolver),
           },
         ],
       },

@@ -1,0 +1,16 @@
+{
+  "name": "mosetta-merch-shop-example",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Flagship two-palette Mosetta Merch Shop open-source showcase workspace.",
+  "workspaces": [
+    "shop-ui-kit",
+    "merch-store"
+  ],
+  "scripts": {
+    "dev": "npm --workspace=merch-store run dev",
+    "build:ui": "npm --workspace=shop-ui-kit run build",
+    "build": "npm --workspace=merch-store run build",
+    "build:spa": "npm --workspace=merch-store run build:spa"
+  }
+}

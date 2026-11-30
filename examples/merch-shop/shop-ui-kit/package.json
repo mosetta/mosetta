@@ -1,0 +1,28 @@
+{
+  "name": "shop-ui-kit",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Reusable storefront presentation tile palette for the Mosetta Merch Shop showcase.",
+  "main": "./mosetta.json",
+  "exports": {
+    ".": "./mosetta.json"
+  },
+  "scripts": {
+    "dev": "mosetta dev",
+    "build": "mosetta build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mosetta/react": "latest",
+    "@mosetta/settings": "latest",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@mosetta/cli": "latest",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.0"
+  }
+}

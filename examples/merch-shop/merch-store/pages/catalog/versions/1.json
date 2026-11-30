@@ -1,0 +1,48 @@
+{
+  "id": "catalog",
+  "name": "catalog",
+  "pattern": "/catalog",
+  "ssr": true,
+  "meta": {
+    "title": "Catalog — Mosetta Merch Store"
+  },
+  "reference": "_ns_merch-store_t_component_n_main_v_1_0_0",
+  "settings": {
+    "versions": {
+      "shared": {
+        "react": { "singleton": true },
+        "react-dom": { "singleton": true },
+        "scheduler": { "singleton": true },
+        "@mosetta/di": { "singleton": true },
+        "@mosetta/runtime": { "singleton": true }
+      }
+    }
+  },
+  "children": [
+    {
+      "id": "shop-header",
+      "reference": "_ns_shop-ui_t_component_n_shopHeader_v_1_0_0",
+      "settings": {
+        "brandTitle": "Mosetta Merch",
+        "tagline": "Modular open-protocol gear",
+        "homeLabel": "Home",
+        "catalogLabel": "Catalog",
+        "checkoutLabel": "Checkout",
+        "cartStorageKey": "mosetta_merch_cart_v1",
+        "cartEventName": "mosetta-merch-cart"
+      },
+      "children": []
+    },
+    {
+      "id": "catalog-grid",
+      "reference": "_ns_merch-store_t_component_n_catalog_v_1_0_0",
+      "settings": {
+        "heading": "All Mosetta Merch",
+        "subheading": "Apparel, die-cut stickers, and desk essentials built for developers.",
+        "currency": "USD",
+        "productsJson": ""
+      },
+      "children": []
+    }
+  ]
+}

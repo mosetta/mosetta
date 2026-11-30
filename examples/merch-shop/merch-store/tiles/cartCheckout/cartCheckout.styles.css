@@ -1,0 +1,248 @@
+.merch-checkout {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 2.5rem 1.5rem 4rem;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color: #0f172a;
+}
+
+.merch-checkout__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.75rem;
+}
+
+.merch-checkout__heading {
+  margin: 0;
+  font-size: 2rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+}
+
+.merch-checkout__mode {
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.merch-checkout__mode--server {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.merch-checkout__mode--demo {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.merch-checkout__banner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 1rem 1.25rem;
+  margin-bottom: 1.5rem;
+  border-radius: 0.85rem;
+  border: 1px solid #86efac;
+  background: #f0fdf4;
+  color: #14532d;
+}
+
+.merch-checkout__layout {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.merch-checkout__panel {
+  padding: 1.5rem;
+  border-radius: 1rem;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+}
+
+.merch-checkout__subheading {
+  margin: 0 0 1rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.merch-checkout__empty {
+  color: #475569;
+  font-size: 0.94rem;
+}
+
+.merch-checkout__browse {
+  display: inline-block;
+  margin-top: 0.75rem;
+  padding: 0.55rem 1rem;
+  border-radius: 0.6rem;
+  background: #0f172a;
+  color: #ffffff;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.merch-checkout__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.merch-checkout__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.9rem;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.merch-checkout__item-name {
+  font-weight: 600;
+}
+
+.merch-checkout__item-meta {
+  font-size: 0.84rem;
+  color: #64748b;
+}
+
+.merch-checkout__item-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.merch-checkout__qty-btn {
+  width: 1.8rem;
+  height: 1.8rem;
+  border-radius: 0.45rem;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #0f172a;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.merch-checkout__qty-value {
+  min-width: 1.4rem;
+  text-align: center;
+  font-weight: 600;
+}
+
+.merch-checkout__line-total {
+  min-width: 4.5rem;
+  text-align: right;
+}
+
+.merch-checkout__total-row {
+  margin-top: 1.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 1.1rem;
+}
+
+.merch-checkout__form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.merch-checkout__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.merch-checkout__field input,
+.merch-checkout__field textarea {
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.55rem;
+  border: 1px solid #cbd5e1;
+  font: inherit;
+  color: #0f172a;
+}
+
+.merch-checkout__error {
+  margin: 0;
+  color: #b91c1c;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.merch-checkout__submit {
+  padding: 0.75rem 1.25rem;
+  border: 0;
+  border-radius: 0.65rem;
+  background: #2563eb;
+  color: #ffffff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.merch-checkout__submit:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.merch-checkout__orders {
+  margin-top: 2rem;
+  padding: 1.5rem;
+  border-radius: 1rem;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.merch-checkout__muted {
+  color: #64748b;
+  font-size: 0.9rem;
+}
+
+.merch-checkout__order-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.merch-checkout__order-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  flex-wrap: wrap;
+}
+
+.merch-checkout__order-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.merch-checkout__order-tag {
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 0.75rem;
+  font-weight: 700;
+}

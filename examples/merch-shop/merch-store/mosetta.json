@@ -1,0 +1,9 @@
+{
+  "brand": "merch-store",
+  "type": "library",
+  "version": "1.0.0",
+  "title": "Mosetta Merch Store",
+  "libraries": [
+    "../shop-ui-kit"
+  ]
+}
