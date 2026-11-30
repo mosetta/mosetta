@@ -22,7 +22,7 @@
     "@mosetta/ui": "workspace:*",
     "@mosetta/ui-kit-react": "workspace:*",
     "@mosetta/workerd": "workspace:*",
-    "esbuild-wasm": "0.24.2",
+    "esbuild-wasm": "0.28.2",
     "preact": "^10",
     "preact-render-to-string": "^6",
     "react": "*",
