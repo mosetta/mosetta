@@ -115,6 +115,7 @@ export function projectConfigFor(
       update: (id, patch) => platform.registry.externalTileHosts.update(project.id, id, patch),
       remove: (id) => platform.registry.externalTileHosts.remove(project.id, id),
     },
+    sitePortability: platform.sitePortabilityFor?.(project) ?? null,
     members: membersOf(platform, project),
     scopes: {
       state: () => platform.registry.roleState(project.id),

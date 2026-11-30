@@ -49,6 +49,7 @@ import type { VpsDatabaseRegistry } from './vpsDatabaseRegistry';
 import { optStr, strOr } from './vpsEnvConfig';
 import type { IVpsResolvedConfig } from './vpsEnvConfig';
 import type { IVpsProviderStrings } from './vpsProviders';
+import { createVpsSitePortabilityFor } from './vpsSitePortability';
 
 export interface IVpsPlatformAuthoritiesOptions {
   readonly config: IVpsResolvedConfig;
@@ -119,6 +120,11 @@ export class VpsPlatformAuthorities {
         onPublicProjectInvalidated: this.opts.onPublicProjectInvalidated,
         scheme: this.opts.config.scheme,
         telemetryFlushIntervalMs: 1500,
+        sitePortabilityFor: createVpsSitePortabilityFor({
+          config: this.opts.config,
+          fetchImpl: this.opts.fetchImpl,
+          onPublicProjectInvalidated: this.opts.onPublicProjectInvalidated,
+        }),
       },
       options,
     )

@@ -15,6 +15,14 @@ import { apiOfCabinet, bridgeMcp } from '../src/mcp.mjs';
 import { push } from '../src/push.mjs';
 import { secretArgsOf, secretCommand, secretLinesOf } from '../src/secrets.mjs';
 import { parseSiteArgs, siteCommand, siteSummaryLines } from '../src/site.mjs';
+import {
+  exportSiteCli,
+  exportSummaryLines,
+  importSiteCli,
+  importSummaryLines,
+  parseExportArgs,
+  parseImportArgs,
+} from '../src/portability.mjs';
 import { runTypecheck } from '../src/typecheck.mjs';
 import { NodeFileSystem } from '../src/host/nodeFileSystem.mjs';
 import { frameworkFileOf } from '../src/scanner.mjs';
@@ -315,6 +323,28 @@ switch (cmd) {
     }
     break;
   }
+  case 'export': {
+    try {
+      const parsed = parseExportArgs(args);
+      const result = await exportSiteCli(root, parsed);
+      for (const line of exportSummaryLines(result)) sectionLog('export')(line);
+    } catch (e) {
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
+    break;
+  }
+  case 'import': {
+    try {
+      const parsed = parseImportArgs(args);
+      const result = await importSiteCli(root, parsed);
+      for (const line of importSummaryLines(result)) sectionLog('import')(line);
+    } catch (e) {
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
+    break;
+  }
   case 'secret': {
     // a site's secrets and settings from here, as its Secrets tab sets them: the value from standard
     // input (`< file`), never an argument; who sets is the token `mosetta login` kept — the site's
@@ -391,6 +421,10 @@ switch (cmd) {
       '      Remove the saved local CLI credential.',
       '  site <create <name>|list> [--cabinet <origin>] [--target <name>] [--no-link]',
       '      Create or list sites on your Mosetta installation.',
+      '  export <site> [--out <file.tar.gz>] [--cabinet <url>] [--target <name>] [--root <dir>]',
+      '      Export a site (content, media, app database) into a portable .tar.gz archive.',
+      '  import <file.tar.gz> --site <site> [--cabinet <url>] [--target <name>] [--root <dir>]',
+      '      Import a .tar.gz site archive into an existing target site.',
       '  deploy [--registry <file> | --target <name>] [--content|--force-content|--content-only] [--dry-run]',
       '      Deploy directly to S3-compatible stores.',
       '  mcp [--cabinet <origin> | --target <name>] [--api <origin>]',

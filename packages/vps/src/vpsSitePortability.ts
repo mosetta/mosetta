@@ -1,0 +1,71 @@
+import {
+  S3BackupBucketClient,
+  SitePortabilityService,
+  SqldDumpClient,
+} from '@mosetta/backup/runtime';
+import type { ISitePortabilityHere } from '@mosetta/host-platform/platform';
+import type { IProjectRecord } from '@mosetta/tenancy';
+import { optStr } from './vpsEnvConfig';
+import type { IVpsResolvedConfig } from './vpsTypes';
+
+export interface IVpsSitePortabilityOptions {
+  readonly config: IVpsResolvedConfig;
+  readonly fetchImpl: typeof fetch;
+  readonly onPublicProjectInvalidated?: (subdomain: string) => void;
+}
+
+/** Builds a portable per-project `.tar.gz` export/import handler backed by VPS S3 + `sqld`. */
+export function createVpsSitePortabilityFor(
+  options: IVpsSitePortabilityOptions,
+): (project: IProjectRecord) => ISitePortabilityHere | null {
+  const { config, fetchImpl, onPublicProjectInvalidated } = options;
+  const { env } = config;
+  const sqldUrl = optStr(env.SQLD_PRIMARY_URL) ?? optStr(env.SQLD_URL);
+  if (!config.s3Credentials || !sqldUrl) {
+    return () => null;
+  }
+
+  const modeRaw = optStr(env.SQLD_NAMESPACE_MODE);
+  const namespaceMode = modeRaw === 'header' || modeRaw === 'subdomain' || modeRaw === 'path' ? modeRaw : undefined;
+
+  const service = new SitePortabilityService({
+    s3: new S3BackupBucketClient({
+      endpoint: config.s3InternalEndpoint,
+      credentials: config.s3Credentials,
+      region: config.s3Region,
+      fetch: fetchImpl,
+    }),
+    projectsBucket: config.projectsBucket,
+    cdnBucket: config.cdnBucket,
+    sqld: new SqldDumpClient({
+      url: sqldUrl,
+      namespaceUrl: optStr(env.SQLD_NAMESPACE_URL),
+      namespaceMode,
+      adminUrl: optStr(env.SQLD_ADMIN_URL),
+      authToken: optStr(env.SQLD_AUTH_TOKEN),
+      adminAuthToken: optStr(env.SQLD_ADMIN_AUTH_TOKEN),
+      fetch: fetchImpl,
+    }),
+  });
+
+  return (project: IProjectRecord): ISitePortabilityHere => ({
+    async exportSite() {
+      const exported = await service.exportSite(project.id);
+      return {
+        archiveBytes: exported.archiveBytes,
+        filename: `${project.subdomain}.mosetta-site.tar.gz`,
+      };
+    },
+    async importSite(archiveBytes: Uint8Array) {
+      const imported = await service.importSite(archiveBytes, { targetProjectId: project.id });
+      onPublicProjectInvalidated?.(project.subdomain);
+      return {
+        targetProjectId: imported.targetProjectId,
+        sourceSubdomain: imported.manifest.subdomain,
+        contentFilesRestored: imported.contentFilesRestored,
+        mediaFilesRestored: imported.mediaFilesRestored,
+        appDatabaseRestored: imported.appDatabaseRestored,
+      };
+    },
+  });
+}

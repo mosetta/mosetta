@@ -59,6 +59,18 @@ export type { IPalettesHere } from './platform/palettesSwitch';
 export { EXTERNAL_TILE_HOSTS_PATH, handleExternalTileHosts } from './platform/externalTileHostsHttp';
 export type { IExternalTileHostsHere } from './platform/externalTileHostsHttp';
 export {
+  SITE_EXPORT_PATH,
+  SITE_IMPORT_MAX_BYTES,
+  SITE_IMPORT_PATH,
+  handleSiteExport,
+  handleSiteImport,
+} from './platform/sitePortabilityHttp';
+export type {
+  ISiteExportPayload,
+  ISiteImportSummary,
+  ISitePortabilityHere,
+} from './platform/sitePortabilityHttp';
+export {
   PROJECT_PATH,
   VISITOR_BODY_MAX,
   declaredCapabilities,

@@ -19,6 +19,7 @@ import type { IDefaultService, IHostTelemetry, IRateLimiter } from '../host/host
 import { hostTelemetryOf } from '../host/hostTelemetry';
 import type { ITelemetryEnv } from '../host/hostTelemetry';
 import type { IHttpFetcher } from '../internal/internalAuth';
+import type { ISitePortabilityHere } from '../platform/sitePortabilityHttp';
 import { identityAccountUrlOf } from './hostWiring';
 
 /** Raised when shared-platform configuration is missing or malformed. */
@@ -94,6 +95,8 @@ export interface IPortablePlatformConfig {
   readonly invalidatePublicProject?: (subdomain: string) => void;
   /** Optional shared telemetry sink/reader configured from TELEMETRY_INGEST_URL/SECRET. */
   readonly telemetry?: IHostTelemetry | null;
+  /** Optional portable site archive export/import factory per project. */
+  readonly sitePortabilityFor?: (project: IProjectRecord) => ISitePortabilityHere | null;
 }
 
 export interface IPlatformPorts {
@@ -109,6 +112,7 @@ export interface IPlatformPorts {
   /** Public URL scheme for derived origins (default: `'https'`). */
   readonly scheme?: 'http' | 'https';
   readonly telemetryFlushIntervalMs?: number;
+  readonly sitePortabilityFor?: (project: IProjectRecord) => ISitePortabilityHere | null;
 }
 
 export const platformAddressListOf = (env: Pick<IPortablePlatformEnv, 'ALLOWED_IPS'>): string | undefined => env.ALLOWED_IPS;
@@ -280,5 +284,6 @@ export function portablePlatformConfigOf(
     apiOrigin: normalizedOrigin(env.API_ORIGIN),
     githubApp: githubAppOf(env),
     telemetry: hostTelemetryOf(env, { flushIntervalMs: ports.telemetryFlushIntervalMs }),
+    sitePortabilityFor: ports.sitePortabilityFor,
   };
 }

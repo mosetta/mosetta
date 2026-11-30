@@ -1357,6 +1357,9 @@ importers:
       '@mosetta/auth-service':
         specifier: workspace:*
         version: link:../auth-service
+      '@mosetta/backup':
+        specifier: workspace:*
+        version: link:../backup
       '@mosetta/cluster-nats':
         specifier: workspace:*
         version: link:../cluster-nats

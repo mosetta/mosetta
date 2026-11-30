@@ -17,13 +17,14 @@ const USAGE = [
   'Mosetta Backup, VPS Migration & Site Portability CLI',
   '',
   'Commands:',
-  '  backup [--env-file <path>] [--keep <N>]',
+  '  backup [--env-file <path>] [--keep <N>] [--prune-blobs]',
   '  list [--env-file <path>]',
   '  verify [snapshotId|latest] [--env-file <path>]',
   '  restore [snapshotId|latest] [--no-databases] [--no-buckets] [--env-out <path>] [--env-file <path>]',
+  '  prune-blobs [--env-file <path>]',
   '  export-site <subdomain|projectId> [--out <file.tar.gz>] [--env-file <path>]',
   '  import-site <file.tar.gz> [--project-id <uuid>] [--env-file <path>]',
-  '  daemon [--env-file <path>] [--interval-minutes <N>] [--keep <N>]',
+  '  daemon [--env-file <path>] [--interval-minutes <N>] [--keep <N>] [--prune-blobs]',
 ].join('\n');
 
 async function resolveSnapshotId(service: InstanceBackupService, requested?: string): Promise<string> {
@@ -43,7 +44,11 @@ async function runBackupCommand(
   const service = createInstanceBackupServiceFromEnv(env);
   const keepRaw = readStringFlag(parsed.flags, 'keep') ?? env.BACKUP_RETENTION_COUNT;
   const keepSnapshots = keepRaw ? readIntOption(keepRaw, 30) : undefined;
-  const result = await service.backup({ envText, keepSnapshots });
+  const pruneFlag = parsed.flags.get('prune-blobs');
+  const pruneBlobs = pruneFlag !== undefined
+    ? pruneFlag !== 'false' && pruneFlag !== '0'
+    : /^(1|true)$/i.test(env.BACKUP_PRUNE_BLOBS?.trim() ?? '');
+  const result = await service.backup({ envText, keepSnapshots, pruneBlobs });
   console.log(
     JSON.stringify(
       {
@@ -61,11 +66,19 @@ async function runBackupCommand(
         bytesUploaded: result.bytesUploaded,
         envEncrypted: Boolean(result.manifest.env),
         prunedSnapshots: result.prunedSnapshots,
+        ...(result.prunedBlobs ? { prunedBlobs: result.prunedBlobs } : {}),
       },
       null,
       2,
     ),
   );
+  return 0;
+}
+
+async function runPruneBlobsCommand(env: Record<string, string | undefined>): Promise<number> {
+  const service = createInstanceBackupServiceFromEnv(env);
+  const result = await service.pruneOrphanBlobs();
+  console.log(JSON.stringify({ ok: true, ...result }, null, 2));
   return 0;
 }
 
@@ -237,6 +250,7 @@ const COMMAND_HANDLERS: Readonly<Record<string, TCommandHandler>> = {
   list: (ctx) => runListCommand(ctx.env),
   verify: (ctx) => runVerifyCommand(ctx.parsed, ctx.env),
   restore: (ctx) => runRestoreCommand(ctx.parsed, ctx.env),
+  'prune-blobs': (ctx) => runPruneBlobsCommand(ctx.env),
   'export-site': (ctx) => runExportSiteCommand(ctx.parsed, ctx.env),
   'import-site': (ctx) => runImportSiteCommand(ctx.parsed, ctx.env),
   daemon: (ctx) => runDaemonCommand(ctx.parsed, ctx.env, ctx.envFilePath),

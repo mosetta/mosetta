@@ -22,6 +22,13 @@ import { personOf } from '../tokens/tokens';
 import type { IFrontDoor, ISiteFront } from './frontDoor';
 import { EXTERNAL_TILE_HOSTS_PATH, handleExternalTileHosts } from './externalTileHostsHttp';
 import type { IExternalTileHostsHere } from './externalTileHostsHttp';
+import {
+  handleSiteExport,
+  handleSiteImport,
+  SITE_EXPORT_PATH,
+  SITE_IMPORT_PATH,
+} from './sitePortabilityHttp';
+import type { ISitePortabilityHere } from './sitePortabilityHttp';
 import { DISTRIBUTIONS_PATH, handlePalettesSwitch } from './palettesSwitch';
 import type { IPalettesHere } from './palettesSwitch';
 import type { IProvisioning } from './provisioning';
@@ -103,6 +110,8 @@ export interface IProjectConfig extends IHostConfig {
   readonly palettes?: IPalettesHere | null;
   /** external public HTTPS tile hosts attached to this project; absent — none here */
   readonly externalTileHosts?: IExternalTileHostsHere | null;
+  /** portable single-site .tar.gz export/import port; absent — returns 501 */
+  readonly sitePortability?: ISitePortabilityHere | null;
   /** the project's people and roles, managed from its site; absent — no list of them here */
   readonly members?: IMembersHere | null;
   readonly scopes?: IScopesHere | null;
@@ -123,6 +132,18 @@ function platformCapabilitiesOf(config: IProjectConfig): THostCapabilities {
   return declared;
 }
 
+type TPlatformRouteHandler = (request: Request, config: IProjectConfig) => Promise<Response>;
+
+const EXACT_PLATFORM_ROUTES: Readonly<Record<string, TPlatformRouteHandler>> = {
+  [REPOSITORIES_PATH]: (request, config) => editorsOrGranted(request, config, REPOSITORIES_GRANT, (session) => handleRepositories(request, personOf(session), config.repositories)),
+  [DISTRIBUTIONS_PATH]: (request, config) => editorsOnly(request, config, (session) => handlePalettesSwitch(request, config.palettes, mayHere(config, session.sub, 'palettes.manage'))),
+  [EXTERNAL_TILE_HOSTS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleExternalTileHosts(request, config.externalTileHosts, mayHere(config, session.sub, 'palettes.manage'))),
+  [SITE_EXPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteExport(request, config.sitePortability, mayHere(config, session.sub, 'secrets.manage'))),
+  [SITE_IMPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteImport(request, config.sitePortability, mayHere(config, session.sub, 'secrets.manage'))),
+  [MEMBERS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleMembers(request, config.members, { userId: session.sub, ceiling: config.people.get(session.sub) ?? [] })),
+  [SCOPES_PATH]: (request, config) => editorsOnly(request, config, (session) => handleScopes(request, config.scopes, { userId: session.sub, ceiling: config.people.get(session.sub) ?? [] })),
+};
+
 /** the platform's routes, plugged into the host */
 export const platformRoutes: IHostExtension<IProjectConfig> = {
   capabilities: platformCapabilitiesOf,
@@ -131,7 +152,8 @@ export const platformRoutes: IHostExtension<IProjectConfig> = {
     platformOrigin: config.cabinetOrigin ?? (config.platformDomain ? `https://${config.platformDomain}` : null),
     ...(config.siteCode ? { forge: FORGE_PREFIX } : {}),
   }),
-  needsEditors: (pathname) => [REPOSITORIES_PATH, DISTRIBUTIONS_PATH, EXTERNAL_TILE_HOSTS_PATH, MEMBERS_PATH, SCOPES_PATH, '/__mosetta__/invitations'].includes(pathname)
+  needsEditors: (pathname) => pathname in EXACT_PLATFORM_ROUTES
+    || pathname === '/__mosetta__/invitations'
     || (pathname.startsWith(`${FORGE_PREFIX}/`) && !pathname.startsWith(`${FORGE_PREFIX}/assets/`)),
   async serve(request, config) {
     const { pathname } = new URL(request.url);
@@ -145,19 +167,8 @@ export const platformRoutes: IHostExtension<IProjectConfig> = {
     if (pathname.startsWith(`${FORGE_PREFIX}/`)) {
       return editorsOnly(request, config, (session) => handleForgeProxy(request, config, mayHere(config, session.sub, 'code.edit')));
     }
-    // the person's own repositories, to link one to the project (the platform's GitHub app) — for its editors
-    // (a service the site granted them reads them for the person whose call it serves)
-    if (pathname === REPOSITORIES_PATH) return editorsOrGranted(request, config, REPOSITORIES_GRANT, (session) => handleRepositories(request, personOf(session), config.repositories));
-    // the platform's tile palettes this site takes — its editors see them, an owner switches them
-    if (pathname === DISTRIBUTIONS_PATH) {
-      return editorsOnly(request, config, (session) => handlePalettesSwitch(request, config.palettes, mayHere(config, session.sub, 'palettes.manage')));
-    }
-    if (pathname === EXTERNAL_TILE_HOSTS_PATH) {
-      return editorsOnly(request, config, (session) => handleExternalTileHosts(request, config.externalTileHosts, mayHere(config, session.sub, 'palettes.manage')));
-    }
-    // the site's people and roles — its people see them, whoever manages people changes them
-    if (pathname === MEMBERS_PATH) return editorsOnly(request, config, (session) => handleMembers(request, config.members, { userId: session.sub, ceiling: config.people.get(session.sub) ?? [] }));
-    if (pathname === SCOPES_PATH) return editorsOnly(request, config, (session) => handleScopes(request, config.scopes, { userId: session.sub, ceiling: config.people.get(session.sub) ?? [] }));
+    const exact = EXACT_PLATFORM_ROUTES[pathname];
+    if (exact) return exact(request, config);
     // connecting a person's GitHub — the cabinet's
     if ((pathname === GITHUB_PREFIX || pathname.startsWith(`${GITHUB_PREFIX}/`)) && config.provisioning) return new GithubRouteHandler().handle(request);
     return null;

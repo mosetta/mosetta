@@ -1,0 +1,99 @@
+import { AppError, Errors } from '@mosetta/core';
+
+export const SITE_EXPORT_PATH = '/__mosetta__/site-export';
+export const SITE_IMPORT_PATH = '/__mosetta__/site-import';
+export const SITE_IMPORT_MAX_BYTES = 100 * 1024 * 1024;
+
+export interface ISiteExportPayload {
+  readonly archiveBytes: Uint8Array;
+  readonly filename: string;
+}
+
+export interface ISiteImportSummary {
+  readonly targetProjectId: string;
+  readonly sourceSubdomain: string;
+  readonly contentFilesRestored: number;
+  readonly mediaFilesRestored: number;
+  readonly appDatabaseRestored: boolean;
+}
+
+export interface ISitePortabilityHere {
+  exportSite(): Promise<ISiteExportPayload>;
+  importSite(archiveBytes: Uint8Array): Promise<ISiteImportSummary>;
+}
+
+const json = (status: number, body: unknown): Response => new Response(JSON.stringify(body), {
+  status,
+  headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+});
+
+function errorStatusOf(caught: unknown): { readonly status: number; readonly code: string; readonly message: string } {
+  if (caught instanceof AppError) {
+    const status = caught.appErrorType === 'BACKUP_INTEGRITY_ERROR' ? 422 : (caught.status ?? 400);
+    return { status, code: caught.appErrorType, message: caught.publicMessage ?? caught.message };
+  }
+  return { status: 500, code: 'PORTABILITY_FAILED', message: Errors.toError(caught).message.slice(0, 240) };
+}
+
+/** Handles `GET /__mosetta__/site-export` for an authorized project owner. */
+export async function handleSiteExport(
+  request: Request,
+  here: ISitePortabilityHere | null | undefined,
+  owner: boolean,
+): Promise<Response> {
+  if (request.method !== 'GET') return json(405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'GET only' } });
+  if (!owner) return json(403, { error: { code: 'OWNER_ONLY', message: 'only an owner of the project may export this site' } });
+  if (!here) return json(501, { error: { code: 'PORTABILITY_UNAVAILABLE', message: 'this host does not support site archive export' } });
+
+  try {
+    const { archiveBytes, filename } = await here.exportSite();
+    const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const copy = new Uint8Array(archiveBytes.byteLength);
+    copy.set(archiveBytes);
+    return new Response(copy, {
+      status: 200,
+      headers: {
+        'content-type': 'application/gzip',
+        'content-disposition': `attachment; filename="${safeName}"`,
+        'cache-control': 'private, no-store',
+      },
+    });
+  } catch (caught) {
+    // fallback: convert domain/transport errors into structured JSON error response
+    const err = errorStatusOf(caught);
+    return json(err.status, { error: { code: err.code, message: err.message } });
+  }
+}
+
+/** Handles `POST /__mosetta__/site-import` for an authorized project owner. */
+export async function handleSiteImport(
+  request: Request,
+  here: ISitePortabilityHere | null | undefined,
+  owner: boolean,
+): Promise<Response> {
+  if (request.method !== 'POST') return json(405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'POST only' } });
+  if (!owner) return json(403, { error: { code: 'OWNER_ONLY', message: 'only an owner of the project may import into this site' } });
+  if (!here) return json(501, { error: { code: 'PORTABILITY_UNAVAILABLE', message: 'this host does not support site archive import' } });
+
+  const declaredLength = Number.parseInt(request.headers.get('content-length') ?? '', 10);
+  if (Number.isFinite(declaredLength) && declaredLength > SITE_IMPORT_MAX_BYTES) {
+    return json(413, { error: { code: 'ARCHIVE_TOO_LARGE', message: `Archive exceeds maximum size of ${SITE_IMPORT_MAX_BYTES} bytes` } });
+  }
+
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.byteLength === 0) {
+    return json(400, { error: { code: 'EMPTY_ARCHIVE', message: 'Request body must contain a .tar.gz site archive' } });
+  }
+  if (bytes.byteLength > SITE_IMPORT_MAX_BYTES) {
+    return json(413, { error: { code: 'ARCHIVE_TOO_LARGE', message: `Archive exceeds maximum size of ${SITE_IMPORT_MAX_BYTES} bytes` } });
+  }
+
+  try {
+    const summary = await here.importSite(bytes);
+    return json(200, { ok: true, ...summary });
+  } catch (caught) {
+    // fallback: convert domain/transport errors into structured JSON error response
+    const err = errorStatusOf(caught);
+    return json(err.status, { error: { code: err.code, message: err.message } });
+  }
+}

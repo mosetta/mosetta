@@ -11,9 +11,11 @@ import {
   SqldDumpClient,
   parseCliArgs,
   parseDotEnv,
+  pruneOrphanBlobs,
   runBackupCli,
   sha256Hex,
 } from '../src/index';
+import * as backupRuntime from '../src/runtime';
 
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
@@ -404,10 +406,148 @@ describe('@mosetta/backup', () => {
     expect(parsed.flags.get('env-out')).toBe('/tmp/.env');
     expect(parsed.flags.get('keep')).toBe('14');
 
+    const backupFlags = parseCliArgs(['backup', '--keep', '7', '--prune-blobs']);
+    expect(backupFlags.command).toBe('backup');
+    expect(backupFlags.flags.get('keep')).toBe('7');
+    expect(backupFlags.flags.get('prune-blobs')).toBe(true);
+
+    const pruneCmd = parseCliArgs(['prune-blobs', '--env-file', '/tmp/.env']);
+    expect(pruneCmd.command).toBe('prune-blobs');
+    expect(pruneCmd.flags.get('env-file')).toBe('/tmp/.env');
+
     const dotEnv = parseDotEnv('# comment\nFOO=bar\nQUOTED="hello=world"\nEMPTY=\n');
     expect(dotEnv).toEqual({ FOO: 'bar', QUOTED: 'hello=world', EMPTY: '' });
 
     const code = await runBackupCli(['--help'], {});
     expect(code).toBe(0);
+  });
+
+  it('prunes only unreferenced orphan blobs and safely no-ops when zero snapshots exist', async () => {
+    const srcS3Store = new MockS3Store();
+    const backupS3Store = new MockS3Store();
+    const srcSqld = new MockSqldServer();
+    srcSqld.projects = [{ id: 'p1', subdomain: 'demo', namespace: 'demo', palettes: ['landing'] }];
+    srcSqld.dumps.set('default', 'BEGIN TRANSACTION;\nCREATE TABLE projects(id TEXT);\nCOMMIT;\n');
+
+    const srcS3 = new S3BackupBucketClient({ endpoint: 'http://garage:3900', credentials: CREDS, fetch: srcS3Store.fetch });
+    const backupS3 = new S3BackupBucketClient({ endpoint: 'http://offsite-s3:9000', credentials: CREDS, fetch: backupS3Store.fetch });
+    const sqld = new SqldDumpClient({
+      url: 'http://sqld:8080',
+      namespaceUrl: 'http://caddy:8082',
+      namespaceMode: 'path',
+      fetch: srcSqld.fetch,
+    });
+
+    let tick = 1;
+    const service = new InstanceBackupService({
+      sourceS3: srcS3,
+      sourceBuckets: ['mosetta-projects', 'mosetta-cdn'],
+      sqld,
+      backupS3,
+      backupBucket: 'offsite-backups',
+      backupPrefix: 'prod',
+      now: () => new Date(Date.UTC(2026, 10, 30, 1, tick++, 0)),
+      idSuffix: () => 'gc0001',
+    });
+
+    // Safety guard: with 0 snapshots, pre-existing blobs must NEVER be deleted.
+    backupS3Store.put('offsite-backups', 'prod/blobs/mosetta-projects/projects/p1/preexisting.json', ENCODER.encode('keep'));
+    backupS3Store.put('offsite-backups', 'prod/blobs/mosetta-cdn/projects/p1/preexisting.bin', new Uint8Array([1, 2, 3]));
+    const safeNoOp = await service.pruneOrphanBlobs();
+    expect(safeNoOp).toMatchObject({
+      snapshotsScanned: 0,
+      blobsScanned: 2,
+      blobsKept: 2,
+      blobsDeleted: 0,
+      bytesReclaimed: 0,
+      deletedKeys: [],
+    });
+    expect(safeNoOp.skippedReason).toBeTruthy();
+    expect(backupS3Store.get('offsite-backups', 'prod/blobs/mosetta-projects/projects/p1/preexisting.json')).toBeDefined();
+    expect(backupS3Store.get('offsite-backups', 'prod/blobs/mosetta-cdn/projects/p1/preexisting.bin')).toBeDefined();
+
+    // Snapshot 1: shared + onlySnap1 + snap1And2.
+    const onlySnap1Bytes = ENCODER.encode('{"v":"snap1-only"}');
+    const snap1And2Bytes = ENCODER.encode('{"v":"snap1-and-2"}');
+    const onlySnap2Bytes = new Uint8Array([10, 20, 30, 40, 50]);
+    srcS3Store.put('mosetta-projects', 'projects/p1/shared.json', ENCODER.encode('{"v":"shared"}'));
+    srcS3Store.put('mosetta-projects', 'projects/p1/only-snap1.json', onlySnap1Bytes);
+    srcS3Store.put('mosetta-projects', 'projects/p1/snap1-and-2.json', snap1And2Bytes);
+
+    const run1 = await service.backup();
+    // Pre-existing unreferenced blobs are cleaned once at least one snapshot exists.
+    const gcAfterRun1 = await service.pruneOrphanBlobs();
+    expect(gcAfterRun1.snapshotsScanned).toBe(1);
+    expect(gcAfterRun1.blobsDeleted).toBe(2);
+    expect(gcAfterRun1.deletedKeys).toEqual([
+      'prod/blobs/mosetta-cdn/projects/p1/preexisting.bin',
+      'prod/blobs/mosetta-projects/projects/p1/preexisting.json',
+    ]);
+
+    // Snapshot 2: remove only-snap1.json from source, add only-snap2.bin.
+    srcS3Store.buckets.get('mosetta-projects')!.delete('projects/p1/only-snap1.json');
+    srcS3Store.put('mosetta-cdn', 'projects/p1/only-snap2.bin', onlySnap2Bytes);
+    const run2 = await service.backup();
+
+    // Both snap1 and snap2 are retained -> ALL 4 blobs are referenced by at least one retained snapshot.
+    const gcWhileBothRetained = await service.pruneOrphanBlobs();
+    expect(gcWhileBothRetained).toMatchObject({
+      snapshotsScanned: 2,
+      blobsScanned: 4,
+      blobsKept: 4,
+      blobsDeleted: 0,
+      bytesReclaimed: 0,
+      deletedKeys: [],
+    });
+
+    // Snapshot 3: remove snap1-and-2.json and only-snap2.bin, add only-snap3.json; keep 2 snapshots + pruneBlobs.
+    srcS3Store.buckets.get('mosetta-projects')!.delete('projects/p1/snap1-and-2.json');
+    srcS3Store.buckets.get('mosetta-cdn')!.delete('projects/p1/only-snap2.bin');
+    srcS3Store.put('mosetta-projects', 'projects/p1/only-snap3.json', ENCODER.encode('{"v":"snap3"}'));
+
+    const run3 = await service.backup({ keepSnapshots: 2, pruneBlobs: true });
+    expect(run3.prunedSnapshots).toEqual([run1.snapshotId]);
+    // snap2 and snap3 are retained; only-snap1.json was referenced ONLY by pruned snap1 -> deleted.
+    expect(run3.prunedBlobs).toEqual({
+      snapshotsScanned: 2,
+      blobsScanned: 5,
+      blobsKept: 4,
+      blobsDeleted: 1,
+      bytesReclaimed: onlySnap1Bytes.byteLength,
+      deletedKeys: ['prod/blobs/mosetta-projects/projects/p1/only-snap1.json'],
+    });
+    expect(backupS3Store.get('offsite-backups', 'prod/blobs/mosetta-projects/projects/p1/only-snap1.json')).toBeUndefined();
+    // Blobs referenced by older retained snapshot (snap2) MUST still exist and verify cleanly.
+    expect(backupS3Store.get('offsite-backups', 'prod/blobs/mosetta-projects/projects/p1/snap1-and-2.json')).toBeDefined();
+    expect(backupS3Store.get('offsite-backups', 'prod/blobs/mosetta-cdn/projects/p1/only-snap2.bin')).toBeDefined();
+    expect((await service.verifySnapshot(run2.snapshotId)).ok).toBe(true);
+    expect((await service.verifySnapshot(run3.snapshotId)).ok).toBe(true);
+
+    // Snapshot 4: keepSnapshots: 1 + pruneBlobs: true -> snap2 & snap3 pruned -> snap1-and-2.json and only-snap2.bin reclaimed.
+    const run4 = await service.backup({ keepSnapshots: 1, pruneBlobs: true });
+    expect(run4.prunedBlobs).toEqual({
+      snapshotsScanned: 1,
+      blobsScanned: 4,
+      blobsKept: 2,
+      blobsDeleted: 2,
+      bytesReclaimed: snap1And2Bytes.byteLength + onlySnap2Bytes.byteLength,
+      deletedKeys: [
+        'prod/blobs/mosetta-cdn/projects/p1/only-snap2.bin',
+        'prod/blobs/mosetta-projects/projects/p1/snap1-and-2.json',
+      ],
+    });
+    expect((await service.verifySnapshot(run4.snapshotId)).ok).toBe(true);
+    expect(pruneOrphanBlobs).toBe(backupRuntime.pruneOrphanBlobs);
+  });
+
+  it('exposes edge-safe runtime subpath without CLI helpers', () => {
+    expect(backupRuntime.InstanceBackupService).toBe(InstanceBackupService);
+    expect(backupRuntime.SitePortabilityService).toBe(SitePortabilityService);
+    expect(backupRuntime.S3BackupBucketClient).toBe(S3BackupBucketClient);
+    expect(backupRuntime.SqldDumpClient).toBe(SqldDumpClient);
+    expect(backupRuntime.BackupEnvelopeCrypto).toBe(BackupEnvelopeCrypto);
+    expect(backupRuntime.pruneOrphanBlobs).toBe(pruneOrphanBlobs);
+    expect('runBackupCli' in backupRuntime).toBe(false);
+    expect('parseCliArgs' in backupRuntime).toBe(false);
   });
 });

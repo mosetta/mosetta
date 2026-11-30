@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@mosetta/auth-service": "workspace:*",
+    "@mosetta/backup": "workspace:*",
     "@mosetta/cluster-nats": "workspace:*",
     "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",

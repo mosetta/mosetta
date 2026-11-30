@@ -12,6 +12,7 @@ import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/core';
 import { CabinetHelpers, DomainSettings, ICONS, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount, IDistribution, IProject } from '../projects/cabinet';
+import { PortabilitySettings } from './portability';
 import { SecretsSettings } from './secrets';
 import { siteIconToken } from './siteCommon';
 import type { IIconAsk } from './siteCommon';
@@ -32,6 +33,10 @@ function tabsOf(site: IProject, distributions: readonly IDistribution[]): ITab[]
       title: 'Secrets',
       render: () => <SecretsSettings site={site}
                                      distributions={distributions} />,
+    }, {
+      id: 'export',
+      title: 'Export & Import',
+      render: () => <PortabilitySettings site={site} />,
     }] : []),
     {
       id: 'domain',

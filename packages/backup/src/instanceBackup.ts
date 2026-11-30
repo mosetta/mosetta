@@ -1,4 +1,6 @@
 import { gunzip, gzip } from '@mosetta/tar';
+import { pruneOrphanBlobs } from './blobGc';
+import type { IPruneBlobsResult } from './blobGc';
 import { BackupEnvelopeCrypto } from './crypto';
 import { BackupConfigError, BackupIntegrityError } from './errors';
 import { INSTANCE_BACKUP_FORMAT, formatSnapshotId, normalizePrefix, sha256Hex } from './manifest';
@@ -6,7 +8,7 @@ import type {
   IBackupDatabaseRecord,
   IBackupEnvRecord,
   IBackupObjectRecord,
-  IBackupRunResult,
+  IBackupRunResult as IManifestBackupRunResult,
   IBackupSnapshotManifest,
   IRestoreSnapshotResult,
   IVerifySnapshotResult,
@@ -14,7 +16,11 @@ import type {
 import type { S3BackupBucketClient } from './s3BucketClient';
 import type { SqldDumpClient } from './sqldDumpClient';
 
-export type { IBackupRunResult, IRestoreSnapshotResult, IVerifySnapshotResult };
+export interface IBackupRunResult extends IManifestBackupRunResult {
+  readonly prunedBlobs?: IPruneBlobsResult;
+}
+
+export type { IPruneBlobsResult, IRestoreSnapshotResult, IVerifySnapshotResult };
 
 export interface IInstanceBackupServiceConfig {
   readonly sourceS3: S3BackupBucketClient;
@@ -54,7 +60,11 @@ export class InstanceBackupService {
     this.idSuffix = config.idSuffix ?? (() => crypto.randomUUID().slice(0, 6));
   }
 
-  async backup(options?: { readonly envText?: string; readonly keepSnapshots?: number }): Promise<IBackupRunResult> {
+  async backup(options?: {
+    readonly envText?: string;
+    readonly keepSnapshots?: number;
+    readonly pruneBlobs?: boolean;
+  }): Promise<IBackupRunResult> {
     const createdAt = this.now();
     const snapshotId = formatSnapshotId(createdAt, this.idSuffix());
     const snapPrefix = `${this.prefix}snapshots/${snapshotId}/`;
@@ -74,6 +84,7 @@ export class InstanceBackupService {
     const manifestBytes = ENCODER.encode(`${JSON.stringify(manifest, null, 2)}\n`);
     await this.cfg.backupS3.putBytes({ bucket: this.cfg.backupBucket, key: `${snapPrefix}manifest.json`, bytes: manifestBytes, contentType: 'application/json' });
     const prunedSnapshots = options?.keepSnapshots !== undefined ? await this.pruneSnapshots(options.keepSnapshots) : [];
+    const prunedBlobs = options?.pruneBlobs ? await this.pruneOrphanBlobs() : undefined;
     return {
       snapshotId,
       manifest,
@@ -81,6 +92,7 @@ export class InstanceBackupService {
       objectsSkipped,
       bytesUploaded: dbBytesUploaded + blobBytesUploaded + manifestBytes.byteLength,
       prunedSnapshots,
+      ...(prunedBlobs ? { prunedBlobs } : {}),
     };
   }
 
@@ -185,6 +197,17 @@ export class InstanceBackupService {
       removedIds.push(snap.snapshotId);
     }
     return removedIds;
+  }
+
+  async pruneOrphanBlobs(): Promise<IPruneBlobsResult> {
+    const snapshots = await this.listSnapshots();
+    return pruneOrphanBlobs({
+      backupS3: this.cfg.backupS3,
+      backupBucket: this.cfg.backupBucket,
+      prefix: this.prefix,
+      snapshots,
+      concurrency: this.cfg.concurrency,
+    });
   }
 
   private async backupDatabases(snapPrefix: string): Promise<{
