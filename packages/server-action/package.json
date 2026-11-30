@@ -28,7 +28,7 @@
     "@mosetta/stores": "workspace:*",
     "@mosetta/telemetry": "workspace:*",
     "react": "*",
-    "zod": "^3"
+    "zod": "^4"
   },
   "devDependencies": {
     "@types/react": "^19"

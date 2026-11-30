@@ -41,7 +41,7 @@
   "devDependencies": {
     "@types/react": "*",
     "@types/react-dom": "*",
-    "zod": "^3"
+    "zod": "^4"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

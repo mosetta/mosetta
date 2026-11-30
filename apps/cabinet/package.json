@@ -27,7 +27,7 @@
     "@mosetta/ui-kit-react": "workspace:*",
     "react": "*",
     "react-dom": "*",
-    "zod": "^3"
+    "zod": "^4"
   },
   "devDependencies": {
     "@types/react": "*",
