@@ -15,6 +15,7 @@ permissions:
 
 env:
   NODE_OPTIONS: --max-old-space-size=4096
+  MOSETTA_DEV_MAX_CPU_MS: "250"
 
 jobs:
   checks:

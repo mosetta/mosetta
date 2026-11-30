@@ -167,6 +167,20 @@ describe('CF ∩ VPS intersection limits helpers', () => {
     expect(resolved.allowedFetchOrigins).toEqual(['http://127.0.0.1:4321']);
   });
 
+  it('honors MOSETTA_DEV_MAX_CPU_MS when overrides.maxCpuMs is omitted and keeps explicit overrides authoritative', () => {
+    const prev = process.env.MOSETTA_DEV_MAX_CPU_MS;
+    try {
+      process.env.MOSETTA_DEV_MAX_CPU_MS = '250';
+      expect(resolveIntersectionLimits().maxCpuMs).toBe(250);
+      expect(resolveIntersectionLimits({ maxCpuMs: 50 }).maxCpuMs).toBe(50);
+      process.env.MOSETTA_DEV_MAX_CPU_MS = 'not-a-number';
+      expect(resolveIntersectionLimits().maxCpuMs).toBe(DEFAULT_INTERSECTION_LIMITS.maxCpuMs);
+    } finally {
+      if (prev === undefined) delete process.env.MOSETTA_DEV_MAX_CPU_MS;
+      else process.env.MOSETTA_DEV_MAX_CPU_MS = prev;
+    }
+  });
+
   it('validates limit codes, formats diagnostics, and parses tagged limit messages', () => {
     const allCodes: readonly TIntersectionLimitCode[] = [
       'DISALLOWED_IMPORT',

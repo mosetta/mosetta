@@ -60,10 +60,18 @@ export function parseLimitErrorMessage(
   return { code, message: detail };
 }
 
+function envMaxCpuMs(): number | undefined {
+  const raw = typeof process === 'object' && process.env ? process.env.MOSETTA_DEV_MAX_CPU_MS : undefined;
+  if (!raw) return undefined;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
 export function resolveIntersectionLimits(
   overrides?: Partial<IIntersectionLimits>,
 ): IIntersectionLimits {
-  const merged = { ...DEFAULT_INTERSECTION_LIMITS, ...overrides };
+  const defaultCpu = overrides?.maxCpuMs === undefined ? (envMaxCpuMs() ?? DEFAULT_INTERSECTION_LIMITS.maxCpuMs) : overrides.maxCpuMs;
+  const merged = { ...DEFAULT_INTERSECTION_LIMITS, ...overrides, maxCpuMs: defaultCpu };
   const origins = new Set<string>();
   for (const raw of merged.allowedFetchOrigins) {
     addOriginSafely(origins, raw);
