@@ -9,7 +9,8 @@ import { nextQuestion, readWish } from '../platform/interview';
 import type { IInterviewModel } from '../platform/interview';
 import { onboardingPlan } from '../platform/onboardingPlan';
 import { planOf } from '../platform/onboardingPlanSchema';
-import { defaultFastModelOf, logTelemetry, safeErrorOf } from '../platform/telemetry';
+import { defaultFastModelOf } from '../platform/fastModel';
+import { logTelemetry, safeErrorOf } from '../platform/telemetry';
 
 /** Infrastructure-specific media adapters injected by the host entry (e.g. Cloudflare REST or local browsers/STT). */
 export interface IPlatformStartServices {

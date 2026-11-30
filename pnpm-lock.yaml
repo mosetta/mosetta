@@ -132,9 +132,6 @@ importers:
       '@mosetta/editor':
         specifier: workspace:*
         version: link:../../packages/editor
-      '@mosetta/github':
-        specifier: workspace:*
-        version: link:../../packages/github
       '@mosetta/host-platform':
         specifier: workspace:*
         version: link:../../packages/host-platform

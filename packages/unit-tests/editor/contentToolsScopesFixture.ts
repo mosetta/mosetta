@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { authorityFixture } from '../cloudflare/contentExecutorFixture';
+import { authorityFixture } from '../platform/contentExecutorFixture';
 import { RootContentExecutor } from '../../host-platform/src/authorities';
 import type { TContentPhysicalGate } from '../../host-platform/src/authorities';
 import { RootContentController } from '../../host-platform/src/authorities';

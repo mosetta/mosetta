@@ -91,7 +91,7 @@ export {
   withDraftAccess,
   withPublicOrigin,
 } from './platform/project';
-export type { IProjectConfig } from './platform/project';
+export type { IPlatformRouteExtension, IProjectConfig } from './platform/project';
 export {
   ApiConfigError,
   ApiModules,
@@ -107,7 +107,7 @@ export {
   serveApi,
 } from './platform/apiHost';
 export type { IApiHost, IPublishTarget, TEnsurePaletteOutcome } from './platform/apiHost';
-export { defaultFastModelOf, logTelemetry, safeErrorOf } from './platform/telemetry';
+export { logTelemetry, safeErrorOf } from './platform/telemetry';
 export type { ISafeErrorDetails } from './platform/telemetry';
 export {
   BUILDER_VERSION_HEADER,

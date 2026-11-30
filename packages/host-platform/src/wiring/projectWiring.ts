@@ -39,6 +39,7 @@ export interface IPortableProjectEnv extends IPortableHostEnv {
 
 export interface IProjectPorts extends IHostPorts {
   readonly registryDb: ISqlDatabase | null;
+  readonly githubRoutes?: IProjectConfig['githubRoutes'];
 }
 
 const DISTRIBUTIONS_TTL_MS = 60_000;
@@ -98,6 +99,7 @@ export function portableProjectConfigOf(env: IPortableProjectEnv, ports: IProjec
     frontDoor: frontDoorOf(env.FRONT_HOST ?? '', host.publicOrigin, env.LANDING_SITE ?? '', env.PLATFORM ?? null),
     siteFront: siteFrontOf(env.CABINET_SITE ?? '', env.PLATFORM ?? null),
     provisioning,
+    githubRoutes: ports.githubRoutes ?? null,
   };
 }
 

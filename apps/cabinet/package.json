@@ -17,7 +17,6 @@
     "@mosetta/core": "workspace:*",
     "@mosetta/di": "workspace:*",
     "@mosetta/editor": "workspace:*",
-    "@mosetta/github": "workspace:*",
     "@mosetta/host-platform": "workspace:*",
     "@mosetta/react": "workspace:*",
     "@mosetta/runtime": "workspace:*",

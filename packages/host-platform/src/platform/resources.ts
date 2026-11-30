@@ -10,9 +10,17 @@
 //       connected, where one is added
 import { Errors } from '@mosetta/core';
 import type { IUserRef } from '@mosetta/tenancy';
-import type { IRepository } from '@mosetta/github';
 
 export const REPOSITORIES_PATH = '/__mosetta__/repositories';
+
+/** Minimal repository shape returned by a host's optional GitHub repository reach. */
+export interface IReachRepository {
+  readonly fullName: string;
+  readonly installationId: number;
+  readonly private: boolean;
+  readonly defaultBranch: string;
+  readonly description: string | null;
+}
 
 /**
  * A person's own repositories, as the platform's GitHub app reads them — through the installations
@@ -20,7 +28,7 @@ export const REPOSITORIES_PATH = '/__mosetta__/repositories';
  * app, each coming back to `back`.
  */
 export interface IRepositoryReach {
-  mine(person: IUserRef): Promise<IRepository[]>;
+  mine(person: IUserRef): Promise<IReachRepository[]>;
   connect(back: string): string;
   add(back: string): string;
 }
@@ -37,7 +45,7 @@ export async function handleRepositories(request: Request, person: IUserRef, rea
   const url = new URL(request.url);
   const asked = url.searchParams.get('back') ?? '';
   const back = asked.startsWith(`${url.origin}/`) ? asked : `${url.origin}/workbench`;
-  let mine: IRepository[];
+  let mine: IReachRepository[];
   try {
     mine = await reach.mine(person);
   } catch (error) {

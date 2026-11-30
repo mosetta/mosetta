@@ -29,7 +29,8 @@ import { onboardingNotes, onboardingOf, onboardingResources, waitingTaskOf } fro
 import type { IOnboarding } from '../platform/onboarding';
 import { hostOf } from '../platform/provisioning';
 import type { IProvisioning } from '../platform/provisioning';
-import { defaultFastModelOf, logTelemetry, safeErrorOf } from '../platform/telemetry';
+import { defaultFastModelOf } from '../platform/fastModel';
+import { logTelemetry, safeErrorOf } from '../platform/telemetry';
 import { createProjectAccessBatcher } from './platformProjectBatcher';
 import { PlatformStart } from './platformStart';
 import type { IPlatformStartServices } from './platformStart';

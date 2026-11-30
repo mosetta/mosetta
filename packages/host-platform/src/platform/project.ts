@@ -7,7 +7,6 @@
 import type { FactoryGate } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { THostCapabilities } from '@mosetta/content/host';
-import { GITHUB_PREFIX, GithubRouteHandler } from '@mosetta/github';
 import { handleMembers, MEMBERS_PATH } from '../doors/members';
 import type { IMembersHere } from '../doors/members';
 import { handleScopes, SCOPES_PATH } from '../doors/scopes';
@@ -98,6 +97,12 @@ async function handleForgeProxy(request: Request, config: IProjectConfig, allowe
   return fetchImpl(new Request(upstreamUrl, { method: request.method, headers, ...(body !== undefined ? { body } : {}) }));
 }
 
+/** Optional provider-specific route extension mounted on a provisioning-enabled host (e.g. GitHub App callback redirector). */
+export interface IPlatformRouteExtension {
+  readonly prefix: string;
+  readonly handle: (request: Request) => Response | Promise<Response>;
+}
+
 /** the platform's config over the host's: a project of the platform's, with its registry and its services */
 export interface IProjectConfig extends IHostConfig {
   /** the cabinet — the person's projects; null — the platform's own domain, if any */
@@ -108,6 +113,8 @@ export interface IProjectConfig extends IHostConfig {
   readonly siteFront?: ISiteFront | null;
   /** the person's own repositories, to link one to this project; absent — no GitHub app here */
   readonly repositories?: IRepositoryReach | null;
+  /** optional GitHub App route extension mounted on provisioning hosts; absent — no GitHub routes served */
+  readonly githubRoutes?: IPlatformRouteExtension | null;
   /** the platform's tile palettes the project switches on and off; absent — none here */
   readonly palettes?: IPalettesHere | null;
   /** external public HTTPS tile hosts attached to this project; absent — none here */
@@ -174,8 +181,11 @@ export const platformRoutes: IHostExtension<IProjectConfig> = {
     }
     const exact = EXACT_PLATFORM_ROUTES[pathname];
     if (exact) return exact(request, config);
-    // connecting a person's GitHub — the cabinet's
-    if ((pathname === GITHUB_PREFIX || pathname.startsWith(`${GITHUB_PREFIX}/`)) && config.provisioning) return new GithubRouteHandler().handle(request);
+    // connecting a person's GitHub — optional extension on provisioning hosts
+    const github = config.githubRoutes;
+    if (github && config.provisioning && (pathname === github.prefix || pathname.startsWith(`${github.prefix}/`))) {
+      return github.handle(request);
+    }
     return null;
   },
 };
