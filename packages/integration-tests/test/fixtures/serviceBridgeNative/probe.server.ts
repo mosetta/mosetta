@@ -5,7 +5,7 @@ import type { ICaller, ISiteOfCall } from '@mosetta/server-action/core';
 import { ProjectAccess } from '@mosetta/server-action/access';
 
 const token = new ServerActionToken<{ mode: string; marker: string }, unknown>({ serverModuleName: 'bridgeProbe', actionName: 'turn' });
-const CONTENT = '_ns_mosetta-editor_t_server_n_content_v_0_0_84';
+const CONTENT = '_ns_mosetta-editor_t_server_n_content_v_0_0_94';
 let calls = 0;
 
 @DiServerAction(token)

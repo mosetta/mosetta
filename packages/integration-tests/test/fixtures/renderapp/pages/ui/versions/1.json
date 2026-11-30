@@ -17,7 +17,7 @@
   "children": [
     {
       "id": "root-stack",
-      "reference": "_ns_mosetta-ui_t_component_n_stack_v_0_0_8",
+      "reference": "_ns_mosetta-ui_t_component_n_stack_v_0_0_9",
       "settings": { "direction": "horizontal", "gap": "lg", "align": "start" },
       "children": [
         {
