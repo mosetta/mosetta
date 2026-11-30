@@ -26,7 +26,7 @@
     "@mosetta/server": "workspace:*",
     "@mosetta/server-action": "workspace:*",
     "@mosetta/tar": "workspace:*",
-    "@pnpm/dependency-path": "^1000.0.9",
+    "@pnpm/dependency-path": "^1001.1.10",
     "acorn": "^8.17.0",
     "postcss": "^8.5.15",
     "postcss-value-parser": "^4.2.0",
