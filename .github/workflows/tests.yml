@@ -57,7 +57,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-tests
       - name: Run this shard
-        run: pnpm test:integration --shard=${{ matrix.shard }}/4 --reporter=default --reporter=json --outputFile=reports/integration-${{ matrix.shard }}.json
+        run: pnpm test:integration --maxWorkers=2 --shard=${{ matrix.shard }}/4 --reporter=default --reporter=json --outputFile=reports/integration-${{ matrix.shard }}.json
       - name: Shard report
         if: always()
         uses: actions/upload-artifact@v4

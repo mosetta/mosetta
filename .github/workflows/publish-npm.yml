@@ -32,14 +32,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
           cache: pnpm
+
+      - name: Ensure npm CLI supports OIDC trusted publishing (>= 11.5.1)
+        run: npm install -g npm@latest
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Run verification checks
         run: pnpm check
+
+      - name: Generate package documentation files
+        run: pnpm run docs
 
       - name: Create Release PR or Publish to npm
         uses: changesets/action@v1

@@ -147,6 +147,8 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
       [...tarballByName.entries()].map(([name, tgzPath]) => [name, `file:${tgzPath}`]),
     );
     const workspaceYaml = [
+      'packages:',
+      '  - "."',
       'overrides:',
       ...Object.entries(overrides).map(([name, ref]) => `  ${JSON.stringify(name)}: ${JSON.stringify(ref)}`),
       '',
