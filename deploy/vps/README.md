@@ -3,17 +3,46 @@
 Run the full Mosetta platform on any Linux VPS (or single VM) with Docker Compose — zero
 Cloudflare bindings, zero Durable Objects.
 
+## Quick Install (Docker Only — Recommended)
+
+No `git`, `Node.js`, or `pnpm` is required on the VPS. Point `A` records for `<PLATFORM_DOMAIN>`
+and `*.<PLATFORM_DOMAIN>` at your VPS IP and run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mosetta/mosetta/main/deploy/vps/install.sh | sh
+```
+
+The interactive installer generates all cryptographic secrets into `/opt/mosetta/.env`, optionally
+enables the built-in **Pocket ID** OIDC server (`--profile idp`), automated offsite S3 backups
+(`--profile backup`), and ClickHouse telemetry (`--profile telemetry`), downloads
+`docker-compose.release.yml`, and starts the stack using prebuilt multi-arch images from
+`ghcr.io/mosetta/*`. The `init` container automatically bootstraps Garage, applies all SQL
+migrations, and uploads system bundles on both first boot and every upgrade:
+
+```sh
+# Zero-manual-steps upgrade
+sh /opt/mosetta/install.sh upgrade
+# (or: cd /opt/mosetta && docker compose pull && docker compose up -d)
+
+# Print step-by-step instructions to join a second VPS worker node
+sh /opt/mosetta/install.sh add-worker
+```
+
 ## Architecture
 
 | Service | Image | Exposure | Purpose |
 |---|---|---|---|
-| `caddy` | `caddy:2-alpine` | Ports `80`, `443` | Automatic TLS, reverse proxy for apps + public S3 buckets |
-| `edge-runtime` | `public.ecr.aws/supabase/edge-runtime:v1.79.5` | Internal (`9000`) | Runs `vpsMainWorker` and isolated per-site worker lines |
+| `caddy` | `caddy:2-alpine` | Ports `80`, `443` | Automatic TLS (`on_demand_tls`), reverse proxy for apps + public S3 buckets |
+| `init` *(release)* | `ghcr.io/mosetta/init` | One-shot | Idempotent Garage setup, SQL migrations, and prebuilt system bundle upload |
+| `edge-runtime` | `ghcr.io/mosetta/runtime` *(or `supabase/edge-runtime`)* | Internal (`9000`) | Runs `vpsMainWorker` and isolated per-site worker lines |
 | `sqld` | `ghcr.io/tursodatabase/libsql-server:latest` | Internal (`8080`, `8081`) | Multi-tenant SQLite over Hrana HTTP (`/v2/pipeline`) |
 | `garage` | `dxflrs/garage:v2.0.0` | Internal (`3900`, `3902`, `3903`) | Lightweight Rust S3 storage + static bucket web server |
-| `builder` *(optional)* | `apps/builder/Dockerfile` | Internal (`8080`) | Cloud Forge container for custom tile palettes (`--profile builder`) |
+| `pocket-id` *(optional)* | `ghcr.io/pocket-id/pocket-id:v1` | Internal (`1411`) | Built-in OIDC identity provider with Passkeys (`--profile idp`) |
+| `backup` *(optional)* | `ghcr.io/mosetta/backup` | Internal | Automated offsite S3 backups & site export/import (`--profile backup`) |
+| `builder` *(optional)* | `ghcr.io/mosetta/builder` | Internal (`8080`) | Cloud Forge container for custom tile palettes (`--profile builder`) |
+| `telemetry-ingest` *(optional)* | `ghcr.io/mosetta/telemetry` | Internal (`9100`) | ClickHouse telemetry & tracing pipeline (`--profile telemetry`) |
 
-## Prerequisites
+## Prerequisites (Building from Source)
 
 - Docker 24+ and Docker Compose v2+
 - Node 22+ (to build the VPS bundle and run `bootstrap.mjs`)

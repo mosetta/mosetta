@@ -8,6 +8,9 @@
 #
 # Optional Cloud Forge builder container:
 #   docker compose -f deploy/vps/docker-compose.yml --profile builder up -d
+#
+# Optional Pocket ID passkey OIDC provider:
+#   docker compose -f deploy/vps/docker-compose.yml --profile idp up -d
 
 services:
   caddy:
@@ -151,6 +154,20 @@ services:
     networks:
       - mosetta
 
+  pocket-id:
+    profiles:
+      - idp
+    image: ghcr.io/pocket-id/pocket-id:v1
+    restart: unless-stopped
+    environment:
+      APP_URL: https://idp.${PLATFORM_DOMAIN}
+      TRUST_PROXY: "true"
+      ENCRYPTION_KEY: ${POCKET_ID_ENCRYPTION_KEY:-}
+    volumes:
+      - pocket_id_data:/app/data
+    networks:
+      - mosetta
+
   builder:
     profiles:
       - builder
@@ -251,6 +268,7 @@ volumes:
   garage_meta:
   garage_data:
   clickhouse_data:
+  pocket_id_data:
 
 networks:
   mosetta:

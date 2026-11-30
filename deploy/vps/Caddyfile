@@ -52,6 +52,11 @@ api.{$PLATFORM_DOMAIN} {
 	import mosetta_edge
 }
 
+# Optional built-in Pocket ID (`--profile idp`). Unused when pointing OIDC_ISSUER to an external IdP.
+idp.{$PLATFORM_DOMAIN} {
+	reverse_proxy {$IDP_UPSTREAM:pocket-id:1411}
+}
+
 s3.{$PLATFORM_DOMAIN} {
 	@options method OPTIONS
 	handle @options {
