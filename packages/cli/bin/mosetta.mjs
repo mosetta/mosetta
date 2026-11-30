@@ -139,15 +139,25 @@ switch (cmd) {
         released = auto.ids;
       }
     }
+    const releasedSource = releasedFlag ?? auto?.source ?? null;
     const versionOverride = opt('--version', undefined) ?? (flag('--next-version') ? (auto?.nextVersion ?? null) : null);
-    await staticBuild(root, {
-      outDir: opt('--out', undefined),
-      fileSystem,
-      engine,
-      frameworkDir,
-      released,
-      versionOverride,
-    });
+    try {
+      await staticBuild(root, {
+        outDir: opt('--out', undefined),
+        fileSystem,
+        engine,
+        frameworkDir,
+        released,
+        releasedSource,
+        versionOverride,
+        spa: flag('--spa'),
+        showcase: !flag('--no-showcase'),
+        tileHosts: values('--tile-host'),
+      });
+    } catch (e) {
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
     break;
   }
   case 'dev': {
@@ -369,8 +379,8 @@ switch (cmd) {
       '      Generate a new portable tile under tiles/<name>/.',
       '  eject workbench [--overwrite]',
       '      Materialize an editable pages/workbench/ copy (locked: false).',
-      '  build [--root <dir>] [--out <dir>] [--no-typecheck] [--version <X.Y.Z> | --next-version] [--target <name>] [--released <url|file> | --standalone]',
-      '      Build client and server tile distributions.',
+      '  build [--root <dir>] [--out <dir>] [--no-typecheck] [--version <X.Y.Z> | --next-version] [--target <name>] [--released <url|file> | --standalone] [--tile-host <[key=]url>] [--spa] [--no-showcase]',
+      '      Build client and server tile distributions (or a client-only static SPA with --spa).',
       '  push [--target <name>] [--no-build] [--check] [--dry-run] [--json] [--draft [--channel <slug>] [--source <kind>] [--title <text>] [--url <https>] [--note <words>]]',
       '      Build and publish a tile palette release or named draft channel through the platform API.',
       '  content <push|pull> [--site <name>] [--target <name>] [--publish] [--overwrite] [--dry-run]',

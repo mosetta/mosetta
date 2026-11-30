@@ -23,8 +23,27 @@ import { sectionLog, silentLog, renderBuildReport } from './log.mjs';
 import { evaluateModule } from './evaluate.mjs';
 import { tokenFor } from './login.mjs';
 import { originOf } from './oauthClient.mjs';
+import { normalizeTileHostBases, renderShowcaseHtml } from './showcaseHtml.mjs';
+import {
+  buildSpaConfig,
+  fetchTileHostCatalogs,
+  parseProjectLanguages,
+  renderSpaShellHtml,
+  resolveTileHosts,
+} from './spaBuild.mjs';
 
 const isAbstractRoute = (pattern) => typeof pattern === 'string' && pattern.includes('{');
+
+function readOptionalJson(filePath) {
+  let raw;
+  try {
+    raw = fs.readFileSync(filePath, 'utf8');
+  } catch (err) {
+    if (err && typeof err === 'object' && err.code === 'ENOENT') return null;
+    throw err;
+  }
+  return JSON.parse(raw);
+}
 
 /**
  * Static publish / SSG. Produces a deployable static distributive in <root>/dist, split
@@ -224,11 +243,59 @@ export function withPackageVersionOverride(fileSystem, root, versionOverride) {
   });
 }
 
-/** `released` — the ids already where the build goes (releasedIdsOf): not built again */
-export async function staticBuild(root, { outDir, log = sectionLog('cli'), quiet = false, fileSystem, engine, frameworkDir, released = null, versionOverride = null }) {
+/**
+ * `released` — the ids already where the build goes (releasedIdsOf): not built again
+ * @param {string} root
+ * @param {{
+ *   outDir?: string,
+ *   log?: (line: string) => unknown,
+ *   quiet?: boolean,
+ *   fileSystem: unknown,
+ *   engine: unknown,
+ *   frameworkDir?: string | null,
+ *   released?: Set<string> | null,
+ *   versionOverride?: string | null,
+ *   spa?: boolean,
+ *   showcase?: boolean,
+ *   tileHosts?: readonly string[] | Record<string, string> | null,
+ *   releasedSource?: string | null,
+ *   fetchImpl?: typeof fetch,
+ * }} options
+ */
+export async function staticBuild(root, {
+  outDir,
+  log = sectionLog('cli'),
+  quiet = false,
+  fileSystem,
+  engine,
+  frameworkDir,
+  released = null,
+  versionOverride = null,
+  spa = false,
+  showcase = true,
+  tileHosts = null,
+  releasedSource = null,
+  fetchImpl = fetch,
+}) {
   // quiet (tests): summaries stay silent, build errors are still thrown as exceptions
   const out = quiet ? silentLog : log;
   const dist = outDir || path.join(root, 'dist');
+  const manifest = readOptionalJson(path.join(root, 'mosetta.json'));
+  const pkg = readOptionalJson(path.join(root, 'package.json'));
+  const projectConfig = readOptionalJson(path.join(root, 'config.json'));
+  const languages = parseProjectLanguages(projectConfig);
+  const resolvedTileHosts = resolveTileHosts(manifest?.tileHosts, tileHosts);
+  const hasExternalHosts = Object.keys(resolvedTileHosts).length > 0;
+
+  let effectiveReleased = released;
+  if (hasExternalHosts) {
+    const remote = await fetchTileHostCatalogs(resolvedTileHosts, { fetchImpl, log: out });
+    effectiveReleased = new Set([
+      ...(released ? [...released] : []),
+      ...remote.releasedIds,
+    ]);
+  }
+
   const buildFs = withPackageVersionOverride(fileSystem, root, versionOverride);
   const buildConfig = await loadBuildConfig(root);
   // the package catalog is fresh per build iteration; the prod closure sees dependencies only:
@@ -237,7 +304,17 @@ export async function staticBuild(root, { outDir, log = sectionLog('cli'), quiet
     fileSystem: buildFs,
     catalog: { ...scanCatalog({ fileSystem: buildFs, root, frameworkDir, includeDev: false }), framework: frameworkResolutions() },
   });
-  const state = await build(root, { mode: 'production', log: out, fileSystem: buildFs, resolver, engine, frameworkDir, buildConfig, evaluate: evaluateModule, released });
+  const state = await build(root, {
+    mode: 'production',
+    log: out,
+    fileSystem: buildFs,
+    resolver,
+    engine,
+    frameworkDir,
+    buildConfig,
+    evaluate: evaluateModule,
+    released: effectiveReleased,
+  });
   const report = renderBuildReport(state.report);
   if (report && !quiet) sectionLog('assets')(report);
 
@@ -249,38 +326,84 @@ export async function staticBuild(root, { outDir, log = sectionLog('cli'), quiet
   };
 
   // 1) copy build artifacts as-is (FS keys already carry the public/ | private/ split), EXCEPT the
-  // per-file public/pages/ collection and devOnly prefabs. system.js is a public/ artifact → shipped here.
+  // per-file public/pages/ collection, devOnly prefabs, and private/ in --spa mode.
   const devOnlyPrefabFiles = new Set(
     state.prefabs.filter((p) => p.json && p.json.devOnly).map((p) => `public/prefabs/${p.namespace}/${p.name}.json`),
   );
+  let wroteIndexHtml = false;
   for (const [rel, content] of state.fs.files) {
     if (rel.startsWith('public/pages/')) continue; // pages collection is not shipped (HTML + pages.json instead)
     if (devOnlyPrefabFiles.has(rel)) continue; // devOnly prefabs excluded from the distributive
+    if (spa && rel.startsWith('private/')) continue; // client-only SPA omits server-only private artifacts
+    if (rel === 'public/index.html') wroteIndexHtml = true;
     write(rel, content);
+  }
+
+  const shipped = state.pages.filter((p) => !(p.json && p.json.devOnly));
+  write('public/pages.json', JSON.stringify(shipped.map((p) => p.json)));
+
+  const spaConfig = buildSpaConfig({
+    tileHosts: resolvedTileHosts,
+    pages: shipped,
+    languages,
+  });
+  if (spa || hasExternalHosts) {
+    write('public/spa-config.json', `${JSON.stringify(spaConfig, null, 2)}\n`);
+  }
+
+  if (spa) {
+    const spaTitle = manifest?.title || manifest?.brand || pkg?.name || undefined;
+    write('public/index.html', renderSpaShellHtml({
+      title: spaTitle,
+      tileHosts: resolvedTileHosts,
+      pages: shipped,
+      languages,
+    }));
+    out(`mosetta build --spa → ${path.relative(root, dist) || dist}: catch-all index.html, ${shipped.length} page(s) in pages.json`
+      + (hasExternalHosts ? `, ${Object.keys(resolvedTileHosts).length} external tileHost(s)` : '')
+      + `, ${state.pages.length - shipped.length} devOnly page(s) excluded`);
+    return { dist, htmlCount: 1, pages: shipped.length, spa: true, showcase: false, tileHosts: resolvedTileHosts };
   }
 
   // 2) pages → HTML (concrete routes, flat in public/) + pages.json (all non-devOnly pages, for SPA router).
   // Render via @mosetta/server (the SAME renderer the dev worker uses), with relative refs.
-  const { module: server, cleanup } = await importServer(SERVER_RENDER_ENTRY);
-  const shipped = state.pages.filter((p) => !(p.json && p.json.devOnly));
-  // the unified entity catalog: boot tags + preload + styles + the slice into the envelope
-  const catalog = JSON.parse(state.fs.get('public/modules.json') ?? '[]');
+  const concretePages = shipped.filter((pg) => !isAbstractRoute(pg.json.pattern));
+  const skipped = shipped.length - concretePages.length;
   let html = 0;
-  let skipped = 0;
-  try {
-    for (const pg of shipped) {
-      if (isAbstractRoute(pg.json.pattern)) { skipped++; continue; } // → index.html later (deferred)
-      write(`public/${pg.name}.html`, server.renderPage(pg.json, { providerOrigin: '', catalog }));
-      html++;
+  if (concretePages.length > 0) {
+    const { module: server, cleanup } = await importServer(SERVER_RENDER_ENTRY);
+    // the unified entity catalog: boot tags + preload + styles + the slice into the envelope
+    const catalog = JSON.parse(state.fs.get('public/modules.json') ?? '[]');
+    try {
+      for (const pg of concretePages) {
+        if (pg.name === 'index') wroteIndexHtml = true;
+        write(`public/${pg.name}.html`, server.renderPage(pg.json, { providerOrigin: '', catalog }));
+        html++;
+      }
+    } finally {
+      cleanup();
     }
-  } finally {
-    cleanup();
   }
-  write('public/pages.json', JSON.stringify(shipped.map((p) => p.json)));
 
-  out(`mosetta build → ${path.relative(root, dist) || dist}: ${html} page HTML, ${shipped.length} page(s) in pages.json`
-    + (skipped ? `, ${skipped} abstract route(s) skipped (need index.html — deferred)` : '')
+  let showcaseEmitted = false;
+  if (!wroteIndexHtml && showcase) {
+    const showcaseHostBases = normalizeTileHostBases([
+      ...Object.values(resolvedTileHosts),
+      ...(releasedSource ? [releasedSource] : []),
+    ]);
+    write('public/index.html', renderShowcaseHtml({
+      title: manifest?.title || manifest?.brand || pkg?.name || 'Mosetta Palette',
+      brand: manifest?.brand || undefined,
+      tileHostBases: showcaseHostBases,
+    }));
+    showcaseEmitted = true;
+  }
+
+  out(`mosetta build → ${path.relative(root, dist) || dist}: ${html} page HTML`
+    + (showcaseEmitted ? ' + palette showcase index.html' : '')
+    + `, ${shipped.length} page(s) in pages.json`
+    + (skipped ? `, ${skipped} abstract route(s) skipped (use --spa for catch-all index.html)` : '')
     + `, ${state.pages.length - shipped.length} devOnly page(s) excluded`);
 
-  return { dist, htmlCount: html, pages: shipped.length };
+  return { dist, htmlCount: html, pages: shipped.length, spa: false, showcase: showcaseEmitted, tileHosts: resolvedTileHosts };
 }

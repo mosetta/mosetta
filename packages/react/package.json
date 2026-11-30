@@ -11,6 +11,7 @@
   "type": "commonjs",
   "exports": {
     ".": "./src/react.ts",
+    "./mosaic": "./src/mosaic.tsx",
     "./server-action": "./src/serverAction.ts",
     "./ssr": "./src/ssr.tsx",
     "./start": "./src/start.ts"

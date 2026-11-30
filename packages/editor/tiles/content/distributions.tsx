@@ -26,6 +26,7 @@ import './distributions.css';
 import { DRAFT_VERSION_PREFIX } from './drafts';
 import { NewTileAction } from './newTileModal';
 import { AddPaletteButton, PalettesNotAdded, servedFrom, takenPalettes, usePaletteServers } from './paletteServer';
+import { ExternalTileHostsSection } from './externalTileHosts';
 import type { IPaletteServers } from './paletteServer';
 import { usePalettesSwitch } from './palettesSwitch';
 import { TooltipHost } from './tooltips';
@@ -95,9 +96,7 @@ function Distributions(): ReactElement {
     && c.reference.namespace === d.namespace && c.reference.version === d.version)?.id;
 
   if (catalog.isLoading()) return <div className="distributions distributions--note">Loading the tile palettes…</div>;
-  if (catalog.isError() || (catalog.isSuccess() && !catalog.serverData.ok)) {
-    return <div className="distributions distributions--note">Could not read the tile palettes</div>;
-  }
+  if (catalog.isError() || !ok) return <div className="distributions distributions--note">Could not read the tile palettes</div>;
   const { card, draft, shown, block } = resolveOpenedDistribution({ opened, distributions, components, versions, draftsOf });
   const atVersion = (version: string): string | null => (card && compareVersions(version, card.version) !== 0 ? version : null);
   if (shown && block) {
@@ -157,6 +156,7 @@ function Distributions(): ReactElement {
         ))}
       </div>
       <PalettesNotAdded servers={servers} />
+      <ExternalTileHostsSection />
     </div>
   );
 }

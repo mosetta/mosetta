@@ -2,6 +2,7 @@
 // No SQL, no "begin a transaction": an operation that must be atomic (creating a project with its
 // owner, within the owner's limit) is atomic INSIDE the adapter. So an adapter can be written over
 // D1, Postgres, or anything else that can keep those promises — the contract tests say which.
+import type { IExternalTileHostsStore } from './externalTileHosts';
 import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IProjectRole, IUserRecord, IUserRef, TProjectMode, TProjectStatus, IProjectStorage } from './model';
 import type { IProjectScopesRegistry } from './scopes';
 import type { IProjectRolesRegistry } from './roleRegistry';
@@ -86,6 +87,8 @@ export interface IProjectRegistry extends IProjectScopesRegistry, IProjectRolesR
   attachServed(projectId: string, brand: string, servedBy: string): Promise<boolean>;
   /** a palette taken as a service detached from the project's site; one taken as code stays */
   detachServed(projectId: string, brand: string): Promise<void>;
+  /** External public HTTPS tile hosts attached to a project. */
+  readonly externalTileHosts: IExternalTileHostsStore;
 
   /** the projects a person holds a role on, with the roles they hold there, newest first */
   listFor(user: IUserRef): Promise<IMembership[]>;

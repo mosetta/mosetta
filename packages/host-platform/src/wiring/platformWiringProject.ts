@@ -109,6 +109,12 @@ export function projectConfigFor(
     secrets: platform.secrets,
     telemetry: platform.telemetry ?? null,
     palettes: codeBase ? palettesOf(platform, project, codeBase) : null,
+    externalTileHosts: {
+      list: () => platform.registry.externalTileHosts.list(project.id),
+      add: (input) => platform.registry.externalTileHosts.add(project.id, input),
+      update: (id, patch) => platform.registry.externalTileHosts.update(project.id, id, patch),
+      remove: (id) => platform.registry.externalTileHosts.remove(project.id, id),
+    },
     members: membersOf(platform, project),
     scopes: {
       state: () => platform.registry.roleState(project.id),

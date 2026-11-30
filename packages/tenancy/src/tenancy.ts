@@ -31,6 +31,14 @@ export type {
   TProjectMode,
   TProjectStatus,
 } from './model';
+export { MemoryExternalTileHostsStore, SqlExternalTileHostsStore } from './externalTileHosts';
+export type {
+  IAddExternalTileHostInput,
+  IExternalTileHostRecord,
+  IExternalTileHostsStore,
+  IUpdateExternalTileHostPatch,
+  TAddExternalTileHostResult,
+} from './externalTileHosts';
 export type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 export { ScopeFields } from './scopes';
 export type { IProjectScope, IScopeFields, TScopeWriteResult, IProjectScopesRegistry } from './scopes';

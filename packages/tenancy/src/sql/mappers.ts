@@ -1,4 +1,5 @@
 import { asDisabledDistributions } from '../model';
+import type { IExternalTileHostRecord } from '../externalTileHosts';
 import type {
   IPaletteRecord,
   IProjectRecord,
@@ -36,6 +37,7 @@ export interface IProjectRow {
 export interface IProjectWithPaletteRow extends IProjectRow {
   palette: string | null;
   served_by?: string | null;
+  external_tile_hosts_json?: string | null;
 }
 
 export interface IUserRow {
@@ -57,8 +59,10 @@ export const USER_COLUMNS = 'id, via, login, project_limit, created_at';
 
 export const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.ready, EXISTS(SELECT 1 FROM project_retirements tombstone WHERE tombstone.project_id=p.id) AS retired, p.mode, p.storage_bucket, p.storage_prefix, p.created_at, p.public_origin, p.namespace, p.disabled_distributions';
 
+const EXTERNAL_HOSTS_SQL = '(SELECT json_group_array(json_object(\'id\', e.id, \'projectId\', e.project_id, \'url\', e.url, \'label\', e.label, \'allowServerActions\', e.allow_server_actions, \'enabled\', e.enabled, \'createdAt\', e.created_at)) FROM project_external_tile_hosts e WHERE e.project_id = p.id) AS external_tile_hosts_json';
+
 /** A project with the palettes attached to it: one row per palette (or one with none). */
-export const PROJECT_WITH_PALETTES = `SELECT ${PROJECT_COLUMNS}, a.brand AS palette, a.served_by AS served_by FROM projects p LEFT JOIN palette_attachments a ON a.project_id = p.id`;
+export const PROJECT_WITH_PALETTES = `SELECT ${PROJECT_COLUMNS}, a.brand AS palette, a.served_by AS served_by, ${EXTERNAL_HOSTS_SQL} FROM projects p LEFT JOIN palette_attachments a ON a.project_id = p.id`;
 
 export const PALETTE_ORDER = 'ORDER BY a.attached_at, a.brand';
 
@@ -103,13 +107,42 @@ export class SqlRegistryMappers {
     };
   }
 
+  static externalTileHostsOf(text: string | null | undefined): IExternalTileHostRecord[] {
+    if (!text) return [];
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      if (!Array.isArray(parsed)) return [];
+      const hosts: IExternalTileHostRecord[] = [];
+      for (const item of parsed) {
+        if (!item || typeof item !== 'object') continue;
+        const r = item as Record<string, unknown>;
+        if (typeof r.id !== 'string' || typeof r.projectId !== 'string' || typeof r.url !== 'string') continue;
+        hosts.push({
+          id: r.id,
+          projectId: r.projectId,
+          url: r.url,
+          label: typeof r.label === 'string' ? r.label : null,
+          allowServerActions: r.allowServerActions === 1 || r.allowServerActions === true,
+          enabled: r.enabled === 1 || r.enabled === true,
+          createdAt: typeof r.createdAt === 'string' ? r.createdAt : '',
+        });
+      }
+      return hosts.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    } catch {
+      // fallback: unreadable JSON falls back to empty external tile hosts list
+      return [];
+    }
+  }
+
   static projectWithPalettes(rows: readonly IProjectWithPaletteRow[]): IProjectRecord | null {
     if (!rows.length) return null;
     const attached = rows.filter((row): row is IProjectWithPaletteRow & { palette: string } => Boolean(row.palette));
+    const externalTileHosts = SqlRegistryMappers.externalTileHostsOf(rows[0].external_tile_hosts_json);
     return {
       ...SqlRegistryMappers.projectOf(rows[0]),
       palettes: attached.map((row) => row.palette),
       servedPalettes: attached.filter((row) => row.served_by).map((row) => row.palette),
+      ...(externalTileHosts.length > 0 ? { externalTileHosts } : {}),
     };
   }
 

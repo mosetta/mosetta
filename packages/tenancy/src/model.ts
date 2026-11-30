@@ -42,6 +42,8 @@ export interface IUserRecord extends IPerson {
  * - suspended: kept, not served (abuse, unpaid, the owner's request)
  * - deleting: its content is being removed; the record goes last
  */
+import type { IExternalTileHostRecord } from './externalTileHosts';
+
 export type TProjectStatus = 'provisioning' | 'active' | 'suspended' | 'deleting';
 export const PROJECT_STATUSES: readonly TProjectStatus[] = ['provisioning', 'active', 'suspended', 'deleting'];
 
@@ -88,6 +90,8 @@ export interface IProjectRecord {
    * their publisher — the site takes their public code only. Read with `palettes`.
    */
   readonly servedPalettes?: readonly string[];
+  /** External public HTTPS tile hosts attached to this project (`transport: 'web'`). */
+  readonly externalTileHosts?: readonly IExternalTileHostRecord[];
 }
 
 /**

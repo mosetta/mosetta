@@ -227,13 +227,29 @@ export function providersFor(template: readonly unknown[], project: IProjectReco
   const palettes = (project.palettes ?? []).flatMap((brand) => (fillTemplate(paletteEntries, project, brand) as Record<string, unknown>[])
     .filter((entry) => !served.has(brand) || entry.store === 'public-code')
     .map((entry) => ({ ...entry, source: brand })));
-  return parseStoreConnectors([...own, ...palettes]);
+  const externalHosts = (project.externalTileHosts ?? [])
+    .filter((host) => host.enabled)
+    .flatMap((host) => {
+      const source = `ext/${host.id}`;
+      const entries: Record<string, unknown>[] = [
+        { name: `${host.id}-public`, store: 'public-code', intent: 'read', connector: { transport: 'web', url: host.url }, source },
+      ];
+      if (host.allowServerActions) {
+        entries.push({ name: `${host.id}-private`, store: 'private-code', intent: 'read', connector: { transport: 'web', url: host.url }, source });
+      }
+      return entries;
+    });
+  return parseStoreConnectors([...own, ...palettes, ...externalHosts]);
 }
 
-/** The palettes a project takes tiles from as one cache key (served palettes marked). */
+/** The palettes a project takes tiles from as one cache key (served & external URL hosts marked). */
 export const palettesKeyOf = (project: IProjectRecord): string => {
   const served = new Set(project.servedPalettes ?? []);
-  return (project.palettes ?? []).map((brand) => (served.has(brand) ? `${brand}@served` : brand)).join(',');
+  const own = (project.palettes ?? []).map((brand) => (served.has(brand) ? `${brand}@served` : brand));
+  const ext = (project.externalTileHosts ?? [])
+    .filter((host) => host.enabled)
+    .map((host) => `ext/${host.id}${host.allowServerActions ? '@srv' : ''}`);
+  return [...own, ...ext].join(',');
 };
 
 /** A project's content store as the platform reaches it — with the template's credentials. */

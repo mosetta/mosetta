@@ -7,6 +7,7 @@
 // project's `members` and its own `roles` (who may do what — asked by every editor request) for
 // `membersTtlMs`: a role taken back elsewhere is lost that much later. A mutation through this wrapper drops what
 // it cached; a mutation elsewhere (another isolate) shows after the TTL at the latest.
+import type { IExternalTileHostsStore } from './externalTileHosts';
 import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IProjectRole, IUserRecord, IUserRef, TProjectStatus } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 import { ScopeFields } from './scopes';
@@ -39,11 +40,31 @@ export class CachedRegistry implements IProjectRegistry {
 
   private readonly now: () => number;
 
+  readonly externalTileHosts: IExternalTileHostsStore;
+
   constructor(private readonly inner: IProjectRegistry, { ttlMs = 30_000, missTtlMs = 2_000, membersTtlMs = 10_000, now = Date.now }: ICacheOptions = {}) {
     this.ttlMs = ttlMs;
     this.membersTtlMs = membersTtlMs;
     this.missTtlMs = missTtlMs;
     this.now = now;
+    this.externalTileHosts = {
+      list: (projectId) => this.inner.externalTileHosts.list(projectId),
+      add: async (projectId, input) => {
+        const res = await this.inner.externalTileHosts.add(projectId, input);
+        if (res.ok) this.cache.clear();
+        return res;
+      },
+      update: async (projectId, id, patch) => {
+        const res = await this.inner.externalTileHosts.update(projectId, id, patch);
+        if (res) this.cache.clear();
+        return res;
+      },
+      remove: async (projectId, id) => {
+        const res = await this.inner.externalTileHosts.remove(projectId, id);
+        if (res) this.cache.clear();
+        return res;
+      },
+    };
   }
 
   async bySubdomain(subdomain: string): Promise<IProjectRecord | null> {

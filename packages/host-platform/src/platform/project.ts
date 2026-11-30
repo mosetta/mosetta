@@ -20,6 +20,8 @@ import { mayHere } from '../host/people';
 import { ProjectPermissionsUnavailable } from '../permissions/projectPermissions';
 import { personOf } from '../tokens/tokens';
 import type { IFrontDoor, ISiteFront } from './frontDoor';
+import { EXTERNAL_TILE_HOSTS_PATH, handleExternalTileHosts } from './externalTileHostsHttp';
+import type { IExternalTileHostsHere } from './externalTileHostsHttp';
 import { DISTRIBUTIONS_PATH, handlePalettesSwitch } from './palettesSwitch';
 import type { IPalettesHere } from './palettesSwitch';
 import type { IProvisioning } from './provisioning';
@@ -99,6 +101,8 @@ export interface IProjectConfig extends IHostConfig {
   readonly repositories?: IRepositoryReach | null;
   /** the platform's tile palettes the project switches on and off; absent — none here */
   readonly palettes?: IPalettesHere | null;
+  /** external public HTTPS tile hosts attached to this project; absent — none here */
+  readonly externalTileHosts?: IExternalTileHostsHere | null;
   /** the project's people and roles, managed from its site; absent — no list of them here */
   readonly members?: IMembersHere | null;
   readonly scopes?: IScopesHere | null;
@@ -127,7 +131,7 @@ export const platformRoutes: IHostExtension<IProjectConfig> = {
     platformOrigin: config.cabinetOrigin ?? (config.platformDomain ? `https://${config.platformDomain}` : null),
     ...(config.siteCode ? { forge: FORGE_PREFIX } : {}),
   }),
-  needsEditors: (pathname) => [REPOSITORIES_PATH, DISTRIBUTIONS_PATH, MEMBERS_PATH, SCOPES_PATH, '/__mosetta__/invitations'].includes(pathname)
+  needsEditors: (pathname) => [REPOSITORIES_PATH, DISTRIBUTIONS_PATH, EXTERNAL_TILE_HOSTS_PATH, MEMBERS_PATH, SCOPES_PATH, '/__mosetta__/invitations'].includes(pathname)
     || (pathname.startsWith(`${FORGE_PREFIX}/`) && !pathname.startsWith(`${FORGE_PREFIX}/assets/`)),
   async serve(request, config) {
     const { pathname } = new URL(request.url);
@@ -147,6 +151,9 @@ export const platformRoutes: IHostExtension<IProjectConfig> = {
     // the platform's tile palettes this site takes — its editors see them, an owner switches them
     if (pathname === DISTRIBUTIONS_PATH) {
       return editorsOnly(request, config, (session) => handlePalettesSwitch(request, config.palettes, mayHere(config, session.sub, 'palettes.manage')));
+    }
+    if (pathname === EXTERNAL_TILE_HOSTS_PATH) {
+      return editorsOnly(request, config, (session) => handleExternalTileHosts(request, config.externalTileHosts, mayHere(config, session.sub, 'palettes.manage')));
     }
     // the site's people and roles — its people see them, whoever manages people changes them
     if (pathname === MEMBERS_PATH) return editorsOnly(request, config, (session) => handleMembers(request, config.members, { userId: session.sub, ceiling: config.people.get(session.sub) ?? [] }));

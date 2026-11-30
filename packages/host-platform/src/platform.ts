@@ -56,6 +56,8 @@ export { SITE_WORD_RE, frontDoorOf, serveFrontDoor, serveSiteFront, siteFrontOf 
 export type { IFrontDoor, ISiteFront, TSiteForward } from './platform/frontDoor';
 export { DISTRIBUTIONS_PATH, handlePalettesSwitch } from './platform/palettesSwitch';
 export type { IPalettesHere } from './platform/palettesSwitch';
+export { EXTERNAL_TILE_HOSTS_PATH, handleExternalTileHosts } from './platform/externalTileHostsHttp';
+export type { IExternalTileHostsHere } from './platform/externalTileHostsHttp';
 export {
   PROJECT_PATH,
   VISITOR_BODY_MAX,

@@ -1,3 +1,9 @@
+export { ExternalTileHostPolicy } from './palettes/externalTileHostPolicy';
+export type {
+  IExternalTileHostUrlOptions,
+  TCatalogProbeResult,
+  TExternalTileHostUrlResult,
+} from './palettes/externalTileHostPolicy';
 export {
   forgeAnswerOf,
   forgeRequestOf,

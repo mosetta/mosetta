@@ -4,18 +4,10 @@ import { PermissionCatalogue } from '@mosetta/content/access';
 import type { IOperationDefinition } from '@mosetta/server-action/access';
 import { asDisabledDistributions, asPublicOrigin, limitOf, OWNER, projectPrefix, subdomainIssue } from './model';
 import type {
-  IIdentity,
-  IMember,
-  IMembership,
-  IPaletteRecord,
-  IPerson,
-  IProjectRecord,
-  IProjectRole,
-  IRoleGrant,
-  IUserRecord,
-  IUserRef,
-  TProjectStatus,
+  IIdentity, IMember, IMembership, IPaletteRecord, IPerson, IProjectRecord,
+  IProjectRole, IRoleGrant, IUserRecord, IUserRef, TProjectStatus,
 } from './model';
+import { MemoryExternalTileHostsStore } from './externalTileHosts';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 import { ProjectRoleChanges } from './roleChanges';
 import type { IProjectRoleState, IRoleActor, TRoleChange } from './roleChanges';
@@ -63,27 +55,34 @@ export class MemoryRegistry implements IProjectRegistry {
 
   private readonly scopeStore: MemoryScopeStore;
 
+  readonly externalTileHosts: MemoryExternalTileHostsStore;
+
   constructor({ now = () => new Date().toISOString(), newId = () => crypto.randomUUID(), people = [] }: IMemoryRegistryOptions = {}) {
     this.now = now;
     this.newId = newId;
     this.userStore = new MemoryUserStore({ now: this.now, newId: this.newId, people });
     this.paletteStore = new MemoryPaletteStore({ now: this.now, newId: this.newId, projects: this.projects });
     this.scopeStore = new MemoryScopeStore({ now: this.now, newId: this.newId, roleRevisions: this.roleRevisions });
+    this.externalTileHosts = new MemoryExternalTileHostsStore((id) => this.projects.has(id), this.now, this.newId);
+  }
+
+  private hydrate(project: IProjectRecord | undefined): IProjectRecord | null {
+    if (!project) return null;
+    const withPalettes = this.paletteStore.withPalettes(project);
+    const externalTileHosts = this.externalTileHosts.listSync(project.id);
+    return externalTileHosts.length > 0 ? { ...withPalettes, externalTileHosts } : withPalettes;
   }
 
   bySubdomain(subdomain: string): Promise<IProjectRecord | null> {
-    const project = [...this.projects.values()].find((p) => p.subdomain === subdomain);
-    return Promise.resolve(project ? this.paletteStore.withPalettes(project) : null);
+    return Promise.resolve(this.hydrate([...this.projects.values()].find((p) => p.subdomain === subdomain)));
   }
 
   byId(id: string): Promise<IProjectRecord | null> {
-    const project = this.projects.get(id);
-    return Promise.resolve(project ? this.paletteStore.withPalettes(project) : null);
+    return Promise.resolve(this.hydrate(this.projects.get(id)));
   }
 
   byNamespace(namespace: string): Promise<IProjectRecord | null> {
-    const project = [...this.projects.values()].find((p) => p.namespace === namespace);
-    return Promise.resolve(project ? this.paletteStore.withPalettes(project) : null);
+    return Promise.resolve(this.hydrate([...this.projects.values()].find((p) => p.namespace === namespace)));
   }
 
   /** Count universal ownership through includes too; invalid definitions never reduce a quota. */
@@ -150,6 +149,7 @@ export class MemoryRegistry implements IProjectRegistry {
     this.roleRevisions.delete(id);
     this.scopeStore.removeProject(id);
     this.paletteStore.removeProject(id);
+    this.externalTileHosts.clearProject(id);
     return Promise.resolve(true);
   }
 
