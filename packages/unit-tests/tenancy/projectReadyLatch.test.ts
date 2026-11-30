@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { creationFixture } from '../cloudflare/platformCreationFixture';
+import { creationFixture } from '../platform/platformCreationFixture';
 
 describe('Primary readiness bootstrap latch', ()=>{
   it('keeps existing ready projects monotone and permits status pause with source invalidation', async ()=>{

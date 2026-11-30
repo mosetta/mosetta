@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { creationFixture } from '../cloudflare/platformCreationFixture';
+import { creationFixture } from '../platform/platformCreationFixture';
 import { DEFAULT_ABANDONED_CREATION_MS, SqlResourceReconciler } from '../../tenancy/src/resources/sqlReconciler';
 import type { ISqlDatabase } from '../../tenancy/src/sql';
 

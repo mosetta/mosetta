@@ -25,7 +25,7 @@ import {
 import { PlatformControl, PortableRootProjectCreation } from '../../host-platform/src/authorities';
 import { portablePlatformRuntimeOf } from '../../host-platform/src/orchestrators/platformRuntime';
 import { portableProjectAuthorizationSourceOf } from '../../host-platform/src/wiring/platformWiring';
-import { creationFixture } from '../cloudflare/platformCreationFixture';
+import { creationFixture } from '../platform/platformCreationFixture';
 
 async function createProgramSiteFixture(options: { readonly withSiteCreate: boolean }) {
   const f = await creationFixture(false);
