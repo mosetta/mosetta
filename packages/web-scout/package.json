@@ -1,7 +1,6 @@
 {
   "name": "@mosetta/web-scout",
   "version": "0.0.1",
-  "private": true,
   "license": "MIT",
   "description": "Zero-dependency site scouting, readable HTML-to-markdown extraction, and provider-neutral browser screenshot orchestration.",
   "type": "module",
@@ -16,5 +15,13 @@
   },
   "dependencies": {
     "@mosetta/core": "workspace:*"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/web-scout"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

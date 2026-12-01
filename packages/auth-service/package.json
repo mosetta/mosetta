@@ -1,7 +1,6 @@
 {
   "name": "@mosetta/auth-service",
   "version": "0.0.9",
-  "private": true,
   "license": "MIT",
   "description": "Portable Mosetta identity authority HTTP service, browser BFF, OIDC sign-in, consent and account UI, and secret-authenticated internal HTTP transport.",
   "type": "module",
@@ -22,5 +21,13 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/auth-service"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

@@ -1,7 +1,6 @@
 {
   "name": "@mosetta/mcp",
   "version": "0.0.9",
-  "private": true,
   "license": "MIT",
   "description": "Portable Mosetta Model Context Protocol (MCP) Streamable HTTP server and site content, code, memory, and notes tools.",
   "type": "module",
@@ -26,5 +25,13 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/mcp"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

@@ -1,7 +1,6 @@
 {
   "name": "@mosetta/services",
   "version": "0.0.9",
-  "private": true,
   "license": "MIT",
   "description": "Portable Mosetta cross-site services protocol: installation handshake, sealed connections, action forwarding, grant filtering, and SQL-guarded service IO.",
   "type": "module",
@@ -25,5 +24,13 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/services"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

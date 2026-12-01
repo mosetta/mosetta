@@ -1,7 +1,6 @@
 {
   "name": "@mosetta/github",
   "version": "0.0.1",
-  "private": true,
   "license": "MIT",
   "description": "Zero-dependency GitHub App (Web Crypto RS256), OAuth, and read-only repository client.",
   "type": "module",
@@ -16,5 +15,13 @@
   },
   "dependencies": {
     "@mosetta/core": "workspace:*"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/github"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

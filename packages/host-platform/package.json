@@ -1,7 +1,6 @@
 {
   "name": "@mosetta/host-platform",
   "version": "0.0.9",
-  "private": true,
   "license": "MIT",
   "description": "Portable Mosetta platform host doors and project authorization services: permission catalogues, members and scopes HTTP doors, registry consent templates, and secret-authenticated internal HTTP transport.",
   "type": "module",
@@ -42,5 +41,13 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/host-platform"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

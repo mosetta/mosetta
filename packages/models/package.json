@@ -1,7 +1,6 @@
 {
   "name": "@mosetta/models",
   "version": "0.0.1",
-  "private": true,
   "license": "MIT",
   "description": "Portable LLM provider routing, usage cost calculation, lazy AI SDK client factory, and provider-neutral speech transcription.",
   "type": "module",
@@ -21,5 +20,13 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/models"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

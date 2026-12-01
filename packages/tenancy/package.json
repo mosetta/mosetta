@@ -1,7 +1,6 @@
 {
   "name": "@mosetta/tenancy",
   "version": "0.0.44",
-  "private": true,
   "license": "MIT",
   "description": "mosetta project registry: users, projects, memberships and the projects' tile palettes behind a port of domain operations, with an in-memory adapter and a SQL adapter for Cloudflare D1 (portable SQL, plain migrations); a project's secrets, sealed under a root key and given to its server sides by scope.",
   "type": "module",
@@ -20,5 +19,13 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/tenancy"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

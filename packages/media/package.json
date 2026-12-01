@@ -1,7 +1,6 @@
 {
   "name": "@mosetta/media",
   "version": "0.0.9",
-  "private": true,
   "license": "MIT",
   "description": "Portable Mosetta media domain: upload tickets, staging/publication state machine, preview grants, HTTP controller, and host bridge over an injectable storage port.",
   "type": "module",
@@ -23,5 +22,13 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/media"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
