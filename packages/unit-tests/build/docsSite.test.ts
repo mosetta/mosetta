@@ -269,8 +269,8 @@ describe('the docs site lays the documentation out as Fumadocs pages', () => {
 
     const ranked = DocsShellCodec.search([
       { title: 'Quick Start', href: '/quick-start', group: 'Getting Started', snippet: 'Launch in 5 min' },
-      { title: 'Server Pipeline', href: '/server-pipeline', group: 'Architecture', snippet: 'workerd isolates' },
-    ], 'workerd');
+      { title: 'Server Pipeline', href: '/server-pipeline', group: 'Architecture', snippet: 'portable V8 isolates' },
+    ], 'isolates');
     expect(ranked.map((r) => r.href)).toEqual(['/server-pipeline']);
 
     const parsed = LiveExamplePropsCodec.parseProps('{"headline":"Hi","count":2,"compact":false}');

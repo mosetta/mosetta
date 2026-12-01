@@ -47,11 +47,9 @@ const root = path.resolve(opt('--root', process.cwd()));
 // defaults, otherwise a default silently drags node back into portable code.
 //   fileSystem — where sources come from (one implementation so far: disk); the package resolver
 //   is rebuilt BEFORE EVERY build iteration from the scanner catalog — inside dev/build
-//   engine — what builds the module graph. ONE for all environments: wasm (`@rollup/browser` +
-// `esbuild-wasm`) — the same set that ships into the isolate. The framework deliberately has no
-// native binaries (per-OS platform builds, CI matrices and differential verification of two
-// engines are a class of problems we do not have to own). Extra speed comes via the
-// `mosetta.engine.mjs` hook (see engineLoader.mjs).
+//   engine — what builds the module graph. ONE esbuild toolchain across environments: Node `esbuild`
+//   locally and `esbuild-wasm` in browser/container builds, with byte-for-byte output parity.
+//   Custom engine overrides can be supplied via `mosetta.engine.mjs` (see engineLoader.mjs).
 const fileSystem = new NodeFileSystem();
 // The directory GENERATED facets' imports (default ssr) resolve from: the @mosetta/build
 // installation, where @mosetta/router, @mosetta/server and react are declared.
@@ -169,9 +167,9 @@ switch (cmd) {
     break;
   }
   case 'dev': {
-    // one public port: workerd holds render, static assets and the content channel; node builds
-    // and watches files, opening no sockets. `--port` picks the address; a busy port is
-    // diagnosed at startup (most often a copy that survived a previous run).
+    // one public port: `@mosetta/dev-runtime` holds render, static assets and the content channel
+    // under strict CF ∩ VPS isolate limits; node builds and watches files. `--port` picks the
+    // address; a busy port is diagnosed at startup (most often a copy that survived a previous run).
     // in-memory build by default; --write (or --emit) mirrors the raw build to <root>/dist for inspection.
     const write = flag('--write') || flag('--emit');
     const port = Number(opt('--port', 3000));

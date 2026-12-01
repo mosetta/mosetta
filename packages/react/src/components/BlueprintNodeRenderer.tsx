@@ -1,3 +1,9 @@
+// Layer 2 React blueprint renderer invariants:
+// - Exactly 2 React contexts cross the tree (`DI` + immutable `NodeContext` pointer carrying only `id`):
+//   mutable node data/children live in DI-keyed `nodeStatesOf(di)`, never in React context, so edits
+//   never invalidate untouched sibling `memo` bailouts.
+// - Child elements are keyed by `${child.id}@${child.reference}` so shared prefabs preserve DOM and
+//   React state across page navigations while a changed tile reference remounts cleanly.
 import { INodePointer, IProvidedChild, nodeStatesOf, ProvideNode } from '../hooks/NodeContext';
 import { useHydrated } from '../hooks/clientState';
 import { usePageOf } from '../hooks/usePage';

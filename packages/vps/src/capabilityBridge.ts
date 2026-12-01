@@ -1,3 +1,9 @@
+// Layer 1 VPS capability bridge invariants:
+// - User Deno isolates never receive raw S3, database, or secret credentials; every privileged
+//   operation crosses this loopback HTTP bridge (`POST /__mosetta_vps_cap__`) with a random per-request token.
+// - A capability token MUST remain registered until the response body / SSE stream finishes or its
+//   `AbortSignal` fires (never released on response-header arrival), bounded by `maxCapabilityLifetimeMs`.
+// - Zero Durable Objects or sticky in-memory tenant state: tokens are ephemeral per HTTP invocation.
 import { Errors } from '@mosetta/core';
 import type { ICallerFetch } from '@mosetta/server-action/core';
 import type { IDatabaseRpc, IDatabaseStatement, IMigration } from '@mosetta/server-action/server';

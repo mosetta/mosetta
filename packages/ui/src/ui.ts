@@ -1,3 +1,15 @@
+/**
+ * @doc Shared UI primitives and scoped CSS
+ *
+ * Shared headless and styled React UI primitives for Mosetta surfaces and tiles. Styles use
+ * granular CSS imports (`@mosetta/ui/base.css` plus per-component slices such as
+ * `@mosetta/ui/button.css`) and are never auto-imported from the JS root entrypoint, keeping
+ * dependency artifacts CSS-free and sharing component CSS across modules.
+ *
+ * All generated utility and component classes are scoped under the `.dui-*` prefix (with a
+ * `dui-root` container and `dui:` utilities) and integrate directly with host theme CSS variables
+ * without leaking global resets into surrounding page markup.
+ */
 // @mosetta/ui — the shadcn-style base library. Bundled into consumers as a
 // dependency artifact; NO css import here (dependency artifacts carry no css) — a consuming
 // MODULE imports '@mosetta/ui/base.css' + per-component slices ('@mosetta/ui/button.css', ...)

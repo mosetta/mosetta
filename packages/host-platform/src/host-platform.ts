@@ -1,3 +1,12 @@
+// Architectural invariants for @mosetta/host-platform (Layer 3 portable platform core):
+// - Zero Durable Objects, zero `cloudflare:*` imports, and zero direct `cf-connecting-ip` reads
+//   (client IP is strictly injected via host-provided `clientIp`).
+// - Multi-statement SQL mutations must serialize in a single `db.batch()` call (never N+1 loops).
+// - Inter-worker internal HTTP calls authenticate via `x-mosetta-internal-secret` (`INTERNAL_SECRET_HEADER`).
+// - Subpath weight split: `./host` excludes tenancy and AI SDK; `./platform` excludes AI SDK;
+//   `./orchestrators` is the only subpath allowed to pull in AI SDK dependencies.
+// - Content writes follow the lock-free 3-step protocol (immutable blob PUT -> SQL batch CAS ->
+//   monotonic `manifest.json` sync; see `./authorities`).
 export {
   HostPlatformConfigError,
   HostPlatformConflictError,

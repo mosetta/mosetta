@@ -1,3 +1,8 @@
+// Layer 2 browser bootstrap CSS/handover invariant:
+// - `getModule(ref)` MUST NOT resolve a tile before its CSS stylesheets are applied (gated via
+//   `handedOver` after `styles.ensureCss()` + `loader.load()` settle), preventing FOUC on the
+//   editor canvas and during lazy client navigation. Static `<head>` sheets are not awaited.
+//
 // mosetta bootstrap — the browser start of a page. Deliberately
 // package-agnostic — it knows nothing about react/di/etc. It only: (1) installs the factory
 // module loader from the app node's version settings — an IDEMPOTENT prolog, because

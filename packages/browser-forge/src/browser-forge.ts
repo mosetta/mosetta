@@ -1,3 +1,11 @@
+// Architectural invariants for @mosetta/browser-forge:
+// - Strict untrusted-code isolation: `evaluate()` runs palette modules exclusively inside a hidden
+//   `<iframe sandbox="allow-scripts">` WITHOUT `allow-same-origin` (`origin === "null"`), preventing
+//   any access to cookies, storage, Cache API, or workbench DOM/origin.
+// - Server-builder fallback: palettes using `git:`, `file:`, or `link:` dependencies or a custom
+//   `mosetta.build.mjs` MUST fall back to the server builder rather than executing locally.
+// - Supply-chain integrity: every npm `.tgz` tarball is verified against its SHA-512 integrity hash
+//   (`verifyIntegrity`) before extraction or persistence in the browser Cache API.
 export {
   BrowserForgeError,
   ForgeBuildError,

@@ -1,3 +1,24 @@
+/**
+ * @doc Embedding a mosaic in any React app
+ *
+ * Mount Mosetta tiles inside any existing React application (Next.js, Vite, SPA) without handing
+ * over the document root or routing. Wrap the app (or a subtree) in
+ * `<MosaicProvider tileHosts={[...]}>` and render one or more `<Mosaic blueprint={...} />` trees
+ * inside it.
+ *
+ * Each entry in `tileHosts` is either a base URL string or an `ITileHostConfig`
+ * (`{ url: string; key?: string }`). The provider builds a single shared `MosaicTilesHolder` that
+ * fetches tile catalogs, resolves versioned dependencies, and shares loaded modules across all
+ * `<Mosaic>` instances under it.
+ *
+ * Host-app React deduplication runs through `substitutions`: pass `{ react, 'react/jsx-runtime' }`
+ * (or additional shared modules) so dynamically loaded tiles use the host application's React
+ * instance instead of loading a second copy.
+ *
+ * Each `<Mosaic>` creates an isolated DI scope with an `InertRouter` (unless a custom `router` is
+ * provided) and a style-only `MosaicStyleHeadWriter`: `useStyler()` stylesheets are injected into
+ * `document.head` and removed on unmount, while host `<title>` and `<meta>` tags stay untouched.
+ */
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import { Errors } from '@mosetta/core';

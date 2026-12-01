@@ -1,3 +1,10 @@
+// Architectural invariants for NatsRateLimiter:
+// - Zero external dependencies, zero `node:*`, and zero `cloudflare:*` (Web Standard `WebSocket` only).
+// - 0 ms hot-path guarantee: `limit()` checks the local sliding window synchronously in RAM and
+//   broadcasts accepted hits asynchronously via `bus.publish()` (`excludeSelf: true`), never awaiting
+//   network I/O on the request path.
+// - Graceful degradation: if NATS disconnects or is unreachable, limiting falls back seamlessly to
+//   local in-memory enforcement without throwing or blocking traffic.
 import type { IClusterBus } from './natsClusterBus';
 import type { INatsSubscription } from './natsWsClient';
 

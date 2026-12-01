@@ -1,3 +1,10 @@
+// Architectural invariants for @mosetta/s3-media:
+// - Portable streaming FIPS 180-4 SHA-256 (`Sha256Hasher` / `Sha256StreamHasher`) implemented in
+//   pure TypeScript without `crypto.DigestStream`, so hashing works identically across
+//   edge-runtime, Node, and Cloudflare Workers.
+// - Split S3 endpoint contract: server/worker requests target the internal (`http://`) S3 endpoint,
+//   while browser presigned URLs are signed against the public (`https://`) presign origin.
+// - Idempotent immutable uploads use `If-None-Match: *` and treat HTTP `412` as idempotent success.
 export {
   S3MediaConfigError,
   S3MediaError,

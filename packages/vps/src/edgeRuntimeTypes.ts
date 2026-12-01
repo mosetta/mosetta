@@ -1,3 +1,8 @@
+// Layer 1 VPS isolate loader contract invariants (shared with `edgeRuntimeLoader.ts`):
+// - Zero Durable Objects: user isolates run statelessly in an LRU warm pool (`WarmIsolatePool`)
+//   with per-request loopback capabilities kept open across SSE streams until `AbortSignal` / close.
+// - Repeated `546` supervisor kills trip `IsolateCircuitBreaker` (`503` + `retry-after`) per site
+//   so a misbehaving isolate cannot starve the shared host pool.
 import { Errors } from '@mosetta/core';
 import { VpsRuntimeError } from './errors';
 

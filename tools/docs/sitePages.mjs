@@ -532,9 +532,9 @@ export function docsSitePages({
 
     const content = [
       b.node(refs.docs('homeHero'), {
-        badge: 'Open Protocol · React + SQLite + workerd',
+        badge: 'Open Protocol · React + SQLite + V8 Isolates',
         title: 'Build websites as a living mosaic',
-        subtitle: 'Autonomous, versioned tiles with React UI, typed Zod settings, isolated SQLite databases, and visual editing — portable across Cloudflare, self-hosted VPS, and local dev.',
+        subtitle: 'Autonomous, versioned tiles with React UI, typed Zod settings, isolated SQLite databases, and visual editing — portable across local Node.js, self-hosted VPS, and Mosetta Cloud.',
         primaryLabel: 'Quick Start →',
         primaryHref: guides.some((g) => g.slug === 'quick-start') ? '/quick-start' : (documented[0] ? routeOf(documented[0]) : '/'),
         secondaryLabel: 'Architecture',

@@ -1,3 +1,10 @@
+// Layer 1 VPS host entrypoint invariants:
+// - Zero Durable Objects: all host state is mediated through stateless portable ports
+//   (`IDatabaseRpc`, `IStoreCapability`, `IRateLimiter`, `IBrowserSessionBinding`, `IWorkerLoader`).
+// - Per-request capabilities stay bound until streaming/SSE responses finish or abort (`AbortSignal`).
+// - `devIdp` is strictly for `deploy/local` development; production VPS deployments use real OIDC.
+// - Optional multi-node clustering (`NATS_URL` / `SQLD_SHARDS`) binds cluster traffic exclusively to
+//   `CLUSTER_BIND_IP` and degrades transparently to single-node local behavior when unset.
 import type { IIdentityConsumerEnv } from '@mosetta/auth-service';
 import type { IHttpFetcher } from '@mosetta/host-platform/internal';
 import { createDevIdp } from './devIdp';

@@ -1,5 +1,9 @@
 # docs
 
+## 0.0.11
+
+- Update `steps` default copy and documentation guides to reflect portable V8 isolates (pure Node.js `@mosetta/dev-runtime`, Deno `supabase/edge-runtime` on VPS, managed edge in Cloud) and the `esbuild` passive factory loader.
+
 ## 0.0.10
 
 - Add Fumadocs-inspired 3-column `docsShell` tile with glass sticky topbar, `⌘K` instant search modal, grouped sticky sidebar, right-hand "On this page" TOC with scroll-spy, Copy page for LLM (Markdown), Dark/Light theme toggle, and Prev/Next pagination cards.

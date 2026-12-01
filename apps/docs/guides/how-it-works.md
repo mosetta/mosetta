@@ -48,8 +48,8 @@ code: |
     return (
       <MosaicProvider
         tileHosts={[
-          { brand: 'acme-ui', url: 'https://cdn.acme.dev/palettes/ui/' },
-          { brand: 'billing', url: 'https://tiles.billing.internal/v2/' },
+          { key: 'acme-ui', url: 'https://cdn.acme.dev/palettes/ui/' },
+          { key: 'billing', url: 'https://tiles.billing.internal/v2/' },
         ]}
       >
         <Mosaic blueprint={blueprint} />

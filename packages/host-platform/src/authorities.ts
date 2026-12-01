@@ -1,3 +1,12 @@
+// Architectural invariants for portable Root authorities:
+// - Lock-free 3-step content write protocol (zero lock tables, zero Durable Objects):
+//   1. Upload `PUT blobs/<sha256>.json` with `If-None-Match: *` BEFORE any DB write (`412` = idempotent OK).
+//   2. Commit state in a single atomic `db.batch()` guarded by `RESOURCE_CURRENT_GUARD` +
+//      `RESOURCE_FAMILY_GUARD` + SQL CAS (no cross-await locks).
+//   3. Monotonically sync `manifest.json` by `revision` using `If-Match` (up to 3 retries; never
+//      overwrites a newer remote revision, and self-heals whenever `synced_revision < revision`).
+// - Zero `cloudflare:*` imports and zero `cf-connecting-ip` reads (injected `clientIp` only).
+// - Inter-worker HTTP transport uses `x-mosetta-internal-secret`.
 /** Portable Root authorities over ISqlDatabase and IStoreConnector (zero Cloudflare dependencies). */
 export * from './authorities/resourceAuthority';
 export * from './authorities/resourceRuntime';

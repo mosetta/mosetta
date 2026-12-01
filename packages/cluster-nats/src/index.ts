@@ -1,3 +1,8 @@
+// Architectural invariants for @mosetta/cluster-nats:
+// - Zero external dependencies, zero `node:*` imports, and zero `cloudflare:*` imports — built
+//   strictly on Web Standard `WebSocket` so it runs unchanged on workerd, edge-runtime, and Node 22.
+// - `NatsRateLimiter` preserves a 0 ms hot path (synchronous local sliding window + async peer hit
+//   broadcast) and degrades gracefully to local in-memory rate limiting whenever NATS disconnects.
 export {
   ClusterNatsError,
   NatsConnectionError,

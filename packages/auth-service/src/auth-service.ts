@@ -1,3 +1,9 @@
+// Architectural invariants for @mosetta/auth-service:
+// - Single OIDC seam: standard OIDC (`VerifiedOidcPeople`) is the default identity path; WorkOS
+//   (`WorkosUserIdentities`) is strictly an optional adapter behind `IVerifiedProviderIdentities`.
+// - Stateless browser session storage: `IBrowserSessionStore` (`SqlBrowserSessionStore` /
+//   `BrowserSessionController`) serializes mutations via SQL CAS by `slot_id` and MUST NEVER hold
+//   locks or open DB transactions across network awaits (zero Durable Object / `cloudflare:*` deps).
 export {
   AuthConfigError,
   AuthErrorBoundary,

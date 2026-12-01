@@ -1,3 +1,21 @@
+/**
+ * @doc Passive factory loader
+ *
+ * Unified module loader shared by browsers and SSR isolates. Build artifacts register themselves
+ * passively on `globalThis.__mosetta__[id] = [factory, deps]` in esbuild's CJS factory format, so
+ * script evaluation order never matters and no code executes until linked.
+ *
+ * Dependency specifiers resolve deterministically by formula (`createResolver` / `versionedUrl`)
+ * without browser import maps, supporting multiple tile hosts and per-page version policies in the
+ * same global registry. Only pure `[factory, deps]` tuples live in `globalThis.__mosetta__`;
+ * instantiated `exports`, version policies, and in-flight script tracking stay scoped per
+ * `createModuleLoader()` instance.
+ *
+ * In the browser, `createBrowserScriptLoader()` loads `<script async>` elements with native
+ * Subresource Integrity (`script.integrity` and `crossOrigin = 'anonymous'`) when hashes are
+ * provided. Dynamic `import()` calls inside tile code run through `__meta.import()`, wrapping CJS
+ * exports into an ESM-compatible namespace (`toEsmNamespace`).
+ */
 // Unified factory module loader. Replaces SystemJS in the browser AND MiniSystem in
 // SSR isolates with one ~150-line runtime.
 //

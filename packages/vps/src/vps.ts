@@ -1,3 +1,10 @@
+// Layer 1 VPS adapter barrel invariants:
+// - Zero Durable Objects: every subsystem runs behind stateless portable host ports.
+// - `EdgeRuntimeWorkerLoader` (edgeRuntimeLoader.ts) manages an LRU warm isolate pool, per-request
+//   capability tokens kept open for the full SSE stream lifetime (`AbortSignal`), and a per-site
+//   546 supervisor-kill circuit breaker (`IsolateCircuitBreaker`).
+// - `DevIdpService` (devIdp.ts) is strictly `deploy/local` only and must never be enabled in prod.
+// - Optional NATS + `SQLD_SHARDS` cluster wiring binds internal traffic strictly to `CLUSTER_BIND_IP`.
 export { VPS_CLIENT_IP_HEADER, caddyClientIp } from './clientIp';
 export { InMemoryRateLimiter } from './rateLimiter';
 export type { IInMemoryRateLimiterOptions } from './rateLimiter';

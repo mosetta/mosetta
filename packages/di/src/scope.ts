@@ -1,3 +1,6 @@
+// Layer 2 DI scope identity invariant:
+// - `inScopeOf()` compares prototype-chain `scopeName` strings rather than `instanceof` so scope
+//   matching remains safe across realms, V8 isolates, and separately bundled copies of `@mosetta/di`.
 import { TConstructable } from './constructable';
 import { DiInvalidScopeError, DiScopePrototypeError } from './errors';
 

@@ -1,3 +1,9 @@
+// Layer 2 SSR shell rendering invariants:
+// - SSR is an optimization and never 500s: link/render errors or timeouts degrade to the client boot
+//   shell and stamp `x-mosetta-degraded: 1` (`DEGRADED_HEADER`), which edge caches MUST never store.
+// - Dynamic `<head>` emission waits for `waitHead()` / React `allReady` settlement (bounded by
+//   `RENDER_TIMEOUT_MS` + `HARD_DEADLINE_MS`) before flushing the document head and boot tail.
+// - Client hydration is gated strictly on `envelope.ssrRendered` stamped into `#pageContent`.
 import { languageOfPath, metaInLanguage } from '@mosetta/content/i18n';
 import type { ILanguages } from '@mosetta/content/i18n';
 import type { IPageMeta } from '@mosetta/content/articleLists';

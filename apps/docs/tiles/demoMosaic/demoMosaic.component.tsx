@@ -63,7 +63,7 @@ export default defineComponentSide<IDemoMosaicSettings>({
             <p className="docs-demo-mosaic__note">
               {billingVersion === '2_1_0'
                 ? 'Upgraded to v2.1.0 on this node only — older pages stay pinned on v1.0.0 safely.'
-                : 'Resolved directly from Host B via System.register formula URL — zero import map.'}
+                : 'Resolved directly from Host B via passive factory formula URL — zero import map.'}
             </p>
           </div>
         </div>

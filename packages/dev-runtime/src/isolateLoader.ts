@@ -1,3 +1,9 @@
+// Layer 1 dev isolate loader invariant:
+// Runs tile/action bundles in-RAM via `node:worker_threads` + `module.registerHooks` (zero temp files)
+// while enforcing the exact Cloudflare Workers ∩ VPS intersection limits on every request:
+// 128 MB old-gen heap, 50 ms active CPU (`eventLoopUtilization`), 30 s wall timeout, <= 50 subrequests,
+// no runtime `WebAssembly.compile*`, `process.env` exposing only `NODE_ENV`, and strict import filtering
+// blocking `cloudflare:*`, `deno:*`, and disallowed Node built-ins (`fs`, `net`, `vm`, bare specifiers).
 import crypto from 'node:crypto';
 import type { IWorkerCode, IWorkerLoader, IWorkerStub } from '@mosetta/server/types';
 import { DevIsolateError } from './errors';

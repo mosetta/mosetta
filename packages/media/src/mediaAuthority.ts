@@ -1,3 +1,10 @@
+// Architectural invariants for MediaAuthorityServer:
+// - Enforces Root source admission (`source.slot === 'content'`) and routes all mutations through
+//   the 3-stage pipeline (`issue` -> `complete` verifying magic bytes + SHA-256 -> `publish` to CDN
+//   under `content.publish`); direct public uploads to CDN are forbidden.
+// - No lock tables (SQL CAS only) and zero Durable Object / `cloudflare:*` dependencies.
+// - Split S3 endpoint contract: internal `http://` S3 endpoint for worker/server I/O vs public
+//   `https://` presign origin for browser upload URLs.
 import { Errors } from '@mosetta/core';
 import type { IMediaAuthorityProps, IRootSourceAdmission, IRootSourcePolicyPort } from '@mosetta/host-platform/bridges';
 import { IdentityError } from '@mosetta/identity';

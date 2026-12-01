@@ -1,3 +1,16 @@
+/**
+ * @doc Model Context Protocol server
+ *
+ * Portable MCP server implementation exposing Mosetta site, content, media, catalog, and palette
+ * code tools over the streamable HTTP `/mcp` endpoint (`MCP_PATH`). Access is secured by OAuth 2.1
+ * with PKCE and bounded by the intersection of the signed-in user's permissions and the program's
+ * granted permission ceiling.
+ *
+ * Content tools enforce draft-only mutations (`create_draft`, `edit_draft`, `save_draft`) so
+ * assistants never modify live pages directly; `publish_page` validates block settings against the
+ * site's catalog schemas before publishing. Binary uploads follow the 3-stage managed media
+ * pipeline (issue ticket, verify bytes and SHA-256 on completion, publish to CDN).
+ */
 export { McpProtocolError, McpToolError } from './errors';
 export type { IMcpProtocolErrorOptions, TMcpProtocolErrorCode } from './errors';
 export {

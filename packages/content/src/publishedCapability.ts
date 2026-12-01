@@ -1,3 +1,7 @@
+// Layer 2 public content trust-boundary invariant:
+// - Exposes ONLY `manifest.json`, `icons/<manifest.icon.tag>.json`, and `blobs/<sha256>.json`
+//   explicitly listed in `manifest.json` (plus read-only virtual projections derived strictly from
+//   that manifest for legacy readers). Drafts, arbitrary paths, and unlisted blobs are unreachable (404).
 import { CapabilityError, safeStoreKey } from '@mosetta/stores';
 import type { IStoreCapability, IListedObject, IPutMeta } from '@mosetta/stores';
 import { isBlobPath, MANIFEST_PATH, manifestVisibleKeys, parseSiteManifest } from './manifest';

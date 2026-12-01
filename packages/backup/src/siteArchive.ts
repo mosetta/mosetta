@@ -1,3 +1,9 @@
+// Architectural invariants for `mosetta-site-v1` single-site portability archives:
+// - Produces and verifies self-contained `.tar.gz` archives (`manifest.json` + `content/` + `media/`
+//   + optional `db/app.sql`) with per-file SHA-256 verification before writing any restored bytes.
+// - Strictly excludes `SECRETS_KEY`, host environment secrets, staging uploads (`__mosetta_media__/staging/`),
+//   and all other projects' buckets/databases (instance backups use `mosetta-backup-v1` instead).
+// - Blob GC runs ONLY via explicit `--prune-blobs`, never in the background during import/restore.
 import { gunzip, gzip, parseTar, writeTar } from '@mosetta/tar';
 import type { ITarEntry } from '@mosetta/tar';
 import { BackupConfigError, BackupIntegrityError } from './errors';

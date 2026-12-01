@@ -1,3 +1,6 @@
+// Layer 2 S3 SigV4 portability invariant:
+// - `REGION` is fixed to `'auto'` (defined in `sigv4Core.ts`) so one signing/verification path works
+//   identically across Cloudflare R2, Garage v2, MinIO, and the local dev S3 imitation.
 import {
   ALGORITHM,
   amzDate,

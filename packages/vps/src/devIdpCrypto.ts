@@ -1,3 +1,8 @@
+// Layer 1 local-only dev OIDC provider invariants (shared with `devIdp.ts`):
+// - `DevIdpService` and its static persona picker are strictly for `deploy/local` development/testing
+//   and MUST NEVER be enabled in staging or production VPS deployments.
+// - Uses Web Crypto RS256 signing (`DEV_IDP_PRIVATE_JWK` or ephemeral keypair) with zero external
+//   dependencies so local OIDC flows exercise the exact same JWT/JWKS seam as production providers.
 import { VpsIdpError } from './errors';
 import { encodeJsonBase64Url, randomToken, toBase64Url } from './vpsEncoding';
 

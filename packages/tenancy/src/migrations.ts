@@ -1,3 +1,9 @@
+// Architectural invariants for Registry SQL migrations:
+// - Physical plane separation: defines ONLY the Control Plane Registry schema (never per-site `app-*` tables).
+// - Dialect portability: every statement must execute cleanly on SQLite/libSQL (`sqld`), D1, and `node:sqlite`.
+// - Trigger-safe splitting: `CREATE TRIGGER ... BEGIN ... END` blocks contain internal semicolons and
+//   MUST be parsed by a trigger-safe SQL splitter (never naive `sql.split(';')`).
+// - No lock tables (retired): concurrency relies strictly on SQL CAS (`incarnation`/`access_version`/`seq`).
 // The registry's baseline schema as a module — the same SQL as ../migrations/0001_init.sql,
 // applied by hosts that run migrations themselves (a project's SQLite object, tests) instead of wrangler.
 // Kept in sync with ../migrations by packages/tenancy/test/migrations.test.ts.

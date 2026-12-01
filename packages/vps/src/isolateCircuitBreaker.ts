@@ -1,3 +1,8 @@
+// Layer 1 VPS isolate circuit breaker invariants:
+// - Tracks per-site `546` supervisor kills (CPU/memory/wall-time aborts) in a sliding window and
+//   short-circuits abusive isolates with HTTP `503` + `retry-after` during cooldown.
+// - Stateless across nodes by design (no Durable Objects): each VPS node protects its own LRU
+//   isolate pool from noisy-neighbor thrashing independently.
 export interface IIsolateCircuitBreakerOptions {
   readonly threshold: number;
   readonly windowMs: number;

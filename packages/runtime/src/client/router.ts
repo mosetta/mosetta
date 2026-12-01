@@ -1,3 +1,22 @@
+/**
+ * @doc Client navigation
+ *
+ * `ClientRouter` transitions between pages of the same site without a full document reload. On
+ * navigation it fetches the target route with `?__mosetta_doc=1` (`DOCUMENT_QUERY_PARAM`),
+ * verifies that the response belongs to the same realm, prepares all required tile modules and
+ * stylesheets via `holder.prepare()`, and swaps the active page document in `PageManager`. Any
+ * network, realm-mismatch, or preparation failure degrades cleanly to a full browser load.
+ *
+ * History ownership is keyed by `history.state.mosetta` (`{ seq, pattern }`): `popstate` events
+ * carrying foreign state are ignored so host-app or third-party history entries are never hijacked.
+ * Passing `{ shallow: true }` re-matches the current page pattern against the new URL and updates
+ * `route` without fetching a new document.
+ *
+ * After swapping pages, `RouterHeadSync` updates title/description/language metadata and sweeps
+ * stale `seo:*` tags plus `styler:*`, `theme:*`, and `theme-fonts:*` tags whose owning node IDs
+ * left the tree. Because rendered nodes are keyed by `id@reference`, shared prefabs (headers,
+ * sidebars, layouts) keep their DOM elements and React state intact across page transitions.
+ */
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
 import type { PageManager } from './pageManager';
 import type { IHeadWriter } from './headWriter';

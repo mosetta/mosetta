@@ -1,3 +1,9 @@
+// Layer 2 editing clipboard & history invariants:
+// - Pure immutable tree ops: `paste()` always renumbers incoming node IDs (`renumberBlocks`) and
+//   clears competing selection/insertion modes; untrusted clipboard text MUST be parsed and bounded
+//   (depth/node caps, all-or-nothing envelope validation) at the editor boundary before calling `paste()`.
+// - `EditingHistory` strips nested `history`/`redo` fields before pushing snapshots and caps both
+//   stacks at `PAGE_HISTORY_LIMIT` so draft documents stay bounded and publish can strip draft state cleanly.
 import { DEFAULT_SLOT, PAGE_HISTORY_LIMIT } from './model';
 import type { IBlueprintNodeDoc, IPageAction, IPageDoc } from './model';
 import { unitOwnerOf } from './units';

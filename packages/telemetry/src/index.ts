@@ -1,3 +1,17 @@
+/**
+ * @doc Telemetry and end-to-end tracing
+ *
+ * Portable structured telemetry and distributed tracing for Mosetta hosts, server actions, and
+ * browser clients. Every trace carries a time-sortable `UUIDv7` `traceId` (via `TraceIdGenerator`
+ * and the `x-mosetta-trace-id` header) tying edge, gate, route, SSR, action, and client stages
+ * into a unified `ITelemetryEvent` schema.
+ *
+ * Browser ingestion uses stateless HMAC-signed `ingestToken` payloads (30-minute TTL, verified
+ * without any database lookup) and `navigator.sendBeacon` batching. Payload bounds are enforced
+ * on both client and ingest sides (`<= 32 KB` browser request body, `<= 32` attribute keys, and
+ * `<= 4 KB` serialized attributes per event), while `TelemetrySanitizer` redacts sensitive keys
+ * and inline secrets (`sk-*`, `Bearer`, `msi_*`, `msa_*`) before emission or storage.
+ */
 export {
   TelemetryError,
   TelemetryIngestError,

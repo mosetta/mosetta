@@ -19,7 +19,7 @@ export const STEPS_PARTS: readonly IStylerPart[] = [
 export const STEPS_DEFAULTS: IStepsSettings = {
   itemsJson: JSON.stringify([
     { title: 'Scaffold a project', body: 'Run `npm create mosetta@latest my-site`.' },
-    { title: 'Start the workerd dev server', body: 'Run `npx mosetta dev` for ~15 ms live rebuilds.' },
+    { title: 'Start the local dev server', body: 'Run `npx mosetta dev` for ~15 ms live rebuilds.' },
   ]),
 };
 

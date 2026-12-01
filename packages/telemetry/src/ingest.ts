@@ -1,3 +1,9 @@
+// Architectural invariants for @mosetta/telemetry/ingest:
+// - Drop-on-overload guarantee: `TelemetryIngestBuffer` caps RAM usage (`maxBufferSize`) and drops
+//   overflow events rather than back-pressuring callers — telemetry MUST NEVER slow down prod traffic.
+// - Anti-amplification: server requests arrive as single pre-buffered envelopes from `RequestTrace`
+//   and flush asynchronously in batches to ClickHouse (or in-memory store).
+// - ClickHouse storage supports both single-node tables and clustered `ON CLUSTER` / `ReplicatedMergeTree`.
 export { INGEST_SECRET_HEADER, TelemetryIngestAuth } from './ingestAuth';
 export type { ITelemetryIngestAuthOptions } from './ingestAuth';
 export { TelemetryIngestBuffer } from './ingestBuffer';

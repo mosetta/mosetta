@@ -34,7 +34,7 @@ We would rather tell you upfront than waste your week:
 
 - **You want pixel-freeform canvas drag-and-drop without code:** Webflow or Framer will feel more natural if a designer wants to draw arbitrary animations without structured components. Mosetta uses a deliberate click-composition model over structured tiles.
 - **You need a non-React UI stack today:** Today's tile authoring and runtime bindings are built around React and TypeScript.
-- **You need mature built-in A/B testing or enterprise analytics on Day 1:** Tile variations, A/B testing, and per-tile analytics are on the roadmap (enabled cleanly by Mosetta's versioned tile tree), not shipped today.
+- **You need mature built-in A/B testing or marketing conversion analytics on Day 1:** End-to-end per-tile technical telemetry and tracing (`@mosetta/telemetry` + ClickHouse) ships today, while tile-level A/B variations and marketing experimentation are on the roadmap (enabled cleanly by Mosetta's versioned tile tree).
 - **You are building a massive bespoke SaaS backend with complex multi-service pipelines:** Keep your core app on your favorite stack and mount Mosetta behind your domain via rewrites for your marketing site, blog, docs, and interactive surfaces.
 
 Next: read [Open Protocol & Self-Hosting](/self-hosting-and-platform) to understand how Mosetta guarantees freedom without forcing you to manage infrastructure.

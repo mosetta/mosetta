@@ -1,3 +1,7 @@
+// Layer 2 multi-canvas session hub invariants:
+// - `borrow(key)` on pointer hover is a no-op when `key` already holds non-borrowed focus,
+//   preventing `release(key)` on pointer leave from snapping focus back to a hidden tab's anchor.
+// - `hub.selection` follows `selectionStamp` increments only (never `retireSelection` or hover).
 import { DiContainer, SingleDiToken } from '@mosetta/di';
 import { EDITING_SESSION_TOKEN, EditingSession } from './editingSession';
 import type { IEditingState } from './editingTypes';

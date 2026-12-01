@@ -1,3 +1,10 @@
+// Architectural invariants for consumer-to-publisher service invocation:
+// - Service palette calls ALWAYS proxy through the consumer host (browser never calls publisher
+//   directly -> no CORS required, and the connection key never leaves the consumer host).
+// - Outgoing requests strip `authorization`, `cookie`, and all reserved internal headers via
+//   `stripServiceRequestHeaders()`; the consumer host mints a short-lived human delegation on the
+//   private dispatch transport instead of forwarding raw credentials.
+// - Action handler code remains identical across local code mode and remote service mode.
 import { IdentityError } from '@mosetta/identity';
 import { ProjectAllowances, PROJECT_ACCESS_HEADER } from '@mosetta/server-action/access';
 import {

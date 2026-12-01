@@ -1,3 +1,21 @@
+/**
+ * @doc Building tile palettes
+ *
+ * Builds a Mosetta project or tile palette into a pure in-memory artifact snapshot split into
+ * `public/` (client tiles, loaders, dependencies, prefabs, manifests) and `private/` (server-only
+ * action bundles). The build reads exclusively through its supplied file-system port and writes
+ * nothing to disk.
+ *
+ * A single esbuild toolchain powers all targets and emits order-independent passive CJS factory
+ * artifacts (`globalThis.__mosetta__[id] = [factory, deps]`). The same pipeline runs over Node
+ * `esbuild` locally and `esbuild-wasm` in browser or container environments with byte-for-byte
+ * output parity.
+ *
+ * Projects extend the build through two optional convention files: `mosetta.build.mjs` (exporting
+ * `plugins` prepended before framework plugins and an `esbuildOptions` transform hook, both
+ * validated to preserve the passive factory registration contract) and `mosetta.engine.mjs`
+ * (supplying a custom build engine adapter).
+ */
 import { crypto, path } from './nodeApi.mjs';
 import { packageDirOf } from './packageMeta.mjs';
 import { discoverRoots, discoverModulesIn, discoverServerModulesIn, discoverRouterModulesIn, discoverPrefabsIn, discoverPagesIn, readConfig } from './discovery.mjs';

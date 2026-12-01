@@ -1,3 +1,9 @@
+// Architectural invariants for RequestTrace:
+// - Anti-amplification: accumulates all pipeline steps in RAM (zero per-step network I/O, capped at
+//   256 events per handle) and flushes exactly ONE batched envelope in `finally` via `finish(sink)`.
+// - End-to-end correlation propagates a time-sortable UUIDv7 `traceId` via `x-mosetta-trace-id`.
+// - Downstream `telemetry-ingest` enforces drop-on-overload (ClickHouse supports `ON CLUSTER` /
+//   `ReplicatedMergeTree`) so telemetry never slows down or blocks production traffic.
 import { TelemetrySanitizer } from './sanitize';
 import type { TelemetryEventToken, TTelemetryFieldsDef, TTelemetryPayloadOf } from './schema';
 import { TelemetrySchemaValidator } from './schema';

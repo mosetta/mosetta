@@ -1,3 +1,11 @@
+// Layer 1 dev-parity invariant (Cloudflare Workers ∩ VPS edge-runtime intersection):
+// - Memory: 128 MB V8 old-generation heap cap (`maxMemoryMb: 128`).
+// - CPU & wall time: 50 ms active CPU per request (measured via `eventLoopUtilization`)
+//   and 30 s wall-clock timeout (`maxWallMs: 30_000`).
+// - Subrequests & SSRF: at most 50 outbound `fetch()` calls per request; loopback/RFC1918/metadata blocked.
+// - Runtime sandbox: no dynamic `WebAssembly.compile*` / `new WebAssembly.Module`, `process.env`
+//   restricted to `NODE_ENV` only, and `cloudflare:*` / `deno:*` / bare Node (`fs`, `net`, `vm`, etc.)
+//   imports forbidden; only the explicit `DEFAULT_ALLOWED_NODE_BUILTINS` `node:*` allowlist is permitted.
 import { isBuiltin } from 'node:module';
 import { addOriginSafely } from './devUtils';
 import { IntersectionLimitError } from './errors';

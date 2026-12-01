@@ -1,3 +1,10 @@
+// Layer 2 site-line isolate handler invariants:
+// - Isolate names intentionally exclude `contentGeneration`; generation arrives per request via
+//   `x-mosetta-content-generation` (`CONTENT_GENERATION_HEADER`) so publishing never causes a cold start.
+// - In-isolate memory stays bounded by two 8 MiB byte-budget LRUs: published revisions
+//   (`PublishedBlueprintCache`) and expanded/composed pages (`SITE_PAGES_BUDGET_BYTES`).
+// - Missing tile references return `409` + `x-mosetta-recompose-refs` (single replay `hop=1`), and
+//   root SSR engine mismatches return `421` + `x-mosetta-site-engine` for one-shot engine handover.
 import { enrichArticleLists } from '@mosetta/content/articleLists';
 import { isEndpointDoc } from '@mosetta/content/endpoints';
 import { languageOfPath } from '@mosetta/content/i18n';

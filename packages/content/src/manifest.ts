@@ -1,3 +1,17 @@
+/**
+ * @doc Atomic site manifest and content blobs
+ *
+ * Published site content is split into a single atomic pointer (`manifest.json`, `ISiteManifest`
+ * v1) and immutable, content-addressed JSON payloads (`blobs/<sha256>.json`, computed with pure
+ * synchronous SHA-256). A publish writes new blobs first and then swaps `manifest.json`, so public
+ * readers always observe a consistent snapshot of routes, prefabs, icon metadata, and site config.
+ *
+ * Content storage keeps two independent axes: mutable drafts identified by a string `draftId` with
+ * optimistic concurrency (`seq`), and immutable published revisions following the
+ * `draft -> published -> archived` lifecycle. Public serving reads only `manifest.json` and the
+ * exact blob and icon keys listed by `manifestVisibleKeys(manifest)`; drafts and unreferenced
+ * blobs are never exposed.
+ */
 // Native site manifest and content-addressed immutable blob helpers.
 // Public serving reads one `manifest.json` (conditional GET) plus immutable `blobs/<sha256>.json`
 // and `icons/<tag>.json` payloads. Local `mosetta dev` synthesizes the same `manifest.json` on the

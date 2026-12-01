@@ -1,3 +1,10 @@
+// Layer 2 editing session invariants:
+// - `retireSelection()` clears selection without bumping `selectionStamp` (so background retirement
+//   never steals the inspector's `hub.selection` anchor).
+// - Selection, multi-select, slot selection, insertion-point, and move modes are mutually exclusive
+//   (see `EditingSelectionOps`); read-only revision views (`revision !== null`) block tree mutations.
+// - Autosave callers bind the target session at send time, and `markSaved(saved, seq)` keeps `dirty`
+//   true if newer local edits superseded `saved`; publish strips draft-only fields (`history`/`redo`/`seq`).
 import { SingleDiToken } from '@mosetta/di';
 import type { IBlueprintNodeDoc, IPageAction, IPageDoc, IPageMeta, IPageMetaWords, IPrefabField, TContentKind } from './model';
 import type { IContentMutationTarget } from './mutations';

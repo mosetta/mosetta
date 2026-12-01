@@ -1,3 +1,10 @@
+// Architectural invariants for @mosetta/tenancy (Control Plane Registry SQL):
+// - Physical separation of SQL planes: Control Plane Registry tables live in their own SQLite/libSQL
+//   database and MUST NEVER mix with per-site `app-*` SQLite databases.
+// - No lock tables (retired): concurrency is enforced strictly via atomic `db.batch()` and SQL CAS
+//   predicates on `incarnation`, `access_version`, and `seq`.
+// - Schema and queries stay portable across SQLite/libSQL (`sqld`), D1, and `node:sqlite` (zero
+//   Durable Object assumptions and zero `cloudflare:*` imports).
 export {
   asDisabledDistributions,
   asPublicOrigin,

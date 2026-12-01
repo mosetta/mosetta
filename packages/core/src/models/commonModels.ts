@@ -1,3 +1,8 @@
+// Layer 2 core model invariants:
+// - Tile identity is fully qualified (`namespace`, `type`, `name`, `version`) and serialized as
+//   `_ns_<namespace>_t_<type>_n_<name>_v_<version>` on `IBlueprintNode.reference`.
+// - Node `settings` are seeded from defaults at edit time and validated before publish; the runtime
+//   never merges defaults or re-validates settings on the hot render path.
 /**
  * @doc Tile references and nodes
  *

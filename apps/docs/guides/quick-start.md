@@ -76,10 +76,12 @@ tiles/waitlist/
 
 Define the shared action token (`waitlistCommon.ts`):
 
-```ts
-import { ServerActionToken } from '@mosetta/server-action';
+```ts title="tiles/waitlist/waitlistCommon.ts"
+import { ServerActionToken } from '@mosetta/server-action/core';
 
-export const joinWaitlistToken = new ServerActionToken<{ email: string }, { count: number }>('joinWaitlist');
+export const joinWaitlistToken = new ServerActionToken<{ email: string }, { count: number }>({
+  actionName: 'joinWaitlist',
+});
 ```
 
 Define the typed settings schema (`waitlist.settings.ts`):
@@ -128,19 +130,24 @@ export default defineServerSide({ services: [JoinWaitlist] });
 
 Define the React UI side (`waitlist.component.tsx`):
 
-```tsx
-import { defineComponentSide, useServerAction, useSettings } from '@mosetta/react';
+```tsx title="tiles/waitlist/waitlist.component.tsx"
+import { defineComponentSide, useSettings } from '@mosetta/react';
+import { EServerActionStart, useServerAction } from '@mosetta/react/server-action';
 import { joinWaitlistToken } from './waitlistCommon';
 
 export default defineComponentSide<{ heading: string }>({
   Component() {
     const { heading } = useSettings<{ heading: string }>();
-    const join = useServerAction(joinWaitlistToken);
+    const join = useServerAction({
+      token: joinWaitlistToken,
+      start: EServerActionStart.START_MANUAL,
+    });
+    const count = join.isSuccess() ? join.serverData.count : 0;
     return (
       <section>
         <h3>{heading}</h3>
-        <button type="button" onClick={() => join.run({ email: 'alex@example.com' })}>
-          Join waitlist ({join.data?.count ?? 0})
+        <button type="button" onClick={() => join.start?.({ email: 'alex@example.com' })}>
+          Join waitlist ({count})
         </button>
       </section>
     );
@@ -155,7 +162,7 @@ export default defineComponentSide<{ heading: string }>({
 npx mosetta dev
 ```
 
-`mosetta dev` runs the exact same `workerd` runtime and local SQLite database (`.mosetta/database/`) with ~15 ms incremental rebuilds.
+`mosetta dev` runs a pure Node.js 22+ isolated runtime (`@mosetta/dev-runtime`, no Docker required) with the same request-isolation contract and local SQLite database (`.mosetta/database/`) plus ~15 ms incremental rebuilds.
 
 When ready, build and publish your versioned palette:
 

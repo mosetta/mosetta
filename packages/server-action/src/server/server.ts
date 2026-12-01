@@ -11,7 +11,7 @@
  * through constructor injection by token. The browser side calls it with
  * {@link @mosetta/react/serverAction|useServerAction}.
  *
- * ![Request flow through FactoryGate into isolated Site Line (SSR) and Action Line (Server Action) workerd V8 contexts.](../../../server/docs-assets/server-pipeline-serverless.jpg "Server Pipeline & Serverless Isolates")
+ * ![Request flow through FactoryGate into isolated Site Line (SSR) and Action Line (Server Action) portable serverless V8 isolates.](../../../server/docs-assets/server-pipeline-serverless.jpg "Server Pipeline & Serverless Isolates")
  */
 
 /**

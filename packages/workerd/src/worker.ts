@@ -1,3 +1,8 @@
+// Layer 1 Cloudflare Workers (`workerd`) thin adapter boundary:
+// - Exposes only provider-specific runtime glue (`WorkerEntrypoint` / `DurableObject` adapters
+//   behind portable `IStoreCapability` / `IDatabaseRpc` ports) and delegates all request handling
+//   to Layer 2 `@mosetta/server` (`FactoryGate`).
+// - Keep zero business logic here; new features belong in Layer 3 (or portable Layer 2 ports).
 import { FactoryGate } from '@mosetta/server/factoryGate';
 import { grantThrough } from '@mosetta/server/storeCapability';
 import type { IHostContext } from '@mosetta/server/storeCapability';

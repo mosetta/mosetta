@@ -1,3 +1,21 @@
+/**
+ * @doc Storage ports and connectors
+ *
+ * Every site storage relationship is declared as an `IStoreConnector`: which `store` (`content`,
+ * `public-code`, `private-code`, or `media`), what `intent` (`read` or `read-write`), and which
+ * `connector` transport reaches it (`web`, `s3`, or `capability`). Derived permissions (`opsOf`)
+ * and browser visibility (`clientSafe` / `clientProjection`) are computed from the transport and
+ * store kind rather than stored as fields that could drift.
+ *
+ * Connector selection distinguishes read-only public HTTP (`web`: `get` / `conditionalGet`),
+ * full-operation S3-compatible object stores (`s3`: path-style addressing with AWS SigV4 using
+ * fixed `REGION = 'auto'` for portability across Cloudflare R2, Garage, and MinIO), and
+ * host-granted RPC capabilities (`capability`).
+ *
+ * Isolates executing tile or server-action code never receive raw S3 credentials or bucket
+ * addresses: the host binds a scoped capability stub (`ICapabilityConnector`) into the isolate
+ * environment and enforces store boundaries and read/write rights outside the isolate.
+ */
 // Store connectors: "which store, with what intent, through which connector" (the package keeps its
 // old name, @mosetta/stores; the type is IStoreConnector).
 // Everything derivable is COMPUTED (opsOf, clientSafe), never stored as fields: stored means drifting.

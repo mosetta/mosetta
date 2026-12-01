@@ -34,7 +34,7 @@ export const DOCUMENT_QUERY_PARAM = '__mosetta_doc';
  * route of the page it already shows ({@link @mosetta/react/hooks/useRoute|useRoute} gives it to a
  * block).
  *
- * ![How URL patterns resolve to blueprints and load version-pinned tiles from independent palettes via System.register.](../../router/docs-assets/tile-palette-router.jpg "Tiles, Palettes & Router")
+ * ![How URL patterns resolve to blueprints and load version-pinned tiles from independent palettes via the esbuild passive factory loader.](../../router/docs-assets/tile-palette-router.jpg "Tiles, Palettes & Router")
  */
 
 /**

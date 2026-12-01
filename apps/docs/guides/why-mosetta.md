@@ -68,10 +68,10 @@ Because the tile is the single boundary for UI, settings, backend logic, and per
 
 - **Start without migrating your product:** Mount a blog, documentation hub, or marketing section at `yourproduct.com/blog` via path rewrites while your core app stays untouched.
 - **Lower maintenance overhead:** Isolated tiles cannot crash neighboring sections; per-tile CSS/JS keeps pages lean; one palette serves dozens of pages or client sites without duplicating repositories.
-- **Zero vendor lock-in:** The Mosetta protocol and runtime are open-source and portable (`workerd`, S3-compatible storage, and SQLite). You never have to gamble your company's web presence on a closed black box.
+- **Zero vendor lock-in:** The Mosetta protocol and runtime are open-source and portable across Web Standard V8 isolates (Node.js locally, Deno `supabase/edge-runtime` on a self-hosted VPS, or managed edge), S3-compatible storage, and SQLite. You never have to gamble your company's web presence on a closed black box.
 
 ## Built for what comes next
 
-Because every page is already a clean tree of versioned, identifiable tiles, future optimization layers fit naturally into the same architecture: **tile-level A/B variations**, **per-tile analytics**, a **Service Palette marketplace**, and **direct custom domains** (alongside today's path rewrites).
+Because every page is already a clean tree of versioned, identifiable tiles, operational and experimentation layers fit naturally into the same architecture: **per-tile technical telemetry & end-to-end tracing** (`@mosetta/telemetry` + ClickHouse, shipped today) alongside upcoming **tile-level A/B variations** and a **Service Palette marketplace**.
 
 Next: read [How Mosetta Works](/how-it-works) to see the full mental model, or jump straight into [Quick Start](/quick-start).
