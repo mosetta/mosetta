@@ -29,7 +29,7 @@ function CopyButton({ code }: { readonly code: string }): ReactElement {
   };
   return (
     <button type="button"
-            className="docs-code__copy"
+            className={`docs-code__copy${copied ? ' docs-code__copy--copied' : ''}`}
             onClick={copy}>
       {copied ? 'Copied ✓' : 'Copy'}
     </button>

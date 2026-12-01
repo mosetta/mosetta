@@ -13,7 +13,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 12px 8px 14px;
+  min-height: 38px;
+  padding: 5px 7px 5px 12px;
   border-bottom: 1px solid var(--docs-border, rgba(255, 255, 255, 0.08));
   background: var(--docs-code-bar, rgba(255, 255, 255, 0.025));
   font: 500 0.75rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -28,41 +29,103 @@
 }
 
 .docs-code__title {
+  min-width: 0;
+  overflow: hidden;
   color: var(--docs-fg, #f1f5f9);
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .docs-code__lang {
-  padding: 1px 7px;
+  flex: none;
+  padding: 1px 8px;
   border-radius: 999px;
-  border: 1px solid var(--docs-border, rgba(255, 255, 255, 0.1));
+  background: var(--docs-accent-soft, rgba(99, 102, 241, 0.14));
+  color: var(--docs-accent-fg, #a5b4fc);
   font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
   text-transform: lowercase;
 }
 
 .docs-code__copy {
   margin-left: auto;
+  flex: none;
   border: 1px solid var(--docs-border, rgba(255, 255, 255, 0.12));
   border-radius: 7px;
-  background: var(--docs-surface, rgba(255, 255, 255, 0.04));
+  background: transparent;
   color: var(--docs-muted, #cbd5e1);
   font: 500 0.72rem/1.3 system-ui, -apple-system, sans-serif;
-  padding: 3px 9px;
+  padding: 4px 10px;
   cursor: pointer;
-  transition: border-color 140ms ease, color 140ms ease;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
 .docs-code__copy:hover {
   border-color: var(--docs-accent, #6366f1);
+  background: var(--docs-bg, rgba(255, 255, 255, 0.04));
   color: var(--docs-fg, #ffffff);
+}
+
+.docs-code__copy:focus-visible {
+  outline: 2px solid var(--docs-accent, #6366f1);
+  outline-offset: 2px;
+}
+
+.docs-code__copy--copied,
+.docs-code__copy--copied:hover {
+  border-color: transparent;
+  background: transparent;
+  color: var(--docs-success, #34d399);
 }
 
 .docs-code__pre {
   margin: 0;
-  padding: 16px 18px;
+  padding: 14px 18px 16px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--docs-fg, #e2e8f0) 22%, transparent) transparent;
   font: 0.825rem/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   tab-size: 2;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  .docs-code__pre {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+
+  .docs-code__pre::-webkit-scrollbar {
+    height: 10px;
+  }
+
+  .docs-code__pre::-webkit-scrollbar-track {
+    background: transparent;
+    margin: 0 8px;
+  }
+
+  .docs-code__pre::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+    background-color: color-mix(in srgb, var(--docs-fg, #e2e8f0) 22%, transparent);
+  }
+
+  .docs-code__pre::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in srgb, var(--docs-fg, #e2e8f0) 36%, transparent);
+  }
+
+  .docs-code__pre::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+}
+
+.docs-code ::selection {
+  background: color-mix(in srgb, var(--docs-accent, #6366f1) 26%, transparent);
 }
 
 .docs-code__pre code {
