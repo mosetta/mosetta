@@ -1,8 +1,7 @@
 // A SMALL MARKDOWN READER for the documentation the doc comments make: headings, paragraphs,
-// fenced code, lists, quotes, tables, inline code, emphasis, links — plus generative doc
-// directives (`@preview`, `@callout`, ```preview, ```callout) and explicit `<a id>` anchors.
-// One reading into blocks (markdownBlocks), drawn as HTML here and as live Mosetta tiles by
-// the docs site's composer.
+// fenced code (with optional title="..."), lists, quotes, tables, inline code, emphasis, links —
+// plus generative doc directives (`@preview`, `@callout`, `@diagram`, standalone `![alt](src)`,
+// ```preview, ```callout, ```tabs, ```steps, ```cards) and explicit `<a id>` anchors.
 
 const escape = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -15,7 +14,6 @@ const TILE_ADDRESS_RE = /^[a-z][a-z0-9-]*\/[a-z][A-Za-z0-9-]*$/;
 /** inline Markdown of one line or paragraph: code first (its insides are literal), then the rest */
 export function inline(text) {
   const parts = String(text).split(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/);
-  // split with a capturing group alternates: text, ticks, code, text, ticks, code…
   let out = '';
   for (let i = 0; i < parts.length; i += 3) {
     out += plainInline(parts[i]);
@@ -49,6 +47,8 @@ const TABLE_SEP_RE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 const ANCHOR_LINE_RE = /^\s*<a id="([\w.-]+)" name="[\w.-]+"><\/a>\s*$/;
 const PREVIEW_LINE_RE = /^@preview\s+(.+)$/;
 const CALLOUT_LINE_RE = /^@callout\s+(.+)$/;
+const DIAGRAM_LINE_RE = /^@diagram\s+(.+)$/;
+const IMAGE_LINE_RE = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)$/;
 
 /** a table row's cells (outer pipes optional; `\|` is a literal pipe) */
 const cellsOf = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
@@ -126,11 +126,6 @@ function parsePreviewFence(lines) {
   };
 }
 
-/**
- * Parse a one-line `@preview` directive:
- *   `@preview docs/demoCard {"headline":"Hello"}`
- *   `@preview docs/demoCard | Custom Title | {"headline":"Hello"}`
- */
 function parsePreviewDirective(rest) {
   const trimmed = rest.trim();
   if (trimmed.includes('|')) {
@@ -154,11 +149,6 @@ function parsePreviewDirective(rest) {
   return { type: 'preview', tile, title: '', caption: '', props: parsed.props, propsRaw: propsRaw || '{}', code: '', error };
 }
 
-/**
- * Parse a one-line `@callout` directive:
- *   `@callout tip | Title | Body text`
- *   `@callout note Body text without custom title`
- */
 function parseCalloutDirective(rest) {
   const trimmed = rest.trim();
   if (trimmed.includes('|')) {
@@ -179,7 +169,6 @@ function parseCalloutDirective(rest) {
   return { type: 'callout', tone: CALLOUT_TONE_SET.has(head) ? head : 'note', title: '', text, error };
 }
 
-/** parse a fenced ```callout <tone> [title] block */
 function parseCalloutFence(meta, lines) {
   const trimmed = String(meta ?? '').trim();
   const space = trimmed.search(/\s+/);
@@ -194,11 +183,101 @@ function parseCalloutFence(meta, lines) {
 }
 
 /**
+ * Parse a one-line `@diagram` directive:
+ *   `@diagram ./diagrams/arch.png | Architecture Overview | How palettes and blueprints meet.`
+ */
+function parseDiagramDirective(rest) {
+  const parts = rest.split('|').map((p) => p.trim());
+  const src = parts[0] ?? '';
+  const title = parts[1] ?? '';
+  const caption = parts.slice(2).join(' | ').trim();
+  const error = !src ? '@diagram requires an image path or URL' : null;
+  return { type: 'diagram', src, alt: title || caption || 'Architecture diagram', title, caption, error };
+}
+
+/**
+ * Parse a fenced ```tabs block where tabs start with `=== <Label> [lang]`:
+ *   === pnpm bash
+ *   pnpm create mosetta@latest my-site
+ *   === npm bash
+ *   npm create mosetta@latest my-site
+ */
+function parseTabsFence(lines) {
+  const items = [];
+  let current = null;
+  for (const line of lines) {
+    const m = /^===\s+(.+)$/.exec(line.trim());
+    if (m) {
+      if (current) items.push({ ...current, code: current.lines.join('\n').trim() });
+      const parts = m[1].trim().split(/\s+/);
+      const maybeLang = parts.length > 1 && /^[a-z0-9+-]+$/i.test(parts[parts.length - 1]) ? parts.pop() : '';
+      current = { label: parts.join(' '), language: maybeLang, lines: [] };
+      continue;
+    }
+    if (current) current.lines.push(line);
+  }
+  if (current) items.push({ ...current, code: current.lines.join('\n').trim() });
+  const cleaned = items.map(({ label, language, code }) => ({ label, language, code }));
+  return { type: 'tabs', items: cleaned, error: cleaned.length === 0 ? 'tabs block requires at least one "=== Label" section' : null };
+}
+
+/**
+ * Parse a fenced ```steps block where steps start with `### <Step Title>`:
+ */
+function parseStepsFence(lines) {
+  const items = [];
+  let current = null;
+  for (const line of lines) {
+    const m = /^###\s+(.+)$/.exec(line.trim());
+    if (m) {
+      if (current) items.push({ title: current.title, body: current.lines.join('\n').trim() });
+      current = { title: m[1].trim(), lines: [] };
+      continue;
+    }
+    if (current) current.lines.push(line);
+  }
+  if (current) items.push({ title: current.title, body: current.lines.join('\n').trim() });
+  return { type: 'steps', items, error: items.length === 0 ? 'steps block requires at least one "### Title" step' : null };
+}
+
+/**
+ * Parse a fenced ```cards block where each line is `- [Title](href) | icon | description`:
+ */
+function parseCardsFence(lines) {
+  const items = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = /^-\s+\[([^\]]+)\]\(([^)\s]+)\)\s*(?:\|\s*([^|]*))?(?:\|\s*(.*))?$/.exec(line);
+    if (!m) continue;
+    const [, title, href, third = '', fourth = ''] = m;
+    const hasIcon = fourth.trim().length > 0;
+    items.push({
+      title: title.trim(),
+      href: href.trim(),
+      icon: hasIcon ? third.trim() : 'arrow',
+      description: (hasIcon ? fourth : third).trim(),
+    });
+  }
+  return { type: 'cards', items, error: items.length === 0 ? 'cards block requires "- [Title](/href) | description" items' : null };
+}
+
+/** extract optional `title="file.ts"` from a fenced code info string */
+function parseCodeTitle(meta) {
+  const m = /title=(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(String(meta ?? ''));
+  return m ? (m[1] ?? m[2] ?? m[3] ?? '') : '';
+}
+
+/**
  * @typedef {{ type: 'heading', level: number, text: string }
  *   | { type: 'paragraph', text: string }
- *   | { type: 'code', language: string, code: string }
+ *   | { type: 'code', language: string, title?: string, code: string }
  *   | { type: 'preview', tile: string, title: string, caption: string, props: Record<string, unknown>, propsRaw: string, code: string, error: string | null }
  *   | { type: 'callout', tone: string, title: string, text: string, error: string | null }
+ *   | { type: 'diagram', src: string, alt: string, title: string, caption: string, error: string | null }
+ *   | { type: 'tabs', items: { label: string, language: string, code: string }[], error: string | null }
+ *   | { type: 'steps', items: { title: string, body: string }[], error: string | null }
+ *   | { type: 'cards', items: { title: string, href: string, icon: string, description: string }[], error: string | null }
  *   | { type: 'anchor', id: string }
  *   | { type: 'rule' }
  *   | { type: 'quote', markdown: string }
@@ -206,12 +285,6 @@ function parseCalloutFence(meta, lines) {
  *   | { type: 'table', head: string[], rows: string[][] }} TMarkdownBlock
  */
 
-/**
- * The Markdown text as blocks, in order: what a renderer draws — HTML here, a page's blocks in
- * the docs site's composer. Inline marks stay as written, in each block's text.
- * @param {string} markdown
- * @returns {TMarkdownBlock[]}
- */
 export function markdownBlocks(markdown) {
   const lines = String(markdown).replace(/\r\n?/g, '\n').split('\n');
   /** @type {TMarkdownBlock[]} */
@@ -229,17 +302,33 @@ export function markdownBlocks(markdown) {
       i += 1;
       continue;
     }
-    const previewDirective = PREVIEW_LINE_RE.exec(line.trim());
+    const trimmed = line.trim();
+    const previewDirective = PREVIEW_LINE_RE.exec(trimmed);
     if (previewDirective) {
       flush();
       out.push(parsePreviewDirective(previewDirective[1]));
       i += 1;
       continue;
     }
-    const calloutDirective = CALLOUT_LINE_RE.exec(line.trim());
+    const calloutDirective = CALLOUT_LINE_RE.exec(trimmed);
     if (calloutDirective) {
       flush();
       out.push(parseCalloutDirective(calloutDirective[1]));
+      i += 1;
+      continue;
+    }
+    const diagramDirective = DIAGRAM_LINE_RE.exec(trimmed);
+    if (diagramDirective) {
+      flush();
+      out.push(parseDiagramDirective(diagramDirective[1]));
+      i += 1;
+      continue;
+    }
+    const imageLine = IMAGE_LINE_RE.exec(trimmed);
+    if (imageLine) {
+      flush();
+      const [, alt, src, titleAttr = ''] = imageLine;
+      out.push({ type: 'diagram', src, alt, title: titleAttr || alt, caption: titleAttr ? alt : '', error: null });
       i += 1;
       continue;
     }
@@ -254,12 +343,15 @@ export function markdownBlocks(markdown) {
       }
       i += 1;
       const lang = fence[3];
-      if (lang === 'preview') {
-        out.push(parsePreviewFence(bodyLines));
-      } else if (lang === 'callout') {
-        out.push(parseCalloutFence(fence[4] ?? '', bodyLines));
-      } else {
-        out.push({ type: 'code', language: lang, code: bodyLines.join('\n') });
+      const meta = fence[4] ?? '';
+      if (lang === 'preview') out.push(parsePreviewFence(bodyLines));
+      else if (lang === 'callout') out.push(parseCalloutFence(meta, bodyLines));
+      else if (lang === 'tabs') out.push(parseTabsFence(bodyLines));
+      else if (lang === 'steps') out.push(parseStepsFence(bodyLines));
+      else if (lang === 'cards') out.push(parseCardsFence(bodyLines));
+      else {
+        const title = parseCodeTitle(meta);
+        out.push({ type: 'code', language: lang, ...(title ? { title } : {}), code: bodyLines.join('\n') });
       }
       continue;
     }
@@ -305,7 +397,6 @@ export function markdownBlocks(markdown) {
           i += 1;
           continue;
         }
-        // a continuation line of the last item (indented, not blank)
         if (items.length && lines[i].trim() && /^\s+/.test(lines[i]) && !UL_RE.test(lines[i]) && !OL_RE.test(lines[i])) {
           items[items.length - 1].push(lines[i].trim());
           i += 1;
@@ -328,7 +419,7 @@ export function markdownBlocks(markdown) {
       out.push({ type: 'table', head, rows });
       continue;
     }
-    paragraph.push(line.trim());
+    paragraph.push(trimmed);
     i += 1;
   }
   flush();
@@ -336,11 +427,9 @@ export function markdownBlocks(markdown) {
 }
 
 /**
- * The Markdown text as HTML. `headingId(level, text)` may give a heading an id (undefined — none);
- * `onHeading(level, text, id)` hears every heading (a table of contents).
  * @param {string} markdown
- * @param {{ headingId?: (level: number, text: string) => string | undefined,
- *   onHeading?: (level: number, text: string, id: string | undefined) => void }} [options]
+ * @param {{ headingId?: (level: number, text: string) => string | undefined, onHeading?: (level: number, text: string, id: string | undefined) => void }} [opts]
+ * @returns {string}
  */
 export function markdownToHtml(markdown, { headingId = () => undefined, onHeading = () => {} } = {}) {
   return markdownBlocks(markdown).map((block) => {
@@ -363,6 +452,16 @@ export function markdownToHtml(markdown, { headingId = () => undefined, onHeadin
         const body = block.text ? `<p>${inline(block.text)}</p>` : '';
         return `<aside class="doc-callout doc-callout--${escape(block.tone)}">${head}${body}</aside>`;
       }
+      case 'diagram': {
+        const cap = block.caption ? `<figcaption>${inline(block.caption)}</figcaption>` : (block.title ? `<figcaption>${inline(block.title)}</figcaption>` : '');
+        return `<figure class="doc-diagram"><img alt="${escape(block.alt)}" src="${escape(block.src)}">${cap}</figure>`;
+      }
+      case 'tabs':
+        return `<div class="doc-tabs">${block.items.map((t) => `<details open><summary>${inline(t.label)}</summary><pre><code>${escape(t.code)}</code></pre></details>`).join('')}</div>`;
+      case 'steps':
+        return `<ol class="doc-steps">${block.items.map((s) => `<li><strong>${inline(s.title)}</strong>${s.body ? `<div>${markdownToHtml(s.body)}</div>` : ''}</li>`).join('')}</ol>`;
+      case 'cards':
+        return `<ul class="doc-cards">${block.items.map((c) => `<li><a href="${escape(c.href)}"><strong>${inline(c.title)}</strong></a>${c.description ? ` — ${inline(c.description)}` : ''}</li>`).join('')}</ul>`;
       case 'anchor': return `<a id="${block.id}"></a>`;
       case 'rule': return '<hr>';
       case 'quote': return `<blockquote>${markdownToHtml(block.markdown)}</blockquote>`;

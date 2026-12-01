@@ -1,5 +1,7 @@
 ---
 title: Quick Start — Studio & First Tile in Code
+shortTitle: Quick Start
+group: Getting Started
 description: Launch your first mosaic site in minutes in Mosetta Cloud, or build and push a full-stack React + SQLite tile from your terminal.
 slug: quick-start
 order: 3
@@ -11,20 +13,42 @@ You can start with Mosetta in the browser in under five minutes—or jump straig
 
 ## Path A: Start in Mosetta Cloud (5 minutes)
 
-1. **Describe what you need** at [platform.mosetta.org/start](https://platform.mosetta.org/start)—or paste the URL of an existing website you want to migrate into tiles.
-2. **Review the live page plan:** The assistant asks a few focused questions about your goals and draws the pages it will build first.
-3. **Watch the mosaic assemble:** Pages are built live in a draft beside the chat. Click any tile to adjust settings, switch variants, paste content from Google Docs, or translate into additional languages.
-4. **Preview and publish:** Share a preview link with teammates, then click **Publish**. Your site is live immediately on `<name>.mosetta.app`—or mounted behind your own domain (such as `yourproduct.com/blog`) via path rewrites.
+```steps
+### Describe what you need
+Open platform.mosetta.org/start and describe your site—or paste the URL of an existing website you want to migrate into tiles.
+
+### Review the live page plan
+The assistant asks focused questions about your goals and outlines the pages it will assemble first.
+
+### Refine tiles visually
+Pages build live in a draft beside the chat. Click any tile to edit settings, switch variants, or translate into additional languages.
+
+### Preview and publish
+Share a draft preview link with teammates, then click Publish. Your site goes live immediately on your subdomain or behind your custom domain.
+```
 
 ## Path B: Author a Full-Stack Tile Locally (Node 22+)
 
 Scaffold a standalone Mosetta project in 30 seconds — no cloud account or Docker required:
 
-```bash
+```tabs
+=== npm bash
 npm create mosetta@latest my-site
 cd my-site
 npm install
 npx mosetta dev
+
+=== pnpm bash
+pnpm create mosetta@latest my-site
+cd my-site
+pnpm install
+pnpm exec mosetta dev
+
+=== bun bash
+bun create mosetta@latest my-site
+cd my-site
+bun install
+bunx mosetta dev
 ```
 
 @callout tip | Interactive showcase included | Every `mosetta build` automatically generates a browsable `index.html` tile showcase in `dist/public/`, and `mosetta build --spa` emits a standalone static bundle ready for any CDN.

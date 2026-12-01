@@ -1,8 +1,10 @@
 ---
 title: Packages, CLI & Protocol Reference
+shortTitle: Protocol & CLI Reference
+group: Reference
 description: Tile anatomy, blueprint schema, CLI flags, glossary, and complete package catalog for the Mosetta open protocol.
 slug: packages-and-protocol
-order: 6
+order: 9
 ---
 
 # Packages, CLI & Protocol Reference

@@ -33,6 +33,8 @@ export const DOCUMENT_QUERY_PARAM = '__mosetta_doc';
  * route". The same matcher runs in the browser: on a shallow move a client router re-reads the
  * route of the page it already shows ({@link @mosetta/react/hooks/useRoute|useRoute} gives it to a
  * block).
+ *
+ * ![How URL patterns resolve to blueprints and load version-pinned tiles from independent palettes via System.register.](../../router/docs-assets/tile-palette-router.jpg "Tiles, Palettes & Router")
  */
 
 /**

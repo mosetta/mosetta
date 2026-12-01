@@ -1,8 +1,10 @@
 ---
 title: How Mosetta Compares (Honest Trade-offs)
+shortTitle: Compare Trade-offs
+group: Core Concepts
 description: A straightforward comparison of Mosetta against AI monolith builders, visual editors, micro-frontend tools, and traditional frameworks.
 slug: compare
-order: 4
+order: 7
 ---
 
 # How Mosetta Compares: Honest Trade-offs

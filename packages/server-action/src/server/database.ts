@@ -8,6 +8,8 @@
  * `exec(script)` for a schema. Parameters are `?` placeholders: `null`, numbers, strings,
  * booleans (kept as 1 and 0) and `ArrayBuffer`s. Where the host grants none, every call throws,
  * saying so.
+ *
+ * ![Separation between Primary Registry SQL, Per-Site App SQLite (DATABASE_TOKEN), and S3/Garage v2 object storage.](../../../content/docs-assets/data-content-storage.jpg "Data, Content & Storage Planes")
  */
 
 /**

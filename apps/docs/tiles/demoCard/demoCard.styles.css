@@ -1,22 +1,23 @@
 .docs-demo-card {
-  --demo-accent: #4f46e5;
-  --demo-tint: rgba(79, 70, 229, 0.1);
-  border: 1px solid var(--theme-border, #e4e4e7);
+  --demo-accent: #6366f1;
+  --demo-tint: rgba(99, 102, 241, 0.15);
+  border: 1px solid var(--docs-border, rgba(255, 255, 255, 0.12));
   border-top: 3px solid var(--demo-accent);
   border-radius: 12px;
   padding: 20px 22px;
-  background: var(--theme-background, #ffffff);
-  color: var(--theme-text, #09090b);
+  background: var(--docs-surface-2, #12151f);
+  color: var(--docs-fg, #f8fafc);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 
 .docs-demo-card--compact {
   padding: 14px 16px;
 }
 
-.docs-demo-card--indigo { --demo-accent: #4f46e5; --demo-tint: rgba(79, 70, 229, 0.12); }
-.docs-demo-card--teal { --demo-accent: #0d9488; --demo-tint: rgba(13, 148, 136, 0.12); }
-.docs-demo-card--violet { --demo-accent: #7c3aed; --demo-tint: rgba(124, 58, 237, 0.12); }
-.docs-demo-card--amber { --demo-accent: #d97706; --demo-tint: rgba(217, 119, 6, 0.14); }
+.docs-demo-card--indigo { --demo-accent: #6366f1; --demo-tint: rgba(99, 102, 241, 0.18); }
+.docs-demo-card--teal { --demo-accent: #14b8a6; --demo-tint: rgba(20, 184, 166, 0.18); }
+.docs-demo-card--violet { --demo-accent: #a855f7; --demo-tint: rgba(168, 85, 247, 0.18); }
+.docs-demo-card--amber { --demo-accent: #f59e0b; --demo-tint: rgba(245, 158, 11, 0.18); }
 
 .docs-demo-card__top {
   display: flex;
@@ -47,13 +48,14 @@
   font-size: 1.2rem;
   font-weight: 700;
   line-height: 1.3;
+  color: var(--docs-fg, #f8fafc);
 }
 
 .docs-demo-card__body {
   margin: 8px 0 0;
   font-size: 0.92rem;
-  line-height: 1.55;
-  color: var(--theme-muted-text, #52525b);
+  line-height: 1.6;
+  color: var(--docs-muted, #a1a1aa);
 }
 
 .docs-demo-card__foot {
@@ -70,11 +72,11 @@
   background: var(--demo-accent);
   color: #ffffff;
   font: 600 0.84rem/1.3 system-ui, -apple-system, sans-serif;
-  padding: 8px 14px;
+  padding: 8px 15px;
   cursor: pointer;
 }
 
 .docs-demo-card__ping {
   font: 500 0.78rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color: var(--theme-muted-text, #52525b);
+  color: var(--docs-muted, #a1a1aa);
 }

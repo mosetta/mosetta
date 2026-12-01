@@ -1,8 +1,10 @@
 ---
 title: Open Protocol, Self-Hosting, and Mosetta Cloud
+shortTitle: Self-Hosting & Cloud
+group: Core Concepts
 description: How Mosetta keeps the protocol open and portable across workerd, S3, and SQLite—and why Mosetta Cloud removes the infrastructure burden.
 slug: self-hosting-and-platform
-order: 5
+order: 8
 ---
 
 # Open-Source Protocol, Self-Hosting, and Mosetta Cloud

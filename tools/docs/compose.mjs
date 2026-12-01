@@ -1,25 +1,29 @@
 #!/usr/bin/env node
 // THE DOCUMENTATION SITE'S PAGES on an installation: the platform's own site `docs`, a page for each
-// documented package and a home page (sitePages.mjs), made from the doc comments in the code
-// (gather.mjs). Through the installation's MCP server, signed in as the CLI is (`mosetta login`):
-// every page gets a draft whose content inside the site's frame is the code's — the blocks there
-// before go — and is published with --publish.
+// conceptual guide, documented package, and a Fumadocs-inspired home page (`sitePages.mjs`), made
+// from the doc comments in the code (`gather.mjs`) and guides (`guides.mjs`). Local diagram images
+// referenced in guides and `@doc` comments are uploaded once through the site's native MCP media
+// tools (`media_upload_url` → PUT → `complete_media` → `publish_media`).
 //
 //   node tools/docs/compose.mjs --cabinet https://platform.mosetta.dev --api https://api.mosetta.dev [--only core,react] [--publish]
-//
-// The site's pages are the code's: a hand edit is overwritten by the next run. A published page's
-// open drafts are discarded before its new one is made; a page never published keeps its newest
-// draft, filled anew (with no revision, a draft is all it has). Without --publish the drafts stay for a look;
-// their preview links are printed. The blocks are the newest the site has (list_blocks): the tile
-// kit's and the site palette `docs` (apps/docs) — release a new version of the palette first when
-// its blocks change.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { mcpClient, tokenFor } from './mcpClient.mjs';
 import { gatherDocs } from './gather.mjs';
 import { gatherGuides } from './guides.mjs';
-import { docsSitePages } from './sitePages.mjs';
+import { collectDiagramAssets, docsSitePages } from './sitePages.mjs';
 
 const SITE = 'docs';
+const MIME_BY_EXT = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.gif': 'image/gif',
+};
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, word, i, all) => (word.startsWith('--') ? [...pairs, [word.slice(2), all[i + 1]?.startsWith('--') ? 'yes' : all[i + 1] ?? 'yes']] : pairs), []));
 const { cabinet, api } = args;
@@ -34,6 +38,36 @@ const dirty = git('status', '--porcelain', '--', 'packages') !== '';
 const mcp = mcpClient(api, () => tokenFor(cabinet, api));
 await mcp.initialize();
 const call = (name, input) => mcp.json(name, { site: SITE, ...input });
+
+// Upload local diagram illustrations referenced by hero, guides, and `@doc` comments via native
+// MCP media tools so pages serve immutable CDN URLs rather than bloating blueprint JSON.
+async function uploadLocalMedia(repoRelPath) {
+  const absPath = path.join(repo, repoRelPath);
+  if (!fs.existsSync(absPath)) throw new Error(`missing diagram asset: ${repoRelPath}`);
+  const ext = path.extname(absPath).toLowerCase();
+  const type = MIME_BY_EXT[ext];
+  if (!type) throw new Error(`unsupported diagram image type (${ext}): ${repoRelPath}`);
+  const bytes = fs.readFileSync(absPath);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const place = await call('media_upload_url', {
+    scopeId: 'common',
+    name: path.basename(absPath),
+    type,
+    size: bytes.length,
+    sha256,
+  });
+  const put = await fetch(place.upload.url, {
+    method: place.upload.method,
+    headers: place.upload.headers,
+    body: bytes,
+  });
+  if (!put.ok) throw new Error(`media PUT failed (${put.status}) for ${repoRelPath}`);
+  await put.body?.cancel();
+  const saved = await call('complete_media', { ticket: place.ticket });
+  const published = await call('publish_media', { resourceId: saved.resourceId, incarnation: saved.incarnation });
+  console.log(`media ${repoRelPath} -> ${published.url}`);
+  return published.url;
+}
 
 // the blocks the pages are made of: the newest version of each the site has
 const { blocks } = await call('list_blocks', {});
@@ -61,11 +95,19 @@ for (const pkg of documented) {
 }
 
 const guides = gatherGuides();
+const uploadedAssets = new Map();
+for (const assetPath of collectDiagramAssets({ documented, guides, repo })) {
+  if (!fs.existsSync(path.join(repo, assetPath))) continue;
+  uploadedAssets.set(assetPath, await uploadLocalMedia(assetPath));
+}
+
 const pages = docsSitePages({
   documented,
   index,
   refs,
   guides,
+  repo,
+  imageUrlOf: (assetPath) => uploadedAssets.get(assetPath) ?? `/${assetPath}`,
   schemaOf: (module) => schemas.get(module) ?? null,
   generated: `Made from the code at commit \`${commit}\`${dirty ? ' with changes not committed yet' : ''} on ${new Date().toISOString().slice(0, 10)}.`,
 });
@@ -101,8 +143,6 @@ for (const page of pages) {
   let preview;
   let target = held?.target ?? null;
   if (held) {
-    // a published page gets a fresh draft of its live revision, its open drafts gone; one never
-    // published has no revision to start from — its newest draft is the one filled, the rest go
     const drafts = [...held.drafts ?? []].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     const kept = held.live ? null : drafts.shift();
     if (!held.live && !kept) throw new Error(`${page.name} was never published and has no draft to fill — delete it in the workbench (Pages) and run again`);

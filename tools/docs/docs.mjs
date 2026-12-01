@@ -17,6 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { renderLinks, renderModule, renderPackageDocs, sectionIdOf, slugOf } from '../../packages/build/src/docs.mjs';
+import { resolveDiagramAsset } from './assets.mjs';
 import { gatherDocs } from './gather.mjs';
 import { gatherGuides } from './guides.mjs';
 import { inline, markdownBlocks, markdownToHtml } from './markdown.mjs';
@@ -34,14 +35,23 @@ const rel = (p) => path.relative(repo, p);
 const NOTE = 'Generated from the doc comments in this package\'s sources (`pnpm docs`) — to change it, change the comments.';
 const INTERNAL_LEAK_RE = /\bADR-\d{3,4}\b|mosetta-docs\/|docs\/requirements\//;
 
-function validateDirectives(markdown, location, problems) {
+function validateDirectives(markdown, location, fromRepoFile, problems) {
   for (const block of markdownBlocks(markdown)) {
     if (block.type === 'preview') {
       if (block.error) problems.push(`${location}: ${block.error}`);
       else if (!knownTiles.has(block.tile)) {
         problems.push(`${location}: @preview references unknown tile "${block.tile}"`);
       }
-    } else if (block.type === 'callout' && block.error) {
+    } else if (block.type === 'diagram') {
+      if (block.error) {
+        problems.push(`${location}: ${block.error}`);
+      } else {
+        const resolved = resolveDiagramAsset(block.src, fromRepoFile);
+        if (resolved.kind === 'repo' && !fs.existsSync(path.join(repo, resolved.repoPath))) {
+          problems.push(`${location}: diagram image not found at "${resolved.repoPath}"`);
+        }
+      }
+    } else if ((block.type === 'callout' || block.type === 'tabs' || block.type === 'steps' || block.type === 'cards') && block.error) {
       problems.push(`${location}: ${block.error}`);
     }
   }
@@ -59,17 +69,17 @@ function check() {
   for (const p of documented) {
     for (const m of p.modules) {
       const modFile = m.files?.[0] ? rel(path.join(p.dir, m.kind === 'tile' ? m.files[0] : path.join('src', m.files[0]))) : m.address;
-      validateDirectives(m.body ?? '', `${modFile}${m.line ? `:${m.line}` : ''}`, extraProblems);
+      validateDirectives(m.body ?? '', `${modFile}${m.line ? `:${m.line}` : ''}`, modFile, extraProblems);
       for (const s of m.sections) {
         const secFile = s.file ? rel(path.join(p.dir, m.kind === 'tile' ? (m.files.find((f) => f.endsWith(`/${s.file}`)) ?? s.file) : path.join('src', s.file))) : modFile;
-        validateDirectives(s.body ?? '', `${secFile}${s.line ? `:${s.line}` : ''}`, extraProblems);
+        validateDirectives(s.body ?? '', `${secFile}${s.line ? `:${s.line}` : ''}`, secFile, extraProblems);
       }
     }
   }
   const guides = gatherGuides();
   for (const g of guides) {
-    const loc = `apps/docs/guides/${g.slug}.md`;
-    validateDirectives(g.markdown, loc, extraProblems);
+    const loc = g.file || `apps/docs/guides/${g.slug}.md`;
+    validateDirectives(g.markdown, loc, loc, extraProblems);
     if (INTERNAL_LEAK_RE.test(g.markdown)) {
       extraProblems.push(`${loc}: public guide contains internal repository reference`);
     }

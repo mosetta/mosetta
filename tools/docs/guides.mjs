@@ -1,6 +1,7 @@
 // CONCEPTUAL GUIDES FOR THE DOCS SITE: reads ordered Markdown files with lightweight YAML
-// frontmatter (`title`, `description`, `slug`, `order`) from `apps/docs/guides/` so `sitePages.mjs`
-// can render a full conceptual layer alongside the code-gathered package reference.
+// frontmatter (`title`, `shortTitle`, `group`, `description`, `slug`, `order`) from
+// `apps/docs/guides/` so `sitePages.mjs` can render a full conceptual layer alongside the
+// code-gathered package reference.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +31,7 @@ export function parseFrontmatter(raw) {
 /**
  * Gather conceptual guides from `dir`, sorted by `order` then `slug`.
  * @param {string} [dir]
- * @returns {{ slug: string, title: string, description: string, order: number, markdown: string }[]}
+ * @returns {{ slug: string, title: string, shortTitle: string, group: string, description: string, order: number, file: string, markdown: string }[]}
  */
 export function gatherGuides(dir = DEFAULT_GUIDES_DIR) {
   if (!fs.existsSync(dir)) return [];
@@ -45,8 +46,11 @@ export function gatherGuides(dir = DEFAULT_GUIDES_DIR) {
     return {
       slug,
       title: meta.title || slug,
+      shortTitle: meta.shortTitle || meta.title || slug,
+      group: meta.group || 'Guides',
       description: meta.description || '',
       order,
+      file: `apps/docs/guides/${entry.name}`,
       markdown: body,
     };
   });

@@ -1,5 +1,11 @@
 # docs
 
+## 0.0.10
+
+- Add Fumadocs-inspired 3-column `docsShell` tile with glass sticky topbar, `⌘K` instant search modal, grouped sticky sidebar, right-hand "On this page" TOC with scroll-spy, Copy page for LLM (Markdown), Dark/Light theme toggle, and Prev/Next pagination cards.
+- Add `homeHero`, `diagram` (with click-to-zoom Lightbox), `tabs`, `steps`, and `cardGrid` tiles.
+- Upgrade `code` with zero-dependency syntax highlighting and optional filename bar; refine Dark/Light contrast across `callout`, `anchorHeading`, `liveExample`, and interactive `demo*` tiles.
+
 ## 0.0.9
 
 - Add `liveExample` workbench tile with Preview, Live Props, and Code tabs rendering real protocol tiles via children slot and live `BlueprintNodeRenderer`.

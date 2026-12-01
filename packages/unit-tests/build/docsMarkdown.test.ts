@@ -128,4 +128,70 @@ describe('the docs tool renders Markdown', () => {
     expect(blocks[1]).toMatchObject({ type: 'preview', error: expect.stringContaining('invalid preview props JSON') });
     expect(blocks[2]).toMatchObject({ type: 'callout', error: expect.stringContaining('unknown @callout tone') });
   });
+
+  it('parses @diagram, standalone images, tabs, steps, cards, and code title metadata', () => {
+    const md = [
+      '@diagram ./arch.jpg | System Map | How palettes and blueprints connect.',
+      '',
+      '![Render tree caption](../docs-assets/tree.jpg "Frontend Tree")',
+      '',
+      '```ts title="tiles/card/card.component.tsx"',
+      'export const x = 1;',
+      '```',
+      '',
+      '```tabs',
+      '=== npm bash',
+      'npm create mosetta@latest',
+      '=== pnpm bash',
+      'pnpm create mosetta@latest',
+      '```',
+      '',
+      '```steps',
+      '### Install',
+      'Run the scaffold command.',
+      '### Publish',
+      'Push your first tile.',
+      '```',
+      '',
+      '```cards',
+      '- [Architecture](/frontend-architecture) | code | Learn the render tree.',
+      '- [Quick Start](/quick-start) | Start in 5 minutes.',
+      '```',
+    ].join('\n');
+    const blocks = markdownBlocks(md);
+    expect(blocks).toEqual([
+      { type: 'diagram', src: './arch.jpg', alt: 'System Map', title: 'System Map', caption: 'How palettes and blueprints connect.', error: null },
+      { type: 'diagram', src: '../docs-assets/tree.jpg', alt: 'Render tree caption', title: 'Frontend Tree', caption: 'Render tree caption', error: null },
+      { type: 'code', language: 'ts', title: 'tiles/card/card.component.tsx', code: 'export const x = 1;' },
+      {
+        type: 'tabs',
+        items: [
+          { label: 'npm', language: 'bash', code: 'npm create mosetta@latest' },
+          { label: 'pnpm', language: 'bash', code: 'pnpm create mosetta@latest' },
+        ],
+        error: null,
+      },
+      {
+        type: 'steps',
+        items: [
+          { title: 'Install', body: 'Run the scaffold command.' },
+          { title: 'Publish', body: 'Push your first tile.' },
+        ],
+        error: null,
+      },
+      {
+        type: 'cards',
+        items: [
+          { title: 'Architecture', href: '/frontend-architecture', icon: 'code', description: 'Learn the render tree.' },
+          { title: 'Quick Start', href: '/quick-start', icon: 'arrow', description: 'Start in 5 minutes.' },
+        ],
+        error: null,
+      },
+    ]);
+    const html = markdownToHtml(md);
+    expect(html).toContain('class="doc-diagram"');
+    expect(html).toContain('class="doc-tabs"');
+    expect(html).toContain('class="doc-steps"');
+    expect(html).toContain('class="doc-cards"');
+  });
 });

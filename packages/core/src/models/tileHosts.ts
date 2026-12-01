@@ -33,6 +33,8 @@
  * each once, and `tileHostOf`, id → the key it is read from) and the warnings. `brandOfId(id)`
  * reads the brand — the namespace — off a tile's id
  * ({@link models/commonModels|tile references and nodes}).
+ *
+ * ![How Tile Palettes, Page Blueprints, and the Mosetta Factory compose a living mosaic across independent tile hosts.](../../docs-assets/architecture-overview.jpg "Mosetta System Architecture")
  */
 
 /**

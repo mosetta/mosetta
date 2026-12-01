@@ -1,30 +1,19 @@
 /**
  * @doc Code block
  *
- * Lines of code shown as they are written: indentation kept, a monospace font, scrolling sideways
- * when a line is longer than the page is wide. Nothing in the code is read as inline marks — a
- * `**` stays two stars. `language` is a short label above the code (`ts`, `bash`); a button beside
- * it copies the code.
+ * Syntax-highlighted code block with an optional filename header and one-click copy button.
+ * Supports TypeScript, TSX, JSON, Bash, and SQL without external runtime dependencies and adapts
+ * cleanly to both dark and light site themes.
  */
 
-/**
- * @howto Show a command to run
- *
- * Put the command alone in `code` and `bash` in `language`; one command a block reads best, so a
- * reader copies exactly the line they need.
- */
-
-// The documentation site's code sample: a figure with a bar (the language, a copy button) over the
-// code itself. The colours are the theme's, so it follows the site's light and dark themes.
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { defineComponentSide, useSettings, useStyler } from '@mosetta/react';
 import '@mosetta/ui/base.css';
 import './code.styles.css';
-import { CodeLabelFormatter } from './codeCommon';
+import { CodeLabelFormatter, SyntaxHighlighter } from './codeCommon';
 import type { ICodeSettings } from './codeCommon';
 
-/** the copy button: says "Copied" for a moment once the code is on the clipboard */
 function CopyButton({ code }: { readonly code: string }): ReactElement {
   const [copied, setCopied] = useState(false);
   const copy = (): void => {
@@ -34,31 +23,48 @@ function CopyButton({ code }: { readonly code: string }): ReactElement {
         setTimeout(() => setCopied(false), 1500);
       },
       () => {
-        // fallback: clipboard write may be unavailable or denied in restricted contexts
+        // safe: clipboard write may be unavailable or denied in restricted contexts
       },
     );
   };
   return (
     <button type="button"
             className="docs-code__copy"
-            onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+            onClick={copy}>
+      {copied ? 'Copied ✓' : 'Copy'}
+    </button>
   );
 }
 
 export default defineComponentSide<ICodeSettings>({
   Component() {
     const styler = useStyler();
-    const { code, language } = useSettings<ICodeSettings>();
+    const { code, language, title } = useSettings<ICodeSettings>();
     const text = typeof code === 'string' ? code : '';
     const label = CodeLabelFormatter.format(language);
+    const filename = typeof title === 'string' ? title.trim() : '';
+    const tokens = useMemo(() => SyntaxHighlighter.tokenize(text, label), [text, label]);
+
     return (
       <figure {...styler.part('root')}
               className="dui-root docs-code">
         <figcaption className="docs-code__bar">
-          {label ? <span>{label}</span> : null}
+          <div className="docs-code__meta">
+            {filename ? <span className="docs-code__title">{filename}</span> : null}
+            {label ? <span className="docs-code__lang">{label}</span> : null}
+          </div>
           <CopyButton code={text} />
         </figcaption>
-        <pre className="docs-code__pre"><code>{text}</code></pre>
+        <pre className="docs-code__pre">
+          <code>
+            {tokens.map((token, idx) => (
+              token.kind === 'plain'
+                ? token.text
+                : <span key={idx}
+                        className={`docs-tok--${token.kind}`}>{token.text}</span>
+            ))}
+          </code>
+        </pre>
       </figure>
     );
   },

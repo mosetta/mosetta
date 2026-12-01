@@ -3,10 +3,10 @@
   flex-direction: column;
   gap: 14px;
   padding: 18px 20px;
-  border: 1px solid var(--theme-border, #e4e4e7);
+  border: 1px solid var(--docs-border, rgba(255, 255, 255, 0.12));
   border-radius: 12px;
-  background: var(--theme-background, #ffffff);
-  color: var(--theme-text, #09090b);
+  background: var(--docs-surface-2, #12151f);
+  color: var(--docs-fg, #f8fafc);
 }
 
 .docs-demo-counter__row {
@@ -21,13 +21,14 @@
   margin: 0;
   font-size: 0.95rem;
   font-weight: 650;
+  color: var(--docs-fg, #f8fafc);
 }
 
 .docs-demo-counter__pill {
   padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(124, 58, 237, 0.12);
-  color: #7c3aed;
+  background: rgba(168, 85, 247, 0.18);
+  color: #d8b4fe;
   font: 600 0.72rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
@@ -46,7 +47,7 @@
 
 .docs-demo-counter__unit {
   font-size: 0.9rem;
-  color: var(--theme-muted-text, #52525b);
+  color: var(--docs-muted, #94a3b8);
 }
 
 .docs-demo-counter__controls {
@@ -56,10 +57,10 @@
 }
 
 .docs-demo-counter__btn {
-  border: 1px solid var(--theme-border, #e4e4e7);
+  border: 1px solid var(--docs-border, rgba(255, 255, 255, 0.14));
   border-radius: 8px;
-  background: var(--theme-muted, #f4f4f5);
-  color: var(--theme-text, #09090b);
+  background: var(--docs-surface, #0c0e14);
+  color: var(--docs-fg, #f8fafc);
   font: 600 0.82rem/1.3 system-ui, -apple-system, sans-serif;
   padding: 7px 13px;
   cursor: pointer;
@@ -74,5 +75,5 @@
 .docs-demo-counter__log {
   margin: 0;
   font: 500 0.76rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color: var(--theme-muted-text, #52525b);
+  color: var(--docs-muted, #94a3b8);
 }

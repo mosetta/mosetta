@@ -1,5 +1,7 @@
 ---
 title: How Mosetta Works — The Mental Model
+shortTitle: How Mosetta Works
+group: Core Concepts
 description: Four simple concepts—Tiles, Palettes, Blueprints, and the Factory—that turn a website into a composable, versioned mosaic.
 slug: how-it-works
 order: 2
@@ -9,22 +11,7 @@ order: 2
 
 Mosetta replaces the tangled layers of a traditional web stack with **four clean concepts**. Once you understand these four pieces, everything from visual editing to AI agents and self-hosting clicks into place.
 
-```text
-  [ Tile Palettes ]          [ Page Blueprints ]
-  Versioned code             Drafts & immutable revisions
-  (UI + Settings + Server)   (JSON tree of tile nodes)
-           \                        /
-            v                      v
-      +----------------------------------+
-      |        Mosetta Factory           |
-      |  Edge SSR · Isolates · Cache     |
-      |  Site SQLite · Secrets · /mcp    |
-      +----------------------------------+
-                       |
-                       v
-              [ Living Mosaic ]
-     Fast HTML + per-tile JS/CSS + live actions
-```
+@diagram ../../../packages/core/docs-assets/architecture-overview.jpg | Mosetta System Architecture | How Tile Palettes and versioned Page Blueprints meet inside the Mosetta Factory to produce fast SSR HTML, per-tile JS/CSS, and isolated Server Actions.
 
 ## 1. The Tile (self-contained unit of UI + backend)
 

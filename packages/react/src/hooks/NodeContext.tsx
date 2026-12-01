@@ -8,6 +8,8 @@
  * own tile reference; `useError()` — under a fallback, what the node's own render died of. A block
  * never receives these as props: the renderer keeps them per node, and a block re-reads them
  * exactly when the renderer renders it again.
+ *
+ * ![How PageManager, BlueprintNodeRenderer, isolated DI BlockScopes, and useChildren slots assemble a live React tree.](../../docs-assets/frontend-render-tree.jpg "Frontend Rendering Tree")
  */
 
 /**

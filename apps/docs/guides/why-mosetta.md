@@ -1,5 +1,7 @@
 ---
 title: Why Mosetta — Mosaic Over Monolith
+shortTitle: Why Mosetta
+group: Getting Started
 description: Why monolithic websites and AI app generators hit a Day-2 wall, and how autonomous tiles save time, effort, and money from launch to scale.
 slug: why-mosetta
 order: 1

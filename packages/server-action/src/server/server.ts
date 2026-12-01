@@ -10,6 +10,8 @@
  * isolate; services it needs — the project's secrets, the request, the site's stores — come
  * through constructor injection by token. The browser side calls it with
  * {@link @mosetta/react/serverAction|useServerAction}.
+ *
+ * ![Request flow through FactoryGate into isolated Site Line (SSR) and Action Line (Server Action) workerd V8 contexts.](../../../server/docs-assets/server-pipeline-serverless.jpg "Server Pipeline & Serverless Isolates")
  */
 
 /**
