@@ -1,5 +1,14 @@
 # docs
 
+## 0.0.9
+
+- Add `liveExample` workbench tile with Preview, Live Props, and Code tabs rendering real protocol tiles via children slot and live `BlueprintNodeRenderer`.
+- Add interactive `demoCard`, `demoCounter`, and `demoMosaic` showcase tiles for conceptual guides and generative `@doc` `@preview` directives.
+
+## 0.0.8
+
+- Add `callout` tile for architectural takeaways, tips, notes, and trade-offs.
+
 ## 0.0.7
 
 ### Patch Changes

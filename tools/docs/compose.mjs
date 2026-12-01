@@ -14,7 +14,7 @@
 // kit's and the site palette `docs` (apps/docs) — release a new version of the palette first when
 // its blocks change.
 import { execFileSync } from 'node:child_process';
-import { mcpClient, tokenFor } from '../assistant-bench/platform.mjs';
+import { mcpClient, tokenFor } from './mcpClient.mjs';
 import { gatherDocs } from './gather.mjs';
 import { gatherGuides } from './guides.mjs';
 import { docsSitePages } from './sitePages.mjs';
@@ -76,6 +76,20 @@ if (only) {
 
 const listed = await call('list_pages', {});
 const existing = new Map((Array.isArray(listed) ? listed : listed.pages ?? []).map((page) => [page.name, page]));
+
+// Read the site's `theme` prefab (when present) to discover the current mosetta-editor version for
+// page roots and to wrap newly created pages in the site's frame.
+let themeEditorVersion = args['editor-version']?.replace(/\./g, '_') ?? null;
+let themePrefabRef = null;
+try {
+  const theme = await call('read_page', { kind: 'prefabs', name: 'theme', format: 'nodes' });
+  const rootRef = theme.nodes?.find((n) => n.depth === 0)?.reference ?? '';
+  themeEditorVersion = themeEditorVersion ?? /_ns_mosetta-editor_t_component_n_page_v_(\d+_\d+_\d+)$/.exec(rootRef)?.[1] ?? null;
+  themePrefabRef = '_ns_docs_t_prefab_n_theme_v_live';
+} catch {
+  // safe: a fresh docs site may not have a `theme` prefab yet
+}
+
 let refused = 0;
 
 for (const page of pages) {
@@ -97,34 +111,73 @@ for (const page of pages) {
     ({ draftId, seq } = opened);
     target = opened.target ?? target;
     const read = await call('read_page', { name: page.name, draftId, format: 'nodes' });
-    // the frame: the prefab the page's root places (the site's theme), else the root itself —
-    // what is inside it is the code's, all of it
     const root = read.nodes.find((n) => n.depth === 0);
-    const frame = read.nodes.find((n) => n.depth === 1 && /_t_prefab_/.test(n.reference)) ?? root;
-    const inside = read.nodes.filter((n) => n.parent === frame.id);
-    const edited = await call('edit_draft', {
-      name: page.name,
-      target,
-      draftId,
-      seq: read.seq ?? seq,
-      ops: [
-        ...inside.map((n) => ({ op: 'remove', node: n.id })),
-        { op: 'insert', parent: frame.id, block: page.layout },
-        { op: 'meta', meta: page.meta },
-        { op: 'route', pattern: page.route },
-        // rendered on the server: the words in the HTML, a link to a part of a page lands at once
-        { op: 'ssr', value: true },
-      ],
-    });
+    const frame = read.nodes.find((n) => n.depth === 1 && /_t_prefab_/.test(n.reference)) ?? null;
+    const rootVersion = /_ns_mosetta-editor_t_component_n_page_v_(\d+_\d+_\d+)$/.exec(root?.reference ?? '')?.[1] ?? null;
+    const needsRootUpgrade = Boolean(themeEditorVersion && rootVersion && rootVersion !== themeEditorVersion);
+    const edited = needsRootUpgrade
+      ? await call('save_draft', {
+        name: page.name,
+        target,
+        draftId,
+        seq: read.seq ?? seq,
+        page: {
+          id: root.id,
+          reference: `_ns_mosetta-editor_t_component_n_page_v_${themeEditorVersion}`,
+          fallback: `_ns_mosetta-editor_t_component_n_hostFallback_v_${themeEditorVersion}`,
+          pattern: page.route,
+          ssr: true,
+          meta: page.meta,
+          children: [frame ? { id: frame.id, reference: frame.reference, children: [page.layout] } : page.layout],
+        },
+      })
+      : await call('edit_draft', {
+        name: page.name,
+        target,
+        draftId,
+        seq: read.seq ?? seq,
+        ops: [
+          ...read.nodes.filter((n) => n.parent === (frame ?? root).id).map((n) => ({ op: 'remove', node: n.id })),
+          { op: 'insert', parent: (frame ?? root).id, block: page.layout },
+          { op: 'meta', meta: page.meta },
+          { op: 'route', pattern: page.route },
+          { op: 'ssr', value: true },
+        ],
+      });
     ({ seq, preview } = edited);
     target = edited.target ?? target;
     issues = edited.settingsIssues;
   } else {
-    // a new page starts in the frame of the home page (the site has no page preset)
-    const made = await call('create_page', { name: page.name, scopeId: 'common', pattern: page.route, meta: page.meta, children: [page.layout] });
+    const made = await call('create_page', {
+      name: page.name,
+      scopeId: 'common',
+      pattern: page.route,
+      meta: page.meta,
+      children: [themePrefabRef ? { id: 'site', reference: themePrefabRef, children: [page.layout] } : page.layout],
+    });
     ({ draftId, seq, preview } = made);
     target = made.target ?? target;
     issues = made.settingsIssues;
+    if (themeEditorVersion) {
+      const saved = await call('save_draft', {
+        name: page.name,
+        target,
+        draftId,
+        seq,
+        page: {
+          id: page.name,
+          reference: `_ns_mosetta-editor_t_component_n_page_v_${themeEditorVersion}`,
+          fallback: `_ns_mosetta-editor_t_component_n_hostFallback_v_${themeEditorVersion}`,
+          pattern: page.route,
+          ssr: true,
+          meta: page.meta,
+          children: [themePrefabRef ? { id: 'site', reference: themePrefabRef, children: [page.layout] } : page.layout],
+        },
+      });
+      ({ seq, preview } = saved);
+      target = saved.target ?? target;
+      issues = saved.settingsIssues;
+    }
   }
   console.log(`${page.name} ${page.route}: draft ${draftId} seq ${seq}${preview ? ` ${preview}` : ''}`);
   if (issues && (!Array.isArray(issues) || issues.length)) {
