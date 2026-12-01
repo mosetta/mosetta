@@ -105,6 +105,9 @@ export class ProjectBaseTemplates {
         '@types/react-dom': '^19.0.0',
         typescript: '^5.7.0',
       },
+      pnpm: {
+        onlyBuiltDependencies: ['esbuild'],
+      },
     }, null, 2)}\n`;
   }
 

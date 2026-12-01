@@ -138,7 +138,7 @@ function encodeS3Path(bucket, key) {
   return `/${segments.map(encodeRfc3986Segment).join('/')}`;
 }
 
-function createS3Client({ endpoint, region, accessKeyId, secretAccessKey }) {
+function createS3Client({ endpoint, region, accessKeyId, secretAccessKey, fetchImpl = fetch }) {
   const baseUrl = new URL(endpoint.replace(/\/+$/, ''));
   const basePath = baseUrl.pathname.replace(/\/+$/, '');
 
@@ -186,7 +186,7 @@ function createS3Client({ endpoint, region, accessKeyId, secretAccessKey }) {
     if (contentType) headers['content-type'] = contentType;
     if (cacheControl) headers['cache-control'] = cacheControl;
 
-    return fetch(targetUrl, {
+    return fetchImpl(targetUrl, {
       method,
       headers,
       body: payloadBuf,
@@ -246,7 +246,7 @@ function isInternalDockerHost(urlString) {
   }
 }
 
-function createHranaClient(opts, env, rawSqldUrl) {
+function createHranaClient(opts, env, rawSqldUrl, fetchImpl = fetch) {
   const cleanUrl = rawSqldUrl.replace(/\/+$/, '');
   const pipelineUrl = `${cleanUrl.startsWith('libsql://') ? `https://${cleanUrl.slice(9)}` : cleanUrl}/v2/pipeline`;
   const authToken = env.get('SQLD_AUTH_TOKEN') || '';
@@ -259,7 +259,7 @@ function createHranaClient(opts, env, rawSqldUrl) {
     if (!useDockerProxy) {
       const headers = { 'content-type': 'application/json' };
       if (authToken) headers.authorization = `Bearer ${authToken}`;
-      const res = await fetch(pipelineUrl, { method: 'POST', headers, body: payload });
+      const res = await fetchImpl(pipelineUrl, { method: 'POST', headers, body: payload });
       rawText = await res.text();
       if (!res.ok) {
         throw new Error(`sqld Hrana HTTP ${res.status}: ${rawText.slice(0, 400)}`);
@@ -721,8 +721,7 @@ function readDiskEntities(appDir, kind, resolver, alignOpts) {
   return entities;
 }
 
-function buildCabinetEntities(resolver) {
-  const cabinetDir = path.join(REPO_ROOT, 'apps', 'cabinet');
+function buildCabinetEntities(resolver, cabinetDir = path.join(REPO_ROOT, 'apps', 'cabinet')) {
   const alignOpts = { legacyNamespace: 'cabinet' };
   const prefabs = readDiskEntities(cabinetDir, 'prefabs', resolver, alignOpts);
   const pages = readDiskEntities(cabinetDir, 'pages', resolver, alignOpts);
@@ -1365,7 +1364,112 @@ async function main() {
   console.log('seed: complete');
 }
 
-main().catch((err) => {
-  console.error(`seed: ${err instanceof Error ? err.message : String(err)}`);
-  process.exit(1);
-});
+/**
+ * Idempotently seeds Step B system site manifests (`cabinet`, `template`, `landing`)
+ * using prebuilt `modules.json` catalogs from `seedDir` (or S3 fallback).
+ * Used by `ghcr.io/mosetta/init` so fresh VPS installations have live Cabinet/Template
+ * pages on first boot without running `mosetta build` at container runtime.
+ */
+export async function seedSystemSiteContent(
+  envRecord,
+  {
+    seedDir = null,
+    cabinetDir = path.join(REPO_ROOT, 'apps', 'cabinet'),
+    force = false,
+    concurrency = 8,
+    fetchImpl = fetch,
+  } = {},
+) {
+  const env = new Map(Object.entries(envRecord).filter(([, v]) => typeof v === 'string'));
+  const accessKeyId = (env.get('S3_ACCESS_KEY_ID') || '').trim();
+  const secretAccessKey = (env.get('S3_SECRET_ACCESS_KEY') || '').trim();
+  if (!accessKeyId || !secretAccessKey) {
+    throw new Error('seed: S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY are required');
+  }
+
+  const s3Endpoint = (env.get('S3_INTERNAL_ENDPOINT') || 'http://garage:3900').trim();
+  const sqldUrl = (env.get('SQLD_PRIMARY_URL') || env.get('SQLD_URL') || 'http://sqld:8080').trim();
+  const region = env.get('S3_REGION') || 'auto';
+  const projectsBucket = env.get('S3_BUCKET_PROJECTS') || 'mosetta-projects';
+  const codeBucket = env.get('S3_BUCKET_CODE') || 'mosetta-code';
+  const codePrivateBucket = env.get('S3_BUCKET_CODE_PRIVATE') || 'mosetta-code-private';
+
+  const s3 = createS3Client({ endpoint: s3Endpoint, region, accessKeyId, secretAccessKey, fetchImpl });
+  const db = createHranaClient({ sqldUrl }, env, sqldUrl, fetchImpl);
+
+  const readLocalCatalog = (relPath) => {
+    if (!seedDir) return null;
+    const full = path.join(seedDir, relPath);
+    return fs.existsSync(full) ? JSON.parse(fs.readFileSync(full, 'utf8')) : null;
+  };
+  const catalogs = {
+    platformPublic: readLocalCatalog('platform/public/modules.json'),
+    platformPrivate: readLocalCatalog('platform/private/modules.json'),
+    cabinetPublic: readLocalCatalog('cabinet/public/modules.json'),
+    cabinetPrivate: readLocalCatalog('cabinet/private/modules.json'),
+  };
+
+  const projectRows = await db.query(
+    'SELECT id, subdomain, namespace, storage_prefix FROM projects WHERE subdomain IN (\'cabinet\', \'template\', \'landing\')',
+  );
+  const bySubdomain = new Map(projectRows.map((row) => [String(row.subdomain), {
+    id: String(row.id),
+    subdomain: String(row.subdomain),
+    namespace: row.namespace ? String(row.namespace) : String(row.subdomain),
+    storage_prefix: String(row.storage_prefix),
+  }]));
+
+  const siteNeedMap = new Map();
+  for (const subdomain of ['cabinet', 'template', 'landing']) {
+    const project = bySubdomain.get(subdomain);
+    if (!project) continue;
+    if (force) {
+      siteNeedMap.set(subdomain, true);
+      continue;
+    }
+    const prefix = project.storage_prefix.endsWith('/') ? project.storage_prefix : `${project.storage_prefix}/`;
+    const [headRows, manifestProbe] = await Promise.all([
+      db.query('SELECT revision FROM project_content_heads WHERE project_id = ?', [project.id]),
+      s3.headObject(projectsBucket, `${prefix}manifest.json`),
+    ]);
+    const seeded = headRows.length > 0 && Number(headRows[0].revision) >= 1 && manifestProbe.ok;
+    siteNeedMap.set(subdomain, !seeded);
+    if (seeded) {
+      console.log(`seed: site "${subdomain}" (${project.id}) already seeded, skipping`);
+    }
+  }
+
+  const seededSites = [];
+  if ([...siteNeedMap.values()].some(Boolean)) {
+    const resolver = await ensureCatalogsLoaded(s3, codeBucket, codePrivateBucket, catalogs);
+    const builders = {
+      cabinet: () => buildCabinetEntities(resolver, cabinetDir),
+      template: () => buildTemplateEntities(resolver),
+      landing: () => buildLandingEntities(resolver),
+    };
+
+    for (const subdomain of ['cabinet', 'template', 'landing']) {
+      if (!siteNeedMap.get(subdomain)) continue;
+      await seedSiteContent({
+        s3,
+        db,
+        projectsBucket,
+        project: bySubdomain.get(subdomain),
+        entities: builders[subdomain](),
+        force: true,
+        concurrency,
+      });
+      seededSites.push(subdomain);
+    }
+  }
+
+  return seededSites;
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isMain) {
+  main().catch((err) => {
+    console.error(`seed: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  });
+}

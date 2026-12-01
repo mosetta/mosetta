@@ -20,17 +20,37 @@ describe('VPS init container & install.sh', () => {
     expect(() => execFileSync('sh', ['-n', INSTALL_SH], { stdio: 'pipe' })).not.toThrow();
   });
 
-  it('splits SQL migrations while preserving CREATE TRIGGER BEGIN...END blocks', () => {
+  it('splits SQL migrations while preserving CREATE TRIGGER BEGIN...CASE...END blocks', () => {
     const sql = [
       '-- comment',
       'CREATE TABLE t (id TEXT PRIMARY KEY);',
-      'CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO log VALUES (NEW.id); UPDATE t SET id = NEW.id; END;',
+      'CREATE TRIGGER tr AFTER INSERT ON t BEGIN UPDATE t SET id = NEW.id; SELECT CASE WHEN changes()<>1 THEN RAISE(ABORT,\'err\') END; END;',
       'CREATE INDEX idx_t ON t(id);',
     ].join('\n');
     const stmts = splitSqlStatements(sql);
     expect(stmts).toHaveLength(3);
     expect(stmts[1]).toContain('CREATE TRIGGER tr');
-    expect(stmts[1]).toContain('END');
+    expect(stmts[1]).toContain('CASE WHEN');
+    expect(stmts[1].endsWith('END')).toBe(true);
+  });
+
+  it('splits every real tenancy migration without breaking CREATE TRIGGER blocks', () => {
+    const migDir = path.join(REPO_ROOT, 'packages', 'tenancy', 'migrations');
+    const files = fs.readdirSync(migDir).filter((f) => f.endsWith('.sql')).sort();
+    expect(files.length).toBeGreaterThan(20);
+    for (const file of files) {
+      const sql = fs.readFileSync(path.join(migDir, file), 'utf8');
+      const stmts = splitSqlStatements(sql);
+      for (const stmt of stmts) {
+        if (/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(stmt)) {
+          const stripped = stmt.replace(/'(?:''|[^'])*'/g, '\'\'').replace(/--[^\n]*/g, '');
+          const begins = (stripped.match(/\bBEGIN\b/gi) ?? []).length;
+          const cases = (stripped.match(/\bCASE\b/gi) ?? []).length;
+          const ends = (stripped.match(/\bEND\b/gi) ?? []).length;
+          expect(begins + cases, `Unbalanced trigger in ${file}: ${stmt.slice(0, 120)}`).toBe(ends);
+        }
+      }
+    }
   });
 
   it('bootstraps Garage layout, key import, buckets, and public website access via Admin HTTP API', async () => {
@@ -129,10 +149,14 @@ describe('VPS init container & install.sh', () => {
     };
 
     try {
-      await applyMigrations({ SQLD_URL: 'http://sqld:8080' }, { migrationsDir: migDir, fetchImpl: fakeFetch });
+      await applyMigrations({ SQLD_URL: 'http://sqld:8080', PLATFORM_DOMAIN: 'example.test' }, { migrationsDir: migDir, fetchImpl: fakeFetch });
       expect(executedSql).toContain('CREATE TABLE demo (id TEXT)');
       expect(executedSql.some((s) => s.includes('INSERT INTO _mosetta_migrations'))).toBe(true);
-      expect(executedSql.some((s) => s.includes('INSERT INTO projects'))).toBe(true);
+      expect(executedSql.filter((s) => s.includes('INSERT INTO projects')).length).toBe(3);
+      expect(executedSql.some((s) => s.includes('INSERT OR IGNORE INTO project_scopes'))).toBe(true);
+      expect(executedSql.some((s) => s.includes('INSERT OR IGNORE INTO project_roles'))).toBe(true);
+      expect(executedSql.some((s) => s.includes('INSERT INTO tile_palettes'))).toBe(true);
+      expect(executedSql.some((s) => s.includes('INSERT INTO palette_attachments'))).toBe(true);
 
       const count = await uploadPrebuiltSeeds(
         {

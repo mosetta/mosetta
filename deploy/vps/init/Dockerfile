@@ -14,7 +14,12 @@ RUN node packages/cli/bin/mosetta.mjs build --root apps/platform --out /opt/mose
 
 FROM node:22-alpine
 WORKDIR /app
-COPY deploy/vps/init/entrypoint.mjs ./entrypoint.mjs
+ENV MOSETTA_MIGRATIONS_DIR=/app/migrations \
+    MOSETTA_SEED_DIR=/opt/mosetta-seed \
+    MOSETTA_CABINET_APP_DIR=/opt/mosetta-seed/cabinet-app
+COPY deploy/vps/seed.mjs ./deploy/vps/seed.mjs
+COPY deploy/vps/init/entrypoint.mjs ./deploy/vps/init/entrypoint.mjs
 COPY packages/tenancy/migrations ./migrations
+COPY apps/cabinet/pages /opt/mosetta-seed/cabinet-app/pages
 COPY --from=build /opt/mosetta-seed /opt/mosetta-seed
-ENTRYPOINT ["node", "/app/entrypoint.mjs"]
+ENTRYPOINT ["node", "/app/deploy/vps/init/entrypoint.mjs"]

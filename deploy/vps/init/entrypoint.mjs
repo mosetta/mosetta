@@ -14,33 +14,98 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { seedSystemSiteContent } from '../seed.mjs';
 
 const DEFAULT_MIGRATIONS_DIR = process.env.MOSETTA_MIGRATIONS_DIR || '/app/migrations';
 const DEFAULT_SEED_DIR = process.env.MOSETTA_SEED_DIR || '/opt/mosetta-seed';
+const DEFAULT_CABINET_APP_DIR = process.env.MOSETTA_CABINET_APP_DIR || '/opt/mosetta-seed/cabinet-app';
+
+const DEFAULT_SYSTEM_ROLES = [
+  {
+    id: 'owner',
+    title: 'Owner',
+    allowances: JSON.stringify([{ permission: '*', scopeId: '*' }]),
+  },
+  {
+    id: 'editor',
+    title: 'Editor',
+    allowances: JSON.stringify([
+      { permission: 'content.read', scopeId: 'common' },
+      { permission: 'content.edit', scopeId: 'common' },
+      { permission: 'content.publish', scopeId: 'common' },
+    ]),
+  },
+  {
+    id: 'viewer',
+    title: 'Viewer',
+    allowances: JSON.stringify([{ permission: 'content.read', scopeId: 'common' }]),
+  },
+];
+
+function deterministicSourceKey(projectId) {
+  return crypto.createHash('sha256').update(`vps-seed:${projectId}`).digest('hex');
+}
 
 // ---------------------------------------------------------------------------
-// Trigger-safe SQLite statement splitter (mirrors @mosetta/sqlite-http)
+// Trigger-safe SQLite statement splitter (tracks BEGIN / CASE ... END depth)
 // ---------------------------------------------------------------------------
+const isWhitespace = (ch) => ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
 const isWordChar = (ch) => {
   const c = ch.charCodeAt(0);
   return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
 };
 
+function skipQuoted(sql, start, closeChar, doubledEscape) {
+  let i = start + 1;
+  while (i < sql.length) {
+    if (sql[i] === closeChar) {
+      if (doubledEscape && sql[i + 1] === closeChar) {
+        i += 2;
+        continue;
+      }
+      return i + 1;
+    }
+    i += 1;
+  }
+  return sql.length;
+}
+
 /**
  * Splits a SQLite migration script into executable statements, preserving semicolons
- * inside `CREATE TRIGGER ... BEGIN ... END;` blocks, string literals, and comments.
+ * inside `CREATE TRIGGER ... BEGIN ... CASE ... END ... END;` blocks, string literals,
+ * bracket-quoted identifiers, and comments.
  * @param {string} sql
  * @returns {string[]}
  */
 export function splitSqlStatements(sql) {
   const statements = [];
-  let start = 0;
-  let inTriggerBody = false;
-  let i = 0;
+  let stmtStart = 0;
+  let hasToken = false;
+  let headWords = [];
+  let isTrigger = false;
+  let blockDepth = 0;
 
+  const pushStatement = (endIndex) => {
+    if (hasToken) {
+      const trimmed = sql.slice(stmtStart, endIndex).trim();
+      if (trimmed.length > 0) statements.push(trimmed);
+    }
+    stmtStart = endIndex + 1;
+    hasToken = false;
+    headWords = [];
+    isTrigger = false;
+    blockDepth = 0;
+  };
+
+  let i = 0;
   while (i < sql.length) {
     const ch = sql[i];
     const next = sql[i + 1];
+
+    if (isWhitespace(ch)) {
+      i += 1;
+      continue;
+    }
     if (ch === '-' && next === '-') {
       i += 2;
       while (i < sql.length && sql[i] !== '\n') i += 1;
@@ -49,48 +114,54 @@ export function splitSqlStatements(sql) {
     if (ch === '/' && next === '*') {
       i += 2;
       while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i += 1;
-      i += 2;
+      i = i < sql.length ? i + 2 : sql.length;
       continue;
     }
     if (ch === '\'' || ch === '"' || ch === '`') {
-      const quote = ch;
+      hasToken = true;
+      i = skipQuoted(sql, i, ch, true);
+      continue;
+    }
+    if (ch === '[') {
+      hasToken = true;
+      i = skipQuoted(sql, i, ']', false);
+      continue;
+    }
+    if (ch === ';') {
+      if (blockDepth === 0) pushStatement(i);
       i += 1;
-      while (i < sql.length) {
-        if (sql[i] === quote) {
-          if (sql[i + 1] === quote) {
-            i += 2;
-            continue;
-          }
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
       continue;
     }
     if (isWordChar(ch)) {
-      let end = i + 1;
-      while (end < sql.length && isWordChar(sql[end])) end += 1;
-      const word = sql.slice(i, end).toUpperCase();
-      if (word === 'BEGIN') {
-        const prefix = sql.slice(start, i).toUpperCase();
-        if (/\bCREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b/.test(prefix)) inTriggerBody = true;
-      } else if (word === 'END' && inTriggerBody) {
-        inTriggerBody = false;
+      const wordStart = i;
+      while (i < sql.length && isWordChar(sql[i])) i += 1;
+      const word = sql.slice(wordStart, i).toUpperCase();
+      hasToken = true;
+
+      if (headWords.length < 3) {
+        headWords.push(word);
+        if (
+          headWords[0] === 'CREATE'
+          && (headWords[1] === 'TRIGGER'
+            || ((headWords[1] === 'TEMP' || headWords[1] === 'TEMPORARY') && headWords[2] === 'TRIGGER'))
+        ) {
+          isTrigger = true;
+        }
       }
-      i = end;
+
+      if (isTrigger) {
+        if (word === 'BEGIN' && blockDepth === 0) blockDepth = 1;
+        else if (word === 'CASE' && blockDepth > 0) blockDepth += 1;
+        else if (word === 'END' && blockDepth > 0) blockDepth -= 1;
+      }
       continue;
     }
-    if (ch === ';' && !inTriggerBody) {
-      const stmt = sql.slice(start, i).trim();
-      if (stmt) statements.push(stmt);
-      start = i + 1;
-    }
+
+    hasToken = true;
     i += 1;
   }
 
-  const tail = sql.slice(start).trim();
-  if (tail) statements.push(tail);
+  pushStatement(sql.length);
   return statements;
 }
 
@@ -292,25 +363,105 @@ export async function applyMigrations(env, { migrationsDir = DEFAULT_MIGRATIONS_
     count += 1;
   }
 
-  // Ensure baseline system projects (`cabinet` and `template`) exist idempotently.
+  // Ensure baseline system projects (`cabinet`, `template`, `landing`), scopes, roles,
+  // cabinet palette attachment, and origin source policy exist idempotently.
   const now = new Date().toISOString();
+  const platformDomain = (env.PLATFORM_DOMAIN || 'mosetta.localhost').trim();
   const systemProjects = [
-    { subdomain: 'cabinet', id: env.CABINET_PROJECT?.trim() || crypto.randomUUID() },
-    { subdomain: 'template', id: crypto.randomUUID() },
+    {
+      subdomain: 'cabinet',
+      preferredId: env.CABINET_PROJECT?.trim() || '',
+      publicOrigin: `https://platform.${platformDomain}`,
+    },
+    {
+      subdomain: 'template',
+      preferredId: '',
+      publicOrigin: null,
+    },
+    {
+      subdomain: 'landing',
+      preferredId: '',
+      publicOrigin: `https://${platformDomain}`,
+    },
   ];
+
+  let cabinetId = '';
   for (const sys of systemProjects) {
     const existing = await hranaExec(sqldUrl, authToken, [
       { sql: 'SELECT id FROM projects WHERE subdomain = ?', args: [sys.subdomain] },
     ], fetchImpl);
-    if ((existing[0]?.response?.result?.rows ?? []).length === 0) {
-      await hranaExec(sqldUrl, authToken, [
-        {
-          sql: 'INSERT INTO projects (id, subdomain, namespace, status, ready, mode, storage_bucket, storage_prefix, created_at) VALUES (?, ?, ?, \'active\', 1, \'shared\', NULL, ?, ?)',
-          args: [sys.id, sys.subdomain, sys.subdomain, `projects/${sys.id}/`, now],
-        },
-      ], fetchImpl);
-      console.info(`[init] Created system project "${sys.subdomain}" (${sys.id})`);
+    const existingId = existing[0]?.response?.result?.rows?.[0]?.[0]?.value;
+    const projectId = existingId ? String(existingId) : (sys.preferredId || crypto.randomUUID());
+    if (sys.subdomain === 'cabinet') cabinetId = projectId;
+
+    const stmts = [];
+    if (!existingId) {
+      stmts.push({
+        sql: 'INSERT INTO projects (id, subdomain, namespace, status, ready, mode, storage_bucket, storage_prefix, public_origin, created_at) VALUES (?, ?, ?, \'active\', 1, \'shared\', NULL, ?, ?, ?)',
+        args: [projectId, sys.subdomain, sys.subdomain, `projects/${projectId}/`, sys.publicOrigin, now],
+      });
     }
+    stmts.push(
+      {
+        sql: 'INSERT OR IGNORE INTO project_scopes (project_id, id, title, title_key, description, revision, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)',
+        args: [projectId, 'common', 'Common', 'common', '', now],
+      },
+      {
+        sql: 'INSERT OR IGNORE INTO project_access_versions (project_id, revision) VALUES (?, 1)',
+        args: [projectId],
+      },
+      {
+        sql: 'UPDATE project_resource_catalogues SET source_key = ? WHERE project_id = ? AND source_key IS NULL',
+        args: [deterministicSourceKey(projectId), projectId],
+      },
+    );
+    for (const role of DEFAULT_SYSTEM_ROLES) {
+      stmts.push({
+        sql: 'INSERT OR IGNORE INTO project_roles (project_id, id, title, allowances, includes) VALUES (?, ?, ?, ?, ?)',
+        args: [projectId, role.id, role.title, role.allowances, '[]'],
+      });
+    }
+    await hranaExec(sqldUrl, authToken, stmts, fetchImpl);
+    if (!existingId) {
+      console.info(`[init] Created system project "${sys.subdomain}" (${projectId})`);
+    }
+  }
+
+  if (cabinetId) {
+    await hranaExec(sqldUrl, authToken, [
+      {
+        sql: 'INSERT INTO tile_palettes (brand, project_id, created_at) VALUES (?, ?, ?) ON CONFLICT (brand) DO NOTHING',
+        args: ['cabinet', cabinetId, now],
+      },
+      {
+        sql: 'INSERT INTO palette_attachments (project_id, brand, attached_at) VALUES (?, ?, ?) ON CONFLICT (project_id, brand) DO NOTHING',
+        args: [cabinetId, 'cabinet', now],
+      },
+    ], fetchImpl);
+  }
+
+  const originTables = await hranaExec(sqldUrl, authToken, [
+    'SELECT name FROM sqlite_master WHERE type = \'table\' AND name = \'root_source_deployments\'',
+  ], fetchImpl);
+  if ((originTables[0]?.response?.result?.rows ?? []).length > 0) {
+    await hranaExec(sqldUrl, authToken, [
+      {
+        sql: 'INSERT OR IGNORE INTO root_source_deployments (deployment_id, revision, enabled) VALUES (?, 1, 1)',
+        args: ['origin-policy-v1'],
+      },
+      {
+        sql: 'INSERT OR IGNORE INTO root_source_pins (deployment_id, slot, pin_id, module_id, path, provider, integrity, source_url, enabled) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 1)',
+        args: ['origin-policy-v1', 'content', '00000000000000000000000000000001', 'origin:content', 'modules/origin/content.js', 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', 'https://origin-policy.invalid/content'],
+      },
+      {
+        sql: 'INSERT OR IGNORE INTO root_source_pins (deployment_id, slot, pin_id, module_id, path, provider, integrity, source_url, enabled) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 1)',
+        args: ['origin-policy-v1', 'personal', '00000000000000000000000000000002', 'origin:personal', 'modules/origin/personal.js', 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', 'https://origin-policy.invalid/personal'],
+      },
+      {
+        sql: 'INSERT OR IGNORE INTO root_source_pins (deployment_id, slot, pin_id, module_id, path, provider, integrity, source_url, enabled) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 1)',
+        args: ['origin-policy-v1', 'platform', '00000000000000000000000000000003', 'origin:platform', 'modules/origin/platform.js', 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', 'https://origin-policy.invalid/platform'],
+      },
+    ], fetchImpl);
   }
 
   console.info(`[init] sqld migrations up to date (applied ${count} new, ${files.length} total)`);
@@ -392,29 +543,40 @@ export async function uploadPrebuiltSeeds(env, { seedDir = DEFAULT_SEED_DIR, fet
     { name: 'api', prefix: 'api/' },
   ];
 
-  let uploaded = 0;
+  const tasks = [];
   for (const target of targets) {
     for (const [side, bucket] of [['public', codeBucket], ['private', codePrivateBucket]]) {
       const files = walkFiles(path.join(seedDir, target.name, side));
       for (const file of files) {
-        const bytes = fs.readFileSync(file.full);
-        const contentType = MIME_BY_EXT[path.extname(file.rel).toLowerCase()] || 'application/octet-stream';
-        const signed = signS3Put({
-          endpoint,
-          bucket,
-          key: `${target.prefix}${file.rel}`,
-          bytes,
-          region,
-          accessKeyId,
-          secretAccessKey,
-          contentType,
-        });
-        const res = await fetchImpl(signed.url, { method: 'PUT', headers: signed.headers, body: bytes });
-        if (!res.ok) throw new Error(`[init] S3 PUT ${bucket}/${target.prefix}${file.rel} failed (${res.status})`);
-        uploaded += 1;
+        tasks.push({ target, bucket, file });
       }
     }
   }
+
+  const concurrency = Math.max(1, Math.min(16, Number(env.INIT_UPLOAD_CONCURRENCY || 8)));
+  let nextIdx = 0;
+  let uploaded = 0;
+  const worker = async () => {
+    while (nextIdx < tasks.length) {
+      const item = tasks[nextIdx++];
+      const bytes = fs.readFileSync(item.file.full);
+      const contentType = MIME_BY_EXT[path.extname(item.file.rel).toLowerCase()] || 'application/octet-stream';
+      const signed = signS3Put({
+        endpoint,
+        bucket: item.bucket,
+        key: `${item.target.prefix}${item.file.rel}`,
+        bytes,
+        region,
+        accessKeyId,
+        secretAccessKey,
+        contentType,
+      });
+      const res = await fetchImpl(signed.url, { method: 'PUT', headers: signed.headers, body: bytes });
+      if (!res.ok) throw new Error(`[init] S3 PUT ${item.bucket}/${item.target.prefix}${item.file.rel} failed (${res.status})`);
+      uploaded += 1;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, tasks.length)) }, () => worker()));
   console.info(`[init] Uploaded ${uploaded} prebuilt system bundle file(s)`);
   return uploaded;
 }
@@ -422,7 +584,19 @@ export async function uploadPrebuiltSeeds(env, { seedDir = DEFAULT_SEED_DIR, fet
 export async function runInit(env = process.env, options = {}) {
   await bootstrapGarageHttp(env, options.fetchImpl);
   await applyMigrations(env, options);
-  await uploadPrebuiltSeeds(env, options);
+  const uploaded = await uploadPrebuiltSeeds(env, options);
+  const seedDir = options.seedDir ?? DEFAULT_SEED_DIR;
+  const cabinetDir = options.cabinetDir ?? DEFAULT_CABINET_APP_DIR;
+  if (uploaded > 0 || fs.existsSync(seedDir)) {
+    const seededSites = await seedSystemSiteContent(env, {
+      seedDir,
+      cabinetDir,
+      fetchImpl: options.fetchImpl,
+    });
+    if (seededSites.length > 0) {
+      console.info(`[init] Seeded system site manifests: ${seededSites.join(', ')}`);
+    }
+  }
   console.info('[init] Mosetta VPS initialization complete');
 }
 
