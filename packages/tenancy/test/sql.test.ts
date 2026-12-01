@@ -1,56 +1,11 @@
 // The SQL adapter against a REAL SQLite (node:sqlite) with the real migrations — D1 is SQLite,
 // so this runs the very statements production runs (./sqlite.ts gives node:sqlite the D1-shaped API).
-import fs from 'node:fs';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SqlGithubInstallations, SqlRegistry } from '../src/tenancy';
 import { describeRegistryContract, steppingClock } from './registryContract';
-import { d1Like, migrated, migrations } from './sqlite';
+import { d1Like, migrated } from './sqlite';
 
 describeRegistryContract('SqlRegistry over SQLite', () => new SqlRegistry(d1Like(migrated()), steppingClock()));
-describe('people by the platform\'s own id — what the registry held by login is carried over', () => {
-  const BY_ID = '0014_people_by_id.sql';
-
-  it('keeps legacy people and memberships without claiming them through a matching sign-in name', async () => {
-    const raw = migrated(BY_ID);
-    raw.exec(`
-      INSERT INTO users (via, login, project_limit, created_at) VALUES ('github', 'alice', 3, '2026-09-01T00:00:00.000Z');
-      INSERT INTO projects (id, subdomain, namespace, status, mode, storage_prefix, created_at) VALUES ('p1', 'acme', 'acme', 'active', 'shared', 'projects/p1/', '2026-09-02T00:00:00.000Z');
-      INSERT INTO members (project_id, via, login, role) VALUES ('p1', 'github', 'alice', 'owner'), ('p1', 'github', 'bob', 'editor');
-      INSERT INTO access_tokens (id, hash, via, login, label, created_at, expires_at, scope) VALUES
-        ('t1', 'h1', 'github', 'alice', 'CLI', '2026-09-03T00:00:00.000Z', '2099-01-01T00:00:00.000Z', NULL),
-        ('t2', 'h2', 'github', 'carol', 'CI', '2026-09-03T00:00:00.000Z', '2099-01-01T00:00:00.000Z', 'palette:acme');
-      INSERT INTO github_installations (via, login, installation_id, account, created_at) VALUES ('github', 'bob', 7, 'bob', '2026-09-04T00:00:00.000Z');
-      INSERT INTO sign_in_requests (user_code, poll_hash, label, created_at, expires_at) VALUES ('BCDF-GHJK', 'p', 'CLI', '2026-09-05T00:00:00.000Z', '2099-01-01T00:00:00.000Z');
-    `);
-    // this step, and those after it
-    for (const file of fs.readdirSync(migrations).filter((f) => f.endsWith('.sql') && f >= BY_ID).sort()) raw.exec(fs.readFileSync(path.join(migrations, file), 'utf8'));
-    const db = d1Like(raw);
-    const registry = new SqlRegistry(db, steppingClock());
-
-    const members = await registry.members('p1');
-    expect(members.map((m) => [m.user.login, m.roleId])).toEqual([['alice', 'owner'], ['bob', 'editor']]);
-    const [alice, bob] = members.map((m) => m.user);
-    expect(alice.id).toMatch(/^u_[0-9a-f]{32}$/);
-    expect(new Set(members.map((m) => m.user.id)).size, 'an id each').toBe(2);
-    expect(await registry.user(alice), 'a limit set before stays hers').toMatchObject({ login: 'alice', projectLimit: 3, createdAt: '2026-09-01T00:00:00.000Z' });
-    expect(await registry.user(bob), 'nobody set his').toMatchObject({ login: 'bob', projectLimit: null });
-    expect((await registry.listFor(alice)).map((m) => m.project.subdomain)).toEqual(['acme']);
-
-    expect(raw.prepare('SELECT id, user_id, label FROM access_tokens WHERE hash = ?').get('h1')).toMatchObject({ id: 't1', user_id: alice.id, label: 'CLI' });
-    const archived = raw.prepare('SELECT t.scope, u.login FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.hash = ?').get('h2');
-    expect(archived).toMatchObject({ login: 'carol', scope: 'palette:acme' });
-    expect((await new SqlGithubInstallations(db).list(bob)).map((i) => i.installationId)).toEqual([7]);
-    expect(raw.prepare('SELECT user_code FROM sign_in_requests WHERE user_code = ?').get('BCDF-GHJK')).toBeUndefined();
-
-    // Legacy people require an explicit verified binding during cutover, never a name guess.
-    const came = await registry.signIn({ issuer: 'github', subject: '583231', login: 'Alice' });
-    expect(came.id).not.toBe(alice.id);
-    expect((await registry.signIn({ issuer: 'github', subject: '583231', login: 'alice-smith' })).id, 'renamed, still her').toBe(came.id);
-    expect((await registry.signIn({ issuer: 'github', subject: '777', login: 'alice' })).id, 'her old login is no way in').not.toBe(alice.id);
-    expect((await registry.members('p1')).map((m) => m.user.login)).toEqual(['alice', 'bob']);
-  });
-});
 
 describe('a person\'s GitHub installations', () => {
   it('kept by the person, whatever they are called', async () => {

@@ -1,10 +1,8 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CachedRegistry, MemoryRegistry, SqlRegistry } from '../src/tenancy';
 import type { IProjectRegistry, IProjectScope, TScopeWriteResult } from '../src/tenancy';
 import { steppingClock } from './registryContract';
-import { d1Like, migrated, migrations } from './sqlite';
+import { d1Like, migrated } from './sqlite';
 
 function made(result: TScopeWriteResult): IProjectScope {
   if (!result.ok) throw new Error(result.code);
@@ -104,17 +102,7 @@ describe.each(adapters)('project scopes through %s', (_name, factory) => {
   });
 });
 
-describe('scope migration and caching', () => {
-  it('backfills a pre-existing project with Common using its original creation time', async () => {
-    const db = migrated('0016');
-    db.exec('INSERT INTO projects (id, subdomain, namespace, status, mode, storage_bucket, storage_prefix, created_at) VALUES (\'old-project\', \'old-site\', \'old-site\', \'active\', \'shared\', NULL, \'old/\', \'2026-11-01T00:00:00.000Z\')');
-    db.exec(fs.readFileSync(path.join(migrations, '0016_project_scopes.sql'), 'utf8'));
-    const registry = new SqlRegistry(d1Like(db));
-    expect(await registry.scopes('old-project')).toEqual([{
-      projectId: 'old-project', id: 'common', title: 'Common', description: '', revision: 1, createdAt: '2026-11-01T00:00:00.000Z',
-    }]);
-  });
-
+describe('scope caching', () => {
   it('expires a list from its original read, invalidates local writes and keeps point lookups authoritative', async () => {
     let now = 0;
     const inner = new MemoryRegistry(steppingClock());

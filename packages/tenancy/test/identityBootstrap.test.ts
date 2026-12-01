@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { SqlIdentityBootstrap } from '../src/identity/sqlBootstrap';
-import { REGISTRY_MIGRATIONS } from '../src/migrations';
 import { SqlRegistry } from '../src/sql';
 import { d1Like, migrated } from './sqlite';
 import type { ISqlDatabase } from '../src/sql';
@@ -15,9 +14,8 @@ describe('atomic explicit identity bootstrap over SQLite', () => {
     for (const db of databases.splice(0)) db.close();
   });
   function setup() {
-    const db = migrated('0024');
+    const db = migrated();
     databases.push(db);
-    db.exec(REGISTRY_MIGRATIONS.find((step) => step.name === '0024_identity_bootstrap')!.sql);
     db.exec('INSERT INTO users (id, via, login, created_at) VALUES (\'u_legacy\', \'test\', \'old-name\', \'2026-01-01\'), (\'u_other\', \'github\', \'other-name\', \'2026-01-01\')');
     db.exec('INSERT INTO projects (id, subdomain, status, mode, storage_prefix, created_at) VALUES (\'project\', \'project\', \'active\', \'shared\', \'\', \'2026-01-01\'); INSERT INTO project_roles (project_id, id, title, allowances, includes) VALUES (\'project\', \'owner\', \'Owner\', \'[{"permission":"*","scopeId":"*"}]\', \'[]\'); INSERT INTO grants (project_id, user_id, role_id) VALUES (\'project\', \'u_legacy\', \'owner\')');
     const sql = d1Like(db);

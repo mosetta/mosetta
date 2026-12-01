@@ -63,7 +63,7 @@ export class SiteSecretsClient {
 
   constructor(
     subdomain: string,
-    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly fetchImpl: typeof fetch = (...args) => globalThis.fetch(...args),
   ) {
     this.url = `/__mosetta__/sites/${encodeURIComponent(subdomain)}/secrets`;
   }

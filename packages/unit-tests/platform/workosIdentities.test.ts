@@ -5,7 +5,6 @@ import { IdentitySignIn } from '../../auth-service/src/auth-service';
 import type { IIdentitySignInConfig } from '../../auth-service/src/auth-service';
 import { SqlIdentityBootstrap } from '../../tenancy/src/identity/sqlBootstrap';
 import { SqlRegistry } from '../../tenancy/src/sql';
-import { REGISTRY_MIGRATIONS } from '../../tenancy/src/migrations';
 import { d1Like, migrated } from '../tenancy/sqlite';
 
 const issuer = 'https://provider.test';
@@ -112,9 +111,8 @@ describe('bootstrap precedes ordinary signup and interactive session creation', 
     for (const db of databases.splice(0)) db.close();
   });
   async function setup(body: unknown = [github()]) {
-    const db = migrated('0024');
+    const db = migrated();
     databases.push(db);
-    db.exec(REGISTRY_MIGRATIONS.find((step) => step.name === '0024_identity_bootstrap')!.sql);
     db.exec('INSERT INTO users (id, via, login, created_at) VALUES (\'u_legacy\', \'github\', \'old\', \'2026-01-01\')');
     const sql = d1Like(db);
     const bootstrap = new SqlIdentityBootstrap(sql);

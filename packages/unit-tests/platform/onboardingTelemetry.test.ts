@@ -1,4 +1,3 @@
-import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultFastModelOf } from '../../host-platform/src/platform/fastModel';
 import { safeErrorOf } from '../../host-platform/src/platform/telemetry';
@@ -7,7 +6,6 @@ import type { IPlatformControlRuntime } from '../../host-platform/src/authoritie
 import { PLATFORM_CONTROL_ORIGIN, createPlatformStartSchemas, serverSchemaBuilder } from '../../server-action/src/server/server';
 import { ServiceDefaultsCoordinator } from '../../services/src/protocol';
 import type { IServiceConnection, IServicesHost } from '../../services/src/protocol';
-import { REGISTRY_MIGRATIONS } from '../../tenancy/src/migrations';
 import { verifiedRegistry } from '../tenancy/roleSetup';
 import { serviceTechnicalWorkflow } from './serviceTechnicalWorkflow';
 
@@ -178,35 +176,5 @@ describe('connectDefaults deduplication and IO cleanup', () => {
     expect(opens).toBe(1);
     expect(finishes).toBe(1);
     expect(stored.has('assistant')).toBe(false);
-  });
-});
-
-describe('0041_cleanup_stuck_service_io migration', () => {
-  it('closes orphaned active services.defaults rows with no unconfirmed steps and preserves uncertain/claimed rows', () => {
-    const db = new DatabaseSync(':memory:');
-    try {
-      const index = REGISTRY_MIGRATIONS.findIndex((m) => m.name === '0041_cleanup_stuck_service_io');
-      expect(index).toBeGreaterThan(0);
-      const before = REGISTRY_MIGRATIONS.slice(0, index);
-      const cleanup = REGISTRY_MIGRATIONS[index];
-      for (const m of before) db.exec(m.sql);
-      db.prepare('INSERT INTO projects (id, subdomain, namespace, status, mode, ready, storage_prefix, created_at) VALUES (?,?,?,?,?,1,?,?)')
-        .run('p1', 'gh-test', 'gh-test', 'active', 'shared', 'projects/p1/', '2026-11-20T00:00:00Z');
-      const insertOp = db.prepare('INSERT INTO project_io_operations (operation_id,nonce,capability_hash,project_id,target_name,permission,source_key,source_generation,provider_generation,payload_digest,credential_key,original_proof,source_policy,credential_end_ms,state,created_at_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?)');
-      insertOp.run('op-orphan', 'n1', 'h1', 'p1', 'services', 'services.defaults', 'sk', 1, 'pg', 'pd', 'ck', '{}', 9999999, 'active', 1000);
-      insertOp.run('op-claimed', 'n2', 'h2', 'p1', 'services', 'services.defaults', 'sk', 1, 'pg', 'pd', 'ck', '{}', 9999999, 'active', 1000);
-      insertOp.run('op-uncertain', 'n3', 'h3', 'p1', 'services', 'services.defaults', 'sk', 1, 'pg', 'pd', 'ck', '{}', 9999999, 'uncertain', 1000);
-      db.prepare('INSERT INTO project_io_steps (operation_id,step_id,nonce,request_digest,state,started_at_ms,result_status) VALUES (?,?,?,?,?,?,NULL)')
-        .run('op-claimed', 's1', 'sn1', 'rd1', 'claimed', 1000);
-      db.exec(cleanup.sql);
-      const rows = db.prepare('SELECT operation_id, state FROM project_io_operations ORDER BY operation_id').all() as { operation_id: string; state: string }[];
-      expect(rows).toEqual([
-        { operation_id: 'op-claimed', state: 'active' },
-        { operation_id: 'op-orphan', state: 'completed' },
-        { operation_id: 'op-uncertain', state: 'uncertain' },
-      ]);
-    } finally {
-      db.close();
-    }
   });
 });

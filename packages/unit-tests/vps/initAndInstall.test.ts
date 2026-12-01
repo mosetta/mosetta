@@ -37,12 +37,14 @@ describe('VPS init container & install.sh', () => {
   it('splits every real tenancy migration without breaking CREATE TRIGGER blocks', () => {
     const migDir = path.join(REPO_ROOT, 'packages', 'tenancy', 'migrations');
     const files = fs.readdirSync(migDir).filter((f) => f.endsWith('.sql')).sort();
-    expect(files.length).toBeGreaterThan(20);
+    expect(files).toContain('0001_init.sql');
+    let triggerCount = 0;
     for (const file of files) {
       const sql = fs.readFileSync(path.join(migDir, file), 'utf8');
       const stmts = splitSqlStatements(sql);
       for (const stmt of stmts) {
         if (/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(stmt)) {
+          triggerCount += 1;
           const stripped = stmt.replace(/'(?:''|[^'])*'/g, '\'\'').replace(/--[^\n]*/g, '');
           const begins = (stripped.match(/\bBEGIN\b/gi) ?? []).length;
           const cases = (stripped.match(/\bCASE\b/gi) ?? []).length;
@@ -51,6 +53,7 @@ describe('VPS init container & install.sh', () => {
         }
       }
     }
+    expect(triggerCount).toBeGreaterThan(20);
   });
 
   it('bootstraps Garage layout, key import, buckets, and public website access via Admin HTTP API', async () => {

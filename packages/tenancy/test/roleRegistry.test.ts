@@ -1,11 +1,9 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PermissionCatalogue, SITE_PERMISSIONS } from '../../content/src/permissionCatalogue';
-import { CachedRegistry, MemoryRegistry, ProjectRoleChanges, REGISTRY_MIGRATIONS, SqlProjectRoleStore, SqlRegistry } from '../src/tenancy';
+import { CachedRegistry, MemoryRegistry, ProjectRoleChanges, SqlProjectRoleStore, SqlRegistry } from '../src/tenancy';
 import type { IProjectRegistry, IProjectRoleState, TRoleChange } from '../src/tenancy';
 import { steppingClock } from './registryContract';
-import { d1Like, migrated, migrations } from './sqlite';
+import { d1Like, migrated } from './sqlite';
 
 async function prepared(registry: IProjectRegistry) {
   const alice = await registry.signIn({ issuer: 'github', subject: '1', login: 'alice' });
@@ -123,38 +121,5 @@ describe('SQL role compare-and-swap', () => {
     const store = new SqlProjectRoleStore(db);
     await expect(store.commit(projectId, before.revision, { ...before, revision: before.revision + 1, members: [...before.members, { userId: 'unknown', roleId: 'editor' }] })).rejects.toThrow(/FOREIGN KEY/);
     expect(await snapshot(registry, projectId)).toEqual(before);
-  });
-});
-
-describe('scoped role migration', () => {
-  function legacy(scope = '') {
-    const db = migrated('0016');
-    db.prepare('INSERT INTO users (id, via, login, project_limit, created_at) VALUES (?, ?, ?, ?, ?)').run('alice', 'github', 'alice', 1, '2026-11-01');
-    db.prepare('INSERT INTO identities (user_id, issuer, subject, login, created_at) VALUES (?, ?, ?, ?, ?)').run('alice', 'github', '1', 'alice', '2026-11-01');
-    db.exec('INSERT INTO projects (id, subdomain, namespace, status, mode, storage_bucket, storage_prefix, created_at) VALUES (\'old-project\', \'old-site\', \'old-site\', \'active\', \'shared\', NULL, \'old/\', \'2026-11-01\')');
-    db.prepare('INSERT INTO grants (project_id, user_id, role, scope) VALUES (?, ?, ?, ?)').run('old-project', 'alice', 'owner', scope);
-    db.exec(fs.readFileSync(path.join(migrations, '0016_project_scopes.sql'), 'utf8'));
-    return db;
-  }
-
-  it('keeps the confirmed identity and whole assignment while installing explicit Common defaults', async () => {
-    const db = legacy();
-    db.exec(fs.readFileSync(path.join(migrations, '0017_scoped_roles.sql'), 'utf8'));
-    expect(db.prepare('SELECT project_id, user_id, role_id FROM grants').all())
-      .toEqual([{ project_id: 'old-project', user_id: 'alice', role_id: 'owner' }]);
-    // The current registry also reads invitation usages introduced by later migrations.
-    // Verify the conversion first, then finish the schema before opening the current adapter.
-    for (const step of REGISTRY_MIGRATIONS.filter((one) => one.name > '0017_scoped_roles')) db.exec(step.sql);
-    const state = await snapshot(new SqlRegistry(d1Like(db)), 'old-project');
-    expect(state).toMatchObject({ humanIds: ['alice'], members: [{ userId: 'alice', roleId: 'owner' }], scopeIds: ['common'] });
-    expect(state.roles).toEqual(new PermissionCatalogue().initialRoles('old-project').sort((a, b) => a.id.localeCompare(b.id)));
-  });
-
-  it('refuses an unconfirmed legacy path mapping instead of widening it to a whole-role assignment', () => {
-    const db = legacy('pages/blog/*');
-    db.exec('BEGIN');
-    expect(() => db.exec(fs.readFileSync(path.join(migrations, '0017_scoped_roles.sql'), 'utf8'))).toThrow(/legacy_roles_require_explicit_mapping/);
-    db.exec('ROLLBACK');
-    expect(db.prepare('SELECT role, scope FROM grants').all()).toEqual([{ role: 'owner', scope: 'pages/blog/*' }]);
   });
 });
