@@ -38,9 +38,40 @@ A **tile** is a folder in a palette with clear, optional sides:
 
 Every published tile version is **immutable** and content-addressed. Shipping `acme-ui/pricing@2.0.0` can never silently break a page pinned to `1.4.0`.
 
+```preview
+tile: docs/demoCounter
+title: Stateful Micro-Frontend Tile
+caption: Interact with the counter below or tweak `initialCount`, `step`, and `unit` in **Live Props**. Each tile manages isolated client state without touching neighboring blocks.
+props: {"title":"Autonomous Stateful Micro-Frontend","initialCount":3,"step":1,"unit":"revisions"}
+```
+
 ## 2. Palettes and Service Palettes
 
 Tiles are grouped and released as versioned **tile palettes** (defined by `mosetta.json`). A single page can freely mix tiles from multiple palettes while sharing one deduplicated copy of React and framework runtime packages.
+
+```preview
+tile: docs/demoMosaic
+title: Decentralized Multi-Host Composition
+caption: Click **Switch Billing tile** to see how a single page pins and upgrades tiles from independent CDN hosts side by side via `<MosaicProvider tileHosts={[...]} />`.
+props: {"title":"One Page · Two Independent Tile Hosts","hostAUrl":"https://cdn.acme.dev/palettes/ui/","hostBUrl":"https://tiles.billing.internal/v2/","showReferences":true}
+code: |
+  import { Mosaic, MosaicProvider } from '@mosetta/react/mosaic';
+
+  export function EmbeddedMosaic({ blueprint }) {
+    return (
+      <MosaicProvider
+        tileHosts={[
+          { brand: 'acme-ui', url: 'https://cdn.acme.dev/palettes/ui/' },
+          { brand: 'billing', url: 'https://tiles.billing.internal/v2/' },
+        ]}
+      >
+        <Mosaic blueprint={blueprint} />
+      </MosaicProvider>
+    );
+  }
+```
+
+@callout tip | Generative docs next to code | Every interactive preview in this documentation is declared with a `@preview` directive inside `@doc` comments or guides and validated automatically by `pnpm run docs:check`.
 
 Mosetta supports two delivery modes for a palette:
 

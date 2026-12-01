@@ -2,7 +2,7 @@
 // — headings, paragraphs, fenced code, lists, quotes, tables, inline marks, links — and the explicit
 // anchors the scanner writes, kept as they are.
 import { describe, expect, it } from 'vitest';
-import { inline, markdownToHtml } from '../../../tools/docs/markdown.mjs';
+import { inline, markdownBlocks, markdownToHtml } from '../../../tools/docs/markdown.mjs';
 
 describe('the docs tool renders Markdown', () => {
   it('inline marks: code is literal, links, strong and emphasis, anchors kept', () => {
@@ -54,5 +54,78 @@ describe('the docs tool renders Markdown', () => {
 
   it('an anchor line stands alone and a heading without an id has none', () => {
     expect(markdownToHtml('<a id="m--s" name="m--s"></a>\n## Section')).toBe('<a id="m--s"></a>\n<h2>Section</h2>');
+  });
+
+  it('parses generative @preview and @callout directives and fenced blocks', () => {
+    const md = [
+      '@preview docs/demoCard | Live Card | {"headline":"Hello","compact":true}',
+      '',
+      '```preview',
+      'tile: mosetta-ui/button',
+      'title: Interactive Button',
+      'caption: Try editing props live.',
+      'props: {"text":"Click me","variant":"default"}',
+      'code: |',
+      '  <Mosaic blueprint={bp} />',
+      '```',
+      '',
+      '@callout tip | Zero Rebuilds | Pages are JSON trees.',
+      '',
+      '```callout warning Watch out',
+      'Always validate props.',
+      '```',
+    ].join('\n');
+    const blocks = markdownBlocks(md);
+    expect(blocks).toEqual([
+      {
+        type: 'preview',
+        tile: 'docs/demoCard',
+        title: 'Live Card',
+        caption: '',
+        props: { headline: 'Hello', compact: true },
+        propsRaw: '{"headline":"Hello","compact":true}',
+        code: '',
+        error: null,
+      },
+      {
+        type: 'preview',
+        tile: 'mosetta-ui/button',
+        title: 'Interactive Button',
+        caption: 'Try editing props live.',
+        props: { text: 'Click me', variant: 'default' },
+        propsRaw: '{"text":"Click me","variant":"default"}',
+        code: '<Mosaic blueprint={bp} />',
+        error: null,
+      },
+      {
+        type: 'callout',
+        tone: 'tip',
+        title: 'Zero Rebuilds',
+        text: 'Pages are JSON trees.',
+        error: null,
+      },
+      {
+        type: 'callout',
+        tone: 'warning',
+        title: 'Watch out',
+        text: 'Always validate props.',
+        error: null,
+      },
+    ]);
+    const html = markdownToHtml(md);
+    expect(html).toContain('class="doc-preview" data-tile="docs/demoCard"');
+    expect(html).toContain('class="doc-callout doc-callout--tip"');
+    expect(html).toContain('&lt;Mosaic blueprint={bp} /&gt;');
+  });
+
+  it('reports syntax errors on malformed @preview and @callout directives', () => {
+    const blocks = markdownBlocks([
+      '@preview invalid-address {}',
+      '@preview docs/demoCard {not-json}',
+      '@callout bogus | Title | Body',
+    ].join('\n'));
+    expect(blocks[0]).toMatchObject({ type: 'preview', error: expect.stringContaining('invalid @preview tile address') });
+    expect(blocks[1]).toMatchObject({ type: 'preview', error: expect.stringContaining('invalid preview props JSON') });
+    expect(blocks[2]).toMatchObject({ type: 'callout', error: expect.stringContaining('unknown @callout tone') });
   });
 });

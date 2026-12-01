@@ -120,6 +120,52 @@ class PageBlocks {
     return this.node(this.refs.ui('stack'), { direction: 'vertical', gap, align: 'stretch', ...(styles ? { styles } : {}) }, children);
   }
 
+  /** resolve a `<palette>/<tile>` address to a block reference on the docs site */
+  resolveTile(address) {
+    if (typeof this.refs.tile === 'function') return this.refs.tile(address);
+    const slash = String(address).indexOf('/');
+    if (slash <= 0) return null;
+    const brand = address.slice(0, slash);
+    const name = address.slice(slash + 1);
+    if (brand === 'docs') return this.refs.docs(name);
+    if (brand === 'mosetta-ui') return this.refs.ui(name);
+    return null;
+  }
+
+  /** convert a single parsed markdown block into one or more Mosetta blueprint nodes */
+  renderBlock(block, level, anchor = '') {
+    switch (block.type) {
+      case 'heading': return [this.heading(toInline(block.text), level + block.level, anchor)];
+      case 'paragraph': return [this.text(toInline(block.text))];
+      case 'code': return [this.node(this.refs.docs('code'), { code: block.code, language: block.language })];
+      case 'callout': return [this.node(this.refs.docs('callout'), {
+        tone: block.tone,
+        title: block.title ? toInline(block.title) : '',
+        text: toInline(block.text),
+      })];
+      case 'preview': {
+        const targetRef = this.resolveTile(block.tile);
+        const child = targetRef ? [this.node(targetRef, block.props ?? {}, [])] : [];
+        return [this.node(this.refs.docs('liveExample'), {
+          title: block.title ? toInline(block.title) : block.tile,
+          caption: block.caption ? toInline(block.caption) : '',
+          tileAddress: block.tile,
+          targetReference: targetRef ?? '',
+          initialPropsJson: JSON.stringify(block.props ?? {}, null, 2),
+          code: block.code || '',
+        }, child)];
+      }
+      case 'list':
+        return [this.node(this.refs.ui('list'), { ordered: block.ordered }, block.items.map((item) => this.node(this.refs.ui('item'), { text: toInline(item) })))];
+      case 'table': {
+        const row = (cells) => block.head.map((c, k) => toInline(cells[k] ?? '').replace(/\|/g, '\\|')).join(' | ');
+        return [this.node(this.refs.ui('table'), { text: [row(block.head), ...block.rows.map(row)].join('\n'), header: true })];
+      }
+      case 'quote': return [this.node(this.refs.ui('quote'), { cite: '' }, this.markdown(block.markdown, level))];
+      default: return []; // a rule, an explicit anchor: the blocks have their own
+    }
+  }
+
   /**
    * Markdown as blocks; its own headings go under `level` (the heading it sits under)
    * @returns {TNode[]}
@@ -127,21 +173,7 @@ class PageBlocks {
   markdown(markdown, level) {
     const out = [];
     for (const block of markdownBlocks(markdown)) {
-      switch (block.type) {
-        case 'heading': out.push(this.heading(toInline(block.text), level + block.level)); break;
-        case 'paragraph': out.push(this.text(toInline(block.text))); break;
-        case 'code': out.push(this.node(this.refs.docs('code'), { code: block.code, language: block.language })); break;
-        case 'list':
-          out.push(this.node(this.refs.ui('list'), { ordered: block.ordered }, block.items.map((item) => this.node(this.refs.ui('item'), { text: toInline(item) }))));
-          break;
-        case 'table': {
-          const row = (cells) => block.head.map((c, k) => toInline(cells[k] ?? '').replace(/\|/g, '\\|')).join(' | ');
-          out.push(this.node(this.refs.ui('table'), { text: [row(block.head), ...block.rows.map(row)].join('\n'), header: true }));
-          break;
-        }
-        case 'quote': out.push(this.node(this.refs.ui('quote'), { cite: '' }, this.markdown(block.markdown, level))); break;
-        default: break; // a rule, an explicit anchor: the blocks have their own
-      }
+      out.push(...this.renderBlock(block, level));
     }
     return out;
   }
@@ -295,20 +327,7 @@ export function docsSitePages({ documented, index, refs, guides = [], schemaOf =
         }
         content.push(b.heading(toInline(block.text), block.level, anchor));
       } else {
-        content.push(...b.markdown(
-          block.type === 'code'
-            ? `\`\`\`${block.language || ''}\n${block.code}\n\`\`\``
-            : block.type === 'paragraph'
-              ? block.text
-              : block.type === 'quote'
-                ? block.markdown.split('\n').map((l) => `> ${l}`).join('\n')
-                : block.type === 'list'
-                  ? block.items.map((item, idx) => `${block.ordered ? `${idx + 1}.` : '-'} ${item}`).join('\n')
-                  : block.type === 'table'
-                    ? [block.head.join(' | '), block.head.map(() => '---').join(' | '), ...block.rows.map((r) => r.join(' | '))].join('\n')
-                    : '',
-          0,
-        ));
+        content.push(...b.renderBlock(block, 0));
       }
     }
     if (!content.some((n) => n.reference === refs.docs('anchorHeading') && n.settings?.level === 1)) {

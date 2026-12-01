@@ -16,11 +16,20 @@ You can start with Mosetta in the browser in under five minutes—or jump straig
 3. **Watch the mosaic assemble:** Pages are built live in a draft beside the chat. Click any tile to adjust settings, switch variants, paste content from Google Docs, or translate into additional languages.
 4. **Preview and publish:** Share a preview link with teammates, then click **Publish**. Your site is live immediately on `<name>.mosetta.app`—or mounted behind your own domain (such as `yourproduct.com/blog`) via path rewrites.
 
-## Path B: Author a Full-Stack Tile in Code
+## Path B: Author a Full-Stack Tile Locally (Node 22+)
 
-Every Mosetta site can attach your own custom React + TypeScript palettes.
+Scaffold a standalone Mosetta project in 30 seconds — no cloud account or Docker required:
 
-### 1. Sign in with the CLI
+```bash
+npm create mosetta@latest my-site
+cd my-site
+npm install
+npx mosetta dev
+```
+
+@callout tip | Interactive showcase included | Every `mosetta build` automatically generates a browsable `index.html` tile showcase in `dist/public/`, and `mosetta build --spa` emits a standalone static bundle ready for any CDN.
+
+### 1. Sign in with the CLI (when pushing to a remote host)
 
 ```bash
 npx mosetta login

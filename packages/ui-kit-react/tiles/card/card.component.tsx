@@ -27,6 +27,15 @@
  */
 
 /**
+ * @example Live preview
+ *
+ * Edit `title` or `description` in **Live Props** to watch this `mosetta-ui/card` tile re-render
+ * directly inside the documentation page.
+ *
+ * @preview mosetta-ui/card | Interactive Card Tile | {"title":"Autonomous Tile","description":"Versioned UI, Zod settings, and scoped CSS traveling together."}
+ */
+
+/**
  * @pitfall Sample words in the header
  *
  * A new card starts with "Card" and a sample line under it. Replace them or clear both: with no

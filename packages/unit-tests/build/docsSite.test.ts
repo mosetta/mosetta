@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { DocIndex, docModuleOf } from '../../build/src/docs.mjs';
 import { docsSitePages, guidePageNameOf, guideRouteOf, pageNameOf, plainOf, routeOf, toInline } from '../../../tools/docs/sitePages.mjs';
 import { gatherGuides } from '../../../tools/docs/guides.mjs';
+import { LiveExamplePropsCodec } from '../../../apps/docs/tiles/liveExample/liveExampleCommon';
 
 interface INode {
   id: string;
@@ -156,23 +157,77 @@ describe('the docs site lays the documentation out as pages', () => {
   it('lays out conceptual guides alongside package reference with sidebar section anchors', () => {
     const { documented, index } = fixture();
     const guides = gatherGuides();
-    expect(guides.map((g) => g.slug)).toEqual(['why-mosetta', 'how-it-works', 'quick-start', 'compare', 'self-hosting-and-platform']);
+    expect(guides.map((g) => g.slug)).toEqual(['why-mosetta', 'how-it-works', 'quick-start', 'compare', 'self-hosting-and-platform', 'packages-and-protocol']);
     expect(guideRouteOf(guides[0])).toBe('/why-mosetta');
     expect(guidePageNameOf(guides[0])).toBe('whyMosetta');
 
     const pages = docsSitePages({ documented, index, refs, guides });
-    expect(pages.slice(0, 6).map((p) => [p.name, p.route])).toEqual([
+    expect(pages.slice(0, 7).map((p) => [p.name, p.route])).toEqual([
       ['home', '/'],
       ['whyMosetta', '/why-mosetta'],
       ['howItWorks', '/how-it-works'],
       ['quickStart', '/quick-start'],
       ['compare', '/compare'],
       ['selfHostingAndPlatform', '/self-hosting-and-platform'],
+      ['packagesAndProtocol', '/packages-and-protocol'],
     ]);
 
     const whyNodes = flat(pages[1].layout);
     expect(whyNodes.some((n) => n.reference === 'docs:anchorHeading' && n.settings?.anchor === 'the-hidden-tax-of-monolithic-websites')).toBe(true);
+    expect(whyNodes.some((n) => n.reference === 'docs:callout' && n.settings?.tone === 'why')).toBe(true);
+    const liveCard = whyNodes.find((n) => n.reference === 'docs:liveExample' && n.settings?.tileAddress === 'docs/demoCard')!;
+    expect(liveCard).toBeDefined();
+    expect(liveCard.children).toHaveLength(1);
+    expect(liveCard.children[0].reference).toBe('docs:demoCard');
+    expect(liveCard.children[0].settings).toMatchObject({ accent: 'indigo' });
+
+    const howNodes = flat(pages[2].layout);
+    expect(howNodes.some((n) => n.reference === 'docs:liveExample' && n.settings?.tileAddress === 'docs/demoCounter')).toBe(true);
+    expect(howNodes.some((n) => n.reference === 'docs:liveExample' && n.settings?.tileAddress === 'docs/demoMosaic')).toBe(true);
+
     const homeNodes = flat(pages[0].layout);
     expect(homeNodes.some((n) => n.reference === 'docs:anchorHeading' && n.settings?.anchor === 'start-here')).toBe(true);
+  });
+
+  it('embeds liveExample and callout nodes generated straight from @doc comments', () => {
+    const withPreview = docModuleOf([{
+      file: 'tiles/button/button.component.tsx',
+      text: [
+        '/**',
+        ' * @doc Button',
+        ' * A button.',
+        ' * @preview mosetta-ui/button | Live Button | {"text":"Go","variant":"default"}',
+        ' * @callout tip | Theme | Uses theme tokens.',
+        ' */',
+      ].join('\n'),
+    }], { owner: 'mosetta-ui', slug: 'button', kind: 'tile' })!;
+    const index = new DocIndex();
+    index.add(withPreview);
+    const documented = [{ name: '@mosetta/ui-kit-react', description: 'Kit', palette: { brand: 'mosetta-ui' }, owners: ['@mosetta/ui-kit-react', 'mosetta-ui'], modules: [withPreview] }];
+    const pages = docsSitePages({ documented, index, refs });
+    const nodes = flat(pages[1].layout);
+    const live = nodes.find((n) => n.reference === 'docs:liveExample')!;
+    expect(live.settings).toMatchObject({ title: 'Live Button', tileAddress: 'mosetta-ui/button', targetReference: 'ui:button' });
+    expect(live.children[0]).toMatchObject({ reference: 'ui:button', settings: { text: 'Go', variant: 'default' } });
+    expect(nodes.find((n) => n.reference === 'docs:callout')!.settings).toEqual({ tone: 'tip', title: 'Theme', text: 'Uses theme tokens.' });
+  });
+
+  it('LiveExamplePropsCodec parses, updates, and formats live preview props', () => {
+    const parsed = LiveExamplePropsCodec.parseProps('{"headline":"Hi","count":2,"compact":false}');
+    expect(parsed.error).toBeNull();
+    expect(LiveExamplePropsCodec.describeFields(parsed.props)).toEqual([
+      { key: 'headline', kind: 'string', value: 'Hi' },
+      { key: 'count', kind: 'number', value: 2 },
+      { key: 'compact', kind: 'boolean', value: false },
+    ]);
+    const updated = LiveExamplePropsCodec.updateField(parsed.props, 'compact', true);
+    expect(updated.compact).toBe(true);
+    expect(LiveExamplePropsCodec.formatCodeSnippet({
+      tileAddress: 'docs/demoCard',
+      targetReference: '_ns_docs_t_component_n_demoCard_v_0_0_8',
+      props: updated,
+      customCode: '',
+    })).toContain('_ns_docs_t_component_n_demoCard_v_0_0_8');
+    expect(LiveExamplePropsCodec.parseProps('[]').error).toBe('Props must be a JSON object.');
   });
 });

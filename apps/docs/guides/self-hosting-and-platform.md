@@ -18,7 +18,16 @@ Mosetta resolves that tension with a strict open-core boundary: **the protocol a
   - **Execution:** Cloudflare's open-source `workerd` runtime (runs locally, on a Linux VPS, Docker/Kubernetes, or Cloudflare Workers).
   - **Storage:** Any S3-compatible object store (R2, AWS S3, MinIO) for immutable tile artifacts, media, and page revisions.
   - **Database:** Standard SQLite (D1-compatible client interface via `DATABASE_TOKEN`).
-- **Zero cloud lock-in in builds:** `mosetta build` compiles purely from local files and installed packages without phoning home. Static exports (`mosetta build`) can even be hosted on any plain static server when no server actions are needed.
+- **Zero cloud lock-in in builds:** `mosetta build` compiles purely from local files and installed packages without phoning home. Static exports (`mosetta build --spa`) run on any plain CDN when no server actions are needed.
+- **One-command VPS installer:** Spin up the full multi-tenant Mosetta platform (Cabinet, Visual Editor, Edge SSR, per-site SQLite, Caddy automatic HTTPS & custom site domains, optional Pocket ID passkey OIDC, and encrypted S3 backups) from prebuilt multi-arch GHCR images:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mosetta/mosetta/main/deploy/vps/install.sh | sh
+```
+
+- **Portable site archives:** Move any site between a local dev server, a self-hosted VPS, and Mosetta Cloud with `mosetta export --site <domain>` and `mosetta import <archive.tar.gz>`.
+
+@callout note | Full reference | Looking for CLI flags, blueprint JSON format, or the complete 23-package catalog? See [Packages, CLI & Protocol Reference](/packages-and-protocol).
 
 ## Self-Host vs Mosetta Cloud
 

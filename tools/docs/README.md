@@ -12,9 +12,18 @@ node tools/docs/docs.mjs site [--out DIR]  # one document of everything: mosetta
 ```
 
 A `/** */` comment whose first line opens with `@doc`, `@topic`, `@howto`, `@example` or
-`@pitfall` is documentation; every other comment is for whoever edits the code. The rules for a
-tile's author are in `packages/react/AUTHORING.md` ("Documenting a tile"); a package's module is a
-source file under `src` with a `@doc`, addressed `<package>/<path without extension>`.
+`@pitfall` is documentation; every other comment is for whoever edits the code. Inside any doc
+comment body or conceptual guide (`apps/docs/guides/*.md`), authors can also embed first-class
+interactive tiles and callouts:
+
+- `@preview <palette>/<tile> [| Title |] { ...props }` or a fenced ```` ```preview ```` block —
+  embeds the target Mosetta tile live inside `docs/liveExample` (with Preview, Live Props, and Code
+  tabs). Validated by `docs:check` against every palette in the repository.
+- `@callout <why|tip|note|warning> | Title | Body` or a fenced ```` ```callout ```` block —
+  renders a native `docs/callout` tile.
+
+The rules for a tile's author are in `packages/react/AUTHORING.md` ("Documenting a tile"); a
+package's module is a source file under `src` with a `@doc`, addressed `<package>/<path without extension>`.
 
 `gather.mjs` gathers the documentation (the packages, their modules, one index of links);
 `markdown.mjs` reads Markdown into blocks and draws them as HTML — enough for text written in

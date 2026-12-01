@@ -1,7 +1,7 @@
 // THE REPOSITORY'S DOCUMENTATION, GATHERED: every public package's doc comments (@mosetta/build/docs)
 // — its modules from `src` and its tile palette's blocks from `tiles` — in one index whose links
-// resolve across all of them. What the docs tool checks, emits and draws, and what the docs site's
-// composer lays out as pages.
+// resolve across all of them. Also lists every tile address in public packages and `apps/docs` so
+// `@preview` directives can be validated by `docs:check`.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +17,7 @@ const fileSystem = {
 };
 
 /** the tile folders under a palette's `tiles/`: a folder with a `<name>.<side>.*` file of its own name */
-function tileDirsOf(dir) {
+export function tileDirsOf(dir) {
   const out = [];
   const walk = (folder) => {
     for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
@@ -30,6 +30,30 @@ function tileDirsOf(dir) {
   };
   if (fs.existsSync(dir)) walk(dir);
   return out;
+}
+
+/**
+ * All tile addresses (`<brand>/<tile>`) exported by public packages and `apps/docs` so
+ * `@preview` blocks in `@doc` comments and guides can be validated strictly.
+ */
+export function knownTilesOf(repo = REPO) {
+  const tiles = new Set();
+  const scanRoots = [path.join(repo, 'packages'), path.join(repo, 'apps')];
+  for (const root of scanRoots) {
+    if (!fs.existsSync(root)) continue;
+    for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const dir = path.join(root, entry.name);
+      const paletteFile = path.join(dir, 'mosetta.json');
+      if (!fs.existsSync(paletteFile)) continue;
+      const palette = JSON.parse(fs.readFileSync(paletteFile, 'utf8'));
+      if (typeof palette.brand !== 'string') continue;
+      for (const tile of tileDirsOf(path.join(dir, 'tiles'))) {
+        tiles.add(`${palette.brand}/${tile.name}`);
+      }
+    }
+  }
+  return tiles;
 }
 
 /**
@@ -69,12 +93,14 @@ function packagesOf(repo) {
 
 /**
  * Everything the repository documents: `all` — every public package (documented or not), `index` —
- * every module of them for resolving links, `documented` — the packages with at least one module.
+ * every module of them for resolving links, `documented` — the packages with at least one module,
+ * `knownTiles` — every `<brand>/<tile>` address in the repository's palettes.
  * @param {string} [repo] the repository's root (this one's by default)
  */
 export function gatherDocs(repo = REPO) {
   const all = packagesOf(repo);
   const index = new DocIndex();
   for (const p of all) for (const m of p.modules) index.add(m);
-  return { repo, all, index, documented: all.filter((p) => p.modules.length) };
+  const knownTiles = knownTilesOf(repo);
+  return { repo, all, index, knownTiles, documented: all.filter((p) => p.modules.length) };
 }

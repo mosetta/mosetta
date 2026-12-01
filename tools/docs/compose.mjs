@@ -43,7 +43,11 @@ const referenceOf = (palette) => (name) => {
   if (!reference) throw new Error(`the site has no block ${palette}/${name} — is the palette ${palette} released to it?`);
   return reference;
 };
-const refs = { ui: referenceOf('mosetta-ui'), docs: referenceOf('docs') };
+const refs = {
+  ui: referenceOf('mosetta-ui'),
+  docs: referenceOf('docs'),
+  tile: (address) => newest.get(address) ?? null,
+};
 
 // a block's settings, as its released version describes them — where the site has its palette
 const schemas = new Map();

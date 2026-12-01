@@ -33,6 +33,15 @@ A **tile** is a self-contained unit of web functionality that travels together a
 
 Pages themselves are lightweight, versioned JSON trees of tile references—**content, not compiled code**.
 
+```preview
+tile: docs/demoCard
+title: Live Tile — Rendered Inside This Doc Page
+caption: This card is not a screenshot or an iframe. It is a real Mosetta tile rendered natively by the page blueprint — click **Live Props** to edit its headline, accent, or layout immediately.
+props: {"eyebrow":"LIVE TILE","headline":"Built once, embedded anywhere","body":"Every tile carries its own Zod schema, scoped CSS, and runtime contract — zero rebuilds to update content.","ctaLabel":"Ping tile","accent":"indigo","badge":"docs/demoCard","compact":false}
+```
+
+@callout why | Why this matters | Autonomous tiles keep Day-1 speed without locking you into a Day-100 monolith. Publishing updates a JSON revision in milliseconds instead of rebuilding your entire frontend.
+
 ## Why this path saves time, effort, and money
 
 ### 1. Save engineering time: write once, never deploy for content

@@ -1,276 +1,197 @@
-# mosetta
+<div align="center">
 
-**An open protocol for building and shipping frontends out of very granular, integration-ready
-pieces — tiles.**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/mosetta-banner-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/mosetta-banner-light.svg" />
+  <img alt="Mosetta — Open protocol for granular, integration-ready micro-frontends" src=".github/assets/mosetta-banner-dark.svg" width="100%" />
+</picture>
 
-A developer writes tiles, builds them into a tile palette and drops it on any static server — a
-**tile host**. A content manager points a site at its tile hosts, gets every tile they offer, lays
-pages out of those tiles in a visual editor, and publishes. A page is a **blueprint** — content, not
-code: publishing writes a new revision of it, so a page change needs no rebuild and no redeploy, and a
-code change needs no coordination with the people editing pages. The **factory** puts a blueprint
-and its tiles together into what the visitor sees — a **mosaic**.
+<br />
+<br />
 
-> **Status: pre-1.0.** The protocol is the implementation — it works end to end (build, dev server,
-> editor, server rendering, server actions), though pre-1.0 APIs may still evolve between releases.
+[![CI](https://github.com/mosetta/mosetta/actions/workflows/tests.yml/badge.svg)](https://github.com/mosetta/mosetta/actions/workflows/tests.yml)
+[![npm create-mosetta](https://img.shields.io/npm/v/create-mosetta?label=create-mosetta&color=4f46e5)](https://www.npmjs.com/package/create-mosetta)
+[![Release](https://img.shields.io/github/v/release/mosetta/mosetta?color=0d9488)](https://github.com/mosetta/mosetta/releases)
+[![GHCR](https://img.shields.io/badge/ghcr.io-5%20multi--arch%20images-7c3aed)](https://github.com/orgs/mosetta/packages)
+[![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b.svg)](LICENSE)
 
-## What makes it different
+<h3>Ship frontends as independent, versioned <em>tiles</em> — not fragile monoliths.</h3>
 
-- **The unit of reuse is a tile, not an app.** Every tile carries its own version, settings schema,
-  editor form and optional server code.
-- **One page mixes tile hosts.** Tiles from several independent hosts render side by side; versions
-  are exact in every reference, and different versions of the same tile can coexist.
-- **Publishing is not deploying.** Code ships when the developer publishes a tile palette; content
-  ships when the manager presses publish — the two never block each other.
-- **One renderer everywhere.** The same tiles run in the browser, at build time (static output) and
-  inside the factory's server lines for SSR.
+<p>
+  <a href="#try-it-in-30-seconds"><strong>Quickstart</strong></a> ·
+  <a href="#see-it-in-code"><strong>Examples</strong></a> ·
+  <a href="#why-a-mosaic-beats-a-monolith"><strong>Why Mosaic</strong></a> ·
+  <a href="#self-hosting--deployment"><strong>Self-Hosting</strong></a> ·
+  <a href="apps/docs/guides/why-mosetta.md"><strong>Docs</strong></a> ·
+  <a href="examples/merch-shop/README.md"><strong>Live Storefront Demo</strong></a>
+</p>
 
-## A tile
+</div>
 
-A tile is a folder under `tiles/` whose files are its *sides* — `tiles/<name>/<name>.<side>.tsx`:
+---
 
-| Side | File | What it is |
-|---|---|---|
-| `component` | `card.component.tsx` | what the visitor sees |
-| `editor` | `card.editor.tsx` | the settings form shown in the visual editor |
-| `settings` | `card.settings.ts` | the settings schema (zod) — the editor and the assistant read it |
-| `server` | `card.server.ts` | server actions, run in an action line |
-| `script` | `main.script.tsx` | browser entry of a page's root tile |
-| `ssr` | `main.ssr.tsx` | the root renderer (generated unless you write one) |
+**Mosetta** is an open protocol and runtime for assembling live web experiences out of **granular, self-contained micro-frontends called tiles**.
 
-A component side reads its settings from a hook — the content manager fills them in the editor:
+A developer writes React + TypeScript tiles once and drops the built **tile palette** onto any static CDN or S3 bucket. Teams and AI agents compose pages visually out of tiles from **any number of independent hosts** — and publish immutable page revisions in milliseconds with **zero rebuilds, zero deploys, and zero vendor lock-in**.
 
-```tsx
-import { defineComponentSide, useChildren, useSettings } from '@mosetta/react';
+> **Status: pre-1.0 (MIT).** Works end to end today — local dev server, visual editor, edge SSR, isolated SQLite server actions, `<MosaicProvider>` embedding, and one-command VPS self-hosting.
 
-interface IGreetingSettings { text: string }
+---
 
-export default defineComponentSide<IGreetingSettings>({
-  Component() {
-    const { text } = useSettings<IGreetingSettings>();
-    // a slot exists only where the tile renders one; `max` tells the editor how much fits
-    return <section><h1>{text}</h1>{useChildren({ max: 'many' })}</section>;
-  },
-  defaultSettings() {
-    return { text: 'Hello' };
-  },
-});
-```
+## Try it in 30 seconds
 
-The editor side edits the same settings as a draft:
+<table>
+<tr>
+<td width="50%" valign="top">
 
-```tsx
-import { defineEditorSide, useSettingsDraft } from '@mosetta/react';
+### Local tile project (Node 22+)
 
-export default defineEditorSide({
-  Component() {
-    const { draft, update } = useSettingsDraft<IGreetingSettings>();
-    return <input value={draft.text}
-                  onChange={(e) => update({ text: e.target.value })} />;
-  },
-});
-```
-
-Every tile is addressed by a full id that carries everything needed to resolve it:
-`_ns_<brand>_t_<side>_n_<name>_v_<version>` — whose it is (the tile brand), which side, its name and
-its exact version. Where it lies and which bytes it has are not in the id: the tile host's descriptor
-(`modules.json`) says that.
-
-## Pages are blueprints
-
-A page is a blueprint: a tree of nodes, each naming a tile by full id and carrying that tile's
-settings. Blueprints live as revisions (`pages/<name>/page.json` + `versions/<n>.json`) and move
-through `draft → published → archived`; published revisions are immutable, exactly one is live.
-
-```jsonc
-{
-  "id": "home",
-  "pattern": "/",
-  "ssr": true,
-  "reference": "_ns_shop_t_component_n_main_v_0_0_1",
-  "children": [
-    {
-      "id": "node-1",
-      "reference": "_ns_shop_t_component_n_greeting_v_0_0_1",
-      "settings": { "text": "Hello" },
-      "children": []
-    }
-  ]
-}
-```
-
-The bundled editor (`@mosetta/editor`) is itself an ordinary tile palette built on the protocol:
-block picker, page tree, inspector and an isolated preview of the draft.
-
-## Server actions
-
-Server code ships with the frontend. A server side declares actions and says who may call each; the
-client calls them through a hook, and during server rendering the very same call runs on the server,
-so the page arrives with data already in it:
-
-```ts
-// greeting.server.ts
-const greetToken = new ServerActionToken<{ q: string }, { answer: string }>({ actionName: 'greet' });
-
-@DiServerAction(greetToken)
-class GreetAction extends ServerAction<{ q: string }, { answer: string }> {
-  authorize() {
-    return true; // anyone may ask
-  }
-
-  action({ input }: IServerActionPayload<{ q: string }>) {
-    return Promise.resolve({ answer: `hello ${input.q}` });
-  }
-
-  createSchema({ builder }: ICreateSchema) {
-    return builder.object({ q: builder.string() });
-  }
-}
-
-export default defineServerSide({ services: [GreetAction] });
-```
-
-```tsx
-const data = useServerAction({ token: greetToken, input: { q: 'world' } });
-```
-
-Actions run in action lines (workerd Worker Loader) — untrusted by construction, with privileges
-handed in explicitly rather than assumed.
-
-## Tile palettes & decentralized hosts
-
-`mosetta build` produces a deployable tile palette:
-
-- `dist/public/` — everything the browser may see: tile side artifacts, `modules.json` descriptor,
-  shared package tiles, stylesheets, per-route HTML, and an auto-generated interactive `index.html`
-  showcase page for every exported tile. Deploy it to any CDN, S3 bucket, or GitHub Pages.
-- `dist/private/` — server-only artifacts (server sides, root renderers). Deploy it to private
-  storage; it never reaches the browser.
-- `mosetta build --spa` — emits a standalone client-only SPA bundle (`index.html` + `spa-config.json`)
-  that mounts directly on static hosting and loads tiles from any external palette URL.
-- `<MosaicProvider />` & `<Mosaic />` (`@mosetta/react/mosaic`) — embed a blueprint and external tile
-  palettes inside any existing React, Vite, or Next.js application.
-
-Artifacts are named `System.register` units. A formula resolver maps a tile's full id to its URL, so
-no import map has to be shipped or regenerated, and tiles from different tile hosts resolve
-independently.
-
-In development a single process serves everything: workerd holds the factory, static assets, the
-content write channel and live reload on one port, while node only builds and watches files. That
-makes the dev server tunnelable — a production site can take tiles straight from a developer's
-machine.
-
-## 2-Minute Quickstart
-
-Create a standalone project anywhere with Node 22+:
+Scaffold a site with the visual editor and live `workerd` SSR dev server:
 
 ```sh
 npm create mosetta@latest my-site
 cd my-site
 npm install
-npx mosetta dev                  # visual editor + live SSR dev server
+npx mosetta dev
 ```
 
-Or explore the full two-palette storefront showcase in [`examples/merch-shop/`](examples/merch-shop/README.md)
-(separate UI Kit palette + storefront palette with SQLite Server Actions, auto showcase, and `--spa` mode).
+</td>
+<td width="50%" valign="top">
 
-### Developing inside this monorepo
+### Self-hosted VPS (Docker only)
 
-Requirements: Node 22+ and pnpm 9 (pinned through `packageManager`).
-
-```sh
-pnpm install
-pnpm dev:playground              # fast single-app dev server with editor on http://127.0.0.1:3000 (no Docker)
-```
-
-## Self-Hosting & Deployment Targets
-
-Mosetta separates portable application code from infrastructure adapters under `deploy/`:
-
-| Mode | Command / Directory | When to use |
-|---|---|---|
-| **Single-app dev** | `pnpm dev:playground` | Fast tile and page iteration directly on `workerd` — zero Docker required. |
-| **Static SPA / CDN** | `mosetta build --spa` | Client-only site loading tiles from any static CDN or S3 URL — zero platform backend needed. |
-| **Full local platform** | `pnpm dev:platform` (`deploy/local/`) | Full multi-tenant stack (`supabase/edge-runtime` + `sqld` + `Garage v2` + `Caddy` + built-in `dev-idp`) at `https://*.mosetta.localhost`. Stop with `pnpm dev:platform:down`, reset with `pnpm dev:platform:reset`. |
-| **Self-hosted VPS** | [`deploy/vps/`](deploy/vps/README.md) | One-command Linux VPS installer (`install.sh`) using prebuilt GHCR multi-arch images, automatic HTTPS & custom site domains (`on_demand_tls`), optional Pocket ID passkey OIDC (`--profile idp`), and encrypted offsite S3 backups (`--profile backup`). |
-
-Deploy a production VPS in one command (Docker only, no git checkout or Node required):
+Launch the full multi-tenant platform (Cabinet + Visual Editor + Edge SSR + SQLite + Caddy HTTPS):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/mosetta/mosetta/main/deploy/vps/install.sh | sh
 ```
 
-A site is a folder with `mosetta.json` (its tile brand + the tile palettes it uses), `tiles/` and
-`pages/`:
+</td>
+</tr>
+</table>
 
-```jsonc
-{
-  "brand": "shop",
-  "type": "library",
-  "libraries": ["@mosetta/ui-kit-react"],
-  "devLibraries": ["@mosetta/editor"]
+Want a full multi-palette example with an isolated UI kit, SQLite cart actions, auto-generated showcase, and `--spa` static mode? Check out [`examples/merch-shop/`](examples/merch-shop/README.md).
+
+---
+
+## See it in code
+
+### 1. One tile = UI + Zod settings + scoped CSS (+ optional backend)
+
+Every tile declares its typed settings schema once. Mosetta automatically generates its visual editor form, validates props at runtime, splits its CSS per page, and renders it identically on the server (SSR) and in the browser.
+
+```ts
+// tiles/heroCard/heroCard.settings.ts
+import { bindable, settingsOf, z } from '@mosetta/settings';
+
+export const settings = settingsOf<{ headline: string; ctaLabel: string; accent: 'indigo' | 'teal' }>()(
+  z.object({
+    headline: bindable(z.string().min(1).describe('Main card headline')),
+    ctaLabel: bindable(z.string().default('Get started')),
+    accent: z.enum(['indigo', 'teal']).default('indigo'),
+  }),
+);
+```
+
+```tsx
+// tiles/heroCard/heroCard.component.tsx
+import { defineComponentSide, useChildren, useSettings } from '@mosetta/react';
+import type { IHeroCardSettings } from './heroCardCommon';
+
+export default defineComponentSide<IHeroCardSettings>({
+  Component() {
+    const { headline, ctaLabel, accent } = useSettings<IHeroCardSettings>();
+    return (
+      <section data-accent={accent}>
+        <h2>{headline}</h2>
+        <div>{useChildren({ max: 'many' })}</div>
+        <button type="button">{ctaLabel}</button>
+      </section>
+    );
+  },
+  defaultSettings: () => ({ headline: 'Build with tiles', ctaLabel: 'Explore', accent: 'indigo' }),
+});
+```
+
+Need data persistence? Drop a `heroCard.server.ts` file right next to the component — Mosetta executes its typed server actions inside isolated `workerd` action lines with per-site SQLite (`DATABASE_TOKEN`), scoped secrets, and seamless SSR data hydration.
+
+---
+
+### 2. Embed tiles from independent hosts into any React or Next.js app
+
+Tiles aren't trapped inside Mosetta pages. Mount a live mosaic anywhere in your existing React, Vite, or Next.js app — pulling versioned tiles from multiple independent CDNs side by side with zero import-map maintenance:
+
+```tsx
+import { Mosaic, MosaicProvider } from '@mosetta/react/mosaic';
+
+export function ProductPromo({ blueprint }) {
+  return (
+    <MosaicProvider
+      tileHosts={[
+        { brand: 'acme-ui', url: 'https://cdn.acme.dev/palettes/ui/' },
+        { brand: 'billing', url: 'https://tiles.billing.internal/v2/' },
+      ]}
+    >
+      <Mosaic blueprint={blueprint} />
+    </MosaicProvider>
+  );
 }
 ```
 
-### CLI
+Different versions of the same tile (`_ns_acme-ui_t_component_n_heroCard_v_1_0_0` and `v_2_0_0`) coexist cleanly on the exact same page — upgrades never break live pages behind your back.
 
-```
-mosetta init   [dir] [--template starter|blank|blog] [--brand <name>] [--yes]
-mosetta dev    [--root <dir>] [--port <n>] [--write] [--no-typecheck]
-mosetta build  [--root <dir>] [--out <dir>] [--spa] [--tile-host <brand=url>] [--no-typecheck]
-mosetta export --site <id|domain> [--out <file.tar.gz>]
-mosetta import <file.tar.gz> [--site <id|domain>]
-```
+---
 
-`dev` builds in memory (`--write` mirrors the build to `dist/` for inspection) and type-checks in a
-watch companion; `build` gates the production output on a clean type check. Sites can be exported
-as portable `mosetta-site-v1` `.tar.gz` archives and imported onto any other Mosetta host.
+## Why a Mosaic Beats a Monolith
 
-## Words
+| | Traditional monolith / AI builder | Mosetta mosaic |
+|---|---|---|
+| **Granularity** | One coupled app bundle — any edit touches shared code | **Tile-level micro-frontends** — UI, Zod schema, CSS, and server actions travel together |
+| **Content vs. Code** | Copy or layout changes wait on PRs & CI redeploys (or drift in a separate CMS) | **Pages are revisioned JSON blueprints** — publish or roll back in milliseconds with zero rebuilds |
+| **AI & Agents** | Prompts rewrite source files across the repo with high blast radius | **Built-in `/mcp` (OAuth 2.1)** edits typed tiles inside isolated drafts — never touching live traffic |
+| **Infrastructure** | Closed SaaS black box or 7 stitched vendors | **Open MIT protocol** — `workerd` + S3-compatible storage + SQLite, portable via `mosetta export` |
 
-Code is **tiles**, content is **blueprints**, running requests is the **factory**; a tile and a
-blueprint made in the factory give a **mosaic**.
+---
 
-| Word | Meaning |
+## Self-Hosting & Deployment
+
+Mosetta keeps application code 100% portable across runtimes and hosting environments:
+
+| Mode | Command / Guide | Best for |
+|---|---|---|
+| **Local dev server** | `npx mosetta dev` (or `pnpm dev:playground` in repo) | Instant ~15 ms tile rebuilds + visual editor on `workerd`, zero Docker |
+| **Static SPA / CDN** | `npx mosetta build --spa` | Static hosting loading tiles from any CDN or S3 URL |
+| **Full local platform** | `pnpm dev:platform` ([`deploy/local/`](deploy/local/)) | Complete local multi-tenant stack (`edge-runtime` + `sqld` + `Garage` + `Caddy`) |
+| **Self-hosted Linux VPS** | [`deploy/vps/`](deploy/vps/README.md) | One-command production stack with prebuilt GHCR images, automatic HTTPS, custom domains, passkey OIDC, and encrypted S3 backups |
+
+---
+
+## Documentation
+
+Mosetta's documentation is **generative by design**: package docs, tile settings tables, callouts, and **live interactive tile previews** are authored directly inside `@doc` comments next to the code and assembled automatically by `tools/docs/` into the `apps/docs` Mosetta site.
+
+| Guide | What you'll learn |
 |---|---|
-| tile | a unit of code with a full id; several sides (`component`, `editor`, `server`, …) |
-| tile brand | whose tiles these are: `mosetta-ui`, `shop` (`_ns_` in the id) |
-| tile palette | a released set of tiles of one brand, with versions |
-| tile host | where tiles lie: a public store (for browsers) and a private one, each with a descriptor |
-| blueprint | a page as JSON: a tree of nodes naming tiles |
-| factory | what turns a request into an answer: the factory gate decides where it goes and lays a line from the tiles it needs |
-| mosaic | what the factory makes of a blueprint and its tiles: HTML on the server, a live page in the browser |
+| [Why Mosetta — Mosaic Over Monolith](apps/docs/guides/why-mosetta.md) | Why Day-2 monoliths slow teams down and how autonomous tiles solve it |
+| [How Mosetta Works](apps/docs/guides/how-it-works.md) | The 4-piece mental model: Tiles, Palettes, Blueprints, and the Factory |
+| [Quick Start](apps/docs/guides/quick-start.md) | Build and ship your first full-stack React + SQLite tile |
+| [How Mosetta Compares](apps/docs/guides/compare.md) | Honest trade-offs vs. AI builders, visual CMS, Module Federation, and Next.js |
+| [Open Protocol & Self-Hosting](apps/docs/guides/self-hosting-and-platform.md) | Portable `workerd` + S3 + SQLite architecture and self-hosting options |
+| [Packages, CLI & Protocol Reference](apps/docs/guides/packages-and-protocol.md) | Complete CLI flags, tile sides, blueprint format, glossary, and 23-package catalog |
 
-## Repository layout
+---
 
-| Package | What it does |
-|---|---|
-| `@mosetta/core` | framework-agnostic models: tile references, blueprints, error hierarchy |
-| `@mosetta/di` | dependency injection: contracts, tokens, scopes |
-| `@mosetta/runtime` | browser runtime: page start, version resolver, tile loader |
-| `@mosetta/react` | react binding: side definers, hooks, blueprint renderer, DI bridge, mount entry |
-| `@mosetta/build` | portable build core — runs in node, CI or the platform's tile forge, on native or wasm bundlers |
-| `@mosetta/cli` | node environment around the build core: dev server, publishing |
-| `@mosetta/server` | the factory for workerd: the factory gate, site lines, server rendering, dev worker |
-| `@mosetta/router` | line instructions and the universal glue the factory gate lays lines with |
-| `@mosetta/server-action` | server actions: tokens, serialization, client hook, the action line side |
-| `@mosetta/stores` | store connectors: stores, operations, web/s3 connectors, request signing, tile hosts |
-| `@mosetta/content` | content domain: blueprints, revisions, schemas, editing session |
-| `@mosetta/editor` | the visual editor tile palette |
-| `@mosetta/ui` | base css library (prefix-scoped tailwind primitives) |
-| `@mosetta/ui-kit-react` | stock blocks: stack, heading, text, button, card, image, dock |
+## Contributing & Development
 
-`apps/` holds runnable sites built on the protocol.
-
-## Development
+Requirements: **Node 22+** and **pnpm 9.15.9** (managed via `corepack`).
 
 ```sh
-pnpm check   # lint + type check + unit tests
-pnpm test    # everything above plus the integration suite (real builds, real workerd)
+pnpm install
+pnpm dev:playground   # fast single-app dev server + visual editor
+pnpm check            # oxlint + package checks + docs:check + typecheck + unit tests
+pnpm test             # everything above + real workerd integration tests
 ```
-
-Integration tests spawn real dev servers and workerd processes on dynamic ports, so they can run
-next to your own dev server.
 
 ## License
 
-MIT
+[MIT](LICENSE)
