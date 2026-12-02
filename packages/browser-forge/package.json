@@ -26,7 +26,7 @@
   "dependencies": {
     "@mosetta/core": "workspace:*",
     "@mosetta/tar": "workspace:*",
-    "yaml": "^2.9.0"
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "esbuild-wasm": "0.24.2",
