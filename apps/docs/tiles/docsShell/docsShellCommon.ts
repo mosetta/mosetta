@@ -32,6 +32,8 @@ export interface IPageLink {
   readonly group?: string;
 }
 
+export type TDocsTheme = 'dark' | 'light';
+
 export interface IDocsShellSettings {
   readonly layoutMode: 'doc' | 'home';
   readonly activePath: string;
@@ -111,5 +113,22 @@ export class DocsShellCodec {
       scored.push({ entry, score });
     }
     return scored.sort((a, b) => b.score - a.score).slice(0, limit).map((s) => s.entry);
+  }
+}
+
+export class DocsPageScrollbar {
+  static css(theme: TDocsTheme): string {
+    const ink = theme === 'light' ? '15, 23, 42' : '244, 244, 245';
+    const page = theme === 'light' ? '#ffffff' : '#09090b';
+    return [
+      `html { scrollbar-width: thin; scrollbar-color: rgb(${ink} / 0.22) ${page}; }`,
+      '@supports selector(::-webkit-scrollbar) {',
+      '  html { scrollbar-width: auto; scrollbar-color: auto; }',
+      `  html::-webkit-scrollbar { width: 12px; background: ${page}; }`,
+      '  html::-webkit-scrollbar-track { background: transparent; margin: 10px 0; }',
+      `  html::-webkit-scrollbar-thumb { border: 4px solid transparent; border-radius: 999px; background-clip: padding-box; background-color: rgb(${ink} / 0.22); }`,
+      `  html::-webkit-scrollbar-thumb:hover { background-color: rgb(${ink} / 0.36); }`,
+      '}',
+    ].join('\n');
   }
 }
