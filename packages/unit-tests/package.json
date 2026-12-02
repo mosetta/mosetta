@@ -13,7 +13,7 @@
     "@mosetta/di": "workspace:*",
     "@mosetta/core": "workspace:*",
     "zod": "^3",
-    "jose": "6.2.17"
+    "jose": "6.2.18"
   },
   "dependencies": {
     "@mosetta/runtime": "workspace:*",
