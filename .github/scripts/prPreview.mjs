@@ -53,22 +53,54 @@ const HOST_LAYER_PREFIXES = [
   'packages/telemetry/',
 ];
 
-const TARGETS = [
-  {
-    id: 'stage-cf',
-    label: '`stage-cf` (`mosetta.dev`)',
-    target: 'stage',
-    tokenEnv: 'MOSETTA_TOKEN_STAGE_CF',
-    authOrigins: 'https://platform.mosetta.dev,https://api.mosetta.dev',
-  },
-  {
-    id: 'stage-vps',
-    label: '`stage-vps` (`mosetta.link`)',
-    target: 'stage-vps',
-    tokenEnv: 'MOSETTA_TOKEN_STAGE_VPS',
-    authOrigins: 'https://platform.mosetta.link,https://api.mosetta.link',
-  },
-];
+function buildTargets() {
+  const cfDomain = (process.env.STAGE_CF_DOMAIN || 'mosetta.dev').trim();
+  const vpsDomain = (process.env.STAGE_VPS_DOMAIN || 'mosetta.link').trim();
+  return [
+    {
+      id: 'stage-cf',
+      label: `\`stage-cf\` (\`${cfDomain}\`)`,
+      target: 'stage',
+      domain: cfDomain,
+      ephemeralManifestTarget: false,
+      tokenEnv: 'MOSETTA_TOKEN_STAGE_CF',
+      authOrigins: `https://platform.${cfDomain},https://api.${cfDomain}`,
+    },
+    {
+      id: 'stage-vps',
+      label: `\`stage-vps\` (\`${vpsDomain}\`)`,
+      target: 'stage-vps',
+      domain: vpsDomain,
+      ephemeralManifestTarget: true,
+      tokenEnv: 'MOSETTA_TOKEN_STAGE_VPS',
+      authOrigins: `https://platform.${vpsDomain},https://api.${vpsDomain}`,
+    },
+  ];
+}
+
+function withEphemeralPublishTarget(palette, stageTarget, fn) {
+  if (!stageTarget.ephemeralManifestTarget) return fn();
+  const manifestPath = path.resolve(palette.root, 'mosetta.json');
+  const original = fs.readFileSync(manifestPath, 'utf8');
+  try {
+    const manifest = JSON.parse(original);
+    const cabinet = `https://platform.${stageTarget.domain}`;
+    const api = `https://api.${stageTarget.domain}`;
+    manifest.publish = {
+      ...(manifest.publish ?? {}),
+      [stageTarget.target]: {
+        cabinet,
+        api,
+        authOrigins: [cabinet, api],
+        target: `palettes/${palette.name}`,
+      },
+    };
+    fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+    return fn();
+  } finally {
+    fs.writeFileSync(manifestPath, original, 'utf8');
+  }
+}
 
 export function classifyChanges(changedFiles) {
   const palettes = DRAFT_PALETTES.filter((palette) =>
@@ -107,7 +139,7 @@ function pushPaletteDraft(palette, stageTarget, pr) {
 
   const cliBin = path.resolve('packages/cli/bin/mosetta.mjs');
   try {
-    const stdout = execFileSync(
+    const stdout = withEphemeralPublishTarget(palette, stageTarget, () => execFileSync(
       process.execPath,
       [
         cliBin,
@@ -136,7 +168,7 @@ function pushPaletteDraft(palette, stageTarget, pr) {
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       },
-    );
+    ));
     const jsonLine = stdout.trim().split('\n').reverse().find((line) => line.trim().startsWith('{')) ?? stdout;
     const parsed = JSON.parse(jsonLine);
     return {
@@ -162,7 +194,7 @@ function formatCell(result) {
   return `Failed: ${result.detail}`;
 }
 
-export function renderComment({ palettes, platformAreas, hostAreas, results }) {
+export function renderComment({ palettes, platformAreas, hostAreas, results, targets = buildTargets() }) {
   if (palettes.length === 0 && platformAreas.length === 0 && hostAreas.length === 0) {
     return '';
   }
@@ -170,7 +202,7 @@ export function renderComment({ palettes, platformAreas, hostAreas, results }) {
   const lines = [COMMENT_MARKER, '### Mosetta Staging Preview', ''];
 
   if (palettes.length > 0) {
-    lines.push(`| Palette | ${TARGETS[0].label} | ${TARGETS[1].label} |`);
+    lines.push(`| Palette | ${targets[0].label} | ${targets[1].label} |`);
     lines.push('| --- | --- | --- |');
     for (const palette of palettes) {
       const cf = results.get(`${palette.name}:stage-cf`);
@@ -190,7 +222,7 @@ export function renderComment({ palettes, platformAreas, hostAreas, results }) {
   if (hostAreas.length > 0) {
     lines.push('> [!IMPORTANT]');
     lines.push(`> **Layer 1 / Layer 2 or host services changed:** ${hostAreas.map((a) => `\`${a}\``).join(', ')}.`);
-    lines.push('> Palette draft links above run on the currently deployed host and **do not reflect** runtime/host changes until deployed. Verify via CI `Test gate` (or trigger `Deploy stages` workflow manually for this branch), then verify live on both `mosetta.dev` and `mosetta.link` after merge to `main`.');
+    lines.push('> Palette draft links above run on the currently deployed host and **do not reflect** runtime/host changes until deployed. Verify via CI `Test gate` (or trigger `Deploy stages` workflow manually for this branch), then verify live on both stages after merge to `main`.');
     lines.push('');
   }
 
@@ -207,19 +239,20 @@ function main() {
     url: process.env.PR_URL || '',
   };
 
+  const targets = buildTargets();
   const changedFiles = baseSha ? listChangedFiles(baseSha, headSha) : [];
   const { palettes, platformAreas, hostAreas } = classifyChanges(changedFiles);
   const results = new Map();
 
   for (const palette of palettes) {
-    for (const stageTarget of TARGETS) {
+    for (const stageTarget of targets) {
       const res = pushPaletteDraft(palette, stageTarget, pr);
       results.set(`${palette.name}:${stageTarget.id}`, res);
       console.log(`[pr-preview] ${palette.name} -> ${stageTarget.id}: ${res.status}${res.detail ? ` (${res.detail})` : ''}`);
     }
   }
 
-  const body = renderComment({ palettes, platformAreas, hostAreas, results });
+  const body = renderComment({ palettes, platformAreas, hostAreas, results, targets });
   fs.writeFileSync(outPath, body, 'utf8');
   console.log(`[pr-preview] palettes=${palettes.length} platform=${platformAreas.length} host=${hostAreas.length} commentBytes=${body.length}`);
 }

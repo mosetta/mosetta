@@ -14,12 +14,6 @@
       "api": "https://api.mosetta.dev",
       "authOrigins": ["https://platform.mosetta.dev", "https://api.mosetta.dev"],
       "target": "palettes/cabinet"
-    },
-    "stage-vps": {
-      "cabinet": "https://platform.mosetta.link",
-      "api": "https://api.mosetta.link",
-      "authOrigins": ["https://platform.mosetta.link", "https://api.mosetta.link"],
-      "target": "palettes/cabinet"
     }
   },
   "permissions": [

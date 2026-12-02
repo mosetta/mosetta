@@ -35,10 +35,12 @@ permissions:
 
 jobs:
   deploy-stage-vps:
-    name: Deploy stage-vps (mosetta.link)
+    name: Deploy stage-vps
     if: >-
-      (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'stage-vps'))
-      || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+      github.repository == 'mosetta/mosetta' && (
+        (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'stage-vps'))
+        || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+      )
     environment: stage-vps
     concurrency:
       group: deploy-stage-vps
@@ -124,28 +126,47 @@ jobs:
         if: steps.check_secrets.outputs.ready == 'true'
         env:
           MOSETTA_TOKEN: ${{ secrets.MOSETTA_TOKEN_STAGE_VPS }}
-          MOSETTA_AUTH_ORIGINS: https://platform.mosetta.link,https://api.mosetta.link
+          STAGE_VPS_DOMAIN: ${{ vars.STAGE_VPS_DOMAIN || 'mosetta.link' }}
         run: |
           if [ -z "$MOSETTA_TOKEN" ]; then
-            echo "MOSETTA_TOKEN_STAGE_VPS not set; skipping palette push to mosetta.link."
+            echo "MOSETTA_TOKEN_STAGE_VPS not set; skipping palette push to stage-vps."
             exit 0
           fi
+          export MOSETTA_AUTH_ORIGINS="https://platform.${STAGE_VPS_DOMAIN},https://api.${STAGE_VPS_DOMAIN}"
+          # Inject ephemeral stage-vps target in CI only (keeps public mosetta.json free of internal staging domains).
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const domain = process.env.STAGE_VPS_DOMAIN;
+          const cabinet = `https://platform.${domain}`;
+          const api = `https://api.${domain}`;
+          for (const [file, target] of [
+            ['apps/platform/mosetta.json', 'platform'],
+            ['apps/cabinet/mosetta.json', 'palettes/cabinet'],
+            ['apps/docs/mosetta.json', 'palettes/docs'],
+          ]) {
+            const m = JSON.parse(fs.readFileSync(file, 'utf8'));
+            m.publish = { ...(m.publish ?? {}), 'stage-vps': { cabinet, api, authOrigins: [cabinet, api], target } };
+            fs.writeFileSync(file, `${JSON.stringify(m, null, 2)}\n`);
+          }
+          JS
           node packages/cli/bin/mosetta.mjs build --root apps/platform
           node packages/cli/bin/mosetta.mjs push --root apps/platform --target stage-vps --no-build
           for app in apps/cabinet apps/docs; do
             echo "Pushing $app to stage-vps..."
-            node packages/cli/bin/mosetta.mjs push --root "$app" --target stage-vps || echo "::warning::Palette push failed for $app on stage-vps (check if site is provisioned on mosetta.link)"
+            node packages/cli/bin/mosetta.mjs push --root "$app" --target stage-vps || echo "::warning::Palette push failed for $app on stage-vps (check if site is provisioned on ${STAGE_VPS_DOMAIN})"
           done
 
-      - name: HTTP smoke check stage-vps (mosetta.link)
+      - name: HTTP smoke check stage-vps
         if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          STAGE_VPS_DOMAIN: ${{ vars.STAGE_VPS_DOMAIN || 'mosetta.link' }}
         run: |
           sleep 5
           for url in \
-            https://mosetta.link/ \
-            https://platform.mosetta.link/ \
-            https://cabinet.mosetta.link/ \
-            https://code.mosetta.link/platform/modules.json; do
+            "https://${STAGE_VPS_DOMAIN}/" \
+            "https://platform.${STAGE_VPS_DOMAIN}/" \
+            "https://cabinet.${STAGE_VPS_DOMAIN}/" \
+            "https://code.${STAGE_VPS_DOMAIN}/platform/modules.json"; do
             code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 15 "$url")
             echo "$code $url"
             if [ "$code" != "200" ]; then
@@ -157,8 +178,10 @@ jobs:
   trigger-stage-cf:
     name: Trigger stage-cf deploy in mosetta-cloud
     if: >-
-      (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'stage-cf'))
-      || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+      github.repository == 'mosetta/mosetta' && (
+        (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'stage-cf'))
+        || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

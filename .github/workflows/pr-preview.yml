@@ -15,8 +15,8 @@ permissions:
 jobs:
   preview:
     name: Draft preview & layer check
-    # Security: never expose staging tokens to external fork PRs.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    # Security & fork hygiene: run only in upstream mosetta/mosetta and never on external fork PRs.
+    if: github.repository == 'mosetta/mosetta' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -36,6 +36,8 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PREVIEW_BODY_PATH: .mosetta-pr-preview.md
+          STAGE_CF_DOMAIN: ${{ vars.STAGE_CF_DOMAIN || 'mosetta.dev' }}
+          STAGE_VPS_DOMAIN: ${{ vars.STAGE_VPS_DOMAIN || 'mosetta.link' }}
           MOSETTA_TOKEN_STAGE_CF: ${{ secrets.MOSETTA_TOKEN_STAGE_CF }}
           MOSETTA_TOKEN_STAGE_VPS: ${{ secrets.MOSETTA_TOKEN_STAGE_VPS }}
         run: node .github/scripts/prPreview.mjs

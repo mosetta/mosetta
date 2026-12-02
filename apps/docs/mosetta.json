@@ -21,15 +21,6 @@
         "https://api.mosetta.dev"
       ],
       "target": "palettes/docs"
-    },
-    "stage-vps": {
-      "cabinet": "https://platform.mosetta.link",
-      "api": "https://api.mosetta.link",
-      "authOrigins": [
-        "https://platform.mosetta.link",
-        "https://api.mosetta.link"
-      ],
-      "target": "palettes/docs"
     }
   }
 }
