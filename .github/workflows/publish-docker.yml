@@ -48,7 +48,7 @@ jobs:
 
       - name: Setup Node.js for builder deploy
         if: matrix.image == 'builder'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
