@@ -188,25 +188,29 @@ describe('@mosetta/telemetry/client', () => {
   });
 });
 
+// Anchor fixture timestamps to the previous whole UTC hour so they stay inside sanitize.ts's 24h clock-skew window forever.
+const BASE_HOUR_MS = Math.floor(Date.now() / 3_600_000) * 3_600_000 - 3_600_000;
+const isoAt = (offsetMs: number): string => new Date(BASE_HOUR_MS + offsetMs).toISOString();
+
 describe('@mosetta/telemetry/memory & pipeline', () => {
   it('queries by custom attrs (productId) and builds a transition pipeline graph', async () => {
     const store = new MemoryTelemetryStore(1000);
-    const t1 = TraceIdGenerator.newTraceId(Date.UTC(2026, 10, 27, 19, 0, 1));
-    const t2 = TraceIdGenerator.newTraceId(Date.UTC(2026, 10, 27, 19, 0, 2));
+    const t1 = TraceIdGenerator.newTraceId(BASE_HOUR_MS + 1_000);
+    const t2 = TraceIdGenerator.newTraceId(BASE_HOUR_MS + 3_000);
 
     const tr1 = new RequestTrace({ projectId: 'shop', traceId: t1, visitorHash: 'v_1', route: '/product/:id', pageId: 'product' });
-    tr1.step('request.start', 'edge', { ts: '2026-11-27T19:00:01.000Z' });
-    tr1.step('request.passed', 'gate', { ts: '2026-11-27T19:00:01.010Z' });
-    tr1.step('route.matched', 'route', { ts: '2026-11-27T19:00:01.020Z', attrs: { productId: 'sku-42' } });
-    tr1.step('ssr.render', 'ssr', { ts: '2026-11-27T19:00:01.050Z', durationMs: 30, attrs: { productId: 'sku-42' } });
-    tr1.step('client.error', 'client', { ts: '2026-11-27T19:00:02.000Z', kind: 'error', level: 'error', message: 'like failed', attrs: { productId: 'sku-42' } });
-    tr1.step('lazy.loaded', 'client', { ts: '2026-11-27T19:00:02.500Z', attrs: { productId: 'sku-42' } });
+    tr1.step('request.start', 'edge', { ts: isoAt(1_000) });
+    tr1.step('request.passed', 'gate', { ts: isoAt(1_010) });
+    tr1.step('route.matched', 'route', { ts: isoAt(1_020), attrs: { productId: 'sku-42' } });
+    tr1.step('ssr.render', 'ssr', { ts: isoAt(1_050), durationMs: 30, attrs: { productId: 'sku-42' } });
+    tr1.step('client.error', 'client', { ts: isoAt(2_000), kind: 'error', level: 'error', message: 'like failed', attrs: { productId: 'sku-42' } });
+    tr1.step('lazy.loaded', 'client', { ts: isoAt(2_500), attrs: { productId: 'sku-42' } });
 
     const tr2 = new RequestTrace({ projectId: 'shop', traceId: t2, visitorHash: 'v_2', route: '/product/:id', pageId: 'product' });
-    tr2.step('request.start', 'edge', { ts: '2026-11-27T19:00:03.000Z' });
-    tr2.step('request.passed', 'gate', { ts: '2026-11-27T19:00:03.010Z' });
-    tr2.step('route.matched', 'route', { ts: '2026-11-27T19:00:03.020Z', attrs: { productId: 'sku-99' } });
-    tr2.step('ssr.render', 'ssr', { ts: '2026-11-27T19:00:03.040Z', durationMs: 20, attrs: { productId: 'sku-99' } });
+    tr2.step('request.start', 'edge', { ts: isoAt(3_000) });
+    tr2.step('request.passed', 'gate', { ts: isoAt(3_010) });
+    tr2.step('route.matched', 'route', { ts: isoAt(3_020), attrs: { productId: 'sku-99' } });
+    tr2.step('ssr.render', 'ssr', { ts: isoAt(3_040), durationMs: 20, attrs: { productId: 'sku-99' } });
 
     await store.writeBatch([...tr1.toEvents(), ...tr2.toEvents()]);
 
@@ -229,7 +233,7 @@ describe('@mosetta/telemetry/memory & pipeline', () => {
 
   it('orders same-millisecond request.end after server stages and before browser events', async () => {
     const store = new MemoryTelemetryStore(100);
-    const ts = '2026-11-27T20:00:00.000Z';
+    const ts = isoAt(10_000);
     const tr = new RequestTrace({ projectId: 'shop', route: '/', pageId: 'home' });
     tr.step('request.end', 'edge', { ts });
     tr.step('ssr.render', 'ssr', { ts });
@@ -237,7 +241,9 @@ describe('@mosetta/telemetry/memory & pipeline', () => {
     tr.step('request.passed', 'gate', { ts });
     tr.step('request.start', 'edge', { ts });
     tr.step('client.hydrate', 'client', { ts });
-    await store.writeBatch(tr.toEvents());
+    const events = tr.toEvents();
+    expect(events.every((e) => e.ts === ts)).toBe(true);
+    await store.writeBatch(events);
 
     const pipe = await store.pipeline({ projectId: 'shop' });
     expect(pipe.nodes.map((n) => n.name)).toEqual([
