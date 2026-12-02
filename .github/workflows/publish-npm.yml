@@ -3,6 +3,10 @@ name: Publish npm packages
 on:
   push:
     branches: [main]
+    paths:
+      - '.changeset/*.md'
+      - '!.changeset/README.md'
+      - 'packages/*/package.json'
   workflow_dispatch:
 
 concurrency:
@@ -28,26 +32,96 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: pnpm/action-setup@v4
+      - name: Detect pending changesets or public version bump
+        id: detect
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process';
+          import fs from 'node:fs';
 
-      - uses: actions/setup-node@v7
+          const setRun = (value, reason) => {
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `should_run=${value}\n`);
+            console.log(`publish-npm detect: should_run=${value} (${reason})`);
+          };
+
+          if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
+            setRun('true', 'manual workflow_dispatch');
+            process.exit(0);
+          }
+
+          const changesets = fs.existsSync('.changeset')
+            ? fs.readdirSync('.changeset').filter((f) => f.endsWith('.md') && f !== 'README.md')
+            : [];
+          if (changesets.length > 0) {
+            setRun('true', `pending changesets: ${changesets.join(', ')}`);
+            process.exit(0);
+          }
+
+          const before = process.env.EVENT_BEFORE || '';
+          const after = process.env.GITHUB_SHA || 'HEAD';
+          if (!before || /^0+$/.test(before)) {
+            setRun('true', 'push without before SHA');
+            process.exit(0);
+          }
+
+          const changed = execFileSync('git', ['diff', '--name-only', before, after, '--', 'packages/*/package.json'], { encoding: 'utf8' })
+            .split('\n')
+            .map((s) => s.trim())
+            .filter(Boolean);
+
+          const bumped = [];
+          for (const file of changed) {
+            if (!fs.existsSync(file)) continue;
+            const nextPkg = JSON.parse(fs.readFileSync(file, 'utf8'));
+            if (nextPkg.private) continue;
+            let prevVersion = null;
+            try {
+              const prevRaw = execFileSync('git', ['show', `${before}:${file}`], { encoding: 'utf8' });
+              prevVersion = JSON.parse(prevRaw).version ?? null;
+            } catch {
+              // Newly added public package.
+            }
+            if (nextPkg.version && nextPkg.version !== prevVersion) {
+              bumped.push(`${nextPkg.name}@${nextPkg.version}`);
+            }
+          }
+
+          if (bumped.length > 0) {
+            setRun('true', `version bumped: ${bumped.join(', ')}`);
+          } else {
+            setRun('false', 'no pending changesets and no public package version bump');
+          }
+          JS
+
+      - if: steps.detect.outputs.should_run == 'true'
+        uses: pnpm/action-setup@v4
+
+      - if: steps.detect.outputs.should_run == 'true'
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
 
       - name: Ensure npm CLI supports OIDC trusted publishing (>= 11.5.1)
+        if: steps.detect.outputs.should_run == 'true'
         run: npm install -g npm@latest
 
       - name: Install dependencies
+        if: steps.detect.outputs.should_run == 'true'
         run: pnpm install --frozen-lockfile
 
       - name: Run verification checks
+        if: steps.detect.outputs.should_run == 'true'
         run: pnpm check
 
       - name: Generate package documentation files
+        if: steps.detect.outputs.should_run == 'true'
         run: pnpm run docs
 
       - name: Create Release PR or Publish to npm
+        if: steps.detect.outputs.should_run == 'true'
         uses: changesets/action@v1
         with:
           version: pnpm run release:version
