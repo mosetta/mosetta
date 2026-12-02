@@ -8,6 +8,15 @@ on:
       - '!.changeset/README.md'
       - 'packages/*/package.json'
   workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Publish channel: stage (ephemeral snapshot dist-tag, no git commit) or latest (normal release)'
+        required: true
+        default: 'stage'
+        type: choice
+        options:
+          - stage
+          - latest
 
 concurrency:
   group: publish-npm-${{ github.ref }}
@@ -32,22 +41,24 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Detect pending changesets or public version bump
+      - name: Detect release mode and guard idle pushes
         id: detect
         env:
           EVENT_BEFORE: ${{ github.event.before }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
         run: |
           node --input-type=module <<'JS'
           import { execFileSync } from 'node:child_process';
           import fs from 'node:fs';
 
-          const setRun = (value, reason) => {
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `should_run=${value}\n`);
-            console.log(`publish-npm detect: should_run=${value} (${reason})`);
+          const setOut = (shouldRun, mode, reason) => {
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `should_run=${shouldRun}\nmode=${mode}\n`);
+            console.log(`publish-npm detect: should_run=${shouldRun} mode=${mode} (${reason})`);
           };
 
           if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
-            setRun('true', 'manual workflow_dispatch');
+            const mode = process.env.INPUT_CHANNEL === 'stage' ? 'stage' : 'latest';
+            setOut('true', mode, `manual workflow_dispatch (${mode})`);
             process.exit(0);
           }
 
@@ -55,14 +66,14 @@ jobs:
             ? fs.readdirSync('.changeset').filter((f) => f.endsWith('.md') && f !== 'README.md')
             : [];
           if (changesets.length > 0) {
-            setRun('true', `pending changesets: ${changesets.join(', ')}`);
+            setOut('true', 'latest', `pending changesets: ${changesets.join(', ')}`);
             process.exit(0);
           }
 
           const before = process.env.EVENT_BEFORE || '';
           const after = process.env.GITHUB_SHA || 'HEAD';
           if (!before || /^0+$/.test(before)) {
-            setRun('true', 'push without before SHA');
+            setOut('true', 'latest', 'push without before SHA');
             process.exit(0);
           }
 
@@ -89,9 +100,9 @@ jobs:
           }
 
           if (bumped.length > 0) {
-            setRun('true', `version bumped: ${bumped.join(', ')}`);
+            setOut('true', 'latest', `version bumped: ${bumped.join(', ')}`);
           } else {
-            setRun('false', 'no pending changesets and no public package version bump');
+            setOut('false', 'none', 'no pending changesets and no public package version bump');
           }
           JS
 
@@ -120,8 +131,55 @@ jobs:
         if: steps.detect.outputs.should_run == 'true'
         run: pnpm run docs
 
-      - name: Create Release PR or Publish to npm
-        if: steps.detect.outputs.should_run == 'true'
+      - name: Stamp ephemeral stage snapshot versions (no git commit)
+        id: stamp_stage
+        if: steps.detect.outputs.should_run == 'true' && steps.detect.outputs.mode == 'stage'
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import path from 'node:path';
+
+          const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
+          const packagesDir = 'packages';
+          const stamped = [];
+
+          for (const dir of fs.readdirSync(packagesDir).sort()) {
+            const manifestPath = path.join(packagesDir, dir, 'package.json');
+            if (!fs.existsSync(manifestPath)) continue;
+            const raw = fs.readFileSync(manifestPath, 'utf8');
+            const pkg = JSON.parse(raw);
+            if (pkg.private || typeof pkg.version !== 'string') continue;
+
+            const match = pkg.version.match(/^(\d+)\.(\d+)\.(\d+)/);
+            if (!match) throw new Error(`Unsupported version in ${manifestPath}: ${pkg.version}`);
+            const [, major, minor, patch] = match;
+            const nextVersion = `${major}.${minor}.${Number(patch) + 1}-stage.${stamp}`;
+            pkg.version = nextVersion;
+            fs.writeFileSync(manifestPath, `${JSON.stringify(pkg, null, 2)}\n`);
+            stamped.push({ name: pkg.name, version: nextVersion });
+          }
+
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `stamp=${stamp}\ncount=${stamped.length}\n`);
+          const lines = [
+            `### Published npm \`stage\` snapshot (\`stage.${stamp}\`)`,
+            '',
+            'Latest dist-tag and git history were not modified. Install via `@stage`, e.g. `pnpm add @mosetta/core@stage` or `npx create-mosetta@stage`.',
+            '',
+            '| Package | Stage version |',
+            '| --- | --- |',
+            ...stamped.map((item) => `| \`${item.name}\` | \`${item.version}\` |`),
+            '',
+          ];
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n'));
+          console.log(`Stamped ${stamped.length} public packages with -stage.${stamp}`);
+          JS
+
+      - name: Publish ephemeral stage snapshots to npm (--tag stage)
+        if: steps.detect.outputs.should_run == 'true' && steps.detect.outputs.mode == 'stage'
+        run: pnpm run release:publish -- --tag stage --access public --provenance --no-git-checks
+
+      - name: Create Release PR or Publish latest to npm
+        if: steps.detect.outputs.should_run == 'true' && steps.detect.outputs.mode == 'latest'
         uses: changesets/action@v1
         with:
           version: pnpm run release:version
