@@ -1,0 +1,184 @@
+name: Deploy stages
+
+on:
+  workflow_run:
+    workflows: [tests]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Which stage(s) to deploy'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - stage-vps
+          - stage-cf
+      ref:
+        description: 'Branch or commit SHA to deploy (defaults to current branch / main)'
+        required: false
+        default: ''
+        type: string
+      package_source:
+        description: 'How stage-cf resolves @mosetta/* packages (source = directly from mosetta git, stage = npm @stage dist-tag)'
+        required: true
+        default: 'source'
+        type: choice
+        options:
+          - source
+          - stage
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-stage-vps:
+    name: Deploy stage-vps (mosetta.link)
+    if: >-
+      (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'stage-vps'))
+      || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    environment: stage-vps
+    concurrency:
+      group: deploy-stage-vps
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - name: Check stage-vps secrets
+        id: check_secrets
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_DEPLOY_SSH_KEY }}
+          VPS_PRIMARY: ${{ secrets.VPS_PRIMARY_HOST }}
+        run: |
+          if [ -z "$VPS_SSH_KEY" ] || [ -z "$VPS_PRIMARY" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### stage-vps deploy skipped"
+              echo "Configure \`VPS_DEPLOY_SSH_KEY\` and \`VPS_PRIMARY_HOST\` in the \`stage-vps\` GitHub Environment to enable automatic deployment to \`mosetta.link\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.check_secrets.outputs.ready == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref != '' && inputs.ref || github.event.workflow_run.head_sha || github.sha }}
+
+      - if: steps.check_secrets.outputs.ready == 'true'
+        uses: ./.github/actions/setup-tests
+
+      - name: Build VPS runtime and telemetry bundles
+        if: steps.check_secrets.outputs.ready == 'true'
+        run: |
+          pnpm run vps:bundle
+          node packages/telemetry/scripts/bundleIngest.mjs
+
+      - name: Configure SSH for VPS cluster
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_DEPLOY_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          if [ -n "$VPS_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            chmod 644 ~/.ssh/known_hosts
+          fi
+
+      - name: Sync bundles and restart primary VPS node
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          VPS_PRIMARY: ${{ secrets.VPS_PRIMARY_HOST }}
+          VPS_USER: ${{ secrets.VPS_SSH_USER }}
+        run: |
+          SSH_USER="${VPS_USER:-root}"
+          SSH_OPTS="-i ~/.ssh/id_deploy -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+          rsync -az --delete -e "ssh $SSH_OPTS" packages/vps/dist/main/ "${SSH_USER}@${VPS_PRIMARY}:/opt/mosetta/packages/vps/dist/main/"
+          rsync -az -e "ssh $SSH_OPTS" deploy/vps/seed.mjs "${SSH_USER}@${VPS_PRIMARY}:/opt/mosetta/deploy/vps/seed.mjs"
+          ssh $SSH_OPTS "${SSH_USER}@${VPS_PRIMARY}" "cd /opt/mosetta/deploy/vps && docker compose -f docker-compose.yml -f docker-compose.cluster.yml -f docker-compose.override.yml restart edge-runtime"
+
+      - name: Sync bundle and restart worker VPS node (if configured)
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          VPS_WORKER: ${{ secrets.VPS_WORKER_HOST }}
+          VPS_USER: ${{ secrets.VPS_SSH_USER }}
+        run: |
+          if [ -z "$VPS_WORKER" ]; then
+            echo "VPS_WORKER_HOST not set; skipping worker node."
+            exit 0
+          fi
+          SSH_USER="${VPS_USER:-root}"
+          SSH_OPTS="-i ~/.ssh/id_deploy -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+          rsync -az --delete -e "ssh $SSH_OPTS" packages/vps/dist/main/ "${SSH_USER}@${VPS_WORKER}:/opt/mosetta/packages/vps/dist/main/"
+          ssh $SSH_OPTS "${SSH_USER}@${VPS_WORKER}" "cd /opt/mosetta/deploy/vps && docker compose -f docker-compose.worker.yml -p mosetta-worker --env-file .env.worker restart edge-runtime"
+
+      - name: Push mosetta system palettes to stage-vps (if token configured)
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          MOSETTA_TOKEN: ${{ secrets.MOSETTA_TOKEN_STAGE_VPS }}
+          MOSETTA_AUTH_ORIGINS: https://platform.mosetta.link,https://api.mosetta.link
+        run: |
+          if [ -z "$MOSETTA_TOKEN" ]; then
+            echo "MOSETTA_TOKEN_STAGE_VPS not set; skipping palette push to mosetta.link."
+            exit 0
+          fi
+          node packages/cli/bin/mosetta.mjs build --root apps/platform
+          node packages/cli/bin/mosetta.mjs push --root apps/platform --target stage-vps --no-build
+          for app in apps/cabinet apps/docs; do
+            echo "Pushing $app to stage-vps..."
+            node packages/cli/bin/mosetta.mjs push --root "$app" --target stage-vps || echo "::warning::Palette push failed for $app on stage-vps (check if site is provisioned on mosetta.link)"
+          done
+
+      - name: HTTP smoke check stage-vps (mosetta.link)
+        if: steps.check_secrets.outputs.ready == 'true'
+        run: |
+          sleep 5
+          for url in \
+            https://mosetta.link/ \
+            https://platform.mosetta.link/ \
+            https://cabinet.mosetta.link/ \
+            https://code.mosetta.link/platform/modules.json; do
+            code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 15 "$url")
+            echo "$code $url"
+            if [ "$code" != "200" ]; then
+              echo "::error::stage-vps smoke failed for $url (HTTP $code)"
+              exit 1
+            fi
+          done
+
+  trigger-stage-cf:
+    name: Trigger stage-cf deploy in mosetta-cloud
+    if: >-
+      (github.event_name == 'workflow_dispatch' && (inputs.target == 'both' || inputs.target == 'stage-cf'))
+      || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch mosetta-main-updated to mosetta/mosetta-cloud
+        env:
+          DISPATCH_TOKEN: ${{ secrets.CLOUD_DISPATCH_TOKEN }}
+          TARGET_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.ref != '' && inputs.ref || github.event.workflow_run.head_sha || github.sha }}
+          PACKAGE_SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.package_source || 'source' }}
+        run: |
+          if [ -z "$DISPATCH_TOKEN" ]; then
+            {
+              echo "### stage-cf dispatch skipped"
+              echo "Configure \`CLOUD_DISPATCH_TOKEN\` (PAT / GitHub App token with \`contents: write\` on \`mosetta/mosetta-cloud\`) to trigger \`stage-cf\` automatically from \`mosetta\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          curl -fsSL -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $DISPATCH_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/repos/mosetta/mosetta-cloud/dispatches \
+            -d "{\"event_type\":\"mosetta-main-updated\",\"client_payload\":{\"mosetta_ref\":\"${TARGET_REF}\",\"package_source\":\"${PACKAGE_SOURCE}\"}}"
+          echo "Dispatched mosetta-main-updated (ref=${TARGET_REF}, package_source=${PACKAGE_SOURCE}) to mosetta/mosetta-cloud."
