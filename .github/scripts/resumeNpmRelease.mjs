@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 const require = createRequire(import.meta.url);
@@ -10,6 +12,8 @@ const require = createRequire(import.meta.url);
 const semver = createRequire(require.resolve('@changesets/cli/package.json'))('semver');
 const REGISTRY = 'https://registry.npmjs.org';
 const RUNTIME_FIELDS = ['dependencies', 'optionalDependencies', 'peerDependencies'];
+const VISIBILITY_TIMEOUT_MS = 5 * 60_000;
+const VISIBILITY_POLL_MS = 10_000;
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
 const pin = ({ name, version }) => `${name}@${version}`;
@@ -85,7 +89,11 @@ function packRelease(item, commit, workspace, scratch) {
 }
 
 async function publishedOnNpm({ name, version }) {
-  const response = await fetch(`${REGISTRY}/${encodeURIComponent(name)}/${encodeURIComponent(version)}`, {
+  const url = new URL(`${REGISTRY}/${encodeURIComponent(name)}/${encodeURIComponent(version)}`);
+  // An exact version lookup before publishing can leave a cached 404 at the registry edge.
+  url.searchParams.set('mosetta-resume', randomUUID());
+  const response = await fetch(url, {
+    cache: 'no-store',
     signal: AbortSignal.timeout(15_000),
   });
   if (response.status === 404) {
@@ -107,7 +115,29 @@ function publishPackage(_item, { tarball }) {
   });
 }
 
-export async function resumeRelease(plan, { lookup, pack, publish }) {
+async function confirmSubmitted(submitted, available, outcomes, now) {
+  const confirmed = await Promise.all([...submitted].map(async ([item, deadline]) => {
+    let lookupError;
+    try {
+      if (await available(item, true)) {
+        outcomes.set(item, 'published');
+        submitted.delete(item);
+        return true;
+      }
+    } catch (error) {
+      lookupError = error.message;
+    }
+    if (now() >= deadline) {
+      const reason = 'Publish returned success, but the exact version is not visible in npm after 5 minutes';
+      outcomes.set(item, `failed — ${reason}${lookupError ? ` (${lookupError})` : ''}`);
+      submitted.delete(item);
+    }
+    return false;
+  }));
+  return confirmed.some(Boolean);
+}
+
+export async function resumeRelease(plan, { lookup, pack, publish, wait = delay, now = Date.now }) {
   const seen = new Map();
   async function available(item, refresh = false) {
     const key = pin(item);
@@ -125,6 +155,7 @@ export async function resumeRelease(plan, { lookup, pack, publish }) {
     }
   }
   const blocked = new Map();
+  const submitted = new Map();
   let progressed;
   do {
     progressed = false;
@@ -138,23 +169,28 @@ export async function resumeRelease(plan, { lookup, pack, publish }) {
           blocked.set(item, `blocked — waiting for ${missing.join(', ')}`);
           continue;
         }
-        progressed = true;
+        pending.delete(item);
         try {
           await publish(item, packed);
         } catch (error) {
           if (!await available(item, true)) throw error;
           outcomes.set(item, 'already published');
+          progressed = true;
           continue;
         }
-        if (!await available(item, true)) throw new Error('Publish returned success, but the exact version is not yet visible in npm');
-        outcomes.set(item, 'published');
+        submitted.set(item, now() + VISIBILITY_TIMEOUT_MS);
       } catch (error) {
         outcomes.set(item, `failed — ${error.message}`);
       } finally {
         if (outcomes.has(item)) pending.delete(item);
       }
     }
-  } while (progressed && pending.size);
+    progressed = await confirmSubmitted(submitted, available, outcomes, now) || progressed;
+    if (submitted.size && !progressed) {
+      const next = Math.min(now() + VISIBILITY_POLL_MS, ...submitted.values());
+      await wait(Math.max(0, next - now()));
+    }
+  } while (submitted.size || (progressed && pending.size));
   return plan.map((item) => ({ package: pin(item), result: outcomes.get(item) ?? blocked.get(item) }));
 }
 
