@@ -20,7 +20,7 @@
     "intent": "read",
     "connector": {
       "transport": "web",
-      "url": "https://cdn.mosetta.org/platform/"
+      "url": "https://cdn.mosetta.org/projects/platform/"
     }
   },
   {
@@ -31,7 +31,7 @@
       "transport": "s3",
       "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
       "bucket": "mosetta-private",
-      "prefix": "platform/",
+      "prefix": "projects/platform/",
       "credentials": {
         "accessKeyId": "<R2_ACCESS_KEY_ID>",
         "secretAccessKey": "<R2_SECRET_ACCESS_KEY>"

@@ -672,7 +672,7 @@ function walkFiles(dir, base = dir) {
 }
 
 /**
- * Uploads prebuilt system code bundles (`platform/`, `palettes/@mosetta/cabinet/`, `api/`) to S3.
+ * Uploads prebuilt system code bundles (`projects/platform/`, `projects/cabinet/`, `projects/api/`) to S3.
  * @param {Record<string, string | undefined>} env
  * @param {{ seedDir?: string, fetchImpl?: typeof fetch }} [options]
  */
@@ -689,9 +689,9 @@ export async function uploadPrebuiltSeeds(env, { seedDir = DEFAULT_SEED_DIR, fet
   const codePrivateBucket = env.S3_BUCKET_CODE_PRIVATE || 'mosetta-code-private';
 
   const targets = [
-    { name: 'platform', prefix: 'platform/' },
-    { name: 'cabinet', prefix: 'palettes/@mosetta/cabinet/' },
-    { name: 'api', prefix: 'api/' },
+    { name: 'platform', prefix: 'projects/platform/' },
+    { name: 'cabinet', prefix: 'projects/cabinet/' },
+    { name: 'api', prefix: 'projects/api/' },
   ];
 
   const tasks = [];

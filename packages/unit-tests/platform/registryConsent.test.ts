@@ -18,7 +18,7 @@ async function fixture() {
   let calls = 0;
   const catalogue = new ProjectPermissionCatalogues(() => {
     calls += 1;
-    return Promise.resolve(available ? Response.json([]) : new Response(null, { status: 503 }));
+    return Promise.resolve(available ? Response.json({ version: 1, palettes: {} }) : new Response(null, { status: 503 }));
   });
   const source = new RegistryIdentityConsent(registry, () => providers, catalogue,
     { projectsDomain: 'projects.test', platformDomain: 'platform.test', cabinetOrigin: 'https://cabinet.test' });

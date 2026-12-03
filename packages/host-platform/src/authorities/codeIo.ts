@@ -1,3 +1,4 @@
+import { DEPS_INDEX_KEY, isPaletteAllowedKey, STORE_INDEX_KEY } from '@mosetta/core/catalog';
 import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import { StoreCapabilityCore, safeStoreKey } from '@mosetta/stores';
 import type { IListedObject, IPutMeta, IStoreCapability, IStoreConnector } from '@mosetta/stores';
@@ -5,36 +6,66 @@ import type { IProjectIoOperation, SqlProjectCataloguePublish, SqlProjectIo } fr
 
 export type TCodeIoOperation = 'sources.read' | 'sources.write' | 'release.plan' | 'release.push' | 'release.trace' | 'release.sources' | 'release.settle' | 'draft.add' | 'draft.list' | 'builder.edit' | 'builder.release';
 
+export interface ICodeIoKeyOptions {
+  /** Owning palette brand when operating inside a shared project code store (`projects/{subdomain}/`). */
+  readonly palette?: string;
+  readonly ifNoneMatch?: string;
+}
+
 export function codeIoPermission(operation: TCodeIoOperation): 'code.edit' | 'code.release' {
   return (operation.startsWith('release.') || operation === 'builder.release') ? 'code.release' : 'code.edit';
 }
 
 export const mutableCodeIo = (operation: TCodeIoOperation): boolean => ['sources.write', 'release.push', 'release.trace', 'release.settle', 'draft.add'].includes(operation);
 
-function allowedDraftKey(operation: 'draft.list' | 'draft.add', method: string, key: string): boolean {
-  if (operation === 'draft.list') return method === 'GET' && key === 'drafts/pool.json';
-  return (method === 'GET' && key === 'modules.json') || (key.startsWith('drafts/') && ['GET', 'PUT', 'DELETE', 'LIST'].includes(method));
+interface IKeyCheckInput {
+  readonly operation: TCodeIoOperation;
+  readonly method: string;
+  readonly key: string;
+  readonly options?: ICodeIoKeyOptions;
 }
 
-function allowedSourcesKey(operation: TCodeIoOperation, method: string, key: string): boolean | null {
-  if (operation === 'release.sources' || operation === 'release.settle') {
-    return key.startsWith('sources/') && (method === 'GET' || (operation === 'release.settle' && method === 'PUT'));
-  }
-  if (operation.startsWith('sources.')) {
-    return key.startsWith('sources/') && (method === 'GET' || (operation === 'sources.write' && method === 'PUT'));
-  }
-  return null;
+function allowedDraftKey(input: IKeyCheckInput): boolean {
+  const { operation, method, key, options } = input;
+  if (operation === 'draft.list') return method === 'GET' && key === 'drafts/pool.json';
+  if (method === 'GET' && key === STORE_INDEX_KEY) return true;
+  if (!key.startsWith('drafts/') || !['GET', 'PUT', 'DELETE', 'LIST'].includes(method)) return false;
+  return !options?.palette || isPaletteAllowedKey(options.palette, key, 'draft');
+}
+
+function allowedSourcesKey(input: IKeyCheckInput): boolean | null {
+  const { operation, method, key, options } = input;
+  const isSource = operation === 'release.sources' || operation === 'release.settle' || operation.startsWith('sources.');
+  if (!isSource) return null;
+  if (!key.startsWith('sources/')) return false;
+  const mayWrite = operation === 'release.settle' || operation === 'sources.write';
+  if (method !== 'GET' && !(mayWrite && method === 'PUT')) return false;
+  const palette = options?.palette;
+  if (palette && method === 'PUT' && key.startsWith('sources/blobs/') && options.ifNoneMatch !== '*') return false;
+  return !palette || isPaletteAllowedKey(palette, key, 'sources');
+}
+
+function allowedReleasePut(key: string, options?: ICodeIoKeyOptions): boolean {
+  const palette = options?.palette;
+  if (!palette) return true;
+  if (!isPaletteAllowedKey(palette, key, 'release')) return false;
+  return !(key.startsWith('deps/') && key !== DEPS_INDEX_KEY && options.ifNoneMatch !== '*');
 }
 
 /** This domain boundary is independent of safeStoreKey and of an S3 provider's broad write mode. */
-export function codeIoKeyAllowed(operation: TCodeIoOperation, method: string, key: string): boolean {
+export function codeIoKeyAllowed(
+  ...args: [operation: TCodeIoOperation, method: string, key: string, options?: ICodeIoKeyOptions]
+): boolean {
+  const [operation, method, key, options] = args;
   safeStoreKey(key, { allowEmpty: method === 'LIST', allowTrailingSlash: method === 'LIST' });
-  const sourcesAllowed = allowedSourcesKey(operation, method, key);
+  const input: IKeyCheckInput = { operation, method, key, options };
+  const sourcesAllowed = allowedSourcesKey(input);
   if (sourcesAllowed !== null) return sourcesAllowed;
-  if (operation === 'draft.list' || operation === 'draft.add') return allowedDraftKey(operation, method, key);
+  if (operation === 'draft.list' || operation === 'draft.add') return allowedDraftKey(input);
   if (operation === 'release.trace') return method === 'PUT' && /^releases\/[A-Za-z0-9_.-]+\.json$/.test(key);
   if (key.startsWith('sources/') || key.startsWith('drafts/') || key.startsWith('releases/')) return false;
-  return method === 'GET' || (operation === 'release.push' && method === 'PUT');
+  if (method === 'GET') return true;
+  return operation === 'release.push' && method === 'PUT' && allowedReleasePut(key, options);
 }
 
 /** A provider generation describes a destination, never contains or hashes its signing secret. */
@@ -73,6 +104,8 @@ export class RootCodeStore implements IStoreCapability {
 
   private readonly send: typeof fetch;
 
+  private readonly palette?: string;
+
   constructor(
     ...args: [provider: IStoreConnector, operation: TCodeIoOperation, context: ICodePhysicalContext, send?: typeof fetch]
   ) {
@@ -86,10 +119,13 @@ export class RootCodeStore implements IStoreCapability {
     this.operation = operation;
     this.context = context;
     this.send = send;
+    this.palette = context.operation.target.name.startsWith('palettes/')
+      ? context.operation.target.name.slice('palettes/'.length)
+      : undefined;
   }
 
-  private store(method: string, key: string): StoreCapabilityCore {
-    this.key(method, key);
+  private store(method: string, key: string, meta?: IPutMeta): StoreCapabilityCore {
+    this.key(method, key, meta);
     const context = this.context;
     const send = this.send;
     return new StoreCapabilityCore({ provider: this.provider, mode: mutableCodeIo(this.operation) ? 'read-write' : 'read' }, async (input, init) => {
@@ -105,7 +141,7 @@ export class RootCodeStore implements IStoreCapability {
       };
       const reqMethod = init?.method ?? (input instanceof Request ? input.method : 'GET');
       const catalogue = context.catalogue;
-      if (this.operation === 'release.push' && key === 'modules.json' && reqMethod === 'PUT') {
+      if (this.operation === 'release.push' && key === STORE_INDEX_KEY && reqMethod === 'PUT') {
         if (!catalogue) throw new IdentityError('INVALID_CONFIG');
         await catalogue.begin();
       }
@@ -120,8 +156,12 @@ export class RootCodeStore implements IStoreCapability {
     });
   }
 
-  private key(method: string, key: string): void {
-    if (!codeIoKeyAllowed(this.operation, method, key)) throw new IdentityError('FORBIDDEN');
+  private key(method: string, key: string, meta?: IPutMeta): void {
+    const allowed = codeIoKeyAllowed(this.operation, method, key, {
+      ...(this.palette ? { palette: this.palette } : {}),
+      ...(meta?.ifNoneMatch ? { ifNoneMatch: meta.ifNoneMatch } : {}),
+    });
+    if (!allowed) throw new IdentityError('FORBIDDEN');
   }
 
   get(key: string): Promise<Response> {
@@ -137,7 +177,7 @@ export class RootCodeStore implements IStoreCapability {
   }
 
   put(key: string, body: string | Uint8Array, meta?: IPutMeta): Promise<Response> {
-    return this.store('PUT', key).put(key, body, meta);
+    return this.store('PUT', key, meta).put(key, body, meta);
   }
 
   delete(key: string): Promise<Response> {

@@ -52,7 +52,7 @@ Because every tile reference encodes its npm package name (`<pkg>`) and exact ve
 tile: @mosetta/docs/demoMosaic
 title: Live Multi-Host Tile Composition
 caption: Click **Switch Billing tile** to watch a single page upgrade one tile from an independent host without rebuilding neighboring blocks.
-props: {"title":"One Page · Two Independent Tile Hosts","hostAUrl":"https://cdn.acme.dev/palettes/ui/","hostBUrl":"https://tiles.billing.internal/v2/","showReferences":true}
+props: {"title":"One Page · Two Independent Tile Hosts","hostAUrl":"https://cdn.acme.dev/projects/acme/","hostBUrl":"https://tiles.billing.internal/v2/","showReferences":true}
 code: |
   import { Mosaic, MosaicProvider } from '@mosetta/react/mosaic';
 
@@ -60,7 +60,7 @@ code: |
     return (
       <MosaicProvider
         tileHosts={[
-          { key: 'acme-ui', url: 'https://cdn.acme.dev/palettes/ui/' },
+          { key: 'acme-ui', url: 'https://cdn.acme.dev/projects/acme/' },
           { key: 'billing', url: 'https://tiles.billing.internal/v2/' },
         ]}
       >

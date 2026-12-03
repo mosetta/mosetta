@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { tileArtifactPath } from '@mosetta/core/naming';
 import { fakeWorkerLoader as fakeLoader } from './fakeWorkerLoader.mjs';
 import { factoryPreviewGrant, factoryStoreGrant } from './harness/factoryPreview.mjs';
+import { STORE_INDEX_KEY, serveThreeTierCatalog } from './helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const importCode = (code) =>
@@ -231,18 +232,16 @@ describe('the factory gate', () => {
         });
         return undefined;
       }
-      if (p === '/private/modules.json') {
-        const etag = `"gen-${state.version}"`;
-        if (req.headers['if-none-match'] === etag) return res.writeHead(304, { ETag: etag }).end();
+      if (p.startsWith('/private/')) {
         // the server modules of the site: an action runs only when a private catalog names it
         const priv = [MAIN_ENGINE, OTHER_ENGINE, ACTION].map((id) => ({ id, dependencies: [] }));
-        return res.writeHead(200, { ETag: etag }).end(JSON.stringify(priv));
+        if (serveThreeTierCatalog(req, res, p.slice('/private/'.length), `gen-${state.version}`, priv, { includeDeps: false })) {
+          return undefined;
+        }
       }
-      if (p === '/modules.json') {
-        const etag = `"cat-${state.catalog}"`;
-        if (req.headers['if-none-match'] === etag) return res.writeHead(304, { ETag: etag }).end();
-        const hello = { id: HELLO, dependencies: [], ...(state.helloIntegrity ? { integrity: state.helloIntegrity } : {}) };
-        return res.writeHead(200, { ETag: etag }).end(JSON.stringify([hello, { id: EXTRA, dependencies: [] }]));
+      const hello = { id: HELLO, dependencies: [], ...(state.helloIntegrity ? { integrity: state.helloIntegrity } : {}) };
+      if (serveThreeTierCatalog(req, res, p.slice(1), `cat-${state.catalog}`, [hello, { id: EXTRA, dependencies: [] }])) {
+        return undefined;
       }
       const privatePath = (id) => `/private/${tileArtifactPath(id)}`;
       const publicPath = (id) => `/${tileArtifactPath(id)}`;
@@ -739,12 +738,13 @@ describe('the factory gate', () => {
       expect((await hit(kept, '/r4')).status, 'the previous roots serve').toBe(200);
       // the catalog fails under a new code epoch: the previous snapshot serves, nothing is kept
       state.generation = null;
-      const before = state.hits['/modules.json'] ?? 0;
+      const indexPath = `/${STORE_INDEX_KEY}`;
+      const before = state.hits[indexPath] ?? 0;
       state.catalog = `${state.catalog}x`;
-      state.fail['/modules.json'] = 1;
+      state.fail[indexPath] = 1;
       expect((await hit(fresh, '/c1')).status).toBe(200);
       expect(await (await hit(fresh, '/c2')).text(), 'read again — hello is in the set').toMatch(/:hello:\/c2:$/);
-      expect((state.hits['/modules.json'] ?? 0) - before, 'the failed read was not kept').toBeGreaterThanOrEqual(2);
+      expect((state.hits[indexPath] ?? 0) - before, 'the failed read was not kept').toBeGreaterThanOrEqual(2);
     } finally {
       state.fail = {};
       state.generation = null;

@@ -206,18 +206,28 @@ describe('Item #3 — RFC 9728 sibling API discovery', () => {
 });
 
 describe('Item #2 — Auto-fetch released IDs in mosetta build', () => {
-  it('releasedIdsOf parses descriptor arrays, { released } objects, and rejects invalid shapes', async () => {
+  it('releasedIdsOf parses three-tier index.json + deps/index.json, { released } objects, and rejects invalid shapes', async () => {
     const dir = makeTempDir('mosetta-released-file-');
-    const arrFile = path.join(dir, 'modules.json');
+    const indexFile = path.join(dir, 'index.json');
+    fs.mkdirSync(path.join(dir, 'deps'), { recursive: true });
+    const depsFile = path.join(dir, 'deps', 'index.json');
     const objFile = path.join(dir, 'released.json');
     const badFile = path.join(dir, 'bad.json');
-    fs.writeFileSync(arrFile, JSON.stringify([{ id: 'mod-a' }, { id: 'mod-b' }]));
+    fs.writeFileSync(indexFile, JSON.stringify({
+      version: 1,
+      palettes: { '@acme/kit': { latest: '1.0.0', versions: ['1.0.0'] } },
+    }));
+    fs.writeFileSync(depsFile, JSON.stringify({
+      version: 1,
+      entries: { 'deps/react@19.2.0': { id: 'deps/react@19.2.0', integrity: 'sha256-a', dependencies: [] } },
+    }));
     fs.writeFileSync(objFile, JSON.stringify({ released: ['mod-c', 'mod-d'] }));
     fs.writeFileSync(badFile, JSON.stringify({ wrong: true }));
 
-    expect(await releasedIdsOf(arrFile)).toEqual(new Set(['mod-a', 'mod-b']));
+    expect(await releasedIdsOf(indexFile)).toEqual(new Set(['@acme/kit@1.0.0/__palette__/distribution', 'deps/react@19.2.0']));
+    expect(await releasedIdsOf(depsFile)).toEqual(new Set(['deps/react@19.2.0']));
     expect(await releasedIdsOf(objFile)).toEqual(new Set(['mod-c', 'mod-d']));
-    await expect(releasedIdsOf(badFile)).rejects.toThrow(/is not a tile host descriptor/);
+    await expect(releasedIdsOf(badFile)).rejects.toThrow(/is not a valid store index\.json/);
 
     const httpFetch = vi.fn(() => Promise.resolve(Response.json({ released: ['pkg-1', 'pkg-2'] }))) as unknown as typeof fetch;
     expect(await releasedIdsOf('https://api.example.test/v1/palettes/acme/released', { fetchImpl: httpFetch }))
@@ -239,13 +249,16 @@ describe('Item #2 — Auto-fetch released IDs in mosetta build', () => {
     expect(forbiddenFetch).not.toHaveBeenCalled();
 
     // 2. Explicit targets.default.released file
-    const localCatalog = path.join(root, 'catalog.json');
-    fs.writeFileSync(localCatalog, JSON.stringify([{ id: 'explicit-1' }]));
+    const localCatalog = path.join(root, 'index.json');
+    fs.writeFileSync(localCatalog, JSON.stringify({
+      version: 1,
+      palettes: { '@acme/explicit': { latest: '1.0.0', versions: ['1.0.0'] } },
+    }));
     fs.writeFileSync(path.join(root, '.mosetta', 'publish.json'), JSON.stringify({
       targets: { default: { cabinet: DEFAULT_CLOUD_CABINET, api: DEFAULT_CLOUD_API, target: 'palettes/@acme/ui', released: localCatalog } },
     }));
     const fromExplicit = await resolveAutoReleased(root, { fetchImpl: forbiddenFetch });
-    expect(fromExplicit).toEqual({ ids: new Set(['explicit-1']), source: localCatalog });
+    expect(fromExplicit).toEqual({ ids: new Set(['@acme/explicit@1.0.0/__palette__/distribution']), source: localCatalog });
 
     // 3. Step A: authenticated /v1/palettes/@acme/ui/released
     const cfgDir = makeTempDir('mosetta-auto-rel-cfg-');
@@ -294,19 +307,28 @@ describe('Item #2 — Auto-fetch released IDs in mosetta build', () => {
       source: 'https://api.mosetta.org/v1/palettes/@acme/ui/released',
     });
 
-    // 4. Step B: public fallback to code.<domain>/platform/modules.json when not signed in
+    // 4. Step B: public fallback to code.<domain>/projects/platform/index.json when not signed in
     const emptyCfgDir = makeTempDir('mosetta-auto-rel-empty-');
     const publicFetch: typeof fetch = (input) => {
       const url = new URL(urlOf(input));
-      if (url.href === 'https://code.mosetta.org/platform/modules.json') {
-        return Promise.resolve(Response.json([{ id: 'plat-public-1' }]));
+      if (url.href === 'https://code.mosetta.org/projects/platform/index.json') {
+        return Promise.resolve(Response.json({
+          version: 1,
+          palettes: { '@mosetta/editor': { latest: '1.0.0', versions: ['1.0.0'] } },
+        }));
+      }
+      if (url.href === 'https://code.mosetta.org/projects/platform/deps/index.json') {
+        return Promise.resolve(Response.json({
+          version: 1,
+          entries: { 'deps/react@19.2.0': { id: 'deps/react@19.2.0', integrity: 'sha256-r', dependencies: [] } },
+        }));
       }
       return Promise.resolve(new Response(null, { status: 500 }));
     };
     const fromPublic = await resolveAutoReleased(root, { dir: emptyCfgDir, env: {}, fetchImpl: publicFetch });
     expect(fromPublic).toEqual({
-      ids: new Set(['plat-public-1']),
-      source: 'https://code.mosetta.org/platform/modules.json',
+      ids: new Set(['@mosetta/editor@1.0.0/__palette__/distribution', 'deps/react@19.2.0']),
+      source: 'https://code.mosetta.org/projects/platform/index.json',
     });
 
     // 5. Offline failure logs hint and returns null
@@ -423,7 +445,7 @@ describe('Item #8a — mosetta doctor', () => {
       '/@acme/healthy': { API_KEY: 'top-secret-local-value' },
     }));
     fs.mkdirSync(path.join(root, 'dist', 'public'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'dist', 'public', 'modules.json'), '[]');
+    fs.writeFileSync(path.join(root, 'dist', 'public', 'index.json'), '{"version":1,"palettes":{}}');
 
     writeCredential(credentialPath(cfgDir, DEFAULT_CLOUD_CABINET), {
       version: 1,
@@ -625,9 +647,16 @@ describe('CLI symlinked --root & settings schema resolution hardening (Advisorie
     );
     expect(res.error).toBeUndefined();
     expect(res.status).toBe(0);
-    const modules = JSON.parse(fs.readFileSync(path.join(outDir, 'public', 'modules.json'), 'utf8')) as Array<{ id: string; settings?: unknown }>;
-    const card = modules.find((entry) => entry.id === 'symlink-palette@0.0.1/card/component');
-    expect(card?.settings).toEqual({ type: 'object', properties: { title: { type: 'string' } } });
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(outDir, 'public', 'symlink-palette@0.0.1', 'manifest.json'), 'utf8'),
+    ) as { entities: Array<{ id: string; hasSettings?: boolean; settings?: unknown }> };
+    const cardManifest = manifest.entities.find((entry) => entry.id === 'symlink-palette@0.0.1/card/component');
+    expect(cardManifest?.hasSettings).toBe(true);
+    expect(cardManifest?.settings).toBeUndefined();
+    const cardComponent = JSON.parse(
+      fs.readFileSync(path.join(outDir, 'public', 'symlink-palette@0.0.1', 'card', 'card.component.json'), 'utf8'),
+    ) as { settings?: unknown };
+    expect(cardComponent.settings).toEqual({ type: 'object', properties: { title: { type: 'string' } } });
   });
 
   it('keeps @mosetta/settings unpruned when .settings.ts exists and diagnoses plain-object settings cleanly', async () => {

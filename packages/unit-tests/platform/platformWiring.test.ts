@@ -233,11 +233,11 @@ describe('Root platform global session and private GitHub SQL', () => {
     await expect(policies.check(boundEditor!)).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 
-  it('retains scoped palettes in providersFor and emits all 3 platformOriginRulesOf including @mosetta/cabinet', () => {
+  it('retains scoped palettes in providersFor grouped by owner subdomain and emits all 3 platformOriginRulesOf including @mosetta/cabinet', () => {
     const tpl = [
-      { name: 'priv', store: 'private-code', intent: 'read', connector: { transport: 'web', url: 'https://r2.test/code-private/platform/' } },
-      { name: 'pal-{palette}-priv', store: 'private-code', intent: 'read', connector: { transport: 'web', url: 'https://r2.test/code-private/palettes/{palette}/' } },
-      { name: 'pal-{palette}-pub', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://r2.test/code/palettes/{palette}/' } },
+      { name: 'priv', store: 'private-code', intent: 'read', connector: { transport: 'web', url: 'https://r2.test/code-private/projects/platform/' } },
+      { name: 'pal-{subdomain}-priv', store: 'private-code', intent: 'read', connector: { transport: 'web', url: 'https://r2.test/code-private/projects/{subdomain}/' } },
+      { name: 'pal-{subdomain}-pub', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://r2.test/code/projects/{subdomain}/' } },
     ];
     const project: IProjectRecord = {
       id: 'proj-1',
@@ -254,16 +254,17 @@ describe('Root platform global session and private GitHub SQL', () => {
       ready: true,
     };
     const resolved = providersFor(tpl, project);
-    expect(resolved.filter((r) => r.source === '@acme/shop').map((r) => r.store)).toEqual(['private-code', 'public-code']);
-    expect(resolved.filter((r) => r.source === 'unscoped-pkg').map((r) => r.store)).toEqual(['private-code', 'public-code']);
+    const shopStores = resolved.filter((r) => r.source === 'shop');
+    expect(shopStores.map((r) => r.store)).toEqual(['private-code', 'public-code']);
+    expect(shopStores[0].palettes).toEqual(['unscoped-pkg', '@acme/shop']);
 
     const rules = platformOriginRulesOf('origin', JSON.stringify(tpl));
     expect(rules).toHaveLength(3);
     expect(rules?.map((r) => r.slot)).toEqual(['content', 'personal', 'platform']);
     expect(rules?.find((r) => r.slot === 'platform')).toMatchObject({
       slot: 'platform',
-      provider: '@mosetta/cabinet',
-      storePrefix: 'https://r2.test/code-private/palettes/@mosetta/cabinet/',
+      provider: 'cabinet',
+      storePrefix: 'https://r2.test/code-private/projects/cabinet/',
     });
   });
 

@@ -11,6 +11,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { build } from '../../build/src/build.mjs';
 import { artifactKeyOf, entityDirOf } from '../../build/src/moduleName.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
+import { STORE_INDEX_KEY, readThreeTierCatalogFromMemFs } from './helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
@@ -23,11 +24,12 @@ describe('private catalog', () => {
 
   beforeAll(async () => {
     state = await build(root, { ...nodeBinding, log: () => {} });
-    catalog = JSON.parse(state.fs.get('private/modules.json'));
+    catalog = readThreeTierCatalogFromMemFs(state.fs, 'private');
   }, COLD_BUILD_TIMEOUT);
 
   it('emits private descriptors with matching integrity and existing assets', () => {
-    expect(Array.isArray(catalog) && catalog.length > 0, 'private/modules.json aggregate exists and is non-empty').toBe(true);
+    expect(Boolean(state.fs.get(`private/${STORE_INDEX_KEY}`)), 'private/index.json exists').toBe(true);
+    expect(Array.isArray(catalog) && catalog.length > 0, 'private three-tier catalog exists and is non-empty').toBe(true);
 
     const types = new Set(catalog.map((d) => d.reference.type));
     expect(types.has('router'), 'no router in the catalog any more').toBe(false);

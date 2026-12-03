@@ -8,6 +8,7 @@ import { it } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { createDevRuntime } from '../../dev-runtime/src/dev-runtime.ts';
 import { signRequest } from '../../stores/src/sigv4.ts';
+import { threeTierFiles } from './helpers/threeTierFixture.mjs';
 const actual = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..') + '/';
 it('runs typed icon through the real local dev runtime, SITE and persistent domain fences', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-site-icon-native-'));
@@ -32,8 +33,16 @@ it('runs typed icon through the real local dev runtime, SITE and persistent doma
         const outFile = path.join(tmp, 'static/current/private/local@1.0.0/icon/icon.server.mjs');
         fs.mkdirSync(path.dirname(outFile), { recursive: true });
         fs.writeFileSync(outFile, code);
-        fs.writeFileSync(path.join(tmp, 'static/current/private/modules.json'), JSON.stringify([{ id: ICON, dependencies: [], integrity }]));
-        fs.writeFileSync(path.join(tmp, 'static/current/public/modules.json'), JSON.stringify([{ id: REF, reference: { namespace: 'local', type: 'component', name: 'Page', version: '1.0.0' } }]));
+        for (const [rel, body] of threeTierFiles([{ id: ICON, dependencies: [], integrity }])) {
+            const abs = path.join(tmp, 'static/current/private', ...rel.split('/'));
+            fs.mkdirSync(path.dirname(abs), { recursive: true });
+            fs.writeFileSync(abs, body);
+        }
+        for (const [rel, body] of threeTierFiles([{ id: REF, reference: { namespace: 'local', type: 'component', name: 'Page', version: '1.0.0' } }])) {
+            const abs = path.join(tmp, 'static/current/public', ...rel.split('/'));
+            fs.mkdirSync(path.dirname(abs), { recursive: true });
+            fs.writeFileSync(abs, body);
+        }
         const contentProfile = { root: 'a'.repeat(64), bootstrap: 'b'.repeat(96), expiresAtMs: Date.now() + 60000, stateDir: path.join(tmp, '.mosetta/content-profile/state') };
         const launch = () => createDevRuntime({ origin, providerOrigin: origin + '/', staticDir: path.join(tmp, 'static'), appRoot: tmp, contentRoot: tmp, providersJson: JSON.stringify(providers), contentProfile, log: line => fs.appendFileSync(path.join(tmp, 'dev-runtime.log'), line + '\n') });
         runtime = await launch();

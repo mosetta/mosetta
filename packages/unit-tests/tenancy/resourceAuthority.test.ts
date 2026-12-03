@@ -108,7 +108,7 @@ async function fixture(ttl = 10_000, program = true) {
   const permissions = new ProjectPermissionCatalogues(async () => {
     fetches++;
     await onFetch?.();
-    return Response.json([]);
+    return Response.json({ version: 1, palettes: {} });
   });
   const source = new MaterializedProjectAuthorization(catalogue, registry, sourceKey, () => providers, permissions);
   const current = new CurrentProjectAccess(sessions, sessions, source, Date.now, ttl);

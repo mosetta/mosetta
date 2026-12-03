@@ -41,8 +41,8 @@ function makeTempProject({
   }
   fs.mkdirSync(path.join(dir, 'dist/public'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'dist/private'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'dist/public/modules.json'), '[]');
-  fs.writeFileSync(path.join(dir, 'dist/private/modules.json'), '[]');
+  fs.writeFileSync(path.join(dir, 'dist/public/index.json'), '{"version":1,"palettes":{}}');
+  fs.writeFileSync(path.join(dir, 'dist/private/index.json'), '{"version":1,"palettes":{}}');
   return dir;
 }
 

@@ -12,3 +12,4 @@ export * from './theme';
 export * from './languages';
 export * from './routing';
 export * from './naming.mjs';
+export * from './catalog.mjs';

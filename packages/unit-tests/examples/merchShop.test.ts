@@ -152,10 +152,14 @@ describe('examples/merch-shop flagship open-source showcase', () => {
     expect(built.showcase).toBe(true);
     expect(built.spa).toBe(false);
 
-    const modulesPath = path.join(outDir, 'public', 'modules.json');
-    expect(fs.existsSync(modulesPath)).toBe(true);
-    const catalog = JSON.parse(fs.readFileSync(modulesPath, 'utf8')) as { id: string }[];
-    const ids = catalog.map((entry) => entry.id);
+    const indexPath = path.join(outDir, 'public', 'index.json');
+    expect(fs.existsSync(indexPath)).toBe(true);
+    const index = JSON.parse(fs.readFileSync(indexPath, 'utf8')) as { palettes: Record<string, { latest: string }> };
+    expect(index.palettes['shop-ui-kit']?.latest).toBe('1.0.0');
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(outDir, 'public', 'shop-ui-kit@1.0.0', 'manifest.json'), 'utf8'),
+    ) as { entities: { id: string }[] };
+    const ids = manifest.entities.map((entry) => entry.id);
 
     expect(ids).toContain('shop-ui-kit@1.0.0/shopHeader/component');
     expect(ids).toContain('shop-ui-kit@1.0.0/heroBanner/component');
@@ -187,10 +191,15 @@ describe('examples/merch-shop flagship open-source showcase', () => {
     expect(built.pages).toBe(3);
     expect(built.htmlCount).toBe(3);
 
-    const publicCatalog = JSON.parse(
-      fs.readFileSync(path.join(outDir, 'public', 'modules.json'), 'utf8'),
-    ) as { id: string }[];
-    const publicIds = publicCatalog.map((entry) => entry.id);
+    const publicIndex = JSON.parse(
+      fs.readFileSync(path.join(outDir, 'public', 'index.json'), 'utf8'),
+    ) as { palettes: Record<string, { latest: string }> };
+    const publicIds = Object.entries(publicIndex.palettes).flatMap(([pkg, entry]) => {
+      const m = JSON.parse(
+        fs.readFileSync(path.join(outDir, 'public', `${pkg}@${entry.latest}`, 'manifest.json'), 'utf8'),
+      ) as { entities: { id: string }[] };
+      return m.entities.map((mod) => mod.id);
+    });
 
     // Palette 1 (`shop-ui-kit`) tiles composed via `dependencies["shop-ui-kit"]`
     expect(publicIds).toContain('shop-ui-kit@1.0.0/shopHeader/component');
@@ -204,10 +213,12 @@ describe('examples/merch-shop flagship open-source showcase', () => {
     expect(publicIds).toContain('merch-store@1.0.0/cartCheckout/component');
 
     // Private SQLite server action monolith
-    const privateModulesPath = path.join(outDir, 'private', 'modules.json');
-    expect(fs.existsSync(privateModulesPath)).toBe(true);
-    const privateCatalog = JSON.parse(fs.readFileSync(privateModulesPath, 'utf8')) as { id: string }[];
-    const privateIds = privateCatalog.map((entry) => entry.id);
+    const privateIndexPath = path.join(outDir, 'private', 'index.json');
+    expect(fs.existsSync(privateIndexPath)).toBe(true);
+    const privateManifest = JSON.parse(
+      fs.readFileSync(path.join(outDir, 'private', 'merch-store@1.0.0', 'manifest.json'), 'utf8'),
+    ) as { entities: { id: string }[] };
+    const privateIds = privateManifest.entities.map((entry) => entry.id);
     expect(privateIds).toContain('merch-store@1.0.0/cartCheckout/server');
 
     // 3 rendered HTML pages

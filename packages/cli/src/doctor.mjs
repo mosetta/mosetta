@@ -599,14 +599,14 @@ export async function runDoctor(root, {
   }
 
   // 10. build
-  const modulesPath = path.join(root, 'dist', 'public', 'modules.json');
-  if (fs.existsSync(modulesPath)) {
-    checks.push({ id: 'build', status: 'pass', message: 'dist/public/modules.json is present' });
+  const indexPath = path.join(root, 'dist', 'public', 'index.json');
+  if (fs.existsSync(indexPath)) {
+    checks.push({ id: 'build', status: 'pass', message: 'dist/public/index.json is present' });
   } else {
     checks.push({
       id: 'build',
       status: 'warn',
-      message: 'dist/public/modules.json not found',
+      message: 'dist/public/index.json not found',
       hint: 'Run: mosetta build',
     });
   }

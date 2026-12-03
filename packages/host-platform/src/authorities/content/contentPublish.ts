@@ -212,7 +212,7 @@ async function validatePublishedDocument(ctx: ITargetActionContext, published: u
   if (address) {
     issues.push(...endpointIssues(edited));
   } else {
-    const descriptors = await host.state.catalogue.descriptors();
+    const descriptors = await host.state.catalogue.descriptors(refs);
     const known = new Set(descriptors.map((descriptor) => descriptor.id));
     issues.push(...referenceIssues(refs, known, kind, name));
     issues.push(...treeSettingsIssues(edited, blockSchemas(descriptors as readonly ICatalogSettingsEntry[])).map(settingsIssueLine));

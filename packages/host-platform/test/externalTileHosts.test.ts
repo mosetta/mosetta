@@ -15,7 +15,7 @@ describe('ExternalTileHostPolicy & providersFor', () => {
       ok: true,
       url: 'https://cdn.alice.dev/ui-kit/',
     });
-    expect(ExternalTileHostPolicy.normalizeUrl('https://cdn.alice.dev/ui-kit/modules.json?v=1')).toEqual({
+    expect(ExternalTileHostPolicy.normalizeUrl('https://cdn.alice.dev/ui-kit/index.json?v=1')).toEqual({
       ok: true,
       url: 'https://cdn.alice.dev/ui-kit/',
     });
@@ -86,8 +86,8 @@ describe('ExternalTileHostPolicy & providersFor', () => {
 
     const fakeFetch: typeof fetch = (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      if (url === 'https://cdn.alice.dev/ui-kit/modules.json') {
-        return Promise.resolve(Response.json([{ id: 'alice@1.0.0/card/component' }]));
+      if (url === 'https://cdn.alice.dev/ui-kit/index.json') {
+        return Promise.resolve(Response.json({ version: 1, palettes: { alice: { latest: '1.0.0', versions: ['1.0.0'] } } }));
       }
       return Promise.resolve(new Response('not found', { status: 404 }));
     };

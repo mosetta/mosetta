@@ -3,6 +3,14 @@
 // push a release is (the very body `mosetta push` sends, so the release rules are the ones every
 // publisher runs).
 import { compareVersions } from '@mosetta/content/versions';
+import {
+  DEPS_INDEX_KEY,
+  parseDepsIndex,
+  parseReleaseManifest,
+  parseReleaseManifestKey,
+  parseStoreIndex,
+  STORE_INDEX_KEY,
+} from '@mosetta/core/catalog';
 import { parseDepId, parseTileId } from '@mosetta/core/naming';
 import { parseTar, writeTar } from '@mosetta/tar';
 
@@ -177,23 +185,57 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return [...digest].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+const LOCAL_ROOT_STATIC_RE = /^(?:pages\.json|spa-config\.json|[^/]+\.html)$/;
+
+function ingestManifestEntities(data: Uint8Array, out: Map<string, unknown>): void {
+  const parsed = parseReleaseManifest(JSON.parse(decoder.decode(data)));
+  for (const entity of parsed?.entities ?? []) {
+    const id = (entity as { id?: unknown })?.id;
+    if (typeof id === 'string' && !out.has(id)) out.set(id, entity);
+  }
+}
+
+function ingestCatalogArtifact(key: string, data: Uint8Array, out: Map<string, unknown>): void {
+  if (parseReleaseManifestKey(key)) return ingestManifestEntities(data, out);
+  if (key === DEPS_INDEX_KEY) {
+    const deps = parseDepsIndex(JSON.parse(decoder.decode(data)));
+    for (const [id, entity] of Object.entries(deps?.entries ?? {})) {
+      if (!out.has(id)) out.set(id, entity);
+    }
+    return;
+  }
+  if (key === STORE_INDEX_KEY) {
+    const idx = parseStoreIndex(JSON.parse(decoder.decode(data)));
+    for (const prefab of Object.values(idx?.prefabs ?? {})) {
+      if (prefab?.id && !out.has(prefab.id)) {
+        out.set(prefab.id, { id: prefab.id, reference: prefab.reference, assets: [], dependencies: [] });
+      }
+    }
+  }
+}
+
 /**
  * What `mosetta push` sends, made of a build's files (`public/…`, `private/…`): the manifest
- * (both descriptors, every file with its size and SHA-256, `provenance`) and the files.
+ * (both descriptors reconstructed from the three-tier catalog, every file with its size and
+ * SHA-256, `provenance`) and the files.
  */
 export async function pushBodyOf(files: ReadonlyMap<string, Uint8Array>, provenance: Record<string, unknown>): Promise<ReturnType<typeof writeTar>> {
   const sides = { public: [] as { key: string; size: number; sha256: string }[], private: [] as { key: string; size: number; sha256: string }[] };
-  const catalogs: Record<'public' | 'private', unknown> = { public: [], private: [] };
+  const catalogMaps = { public: new Map<string, unknown>(), private: new Map<string, unknown>() };
+  const keptFiles: { name: string; data: Uint8Array }[] = [];
   for (const [name, data] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
     const side = name.startsWith('public/') ? 'public' : name.startsWith('private/') ? 'private' : null;
     if (!side) continue;
     const key = name.slice(side.length + 1);
+    if (side === 'public' && LOCAL_ROOT_STATIC_RE.test(key)) continue;
     sides[side].push({ key, size: data.byteLength, sha256: await sha256Hex(data) });
-    if (key === 'modules.json') catalogs[side] = JSON.parse(decoder.decode(data));
+    keptFiles.push({ name, data });
+    ingestCatalogArtifact(key, data, catalogMaps[side]);
   }
+  const catalogs = { public: [...catalogMaps.public.values()], private: [...catalogMaps.private.values()] };
   const manifest = { catalogs, files: sides, provenance };
   return writeTar([
     { name: 'release.json', data: encoder.encode(JSON.stringify(manifest)) },
-    ...[...files].filter(([name]) => name.startsWith('public/') || name.startsWith('private/')).map(([name, data]) => ({ name, data })),
+    ...keptFiles,
   ]);
 }

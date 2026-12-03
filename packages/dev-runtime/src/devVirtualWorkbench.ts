@@ -5,6 +5,7 @@ import type { ISiteManifest, ISiteManifestRoute } from '@mosetta/content/manifes
 import { PUBLISHED_PREFIX, publishedKey, versionPath } from '@mosetta/content/paths';
 import { ROOTS_PATH, rootsEntryOf, withRootsEntry } from '@mosetta/content/roots';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
+import { parseStoreIndex, STORE_INDEX_KEY } from '@mosetta/core/catalog';
 import { WorkbenchScaffold } from '@mosetta/scaffold';
 import { contentObject, handleContent, listContentKeys } from '@mosetta/server/devContent';
 import type { IContentEnv } from '@mosetta/server/devContent';
@@ -51,10 +52,9 @@ async function hasUserOwnedWorkbench(pages: IFetcher | undefined): Promise<boole
 
 function parseVirtualWorkbench(raw: string): IVirtualWorkbench | null {
   try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return null;
-    const editorVersion = WorkbenchScaffold.editorVersionFromCatalog(parsed as readonly { readonly id?: string }[]);
-    if (editorVersion === null) return null;
+    const parsed = parseStoreIndex(JSON.parse(raw));
+    const editorVersion = parsed?.palettes['@mosetta/editor']?.latest ?? null;
+    if (!editorVersion) return null;
     const scaffold = new WorkbenchScaffold();
     const meta = scaffold.buildPageMeta(true) as unknown as IContentMeta;
     const doc = scaffold.buildPageDocument(editorVersion);
@@ -68,7 +68,7 @@ function parseVirtualWorkbench(raw: string): IVirtualWorkbench | null {
       docJson: JSON.stringify(doc),
     };
   } catch {
-    // fallback: malformed modules.json disables virtual workbench synthesis.
+    // fallback: malformed index.json disables virtual workbench synthesis.
     return null;
   }
 }
@@ -76,14 +76,14 @@ function parseVirtualWorkbench(raw: string): IVirtualWorkbench | null {
 /**
  * Detects whether a virtual locked `/workbench` page should be synthesized for this dev runtime.
  * Returns `null` if the user already owns `pages/workbench/page.json` on disk (e.g. via eject),
- * or if `@mosetta/editor` is not present in `current/public/modules.json`.
+ * or if `@mosetta/editor` is not present in `current/public/index.json`.
  */
 export async function detectVirtualWorkbench(env: IDevContentEnv): Promise<IVirtualWorkbench | null> {
   if (await hasUserOwnedWorkbench(env.PAGES)) return null;
   if (!env.FILES) return null;
   let res: Response;
   try {
-    res = await env.FILES.fetch('http://files/current/public/modules.json');
+    res = await env.FILES.fetch(`http://files/current/public/${STORE_INDEX_KEY}`);
   } catch {
     // fallback: unavailable files binding disables virtual workbench detection.
     return null;

@@ -13,11 +13,16 @@ import { artifactKeyOf } from '../../build/src/moduleName.mjs';
 import { checkPaletteBuild } from '../../build/src/release.mjs';
 import { releasedIdsOf } from '../../cli/src/staticBuild.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
+import {
+  STORE_INDEX_KEY,
+  readThreeTierCatalogFromMemFs,
+  threeTierFiles,
+} from './helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
 
-const tileDescriptorsOf = (state) => JSON.parse(state.fs.get('public/modules.json'));
+const tileDescriptorsOf = (state, side = 'public') => readThreeTierCatalogFromMemFs(state.fs, side);
 
 describe('a build into a target that already holds part of it', () => {
   let full = null;
@@ -63,10 +68,15 @@ describe('a build into a target that already holds part of it', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-released-'));
     try {
       // what the platform holds: every tile of another brand, every published package
-      const file = path.join(dir, 'modules.json');
-      fs.writeFileSync(file, JSON.stringify(before.filter((e) => e.reference?.namespace !== '@fixture/renderapp' && !e.local)));
+      const platformEntities = before.filter((e) => e.reference?.namespace !== '@fixture/renderapp' && !e.local);
+      for (const [rel, body] of threeTierFiles(platformEntities)) {
+        const dest = path.join(dir, ...rel.split('/'));
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, body);
+      }
+      const file = path.join(dir, STORE_INDEX_KEY);
       const palette = await build(root, { ...nodeBinding, mode: 'production', log: () => {}, released: await releasedIdsOf(file) });
-      const catalogs = { public: tileDescriptorsOf(palette), private: JSON.parse(palette.fs.get('private/modules.json')) };
+      const catalogs = { public: tileDescriptorsOf(palette, 'public'), private: tileDescriptorsOf(palette, 'private') };
       expect(() => checkPaletteBuild(catalogs, '@fixture/renderapp')).not.toThrow();
       expect(() => checkPaletteBuild({ public: before, private: [] }, '@fixture/renderapp'), 'the whole build is not one').toThrow(/is not of the brand @fixture\/renderapp/);
     } finally {

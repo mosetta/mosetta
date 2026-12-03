@@ -175,17 +175,43 @@ describe('@mosetta/react/mosaic', () => {
 
     const requestedUrls: string[] = [];
     const fetchMock = createFetchMock({
-      'https://primary.test/tiles/modules.json': () => {
-        requestedUrls.push('https://primary.test/tiles/modules.json');
-        return jsonResponse([{ id: BANNER_REF, dependencies: [REACT_DEP, MOSETTA_REACT_DEP] }]);
+      'https://primary.test/tiles/index.json': () => {
+        requestedUrls.push('https://primary.test/tiles/index.json');
+        return jsonResponse({ version: 1, palettes: { '@core/ui': { latest: '1.0.0', versions: ['1.0.0'] } } });
       },
-      'https://secondary.test/palettes/modules.json': () => {
-        requestedUrls.push('https://secondary.test/palettes/modules.json');
-        return jsonResponse([
-          { id: CARD_REF, integrity: 'sha256-abcdef0123456789', dependencies: [REACT_DEP, MOSETTA_REACT_DEP] },
-          { id: UNVOUCHED_REF, dependencies: [] },
-          { id: STOLEN_REF, integrity: 'sha256-9999999999999999', dependencies: [] },
-        ]);
+      'https://primary.test/tiles/@core/ui@1.0.0/manifest.json': () => {
+        requestedUrls.push('https://primary.test/tiles/@core/ui@1.0.0/manifest.json');
+        return jsonResponse({
+          version: 1, pkg: '@core/ui', release: '1.0.0',
+          entities: [{ id: BANNER_REF, dependencies: [REACT_DEP, MOSETTA_REACT_DEP] }],
+        });
+      },
+      'https://secondary.test/palettes/index.json': () => {
+        requestedUrls.push('https://secondary.test/palettes/index.json');
+        return jsonResponse({
+          version: 1,
+          palettes: {
+            acme: { latest: '1.0.0', versions: ['1.0.0'] },
+            '@core/ui': { latest: '1.0.0', versions: ['1.0.0'] },
+          },
+        });
+      },
+      'https://secondary.test/palettes/acme@1.0.0/manifest.json': () => {
+        requestedUrls.push('https://secondary.test/palettes/acme@1.0.0/manifest.json');
+        return jsonResponse({
+          version: 1, pkg: 'acme', release: '1.0.0',
+          entities: [
+            { id: CARD_REF, integrity: 'sha256-abcdef0123456789', dependencies: [REACT_DEP, MOSETTA_REACT_DEP] },
+            { id: UNVOUCHED_REF, dependencies: [] },
+          ],
+        });
+      },
+      'https://secondary.test/palettes/@core/ui@1.0.0/manifest.json': () => {
+        requestedUrls.push('https://secondary.test/palettes/@core/ui@1.0.0/manifest.json');
+        return jsonResponse({
+          version: 1, pkg: '@core/ui', release: '1.0.0',
+          entities: [{ id: STOLEN_REF, integrity: 'sha256-9999999999999999', dependencies: [] }],
+        });
       },
     });
 
@@ -211,8 +237,11 @@ describe('@mosetta/react/mosaic', () => {
     expect(holder.isPrepared({ reference: '', children: page.children })).toBe(true);
 
     expect(requestedUrls).toEqual([
-      'https://primary.test/tiles/modules.json',
-      'https://secondary.test/palettes/modules.json',
+      'https://primary.test/tiles/index.json',
+      'https://secondary.test/palettes/index.json',
+      'https://primary.test/tiles/@core/ui@1.0.0/manifest.json',
+      'https://secondary.test/palettes/acme@1.0.0/manifest.json',
+      'https://secondary.test/palettes/@core/ui@1.0.0/manifest.json',
     ]);
     expect(holder.warnings.some((w) => w.includes(UNVOUCHED_REF))).toBe(true);
     expect(holder.warnings.some((w) => w.includes('@core/ui belongs to host-0'))).toBe(true);

@@ -23,6 +23,7 @@ import {
   stylesSource,
   writeFiles,
 } from './helpers/packageNativePalettesHarness.mjs';
+import { serveThreeTierCatalog, threeTierFiles } from './helpers/threeTierFixture.mjs';
 
 const tracker = createTempTracker();
 const closers = [];
@@ -293,18 +294,17 @@ function buildDistFixtures(rootDir, pkgName, version, tileName = 'card') {
   const tileBase = tileName.split('/').pop();
   const key = `${pkgName}@${version}/${tileName}/${tileBase}.component.js`;
   const js = `globalThis.__mosetta__=${JSON.stringify(id)};`;
-  writeFiles(rootDir, {
-    'dist/public/modules.json': JSON.stringify([{
-      id,
-      type: 'component',
-      key,
-      dependencies: [],
-      assets: [],
-      integrity: `sha256-${crypto.createHash('sha256').update(js).digest('base64')}`,
-    }], null, 2),
-    [`dist/public/${key}`]: js,
-    'dist/private/modules.json': '[]',
-  });
+  const entity = {
+    id,
+    reference: { namespace: pkgName, name: tileName, type: 'component', version },
+    dependencies: [],
+    assets: [],
+    integrity: `sha256-${crypto.createHash('sha256').update(js).digest('base64')}`,
+  };
+  const fileMap = { [`dist/public/${key}`]: js };
+  for (const [rel, body] of threeTierFiles([entity])) fileMap[`dist/public/${rel}`] = body;
+  for (const [rel, body] of threeTierFiles([])) fileMap[`dist/private/${rel}`] = body;
+  writeFiles(rootDir, fileMap);
 }
 
 describe('Feature 8: External publish config (.mosetta/publish.json, env, CLI flags)', () => {
@@ -748,15 +748,15 @@ describe('Feature 8: External publish config (.mosetta/publish.json, env, CLI fl
       }
 
       const tileHostServer = http.createServer((req, res) => {
-        if (req.method === 'GET' && req.url === '/platform/modules.json') {
-          sendJson(res, 200, []);
+        const rel = (req.url ?? '').replace(/^\/projects\/platform\//, '');
+        if (req.method === 'GET' && serveThreeTierCatalog(req, res, rel, null, [])) {
           return;
         }
         sendJson(res, 404, { ok: false });
       });
       await new Promise((resolve) => tileHostServer.listen(0, '127.0.0.1', resolve));
       closers.push(() => new Promise((resolve) => tileHostServer.close(resolve)));
-      const tileHostOrigin = `http://127.0.0.1:${tileHostServer.address().port}/platform`;
+      const tileHostOrigin = `http://127.0.0.1:${tileHostServer.address().port}/projects/platform`;
 
       const dirB = tracker.makeTempDir('pnp-f8-spa-');
       const outB = tracker.makeTempDir('pnp-f8-spa-out-');
@@ -1205,8 +1205,10 @@ describe('Feature 8: External publish config (.mosetta/publish.json, env, CLI fl
       const privKeys = s3.keys('private');
       expect(codeKeys).toContain('@acme/s3-site@0.1.0/main/main.component.js');
       expect(codeKeys.some((k) => k.startsWith('deps/react@'))).toBe(true);
-      expect(codeKeys).toContain('modules.json');
-      expect(privKeys).toContain('modules.json');
+      expect(codeKeys).toContain('index.json');
+      expect(codeKeys).toContain('@acme/s3-site@0.1.0/manifest.json');
+      expect(privKeys).toContain('index.json');
+      expect(privKeys).toContain('@acme/s3-site@0.1.0/manifest.json');
       expect(privKeys).toContain('@acme/s3-site@0.1.0/api/api.server.mjs');
       expect(codeKeys.some((k) => LEGACY_NS_RE.test(k) || k.startsWith(`${LEGACY_MODULES_DIR}/`))).toBe(false);
 

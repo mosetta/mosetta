@@ -5,6 +5,7 @@ import type { IPermissionDefinition } from '@mosetta/content/access';
 import { StoreConnectors, tileHostsOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import { HostPlatformValidationError } from '../errors';
+import { allowedPalettesOf, readStoreCatalog } from '../palettes/storeCatalogReader';
 
 export interface IPermissionCatalogueSnapshot {
   readonly entries: readonly IPermissionDefinition[];
@@ -63,19 +64,13 @@ export class ProjectPermissionCatalogues {
           const store = stores.pickIn(host, kind, 'get');
           if (!store && kind === 'private-code') return [];
           if (!store) throw new ProjectPermissionsUnavailable();
-          const response = await store.get('modules.json');
-          // An unreleased palette has no catalogue; a service palette has no local private side.
-          if (response.status === 404 && (index > 0 || kind === 'private-code')) {
-            await response.body?.cancel();
-            return [];
-          }
-          if (!response.ok) {
-            await response.body?.cancel();
-            throw new ProjectPermissionsUnavailable();
-          }
-          const value: unknown = await response.json();
-          if (!Array.isArray(value)) throw new ProjectPermissionsUnavailable();
-          return value as ITileDescriptorLike[];
+          const list = await readStoreCatalog(store, {
+            allowedPalettes: allowedPalettesOf(sources, host, kind),
+            neededVersions: new Map(),
+            allowMissing: index > 0 || kind === 'private-code',
+          });
+          if (!list) throw new ProjectPermissionsUnavailable();
+          return list;
         };
         const [publicSide, privateSide] = await Promise.all([read('public-code'), read('private-code')]);
         return { key: host, public: publicSide, private: privateSide };

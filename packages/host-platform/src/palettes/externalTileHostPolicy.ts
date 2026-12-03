@@ -1,4 +1,5 @@
 import { Errors } from '@mosetta/core';
+import { parseStoreIndex, STORE_INDEX_KEY } from '@mosetta/core/catalog';
 
 export interface IExternalTileHostUrlOptions {
   /** Allow `http://` and loopback hosts (strictly for local dev / unit tests). */
@@ -54,8 +55,8 @@ export class ExternalTileHostPolicy {
     }
     parsed.search = '';
     parsed.hash = '';
-    if (parsed.pathname.endsWith('/modules.json')) {
-      parsed.pathname = parsed.pathname.slice(0, -'modules.json'.length);
+    if (parsed.pathname.endsWith(`/${STORE_INDEX_KEY}`)) {
+      parsed.pathname = parsed.pathname.slice(0, -STORE_INDEX_KEY.length);
     }
     if (!parsed.pathname.endsWith('/')) {
       parsed.pathname = `${parsed.pathname}/`;
@@ -63,30 +64,32 @@ export class ExternalTileHostPolicy {
     return { ok: true, url: parsed.toString() };
   }
 
-  /** Probes `<baseUrl>modules.json` to confirm it serves a valid Mosetta tile host catalog array. */
+  /** Probes `<baseUrl>index.json` to confirm it serves a valid Mosetta three-tier store index. */
   static async probeCatalog(baseUrl: string, fetchImpl: typeof fetch = fetch): Promise<TCatalogProbeResult> {
+    const indexUrl = `${baseUrl}${STORE_INDEX_KEY}`;
     let response: Response;
     try {
-      response = await fetchImpl(`${baseUrl}modules.json`, {
+      response = await fetchImpl(indexUrl, {
         method: 'GET',
         headers: { accept: 'application/json' },
       });
     } catch (caught) {
-      return { ok: false, message: `Could not reach ${baseUrl}modules.json: ${Errors.toError(caught).message}` };
+      return { ok: false, message: `Could not reach ${indexUrl}: ${Errors.toError(caught).message}` };
     }
     if (!response.ok) {
-      return { ok: false, message: `${baseUrl}modules.json returned HTTP ${response.status}` };
+      return { ok: false, message: `${indexUrl} returned HTTP ${response.status}` };
     }
     let parsed: unknown;
     try {
       parsed = await response.json();
     } catch {
       // fallback: invalid JSON response from remote tile host
-      return { ok: false, message: `${baseUrl}modules.json is not valid JSON` };
+      return { ok: false, message: `${indexUrl} is not valid JSON` };
     }
-    if (!Array.isArray(parsed)) {
-      return { ok: false, message: `${baseUrl}modules.json must be a JSON array of tile descriptors` };
+    const index = parseStoreIndex(parsed);
+    if (!index) {
+      return { ok: false, message: `${indexUrl} must be a valid Mosetta store index (version: 1)` };
     }
-    return { ok: true, tileCount: parsed.length };
+    return { ok: true, tileCount: Object.keys(index.palettes).length };
   }
 }

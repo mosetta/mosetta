@@ -34,8 +34,8 @@ export interface ISnapshot {
 
 export const SOURCE_LIMITS = { files: 500, fileBytes: 256 * 1024 };
 
-const HEAD = 'sources/head.json';
-const snapshotKey = (n: number): string => `sources/snapshots/${n}.json`;
+const headKey = (pkg?: string): string => (pkg ? `sources/${pkg}/head.json` : 'sources/head.json');
+const snapshotKey = (n: number, pkg?: string): string => (pkg ? `sources/${pkg}/snapshots/${n}.json` : `sources/snapshots/${n}.json`);
 const blobKey = (sha: string): string => `sources/blobs/${sha}`;
 const JSON_TYPE = 'application/json; charset=utf-8';
 
@@ -58,8 +58,8 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 /** the head — the last snapshot and the ETag a write goes over — or null: the palette has no sources yet */
-export async function readHead(store: ISourceStore): Promise<{ snapshot: ISnapshot; etag: string } | null> {
-  const res = await store.get(HEAD);
+export async function readHead(store: ISourceStore, pkg?: string): Promise<{ snapshot: ISnapshot; etag: string } | null> {
+  const res = await store.get(headKey(pkg));
   if (res.status === 404) {
     await res.body?.cancel();
     return null;
@@ -70,10 +70,10 @@ export async function readHead(store: ISourceStore): Promise<{ snapshot: ISnapsh
 }
 
 /** snapshot `n` — the head's when it is the head — or null */
-export async function readSnapshot(store: ISourceStore, n: number): Promise<ISnapshot | null> {
-  const head = await readHead(store);
+export async function readSnapshot(store: ISourceStore, n: number, pkg?: string): Promise<ISnapshot | null> {
+  const head = await readHead(store, pkg);
   if (head?.snapshot.n === n) return head.snapshot;
-  const res = await store.get(snapshotKey(n));
+  const res = await store.get(snapshotKey(n, pkg));
   if (!res.ok) {
     await res.body?.cancel();
     return null;
@@ -164,8 +164,8 @@ async function persistBlobs(store: ISourceStore, blobs: ReadonlyMap<string, Uint
  * more (somebody wrote meanwhile — read again), or when the files are not a palette's (a path, a
  * size, not text).
  */
-export async function writeSnapshot(store: ISourceStore, input: IWriteInput): Promise<TWriteResult> {
-  const head = await readHead(store);
+export async function writeSnapshot(store: ISourceStore, input: IWriteInput, pkg?: string): Promise<TWriteResult> {
+  const head = await readHead(store, pkg);
   const headN = head?.snapshot.n ?? null;
   if (headN !== input.base) {
     return { ok: false, code: 'BASE_MOVED', message: `the sources are at ${headN ?? 'nothing'}, not ${input.base ?? 'nothing'} — read them again`, head: headN };
@@ -183,14 +183,14 @@ export async function writeSnapshot(store: ISourceStore, input: IWriteInput): Pr
     files: Object.fromEntries(Object.entries(staged.staged.files).sort(([a], [b]) => a.localeCompare(b))),
   };
   const body = JSON.stringify(snapshot, null, 2);
-  const committed = await store.put(HEAD, body, { contentType: JSON_TYPE, ...(head ? { ifMatch: head.etag } : { ifNoneMatch: '*' }) });
+  const committed = await store.put(headKey(pkg), body, { contentType: JSON_TYPE, ...(head ? { ifMatch: head.etag } : { ifNoneMatch: '*' }) });
   await committed.body?.cancel();
   if (committed.status === 412) {
     return { ok: false, code: 'BASE_MOVED', message: 'somebody wrote the sources meanwhile — read them again', head: headN };
   }
   if (!committed.ok) throw new HostPlatformUnavailableError(`palette sources: writing the head failed (${committed.status})`);
   // the history — written once; the head holds the snapshot should this fail
-  const kept = await store.put(snapshotKey(snapshot.n), body, { contentType: JSON_TYPE, ifNoneMatch: '*' });
+  const kept = await store.put(snapshotKey(snapshot.n, pkg), body, { contentType: JSON_TYPE, ifNoneMatch: '*' });
   await kept.body?.cancel();
   return { ok: true, snapshot };
 }

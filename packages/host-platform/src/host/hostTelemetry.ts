@@ -8,6 +8,7 @@ import type { ITelemetryReader } from '@mosetta/telemetry/remote';
 import { TelemetrySchemaCatalog } from '@mosetta/telemetry/schema';
 import type { IDescriptorWithTelemetry, IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
 import { TelemetryTokenService } from '@mosetta/telemetry/token';
+import { allowedPalettesOf, loadTelemetryDescriptorsFromStore } from '../palettes/storeCatalogReader';
 import { HOST_PROJECT } from './hostConfigTypes';
 import type { IHostConfig, IHostTelemetry } from './hostConfigTypes';
 
@@ -75,7 +76,7 @@ function connectorSignature(p: IStoreConnector): string {
 
 /**
  * Load a project's telemetry event catalog (built-in host events + connected palette schemas
- * from `modules.json` across the project's public-code providers).
+ * lazily loaded from `index.json` -> `<pkg>@<latest>/manifest.json` -> flagged `.json` descriptors).
  */
 export async function loadProjectTelemetryCatalog(
   projectId: string,
@@ -96,13 +97,10 @@ export async function loadProjectTelemetryCatalog(
       try {
         const handle = stores.pickIn(host, 'public-code', 'get');
         if (!handle) return [] as IDescriptorWithTelemetry[];
-        const res = await handle.get('modules.json');
-        if (!res.ok) {
-          await res.body?.cancel();
-          return [] as IDescriptorWithTelemetry[];
-        }
-        const value: unknown = await res.json();
-        return Array.isArray(value) ? (value as IDescriptorWithTelemetry[]) : [];
+        return await loadTelemetryDescriptorsFromStore(handle, {
+          allowedPalettes: allowedPalettesOf(providers, host, 'public-code'),
+          disabled,
+        });
       } catch {
         // fallback: unreachable palette descriptor is skipped when building the telemetry catalog
         return [] as IDescriptorWithTelemetry[];
@@ -110,11 +108,7 @@ export async function loadProjectTelemetryCatalog(
     }));
 
     for (const list of fetched) {
-      for (const desc of list) {
-        const brand = desc?.reference?.namespace;
-        if (brand && disabled.has(brand)) continue;
-        descriptors.push(desc);
-      }
+      descriptors.push(...list);
     }
   }
 

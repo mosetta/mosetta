@@ -22,6 +22,7 @@ import type { ISqlDatabase } from '../../tenancy/src/sql';
 import type { IDatabaseRpc, IDatabaseQuery } from '../../server-action/src/server/database';
 import type { IStoreConnector } from '../../stores/src/stores';
 import { authorityFixture } from './contentExecutorFixture';
+import { threeTierResponseFor } from '../catalogFixture';
 
 const internals: DatabaseSync[] = []; afterEach(()=>{
   for (const db of internals.splice(0))db.close();
@@ -43,7 +44,7 @@ export async function creationFixture(program = false) {
   const seed = (key: string, body: unknown)=>objects.set(keyOf(key), { body: JSON.stringify(body), etag: '"seed"' });
   const http: typeof fetch = async (input, init)=>{
     const request = new Request(input, init); const url = new URL(request.url); const method = request.method;
-    if (url.hostname === 'code.test') return Response.json([{ id: pageReference, reference: { namespace: 'project', name: 'Page', type: 'component', version: '1.0.0' } }]);
+    if (url.hostname === 'code.test') return threeTierResponseFor(url.pathname, [{ id: pageReference, reference: { namespace: 'project', name: 'Page', type: 'component', version: '1.0.0' } }]);
     const key = decodeURIComponent(url.pathname.slice(1)); calls.push({ method, key }); await before?.(method, key);
     let response: Response;
     if (url.searchParams.get('list-type') === '2') {

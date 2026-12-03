@@ -5,8 +5,15 @@ import { StoreCapabilityCore } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import { PALETTE_ID_RE, paletteIdOf } from '@mosetta/tenancy';
 import type { IProjectRecord, ISqlDatabase, ISqlStatement } from '@mosetta/tenancy';
+import { readStoreCatalog } from '../../palettes/storeCatalogReader';
 
 const SYSTEM_PALETTES = ['@mosetta/cabinet', '@mosetta/docs', '@mosetta/landing', '@mosetta/assistant'] as const;
+const SYSTEM_PALETTE_OWNERS: Readonly<Record<string, string>> = {
+  '@mosetta/cabinet': 'cabinet',
+  '@mosetta/docs': 'docs',
+  '@mosetta/landing': 'landing',
+  '@mosetta/assistant': 'assistant',
+};
 const LEGACY_NS_MARKER = ['', 'ns', ''].join('_');
 const LEGACY_TOKEN_RE = new RegExp(`${LEGACY_NS_MARKER}([a-z0-9._-]+)_t_([a-z0-9._-]+)_n_([A-Za-z0-9._/-]+)_v_([A-Za-z0-9_]+)`, 'g');
 
@@ -57,13 +64,13 @@ function connectorDedupeKey(provider: IStoreConnector): string {
 }
 
 async function readCatalogModules(provider: IStoreConnector, contentFetch: typeof fetch, versions: Map<string, string>): Promise<void> {
-  const res = await new StoreCapabilityCore({ provider, mode: 'read' }, contentFetch).get('modules.json').catch(() => null);
-  if (!res || !res.ok) {
-    await res?.body?.cancel();
-    return;
-  }
-  const entries = await res.json().catch(() => null) as { readonly id?: unknown }[] | null;
-  if (!Array.isArray(entries)) return;
+  const handle = new StoreCapabilityCore({ provider, mode: 'read' }, contentFetch);
+  const entries = await readStoreCatalog(handle, {
+    allowedPalettes: provider.palettes ? new Set(provider.palettes) : null,
+    neededVersions: new Map(),
+    allowMissing: true,
+  }).catch(() => null);
+  if (!entries) return;
   for (const entry of entries) {
     const parsed = typeof entry?.id === 'string' ? parseTileId(entry.id) : null;
     if (!parsed || parsed.version === 'live') continue;
@@ -72,15 +79,18 @@ async function readCatalogModules(provider: IStoreConnector, contentFetch: typeo
   }
 }
 
-/** Loads latest released module versions from `platform/modules.json` and `palettes/@mosetta/* /modules.json`. */
+/** Loads latest released module versions from `projects/platform/index.json` and project code stores. */
 export async function loadLatestCatalogVersions(
   providers: (project: IProjectRecord) => readonly IStoreConnector[],
   contentFetch: typeof fetch,
   sampleProject: IProjectRecord,
 ): Promise<Map<string, string>> {
   const versions = new Map<string, string>();
-  const connectors = providers({ ...sampleProject, palettes: [...SYSTEM_PALETTES] })
-    .filter((one) => one.store === 'public-code');
+  const connectors = providers({
+    ...sampleProject,
+    palettes: [...SYSTEM_PALETTES],
+    paletteOwners: { ...SYSTEM_PALETTE_OWNERS, ...sampleProject.paletteOwners },
+  }).filter((one) => one.store === 'public-code');
   const seen = new Set<string>();
   for (const provider of connectors) {
     const dedupeKey = connectorDedupeKey(provider);

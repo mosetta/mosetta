@@ -111,17 +111,17 @@ afterEach(() => {
 
 describe('palette showcase HTML generation', () => {
   it('normalizes tileHost bases from released URLs (scoped & unscoped) and host lists', () => {
-    expect(toTileHostBase('https://code.mosetta.org/platform/modules.json')).toBe('https://code.mosetta.org/platform/');
+    expect(toTileHostBase('https://code.mosetta.org/projects/platform/index.json')).toBe('https://code.mosetta.org/projects/platform/');
     expect(toTileHostBase('https://cdn.example.com/shop')).toBe('https://cdn.example.com/shop/');
-    expect(toTileHostBase('https://api.mosetta.org/v1/palettes/acme/released')).toBe('https://code.mosetta.org/platform/');
-    expect(toTileHostBase('https://api.mosetta.org/v1/palettes/@acme/shop/released')).toBe('https://code.mosetta.org/platform/');
-    expect(toTileHostBase('/local/file/modules.json')).toBeNull();
+    expect(toTileHostBase('https://api.mosetta.org/v1/palettes/acme/released')).toBe('https://code.mosetta.org/projects/platform/');
+    expect(toTileHostBase('https://api.mosetta.org/v1/palettes/@acme/shop/released')).toBe('https://code.mosetta.org/projects/platform/');
+    expect(toTileHostBase('/local/file/index.json')).toBeNull();
     expect(normalizeTileHostBases([
-      'https://code.mosetta.org/platform/modules.json',
-      'https://code.mosetta.org/platform/',
+      'https://code.mosetta.org/projects/platform/index.json',
+      'https://code.mosetta.org/projects/platform/',
       'https://cdn.example.com/shop',
     ])).toEqual([
-      'https://code.mosetta.org/platform/',
+      'https://code.mosetta.org/projects/platform/',
       'https://cdn.example.com/shop/',
     ]);
   });
@@ -130,14 +130,14 @@ describe('palette showcase HTML generation', () => {
     const html = renderShowcaseHtml({
       title: 'Acme </script> Kit',
       brand: '@acme/kit',
-      tileHostBases: ['https://code.mosetta.org/platform/modules.json'],
+      tileHostBases: ['https://code.mosetta.org/projects/platform/index.json'],
     });
     expect(html).toContain('<!doctype html>');
     expect(html).toContain('Copy Palette URL');
     expect(html).toContain('id="tileSearch"');
     expect(html).toContain('id="resetSettingsBtn"');
     expect(html).toContain('globalThis.__mosetta__');
-    expect(html).toContain('https://code.mosetta.org/platform/');
+    expect(html).toContain('https://code.mosetta.org/projects/platform/');
     expect(html).not.toContain('Acme </script> Kit');
     expect(safeInlineJson({ x: '</script>' })).not.toContain('</script>');
 
@@ -155,7 +155,7 @@ describe('tileHosts resolution, catalog fetching, and SPA shell generation', () 
       key: null,
       url: 'https://cdn.example.com/ui/',
     });
-    expect(parseTileHostFlag('shop=https://cdn.example.com/shop/modules.json')).toEqual({
+    expect(parseTileHostFlag('shop=https://cdn.example.com/shop/index.json')).toEqual({
       key: 'shop',
       url: 'https://cdn.example.com/shop/',
     });
@@ -180,36 +180,62 @@ describe('tileHosts resolution, catalog fetching, and SPA shell generation', () 
     });
   });
 
-  it('fetches modules.json from external tileHosts and collects canonical released IDs', async () => {
+  it('fetches index.json + manifests from external tileHosts and collects canonical released IDs', async () => {
     const requested: string[] = [];
     const fakeFetch: typeof fetch = (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       requested.push(url);
-      if (url === 'https://code.mosetta.org/platform/modules.json') {
-        return Promise.resolve(Response.json([
-          { id: 'deps/react@19.0.0', reference: { type: 'package' } },
-          { id: '@mosetta/platform@1.0.0/root/component', reference: { type: 'component' } },
-        ]));
+      if (url === 'https://code.mosetta.org/projects/platform/index.json') {
+        return Promise.resolve(Response.json({
+          version: 1,
+          palettes: { '@mosetta/platform': { latest: '1.0.0', versions: ['1.0.0'] } },
+        }));
       }
-      if (url === 'https://cdn.example.com/shop/modules.json') {
-        return Promise.resolve(Response.json([
-          { id: '@acme/shop@2.0.0/card/component', reference: { type: 'component' } },
-        ]));
+      if (url === 'https://code.mosetta.org/projects/platform/deps/index.json') {
+        return Promise.resolve(Response.json({
+          version: 1,
+          entries: { 'deps/react@19.0.0': { id: 'deps/react@19.0.0', reference: { type: 'package' } } },
+        }));
+      }
+      if (url === 'https://code.mosetta.org/projects/platform/@mosetta/platform@1.0.0/manifest.json') {
+        return Promise.resolve(Response.json({
+          version: 1,
+          pkg: '@mosetta/platform',
+          release: '1.0.0',
+          entities: [{ id: '@mosetta/platform@1.0.0/root/component', reference: { type: 'component' } }],
+        }));
+      }
+      if (url === 'https://cdn.example.com/shop/index.json') {
+        return Promise.resolve(Response.json({
+          version: 1,
+          palettes: { '@acme/shop': { latest: '2.0.0', versions: ['2.0.0'] } },
+        }));
+      }
+      if (url === 'https://cdn.example.com/shop/deps/index.json') {
+        return Promise.resolve(new Response('not found', { status: 404 }));
+      }
+      if (url === 'https://cdn.example.com/shop/@acme/shop@2.0.0/manifest.json') {
+        return Promise.resolve(Response.json({
+          version: 1,
+          pkg: '@acme/shop',
+          release: '2.0.0',
+          entities: [{ id: '@acme/shop@2.0.0/card/component', reference: { type: 'component' } }],
+        }));
       }
       return Promise.resolve(new Response('not found', { status: 404 }));
     };
 
     const result = await fetchTileHostCatalogs({
-      platform: 'https://code.mosetta.org/platform/',
+      platform: 'https://code.mosetta.org/projects/platform/',
       shop: 'https://cdn.example.com/shop/',
     }, { fetchImpl: fakeFetch });
 
-    expect(requested).toEqual([
-      'https://code.mosetta.org/platform/modules.json',
-      'https://cdn.example.com/shop/modules.json',
-    ]);
+    expect(requested).toContain('https://code.mosetta.org/projects/platform/index.json');
+    expect(requested).toContain('https://cdn.example.com/shop/index.json');
     expect([...result.releasedIds].sort()).toEqual([
+      '@acme/shop@2.0.0/__palette__/distribution',
       '@acme/shop@2.0.0/card/component',
+      '@mosetta/platform@1.0.0/__palette__/distribution',
       '@mosetta/platform@1.0.0/root/component',
       'deps/react@19.0.0',
     ]);
@@ -413,15 +439,26 @@ describe('tileHosts resolution, catalog fetching, and SPA shell generation', () 
           { id: 'home', pattern: '/', reference: '@acme/shop@1.2.3/forms/button', children: [] },
         ]));
       }
-      if (url.endsWith('/modules.json')) {
-        return Promise.resolve(Response.json([
-          {
-            id: '@acme/shop@1.2.3/forms/button/component',
-            reference: { type: 'component', namespace: '@acme/shop', name: 'forms/button', version: '1.2.3' },
-            dependencies: [],
-            assets: ['button.styles.css'],
-          },
-        ]));
+      if (url.endsWith('/index.json')) {
+        return Promise.resolve(Response.json({
+          version: 1,
+          palettes: { '@acme/shop': { latest: '1.2.3', versions: ['1.2.3'] } },
+        }));
+      }
+      if (url.endsWith('/@acme/shop@1.2.3/manifest.json')) {
+        return Promise.resolve(Response.json({
+          version: 1,
+          pkg: '@acme/shop',
+          release: '1.2.3',
+          entities: [
+            {
+              id: '@acme/shop@1.2.3/forms/button/component',
+              reference: { type: 'component', namespace: '@acme/shop', name: 'forms/button', version: '1.2.3' },
+              dependencies: [],
+              assets: ['button.styles.css'],
+            },
+          ],
+        }));
       }
       return Promise.resolve(new Response('not found', { status: 404 }));
     };
@@ -472,18 +509,29 @@ describe('tileHosts resolution, catalog fetching, and SPA shell generation', () 
     );
     const scFetch = (input: string | URL) => {
       const url = String(input);
-      if (url.endsWith('/modules.json')) {
-        return Promise.resolve(Response.json([
-          {
-            id: '@acme/shop@1.2.3/forms/button/component',
-            reference: { type: 'component', namespace: '@acme/shop', name: 'forms/button', version: '1.2.3' },
-            dependencies: [],
-            assets: ['button.styles.css'],
-          },
-          { id: 'deps/react@19.2.0', reference: { type: 'package' } },
-          { id: 'deps/react-dom@19.2.0/client', reference: { type: 'package' } },
-          { id: 'deps/@mosetta/react@1.0.0', reference: { type: 'package' } },
-        ]));
+      if (url.endsWith('/index.json')) {
+        return Promise.resolve(Response.json({
+          version: 1,
+          palettes: { '@acme/shop': { latest: '1.2.3', versions: ['1.2.3'] } },
+        }));
+      }
+      if (url.endsWith('/@acme/shop@1.2.3/manifest.json')) {
+        return Promise.resolve(Response.json({
+          version: 1,
+          pkg: '@acme/shop',
+          release: '1.2.3',
+          entities: [
+            {
+              id: '@acme/shop@1.2.3/forms/button/component',
+              reference: { type: 'component', namespace: '@acme/shop', name: 'forms/button', version: '1.2.3' },
+              dependencies: [],
+              assets: ['button.styles.css'],
+            },
+            { id: 'deps/react@19.2.0', reference: { type: 'package' } },
+            { id: 'deps/react-dom@19.2.0/client', reference: { type: 'package' } },
+            { id: 'deps/@mosetta/react@1.0.0', reference: { type: 'package' } },
+          ],
+        }));
       }
       return Promise.resolve(new Response('not found', { status: 404 }));
     };
@@ -572,7 +620,7 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
       engine,
       frameworkDir,
       quiet: true,
-      releasedSource: 'https://code.mosetta.org/platform/modules.json',
+      releasedSource: 'https://code.mosetta.org/projects/platform/index.json',
     });
 
     expect(built.showcase).toBe(true);
@@ -581,7 +629,7 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
     expect(fs.existsSync(indexPath)).toBe(true);
     const html = fs.readFileSync(indexPath, 'utf8');
     expect(html).toContain('id="showcaseConfig"');
-    expect(html).toContain('https://code.mosetta.org/platform/');
+    expect(html).toContain('https://code.mosetta.org/projects/platform/');
     expect(html).toContain('Copy Palette URL');
 
     // --no-showcase suppresses dist/public/index.html
@@ -663,15 +711,28 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
     const fakeFetch: typeof fetch = (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       fetchedUrls.push(url);
-      if (url === 'https://code.mosetta.org/platform/modules.json') {
-        return Promise.resolve(Response.json([
-          { id: 'deps/react@19.0.0', reference: { type: 'package' } },
-        ]));
+      if (url === 'https://code.mosetta.org/projects/platform/index.json') {
+        return Promise.resolve(Response.json({ version: 1, palettes: {} }));
       }
-      if (url === 'https://cdn.example.com/extras/modules.json') {
-        return Promise.resolve(Response.json([
-          { id: '@acme/extras@1.0.0/badge/component', reference: { type: 'component' } },
-        ]));
+      if (url === 'https://code.mosetta.org/projects/platform/deps/index.json') {
+        return Promise.resolve(Response.json({
+          version: 1,
+          entries: { 'deps/react@19.0.0': { id: 'deps/react@19.0.0', reference: { type: 'package' } } },
+        }));
+      }
+      if (url === 'https://cdn.example.com/extras/index.json') {
+        return Promise.resolve(Response.json({
+          version: 1,
+          palettes: { '@acme/extras': { latest: '1.0.0', versions: ['1.0.0'] } },
+        }));
+      }
+      if (url === 'https://cdn.example.com/extras/@acme/extras@1.0.0/manifest.json') {
+        return Promise.resolve(Response.json({
+          version: 1,
+          pkg: '@acme/extras',
+          release: '1.0.0',
+          entities: [{ id: '@acme/extras@1.0.0/badge/component', reference: { type: 'component' } }],
+        }));
       }
       return Promise.resolve(new Response('not found', { status: 404 }));
     };
@@ -684,23 +745,21 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
       frameworkDir,
       quiet: true,
       spa: true,
-      tileHosts: ['platform=https://code.mosetta.org/platform', 'extras=https://cdn.example.com/extras'],
+      tileHosts: ['platform=https://code.mosetta.org/projects/platform', 'extras=https://cdn.example.com/extras'],
       fetchImpl: fakeFetch,
     });
 
     expect(result.spa).toBe(true);
     expect(result.showcase).toBe(false);
     expect(result.pages).toBe(3);
-    expect(fetchedUrls).toEqual([
-      'https://code.mosetta.org/platform/modules.json',
-      'https://cdn.example.com/extras/modules.json',
-    ]);
+    expect(fetchedUrls).toContain('https://code.mosetta.org/projects/platform/index.json');
+    expect(fetchedUrls).toContain('https://cdn.example.com/extras/index.json');
 
     // No dist/private/ emitted in --spa mode
     expect(fs.existsSync(path.join(outDir, 'private'))).toBe(false);
 
-    // dist/public/ contains local modules, modules.json, pages.json, spa-config.json, and catch-all index.html
-    expect(fs.existsSync(path.join(outDir, 'public', 'modules.json'))).toBe(true);
+    // dist/public/ contains local modules, index.json, pages.json, spa-config.json, and catch-all index.html
+    expect(fs.existsSync(path.join(outDir, 'public', 'index.json'))).toBe(true);
     expect(fs.existsSync(path.join(outDir, 'public', 'pages.json'))).toBe(true);
     expect(fs.existsSync(path.join(outDir, 'public', 'spa-config.json'))).toBe(true);
     expect(fs.existsSync(path.join(outDir, 'public', 'index.html'))).toBe(true);
@@ -709,7 +768,7 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
     expect(spaConfig).toEqual({
       format: 'mosetta-spa-v1',
       tileHosts: {
-        platform: 'https://code.mosetta.org/platform/',
+        platform: 'https://code.mosetta.org/projects/platform/',
         extras: 'https://cdn.example.com/extras/',
       },
       pages: expect.arrayContaining([
@@ -725,7 +784,7 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
 
     const indexHtml = fs.readFileSync(path.join(outDir, 'public', 'index.html'), 'utf8');
     expect(indexHtml).toContain('id="mosettaSpaConfig"');
-    expect(indexHtml).toContain('https://code.mosetta.org/platform/');
+    expect(indexHtml).toContain('https://code.mosetta.org/projects/platform/');
     expect(indexHtml).toContain('https://cdn.example.com/extras/');
   });
 
@@ -774,10 +833,16 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
     const depId = 'deps/hosted-lib@1.0.0';
     const fakeFetch: typeof fetch = (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (url === 'https://cdn.example.com/shared/modules.json') {
-        return Promise.resolve(Response.json([
-          { id: depId, reference: { type: 'package', specifier: 'hosted-lib', version: '1.0.0' } },
-        ]));
+      if (url === 'https://cdn.example.com/shared/index.json') {
+        return Promise.resolve(Response.json({ version: 1, palettes: {} }));
+      }
+      if (url === 'https://cdn.example.com/shared/deps/index.json') {
+        return Promise.resolve(Response.json({
+          version: 1,
+          entries: {
+            [depId]: { id: depId, reference: { type: 'package', specifier: 'hosted-lib', version: '1.0.0' } },
+          },
+        }));
       }
       return Promise.resolve(new Response('not found', { status: 404 }));
     };
@@ -794,8 +859,10 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
     });
 
     expect(built.showcase).toBe(true);
-    const localModules = JSON.parse(fs.readFileSync(path.join(outDir, 'public', 'modules.json'), 'utf8')) as { id: string }[];
-    expect(localModules.some((m) => m.id === depId)).toBe(false);
+    const localManifest = JSON.parse(
+      fs.readFileSync(path.join(outDir, 'public', 'host-consumer@1.0.0', 'manifest.json'), 'utf8'),
+    ) as { entities: { id: string }[] };
+    expect(localManifest.entities.some((m) => m.id === depId)).toBe(false);
     expect(fs.existsSync(path.join(outDir, 'public', 'deps', 'hosted-lib@1.0.0'))).toBe(false);
 
     // Non-SPA build with external tileHosts still emits spa-config.json and passes tileHostBases to showcase

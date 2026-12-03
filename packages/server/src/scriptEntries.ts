@@ -19,7 +19,7 @@ export interface IScriptEntries {
 }
 
 // A catalog entity: a descriptor co-located with its artifact; the aggregate is the provider's
-// modules.json; the page's closure slice travels in the envelope (envelope.catalog).
+// Three-tier catalog (`index.json` + `<pkg>@<ver>/manifest.json`); the page's closure slice travels in the envelope (envelope.catalog).
 export interface ITileDescriptor {
   readonly id: string;
   readonly reference?: { readonly type?: string };

@@ -65,7 +65,7 @@ export async function authorityFixture(ttl = 10_000, program = false) {
   let onFetch: (() => Promise<void>) | undefined;
   const providers: IStoreConnector[] = [{ name: 'code', source: 'code', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.invalid/' } }];
   const permissions = new ProjectPermissionCatalogues(async () => {
-    fetches++; await onFetch?.(); return Response.json([]);
+    fetches++; await onFetch?.(); return Response.json({ version: 1, palettes: {} });
   });
   const source = new MaterializedProjectAuthorization(catalogue, registry, sourceKey, () => providers, permissions);
   const current = new CurrentProjectAccess(sessions, sessions, source, Date.now, ttl);

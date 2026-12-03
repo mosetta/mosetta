@@ -9,8 +9,13 @@ import { CONFIG_PATH, metaPath } from './paths';
 import type { IContentTransport } from './transport';
 import type { TContentSchemas } from './schemas';
 
-export interface IContentPublicationCatalog { descriptors(): Promise<readonly IModuleDescriptor[]> }
-export type TPublicationSettingsIssues = (page: IPageDoc, descriptors: readonly IModuleDescriptor[]) => readonly string[];
+export interface IContentPublicationCatalog {
+  descriptors(refs?: readonly string[]): Promise<readonly IModuleDescriptor[]>;
+}
+export type TPublicationSettingsIssues = (
+  page: IPageDoc,
+  descriptors: readonly IModuleDescriptor[],
+) => readonly string[] | Promise<readonly string[]>;
 export interface IContentPublishInput { readonly name: string; readonly draftId: string; readonly kind?: TContentKind; readonly title?: string }
 
 export class PublishValidationError extends ContentBaseError {
@@ -110,10 +115,10 @@ export class ContentPublisher {
     if (address) {
       issues.push(...endpointIssues(edited));
     } else {
-      const descriptors = await this.catalog.descriptors();
+      const descriptors = await this.catalog.descriptors(refs);
       const known = new Set(descriptors.map((d) => d.id));
       issues.push(...referenceIssues(refs, known, kind, name));
-      issues.push(...this.settingsIssues(edited, descriptors));
+      issues.push(...await this.settingsIssues(edited, descriptors));
     }
     const fromDrafts = (doc as IPageDoc).previewOverride;
     if (fromDrafts) issues.push(`this page shows blocks from drafts (${fromDrafts}) — release them, then take the released version in each block's version menu`);

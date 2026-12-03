@@ -10,7 +10,7 @@
           "transport": "s3",
           "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
           "bucket": "mosetta-code",
-          "prefix": "platform/",
+          "prefix": "projects/platform/",
           "credentials": {
             "accessKeyId": "<CODE_PUBLISH_ACCESS_KEY_ID>",
             "secretAccessKey": "<CODE_PUBLISH_SECRET_ACCESS_KEY>"
@@ -25,7 +25,7 @@
           "transport": "s3",
           "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
           "bucket": "mosetta-code-private",
-          "prefix": "platform/",
+          "prefix": "projects/platform/",
           "credentials": {
             "accessKeyId": "<CODE_PUBLISH_ACCESS_KEY_ID>",
             "secretAccessKey": "<CODE_PUBLISH_SECRET_ACCESS_KEY>"
@@ -44,7 +44,7 @@
           "transport": "s3",
           "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
           "bucket": "mosetta-code",
-          "prefix": "palettes/{palette}/",
+          "prefix": "projects/{subdomain}/",
           "credentials": {
             "accessKeyId": "<CODE_PUBLISH_ACCESS_KEY_ID>",
             "secretAccessKey": "<CODE_PUBLISH_SECRET_ACCESS_KEY>"
@@ -59,7 +59,7 @@
           "transport": "s3",
           "endpoint": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/",
           "bucket": "mosetta-code-private",
-          "prefix": "palettes/{palette}/",
+          "prefix": "projects/{subdomain}/",
           "credentials": {
             "accessKeyId": "<CODE_PUBLISH_ACCESS_KEY_ID>",
             "secretAccessKey": "<CODE_PUBLISH_SECRET_ACCESS_KEY>"

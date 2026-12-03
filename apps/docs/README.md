@@ -24,7 +24,7 @@ framework's code.
 ## Building and publishing
 
 ```bash
-node ../../packages/cli/bin/mosetta.mjs build --root . --released https://code.mosetta.org/platform/modules.json
+node ../../packages/cli/bin/mosetta.mjs build --root . --released https://code.mosetta.org/projects/platform/index.json
 node ../../packages/cli/bin/mosetta.mjs push --root .
 ```
 

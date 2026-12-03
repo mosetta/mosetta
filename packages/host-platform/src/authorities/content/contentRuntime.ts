@@ -3,10 +3,10 @@ import { ContentTransportError, requireContentReuseInput } from '@mosetta/conten
 import type { TContentSchemas, IContentMutationPort, IContentPublishedPrefab, IContentReuseInput, IContentReuseResult, IModuleDescriptor, IPrefabDoc } from '@mosetta/content';
 import { SqlContentManifest, SqlProjectResourceCatalogues, SqlResourceReadGuard } from '@mosetta/tenancy';
 import type { IResourceAuthorityCheck, IResourceOwnership, IResourceSourcePolicy, ISqlDatabase } from '@mosetta/tenancy';
-import { StoreCapabilityCore, StoreConnectors, tileHostsOf } from '@mosetta/stores';
+import { StoreCapabilityCore } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
-import { mergeTileHosts } from '@mosetta/core';
 import type { IRootSourceAdmission, IRootSourcePolicyPort } from '../../bridges/sourcePolicyPort';
+import { enrichDescriptorsWithSettings, loadMergedPublicDescriptors } from '../../palettes/storeCatalogReader';
 import { FixedCredentialStoreReadAuthority } from '../resourceStore';
 import type { IResourceStorePrimary } from '../resourceStore';
 import { rootResourceRuntime } from '../resourceRuntime';
@@ -20,7 +20,7 @@ const REQUEST_CATALOGUE_REUSE_MS = 2_000;
 
 /**
  * Request-local permission snapshot reuse for multi-step content mutations.
- * Fetches modules.json fresh once per request (bounded by snapshot expiry) instead of repeating
+ * Fetches catalog index fresh once per request (bounded by snapshot expiry) instead of repeating
  * HTTP subrequests on every step, while live source generation, roles, scopes, and sessions still check.
  */
 export function requestScopedPermissions(permissions: Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'>): Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'> {
@@ -59,29 +59,34 @@ export interface IRootContentRuntime extends IRootResourceRuntimeConfig {
   readonly assertPublishedMedia?: TAssertPublishedMedia;
 }
 
-function createCatalogueLoader(providers: readonly IStoreConnector[], send: typeof fetch): () => Promise<readonly IModuleDescriptor[]> {
-  let cachedDescriptors: Promise<readonly IModuleDescriptor[]> | null = null;
-  return () => {
-    cachedDescriptors ??= (async () => {
-      const stores = new StoreConnectors(providers, send);
-      const hosts = await Promise.all(tileHostsOf(providers).map(async (key) => {
-        const handle = stores.pickIn(key, 'public-code', 'get');
-        if (!handle) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const response = await handle.get('modules.json');
-        if (!response.ok) {
-          await response.body?.cancel();
-          throw new IdentityError('IDENTITY_UNAVAILABLE');
-        }
-        const descriptors = await response.json() as unknown;
-        if (!Array.isArray(descriptors)) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        return { key, public: descriptors as IModuleDescriptor[], private: [] };
-      }));
-      return [...mergeTileHosts(hosts).public.entities];
+function createCatalogueLoader(
+  providers: readonly IStoreConnector[],
+  send: typeof fetch,
+): (refs?: readonly string[]) => Promise<readonly IModuleDescriptor[]> {
+  const settingsCache = new Map<string, unknown>();
+  const cachedByKey = new Map<string, Promise<readonly IModuleDescriptor[]>>();
+  return (refs?: readonly string[]) => {
+    const cacheKey = refs ? [...new Set(refs)].sort().join('\0') : '*';
+    const existing = cachedByKey.get(cacheKey);
+    if (existing) return existing;
+    const promise = (async () => {
+      const descriptors = await loadMergedPublicDescriptors<IModuleDescriptor>(providers, {
+        refs,
+        fetchImpl: send,
+        allowMissingSecondary: true,
+      });
+      if (!descriptors) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      return enrichDescriptorsWithSettings(providers, descriptors, {
+        refs,
+        fetchImpl: send,
+        cache: settingsCache,
+      });
     })().catch((error) => {
-      cachedDescriptors = null;
+      cachedByKey.delete(cacheKey);
       throw error;
     });
-    return cachedDescriptors;
+    cachedByKey.set(cacheKey, promise);
+    return promise;
   };
 }
 

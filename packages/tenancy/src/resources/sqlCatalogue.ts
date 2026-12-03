@@ -32,16 +32,23 @@ export class SqlProjectResourceCatalogues {
 
   async source(projectId: string): Promise<IResourceCatalogueSource> {
     const row = await this.db.prepare('SELECT p.*, c.source_key, c.source_generation, c.revision, '
-      + '(SELECT json_group_array(json_object(\'brand\', brand, \'served\', served_by)) FROM '
-      + '(SELECT brand, served_by FROM palette_attachments WHERE project_id = p.id ORDER BY attached_at, brand)) AS attachments '
+      + '(SELECT json_group_array(json_object(\'brand\', brand, \'served\', served_by, \'owner\', owner_subdomain)) FROM '
+      + '(SELECT a.brand, a.served_by, owner.subdomain AS owner_subdomain FROM palette_attachments a '
+      + 'LEFT JOIN tile_palettes tp ON tp.brand = a.brand LEFT JOIN projects owner ON owner.id = tp.project_id '
+      + 'WHERE a.project_id = p.id ORDER BY a.attached_at, a.brand)) AS attachments '
       + 'FROM projects p JOIN project_resource_catalogues c ON c.project_id = p.id WHERE p.id = ?').bind(projectId).first<ISourceRow>();
     if (!row) throw new IdentityError('IDENTITY_UNAVAILABLE');
     const disabled = row.disabled_distributions === null ? [] : JSON.parse(row.disabled_distributions) as unknown;
-    const attached = JSON.parse(row.attachments) as { brand: string; served: string | null }[];
+    const attached = JSON.parse(row.attachments) as { brand: string; served: string | null; owner?: string | null }[];
     if (!Array.isArray(disabled) || !disabled.every((one: unknown) => typeof one === 'string') || !Array.isArray(attached)) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    const paletteOwners: Record<string, string> = {};
+    for (const one of attached) {
+      if (one.owner) paletteOwners[one.brand] = one.owner;
+    }
     return { project: { id: row.id, subdomain: row.subdomain, namespace: row.namespace ?? row.subdomain, status: row.status, ready: row.ready === 1, mode: row.mode,
       storage: { bucket: row.storage_bucket, prefix: row.storage_prefix }, createdAt: row.created_at, publicOrigin: row.public_origin,
-      disabledDistributions: disabled, palettes: attached.map((one) => one.brand), servedPalettes: attached.filter((one) => one.served !== null).map((one) => one.brand) },
+      disabledDistributions: disabled, palettes: attached.map((one) => one.brand), servedPalettes: attached.filter((one) => one.served !== null).map((one) => one.brand),
+      ...(Object.keys(paletteOwners).length > 0 ? { paletteOwners } : {}) },
     sourceKey: row.source_key, sourceGeneration: row.source_generation, revision: row.revision };
   }
 

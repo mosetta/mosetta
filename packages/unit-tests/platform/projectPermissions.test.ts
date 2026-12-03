@@ -5,6 +5,7 @@ import { mayThere } from '../../host-platform/src/platform';
 import { PermissionCatalogue } from '../../content/src/permissionCatalogue';
 import { MemoryRegistry } from '../../tenancy/src/tenancy';
 import type { IStoreConnector } from '../../stores/src/stores';
+import { threeTierResponseFor } from '../catalogFixture';
 
 const approval = { name: 'reviews.approve', title: 'Approve', about: 'Approve reviewed content', target: 'resource' as const };
 const descriptor = (brand: string, permissions: unknown[] = []) => ({
@@ -18,14 +19,14 @@ const provider = (name: string): IStoreConnector => ({
 function fixture(ttlMs = 10_000) {
   let now = 0;
   const calls: string[] = [];
-  const responses = new Map<string, () => Response>([
-    ['platform.test', () => Response.json([descriptor('platform')])],
-    ['reviews.test', () => Response.json([descriptor('reviews', [approval])])],
+  const responses = new Map<string, (pathname: string) => Response>([
+    ['platform.test', (pathname) => threeTierResponseFor(pathname, [descriptor('platform')])],
+    ['reviews.test', (pathname) => threeTierResponseFor(pathname, [descriptor('reviews', [approval])])],
   ]);
   const reader = new ProjectPermissionCatalogues((input) => {
-    const host = new URL(input instanceof Request ? input.url : input.toString()).host;
-    calls.push(host);
-    return Promise.resolve(responses.get(host)?.() ?? new Response(null, { status: 404 }));
+    const url = new URL(input instanceof Request ? input.url : input.toString());
+    if (url.pathname === '/index.json') calls.push(url.host);
+    return Promise.resolve(responses.get(url.host)?.(url.pathname) ?? new Response(null, { status: 404 }));
   }, () => now, ttlMs);
   return { reader, calls, responses, clock: (at: number) => {
     now = at;
@@ -35,7 +36,7 @@ function fixture(ttlMs = 10_000) {
 describe('the current permission catalogue of connected palettes', () => {
   it('merges the same ordered sources as the runner and rejects namespace replacement', async () => {
     const { reader, responses, providers } = fixture();
-    responses.set('reviews.test', () => Response.json([descriptor('reviews', [approval]), descriptor('platform', [{ ...approval, name: 'platform.impersonate' }])]));
+    responses.set('reviews.test', (p) => threeTierResponseFor(p, [descriptor('reviews', [approval]), descriptor('platform', [{ ...approval, name: 'platform.impersonate' }])]));
     const entries = await reader.read(providers);
     expect(entries).toContainEqual(approval);
     expect(entries.some(({ name }) => name === 'platform.impersonate')).toBe(false);
@@ -44,10 +45,10 @@ describe('the current permission catalogue of connected palettes', () => {
 
   it('also honors namespace ownership established by a private-only module', async () => {
     const { reader, responses, providers } = fixture();
-    responses.set('platform-private.test', () => Response.json([{
+    responses.set('platform-private.test', (p) => threeTierResponseFor(p, [{
       id: 'internal@1.0.0/admin/server', reference: { namespace: 'internal', type: 'server', version: '1.0.0' },
     }]));
-    responses.set('reviews.test', () => Response.json([descriptor('reviews', [approval]), descriptor('internal', [{ ...approval, name: 'internal.operate' }])]));
+    responses.set('reviews.test', (p) => threeTierResponseFor(p, [descriptor('reviews', [approval]), descriptor('internal', [{ ...approval, name: 'internal.operate' }])]));
     const privateSide = { ...provider('platform-private'), source: 'platform', store: 'private-code' as const };
     const entries = await reader.read([providers[0], privateSide, providers[1]]);
     expect(entries.some(({ name }) => name === 'internal.operate')).toBe(false);
@@ -64,7 +65,7 @@ describe('the current permission catalogue of connected palettes', () => {
     responses.set('reviews.test', () => new Response(null, { status: 503 }));
     clock(10_000);
     await expect(reader.read(providers)).rejects.toBeInstanceOf(ProjectPermissionsUnavailable);
-    responses.set('reviews.test', () => Response.json([descriptor('reviews')]));
+    responses.set('reviews.test', (p) => threeTierResponseFor(p, [descriptor('reviews')]));
     expect((await reader.read(providers)).some(({ name }) => name === approval.name)).toBe(false);
   });
 
@@ -85,7 +86,7 @@ describe('the current permission catalogue of connected palettes', () => {
 
   it('rejects malformed catalogues with a non-cacheable 503 response', async () => {
     const { reader, responses, providers } = fixture();
-    responses.set('reviews.test', () => Response.json([descriptor('reviews', [{ ...approval, target: 'any' }])]));
+    responses.set('reviews.test', (p) => threeTierResponseFor(p, [descriptor('reviews', [{ ...approval, target: 'any' }])]));
     const error = await reader.read(providers).catch((reason: unknown) => reason);
     expect(error).toBeInstanceOf(ProjectPermissionsUnavailable);
     const response = (error as ProjectPermissionsUnavailable).response();

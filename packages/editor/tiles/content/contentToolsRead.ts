@@ -205,8 +205,8 @@ class ToolListBlocks extends ContentAction<{}, TToolArgs> {
       (c) => c.reference.version,
     ).sort((a, b) => a.id.localeCompare(b.id));
     const about = (c: ICatalogEntry): string | undefined => {
-      const said = (c as { settings?: { description?: unknown } }).settings?.description;
-      return typeof said === 'string' ? said : undefined;
+      const said = c.summary ?? (c as { settings?: { description?: unknown } }).settings?.description;
+      return typeof said === 'string' && said ? said : undefined;
     };
     return {
       blocks: blocks.filter((c) => !(c as { isRoot?: boolean }).isRoot).map((c) => ({
@@ -240,12 +240,12 @@ class ToolDescribeBlock extends ContentAction<{ reference: string }, TToolArgs> 
   }
 
   protected async run({ reference: asked }: { reference: string }): Promise<TToolArgs> {
-    const entries = await this.catalog.entries();
+    const entries = await this.catalog.entries(undefined, [asked]);
     const reference = ContentToolsSupport.resolveBlockReference(asked, entries);
     if (!reference || !entries.some((e) => e.id === reference)) {
       throw new ContentError('NOT_FOUND', `no block ${asked} here — list_blocks names them`);
     }
-    const described = blockSchemas(entries)(reference);
+    const described = blockSchemas(await this.catalog.componentSettings([reference]))(reference);
     if (!described) throw new ContentError('NOT_FOUND', `${asked} describes no settings — read a block of its kind on a page (read_node)`);
     return {
       reference,

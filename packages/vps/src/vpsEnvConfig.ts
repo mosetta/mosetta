@@ -257,7 +257,7 @@ function resolveS3Config(
     codeOrigin,
     cdnOrigin,
     mediaCdnOrigin: normalizeOrigin(env.CDN_PUBLIC_ORIGIN, mediaCdnFallback),
-    platformCodeBase: codeOrigin ? `${codeOrigin}/platform/` : '',
+    platformCodeBase: codeOrigin ? `${codeOrigin}/projects/platform/` : '',
   };
 }
 

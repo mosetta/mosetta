@@ -20,32 +20,47 @@ import {
   uploadPhases,
 } from '../../build/src/release.mjs';
 import { nextVersion } from '../../cli/src/version.mjs';
+import {
+  DEPS_INDEX_KEY,
+  EMPTY_STORE_INDEX,
+  STORE_INDEX_KEY,
+  readThreeTierCatalogFromMemFs,
+} from './helpers/threeTierFixture.mjs';
 
 const f = (key) => ({ file: `/dist/${key}`, key });
 
 describe('deploy upload phases', () => {
-  it('uploads artifacts first and the catalogs last, the private aggregate at the very end', () => {
+  it('uploads artifacts and release manifests first, then prefabs and indexes, with private index last', () => {
     const phases = uploadPhases(
-      [f('modules.json'), f('acme-ui@1.0.0/a/a.component.js'), f('acme-ui@1.0.0/a/a.component.json')],
-      [f('modules.json'), f('acme-ui@1.0.0/s/s.server.mjs')],
+      [
+        f(STORE_INDEX_KEY),
+        f(DEPS_INDEX_KEY),
+        f('acme-ui@1.0.0/manifest.json'),
+        f('acme-ui@1.0.0/a/a.component.js'),
+        f('acme-ui@1.0.0/a/a.component.json'),
+      ],
+      [f(STORE_INDEX_KEY), f('acme-ui@1.0.0/manifest.json'), f('acme-ui@1.0.0/s/s.server.mjs')],
     );
     expect(phases.map((p) => [p.store, p.files.map((x) => x.key)])).toEqual([
-      ['public-code', ['acme-ui@1.0.0/a/a.component.js', 'acme-ui@1.0.0/a/a.component.json']],
-      ['private-code', ['acme-ui@1.0.0/s/s.server.mjs']],
-      ['public-code', ['modules.json']],
-      ['private-code', ['modules.json']],
+      ['public-code', ['acme-ui@1.0.0/manifest.json', 'acme-ui@1.0.0/a/a.component.js', 'acme-ui@1.0.0/a/a.component.json']],
+      ['private-code', ['acme-ui@1.0.0/manifest.json', 'acme-ui@1.0.0/s/s.server.mjs']],
+      ['public-code', [DEPS_INDEX_KEY, STORE_INDEX_KEY]],
+      ['private-code', [STORE_INDEX_KEY]],
     ]);
   });
 
   it('uploads the distribution\'s prefabs with the public catalog, after every artifact they name', () => {
-    const [artifacts, , catalog] = uploadPhases([f('modules.json'), f('acme-ui@1.0.0/a/a.component.js'), f('prefabs/workbench.unit.json')], []);
+    const [artifacts, , catalog] = uploadPhases(
+      [f(STORE_INDEX_KEY), f(DEPS_INDEX_KEY), f('acme-ui@1.0.0/a/a.component.js'), f('prefabs/workbench.unit.json')],
+      [],
+    );
     expect(artifacts.files.map((x) => x.key)).toEqual(['acme-ui@1.0.0/a/a.component.js']);
-    expect(catalog.files.map((x) => x.key)).toEqual(['modules.json', 'prefabs/workbench.unit.json']);
+    expect(catalog.files.map((x) => x.key)).toEqual(['prefabs/workbench.unit.json', DEPS_INDEX_KEY, STORE_INDEX_KEY]);
   });
 
-  it('keeps the short public life for artifacts and always revalidates the public catalog', () => {
-    const [artifacts, , catalog] = uploadPhases([f('modules.json'), f('x.js')], []);
-    expect(artifacts.cacheControl).toBe('public, max-age=300');
+  it('keeps immutable public caching for artifacts and always revalidates the public catalog', () => {
+    const [artifacts, , catalog] = uploadPhases([f(STORE_INDEX_KEY), f('x.js')], []);
+    expect(artifacts.cacheControl).toBe('public, max-age=31536000, immutable');
     expect(catalog.cacheControl).toBe('no-cache');
   });
 });
@@ -167,7 +182,10 @@ describe('release', () => {
     return store;
   }
 
-  const tileDescriptorsOf = (store) => JSON.parse(new TextDecoder().decode(store.objects.get('modules.json').body));
+  const tileDescriptorsOf = (store) => {
+    const map = new Map([...store.objects].map(([k, v]) => [`s/${k}`, v.body]));
+    return readThreeTierCatalogFromMemFs(map, 's');
+  };
   const entity = (name, version, integrity, type = 'component') => ({
     id: `acme-ui@${version}/${name}/${type}`,
     reference: { namespace: 'acme-ui', name, type, version },
@@ -180,14 +198,15 @@ describe('release', () => {
     const server = entity('data', version, `sha-server-${code}`, 'server');
     const files = {
       public: {
-        'modules.json': '[]',
+        [STORE_INDEX_KEY]: JSON.stringify(EMPTY_STORE_INDEX),
+        [DEPS_INDEX_KEY]: JSON.stringify({ version: 1, entries: {} }),
         [`acme-ui@${version}/button/button.component.js`]: code,
         [`acme-ui@${version}/button/button.styles.css`]: '.button{}',
         'pages.json': '[]',
         'prefabs/acme-ui/header.json': '{}',
       },
       private: {
-        'modules.json': '[]',
+        [STORE_INDEX_KEY]: JSON.stringify(EMPTY_STORE_INDEX),
         [`acme-ui@${version}/data/data.server.mjs`]: `server of ${code}`,
       },
     };
@@ -210,20 +229,21 @@ describe('release', () => {
     expect(tileDescriptorsOf(stores.public).map((e) => e.id)).toEqual([build.ids.button]);
     expect(tileDescriptorsOf(stores.private).map((e) => e.id)).toEqual([build.ids.server]);
     const order = [...stores.public.writes.map((k) => `public:${k}`)];
-    expect(order.indexOf('public:modules.json'), 'the public catalog after every public artifact').toBe(order.length - 1);
-    expect(order.indexOf('public:prefabs/acme-ui/header.json')).toBe(order.length - 2);
-    expect(stores.public.objects.get('pages.json').meta.cacheControl).toBe('public, max-age=300');
-    expect(stores.public.objects.get('modules.json').meta.cacheControl).toBe('no-cache');
+    expect(order.indexOf(`public:${STORE_INDEX_KEY}`), 'the public root index after every public artifact').toBe(order.length - 1);
+    expect(order.indexOf(`public:${DEPS_INDEX_KEY}`), 'deps/index.json right before root index.json').toBe(order.length - 2);
+    expect(order.indexOf('public:prefabs/acme-ui/header.json')).toBe(order.length - 3);
+    expect(stores.public.objects.get('pages.json').meta.cacheControl).toBe('public, max-age=31536000, immutable');
+    expect(stores.public.objects.get(STORE_INDEX_KEY).meta.cacheControl).toBe('no-cache');
   });
 
   it('a distribution of server modules only is new in the private catalog alone — and said so', async () => {
     const stores = { public: memoryStore(), private: memoryStore() };
     const server = entity('data', '1.0.0', 'sha-server', 'server');
-    const files = { 'modules.json': '[]', 'acme-ui@1.0.0/data/data.server.mjs': 'server' };
+    const files = { [STORE_INDEX_KEY]: JSON.stringify(EMPTY_STORE_INDEX), 'acme-ui@1.0.0/data/data.server.mjs': 'server' };
     const result = await release(stores, {
       catalogs: { public: [], private: [server] },
-      files: { public: ['modules.json'], private: Object.keys(files) },
-      read: async (side, key) => (side === 'private' && key in files ? text(files[key]) : side === 'public' && key === 'modules.json' ? text('[]') : null),
+      files: { public: [STORE_INDEX_KEY], private: Object.keys(files) },
+      read: async (side, key) => (side === 'private' && key in files ? text(files[key]) : side === 'public' && key === STORE_INDEX_KEY ? text(JSON.stringify(EMPTY_STORE_INDEX)) : null),
     });
     expect(result.fresh).toEqual(['acme-ui@1.0.0']);
     expect(tileDescriptorsOf(stores.private).map((e) => e.id)).toEqual([server.id]);
@@ -232,12 +252,12 @@ describe('release', () => {
   it('the same build again writes no module file, and the catalogs over the copies it read', async () => {
     const stores = { public: memoryStore(), private: memoryStore() };
     await release(stores, distribution());
-    const before = stores.public.objects.get('modules.json').etag;
+    const before = stores.public.objects.get(STORE_INDEX_KEY).etag;
     stores.public.writes.length = 0;
     const again = await release(stores, distribution());
     expect(again.fresh).toEqual([]);
     expect(stores.public.writes.filter((k) => k.startsWith('acme-ui@')), 'no module file again').toEqual([]);
-    expect(stores.public.objects.get('modules.json').meta.ifMatch, 'written over exactly the copy read').toBe(before);
+    expect(stores.public.objects.get(STORE_INDEX_KEY).meta.ifMatch, 'written over exactly the copy read').toBe(before);
   });
 
   it('two releases at once: the one overtaken plans again, and the catalog names both', async () => {
@@ -246,7 +266,7 @@ describe('release', () => {
     // while 1.0.1 is about to write the public catalog, 1.0.2 lands
     let interfered = false;
     stores.public.beforePut = async (key) => {
-      if (key !== 'modules.json' || interfered) return;
+      if (key !== STORE_INDEX_KEY || interfered) return;
       interfered = true;
       stores.public.beforePut = null;
       await release(stores, distribution({ version: '1.0.2', code: 'the third button' }));
@@ -273,7 +293,7 @@ describe('release', () => {
     const key = 'acme-ui@1.0.0/button/button.component.js';
     await leftover.public.put(key, 'someone else\'s button');
     await expect(release(leftover, build)).rejects.toThrow(/already in the store with other bytes/);
-    expect(leftover.public.objects.has('modules.json'), 'no catalog names it').toBe(false);
+    expect(leftover.public.objects.has(STORE_INDEX_KEY), 'no catalog names it').toBe(false);
 
     const rerun = { public: memoryStore(), private: memoryStore() };
     await rerun.public.put(key, 'the button');
@@ -304,7 +324,7 @@ describe('release', () => {
     expect(stores.public.writes).toEqual([]);
 
     const blind = memoryStore();
-    blind.objects.set('modules.json', { body: text('[]'), etag: '"1"' });
+    blind.objects.set(STORE_INDEX_KEY, { body: text(JSON.stringify(EMPTY_STORE_INDEX)), etag: '"1"' });
     const get = blind.get;
     blind.get = async (key) => {
       const res = await get(key);
@@ -341,7 +361,14 @@ describe('push', () => {
 
   async function build(code = 'the button', { vouch = code } = {}) {
     const id = 'acme-ui@1.0.0/button/component';
-    const files = { public: { 'modules.json': '[]', 'acme-ui@1.0.0/button/button.component.js': code, 'acme-ui@1.0.0/button/button.styles.css': '.b{}' }, private: { 'modules.json': '[]' } };
+    const files = {
+      public: {
+        [STORE_INDEX_KEY]: JSON.stringify(EMPTY_STORE_INDEX),
+        'acme-ui@1.0.0/button/button.component.js': code,
+        'acme-ui@1.0.0/button/button.styles.css': '.b{}',
+      },
+      private: { [STORE_INDEX_KEY]: JSON.stringify(EMPTY_STORE_INDEX) },
+    };
     const button = { id, reference: { namespace: 'acme-ui', name: 'button', type: 'component', version: '1.0.0' }, integrity: await sriOf(text(vouch)) };
     return {
       id,
@@ -356,9 +383,9 @@ describe('push', () => {
   it('a tile whose code is not what its tile descriptor vouches for is refused', async () => {
     const stores = { public: memoryStore(), private: memoryStore() };
     await expect(release(stores, await build('the button', { vouch: 'another button' }))).rejects.toThrow(/not the bytes its tile descriptor vouches for/);
-    expect(stores.public.objects.has('modules.json')).toBe(false);
+    expect(stores.public.objects.has(STORE_INDEX_KEY)).toBe(false);
     await release(stores, await build());
-    expect(stores.public.objects.has('modules.json')).toBe(true);
+    expect(stores.public.objects.has(STORE_INDEX_KEY)).toBe(true);
   }, 2 * COLD_BUILD_TIMEOUT);
 
   it('manifest → plan → the files asked for → the same release as written directly', async () => {

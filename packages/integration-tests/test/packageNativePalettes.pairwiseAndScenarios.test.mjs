@@ -47,6 +47,7 @@ import {
   writeFiles,
   writePnpmLockfile,
 } from './helpers/packageNativePalettesHarness.mjs';
+import { readThreeTierCatalogFromMemFs } from './helpers/threeTierFixture.mjs';
 
 const require = createRequire(import.meta.url);
 const LEGACY_MANIFEST_RE = new RegExp(LEGACY_MANIFEST_NAME.replace('.', '\\.'));
@@ -679,8 +680,8 @@ describe('Tier 3: Pairwise combinatorial matrix across package-native palette co
     });
 
     const { state } = await buildInMemory(appDir, { mode: 'production' });
-    const pubCatalog = JSON.parse(state.fs.get('public/modules.json'));
-    const privCatalog = JSON.parse(state.fs.get('private/modules.json'));
+    const pubCatalog = readThreeTierCatalogFromMemFs(state.fs, 'public');
+    const privCatalog = readThreeTierCatalogFromMemFs(state.fs, 'private');
 
     expect(state.fs.get('public/storefront@1.2.0/hero/hero.component.js')).toBeTruthy();
     expect(state.fs.get('public/ui-basics@0.4.0/pill/pill.component.js')).toBeTruthy();
@@ -752,7 +753,7 @@ describe('Tier 3: Pairwise combinatorial matrix across package-native palette co
     });
 
     const prod = await buildInMemory(portalDir, { mode: 'production' });
-    const prodCatalog = JSON.parse(prod.state.fs.get('public/modules.json'));
+    const prodCatalog = readThreeTierCatalogFromMemFs(prod.state.fs, 'public');
     expect(prodCatalog.some((d) => d.id.startsWith('@acme/dev-inspector@'))).toBe(false);
     expect(prodCatalog.some((d) => d.id === '@acme/portal@0.5.0/card/component')).toBe(true);
 
@@ -838,7 +839,7 @@ describe('Tier 3: Pairwise combinatorial matrix across package-native palette co
     });
 
     const { state } = await buildInMemory(readerDir, { mode: 'production' });
-    const pubCatalog = JSON.parse(state.fs.get('public/modules.json'));
+    const pubCatalog = readThreeTierCatalogFromMemFs(state.fs, 'public');
     expect(pubCatalog.some((d) => d.id.startsWith('@acme/shared-kit@0.3.0/hidden'))).toBe(false);
     expect(pubCatalog.some((d) => d.id === 'docs-reader@1.0.0/article/component')).toBe(true);
     expect(pubCatalog.some((d) => d.id === 'deps/@acme/shared-kit@0.3.0')).toBe(true);
@@ -962,7 +963,7 @@ describe('Tier 3: Pairwise combinatorial matrix across package-native palette co
     });
 
     const { state } = await buildInMemory(wildDir, { mode: 'production' });
-    const pubCatalog = JSON.parse(state.fs.get('public/modules.json'));
+    const pubCatalog = readThreeTierCatalogFromMemFs(state.fs, 'public');
     const cardJs = state.fs.get('public/@acme/wild-ui@0.8.0/card/card.component.js');
     expect(cardJs).toContain('ExplicitWildCard');
     expect(cardJs).not.toContain('ShadowedWildCard');
@@ -1365,7 +1366,7 @@ describe('Tier 3: Pairwise combinatorial matrix across package-native palette co
     });
 
     const { state } = await buildInMemory(rootDir, { mode: 'production' });
-    const pubCatalog = JSON.parse(state.fs.get('public/modules.json'));
+    const pubCatalog = readThreeTierCatalogFromMemFs(state.fs, 'public');
     const distDesc = pubCatalog.find((d) => d.id === '@acme/pay-flow@1.4.0/__palette__/distribution');
     expect(distDesc).toBeTruthy();
 
@@ -1645,7 +1646,7 @@ describe('Tier 3: Pairwise combinatorial matrix across package-native palette co
     });
 
     const { state } = await buildInMemory(rootDir, { mode: 'production' });
-    const pubCatalog = JSON.parse(state.fs.get('public/modules.json'));
+    const pubCatalog = readThreeTierCatalogFromMemFs(state.fs, 'public');
     const ids = new Set(pubCatalog.map((d) => d.id));
     expect(ids.has('@acme/hybrid-kit@1.2.0/forms/input/component')).toBe(true);
     expect(ids.has('@acme/hybrid-kit@1.2.0/forms/select/component')).toBe(true);
@@ -1829,7 +1830,9 @@ describe('Tier 3: Pairwise combinatorial matrix across package-native palette co
     const first = await buildInMemory(appDir, { mode: 'production', cache, released });
     const second = await buildInMemory(appDir, { mode: 'production', cache, released });
 
-    expect(first.state.fs.get('public/modules.json')).toBe(second.state.fs.get('public/modules.json'));
+    expect(first.state.fs.get('public/index.json')).toBe(second.state.fs.get('public/index.json'));
+    expect(first.state.fs.get('public/@acme/forge-kit@1.0.0/manifest.json'))
+      .toBe(second.state.fs.get('public/@acme/forge-kit@1.0.0/manifest.json'));
     expect(second.state.fs.get('public/@acme/forge-kit@1.0.0/card/card.component.js')).toBeTruthy();
     expect(second.state.fs.get('public/@acme/frozen-lib@1.0.0/badge/badge.component.js')).toBeUndefined();
   }, COLD_BUILD_TIMEOUT);
@@ -2209,13 +2212,15 @@ describe('Tier 4: Real-world application scenarios across full package-native li
     expect((await fetch(`${origin}/deps/plain-helper@2.1.0/plain-helper@2.1.0.js`)).status).toBe(200);
     expect((await fetch(`${origin}/deps/plain-helper@2.1.0/fmt.js`)).status).toBe(200);
 
-    const catalogRes = await fetch(`${origin}/modules.json`);
+    const catalogRes = await fetch(`${origin}/index.json`);
     expect(catalogRes.status).toBe(200);
     const catalogText = await catalogRes.text();
-    const catalog = JSON.parse(catalogText);
-    expect(catalog.some((d) => d.id === '@acme/dev-kit@0.2.0/inspector/component')).toBe(true);
-    expect(catalog.some((d) => d.id.startsWith('@acme/excluded-kit@1.0.0/secret'))).toBe(false);
+    const index = JSON.parse(catalogText);
+    expect(index.palettes['@acme/dev-kit']?.versions).toContain('0.2.0');
+    expect(index.palettes['@acme/excluded-kit']).toBeUndefined();
     expect(LEGACY_NS_RE.test(catalogText)).toBe(false);
+    const devKitManifest = await (await fetch(`${origin}/@acme/dev-kit@0.2.0/manifest.json`)).json();
+    expect(devKitManifest.entities.some((d) => d.id === '@acme/dev-kit@0.2.0/inspector/component')).toBe(true);
   }, COLD_BUILD_TIMEOUT);
 
   it('S4-04 Scaffold-to-build lifecycle (F3, F4, F8, F9, F12)', async () => {
@@ -2606,7 +2611,7 @@ describe('Tier 4: Real-world application scenarios across full package-native li
     const { alignPage } = await importServerVersionAlignment();
     const { UnitExpander, prefabReference } = await importContentUnits();
 
-    const draftCatalog = JSON.parse(bDraft.state.fs.get('public/modules.json'));
+    const draftCatalog = readThreeTierCatalogFromMemFs(bDraft.state.fs, 'public');
     const parsedOverride = parsePreviewOverride('@acme/ui:pr-42-v1');
     const overlay = overlayOf(parsedOverride, '@acme/ui', 'pr-42-v1', {
       public: draftCatalog,

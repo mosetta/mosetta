@@ -25,6 +25,7 @@ import {
   writeFiles,
   writePnpmLockfile,
 } from './helpers/packageNativePalettesHarness.mjs';
+import { readThreeTierCatalogFromMemFs } from './helpers/threeTierFixture.mjs';
 
 const tracker = createTempTracker();
 
@@ -99,8 +100,8 @@ describe('Feature 3: package.json#exports & package.json#mosetta discovery', () 
       });
 
       const { state } = await buildInMemory(rootDir);
-      const pubCatalog = JSON.parse(state.fs.get('public/modules.json'));
-      const privCatalog = JSON.parse(state.fs.get('private/modules.json'));
+      const pubCatalog = readThreeTierCatalogFromMemFs(state.fs, 'public');
+      const privCatalog = readThreeTierCatalogFromMemFs(state.fs, 'private');
       const pubIds = new Set(pubCatalog.map((d) => d.id));
       const privIds = new Set(privCatalog.map((d) => d.id));
 
@@ -146,8 +147,8 @@ describe('Feature 3: package.json#exports & package.json#mosetta discovery', () 
       });
 
       const { state } = await buildInMemory(rootDir);
-      const pubCatalog = JSON.parse(state.fs.get('public/modules.json'));
-      const privCatalog = JSON.parse(state.fs.get('private/modules.json'));
+      const pubCatalog = readThreeTierCatalogFromMemFs(state.fs, 'public');
+      const privCatalog = readThreeTierCatalogFromMemFs(state.fs, 'private');
       const componentEntries = pubCatalog.filter((d) => d.id === '@acme/form-two@0.4.0/post-list/component');
 
       expect(componentEntries).toHaveLength(1);
@@ -178,7 +179,7 @@ describe('Feature 3: package.json#exports & package.json#mosetta discovery', () 
       });
 
       const { state } = await buildInMemory(rootDir);
-      const pubCatalog = JSON.parse(state.fs.get('public/modules.json'));
+      const pubCatalog = readThreeTierCatalogFromMemFs(state.fs, 'public');
       const heroEntries = pubCatalog.filter((d) => d.id === '@acme/wildcard-kit@0.2.0/hero/component');
 
       expect(heroEntries).toHaveLength(1);
@@ -217,7 +218,7 @@ describe('Feature 3: package.json#exports & package.json#mosetta discovery', () 
       });
 
       const { state } = await buildInMemory(rootDir);
-      const pubCatalog = JSON.parse(state.fs.get('public/modules.json'));
+      const pubCatalog = readThreeTierCatalogFromMemFs(state.fs, 'public');
       const tileIds = pubCatalog
         .filter((d) => d.id.startsWith('@acme/mixed-exports@1.0.0/') && d.id.endsWith('/component'))
         .map((d) => d.id);
@@ -413,7 +414,7 @@ describe('Feature 3: package.json#exports & package.json#mosetta discovery', () 
       });
 
       const { state } = await buildInMemory(appDir, { mode: 'production' });
-      const pubCatalog = JSON.parse(state.fs.get('public/modules.json'));
+      const pubCatalog = readThreeTierCatalogFromMemFs(state.fs, 'public');
       const ids = new Set(pubCatalog.map((d) => d.id));
 
       expect(ids.has('@acme/store@0.5.0/home/component')).toBe(true);
@@ -469,11 +470,11 @@ describe('Feature 3: package.json#exports & package.json#mosetta discovery', () 
       });
 
       const devResult = await buildInMemory(appDir, { mode: 'development' });
-      const devIds = new Set(JSON.parse(devResult.state.fs.get('public/modules.json')).map((d) => d.id));
+      const devIds = new Set(readThreeTierCatalogFromMemFs(devResult.state.fs, 'public').map((d) => d.id));
       expect(devIds.has('@acme/dev-kit@0.3.0/inspector/component')).toBe(true);
 
       const prodWithoutImport = await buildInMemory(appDir, { mode: 'production' });
-      const prodIds = new Set(JSON.parse(prodWithoutImport.state.fs.get('public/modules.json')).map((d) => d.id));
+      const prodIds = new Set(readThreeTierCatalogFromMemFs(prodWithoutImport.state.fs, 'public').map((d) => d.id));
       expect(prodIds.has('@acme/dev-kit@0.3.0/inspector/component')).toBe(false);
 
       // Now import @acme/dev-kit from product code: prod build MUST reject with DEV_DEPENDENCY.
@@ -595,7 +596,7 @@ describe('Feature 3: package.json#exports & package.json#mosetta discovery', () 
       });
 
       const { state } = await buildInMemory(rootDir);
-      const pubCatalog = JSON.parse(state.fs.get('public/modules.json'));
+      const pubCatalog = readThreeTierCatalogFromMemFs(state.fs, 'public');
       expect(pubCatalog.some((d) => d.id === '@acme/nested-kit@1.4.2/forms/button/component')).toBe(true);
 
       const brokenDir = tracker.makeTempDir('pnp-f3-missing-target-');
@@ -676,7 +677,7 @@ describe('Feature 4 (Emission): Build artifact emission under <pkg>@<ver>/<tile>
       expect(state.fs.get('public/bootstrap.js')).toBeUndefined();
     }, COLD_BUILD_TIMEOUT);
 
-    it('emits server facet monolith at private/<pkg>@<ver>/<tile>/<tileBase>.server.mjs and descriptor in private/modules.json only', async () => {
+    it('emits server facet monolith at private/<pkg>@<ver>/<tile>/<tileBase>.server.mjs and descriptor in private three-tier catalog only', async () => {
       const rootDir = tracker.makeTempDir('pnp-f4-server-');
       createPalettePackage(rootDir, {
         name: '@acme/server-app',
@@ -695,13 +696,13 @@ describe('Feature 4 (Emission): Build artifact emission under <pkg>@<ver>/<tile>
       expect(state.fs.get('private/@acme/server-app@0.3.0/api/api.server.mjs')).toBeTruthy();
       expect(serverKeys.some((k) => k.startsWith('public/') && /(?:^|\/)(?:[^/]+\.)?server\.(?:mjs(?:\.map)?|js(?:\.map)?|json)$/.test(k))).toBe(false);
 
-      const privCatalog = JSON.parse(state.fs.get('private/modules.json'));
-      const pubCatalog = JSON.parse(state.fs.get('public/modules.json'));
+      const privCatalog = readThreeTierCatalogFromMemFs(state.fs, 'private');
+      const pubCatalog = readThreeTierCatalogFromMemFs(state.fs, 'public');
       expect(privCatalog.some((d) => d.id === '@acme/server-app@0.3.0/api/server')).toBe(true);
       expect(pubCatalog.some((d) => d.id === '@acme/server-app@0.3.0/api/server')).toBe(false);
     }, COLD_BUILD_TIMEOUT);
 
-    it('emits npm root and subpath dependencies under public/deps/<spec>@<ver>/... with descriptors in public/modules.json', async () => {
+    it('emits npm root and subpath dependencies under public/deps/<spec>@<ver>/... with descriptors in public three-tier catalog', async () => {
       const rootDir = tracker.makeTempDir('pnp-f4-deps-');
       const helperDir = path.join(rootDir, 'vendor', 'helper-pkg');
       const stubs = createMinimalFrameworkStubs(rootDir);
@@ -747,7 +748,7 @@ describe('Feature 4 (Emission): Build artifact emission under <pkg>@<ver>/<tile>
       expect(state.fs.get('public/deps/helper-pkg@3.1.0/format.js')).toBeTruthy();
       expect(state.fs.get('public/deps/react@19.2.0/jsx-runtime.js')).toBeTruthy();
 
-      const pubCatalog = JSON.parse(state.fs.get('public/modules.json'));
+      const pubCatalog = readThreeTierCatalogFromMemFs(state.fs, 'public');
       expect(pubCatalog.some((d) => d.id === 'deps/helper-pkg@3.1.0')).toBe(true);
       expect(pubCatalog.some((d) => d.id === 'deps/helper-pkg@3.1.0/format')).toBe(true);
       expect(pubCatalog.some((d) => d.id === 'deps/react@19.2.0/jsx-runtime')).toBe(true);
@@ -809,7 +810,7 @@ describe('Feature 4 (Emission): Build artifact emission under <pkg>@<ver>/<tile>
       });
 
       const { state } = await buildInMemory(appDir, { mode: 'production' });
-      const pubCatalog = JSON.parse(state.fs.get('public/modules.json'));
+      const pubCatalog = readThreeTierCatalogFromMemFs(state.fs, 'public');
       const kitDist = pubCatalog.find(
         (d) => d.id === '@acme/ui-kit@0.9.0/__palette__/distribution' || d.id === '@acme/ui-kit@0.9.0',
       );
@@ -860,7 +861,7 @@ describe('Feature 4 (Emission): Build artifact emission under <pkg>@<ver>/<tile>
       expect(state.fs.get('private/@acme/widgets@1.2.3/forms/button/button.server.mjs')).toBeTruthy();
     }, COLD_BUILD_TIMEOUT);
 
-    it('partitions foreign npm CSS imports into shared deps/ CSS entities in public/modules.json', async () => {
+    it('partitions foreign npm CSS imports into shared deps/ CSS entities in public three-tier catalog', async () => {
       const rootDir = tracker.makeTempDir('pnp-f4-sharedcss-');
       const cssLibDir = path.join(rootDir, 'vendor', 'design-tokens');
       const stubs = createMinimalFrameworkStubs(rootDir);
@@ -898,7 +899,7 @@ describe('Feature 4 (Emission): Build artifact emission under <pkg>@<ver>/<tile>
       });
 
       const { state } = await buildInMemory(rootDir, { mode: 'production' });
-      const pubCatalog = JSON.parse(state.fs.get('public/modules.json'));
+      const pubCatalog = readThreeTierCatalogFromMemFs(state.fs, 'public');
       const cssEntities = pubCatalog.filter((d) => d.reference?.type === 'css' && d.id.startsWith('deps/@acme/design-tokens@2.0.0'));
 
       expect(cssEntities).toHaveLength(1);
@@ -985,11 +986,15 @@ describe('Feature 4 (Emission): Build artifact emission under <pkg>@<ver>/<tile>
       const first = await buildInMemory(rootDir, { mode: 'development', cache });
       const second = await buildInMemory(rootDir, { mode: 'development', cache });
 
-      expect(first.state.fs.get('public/modules.json')).toBe(second.state.fs.get('public/modules.json'));
+      expect(first.state.fs.get('public/index.json')).toBe(second.state.fs.get('public/index.json'));
+      expect(first.state.fs.get('public/@acme/deterministic@1.0.1/manifest.json'))
+        .toBe(second.state.fs.get('public/@acme/deterministic@1.0.1/manifest.json'));
+      expect(first.state.fs.get('public/deps/index.json')).toBe(second.state.fs.get('public/deps/index.json'));
       const keys = [...second.state.fs.files.keys()];
       expect(keys.some((k) => k.startsWith(`public/${LEGACY_MODULES_DIR}/`))).toBe(false);
       expect(keys.some((k) => LEGACY_NS_RE.test(k))).toBe(false);
-      expect(LEGACY_NS_RE.test(second.state.fs.get('public/modules.json'))).toBe(false);
+      expect(LEGACY_NS_RE.test(second.state.fs.get('public/index.json'))).toBe(false);
+      expect(LEGACY_NS_RE.test(second.state.fs.get('public/@acme/deterministic@1.0.1/manifest.json'))).toBe(false);
     }, COLD_BUILD_TIMEOUT);
 
     it('emits public/<pkg>@<ver>/..., public/deps/..., private/<pkg>@<ver>/..., and valid HTML via opaque-box CLI mosetta build', async () => {

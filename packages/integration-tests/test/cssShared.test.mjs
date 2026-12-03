@@ -15,6 +15,7 @@ import { build } from '../../build/src/build.mjs';
 import { artifactKeyOf, tileScopeClass } from '../../build/src/moduleName.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { KIT_VERSION } from './harness/editorVersion.mjs';
+import { readThreeTierCatalogFromMemFs } from './helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
@@ -34,7 +35,7 @@ describe('shared css entities', () => {
   beforeAll(async () => {
     // 1) — a real build
     state = await build(root, { ...nodeBinding, mode: 'production', log: () => {} });
-    const entities = JSON.parse(state.fs.get('public/modules.json'));
+    const entities = readThreeTierCatalogFromMemFs(state.fs, 'public');
     catalog = Object.fromEntries(entities.map((e) => [e.id, e]));
   }, COLD_BUILD_TIMEOUT);
 

@@ -158,7 +158,7 @@ export class CodePublishController {
 
   private async plan(request: Request): Promise<Response> {
     const manifest = CodePublishController.checkedManifest(await request.json(), true);
-    if (this.target.palette) checkPaletteBuild(manifest.catalogs, this.target.palette);
+    if (this.target.palette) checkPaletteBuild(manifest.catalogs, this.target.palette, manifest.files);
     const planned = await planRelease(this.stores, describedBuild(manifest));
     return json(200, { ok: true, target: this.target.name, ...planned });
   }
@@ -166,7 +166,7 @@ export class CodePublishController {
   private async push(request: Request): Promise<Response> {
     const { manifest: raw, files } = CodePublishController.unpackTar(new Uint8Array(await request.arrayBuffer()));
     const manifest = CodePublishController.checkedManifest(raw, true);
-    if (this.target.palette) checkPaletteBuild(manifest.catalogs, this.target.palette);
+    if (this.target.palette) checkPaletteBuild(manifest.catalogs, this.target.palette, manifest.files);
     const provenance = manifest.provenance as { commit?: unknown; dirty?: unknown };
     if (this.target.requireClean && provenance.dirty !== false) {
       const reason = provenance.dirty === true ? 'not clean' : 'of no known commit';
@@ -198,7 +198,7 @@ export class CodePublishController {
     }
     const { manifest: raw, files } = CodePublishController.unpackTar(new Uint8Array(await request.arrayBuffer()));
     const manifest = CodePublishController.checkedManifest(raw, false);
-    checkPaletteBuild(manifest.catalogs, this.target.palette);
+    checkPaletteBuild(manifest.catalogs, this.target.palette, manifest.files);
     const build = await pushedBuild(manifest, files) as IDraftBuild;
     const manager = new DraftPoolManager(this.stores);
     const made = await manager.publish({
@@ -215,7 +215,7 @@ export class CodePublishController {
   }
 
   private async drafts(): Promise<Response> {
-    const drafts = this.target.palette ? await DraftPoolManager.listFrom(this.stores.private) : [];
+    const drafts = this.target.palette ? await DraftPoolManager.listFrom(this.stores.private, this.target.palette) : [];
     return json(200, { ok: true, drafts });
   }
 

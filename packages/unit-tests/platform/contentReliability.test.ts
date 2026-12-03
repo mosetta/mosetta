@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { authorityFixture } from './contentExecutorFixture';
 import { rootContentController } from '../../host-platform/src/authorities/content/contentRuntime';
+import { threeTierResponseFor } from '../catalogFixture';
 import { RootContentExecutor } from '../../host-platform/src/authorities/content/contentExecutor';
 import { CONTENT_COMMAND_PATH, createContentSchemas } from '../../content/src/content';
 import { SqlResourceReadGuard } from '../../tenancy/src/resources/sqlReadGuard';
@@ -28,7 +29,7 @@ function makeMemoryStore() {
     const request = new Request(input, init);
     const url = new URL(request.url);
     if (url.origin === 'https://code.invalid') {
-      return Response.json([{ id: reference, reference: { namespace: 'project', name: 'Page', type: 'component', version: '1.0.0' } }]);
+      return threeTierResponseFor(url.pathname, [{ id: reference, reference: { namespace: 'project', name: 'Page', type: 'component', version: '1.0.0' } }]);
     }
     const key = decodeURIComponent(url.pathname.replace(/^\/content\//, ''));
     if (url.searchParams.get('list-type') === '2') {

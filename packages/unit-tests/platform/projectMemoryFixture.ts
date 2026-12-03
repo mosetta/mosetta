@@ -45,7 +45,7 @@ export async function projectMemoryFixture(ttl = 10_000) {
   const manager = new IdentitySessionManager(policy, keys, sessions);
   const providers: IStoreConnector[] = [{ name: 'code', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/' } }];
   let unavailable = false;
-  const permissions = new ProjectPermissionCatalogues(() => unavailable ? Promise.reject(new Error('Catalogue unavailable')) : Promise.resolve(Response.json([])));
+  const permissions = new ProjectPermissionCatalogues(() => unavailable ? Promise.reject(new Error('Catalogue unavailable')) : Promise.resolve(Response.json({ version: 1, palettes: {} })));
   const source = new MaterializedProjectAuthorization(catalogue, registry, sourceKey, () => providers, permissions);
   const current = new CurrentProjectAccess(sessions, sessions, source, Date.now, ttl);
   const identity = new CurrentIdentity(sessions, sessions);

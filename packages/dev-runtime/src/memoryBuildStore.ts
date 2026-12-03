@@ -26,6 +26,7 @@ export interface IPublishResult {
 export interface IMemoryBuildStore {
   readonly files: ReadonlyMap<string, Uint8Array>;
   readonly fetcher: IFetcher;
+  readonly buildRevision: number;
   publish(files: TMemoryFileInit): IPublishResult;
   lock(): void;
   unlock(): void;
@@ -96,6 +97,8 @@ class MemoryBuildStoreImpl implements IMemoryBuildStore {
 
   private reloads = 0;
 
+  private revision = 0;
+
   private buildError: string | null = null;
 
   private typescriptError: string | null = null;
@@ -121,6 +124,10 @@ class MemoryBuildStoreImpl implements IMemoryBuildStore {
 
   get files(): ReadonlyMap<string, Uint8Array> {
     return this.currentFiles;
+  }
+
+  get buildRevision(): number {
+    return this.revision;
   }
 
   private notify(event: TDevBuildStoreEvent): void {
@@ -200,8 +207,10 @@ class MemoryBuildStoreImpl implements IMemoryBuildStore {
       }
     }
 
+    const changed = written > 0 || nextFiles.size !== this.currentFiles.size;
     this.tracked = nextTracked;
     this.currentFiles = nextFiles;
+    if (changed) this.revision += 1;
     this.innerFetcher = createMemoryFetcher(this.currentFiles, { writable: false });
     this.runtimeError = null;
     this.recomputeStatus();

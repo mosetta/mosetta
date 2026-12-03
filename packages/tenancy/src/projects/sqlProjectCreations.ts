@@ -105,14 +105,15 @@ export class SqlProjectCreations {
     const actorVals = this.actorGuardValues(actor);
     const guard = `${actorSql} AND ${TEMPLATE_SOURCE_GUARD}
       AND ${QUOTA_COUNT}<COALESCE((SELECT project_limit FROM users WHERE id=?),?)
-      AND NOT EXISTS(SELECT 1 FROM projects WHERE subdomain=? OR namespace=?)`;
+      AND NOT EXISTS(SELECT 1 FROM projects WHERE subdomain=? OR namespace=?)
+      AND NOT EXISTS(SELECT 1 FROM project_retirements WHERE subdomain=?)`;
     const ownValues = [intent.id, nonce];
     try {
       const result = await this.db.batch([
         this.db.prepare(`INSERT INTO project_creations(id,request_id,person_id,project_id,template_project_id,request_digest,request_json,project_json,template_json,source_key,source_generation,proof_json,source_policy_json,nonce,state,created_at_ms)
           SELECT ?,?,?,?,?,?,?,?,?,?,2,?,?,?,'running',${RESOURCE_SQL_NOW} WHERE ${guard} ON CONFLICT(person_id,request_id) DO NOTHING`)
           .bind(intent.id, intent.requestId, actor.proof.personId, p.id, intent.template.source.project.id, intent.requestDigest, JSON.stringify(intent.request), JSON.stringify(p), JSON.stringify(intent.template), intent.sourceKey,
-            JSON.stringify(actor.proof), JSON.stringify(actor.sourcePolicy), nonce, ...actorVals, ...templateSourceValues(intent.template), actor.proof.personId, actor.proof.personId, actor.proof.personId, intent.newcomerLimit, p.subdomain, p.namespace),
+            JSON.stringify(actor.proof), JSON.stringify(actor.sourcePolicy), nonce, ...actorVals, ...templateSourceValues(intent.template), actor.proof.personId, actor.proof.personId, actor.proof.personId, intent.newcomerLimit, p.subdomain, p.namespace, p.subdomain),
         this.db.prepare(`INSERT INTO projects(id,subdomain,namespace,status,ready,mode,storage_bucket,storage_prefix,created_at) SELECT ?,?,?,'active',0,'shared',?,?,? WHERE ${own}`)
           .bind(p.id, p.subdomain, p.namespace, p.storage.bucket, p.storage.prefix, p.createdAt, ...ownValues),
         this.db.prepare(`INSERT INTO project_scopes(project_id,id,title,title_key,description,revision,created_at) SELECT ?,'common','Common','common','',1,? WHERE ${own}`)
@@ -138,7 +139,8 @@ export class SqlProjectCreations {
       if (result[0].meta.changes !== 1) {
         if (await this.inspect(intent.requestId)) return { ok: false, code: 'REQUEST_EXISTS' };
         const quota = await this.quota(intent.newcomerLimit); if (quota.owned >= quota.limit) return { ok: false, code: 'LIMIT_REACHED' };
-        const occupied = await this.db.prepare('SELECT id FROM projects WHERE subdomain=? OR namespace=?').bind(p.subdomain, p.namespace).first();
+        const occupied = await this.db.prepare('SELECT id FROM projects WHERE subdomain=? OR namespace=? UNION SELECT project_id FROM project_retirements WHERE subdomain=?')
+          .bind(p.subdomain, p.namespace, p.subdomain).first();
         return { ok: false, code: occupied ? 'SUBDOMAIN_TAKEN' : 'TEMPLATE_CHANGED' };
       }
       const handle = Object.freeze({}); this.#handles.set(handle, { intent, actor: structuredClone(actor), nonce, stopped: false, sequence: 0 }); return { ok: true, handle };

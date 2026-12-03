@@ -98,10 +98,11 @@ export interface IFactoryTileDescriptor {
   readonly offers?: ReadonlyMap<string, IModuleDescription>;
 }
 
-/** a code source as an isolate is told of it: its key and where browsers load its code */
+/** a code source as an isolate is told of it: its key, public base, and optional palette filter */
 export interface ITileHostBase {
   readonly key: string;
   readonly publicBase: string;
+  readonly palettes?: readonly string[];
   /** a draft laid over a palette for one look — never a source the site publishes against */
   readonly overlay?: true;
 }
@@ -256,7 +257,13 @@ export function actionLineInstruction(
     data: {
       PROVIDER_ORIGIN: publicBaseOf(registry),
       PROVIDERS: [...capabilityRefs(registry), ...actionGrantRefs(grants)],
-      ...(snap.sources?.length ? { TILE_HOSTS: snap.sources.filter((source) => !source.overlay).map(({ key, publicBase }) => ({ key, publicBase })) } : {}),
+      ...(snap.sources?.length ? {
+        TILE_HOSTS: snap.sources.filter((source) => !source.overlay).map(({ key, publicBase, palettes }) => ({
+          key,
+          publicBase,
+          ...(palettes?.length ? { palettes } : {}),
+        })),
+      } : {}),
     },
   };
 }

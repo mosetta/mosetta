@@ -40,14 +40,14 @@ export function toTileHostBase(source) {
   if (typeof source !== 'string' || !/^https?:\/\//i.test(source.trim())) return null;
   try {
     const parsed = new URL(source.trim());
-    if (parsed.pathname.endsWith('/modules.json')) {
+    if (parsed.pathname.endsWith('/index.json')) {
       return new URL('./', parsed).href;
     }
     if (/\/v1\/palettes\/(?:@[^/]+\/[^/]+|[^/]+)\/released$/i.test(parsed.pathname)) {
       if (parsed.hostname.startsWith('api.')) {
         const domain = parsed.hostname.slice('api.'.length);
         if (domain) {
-          return `${parsed.protocol}//code.${domain}${parsed.port ? `:${parsed.port}` : ''}/platform/`;
+          return `${parsed.protocol}//code.${domain}${parsed.port ? `:${parsed.port}` : ''}/projects/platform/`;
         }
       }
       return null;
@@ -902,6 +902,22 @@ const SHOWCASE_SCRIPT = `
     }).catch(function () { return ''; });
   }
 
+  function loadTileSettings(descriptor) {
+    if (!descriptor || descriptor.settings !== undefined) return Promise.resolve(descriptor && descriptor.settings ? descriptor.settings : null);
+    if (!descriptor.hasSettings) return Promise.resolve(null);
+    var parsed = __mNaming.parseBlueprintRef(descriptor.id);
+    if (!parsed) return Promise.resolve(null);
+    var tileBase = parsed.tile.indexOf('/') >= 0 ? parsed.tile.slice(parsed.tile.lastIndexOf('/') + 1) : parsed.tile;
+    var relPath = parsed.pkg + '@' + parsed.version + '/' + parsed.tile + '/' + tileBase + '.component.json';
+    return fetch(new URL(relPath, localBase).href)
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (full) {
+        descriptor.settings = (full && full.settings) ? full.settings : null;
+        return descriptor.settings;
+      })
+      .catch(function () { return null; });
+  }
+
   function selectTile(descriptor) {
     state.selectedId = descriptor.id;
     state.activeDescriptor = descriptor;
@@ -925,6 +941,7 @@ const SHOWCASE_SCRIPT = `
 
     installHolder();
     Promise.all([
+      loadTileSettings(descriptor),
       ensureTileCss(descriptor.id),
       loader.import(descriptor.id),
       loader.resolvePkg('react'),
@@ -932,11 +949,15 @@ const SHOWCASE_SCRIPT = `
       loader.resolvePkg('@mosetta/react'),
     ]).then(function (results) {
       if (state.selectedId !== descriptor.id) return;
-      var tileNs = results[1];
-      var reactNs = results[2];
-      var reactDomClientNs = results[3];
-      var mosettaReactNs = results[4];
+      var loadedSettings = results[0];
+      var tileNs = results[2];
+      var reactNs = results[3];
+      var reactDomClientNs = results[4];
+      var mosettaReactNs = results[5];
 
+      if (loadedSettings) {
+        defaultsFromSchema = schemaDefaults(loadedSettings);
+      }
       var mod = tileNs && tileNs.default !== undefined ? tileNs.default : tileNs;
       state.activeModule = mod;
       loadedTiles.set(descriptor.id, { reference: descriptor.id, module: mod });
@@ -1071,16 +1092,41 @@ const SHOWCASE_SCRIPT = `
     els.search.addEventListener('input', renderSidebar);
   }
 
-  function boot() {
-    var localCatalogReq = fetch(new URL('modules.json', localBase).href).then(function (res) {
-      if (!res.ok) throw new Error('Failed to fetch ./modules.json (HTTP ' + res.status + ')');
+  function fetchStoreCatalog(baseUrl, required) {
+    return fetch(new URL('index.json', withSlash(baseUrl)).href).then(function (res) {
+      if (!res.ok) {
+        if (required) throw new Error('Failed to fetch ./index.json (HTTP ' + res.status + ')');
+        return null;
+      }
       return res.json();
+    }).then(function (idx) {
+      if (!idx || !idx.palettes || typeof idx.palettes !== 'object') return [];
+      var keys = [];
+      Object.keys(idx.palettes).forEach(function (pkg) {
+        var meta = idx.palettes[pkg];
+        if (meta && meta.latest) keys.push(pkg + '@' + meta.latest + '/manifest.json');
+      });
+      return Promise.all(keys.map(function (mk) {
+        return fetch(new URL(mk, withSlash(baseUrl)).href)
+          .then(function (mr) { return mr.ok ? mr.json() : null; })
+          .then(function (m) { return (m && Array.isArray(m.entities)) ? m.entities : []; })
+          .catch(function () { return []; });
+      })).then(function (lists) {
+        var out = [];
+        lists.forEach(function (l) { for (var i = 0; i < l.length; i++) out.push(l[i]); });
+        return out;
+      });
+    }).catch(function (err) {
+      if (required) throw err;
+      return [];
     });
+  }
+
+  function boot() {
+    var localCatalogReq = fetchStoreCatalog(localBase, true);
     var hostReqs = tileHostBases.map(function (base) {
-      return fetch(new URL('modules.json', withSlash(base)).href)
-        .then(function (r) { return r.ok ? r.json() : []; })
-        .then(function (entries) { return { base: base, entries: entries }; })
-        .catch(function () { return { base: base, entries: [] }; });
+      return fetchStoreCatalog(base, false)
+        .then(function (entries) { return { base: base, entries: entries }; });
     });
 
     Promise.all([localCatalogReq, Promise.all(hostReqs)]).then(function (all) {
@@ -1119,7 +1165,7 @@ const SHOWCASE_SCRIPT = `
       renderSidebar();
 
       if (state.tiles.length === 0) {
-        els.previewCanvas.innerHTML = '<div class="empty-state">No public component tiles were found in ./modules.json.</div>';
+        els.previewCanvas.innerHTML = '<div class="empty-state">No public component tiles were found in ./index.json.</div>';
         return;
       }
 
@@ -1128,7 +1174,7 @@ const SHOWCASE_SCRIPT = `
       var initial = state.tiles.find(function (t) { return t.id === requested; }) || state.tiles[0];
       selectTile(initial);
     }).catch(function (err) {
-      els.list.innerHTML = '<div class="empty-state">Could not load ./modules.json</div>';
+      els.list.innerHTML = '<div class="empty-state">Could not load ./index.json</div>';
       els.previewCanvas.innerHTML = '';
       var card = document.createElement('div');
       card.className = 'fallback-card';

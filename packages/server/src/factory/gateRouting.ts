@@ -1,3 +1,4 @@
+import { extractPackageVersionsFromRefs } from '@mosetta/core/catalog';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
 import type { ISiteManifest } from '@mosetta/content/manifest';
 import type { ILineInstruction } from '@mosetta/router/core';
@@ -58,6 +59,20 @@ export interface IGateDeps {
 
 type TBaseChosen = Omit<ILineChosen, 'iso' | 'block' | 'endpointWord'>;
 
+function neededVersionsFromRoots(written: IBlueprintManifest | null | undefined): Map<string, Set<string>> | null {
+  if (!written) return null;
+  const refs: string[] = [];
+  for (const entry of Object.values(written.pages ?? {})) {
+    if (entry.root) refs.push(entry.root);
+    if (entry.endpoint?.module) refs.push(entry.endpoint.module);
+    for (const ref of entry.refs ?? []) refs.push(ref);
+  }
+  for (const entry of Object.values(written.prefabs ?? {})) {
+    for (const ref of entry.refs ?? []) refs.push(ref);
+  }
+  return extractPackageVersionsFromRefs(refs);
+}
+
 /** Builds a site line instruction for a project engine (live or preview). */
 export async function buildSiteLine(
   deps: IGateDeps,
@@ -71,10 +86,18 @@ export async function buildSiteLine(
   },
 ): Promise<ILineInstruction | Response> {
   const { site, preview, engine, url, disabled, readAlready } = options;
-  const [read, written] = await Promise.all([
-    deps.knowledge.tileDescriptorFor({ manager: site.manager, registry: site.registry, selector: site.selector, epoch: site.epoch, override: site.override }),
-    readAlready !== undefined ? readAlready : deps.knowledge.blueprintManifestFor(site.manager, site.selector, site.generation),
-  ]);
+  const written = readAlready !== undefined
+    ? readAlready
+    : await deps.knowledge.blueprintManifestFor(site.manager, site.selector, site.generation);
+  const neededVersions = preview ? null : neededVersionsFromRoots(written);
+  const read = await deps.knowledge.tileDescriptorFor({
+    manager: site.manager,
+    registry: site.registry,
+    selector: site.selector,
+    epoch: site.epoch,
+    override: site.override,
+    neededVersions,
+  });
   const snap = read ?? EMPTY_FTD;
   if (!written) return text(503, 'mosetta factory gate: the content store did not answer — try again');
   const roots = manifestAtLatestTools(written, snap.catalog, snap.overrides);
@@ -96,7 +119,11 @@ async function serveActionOffers(
   ctx: { readonly site: ISiteAsked; readonly disabled: readonly string[]; readonly timing: ServerTiming },
 ): Promise<Response> {
   const snap = await ctx.timing.measure('catalog', () => deps.knowledge.tileDescriptorFor({
-    manager: ctx.site.manager, registry: ctx.site.registry, selector: ctx.site.selector, epoch: ctx.site.epoch,
+    manager: ctx.site.manager,
+    registry: ctx.site.registry,
+    selector: ctx.site.selector,
+    epoch: ctx.site.epoch,
+    neededVersions: new Map(),
   }));
   if (!snap) return text(503, 'mosetta factory gate: the catalogs did not answer — try again');
   const services = servicesOffered(snap.entities, (id) => snap.privateTileHostOf?.has(id) ?? false);
@@ -118,7 +145,11 @@ async function resolveEndpointLine(
 ): Promise<ILineChosen | Response> {
   const { request, site, grants, timing, chosen, matched } = ctx;
   const snap = await timing.measure('catalog', () => deps.knowledge.tileDescriptorFor({
-    manager: site.manager, registry: site.registry, selector: site.selector, epoch: site.epoch,
+    manager: site.manager,
+    registry: site.registry,
+    selector: site.selector,
+    epoch: site.epoch,
+    neededVersions: extractPackageVersionsFromRefs([matched.entry.module]),
   }));
   const endpoint = ledEndpoint(matched, serverToolLeadOf(snap?.catalog ?? {}, snap?.privateTileHostOf?.keys() ?? []));
   const { module, kind } = endpoint.entry;
@@ -148,7 +179,12 @@ async function resolveActionLine(
     : Promise.resolve(null));
   if (request.headers.has(SERVICE_CALL_HEADER)) return serviceHandOver(await readBlock());
   const snap = await timing.measure('catalog', () => deps.knowledge.tileDescriptorFor({
-    manager: site.manager, registry: site.registry, selector: site.selector, epoch: site.epoch, override: site.override,
+    manager: site.manager,
+    registry: site.registry,
+    selector: site.selector,
+    epoch: site.epoch,
+    override: site.override,
+    neededVersions: fullId ? extractPackageVersionsFromRefs([fullId]) : new Map(),
   }));
   const iso = actionLineInstruction(chosen.url.pathname, site.registry, chosen.disabled, grants.actions, snap);
   if (iso instanceof Response) return iso;

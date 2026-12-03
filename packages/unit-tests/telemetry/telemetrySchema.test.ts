@@ -15,6 +15,7 @@ import { HttpTelemetryReader } from '@mosetta/telemetry/remote';
 import { TelemetryQueryCompiler, TelemetryQueryParser } from '@mosetta/telemetry/query';
 import { TelemetryTokenService } from '@mosetta/telemetry/token';
 import type { IStoreConnector } from '../../stores/src/model';
+import { threeTierResponseFor } from '../catalogFixture';
 import { handleHostTelemetry } from '../../host-platform/src/host/hostTelemetry';
 import { QueryAutocompleteEngine } from '../../editor/src/telemetry/telemetryAutocomplete';
 import { RecentQueriesStore } from '../../editor/src/telemetry/telemetryRecents';
@@ -255,13 +256,7 @@ describe('Host /__mosetta__/telemetry/schema & query autocomplete', () => {
     ];
     const mockFetch: typeof fetch = (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (url.endsWith('modules.json')) {
-        return Promise.resolve(new Response(JSON.stringify(modulesJson), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        }));
-      }
-      return Promise.resolve(new Response('not found', { status: 404 }));
+      return Promise.resolve(threeTierResponseFor(url, modulesJson));
     };
 
     const res1 = await handleHostTelemetry(

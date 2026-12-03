@@ -1,7 +1,7 @@
 import { SqlHelpers } from './sql/database';
 import type { ISqlDatabase } from './sql/database';
 
-/** An external public HTTPS tile host attached to a project (`modules.json` over `transport: 'web'`). */
+/** An external public HTTPS tile host attached to a project (`index.json` over `transport: 'web'`). */
 export interface IExternalTileHostRecord {
   readonly id: string;
   readonly projectId: string;

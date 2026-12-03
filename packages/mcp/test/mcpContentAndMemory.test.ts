@@ -49,25 +49,27 @@ describe('McpSiteCaller', () => {
   });
 
   it('resolves the newest editor distribution and caches latestEditorContent', async () => {
-    const catalog = [
-      { id: 'other', reference: { namespace: '@mosetta/ui-kit-react', name: '@mosetta/ui-kit-react', type: 'distribution', version: '9.9.9' } },
-      { id: 'ed1', reference: { namespace: '@mosetta/editor', name: '@mosetta/editor', type: 'distribution', version: '0.1.0' } },
-      { id: 'ed2', reference: { namespace: '@mosetta/editor', name: '@mosetta/editor', type: 'distribution', version: '0.2.3' } },
-    ];
-    expect(McpSiteCaller.editorContentModuleOf(catalog)).toBe('@mosetta/editor@0.2.3/content/server');
-    expect(McpSiteCaller.editorContentModuleOf('not-an-array')).toBeNull();
+    const storeIndex = {
+      version: 1,
+      palettes: {
+        '@mosetta/ui-kit-react': { latest: '9.9.9', versions: ['9.9.9'] },
+        '@mosetta/editor': { latest: '0.2.3', versions: ['0.1.0', '0.2.3'] },
+      },
+    };
+    expect(McpSiteCaller.editorContentModuleOf(storeIndex)).toBe('@mosetta/editor@0.2.3/content/server');
+    expect(McpSiteCaller.editorContentModuleOf('not-an-object')).toBeNull();
 
     let fetches = 0;
     const urls: string[] = [];
     const lookup = McpSiteCaller.latestEditorContent('https://code.test/base/', (url) => {
       fetches += 1;
       urls.push(url);
-      return Promise.resolve(Response.json(catalog));
+      return Promise.resolve(Response.json(storeIndex));
     });
     expect(await lookup()).toBe('@mosetta/editor@0.2.3/content/server');
     expect(await lookup()).toBe('@mosetta/editor@0.2.3/content/server');
     expect(fetches).toBe(1);
-    expect(urls).toEqual(['https://code.test/base/modules.json']);
+    expect(urls).toEqual(['https://code.test/base/index.json']);
 
     const failingLookup = McpSiteCaller.latestEditorContent('https://code.test', () => Promise.resolve(new Response('down', { status: 503 })));
     await expect(failingLookup()).rejects.toSatisfy((error: unknown) => (

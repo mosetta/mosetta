@@ -427,8 +427,8 @@ describe('createMemoryDevRuntime', () => {
         'public/app.js': 'console.log("hello-ram");',
         'private/secret.json': '{"ok":true}',
         'current/public/already-prefixed.txt': 'kept',
-        'public/modules.json': '[]',
-        'private/modules.json': '[]',
+        'public/index.json': '{"version":1,"palettes":{}}',
+        'private/index.json': '{"version":1,"palettes":{}}',
       },
       content: {
         'config.json': '{"namespace":"memtest"}',
@@ -496,8 +496,8 @@ describe('createMemoryDevRuntime', () => {
     const bootstrap = 'b'.repeat(96);
     const runtime = await createMemoryDevRuntime({
       files: {
-        'public/modules.json': '[]',
-        'private/modules.json': '[]',
+        'public/index.json': '{"version":1,"palettes":{}}',
+        'private/index.json': '{"version":1,"palettes":{}}',
       },
       content: {
         'config.json': '{"namespace":"memtest"}',
@@ -545,8 +545,14 @@ describe('createMemoryDevRuntime', () => {
     const mkdirSpy = vi.spyOn(fs, 'mkdirSync');
     const runtime = await createMemoryDevRuntime({
       files: {
-        'public/modules.json': '[]',
-        'private/modules.json': JSON.stringify([{ id: moduleId, dependencies: [], integrity }]),
+        'public/index.json': '{"version":1,"palettes":{}}',
+        'private/index.json': JSON.stringify({ version: 1, palettes: { memtest: { latest: '1.0.0', versions: ['1.0.0'] } } }),
+        'private/memtest@1.0.0/manifest.json': JSON.stringify({
+          version: 1,
+          pkg: 'memtest',
+          release: '1.0.0',
+          entities: [{ id: moduleId, dependencies: [], integrity }],
+        }),
         'private/memtest@1.0.0/counter/counter.server.mjs': actionCode,
       },
       content: {
@@ -739,13 +745,21 @@ describe('createMemoryBuildStore', () => {
     const callerIntegrity = `sha256-${crypto.createHash('sha256').update(callerCode, 'utf8').digest('base64')}`;
 
     const logged: string[] = [];
+    const privIndex = JSON.stringify({ version: 1, palettes: { memtest: { latest: '1.0.0', versions: ['1.0.0'] } } });
+    const privManifest = JSON.stringify({
+      version: 1,
+      pkg: 'memtest',
+      release: '1.0.0',
+      entities: [
+        { id: targetId, dependencies: [], integrity: targetIntegrity },
+        { id: callerId, dependencies: [], integrity: callerIntegrity },
+      ],
+    });
     const runtime = await createMemoryDevRuntime({
       files: {
-        'public/modules.json': '[]',
-        'private/modules.json': JSON.stringify([
-          { id: targetId, dependencies: [], integrity: targetIntegrity },
-          { id: callerId, dependencies: [], integrity: callerIntegrity },
-        ]),
+        'public/index.json': '{"version":1,"palettes":{}}',
+        'private/index.json': privIndex,
+        'private/memtest@1.0.0/manifest.json': privManifest,
         'private/memtest@1.0.0/callee/callee.server.mjs': targetCode,
         'private/memtest@1.0.0/caller/caller.server.mjs': callerCode,
       },
@@ -783,11 +797,9 @@ describe('createMemoryBuildStore', () => {
 
       // Publishing clears the runtime overlay error.
       runtime.buildStore.publish({
-        'public/modules.json': '[]',
-        'private/modules.json': JSON.stringify([
-          { id: targetId, dependencies: [], integrity: targetIntegrity },
-          { id: callerId, dependencies: [], integrity: callerIntegrity },
-        ]),
+        'public/index.json': '{"version":1,"palettes":{}}',
+        'private/index.json': privIndex,
+        'private/memtest@1.0.0/manifest.json': privManifest,
         'private/memtest@1.0.0/callee/callee.server.mjs': targetCode,
         'private/memtest@1.0.0/caller/caller.server.mjs': callerCode,
       });
@@ -818,10 +830,14 @@ describe('createMemoryBuildStore', () => {
 describe('virtual locked /workbench, login guide, and devTools tile creator', () => {
   it('synthesizes virtual locked /workbench via S3, manifest, and published routes, and lets user eject override it', async () => {
     const store = createMemoryBuildStore({
-      'public/modules.json': JSON.stringify([
-        { id: '@mosetta/editor@0.2.5/page/component', dependencies: [] },
-      ]),
-      'private/modules.json': '[]',
+      'public/index.json': JSON.stringify({ version: 1, palettes: { '@mosetta/editor': { latest: '0.2.5', versions: ['0.2.5'] } } }),
+      'public/@mosetta/editor@0.2.5/manifest.json': JSON.stringify({
+        version: 1,
+        pkg: '@mosetta/editor',
+        release: '0.2.5',
+        entities: [{ id: '@mosetta/editor@0.2.5/page/component', dependencies: [] }],
+      }),
+      'private/index.json': '{"version":1,"palettes":{}}',
     });
     const bootstrap = 'c'.repeat(96);
     const runtime = await createMemoryDevRuntime({
@@ -886,12 +902,16 @@ describe('virtual locked /workbench, login guide, and devTools tile creator', ()
       expect(manifest.roots.pages?.workbench).toBeTruthy();
       expect(runtime.content.has('pages/workbench/page.json')).toBe(false);
 
-      // Rebuilding modules.json with a newer editor version refreshes virtual workbench automatically.
+      // Rebuilding index.json with a newer editor version refreshes virtual workbench automatically.
       store.publish({
-        'public/modules.json': JSON.stringify([
-          { id: '@mosetta/editor@0.3.0/page/component', dependencies: [] },
-        ]),
-        'private/modules.json': '[]',
+        'public/index.json': JSON.stringify({ version: 1, palettes: { '@mosetta/editor': { latest: '0.3.0', versions: ['0.3.0'] } } }),
+        'public/@mosetta/editor@0.3.0/manifest.json': JSON.stringify({
+          version: 1,
+          pkg: '@mosetta/editor',
+          release: '0.3.0',
+          entities: [{ id: '@mosetta/editor@0.3.0/page/component', dependencies: [] }],
+        }),
+        'private/index.json': '{"version":1,"palettes":{}}',
       });
       const updatedDoc = (await (await runtime.fetch('/__mosetta_s3__/content/pages/workbench/versions/1.json')).json()) as {
         reference: string;
@@ -931,10 +951,14 @@ describe('virtual locked /workbench, login guide, and devTools tile creator', ()
       // User-provided pages/workbench/ overrides virtual workbench completely (non-managed runtime check).
       const customRuntime = await createMemoryDevRuntime({
         files: {
-          'public/modules.json': JSON.stringify([
-            { id: '@mosetta/editor@0.2.5/page/component', dependencies: [] },
-          ]),
-          'private/modules.json': '[]',
+          'public/index.json': JSON.stringify({ version: 1, palettes: { '@mosetta/editor': { latest: '0.2.5', versions: ['0.2.5'] } } }),
+          'public/@mosetta/editor@0.2.5/manifest.json': JSON.stringify({
+            version: 1,
+            pkg: '@mosetta/editor',
+            release: '0.2.5',
+            entities: [{ id: '@mosetta/editor@0.2.5/page/component', dependencies: [] }],
+          }),
+          'private/index.json': '{"version":1,"palettes":{}}',
         },
         content: {
           'config.json': '{"namespace":"customwb"}',
@@ -974,8 +998,8 @@ describe('virtual locked /workbench, login guide, and devTools tile creator', ()
     const bootstrap = 'e'.repeat(96);
     const runtime = await createMemoryDevRuntime({
       files: {
-        'public/modules.json': '[]',
-        'private/modules.json': '[]',
+        'public/index.json': '{"version":1,"palettes":{}}',
+        'private/index.json': '{"version":1,"palettes":{}}',
       },
       content: { 'config.json': '{"namespace":"guidetest"}' },
       contentProfile: {
@@ -1029,14 +1053,14 @@ describe('virtual locked /workbench, login guide, and devTools tile creator', ()
 
     const bootstrap = '1'.repeat(96);
     const buildStore = createMemoryBuildStore({
-      'public/modules.json': '[]',
-      'private/modules.json': '[]',
+      'public/index.json': '{"version":1,"palettes":{}}',
+      'private/index.json': '{"version":1,"palettes":{}}',
     });
 
     // In-memory runtime without appRoot never exposes devTools even when authenticated.
     const memRuntime = await createMemoryDevRuntime({
       origin: 'http://127.0.0.1:4100',
-      files: { 'public/modules.json': '[]', 'private/modules.json': '[]' },
+      files: { 'public/index.json': '{"version":1,"palettes":{}}', 'private/index.json': '{"version":1,"palettes":{}}' },
       content: { 'config.json': '{"namespace":"mem"}' },
       contentProfile: {
         root: '2'.repeat(64),
@@ -1172,8 +1196,8 @@ describe('virtual locked /workbench, login guide, and devTools tile creator', ()
   it('serves scoped <pkg>@<ver>/<tile>/<tileBase>.<facet>.(js|css) and deps/ over ephemeral HTTP while blocking private <tileBase>.server.mjs and traversal', async () => {
     const appRoot = makeTempDir('mosetta-dev-http-');
     const buildStore = createMemoryBuildStore({
-      'public/modules.json': '[]',
-      'private/modules.json': '[]',
+      'public/index.json': '{"version":1,"palettes":{}}',
+      'private/index.json': '{"version":1,"palettes":{}}',
       'public/@acme/ui@1.2.3/forms/button/button.component.js': 'export const ok = true;\n',
       'public/@acme/ui@1.2.3/forms/button/button.styles.css': '.btn { color: red; }\n',
       'public/deps/@acme/helper@0.1.0/format.js': 'export const fmt = (v) => v;\n',

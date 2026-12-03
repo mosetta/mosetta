@@ -66,9 +66,9 @@ export interface IProjectRecord {
   readonly retired?: boolean;
   readonly id: string;
   /** the author name of the project's own prefabs (and modules): given from the subdomain at
-   *  creation, kept through a rename */
+   *  creation and immutable for the lifetime of the project */
   readonly namespace: string;
-  /** `<subdomain>.<platform domain>` — unique, the project's address */
+  /** `<subdomain>.<platform domain>` — unique, immutable for the lifetime of the project */
   readonly subdomain: string;
   readonly status: TProjectStatus;
   /** SQL always supplies this flag; false holds a new project outside ordinary serving. */
@@ -91,13 +91,18 @@ export interface IProjectRecord {
    * their publisher — the site takes their public code only. Read with `palettes`.
    */
   readonly servedPalettes?: readonly string[];
+  /**
+   * Owning project subdomain for each attached palette brand (`brand -> ownerSubdomain`), so code
+   * stores resolve to `projects/{ownerSubdomain}/`. Read with `palettes`.
+   */
+  readonly paletteOwners?: Readonly<Record<string, string>>;
   /** External public HTTPS tile hosts attached to this project (`transport: 'web'`). */
   readonly externalTileHosts?: readonly IExternalTileHostRecord[];
 }
 
 /**
- * A TILE PALETTE: a released set of tiles of one brand, a tile host of its own (the folder
- * `palettes/<brand>/` of the platform's code stores).
+ * A TILE PALETTE: a released set of tiles of one package name stored inside its owning project's
+ * code store (`projects/{ownerSubdomain}/`).
  */
 export interface IPaletteRecord {
   /** stable unique identifier (`pal_...`) shared between the platform and palette publish config */
@@ -206,5 +211,5 @@ export function asPublicOrigin(value: string): string | null {
   return /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(value.trim()) ? value.trim().toLowerCase() : null;
 }
 
-/** the folder a shared-bucket project's content lives in — by id, so a rename moves nothing */
+/** the folder a shared-bucket project's content lives in — scoped by immutable project id */
 export const projectPrefix = (id: string): string => `projects/${id}/`;

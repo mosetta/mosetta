@@ -11,6 +11,7 @@ import { build, changesOf, sourceLinkOf } from '../../build/src/build.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { KIT_VERSION } from './harness/editorVersion.mjs';
 import { evaluateModule } from '../../cli/src/evaluate.mjs';
+import { readThreeTierCatalogFromMemFs } from './helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
@@ -21,7 +22,7 @@ describe('distributions in the catalog', () => {
 
   beforeAll(async () => {
     state = await build(root, { ...nodeBinding, log: () => {} });
-    catalog = JSON.parse(state.fs.get('public/modules.json'));
+    catalog = readThreeTierCatalogFromMemFs(state.fs, 'public');
   }, COLD_BUILD_TIMEOUT);
 
   const UI_DIST_ID = `@mosetta/ui-kit-react@${KIT_VERSION}/__palette__/distribution`;
@@ -59,15 +60,18 @@ describe('distributions in the catalog', () => {
 
   it('a block that describes its settings carries their JSON Schema — read only where the host runs code at build time', async () => {
     expect(catalog.find((d) => d.id === HEADING).settings, 'a host that runs nothing: no schema, nothing breaks').toBeUndefined();
+    expect(catalog.find((d) => d.id === HEADING).hasSettings).toBeUndefined();
     const logged = [];
     const described = await build(root, { ...nodeBinding, evaluate: evaluateModule, log: (line) => logged.push(line) });
-    const heading = JSON.parse(described.fs.get('public/modules.json')).find((d) => d.id === HEADING);
-    expect(heading.settings).toMatchObject({
+    const heading = readThreeTierCatalogFromMemFs(described.fs, 'public').find((d) => d.id === HEADING);
+    expect(heading.settings, 'manifest strips heavy settings schema into the per-tile descriptor').toBeUndefined();
+    expect(heading.hasSettings, 'manifest marks that settings live in heading.component.json').toBe(true);
+    const perTile = JSON.parse(String(described.fs.get(`${HEADING_DIR}/heading.component.json`)));
+    expect(perTile.settings).toMatchObject({
       type: 'object',
       required: ['text', 'level'],
       properties: { text: { type: 'string', bindable: 'text' }, level: { enum: [1, 2, 3, 4] }, styles: { type: 'object' } },
     });
-    expect(JSON.parse(String(described.fs.get(`${HEADING_DIR}/heading.component.json`))).settings, 'its descriptor beside the module too').toEqual(heading.settings);
     expect(logged.some((line) => /settings schema/.test(line)), 'nothing to say when they were read').toBe(false);
   }, COLD_BUILD_TIMEOUT);
 

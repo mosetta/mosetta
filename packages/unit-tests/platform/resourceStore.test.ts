@@ -120,7 +120,7 @@ async function fixture(ttl = 10_000, catalogueDelayMs = 0) {
     sourceReads += 1;
     if (catalogueDelayMs > 0) await new Promise(resolve => setTimeout(resolve, catalogueDelayMs));
     if (outage) throw new Error('Source unavailable');
-    return Response.json([]);
+    return Response.json({ version: 1, palettes: {} });
   });
   const codeProviders: IStoreConnector[] = [{ name: 'code', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/' } }];
   const source = new MaterializedProjectAuthorization(catalogue, registry, sourceKey, () => codeProviders, permissions);
@@ -628,7 +628,7 @@ async function previewFixture(ttlMs = 0) {
   const f = await fixture(ttlMs);
   const config = { database: f.sql, ttlMs, verifier: f.verifier, ticketKey: previewKey,
     providers: () => [f.grant.provider, { name: 'code', store: 'public-code' as const, intent: 'read' as const, connector: { transport: 'web' as const, url: 'https://code.test/' } }],
-    permissions: new ProjectPermissionCatalogues(() => Promise.resolve(Response.json([]))) };
+    permissions: new ProjectPermissionCatalogues(() => Promise.resolve(Response.json({ version: 1, palettes: {} }))) };
   const grant = await issuePreview(config, f.projectId, f.program.accessToken, 'article.d-000001', Date.now() + 3600_000);
   const opened = await openPreview(config, f.projectId, 'article.d-000001', grant);
   const request = () => new Request('https://preview.internal/get', { method: 'POST', body: JSON.stringify({ providerKey: 'host', key: COMMON_DRAFT, etag: null }) });
@@ -689,7 +689,7 @@ describe('primary-bound technical preview', () => {
     });
     const config = { database: f.sql, ttlMs: 10_000, verifier: f.verifier, ticketKey: previewKey,
       providers: () => [f.grant.provider, { name: 'code', store: 'public-code' as const, intent: 'read' as const, connector: { transport: 'web' as const, url: 'https://code.test/' } }],
-      permissions: new ProjectPermissionCatalogues(() => Promise.resolve(Response.json([]))) };
+      permissions: new ProjectPermissionCatalogues(() => Promise.resolve(Response.json({ version: 1, palettes: {} }))) };
     await expect(issuePreview(config, f.projectId, f.program.accessToken, 'article.d-000001', now + 3600_000)).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
   });
   it('requires viewed v2 saved targets and retains the existing any-look-only policy', async () => {

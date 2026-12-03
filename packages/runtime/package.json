@@ -20,7 +20,8 @@
     "./loader": "./src/loader.js",
     "./resolver": "./src/resolver.js",
     "./tile-loader": "./src/tileLoader.js",
-    "./naming": "./src/naming.js"
+    "./naming": "./src/naming.js",
+    "./catalog": "./src/catalog.js"
   },
   "dependencies": {
     "@mosetta/core": "workspace:*",

@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { writeTar } from '../../tar/src/tar.mjs';
 import { createEsbuildEngine } from '../../cli/src/esbuildEngine.mjs';
 import { buildSources } from '../../../apps/builder/sources.mjs';
+import { STORE_INDEX_KEY, readThreeTierCatalogFromMemFs } from './helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // laid out among the fixtures: the workspace's packages resolve there, as a registry install would
@@ -56,12 +57,13 @@ describe('a build from a palette\'s sources', () => {
     const result = await buildSources(bodyOf(PALETTE), { engine, install: fine, typecheck: fine, workdir: fixtures });
     expect(result.ok, result.output).toBe(true);
     const files = new Map(result.files);
-    const catalog = JSON.parse(text(files.get('public/modules.json')));
+    const catalog = readThreeTierCatalogFromMemFs(files, 'public');
     const hello = catalog.find((entry) => entry.id === '@fixture/forgefx@0.0.1/hello/component');
     expect(hello, 'the palette\'s tile in its descriptor').toBeTruthy();
     expect(hello.integrity).toMatch(/^sha256-/);
     expect(text(files.get('public/@fixture/forgefx@0.0.1/hello/hello.component.js'))).toContain('hello from the forge');
-    expect(files.has('private/modules.json')).toBe(true);
+    expect(files.has(`public/${STORE_INDEX_KEY}`)).toBe(true);
+    expect(files.has(`private/${STORE_INDEX_KEY}`)).toBe(true);
     expect(result.lock, 'the install wrote no lock').toBeNull();
     expect(leftovers(), 'the palette\'s folder is gone').toEqual([]);
   }, 120_000);

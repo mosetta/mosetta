@@ -688,14 +688,14 @@ describe('looking at a page', () => {
 
 describe('the editor the tools call', () => {
   it('the content module of the newest editor the platform\'s catalog lists, read once a minute', async () => {
-    const catalog = ['0.0.9', '0.0.13', '0.0.12'].map((version) => ({ id: `@mosetta/editor@${version}/__palette__/distribution`, reference: { namespace: '@mosetta/editor', name: '@mosetta/editor', type: 'distribution', version } }));
-    expect(McpSiteCaller.editorContentModuleOf(catalog)).toBe(CONTENT);
-    expect(McpSiteCaller.editorContentModuleOf([])).toBeNull();
+    const storeIndex = { version: 1, palettes: { '@mosetta/editor': { latest: '0.0.13', versions: ['0.0.9', '0.0.12', '0.0.13'] } } };
+    expect(McpSiteCaller.editorContentModuleOf(storeIndex)).toBe(CONTENT);
+    expect(McpSiteCaller.editorContentModuleOf({ version: 1, palettes: {} })).toBeNull();
     let reads = 0;
-    const latest = McpSiteCaller.latestEditorContent('https://code.example/platform', (url) => {
+    const latest = McpSiteCaller.latestEditorContent('https://code.example/projects/platform', (url) => {
       reads++;
-      expect(url).toBe('https://code.example/platform/modules.json');
-      return Promise.resolve(new Response(JSON.stringify(catalog)));
+      expect(url).toBe('https://code.example/projects/platform/index.json');
+      return Promise.resolve(new Response(JSON.stringify(storeIndex)));
     });
     expect(await latest()).toBe(CONTENT);
     expect(await latest()).toBe(CONTENT);

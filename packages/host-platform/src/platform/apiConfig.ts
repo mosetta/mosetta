@@ -1,4 +1,5 @@
 import { compareVersions } from '@mosetta/content/versions';
+import { parseReleaseManifest, parseStoreIndex, releaseManifestKeyOf, STORE_INDEX_KEY } from '@mosetta/core/catalog';
 import { parseTileId } from '@mosetta/core/naming';
 import { IdentityError } from '@mosetta/identity';
 import { parseStoreConnectors, StoreConnectors } from '@mosetta/stores';
@@ -19,7 +20,7 @@ export const PALETTE_ID_HEADER = 'x-mosetta-palette-id';
 export const PALETTES_KEY = 'palettes';
 
 const TARGET_NAME_RE = /^[a-z][a-z0-9-]{0,31}$/;
-const PALETTE_PLACEHOLDER = '{palette}';
+const SUBDOMAIN_PLACEHOLDER = '{subdomain}';
 const MODULES_TTL_MS = 30_000;
 
 /** A store pair the API may publish into, and who may make it publish there. */
@@ -111,17 +112,17 @@ function storePair(name: string, providers: readonly IStoreConnector[]): IStoreC
   return [pick('public-code'), pick('private-code')];
 }
 
-/** Every string of a template with the brand in place of `{palette}`. */
-function withBrand(value: unknown, brand: string): unknown {
-  if (typeof value === 'string') return value.replaceAll(PALETTE_PLACEHOLDER, brand);
-  if (Array.isArray(value)) return value.map((v) => withBrand(v, brand));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withBrand(v, brand)]));
+/** Every string of a template with the owning project's subdomain in place of `{subdomain}`. */
+function withSubdomain(value: unknown, subdomain: string): unknown {
+  if (typeof value === 'string') return value.replaceAll(SUBDOMAIN_PLACEHOLDER, subdomain);
+  if (Array.isArray(value)) return value.map((v) => withSubdomain(v, subdomain));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withSubdomain(v, subdomain)]));
   return value;
 }
 
 /**
- * The template of a tile palette's stores, from PUBLISH_TARGETS' `palettes` — `{ "providers":
- * [public-code, private-code] }` whose strings name `{palette}` — or null where it has none.
+ * The template of a project's code stores, from PUBLISH_TARGETS' `palettes` — `{ "providers":
+ * [public-code, private-code] }` whose strings name `{subdomain}` — or null where it has none.
  */
 export function parsePaletteTemplate(raw: string | undefined): readonly unknown[] | null {
   if (!raw) return null;
@@ -134,17 +135,24 @@ export function parsePaletteTemplate(raw: string | undefined): readonly unknown[
   }
   const providers = (value as Record<string, { providers?: unknown } | undefined> | null)?.[PALETTES_KEY]?.providers;
   if (providers === undefined) return null;
-  if (!Array.isArray(providers) || !JSON.stringify(providers).includes(PALETTE_PLACEHOLDER)) {
-    throw new ApiConfigError(`PUBLISH_TARGETS.${PALETTES_KEY}: providers whose strings name ${PALETTE_PLACEHOLDER} are needed`);
+  if (!Array.isArray(providers) || !JSON.stringify(providers).includes(SUBDOMAIN_PLACEHOLDER)) {
+    throw new ApiConfigError(`PUBLISH_TARGETS.${PALETTES_KEY}: providers whose strings name ${SUBDOMAIN_PLACEHOLDER} are needed`);
   }
-  storePair(paletteTargetName('probe'), parseStoreConnectors(withBrand(providers, 'probe')));
+  storePair(paletteTargetName('probe'), parseStoreConnectors(withSubdomain(providers, 'probe')));
   return providers as unknown[];
 }
 
-/** A palette store pair. Authority belongs to the selected pass and actual project. */
-export function paletteTarget(template: readonly unknown[], brand: string, project?: string): IPublishTarget {
+/** A palette store pair pointing at its owning project's `projects/{subdomain}/` box. */
+export function paletteTarget(template: readonly unknown[], brand: string, ownerSubdomain?: string): IPublishTarget {
   const name = paletteTargetName(brand);
-  return { name, palette: brand, ...(project ? { project } : {}), providers: storePair(name, parseStoreConnectors(withBrand(template, brand))), requireClean: false };
+  const subdomain = ownerSubdomain ?? brand;
+  return {
+    name,
+    palette: brand,
+    ...(ownerSubdomain ? { project: ownerSubdomain } : {}),
+    providers: storePair(name, parseStoreConnectors(withSubdomain(template, subdomain))),
+    requireClean: false,
+  };
 }
 
 /**
@@ -173,7 +181,7 @@ export function parsePublishTargets(raw: string | undefined): Map<string, IPubli
 }
 
 interface IModuleCatalogEntry {
-  readonly id?: string;
+  readonly id: string;
   readonly reference?: { readonly namespace?: string; readonly type?: string; readonly name?: string; readonly version?: string };
 }
 
@@ -202,10 +210,21 @@ export class ApiModules {
   private async loadLatestCatalog(): Promise<Map<string, string> | null> {
     const handle = new StoreConnectors(this.registry, this.fetchImpl).pick('private-code', 'get');
     if (!handle) return null;
-    const res = await handle.get('modules.json');
-    if (!res.ok) return null;
-    const entities = (await res.json()) as IModuleCatalogEntry[];
-    return this.indexCatalog(Array.isArray(entities) ? entities : []);
+    const indexRes = await handle.get(STORE_INDEX_KEY);
+    if (!indexRes.ok) {
+      await indexRes.body?.cancel();
+      return null;
+    }
+    const index = parseStoreIndex(await indexRes.json());
+    const latest = index?.palettes[this.namespace]?.latest;
+    if (!latest) return new Map();
+    const mRes = await handle.get(releaseManifestKeyOf(this.namespace, latest));
+    if (!mRes.ok) {
+      await mRes.body?.cancel();
+      return null;
+    }
+    const manifest = parseReleaseManifest<IModuleCatalogEntry>(await mRes.json());
+    return this.indexCatalog(manifest?.entities ?? []);
   }
 
   private catalogEntryOf(entity: IModuleCatalogEntry): { readonly name: string; readonly version: string } | null {

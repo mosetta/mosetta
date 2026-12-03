@@ -58,8 +58,10 @@ const BATCH_PROJECTS_SQL = 'SELECT p.id, p.subdomain, p.namespace, p.status, p.r
   + '(SELECT json_group_array(json_object(\'projectId\', project_id, \'id\', id, \'title\', title, \'allowances\', json(allowances), \'includes\', json(includes))) '
   + 'FROM (SELECT * FROM project_roles WHERE project_id = p.id ORDER BY id)) AS roles, '
   + '(SELECT json_group_array(role_id) FROM (SELECT role_id FROM grants WHERE project_id = p.id AND user_id = ? ORDER BY role_id)) AS member_roles, '
-  + '(SELECT json_group_array(json_object(\'brand\', brand, \'served\', served_by)) '
-  + 'FROM (SELECT brand, served_by FROM palette_attachments WHERE project_id = p.id ORDER BY attached_at, brand)) AS attachments, '
+  + '(SELECT json_group_array(json_object(\'brand\', brand, \'served\', served_by, \'owner\', owner_subdomain)) '
+  + 'FROM (SELECT a.brand, a.served_by, owner.subdomain AS owner_subdomain FROM palette_attachments a '
+  + 'LEFT JOIN tile_palettes tp ON tp.brand = a.brand LEFT JOIN projects owner ON owner.id = tp.project_id '
+  + 'WHERE a.project_id = p.id ORDER BY a.attached_at, a.brand)) AS attachments, '
   + 'EXISTS (SELECT 1 FROM identities WHERE user_id = ? AND subject IS NOT NULL) AS is_human '
   + 'FROM projects p '
   + 'LEFT JOIN project_resource_catalogues c ON c.project_id = p.id '
@@ -69,12 +71,16 @@ const BATCH_PROJECTS_SQL = 'SELECT p.id, p.subdomain, p.namespace, p.status, p.r
 function loadRowOperations(
   config: IProjectBatcherConfig,
   fallbackOps: Map<string, Promise<IResolvedOperations>>,
-  options: { readonly row: IBatchedProjectRow; readonly disabled: readonly string[]; readonly attached: readonly { brand: string; served: string | null }[]; readonly started: number },
+  options: { readonly row: IBatchedProjectRow; readonly disabled: readonly string[]; readonly attached: readonly { brand: string; served: string | null; owner?: string | null }[]; readonly started: number },
 ): Promise<IResolvedOperations> {
   const { row, disabled, attached, started } = options;
   if (row.operations_json !== null) {
     const parsed = ProjectCataloguePolicy.operations(JSON.parse(row.operations_json) as IOperationDefinition[]);
     return Promise.resolve({ operations: parsed, checkedAtMs: started, expiresAtMs: Number.MAX_SAFE_INTEGER });
+  }
+  const paletteOwners: Record<string, string> = {};
+  for (const one of attached) {
+    if (one.owner) paletteOwners[one.brand] = one.owner;
   }
   const record: IProjectRecord = {
     id: row.id, subdomain: row.subdomain, namespace: row.namespace ?? row.subdomain,
@@ -84,6 +90,7 @@ function loadRowOperations(
     disabledDistributions: disabled,
     palettes: attached.map((one) => one.brand),
     servedPalettes: attached.filter((one) => one.served !== null).map((one) => one.brand),
+    ...(Object.keys(paletteOwners).length > 0 ? { paletteOwners } : {}),
   };
   const providers = config.providers(record);
   const codeProviders = providers.filter((one) => one.store === 'public-code' || one.store === 'private-code');

@@ -24,6 +24,7 @@ import { createFileModuleLoader } from './harness/fileLoader.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { KIT_VERSION } from './harness/editorVersion.mjs';
+import { readThreeTierCatalogFromDir } from './helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
@@ -56,7 +57,7 @@ describe('@mosetta/ui-kit-react dock e2e', () => {
     // dockview css — a SHARED dependency artifact, no re-scoping; the global
     // body{} is still neutralized (dead prefix class — same semantics the per-module scope had);
     // dock's own authored styles remain a per-module artifact as before
-    const layoutCatalog = Object.fromEntries(JSON.parse(fs.readFileSync(path.join(distro, 'modules.json'), 'utf8')).map((e) => [e.id, e]));
+    const layoutCatalog = Object.fromEntries(readThreeTierCatalogFromDir(distro).map((e) => [e.id, e]));
     const cssDepsOf = (id) => (layoutCatalog[id]?.dependencies ?? []).filter((d) => d.startsWith('deps/') && d.endsWith('.css')).map((d) => artifactKeyOf(d, 'css'));
     const dockShared = cssDepsOf(DOCK);
     const dockviewCssRel = dockShared.find((p) => p.includes('dockview'));

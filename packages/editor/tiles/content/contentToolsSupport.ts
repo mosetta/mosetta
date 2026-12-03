@@ -1,5 +1,5 @@
 // Shared helpers and domain utilities for the editor's MCP content tools.
-import { ContentError, ContentRepository, IBlueprintNodeDoc, IPageDoc } from '@mosetta/content';
+import { ContentError, ContentRepository, IBlueprintNodeDoc, IPageDoc, pageReferences } from '@mosetta/content';
 import type { TContentKind } from '@mosetta/content';
 import { PREFAB_CANVAS_PATTERN, unitOf } from '@mosetta/content/units';
 import { compareVersions } from '@mosetta/content/versions';
@@ -160,7 +160,8 @@ export class ContentToolsSupport {
 
   /** Reports settings validation issues newly introduced by a write. */
   static async newSettingsIssues(catalog: CatalogService, before: IPageDoc | null, after: IPageDoc): Promise<{ settingsIssues?: string[] }> {
-    const schemaOf = blockSchemas(await catalog.descriptors());
+    const refs = [...new Set([...pageReferences(after), ...(before ? pageReferences(before) : [])])];
+    const schemaOf = blockSchemas(await catalog.componentSettings(refs));
     const lines = (page: IPageDoc): string[] => treeSettingsIssues(page, schemaOf).map(settingsIssueLine);
     const known = new Set(before ? lines(before) : []);
     const fresh = lines(after).filter((issue) => !known.has(issue));

@@ -11,6 +11,7 @@ import { PREVIEW_SHARE_PATH } from '../host/gateKeeper';
 import { createStoreForgeCache } from '../palettes/forgeProxy';
 import type { IForgeArtifactCache } from '../palettes/forgeProxy';
 import { frameworkVersionsOf, paletteTemplate } from '../palettes/paletteRelease';
+import { fetchUrlReleasedIds, readStoreReleasedIds } from '../palettes/storeCatalogReader';
 import { apiCallerJson } from '../platform/apiAccess';
 import type { IApiIdentity } from '../platform/apiAccess';
 import { apiPaletteProject, codePublishPhase, paletteTarget, serveApi } from '../platform/apiHost';
@@ -37,25 +38,16 @@ async function paletteTargetOf(
     allowPlatformReserved = await isOperator();
   }
   const project = await apiPaletteProject(palettes.registry, brand, projectHint, { allowPlatformReserved });
-  return project ? paletteTarget(palettes.template, brand, project.namespace) : null;
-}
-
-async function readCatalogIds(res: Response): Promise<string[]> {
-  if (!res.ok) {
-    await res.body?.cancel();
-    return [];
-  }
-  const catalog: unknown = await res.json();
-  return Array.isArray(catalog) ? catalog.map((entry: { id?: unknown }) => entry?.id).filter((id): id is string => typeof id === 'string') : [];
+  return project ? paletteTarget(palettes.template, brand, project.subdomain) : null;
 }
 
 async function releasedIn(target: IPublishTarget): Promise<string[]> {
   const store = target.providers.find((p) => p.store === 'public-code');
-  return store ? readCatalogIds(await new ConnectorHandle(store).get('modules.json')) : [];
+  return store ? readStoreReleasedIds(new ConnectorHandle(store)) : [];
 }
 
 async function platformReleased(platformCode: string): Promise<string[]> {
-  return readCatalogIds(await fetch(`${platformCode.endsWith('/') ? platformCode : `${platformCode}/`}modules.json`));
+  return fetchUrlReleasedIds(platformCode);
 }
 
 async function releasedFor(target: IPublishTarget, sites: IPortableSitesConfig | null): Promise<string[]> {

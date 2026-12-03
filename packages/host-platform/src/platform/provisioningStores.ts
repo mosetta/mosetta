@@ -1,7 +1,6 @@
-import { compareVersions } from '@mosetta/content/versions';
 import { GENERATION_PATH } from '@mosetta/content/paths';
 import { Errors } from '@mosetta/core';
-import { parseBlueprintRef } from '@mosetta/core/naming';
+import { parseStoreIndex } from '@mosetta/core/catalog';
 import type { IOperationDefinition } from '@mosetta/server-action/access';
 import { ConnectorHandle, parseStoreConnectors, StoreConnectors } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
@@ -123,7 +122,7 @@ export class StoreTemplateError extends HostPlatformError {
   }
 }
 
-const PALETTE_PLACEHOLDER = '{palette}';
+const SUBDOMAIN_PLACEHOLDER = '{subdomain}';
 
 /** Where a project is served: shared ones under the projects' domain, dedicated ones under the platform's. */
 export function hostOf(project: IProjectRecord, p: Pick<IProvisioning, 'projectsDomain' | 'platformDomain'>): string {
@@ -157,47 +156,31 @@ export async function markSiteChanged(store: IContentStore): Promise<void> {
   await contentDocuments(store).write(GENERATION_PATH, { at: new Date().toISOString(), id: crypto.randomUUID() });
 }
 
-interface IDistributionCatalogEntry {
-  readonly id?: unknown;
-  readonly internal?: unknown;
-  readonly title?: unknown;
-  readonly description?: unknown;
-  readonly icon?: unknown;
-  readonly cover?: unknown;
-  readonly source?: unknown;
-  readonly base?: unknown;
-  readonly reference?: { readonly type?: unknown; readonly namespace?: unknown; readonly version?: unknown };
-}
-
-/** The catalog's distribution entities as an owner chooses them — the editor's own left out. */
-export function platformDistributionsOf(catalog: unknown, base: string): IPlatformDistribution[] {
-  if (!Array.isArray(catalog)) return [];
+/** The store `index.json`'s palettes as an owner chooses them — internal distributions left out. */
+export function platformDistributionsOf(rawIndex: unknown, base: string): IPlatformDistribution[] {
+  const index = parseStoreIndex(rawIndex);
+  if (!index) return [];
   const text = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
-  const file = (id: string, name: unknown): string | undefined => {
-    if (typeof name !== 'string' || !name) return undefined;
-    const parsed = parseBlueprintRef(id);
-    if (!parsed) return `${base}${id}/${name}`;
-    return parsed.facet === 'distribution'
-      ? `${base}${parsed.pkg}@${parsed.version}/${name}`
-      : `${base}${parsed.pkg}@${parsed.version}/${parsed.tile}/${name}`;
-  };
-  const newest = new Map<string, IDistributionCatalogEntry>();
-  for (const entry of catalog as IDistributionCatalogEntry[]) {
-    if (entry?.reference?.type !== 'distribution' || entry.internal === true || typeof entry.id !== 'string' || typeof entry.reference.namespace !== 'string') continue;
-    const held = newest.get(entry.reference.namespace);
-    const versionOf = (e: IDistributionCatalogEntry): string => (typeof e.reference?.version === 'string' ? e.reference.version : '0');
-    if (!held || compareVersions(versionOf(entry), versionOf(held)) > 0) newest.set(entry.reference.namespace, entry);
-  }
-  return [...newest.values()].flatMap((entry) => {
-    if (typeof entry.id !== 'string' || typeof entry.reference?.namespace !== 'string') return [];
+  const file = (namespace: string, version: string, name: unknown): string | undefined => (
+    typeof name === 'string' && name ? `${base}${namespace}@${version}/${name}` : undefined
+  );
+  const out: IPlatformDistribution[] = [];
+  for (const [namespace, entry] of Object.entries(index.palettes)) {
+    if (entry.internal === true) continue;
     const optional = Object.fromEntries(Object.entries({
       description: text(entry.description),
-      iconUrl: file(entry.id, entry.icon),
-      coverUrl: file(entry.id, entry.cover),
+      iconUrl: file(namespace, entry.latest, entry.icon),
+      coverUrl: file(namespace, entry.latest, entry.cover),
       source: text(entry.source),
     }).filter(([, value]) => value !== undefined));
-    return [{ namespace: entry.reference.namespace, title: text(entry.title) ?? entry.reference.namespace, base: entry.base === true, ...optional }];
-  });
+    out.push({
+      namespace,
+      title: text(entry.title) ?? namespace,
+      base: entry.base === true,
+      ...optional,
+    });
+  }
+  return out;
 }
 
 /** What is wrong with turning these palettes off — one the platform has not, or the base one; null: nothing. */
@@ -213,16 +196,21 @@ export function distributionsIssue(
   return null;
 }
 
-function fillTemplate(value: unknown, project: IProjectRecord, palette = ''): unknown {
-  if (typeof value === 'string') return value.replaceAll('{projectId}', project.id).replaceAll('{contentPrefix}', project.storage.prefix).replaceAll(PALETTE_PLACEHOLDER, palette);
-  if (Array.isArray(value)) return value.map((v) => fillTemplate(v, project, palette));
+function fillTemplate(value: unknown, project: IProjectRecord, ownerSubdomain = project.subdomain): unknown {
+  if (typeof value === 'string') {
+    return value
+      .replaceAll('{projectId}', project.id)
+      .replaceAll('{contentPrefix}', project.storage.prefix)
+      .replaceAll(SUBDOMAIN_PLACEHOLDER, ownerSubdomain);
+  }
+  if (Array.isArray(value)) return value.map((v) => fillTemplate(v, project, ownerSubdomain));
   if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillTemplate(v, project, palette)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillTemplate(v, project, ownerSubdomain)]));
   }
   return value;
 }
 
-const isPaletteEntry = (entry: unknown): boolean => JSON.stringify(entry).includes(PALETTE_PLACEHOLDER);
+const isPaletteEntry = (entry: unknown): boolean => JSON.stringify(entry).includes(SUBDOMAIN_PLACEHOLDER);
 
 /** Concrete store connectors materialized from the platform template for a project. */
 export function providersFor(template: readonly unknown[], project: IProjectRecord): IStoreConnector[] {
@@ -232,9 +220,21 @@ export function providersFor(template: readonly unknown[], project: IProjectReco
       : entry));
   const paletteEntries = template.filter(isPaletteEntry);
   const served = new Set(project.servedPalettes ?? []);
-  const palettes = (project.palettes ?? []).flatMap((brand) => (fillTemplate(paletteEntries, project, brand) as Record<string, unknown>[])
-    .filter((entry) => !served.has(brand) || entry.store === 'public-code')
-    .map((entry) => ({ ...entry, source: brand })));
+  const byOwner = new Map<string, { readonly all: string[]; readonly local: string[] }>();
+  for (const brand of project.palettes ?? []) {
+    const owner = project.paletteOwners?.[brand] ?? project.subdomain;
+    const bucket = byOwner.get(owner) ?? { all: [], local: [] };
+    if (!bucket.all.includes(brand)) bucket.all.push(brand);
+    if (!served.has(brand) && !bucket.local.includes(brand)) bucket.local.push(brand);
+    byOwner.set(owner, bucket);
+  }
+  const palettes = [...byOwner.entries()].flatMap(([owner, group]) => (fillTemplate(paletteEntries, project, owner) as Record<string, unknown>[])
+    .filter((entry) => group.local.length > 0 || entry.store === 'public-code')
+    .map((entry) => ({
+      ...entry,
+      source: owner,
+      palettes: entry.store === 'private-code' ? group.local : group.all,
+    })));
   const externalHosts = (project.externalTileHosts ?? [])
     .filter((host) => host.enabled)
     .flatMap((host) => {
@@ -250,10 +250,14 @@ export function providersFor(template: readonly unknown[], project: IProjectReco
   return parseStoreConnectors([...own, ...palettes, ...externalHosts]);
 }
 
-/** The palettes a project takes tiles from as one cache key (served & external URL hosts marked). */
+/** The palettes a project takes tiles from as one cache key (owner, served, and external URL hosts marked). */
 export const palettesKeyOf = (project: IProjectRecord): string => {
   const served = new Set(project.servedPalettes ?? []);
-  const own = (project.palettes ?? []).map((brand) => (served.has(brand) ? `${brand}@served` : brand));
+  const own = (project.palettes ?? []).map((brand) => {
+    const owner = project.paletteOwners?.[brand];
+    const ownerTag = owner && owner !== project.subdomain ? `@${owner}` : '';
+    return `${brand}${ownerTag}${served.has(brand) ? '@served' : ''}`;
+  });
   const ext = (project.externalTileHosts ?? [])
     .filter((host) => host.enabled)
     .map((host) => `ext/${host.id}${host.allowServerActions ? '@srv' : ''}`);
@@ -267,13 +271,21 @@ export function contentStoreOf(template: readonly unknown[], project: IProjectRe
   return handle;
 }
 
-/** Project stores a removal empties (content and media), each verified to be scoped to the project. */
+/** Project stores a removal empties (content, media, and own writable code stores), each verified scoped to the project. */
 export function removalStoresOf(template: readonly unknown[], project: IProjectRecord): IRemovableStore[] {
   const stores = providersFor(template, project)
-    .filter((provider) => (provider.store === 'content' || provider.store === 'media') && provider.connector.transport === 's3');
+    .filter((provider) => {
+      if (provider.connector.transport !== 's3') return false;
+      if (provider.store === 'content' || provider.store === 'media') return true;
+      return (provider.store === 'public-code' || provider.store === 'private-code')
+        && provider.intent === 'read-write'
+        && provider.source === project.subdomain;
+    });
   for (const provider of stores) {
     const prefix = (provider.connector as { prefix?: string }).prefix ?? '';
-    if (!prefix.includes(project.id)) {
+    const isCode = provider.store === 'public-code' || provider.store === 'private-code';
+    const scoped = isCode ? prefix.includes(`projects/${project.subdomain}/`) : prefix.includes(project.id);
+    if (!scoped) {
       throw new StoreTemplateError(`the store ${provider.name} is not scoped to the project (prefix "${prefix}") — it is not emptied`);
     }
   }

@@ -169,6 +169,7 @@ export function asLooked(request: Request, response: Response, marked = true): R
 /** a draft as the corner menu shows it */
 interface IShownDraft {
   readonly id: string;
+  readonly pkg?: string;
   readonly channel?: string;
   readonly revision?: number;
   readonly version: string;
@@ -182,6 +183,22 @@ interface IShownDraft {
   readonly blocks: readonly string[];
 }
 
+function collectPoolDrafts(
+  pool: { drafts?: IShownDraft[] },
+  allowed: ReadonlySet<string>,
+  byPalette: Map<string, IShownDraft[]>,
+): void {
+  const fallbackBrand = allowed.size === 1 ? [...allowed][0] : undefined;
+  for (const draft of pool.drafts ?? []) {
+    if (typeof draft?.id !== 'string' || !draft.id.length || !Array.isArray(draft.blocks)) continue;
+    const brand = typeof draft.pkg === 'string' && draft.pkg ? draft.pkg : fallbackBrand;
+    if (!brand || !allowed.has(brand)) continue;
+    const list = byPalette.get(brand) ?? [];
+    list.push(draft);
+    byPalette.set(brand, list);
+  }
+}
+
 /**
  * The site's drafts for the corner menu (PREVIEW_DRAFTS_PATH): every palette of the site, as its
  * public pool says — for a browser that may look; nobody else is told.
@@ -192,23 +209,30 @@ export async function serveDrafts(
   const [request, providers, secret, fetchImpl = fetch] = args;
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
   if (!secret || !(await mayLook(request, ANY_LOOK, secret))) return json(403, { error: { code: 'NO_LOOK', message: 'a link with its key first' } });
-  const known = [...new Set(providers.flatMap((p) => (p.source ? [p.source] : [])))];
-  const brands = [...new Set(providers.flatMap((p) => (p.source && p.store === 'public-code' ? [p.source] : [])))];
-  const palettes = await Promise.all(brands.map(async (palette) => {
-    const base = publicBaseOf(providers, palette);
+  const known = [...new Set(providers.flatMap((p) => (p.palettes?.length ? p.palettes : (p.source ? [p.source] : []))))];
+  const hostEntries = new Map<string, { readonly base: string; readonly allowed: Set<string> }>();
+  for (const p of providers) {
+    if (!p.source || p.store !== 'public-code') continue;
+    const base = publicBaseOf(providers, p.source);
+    if (!base) continue;
+    const normBase = base.endsWith('/') ? base : `${base}/`;
+    const entry = hostEntries.get(normBase) ?? { base: normBase, allowed: new Set<string>() };
+    for (const brand of p.palettes?.length ? p.palettes : [p.source]) entry.allowed.add(brand);
+    hostEntries.set(normBase, entry);
+  }
+  const byPalette = new Map<string, IShownDraft[]>();
+  await Promise.all([...hostEntries.values()].map(async ({ base, allowed }) => {
     try {
-      const res = await fetchImpl(`${base.endsWith('/') ? base : `${base}/`}drafts/pool.json`);
+      const res = await fetchImpl(`${base}drafts/pool.json`);
       if (!res.ok) {
         await res.body?.cancel();
-        return null;
+        return;
       }
-      const pool = await res.json() as { drafts?: IShownDraft[] };
-      const drafts = (pool.drafts ?? []).filter((d) => typeof d?.id === 'string' && d.id.length > 0 && Array.isArray(d.blocks));
-      return drafts.length ? { palette, drafts } : null;
+      collectPoolDrafts((await res.json()) as { drafts?: IShownDraft[] }, allowed, byPalette);
     } catch {
       // fallback: unreachable palette pool is omitted from the drafts menu
-      return null;
     }
   }));
-  return json(200, { palettes: palettes.filter(Boolean), known });
+  const palettes = [...byPalette.entries()].map(([palette, drafts]) => ({ palette, drafts }));
+  return json(200, { palettes, known });
 }

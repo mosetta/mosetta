@@ -167,24 +167,25 @@ describe('palette release: the pieces', () => {
 
   it('a build\'s files become the push `mosetta push` makes: both descriptors, every file with its hash', async () => {
     const files = new Map([
-      ['public/modules.json', encoder.encode('[{"id":"x"}]')],
+      ['public/index.json', encoder.encode(JSON.stringify({ version: 1, palettes: { acme: { latest: '0.0.1', versions: ['0.0.1'] } } }))],
+      ['public/acme@0.0.1/manifest.json', encoder.encode(JSON.stringify({ version: 1, pkg: 'acme', release: '0.0.1', entities: [{ id: 'x' }] }))],
       ['public/acme@0.0.1/x/x.component.js', encoder.encode('x')],
-      ['private/modules.json', encoder.encode('[]')],
+      ['private/index.json', encoder.encode(JSON.stringify({ version: 1, palettes: {} }))],
     ]);
     const entries = parseTar(await pushBodyOf(files, { snapshot: 3 })) as { name: string; data: Uint8Array }[];
     const manifest = JSON.parse(decoder.decode(entries.find((e) => e.name === 'release.json')!.data)) as { catalogs: unknown; files: { public: { key: string; size: number; sha256: string }[] }; provenance: unknown };
     expect(manifest.catalogs).toEqual({ public: [{ id: 'x' }], private: [] });
-    expect(manifest.files.public.map((f) => f.key)).toEqual(['acme@0.0.1/x/x.component.js', 'modules.json']);
-    expect(manifest.files.public[0]).toEqual({ key: 'acme@0.0.1/x/x.component.js', size: 1, sha256: '2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881' });
+    expect(manifest.files.public.map((f) => f.key)).toEqual(['acme@0.0.1/manifest.json', 'acme@0.0.1/x/x.component.js', 'index.json']);
+    expect(manifest.files.public[1]).toEqual({ key: 'acme@0.0.1/x/x.component.js', size: 1, sha256: '2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881' });
     expect(manifest.provenance).toEqual({ snapshot: 3 });
-    expect(entries.map((e) => e.name).sort()).toEqual(['private/modules.json', 'public/acme@0.0.1/x/x.component.js', 'public/modules.json', 'release.json']);
+    expect(entries.map((e) => e.name).sort()).toEqual(['private/index.json', 'public/acme@0.0.1/manifest.json', 'public/acme@0.0.1/x/x.component.js', 'public/index.json', 'release.json']);
   });
 });
 
 describe('the API: a palette\'s sources and its release from them', () => {
   const s3 = (store: string) => ({
     name: store, store, intent: 'read-write',
-    connector: { transport: 's3', endpoint: 'https://acc.r2.cloudflarestorage.com/', bucket: store === 'public-code' ? 'code' : 'private', prefix: 'palettes/{palette}/', credentials: { accessKeyId: 'AK', secretAccessKey: 'SK' } },
+    connector: { transport: 's3', endpoint: 'https://acc.r2.cloudflarestorage.com/', bucket: store === 'public-code' ? 'code' : 'private', prefix: 'projects/{subdomain}/', credentials: { accessKeyId: 'AK', secretAccessKey: 'SK' } },
   });
   const template = parsePaletteTemplate(JSON.stringify({ palettes: { providers: [s3('public-code'), s3('private-code')] } }))!;
 
@@ -226,8 +227,8 @@ describe('the API: a palette\'s sources and its release from them', () => {
   const answer = (report: object, lock: string | null = null) => writeTar([
     { name: 'report.json', data: encoder.encode(JSON.stringify(report)) },
     ...(lock ? [{ name: 'pnpm-lock.yaml', data: encoder.encode(lock) }] : []),
-    { name: 'out/public/modules.json', data: encoder.encode('[]') },
-    { name: 'out/private/modules.json', data: encoder.encode('[]') },
+    { name: 'out/public/index.json', data: encoder.encode(JSON.stringify({ version: 1, palettes: {} })) },
+    { name: 'out/private/index.json', data: encoder.encode(JSON.stringify({ version: 1, palettes: {} })) },
   ]);
 
   it('reads the template before the first write, writes over the snapshot read, refuses a stale one and a stranger', async () => {
@@ -255,7 +256,7 @@ describe('the API: a palette\'s sources and its release from them', () => {
     expect(asked.get('sources/tiles/card/card.component.tsx')).toBe(CARD);
     expect(JSON.parse(asked.get('released.json')!)).toEqual(['acme@0.0.3/__palette__/distribution']);
     // the version and the lock are a snapshot of their own
-    const head = (await readHead(store))!.snapshot;
+    const head = (await readHead(store, 'acme'))!.snapshot;
     expect(head).toMatchObject({ n: 2, base: 1, note: 'release 0.0.4' });
     expect((await filesOf(store, head))['pnpm-lock.yaml']).toBe('lockfileVersion: \'9.0\'\n');
     // pushed as `mosetta push` pushes, the palette's target bound to that request alone
@@ -278,7 +279,7 @@ describe('the API: a palette\'s sources and its release from them', () => {
     expect(JSON.parse(asked.get('options.json')!), 'asked as a check').toEqual({ mode: 'production', check: true });
     expect(versionOf(asked.get('sources/package.json')), 'the version as it is — none is spent').toBe('0.0.1');
     expect(pushed, 'nothing released').toEqual([]);
-    expect((await readHead(store))!.snapshot.n, 'no snapshot written, the lock that moved included').toBe(1);
+    expect((await readHead(store, 'acme'))!.snapshot.n, 'no snapshot written, the lock that moved included').toBe(1);
     expect((await call('/v1/palettes/acme/check', { method: 'POST', body: '{"snapshot": 7}' })).status, 'only the last').toBe(409);
   });
 
@@ -290,6 +291,6 @@ describe('the API: a palette\'s sources and its release from them', () => {
     expect(res.status).toBe(422);
     expect(await res.json()).toEqual({ ok: false, refused: 'the build stopped at typecheck', stage: 'typecheck', output: 'tiles/card/card.component.tsx(1,1): error TS2322: nope', times: {} });
     expect(pushed).toEqual([]);
-    expect((await readHead(store))!.snapshot.n, 'no snapshot of a release that did not happen').toBe(1);
+    expect((await readHead(store, 'acme'))!.snapshot.n, 'no snapshot of a release that did not happen').toBe(1);
   });
 });

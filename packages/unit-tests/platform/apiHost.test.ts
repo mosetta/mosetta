@@ -7,15 +7,16 @@ import { ApiConfigError, ApiModules, paletteTarget, parsePaletteTemplate, parseP
 import type { IStoreConnector } from '../../stores/src/stores';
 import type { IApiHost } from '../../host-platform/src/platform';
 import { parseTar } from '../../tar/src/tar.mjs';
+import { threeTierResponseFor } from '../catalogFixture';
 
 const s3 = (store: string, prefix: string) => ({
   name: store, store, intent: 'read-write',
   connector: { transport: 's3', endpoint: 'https://acc.r2.cloudflarestorage.com/', bucket: store === 'public-code' ? 'cdn' : 'private', prefix, credentials: { accessKeyId: 'AK', secretAccessKey: 'SK' } },
 });
 const TARGETS = JSON.stringify({
-  platform: { providers: [s3('public-code', 'platform/'), s3('private-code', 'platform/')], requireClean: true },
-  lab: { providers: [s3('public-code', 'lab/'), s3('private-code', 'lab/')] },
-  palettes: { providers: [s3('public-code', 'palettes/{palette}/'), s3('private-code', 'palettes/{palette}/')] },
+  platform: { providers: [s3('public-code', 'projects/platform/'), s3('private-code', 'projects/platform/')], requireClean: true },
+  lab: { providers: [s3('public-code', 'projects/lab/'), s3('private-code', 'projects/lab/')] },
+  palettes: { providers: [s3('public-code', 'projects/{subdomain}/'), s3('private-code', 'projects/{subdomain}/')] },
 });
 
 describe('publish targets', () => {
@@ -35,12 +36,12 @@ describe('publish targets', () => {
     const target = paletteTarget(template, 'acme');
     expect(target).toMatchObject({ name: 'palettes/acme', palette: 'acme', requireClean: false });
     expect(target.providers.map((p) => [p.name, (p.connector as { prefix?: string }).prefix])).toEqual([
-      ['palettes/acme:public-code', 'palettes/acme/'],
-      ['palettes/acme:private-code', 'palettes/acme/'],
+      ['palettes/acme:public-code', 'projects/acme/'],
+      ['palettes/acme:private-code', 'projects/acme/'],
     ]);
     expect(parsePaletteTemplate(JSON.stringify({ platform: {} })), 'none: no palettes here').toBeNull();
-    expect(() => parsePaletteTemplate(JSON.stringify({ palettes: { providers: [s3('public-code', 'p/'), s3('private-code', 'p/')] } })), 'no place for the brand').toThrow(ApiConfigError);
-    expect(() => parsePaletteTemplate(JSON.stringify({ palettes: { providers: [s3('public-code', 'palettes/{palette}/')] } })), 'one store').toThrow(ApiConfigError);
+    expect(() => parsePaletteTemplate(JSON.stringify({ palettes: { providers: [s3('public-code', 'p/'), s3('private-code', 'p/')] } })), 'no place for the subdomain').toThrow(ApiConfigError);
+    expect(() => parsePaletteTemplate(JSON.stringify({ palettes: { providers: [s3('public-code', 'projects/{subdomain}/')] } })), 'one store').toThrow(ApiConfigError);
   });
 
   it('a half-described target stops the API from starting', () => {
@@ -58,10 +59,13 @@ describe('the API\'s modules', () => {
       { id: '@mosetta/api@0.0.9/code/server', reference: { namespace: '@mosetta/api', type: 'server', name: 'code', version: '0.0.9' } },
       { id: '@mosetta/api@0.0.10/code/server', reference: { namespace: '@mosetta/api', type: 'server', name: 'code', version: '0.0.10' } },
       { id: 'other@9.9.9/code/server', reference: { namespace: 'other', type: 'server', name: 'code', version: '9.9.9' } },
-      { id: '@mosetta/api@1.0.0/code/component', reference: { namespace: '@mosetta/api', type: 'component', name: 'code', version: '1.0.0' } },
+      { id: '@mosetta/api@0.0.10/code/component', reference: { namespace: '@mosetta/api', type: 'component', name: 'code', version: '0.0.10' } },
     ];
-    const fetchImpl = (() => Promise.resolve(new Response(JSON.stringify(catalog), { headers: { etag: '"1"' } }))) as unknown as typeof fetch;
-    const own = [{ name: 'api-private', store: 'private-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.example/api/' } }] as const;
+    const fetchImpl: typeof fetch = (input) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString());
+      return Promise.resolve(threeTierResponseFor(url.pathname.replace(/^\/projects\/api\//, ''), catalog));
+    };
+    const own = [{ name: 'api-private', store: 'private-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.example/projects/api/' } }] as const;
     const modules = new ApiModules(own, '@mosetta/api', fetchImpl);
     expect(await modules.fullIdOf('code')).toBe('@mosetta/api@0.0.10/code/server');
     expect(await modules.fullIdOf('nope')).toBeNull();
@@ -78,8 +82,14 @@ describe('the API\'s modules', () => {
       { id: '@acme/api@1.0.0-alpha.2/dotnum/server' },
       { id: '@acme/api@1.0.0-alpha.10/dotnum/server' },
     ];
-    const fetchImpl = (() => Promise.resolve(new Response(JSON.stringify(catalog)))) as unknown as typeof fetch;
-    const own = [{ name: 'api-private', store: 'private-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.example/api/' } }] as const;
+    const fetchImpl: typeof fetch = (input) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString());
+      const rel = url.pathname.replace(/^\/projects\/api\//, '');
+      if (rel === 'index.json') return Promise.resolve(Response.json({ version: 1, palettes: { '@acme/api': { latest: '1.0.0', versions: ['1.0.0'] } } }));
+      if (rel === '@acme/api@1.0.0/manifest.json') return Promise.resolve(Response.json({ version: 1, pkg: '@acme/api', release: '1.0.0', entities: catalog }));
+      return Promise.resolve(new Response(null, { status: 404 }));
+    };
+    const own = [{ name: 'api-private', store: 'private-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.example/projects/api/' } }] as const;
     const modules = new ApiModules(own, '@acme/api', fetchImpl);
     expect(await modules.fullIdOf('forms/pay')).toBe('@acme/api@1.0.0/forms/pay/server');
     expect(await modules.fullIdOf('billing')).toBe('@acme/api@1.0.0-beta.1/billing/server');

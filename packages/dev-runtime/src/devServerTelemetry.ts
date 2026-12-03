@@ -1,4 +1,6 @@
 // Local in-memory telemetry ingestion, query, pipeline, aggregate, and tail SSE routes for devServer.
+import { parseReleaseManifest, parseStoreIndex, releaseManifestKeyOf, STORE_INDEX_KEY } from '@mosetta/core/catalog';
+import { formatDistributionId, tileArtifactPath } from '@mosetta/core/naming';
 import { TelemetrySanitizer, TraceIdGenerator } from '@mosetta/telemetry';
 import type { ITelemetryAttrFilter, ITelemetryEvent, TTelemetryKind, TTelemetryLevel, TTelemetryStage } from '@mosetta/telemetry';
 import {
@@ -58,18 +60,39 @@ function devAttrFiltersOf(params: URLSearchParams): ITelemetryAttrFilter[] {
 }
 
 async function loadDevTelemetryCatalog(env: IDevEnv, tel: IDevTelemetryState): Promise<IProjectTelemetryCatalog> {
-  let descriptors: IDescriptorWithTelemetry[] = [];
+  const descriptors: IDescriptorWithTelemetry[] = [];
   if (env.FILES) {
     try {
-      const res = await diskGet(env, `${CURRENT}/public/modules.json`);
-      if (res.ok) {
-        const parsed: unknown = await res.json();
-        if (Array.isArray(parsed)) descriptors = parsed as IDescriptorWithTelemetry[];
-      } else {
-        await res.arrayBuffer();
+      const idxRes = await diskGet(env, `${CURRENT}/public/${STORE_INDEX_KEY}`);
+      const index = idxRes.ok ? parseStoreIndex(await idxRes.json()) : (await idxRes.arrayBuffer(), null);
+      if (index) {
+        const manifests = await Promise.all(Object.entries(index.palettes).map(async ([pkg, entry]) => {
+          const mRes = await diskGet(env, `${CURRENT}/public/${releaseManifestKeyOf(pkg, entry.latest)}`);
+          if (!mRes.ok) {
+            await mRes.arrayBuffer();
+            return [];
+          }
+          return parseReleaseManifest<IDescriptorWithTelemetry & { id: string; hasTelemetryEvents?: boolean; hasPaletteTelemetryEvents?: boolean }>(await mRes.json())?.entities ?? [];
+        }));
+        await Promise.all(manifests.flat().map(async (entity) => {
+          if (entity.hasTelemetryEvents !== true && entity.hasPaletteTelemetryEvents !== true) {
+            if (entity.telemetryEvents || entity.paletteTelemetryEvents) descriptors.push(entity);
+            return;
+          }
+          const jsonKey = entity.reference?.type === 'distribution' && entity.reference.namespace && entity.reference.version
+            ? tileArtifactPath(formatDistributionId(entity.reference.namespace, entity.reference.version), 'json')
+            : tileArtifactPath(entity.id ?? '', 'json');
+          if (!jsonKey) return;
+          const fullRes = await diskGet(env, `${CURRENT}/public/${jsonKey}`);
+          if (!fullRes.ok) {
+            await fullRes.arrayBuffer();
+            return;
+          }
+          descriptors.push((await fullRes.json()) as IDescriptorWithTelemetry);
+        }));
       }
     } catch {
-      // fallback: missing or invalid modules.json in dev still leaves host events available.
+      // fallback: missing or invalid index.json in dev still leaves host events available.
     }
   }
   const catalog = TelemetrySchemaCatalog.build(DEV_PROJECT, descriptors);

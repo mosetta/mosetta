@@ -1,13 +1,15 @@
+import { pageReferences } from '@mosetta/content';
 import type { IContentMutationTarget, IPageDoc } from '@mosetta/content';
 import { PREFAB_CANVAS_PATTERN } from '@mosetta/content/units';
 import { compareVersions } from '@mosetta/content/versions';
-import { formatTileId } from '@mosetta/core/naming';
+import { parseStoreIndex, STORE_INDEX_KEY } from '@mosetta/core/catalog';
+import { formatTileId, parseBlueprintRef } from '@mosetta/core/naming';
 import type { IPerson, IProjectRecord } from '@mosetta/tenancy';
 import { PREVIEW_SHARE_PATH } from '@mosetta/host-platform/internal';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
 import type { TBlockSchemaOf } from '@mosetta/settings/check';
 import { McpProtocolError, McpToolError } from '../errors';
-import { EDITOR_NAMESPACE, PREVIEW_HOURS } from './mcpSiteModels';
+import { EDITOR_NAMESPACE, fetchLazySettings, PREVIEW_HOURS } from './mcpSiteModels';
 import type {
   ICatalogEntry,
   IDraftReadOptions,
@@ -43,6 +45,8 @@ const EDITOR_TTL_MS = 60_000;
  */
 export class McpSiteCaller {
   private readonly catalogs = new Map<string, Promise<readonly ICatalogEntry[]>>();
+
+  private readonly settingsCache = new Map<string, Promise<Readonly<Record<string, unknown>> | null>>();
 
   constructor(
     readonly reach: ISiteReach,
@@ -93,14 +97,11 @@ export class McpSiteCaller {
     return kind === 'prefabs' ? PREFAB_CANVAS_PATTERN : typeof pattern === 'string' ? pattern : '/';
   }
 
-  /** Resolves the newest editor content module id from a platform catalog JSON array. */
+  /** Resolves the newest editor content module id from a platform `index.json` object. */
   static editorContentModuleOf(catalog: unknown): string | null {
-    const editors = (Array.isArray(catalog) ? catalog as ICatalogEntry[] : [])
-      .filter((entry) => entry?.reference?.type === 'distribution'
-        && entry.reference.namespace === EDITOR_NAMESPACE
-        && typeof entry.reference.version === 'string');
-    const newest = McpSiteCaller.latestBy(editors, () => EDITOR_NAMESPACE, (entry) => entry.reference.version)[0];
-    return newest ? formatTileId({ pkg: EDITOR_NAMESPACE, version: newest.reference.version, tile: 'content', facet: 'server' }) : null;
+    const index = parseStoreIndex(catalog);
+    const latest = index?.palettes[EDITOR_NAMESPACE]?.latest;
+    return latest ? formatTileId({ pkg: EDITOR_NAMESPACE, version: latest, tile: 'content', facet: 'server' }) : null;
   }
 
   /** Returns a cached lookup for the platform's newest editor content module id, refreshed once a minute. */
@@ -108,7 +109,7 @@ export class McpSiteCaller {
     codeBase: string,
     fetchImpl: (url: string) => Promise<Response> = (url) => fetch(url),
   ): () => Promise<string | null> {
-    const catalogUrl = `${codeBase.endsWith('/') ? codeBase : `${codeBase}/`}modules.json`;
+    const catalogUrl = `${codeBase.endsWith('/') ? codeBase : `${codeBase}/`}${STORE_INDEX_KEY}`;
     let kept: { at: number; id: string | null } | null = null;
     return async () => {
       if (!kept || Date.now() - kept.at > EDITOR_TTL_MS) {
@@ -187,13 +188,27 @@ export class McpSiteCaller {
     return held;
   }
 
-  async schemasOf(site: string): Promise<TBlockSchemaOf> {
-    return blockSchemas(await this.componentsOf(site));
+  async schemasOf(site: string, refs?: readonly string[]): Promise<TBlockSchemaOf> {
+    const components = await this.componentsOf(site);
+    const wanted = new Set<string>();
+    for (const ref of refs ?? []) {
+      wanted.add(ref);
+      const parsed = parseBlueprintRef(ref);
+      if (parsed) wanted.add(formatTileId(parsed));
+    }
+    const enriched = await Promise.all(components.map(async (entry) => {
+      if (entry.settings !== undefined || !entry.settingsUrl) return entry;
+      if (refs && !wanted.has(entry.id)) return entry;
+      const settings = await fetchLazySettings(entry.settingsUrl, this.settingsCache);
+      return settings ? { ...entry, settings } : entry;
+    }));
+    return blockSchemas(enriched);
   }
 
   /** Computes settings validation issues introduced by a page mutation compared to `before`. */
   async newSettingsIssues(site: string, before: IPageDoc | null, after: IPageDoc): Promise<{ settingsIssues?: string[] }> {
-    const schemaOf = await this.schemasOf(site);
+    const refs = [...new Set([...pageReferences(after), ...(before ? pageReferences(before) : [])])];
+    const schemaOf = await this.schemasOf(site, refs);
     const lines = (page: IPageDoc): string[] => treeSettingsIssues(page, schemaOf).map(settingsIssueLine);
     const known = new Set(before ? lines(before) : []);
     const fresh = lines(after).filter((issue) => !known.has(issue));

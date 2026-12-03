@@ -43,7 +43,7 @@ export async function projectIoFixture(ttl = 10000, kind: 'program' | 'session' 
   const tokens = await manager.open({ personId: person.id, kind, label: 'I/O',
     ...(kind === 'program' ? { grant: { id: crypto.randomUUID(), ceiling: may } } : {}) });
   const providers: IStoreConnector[] = [{ name: 'code', source: 'code', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/' } }];
-  const permissions = new ProjectPermissionCatalogues(() => Promise.resolve(Response.json([])), () => clock, 10000);
+  const permissions = new ProjectPermissionCatalogues(() => Promise.resolve(Response.json({ version: 1, palettes: {} })), () => clock, 10000);
   const projects = new MaterializedProjectAuthorization(catalogues, registry, sourceKey, () => providers, permissions, () => clock);
   const current = new CurrentProjectAccess(sessions, sessions, projects, () => clock, ttl);
   const verifier = new AccessPassVerifier(policy, new AccessKeyRepository(keys.jwks()), () => Math.floor(clock / 1000));

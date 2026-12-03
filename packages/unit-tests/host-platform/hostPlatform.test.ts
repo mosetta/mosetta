@@ -56,7 +56,12 @@ describe('@mosetta/host-platform portable host services (no Cloudflare)', () => 
         { name: '@mosetta/assistant.use', target: 'resource', title: 'Use assistants', about: 'Ask assistants to help' },
       ],
     };
-    const storeFetch: typeof fetch = () => Promise.resolve(Response.json([distribution]));
+    const storeFetch: typeof fetch = (input) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString());
+      if (url.pathname === '/index.json') return Promise.resolve(Response.json({ version: 1, palettes: { '@mosetta/assistant': { latest: '1.0.0', versions: ['1.0.0'] } } }));
+      if (url.pathname === '/@mosetta/assistant@1.0.0/manifest.json') return Promise.resolve(Response.json({ version: 1, pkg: '@mosetta/assistant', release: '1.0.0', entities: [distribution] }));
+      return Promise.resolve(new Response(null, { status: 404 }));
+    };
     const catalogues = new ProjectPermissionCatalogues(storeFetch, Date.now, 0);
     const providers = () => [{ name: 'pub', source: 'host', store: 'public-code' as const, intent: 'read' as const, connector: { transport: 'web' as const, url: 'https://cdn.example/' } }];
 

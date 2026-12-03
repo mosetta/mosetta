@@ -47,7 +47,7 @@ describe('@mosetta/auth-service portable HTTP service (no Cloudflare)', () => {
     await registry.setStatus(project.id, 'active');
     raw.prepare('UPDATE projects SET ready = 1 WHERE id = ?').run(project.id);
 
-    const catalogues = new ProjectPermissionCatalogues(() => Promise.resolve(Response.json([])), Date.now, 0);
+    const catalogues = new ProjectPermissionCatalogues(() => Promise.resolve(Response.json({ version: 1, palettes: {} })), Date.now, 0);
     const providers = () => [{ name: 'pub', source: 'host', store: 'public-code' as const, intent: 'read' as const, connector: { transport: 'web' as const, url: 'https://cdn.example/' } }];
     const authzSource = new RegistryProjectAuthorization(registry, providers, catalogues);
     const consentSource = new RegistryIdentityConsent(registry, providers, catalogues, {

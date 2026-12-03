@@ -8,6 +8,7 @@ import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDevRuntime } from '../../dev-runtime/src/dev-runtime.ts';
 import { signRequest } from '../../stores/src/sigv4.ts';
+import { threeTierFiles } from './helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const codeRoot = path.resolve(here, '../../..');
@@ -39,7 +40,11 @@ describe('native explicit local project metadata', () => {
     // Legacy bytes are conserved and are not adopted by the new domain actor.
     fs.writeFileSync(path.join(temporary, 'notes.json'), '{"text":"legacy conserved"}');
     fs.writeFileSync(path.join(temporary, 'resources.seed.json'), '[{"id":"legacy"}]');
-    fs.writeFileSync(path.join(temporary, 'static/current/public/modules.json'), '[]');
+    for (const [rel, body] of threeTierFiles([])) {
+      const abs = path.join(temporary, 'static/current/public', ...rel.split('/'));
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, body);
+    }
     origin = 'http://dev.mosetta.local';
     const providers = [read, write].map((credentials, index) => ({ name: 'dev', store: 'content', intent: index ? 'read-write' : 'read', connector: { transport: 's3', endpoint: origin + '/__mosetta_s3__/', bucket: 'content', credentials } }));
     providers.push({ name: 'dev', store: 'public-code', intent: 'read', connector: { transport: 'web', url: origin + '/' } }, { name: 'dev', store: 'private-code', intent: 'read', connector: { transport: 'web', url: origin + '/private/' } });
@@ -54,7 +59,11 @@ describe('native explicit local project metadata', () => {
       fs.writeFileSync(outFile, code);
       catalogue.push({ id, dependencies: [], integrity });
     }
-    fs.writeFileSync(path.join(temporary, 'static/current/private/modules.json'), JSON.stringify(catalogue));
+    for (const [rel, body] of threeTierFiles(catalogue)) {
+      const abs = path.join(temporary, 'static/current/private', ...rel.split('/'));
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, body);
+    }
     contentProfile = { root: 'a'.repeat(64), bootstrap: 'b'.repeat(96), expiresAtMs: Date.now() + 60_000, stateDir: path.join(temporary, '.mosetta/content-profile/state') };
     runtime = await launch();
     const login = await runtime.fetch(origin + '/__mosetta__/dev/session?key=' + 'b'.repeat(96), { redirect: 'manual' }); expect(login.status).toBe(303);

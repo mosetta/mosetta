@@ -18,7 +18,7 @@ async function fixture(ttl = 10_000) {
   const providers: IStoreConnector[] = [{ name: 'platform', source: 'platform', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://platform.test/' } }];
   const catalogue = new ProjectPermissionCatalogues(() => {
     calls += 1;
-    return Promise.resolve(fail ? new Response(null, { status: 503 }) : Response.json([]));
+    return Promise.resolve(fail ? new Response(null, { status: 503 }) : Response.json({ version: 1, palettes: {} }));
   }, () => now);
   const projects = new RegistryProjectAuthorization(registry, () => providers, catalogue, () => now);
   const keys = new AccessKeyRepository({ keys: [{ ...await exportJWK((await generateKeyPair('ES256', { extractable: true })).privateKey), kid: 'test' }] }, 'test');

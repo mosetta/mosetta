@@ -40,11 +40,16 @@ Every compiled tile artifact and npm dependency is addressed by a deterministic 
 | Blueprint prefab | `<pkg>@live/<name>/prefab` | `public/prefabs/<pkg>/<name>.json` |
 | Draft override | `<pkg>:<draft>` or `<pkg>.<tile>:<draft>` | — |
 
-Built tile facet files use `<tileBase>.<facet>.<ext>`, where `<tileBase>` is the last `/`-segment of `<tile>` (for example, `hero` → `hero.component.js`, nested `forms/button` → `button.component.js` and `button.styles.css`, and `card/styles` → `styles.styles.css`), so browser DevTools and Network views always show the tile name alongside the facet even without sourcemaps. Component styles emit as `<tileBase>.styles.css`, while `editor` and `script` styles emit as `<tileBase>.editor.css` and `<tileBase>.script.css`. Private outputs emit `<tileBase>.server.mjs`, `<tileBase>.ssr.mjs`, `<tileBase>.<facet>.json`, and sourcemaps (`<tileBase>.<facet>.(js|mjs).map`) under `private/`. Canonical logical module IDs (`<pkg>@<ver>/<tile>/<facet>`), blueprint refs (`<pkg>@<ver>/<tile>`), dependencies (`deps/<spec>@<ver>`), prefabs (`<pkg>@live/<name>/prefab`), drafts (`<pkg>:<draft>`), and auxiliary files (`distribution.json`, `loader.js`, `doc.md`, icons/assets, `modules.json`) remain unchanged.
+Built tile facet files use `<tileBase>.<facet>.<ext>`, where `<tileBase>` is the last `/`-segment of `<tile>` (for example, `hero` → `hero.component.js`, nested `forms/button` → `button.component.js` and `button.styles.css`, and `card/styles` → `styles.styles.css`), so browser DevTools and Network views always show the tile name alongside the facet even without sourcemaps. Component styles emit as `<tileBase>.styles.css`, while `editor` and `script` styles emit as `<tileBase>.editor.css` and `<tileBase>.script.css`. Private outputs emit `<tileBase>.server.mjs`, `<tileBase>.ssr.mjs`, `<tileBase>.<facet>.json`, and sourcemaps (`<tileBase>.<facet>.(js|mjs).map`) under `private/`. Canonical logical module IDs (`<pkg>@<ver>/<tile>/<facet>`), blueprint refs (`<pkg>@<ver>/<tile>`), dependencies (`deps/<spec>@<ver>`), prefabs (`<pkg>@live/<name>/prefab`), drafts (`<pkg>:<draft>`), and auxiliary files (`distribution.json`, `loader.js`, `doc.md`, icons/assets) remain unchanged.
 
 Root npm dependency artifacts follow the same readability convention: logical dependency IDs remain `deps/<pkg>@<ver>` (root) and `deps/<pkg>@<ver>/<subpath>` (subpath), while root dependency files emit at `deps/<pkg>@<ver>/<pkgName>@<ver>.js` (`<pkgName>@<ver>.json` and `private/deps/<pkg>@<ver>/<pkgName>@<ver>.js.map`), where `<pkgName>` is the unscoped package name without `@scope/` (for example, `deps/react@19.2.0/react@19.2.0.js` and `deps/@mosetta/runtime@0.0.44/runtime@0.0.44.js`). Subpath dependencies keep `deps/<pkg>@<ver>/<subpath>.js` (or `.mjs`/`.css`), so an explicit `import 'pkg/index'` or `import 'pkg/index.js'` maps cleanly to `deps/<pkg>@<ver>/index.js` (`index.json`, `private/deps/<pkg>@<ver>/index.js.map`) without colliding with the root artifact. The unified helpers in `@mosetta/core/naming` (re-exported via `@mosetta/runtime/naming`) — `depCdnPath`, `parseDepArtifactPath`, `canonicalDepSpecifier`, and `depAliasesOf` — share this rule across build, runtime, server, editor, and host adapters (root `deps/<pkg>@<ver>` aliases only `[id]` without `/index`, while subpath `deps/<pkg>@<ver>/<subpath>` aliases `<subpath>` ↔ `<subpath>.js`).
 
-Artifacts are compiled by `esbuild` as passive CJS factories (`globalThis.__mosetta__[id] = [factory, deps]`) alongside a `modules.json` descriptor with SHA-384 integrity hashes, so tiles from independent tile hosts resolve side by side without regenerating import maps.
+Artifacts are compiled by `esbuild` as passive CJS factories (`globalThis.__mosetta__[id] = [factory, deps]`) and indexed by a **three-tier catalog** inside each project's mirrored code store (`projects/<subdomain>/`), with SHA-384 integrity hashes so tiles from independent tile hosts resolve side by side without regenerating import maps:
+
+- **`index.json` (`Cache-Control: no-cache`, minified):** Thin root table of contents listing each released palette's versions and metadata plus live prefabs, updated atomically via `If-Match` CAS as the final step of a release.
+- **`<pkg>@<ver>/manifest.json` (`Cache-Control: public, max-age=31536000, immutable`, minified):** Immutable per-release graph containing that release's tile facet descriptors and transitive `deps/*` entries, stripped of heavy `settings` and `telemetryEvents` payloads so SSR isolates, the editor, and `<Mosaic>` load only the exact versions present on a page.
+- **`deps/index.json` (`Cache-Control: no-cache`, minified):** Build- and publish-time registry of shared `deps/*` already uploaded to the project store (powering `mosetta build --released` and release planning so multiple palettes in one project deduplicate shared dependencies; never fetched by browsers or SSR).
+- **`<pkg>@<ver>/<tile>/<tileBase>.component.json` (`immutable`):** Per-tile descriptor loaded lazily on demand by the visual editor, content validator, MCP tools, and telemetry for full `settings` JSON Schema and `telemetryEvents` declarations.
 
 ## Tile Palette Manifest (`package.json`)
 
@@ -150,7 +155,7 @@ mosetta ci      init <github|gitlab> [--branch <name>] [--pm pnpm|npm] [--overwr
 mosetta eject   workbench [--overwrite]
 ```
 
-- `mosetta build` emits `dist/public/` (browser passive factories, `modules.json`, per-tile CSS, auto-generated `index.html` tile showcase) and `dist/private/` (server actions and SSR renderers).
+- `mosetta build` emits `dist/public/` (browser passive factories, the three-tier catalog `index.json` + `<pkg>@<ver>/manifest.json` + `deps/index.json`, per-tile `<tileBase>.component.json` and CSS, auto-generated `index.html` tile showcase) and `dist/private/` (server actions, SSR renderers, and mirrored private `index.json` + `<pkg>@<ver>/manifest.json`).
 - `mosetta build --spa` emits a static client-only SPA bundle (`index.html` + `spa-config.json`) loading tiles from any static CDN or S3 URL.
 - `mosetta export` / `mosetta import` move complete sites as portable `mosetta-site-v1` `.tar.gz` archives between hosts.
 
@@ -160,8 +165,8 @@ mosetta eject   workbench [--overwrite]
 |---|---|
 | **tile** | A versioned unit of UI + settings + optional server code addressed by `<pkg>@<ver>/<tile>/<facet>` |
 | **package / palette name** | Standard npm `package.json#name` owning a palette (e.g. `@mosetta/ui-kit-react`, `@acme/shop`, `@mosetta/docs`) |
-| **tile palette** | A released set of tiles from one npm package (`package.json#exports` + `package.json#mosetta` + `modules.json`) |
-| **tile host** | Any static server or bucket hosting a palette's `dist/public/` artifacts |
+| **tile palette** | A released set of tiles from one npm package (`package.json#exports` + `package.json#mosetta` + `<pkg>@<ver>/manifest.json`) |
+| **tile host** | Any static server or bucket hosting a project's `dist/public/` code store (`projects/<subdomain>/` with `index.json`, `<pkg>@<ver>/manifest.json`, and shared `deps/`) |
 | **blueprint** | A page stored as a revisioned JSON tree of tile nodes (`draft → published → archived`) |
 | **factory** | The portable isolate runtime (Node.js dev, Deno Edge Runtime on VPS, or managed edge) combining blueprints and tiles into SSR HTML, previews, and actions |
 | **mosaic** | The rendered experience assembled from a blueprint and its tiles |

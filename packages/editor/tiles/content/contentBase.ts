@@ -35,7 +35,6 @@ import type { ICaller, ISiteOfCall } from '@mosetta/server-action/core';
 import { DiInject, ICreateSchema, IServerActionPayload, ServerAction, SITE_TOKEN } from '@mosetta/server-action/server';
 import type { IServerActionAccess } from '@mosetta/server-action/server';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
-import type { ICatalogSettingsEntry } from '@mosetta/settings/check';
 import type { ZodType } from 'zod';
 import { CATALOG_TOKEN, CatalogService } from './contentCatalog';
 import type { TContentActionResult } from './contentCommon';
@@ -192,7 +191,10 @@ export class Publisher extends ContentPublisher {
     @DiInject(CATALOG_TOKEN) catalog: CatalogService,
     @DiInject(CONTENT_TRANSPORT_TOKEN) transport: IContentTransport,
   ) {
-    super(content, catalog, transport, (page, descriptors) => treeSettingsIssues(page, blockSchemas(descriptors as readonly ICatalogSettingsEntry[])).map(settingsIssueLine));
+    super(content, catalog, transport, async (page) => {
+      const withSettings = await catalog.componentSettings(pageReferences(page));
+      return treeSettingsIssues(page, blockSchemas(withSettings)).map(settingsIssueLine);
+    });
   }
 }
 

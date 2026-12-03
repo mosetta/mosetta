@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fakeWorkerLoader } from './fakeWorkerLoader.mjs';
+import { serveThreeTierCatalog } from './helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const importCode = (code) => import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
@@ -68,7 +69,15 @@ describe('a site of two tile hosts', () => {
     const { FactoryGate } = await importCode(bundled.outputFiles[0].text);
 
     const json = (res, value, etag) => res.writeHead(200, { 'content-type': 'application/json', ...(etag ? { ETag: etag } : {}) }).end(JSON.stringify(value));
-    const catalogAt = (req, res, etag, value) => (req.headers['if-none-match'] === etag ? res.writeHead(304, { ETag: etag }).end() : json(res, value, etag));
+    const hostPub = [{ id: MAIN, dependencies: [DAYJS] }, { id: DAYJS, dependencies: [], integrity: sri(DAYJS_CODE) }];
+    const hostPriv = [{ id: ENGINE, dependencies: [] }, { id: HOST_ACTION, dependencies: [] }];
+    const shopPub = [
+      { id: CARD, dependencies: [DAYJS], integrity: sri(CARD_CODE) },
+      { id: DAYJS, dependencies: [], integrity: 'sha256-other-bytes' },
+      { id: CLAIM, dependencies: [], integrity: 'sha256-claim' },
+      { id: BARE, dependencies: [] },
+    ];
+    const shopPriv = [{ id: SHOP_ACTION, dependencies: [], integrity: sri(SHOP_ACTION_CODE) }];
     server = http.createServer((req, res) => {
       const p = new URL(req.url, 'http://x').pathname;
       const S3 = '/__mosetta_s3__/content/';
@@ -76,8 +85,10 @@ describe('a site of two tile hosts', () => {
         return json(res, { version: 1, revision: 1, generation: 'g1', config: {}, icon: null, routes: [], gone: [], prefabs: {}, roots: ROOTS });
       }
       // the host
-      if (p === '/modules.json') return catalogAt(req, res, '"host-pub-1"', [{ id: MAIN, dependencies: [] }, { id: DAYJS, dependencies: [], integrity: sri(DAYJS_CODE) }]);
-      if (p === '/private/modules.json') return catalogAt(req, res, '"host-priv-1"', [{ id: ENGINE, dependencies: [] }, { id: HOST_ACTION, dependencies: [] }]);
+      if (p.startsWith('/private/') && serveThreeTierCatalog(req, res, p.slice('/private/'.length), 'host-priv-1', hostPriv, { includeDeps: false })) return undefined;
+      if (p.startsWith('/shop/private/') && serveThreeTierCatalog(req, res, p.slice('/shop/private/'.length), 'shop-priv-1', shopPriv, { includeDeps: false })) return undefined;
+      if (p.startsWith('/shop/') && serveThreeTierCatalog(req, res, p.slice('/shop/'.length), `shop-pub-${state.shopCatalog}`, shopPub)) return undefined;
+      if (serveThreeTierCatalog(req, res, p.slice(1), 'host-pub-1', hostPub)) return undefined;
       if (p === '/private/x@1.0.0/main/main.ssr.mjs') return res.writeHead(200).end(engine);
       if (p === '/private/x@1.0.0/probe/probe.server.mjs') return res.writeHead(200).end("export default { fetch: () => new Response('host-action') };");
       // copies lying in the host's stores that the catalog places with shop — never read
@@ -88,15 +99,6 @@ describe('a site of two tile hosts', () => {
       if (p === '/x@1.0.0/main/main.component.js') return res.writeHead(200).end("export default 'main';");
       if (p === '/deps/dayjs@1.0.0/dayjs@1.0.0.js') return res.writeHead(200).end(DAYJS_CODE);
       // shop
-      if (p === '/shop/modules.json') {
-        return catalogAt(req, res, `"shop-pub-${state.shopCatalog}"`, [
-          { id: CARD, dependencies: [DAYJS], integrity: sri(CARD_CODE) },
-          { id: DAYJS, dependencies: [], integrity: 'sha256-other-bytes' },
-          { id: CLAIM, dependencies: [], integrity: 'sha256-claim' },
-          { id: BARE, dependencies: [] },
-        ]);
-      }
-      if (p === '/shop/private/modules.json') return catalogAt(req, res, '"shop-priv-1"', [{ id: SHOP_ACTION, dependencies: [], integrity: sri(SHOP_ACTION_CODE) }]);
       if (p === '/shop/acme@1.0.0/card/card.component.js') return res.writeHead(200).end(CARD_CODE);
       if (p === '/shop/private/acme@1.0.0/cards/cards.server.mjs') return res.writeHead(200).end(SHOP_ACTION_CODE);
       res.writeHead(404).end('nope');

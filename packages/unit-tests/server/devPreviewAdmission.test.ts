@@ -60,7 +60,8 @@ async function fixture() {
   };
   seed('article', 1, 'published', '/article'); seed('draftOnly', null, 'draft', '/private-route');
   pages.data.set('article/drafts/d-000001.json', JSON.stringify({ ...document('/article'), seq: 1, private: 'saved private draft' }));
-  files.data.set('current/public/modules.json', JSON.stringify([{ id: REF, reference: { namespace: 'local', type: 'component', name: 'Page', version: '1.0.0' } }]));
+  files.data.set('current/public/index.json', JSON.stringify({ version: 1, palettes: { local: { latest: '1.0.0', versions: ['1.0.0'] } } }));
+  files.data.set('current/public/local@1.0.0/manifest.json', JSON.stringify({ version: 1, pkg: 'local', release: '1.0.0', entities: [{ id: REF, reference: { namespace: 'local', type: 'component', name: 'Page', version: '1.0.0' } }] }));
   app.data.set('config.json', '{}');
   const db = new DatabaseSync(':memory:'); databases.push(db);
   const storage = { sql: { exec(query: string, ...values: unknown[]) {

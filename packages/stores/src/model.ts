@@ -92,6 +92,11 @@ export interface IStoreConnector {
    * Absent — the primary tile host's. (`source` is the wire name.)
    */
   readonly source?: string;
+  /**
+   * Optional allow-list of palette package names exposed from a shared project code store.
+   * Absent — every palette in the host's `index.json` is visible.
+   */
+  readonly palettes?: readonly string[];
 }
 
 /** what a tile host's key may be */
@@ -210,26 +215,38 @@ export function stubOf(connector: ICapabilityConnector): unknown {
   return STUBS.get(connector);
 }
 
+function parsePalettesList(raw: unknown): readonly string[] | null | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || !raw.every((brand) => isValidPackageName(brand))) return null;
+  return [...new Set(raw as string[])];
+}
+
+function bindConnectorStub(connector: IStoreConnector['connector'], bindings?: Record<string, unknown>): boolean {
+  if (connector.transport !== 'capability') return true;
+  const stub = bindings?.[connector.binding];
+  if (!stub) return false;
+  STUBS.set(connector, stub);
+  return true;
+}
+
 function parseConnectorEntry(entry: unknown, bindings?: Record<string, unknown>): IStoreConnector | null {
-  const p = entry as { name?: unknown; store?: unknown; intent?: unknown; connector?: unknown; source?: unknown } | null | undefined;
+  const p = entry as { name?: unknown; store?: unknown; intent?: unknown; connector?: unknown; source?: unknown; palettes?: unknown } | null | undefined;
   if (typeof p?.name !== 'string' || p.name === '') return null;
   if (!STORES.includes(p.store as TStoreKind)) return null;
   if (p.intent !== 'read' && p.intent !== 'read-write') return null;
   // a store of a source whose key is malformed is dropped whole — never taken for the host's
   if (p.source !== undefined && !isValidSource(p.source)) return null;
+  const palettes = parsePalettesList(p.palettes);
+  if (palettes === null) return null;
   const connector = asConnector(p.connector);
-  if (!connector) return null;
-  if (connector.transport === 'capability') {
-    const stub = bindings?.[connector.binding];
-    if (!stub) return null;
-    STUBS.set(connector, stub);
-  }
+  if (!connector || !bindConnectorStub(connector, bindings)) return null;
   return {
     name: p.name,
     store: p.store as TStoreKind,
     intent: p.intent,
     connector,
     ...(typeof p.source === 'string' ? { source: p.source } : {}),
+    ...(palettes ? { palettes } : {}),
   };
 }
 

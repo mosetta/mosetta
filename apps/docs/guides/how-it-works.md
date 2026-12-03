@@ -41,7 +41,7 @@ Tiles are grouped and released as versioned **tile palettes** (standard npm pack
 tile: @mosetta/docs/demoMosaic
 title: Decentralized Multi-Host Composition
 caption: Click **Switch Billing tile** to see how a single page pins and upgrades tiles from independent CDN hosts side by side via `<MosaicProvider tileHosts={[...]} />`.
-props: {"title":"One Page · Two Independent Tile Hosts","hostAUrl":"https://cdn.acme.dev/palettes/ui/","hostBUrl":"https://tiles.billing.internal/v2/","showReferences":true}
+props: {"title":"One Page · Two Independent Tile Hosts","hostAUrl":"https://cdn.acme.dev/projects/acme/","hostBUrl":"https://tiles.billing.internal/v2/","showReferences":true}
 code: |
   import { Mosaic, MosaicProvider } from '@mosetta/react/mosaic';
 
@@ -49,7 +49,7 @@ code: |
     return (
       <MosaicProvider
         tileHosts={[
-          { key: 'acme-ui', url: 'https://cdn.acme.dev/palettes/ui/' },
+          { key: 'acme-ui', url: 'https://cdn.acme.dev/projects/acme/' },
           { key: 'billing', url: 'https://tiles.billing.internal/v2/' },
         ]}
       >

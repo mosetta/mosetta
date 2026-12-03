@@ -31,7 +31,7 @@ const handler = createVpsMainHandler(env, {
   },
 });
 
-// Route bare host-side fetch() calls (e.g. modules.json, OIDC, internal hosts) through the
+// Route bare host-side fetch() calls (e.g. index.json, OIDC, internal hosts) through the
 // zero-TLS loopback/S3 wrapper while keeping the underlying raw fetch captured inside the handler.
 globalThis.fetch = handler.internalFetch;
 

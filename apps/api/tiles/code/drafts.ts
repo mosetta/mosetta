@@ -1,6 +1,15 @@
 // Draft builds of a tile palette: named channels (`pr-42`, `mr-17`, `agent-john`,
-// `local-feat-hero`) backed by immutable folders `drafts/<channel>-v<revision>/`,
+// `local-feat-hero`) backed by immutable folders `drafts/<pkg>/<channel>-v<revision>/`,
 // CAS-updated `drafts/pool.json`, and a sanitized public mirror for the workbench.
+import {
+  DEPS_INDEX_KEY,
+  draftFolderOf,
+  parseReleaseManifestKey,
+  parseStoreIndex,
+  RELEASE_MANIFEST_NAME,
+  STORE_INDEX_KEY,
+  stripHeavyFields,
+} from '@mosetta/core/catalog';
 import { ApiDraftError, DraftPolicy, DraftRefused, POOL_CHANNELS_MAX } from './draftPolicy';
 import type {
   IAddDraftResult,
@@ -45,7 +54,7 @@ interface IReservation {
 const POOL_KEY = 'drafts/pool.json';
 const CAS_ATTEMPTS = 4;
 
-const folderOf = (id: string): string => `drafts/${id}/`;
+const revKeyOf = (brand: string, channel: string): string => `${brand}:${channel}`;
 
 function isDraftRecord(raw: unknown): raw is IDraftRecord {
   if (!raw || typeof raw !== 'object') return false;
@@ -59,13 +68,12 @@ function parseRevisions(raw: unknown, drafts: readonly IDraftRecord[]): Record<s
   const revisions: Record<string, number> = {};
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     for (const [key, rev] of Object.entries(raw as Record<string, unknown>)) {
-      if (typeof rev === 'number' && Number.isInteger(rev) && rev >= 0) {
-        revisions[key] = rev;
-      }
+      if (typeof rev === 'number' && Number.isInteger(rev) && rev >= 0) revisions[key] = rev;
     }
   }
   for (const draft of drafts) {
-    revisions[draft.channel] = Math.max(revisions[draft.channel] ?? 0, draft.revision);
+    const key = draft.pkg ? revKeyOf(draft.pkg, draft.channel) : draft.channel;
+    revisions[key] = Math.max(revisions[key] ?? 0, draft.revision);
   }
   return revisions;
 }
@@ -74,13 +82,14 @@ async function drainBody(res: Response): Promise<void> {
   await res.arrayBuffer().catch(() => undefined);
 }
 
-/** Manages reading, publishing, pruning, and mirroring a palette's draft channel pool. */
+/** Manages reading, publishing, pruning, and mirroring a project's draft channel pool. */
 export class DraftPoolManager {
   constructor(private readonly stores: IDraftStores) {}
 
-  static async listFrom(store: IDraftStore): Promise<IDraftRecord[]> {
+  static async listFrom(store: IDraftStore, brand?: string): Promise<IDraftRecord[]> {
     const { pool } = await DraftPoolManager.readPool(store);
-    return [...pool.drafts].sort(DraftPolicy.byNewest);
+    const filtered = brand ? pool.drafts.filter((d) => !d.pkg || d.pkg === brand) : pool.drafts;
+    return [...filtered].sort(DraftPolicy.byNewest);
   }
 
   static async readPool(store: IDraftStore): Promise<{ pool: IPool; etag: string | null }> {
@@ -99,8 +108,8 @@ export class DraftPoolManager {
     return { pool: { drafts, revisions }, etag };
   }
 
-  async list(): Promise<IDraftRecord[]> {
-    return DraftPoolManager.listFrom(this.stores.private);
+  async list(brand?: string): Promise<IDraftRecord[]> {
+    return DraftPoolManager.listFrom(this.stores.private, brand);
   }
 
   async publish(options: IPublishDraftOptions): Promise<IAddDraftResult> {
@@ -108,22 +117,13 @@ export class DraftPoolManager {
     const version = await this.verifyNextVersion(build.catalogs.public, brand);
     const meta = DraftPolicy.extractMetadata(record.provenance);
     const blocks = DraftPolicy.blocksOf(build.catalogs.public, brand);
-    const reservation = await this.reserveSlot({
-      version,
-      meta,
-      blocks,
-      record,
-      now,
-      poolSize,
-    });
-    await this.writeBuildFiles(reservation.draft.id, build, contentTypeOf);
+    const reservation = await this.reserveSlot({ brand, version, meta, blocks, record, now, poolSize });
+    await this.writeBuildFiles({ brand, version, id: reservation.draft.id, build, contentTypeOf });
     const toDelete = [
       ...(reservation.replaced ? [reservation.replaced.id] : []),
       ...reservation.evicted.map((d) => d.id),
     ];
-    for (const oldId of toDelete) {
-      await this.removeDraft(oldId);
-    }
+    for (const oldId of toDelete) await this.removeDraft(brand, oldId);
     await this.mirrorPublicPool();
     return {
       draft: reservation.draft,
@@ -134,12 +134,10 @@ export class DraftPoolManager {
 
   private async verifyNextVersion(catalog: readonly IDraftCatalogEntity[], brand: string): Promise<string> {
     const version = DraftPolicy.versionOf(catalog, brand);
-    if (!version) {
-      throw new DraftRefused(`draft refused: the build names no version of ${brand}`);
-    }
-    const released = await this.stores.public.get('modules.json');
+    if (!version) throw new DraftRefused(`draft refused: the build names no version of ${brand}`);
+    const released = await this.stores.public.get(STORE_INDEX_KEY);
     const releasedVersion = released.ok
-      ? DraftPolicy.versionOf(await released.json() as IDraftCatalogEntity[], brand)
+      ? parseStoreIndex(await released.json().catch(() => null))?.palettes[brand]?.latest ?? null
       : (await drainBody(released), null);
     if (releasedVersion && !DraftPolicy.isNewerVersion(version, releasedVersion)) {
       throw new DraftRefused(
@@ -150,6 +148,7 @@ export class DraftPoolManager {
   }
 
   private async reserveSlot(input: {
+    readonly brand: string;
     readonly version: string;
     readonly meta: IDraftMetadata;
     readonly blocks: readonly string[];
@@ -157,33 +156,34 @@ export class DraftPoolManager {
     readonly now: Date;
     readonly poolSize: number;
   }): Promise<IReservation> {
-    const { version, meta, blocks, record, now, poolSize } = input;
+    const { brand, version, meta, blocks, record, now, poolSize } = input;
     for (let attempt = 0; attempt < CAS_ATTEMPTS; attempt++) {
       const { pool, etag } = await DraftPoolManager.readPool(this.stores.private);
       const revisions: Record<string, number> = { ...(pool.revisions ?? {}) };
-      const revision = (revisions[meta.channel] ?? 0) + 1;
-      revisions[meta.channel] = revision;
-      const made = this.buildRecord({ version, meta, blocks, record, now, revision });
-      const prev = pool.drafts.find((d) => d.channel === meta.channel) ?? null;
-      const others = pool.drafts.filter((d) => d.channel !== meta.channel);
-      const ordered = [made, ...others].sort(DraftPolicy.byNewest);
+      const revKey = revKeyOf(brand, meta.channel);
+      const revision = (revisions[revKey] ?? 0) + 1;
+      revisions[revKey] = revision;
+      const made = this.buildRecord({ brand, version, meta, blocks, record, now, revision });
+      const samePkg = pool.drafts.filter((d) => !d.pkg || d.pkg === brand);
+      const otherPkgs = pool.drafts.filter((d) => d.pkg && d.pkg !== brand);
+      const prev = samePkg.find((d) => d.channel === meta.channel) ?? null;
+      const ordered = [made, ...samePkg.filter((d) => d.channel !== meta.channel)].sort(DraftPolicy.byNewest);
       const limit = Math.max(1, poolSize);
-      const next: IPool = { drafts: ordered.slice(0, limit), revisions };
+      const next: IPool = { drafts: [...ordered.slice(0, limit), ...otherPkgs].sort(DraftPolicy.byNewest), revisions };
       const res = await this.stores.private.put(POOL_KEY, JSON.stringify(next, null, 2), {
         contentType: 'application/json; charset=utf-8',
         ...(etag ? { ifMatch: etag } : { ifNoneMatch: '*' }),
       });
       await drainBody(res);
       if (res.status === 412) continue;
-      if (!res.ok) {
-        throw new ApiDraftError(`drafts: writing ${POOL_KEY} failed (${res.status})`, { status: res.status });
-      }
+      if (!res.ok) throw new ApiDraftError(`drafts: writing ${POOL_KEY} failed (${res.status})`, { status: res.status });
       return { draft: made, replaced: prev, evicted: ordered.slice(limit) };
     }
     throw new DraftRefused('draft refused: the pool kept changing under it — try again');
   }
 
   private buildRecord(input: {
+    readonly brand: string;
     readonly version: string;
     readonly meta: IDraftMetadata;
     readonly blocks: readonly string[];
@@ -191,9 +191,10 @@ export class DraftPoolManager {
     readonly now: Date;
     readonly revision: number;
   }): IDraftRecord {
-    const { version, meta, blocks, record, now, revision } = input;
+    const { brand, version, meta, blocks, record, now, revision } = input;
     return {
       id: `${meta.channel}-v${revision}`,
+      pkg: brand,
       channel: meta.channel,
       revision,
       version,
@@ -210,47 +211,57 @@ export class DraftPoolManager {
     };
   }
 
-  private async writeBuildFiles(id: string, build: IDraftBuild, contentTypeOf: TContentTypeOf): Promise<void> {
-    const folder = folderOf(id);
+  private async writeBuildFiles(input: {
+    readonly brand: string;
+    readonly version: string;
+    readonly id: string;
+    readonly build: IDraftBuild;
+    readonly contentTypeOf: TContentTypeOf;
+  }): Promise<void> {
+    const { brand, version, id, build, contentTypeOf } = input;
+    const folder = draftFolderOf(brand, id);
     for (const side of ['public', 'private'] as const) {
-      // Write the catalog last so a draft is only discoverable once whole.
-      const keys = [...build.files[side]].sort(
-        (a, b) => Number(a === 'modules.json') - Number(b === 'modules.json'),
-      );
+      const keys = build.files[side].filter((k) => k !== STORE_INDEX_KEY && k !== DEPS_INDEX_KEY && !parseReleaseManifestKey(k));
       for (const key of keys) {
         const bytes = await build.read(side, key);
-        if (!bytes) {
-          throw new DraftRefused(`draft refused: ${side}/${key} was not sent`);
-        }
+        if (!bytes) throw new DraftRefused(`draft refused: ${side}/${key} was not sent`);
         const res = await this.stores[side].put(`${folder}${key}`, bytes, {
           contentType: contentTypeOf(key),
           ...(side === 'public' ? { cacheControl: 'public, max-age=31536000, immutable' } : {}),
         });
         await drainBody(res);
-        if (!res.ok) {
-          throw new ApiDraftError(`drafts: writing ${side}/${folder}${key} failed (${res.status})`, {
-            status: res.status,
-          });
-        }
+        if (!res.ok) throw new ApiDraftError(`drafts: writing ${side}/${folder}${key} failed (${res.status})`, { status: res.status });
       }
+      // Write manifest.json last so a draft is only discoverable once whole.
+      const manifest = JSON.stringify({
+        version: 1,
+        pkg: brand,
+        release: version,
+        entities: build.catalogs[side].map((e) => stripHeavyFields(e as Record<string, unknown>)),
+      });
+      const mRes = await this.stores[side].put(`${folder}${RELEASE_MANIFEST_NAME}`, manifest, {
+        contentType: 'application/json; charset=utf-8',
+        ...(side === 'public' ? { cacheControl: 'public, max-age=31536000, immutable' } : {}),
+      });
+      await drainBody(mRes);
+      if (!mRes.ok) throw new ApiDraftError(`drafts: writing ${side}/${folder}${RELEASE_MANIFEST_NAME} failed (${mRes.status})`, { status: mRes.status });
     }
   }
 
-  private async removeDraft(id: string): Promise<void> {
-    const folder = folderOf(id);
+  private async removeDraft(brand: string, id: string): Promise<void> {
+    const folder = draftFolderOf(brand, id);
     for (const side of ['public', 'private'] as const) {
       const keys = (await this.stores[side].list(folder))
         .map((entry) => entry.key)
-        .sort((a, b) => Number(b.endsWith('/modules.json')) - Number(a.endsWith('/modules.json')));
-      for (const key of keys) {
-        await drainBody(await this.stores[side].delete(key));
-      }
+        .sort((a, b) => Number(b.endsWith(`/${RELEASE_MANIFEST_NAME}`)) - Number(a.endsWith(`/${RELEASE_MANIFEST_NAME}`)));
+      for (const key of keys) await drainBody(await this.stores[side].delete(key));
     }
   }
 
   private async mirrorPublicPool(): Promise<void> {
     const drafts = (await this.list()).map((entry) => ({
       id: entry.id,
+      ...(entry.pkg ? { pkg: entry.pkg } : {}),
       channel: entry.channel,
       revision: entry.revision,
       version: entry.version,

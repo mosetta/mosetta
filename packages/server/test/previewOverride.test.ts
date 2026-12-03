@@ -39,16 +39,16 @@ describe('the rules of a look', () => {
 
 describe('a draft\'s stores', () => {
   const registry: IStoreConnector[] = [
-    { name: 'platform', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.example/platform/' } },
-    { name: 'palette-cdn', source: 'acme', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.example/palettes/acme' } },
-    { name: 'palette-private', source: 'acme', store: 'private-code', intent: 'read', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'code-private', prefix: 'palettes/acme/' } },
+    { name: 'platform', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.example/projects/platform/' } },
+    { name: 'palette-cdn', source: 'acme', palettes: ['acme'], store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.example/projects/acme' } },
+    { name: 'palette-private', source: 'acme', palettes: ['acme'], store: 'private-code', intent: 'read', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'code-private', prefix: 'projects/acme/' } },
     { name: 'shop', source: 'shop', store: 'public-code', intent: 'read', connector: { transport: 'capability', binding: 'SHOP' } },
   ];
 
-  it('are its palette\'s a folder down, a source of their own; a namespace of no palette here has none', () => {
+  it('are its palette\'s a folder down under drafts/<pkg>/<draftId>/, a source of their own; a namespace of no palette here has none', () => {
     expect(draftConnectorsOf(registry, parsePreviewOverride('acme.card:pr-42-v2,other:pr-1-v1,shop:mr-7-v1')!)).toEqual([
-      { name: 'palette-cdn:draft-pr-42-v2', source: 'acme/drafts/pr-42-v2', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.example/palettes/acme/drafts/pr-42-v2/' } },
-      { name: 'palette-private:draft-pr-42-v2', source: 'acme/drafts/pr-42-v2', store: 'private-code', intent: 'read', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'code-private', prefix: 'palettes/acme/drafts/pr-42-v2/' } },
+      { name: 'palette-cdn:draft-pr-42-v2', source: 'acme/drafts/pr-42-v2', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.example/projects/acme/drafts/acme/pr-42-v2/' } },
+      { name: 'palette-private:draft-pr-42-v2', source: 'acme/drafts/pr-42-v2', store: 'private-code', intent: 'read', connector: { transport: 's3', endpoint: 'https://r2.example/', bucket: 'code-private', prefix: 'projects/acme/drafts/acme/pr-42-v2/' } },
     ]);
   });
 });

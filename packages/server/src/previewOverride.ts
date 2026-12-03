@@ -33,16 +33,16 @@ function draftsOf(override: IPreviewOverride): { namespace: string; draft: strin
 }
 
 /**
- * The stores of the drafts an override names: each a store of the palette it is a draft of, a
- * folder down (`drafts/<n>/`), as a code source of its own. A namespace that is none of this site's
- * palettes has no drafts here; a store reached by capability cannot be folded and is left out.
+ * The stores of the drafts an override names: each a store of the project holding that palette,
+ * folded under `drafts/<pkg>/<draftId>/`, as a code source of its own.
  */
 export function draftConnectorsOf(registry: readonly IStoreConnector[], override: IPreviewOverride): IStoreConnector[] {
   const out: IStoreConnector[] = [];
   for (const { namespace, draft } of draftsOf(override)) {
-    const folder = `drafts/${draft}/`;
+    const folder = `drafts/${namespace}/${draft}/`;
     for (const entry of registry) {
-      if (entry.source !== namespace || (entry.store !== 'public-code' && entry.store !== 'private-code')) continue;
+      const ownsPalette = entry.palettes ? entry.palettes.includes(namespace) : entry.source === namespace;
+      if (!ownsPalette || (entry.store !== 'public-code' && entry.store !== 'private-code')) continue;
       const { connector } = entry;
       const folded = connector.transport === 'web' ? { ...connector, url: `${connector.url.replace(/\/?$/, '/')}${folder}` }
         : connector.transport === 's3' ? { ...connector, prefix: `${connector.prefix ?? ''}${folder}` }

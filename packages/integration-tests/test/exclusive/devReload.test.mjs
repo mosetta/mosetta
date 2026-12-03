@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDevBuilder } from '../../../cli/src/devBuilder.mjs';
 import { artifactKeyOf } from '../../../build/src/moduleName.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
+import { readThreeTierCatalogFromMemFs } from '../helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..', 'fixtures', 'renderapp');
@@ -41,8 +42,8 @@ describe('dev reload policy', () => {
   let codeChanges = 0;
   let r0 = 0;
 
-  function depKeys() { // unified catalog: dependencies.json is dead, modules.json carries the ids
-    return JSON.parse(builder.getState().fs.get('public/modules.json')).map((e) => e.id);
+  function depKeys() { // three-tier catalog carries the ids
+    return readThreeTierCatalogFromMemFs(builder.getState().fs, 'public').map((e) => e.id);
   }
 
   beforeAll(async () => {

@@ -16,6 +16,7 @@ import { build } from '../../build/src/build.mjs';
 import { artifactKeyOf, entityDirOf } from '../../build/src/moduleName.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { editorId } from './harness/editorVersion.mjs';
+import { readThreeTierCatalogFromMemFs } from './helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const APP = '@fixture/renderapp@0.0.1/main/component';
@@ -102,14 +103,15 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     origin = `http://127.0.0.1:${server.address().port}/`;
 
-    // the graph from the unified catalog
-    const graph = Object.fromEntries(JSON.parse(state.fs.get('public/modules.json')).map((e) => [e.id, e.dependencies ?? []]));
+    // the graph from the three-tier catalog
+    const pubModules = readThreeTierCatalogFromMemFs(state.fs, 'public');
+    const graph = Object.fromEntries(pubModules.map((e) => [e.id, e.dependencies ?? []]));
     const closure = closureMod.resolveClosure(closureMod.collectSsrRefs(PAGE), graph);
     CLIENT_MODULES = closure.map((id) => `${id}.js`);
 
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-ssr-render-'));
 
-    PROVIDERS = [{ publicBase: origin, modules: JSON.parse(state.fs.get('public/modules.json')) }];
+    PROVIDERS = [{ publicBase: origin, modules: pubModules }];
     ENV = {
       PROVIDERS,
       PAGE,

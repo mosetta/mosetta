@@ -32,13 +32,14 @@ import { devEditorSession } from '../harness/devEditorSession.mjs';
 import { editorId, EDITOR_VERSION, KIT_VERSION } from '../harness/editorVersion.mjs';
 import { withLatestTools } from '../../../server/src/versionAlignment';
 import { tileDescriptorsOf } from '../../../server/src/scriptEntries';
+import { readThreeTierCatalogFromDir } from '../helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..', 'fixtures', 'editorapp');
 const distro = path.join(root, 'dist', 'public');
 
 /** the page as the server hands it over: its tools (the editor's root and shell) at their latest */
-const asServed = (page) => withLatestTools(page, tileDescriptorsOf(JSON.parse(fs.readFileSync(path.join(distro, 'modules.json'), 'utf8'))));
+const asServed = (page) => withLatestTools(page, tileDescriptorsOf(readThreeTierCatalogFromDir(distro)));
 const require = createRequire(import.meta.url);
 const HEADING = `@mosetta/ui-kit-react@${KIT_VERSION}/heading/component`;
 const TEXT = `@mosetta/ui-kit-react@${KIT_VERSION}/text/component`;

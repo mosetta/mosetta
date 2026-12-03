@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { threeTierResponseFor } from '../catalogFixture';
 import { DiContainer } from '../../di/src/di';
 import { ContentRepository, CONTENT_REPOSITORY_TOKEN } from '../../content/src/repository';
 import { CONTENT_MUTATIONS_TOKEN, HostContentMutations } from '../../content/src/content';
@@ -203,7 +204,10 @@ describe('the embedded assistant\'s scope contract', () => {
         settings: { type: 'object', description: 'Facet-named nested tile', properties: { tone: { type: 'string' } } },
       },
     ];
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json(modules))));
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+      return Promise.resolve(threeTierResponseFor(url.pathname.replace(/^\/projects\/acme\//, ''), modules));
+    }));
     const { content, transport } = memoryContent();
     const request = ProjectAccess.withContext(
       new Request('https://site.test/api/server-action/content/toolListBlocks'),
@@ -211,7 +215,7 @@ describe('the embedded assistant\'s scope contract', () => {
     );
     const di = new DiContainer();
     di.registerServices(...CONTENT_TOOLS, CatalogService);
-    di.registerValueOfToken(TILE_HOSTS_TOKEN, [{ key: '@acme/ui', publicBase: 'https://cdn.test/palettes/@acme/ui/' }]);
+    di.registerValueOfToken(TILE_HOSTS_TOKEN, [{ key: 'acme', palettes: ['@acme/ui'], publicBase: 'https://cdn.test/projects/acme/' }]);
     di.registerValueOfToken(CONTENT_REPOSITORY_TOKEN, content);
     di.registerValueOfToken(CONTENT_TRANSPORT_TOKEN, transport);
     di.registerValueOfToken(REQUEST_TOKEN, request);

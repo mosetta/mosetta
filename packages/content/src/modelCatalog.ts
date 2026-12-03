@@ -1,7 +1,7 @@
 import type { TWorkbenchRoles } from './workbench';
 import type { IContentMeta } from './model';
 
-// Catalog: built from the provider's `public/modules.json` — a single catalog of entities.
+// Catalog: built from the provider's three-tier catalog (`index.json` + `<pkg>@<ver>/manifest.json`).
 export interface IModuleDescriptorReference {
   readonly namespace: string;
   readonly name: string;
@@ -18,6 +18,12 @@ export interface IModuleDescriptor {
   readonly isRoot?: boolean;
   /** An INTERNAL block: a tool's own, placed by the platform's pages and never offered to an author. */
   readonly internal?: boolean;
+  /** True when the tile ships a JSON Schema for its settings in `<tileBase>.component.json`. */
+  readonly hasSettings?: boolean;
+  /** Short one-line description of the tile (mirrored from `settings.description` when present). */
+  readonly summary?: string;
+  /** Optional inline JSON Schema of tile settings (enriched lazily from `<tileBase>.component.json`). */
+  readonly settings?: Readonly<Record<string, unknown>>;
 }
 
 export interface ICatalogEntry extends IModuleDescriptor {
@@ -27,6 +33,8 @@ export interface ICatalogEntry extends IModuleDescriptor {
   readonly iconUrl?: string;
   /** the block's page (what its sides say of it in doc comments, as Markdown), where it can be fetched; absent — none */
   readonly docUrl?: string;
+  /** URL of the per-tile descriptor (`<tileBase>.component.json`) carrying full `settings` schema, loaded lazily. */
+  readonly settingsUrl?: string;
   /** Where the block's tile host keeps its public tiles, for a block of a host other than the primary. */
   readonly base?: string;
 }

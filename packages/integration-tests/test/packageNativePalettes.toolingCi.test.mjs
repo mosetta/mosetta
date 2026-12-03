@@ -63,6 +63,7 @@ import {
   writeFiles,
   writePnpmLockfile,
 } from './helpers/packageNativePalettesHarness.mjs';
+import { threeTierFiles } from './helpers/threeTierFixture.mjs';
 
 const require = createRequire(import.meta.url);
 const LEGACY_MANIFEST_RE = new RegExp(LEGACY_MANIFEST_NAME.replace('.', '\\.'));
@@ -269,7 +270,7 @@ function copyTsLibsIntoMemoryFs(mfs) {
 
 describe('Feature 9: dev-runtime, scaffold, create-mosetta & browser-forge', () => {
   describe('Tier 1: Core dev serving, devDependencies discovery, scaffolding & lock/typecheck', () => {
-    it('F9-T1.1 dev-runtime startDevServer (port: 0) binds ephemeral port and serves <pkg>@<ver>/<tile>/<tileBase>.<facet>.js, <tileBase>.styles.css, deps/, and modules.json', async () => {
+    it('F9-T1.1 dev-runtime startDevServer (port: 0) binds ephemeral port and serves <pkg>@<ver>/<tile>/<tileBase>.<facet>.js, <tileBase>.styles.css, deps/, and index.json', async () => {
       const wsDir = tracker.makeTempDir('pnp-f9-devserve-');
       const helperDir = path.join(wsDir, 'vendor', 'helper-pkg');
       const appDir = path.join(wsDir, 'apps', 'dev-serve');
@@ -331,10 +332,13 @@ describe('Feature 9: dev-runtime, scaffold, create-mosetta & browser-forge', () 
       const depSubRes = await fetch(`${server.origin}/deps/helper-pkg@2.0.0/format.js`);
       expect(depSubRes.status).toBe(200);
 
-      const catalogRes = await fetch(`${server.origin}/modules.json`);
+      const catalogRes = await fetch(`${server.origin}/index.json`);
       expect(catalogRes.status).toBe(200);
       const catalogText = await catalogRes.text();
       expect(LEGACY_NS_RE.test(catalogText)).toBe(false);
+      const manifestRes = await fetch(`${server.origin}/@acme/dev-serve@1.0.0/manifest.json`);
+      expect(manifestRes.status).toBe(200);
+      expect(LEGACY_NS_RE.test(await manifestRes.text())).toBe(false);
     }, COLD_BUILD_TIMEOUT);
 
     it('F9-T1.2 mosetta dev (startDev on freePort) auto-discovers devDependencies palettes and skips mosetta.excludeLibraries', async () => {
@@ -416,10 +420,11 @@ describe('Feature 9: dev-runtime, scaffold, create-mosetta & browser-forge', () 
       expect((await fetch(`${dev.origin}/@acme/dev-kit@0.2.0/inspector/inspector.component.js`)).status).toBe(200);
       expect((await fetch(`${dev.origin}/@acme/excluded-kit@1.0.0/hidden/hidden.component.js`)).status).toBe(404);
 
-      const catalog = await (await fetch(`${dev.origin}/modules.json`)).json();
-      const ids = catalog.map((d) => d.id);
-      expect(ids).toContain('@acme/dev-kit@0.2.0/inspector/component');
-      expect(ids.some((id) => id.startsWith('@acme/excluded-kit@'))).toBe(false);
+      const index = await (await fetch(`${dev.origin}/index.json`)).json();
+      expect(index.palettes['@acme/dev-kit']?.versions).toContain('0.2.0');
+      expect(index.palettes['@acme/excluded-kit']).toBeUndefined();
+      const devKitManifest = await (await fetch(`${dev.origin}/@acme/dev-kit@0.2.0/manifest.json`)).json();
+      expect(devKitManifest.entities.map((d) => d.id)).toContain('@acme/dev-kit@0.2.0/inspector/component');
     }, COLD_BUILD_TIMEOUT);
 
     it('F9-T1.3 create-mosetta CLI scaffolds a package-native project without legacy manifest or legacy ns tokens', async () => {
@@ -642,13 +647,14 @@ describe('Feature 9: dev-runtime, scaffold, create-mosetta & browser-forge', () 
         fileMap: { 'tiles/home/home.component.tsx': componentSource('WbHome') },
       });
 
+      const wbCatalogFiles = Object.fromEntries(
+        [...threeTierFiles([
+          { id: '@mosetta/editor@0.0.94/page/component', key: '@mosetta/editor@0.0.94/page/page.component.js', dependencies: [] },
+        ])].map(([rel, body]) => [`public/${rel}`, body]),
+      );
       const runtime = await createMemoryDevRuntime({
         appRoot,
-        files: {
-          'public/modules.json': JSON.stringify([
-            { id: '@mosetta/editor@0.0.94/page/component', key: '@mosetta/editor@0.0.94/page/page.component.js', dependencies: [] },
-          ]),
-        },
+        files: wbCatalogFiles,
         log: () => {},
       });
       shutdownCallbacks.push(() => runtime.close());
@@ -1035,12 +1041,18 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       const cabinetDir = tracker.makeTempDir('pnp-f13-vps-cab-');
       const catalogs = makeVpsSeedCatalogs();
 
-      writeFiles(seedDir, {
-        'platform/public/modules.json': JSON.stringify(catalogs.platformPublic),
-        'platform/private/modules.json': JSON.stringify(catalogs.platformPrivate),
-        'cabinet/public/modules.json': JSON.stringify(catalogs.cabinetPublic),
-        'cabinet/private/modules.json': JSON.stringify(catalogs.cabinetPrivate),
-      });
+      const seedFiles = {};
+      for (const [prefix, list] of [
+        ['platform/public', catalogs.platformPublic],
+        ['platform/private', catalogs.platformPrivate],
+        ['cabinet/public', catalogs.cabinetPublic],
+        ['cabinet/private', catalogs.cabinetPrivate],
+      ]) {
+        for (const [rel, body] of threeTierFiles(list)) {
+          seedFiles[`${prefix}/${rel}`] = body;
+        }
+      }
+      writeFiles(seedDir, seedFiles);
       writeFiles(cabinetDir, {
         'pages/home/page.json': JSON.stringify({ scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' } }),
         'pages/home/versions/1.json': JSON.stringify({
@@ -1239,12 +1251,13 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
     it('F13-T2.6 deploy/vps/seed.mjs fails loudly on missing canonical modules and skips idempotently when already seeded', async () => {
       const emptySeedDir = tracker.makeTempDir('pnp-f13-empty-seed-');
       const cabDir = tracker.makeTempDir('pnp-f13-empty-cab-');
-      writeFiles(emptySeedDir, {
-        'platform/public/modules.json': '[]',
-        'platform/private/modules.json': '[]',
-        'cabinet/public/modules.json': '[]',
-        'cabinet/private/modules.json': '[]',
-      });
+      const emptySeedFiles = {};
+      for (const prefix of ['platform/public', 'platform/private', 'cabinet/public', 'cabinet/private']) {
+        for (const [rel, body] of threeTierFiles([])) {
+          emptySeedFiles[`${prefix}/${rel}`] = body;
+        }
+      }
+      writeFiles(emptySeedDir, emptySeedFiles);
       const env = {
         S3_ACCESS_KEY_ID: 'vps-access',
         S3_SECRET_ACCESS_KEY: 'vps-secret-key',

@@ -23,16 +23,21 @@ export class SqlProjectTemplateSources {
     readonly ownership: ReturnType<typeof SqlResourceOwnership.of>[];
   } {
     const disabled = row.disabled_distributions === null ? [] : JSON.parse(row.disabled_distributions) as unknown;
-    const attached = JSON.parse(row.attachments) as { brand: string; served: string | null }[];
+    const attached = JSON.parse(row.attachments) as { brand: string; served: string | null; owner?: string | null }[];
     const results = JSON.parse(row.ownership_rows) as IResourceOwnershipRow[];
     if (!Array.isArray(disabled) || !disabled.every((one: unknown) => typeof one === 'string') || !Array.isArray(attached) || !Array.isArray(results)) {
       throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+    const paletteOwners: Record<string, string> = {};
+    for (const one of attached) {
+      if (one.owner) paletteOwners[one.brand] = one.owner;
     }
     const source: IResourceCatalogueSource = {
       project: {
         id: row.id, subdomain: row.subdomain, namespace: row.namespace ?? row.subdomain, status: row.status, ready: row.ready === 1, mode: row.mode,
         storage: { bucket: row.storage_bucket, prefix: row.storage_prefix }, createdAt: row.created_at, publicOrigin: row.public_origin,
         disabledDistributions: disabled, palettes: attached.map((one) => one.brand), servedPalettes: attached.filter((one) => one.served !== null).map((one) => one.brand),
+        ...(Object.keys(paletteOwners).length > 0 ? { paletteOwners } : {}),
       },
       sourceKey: row.source_key, sourceGeneration: row.source_generation, revision: row.revision,
     };
@@ -61,8 +66,10 @@ export class SqlProjectTemplateSources {
   async select(subdomain: string, manifest?: readonly IProjectTemplateEntry[]): Promise<IProjectTemplateSource> {
     const row = await this.io(() => this.db.prepare(
       'SELECT p.*, c.source_key, c.source_generation, c.revision, '
-      + '(SELECT json_group_array(json_object(\'brand\', brand, \'served\', served_by)) FROM '
-      + '(SELECT brand, served_by FROM palette_attachments WHERE project_id = p.id ORDER BY attached_at, brand)) AS attachments, '
+      + '(SELECT json_group_array(json_object(\'brand\', brand, \'served\', served_by, \'owner\', owner_subdomain)) FROM '
+      + '(SELECT a.brand, a.served_by, owner.subdomain AS owner_subdomain FROM palette_attachments a '
+      + 'LEFT JOIN tile_palettes tp ON tp.brand = a.brand LEFT JOIN projects owner ON owner.id = tp.project_id '
+      + 'WHERE a.project_id = p.id ORDER BY a.attached_at, a.brand)) AS attachments, '
       + '(SELECT json_group_array(json_object(\'project_id\', project_id, \'resource_id\', resource_id, \'kind\', kind, '
       + '\'lookup_key\', lookup_key, \'incarnation\', incarnation, \'scope_id\', scope_id, \'access_version\', access_version, '
       + '\'state\', state)) FROM '

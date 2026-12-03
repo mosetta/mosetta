@@ -103,16 +103,20 @@ export class SqlRegistry implements IProjectRegistry {
     const newcomer = limitOf(input.newcomerLimit);
     let results: { meta: { changes?: number } }[];
     try {
+      const retired = await this.db.prepare('SELECT 1 AS retired FROM project_retirements WHERE subdomain = ? LIMIT 1')
+        .bind(input.subdomain).first<{ retired: number }>();
+      if (retired) return { ok: false, code: 'SUBDOMAIN_TAKEN', message: `${input.subdomain} is retired and cannot be reused` };
       results = await this.db.batch([
         this.db.prepare(
           'INSERT INTO projects (id, subdomain, namespace, status, mode, storage_bucket, storage_prefix, created_at) '
           + 'SELECT ?, ?, ?, ?, ?, ?, ?, ? '
           + 'WHERE EXISTS (SELECT 1 FROM users WHERE id = ?) '
+          + 'AND NOT EXISTS (SELECT 1 FROM project_retirements WHERE subdomain = ?) '
           + `AND ${OWNED_PROJECT_COUNT} `
           + '< COALESCE((SELECT project_limit FROM users WHERE id = ?), ?)',
         ).bind(
           id, input.subdomain, input.namespace ?? input.subdomain, input.status ?? 'provisioning', input.mode ?? 'shared',
-          storage.bucket, storage.prefix, createdAt, owner, owner, owner, newcomer,
+          storage.bucket, storage.prefix, createdAt, owner, input.subdomain, owner, owner, newcomer,
         ),
         this.db.prepare('INSERT INTO project_scopes (project_id, id, title, title_key, description, revision, created_at) SELECT id, \'common\', \'Common\', \'common\', \'\', 1, created_at FROM projects WHERE id = ?')
           .bind(id),

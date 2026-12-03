@@ -221,7 +221,7 @@ describe('resolveVpsConfig, resolveVpsProviders, and VpsInternalLoopback', () =>
 
     const providers = resolveVpsProviders(cfg);
     expect(providers.platformProvidersRaw).toContain('https://garage:3900/');
-    expect(providers.apiProvidersRaw).toContain('https://s3.mosetta.localhost/custom-code/api/');
+    expect(providers.apiProvidersRaw).toContain('https://s3.mosetta.localhost/custom-code/projects/api/');
     expect(providers.publishTargetsRaw).toContain('custom-code');
     expect(providers.mediaProfile?.publicBase).toBe('https://cdn.mosetta.localhost/');
   });

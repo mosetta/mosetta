@@ -170,5 +170,5 @@ Secrets of the Worker, put with the other Workers' by `node tools/platform/secre
 
 - `PROVIDERS` — the API's own stores (its own bucket), read only;
 - `PUBLISH_TARGETS` — the code buckets it publishes into, with the one key that writes code; under
-  `palettes`, the stores of every project's palette, `{palette}` standing
+  `palettes`, the stores of every project's code box, `{subdomain}` standing
   for the package name (see `publish-targets.example.json`).

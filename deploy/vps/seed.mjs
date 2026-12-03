@@ -5,7 +5,7 @@
  * Step A (Code bundles):
  *   Builds `apps/platform`, `apps/cabinet`, and `apps/api` into a temporary directory (always
  *   cleaned up in `finally`) and uploads:
- *     - `public/**`  -> S3_BUCKET_CODE (`mosetta-code`) under `platform/`, `palettes/@mosetta/cabinet/`, `api/`
+ *     - `public/**`  -> S3_BUCKET_CODE (`mosetta-code`) under `projects/platform/`, `projects/cabinet/`, `projects/api/`
  *     - `private/**` -> S3_BUCKET_CODE_PRIVATE (`mosetta-code-private`) under the same prefixes
  *
  * Step B (Site content manifests + immutable blobs + SQLite registry metadata):
@@ -39,9 +39,9 @@ const SHARED_RUNTIME_VERSIONS = {
 };
 
 const CODE_TARGETS = [
-  { name: 'platform', appDir: path.join(REPO_ROOT, 'apps', 'platform'), prefix: 'platform/' },
-  { name: 'cabinet', appDir: path.join(REPO_ROOT, 'apps', 'cabinet'), prefix: 'palettes/@mosetta/cabinet/' },
-  { name: 'api', appDir: path.join(REPO_ROOT, 'apps', 'api'), prefix: 'api/' },
+  { name: 'platform', appDir: path.join(REPO_ROOT, 'apps', 'platform'), prefix: 'projects/platform/' },
+  { name: 'cabinet', appDir: path.join(REPO_ROOT, 'apps', 'cabinet'), prefix: 'projects/cabinet/' },
+  { name: 'api', appDir: path.join(REPO_ROOT, 'apps', 'api'), prefix: 'projects/api/' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -409,25 +409,42 @@ async function uploadDirectory(s3, bucket, prefix, dirPath, concurrency) {
   const files = listFilesRecursive(dirPath);
   if (files.length === 0) return 0;
 
-  // Upload non-catalog files first, then `modules.json` last as an atomic availability marker.
-  const regular = files.filter((f) => f.relPath !== 'modules.json');
-  const markers = files.filter((f) => f.relPath === 'modules.json');
+  // Upload immutable artifacts & release manifests first, then `deps/index.json`, then `index.json` last.
+  const regular = files.filter((f) => f.relPath !== 'index.json' && f.relPath !== 'deps/index.json');
+  const depsMarkers = files.filter((f) => f.relPath === 'deps/index.json');
+  const indexMarkers = files.filter((f) => f.relPath === 'index.json');
 
   const putFile = async (file) => {
     const body = fs.readFileSync(file.fullPath);
     const key = `${prefix}${file.relPath}`;
-    const isDescriptor = file.relPath.endsWith('.json');
+    const isMutable = file.relPath === 'index.json' || file.relPath === 'deps/index.json';
     await s3.putObject(bucket, key, body, {
       contentType: contentTypeFor(file.fullPath),
-      cacheControl: isDescriptor ? 'no-cache' : 'public, max-age=31536000, immutable',
+      cacheControl: isMutable ? 'no-cache' : 'public, max-age=31536000, immutable',
     });
   };
 
   await runPool(regular, concurrency, putFile);
-  for (const marker of markers) {
-    await putFile(marker);
-  }
+  for (const marker of depsMarkers) await putFile(marker);
+  for (const marker of indexMarkers) await putFile(marker);
   return files.length;
+}
+
+function readLocalThreeTierCatalog(dir) {
+  const indexFile = path.join(dir, 'index.json');
+  if (!fs.existsSync(indexFile)) return [];
+  const index = JSON.parse(fs.readFileSync(indexFile, 'utf8'));
+  const out = [];
+  for (const [pkg, entry] of Object.entries(index?.palettes ?? {})) {
+    const versions = Array.isArray(entry?.versions) ? entry.versions : (entry?.latest ? [entry.latest] : []);
+    for (const ver of versions) {
+      const mFile = path.join(dir, `${pkg}@${ver}`, 'manifest.json');
+      if (!fs.existsSync(mFile)) continue;
+      const manifest = JSON.parse(fs.readFileSync(mFile, 'utf8'));
+      if (Array.isArray(manifest?.entities)) out.push(...manifest.entities);
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -447,9 +464,9 @@ async function seedCodeBundles({ s3, codeBucket, codePrivateBucket, force, concu
       toBuild.push(target);
       continue;
     }
-    const probe = await s3.headObject(codeBucket, `${target.prefix}modules.json`);
+    const probe = await s3.headObject(codeBucket, `${target.prefix}index.json`);
     if (probe.ok) {
-      console.log(`seed: code bundle "${target.name}" already present (${codeBucket}/${target.prefix}modules.json), skipping`);
+      console.log(`seed: code bundle "${target.name}" already present (${codeBucket}/${target.prefix}index.json), skipping`);
     } else {
       toBuild.push(target);
     }
@@ -485,16 +502,12 @@ async function seedCodeBundles({ s3, codeBucket, codePrivateBucket, force, concu
         uploadDirectory(s3, codePrivateBucket, target.prefix, privateDir, concurrency),
       ]);
 
-      const readCatalog = (dir) => {
-        const file = path.join(dir, 'modules.json');
-        return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
-      };
       if (target.name === 'platform') {
-        catalogs.platformPublic = readCatalog(publicDir);
-        catalogs.platformPrivate = readCatalog(privateDir);
+        catalogs.platformPublic = readLocalThreeTierCatalog(publicDir);
+        catalogs.platformPrivate = readLocalThreeTierCatalog(privateDir);
       } else if (target.name === 'cabinet') {
-        catalogs.cabinetPublic = readCatalog(publicDir);
-        catalogs.cabinetPrivate = readCatalog(privateDir);
+        catalogs.cabinetPublic = readLocalThreeTierCatalog(publicDir);
+        catalogs.cabinetPrivate = readLocalThreeTierCatalog(privateDir);
       }
 
       const elapsed = ((Date.now() - started) / 1000).toFixed(1);
@@ -593,17 +606,27 @@ function compareVersionStrings(a, b) {
 }
 
 async function ensureCatalogsLoaded(s3, codeBucket, codePrivateBucket, catalogs) {
-  const fetchJson = async (bucket, key) => {
-    const res = await s3.getObject(bucket, key);
-    if (!res.ok) return [];
-    return JSON.parse(res.text);
+  const fetchThreeTier = async (bucket, prefix) => {
+    const idxRes = await s3.getObject(bucket, `${prefix}index.json`);
+    if (!idxRes.ok) return [];
+    const index = JSON.parse(idxRes.text);
+    const entities = [];
+    for (const [pkg, entry] of Object.entries(index?.palettes ?? {})) {
+      const ver = entry?.latest;
+      if (!ver) continue;
+      const mRes = await s3.getObject(bucket, `${prefix}${pkg}@${ver}/manifest.json`);
+      if (!mRes.ok) continue;
+      const manifest = JSON.parse(mRes.text);
+      if (Array.isArray(manifest?.entities)) entities.push(...manifest.entities);
+    }
+    return entities;
   };
 
   const [platformPublic, platformPrivate, cabinetPublic, cabinetPrivate] = await Promise.all([
-    catalogs.platformPublic ?? fetchJson(codeBucket, 'platform/modules.json'),
-    catalogs.platformPrivate ?? fetchJson(codePrivateBucket, 'platform/modules.json'),
-    catalogs.cabinetPublic ?? fetchJson(codeBucket, 'palettes/@mosetta/cabinet/modules.json'),
-    catalogs.cabinetPrivate ?? fetchJson(codePrivateBucket, 'palettes/@mosetta/cabinet/modules.json'),
+    catalogs.platformPublic ?? fetchThreeTier(codeBucket, 'projects/platform/'),
+    catalogs.platformPrivate ?? fetchThreeTier(codePrivateBucket, 'projects/platform/'),
+    catalogs.cabinetPublic ?? fetchThreeTier(codeBucket, 'projects/cabinet/'),
+    catalogs.cabinetPrivate ?? fetchThreeTier(codePrivateBucket, 'projects/cabinet/'),
   ]);
 
   const byKey = new Map();
@@ -631,7 +654,7 @@ async function ensureCatalogsLoaded(s3, codeBucket, codePrivateBucket, catalogs)
     require(ns, type, name) {
       const found = byKey.get(`${ns}\0${type}\0${name}`);
       if (!found) {
-        throw new Error(`seed: required built module not found in modules.json: ${ns}/${type}/${name}`);
+        throw new Error(`seed: required built module not found in catalog: ${ns}/${type}/${name}`);
       }
       return type === 'component' ? found.blueprintRef : found.id;
     },
@@ -927,7 +950,7 @@ function buildWelcomeHomeChildren(resolver) {
                   id: 'step-palettes-body',
                   reference: textRef,
                   settings: {
-                    text: 'Attach any public HTTPS tile host serving `modules.json`, or build custom React + SQLite tiles locally with `npx create-mosetta@latest`.',
+                    text: 'Attach any public HTTPS tile host serving `index.json`, or build custom React + SQLite tiles locally with `npx create-mosetta@latest`.',
                     tone: 'muted',
                     size: 'sm',
                   },
@@ -1435,7 +1458,7 @@ async function main() {
 
 /**
  * Idempotently seeds Step B system site manifests (`cabinet`, `template`, `landing`)
- * using prebuilt `modules.json` catalogs from `seedDir` (or S3 fallback).
+ * using prebuilt three-tier catalogs from `seedDir` (or S3 fallback).
  * Used by `ghcr.io/mosetta/init` so fresh VPS installations have live Cabinet/Template
  * pages on first boot without running `mosetta build` at container runtime.
  */
@@ -1466,16 +1489,16 @@ export async function seedSystemSiteContent(
   const s3 = createS3Client({ endpoint: s3Endpoint, region, accessKeyId, secretAccessKey, fetchImpl });
   const db = createHranaClient({ sqldUrl }, env, sqldUrl, fetchImpl);
 
-  const readLocalCatalog = (relPath) => {
+  const readLocalCatalog = (relDir) => {
     if (!seedDir) return null;
-    const full = path.join(seedDir, relPath);
-    return fs.existsSync(full) ? JSON.parse(fs.readFileSync(full, 'utf8')) : null;
+    const full = path.join(seedDir, relDir);
+    return fs.existsSync(path.join(full, 'index.json')) ? readLocalThreeTierCatalog(full) : null;
   };
   const catalogs = {
-    platformPublic: readLocalCatalog('platform/public/modules.json'),
-    platformPrivate: readLocalCatalog('platform/private/modules.json'),
-    cabinetPublic: readLocalCatalog('cabinet/public/modules.json'),
-    cabinetPrivate: readLocalCatalog('cabinet/private/modules.json'),
+    platformPublic: readLocalCatalog('platform/public'),
+    platformPrivate: readLocalCatalog('platform/private'),
+    cabinetPublic: readLocalCatalog('cabinet/public'),
+    cabinetPrivate: readLocalCatalog('cabinet/private'),
   };
 
   const projectRows = await db.query(

@@ -1,4 +1,6 @@
-// Fetches and weighs a served preview page, its catalog, and all referenced assets/fonts.
+// Fetches and weighs a served preview page, its release manifests, and all referenced assets/fonts.
+import { parseReleaseManifest, releaseManifestKeyOf } from '@mosetta/runtime/catalog';
+import { parseBlueprintRef } from '@mosetta/runtime/naming';
 import { EditorRequestError } from '../../src/errors';
 import { ServedPageAnalyzer, ServedPageParser } from './servedPage';
 import type { ICatalogItem, IFileSize, IFontFace, ILoadedFont, IServedFile } from './servedPage';
@@ -37,9 +39,7 @@ export class PageModulesMeasurer {
     const page = await res.arrayBuffer();
     const html: IFileSize = { bytes: page.byteLength, gzip: await PageModulesMeasurer.gzipped(page) };
     const served = ServedPageParser.readServedPage(new TextDecoder().decode(page), res.url || pageUrl);
-    const firstMod = served.files.find((file) => file.moduleId);
-    const root = firstMod ? ServedPageParser.moduleRootOf(new URL(firstMod.url)) : null;
-    const catalog = root ? await this.catalogAt(`${root}modules.json`) : [];
+    const catalog = await this.catalogsFor(served.files);
     const sizes = new Map<string, IFileSize>();
     const faces: IFontFace[] = [];
     const named: IServedFile[] = [];
@@ -67,12 +67,31 @@ export class PageModulesMeasurer {
     return { files, sizes, html, faces, catalog, at: new Date() };
   }
 
-  private catalogAt(url: string): Promise<ICatalogItem[]> {
+  private async catalogsFor(files: readonly IServedFile[]): Promise<ICatalogItem[]> {
+    const urls = new Set<string>();
+    for (const file of files) {
+      if (!file.moduleId) continue;
+      const parsed = parseBlueprintRef(file.moduleId);
+      if (!parsed || parsed.version === 'live') continue;
+      const root = ServedPageParser.moduleRootOf(new URL(file.url));
+      if (root) urls.add(`${root}${releaseManifestKeyOf(parsed.pkg, parsed.version)}`);
+    }
+    const lists = await Promise.all([...urls].map((url) => this.manifestAt(url)));
+    const byId = new Map<string, ICatalogItem>();
+    for (const list of lists) {
+      for (const item of list) {
+        if (item?.id && !byId.has(item.id)) byId.set(item.id, item);
+      }
+    }
+    return [...byId.values()];
+  }
+
+  private manifestAt(url: string): Promise<ICatalogItem[]> {
     let known = this.catalogs.get(url);
     if (!known) {
       known = fetch(url)
-        .then((res) => (res.ok ? res.json() as Promise<unknown> : []))
-        .then((raw) => (Array.isArray(raw) ? raw as ICatalogItem[] : []))
+        .then((res) => (res.ok ? res.json() as Promise<unknown> : null))
+        .then((raw) => (parseReleaseManifest<ICatalogItem>(raw)?.entities ?? []) as ICatalogItem[])
         .catch(() => {
           this.catalogs.delete(url);
           return [];

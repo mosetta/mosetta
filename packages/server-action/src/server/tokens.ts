@@ -10,10 +10,11 @@ export const PROVIDER_ORIGIN_TOKEN = new SingleDiToken<string>('PROVIDER_ORIGIN_
 // The isolate's providers: the host's registry as an isolate may see it.
 export const PROVIDERS_TOKEN = new SingleDiToken<readonly IStoreConnector[]>('PROVIDERS_TOKEN');
 
-/** a tile host of the site, as an action may know it: its key and where its public side lies */
+/** a tile host of the site, as an action may know it: its key, public base, and optional palette filter */
 export interface ITileHostBase {
   readonly key: string;
   readonly publicBase: string;
+  readonly palettes?: readonly string[];
 }
 
 export const TILE_HOSTS_TOKEN = new SingleDiToken<readonly ITileHostBase[]>('TILE_HOSTS_TOKEN');
@@ -23,7 +24,12 @@ export function tileHostBasesOf(value: unknown, origin: string | undefined): ITi
   const listed = Array.isArray(value)
     ? (value as Partial<ITileHostBase>[]).filter((h): h is ITileHostBase => typeof h?.key === 'string' && typeof h.publicBase === 'string' && Boolean(h.publicBase))
     : [];
-  if (listed.length) return listed.map(({ key, publicBase }) => ({ key, publicBase }));
+  if (listed.length) {
+    return listed.map(({ key, publicBase, palettes }) => {
+      const valid = Array.isArray(palettes) ? palettes.filter((p): p is string => typeof p === 'string' && p.length > 0) : [];
+      return valid.length ? { key, publicBase, palettes: valid } : { key, publicBase };
+    });
+  }
   return origin ? [{ key: 'host', publicBase: origin }] : [];
 }
 

@@ -297,7 +297,7 @@ export async function push(root, {
     await buildFn({ root, target, versionOverride, released });
   }
 
-  const build = builtDistribution(path.join(root, 'dist'));
+  const build = builtDistribution(path.join(root, 'dist'), { paletteOnly: Boolean(brand) });
   const manifest = await manifestOf(build, provenance);
   // Preserve `@` for scoped package paths (`palettes/@scope/pkg`) while escaping individual segments.
   const base = `${apiOrigin}/v1/code/${encodeApiPath(where.target)}`;

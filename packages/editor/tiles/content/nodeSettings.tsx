@@ -16,6 +16,7 @@ import { useUpgrades } from './blockUpgrades';
 import { listComponentsToken } from './contentCommon';
 import { disconnectedOf, useDisconnection } from './disconnected';
 import { editorFacetRef, formRootOf } from './formRoot';
+import { useLazyComponentSettings } from './lazyComponentSettings';
 import { ensureMediaUpload } from './mediaUpload';
 import { hostedPage, hostFallbackOf } from './mountedTree';
 import { SelectedBlockSettings, SsrToggle } from './nodeSettingsHosted';
@@ -218,7 +219,8 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
     disabled: disconnection.disabled,
     hostKnown: ctx.hostKnown,
   });
-  const schemaOf = useMemo(() => blockSchemas(ctx.components), [ctx.components]);
+  const componentsWithSettings = useLazyComponentSettings(ctx.components, target.reference);
+  const schemaOf = useMemo(() => blockSchemas(componentsWithSettings), [componentsWithSettings]);
   const issues = useMemo(() => (target.node ? nodeSettingsIssues(target.node, schemaOf) : []), [target.node, schemaOf]);
   const { outdated } = useUpgrades(state.doc);
   const outdatedNode = target.node ? outdated.find((o) => o.nodeId === target.node?.id) : undefined;

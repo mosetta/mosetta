@@ -15,6 +15,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { build } from '@mosetta/build';
 import { PackagesResolver } from '@mosetta/build/packagesResolver';
+import {
+  DEPS_INDEX_KEY,
+  parseDepsIndex,
+  parseReleaseManifest,
+  parseStoreIndex,
+  releasedIdsFromIndexes,
+  releaseManifestKeyOf,
+  STORE_INDEX_KEY,
+} from '@mosetta/runtime/catalog';
 import { loadBuildConfig } from './buildConfigLoader.mjs';
 import { scanCatalog } from '@mosetta/build/scanner';
 import { frameworkResolutions } from './scanner.mjs';
@@ -56,29 +65,53 @@ function readOptionalJson(filePath) {
  * a catch-all index.html — deferred until the client router + patterns land.
  */
 /**
- * The ids a tile host descriptor names — read from a file or an https address — as a build takes
- * them for `released`: a tile palette built for a platform skips the palettes and published
- * packages the platform already holds.
+ * The ids a tile host descriptor names — read from a file or an https address (`index.json`,
+ * `deps/index.json`, or `/v1/palettes/<brand>/released`) — as a build takes them for `released`:
+ * a tile palette skips already-released palettes and published packages.
  */
 export async function releasedIdsOf(where, { fetchImpl = fetch, headers, signal } = {}) {
-  const text = /^https?:\/\//.test(where)
-    ? await (async () => {
-      const res = await fetchImpl(where, {
+  const isHttp = /^https?:\/\//.test(where);
+  const readJson = async (target, optional = false) => {
+    if (isHttp) {
+      const res = await fetchImpl(target, {
         ...(headers ? { headers } : {}),
         ...(signal ? { signal } : {}),
       });
-      if (!res.ok) throw new Error(`build: --released ${where} answered ${res.status}`);
-      return res.text();
-    })()
-    : fs.readFileSync(where, 'utf8');
-  const parsed = JSON.parse(text);
-  if (Array.isArray(parsed)) {
-    return new Set(parsed.map((entry) => entry?.id).filter((id) => typeof id === 'string'));
+      if (optional && res.status === 404) {
+        await res.arrayBuffer().catch(() => undefined);
+        return null;
+      }
+      if (!res.ok) throw new Error(`build: --released ${target} answered ${res.status}`);
+      return res.json();
+    }
+    if (optional && !fs.existsSync(target)) return null;
+    return JSON.parse(fs.readFileSync(target, 'utf8'));
+  };
+
+  let target = where;
+  if (isHttp) {
+    const parsedUrl = new URL(where);
+    if (parsedUrl.pathname.endsWith('/')) target = new URL(STORE_INDEX_KEY, parsedUrl).href;
+  } else if (fs.existsSync(where) && fs.statSync(where).isDirectory()) {
+    target = path.join(where, STORE_INDEX_KEY);
   }
+
+  const parsed = await readJson(target, false);
+  const storeIndex = parseStoreIndex(parsed);
+  if (storeIndex) {
+    const depsTarget = isHttp
+      ? new URL(DEPS_INDEX_KEY, new URL('./', target)).href
+      : path.join(path.dirname(target), ...DEPS_INDEX_KEY.split('/'));
+    const rawDeps = await readJson(depsTarget, true);
+    const depsIndex = rawDeps ? parseDepsIndex(rawDeps) : null;
+    return releasedIdsFromIndexes(storeIndex, depsIndex);
+  }
+  const depsOnly = parseDepsIndex(parsed);
+  if (depsOnly) return releasedIdsFromIndexes(null, depsOnly);
   if (parsed && typeof parsed === 'object' && Array.isArray(parsed.released)) {
     return new Set(parsed.released.filter((id) => typeof id === 'string'));
   }
-  throw new Error(`build: --released ${where} is not a tile host descriptor (an array)`);
+  throw new Error(`build: --released ${where} is not a valid store index.json, deps/index.json, or released response`);
 }
 
 export function siblingCodeModulesUrl(cabinet, api) {
@@ -89,7 +122,7 @@ export function siblingCodeModulesUrl(cabinet, api) {
       if (url.hostname.startsWith(prefix)) {
         const domain = url.hostname.slice(prefix.length);
         if (domain) {
-          return `${url.protocol}//code.${domain}${url.port ? `:${url.port}` : ''}/platform/modules.json`;
+          return `${url.protocol}//code.${domain}${url.port ? `:${url.port}` : ''}/projects/platform/${STORE_INDEX_KEY}`;
         }
       }
     } catch { /* ignore invalid origin */ }
@@ -407,8 +440,20 @@ export async function staticBuild(root, {
   let html = 0;
   if (concretePages.length > 0) {
     const { module: server, cleanup } = await importServer(SERVER_RENDER_ENTRY);
-    // the unified entity catalog: boot tags + preload + styles + the slice into the envelope
-    const catalog = JSON.parse(state.fs.get('public/modules.json') ?? '[]');
+    // Reconstruct the catalog array from the three-tier store index + per-release manifests.
+    const byId = new Map();
+    const rawIndex = state.fs.get(`public/${STORE_INDEX_KEY}`);
+    const parsedIndex = rawIndex ? parseStoreIndex(JSON.parse(rawIndex)) : null;
+    for (const [pkg, entry] of Object.entries(parsedIndex?.palettes ?? {})) {
+      for (const ver of entry.versions) {
+        const rawManifest = state.fs.get(`public/${releaseManifestKeyOf(pkg, ver)}`);
+        const manifest = rawManifest ? parseReleaseManifest(JSON.parse(rawManifest)) : null;
+        for (const entity of manifest?.entities ?? []) {
+          if (entity?.id && !byId.has(entity.id)) byId.set(entity.id, entity);
+        }
+      }
+    }
+    const catalog = [...byId.values()];
     try {
       for (const pg of concretePages) {
         if (pg.name === 'index') wroteIndexHtml = true;

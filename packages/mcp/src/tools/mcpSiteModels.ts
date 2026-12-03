@@ -41,8 +41,12 @@ export interface ICatalogEntry {
   readonly isRoot?: boolean;
   readonly internal?: boolean;
   readonly hasEditor?: boolean;
-  /** The JSON Schema of the block's settings, when the block describes them. */
+  readonly hasSettings?: boolean;
+  readonly summary?: string;
+  /** The JSON Schema of the block's settings, when loaded inline. */
   readonly settings?: Readonly<Record<string, unknown>>;
+  /** Immutable URL to `<tileBase>.component.json` for lazy settings schema fetching. */
+  readonly settingsUrl?: string;
   /** The block's page — what its sides say of it in doc comments, Markdown — where it is fetched from; absent: none. */
   readonly docUrl?: string;
 }
@@ -88,3 +92,30 @@ export interface IPageReadOptions {
 export const EDITOR_NAMESPACE = '@mosetta/editor';
 export const PAGE_PRESET = 'pagePreset';
 export const PREVIEW_HOURS = 24;
+
+/** Lazily fetches and caches `<tileBase>.component.json` settings schema by URL. */
+export function fetchLazySettings(
+  url: string,
+  cache: Map<string, Promise<Readonly<Record<string, unknown>> | null>>,
+): Promise<Readonly<Record<string, unknown>> | null> {
+  let pending = cache.get(url);
+  if (!pending) {
+    pending = fetch(url, { signal: AbortSignal.timeout(10_000) })
+      .then(async (res) => {
+        if (!res.ok) {
+          await res.body?.cancel();
+          return null;
+        }
+        const parsed = (await res.json()) as { settings?: unknown } | null;
+        return parsed?.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings)
+          ? (parsed.settings as Readonly<Record<string, unknown>>)
+          : null;
+      })
+      .catch(() => {
+        cache.delete(url);
+        return null;
+      });
+    cache.set(url, pending);
+  }
+  return pending;
+}

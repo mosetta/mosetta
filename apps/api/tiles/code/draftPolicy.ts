@@ -57,6 +57,8 @@ export interface IDraftAuthorRecord {
 export interface IDraftRecord {
   /** Immutable folder/override slug (`<channel>-v<revision>`, e.g. `pr-42-v2`). */
   readonly id: string;
+  /** Owning tile palette package name inside a shared project code store. */
+  readonly pkg?: string;
   /** Logical channel name (e.g. `pr-42`, `mr-17`, `agent-john`, `local-feat-hero`). */
   readonly channel: string;
   /** Monotonic revision number inside `channel` (1, 2, 3, ...). */

@@ -54,7 +54,16 @@ const catalog = (version: string) => [
 ];
 
 const buildAt = (version: string) => {
-  const files = { public: { 'modules.json': JSON.stringify(catalog(version)), [`acme@${version}/card/card.component.js`]: 'card' }, private: { 'modules.json': '[]' } };
+  const files = {
+    public: {
+      'index.json': JSON.stringify({ version: 1, palettes: { acme: { latest: version, versions: [version] } } }),
+      [`acme@${version}/manifest.json`]: JSON.stringify({ version: 1, pkg: 'acme', release: version, entities: catalog(version) }),
+      [`acme@${version}/card/card.component.js`]: 'card',
+    },
+    private: {
+      'index.json': JSON.stringify({ version: 1, palettes: {} }),
+    },
+  };
   return {
     catalogs: { public: catalog(version), private: [] },
     files: { public: Object.keys(files.public), private: Object.keys(files.private) },
@@ -66,8 +75,9 @@ const contentTypeOf = (key: string) => (key.endsWith('.json') ? 'application/jso
 const options = { contentTypeOf, now: new Date('2026-10-31T10:00:00Z') };
 
 describe('a palette\'s draft channels', () => {
-  it('writes a channel revision to drafts/<channel>-v1/, catalogs last, keeping main catalogs untouched', async () => {
-    const pub = store({ 'modules.json': JSON.stringify(catalog('0.0.1')) });
+  it('writes a channel revision to drafts/<pkg>/<channel>-v1/, manifest.json last, keeping main index.json untouched', async () => {
+    const releasedIndex = { version: 1, palettes: { acme: { latest: '0.0.1', versions: ['0.0.1'] } } };
+    const pub = store({ 'index.json': JSON.stringify(releasedIndex) });
     const priv = store();
     const made = await new DraftPoolManager({ public: pub.handle, private: priv.handle }).publish({
       brand: 'acme',
@@ -88,6 +98,7 @@ describe('a palette\'s draft channels', () => {
     expect(made).toEqual({
       draft: {
         id: 'pr-42-v1',
+        pkg: 'acme',
         channel: 'pr-42',
         revision: 1,
         version: '0.0.2',
@@ -110,10 +121,11 @@ describe('a palette\'s draft channels', () => {
       },
       evicted: [],
     });
-    expect(pub.writes).toEqual(['drafts/pr-42-v1/acme@0.0.2/card/card.component.js', 'drafts/pr-42-v1/modules.json', 'drafts/pool.json']);
+    expect(pub.writes).toEqual(['drafts/acme/pr-42-v1/acme@0.0.2/card/card.component.js', 'drafts/acme/pr-42-v1/manifest.json', 'drafts/pool.json']);
     expect(JSON.parse(pub.objects.get('drafts/pool.json')!.body as string)).toEqual({
       drafts: [{
         id: 'pr-42-v1',
+        pkg: 'acme',
         channel: 'pr-42',
         revision: 1,
         version: '0.0.2',
@@ -126,10 +138,10 @@ describe('a palette\'s draft channels', () => {
         blocks: ['card'],
       }],
     });
-    expect(pub.objects.get('drafts/pr-42-v1/modules.json')?.meta).toMatchObject({ contentType: 'application/json', cacheControl: expect.stringContaining('immutable') as string });
-    expect(JSON.parse(pub.objects.get('modules.json')!.body as string)).toEqual(catalog('0.0.1'));
-    expect(priv.writes).toEqual(['drafts/pool.json', 'drafts/pr-42-v1/modules.json']);
-    expect(await DraftPoolManager.listFrom(priv.handle)).toMatchObject([{ id: 'pr-42-v1', channel: 'pr-42', revision: 1, version: '0.0.2' }]);
+    expect(pub.objects.get('drafts/acme/pr-42-v1/manifest.json')?.meta).toMatchObject({ contentType: 'application/json; charset=utf-8', cacheControl: expect.stringContaining('immutable') as string });
+    expect(JSON.parse(pub.objects.get('index.json')!.body as string)).toEqual(releasedIndex);
+    expect(priv.writes).toEqual(['drafts/pool.json', 'drafts/acme/pr-42-v1/manifest.json']);
+    expect(await DraftPoolManager.listFrom(priv.handle, 'acme')).toMatchObject([{ id: 'pr-42-v1', pkg: 'acme', channel: 'pr-42', revision: 1, version: '0.0.2' }]);
   });
 
   it('replaces the previous revision of the same channel without evicting other channels', async () => {
@@ -139,12 +151,12 @@ describe('a palette\'s draft channels', () => {
     await manager.publish({ brand: 'acme', build: buildAt('0.0.1'), record: { by: null, provenance: { channel: 'pr-42', source: 'github-pr' } }, contentTypeOf, now: new Date('2026-10-31T10:00:00Z') });
     await manager.publish({ brand: 'acme', build: buildAt('0.0.1'), record: { by: null, provenance: { channel: 'agent-john', source: 'agent' } }, contentTypeOf, now: new Date('2026-10-31T10:01:00Z') });
     const v2 = await manager.publish({ brand: 'acme', build: buildAt('0.0.1'), record: { by: null, provenance: { channel: 'pr-42', source: 'github-pr' } }, contentTypeOf, now: new Date('2026-10-31T10:02:00Z') });
-    expect(v2).toMatchObject({ draft: { id: 'pr-42-v2', channel: 'pr-42', revision: 2 }, replaced: 'pr-42-v1', evicted: [] });
-    expect([...pub.objects.keys()].some((k) => k.startsWith('drafts/pr-42-v1/'))).toBe(false);
-    expect([...priv.objects.keys()].some((k) => k.startsWith('drafts/pr-42-v1/'))).toBe(false);
-    expect(pub.objects.has('drafts/pr-42-v2/modules.json')).toBe(true);
-    expect(pub.objects.has('drafts/agent-john-v1/modules.json')).toBe(true);
-    expect((await DraftPoolManager.listFrom(priv.handle)).map((d) => d.id)).toEqual(['pr-42-v2', 'agent-john-v1']);
+    expect(v2).toMatchObject({ draft: { id: 'pr-42-v2', pkg: 'acme', channel: 'pr-42', revision: 2 }, replaced: 'pr-42-v1', evicted: [] });
+    expect([...pub.objects.keys()].some((k) => k.startsWith('drafts/acme/pr-42-v1/'))).toBe(false);
+    expect([...priv.objects.keys()].some((k) => k.startsWith('drafts/acme/pr-42-v1/'))).toBe(false);
+    expect(pub.objects.has('drafts/acme/pr-42-v2/manifest.json')).toBe(true);
+    expect(pub.objects.has('drafts/acme/agent-john-v1/manifest.json')).toBe(true);
+    expect((await DraftPoolManager.listFrom(priv.handle, 'acme')).map((d) => d.id)).toEqual(['pr-42-v2', 'agent-john-v1']);
   });
 
   it('automatically removes tail channels beyond poolSize and never reuses evicted revision folders', async () => {
@@ -155,8 +167,8 @@ describe('a palette\'s draft channels', () => {
     await manager.publish({ brand: 'acme', build: buildAt('0.0.1'), record: { by: null, provenance: { channel: 'pr-2' } }, contentTypeOf, poolSize: 2, now: new Date('2026-10-31T10:01:00Z') });
     const third = await manager.publish({ brand: 'acme', build: buildAt('0.0.1'), record: { by: null, provenance: { channel: 'pr-3' } }, contentTypeOf, poolSize: 2, now: new Date('2026-10-31T10:02:00Z') });
     expect(third).toMatchObject({ draft: { id: 'pr-3-v1' }, evicted: ['pr-1-v1'] });
-    expect([...pub.objects.keys()].some((k) => k.startsWith('drafts/pr-1-v1/'))).toBe(false);
-    expect([...priv.objects.keys()].some((k) => k.startsWith('drafts/pr-1-v1/'))).toBe(false);
+    expect([...pub.objects.keys()].some((k) => k.startsWith('drafts/acme/pr-1-v1/'))).toBe(false);
+    expect([...priv.objects.keys()].some((k) => k.startsWith('drafts/acme/pr-1-v1/'))).toBe(false);
     // Recreating evicted channel `pr-1` advances monotonically to `pr-1-v2` so immutable CDN cache is never stale.
     const recreated = await manager.publish({ brand: 'acme', build: buildAt('0.0.1'), record: { by: null, provenance: { channel: 'pr-1' } }, contentTypeOf, poolSize: 2, now: new Date('2026-10-31T10:03:00Z') });
     expect(recreated).toMatchObject({ draft: { id: 'pr-1-v2', revision: 2 }, evicted: ['pr-2-v1'] });
@@ -185,6 +197,7 @@ describe('a palette\'s draft channels', () => {
     priv.raceOnce({
       drafts: [{
         id: 'pr-42-v1',
+        pkg: 'acme',
         channel: 'pr-42',
         revision: 1,
         version: '0.0.1',
@@ -194,16 +207,16 @@ describe('a palette\'s draft channels', () => {
         provenance: {},
         blocks: ['card'],
       }],
-      revisions: { 'pr-42': 1 },
+      revisions: { 'acme:pr-42': 1 },
     });
     const made = await manager.publish({ brand: 'acme', build: buildAt('0.0.1'), record: { by: 'me', provenance: { channel: 'pr-42', source: 'github-pr' } }, ...options });
     expect(made.draft.id).toBe('pr-42-v2');
     expect(made.replaced).toBe('pr-42-v1');
-    expect((await DraftPoolManager.listFrom(priv.handle)).map((d) => [d.id, d.by])).toEqual([['pr-42-v2', 'me']]);
+    expect((await DraftPoolManager.listFrom(priv.handle, 'acme')).map((d) => [d.id, d.by])).toEqual([['pr-42-v2', 'me']]);
   });
 
   it('refuses a draft at or below the released version', async () => {
-    const pub = store({ 'modules.json': JSON.stringify(catalog('0.0.2')) });
+    const pub = store({ 'index.json': JSON.stringify({ version: 1, palettes: { acme: { latest: '0.0.2', versions: ['0.0.2'] } } }) });
     const priv = store();
     const manager = new DraftPoolManager({ public: pub.handle, private: priv.handle });
     await expect(manager.publish({ brand: 'acme', build: buildAt('0.0.2'), record: { by: null, provenance: {} }, ...options })).rejects.toThrow(DraftRefused);

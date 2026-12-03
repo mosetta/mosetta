@@ -8,6 +8,15 @@
  * with zero Mosetta backend.
  */
 
+import {
+  DEPS_INDEX_KEY,
+  parseDepsIndex,
+  parseReleaseManifest,
+  parseStoreIndex,
+  releasedIdsFromIndexes,
+  releaseManifestKeyOf,
+  STORE_INDEX_KEY,
+} from '@mosetta/runtime/catalog';
 import { silentLog } from './log.mjs';
 import { EMBEDDED_NAMING_SCRIPT } from './namingSnippet.mjs';
 import { escapeHtml, safeInlineJson } from './showcaseHtml.mjs';
@@ -31,7 +40,7 @@ export function normalizeTileHostUrl(rawUrl) {
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new Error(`tileHosts: URL "${rawUrl}" must use https:// (or http://)`);
   }
-  if (parsed.pathname.endsWith('/modules.json')) {
+  if (parsed.pathname.endsWith(`/${STORE_INDEX_KEY}`)) {
     return new URL('./', parsed).href;
   }
   const base = `${parsed.origin}${parsed.pathname}`;
@@ -142,8 +151,8 @@ export function parseProjectLanguages(rawConfig) {
 }
 
 /**
- * Fetch `<base>modules.json` from every configured external tileHost and collect their
- * module IDs (to merge into `released`) and provider-tagged catalog entries.
+ * Fetch `<base>index.json` (+ `deps/index.json` and latest release manifests) from every
+ * configured external tileHost and collect their released IDs and provider-tagged catalog entries.
  * @param {Record<string, string>} tileHosts
  * @param {{ fetchImpl?: typeof fetch, log?: (line: string) => unknown, signal?: AbortSignal }} [options]
  * @returns {Promise<{ releasedIds: Set<string>, catalog: Record<string, Record<string, unknown>>, hosts: Record<string, string> }>}
@@ -155,26 +164,46 @@ export async function fetchTileHostCatalogs(tileHosts, { fetchImpl = fetch, log 
   const catalog = {};
 
   for (const [key, baseUrl] of entries) {
-    const catalogUrl = new URL('modules.json', normalizeTileHostUrl(baseUrl)).href;
-    const res = await fetchImpl(catalogUrl, {
+    const normalizedBase = normalizeTileHostUrl(baseUrl);
+    const indexUrl = new URL(STORE_INDEX_KEY, normalizedBase).href;
+    const res = await fetchImpl(indexUrl, {
       headers: { accept: 'application/json' },
       signal: signal ?? AbortSignal.timeout(10_000),
     });
     if (!res.ok) {
-      throw new Error(`build: tileHost "${key}" (${catalogUrl}) answered ${res.status}`);
+      throw new Error(`build: tileHost "${key}" (${indexUrl}) answered ${res.status}`);
     }
     let parsed;
     try {
       parsed = await res.json();
     } catch (err) {
-      throw new Error(`build: tileHost "${key}" (${catalogUrl}) returned invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
+      throw new Error(`build: tileHost "${key}" (${indexUrl}) returned invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
     }
-    if (Array.isArray(parsed)) {
-      for (const desc of parsed) {
-        if (!desc || typeof desc.id !== 'string') continue;
-        releasedIds.add(desc.id);
-        if (!catalog[desc.id]) {
-          catalog[desc.id] = { ...desc, provider: key };
+    const storeIndex = parseStoreIndex(parsed);
+    if (storeIndex) {
+      let depsIndex = null;
+      const depsUrl = new URL(DEPS_INDEX_KEY, normalizedBase).href;
+      const depsRes = await fetchImpl(depsUrl, {
+        headers: { accept: 'application/json' },
+        signal: signal ?? AbortSignal.timeout(10_000),
+      }).catch(() => null);
+      if (depsRes?.ok) {
+        depsIndex = parseDepsIndex(await depsRes.json().catch(() => null));
+      }
+      for (const id of releasedIdsFromIndexes(storeIndex, depsIndex)) releasedIds.add(id);
+      for (const [pkg, meta] of Object.entries(storeIndex.palettes)) {
+        if (!meta.latest) continue;
+        const manifestUrl = new URL(releaseManifestKeyOf(pkg, meta.latest), normalizedBase).href;
+        const mRes = await fetchImpl(manifestUrl, {
+          headers: { accept: 'application/json' },
+          signal: signal ?? AbortSignal.timeout(10_000),
+        });
+        if (!mRes.ok) continue;
+        const manifest = parseReleaseManifest(await mRes.json().catch(() => null));
+        for (const desc of manifest?.entities ?? []) {
+          if (!desc || typeof desc.id !== 'string') continue;
+          releasedIds.add(desc.id);
+          if (!catalog[desc.id]) catalog[desc.id] = { ...desc, provider: key };
         }
       }
     } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.released)) {
@@ -182,7 +211,7 @@ export async function fetchTileHostCatalogs(tileHosts, { fetchImpl = fetch, log 
         if (typeof id === 'string') releasedIds.add(id);
       }
     } else {
-      throw new Error(`build: tileHost "${key}" (${catalogUrl}) is not a valid modules.json descriptor array`);
+      throw new Error(`build: tileHost "${key}" (${indexUrl}) is not a valid index.json store index`);
     }
   }
 
@@ -961,19 +990,45 @@ const SPA_SHELL_SCRIPT = `
         }
       });
 
+      function fetchThreeTierCatalog(baseUrl, required) {
+        return nativeFetch(new URL('index.json', baseUrl).href).then(function (r) {
+          if (!r.ok) {
+            if (required) throw new Error('Failed to load index.json (HTTP ' + r.status + ')');
+            return null;
+          }
+          return r.json();
+        }).then(function (idx) {
+          if (!idx || !idx.palettes || typeof idx.palettes !== 'object') return [];
+          var keys = [];
+          Object.keys(idx.palettes).forEach(function (pkg) {
+            var meta = idx.palettes[pkg];
+            var versions = Array.isArray(meta && meta.versions) ? meta.versions : (meta && meta.latest ? [meta.latest] : []);
+            versions.forEach(function (ver) { keys.push(pkg + '@' + ver + '/manifest.json'); });
+          });
+          return Promise.all(keys.map(function (mk) {
+            return nativeFetch(new URL(mk, baseUrl).href)
+              .then(function (mr) { return mr.ok ? mr.json() : null; })
+              .then(function (m) { return (m && Array.isArray(m.entities)) ? m.entities : []; })
+              .catch(function () { return []; });
+          })).then(function (lists) {
+            var out = [];
+            lists.forEach(function (l) { for (var i = 0; i < l.length; i++) out.push(l[i]); });
+            return out;
+          });
+        }).catch(function (err) {
+          if (required) throw err;
+          return [];
+        });
+      }
+
       var pagesReq = nativeFetch(new URL('pages.json', localBase).href).then(function (r) {
         if (!r.ok) throw new Error('Failed to load pages.json (HTTP ' + r.status + ')');
         return r.json();
       });
-      var localCatalogReq = nativeFetch(new URL('modules.json', localBase).href).then(function (r) {
-        if (!r.ok) throw new Error('Failed to load modules.json (HTTP ' + r.status + ')');
-        return r.json();
-      });
+      var localCatalogReq = fetchThreeTierCatalog(localBase, true);
       var remoteCatalogReqs = Object.keys(providers).map(function (key) {
-        return nativeFetch(new URL('modules.json', providers[key]).href)
-          .then(function (r) { return r.ok ? r.json() : []; })
-          .then(function (entries) { return { key: key, entries: entries }; })
-          .catch(function () { return { key: key, entries: [] }; });
+        return fetchThreeTierCatalog(providers[key], false)
+          .then(function (entries) { return { key: key, entries: entries }; });
       });
 
       return Promise.all([pagesReq, localCatalogReq, Promise.all(remoteCatalogReqs)]);

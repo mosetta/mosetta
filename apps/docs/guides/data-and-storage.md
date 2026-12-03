@@ -20,7 +20,7 @@ Mosetta deliberately avoids mixing platform metadata with customer site tables i
 ### 1. Primary Registry SQL (`sqld` / D1)
 
 Stores the control-plane index for the entire installation:
-- **Tenants & Projects:** Site slugs, team memberships, and RBAC permission scopes.
+- **Tenants & Projects:** Immutable project slugs (`subdomain`), team memberships, retirement tombstones, and RBAC permission scopes.
 - **Custom Domains:** Verified hostnames (`docs.acme.com`) and TLS routing mappings.
 - **Palette Releases & Active Pointers:** Which immutable versions of each tile palette are released, and which revision number is currently `live` for every page.
 
@@ -64,7 +64,7 @@ Everything large, versioned, or immutable lives in standard **S3-compatible obje
 
 | Prefix / Bucket Plane | What lives here | Mutability & Caching |
 |---|---|---|
-| **Tile Artifacts** | Compiled tile JS (`esbuild` passive factories), scoped CSS, `settings` JSON Schema, `doc` metadata | **Strictly immutable** once released; cached forever by CDN (`Cache-Control: immutable`) |
+| **Project Code Store (`projects/<subdomain>/`)** | Mirrored public/private prefix per project: `index.json` (`no-cache`), immutable `<pkg>@<ver>/manifest.json`, build-only `deps/index.json`, shared `deps/`, compiled tile JS (`esbuild` passive factories), scoped CSS, lazy `<tileBase>.component.json` (`settings` JSON Schema & `telemetryEvents`), drafts (`drafts/<pkg>/<draftId>/`), and `sources/<pkg>/` | Release artifacts and `<pkg>@<ver>/manifest.json` are **strictly immutable** (`Cache-Control: immutable`); root `index.json` and `deps/index.json` update atomically via `If-Match` CAS |
 | **Atomic Manifest & Blobs** | `manifest.json` + content-addressed `blobs/<sha256>.json` for page/prefab blueprints and immutable revisions | Lock-free 3-step write (`PUT` blob → atomic SQL CAS → monotonic manifest sync); rollback is an instant pointer flip |
 | **Managed Media Pipeline** | User-uploaded images and videos (`png`, `jpeg`, `webp`, `avif`, `mp4`, `webm`) | Content-addressed keys served directly via CDN once published |
 

@@ -116,6 +116,7 @@ import { NodeWorkerLoader } from '../../../dev-runtime/src/isolateLoader.ts';
 import { DEFAULT_ALLOWED_NODE_BUILTINS } from '../../../dev-runtime/src/limits.ts';
 import { NodeProjectDatabase } from '../../../dev-runtime/src/nodeSqlStorage.ts';
 import { freePort } from './freePort.mjs';
+import { readThreeTierCatalogFromDir } from '../helpers/threeTierFixture.mjs';
 
 function managedFixture(site) {
   if (!site.fixture) return { pins: { content: [], personal: [] }, seeds: [] };
@@ -136,7 +137,7 @@ function managedFixture(site) {
   const urlFor = (key) => connector.endpoint + connector.bucket + '/' + (connector.prefix ?? '').concat(key).split('/').map(encodeURIComponent).join('/');
   const fixtureRoot = site.fixture.root;
   if (!fixtureRoot) throw new Error('The managed fixture requires fixture.root');
-  const entries = JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'dist/private/modules.json'), 'utf8'));
+  const entries = readThreeTierCatalogFromDir(path.join(fixtureRoot, 'dist/private'));
   const pins = { content: [], personal: [] };
   for (const entry of entries) {
     const ref = entry.reference;

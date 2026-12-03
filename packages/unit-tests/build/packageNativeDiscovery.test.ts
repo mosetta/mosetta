@@ -59,6 +59,31 @@ function createMemStore(initial: Record<string, { body: string | Uint8Array; eta
   };
 }
 
+function collectSideCatalog(
+  files: Map<string, string | Uint8Array>,
+  side: 'public' | 'private',
+): Array<{ id: string; [key: string]: unknown }> {
+  const byId = new Map<string, { id: string; [key: string]: unknown }>();
+  const indexRaw = files.get(`${side}/index.json`);
+  if (typeof indexRaw === 'string') {
+    const index = JSON.parse(indexRaw) as { palettes?: Record<string, { versions?: string[] }> };
+    for (const [pkg, info] of Object.entries(index.palettes ?? {})) {
+      for (const ver of info.versions ?? []) {
+        const mRaw = files.get(`${side}/${pkg}@${ver}/manifest.json`);
+        if (typeof mRaw !== 'string') continue;
+        const manifest = JSON.parse(mRaw) as { entities?: Array<{ id: string; [key: string]: unknown }> };
+        for (const mod of manifest.entities ?? []) byId.set(mod.id, mod);
+      }
+    }
+  }
+  const depsRaw = files.get(`${side}/deps/index.json`);
+  if (typeof depsRaw === 'string') {
+    const depsIdx = JSON.parse(depsRaw) as { entries?: Record<string, { id: string; [key: string]: unknown }> };
+    for (const dep of Object.values(depsIdx.entries ?? {})) byId.set(dep.id, dep);
+  }
+  return [...byId.values()];
+}
+
 function toReleaseInput(built: { fs: { files: Map<string, string | Uint8Array>; get: (k: string) => string | Uint8Array | undefined } }) {
   const pubFiles: string[] = [];
   const privFiles: string[] = [];
@@ -69,8 +94,8 @@ function toReleaseInput(built: { fs: { files: Map<string, string | Uint8Array>; 
   const encoder = new TextEncoder();
   return {
     catalogs: {
-      public: JSON.parse(built.fs.get('public/modules.json') as string),
-      private: JSON.parse(built.fs.get('private/modules.json') as string),
+      public: collectSideCatalog(built.fs.files, 'public'),
+      private: collectSideCatalog(built.fs.files, 'private'),
     },
     files: { public: pubFiles, private: privFiles },
     read: (side: string, key: string) => {
@@ -567,8 +592,16 @@ describe('@mosetta/build package-native manifest & exports discovery', () => {
       { id: 'deps/tiny-css-lib@1.2.0', reference: { type: 'package', specifier: 'tiny-css-lib', version: '1.2.0' }, assets: [], dependencies: [], integrity: jsIntegrity },
     ];
     const stores = {
-      public: createMemStore({ 'modules.json': { body: JSON.stringify(existingPublicCatalog), etag: '"pub-1"' } }),
-      private: createMemStore({ 'modules.json': { body: '[]', etag: '"priv-1"' } }),
+      public: createMemStore({
+        'index.json': { body: JSON.stringify({ version: 1, palettes: {} }), etag: '"pub-1"' },
+        'deps/index.json': {
+          body: JSON.stringify({ version: 1, entries: Object.fromEntries(existingPublicCatalog.map((e) => [e.id, e])) }),
+          etag: '"pub-deps-1"',
+        },
+      }),
+      private: createMemStore({
+        'index.json': { body: JSON.stringify({ version: 1, palettes: {} }), etag: '"priv-1"' },
+      }),
     };
 
     const builtFiles: Record<string, Uint8Array> = {
@@ -1368,14 +1401,17 @@ describe('@mosetta/build package-native manifest & exports discovery', () => {
     ];
     const stores = {
       public: createMemStore({
-        'modules.json': { body: JSON.stringify(preSeededCatalog) },
+        'index.json': { body: JSON.stringify({ version: 1, palettes: {} }) },
+        'deps/index.json': {
+          body: JSON.stringify({ version: 1, entries: Object.fromEntries(preSeededCatalog.map((e) => [e.id, e])) }),
+        },
         'deps/mjs-lib@1.0.0/sub.js': { body: '/* old sub.js */' },
         'deps/mjs-lib@1.0.0/sub.json': { body: JSON.stringify(preSeededCatalog[0]) },
         'deps/pkg@1.0.0/index.js': { body: '/* old index.js */' },
         'deps/pkg@1.0.0/index.json': { body: JSON.stringify(preSeededCatalog[1]) },
       }),
       private: createMemStore({
-        'modules.json': { body: '[]' },
+        'index.json': { body: JSON.stringify({ version: 1, palettes: {} }) },
         'deps/mjs-lib@1.0.0/sub.js.map': { body: '{"version":3}' },
         'deps/pkg@1.0.0/index.js.map': { body: '{"version":3}' },
       }),
@@ -1576,8 +1612,13 @@ describe('@mosetta/build package-native manifest & exports discovery', () => {
     expect(sameBytesLocal.same).toEqual(['deps/local-lib@1.0.0/sub.js']);
 
     const stores = {
-      public: createMemStore({ 'modules.json': { body: JSON.stringify(localStoredOld) } }),
-      private: createMemStore({ 'modules.json': { body: '[]' } }),
+      public: createMemStore({
+        'index.json': { body: JSON.stringify({ version: 1, palettes: {} }) },
+        'deps/index.json': {
+          body: JSON.stringify({ version: 1, entries: Object.fromEntries(localStoredOld.map((e) => [e.id, e])) }),
+        },
+      }),
+      private: createMemStore({ 'index.json': { body: JSON.stringify({ version: 1, palettes: {} }) } }),
     };
     const plan = await planRelease(stores, {
       catalogs: { public: localBuiltNew, private: [] },
@@ -1683,7 +1724,7 @@ describe('@mosetta/build package-native manifest & exports discovery', () => {
       frameworkDir: '/repo/packages/build',
     });
 
-    const pubCatalog = JSON.parse(builtSame.fs.get('public/modules.json') as string) as Array<{ id: string; integrity?: string }>;
+    const pubCatalog = collectSideCatalog(builtSame.fs.files, 'public') as Array<{ id: string; integrity?: string }>;
     const actualSubSri = await sriOf(builtSame.fs.get('public/deps/pkg@1.0.0/sub.js') as string);
     expect(pubCatalog.find((e) => e.id === 'deps/pkg@1.0.0/sub')?.integrity).toBe(actualSubSri);
     expect(pubCatalog.find((e) => e.id === 'deps/pkg@1.0.0/sub.js')?.integrity).toBe(actualSubSri);

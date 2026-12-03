@@ -32,7 +32,7 @@ class Objects {
 
   readonly fetch: typeof fetch = async (input, init)=>{
     const request = new Request(input, init); const url = new URL(request.url);
-    if (url.hostname !== 's3.fixture.invalid') return this.external ? this.external(request) : Response.json([]);
+    if (url.hostname !== 's3.fixture.invalid') return this.external ? this.external(request) : Response.json({ version: 1, palettes: {} });
     const key = decodeURIComponent(url.pathname.replace(/^\/content\//, '')); const method = request.method;
     this.calls.push({ method, key }); await this.hook?.(method, key); const old = this.data.get(key);
     if (method === 'GET') return old ? new Response(old.body, { headers: { etag: old.etag } }) : new Response(null, { status: 404 });

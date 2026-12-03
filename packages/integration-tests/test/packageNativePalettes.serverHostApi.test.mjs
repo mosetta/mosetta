@@ -1323,9 +1323,10 @@ describe('Feature 11: Editor, MCP, telemetry, VPS & Cloudflare adapters', () => 
     it('invokes scoped MCP tools across McpSiteCaller, McpCodeToolset, and McpCatalogToolset', async () => {
       const { McpCatalogToolset, McpCodeToolset, McpSiteCaller } = await importMcp();
 
-      expect(McpSiteCaller.editorContentModuleOf([
-        { reference: { type: 'distribution', namespace: '@mosetta/editor', version: '0.0.96' } },
-      ])).toBe('@mosetta/editor@0.0.96/content/server');
+      expect(McpSiteCaller.editorContentModuleOf({
+        version: 1,
+        palettes: { '@mosetta/editor': { latest: '0.0.96', versions: ['0.0.96'] } },
+      })).toBe('@mosetta/editor@0.0.96/content/server');
 
       const calledUrls = [];
       const codeToolset = new McpCodeToolset(
@@ -1401,7 +1402,7 @@ describe('Feature 11: Editor, MCP, telemetry, VPS & Cloudflare adapters', () => 
         garageWebDomain: '',
       };
       const providers = resolveVpsProviders(cfg);
-      expect(providers.platformProvidersRaw).toContain('palettes/{palette}/');
+      expect(providers.platformProvidersRaw).toContain('projects/{subdomain}/');
 
       const seenS3Urls = [];
       const loopback = new VpsInternalLoopback({
@@ -1415,17 +1416,17 @@ describe('Feature 11: Editor, MCP, telemetry, VPS & Cloudflare adapters', () => 
       });
 
       const urls = [
-        'https://code.vps.test/palettes/@acme/shop/@acme/shop@1.0.0/card/card.component.js',
-        'https://code.vps.test/palettes/%40acme%2Fshop/%40acme%2Fshop@1.0.0/card/card.component.js',
-        'https://code.vps.test/platform/deps/@mosetta/react@0.0.44/react@0.0.44.js',
+        'https://code.vps.test/projects/shop/@acme/shop@1.0.0/card/card.component.js',
+        'https://code.vps.test/projects/shop/%40acme%2Fshop@1.0.0/card/card.component.js',
+        'https://code.vps.test/projects/platform/deps/@mosetta/react@0.0.44/react@0.0.44.js',
       ];
       for (const u of urls) {
         const res = await loopback.fetch(new Request(u, { method: 'GET' }));
         expect(res.status).toBe(200);
       }
-      expect(decodeURIComponent(seenS3Urls[0])).toContain('palettes/@acme/shop/@acme/shop@1.0.0/card/card.component.js');
-      expect(decodeURIComponent(seenS3Urls[1])).toContain('palettes/@acme/shop/@acme/shop@1.0.0/card/card.component.js');
-      expect(decodeURIComponent(seenS3Urls[2])).toContain('platform/deps/@mosetta/react@0.0.44/react@0.0.44.js');
+      expect(decodeURIComponent(seenS3Urls[0])).toContain('projects/shop/@acme/shop@1.0.0/card/card.component.js');
+      expect(decodeURIComponent(seenS3Urls[1])).toContain('projects/shop/@acme/shop@1.0.0/card/card.component.js');
+      expect(decodeURIComponent(seenS3Urls[2])).toContain('projects/platform/deps/@mosetta/react@0.0.44/react@0.0.44.js');
     });
   });
 
@@ -1464,10 +1465,11 @@ describe('Feature 11: Editor, MCP, telemetry, VPS & Cloudflare adapters', () => 
     it('returns null from McpSiteCaller.editorContentModuleOf when @mosetta/editor distribution is absent', async () => {
       const { McpSiteCaller } = await importMcp();
 
-      expect(McpSiteCaller.editorContentModuleOf([])).toBeNull();
-      expect(McpSiteCaller.editorContentModuleOf([
-        { reference: { type: 'distribution', namespace: '@acme/other', version: '1.0.0' } },
-      ])).toBeNull();
+      expect(McpSiteCaller.editorContentModuleOf({ version: 1, palettes: {} })).toBeNull();
+      expect(McpSiteCaller.editorContentModuleOf({
+        version: 1,
+        palettes: { '@acme/other': { latest: '1.0.0', versions: ['1.0.0'] } },
+      })).toBeNull();
     });
 
     it('deduplicates repeated palette and tile telemetry groups in TelemetrySchemaCatalog.build', async () => {

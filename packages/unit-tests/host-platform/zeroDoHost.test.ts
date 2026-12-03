@@ -294,7 +294,7 @@ describe('Zero-DO VPS/Node integration proof (no Cloudflare DO, no cloudflare:wo
     await registry.setStatus(project.id, 'active');
     raw.prepare('UPDATE projects SET ready = 1 WHERE id = ?').run(project.id);
 
-    const catalogues = new ProjectPermissionCatalogues(() => Promise.resolve(Response.json([])), Date.now, 0);
+    const catalogues = new ProjectPermissionCatalogues(() => Promise.resolve(Response.json({ version: 1, palettes: {} })), Date.now, 0);
     const providers = () => [{
       name: 'pub',
       source: 'host',

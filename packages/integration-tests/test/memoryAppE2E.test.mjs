@@ -154,8 +154,8 @@ describe('pure in-RAM build + runtime E2E (0 disk, 0 ports, 0 workerd)', () => {
 
   it('never creates the virtual project directory on disk', () => {
     expect(fs.existsSync(app.built.virtualRoot)).toBe(false);
-    expect(app.built.files.has('public/modules.json')).toBe(true);
-    expect(app.built.files.has('private/modules.json')).toBe(true);
+    expect(app.built.files.has('public/index.json')).toBe(true);
+    expect(app.built.files.has('private/index.json')).toBe(true);
   });
 
   it('renders an SSR page from the in-RAM build with node settings stamped into #root', async () => {

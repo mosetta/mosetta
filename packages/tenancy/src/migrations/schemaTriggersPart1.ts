@@ -172,4 +172,8 @@ BEGIN SELECT RAISE(ABORT,'Retired project address and storage are retained'); EN
 CREATE TRIGGER project_retired_no_restore BEFORE UPDATE OF status ON projects
 WHEN EXISTS(SELECT 1 FROM project_retirements WHERE project_id=OLD.id) AND NEW.status<>'deleting'
 BEGIN SELECT RAISE(ABORT,'Retired project cannot be restored'); END;
+
+CREATE TRIGGER project_subdomain_immutable BEFORE UPDATE OF subdomain ON projects
+WHEN NEW.subdomain IS NOT OLD.subdomain
+BEGIN SELECT RAISE(ABORT,'Project subdomain is immutable'); END;
 `;

@@ -155,7 +155,7 @@ jobs:
             "https://${STAGE_VPS_DOMAIN}/" \
             "https://platform.${STAGE_VPS_DOMAIN}/" \
             "https://cabinet.${STAGE_VPS_DOMAIN}/" \
-            "https://code.${STAGE_VPS_DOMAIN}/platform/modules.json"; do
+            "https://code.${STAGE_VPS_DOMAIN}/projects/platform/index.json"; do
             code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 15 "$url")
             echo "$code $url"
             if [ "$code" != "200" ]; then

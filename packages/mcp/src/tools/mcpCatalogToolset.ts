@@ -59,13 +59,16 @@ function summarizeBlocks(
     (component) => component.reference.version,
   ).sort((left, right) => left.id.localeCompare(right.id));
   return {
-    blocks: latest.filter((component) => !component.isRoot).map((component) => ({
-      reference: component.id,
-      distribution: component.reference.namespace,
-      name: component.reference.name,
-      ...(typeof component.settings?.description === 'string' ? { about: component.settings.description } : {}),
-      ...(component.docUrl ? { documented: true } : {}),
-    })),
+    blocks: latest.filter((component) => !component.isRoot).map((component) => {
+      const about = component.summary ?? (typeof component.settings?.description === 'string' ? component.settings.description : undefined);
+      return {
+        reference: component.id,
+        distribution: component.reference.namespace,
+        name: component.reference.name,
+        ...(about ? { about } : {}),
+        ...(component.docUrl ? { documented: true } : {}),
+      };
+    }),
     roots: latest.filter((component) => component.isRoot).map((component) => component.id),
   };
 }
@@ -235,7 +238,7 @@ export class McpCatalogToolset {
     const reference = entry?.id;
     if (!reference || !entry) throw new McpToolError(`no block ${asked} on ${site} — list_blocks names them`);
     const [described, doc] = await Promise.all([
-      this.site.schemasOf(site).then((schemaOf) => schemaOf(reference)),
+      this.site.schemasOf(site, [reference]).then((schemaOf) => schemaOf(reference)),
       fetchBlockDoc(entry),
     ]);
     if (!described && !doc) {

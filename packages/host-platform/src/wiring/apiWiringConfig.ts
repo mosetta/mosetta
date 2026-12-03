@@ -157,9 +157,16 @@ export function apiAuthorizationProvidersOf(
   const sources: IStoreConnector[] = primary.map((provider) => ({ ...provider, source: 'host' }));
   const base = (platformCodeRaw ?? '').trim();
   if (base) sources.unshift({ name: 'platform', source: 'host', store: 'public-code', intent: 'read', connector: { transport: 'web', url: base } });
+  const grouped = new Map<string, string[]>();
   for (const brand of record.palettes ?? []) {
-    for (const provider of template ? paletteTarget(template, brand).providers : []) {
-      sources.push({ ...provider, source: brand });
+    const owner = record.paletteOwners?.[brand] ?? record.subdomain;
+    const list = grouped.get(owner) ?? [];
+    list.push(brand);
+    grouped.set(owner, list);
+  }
+  for (const [owner, brands] of grouped) {
+    for (const provider of template ? paletteTarget(template, brands[0], owner).providers : []) {
+      sources.push({ ...provider, source: owner, palettes: brands });
     }
   }
   return sources;
@@ -254,7 +261,7 @@ export function portableApiCodeIoConfigOf(options: {
     target: (project, name) => {
       if (project.status !== 'active' || project.ready !== true) return null;
       const target = name.startsWith('palettes/') && configured.palettes
-        ? paletteTarget(configured.palettes.template, name.slice(9), project.namespace)
+        ? paletteTarget(configured.palettes.template, name.slice(9), project.subdomain)
         : project.id === configured.cabinetProjectId ? configured.targets.get(name) : null;
       if (!target || target.name !== name) return null;
       const pub = target.providers.find((one) => one.store === 'public-code');

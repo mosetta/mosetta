@@ -24,7 +24,18 @@ export class MemoryPaletteStore {
   withPalettes(project: IProjectRecord): IProjectRecord {
     const palettes = [...(this.attachments.get(project.id) ?? [])];
     const served = this.served.get(project.id) ?? new Map<string, string>();
-    return { ...project, palettes, servedPalettes: palettes.filter((brand) => served.has(brand)) };
+    const paletteOwners: Record<string, string> = {};
+    for (const brand of palettes) {
+      const ownerId = this.palettes.get(brand)?.projectId;
+      const ownerSubdomain = ownerId ? this.ports.projects.get(ownerId)?.subdomain : undefined;
+      if (ownerSubdomain) paletteOwners[brand] = ownerSubdomain;
+    }
+    return {
+      ...project,
+      palettes,
+      servedPalettes: palettes.filter((brand) => served.has(brand)),
+      ...(Object.keys(paletteOwners).length > 0 ? { paletteOwners } : {}),
+    };
   }
 
   removeProject(projectId: string): void {

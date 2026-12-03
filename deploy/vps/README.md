@@ -107,7 +107,7 @@ To use AWS S3, Yandex Object Storage, Hetzner Object Storage, or Cloudflare R2 i
 
 1. Create three buckets matching `S3_BUCKET_PROJECTS`, `S3_BUCKET_CODE`, and `S3_BUCKET_CDN`.
 2. Make `S3_BUCKET_CODE` and `S3_BUCKET_CDN` publicly readable (with CORS `GET/HEAD/OPTIONS` and
-   `Cache-Control: no-cache` for `modules.json`).
+   `Cache-Control: no-cache` for `index.json` and `deps/index.json`).
 3. Enable CORS `PUT` on `S3_BUCKET_PROJECTS` for direct browser media uploads.
 4. Set `S3_INTERNAL_ENDPOINT`, `S3_PUBLIC_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`,
    `S3_REGION`, `CODE_PUBLIC_ORIGIN`, and `CDN_PUBLIC_ORIGIN` in `deploy/vps/.env`.

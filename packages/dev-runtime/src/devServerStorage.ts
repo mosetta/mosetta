@@ -77,7 +77,10 @@ export async function serveObject(
     await res.arrayBuffer();
     return null;
   }
-  const etag = `"${res.headers.get('last-modified') ?? ''}-${res.headers.get('content-length') ?? ''}"`;
+  const buildSuffix = env.BUILD_STORE && (key === 'public/index.json' || key === 'private/index.json')
+    ? `-b${env.BUILD_STORE.buildRevision}`
+    : '';
+  const etag = `"${res.headers.get('last-modified') ?? ''}-${res.headers.get('content-length') ?? ''}${buildSuffix}"`;
   const headers: Record<string, string> = {
     ...CORS,
     ...options.extraHeaders,

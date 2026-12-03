@@ -2,6 +2,7 @@
 // EPOCH (the catalogs' ETags), the content's GENERATION, the site's catalogs merged, its roots and
 // its content config, and what a previewed draft takes from drafts of the site's palettes.
 import { AppError } from '@mosetta/core';
+import { STORE_INDEX_KEY } from '@mosetta/core/catalog';
 import { EMPTY_SITE_MANIFEST, MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
 import type { ISiteManifest } from '@mosetta/content/manifest';
 import { iconDataPath } from '@mosetta/content/paths';
@@ -12,10 +13,11 @@ import type { ISiteIconPointer } from '@mosetta/content/siteIcon';
 import type { IStoreConnector, StoreConnectors } from '@mosetta/stores';
 import { LruCache } from '../internal/lruCache';
 import type { IPreviewOverride } from '../previewOverride';
-import type { TTileDescriptors } from '../scriptEntries';
+import type { ITileDescriptor, TTileDescriptors } from '../scriptEntries';
 import { blueprintManifestOf, BlueprintManifestUnreadable } from '../siteComposition';
 import type { IFactoryTileDescriptor } from '../siteComposition';
 import { mergeSiteCatalogs, readDraftOverrides, readPreviewRootRenderer } from './catalogLoader';
+import type { TNeededVersions } from './catalogLoader';
 
 export { DISABLED_DISTRIBUTIONS_HEADER } from '../siteComposition';
 
@@ -27,6 +29,15 @@ export function ignoredQueryOfManifest(manifest: ISiteManifest | null): readonly
 
 const ICON_TTL_MS = 30_000;
 const SITE_CACHE_MAX = 8;
+const MANIFEST_CACHE_MAX = 256;
+
+function neededVersionsKey(needed: TNeededVersions | null | undefined): string {
+  if (!needed) return '*';
+  return [...needed.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([pkg, vers]) => `${pkg}@${[...vers].sort().join(',')}`)
+    .join(';');
+}
 
 interface IKeptManifest {
   readonly etag: string | null;
@@ -41,6 +52,7 @@ export interface ITileDescriptorQuery {
   readonly selector: string;
   readonly epoch: string;
   readonly override?: IPreviewOverride | null;
+  readonly neededVersions?: TNeededVersions | null;
 }
 
 export interface ISiteManifestQuery {
@@ -66,7 +78,9 @@ export class SiteKnowledge {
 
   private readonly manifests = new LruCache<string, IKeptManifest>(SITE_CACHE_MAX);
 
-  private readonly siteTileDescriptors = new LruCache<string, { epoch: string; snap: IFactoryTileDescriptor }>(SITE_CACHE_MAX);
+  private readonly siteTileDescriptors = new LruCache<string, { epoch: string; versionsKey: string; snap: IFactoryTileDescriptor }>(SITE_CACHE_MAX);
+
+  private readonly manifestCache = new LruCache<string, readonly ITileDescriptor[]>(MANIFEST_CACHE_MAX);
 
   private readonly iconPictures = new LruCache<string, { type: string; body: string | Uint8Array }>(SITE_CACHE_MAX);
 
@@ -81,13 +95,21 @@ export class SiteKnowledge {
 
   /** The site's catalogs, read once per code epoch and merged across every code source. */
   async tileDescriptorFor(query: ITileDescriptorQuery): Promise<IFactoryTileDescriptor | null> {
-    const { manager, registry, selector, epoch, override = null } = query;
+    const { manager, registry, selector, epoch, override = null, neededVersions = null } = query;
     const at = override ? `${selector}|${override.key}` : selector;
+    const versionsKey = neededVersionsKey(neededVersions);
     const kept = this.siteTileDescriptors.peek(at);
-    if (kept && kept.epoch === epoch) return kept.snap;
-    const merged = await mergeSiteCatalogs({ manager, registry, selector, override });
+    if (kept && kept.epoch === epoch && (kept.versionsKey === '*' || kept.versionsKey === versionsKey)) return kept.snap;
+    const merged = await mergeSiteCatalogs({
+      manager,
+      registry,
+      selector,
+      override,
+      neededVersions,
+      manifestCache: this.manifestCache,
+    });
     if (!merged) return kept?.snap ?? null;
-    if (!merged.incompleteOverlay) this.siteTileDescriptors.set(at, { epoch, snap: merged.snap });
+    if (!merged.incompleteOverlay) this.siteTileDescriptors.set(at, { epoch, versionsKey, snap: merged.snap });
     return merged.snap;
   }
 
@@ -248,10 +270,10 @@ export class SiteKnowledge {
   async descriptorTag(manager: StoreConnectors, source: string, store: 'private-code' | 'public-code'): Promise<string | null> {
     const handle = manager.pickIn(source, store, 'conditionalGet');
     if (!handle) return null;
-    const at = handle.urlFor('modules.json');
+    const at = handle.urlFor(STORE_INDEX_KEY);
     const known = this.descriptorTags.get(at) ?? null;
     try {
-      const res = await handle.conditionalGet('modules.json', known);
+      const res = await handle.conditionalGet(STORE_INDEX_KEY, known);
       if (res.status === 304 && known) return known;
       const tag = res.ok ? res.headers.get('ETag') : null;
       await res.body?.cancel();

@@ -14,6 +14,7 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { afterAll, describe, expect, it } from 'vitest';
 import { freePort } from './harness/freePort.mjs';
+import { readThreeTierCatalogFromDir, releaseManifestKeyOf } from './helpers/threeTierFixture.mjs';
 
 const execFileAsync = promisify(execFile);
 const PNPM = (() => {
@@ -164,11 +165,10 @@ async function isExpectedDevServerReady({
   }
   const ping = await fetch(`${origin}/__mosetta_ping__`);
   if (ping.status !== 204) return false;
-  const modsRes = await fetch(`${origin}/modules.json`);
-  if (!modsRes.ok) return false;
-  const catalog = await modsRes.json().catch(() => null);
-  return Array.isArray(catalog)
-    && catalog.some((entry) => typeof entry?.id === 'string' && entry.id.startsWith(`${appName}@`));
+  const idxRes = await fetch(`${origin}/index.json`);
+  if (!idxRes.ok) return false;
+  const index = await idxRes.json().catch(() => null);
+  return Boolean(index?.palettes?.[appName]?.latest);
 }
 
 async function startDevServerVerified({ appMosettaBin, appDir, appName, pnpmEnv }) {
@@ -303,7 +303,7 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
       env: pnpmEnv,
       timeout: 120_000,
     });
-    expect(fs.existsSync(path.join(appDir, 'dist', 'public', 'modules.json'))).toBe(true);
+    expect(fs.existsSync(path.join(appDir, 'dist', 'public', 'index.json'))).toBe(true);
 
     // 3b. Verify symlinked --root resolves non-hoisted .pnpm dependencies cleanly (Advisory 5)
     const symlinkRoot = path.join(workDir, 'my-app-symlink');
@@ -314,8 +314,10 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
       env: pnpmEnv,
       timeout: 120_000,
     });
-    const symlinkModules = JSON.parse(fs.readFileSync(path.join(symlinkOut, 'public', 'modules.json'), 'utf8'));
-    expect(symlinkModules.some((entry) => entry?.id === 'my-app@0.0.1/hero/component' && Boolean(entry?.settings))).toBe(true);
+    const symlinkModules = readThreeTierCatalogFromDir(path.join(symlinkOut, 'public'));
+    expect(symlinkModules.some((entry) => entry?.id === 'my-app@0.0.1/hero/component' && Boolean(entry?.hasSettings))).toBe(true);
+    const heroJson = JSON.parse(fs.readFileSync(path.join(symlinkOut, 'public', 'my-app@0.0.1/hero/hero.component.json'), 'utf8'));
+    expect(Boolean(heroJson?.settings)).toBe(true);
 
     // 4. Start `mosetta dev` with verified readiness (TOCTOU retry + process/app identity check)
     const { origin, devChild, loginUrlPath } = await startDevServerVerified({
@@ -377,11 +379,11 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
 
       // 4e. Wait for live rebuild and invoke the newly created SQLite server action
       await pollUntil(async () => {
-        const modsRes = await fetch(`${origin}/modules.json`);
-        if (!modsRes.ok) return false;
-        const catalog = await modsRes.json();
-        return Array.isArray(catalog)
-          && catalog.some((entry) => entry?.id === 'my-app@0.0.1/pricingCard/component');
+        const manifestRes = await fetch(`${origin}/${releaseManifestKeyOf('my-app', '0.0.1')}`);
+        if (!manifestRes.ok) return false;
+        const manifest = await manifestRes.json();
+        return Array.isArray(manifest?.entities)
+          && manifest.entities.some((entry) => entry?.id === 'my-app@0.0.1/pricingCard/component');
       }, { timeoutMs: 60_000, label: 'live rebuild of pricingCard' });
 
       const actionRes = await fetch(`${origin}/api/server-action/my-app@0.0.1/pricingCard/server/run`, {

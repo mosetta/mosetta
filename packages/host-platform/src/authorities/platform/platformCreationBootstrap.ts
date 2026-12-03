@@ -14,12 +14,11 @@ import {
 import type { IModuleDescriptor, IPageDoc, IPrefabDoc } from '@mosetta/content';
 import { MANIFEST_PATH } from '@mosetta/content/manifest';
 import { rootsEntryOf } from '@mosetta/content/roots';
-import { mergeTileHosts } from '@mosetta/core';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
-import { StoreConnectors, tileHostsOf } from '@mosetta/stores';
 import type { IStoreCapability, IStoreConnector } from '@mosetta/stores';
 import { SqlContentManifest } from '@mosetta/tenancy';
 import type { IContentSeedEntity, IProjectRecord, ISqlDatabase } from '@mosetta/tenancy';
+import { enrichDescriptorsWithSettings, loadMergedPublicDescriptors } from '../../palettes/storeCatalogReader';
 import { remapTemplateDocument } from './platformTemplate';
 import type { IProjectTemplateEntity, IProjectTemplateSnapshot } from './platformTemplate';
 import { bufferedResponse, canonicalJson, createGuardedDatabase, normalizeCreateRequest } from './platformCreationSchema';
@@ -76,21 +75,18 @@ export async function putBlobWave(
   for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
 }
 
-export async function loadCatalogueDescriptors(providers: readonly IStoreConnector[], readFetch: typeof fetch): Promise<IModuleDescriptor[]> {
-  const stores = new StoreConnectors(providers, readFetch);
-  const hosts = await Promise.all(tileHostsOf(providers).map(async (key) => {
-    const selected = stores.pickIn(key, 'public-code', 'get');
-    if (!selected) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    const response = await selected.get('modules.json');
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new IdentityError('IDENTITY_UNAVAILABLE');
-    }
-    const value: unknown = await response.json();
-    if (!Array.isArray(value)) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    return { key, public: value as IModuleDescriptor[], private: [] };
-  }));
-  return [...mergeTileHosts(hosts).public.entities];
+export async function loadCatalogueDescriptors(
+  providers: readonly IStoreConnector[],
+  readFetch: typeof fetch,
+  refs?: readonly string[],
+): Promise<IModuleDescriptor[]> {
+  const descriptors = await loadMergedPublicDescriptors<IModuleDescriptor>(providers, {
+    refs,
+    fetchImpl: readFetch,
+    allowMissingSecondary: true,
+  });
+  if (!descriptors) throw new IdentityError('IDENTITY_UNAVAILABLE');
+  return enrichDescriptorsWithSettings(providers, descriptors, { refs, fetchImpl: readFetch });
 }
 
 interface IValidateEntityOptions {

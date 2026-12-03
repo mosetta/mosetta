@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
 import { artifactKeyOf, entityDirOf } from '../../build/src/moduleName.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
+import { readThreeTierCatalogFromDir } from './helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
@@ -99,7 +100,7 @@ describe('static publish (stage 4, SSG)', () => {
     // react-dom/client), and the default ssr grain re-keyed off the script facet.
     const SCRIPT_MAIN = '@fixture/renderapp@0.0.1/main/script';
     const SCRIPT_HELLO = '@fixture/renderapp@0.0.1/hello/script';
-    const catalogIds = new Set(JSON.parse(read('public/modules.json')).map((e) => e.id));
+    const catalogIds = new Set(readThreeTierCatalogFromDir(path.join(outDir, 'public')).map((e) => e.id));
     expect(catalogIds.has(SCRIPT_MAIN) && catalogIds.has(SCRIPT_HELLO), 'script facets are catalog entities').toBe(true);
     expect(fs.existsSync(path.join(outDir, 'public', 'scripts.json')), 'scripts.json is dead (superseded by the unified modules.json catalog)').toBe(false);
     expect(new RegExp(`__mosetta__\\|\\|\\{\\}\\)\\[["']${SCRIPT_MAIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']\\]=\\[function`).test(read(`public/${artifactKeyOf(SCRIPT_MAIN)}`)),

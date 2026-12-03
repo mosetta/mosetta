@@ -20,6 +20,7 @@ import { crypto, path } from './nodeApi.mjs';
 import { packageDirOf } from './packageMeta.mjs';
 import { discoverRoots, discoverModulesIn, discoverServerModulesIn, discoverRouterModulesIn, discoverPrefabsIn, discoverPagesIn, readManifest } from './discovery.mjs';
 import { buildModule, buildLoader } from './buildModules.mjs';
+import { buildSideCatalog, DEPS_INDEX_KEY, STORE_INDEX_KEY } from '@mosetta/runtime/catalog';
 import { artifactKeyOf, entityDirOf, formatBlueprintRef, formatDepId, formatDistributionId, fullTileName, parseBlueprintRef } from './moduleName.mjs';
 import { buildServerModule, buildSsrModule } from './buildServer.mjs';
 import { buildDependency } from './buildDependencies.mjs';
@@ -653,7 +654,12 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     out.set(`${PUB}/${artifactKeyOf(entry.descriptor.id, 'json')}`, JSON.stringify(entry.descriptor, null, 2));
   }
   const entityCatalog = [...moduleResults.map((r) => r.descriptor), ...entityDescriptors];
-  out.set(`${PUB}/modules.json`, JSON.stringify(entityCatalog, null, 2));
+  const publicCatalog = buildSideCatalog(entityCatalog, { includeDeps: true });
+  out.set(`${PUB}/${STORE_INDEX_KEY}`, JSON.stringify(publicCatalog.index));
+  out.set(`${PUB}/${DEPS_INDEX_KEY}`, JSON.stringify(publicCatalog.depsIndex));
+  for (const [manifestKey, manifest] of publicCatalog.manifests) {
+    out.set(`${PUB}/${manifestKey}`, JSON.stringify(manifest));
+  }
 
   // 6) there is NO router
   const routerFacets = roots.flatMap((r) => discoverRouterModulesIn(fileSystem, r));
@@ -678,9 +684,12 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     ssrCount++;
   }
 
-  // the private-zone aggregate is the twin of public/modules.json: one fetch
-  // for the runner — composition, integrity, well-known pointers
-  out.set('private/modules.json', JSON.stringify(privateDescriptors, null, 2));
+  // Private three-tier catalog: index.json + per-release <pkg>@<ver>/manifest.json (minified).
+  const privateCatalog = buildSideCatalog(privateDescriptors, { includeDeps: false });
+  out.set(`private/${STORE_INDEX_KEY}`, JSON.stringify(privateCatalog.index));
+  for (const [manifestKey, manifest] of privateCatalog.manifests) {
+    out.set(`private/${manifestKey}`, JSON.stringify(manifest));
+  }
 
   log(`mosetta: ${moduleResults.length} tile side(s), ${depCount} package tile(s)${releasedDeps ? ` (${releasedDeps} released — not built)` : ''}, ${prefabs.length} prefab(s), ${pages.length} page(s)`
     + (serverCount ? `, ${serverCount} server monolith(s)` : '')

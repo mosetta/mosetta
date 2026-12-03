@@ -177,7 +177,7 @@ describe('VPS init container & install.sh', () => {
         { seedDir, fetchImpl: fakeFetch },
       );
       expect(count).toBe(1);
-      expect(uploadedUrls).toEqual(['http://garage:3900/mosetta-code/platform/modules.json']);
+      expect(uploadedUrls).toEqual(['http://garage:3900/mosetta-code/projects/platform/modules.json']);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

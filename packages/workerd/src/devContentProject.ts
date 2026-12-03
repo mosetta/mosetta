@@ -7,6 +7,7 @@ import { parseContentPath } from '@mosetta/content/policy';
 import type { ISiteIconAsk } from '@mosetta/content/siteIconMutations';
 import { serverSchemaBuilder } from '@mosetta/server-action/server';
 import { DevContentCommands } from './devContentEngine';
+import { readWorkerdPublicCatalog } from './devCatalogReader';
 import { DevContentSessions } from './devContentSessions';
 import type { TBootstrapResult } from './devContentSessions';
 import { DevDiskTransport, isManagedContentKind } from './devContentTransport';
@@ -71,11 +72,11 @@ export class DevContentProject extends DurableObject<IDevContentEnv> {
       },
     };
     const catalogue = {
-      descriptors: async (): Promise<IModuleDescriptor[]> => {
+      descriptors: async (refs?: readonly string[]): Promise<IModuleDescriptor[]> => {
         this.check();
-        const response = await env.FILES?.fetch('http://files/current/public/modules.json');
-        if (!response?.ok) throw new DevContentFailure(503, 'LOCAL_CATALOGUE_UNAVAILABLE');
-        return response.json() as Promise<IModuleDescriptor[]>;
+        const loaded = await readWorkerdPublicCatalog(env.FILES, refs);
+        if (!loaded) throw new DevContentFailure(503, 'LOCAL_CATALOGUE_UNAVAILABLE');
+        return loaded;
       },
     };
     this.iconObjects = new DevIconObjects(this.ctx.storage, () => this.check());

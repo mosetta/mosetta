@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeWorkerLoader } from './fakeWorkerLoader.mjs';
+import { STORE_INDEX_KEY, serveThreeTierCatalog } from './helpers/threeTierFixture.mjs';
 import { writeTar } from '@mosetta/tar';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -33,7 +34,6 @@ const descriptors = () => ({
   [BAD]: { id: BAD, reference: {}, assets: [], dependencies: [], integrity: 'sha256-DEADBEEF' },
   [GREEDY]: { id: GREEDY, reference: {}, assets: [], dependencies: [] },
 });
-const aggregate = () => JSON.stringify(Object.values(descriptors()));
 
 // a monolith GREEDY for recompositions: it answers with the recompose header every time — the
 // runner must cut it off at hop = 1 instead of composing a third isolate
@@ -65,13 +65,19 @@ describe('the factory gate lays lines from the private tile host descriptor', ()
 
     server = http.createServer((req, res) => {
       const p = new URL(req.url, 'http://x').pathname;
-      if (p === '/private/modules.json') {
-        // runner freshness EPOCH — the private aggregate's ETag: the provider generation
-        // comes from where it actually lives, not from the pages-collection version
-        const body = state.aggregate ?? aggregate();
+      if (p === `/private/${STORE_INDEX_KEY}` && state.aggregate !== null) {
+        const body = state.aggregate;
         const etag = `"${crypto.createHash('sha1').update(body).digest('hex').slice(0, 16)}"`;
         if (req.headers['if-none-match'] === etag) return res.writeHead(304, { ETag: etag }).end();
         return res.writeHead(200, { ETag: etag }).end(body);
+      }
+      if (p.startsWith('/private/')) {
+        // runner freshness EPOCH — the private index's ETag: the provider generation
+        // comes from where it actually lives, not from the pages-collection version
+        const privRel = p.slice('/private/'.length);
+        if (serveThreeTierCatalog(req, res, privRel, 'priv-1', Object.values(descriptors()), { includeDeps: false })) {
+          return undefined;
+        }
       }
       if (p === '/private/x@1.0.0/ok/ok.server.mjs') return res.writeHead(200).end(monolith);
       if (p === '/private/x@1.0.0/ok/ok.server.json') return res.writeHead(200).end(JSON.stringify(descriptors()[ID]));

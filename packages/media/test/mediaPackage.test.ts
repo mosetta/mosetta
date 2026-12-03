@@ -177,7 +177,7 @@ async function setupPortableFixture() {
   const providers = () => [
     { name: 'pub', source: 'host', store: 'public-code' as const, intent: 'read' as const, connector: { transport: 'web' as const, url: 'https://cdn.invalid/' } },
   ];
-  const permissions = new ProjectPermissionCatalogues(() => Promise.resolve(Response.json([])), Date.now, 0);
+  const permissions = new ProjectPermissionCatalogues(() => Promise.resolve(Response.json({ version: 1, palettes: {} })), Date.now, 0);
 
   return {
     raw,

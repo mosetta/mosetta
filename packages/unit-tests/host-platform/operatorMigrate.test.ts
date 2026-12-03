@@ -40,6 +40,7 @@ import type { IDatabaseRpc } from '../../server-action/src/server/server';
 import { aesGcmSealer, HOST_HELD_SCOPE, ProjectSecrets, SqlSecrets } from '../../server/src/secrets';
 import { PALETTE_ID_RE, REGISTRY_MIGRATIONS, SqlIdentitySessions, SqlProjectResourceCatalogues, SqlRegistry } from '../../tenancy/src/tenancy';
 import { d1Like, migrated } from '../tenancy/sqlite';
+import { EMPTY_STORE_INDEX, threeTierResponseFor } from '../catalogFixture';
 
 const LEGACY_NS = ['', 'ns', ''].join('_');
 const SEAL_KEY = btoa(String.fromCharCode(...Array.from({ length: 32 }, (_, i) => (i * 13 + 5) % 256)));
@@ -175,28 +176,31 @@ async function setupMigrationHarness() {
       intent: 'read-write',
       connector: { transport: 's3', endpoint: 'https://s3.test/', bucket: 'content', prefix: '{contentPrefix}', credentials: { accessKeyId: 'test', secretAccessKey: 'test' } },
     },
-    { name: 'platform-cdn', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/platform/' } },
-    { name: 'palette-cdn', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/palettes/{palette}/' } },
+    { name: 'platform-cdn', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/projects/platform/' } },
+    { name: 'palette-cdn', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/projects/{subdomain}/' } },
   ];
   const objectStore = new Map<string, { body: string; etag: string }>();
   let etagSeq = 0;
 
+  const platformCatalog = [
+    { id: '@mosetta/editor@0.0.96/page/component' },
+    { id: '@mosetta/editor@0.0.96/hostFallback/component' },
+    { id: '@mosetta/editor@0.0.96/workbenchHome/component' },
+    { id: '@mosetta/ui-kit-react@0.0.9/heading/component' },
+  ];
+  const cabinetCatalog = [
+    { id: '@mosetta/cabinet@0.0.46/main/component' },
+    { id: '@mosetta/cabinet@0.0.46/projects/component' },
+  ];
+
   const contentFetch: typeof fetch = async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
     const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
-    if (url === 'https://code.test/platform/modules.json' && method === 'GET') {
-      return Response.json([
-        { id: '@mosetta/editor@0.0.96/page/component' },
-        { id: '@mosetta/editor@0.0.96/hostFallback/component' },
-        { id: '@mosetta/editor@0.0.96/workbenchHome/component' },
-        { id: '@mosetta/ui-kit-react@0.0.9/heading/component' },
-      ]);
+    if (url.startsWith('https://code.test/projects/platform/') && method === 'GET') {
+      return threeTierResponseFor(url.slice('https://code.test/projects/platform/'.length), platformCatalog);
     }
-    if (url === 'https://code.test/palettes/@mosetta/cabinet/modules.json' && method === 'GET') {
-      return Response.json([
-        { id: '@mosetta/cabinet@0.0.46/main/component' },
-        { id: '@mosetta/cabinet@0.0.46/projects/component' },
-      ]);
+    if (url.startsWith('https://code.test/projects/cabinet/') && method === 'GET') {
+      return threeTierResponseFor(url.slice('https://code.test/projects/cabinet/'.length), cabinetCatalog);
     }
     const parsedUrl = new URL(url);
     if (parsedUrl.origin !== 'https://s3.test' || !parsedUrl.pathname.startsWith('/content/')) return new Response(null, { status: 404 });
@@ -460,10 +464,10 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
     // Grant tenant ownership on docs ONLY (no @mosetta/cabinet.operate on cabinet)
     f.raw.prepare('INSERT INTO grants (project_id, user_id, role_id) VALUES (?, ?, \'owner\')').run(f.docsId, f.tenant.id);
 
-    const permissions = new ProjectPermissionCatalogues(() => Promise.resolve(Response.json([])), Date.now, 10_000);
+    const permissions = new ProjectPermissionCatalogues(() => Promise.resolve(Response.json(EMPTY_STORE_INDEX)), Date.now, 10_000);
     const publishTemplate = [
-      { name: 'palette-code', store: 'public-code', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://s3.test', bucket: 'code', prefix: 'palettes/{palette}/', credentials: { accessKeyId: 'k', secretAccessKey: 's' } } },
-      { name: 'palette-private', store: 'private-code', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://s3.test', bucket: 'priv', prefix: 'palettes/{palette}/', credentials: { accessKeyId: 'k', secretAccessKey: 's' } } },
+      { name: 'palette-code', store: 'public-code', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://s3.test', bucket: 'code', prefix: 'projects/{subdomain}/', credentials: { accessKeyId: 'k', secretAccessKey: 's' } } },
+      { name: 'palette-private', store: 'private-code', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://s3.test', bucket: 'priv', prefix: 'projects/{subdomain}/', credentials: { accessKeyId: 'k', secretAccessKey: 's' } } },
     ];
     const codeIoConfig: IApiCodeIoConfig = {
       captures: new Map(),
@@ -538,8 +542,8 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
       operatorPermission: '@mosetta/cabinet.operate',
       palettes: {
         template: [
-          { name: 'palette-code', store: 'public-code', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://s3.test', bucket: 'code', prefix: 'palettes/{palette}/', credentials: { accessKeyId: 'k', secretAccessKey: 's' } } },
-          { name: 'palette-private', store: 'private-code', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://s3.test', bucket: 'priv', prefix: 'palettes/{palette}/', credentials: { accessKeyId: 'k', secretAccessKey: 's' } } },
+          { name: 'palette-code', store: 'public-code', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://s3.test', bucket: 'code', prefix: 'projects/{subdomain}/', credentials: { accessKeyId: 'k', secretAccessKey: 's' } } },
+          { name: 'palette-private', store: 'private-code', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://s3.test', bucket: 'priv', prefix: 'projects/{subdomain}/', credentials: { accessKeyId: 'k', secretAccessKey: 's' } } },
         ],
         registry: f.registry,
         permissions: () => Promise.resolve([]),
@@ -851,30 +855,31 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
     expect(combined.migratedPalettes.map((m) => m.toBrand)).toEqual(['@mosetta/cabinet']);
     expect(combined.migratedAttachments.map((m) => m.toBrand)).toEqual(['@mosetta/cabinet']);
 
-    // ProjectPermissionCatalogues treats 404 on palettes/@mosetta/cabinet/modules.json as [] once platform/modules.json is package-native
+    // ProjectPermissionCatalogues treats 404 on projects/cabinet/index.json as empty once projects/platform/index.json is package-native
+    const platformDist = [{
+      id: '@mosetta/editor@0.0.96/__palette__/distribution',
+      reference: { type: 'distribution', namespace: '@mosetta/editor', version: '0.0.96' },
+    }];
     const cleanPermissions = new ProjectPermissionCatalogues((input) => {
       const url = typeof input === 'string' ? input : (input as Request).url;
-      if (url === 'https://code.test/platform/modules.json') {
-        return Promise.resolve(Response.json([{
-          id: '@mosetta/editor@0.0.96/__palette__/distribution',
-          reference: { type: 'distribution', namespace: '@mosetta/editor', version: '0.0.96' },
-        }]));
+      if (url.startsWith('https://code.test/projects/platform/')) {
+        return Promise.resolve(threeTierResponseFor(url.slice('https://code.test/projects/platform/'.length), platformDist));
       }
       return Promise.resolve(new Response(null, { status: 404 }));
     }, Date.now, 0);
     const snap = await cleanPermissions.snapshot([
-      { name: 'platform', source: 'host', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/platform/' } },
-      { name: 'palettes/@mosetta/cabinet:public-code', source: '@mosetta/cabinet', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/palettes/@mosetta/cabinet/' } },
+      { name: 'platform', source: 'host', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/projects/platform/' } },
+      { name: 'palettes/@mosetta/cabinet:public-code', source: 'cabinet', palettes: ['@mosetta/cabinet'], store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/projects/cabinet/' } },
     ]);
     expect(snap.entries.some((e) => e.name === 'code.release')).toBe(true);
 
-    // Legacy ns-encoded distribution entry in platform/modules.json causes ProjectPermissionsUnavailable (503)
+    // Legacy array response on index.json causes ProjectPermissionsUnavailable (503)
     const legacyPermissions = new ProjectPermissionCatalogues(() => Promise.resolve(Response.json([{
       id: `${LEGACY_NS}mosetta-editor_t_distribution_n_mosetta-editor_v_0_0_95`,
       reference: { type: 'distribution', namespace: 'mosetta-editor', version: '0.0.95' },
     }])), Date.now, 0);
     await expect(legacyPermissions.snapshot([
-      { name: 'platform', source: 'host', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/platform/' } },
+      { name: 'platform', source: 'host', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/projects/platform/' } },
     ])).rejects.toMatchObject({ appErrorType: 'PERMISSIONS_UNAVAILABLE' });
   });
 });

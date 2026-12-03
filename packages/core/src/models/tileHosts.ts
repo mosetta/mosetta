@@ -1,4 +1,4 @@
-// A SITE'S TILE HOSTS, merged: the tile host descriptors (`modules.json`) of every tile
+// A SITE'S TILE HOSTS, merged: the three-tier tile host catalogs (`index.json` + `<pkg>@<ver>/manifest.json`) of every tile
 // host the site's tiles come from — the platform's (the primary, first), a project's tile palettes,
 // another vendor's — as ONE factory tile descriptor, where a tile's address is its host's base and
 // the canonical formula (`<pkg>@<ver>/<tile>/<tileBase>.<facet>.js`), found by its id. A blueprint never says

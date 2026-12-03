@@ -28,6 +28,7 @@ import { nodeBinding } from '../harness/buildBinding.mjs';
 import { freePort } from '../harness/freePort.mjs';
 import { signedFetch } from '../harness/sign.mjs';
 import { devEditorSession } from '../harness/devEditorSession.mjs';
+import { readThreeTierCatalogFromMemFs } from '../helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..', 'fixtures', 'renderapp');
@@ -117,7 +118,7 @@ describe('dev single port', () => {
     dev = await startDev({ root, contentRoot, port, typecheck: false, ...nodeBinding });
     session = await devEditorSession(dev);
     state = dev.builder.getState();
-    entities = JSON.parse(state.fs.get('public/modules.json'));
+    entities = readThreeTierCatalogFromMemFs(state.fs, 'public');
     const jsEntry = entities.find((e) => state.fs.get(`public/${artifactKeyOf(e.id)}`) !== undefined);
     jsRel = artifactKeyOf(jsEntry.id);
   }, COLD_BUILD_TIMEOUT);
@@ -132,9 +133,9 @@ describe('dev single port', () => {
   });
 
   it('serves static of all zones from the render port: public/private, ETag+304', async () => {
-    const catalog = await get('/modules.json');
+    const catalog = await get('/index.json');
     expect(catalog.status, 'public zone is served from the root, like a CDN').toBe(200);
-    expect(await catalog.text(), 'bytes are the same as built').toBe(state.fs.get('public/modules.json'));
+    expect(await catalog.text(), 'bytes are the same as built').toBe(state.fs.get('public/index.json'));
     const js = await get(`/${jsRel}`);
     expect(js.status, 'module artifact is served').toBe(200);
     expect(decodeURIComponent(js.headers.get('sourcemap') ?? ''), 'sourcemap pairing preserved: the map is in the private twin')
@@ -156,12 +157,12 @@ describe('dev single port', () => {
     assert.ok(Array.isArray(listing.Contents) && listing.Contents.length > 0, 'listing by prefix returns objects');
     assert.ok(listing.Contents.every((o) => o.Key.startsWith('@fixture/') && typeof o.Size === 'number' && o.ETag),
       'keys are bucket-relative, objects carry a size and an ETag');
-    expect(await (await get('/__mosetta_s3__/public-code/modules.json')).text(), 'object read through the S3 entry')
-      .toBe(state.fs.get('public/modules.json'));
+    expect(await (await get('/__mosetta_s3__/public-code/index.json')).text(), 'object read through the S3 entry')
+      .toBe(state.fs.get('public/index.json'));
     expect((await get('/__mosetta_s3__/nosuchbucket/x')).status, 'unknown bucket → 404').toBe(404);
     // a WRITE to the public store needs the write key (its media/ corner is writable — uploads);
     // unsigned it is refused at the gate; signed, an artifact path still answers 405 (contentEndpoints)
-    expect((await get('/__mosetta_s3__/public-code/modules.json', { method: 'PUT', body: '{}' })).status,
+    expect((await get('/__mosetta_s3__/public-code/index.json', { method: 'PUT', body: '{}' })).status,
       'code buckets: an unsigned write is refused by the closed dev').toBe(403);
   });
 
@@ -200,7 +201,7 @@ describe('dev single port', () => {
     expect((await wsend(s3ContentUrl(`pages/${PROBE}/versions/1.json`), { method: 'PUT', body: JSON.stringify(doc('/x')) })).status,
       'S3 managed writes are denied too').toBe(403);
     expect((await get('/__mosetta_s3__/content/?prefix=pages/')).status).toBe(403);
-    expect((await get('/__mosetta_s3__/private-code/modules.json')).status).toBe(403);
+    expect((await get('/__mosetta_s3__/private-code/index.json')).status).toBe(403);
     expect((await get(contentUrl(`pages/${PROBE}/versions/1.json`))).status).toBe(403);
     expect((await rget(s3ContentUrl('pages/authprobe/versions/1.json'), { method: 'PUT', body: '{}' })).status).toBe(403);
     expect(fs.existsSync(path.join(contentRoot, 'pages', 'authprobe')), 'read-key refusal precedes source I/O').toBe(false);
@@ -237,7 +238,7 @@ describe('dev single port', () => {
 
   it('catalog layout: in-RAM buildStore serves current/, no temp staticDir, status clean', async () => {
     expect(dev.staticDir, 'no temporary static directory on disk').toBeUndefined();
-    expect(dev.buildStore.files.has('current/public/modules.json'),
+    expect(dev.buildStore.files.has('current/public/index.json'),
       'the `current/` tree is served from RAM').toBe(true);
     expect(await (await get('/__mosetta_dev__/status.json')).json(),
       'status: build and types are clean').toEqual({ ok: true, build: null, typescript: null, runtime: null, stamp: '' });
@@ -281,7 +282,7 @@ describe('dev single port', () => {
     dev.buildStore.lock();
     let staticDone = false;
     let renderDone = false;
-    const pendingStatic = get('/modules.json').then(() => { staticDone = true; });
+    const pendingStatic = get('/index.json').then(() => { staticDone = true; });
     const pendingRender = get('/').then(() => { renderDone = true; });
     await new Promise((r) => setTimeout(r, 400));
     expect(staticDone, 'under the lock static is NOT served (build in progress)').toBe(false);

@@ -671,7 +671,7 @@ describe('@mosetta/sqlite-http', () => {
       nodeDb.raw.prepare('UPDATE projects SET ready = 1 WHERE id = ?').run(created.project.id);
 
       // Exercise SqlBrowserSessionStore CAS serialization on NodeSqliteDatabase
-      const catalogues = new ProjectPermissionCatalogues(() => Promise.resolve(Response.json([])), Date.now, 0);
+      const catalogues = new ProjectPermissionCatalogues(() => Promise.resolve(Response.json({ version: 1, palettes: {} })), Date.now, 0);
       const authzSource = new RegistryProjectAuthorization(registry, () => [], catalogues);
       const consentSource = new RegistryIdentityConsent(registry, () => [], catalogues, {
         projectsDomain: 'local.test',

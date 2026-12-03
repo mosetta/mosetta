@@ -1,3 +1,4 @@
+import { STORE_INDEX_KEY } from '@mosetta/core/catalog';
 import { withBoundedBrowserCaching } from '@mosetta/server/browserCaching';
 import type { FactoryGate } from '@mosetta/server/factoryGate';
 import { aesGcmSealer, ProjectSecrets, secretsKeyOf, SqlSecrets } from '@mosetta/server/secrets';
@@ -49,7 +50,7 @@ export function platformDistributions(base: string): () => Promise<readonly IPla
   let kept: { at: number; list: readonly IPlatformDistribution[] } | null = null;
   return async () => {
     if (kept && Date.now() - kept.at < DISTRIBUTIONS_TTL_MS) return kept.list;
-    const res = await fetch(`${base}modules.json`);
+    const res = await fetch(`${base}${STORE_INDEX_KEY}`);
     if (!res.ok) throw new HostPlatformUnavailableError(`the platform's catalog: ${res.status}`);
     kept = { at: Date.now(), list: platformDistributionsOf(await res.json(), base) };
     return kept.list;

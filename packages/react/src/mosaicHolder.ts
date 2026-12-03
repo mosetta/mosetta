@@ -2,8 +2,6 @@ import * as reactModule from 'react';
 import * as reactJsxRuntime from 'react/jsx-runtime';
 import * as reactJsxDevRuntime from 'react/jsx-dev-runtime';
 import * as mosettaCore from '@mosetta/core';
-import { mergeTileHosts } from '@mosetta/core';
-import type { ITileDescriptorLike, ITileHostDescriptors } from '@mosetta/core';
 import * as mosettaDi from '@mosetta/di';
 import * as mosettaRuntime from '@mosetta/runtime';
 import * as mosettaRuntimeClient from '@mosetta/runtime/client';
@@ -16,6 +14,8 @@ import type { IModuleLoader } from '@mosetta/runtime/loader';
 import { parseBlueprintRef, parseDepId, tileArtifactFilename } from '@mosetta/core/naming';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
 import type { ITileLoader } from '@mosetta/runtime/tile-loader';
+import { MosaicCatalogLoader } from './mosaicCatalog';
+import type { INormalizedTileHost } from './mosaicCatalog';
 import * as mosettaReact from './react';
 
 export interface ITileHostConfig {
@@ -39,30 +39,20 @@ export interface IMosaicHolderOptions {
 export interface IMosaicTilesHolder extends IBootstrapTilesHolder {
   readonly warnings: readonly string[];
   readonly moduleLoader: IModuleLoader;
-  ensureCatalog(): Promise<void>;
+  ensureCatalog(refs?: Iterable<string>): Promise<void>;
   isPrepared(tree: IPageNode): boolean;
 }
 
-interface INormalizedTileHost {
-  readonly key: string;
-  readonly url: string;
-}
-
 interface IHolderRuntime {
-  readonly hosts: readonly INormalizedTileHost[];
   readonly base: string;
-  readonly fetchImpl: typeof fetch | undefined;
   readonly catalog: TileCatalogIndex;
+  readonly catalogLoader: MosaicCatalogLoader;
   readonly styles: StylesheetInjector | null;
   readonly loader: ITileLoader;
   readonly refBases: Map<string, string>;
   readonly handedOver: Set<string>;
   readonly handing: Map<string, Promise<ILoadedTile>>;
-  catalogPromise: Promise<void> | null;
-  warnings: readonly string[];
 }
-
-type TCatalogEntry = ITileDescriptor & ITileDescriptorLike;
 
 const SUB_PREFIX = 'mosetta-sub:';
 
@@ -119,24 +109,10 @@ function collectRefsForTree(tree: IMosaicEnvelope, base: string): { readonly bas
   return { bases, lazy };
 }
 
-async function fetchHostCatalog(
-  host: INormalizedTileHost,
-  fetchImpl: typeof fetch | undefined,
-): Promise<ITileHostDescriptors<TCatalogEntry>> {
-  if (!fetchImpl) return { key: host.key, public: [], private: [] };
-  try {
-    const response = await fetchImpl(`${host.url}modules.json`);
-    if (!response.ok) return { key: host.key, public: [], private: [] };
-    const parsed: unknown = await response.json();
-    return { key: host.key, public: Array.isArray(parsed) ? (parsed as TCatalogEntry[]) : [], private: [] };
-  } catch {
-    // fallback: unreachable or malformed modules.json degrades to per-tile discovery in TileCatalogIndex
-    return { key: host.key, public: [], private: [] };
-  }
-}
-
 /**
  * Standalone browser tiles holder for embedding Mosetta blueprints inside an external React SPA.
+ * Reads `index.json` once per tile host and fetches only the `<pkg>@<ver>/manifest.json` releases
+ * actually referenced by the rendered blueprints.
  */
 export class MosaicTilesHolder implements IMosaicTilesHolder {
   readonly moduleLoader: IModuleLoader;
@@ -169,6 +145,7 @@ export class MosaicTilesHolder implements IMosaicTilesHolder {
       loadScript: typeof document !== 'undefined' ? createBrowserScriptLoader() : undefined,
     });
     const catalog = new TileCatalogIndex({ base, realmCatalog, sources, placed, fetchImpl });
+    const catalogLoader = new MosaicCatalogLoader(hosts, catalog, fetchImpl);
     const styles = typeof document !== 'undefined' ? new StylesheetInjector(catalog, document) : null;
     this.moduleLoader.setBeforeLoad((id: string, parentUrl?: string) => {
       if (this.moduleLoader.resolve(id, parentUrl).startsWith(SUB_PREFIX)) return;
@@ -179,19 +156,17 @@ export class MosaicTilesHolder implements IMosaicTilesHolder {
       return catalog.artifactUrl(ref, parsed ? tileArtifactFilename(parsed.tile, parsed.facet) : `${ref}.js`, pb);
     });
     this.rt = {
-      hosts, base, fetchImpl, catalog, styles, loader,
+      base, catalog, catalogLoader, styles, loader,
       refBases: new Map(), handedOver: new Set(), handing: new Map(),
-      catalogPromise: null, warnings: [],
     };
   }
 
   get warnings(): readonly string[] {
-    return this.rt.warnings;
+    return this.rt.catalogLoader.warnings;
   }
 
-  ensureCatalog(): Promise<void> {
-    if (!this.rt.catalogPromise) this.rt.catalogPromise = this.loadAndMergeCatalogs();
-    return this.rt.catalogPromise;
+  ensureCatalog(refs?: Iterable<string>): Promise<void> {
+    return this.rt.catalogLoader.ensure(refs);
   }
 
   isPrepared(tree: IPageNode): boolean {
@@ -217,9 +192,9 @@ export class MosaicTilesHolder implements IMosaicTilesHolder {
   }
 
   async prepare(page: IMosaicEnvelope): Promise<void> {
-    await this.ensureCatalog();
-    this.rt.catalog.mergePage(page);
     const { bases, lazy } = collectRefsForTree(page, this.rt.base);
+    await this.ensureCatalog(bases.keys());
+    this.rt.catalog.mergePage(page);
     for (const [ref, pb] of bases) {
       if (!this.rt.refBases.has(ref)) this.rt.refBases.set(ref, pb);
     }
@@ -232,21 +207,9 @@ export class MosaicTilesHolder implements IMosaicTilesHolder {
     for (const [ref] of eager) this.rt.handedOver.add(ref);
   }
 
-  private async loadAndMergeCatalogs(): Promise<void> {
-    if (this.rt.hosts.length === 0) return;
-    const parts = await Promise.all(this.rt.hosts.map((host) => fetchHostCatalog(host, this.rt.fetchImpl)));
-    const merged = mergeTileHosts(parts);
-    this.rt.warnings = merged.warnings;
-    const catalogSlice: Record<string, ITileDescriptor> = {};
-    for (const entity of merged.public.entities) {
-      if (entity.id) catalogSlice[entity.id] = entity;
-    }
-    this.rt.catalog.mergePage({ catalog: catalogSlice });
-  }
-
   private async executeHandover(ref: string, providerBase?: string): Promise<ILoadedTile> {
     try {
-      await this.ensureCatalog();
+      await this.ensureCatalog([ref]);
       const asked = providerBase || this.rt.refBases.get(ref) || this.rt.base;
       if (!this.rt.catalog.hasKnown(ref)) await this.rt.catalog.entityOf(ref, asked);
       const target = this.rt.catalog.sourceBaseOf(ref, asked);

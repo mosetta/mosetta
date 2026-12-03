@@ -30,7 +30,11 @@ interface ICatchupPlan {
 const SCHEMA_QUERY_SQL = `SELECT type, name, sql FROM sqlite_schema
 WHERE (type = 'table' AND name IN ('projects', 'tile_palettes', 'project_io_palette_ensures', 'identity_sessions', 'project_external_tile_hosts', 'project_domains'))
    OR (type = 'index' AND name IN ('tile_palettes_id', 'project_external_tile_hosts_by_project', 'project_domains_by_project'))
-   OR (type = 'trigger' AND name = 'project_io_palette_ensure')`;
+   OR (type = 'trigger' AND name IN ('project_io_palette_ensure', 'project_subdomain_immutable'))`;
+
+const SUBDOMAIN_IMMUTABLE_TRIGGER_SQL = `CREATE TRIGGER project_subdomain_immutable BEFORE UPDATE OF subdomain ON projects
+WHEN NEW.subdomain IS NOT OLD.subdomain
+BEGIN SELECT RAISE(ABORT,'Project subdomain is immutable'); END`;
 
 const PALETTE_ENSURE_TRIGGER_SQL = `CREATE TRIGGER project_io_palette_ensure AFTER INSERT ON project_io_palette_ensures BEGIN
   INSERT INTO project_io_assert(required) SELECT NULL WHERE EXISTS(
@@ -156,6 +160,10 @@ function collectProjectTablesCatchup(plan: ICatchupPlan): void {
   if (!snapshot.indexes.has('project_domains_by_project')) {
     statements.push(db.prepare('CREATE INDEX IF NOT EXISTS project_domains_by_project ON project_domains(project_id)'));
     repaired.push('0048_project_domains_by_project');
+  }
+  if (!snapshot.triggers.has('project_subdomain_immutable')) {
+    statements.push(db.prepare(SUBDOMAIN_IMMUTABLE_TRIGGER_SQL));
+    repaired.push('0049_project_subdomain_immutable');
   }
 }
 

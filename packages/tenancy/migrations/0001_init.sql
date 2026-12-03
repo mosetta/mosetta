@@ -954,6 +954,10 @@ CREATE TRIGGER project_retired_no_restore BEFORE UPDATE OF status ON projects
 WHEN EXISTS(SELECT 1 FROM project_retirements WHERE project_id=OLD.id) AND NEW.status<>'deleting'
 BEGIN SELECT RAISE(ABORT,'Retired project cannot be restored'); END;
 
+CREATE TRIGGER project_subdomain_immutable BEFORE UPDATE OF subdomain ON projects
+WHEN NEW.subdomain IS NOT OLD.subdomain
+BEGIN SELECT RAISE(ABORT,'Project subdomain is immutable'); END;
+
 CREATE TRIGGER project_retirement_commit AFTER INSERT ON project_retirements BEGIN
  UPDATE projects SET status='deleting' WHERE id=NEW.project_id AND status='active' AND ready=1;
  SELECT CASE WHEN changes()<>1 THEN RAISE(ABORT,'Retirement requires an active ready project') END;

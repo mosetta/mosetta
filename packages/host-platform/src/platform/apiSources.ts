@@ -64,7 +64,7 @@ async function prepareSourceSnapshot(
 ): Promise<IPreparedSourceSnapshot | { readonly ok: false; readonly response: Response }> {
   const brand = ctx.target.palette!;
   const asked = await bodyOf(ctx.request) ?? {};
-  const head = await readHead(ctx.store);
+  const head = await readHead(ctx.store, brand);
   if (!head) return { ok: false, response: failResponse(404, 'NO_SOURCES', `the palette ${brand} has no sources here — write some first`) };
   if (asked.snapshot !== undefined && asked.snapshot !== head.snapshot.n) {
     return { ok: false, response: failResponse(409, 'BASE_MOVED', `the sources are at ${head.snapshot.n} — ${verb} that one`) };
@@ -79,7 +79,7 @@ async function writeSourcesSnapshot(ctx: ISourceActionContext, body: Record<stri
   const write = body.write && typeof body.write === 'object' && !Array.isArray(body.write) ? body.write as Record<string, string> : {};
   const remove = Array.isArray(body.remove) ? body.remove.filter((p): p is string => typeof p === 'string') : [];
   const start = body.base === null && ctx.host.templateOf ? await ctx.host.templateOf(brand) : null;
-  const written = await writeSnapshot(ctx.store, { base: body.base as number | null, write, remove, by: ctx.caller.user.id, ...(start ? { start } : {}) });
+  const written = await writeSnapshot(ctx.store, { base: body.base as number | null, write, remove, by: ctx.caller.user.id, ...(start ? { start } : {}) }, brand);
   if (!written.ok) {
     await ctx.store.abandon();
     return jsonResponse(written.code === 'BASE_MOVED' ? 409 : 400, {
@@ -93,7 +93,7 @@ async function writeSourcesSnapshot(ctx: ISourceActionContext, body: Record<stri
 /** A palette's sources read, or written as a new snapshot. */
 async function serveSources(ctx: ISourceActionContext): Promise<Response> {
   if (ctx.request.method === 'GET') {
-    const head = await readHead(ctx.store);
+    const head = await readHead(ctx.store, ctx.target.palette);
     if (head) return jsonResponse(200, { snapshot: head.snapshot.n, base: head.snapshot.base, at: head.snapshot.at, by: head.snapshot.by, files: await filesOf(ctx.store, head.snapshot) });
     const template = ctx.host.templateOf ? await ctx.host.templateOf(ctx.target.palette!) : null;
     return jsonResponse(200, { snapshot: null, files: template ?? {} });
@@ -161,7 +161,7 @@ async function settleReleaseSnapshot(
     write: options.settled,
     by: `${options.caller.user.via}:${options.caller.user.login}`.toLowerCase(),
     note: `release ${options.version}`,
-  });
+  }, ctx.target.palette);
   if (!written.ok) {
     await settlement.abandon();
     return { ok: false, response: jsonResponse(409, { error: { code: written.code, message: written.message } }) };
@@ -240,7 +240,7 @@ async function lockSources(ctx: ISourceActionContext): Promise<Response> {
     write: { 'pnpm-lock.yaml': resolved.lockYaml },
     by: `${ctx.caller.user.via}:${ctx.caller.user.login}`.toLowerCase(),
     note: 'resolve lock',
-  });
+  }, ctx.target.palette);
   if (!written.ok) {
     await ctx.store.abandon();
     return jsonResponse(written.code === 'BASE_MOVED' ? 409 : 400, { error: { code: written.code, message: written.message } });
@@ -254,7 +254,7 @@ async function servePaletteReleased(host: IApiHost, target: IPublishTarget, bran
   let currentVersion = '0.0.1';
   if (host.sourcesOf) {
     const readStore = await host.sourcesOf(target, 'sources.read');
-    const head = await readHead(readStore);
+    const head = await readHead(readStore, brand);
     if (head) currentVersion = versionOf((await filesOf(readStore, head.snapshot))['package.json']) ?? currentVersion;
   }
   const existingPalette = host.registry ? await host.registry.palette(brand) : null;

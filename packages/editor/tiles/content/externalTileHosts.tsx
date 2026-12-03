@@ -176,7 +176,7 @@ export function ExternalTileHostsSection(): ReactElement | null {
              data-test-id="external-tile-hosts">
       <h2 className="wb-section__title">External tile host URLs</h2>
       <p className="wb-section__lead">
-        Connect any public HTTPS tile palette serving modules.json. External URLs run client-only by default unless server actions are explicitly enabled.
+        Connect any public HTTPS tile palette serving index.json. External URLs run client-only by default unless server actions are explicitly enabled.
       </p>
       {hosts.length > 0 ? (
         <ul className="wb-cards">

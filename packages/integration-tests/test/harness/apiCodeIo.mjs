@@ -1,3 +1,5 @@
+import { STORE_INDEX_KEY } from '../helpers/threeTierFixture.mjs';
+
 /** Only discovery is exercised here; token/device interactions belong to their own OAuth suite. */
 export async function apiCodeIoDiscovery(lib, authority, request) {
   const url = new URL(request.url), issuer = authority.env.IDENTITY_ISSUER;
@@ -76,12 +78,17 @@ export function apiCodeIoHarness(lib, { original, identity, authority, send, run
           }
           if (action === 'trace' && (side !== 'private' || operation !== 'release.push')) throw new lib.IdentityError('FORBIDDEN');
           const method = { get: 'GET', conditional: 'GET', list: 'LIST', put: 'PUT', delete: 'DELETE', trace: 'PUT' }[action];
-          if (!lib.codeIoKeyAllowed(action === 'trace' ? 'release.trace' : operation, method, key)) throw new lib.IdentityError('FORBIDDEN');
-          if (action === 'put' && operation === 'release.push' && key === 'modules.json') cataloguePhase = true;
+          const putMeta = action === 'trace' ? { contentType: 'application/json; charset=utf-8', ifNoneMatch: '*' } : meta;
+          const allowed = lib.codeIoKeyAllowed(action === 'trace' ? 'release.trace' : operation, method, key, {
+            ...(captured.palette ? { palette: captured.palette } : {}),
+            ...(putMeta.ifNoneMatch ? { ifNoneMatch: putMeta.ifNoneMatch } : {}),
+          });
+          if (!allowed) throw new lib.IdentityError('FORBIDDEN');
+          if (action === 'put' && operation === 'release.push' && key === STORE_INDEX_KEY) cataloguePhase = true;
           const store = cores[side];
           return await (action === 'get' ? store.get(key) : action === 'conditional' ? store.conditionalGet(key, meta.ifMatch ?? null)
             : action === 'list' ? Response.json(await store.list(key)) : action === 'delete' ? store.delete(key)
-              : store.put(key, bytes, action === 'trace' ? { contentType: 'application/json; charset=utf-8', ifNoneMatch: '*' } : meta));
+              : store.put(key, bytes, putMeta));
         } catch (error) {
           const safe = error instanceof lib.IdentityError ? error : new lib.IdentityError('IDENTITY_UNAVAILABLE');
           return Response.json({ error: { code: safe.code } }, { status: safe.status, headers: { [lib.CODE_IO_ERROR]: '1' } });

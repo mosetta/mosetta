@@ -18,6 +18,7 @@ import { collectBrowserBoot, mosaicTileSlice, tileDescriptorsOf } from '../../se
 import { buildInMemory } from './harness/memoryApp.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
+import { readThreeTierCatalogFromMemFs } from './helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -65,7 +66,7 @@ describe('esbuild factory toolchain, dynamic import(), native SRI, WASM parity',
     }, { brand: 'dynfx', mode: 'production' });
 
     const ID = 'dynfx@0.0.1/lazyhost/component';
-    const catalogArr = JSON.parse(built.fs.get('public/modules.json'));
+    const catalogArr = readThreeTierCatalogFromMemFs(built.fs, 'public');
     const catalog = tileDescriptorsOf(catalogArr);
     const tileDesc = catalog[ID];
     expect(tileDesc, 'tile descriptor emitted').toBeTruthy();

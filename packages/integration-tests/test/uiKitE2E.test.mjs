@@ -23,6 +23,7 @@ import { createFileModuleLoader } from './harness/fileLoader.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { KIT_VERSION } from './harness/editorVersion.mjs';
+import { readThreeTierCatalogFromDir } from './helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
@@ -47,7 +48,7 @@ describe('@mosetta/ui-kit-react distributive e2e', () => {
     const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-dist-')); // own dist: tests run CONCURRENTLY
     distro = path.join(outDir, 'public');
     await staticBuild(root, { ...nodeBinding, outDir, log: () => {} });
-    modulesIndex = JSON.parse(fs.readFileSync(path.join(distro, 'modules.json'), 'utf8'));
+    modulesIndex = readThreeTierCatalogFromDir(distro);
     catalogById = Object.fromEntries(modulesIndex.map((e) => [e.id, e]));
   }, COLD_BUILD_TIMEOUT);
 

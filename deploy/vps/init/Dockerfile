@@ -9,8 +9,8 @@ COPY apps/cabinet ./apps/cabinet
 COPY apps/api ./apps/api
 RUN pnpm install --frozen-lockfile --ignore-scripts
 RUN node packages/cli/bin/mosetta.mjs build --root apps/platform --out /opt/mosetta-seed/platform --no-typecheck --no-released --no-showcase \
- && node packages/cli/bin/mosetta.mjs build --root apps/cabinet --out /opt/mosetta-seed/cabinet --no-typecheck --released /opt/mosetta-seed/platform/public/modules.json --no-showcase \
- && node packages/cli/bin/mosetta.mjs build --root apps/api --out /opt/mosetta-seed/api --no-typecheck --released /opt/mosetta-seed/platform/public/modules.json --no-showcase
+ && node packages/cli/bin/mosetta.mjs build --root apps/cabinet --out /opt/mosetta-seed/cabinet --no-typecheck --released /opt/mosetta-seed/platform/public/index.json --no-showcase \
+ && node packages/cli/bin/mosetta.mjs build --root apps/api --out /opt/mosetta-seed/api --no-typecheck --released /opt/mosetta-seed/platform/public/index.json --no-showcase
 
 FROM node:22-alpine
 WORKDIR /app

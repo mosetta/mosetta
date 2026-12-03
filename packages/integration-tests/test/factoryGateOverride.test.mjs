@@ -14,6 +14,7 @@ import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeWorkerLoader } from './fakeWorkerLoader.mjs';
 import { factoryPreviewGrant } from './harness/factoryPreview.mjs';
+import { threeTierFiles } from './helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const importCode = (code) => import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
@@ -74,28 +75,41 @@ describe('a look with draft blocks', () => {
     });
     const { FactoryGate } = await importCode(bundled.outputFiles[0].text);
     const json = (res, value, etag) => res.writeHead(200, { 'content-type': 'application/json', ...(etag ? { ETag: etag } : {}) }).end(JSON.stringify(value));
+    const mountCatalog = (prefix, entities, options = {}) => Object.fromEntries(
+      [...threeTierFiles(entities, options)].map(([k, v]) => [`${prefix}${k}`, JSON.parse(v)]),
+    );
     const files = {
-      '/modules.json': [{ id: MAIN, dependencies: [] }],
-      '/private/modules.json': [{ id: ENGINE, dependencies: [] }],
+      ...mountCatalog('/', [{ id: MAIN, dependencies: [] }]),
+      ...mountCatalog('/private/', [{ id: ENGINE, dependencies: [] }], { includeDeps: false }),
       '/private/x@1.0.0/main/main.ssr.mjs': engine,
       '/x@1.0.0/main/main.component.js': "export default 'main';",
       // the palette as released
-      '/acme/modules.json': [{ id: CARD, dependencies: [], integrity: sri(CODE.card) }],
-      '/acme/private/modules.json': [{ id: ACTION, dependencies: [], integrity: sri(CODE.action) }],
+      ...mountCatalog('/acme/', [{ id: CARD, dependencies: [], integrity: sri(CODE.card) }]),
+      ...mountCatalog('/acme/private/', [{ id: ACTION, dependencies: [], integrity: sri(CODE.action) }], { includeDeps: false }),
       '/acme/acme@0.0.1/card/card.component.js': CODE.card,
       '/acme/private/acme@0.0.1/card/card.server.mjs': CODE.action,
       // its draft `pr-42-v3`: the card and a banner at the next version, a package of the palette's own
-      '/acme/drafts/pr-42-v3/modules.json': [
-        { id: CARD_DRAFT, reference: { type: 'component' }, dependencies: [HELPER_DRAFT], integrity: sri(CODE.cardDraft) },
-        { id: BANNER_DRAFT, reference: { type: 'component' }, dependencies: [], integrity: sri(CODE.bannerDraft) },
-        { id: HELPER_DRAFT, reference: { type: 'package' }, dependencies: [], integrity: sri(CODE.helperDraft) },
-        { id: 'acme@0.0.2/__palette__/distribution', reference: { type: 'distribution' } },
-      ],
-      '/acme/private/drafts/pr-42-v3/modules.json': [{ id: ACTION_DRAFT, dependencies: [], integrity: sri(CODE.actionDraft) }],
-      '/acme/drafts/pr-42-v3/acme@0.0.2/card/card.component.js': CODE.cardDraft,
-      '/acme/drafts/pr-42-v3/acme@0.0.2/banner/banner.component.js': CODE.bannerDraft,
-      '/acme/drafts/pr-42-v3/deps/@acme/helper@0.0.2/helper@0.0.2.js': CODE.helperDraft,
-      '/acme/private/drafts/pr-42-v3/acme@0.0.2/card/card.server.mjs': CODE.actionDraft,
+      '/acme/drafts/acme/pr-42-v3/manifest.json': {
+        version: 1,
+        pkg: 'acme',
+        release: '0.0.2',
+        entities: [
+          { id: CARD_DRAFT, reference: { type: 'component' }, dependencies: [HELPER_DRAFT], integrity: sri(CODE.cardDraft) },
+          { id: BANNER_DRAFT, reference: { type: 'component' }, dependencies: [], integrity: sri(CODE.bannerDraft) },
+          { id: HELPER_DRAFT, reference: { type: 'package' }, dependencies: [], integrity: sri(CODE.helperDraft) },
+          { id: 'acme@0.0.2/__palette__/distribution', reference: { type: 'distribution' } },
+        ],
+      },
+      '/acme/private/drafts/acme/pr-42-v3/manifest.json': {
+        version: 1,
+        pkg: 'acme',
+        release: '0.0.2',
+        entities: [{ id: ACTION_DRAFT, dependencies: [], integrity: sri(CODE.actionDraft) }],
+      },
+      '/acme/drafts/acme/pr-42-v3/acme@0.0.2/card/card.component.js': CODE.cardDraft,
+      '/acme/drafts/acme/pr-42-v3/acme@0.0.2/banner/banner.component.js': CODE.bannerDraft,
+      '/acme/drafts/acme/pr-42-v3/deps/@acme/helper@0.0.2/helper@0.0.2.js': CODE.helperDraft,
+      '/acme/private/drafts/acme/pr-42-v3/acme@0.0.2/card/card.server.mjs': CODE.actionDraft,
       // two drafts of the page: one takes the card from draft `pr-42-v3`, one names nothing
       '/__mosetta_s3__/content/pages/home/drafts/withdraft.json': pageDraft('acme.card:pr-42-v3'),
       '/__mosetta_s3__/content/pages/home/drafts/plaindraft.json': pageDraft(null),
@@ -138,7 +152,7 @@ describe('a look with draft blocks', () => {
     const told = await look('acme.card:pr-42-v3');
     expect(told.overrides).toEqual({ 'acme/card': '0.0.2' });
     expect(told.providers).toEqual(['host', 'acme', 'acme/drafts/pr-42-v3']);
-    expect(told.bases[2].endsWith('/acme/drafts/pr-42-v3/')).toBe(true);
+    expect(told.bases[2].endsWith('/acme/drafts/acme/pr-42-v3/')).toBe(true);
     expect(told.placed[CARD_DRAFT]).toBe('acme/drafts/pr-42-v3');
     expect(told.placed[HELPER_DRAFT], 'the package it needs comes along').toBe('acme/drafts/pr-42-v3');
     expect(told.placed[BANNER_DRAFT], 'a block not named stays out').toBeUndefined();

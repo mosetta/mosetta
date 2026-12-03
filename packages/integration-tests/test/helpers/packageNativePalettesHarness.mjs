@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { readThreeTierCatalogFromDir } from './threeTierFixture.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -491,11 +492,11 @@ export async function importBuildApi() {
 }
 
 export function readPublicModulesManifest(outDir) {
-  return readJson(path.join(outDir, 'public', 'modules.json'));
+  return readThreeTierCatalogFromDir(path.join(outDir, 'public'));
 }
 
 export function readPrivateModulesManifest(outDir) {
-  return readJson(path.join(outDir, 'private', 'modules.json'));
+  return readThreeTierCatalogFromDir(path.join(outDir, 'private'));
 }
 
 export function walkRepoFiles(rootDir, {

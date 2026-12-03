@@ -21,6 +21,7 @@ import { staticBuild } from '../../cli/src/staticBuild.mjs';
 import { artifactKeyOf } from '../../build/src/moduleName.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
+import { readThreeTierCatalogFromMemFs } from './helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
@@ -146,10 +147,11 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const origin = `http://127.0.0.1:${server.address().port}/`;
 
-    // the graph from the unified catalog
-    const graph = Object.fromEntries(JSON.parse(state.fs.get('public/modules.json')).map((e) => [e.id, e.dependencies ?? []]));
+    // the graph from the three-tier catalog
+    const pubModules = readThreeTierCatalogFromMemFs(state.fs, 'public');
+    const graph = Object.fromEntries(pubModules.map((e) => [e.id, e.dependencies ?? []]));
     const CLIENT_MODULES = resolveClosure(collectSsrRefs(PAGE), graph).map((id) => `${id}.js`);
-    const PROVIDERS = [{ publicBase: origin, modules: JSON.parse(state.fs.get('public/modules.json')) }];
+    const PROVIDERS = [{ publicBase: origin, modules: pubModules }];
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-ssr-hydrate-'));
     fs.writeFileSync(path.join(dir, 'module.js'), state.fs.get(`private/${artifactKeyOf(SSR)}`));
     for (const name of CLIENT_MODULES) {

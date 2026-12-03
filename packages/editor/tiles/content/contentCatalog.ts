@@ -1,5 +1,5 @@
-// The site's tile catalog: reads public tile host descriptors (modules.json) and palette draft
-// pools (drafts/pool.json) across every tile host of the site.
+// The site's tile catalog: reads three-tier tile host catalogs (`index.json` + `<pkg>@<ver>/manifest.json`),
+// lazily loads `<tileBase>.component.json` settings schemas on demand, and reads palette draft pools.
 import {
   compareVersions,
   ICatalogEntry,
@@ -10,19 +10,20 @@ import {
 } from '@mosetta/content';
 import { workbenchRolesOf } from '@mosetta/content/workbench';
 import { mergeTileHosts } from '@mosetta/core';
-import { parseBlueprintRef } from '@mosetta/runtime/naming';
+import { extractPackageVersionsFromRefs } from '@mosetta/runtime/catalog';
+import { parseBlueprintRef, tileArtifactPath } from '@mosetta/runtime/naming';
 import { DiService, SingleDiToken } from '@mosetta/di';
 import { DiInject, TILE_HOSTS_TOKEN } from '@mosetta/server-action/server';
 import type { ITileHostBase } from '@mosetta/server-action/server';
-import { EditorRequestError } from '../../src/errors';
-import type { IPaletteDraft, IPaletteDrafts, IPaletteRoles } from './contentCommon';
+import type { ICatalogSettingsEntry } from '@mosetta/settings/check';
+import { loadGroupedDraftPools, loadHostThreeTierCatalog } from './contentCatalogLoaders';
+import type { TManifestCache } from './contentCatalogLoaders';
+import type { IPaletteDrafts, IPaletteRoles } from './contentCommon';
 
 export const CATALOG_TOKEN = new SingleDiToken<CatalogService>('EDITOR_CATALOG_TOKEN');
 
 const facetKey = (d: IModuleDescriptor): string => `${d.reference.namespace}/${d.reference.name}/${d.reference.version}`;
-
 const withSlash = (base: string): string => (base.endsWith('/') ? base : `${base}/`);
-
 const nonEmptyText = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
 
 /**
@@ -36,72 +37,96 @@ export class CatalogService {
 
   private readonly fetchImpl: typeof fetch;
 
-  private descriptorsPromise: Promise<IModuleDescriptor[]> | null = null;
+  private readonly manifestCache: TManifestCache = new Map();
+
+  private readonly settingsCache = new Map<string, Promise<unknown>>();
+
+  private readonly descriptorsByKey = new Map<string, Promise<IModuleDescriptor[]>>();
 
   constructor(
     @DiInject(TILE_HOSTS_TOKEN)
     hosts: readonly ITileHostBase[],
   ) {
-    this.hosts = hosts.map(({ key, publicBase }) => ({ key, publicBase: withSlash(publicBase) }));
+    this.hosts = hosts.map((host) => ({ ...host, publicBase: withSlash(host.publicBase) }));
     this.fetchImpl = fetch.bind(globalThis);
   }
 
   /**
-   * Every tile the site may place, merged by the factory's own rule (a brand — one tile host, a tile
-   * past the primary — with its integrity). The primary's descriptor is the editor's own: without
-   * it nothing is offered. Another host that cannot be read is left out, said in the log.
+   * Every tile the site may place, merged by the factory's own rule. Reads `index.json` + latest
+   * release manifests (plus any older versions explicitly requested via `refs`).
    */
-  descriptors(): Promise<IModuleDescriptor[]> {
-    if (!this.descriptorsPromise) {
-      const work = this.loadDescriptors();
-      this.descriptorsPromise = work;
+  descriptors(refs?: readonly string[]): Promise<IModuleDescriptor[]> {
+    const cacheKey = refs?.length ? [...new Set(refs)].sort().join('\0') : '';
+    let work = this.descriptorsByKey.get(cacheKey);
+    if (!work) {
+      work = this.loadDescriptors(refs);
+      this.descriptorsByKey.set(cacheKey, work);
       work.catch(() => {
-        if (this.descriptorsPromise === work) this.descriptorsPromise = null;
+        if (this.descriptorsByKey.get(cacheKey) === work) this.descriptorsByKey.delete(cacheKey);
       });
     }
-    return this.descriptorsPromise;
+    return work;
   }
 
-  private async loadDescriptors(): Promise<IModuleDescriptor[]> {
-    const parts = await Promise.all(this.hosts.map(async ({ key, publicBase }, index) => {
-      const res = await this.fetchImpl(`${publicBase}modules.json`);
-      if (res.ok) return { key, public: (await res.json()) as IModuleDescriptor[], private: [] };
-      await res.body?.cancel();
-      if (index === 0) throw new EditorRequestError(`catalog fetch failed: ${res.status}`, res.status);
-      if (res.status !== 404) console.warn(`[mosetta editor] tile host ${key} answered ${res.status} — its tiles are not offered`);
-      return { key, public: [], private: [] };
-    }));
+  private async loadDescriptors(refs?: readonly string[]): Promise<IModuleDescriptor[]> {
+    const needed = refs?.length ? extractPackageVersionsFromRefs(refs) : null;
+    const parts = await Promise.all(this.hosts.map((host, index) => loadHostThreeTierCatalog({
+      host, index, needed, fetchImpl: this.fetchImpl, manifestCache: this.manifestCache,
+    })));
     const merged = mergeTileHosts(parts);
     for (const warning of merged.warnings) console.warn(`[mosetta editor] ${warning}`);
     return [...merged.public.entities];
   }
 
-  /**
-   * The drafts of the site's tile palettes — every tile host past the primary, as its public pool
-   * says: a palette that keeps none, or cannot be read, has none.
-   */
-  async drafts(): Promise<IPaletteDrafts[]> {
-    const read = await Promise.all(this.hosts.slice(1).map((host) => this.readHostDrafts(host)));
-    return read.filter((p): p is IPaletteDrafts => p !== null);
+  /** Lazily loads `<tileBase>.component.json` settings schemas for the requested block references. */
+  async componentSettings(refs?: readonly string[]): Promise<ICatalogSettingsEntry[]> {
+    const descriptors = await this.descriptors(refs);
+    const wantedCanon = new Set<string>();
+    for (const ref of refs ?? []) {
+      wantedCanon.add(ref);
+      const parsed = parseBlueprintRef(ref);
+      if (parsed) wantedCanon.add(`${parsed.pkg}@${parsed.version}/${parsed.tile}/${parsed.facet}`);
+    }
+    return Promise.all(descriptors.map(async (desc): Promise<ICatalogSettingsEntry> => {
+      if (desc.settings !== undefined || desc.hasSettings !== true) return desc;
+      if (refs && !wantedCanon.has(desc.id)) return desc;
+      const url = this.settingsUrlOf(desc);
+      if (!url) return desc;
+      const schema = await this.fetchSettingsUrl(url);
+      return schema !== undefined ? { ...desc, settings: schema } as ICatalogSettingsEntry : desc;
+    }));
   }
 
-  private async readHostDrafts({ key, publicBase }: ITileHostBase): Promise<IPaletteDrafts | null> {
-    try {
-      // kept by nobody long: the store serves it `no-cache` (a fetch's own `cache` is no option in every runtime)
-      const res = await this.fetchImpl(`${publicBase}drafts/pool.json`);
-      if (!res.ok) {
-        await res.body?.cancel();
-        return null;
-      }
-      const pool = await res.json() as { drafts?: unknown };
-      const drafts = (Array.isArray(pool.drafts) ? pool.drafts as IPaletteDraft[] : [])
-        .filter((d) => typeof d?.id === 'string' && d.id.length > 0 && typeof d.version === 'string' && Array.isArray(d.blocks))
-        .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
-      return drafts.length ? { palette: key, drafts } : null;
-    } catch {
-      // fallback: a palette host without a readable draft pool contributes no drafts
-      return null;
+  private fetchSettingsUrl(url: string): Promise<unknown> {
+    let pending = this.settingsCache.get(url);
+    if (!pending) {
+      pending = (async () => {
+        const res = await this.fetchImpl(url);
+        if (!res.ok) {
+          await res.body?.cancel();
+          return undefined;
+        }
+        const full = (await res.json()) as { settings?: unknown } | null;
+        return full?.settings;
+      })().catch(() => {
+        this.settingsCache.delete(url);
+        return undefined;
+      });
+      this.settingsCache.set(url, pending);
     }
+    return pending;
+  }
+
+  /** The drafts of the site's tile palettes, grouped by palette `pkg` across deduplicated project stores. */
+  drafts(): Promise<IPaletteDrafts[]> {
+    return loadGroupedDraftPools(this.hosts.slice(1), this.fetchImpl);
+  }
+
+  private settingsUrlOf(entity: IModuleDescriptor): string | undefined {
+    const key = (entity as { provider?: string }).provider;
+    const base = (key ? this.hosts.find((h) => h.key === key) : undefined) ?? this.hosts[0];
+    const jsonKey = tileArtifactPath(entity.id, 'json');
+    return base && jsonKey ? `${base.publicBase}${jsonKey}` : undefined;
   }
 
   /** where a file of an entity's folder is fetched — beside the entity's own artifact, at its tile host */
@@ -123,8 +148,8 @@ export class CatalogService {
   }
 
   /** palette entries: requested types (default: components), each paired with its editor facet */
-  async entries(types?: string[]): Promise<ICatalogEntry[]> {
-    const all = await this.descriptors();
+  async entries(types?: string[], refs?: readonly string[]): Promise<ICatalogEntry[]> {
+    const all = await this.descriptors(refs);
     const editors = new Set(all.filter((d) => d.reference.type === 'editor').map(facetKey));
     const wanted = new Set(types && types.length ? types : ['component']);
     return all
@@ -132,12 +157,14 @@ export class CatalogService {
       .map((d) => {
         const iconUrl = this.fileUrl(d, (d as { icon?: unknown }).icon);
         const docUrl = this.fileUrl(d, (d as { doc?: unknown }).doc);
+        const settingsUrl = d.hasSettings ? this.settingsUrlOf(d) : undefined;
         const base = this.baseOf(d);
         return {
           ...d,
           hasEditor: editors.has(facetKey(d)),
           ...(iconUrl ? { iconUrl } : {}),
           ...(docUrl ? { docUrl } : {}),
+          ...(settingsUrl ? { settingsUrl } : {}),
           ...(base ? { base } : {}),
         };
       });

@@ -17,13 +17,13 @@ function buildDefaultPlatformProviders(cfg: IVpsResolvedConfig): string | undefi
       name: 'platform-public',
       store: 'public-code',
       intent: 'read',
-      connector: { transport: 'web', url: `${cfg.codeOrigin}/platform/` },
+      connector: { transport: 'web', url: `${cfg.codeOrigin}/projects/platform/` },
     },
     {
       name: 'platform-private',
       store: 'private-code',
       intent: 'read',
-      connector: { transport: 's3', endpoint, bucket: cfg.codePrivateBucket, prefix: 'platform/', credentials },
+      connector: { transport: 's3', endpoint, bucket: cfg.codePrivateBucket, prefix: 'projects/platform/', credentials },
     },
     {
       name: 'project-content',
@@ -47,13 +47,13 @@ function buildDefaultPlatformProviders(cfg: IVpsResolvedConfig): string | undefi
       name: 'palette-public',
       store: 'public-code',
       intent: 'read',
-      connector: { transport: 'web', url: `${cfg.codeOrigin}/palettes/{palette}/` },
+      connector: { transport: 'web', url: `${cfg.codeOrigin}/projects/{subdomain}/` },
     },
     {
       name: 'palette-private',
       store: 'private-code',
       intent: 'read',
-      connector: { transport: 's3', endpoint, bucket: cfg.codePrivateBucket, prefix: 'palettes/{palette}/', credentials },
+      connector: { transport: 's3', endpoint, bucket: cfg.codePrivateBucket, prefix: 'projects/{subdomain}/', credentials },
     },
   ]);
 }
@@ -65,7 +65,7 @@ function buildDefaultApiProviders(cfg: IVpsResolvedConfig): string | undefined {
       name: 'api-public',
       store: 'public-code',
       intent: 'read',
-      connector: { transport: 'web', url: `${cfg.codeOrigin}/api/` },
+      connector: { transport: 'web', url: `${cfg.codeOrigin}/projects/api/` },
     },
     {
       name: 'api-private',
@@ -75,7 +75,7 @@ function buildDefaultApiProviders(cfg: IVpsResolvedConfig): string | undefined {
         transport: 's3',
         endpoint: `${cfg.s3ProviderEndpoint}/`,
         bucket: cfg.codePrivateBucket,
-        prefix: 'api/',
+        prefix: 'projects/api/',
         credentials: cfg.s3Credentials,
       },
     },
@@ -108,9 +108,9 @@ function buildDefaultPublishTargets(cfg: IVpsResolvedConfig): string | undefined
   ];
 
   return JSON.stringify({
-    platform: { providers: pair('platform/') },
-    api: { providers: pair('api/') },
-    palettes: { providers: pair('palettes/{palette}/') },
+    platform: { providers: pair('projects/platform/') },
+    api: { providers: pair('projects/api/') },
+    palettes: { providers: pair('projects/{subdomain}/') },
   });
 }
 

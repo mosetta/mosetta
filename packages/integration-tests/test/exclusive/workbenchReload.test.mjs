@@ -24,11 +24,12 @@ import { nodeBinding } from '../harness/buildBinding.mjs';
 import { devEditorSession } from '../harness/devEditorSession.mjs';
 import { withLatestTools } from '../../../server/src/versionAlignment';
 import { tileDescriptorsOf } from '../../../server/src/scriptEntries';
+import { readThreeTierCatalogFromDir } from '../helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..', 'fixtures', 'editorapp');
 const distro = path.join(root, 'dist', 'public');
-const asServed = (page) => withLatestTools(page, tileDescriptorsOf(JSON.parse(fs.readFileSync(path.join(distro, 'modules.json'), 'utf8'))));
+const asServed = (page) => withLatestTools(page, tileDescriptorsOf(readThreeTierCatalogFromDir(distro)));
 const require = createRequire(import.meta.url);
 const HOLDER = '__mosettaModules__';
 

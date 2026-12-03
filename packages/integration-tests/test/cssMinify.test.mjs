@@ -16,6 +16,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { build } from '../../build/src/build.mjs';
 import { artifactKeyOf, tileScopeClass } from '../../build/src/moduleName.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
+import { readThreeTierCatalogFromMemFs } from './helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
@@ -75,7 +76,7 @@ describe('css minification', () => {
 
   // 4) — the css entity's integrity is computed over the minified bytes
   it('css entity integrity matches the minified bytes', () => {
-    const entities = JSON.parse(prod.fs.get('public/modules.json'));
+    const entities = readThreeTierCatalogFromMemFs(prod.fs, 'public');
     const cssEntities = entities.filter((e) => e.reference?.type === 'css');
     expect(cssEntities.length > 0, 'css entities exist in the catalog').toBe(true);
     const sri = (bytes) => `sha256-${crypto.createHash('sha256').update(bytes).digest('base64')}`;

@@ -37,6 +37,7 @@ export interface IProjectRow {
 export interface IProjectWithPaletteRow extends IProjectRow {
   palette: string | null;
   served_by?: string | null;
+  owner_subdomain?: string | null;
   external_tile_hosts_json?: string | null;
 }
 
@@ -62,7 +63,7 @@ export const PROJECT_COLUMNS = 'p.id, p.subdomain, p.status, p.ready, EXISTS(SEL
 const EXTERNAL_HOSTS_SQL = '(SELECT json_group_array(json_object(\'id\', e.id, \'projectId\', e.project_id, \'url\', e.url, \'label\', e.label, \'allowServerActions\', e.allow_server_actions, \'enabled\', e.enabled, \'createdAt\', e.created_at)) FROM project_external_tile_hosts e WHERE e.project_id = p.id) AS external_tile_hosts_json';
 
 /** A project with the palettes attached to it: one row per palette (or one with none). */
-export const PROJECT_WITH_PALETTES = `SELECT ${PROJECT_COLUMNS}, a.brand AS palette, a.served_by AS served_by, ${EXTERNAL_HOSTS_SQL} FROM projects p LEFT JOIN palette_attachments a ON a.project_id = p.id`;
+export const PROJECT_WITH_PALETTES = `SELECT ${PROJECT_COLUMNS}, a.brand AS palette, a.served_by AS served_by, owner.subdomain AS owner_subdomain, ${EXTERNAL_HOSTS_SQL} FROM projects p LEFT JOIN palette_attachments a ON a.project_id = p.id LEFT JOIN tile_palettes tp ON tp.brand = a.brand LEFT JOIN projects owner ON owner.id = tp.project_id`;
 
 export const PALETTE_ORDER = 'ORDER BY a.attached_at, a.brand';
 
@@ -138,10 +139,15 @@ export class SqlRegistryMappers {
     if (!rows.length) return null;
     const attached = rows.filter((row): row is IProjectWithPaletteRow & { palette: string } => Boolean(row.palette));
     const externalTileHosts = SqlRegistryMappers.externalTileHostsOf(rows[0].external_tile_hosts_json);
+    const paletteOwners: Record<string, string> = {};
+    for (const row of attached) {
+      if (row.owner_subdomain) paletteOwners[row.palette] = row.owner_subdomain;
+    }
     return {
       ...SqlRegistryMappers.projectOf(rows[0]),
       palettes: attached.map((row) => row.palette),
       servedPalettes: attached.filter((row) => row.served_by).map((row) => row.palette),
+      ...(Object.keys(paletteOwners).length > 0 ? { paletteOwners } : {}),
       ...(externalTileHosts.length > 0 ? { externalTileHosts } : {}),
     };
   }

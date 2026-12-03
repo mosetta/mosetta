@@ -529,7 +529,7 @@ export function docsSitePages({
     const demoTileRef = b.resolveTile('@mosetta/docs/demoMosaic');
     const demoProps = {
       title: 'One Page · Two Independent Tile Hosts',
-      hostAUrl: 'https://cdn.acme.dev/palettes/ui/',
+      hostAUrl: 'https://cdn.acme.dev/projects/acme/',
       hostBUrl: 'https://tiles.billing.internal/v2/',
       showReferences: true,
     };

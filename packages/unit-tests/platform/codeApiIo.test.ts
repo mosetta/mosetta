@@ -34,9 +34,9 @@ async function push(key: string, body = 'asset'): Promise<Request> {
 }
 describe('actual API code module through private CodeIo and primary SQL', () => {
   it('publishes artifacts/catalogues/typed trace normally and completes its one-use ledger', async () => {
-    const f = await setup(), response = await code.fetch(await push('asset.txt'), { CODE_IO: f.port });
+    const f = await setup(), response = await code.fetch(await push('project@1.0.0/asset/asset.component.js'), { CODE_IO: f.port });
     expect(response.status).toBe(200); expect((await response.json()).ok).toBe(true);
-    expect(f.physical.filter((one) => one.method === 'PUT').map((one) => one.path)).toEqual(expect.arrayContaining(['/code/public/asset.txt', '/code/public/modules.json', '/code/private/modules.json']));
+    expect(f.physical.filter((one) => one.method === 'PUT').map((one) => decodeURIComponent(one.path))).toEqual(expect.arrayContaining(['/code/public/project@1.0.0/asset/asset.component.js', '/code/public/index.json', '/code/private/index.json']));
     expect([...f.objects.keys()].some((one) => one.startsWith('/code/private/releases/'))).toBe(true);
     expect(f.db.prepare('SELECT state FROM project_io_operations').get()!.state).toBe('completed');
     expect(f.db.prepare('SELECT state FROM project_io_catalogues').get()!.state).toBe('completed');
