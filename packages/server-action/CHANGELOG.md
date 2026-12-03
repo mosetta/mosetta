@@ -1,5 +1,19 @@
 # @mosetta/server-action
 
+## 0.0.45
+
+### Patch Changes
+
+- Resolve preview content through canonical tile references and published capabilities. Update server actions and store listing for project-scoped code stores.
+- Updated dependencies
+  - @mosetta/stores@0.0.45
+  - @mosetta/core@0.0.45
+  - @mosetta/di@0.0.45
+  - @mosetta/identity@0.0.45
+  - @mosetta/router@0.0.45
+  - @mosetta/runtime@0.0.45
+  - @mosetta/telemetry@0.0.3
+
 ## 0.0.43
 
 ### Patch Changes

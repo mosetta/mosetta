@@ -1,5 +1,11 @@
 # @mosetta/editor
 
+## 0.0.97
+
+- Publish palette metadata in `package.json` and use canonical tile references in the workbench and preview.
+- Read the three-tier code catalog and load component settings on demand.
+- Package browser-built drafts with the catalog metadata required for publication.
+
 ## 0.0.95
 
 - Harden `@mosetta/editor/embedded` dark studio theme selector specificity over dynamically loaded scoped tile stylesheets and remove the 24px bottom canvas strip (`--canvas-foot: 0px`).

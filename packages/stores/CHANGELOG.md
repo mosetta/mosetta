@@ -1,5 +1,12 @@
 # @mosetta/stores
 
+## 0.0.45
+
+### Patch Changes
+
+- Resolve preview content through canonical tile references and published capabilities. Update server actions and store listing for project-scoped code stores.
+  - @mosetta/core@0.0.45
+
 ## 0.0.43
 
 ## 0.0.42

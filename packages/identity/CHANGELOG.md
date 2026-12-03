@@ -1,5 +1,11 @@
 # @mosetta/identity
 
+## 0.0.45
+
+### Patch Changes
+
+- @mosetta/core@0.0.45
+
 ## 0.0.43
 
 ### Patch Changes

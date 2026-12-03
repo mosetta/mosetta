@@ -1,5 +1,20 @@
 # @mosetta/services
 
+## 0.0.10
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/content@0.0.45
+  - @mosetta/server-action@0.0.45
+  - @mosetta/host-platform@0.0.10
+  - @mosetta/media@0.0.10
+  - @mosetta/server@0.0.45
+  - @mosetta/tenancy@0.0.45
+  - @mosetta/auth-service@0.0.10
+  - @mosetta/core@0.0.45
+  - @mosetta/identity@0.0.45
+
 ## 0.0.9
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/media",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "license": "MIT",
   "description": "Portable Mosetta media domain: upload tickets, staging/publication state machine, preview grants, HTTP controller, and host bridge over an injectable storage port.",
   "type": "module",

@@ -1,5 +1,17 @@
 # @mosetta/cli
 
+## 0.0.45
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/stores@0.0.45
+  - @mosetta/dev-runtime@0.0.10
+  - @mosetta/server@0.0.45
+  - @mosetta/build@0.0.45
+  - @mosetta/runtime@0.0.45
+  - @mosetta/scaffold@0.0.5
+
 ## 0.0.43
 
 ### Patch Changes

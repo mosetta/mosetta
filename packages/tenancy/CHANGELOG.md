@@ -1,5 +1,15 @@
 # @mosetta/tenancy
 
+## 0.0.45
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/content@0.0.45
+  - @mosetta/server-action@0.0.45
+  - @mosetta/core@0.0.45
+  - @mosetta/identity@0.0.45
+
 ## 0.0.43
 
 ### Patch Changes
