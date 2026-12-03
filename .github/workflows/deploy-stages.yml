@@ -134,7 +134,14 @@ jobs:
           export MOSETTA_CABINET="https://platform.${STAGE_VPS_DOMAIN}"
           export MOSETTA_API="https://api.${STAGE_VPS_DOMAIN}"
           export MOSETTA_AUTH_ORIGINS="${MOSETTA_CABINET},${MOSETTA_API}"
-          node packages/cli/bin/mosetta.mjs build --root apps/platform --no-released
+          platform_catalog="https://code.${STAGE_VPS_DOMAIN}/projects/platform/index.json"
+          catalog_status=$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' "$platform_catalog")
+          case "$catalog_status" in
+            200) platform_build=(--released "$platform_catalog") ;;
+            404) platform_build=(--standalone) ;;
+            *) echo "Unable to read the stage platform catalog (HTTP $catalog_status)" >&2; exit 1 ;;
+          esac
+          node packages/cli/bin/mosetta.mjs build --root apps/platform "${platform_build[@]}"
           node packages/cli/bin/mosetta.mjs push --root apps/platform --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path platform --no-build
           for spec in \
             "apps/cabinet|palettes/@mosetta/cabinet|cabinet" \
