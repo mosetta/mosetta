@@ -101,9 +101,9 @@ async function publishedOnNpm({ name, version }) {
   return true;
 }
 
-function publishPackage({ directory }, { tarball }) {
-  execFileSync('pnpm', ['publish', tarball, '--access', 'public', '--provenance', '--no-git-checks', '--tag', 'latest', '--registry', REGISTRY], {
-    cwd: directory, stdio: 'inherit',
+function publishPackage(_item, { tarball }) {
+  execFileSync('npm', ['publish', tarball, '--access', 'public', '--provenance', '--tag', 'latest', '--registry', REGISTRY], {
+    cwd: dirname(tarball), stdio: 'inherit',
   });
 }
 
