@@ -17,6 +17,10 @@ on:
         options:
           - stage
           - latest
+      release_commit:
+        description: 'Optional full SHA of a version commit to resume (latest on main only)'
+        type: string
+        required: false
 
 concurrency:
   group: publish-npm-${{ github.ref }}
@@ -46,6 +50,7 @@ jobs:
         env:
           EVENT_BEFORE: ${{ github.event.before }}
           INPUT_CHANNEL: ${{ inputs.channel }}
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
         run: |
           node --input-type=module <<'JS'
           import { execFileSync } from 'node:child_process';
@@ -58,6 +63,14 @@ jobs:
 
           if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
             const mode = process.env.INPUT_CHANNEL === 'stage' ? 'stage' : 'latest';
+            const commit = process.env.RELEASE_COMMIT;
+            if (commit) {
+              if (mode !== 'latest' || process.env.GITHUB_REF !== 'refs/heads/main' || !/^[0-9a-f]{40}$/i.test(commit)) {
+                throw new Error('release_commit requires a full commit SHA and channel latest on main');
+              }
+              setOut('true', 'resume', 'manual release resume');
+              process.exit(0);
+            }
             setOut('true', mode, `manual workflow_dispatch (${mode})`);
             process.exit(0);
           }
@@ -177,6 +190,12 @@ jobs:
       - name: Publish ephemeral stage snapshots to npm (--tag stage)
         if: steps.detect.outputs.should_run == 'true' && steps.detect.outputs.mode == 'stage'
         run: pnpm run release:publish -- --tag stage --access public --provenance --no-git-checks
+
+      - name: Resume a partially published npm release
+        if: steps.detect.outputs.should_run == 'true' && steps.detect.outputs.mode == 'resume'
+        env:
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
+        run: node .github/scripts/resumeNpmRelease.mjs "$RELEASE_COMMIT"
 
       - name: Create Release PR or Publish latest to npm
         if: steps.detect.outputs.should_run == 'true' && steps.detect.outputs.mode == 'latest'
