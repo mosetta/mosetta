@@ -7,8 +7,8 @@ import {
   withEditorBridge,
 } from '../src/editorBridge';
 
-const BRIDGE = '_ns_mosetta-editor_t_component_n_previewBridge_v_0_0_1';
-const CARD = '_ns_shop_t_component_n_card_v_1_0_0';
+const BRIDGE = '@mosetta/editor@0.0.1/previewBridge/component';
+const CARD = 'shop@1.0.0/card/component';
 const CATALOG = { [BRIDGE]: {}, [CARD]: {} };
 
 const ask = (query: string, catalog: Record<string, unknown> = CATALOG) => requestedEditorBridge(new URL(`https://app.test/${query}`), catalog);
@@ -25,10 +25,10 @@ describe('which agent a preview request may ask for', () => {
 
   it('a URL only PICKS an entity, it cannot introduce one', () => {
     // absent from the catalog: the request names code the application does not ship
-    expect(ask('?editorBridge=_ns_evil_t_component_n_agent_v_9_9_9')).toBeNull();
+    expect(ask('?editorBridge=evil@9.9.9/agent/component')).toBeNull();
     // present, but not a component facet — nothing the tree could render
-    expect(ask('?editorBridge=_ns_shop_t_server_n_card_v_1_0_0', {
-      _ns_shop_t_server_n_card_v_1_0_0: {},
+    expect(ask('?editorBridge=shop@1.0.0/card/server', {
+      'shop@1.0.0/card/server': {},
     })).toBeNull();
     expect(ask('?editorBridge=../../etc/passwd')).toBeNull();
   });
@@ -43,7 +43,7 @@ describe('attaching the agent to the render copy', () => {
     id: 'home',
     pattern: '/',
     ssr: true,
-    reference: '_ns_shop_t_component_n_main_v_0_0_1',
+    reference: 'shop@0.0.1/main/component',
     children: [{ id: 'node-1', reference: CARD, children: [] }],
   };
 
@@ -76,7 +76,7 @@ describe('attaching the agent to the render copy', () => {
   });
 
   it('a childless root gets the agent as its only child', () => {
-    const bare = { id: 'home', reference: '_ns_shop_t_component_n_main_v_0_0_1' };
+    const bare = { id: 'home', reference: 'shop@0.0.1/main/component' };
     expect((withEditorBridge(bare, BRIDGE).children as unknown[])).toHaveLength(1);
   });
 });

@@ -14,7 +14,7 @@ import { SqlContentManifest } from '../../tenancy/src/resources/sqlContentManife
 import type { ISqlDatabase } from '../../tenancy/src/sql';
 import type { IStoreCapability, IListedObject, IPutMeta } from '../../stores/src/stores';
 
-const reference = '_ns_project_t_component_n_Page_v_1_0_0';
+const reference = 'project@1.0.0/Page';
 const page = (pattern = '/article', seq?: number) => ({ id: 'root', reference, pattern, children: [], ...(seq === undefined ? {} : { seq }) });
 
 class MemoryContentStore implements IStoreCapability {
@@ -145,7 +145,7 @@ describe('typed Root content mutations', () => {
     expect(manifest1.routes).toEqual([{ pattern: '/article', name: 'article', rev: 1, blob: entity.versions[0].blobKey }]);
     expect(manifest1.roots).toMatchObject({ pages: { article: { root: reference } } });
 
-    const api = await f.create('endpoint', { ...page('/feed'), reference: '_ns_project_t_server_n_Api_v_1_0_0', endpoint: { kind: 'handler', handler: 'feed' } });
+    const api = await f.create('endpoint', { ...page('/feed'), reference: 'project@1.0.0/Api/server', endpoint: { kind: 'handler', handler: 'feed' } });
     expect(await f.executor.publish({ target: api.target, draftId: api.draftId })).toEqual({ ok: true, live: 1 });
     const manifest2 = f.store.json(MANIFEST_PATH) as ISiteManifest;
     expect(manifest2.revision).toBe(2);

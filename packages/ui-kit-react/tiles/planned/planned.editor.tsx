@@ -9,7 +9,7 @@ import '@mosetta/ui/styler.css';
 import { IPlannedSettings, PLANNED_PARTS } from './plannedCommon';
 
 /** siblings of the SAME distribution at the SAME version — a preview tree names full references */
-const UI = (name: string) => `_ns_mosetta-ui_t_component_n_${name}_v_0_0_1`;
+const UI = (name: string) => `@mosetta/ui-kit-react@0.0.1/${name}`;
 
 export default defineEditorSide<IPlannedSettings>({
   // an empty title says nothing — the specimen stands for a cart

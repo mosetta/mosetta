@@ -26,10 +26,10 @@ import { authorityFixture } from './contentExecutorFixture';
 const internals: DatabaseSync[] = []; afterEach(()=>{
   for (const db of internals.splice(0))db.close();
 });
-const pageReference = '_ns_project_t_component_n_Page_v_1_0_0';
+const pageReference = 'project@1.0.0/Page';
 export async function creationFixture(program = false) {
   const f = await authorityFixture(0, program); await f.registry.setProjectLimit(f.person, 4);
-  const pin = { moduleId: '_ns_cabinet_t_server_n_projects_v_1_0_0', path: 'projects.js', provider: 'cabinet', integrity: 'sha256-' + btoa('a'.repeat(32)), sourceUrl: 'https://code.test/cabinet/projects.js' };
+  const pin = { moduleId: '@mosetta/cabinet@1.0.0/projects/server', path: 'projects.js', provider: 'cabinet', integrity: 'sha256-' + btoa('a'.repeat(32)), sourceUrl: 'https://code.test/cabinet/projects.js' };
   const pinId = await rootSourcePinId(pin); f.db.prepare('INSERT INTO root_source_deployments VALUES (?,?,?)').run('creation-deployment', 1, 1);
   f.db.prepare('INSERT INTO root_source_pins VALUES (?,?,?,?,?,?,?,?,?)').run('creation-deployment', 'platform', pinId, pin.moduleId, pin.path, pin.provider, pin.integrity, pin.sourceUrl, 1);
   const policies = new RootSourcePolicies(()=>new SqlRootSourcePolicies(f.sql), { deploymentId: 'creation-deployment', pins: { platform: [pin] } });
@@ -126,8 +126,8 @@ export async function creationFixture(program = false) {
       { projectId: f.projectId, resourceId: 'prefab', incarnation: 'prefab-1', kind: 'prefabs', lookupKey: 'prefabs/banner', scopeId: 'common', accessVersion: 1 },
       { projectId: f.projectId, resourceId: 'page', incarnation: 'page-1', kind: 'pages', lookupKey: 'pages/home', scopeId: 'common', accessVersion: 1 },
       { projectId: f.projectId, resourceId: 'draft', incarnation: 'draft-1', kind: 'pages', lookupKey: 'pages/unpublished', scopeId: 'common', accessVersion: 1 }]);
-    const bannerDoc = { root: { id: 'banner', reference: pageReference, children: [], settings: { text: '_ns_project_t_prefab_n_banner_v_live' } } };
-    const homeDoc = { id: 'home', reference: pageReference, pattern: '/', children: [{ id: 'block', reference: '_ns_project_t_prefab_n_banner_v_live', children: [] }], settings: { text: '_ns_project_t_prefab_n_banner_v_live' } };
+    const bannerDoc = { root: { id: 'banner', reference: pageReference, children: [], settings: { text: 'project@live/banner/prefab' } } };
+    const homeDoc = { id: 'home', reference: pageReference, pattern: '/', children: [{ id: 'block', reference: 'project@live/banner/prefab', children: [] }], settings: { text: 'project@live/banner/prefab' } };
     const bannerBlob = contentBlobOf(bannerDoc);
     const homeBlob = contentBlobOf(homeDoc);
     seed(bannerBlob.key, bannerDoc);

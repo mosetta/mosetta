@@ -1,6 +1,6 @@
 // devDependencies policy. The prod closure sees only dependencies —
 // importing a devDep from product code fails with an EXPLANATION ("move it to dependencies"),
-// not a bare "not found". Dev allows it (devLibraries live in devDeps) but warns during the
+// not a bare "not found". Dev allows it (devDependencies live in devDeps) but warns during the
 // scan. A synthetic distribution with its own lockfile — exactly like devReload simulates
 // an install: the lockfile, not the disk, is the truth about what is installed.
 import assert from 'node:assert';

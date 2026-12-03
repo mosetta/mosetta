@@ -14,15 +14,17 @@ import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
+import { artifactKeyOf, entityDirOf } from '../../build/src/moduleName.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
 
-const SCRIPT_MAIN = '_ns_renderfx_t_script_n_main_v_0_0_1';
-const SCRIPT_HELLO = '_ns_renderfx_t_script_n_hello_v_0_0_1';
-const HOST_ONLY_DEP = '_ns_package_t_package_n_host-only_v_1_0_0';
-const PALETTE_BLOCK = '_ns_palette_t_component_n_block_v_0_0_1';
+const SCRIPT_MAIN = '@fixture/renderapp@0.0.1/main/script';
+const SCRIPT_HELLO = '@fixture/renderapp@0.0.1/hello/script';
+const HELLO_CMP = '@fixture/renderapp@0.0.1/hello/component';
+const HOST_ONLY_DEP = 'deps/host-only@1.0.0';
+const PALETTE_BLOCK = 'palette@0.0.1/block/component';
 
 describe('boot-through-entries e2e', () => {
   let distro = '';
@@ -50,9 +52,11 @@ describe('boot-through-entries e2e', () => {
     // the host keeps, at a version the page's catalog slice does not name — the workbench previews
     // such blocks (and places them on drafts) outside the page's catalog
     const kept = (dir, id, js, descriptor) => {
-      fs.mkdirSync(path.join(dir, 'modules', id), { recursive: true });
-      fs.writeFileSync(path.join(dir, 'modules', id, `${id}.js`), js);
-      fs.writeFileSync(path.join(dir, 'modules', id, `${id}.json`), JSON.stringify(descriptor));
+      const jsFile = path.join(dir, artifactKeyOf(id, 'js'));
+      const jsonFile = path.join(dir, artifactKeyOf(id, 'json'));
+      fs.mkdirSync(path.dirname(jsFile), { recursive: true });
+      fs.writeFileSync(jsFile, js);
+      fs.writeFileSync(jsonFile, JSON.stringify(descriptor));
     };
     kept(distro, HOST_ONLY_DEP, `(globalThis.__mosetta__=globalThis.__mosetta__||{})[${JSON.stringify(HOST_ONLY_DEP)}]=[function(_r,e){e.__esModule=true;e.answer=42;},[]];`, { id: HOST_ONLY_DEP });
     kept(path.join(distro, 'palette'), PALETTE_BLOCK,
@@ -92,10 +96,10 @@ describe('boot-through-entries e2e', () => {
   });
 
   it('ships the SSG shell boot tags in contract order: pageContent → loader → entries', () => {
-    assert.ok(html.indexOf('id="pageContent"') < html.indexOf(`modules/${SCRIPT_MAIN}/loader.js`), '#pageContent precedes the loader');
+    assert.ok(html.indexOf('id="pageContent"') < html.indexOf(`${entityDirOf(SCRIPT_MAIN)}/loader.js`), '#pageContent precedes the loader');
     // every boot url is content-addressed: the artifact's hash rides in the query
-    assert.ok(html.includes(`type="mosetta-module" src="modules/${SCRIPT_MAIN}/${SCRIPT_MAIN}.js?v=`), 'root entry tag shipped, content-addressed');
-    assert.ok(html.includes(`type="mosetta-module" src="modules/${SCRIPT_HELLO}/${SCRIPT_HELLO}.js?v=`), 'early-script entry tag shipped, content-addressed');
+    assert.ok(html.includes(`type="mosetta-module" src="${artifactKeyOf(SCRIPT_MAIN, 'js')}?v=`), 'root entry tag shipped, content-addressed');
+    assert.ok(html.includes(`type="mosetta-module" src="${artifactKeyOf(SCRIPT_HELLO, 'js')}?v=`), 'early-script entry tag shipped, content-addressed');
   });
 
   it('executes the early script facet (non-root module code ran at page load)', async () => {
@@ -109,17 +113,17 @@ describe('boot-through-entries e2e', () => {
     const rootEl = window.document.getElementById('root');
     expect(rootEl.innerHTML.includes('hello-box'), 'child component markup rendered').toBeTruthy();
     expect(rootEl.getAttribute('data-modules-holder'), 'holder wired by start()').toBe('__mosettaModules__');
-    expect(window.__mosettaModules__.getModule(SCRIPT_HELLO.replace('_t_script_', '_t_component_')), 'holder serves tree modules').toBeTruthy();
+    expect(window.__mosettaModules__.getModule('@fixture/renderapp@0.0.1/hello'), 'holder serves tree modules').toBeTruthy();
   });
 
   it('warns + skips on double mount, DOM intact', async () => {
     // the double-mount guard: a second mounting facet warns + skips — the DOM is
     // left untouched. Exercised through the SAME SystemJS space (the @mosetta/react/start
     // artifact).
-    const startDep = fs.readdirSync(path.join(distro, 'modules')) // flat layout (all entities under modules/)
-      .find((d) => d.includes('mosetta_react_start'));
+    const startDep = fs.readdirSync(path.join(distro, 'deps', '@mosetta'))
+      .find((d) => d.startsWith('react@'));
     expect(startDep, '@mosetta/react/start dependency artifact shipped').toBeTruthy();
-    const ns = await window.__mosettaLoader__.import(`${origin}/modules/${startDep}/${startDep}.js`);
+    const ns = await window.__mosettaLoader__.import(`${origin}/deps/@mosetta/${startDep}/start.js`);
     const rootEl = window.document.getElementById('root');
     const before = rootEl.innerHTML;
     await ns.startAndMount();
@@ -137,9 +141,8 @@ describe('boot-through-entries e2e', () => {
   it('dedupes declared css: single link, runtime deduped against the shell', () => {
     // css dedup: the shell DECLARED hello's stylesheet; the runtime's ensureCss
     // must recognize it by resolved URL and not inject a twin
-    const HELLO_CMP = SCRIPT_HELLO.replace('_t_script_', '_t_component_');
     const cssLinks = [...window.document.querySelectorAll('link[rel="stylesheet"]')]
-      .filter((l) => l.href.includes(`${HELLO_CMP}.css`));
+      .filter((l) => l.href.includes(artifactKeyOf(HELLO_CMP, 'css')));
     expect(cssLinks.length, 'exactly ONE stylesheet link for the styled module (shell-declared, runtime deduped)').toBe(1);
     expect(html.includes('<link rel="preload" as="script"'), 'SSG shell ships preload hints').toBeTruthy();
   });

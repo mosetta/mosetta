@@ -210,11 +210,12 @@ describe('exportSiteCli', () => {
     expect(new Uint8Array(fs.readFileSync(second.outPath))).toEqual(archivePayload);
   });
 
-  it('resolves cabinet from mosetta.json target and follows pinned 308 redirects', async () => {
+  it('resolves cabinet from .mosetta/publish.json target and follows pinned 308 redirects', async () => {
     const root = makeTempDir('mosetta-export-target-');
     const configDir = makeTempDir('mosetta-export-target-cfg-');
-    fs.writeFileSync(path.join(root, 'mosetta.json'), JSON.stringify({
-      publish: {
+    fs.mkdirSync(path.join(root, '.mosetta'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.mosetta', 'publish.json'), JSON.stringify({
+      targets: {
         stage: { cabinet: 'https://example.org' },
       },
     }));

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { build } from '../../build/src/build.mjs';
+import { artifactKeyOf, entityDirOf } from '../../build/src/moduleName.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -34,12 +35,12 @@ describe('private catalog', () => {
     expect(types.has('server'), 'server monolith in the catalog (renderapp carries a server module)').toBe(true);
 
     for (const d of catalog) {
-      const base = `private/modules/${d.id}`;
-      const js = state.fs.get(`${base}/${d.id}.js`);
+      const base = `private/${entityDirOf(d.id)}`;
+      const js = state.fs.get(`private/${artifactKeyOf(d.id)}`);
       expect(js, `monolith ${d.id} sits next to its descriptor`).toBeTruthy();
       expect(d.integrity, `integrity of ${d.id} is the SRI of the served monolith bytes`).toBe(sri(js));
       expect(d.dependencies, 'monolith is self-contained — no edges').toEqual([]);
-      const perEntity = JSON.parse(state.fs.get(`${base}/${d.id}.json`));
+      const perEntity = JSON.parse(state.fs.get(`private/${artifactKeyOf(d.id, 'json')}`));
       expect(perEntity, 'per-entity descriptor equals the aggregate record').toEqual(d);
       for (const a of d.assets) {
         expect(state.fs.get(`${base}/${a}`), `declared asset ${a} exists (${d.id})`).toBeTruthy();
@@ -56,6 +57,6 @@ describe('private catalog', () => {
     // an ssr without an authored facet gets a descriptor too — the generated default carries
     // the canonical identity of the module
     const ssr = catalog.find((d) => d.reference.type === 'ssr');
-    expect(ssr.id.includes('_t_ssr_'), 'ssr facet identity is versioned and typed').toBe(true);
+    expect(ssr.id.endsWith('/ssr'), 'ssr facet identity is versioned and typed').toBe(true);
   });
 });

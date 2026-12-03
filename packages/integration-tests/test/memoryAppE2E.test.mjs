@@ -10,10 +10,9 @@ import { createMemoryApp } from './harness/memoryApp.mjs';
 
 const BRAND = 'ramdemo';
 const VERSION = '0.0.1';
-const VER = VERSION.replace(/\./g, '_');
-const MAIN_COMP = `_ns_${BRAND}_t_component_n_main_v_${VER}`;
-const HELLO_COMP = `_ns_${BRAND}_t_component_n_hello_v_${VER}`;
-const COUNTER_SRV = `_ns_${BRAND}_t_server_n_counter_v_${VER}`;
+const MAIN_COMP = `${BRAND}@${VERSION}/main/component`;
+const HELLO_COMP = `${BRAND}@${VERSION}/hello/component`;
+const COUNTER_SRV = `${BRAND}@${VERSION}/counter/server`;
 
 const INLINE_APP_FILES = {
   'tiles/main/main.component.tsx': `

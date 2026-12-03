@@ -6,7 +6,7 @@
   "meta": {
     "title": "Catalog — Mosetta Merch Store"
   },
-  "reference": "_ns_merch-store_t_component_n_main_v_1_0_0",
+  "reference": "merch-store@1.0.0/main",
   "settings": {
     "versions": {
       "shared": {
@@ -21,7 +21,7 @@
   "children": [
     {
       "id": "shop-header",
-      "reference": "_ns_shop-ui_t_component_n_shopHeader_v_1_0_0",
+      "reference": "shop-ui-kit@1.0.0/shopHeader",
       "settings": {
         "brandTitle": "Mosetta Merch",
         "tagline": "Modular open-protocol gear",
@@ -35,7 +35,7 @@
     },
     {
       "id": "catalog-grid",
-      "reference": "_ns_merch-store_t_component_n_catalog_v_1_0_0",
+      "reference": "merch-store@1.0.0/catalog",
       "settings": {
         "heading": "All Mosetta Merch",
         "subheading": "Apparel, die-cut stickers, and desk essentials built for developers.",

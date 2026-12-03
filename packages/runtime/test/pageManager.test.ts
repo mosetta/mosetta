@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DefaultPageManager } from '../src/client/pageManager';
 import type { IBlueprint } from '@mosetta/core';
 
-const page = (id: string): IBlueprint => ({ id, reference: '_ns_shop_t_component_n_main_v_0_0_1', pattern: '/', children: [] });
+const page = (id: string): IBlueprint => ({ id, reference: 'shop@0.0.1/main/component', pattern: '/', children: [] });
 
 describe('DefaultPageManager', () => {
   it('hands out the page it was born with', () => {

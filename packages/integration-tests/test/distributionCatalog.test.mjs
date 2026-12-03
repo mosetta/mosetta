@@ -1,5 +1,5 @@
 // A distribution names itself in the catalog: one entity per library that brings
-// blocks — its title, description, icon, cover and where its source lives, from its mosetta.json
+// blocks — its title, description, icon, cover and where its source lives, from its package.json#mosetta
 // with package.json behind the description and the source. A block's icon is `<name>.icon.svg`
 // beside its module, shipped under a name of its content; what it keeps in its settings is
 // `<name>.settings.ts`, put into its entry as JSON Schema by a host that runs code at build time.
@@ -24,33 +24,37 @@ describe('distributions in the catalog', () => {
     catalog = JSON.parse(state.fs.get('public/modules.json'));
   }, COLD_BUILD_TIMEOUT);
 
+  const UI_DIST_ID = `@mosetta/ui-kit-react@${KIT_VERSION}/__palette__/distribution`;
+  const UI_DIST_DIR = `public/@mosetta/ui-kit-react@${KIT_VERSION}`;
+
   it('a library that brings blocks is an entity of its own: what it calls itself, its pictures, its source', () => {
-    const ui = catalog.find((d) => d.id === `_ns_mosetta-ui_t_distribution_n_mosetta-ui_v_${KIT_VERSION.replace(/\./g, '_')}`);
+    const ui = catalog.find((d) => d.id === UI_DIST_ID);
     expect(ui).toMatchObject({
-      reference: { namespace: 'mosetta-ui', name: 'mosetta-ui', type: 'distribution', version: KIT_VERSION },
+      reference: { namespace: '@mosetta/ui-kit-react', name: '@mosetta/ui-kit-react', type: 'distribution', version: KIT_VERSION },
       title: 'UI kit',
       source: 'https://github.com/mosetta/mosetta/tree/HEAD/packages/ui-kit-react',
     });
-    expect(ui.description, 'from its mosetta.json').toMatch(/everyday blocks/);
+    expect(ui.description, 'from its package.json#mosetta').toMatch(/everyday blocks/);
     expect(ui.icon).toMatch(/^icon\.[0-9a-f]{10}\.svg$/);
     expect(ui.cover).toMatch(/^cover\.[0-9a-f]{10}\.svg$/);
-    expect(state.fs.get(`public/modules/${ui.id}/${ui.icon}`), 'the files ship in its folder').toBeTruthy();
-    expect(state.fs.get(`public/modules/${ui.id}/${ui.cover}`)).toBeTruthy();
-    expect(state.fs.get(`public/modules/${ui.id}/${ui.id}.json`), 'and its descriptor beside them').toBeTruthy();
+    expect(state.fs.get(`${UI_DIST_DIR}/${ui.icon}`), 'the files ship in its folder').toBeTruthy();
+    expect(state.fs.get(`${UI_DIST_DIR}/${ui.cover}`)).toBeTruthy();
+    expect(state.fs.get(`${UI_DIST_DIR}/distribution.json`), 'and its descriptor beside them').toBeTruthy();
   });
 
   it('an app with blocks of its own is one too — named by its namespace when it says nothing', () => {
-    const app = catalog.find((d) => d.reference.type === 'distribution' && d.reference.namespace === 'renderfx');
-    expect(app).toMatchObject({ title: 'renderfx' });
+    const app = catalog.find((d) => d.reference.type === 'distribution' && d.reference.namespace === '@fixture/renderapp');
+    expect(app).toMatchObject({ title: '@fixture/renderapp' });
     expect(app.icon, 'no pictures it did not give').toBeUndefined();
   });
 
-  const HEADING = `_ns_mosetta-ui_t_component_n_heading_v_${KIT_VERSION.replace(/\./g, '_')}`;
+  const HEADING = `@mosetta/ui-kit-react@${KIT_VERSION}/heading/component`;
+  const HEADING_DIR = `public/@mosetta/ui-kit-react@${KIT_VERSION}/heading`;
 
   it('a block wears the icon beside its module, under a name of its content', () => {
     const heading = catalog.find((d) => d.id === HEADING);
-    expect(heading.icon).toMatch(new RegExp(`^${HEADING}\\.icon\\.[0-9a-f]{10}\\.svg$`));
-    expect(String(state.fs.get(`public/modules/${heading.id}/${heading.icon}`))).toContain('<svg');
+    expect(heading.icon).toMatch(/^component\.icon\.[0-9a-f]{10}\.svg$/);
+    expect(String(state.fs.get(`${HEADING_DIR}/${heading.icon}`))).toContain('<svg');
   });
 
   it('a block that describes its settings carries their JSON Schema — read only where the host runs code at build time', async () => {
@@ -63,35 +67,35 @@ describe('distributions in the catalog', () => {
       required: ['text', 'level'],
       properties: { text: { type: 'string', bindable: 'text' }, level: { enum: [1, 2, 3, 4] }, styles: { type: 'object' } },
     });
-    expect(JSON.parse(String(described.fs.get(`public/modules/${HEADING}/${HEADING}.json`))).settings, 'its descriptor beside the module too').toEqual(heading.settings);
+    expect(JSON.parse(String(described.fs.get(`${HEADING_DIR}/heading.component.json`))).settings, 'its descriptor beside the module too').toEqual(heading.settings);
     expect(logged.some((line) => /settings schema/.test(line)), 'nothing to say when they were read').toBe(false);
   }, COLD_BUILD_TIMEOUT);
 
   it('a block\'s page ships beside it from the doc comments of its sides, named by `doc`; the palette has a page of its blocks', async () => {
     const heading = catalog.find((d) => d.id === HEADING);
-    expect(heading.doc).toBe(`${HEADING}.doc.md`);
-    const page = String(state.fs.get(`public/modules/${HEADING}/${heading.doc}`));
+    expect(heading.doc).toBe('doc.md');
+    const page = String(state.fs.get(`${HEADING_DIR}/${heading.doc}`));
     expect(page.startsWith('# Heading\n\nOne line of words at one of four levels')).toBe(true);
     expect(page).toContain('<a id="restyling" name="restyling"></a>\n## Restyling\n');
     expect(page).toContain('## Pitfall: One title per page\n');
     expect(page, 'no settings table where the host read no schema').not.toContain('## Settings');
     const described = await build(root, { ...nodeBinding, evaluate: evaluateModule, log: () => {} });
-    const withSettings = String(described.fs.get(`public/modules/${HEADING}/${heading.doc}`));
+    const withSettings = String(described.fs.get(`${HEADING_DIR}/${heading.doc}`));
     expect(withSettings).toContain('## Settings\n\nA heading: one line of words at one of four levels\n\n| setting | type | what it is |\n|---|---|---|\n| `text` | string, may be a translation reference | ');
     expect(withSettings).toContain('| `level` | one of `1`, `2`, `3`, `4` | ');
-    const text = catalog.find((d) => d.reference.namespace === 'mosetta-ui' && d.reference.name === 'text' && d.reference.type === 'component');
-    expect(text.doc, 'every block of the kit documents itself').toBe(`${text.id}.doc.md`);
-    const hello = catalog.find((d) => d.reference.namespace === 'renderfx' && d.reference.name === 'hello' && d.reference.type === 'component');
+    const text = catalog.find((d) => d.reference.namespace === '@mosetta/ui-kit-react' && d.reference.name === 'text' && d.reference.type === 'component');
+    expect(text.doc, 'every block of the kit documents itself').toBe('doc.md');
+    const hello = catalog.find((d) => d.reference.namespace === '@fixture/renderapp' && d.reference.name === 'hello' && d.reference.type === 'component');
     expect(hello.doc, 'a block whose sides say nothing has no page').toBeUndefined();
 
-    const ui = catalog.find((d) => d.id === `_ns_mosetta-ui_t_distribution_n_mosetta-ui_v_${KIT_VERSION.replace(/\./g, '_')}`);
+    const ui = catalog.find((d) => d.id === UI_DIST_ID);
     expect(ui.doc).toBe('doc.md');
-    const palette = String(described.fs.get(`public/modules/${ui.id}/doc.md`));
+    const palette = String(described.fs.get(`${UI_DIST_DIR}/doc.md`));
     expect(palette.startsWith(`# UI kit\n\nVersion ${KIT_VERSION}.\n\n`)).toBe(true);
-    expect(palette).toContain(`| [heading](../${HEADING}/${HEADING}.doc.md) | One line of words at one of four levels: 1 is the page's title (one per page), 2 a section, 3 and 4 smaller parts. |`);
-    expect(palette, 'every block of the kit links to its page').toContain(`| [text](../${text.id}/${text.id}.doc.md) | `);
+    expect(palette).toContain('| [heading](heading/doc.md) | One line of words at one of four levels: 1 is the page\'s title (one per page), 2 a section, 3 and 4 smaller parts. |');
+    expect(palette, 'every block of the kit links to its page').toContain('| [text](text/doc.md) | ');
     // an undocumented block, listed by its schema's line without a link, is the unit tests' (build/docs.test.ts)
-    expect(String(state.fs.get(`public/modules/${ui.id}/doc.md`)), 'where no schema was read, the line is the page\'s own').toMatch(/\| \[text\]\([^)]+\) \| \S/);
+    expect(String(state.fs.get(`${UI_DIST_DIR}/doc.md`)), 'where no schema was read, the line is the page\'s own').toMatch(/\| \[text\]\([^)]+\) \| \S/);
   }, COLD_BUILD_TIMEOUT);
 
   it('a repository field becomes a link to the package\'s folder', () => {

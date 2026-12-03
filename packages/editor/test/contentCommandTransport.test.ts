@@ -14,7 +14,7 @@ async function call(answer: () => Promise<Response>, action = 'createPage', read
     method: 'POST', headers: { 'content-type': 'application/json', [IDENTITY_HEADER]: JSON.stringify({ id: 'limited', may: [
       { projectId, permission: action === 'createPage' ? 'content.edit' : 'content.publish', scopeId: 'common' },
       ...(readable ? [{ projectId, permission: 'content.read', scopeId: 'common' }] : []),
-    ] }) }, body: JSON.stringify(action === 'createPage' ? { name: 'article', scopeId: 'common', page: { id: 'root', reference: '_ns_project_t_component_n_Page_v_1_0_0', pattern: '/article', children: [] } }
+    ] }) }, body: JSON.stringify(action === 'createPage' ? { name: 'article', scopeId: 'common', page: { id: 'root', reference: 'project@1.0.0/Page', pattern: '/article', children: [] } }
       : { name: 'article', target, draftId: 'draft-1' }),
   }), { projectId, scopeIds: ['common'] });
   const reply = await content.fetch(request, { PROVIDER_ORIGIN: 'https://provider.test', CALLER_OUTBOUND: outbound });

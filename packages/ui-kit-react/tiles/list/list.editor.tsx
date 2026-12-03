@@ -7,7 +7,7 @@ import '@mosetta/ui/form.css';
 import '@mosetta/ui/styler.css';
 import { IListSettings, LIST_PARTS } from './listCommon';
 
-const ITEM = '_ns_mosetta-ui_t_component_n_item_v_0_0_1';
+const ITEM = '@mosetta/ui-kit-react@0.0.1/item';
 const item = (id: string, text: string) => ({ id, reference: ITEM, settings: { text }, children: [] });
 
 export default defineEditorSide<IListSettings>({
@@ -15,7 +15,7 @@ export default defineEditorSide<IListSettings>({
   preview: {
     children: [{
       id: 'list',
-      reference: '_ns_mosetta-ui_t_component_n_list_v_0_0_1',
+      reference: '@mosetta/ui-kit-react@0.0.1/list',
       settings: { ordered: false },
       children: [
         item('list-1', 'A list is a block'),

@@ -43,7 +43,7 @@ export class QueryBarController {
       name: telemetryQueryRunEvent.name,
       stage: telemetryQueryRunEvent.stage,
       kind: telemetryQueryRunEvent.kind,
-      tileBrand: 'mosetta-editor',
+      tileBrand: '@mosetta/editor',
       tileName: 'telemetryQueryBar',
       route: options.pathname,
       attrs: validated.attrs,

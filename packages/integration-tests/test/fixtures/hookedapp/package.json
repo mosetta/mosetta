@@ -1,5 +1,14 @@
 {
   "name": "@fixture/hookedapp",
   "version": "0.0.1",
-  "private": true
+  "private": true,
+  "description": "Integration fixture for buildConfigWasm and portable mosetta.build.mjs hooks.",
+  "exports": {
+    "./hello": "./tiles/hello/hello.component.tsx"
+  },
+  "mosetta": {
+    "buildConfigWasm": {
+      "lightningcss_node.wasm": "lightningcss-wasm/lightningcss_node.wasm"
+    }
+  }
 }

@@ -48,7 +48,7 @@ const BUBBLE_STYLE: CSSProperties = {
 function scopeClassOf(target: HTMLElement): string {
   for (let el: Element | null = target; el; el = el.parentElement) {
     for (const name of el.classList) {
-      if (name.startsWith('_ns_')) return name;
+      if (/^m-[a-zA-Z0-9_-]+-[0-9a-f]{8}$/.test(name)) return name;
     }
   }
   return '';

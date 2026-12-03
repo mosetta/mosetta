@@ -86,12 +86,15 @@ function rejectLook(reads: boolean, status: number, body: string): ILook {
 }
 
 /** The look a request is made with. `secret` — the key the host signs with (none: no looks here). */
-export async function lookOf(request: Request, secret: string | null | undefined, now = new Date()): Promise<ILook> {
+export async function lookOf(
+  ...args: [request: Request, secret: string | null | undefined, now?: Date, knownPalettes?: ReadonlySet<string> | readonly string[]]
+): Promise<ILook> {
+  const [request, secret, now = new Date(), knownPalettes] = args;
   const asked = askedOf(request);
   if (!secret || asked === null) return { key: null, on: false };
   const reads = request.method === 'GET' || request.method === 'HEAD';
   if (asked === OFF && reads) return leaveLook(request);
-  const override = asked === '' ? null : parsePreviewOverride(asked);
+  const override = asked === '' ? null : parsePreviewOverride(asked, knownPalettes);
   if (asked !== '' && !override) {
     return rejectLook(reads, 400, '<p>This override is not one the site can read.</p><p>It names blocks as <code>palette.block:draft</code>, comma-separated — <code>acme.button:pr-42-v1</code> — or a whole draft, <code>acme:pr-42-v1</code>.</p>');
   }
@@ -128,22 +131,24 @@ host.innerHTML='<style>:host{all:initial}*{box-sizing:border-box;font:13px/1.4 s
 const button=host.querySelector('.b');let panel=null;
 button.addEventListener('click',async()=>{if(panel){panel.remove();panel=null;return;}
 panel=document.createElement('div');panel.className='p';panel.innerHTML='<div class="n">Reading the drafts…</div>';host.appendChild(panel);
-let palettes=[];try{const r=await fetch('${PREVIEW_DRAFTS_PATH}',{credentials:'same-origin'});palettes=r.ok?(await r.json()).palettes:[];}catch(e){}
-const chosen=(p,b)=>{for(const r of rules){const[w,id]=r.split(':');const[ns,t]=w.split('.');if(ns===p&&(t===b||!t))return id+(t?'':'*');}return '';};
+let palettes=[],knownList=[];try{const r=await fetch('${PREVIEW_DRAFTS_PATH}',{credentials:'same-origin'});if(r.ok){const d=await r.json();palettes=d.palettes||[];knownList=d.known||[];}}catch(e){}
+const known=new Set([...knownList,...palettes.map((x)=>x.palette)]);
+const owner=(r)=>{const c=r.indexOf(':');if(c<1)return '';const w=r.slice(0,c);if(known.has(w))return w;const s=w.startsWith('@')?w.indexOf('/')+1:0,d=w.lastIndexOf('.');return d>=s?w.slice(0,d):w;};
+const chosen=(p,b)=>{for(const r of rules){const c=r.indexOf(':');if(c<1)continue;const w=r.slice(0,c),id=r.slice(c+1);if(w===p)return id+'*';if(w===p+'.'+b&&owner(r)===p)return id;}return '';};
 let html='<div class="h"><span>Draft blocks in this tab</span><button class="x" data-off>Leave</button></div>';
 if(!palettes.length)html+='<div class="n">This site\\'s palettes keep no drafts.</div>';
 for(const p of palettes){html+='<div class="g">'+esc(p.palette)+'</div>';
-const whole=rules.find((r)=>r===p.palette+':'+r.split(':')[1]);
+const whole=rules.find((r)=>r.startsWith(p.palette+':'));
 html+='<div class="r"><span class="n">Every block of a draft</span><select data-whole="'+esc(p.palette)+'"><option value="">—</option>'+p.drafts.map((d)=>'<option value="'+esc(d.id)+'"'+(whole&&whole.split(':')[1]===d.id?' selected':'')+'>'+esc(label(d))+'</option>').join('')+'</select></div>';
 const blocks=[...new Set(p.drafts.flatMap((d)=>d.blocks))].sort();
 for(const b of blocks){const c=chosen(p.palette,b).replace('*','');
 html+='<div class="r"><span>'+esc(b)+'</span><select data-palette="'+esc(p.palette)+'" data-block="'+esc(b)+'"><option value="">released</option>'+p.drafts.filter((d)=>d.blocks.includes(b)).map((d)=>'<option value="'+esc(d.id)+'"'+(c===d.id?' selected':'')+'>'+esc(label(d))+'</option>').join('')+'</select></div>';}}
 panel.innerHTML=html;
 panel.querySelector('[data-off]').addEventListener('click',()=>go(null));
-for(const s of panel.querySelectorAll('select[data-whole]'))s.addEventListener('change',()=>{const p=s.dataset.whole;const kept=rules.filter((r)=>!r.startsWith(p+'.')&&!r.startsWith(p+':'));go(s.value?[...kept,p+':'+s.value]:kept);});
+for(const s of panel.querySelectorAll('select[data-whole]'))s.addEventListener('change',()=>{const p=s.dataset.whole;const kept=rules.filter((r)=>owner(r)!==p);go(s.value?[...kept,p+':'+s.value]:kept);});
 for(const s of panel.querySelectorAll('select[data-block]'))s.addEventListener('change',()=>{const p=s.dataset.palette,b=s.dataset.block;
 const whole=rules.find((r)=>r.startsWith(p+':'));const pd=palettes.find((x)=>x.palette===p);
-let kept=rules.filter((r)=>r!==whole&&!r.startsWith(p+'.'+b+':'));
+let kept=rules.filter((r)=>r!==whole&&!(owner(r)===p&&r.startsWith(p+'.'+b+':')));
 if(whole){const id=whole.split(':')[1];const d=pd&&pd.drafts.find((x)=>x.id===id);if(d)kept=[...kept,...d.blocks.filter((x)=>x!==b).map((x)=>p+'.'+x+':'+id)];}
 go(s.value?[...kept,p+'.'+b+':'+s.value]:kept);});});})();</script>`;
 
@@ -187,6 +192,7 @@ export async function serveDrafts(
   const [request, providers, secret, fetchImpl = fetch] = args;
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
   if (!secret || !(await mayLook(request, ANY_LOOK, secret))) return json(403, { error: { code: 'NO_LOOK', message: 'a link with its key first' } });
+  const known = [...new Set(providers.flatMap((p) => (p.source ? [p.source] : [])))];
   const brands = [...new Set(providers.flatMap((p) => (p.source && p.store === 'public-code' ? [p.source] : [])))];
   const palettes = await Promise.all(brands.map(async (palette) => {
     const base = publicBaseOf(providers, palette);
@@ -204,5 +210,5 @@ export async function serveDrafts(
       return null;
     }
   }));
-  return json(200, { palettes: palettes.filter(Boolean) });
+  return json(200, { palettes: palettes.filter(Boolean), known });
 }

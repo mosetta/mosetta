@@ -45,7 +45,7 @@ function sha256Hex(bytes: Uint8Array): string {
  * because `examples/` is intentionally kept outside `pnpm-workspace.yaml`.
  */
 function withMonorepoExampleLockfile(baseFs: NodeFileSystem): NodeFileSystem {
-  const lockEdges = loadLockEdges(baseFs, REPO_ROOT).edges as Record<string, Record<string, string>>;
+  const lockEdges = loadLockEdges(baseFs, REPO_ROOT).edges;
   const reactPkgDir = path.join(REPO_ROOT, 'packages', 'react');
   const settingsPkgDir = path.join(REPO_ROOT, 'packages', 'settings');
   const serverActionPkgDir = path.join(REPO_ROOT, 'packages', 'server-action');
@@ -57,6 +57,7 @@ function withMonorepoExampleLockfile(baseFs: NodeFileSystem): NodeFileSystem {
     '@mosetta/react': reactPkgDir,
     '@mosetta/settings': settingsPkgDir,
     '@mosetta/server-action': serverActionPkgDir,
+    'shop-ui-kit': SHOP_UI_KIT_DIR,
     react: reactEdges.react,
     'react-dom': reactDomDir,
     scheduler: (reactDomDir ? lockEdges[reactDomDir]?.scheduler : undefined) ?? reactEdges.scheduler,
@@ -156,9 +157,9 @@ describe('examples/merch-shop flagship open-source showcase', () => {
     const catalog = JSON.parse(fs.readFileSync(modulesPath, 'utf8')) as { id: string }[];
     const ids = catalog.map((entry) => entry.id);
 
-    expect(ids).toContain('_ns_shop-ui_t_component_n_shopHeader_v_1_0_0');
-    expect(ids).toContain('_ns_shop-ui_t_component_n_heroBanner_v_1_0_0');
-    expect(ids).toContain('_ns_shop-ui_t_component_n_featureStrip_v_1_0_0');
+    expect(ids).toContain('shop-ui-kit@1.0.0/shopHeader/component');
+    expect(ids).toContain('shop-ui-kit@1.0.0/heroBanner/component');
+    expect(ids).toContain('shop-ui-kit@1.0.0/featureStrip/component');
 
     const showcasePath = path.join(outDir, 'public', 'index.html');
     expect(fs.existsSync(showcasePath)).toBe(true);
@@ -166,7 +167,7 @@ describe('examples/merch-shop flagship open-source showcase', () => {
     expect(showcaseHtml).toContain('<!doctype html>');
     expect(showcaseHtml).toContain('id="showcaseConfig"');
     expect(showcaseHtml).toContain('Copy Palette URL');
-    expect(showcaseHtml).toContain('shop-ui');
+    expect(showcaseHtml).toContain('shop-ui-kit');
     expect(() => new vm.Script(extractInlineScript(showcaseHtml))).not.toThrow();
   });
 
@@ -191,23 +192,23 @@ describe('examples/merch-shop flagship open-source showcase', () => {
     ) as { id: string }[];
     const publicIds = publicCatalog.map((entry) => entry.id);
 
-    // Palette 1 (`shop-ui`) tiles composed via `libraries: ["../shop-ui-kit"]`
-    expect(publicIds).toContain('_ns_shop-ui_t_component_n_shopHeader_v_1_0_0');
-    expect(publicIds).toContain('_ns_shop-ui_t_component_n_heroBanner_v_1_0_0');
-    expect(publicIds).toContain('_ns_shop-ui_t_component_n_featureStrip_v_1_0_0');
+    // Palette 1 (`shop-ui-kit`) tiles composed via `dependencies["shop-ui-kit"]`
+    expect(publicIds).toContain('shop-ui-kit@1.0.0/shopHeader/component');
+    expect(publicIds).toContain('shop-ui-kit@1.0.0/heroBanner/component');
+    expect(publicIds).toContain('shop-ui-kit@1.0.0/featureStrip/component');
 
     // Palette 2 (`merch-store`) tiles
-    expect(publicIds).toContain('_ns_merch-store_t_component_n_main_v_1_0_0');
-    expect(publicIds).toContain('_ns_merch-store_t_script_n_main_v_1_0_0');
-    expect(publicIds).toContain('_ns_merch-store_t_component_n_catalog_v_1_0_0');
-    expect(publicIds).toContain('_ns_merch-store_t_component_n_cartCheckout_v_1_0_0');
+    expect(publicIds).toContain('merch-store@1.0.0/main/component');
+    expect(publicIds).toContain('merch-store@1.0.0/main/script');
+    expect(publicIds).toContain('merch-store@1.0.0/catalog/component');
+    expect(publicIds).toContain('merch-store@1.0.0/cartCheckout/component');
 
     // Private SQLite server action monolith
     const privateModulesPath = path.join(outDir, 'private', 'modules.json');
     expect(fs.existsSync(privateModulesPath)).toBe(true);
     const privateCatalog = JSON.parse(fs.readFileSync(privateModulesPath, 'utf8')) as { id: string }[];
     const privateIds = privateCatalog.map((entry) => entry.id);
-    expect(privateIds).toContain('_ns_merch-store_t_server_n_cartCheckout_v_1_0_0');
+    expect(privateIds).toContain('merch-store@1.0.0/cartCheckout/server');
 
     // 3 rendered HTML pages
     for (const [pageFile, expectedTitle] of [
@@ -296,7 +297,7 @@ describe('examples/merch-shop flagship open-source showcase', () => {
       projectId: 'prj_merch_store',
       subdomain: 'merch-store',
       namespace: 'merch-store',
-      palettes: ['shop-ui', 'merch-store'],
+      palettes: ['shop-ui-kit', 'merch-store'],
       hasAppDatabase: false,
       files: manifestFiles,
     };
@@ -316,7 +317,7 @@ describe('examples/merch-shop flagship open-source showcase', () => {
     expect(manifestBytes).toBeDefined();
     const parsedManifest = JSON.parse(decoder.decode(manifestBytes)) as typeof manifest;
     expect(parsedManifest.format).toBe('mosetta-site-v1');
-    expect(parsedManifest.palettes).toEqual(['shop-ui', 'merch-store']);
+    expect(parsedManifest.palettes).toEqual(['shop-ui-kit', 'merch-store']);
     expect(parsedManifest.files).toHaveLength(7);
 
     for (const record of parsedManifest.files) {
@@ -339,10 +340,10 @@ describe('examples/merch-shop flagship open-source showcase', () => {
     expect(restoredPatterns.map((p) => p.pattern)).toEqual(['/', '/catalog', '/checkout']);
     // Home page composes tiles from both palettes
     expect(restoredPatterns[0].refs).toEqual([
-      '_ns_shop-ui_t_component_n_shopHeader_v_1_0_0',
-      '_ns_shop-ui_t_component_n_heroBanner_v_1_0_0',
-      '_ns_shop-ui_t_component_n_featureStrip_v_1_0_0',
-      '_ns_merch-store_t_component_n_catalog_v_1_0_0',
+      'shop-ui-kit@1.0.0/shopHeader',
+      'shop-ui-kit@1.0.0/heroBanner',
+      'shop-ui-kit@1.0.0/featureStrip',
+      'merch-store@1.0.0/catalog',
     ]);
   });
 });

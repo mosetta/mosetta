@@ -1,8 +1,15 @@
+import {
+  PACKAGE_NAME_RE,
+  formatBlueprintRef,
+  formatPrefabRef,
+  formatTileId,
+  isValidPackageName,
+} from '@mosetta/core/naming';
+
+export { PACKAGE_NAME_RE };
+
 /** Tile names follow lowerCamelCase and match the build discovery rule. */
 export const TILE_NAME_RE = /^[a-z][A-Za-z0-9]*$/;
-
-/** Brand names are lowercase DNS-safe slugs between 2 and 48 characters. */
-export const BRAND_NAME_RE = /^[a-z][a-z0-9-]{1,47}$/;
 
 /** Release versions use plain X.Y.Z semver without pre-release suffixes. */
 export const RELEASE_VERSION_RE = /^\d+\.\d+\.\d+$/;
@@ -13,12 +20,12 @@ export type TValidateTileNameResult
   = | { readonly ok: true; readonly name: string }
     | { readonly ok: false; readonly error: string };
 
-export type TValidateBrandNameResult
-  = | { readonly ok: true; readonly brand: string }
+export type TValidatePackageNameResult
+  = | { readonly ok: true; readonly name: string }
     | { readonly ok: false; readonly error: string };
 
 export interface ITileReferenceParts {
-  readonly brand: string;
+  readonly pkg: string;
   readonly type: TTileFacetType;
   readonly name: string;
   readonly version?: string;
@@ -28,7 +35,7 @@ export interface ITileReferenceParts {
 export class ScaffoldNames {
   static readonly TILE_NAME_RE = TILE_NAME_RE;
 
-  static readonly BRAND_NAME_RE = BRAND_NAME_RE;
+  static readonly PACKAGE_NAME_RE = PACKAGE_NAME_RE;
 
   static readonly RELEASE_VERSION_RE = RELEASE_VERSION_RE;
 
@@ -45,17 +52,18 @@ export class ScaffoldNames {
     return { ok: true, name };
   }
 
-  static validateBrandName(brand: string): TValidateBrandNameResult {
-    if (typeof brand !== 'string' || brand.length === 0) {
-      return { ok: false, error: 'Brand name must be a non-empty lowercase slug (e.g. "acme-site").' };
+  static validatePackageName(name: string): TValidatePackageNameResult {
+    if (typeof name !== 'string' || name.trim().length === 0) {
+      return { ok: false, error: 'Package name must be a non-empty npm package name (e.g. "acme-site" or "@acme/site").' };
     }
-    if (!BRAND_NAME_RE.test(brand)) {
+    const trimmed = name.trim();
+    if (!isValidPackageName(trimmed)) {
       return {
         ok: false,
-        error: `Invalid brand name "${brand}": must start with a lowercase letter, be 2-48 characters, and contain only lowercase letters, digits, and hyphens (pattern ${BRAND_NAME_RE.source}).`,
+        error: `Invalid package name "${name}": must be a valid lowercase npm package name (e.g. "acme-site" or "@acme/site").`,
       };
     }
-    return { ok: true, brand };
+    return { ok: true, name: trimmed };
   }
 
   static toPascalCase(name: string): string {
@@ -74,12 +82,19 @@ export class ScaffoldNames {
       .toLowerCase();
   }
 
-  static normalizeVersion(version: string): string {
-    return version.replace(/\./g, '_');
-  }
-
   static formatTileReference(parts: ITileReferenceParts): string {
     const version = parts.version ?? '0.0.1';
-    return `_ns_${parts.brand}_t_${parts.type}_n_${parts.name}_v_${ScaffoldNames.normalizeVersion(version)}`;
+    if (parts.type === 'prefab' || version === 'live') {
+      return formatPrefabRef(parts.pkg, parts.name);
+    }
+    if (parts.type === 'component') {
+      return formatBlueprintRef({ pkg: parts.pkg, tile: parts.name, version });
+    }
+    return formatTileId({
+      pkg: parts.pkg,
+      version,
+      tile: parts.name,
+      facet: parts.type,
+    });
   }
 }

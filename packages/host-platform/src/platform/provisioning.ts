@@ -171,7 +171,7 @@ async function seed(p: IProvisioning, template: IProjectRecord, project: IProjec
   const from = p.contentOf(template);
   const to = p.contentOf(project);
   const keys = (await from.list('')).map((o) => o.key).filter(copied);
-  const own = (text: string): string => text.replaceAll(`_ns_${template.namespace}_t_prefab_`, `_ns_${project.namespace}_t_prefab_`);
+  const own = (text: string): string => text.replaceAll(`${template.namespace}@live/`, `${project.namespace}@live/`);
   for (let i = 0; i < keys.length; i += COPY_BATCH) {
     await Promise.all(keys.slice(i, i + COPY_BATCH).map(async (key) => {
       const res = await from.get(key);

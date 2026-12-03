@@ -21,45 +21,51 @@ only it holds. Each
 release leaves a record in the target's private store, `releases/<time>-<id>.json`: who, which
 commit, what went up.
 
-Where to push is the app's `publish` entry in its `mosetta.json`:
+Where to push is configured in `.mosetta/publish.json` (written by `mosetta login` / `mosetta link`),
+or passed directly via `MOSETTA_*` environment variables and CLI flags (`--cabinet`, `--api`, `--target-path`):
 
 ```json
-"publish": {
-  "default": { "cabinet": "https://mosetta.org", "api": "https://api.mosetta.org", "target": "platform" },
-  "stage": { "cabinet": "https://mosetta.dev", "api": "https://api.mosetta.dev", "target": "platform" }
+{
+  "targets": {
+    "default": { "cabinet": "https://platform.mosetta.org", "api": "https://api.mosetta.org", "target": "platform" },
+    "stage": { "cabinet": "https://platform.mosetta.dev", "api": "https://api.mosetta.dev", "target": "platform" }
+  }
 }
 ```
 
 ### A project's own tile palette
 
-A project's code lives in a tile palette of its own: its brand is the project's namespace, its
-target is `palettes/<brand>`, and the project's members publish into it. The first release makes
-the palette and attaches it to the project's site — from then on the site takes tiles from it, after
-the platform's. A palette holds tiles of its brand and package tiles only, every tile with its
-integrity, and no fragments (a project's fragments are its content); any other build is refused.
+A project's code lives in a tile palette of its own: its package name matches the project's namespace
+(or an explicit scoped npm name like `@acme/shop`), its target is `palettes/<package>`, and the
+project's members publish into it. The first release makes the palette and attaches it to the project's
+site — from then on the site takes tiles from it, after the platform's. A palette holds its own
+package tiles only, every tile with its integrity, and no fragments (a project's fragments are its
+content); any other build is refused.
 
 ```json
-"publish": {
-  "default": { "cabinet": "https://mosetta.org", "api": "https://api.mosetta.org", "target": "palettes/acme" }
+{
+  "targets": {
+    "default": { "cabinet": "https://platform.mosetta.org", "api": "https://api.mosetta.org", "target": "palettes/acme", "project": "acme" }
+  }
 }
 ```
 
-A build in the platform's build container goes to `POST /v1/builds/palettes/<brand>` — a container
+A build in the platform's build container goes to `POST /v1/builds/palettes/<package>` — a container
 per palette.
 
 ### A palette whose sources the platform keeps
 
 A palette written on the platform (by an assistant, say) keeps its sources here: a line of
-snapshots, each the whole palette — tiles, `package.json`, `mosetta.json`, its lock. The same
+snapshots, each the whole palette — tiles, `package.json`, its lock. The same
 publishers read, write and release them:
 
 ```
-GET  /v1/palettes/<brand>/sources    → {snapshot, files} — a new palette's template while there is none
-POST /v1/palettes/<brand>/sources    {"base": <the snapshot read>, "write": {"<path>": "<text>"}, "remove": ["<path>"]}
+GET  /v1/palettes/<package>/sources  → {snapshot, files} — a new palette's template while there is none
+POST /v1/palettes/<package>/sources  {"base": <the snapshot read>, "write": {"<path>": "<text>"}, "remove": ["<path>"]}
                                      → the new snapshot; 409 when somebody wrote meanwhile
-POST /v1/palettes/<brand>/check      → the last snapshot built as a release would build it, nothing kept
-POST /v1/palettes/<brand>/release    → the last snapshot built and released as the next patch
-POST /v1/palettes/<brand>/draft      → the last snapshot built as a draft — at the next version, kept apart
+POST /v1/palettes/<package>/check    → the last snapshot built as a release would build it, nothing kept
+POST /v1/palettes/<package>/release  → the last snapshot built and released as the next patch
+POST /v1/palettes/<package>/draft    → the last snapshot built as a draft — at the next version, kept apart
 ```
 
 A check is how an author — or an assistant between two edits — learns whether the sources build: it
@@ -80,9 +86,9 @@ A draft is a build of a palette that is no release: built like the next release,
 but kept in the palette's pool of drafts (`drafts/<n>/` beside its code) instead of its catalogs.
 The site does not change, no version is spent, and a page naming a draft's block cannot be published
 until that version is released. A palette keeps its last 10 drafts; the next one takes the oldest's
-place. A draft comes from the platform's build (`POST /v1/palettes/<brand>/draft`) or from a
-developer's own (`mosetta push --draft`, `POST /v1/code/palettes/<brand>/draft` with the whole
-build); `POST /v1/code/palettes/<brand>/drafts` lists them.
+place. A draft comes from the platform's build (`POST /v1/palettes/<package>/draft`) or from a
+developer's own (`mosetta push --draft`, `POST /v1/code/palettes/<package>/draft` with the whole
+build); `POST /v1/code/palettes/<package>/drafts` lists them.
 
 A draft can say what it is for (`note`). A draft's answer carries `look`: a link to the site with
 every block of the draft, which works for anybody who has it, for a week — nobody signs in. What a
@@ -112,7 +118,7 @@ without signing in; `share_preview` makes one for somebody who does not edit the
 
 | tool | what it does |
 |---|---|
-| `list_sites` | the person's sites, their addresses and brands |
+| `list_sites` | the person's sites, their addresses and namespaces |
 | `list_pages` | pages (or prefabs) of a site: live revision, route, open drafts and their `seq` |
 | `read_page` | a live page, a published revision, or a draft (with its `seq`) as an outline: a block a line, references shown with the words they lead to and where those are kept; `full` for the whole document |
 | `read_node` | one block whole, its references resolved |
@@ -165,4 +171,4 @@ Secrets of the Worker, put with the other Workers' by `node tools/platform/secre
 - `PROVIDERS` — the API's own stores (its own bucket), read only;
 - `PUBLISH_TARGETS` — the code buckets it publishes into, with the one key that writes code; under
   `palettes`, the stores of every project's palette, `{palette}` standing
-  for the brand (see `publish-targets.example.json`).
+  for the package name (see `publish-targets.example.json`).

@@ -26,7 +26,7 @@ const withoutPort = {
 };
 
 const privateOf = (state) => [...state.fs.files]
-  .filter(([rel]) => rel.startsWith('private/') && rel.endsWith('.js'))
+  .filter(([rel]) => rel.startsWith('private/') && rel.endsWith('.mjs'))
   .sort(([a], [b]) => a.localeCompare(b));
 
 describe('monolith port-resolution parity', () => {

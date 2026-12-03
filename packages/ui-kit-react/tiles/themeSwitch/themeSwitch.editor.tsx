@@ -9,7 +9,7 @@ import '@mosetta/ui/styler.css';
 import { IThemeSwitchSettings, THEME_SWITCH_PARTS } from './themeSwitchCommon';
 
 /** siblings of the SAME distribution at the SAME version — a preview tree names full references */
-const UI = (name: string) => `_ns_mosetta-ui_t_component_n_${name}_v_0_0_1`;
+const UI = (name: string) => `@mosetta/ui-kit-react@0.0.1/${name}`;
 
 export default defineEditorSide<IThemeSwitchSettings>({
   // a switch outside a theme switches nothing: the specimen sits inside one

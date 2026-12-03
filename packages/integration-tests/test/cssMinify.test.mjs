@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { build } from '../../build/src/build.mjs';
+import { artifactKeyOf, tileScopeClass } from '../../build/src/moduleName.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -50,12 +51,12 @@ describe('css minification', () => {
 
   // 2) — the module scope and the hashed asset survive compression
   it('scope prefix and co-located url() asset survive minification', () => {
-    const HELLO = '_ns_renderfx_t_component_n_hello_v_0_0_1';
-    const helloCss = prod.fs.get(`public/modules/${HELLO}/${HELLO}.css`);
-    expect(helloCss.includes(`.${HELLO} `), 'module scope prefix alive after minification').toBe(true);
+    const HELLO = '@fixture/renderapp@0.0.1/hello/component';
+    const helloCss = prod.fs.get('public/@fixture/renderapp@0.0.1/hello/hello.styles.css');
+    expect(helloCss.includes(`.${tileScopeClass(HELLO)} `), 'module scope prefix alive after minification').toBe(true);
     const asset = /url\(\.\/([-\w.]+\.svg)\)/.exec(helloCss) ?? /url\(["']\.\/([-\w.]+\.svg)["']\)/.exec(helloCss);
     expect(asset, `co-located asset link alive after minification (css: ${helloCss})`).toBeTruthy();
-    expect(prod.fs.get(`public/modules/${HELLO}/${asset[1]}`), `asset ${asset[1]} emitted alongside`).toBeTruthy();
+    expect(prod.fs.get(`public/@fixture/renderapp@0.0.1/hello/${asset[1]}`), `asset ${asset[1]} emitted alongside`).toBeTruthy();
   });
 
   // 3) — nothing lost: classes and custom properties survive in ALL artifacts
@@ -79,7 +80,7 @@ describe('css minification', () => {
     expect(cssEntities.length > 0, 'css entities exist in the catalog').toBe(true);
     const sri = (bytes) => `sha256-${crypto.createHash('sha256').update(bytes).digest('base64')}`;
     for (const e of cssEntities) {
-      const bytes = prod.fs.get(`public/modules/${e.id}/${e.id}.css`);
+      const bytes = prod.fs.get(`public/${artifactKeyOf(e.id, 'css')}`);
       expect(e.integrity, `${e.id}: integrity over the served (compressed) bytes`).toBe(sri(bytes));
     }
   });

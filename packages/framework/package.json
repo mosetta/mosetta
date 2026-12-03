@@ -2,14 +2,24 @@
   "name": "@mosetta/framework",
   "version": "0.0.44",
   "license": "MIT",
-  "description": "mosetta-framework tile palette: the framework itself as a block. The updater draws nothing — placed on a page, it brings the framework of its version, and every block there runs on it.",
+  "description": "@mosetta/framework tile palette: the framework itself as a block. The updater draws nothing — placed on a page, it brings the framework of its version, and every block there runs on it.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/mosetta/mosetta.git",
     "directory": "packages/framework"
   },
   "exports": {
-    ".": "./mosetta.json"
+    "./updater": {
+      "mosetta:component": "./tiles/updater/updater.component.tsx",
+      "mosetta:editor": "./tiles/updater/updater.editor.tsx",
+      "default": "./tiles/updater/updater.component.tsx"
+    }
+  },
+  "mosetta": {
+    "title": "Framework",
+    "description": "The framework every block runs on, as a block: the updater brings its version of it to the page it stands on.",
+    "icon": "./assets/icon.svg",
+    "base": true
   },
   "dependencies": {
     "@mosetta/react": "workspace:*",

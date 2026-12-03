@@ -12,8 +12,12 @@ import { signRequest } from '../../stores/src/sigv4.ts';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const codeRoot = path.resolve(here, '../../..');
 const fixtureDir = path.join(here, 'fixtures/devProjectMemoryNative');
-const MEMORY = '_ns_local_t_server_n_memory_v_1_0_0';
-const PROBE = '_ns_local_t_server_n_probe_v_1_0_0';
+const MEMORY = 'local@1.0.0/memory/server';
+const PROBE = 'local@1.0.0/probe/server';
+const ARTIFACT_PATH = {
+  [MEMORY]: 'local@1.0.0/memory/memory.server.mjs',
+  [PROBE]: 'local@1.0.0/probe/probe.server.mjs',
+};
 describe('native explicit local project metadata', () => {
   let runtime, temporary, origin, providersJson, contentProfile, cookie, notes;
   const read = { accessKeyId: 'SYNTHETICREAD', secretAccessKey: 'synthetic-read' };
@@ -45,7 +49,9 @@ describe('native explicit local project metadata', () => {
       const result = await esbuild.build({ entryPoints: [entry], bundle: true, write: false, platform: 'neutral', mainFields: ['module', 'main'], format: 'esm', target: 'es2022', tsconfigRaw: { compilerOptions: { experimentalDecorators: true } }, logLevel: 'silent' });
       const code = result.outputFiles[0].text;
       const integrity = 'sha256-' + Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code))).toString('base64');
-      const directory = path.join(temporary, 'static/current/private/modules', id); fs.mkdirSync(directory, { recursive: true }); fs.writeFileSync(path.join(directory, id + '.js'), code);
+      const outFile = path.join(temporary, 'static/current/private', ARTIFACT_PATH[id]);
+      fs.mkdirSync(path.dirname(outFile), { recursive: true });
+      fs.writeFileSync(outFile, code);
       catalogue.push({ id, dependencies: [], integrity });
     }
     fs.writeFileSync(path.join(temporary, 'static/current/private/modules.json'), JSON.stringify(catalogue));

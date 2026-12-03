@@ -1,10 +1,11 @@
 import { IdentityError } from '@mosetta/identity';
-import { ProjectAccess } from '@mosetta/server-action/access';
+import { AccessPolicy, ProjectAccess } from '@mosetta/server-action/access';
 import { IDENTITY_HEADER } from '@mosetta/server-action/core';
 import { CodeIoSession } from '@mosetta/server-action/server';
 import { grantThrough } from '@mosetta/server/storeCapability';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import { ConnectorHandle } from '@mosetta/stores';
+import { isPlatformReservedPaletteBrand } from '@mosetta/tenancy';
 import { apiCodeIoPort, apiEnsurePalette } from '../authorities/apiCodeIo';
 import { PREVIEW_SHARE_PATH } from '../host/gateKeeper';
 import { createStoreForgeCache } from '../palettes/forgeProxy';
@@ -22,8 +23,20 @@ import type { IApiReachNetworkOptions, IPortableApiReady, IPortableCodeReach, IP
 const LOOK_HOURS = 24 * 7;
 const forgeCaches = new Map<string, IForgeArtifactCache>();
 
-async function paletteTargetOf(palettes: NonNullable<IPortableApiReady['palettes']>, brand: string, projectHint?: string): Promise<IPublishTarget | null> {
-  const project = await apiPaletteProject(palettes.registry, brand, projectHint);
+async function paletteTargetOf(
+  ...args: [
+    palettes: NonNullable<IPortableApiReady['palettes']>,
+    brand: string,
+    projectHint?: string,
+    isOperator?: () => Promise<boolean>,
+  ]
+): Promise<IPublishTarget | null> {
+  const [palettes, brand, projectHint, isOperator] = args;
+  let allowPlatformReserved = false;
+  if (isPlatformReservedPaletteBrand(brand) && !(await palettes.registry.palette(brand)) && isOperator) {
+    allowPlatformReserved = await isOperator();
+  }
+  const project = await apiPaletteProject(palettes.registry, brand, projectHint, { allowPlatformReserved });
   return project ? paletteTarget(palettes.template, brand, project.namespace) : null;
 }
 
@@ -55,6 +68,20 @@ async function templateFor(platformCode: string, brand: string): Promise<Record<
   return versions ? paletteTemplate(brand, versions) : null;
 }
 
+async function resolveLookLinkProject(input: {
+  readonly palettes: NonNullable<IPortableApiReady['palettes']>;
+  readonly brand: string;
+  readonly projectHint?: string;
+  readonly isOperator?: () => Promise<boolean>;
+}) {
+  const allowPlatformReserved = isPlatformReservedPaletteBrand(input.brand)
+    && !(await input.palettes.registry.palette(input.brand))
+    && input.isOperator
+    ? await input.isOperator()
+    : false;
+  return apiPaletteProject(input.palettes.registry, input.brand, input.projectHint, { allowPlatformReserved });
+}
+
 async function lookLinkOf(input: {
   readonly palettes: NonNullable<IPortableApiReady['palettes']>;
   readonly sites: IPortableSitesConfig;
@@ -64,8 +91,9 @@ async function lookLinkOf(input: {
   readonly identity: IApiIdentity;
   readonly options?: IApiReachNetworkOptions;
   readonly projectHint?: string;
+  readonly isOperator?: () => Promise<boolean>;
 }): Promise<string | null> {
-  const project = await apiPaletteProject(input.palettes.registry, input.brand, input.projectHint);
+  const project = await resolveLookLinkProject(input);
   if (!project) return null;
   const scheme = input.options?.scheme ?? 'https';
   const share = new Request(`${scheme}://${project.subdomain}.${input.sites.projectsDomain}${PREVIEW_SHARE_PATH}`, {
@@ -107,6 +135,29 @@ export function createApiHost(
 ): IApiHost {
   const [ready, ctx, identity, options] = args;
   const forgeCache = forgeCacheOf(ready.targets);
+  let operatorCheck: Promise<boolean> | null = null;
+  const isOperator = (): Promise<boolean> => {
+    operatorCheck ??= (async () => {
+      const permission = (ready.operatorPermission ?? '').trim();
+      const cabinetId = ready.cabinetProjectId;
+      if (!permission || !cabinetId || !ready.projectRegistry) return false;
+      const cabinet = await ready.projectRegistry.byId(cabinetId);
+      if (!cabinet || cabinet.status !== 'active' || cabinet.ready !== true) return false;
+      try {
+        const resolved = await identity.caller(cabinet.id);
+        return new AccessPolicy(cabinet.id, resolved.current.scopeIds).can(resolved.current, permission, '*');
+      } catch (error) {
+        if (error instanceof IdentityError && (error.code === 'FORBIDDEN' || error.code === 'INVALID_PASS')) {
+          return false;
+        }
+        throw error;
+      }
+    })();
+    operatorCheck.catch(() => {
+      operatorCheck = null;
+    });
+    return operatorCheck;
+  };
   return {
     identity,
     registry: ready.projectRegistry,
@@ -132,7 +183,7 @@ export function createApiHost(
         return { request: ProjectAccess.withContext(new Request(request, { headers }), { projectId: caller.current.projectId, scopeIds: caller.current.scopeIds }), code: port };
       });
     },
-    paletteTarget: ready.palettes ? (brand, project) => paletteTargetOf(ready.palettes!, brand, project) : null,
+    paletteTarget: ready.palettes ? (brand, project) => paletteTargetOf(ready.palettes!, brand, project, isOperator) : null,
     ensurePalette: ready.palettes ? (brand, permission, ensureOpts) => apiEnsurePalette(ready.codeIo(), identity, brand, permission, ensureOpts) : null,
     sourcesOf: async (target, operation) => {
       const { port } = await apiCodeIoPort(ready.codeIo(), identity, target, operation, '0'.repeat(64));
@@ -142,7 +193,7 @@ export function createApiHost(
     templateOf: ready.sites ? (brand) => templateFor(ready.sites!.platformCode, brand) : null,
     build: ready.builder ? async (...buildArgs: Parameters<NonNullable<IApiHost['build']>>) => {
       const [name, build, permission, projectHint] = buildArgs;
-      const target = name.startsWith('palettes/') && ready.palettes ? await paletteTargetOf(ready.palettes, name.slice(9), projectHint) : ready.targets.get(name);
+      const target = name.startsWith('palettes/') && ready.palettes ? await paletteTargetOf(ready.palettes, name.slice(9), projectHint, isOperator) : ready.targets.get(name);
       if (!target) throw new IdentityError('FORBIDDEN');
       const { port } = await apiCodeIoPort(ready.codeIo(), identity, target, permission === 'code.release' ? 'builder.release' : 'builder.edit', '0'.repeat(64));
       return runBuildRequest(ready.builder!.coordinator(name, ready.builder!.version), ready.builder!.version, build, port);
@@ -151,7 +202,7 @@ export function createApiHost(
     lookLink: ready.palettes && ready.sites
       ? (...lookArgs: Parameters<NonNullable<IApiHost['lookLink']>>) => {
         const [brand, override, request, projectHint] = lookArgs;
-        return lookLinkOf({ palettes: ready.palettes!, sites: ready.sites!, brand, override, request, identity, options, projectHint });
+        return lookLinkOf({ palettes: ready.palettes!, sites: ready.sites!, brand, override, request, identity, options, projectHint, isOperator });
       }
       : null,
     ...(forgeCache ? { forge: { cache: forgeCache } } : {}),

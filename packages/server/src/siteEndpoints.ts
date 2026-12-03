@@ -3,6 +3,7 @@
 // what the site's modules OFFER — their actions that offer themselves as tools, their handlers — as
 // their builds wrote it into the private catalog: listed for anybody (`GET /api/server-action/`),
 // no module run for it. Pure functions over the published roots and the catalog.
+import { formatTileId, parseTileId } from '@mosetta/runtime/naming';
 import { endpointsOfRoots } from '@mosetta/content/roots';
 import type { IBlueprintManifest } from '@mosetta/content/roots';
 import type { IEndpointEntry } from '@mosetta/content/endpoints';
@@ -58,11 +59,6 @@ export function actionCallOf(request: Request, url: URL, actionPath: string): { 
   return { url: new URL(actionPath, url).toString(), method: 'POST', body: JSON.stringify(input) };
 }
 
-const SERVER_MODULE_RE = /^(_ns_(.+?)_t_server_n_.+)_v_([A-Za-z0-9_]+)$/;
-
-/** a module id's version as a version: `0_0_70` → `0.0.70` */
-const versionOf = (raw: string): string => raw.replace(/_/g, '.');
-
 /** the internal palettes of the catalog (the editor's): their modules are tools, always at their latest */
 function internalPalettes(publicCatalog: Readonly<Record<string, unknown>>): Set<string> {
   const internal = new Set<string>();
@@ -73,14 +69,15 @@ function internalPalettes(publicCatalog: Readonly<Record<string, unknown>>): Set
   return internal;
 }
 
-/** the newest version of every server module among `ids`, by its palette and name */
+/** the newest version of every server module among `ids`, by its palette and tile */
 function latestServerModules(ids: Iterable<string>, keep: (palette: string) => boolean = () => true): Map<string, string> {
   const latest = new Map<string, { version: string; id: string }>();
   for (const id of ids) {
-    const match = SERVER_MODULE_RE.exec(id);
-    if (!match || !keep(match[2])) continue;
-    const at = latest.get(match[1]);
-    if (!at || compareVersions(versionOf(match[3]), at.version) > 0) latest.set(match[1], { version: versionOf(match[3]), id });
+    const parsed = parseTileId(id);
+    if (!parsed || parsed.facet !== 'server' || parsed.version === 'live' || !keep(parsed.pkg)) continue;
+    const key = `${parsed.pkg}\0${parsed.tile}`;
+    const at = latest.get(key);
+    if (!at || compareVersions(parsed.version, at.version) > 0) latest.set(key, { version: parsed.version, id });
   }
   return new Map([...latest].map(([base, { id }]) => [base, id]));
 }
@@ -95,8 +92,8 @@ export function serverToolLeadOf(publicCatalog: Readonly<Record<string, unknown>
   const internal = internalPalettes(publicCatalog);
   const latest = latestServerModules(privateIds, (palette) => internal.has(palette));
   return (module: string): string => {
-    const match = SERVER_MODULE_RE.exec(module);
-    return (match && latest.get(match[1])) || module;
+    const parsed = parseTileId(module);
+    return (parsed && parsed.facet === 'server' && latest.get(`${parsed.pkg}\0${parsed.tile}`)) || module;
   };
 }
 
@@ -147,7 +144,7 @@ function parseOfferedService(entity: unknown, holds: (id: string) => boolean): I
   const e = entity as IServiceDistributionEntity | null;
   const ref = e?.reference;
   if (ref?.type !== 'distribution' || !ref.namespace || !ref.version || !Array.isArray(e?.service?.grant)) return null;
-  const serviceId = `_ns_${ref.namespace}_t_server_n_service_v_${ref.version.replace(/[^a-zA-Z0-9]/g, '_')}`;
+  const serviceId = formatTileId({ pkg: ref.namespace, version: ref.version, tile: 'service', facet: 'server' });
   if (!holds(serviceId)) return null;
   const workbench = workbenchRolesOf(e.workbench);
   return {

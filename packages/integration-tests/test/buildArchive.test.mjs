@@ -28,7 +28,7 @@ describe('build archive ("sources + tarballs + scan = build")', () => {
     expect(archive.length > 100_000, `container assembled (${archive.length} bytes)`).toBe(true);
     const { manifest, fileSystem: unpacked } = await unpackArchive(archive);
     expect(manifest.root.startsWith('/repo/'), 'the world is virtual: /repo mirrors the lock layout').toBe(true);
-    expect(unpacked.exists(path.join(manifest.root, 'mosetta.json')), 'sources unpacked').toBe(true);
+    expect(unpacked.exists(path.join(manifest.root, 'package.json')), 'sources unpacked').toBe(true);
     expect(unpacked.exists('/repo/pnpm-lock.yaml'), 'the lock arrived — the inside scan is possible').toBe(true);
   });
 

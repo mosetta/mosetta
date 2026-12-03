@@ -2,22 +2,12 @@
  * @doc mosetta add
  *
  * `mosetta add tile <name> [--settings] [--no-settings] [--server] [--no-ui] [--no-styles]` —
- * scaffold a new portable Mosetta tile inside `tiles/<name>/`.
+ * scaffold a new portable Mosetta tile inside `tiles/<name>/` and register it in `package.json#exports`.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadScaffold } from './serverPackage.mjs';
 import { sectionLog, silentLog } from './log.mjs';
-
-function readBrand(root) {
-  try {
-    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'mosetta.json'), 'utf8'));
-    if (typeof manifest?.brand === 'string' && manifest.brand.trim()) {
-      return manifest.brand.trim();
-    }
-  } catch { /* fall back to default brand when mosetta.json is absent */ }
-  return 'app';
-}
 
 /** Parse CLI arguments for `mosetta add tile <name> [--settings|--no-settings] [--server] [--no-ui] [--no-styles]`. */
 export function parseAddArgs(args) {
@@ -68,7 +58,6 @@ export function parseAddArgs(args) {
 export async function addTile(root, {
   kind = 'tile',
   name,
-  brand,
   ui,
   noUi = false,
   settings,
@@ -91,7 +80,6 @@ export async function addTile(root, {
     throw new Error(check.error);
   }
 
-  const resolvedBrand = brand ?? readBrand(root);
   const resolvedUi = ui ?? !noUi;
   const resolvedSettings = settings ?? !noSettings;
   const resolvedServer = Boolean(server);
@@ -99,7 +87,6 @@ export async function addTile(root, {
 
   const files = new scaffold.TileScaffold().generate({
     name: check.name,
-    brand: resolvedBrand,
     ui: resolvedUi,
     settings: resolvedSettings,
     server: resolvedServer,
@@ -108,11 +95,25 @@ export async function addTile(root, {
   });
   const result = new scaffold.ScaffoldWriter().write(root, files, { overwrite });
 
-  log(`Added tile "${check.name}" (${result.created.length} file(s)):\n${result.created.map((f) => `  + ${f}`).join('\n')}`);
+  let exportsUpdated = false;
+  const pkgPath = path.join(root, 'package.json');
+  if (fs.existsSync(pkgPath)) {
+    const reg = scaffold.TileScaffold.registerPackageExport(fs.readFileSync(pkgPath, 'utf8'), {
+      name: check.name,
+      ui: resolvedUi,
+      server: resolvedServer,
+    });
+    if (reg.updated) {
+      fs.writeFileSync(pkgPath, reg.text, 'utf8');
+      exportsUpdated = true;
+    }
+  }
+
+  log(`Added tile "${check.name}" (${result.created.length} file(s))${exportsUpdated ? ' and registered in package.json#exports' : ''}:\n${result.created.map((f) => `  + ${f}`).join('\n')}`);
 
   return {
     name: check.name,
-    brand: resolvedBrand,
+    exportsUpdated,
     created: result.created,
     absolutePaths: result.absolutePaths,
   };

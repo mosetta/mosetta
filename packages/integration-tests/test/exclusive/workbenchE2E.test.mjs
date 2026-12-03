@@ -21,12 +21,15 @@ import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDev } from '../../../cli/src/dev.mjs';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
+import { formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
+import { tileScopeClass } from '@mosetta/react';
+import { artifactKeyOf } from '../../../build/src/moduleName.mjs';
 import { createFileModuleLoader } from '../harness/fileLoader.mjs';
 import { freePort } from '../harness/freePort.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
 import { devEditorSession } from '../harness/devEditorSession.mjs';
-import { editorId, KIT_VERSION } from '../harness/editorVersion.mjs';
+import { editorId, EDITOR_VERSION, KIT_VERSION } from '../harness/editorVersion.mjs';
 import { withLatestTools } from '../../../server/src/versionAlignment';
 import { tileDescriptorsOf } from '../../../server/src/scriptEntries';
 
@@ -37,8 +40,14 @@ const distro = path.join(root, 'dist', 'public');
 /** the page as the server hands it over: its tools (the editor's root and shell) at their latest */
 const asServed = (page) => withLatestTools(page, tileDescriptorsOf(JSON.parse(fs.readFileSync(path.join(distro, 'modules.json'), 'utf8'))));
 const require = createRequire(import.meta.url);
-const HEADING = '_ns_mosetta-ui_t_component_n_heading_v_0_0_9';
-const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_9';
+const HEADING = `@mosetta/ui-kit-react@${KIT_VERSION}/heading/component`;
+const TEXT = `@mosetta/ui-kit-react@${KIT_VERSION}/text/component`;
+const CARD = `@mosetta/ui-kit-react@${KIT_VERSION}/card/component`;
+const DOCK = `@mosetta/ui-kit-react@${KIT_VERSION}/dock/component`;
+const BUTTON = `@mosetta/ui-kit-react@${KIT_VERSION}/button/component`;
+const MAIN = '@fixture/editorapp@0.0.1/main/component';
+const FALLBACK = '@fixture/editorapp@0.0.1/fallback/component';
+const PLAIN = '@fixture/editorapp@0.0.1/plain/component';
 const HOLDER = '__mosettaModules__';
 
 describe('workbench e2e (draft → insert → configure → preview → autosave → publish)', () => {
@@ -162,18 +171,18 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     );
     fs.writeFileSync(path.join(contentRoot, 'pages', 'sandbox', 'versions', '1.json'), JSON.stringify({
       id: 'sandbox',
-      reference: '_ns_editorapp_t_component_n_main_v_0_0_1',
+      reference: MAIN,
       pattern: '/sandbox',
-      fallback: '_ns_editorapp_t_component_n_fallback_v_0_0_1',
+      fallback: FALLBACK,
       // a card with a child in its NAMED slot: the outline must show that child under a titled
       // section, not inline with the default-slot ones
       children: [{
         id: 'card',
-        reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_9',
+        reference: CARD,
         settings: { title: 'Card', description: '' },
         children: [{
           id: 'badge',
-          reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_9',
+          reference: TEXT,
           slot: 'footer',
           settings: {},
           children: [],
@@ -188,12 +197,12 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     );
     fs.writeFileSync(path.join(contentRoot, 'pages', 'meta', 'versions', '1.json'), JSON.stringify({
       id: 'meta',
-      reference: '_ns_editorapp_t_component_n_main_v_0_0_1',
+      reference: MAIN,
       pattern: '/meta',
-      fallback: '_ns_editorapp_t_component_n_fallback_v_0_0_1',
+      fallback: FALLBACK,
       children: [{
         id: 'meta-dock',
-        reference: '_ns_mosetta-ui_t_component_n_dock_v_0_0_9',
+        reference: DOCK,
         settings: { storageKey: 'meta', panels: [{ id: 'a', child: 'meta-a', title: 'A', dock: 'center' }] },
         children: [],
       }],
@@ -209,7 +218,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     // mounted here, past the server: led the way the server leads it (versionAlignment.ts)
     page = asServed(JSON.parse(fs.readFileSync(path.join(distro, 'pages', 'draft.json'), 'utf8')));
-    assert.ok(JSON.stringify(page).includes('_t_component_n_workbench_'), 'the fixture page holds the workbench shell');
+    assert.ok(JSON.stringify(page).includes(`@mosetta/editor@${EDITOR_VERSION}/workbench`), 'the fixture page holds the workbench shell');
 
     dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
       url: `${WORKER_ORIGIN}/draft`,
@@ -231,7 +240,11 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     };
     const refs = collect(page, new Set());
     if (page.fallback) refs.add(page.fallback);
-    loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    const fullRef = (ref) => {
+      const parsed = parseBlueprintRef(ref);
+      return parsed ? formatTileId(parsed) : ref;
+    };
+    loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, artifactKeyOf(fullRef(ref)))).href);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
 
     // `prepare` makes the client router live: a move fetches the next page's document
@@ -275,13 +288,13 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-test-id="workbench-nav-distributions"]'));
     await until('the distributions view, its cards', () => view() === 'distributions' && q('[data-test-id="distribution-card"]') !== null);
     expect(dom.window.location.pathname, 'at its own address').toBe('/draft/palettes');
-    const card = q('[data-test-id="distribution-card"][data-distribution="mosetta-ui"]');
+    const card = q('[data-test-id="distribution-card"][data-distribution="@mosetta/ui-kit-react"]');
     expect(card.textContent, 'what the kit calls itself, what it brings').toMatch(/UI kit.*everyday blocks/s);
     expect(card.querySelector('.distributions__cover img'), 'its cover').toBeTruthy();
-    expect(q('[data-test-id="distribution-card"][data-distribution="mosetta-editor"]'), 'the editor is a tool, not a kit').toBeNull();
+    expect(q('[data-test-id="distribution-card"][data-distribution="@mosetta/editor"]'), 'the editor is a tool, not a kit').toBeNull();
     click(card);
-    await until('its blocks, one card each', () => q(`[data-test-id="distributions"][data-opened="mosetta-ui"] [data-test-id="distribution-block"][data-component="${HEADING}"]`) !== null);
-    expect(new dom.window.URLSearchParams(dom.window.location.search).get('palette'), 'the opened one in the address').toBe('mosetta-ui');
+    await until('its blocks, one card each', () => q(`[data-test-id="distributions"][data-opened="@mosetta/ui-kit-react"] [data-test-id="distribution-block"][data-component="${HEADING}"]`) !== null);
+    expect(new dom.window.URLSearchParams(dom.window.location.search).get('palette'), 'the opened one in the address').toBe('@mosetta/ui-kit-react');
     await until('the heading shown live, as its editor facet declares it', () =>
       q(`[data-test-id="distribution-block"][data-component="${HEADING}"][data-specimen="ready"] .distributions__stage`)?.textContent.length > 0);
 
@@ -321,7 +334,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the variant as JSON', () => clipText.startsWith('{\n  "name": "Level 1"'));
     expect(JSON.parse(clipText), 'what differs from the defaults').toEqual({ name: 'Level 1', settings: { text: 'The page title', level: 1 } });
     click(q('[data-test-id="block-page-back"]'));
-    await until('back to the wall', () => q('[data-test-id="distributions"][data-opened="mosetta-ui"]') !== null);
+    await until('back to the wall', () => q('[data-test-id="distributions"][data-opened="@mosetta/ui-kit-react"]') !== null);
     click(q('[data-test-id="distributions-back"]'));
     await until('back to the cards', () => q('[data-test-id="distributions"]:not([data-opened])') !== null);
     goPages();
@@ -421,7 +434,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     const src = () => q('[data-canvas="sandbox"] iframe')?.getAttribute('data-preview-src') ?? '';
     await until('canvas shows the preview iframe', () => src().startsWith('/__mosetta__/preview/open?'));
     const opened = new URL(src(), 'http://dev');
-    expect(Object.fromEntries(opened.searchParams)).toEqual({ previewToken: `sandbox.${draftId}`, path: '/sandbox', editorBridge: editorId('component', 'previewBridge') });
+    expect(Object.fromEntries(opened.searchParams)).toEqual({ previewToken: `sandbox.${draftId}`, path: '/sandbox', editorBridge: `@mosetta/editor@${EDITOR_VERSION}/previewBridge` });
     // and the pointer-transparent overlay it draws selection on, still empty (no agent report yet)
     expect(q('[data-canvas="sandbox"] .canvas-view__overlay'), 'selection overlay layer present').toBeTruthy();
   });
@@ -429,8 +442,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   it('a freshly opened document selects its root, and every click in the inspector picks a block', async () => {
     expect(q('[data-node-id="sandbox"][data-selected]'), 'the root is the selection to start with').toBeTruthy();
     await connectFakePreview([], [
-      { id: 'card', reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_9', depth: 0, x: 20, y: 20, width: 300, height: 100 },
-      { id: 'badge', reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_9', depth: 1, x: 30, y: 60, width: 100, height: 30 },
+      { id: 'card', reference: CARD, depth: 0, x: 20, y: 20, width: 300, height: 100 },
+      { id: 'badge', reference: TEXT, depth: 1, x: 30, y: 60, width: 100, height: 30 },
     ]);
     agentPort.postMessage({ t: 'pick', nodeId: 'card' });
     await until('the first pick selected the block', () => q('[data-node-id="card"][data-selected]') !== null);
@@ -452,7 +465,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(seen.card, 'unseen while the form loads').toBe(true);
     expect(seen.button, 'the button turns meanwhile').toBe(true);
     expect(q('[data-test-id="canvas-settings"] .settings__form-host').childElementCount, 'with the form in it').toBeGreaterThan(0);
-    expect(q('[data-test-id="canvas-settings-version"]').textContent, 'the head names where the block comes from').toMatch(/^mosetta-ui@\d+\.\d+\.\d+$/);
+    expect(q('[data-test-id="canvas-settings-version"]').textContent, 'the head names where the block comes from').toMatch(/^@mosetta\/ui-kit-react@\d+\.\d+\.\d+$/);
     expect(q('[data-test-id="canvas-settings-version"]').hasAttribute('data-newer'), 'the dev server holds one version: nothing newer').toBe(false);
     await until('the button stopped turning', () => q('[data-outline-corner="card"] [data-test-id="inspector-settings-button"][data-loading]') === null);
     // open settings no longer stand between the author and the next block: a pick is a pick, and
@@ -487,7 +500,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     agentPort.postMessage({
       t: 'geometry',
       boxes: [{ id: 'card', reference: 'prefab', depth: 0, x: 20, y: 20, width: 300, height: 100 }],
-      parts: [{ id: 'card/brand', reference: '_ns_mosetta-ui_t_component_n_button_v_0_0_9', depth: 1, x: 30, y: 30, width: 80, height: 24 }],
+      parts: [{ id: 'card/brand', reference: BUTTON, depth: 1, x: 30, y: 30, width: 80, height: 24 }],
       slots: [],
       viewport: { width: 800, height: 600 },
       scroll: { x: 0, y: 0 },
@@ -574,14 +587,14 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(inPicker(`[data-branch="recently used"] [data-component="${HEADING}"][data-recent]`), 'the heading just inserted is first').toBeTruthy();
     expect(inPicker('[data-branch]').getAttribute('data-branch'), 'above every other branch').toBe('recently used');
     // a branch is a distribution, at the version it offers (one deployed here: no choice to make)
-    const branch = '[data-branch="mosetta-ui"]';
+    const branch = '[data-branch="@mosetta/ui-kit-react"]';
     expect(inPicker(`${branch} [data-component="${HEADING}"]`), 'the branch starts open').toBeTruthy();
     // found by shape and colour before a word is read: the block's icon on its row, the
     // distribution's icon and name on its branch (its namespace and version quieter beside)
     expect(inPicker(`${branch} [data-component="${HEADING}"] img.block-picker__icon`).getAttribute('src'))
-      .toMatch(/_ns_mosetta-ui_t_component_n_heading_v_0_0_9\.icon\.[0-9a-f]{10}\.svg$/);
+      .toMatch(/\/heading\/component\.icon\.[0-9a-f]{10}\.svg$/);
     expect(inPicker(`${branch} .block-picker__branch-title`).textContent).toBe('UI kit');
-    expect(inPicker(`${branch} .block-picker__branch-id`).textContent, 'its namespace and version beside').toBe(`mosetta-ui@${KIT_VERSION}`);
+    expect(inPicker(`${branch} .block-picker__branch-id`).textContent, 'its namespace and version beside').toBe(`@mosetta/ui-kit-react@${KIT_VERSION}`);
     expect(inPicker(`${branch} [data-test-id="palette-branch-version"]`), 'one version deployed: nothing to choose').toBeNull();
     expect(inPicker(`${branch} img.block-picker__branch-icon`), 'the kit\'s own icon').toBeTruthy();
     click(inPicker(`${branch} [data-action="toggle-branch"]`));
@@ -589,7 +602,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(inPicker(`${branch}[data-collapsed]`), 'and says so').toBeTruthy();
     // an arrangement of the workbench, like the dock's own layout — never content
     expect(dom.window.localStorage.getItem('mosetta-editor:palette-collapsed'))
-      .toContain('mosetta-ui');
+      .toContain('@mosetta/ui-kit-react');
     click(inPicker(`${branch} [data-action="toggle-branch"]`));
     await until('and opens again', () => inPicker(`${branch} [data-component="${HEADING}"]`) !== null);
     await closePicker();
@@ -625,7 +638,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(bubble().getAttribute('data-component-preview')).toBe(HEADING);
     // …and it is inside a scope host of the module that shows it: a module's css is scoped to its
     // class, and markup portalled onto the body would otherwise arrive with no styles at all
-    expect(bubble().closest(`.${editorId('component', 'canvas')}`),
+    expect(bubble().closest(`.${tileScopeClass(editorId('component', 'canvas'))}`),
       'the portal carries the module scope its css is written against').toBeTruthy();
 
     // the SAME application serves the next row — the tree is handed over, not mounted again
@@ -640,7 +653,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     // a preview is DECLARED: a module whose editor facet names none — or that has no editor facet
     // at all — shows nothing, rather than a guess at how it looks alone
-    const plainRow = inPicker('[data-component="_ns_editorapp_t_component_n_plain_v_0_0_1"]');
+    const plainRow = inPicker(`[data-component="${PLAIN}"]`);
     expect(plainRow.getAttribute('data-has-editor'), 'the demo app\'s plain block ships no editor facet').toBe('false');
     plainRow.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 400)); // twice the hold, and then some
@@ -653,9 +666,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await openPicker();
     // the build marks the facet that imported defineRootComponentSide; a root takes the page's
     // tree as a prop and can never be someone's child, so the list leaves it out
-    expect(inPicker('[data-component="_ns_editorapp_t_component_n_main_v_0_0_1"]'),
+    expect(inPicker(`[data-component="${MAIN}"]`),
       'the demo app\'s root module is not offered').toBeNull();
-    expect(inPicker('[data-component="_ns_editorapp_t_component_n_fallback_v_0_0_1"]'),
+    expect(inPicker(`[data-component="${FALLBACK}"]`),
       'a fallback IS ui like any other, and stays').toBeTruthy();
     // the tooling's own blocks (markInternalTile — the editor's panels and its fallback) stay
     // out too, whatever definer made them
@@ -698,7 +711,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await connectFakePreview([
       { ownerId: 'card', slot: 'default', max: 'many', min: 0, filled: 1, x: 40, y: 160, area: { x: 20, y: 40, width: 400, height: 200 } },
     ], [
-      { id: 'card', reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_9', depth: 0, x: 20, y: 40, width: 400, height: 200 },
+      { id: 'card', reference: CARD, depth: 0, x: 20, y: 40, width: 400, height: 200 },
       { id: 'node-1', reference: HEADING, depth: 1, x: 40, y: 100, width: 200, height: 40 },
     ]);
     // the pointer starts nowhere: the place after the block is offered
@@ -800,8 +813,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // multi-selection (the substrate of copy/paste): same hover, same click, same tree — in
     // yellow. The modes are exclusive in the SESSION, so canvas and tree agree by construction.
     await connectFakePreview([], [
-      { id: 'card', reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_9', depth: 0, x: 10, y: 10, width: 300, height: 200 },
-      { id: 'node-1', reference: '_ns_mosetta-ui_t_component_n_heading_v_0_0_9', depth: 1, x: 20, y: 40, width: 100, height: 40 },
+      { id: 'card', reference: CARD, depth: 0, x: 10, y: 10, width: 300, height: 200 },
+      { id: 'node-1', reference: HEADING, depth: 1, x: 20, y: 40, width: 100, height: 40 },
     ]);
     // the owner's example starts from an ordinary blue selection — the page background first
     // steps out of whatever the previous step left selected…
@@ -1046,7 +1059,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   });
 
   it('the selection carries its own delete — the root does not', async () => {
-    const box = (id) => ({ id, reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_9', depth: 1, x: 20, y: 40, width: 200, height: 120 });
+    const box = (id) => ({ id, reference: TEXT, depth: 1, x: 20, y: 40, width: 200, height: 120 });
     // the geometry of both, so either can be the selected one without another conversation (a save
     // re-keys the frame, and the boxes of the realm that is gone go with it)
     await connectFakePreview([], [box('sandbox'), box('badge')]);
@@ -1079,7 +1092,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     // with nothing selected the page's ends are offered: a tag on the first block's top edge, one
     // hanging from the last
     await connectFakePreview([], [
-      { id: 'card', reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_9', depth: 0, x: 20, y: 40, width: 120, height: 60 },
+      { id: 'card', reference: CARD, depth: 0, x: 20, y: 40, width: 120, height: 60 },
     ]);
     const end = '[data-add-point="sandbox:default:1"]';
     const start = '[data-add-point="sandbox:default:0"]';
@@ -1098,7 +1111,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       t: 'geometry',
       boxes: [
         { id: '__mosettaLanding', reference: 'bridge', depth: 0, x: 0, y: 40, width: 800, height: 48 },
-        { id: 'card', reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_9', depth: 0, x: 20, y: 88, width: 120, height: 60 },
+        { id: 'card', reference: CARD, depth: 0, x: 20, y: 88, width: 120, height: 60 },
       ],
       slots: [],
       viewport: { width: 800, height: 600 },
@@ -1260,10 +1273,10 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the packages opened — and the address says so', () => q(`${canvas} [data-test-id="page-modules-group"]`) !== null
       && (address().get('tool-state') ?? '').split(',').includes('packages'));
     // a tree by package: the kit, opened on its blocks; a block, opened on its dependencies
-    const kit = `${canvas} [data-test-id="page-modules-group"][data-group^="mosetta-ui@"]`;
+    const kit = `${canvas} [data-test-id="page-modules-group"][data-group^="@mosetta/ui-kit-react@"]`;
     expect(q(`${kit} [data-test-id="page-modules-module"]`), 'a package comes folded').toBeNull();
     click(q(`${kit} [data-test-id="page-modules-toggle"]`));
-    const heading = `${kit} [data-test-id="page-modules-module"][data-module^="_ns_mosetta-ui_t_component_n_heading_v_"]`;
+    const heading = `${kit} [data-test-id="page-modules-module"][data-module="${HEADING}"]`;
     await until('the kit opened on its blocks', () => q(heading) !== null);
     click(q(`${heading} [data-test-id="page-modules-toggle"]`));
     await until('the heading opened on its dependencies', () => q(`${heading} [data-test-id="page-modules-dep"]`) !== null);

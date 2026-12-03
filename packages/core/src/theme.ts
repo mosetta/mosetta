@@ -29,7 +29,7 @@
  *
  * `IThemeSettings` is what a theme block keeps — `variables` (`IThemeVariable`), `themes`
  * (`IThemeVariant`), `defaultTheme`, `followSystem`, `storageKey`, `paintPage`; the ui kit's
- * theme block ({@link mosetta-ui/theme}) keeps exactly this. `defaultThemeSettings()` is a fresh
+ * theme block ({@link @mosetta/ui-kit-react/theme}) keeps exactly this. `defaultThemeSettings()` is a fresh
  * one — every role, a light and a dark theme, following the system — and
  * `cleanThemeSettings(raw)` reads whatever a node holds into the shape that may be rendered.
  * Three functions make everything the page needs, all on the server: `themeCss(nodeId, settings)`
@@ -114,7 +114,7 @@
  * (`themeStorageName`); `themeChoiceScript(storageKey)` is the few lines for the head that copy
  * it onto the document root before the body paints — no flash of the wrong theme, and no script
  * at all for the system's choice. One `storageKey` per site, so every page shares the pick; a
- * theme switch inside the theme ({@link mosetta-ui/themeSwitch}) changes it.
+ * theme switch inside the theme ({@link @mosetta/ui-kit-react/themeSwitch}) changes it.
  */
 
 /**

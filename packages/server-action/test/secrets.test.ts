@@ -37,7 +37,7 @@ class PeekAction extends ServerAction<{ name: string }, { value: string | null; 
 }
 
 const module = defineServerSide({ services: [PeekAction] });
-const call = (env: Record<string, unknown> | undefined, name = 'D1_TOKEN') => module.fetch(new Request('https://acme.mosetta.app/api/server-action/_ns_acme_t_server_n_booking_v_1/peek', {
+const call = (env: Record<string, unknown> | undefined, name = 'D1_TOKEN') => module.fetch(new Request('https://acme.mosetta.app/api/server-action/@acme/shop@1.0.0/booking/server/peek', {
   method: 'POST',
   headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.7' },
   body: JSON.stringify({ name }),

@@ -25,7 +25,7 @@ export function GrantWords({ grant, modules }: { grant: readonly string[]; modul
             </li>
           );
         }
-        const [brand, tile] = word.split('/');
+        const { brand, tile } = PaletteServerModel.parseGrantWord(word);
         const tools = modules ? PaletteServerModel.toolsOf(word, modules) : [];
         const changing = tools.filter((t) => t.changes).length;
         return (

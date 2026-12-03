@@ -8,10 +8,15 @@ person's conversations with the assistant in the site's content, and what the si
 (its repository, the site it moved from) and its journal of changes in the site's own database — the
 host needs to grant a database for those two.
 
-A site names it among its development libraries; the editor's pages are served at `/workbench`:
+A site includes it in `package.json` `devDependencies` (auto-discovered in `dev` mode); the editor's pages are served at `/workbench`:
 
 ```json
-{ "brand": "shop", "type": "library", "libraries": ["@mosetta/ui-kit-react"], "devLibraries": ["@mosetta/editor"] }
+{
+  "name": "shop",
+  "mosetta": {},
+  "dependencies": { "@mosetta/ui-kit-react": "^0.0.9" },
+  "devDependencies": { "@mosetta/editor": "^0.0.96" }
+}
 ```
 
 When the host declares the `scopes` capability, the workbench offers a Scopes page and a scope

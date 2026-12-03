@@ -2,14 +2,21 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { PALETTE_ID_RE, REGISTRY_MIGRATIONS } from '../../tenancy/src/tenancy';
 import {
   applyMigrations,
   bootstrapGarageHttp,
   splitSqlStatements,
   uploadPrebuiltSeeds,
 } from '../../../deploy/vps/init/entrypoint.mjs';
+import {
+  compareVersionStrings,
+  parseCanonicalBlueprintRef,
+  parseCanonicalTileId,
+} from '../../../deploy/vps/seed.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..', '..', '..');
@@ -172,6 +179,133 @@ describe('VPS init container & install.sh', () => {
       expect(count).toBe(1);
       expect(uploadedUrls).toEqual(['http://garage:3900/mosetta-code/platform/modules.json']);
     } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('orders SemVer 2.0.0 prereleases and guards non-__palette__ distribution tiles in seed.mjs', () => {
+    expect(compareVersionStrings('1.0.0-rc.1', '1.0.0')).toBeLessThan(0);
+    expect(compareVersionStrings('1.0.0-alpha.10', '1.0.0-alpha.2')).toBeGreaterThan(0);
+    expect(compareVersionStrings('1.0.0-1', '1.0.0-alpha')).toBeLessThan(0);
+    expect(compareVersionStrings('1.0.0+1', '1.0.0+2')).toBe(0);
+    expect(parseCanonicalTileId('@acme/ui@1.0.0/__palette__/distribution')).toEqual({
+      pkg: '@acme/ui',
+      version: '1.0.0',
+      tile: '__palette__',
+      facet: 'distribution',
+    });
+    expect(parseCanonicalTileId('@acme/ui@1.0.0/forms/distribution')).toBeNull();
+    expect(parseCanonicalBlueprintRef('@acme/ui@1.0.0/forms/distribution')).toEqual({
+      pkg: '@acme/ui',
+      version: '1.0.0',
+      tile: 'forms/distribution',
+      facet: 'component',
+    });
+  });
+
+  it('reconciles pre-squash 0045..0048 schema when 0001_init is already recorded and assigns valid @mosetta/cabinet palette id', async () => {
+    const pre0045Sql = REGISTRY_MIGRATIONS[0].sql
+      .replace(', dismissed_at INTEGER', '')
+      .replace('\n, id TEXT);', ');')
+      .replace('\n, palette_id TEXT);', ');')
+      .replace(/CREATE TABLE project_domains \([\s\S]*?\);\n\n/, '')
+      .replace(/CREATE TABLE project_external_tile_hosts \([\s\S]*?\);\n\n/, '')
+      .replace('CREATE INDEX project_domains_by_project ON project_domains(project_id);\n\n', '')
+      .replace('CREATE INDEX project_external_tile_hosts_by_project ON project_external_tile_hosts(project_id);\n\n', '')
+      .replace('CREATE UNIQUE INDEX tile_palettes_id ON tile_palettes(id);\n', '')
+      .replace(
+        /CREATE TRIGGER project_io_palette_ensure AFTER INSERT ON project_io_palette_ensures BEGIN[\s\S]*?END;/,
+        'CREATE TRIGGER project_io_palette_ensure AFTER INSERT ON project_io_palette_ensures BEGIN SELECT 1; END;',
+      );
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-init-catchup-'));
+    const migDir = path.join(tmp, 'migrations');
+    fs.mkdirSync(migDir, { recursive: true });
+    fs.writeFileSync(path.join(migDir, '0001_init.sql'), REGISTRY_MIGRATIONS[0].sql);
+
+    const db = new DatabaseSync(':memory:');
+    db.exec('PRAGMA foreign_keys = ON');
+    db.exec('CREATE TABLE _mosetta_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
+    db.exec(pre0045Sql);
+    db.prepare('INSERT INTO _mosetta_migrations (name, applied_at) VALUES (\'0001_init\', \'2026-11-23T00:00:00Z\')').run();
+
+    const encodeCell = (val: unknown) => {
+      if (val === null || val === undefined) return { type: 'null' };
+      if (typeof val === 'number' || typeof val === 'bigint') return { type: 'integer', value: String(val) };
+      return { type: 'text', value: typeof val === 'string' ? val : JSON.stringify(val) };
+    };
+    const decodeArg = (arg: { type: string; value?: string }) => (
+      arg.type === 'null' ? null : arg.type === 'integer' ? Number(arg.value) : (arg.value ?? null)
+    );
+    const encodeRows = (rows: Record<string, unknown>[], columns: string[]) => rows.map(
+      (row) => columns.map((c) => encodeCell(row[c])),
+    );
+
+    const sqliteHranaFetch: typeof fetch = (_input, init) => {
+      const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+        requests: { type: string; stmt?: { sql: string; args?: { type: string; value?: string }[] } }[];
+      };
+      const results = body.requests.map((req) => {
+        if (req.type !== 'execute' || !req.stmt) return { type: 'ok', response: { type: 'close' } };
+        const trimmed = req.stmt.sql.trim();
+        if (/^(BEGIN|COMMIT|ROLLBACK)$/i.test(trimmed)) {
+          db.exec(trimmed);
+          return { type: 'ok', response: { type: 'execute', result: { cols: [], rows: [], affected_row_count: 0, last_insert_rowid: null } } };
+        }
+        const args = (req.stmt.args ?? []).map(decodeArg);
+        const stmt = db.prepare(trimmed);
+        const columns = stmt.columns().map((c) => c.name);
+        if (columns.length > 0) {
+          const rows = stmt.all(...args as never[]) as Record<string, unknown>[];
+          return {
+            type: 'ok',
+            response: {
+              type: 'execute',
+              result: {
+                cols: columns.map((name) => ({ name })),
+                rows: encodeRows(rows, columns),
+                affected_row_count: 0,
+                last_insert_rowid: null,
+              },
+            },
+          };
+        }
+        const runRes = stmt.run(...args as never[]);
+        return {
+          type: 'ok',
+          response: {
+            type: 'execute',
+            result: {
+              cols: [],
+              rows: [],
+              affected_row_count: Number(runRes.changes),
+              last_insert_rowid: runRes.lastInsertRowid ? String(runRes.lastInsertRowid) : null,
+            },
+          },
+        };
+      });
+      return Promise.resolve(Response.json({ results }));
+    };
+
+    try {
+      await applyMigrations(
+        { SQLD_URL: 'http://sqld:8080', PLATFORM_DOMAIN: 'mosetta.link' },
+        { migrationsDir: migDir, fetchImpl: sqliteHranaFetch },
+      );
+
+      const tableNames = (db.prepare(
+        'SELECT name FROM sqlite_schema WHERE type = \'table\' AND name IN (\'project_external_tile_hosts\', \'project_domains\') ORDER BY name',
+      ).all() as { name: string }[]).map((r) => r.name);
+      expect(tableNames).toEqual(['project_domains', 'project_external_tile_hosts']);
+
+      const cabinetPalette = db.prepare('SELECT id, brand FROM tile_palettes WHERE brand = \'@mosetta/cabinet\'').get() as {
+        id: string;
+        brand: string;
+      };
+      expect(cabinetPalette.id).toMatch(PALETTE_ID_RE);
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    } finally {
+      db.close();
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });

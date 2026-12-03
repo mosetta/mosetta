@@ -1,3 +1,4 @@
+import { formatBlueprintRef, formatTileId, isValidPackageName, parseBlueprintRef, parseTileId } from '@mosetta/core/naming';
 import type { IBlueprintNodeDoc, IPageAction, IPageDoc, IPrefabField } from './model';
 import { PageTreeOps } from './editingTree';
 import {
@@ -12,7 +13,7 @@ import {
   withReference,
   withSettings,
 } from './pageEditBlocks';
-import { PageEditError, PageOutline } from './pageOutline';
+import { PageEditError } from './pageOutline';
 
 export type TEditOp
   = | { readonly op: 'set'; readonly node: string; readonly path: readonly string[]; readonly value: unknown }
@@ -30,7 +31,6 @@ export interface IEditResult {
   readonly done: readonly string[];
 }
 
-const TILE_REFERENCE_RE = /^_ns_[a-z0-9-]+_t_[a-z]+_n_[A-Za-z0-9]+_v_\d+(_\d+)*$/;
 const OPS_MAX = 50;
 
 interface IOpStep {
@@ -80,17 +80,23 @@ function applyMove({ page, raw, at }: IOpContext): IOpStep {
   return { page: moved, action: { type: 'move', nodeId: node.id }, note: `move ${node.id} into ${parent.id}` };
 }
 
+function upgradedReference(reference: string, palette: string, version: string): string | null {
+  const parsed = parseBlueprintRef(reference);
+  if (!parsed || parsed.pkg !== palette || parsed.version === 'live') return null;
+  if (parsed.facet === 'prefab' || parsed.facet === 'distribution' || parsed.version === version) return null;
+  return parseTileId(reference)
+    ? formatTileId({ ...parsed, version })
+    : formatBlueprintRef({ ...parsed, version });
+}
+
 function applyUpgrade({ page, raw, at }: IOpContext): IOpStep {
   const palette = typeof raw.palette === 'string' ? raw.palette.trim() : '';
   const version = typeof raw.version === 'string' ? raw.version.trim() : '';
-  if (!/^[a-z0-9-]+$/.test(palette)) throw new PageEditError(`${at}: palette — the tile palette's name, as the references spell it (mosetta-ui, landing)`);
+  if (!isValidPackageName(palette)) throw new PageEditError(`${at}: palette — the tile palette's package name (@scope/pkg or pkg)`);
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new PageEditError(`${at}: version — the palette's version to take, x.y.z`);
   const moved: string[] = [];
   const lift = (node: IBlueprintNodeDoc): IBlueprintNodeDoc => {
-    const parts = node.id === page.id ? null : PageOutline.referenceParts(node.reference);
-    const next = parts && parts.namespace === palette && parts.version !== version
-      ? `_ns_${parts.namespace}_t_${parts.type}_n_${parts.name}_v_${version.replace(/\./g, '_')}`
-      : null;
+    const next = node.id === page.id ? null : upgradedReference(node.reference, palette, version);
     if (next) moved.push(node.id);
     const children = node.children?.length ? node.children.map(lift) : node.children;
     return next || children !== node.children ? { ...node, ...(next ? { reference: next } : {}), ...(children ? { children } : {}) } : node;
@@ -103,10 +109,11 @@ function applyUpgrade({ page, raw, at }: IOpContext): IOpStep {
 function applyReference({ page, raw, at }: IOpContext): IOpStep {
   const node = nodeOf(page, raw.node, at);
   if (node.id === page.id) throw new PageEditError(`${at}: the root's tile is the page's own — change it in the workbench`);
-  if (typeof raw.reference !== 'string' || !TILE_REFERENCE_RE.test(raw.reference)) {
+  const parsed = typeof raw.reference === 'string' ? parseBlueprintRef(raw.reference) : null;
+  if (!parsed || parsed.facet === 'distribution' || (parsed.version === 'live' && parsed.facet !== 'prefab')) {
     throw new PageEditError(`${at}: reference — a tile's full id with its version, as list_blocks names it`);
   }
-  return { page: withReference(page, node.id, raw.reference), action: { type: 'settings', nodeId: node.id }, note: `reference ${node.id} → ${raw.reference}` };
+  return { page: withReference(page, node.id, raw.reference as string), action: { type: 'settings', nodeId: node.id }, note: `reference ${node.id} → ${raw.reference as string}` };
 }
 
 function applyMeta({ page, raw, at }: IOpContext): IOpStep {

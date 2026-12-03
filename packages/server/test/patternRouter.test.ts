@@ -91,7 +91,9 @@ describe('cacheable render ids', () => {
     const { CACHEABLE_ID_RE } = await import('../src/FactoryGate');
     expect(CACHEABLE_ID_RE.test('shell:blog:3')).toBe(true);
     expect(CACHEABLE_ID_RE.test('shell:blog:3+blogLayout@2')).toBe(true);
+    expect(CACHEABLE_ID_RE.test('shell:blog:3+@acme/ui.hdr@2')).toBe(true);
     expect(CACHEABLE_ID_RE.test('shell:blog:3+blogLayout@2~l1x2y3z'), 'with what its article lists were given').toBe(true);
+    expect(CACHEABLE_ID_RE.test('site:@mosetta/docs@1.0.0/main/ssr:abc123')).toBe(true);
     expect(CACHEABLE_ID_RE.test('shell:preview:x:abc')).toBe(false);
   });
 });

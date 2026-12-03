@@ -8,17 +8,24 @@
 import { MessageChannel } from 'node:worker_threads';
 import { JSDOM } from 'jsdom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { previewSlots } from '@mosetta/react';
+import { previewSlots, tileScopeClass } from '@mosetta/react';
 import { PreviewAgent, PreviewDomInspector } from '../../editor/tiles/previewBridge/previewAgent';
 import { PREVIEW_HELLO, PREVIEW_PORT, PREVIEW_PROTOCOL_VERSION } from '../../editor/tiles/previewBridge/previewBridgeCommon';
 
+const CARD_REF = 'shop@0.0.1/card/component';
+const EMPTY_REF = 'shop@0.0.1/empty/component';
+const STACK_REF = 'shop@0.0.1/stack/component';
+const BTN_REF = 'shop@0.0.1/button/component';
+const OUTLET_REF = '@mosetta/ui-kit-react@0.0.9/outlet/component';
+const TEXT_REF = 'shop@0.0.1/text/component';
+
 const PAGE = `<!doctype html><html><body>
-  <div data-mosetta-node="node-1" class="_ns_shop_t_component_n_card_v_0_0_1" data-rect="10,20,300,120">
+  <div data-mosetta-node="node-1" data-mosetta-ref="${CARD_REF}" class="${tileScopeClass(CARD_REF)}" data-rect="10,20,300,120">
     <section id="inside" data-rect="10,20,300,80"><a id="link" href="/elsewhere">go</a>
       <span data-mosetta-slot="node-1:default" data-rect="12,95,0,0"></span>
     </section>
   </div>
-  <div data-mosetta-node="node-2" class="_ns_shop_t_component_n_empty_v_0_0_1">
+  <div data-mosetta-node="node-2" data-mosetta-ref="${EMPTY_REF}" class="${tileScopeClass(EMPTY_REF)}">
     <span id="invisible"></span>
   </div>
 </body></html>`;
@@ -117,7 +124,7 @@ describe('preview bridge protocol (agent side, jsdom)', () => {
     expect(geometry, 'geometry arrives as soon as the channel opens').toBeTruthy();
     expect(geometry.boxes).toEqual([{
       id: 'node-1',
-      reference: '_ns_shop_t_component_n_card_v_0_0_1',
+      reference: CARD_REF,
       depth: 0,
       x: 10, y: 20, width: 300, height: 120,
     }]);
@@ -206,12 +213,12 @@ describe('preview bridge protocol (agent side, jsdom)', () => {
     await connect();
     // an expanded prefab: its blocks under `<prefabNode>/<block>`, the page's own block in its outlet
     dom.window.document.body.insertAdjacentHTML('beforeend', `
-      <div data-mosetta-node="frame/header" class="_ns_shop_t_component_n_stack_v_0_0_1" data-rect="0,200,400,40">
-        <a id="brand" href="/" data-mosetta-node="frame/brand" class="_ns_shop_t_component_n_button_v_0_0_1" data-rect="0,200,100,40">Brand</a>
+      <div data-mosetta-node="frame/header" data-mosetta-ref="${STACK_REF}" class="${tileScopeClass(STACK_REF)}" data-rect="0,200,400,40">
+        <a id="brand" href="/" data-mosetta-node="frame/brand" data-mosetta-ref="${BTN_REF}" class="${tileScopeClass(BTN_REF)}" data-rect="0,200,100,40">Brand</a>
       </div>
-      <div data-mosetta-node="frame/outlet" class="_ns_mosetta-ui_t_component_n_outlet_v_0_0_2" data-rect="0,240,400,100">
+      <div data-mosetta-node="frame/outlet" data-mosetta-ref="${OUTLET_REF}" class="${tileScopeClass(OUTLET_REF)}" data-rect="0,240,400,100">
         <span id="gap" data-rect="0,320,400,20"></span>
-        <p id="own" data-mosetta-node="post-title" class="_ns_shop_t_component_n_text_v_0_0_1" data-rect="0,240,400,20">Title</p>
+        <p id="own" data-mosetta-node="post-title" data-mosetta-ref="${TEXT_REF}" class="${tileScopeClass(TEXT_REF)}" data-rect="0,240,400,20">Title</p>
       </div>`);
     await settle();
     const geometry = lastOf('geometry');

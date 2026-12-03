@@ -91,12 +91,22 @@ interface IParsedShareInput {
   readonly hours: number;
 }
 
+const knownPalettesOf = (providers?: readonly { readonly source?: string }[]): ReadonlySet<string> | undefined => {
+  if (!providers?.length) return undefined;
+  const set = new Set<string>();
+  for (const p of providers) if (p.source) set.add(p.source);
+  return set.size ? set : undefined;
+};
+
 function validateShareTarget(
   previewToken: unknown,
   previewOverride: unknown,
+  knownPalettes?: ReadonlySet<string>,
 ): { readonly previewToken: string | null; readonly look: boolean; readonly overrideKey: string } | Response {
   const look = previewOverride !== undefined;
-  const override = look && previewOverride !== '' ? parsePreviewOverride(typeof previewOverride === 'string' ? previewOverride : null) : null;
+  const override = look && previewOverride !== ''
+    ? parsePreviewOverride(typeof previewOverride === 'string' ? previewOverride : null, knownPalettes)
+    : null;
   if (look && previewOverride !== '' && !override) {
     return jsonReply(400, { error: { code: 'BAD_REQUEST', message: 'previewOverride: palette.block:draft, comma-separated, or palette:draft — or "" for none yet' } });
   }
@@ -110,9 +120,12 @@ function validateShareTarget(
   };
 }
 
-function validateShareInput(input: { previewToken?: unknown; previewOverride?: unknown; path?: unknown; hours?: unknown }): IParsedShareInput | Response {
+function validateShareInput(
+  input: { previewToken?: unknown; previewOverride?: unknown; path?: unknown; hours?: unknown },
+  knownPalettes?: ReadonlySet<string>,
+): IParsedShareInput | Response {
   const { previewToken, previewOverride, path = '/', hours = SHARE_HOURS } = input;
-  const target = validateShareTarget(previewToken, previewOverride);
+  const target = validateShareTarget(previewToken, previewOverride, knownPalettes);
   if (target instanceof Response) return target;
   if (typeof path !== 'string' || !/^\/[^?#\s]*$/.test(path)) {
     return jsonReply(400, { error: { code: 'BAD_REQUEST', message: 'path: the page\'s address, from /' } });
@@ -149,7 +162,7 @@ export async function sharePreview(
     // fallback: invalid JSON body maps to 400 BAD_REQUEST
     return jsonReply(400, { error: { code: 'BAD_REQUEST', message: 'a JSON body with previewToken' } });
   }
-  const parsed = validateShareInput(raw);
+  const parsed = validateShareInput(raw, knownPalettesOf(config.providers));
   if (parsed instanceof Response) return parsed;
   if (parsed.look && !mayHere(config, options.session.sub, 'code.edit')) return jsonError(403, 'NOT_ALLOWED');
 

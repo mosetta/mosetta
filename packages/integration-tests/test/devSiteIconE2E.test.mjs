@@ -14,8 +14,8 @@ it('runs typed icon through the real local dev runtime, SITE and persistent doma
     let runtime;
     const checks = [];
     const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="red"/></svg>';
-    const ICON = '_ns_local_t_server_n_icon_v_1_0_0';
-    const REF = '_ns_local_t_component_n_Page_v_1_0_0';
+    const ICON = 'local@1.0.0/icon/server';
+    const REF = 'local@1.0.0/Page/component';
     try {
         for (const rel of ['pages', 'prefabs', 'media', '.mosetta', 'static/current/public', 'static/current/private'])
             fs.mkdirSync(path.join(tmp, rel), { recursive: true });
@@ -29,9 +29,9 @@ it('runs typed icon through the real local dev runtime, SITE and persistent doma
         const module = await esbuild.build({ ...options, entryPoints: [actual + 'packages/integration-tests/test/fixtures/siteIconDev/icon.server.ts'], platform: 'neutral', mainFields: ['module', 'main'] });
         const code = module.outputFiles[0].text;
         const integrity = 'sha256-' + Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code))).toString('base64');
-        const directory = path.join(tmp, 'static/current/private/modules', ICON);
-        fs.mkdirSync(directory, { recursive: true });
-        fs.writeFileSync(path.join(directory, ICON + '.js'), code);
+        const outFile = path.join(tmp, 'static/current/private/local@1.0.0/icon/icon.server.mjs');
+        fs.mkdirSync(path.dirname(outFile), { recursive: true });
+        fs.writeFileSync(outFile, code);
         fs.writeFileSync(path.join(tmp, 'static/current/private/modules.json'), JSON.stringify([{ id: ICON, dependencies: [], integrity }]));
         fs.writeFileSync(path.join(tmp, 'static/current/public/modules.json'), JSON.stringify([{ id: REF, reference: { namespace: 'local', type: 'component', name: 'Page', version: '1.0.0' } }]));
         const contentProfile = { root: 'a'.repeat(64), bootstrap: 'b'.repeat(96), expiresAtMs: Date.now() + 60000, stateDir: path.join(tmp, '.mosetta/content-profile/state') };

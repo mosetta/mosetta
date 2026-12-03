@@ -49,12 +49,12 @@ function store(initial: Record<string, string> = {}) {
 }
 
 const catalog = (version: string) => [
-  { id: `_ns_acme_t_distribution_n_acme_v_${version.replace(/\./g, '_')}`, reference: { type: 'distribution', namespace: 'acme', version } },
-  { id: `_ns_acme_t_component_n_card_v_${version.replace(/\./g, '_')}`, reference: { type: 'component', namespace: 'acme', name: 'card', version } },
+  { id: `acme@${version}/__palette__/distribution`, reference: { type: 'distribution', namespace: 'acme', version } },
+  { id: `acme@${version}/card/component`, reference: { type: 'component', namespace: 'acme', name: 'card', version } },
 ];
 
 const buildAt = (version: string) => {
-  const files = { public: { 'modules.json': JSON.stringify(catalog(version)), 'modules/card/card.js': 'card' }, private: { 'modules.json': '[]' } };
+  const files = { public: { 'modules.json': JSON.stringify(catalog(version)), [`acme@${version}/card/card.component.js`]: 'card' }, private: { 'modules.json': '[]' } };
   return {
     catalogs: { public: catalog(version), private: [] },
     files: { public: Object.keys(files.public), private: Object.keys(files.private) },
@@ -110,7 +110,7 @@ describe('a palette\'s draft channels', () => {
       },
       evicted: [],
     });
-    expect(pub.writes).toEqual(['drafts/pr-42-v1/modules/card/card.js', 'drafts/pr-42-v1/modules.json', 'drafts/pool.json']);
+    expect(pub.writes).toEqual(['drafts/pr-42-v1/acme@0.0.2/card/card.component.js', 'drafts/pr-42-v1/modules.json', 'drafts/pool.json']);
     expect(JSON.parse(pub.objects.get('drafts/pool.json')!.body as string)).toEqual({
       drafts: [{
         id: 'pr-42-v1',

@@ -9,7 +9,7 @@
 
 export const ALL_SCOPES = '*';
 export const COMMON_SCOPE = 'common';
-export const OPERATION_RE = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$/;
+export const OPERATION_RE = /^(?!.*\.\.)(?:@[a-z0-9][a-z0-9-]{0,63}\/)?[a-z0-9][a-z0-9._-]*(?<!\.)(?:\.[a-z][a-z0-9-]*)+$/;
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
 
 /** one operation in a logical resource scope; * explicitly covers every scope */

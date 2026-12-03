@@ -8,6 +8,7 @@ import { INodePointer, IProvidedChild, nodeStatesOf, ProvideNode } from '../hook
 import { useHydrated } from '../hooks/clientState';
 import { usePageOf } from '../hooks/usePage';
 import { IComponentSide } from '../utils/definers';
+import { tileScopeClass } from '../utils/tileReference';
 import { ComponentErrorHandler } from './ComponentErrorHandler';
 import { memo, Suspense, useEffect, useMemo, useState } from 'react';
 import type { FC } from 'react';
@@ -32,6 +33,12 @@ import type { ISsrFlags } from '@mosetta/runtime/client';
  * measures the CONTENTS (a Range over the element), not the element.
  */
 export const NODE_ID_ATTRIBUTE = 'data-mosetta-node';
+
+/**
+ * The tree node's tile reference in the DOM, carried beside `data-mosetta-node` so the editor's
+ * preview agent identifies outlet and block references directly instead of parsing CSS classes.
+ */
+export const NODE_REF_ATTRIBUTE = 'data-mosetta-ref';
 
 /** what a module shows where it has nothing to show (an editor side with no form for this placement) */
 function Nothing(): null {
@@ -97,9 +104,9 @@ function ModuleTreeNodeBody({ moduleTreeNode, ssrRendered }: IWithBlueprintNode 
   return (
     <ProvideNode value={pointer}>
       <ProvideDiScope scope={scope}>
-        {/* layout-neutral scope host: module CSS is prefixed with `.<reference>` */}
-        <div className={moduleTreeNode.reference}
-             {...{ [NODE_ID_ATTRIBUTE]: moduleTreeNode.id }}
+        {/* layout-neutral scope host: module CSS is prefixed with `.<tileScopeClass(reference)>` */}
+        <div className={tileScopeClass(moduleTreeNode.reference)}
+             {...{ [NODE_ID_ATTRIBUTE]: moduleTreeNode.id, [NODE_REF_ATTRIBUTE]: moduleTreeNode.reference }}
              style={{ display: 'contents' }}>
           <Component />
         </div>

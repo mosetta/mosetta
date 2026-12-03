@@ -1,3 +1,5 @@
+import { formatBlueprintRef, formatTileId, isValidPackageName, parseBlueprintRef, parseTileId } from '@mosetta/core/naming';
+
 // OPENING A PREVIEW — a page's draft or revision (`?previewToken=`) — from the workbench. A preview
 // opens by a key in its link (a VIEW KEY the site signs), never by who is asking: the workbench's
 // own previews (the canvas, a version opened in a tab) go through the host's open address, which
@@ -49,10 +51,9 @@ export function previewOpenTarget(url: URL): URL | null {
 /** the address parameter that turns an override on (`off` turns it off) */
 export const PREVIEW_OVERRIDE_PARAM = 'previewOverride';
 
-const NAMESPACE = '[a-z0-9][a-z0-9-]{0,62}';
 /** a draft's immutable revision id (e.g. `pr-42-v2`, `agent-john-v1`, `local-main-v3`) */
 export const DRAFT_ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
-const RULE_RE = new RegExp(`^(${NAMESPACE})(?:\\.([a-z][A-Za-z0-9]{0,63}))?:([a-z0-9][a-z0-9-]{0,62})$`);
+const OVERRIDE_TILE_RE = /^[a-z0-9][A-Za-z0-9_-]*(?:\/[a-z0-9][A-Za-z0-9_-]*)*$/;
 const RULES_MAX = 32;
 
 /** one rule: a block (or every block, `tile` null) of a palette, from one of its drafts */
@@ -70,16 +71,45 @@ export interface IPreviewOverride {
 
 const ruleText = (rule: IOverrideRule): string => `${rule.namespace}${rule.tile ? `.${rule.tile}` : ''}:${rule.draft}`;
 
+function parseRulePart(part: string, knownSet?: ReadonlySet<string>): IOverrideRule | null {
+  const colon = part.indexOf(':');
+  if (colon <= 0) return null;
+  const left = part.slice(0, colon);
+  const draft = part.slice(colon + 1);
+  if (!DRAFT_ID_RE.test(draft)) return null;
+  if (knownSet?.has(left) && isValidPackageName(left)) {
+    return { namespace: left, tile: null, draft };
+  }
+  let searchFrom = 0;
+  if (left.startsWith('@')) {
+    const slash = left.indexOf('/');
+    if (slash <= 1) return null;
+    searchFrom = slash + 1;
+  }
+  const dot = left.lastIndexOf('.');
+  const hasTile = dot >= searchFrom;
+  const namespace = hasTile ? left.slice(0, dot) : left;
+  const tile = hasTile ? left.slice(dot + 1) : null;
+  if (!isValidPackageName(namespace)) return null;
+  if (tile !== null && (tile.length > 128 || tile.includes('..') || !OVERRIDE_TILE_RE.test(tile))) return null;
+  return { namespace, tile, draft };
+}
+
 /** the rules of an override, or null — not one (an unknown spelling is refused whole) */
-export function parsePreviewOverride(text: string | null | undefined): IPreviewOverride | null {
+export function parsePreviewOverride(
+  text: string | null | undefined,
+  knownPalettes?: ReadonlySet<string> | readonly string[],
+): IPreviewOverride | null {
   if (!text) return null;
+  const knownSet = knownPalettes
+    ? (knownPalettes instanceof Set ? knownPalettes : new Set(knownPalettes as readonly string[]))
+    : undefined;
   const parts = text.split(',').map((part) => part.trim()).filter(Boolean);
   if (!parts.length || parts.length > RULES_MAX) return null;
   const rules = new Map<string, IOverrideRule>();
   for (const part of parts) {
-    const match = RULE_RE.exec(part);
-    if (!match) return null;
-    const rule = { namespace: match[1], tile: match[2] ?? null, draft: match[3] };
+    const rule = parseRulePart(part, knownSet);
+    if (!rule) return null;
     rules.set(`${rule.namespace}.${rule.tile ?? '*'}`, rule);
   }
   const sorted = [...rules.values()].sort((a, b) => ruleText(a).localeCompare(ruleText(b)));
@@ -87,18 +117,24 @@ export function parsePreviewOverride(text: string | null | undefined): IPreviewO
 }
 
 /** the rules in their one spelling — what a link and a cookie carry */
-export const previewOverrideKey = (rules: readonly IOverrideRule[]): string => parsePreviewOverride(rules.map(ruleText).join(','))?.key ?? '';
+export const previewOverrideKey = (rules: readonly IOverrideRule[]): string => parsePreviewOverride(
+  rules.map(ruleText).join(','),
+  new Set(rules.map((r) => r.namespace)),
+)?.key ?? '';
 
 /** the blocks a look leads elsewhere: `<namespace>/<name>` → the version (as an id spells it) its draft built */
 export type TOverrides = Readonly<Record<string, string>>;
 
-const TILE_ID_RE = /^_ns_([a-z0-9][a-z0-9-]*)_t_([a-z][A-Za-z0-9]*)_n_([A-Za-z0-9]+)_v_([A-Za-z0-9_]+)$/;
-
 /** a module reference as the look leads it: a block overridden — at its draft's version */
 export function overriddenReference(reference: string, overrides: TOverrides): string {
-  const match = TILE_ID_RE.exec(reference);
-  const version = match ? overrides[`${match[1]}/${match[3]}`] : undefined;
-  return version && version !== match![4] ? reference.slice(0, reference.length - match![4].length) + version : reference;
+  const parsed = parseBlueprintRef(reference);
+  if (!parsed || parsed.version === 'live' || parsed.facet === 'distribution' || parsed.facet === 'prefab') {
+    return reference;
+  }
+  const version = overrides[`${parsed.pkg}/${parsed.tile}`];
+  if (!version || version === parsed.version) return reference;
+  const next = { ...parsed, version };
+  return parseTileId(reference) ? formatTileId(next) : formatBlueprintRef(next);
 }
 
 /** the document with its overridden blocks led to their drafts */

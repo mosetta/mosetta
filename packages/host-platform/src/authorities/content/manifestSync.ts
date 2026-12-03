@@ -6,6 +6,18 @@ import type { SqlContentManifest } from '@mosetta/tenancy';
 
 export { rebuildProjectManifests } from './manifestRebuild';
 export type { IRebuildManifestsResult, IRebuiltProjectSummary } from './manifestRebuild';
+export { migrateOperatorContent, migrateOperatorGrants, migrateOperatorPalettes, migrateOperatorScopes } from './operatorMigration';
+export type {
+  IMigrateContentResult,
+  IMigrateGrantsResult,
+  IMigratePalettesResult,
+  IMigrateScopesResult,
+  IMigratedAttachmentRecord,
+  IMigratedContentProject,
+  IMigratedGrantRecord,
+  IMigratedPaletteRecord,
+  IMigratedScopeRecord,
+} from './operatorMigration';
 
 const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 const JSON_CONTENT_TYPE = 'application/json; charset=utf-8';

@@ -77,7 +77,9 @@ export interface IProjectRegistry extends IProjectScopesRegistry, IProjectRolesR
    * if the caller passed a different `paletteId`). Refuses reserved brands, brands owned by another
    * project (or matching another project's namespace), and a `paletteId` already used by another brand.
    */
-  ensurePalette(projectId: string, brand: string, paletteId?: string): Promise<TEnsurePaletteResult>;
+  ensurePalette(
+    ...args: [projectId: string, brand: string, paletteId?: string, options?: { readonly allowPlatformReserved?: boolean }]
+  ): Promise<TEnsurePaletteResult>;
   /**
    * ATOMIC: the project's OWN tile palette — its brand is the project's namespace — exists and is
    * attached to the project's site, made on the first call. null — no such project.

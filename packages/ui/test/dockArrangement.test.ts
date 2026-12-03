@@ -26,8 +26,8 @@ const WORKBENCH: IArrangement = {
       kind: 'group',
       sizePercent: 56,
       tabs: [
-        { id: 'component:1', reference: '_ns_x_t_component_n_canvas_v_0_0_1' },
-        { id: 'component:2', reference: '_ns_x_t_component_n_canvas_v_0_0_1', active: true },
+        { id: 'component:1', reference: '@acme/editor@0.0.1/canvas' },
+        { id: 'component:2', reference: '@acme/editor@0.0.1/canvas', active: true },
       ],
     },
     { kind: 'group', sizePercent: 24, tabs: [{ id: 'settings' }] },
@@ -37,7 +37,7 @@ const WORKBENCH: IArrangement = {
 describe('dock arrangement wire format', () => {
   it('serializes the workbench shape compactly — and the string is the documented grammar', () => {
     expect(DockArrangementCodec.serialize(WORKBENCH))
-      .toBe('20:(60:tree,palette),56:1*0~2*0!,settings;_ns_x_t_component_n_canvas_v_0_0_1');
+      .toBe('20:(60:tree,palette),56:1*0~2*0!,settings;@acme/editor@0.0.1/canvas');
   });
 
   it('round-trips: parse(serialize(x)) keeps structure, ids, references and the active mark', () => {
@@ -51,7 +51,7 @@ describe('dock arrangement wire format', () => {
     expect(center.kind).toBe('group');
     if (center.kind !== 'group') return;
     expect(center.tabs.map((tab) => tab.id)).toEqual(['component:1', 'component:2']);
-    expect(center.tabs[0].reference).toBe('_ns_x_t_component_n_canvas_v_0_0_1');
+    expect(center.tabs[0].reference).toBe('@acme/editor@0.0.1/canvas');
     expect(center.tabs[1].active).toBe(true);
     expect(right.kind).toBe('group');
     expect(DockArrangementCodec.serialize(back)).toBe(wire);
@@ -128,7 +128,7 @@ describe('dock arrangement wire format', () => {
     });
 
     it('a component tab pointing past the dictionary dissolves', () => {
-      const back = DockArrangementCodec.parse('tree,1*5;_ns_x_t_component_n_canvas_v_0_0_1')!;
+      const back = DockArrangementCodec.parse('tree,1*5;@acme/editor@0.0.1/canvas')!;
       expect(back.items).toHaveLength(1);
     });
 
@@ -144,6 +144,42 @@ describe('dock arrangement wire format', () => {
       expect(DockArrangementCodec.parse('(((')).toBe(null);
       expect(DockArrangementCodec.parse('99bogus,!!')).toBe(null);
       expect(DockArrangementCodec.parse('tree;NOT A REFERENCE')).toBe(null);
+    });
+
+    it('accepts scoped nested tile/facet and unscoped canonical references', () => {
+      const arrangement: IArrangement = {
+        horizontal: true,
+        items: [{
+          kind: 'group',
+          tabs: [
+            { id: 'component:1', reference: '@mosetta/editor@0.0.96/forms/button/component' },
+            { id: 'component:2', reference: 'editor@0.0.1/canvas', active: true },
+          ],
+        }],
+      };
+      const wire = DockArrangementCodec.serialize(arrangement)!;
+      expect(wire).toBe('1*0~2*1!;@mosetta/editor@0.0.96/forms/button/component;editor@0.0.1/canvas');
+      expect(DockArrangementCodec.parse(wire)).toEqual(arrangement);
+    });
+
+    it('rejects unsafe, traversal, delimiter, and control characters in references', () => {
+      const invalidRefs = [
+        '@mosetta/editor@0.0.1/../secret',
+        '@mosetta/editor@0.0.1/canvas;injected',
+        '@mosetta/editor@0.0.1/canvas\n',
+        '@mosetta/editor@0.0.1//canvas',
+      ];
+      for (const reference of invalidRefs) {
+        const wire = DockArrangementCodec.serialize({
+          horizontal: true,
+          items: [{
+            kind: 'group',
+            tabs: [{ id: 'tree' }, { id: 'component:1', reference }],
+          }],
+        });
+        expect(wire).toBe('tree');
+        expect(DockArrangementCodec.parse(`1*0;${reference}`)).toBe(null);
+      }
     });
   });
 });

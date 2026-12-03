@@ -9,11 +9,11 @@
 /**
  * @howto Embed a live preview from any `@doc` comment or guide
  *
- * Add a `@preview <palette>/<tile> { ... }` line or a fenced `preview` block inside any `@doc`
- * comment next to your code. The docs generator wraps the target tile inside `docs/liveExample`
+ * Add a `@preview <pkg>/<tile> { ... }` line or a fenced `preview` block inside any `@doc`
+ * comment next to your code. The docs generator wraps the target tile inside `@mosetta/docs/liveExample`
  * and validates the tile address and JSON props during `pnpm run docs:check`.
  *
- * @preview docs/demoCard | Live Tile Preview | {"eyebrow":"LIVE TILE","headline":"Embedded straight from @doc","body":"Click Live Props above to edit this real Mosetta tile in place.","ctaLabel":"Try it","accent":"indigo","badge":"docs/demoCard","compact":false}
+ * @preview @mosetta/docs/demoCard | Live Tile Preview | {"eyebrow":"LIVE TILE","headline":"Embedded straight from @doc","body":"Click Live Props above to edit this real Mosetta tile in place.","ctaLabel":"Try it","accent":"indigo","badge":"@mosetta/docs/demoCard","compact":false}
  */
 
 import { useMemo, useState } from 'react';
@@ -198,7 +198,7 @@ export default defineComponentSide<ILiveExampleSettings>({
 
     const activeProps = editedProps ?? initialParsed.props;
     const targetRef = (settings.targetReference ?? '').trim();
-    const tileAddress = settings.tileAddress || 'docs/demoCard';
+    const tileAddress = settings.tileAddress || '@mosetta/docs/demoCard';
     const title = settings.title?.trim() || tileAddress;
     const fields = useMemo(() => LiveExamplePropsCodec.describeFields(activeProps), [activeProps]);
     const codeSnippet = useMemo(

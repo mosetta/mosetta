@@ -5,8 +5,8 @@ import type { ICaller } from '@mosetta/server-action/core';
 import { countToken, workToken } from './helperCommon';
 import type { IWorked } from './helperCommon';
 
-const ORDERS = '_ns_shop_t_server_n_orders_v_0_0_1';
-const TILL = '_ns_shop_t_server_n_till_v_0_0_1';
+const ORDERS = '@fixture/svcshop@0.0.1/orders/server';
+const TILL = '@fixture/svcshop@0.0.1/till/server';
 const post = { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } };
 
 // The service's work: called at the site that took it, it runs here — and works on that site, as

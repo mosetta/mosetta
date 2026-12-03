@@ -1,4 +1,5 @@
 import { Errors } from '@mosetta/core';
+import { parseTileId } from '@mosetta/runtime/naming';
 import type { ILineInstruction, IArtifactRef, IRouterStores } from '@mosetta/router/core';
 import { versionedUrl } from '@mosetta/runtime/resolver';
 import type { ICallerFetch } from '@mosetta/server-action/core';
@@ -6,7 +7,7 @@ import { actionGrantIndexOf, effectiveMode, PRIMARY_TILE_HOST, StoreConnectors, 
 import type { ICapabilityGrant, IStoreConnector, TCapabilityGrant } from '@mosetta/stores';
 import { jsonErrorResponse, readCapped, sriOf, textResponse, toBase64, withSlash } from '../internal/httpHelpers';
 import type { IMaterializedStoreAsset } from '../storeBoundary';
-import { isLiveSite, modeOfIsolate, SERVER_MODULE_ID_RE } from './boundaryHeaders';
+import { isLiveSite, modeOfIsolate } from './boundaryHeaders';
 
 export { DISABLED_DISTRIBUTIONS_HEADER } from '../siteComposition';
 export {
@@ -22,25 +23,24 @@ export {
   COMPOSE_WAIT_MS,
   EMPTY_FTD,
   engineOf,
-  ENTITY_ID_RE,
   handOverRecord,
   iconTagOf,
   inwardHeaders,
   isEngineId,
+  isEntityId,
   isLiveSite,
   isSiteIsolate,
   MATCHED_PAGE_HEADER,
   MATCHED_ROUTE_HEADER,
   modeOfIsolate,
-  MODULE_PATH_RE,
   outward,
+  privateDescriptorPathOf,
   PROVIDER_HEADER,
   RECOMPOSE_MAX_BYTES,
   RECOMPOSE_REFS_MAX,
   RECOMPOSE_REFS_MAX_BYTES,
   RENDER_CONTROL_HEADER,
   SAFE_NAME_RE,
-  SERVER_MODULE_ID_RE,
   shortTag,
   siteOf,
 } from './boundaryHeaders';
@@ -174,8 +174,10 @@ export interface IGrants {
 /** The secrets capability of a server action's isolate — none for any other isolate. */
 export function secretsEnv(iso: ILineInstruction, secrets: TSecretsGrant | null): Record<string, unknown> {
   if (!secrets || !iso.cacheId.startsWith('sa:')) return {};
-  const module = SERVER_MODULE_ID_RE.exec(iso.cacheId.slice('sa:'.length));
-  return module ? { SECRETS: secrets({ namespace: module[1], name: module[2] }) } : {};
+  const parsed = parseTileId(iso.cacheId.slice('sa:'.length));
+  return parsed && parsed.facet === 'server' && parsed.version !== 'live'
+    ? { SECRETS: secrets({ namespace: parsed.pkg, name: parsed.tile }) }
+    : {};
 }
 
 /** The database capability of a server action's isolate — none for any other isolate. */

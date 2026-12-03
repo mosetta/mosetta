@@ -1,3 +1,4 @@
+import { isValidPackageName } from '@mosetta/core/naming';
 import { writeTar } from '@mosetta/tar';
 import { PALETTE_ID_RE } from '@mosetta/tenancy';
 import {
@@ -54,12 +55,23 @@ export {
 };
 export type { IApiHost, IPublishTarget, TEnsurePaletteOutcome };
 
-const TARGET = '(palettes/[a-z0-9][a-z0-9-]{0,62}|[a-z][a-z0-9-]{0,31})';
-const CODE_PATH_RE = new RegExp(`^/v1/code/${TARGET}/([A-Za-z][A-Za-z0-9]{0,63})$`);
-const BUILD_PATH_RE = new RegExp(`^/v1/builds/${TARGET}$`);
+const CODE_PATH_RE = /^\/v1\/code\/([a-z][a-z0-9-]{0,31})\/([A-Za-z][A-Za-z0-9]{0,63})$/;
+const BUILD_PATH_RE = /^\/v1\/builds\/([a-z][a-z0-9-]{0,31})$/;
 const MODULE_PATH_RE = /^\/v1\/([a-z][a-z0-9-]{0,31})\/([A-Za-z][A-Za-z0-9]{0,63})$/;
-const SOURCES_PATH_RE = /^\/v1\/palettes\/([a-z0-9][a-z0-9-]{0,62})\/(sources|check|release|draft|lock|released)$/;
+const PALETTE_SOURCES_RE = /^\/v1\/palettes\/(.+)\/(sources|check|release|draft|lock|released)$/;
+const PALETTE_CODE_RE = /^\/v1\/code\/palettes\/(.+)\/([A-Za-z][A-Za-z0-9]{0,63})$/;
+const PALETTE_BUILDS_RE = /^\/v1\/builds\/palettes\/(.+)$/;
 const sharedForgeCache = createDefaultForgeCache();
+
+function decodePaletteBrand(raw: string): string | null {
+  try {
+    const decoded = decodeURIComponent(raw);
+    return isValidPackageName(decoded) ? decoded : null;
+  } catch {
+    // fallback: malformed percent-encoding fails brand validation
+    return null;
+  }
+}
 
 interface ICodeRouteOptions {
   readonly request: Request;
@@ -85,7 +97,7 @@ async function checkPaletteIdConflict(host: IApiHost, target: IPublishTarget, re
   if (!target.palette || !requestedPaletteId || !host.registry) return null;
   const byId = await host.registry.paletteById(requestedPaletteId);
   if (!byId || byId.brand === target.palette) return null;
-  return failResponse(409, 'PALETTE_ID_CONFLICT', `palette id "${requestedPaletteId}" already belongs to palette "${byId.brand}" — generate a new id in mosetta.json`);
+  return failResponse(409, 'PALETTE_ID_CONFLICT', `palette id "${requestedPaletteId}" already belongs to palette "${byId.brand}" — generate a new palette id`);
 }
 
 async function resolveCodePaletteMeta(
@@ -198,15 +210,27 @@ async function serveForgeProxy(request: Request, host: IApiHost, pathname: strin
 }
 
 function matchApiRoute(pathname: string): TMatchedApiRoute | null {
-  const sources = SOURCES_PATH_RE.exec(pathname);
-  if (sources) return { kind: 'sources', brand: sources[1], what: sources[2] };
+  const src = PALETTE_SOURCES_RE.exec(pathname);
+  if (src) {
+    const brand = decodePaletteBrand(src[1]);
+    return brand ? { kind: 'sources', brand, what: src[2] } : null;
+  }
+  const pCode = PALETTE_CODE_RE.exec(pathname);
+  if (pCode) {
+    const brand = decodePaletteBrand(pCode[1]);
+    return brand ? { kind: 'code', targetName: `palettes/${brand}`, action: pCode[2] } : null;
+  }
+  const pBuild = PALETTE_BUILDS_RE.exec(pathname);
+  if (pBuild) {
+    const brand = decodePaletteBrand(pBuild[1]);
+    return brand ? { kind: 'builds', targetName: `palettes/${brand}` } : null;
+  }
   const code = CODE_PATH_RE.exec(pathname);
   if (code) return { kind: 'code', targetName: code[1], action: code[2] };
   const builds = BUILD_PATH_RE.exec(pathname);
   if (builds) return { kind: 'builds', targetName: builds[1] };
   const other = MODULE_PATH_RE.exec(pathname);
-  if (other) return { kind: 'module', module: other[1], action: other[2] };
-  return null;
+  return other && !['builds', 'code', 'palettes'].includes(other[1]) ? { kind: 'module', module: other[1], action: other[2] } : null;
 }
 
 function methodErrorFor(route: TMatchedApiRoute, method: string): Response | null {

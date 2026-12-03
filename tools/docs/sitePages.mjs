@@ -165,12 +165,17 @@ class PageBlocks {
 
   resolveTile(address) {
     if (typeof this.refs.tile === 'function') return this.refs.tile(address);
-    const slash = String(address).indexOf('/');
+    const str = String(address ?? '');
+    let slash = str.indexOf('/');
+    if (str.startsWith('@')) {
+      if (slash <= 1) return null;
+      slash = str.indexOf('/', slash + 1);
+    }
     if (slash <= 0) return null;
-    const brand = address.slice(0, slash);
-    const name = address.slice(slash + 1);
-    if (brand === 'docs') return this.refs.docs(name);
-    if (brand === 'mosetta-ui') return this.refs.ui(name);
+    const pkg = str.slice(0, slash);
+    const name = str.slice(slash + 1);
+    if (pkg === '@mosetta/docs') return this.refs.docs(name);
+    if (pkg === '@mosetta/ui-kit-react') return this.refs.ui(name);
     return null;
   }
 
@@ -272,7 +277,7 @@ function buildNavigation(guides, documented) {
       items: documented.map((p) => ({
         title: p.name,
         href: routeOf(p),
-        ...(p.palette?.brand ? { badge: 'palette' } : {}),
+        ...(p.palette ? { badge: 'palette' } : {}),
       })),
     });
   }
@@ -334,7 +339,7 @@ function packageMarkdownSource(pkg, hrefOf) {
 
 /**
  * @typedef {{ id: string, reference: string, settings?: Record<string, unknown>, children: TNode[] }} TNode
- * @typedef {{ name: string, description: string, palette: { brand?: string, title?: string } | null,
+ * @typedef {{ name: string, description: string, palette: { title?: string } | null,
  *   owners: string[], modules: any[], dir?: string }} TDocPackage
  * @typedef {{ ui: (name: string) => string, docs: (name: string) => string, tile?: (address: string) => string | null }} TReferences
  * @typedef {{ name: string, route: string, meta: { title: string, description: string }, layout: TNode }} TDocPage
@@ -404,8 +409,8 @@ export function docsSitePages({
     const toc = [];
     const content = [b.heading(toInline(pkg.name), 1)];
     if (pkg.description) content.push(b.text(toInline(pkg.description), { tone: 'muted', size: 'lg' }));
-    if (pkg.palette?.brand) {
-      content.push(b.text(`Its tile palette is **${escapeMarks(pkg.palette.brand)}**${pkg.palette.title ? ` (${escapeMarks(pkg.palette.title)})` : ''}: a block's address is \`${pkg.palette.brand}/<block>\`.`));
+    if (pkg.palette) {
+      content.push(b.text(`Its tile palette is **${escapeMarks(pkg.name)}**${pkg.palette.title ? ` (${escapeMarks(pkg.palette.title)})` : ''}: a block's address is \`${pkg.name}/<block>\`.`));
     }
     for (const module of pkg.modules) {
       const href = (target) => hrefOf(target, module, pkg);
@@ -446,7 +451,7 @@ export function docsSitePages({
       layout: shellOf(b, {
         layoutMode: 'doc',
         activePath: route,
-        sectionLabel: pkg.palette?.brand ? `Tile Palette · ${pkg.palette.brand}` : 'Package Reference',
+        sectionLabel: pkg.palette ? `Tile Palette · ${pkg.name}` : 'Package Reference',
         githubUrl: `${GITHUB_REPO}/tree/main/${pkgRepoDirOf(pkg, repo)}`,
         toc,
         markdownSource: packageMarkdownSource(pkg, hrefOf),
@@ -516,12 +521,12 @@ export function docsSitePages({
     const pkgCards = documented.map((p) => ({
       title: p.name,
       href: routeOf(p),
-      icon: p.palette?.brand ? 'layers' : 'code',
+      icon: p.palette ? 'layers' : 'code',
       description: plainOf(p.description || ''),
-      badge: p.palette?.brand ? p.palette.brand : `${p.modules.length} mod`,
+      badge: p.palette ? (p.palette.title || p.name) : `${p.modules.length} mod`,
     }));
 
-    const demoTileRef = b.resolveTile('docs/demoMosaic');
+    const demoTileRef = b.resolveTile('@mosetta/docs/demoMosaic');
     const demoProps = {
       title: 'One Page · Two Independent Tile Hosts',
       hostAUrl: 'https://cdn.acme.dev/palettes/ui/',
@@ -556,7 +561,7 @@ export function docsSitePages({
       ...(demoTileRef ? [b.node(refs.docs('liveExample'), {
         title: 'Try a Live Mosetta Tile',
         caption: 'Not a screenshot or iframe — click tiles below or switch to Live Props to mutate this tile in real time.',
-        tileAddress: 'docs/demoMosaic',
+        tileAddress: '@mosetta/docs/demoMosaic',
         targetReference: demoTileRef,
         initialPropsJson: JSON.stringify(demoProps, null, 2),
         code: '// Every Mosetta page is a versioned JSON tree of tile references\nexport default defineComponentSide({\n  Component() {\n    const settings = useSettings();\n    return <MosaicInteractive {...settings} />;\n  },\n});',

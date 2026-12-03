@@ -8,6 +8,7 @@ import {
   RefTreeResolver,
   refValue,
 } from '@mosetta/runtime/client';
+import { parseBlueprintRef } from '@mosetta/runtime/naming';
 import type { IBindableField, IRefContext, IRefProviderDeclaration, IRefTreeNode } from '@mosetta/runtime/client';
 
 /** one node's settings change — what EditingSession.updateNodesSettings applies as one step */
@@ -34,7 +35,7 @@ export const localNodeId = (id: string): string => id.slice(id.lastIndexOf('/') 
 
 export const refContextOf = (views: TRefViews, name: string): IRefContext => ({ view: views[name] ?? null, route: null });
 
-export const shortBlockNameOf = (reference: string): string => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
+export const shortBlockNameOf = (reference: string): string => parseBlueprintRef(reference)?.tile ?? reference;
 
 /** Performs scope-level reference analysis and bulk patch planning for a document tree. */
 export class RefsScopePlanner {
@@ -102,7 +103,7 @@ export class RefsScopePlanner {
     if (!provider) return [];
     const roles = new Map<string, { roles: string[]; nodes: string[] }>();
     for (const node of this.scopeOf(doc, provider.node, provider.name)) {
-      const block = /_n_(.+?)_v_/.exec(node.reference)?.[1] ?? 'block';
+      const block = parseBlueprintRef(node.reference)?.tile ?? 'block';
       for (const [field, value] of Object.entries(node.settings ?? {})) {
         const parsed = isRefValue(value) ? parseRef(value.$ref) : null;
         if (parsed?.name !== provider.name) continue;

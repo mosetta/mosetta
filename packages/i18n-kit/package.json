@@ -2,14 +2,26 @@
   "name": "@mosetta/i18n-kit",
   "version": "0.0.8",
   "license": "MIT",
-  "description": "mosetta-i18n tile palette: the i18n block — a page's words in every language it serves. Other blocks' settings reference its values; it reads the request's language, ships visitors only theirs, and translates the missing ones through the host's translator.",
+  "description": "@mosetta/i18n-kit tile palette: the i18n block — a page's words in every language it serves. Other blocks' settings reference its values; it reads the request's language, ships visitors only theirs, and translates the missing ones through the host's translator.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/mosetta/mosetta.git",
     "directory": "packages/i18n-kit"
   },
   "exports": {
-    ".": "./mosetta.json"
+    "./i18n": {
+      "mosetta:component": "./tiles/i18n/i18n.component.tsx",
+      "mosetta:editor": "./tiles/i18n/i18n.editor.tsx",
+      "mosetta:settings": "./tiles/i18n/i18n.settings.ts",
+      "default": "./tiles/i18n/i18n.component.tsx"
+    },
+    "./languages": "./tiles/languages/languages.component.tsx"
+  },
+  "mosetta": {
+    "title": "Languages",
+    "description": "A page's words in every language the site serves: the i18n block keeps the translations, the languages block lets a reader switch.",
+    "icon": "./assets/icon.svg",
+    "cover": "./assets/cover.svg"
   },
   "dependencies": {
     "@mosetta/content": "workspace:*",
@@ -33,7 +45,6 @@
   "files": [
     "tiles",
     "assets",
-    "mosetta.json",
     "README.md",
     "docs.md"
   ]

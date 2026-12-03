@@ -1,6 +1,7 @@
 import { createContentSchemas } from '@mosetta/content';
 import { IdentityError } from '@mosetta/identity';
 import type { AccessPassVerifier } from '@mosetta/identity';
+import type { ProjectSecrets } from '@mosetta/server/secrets';
 import { serverSchemaBuilder } from '@mosetta/server-action/server';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import { ConnectorHandle } from '@mosetta/stores';
@@ -28,7 +29,7 @@ const ORIGIN_POLICY_PROBE_PROJECT: IProjectRecord = {
   status: 'active',
   mode: 'shared',
   storage: { bucket: null, prefix: 'projects/origin-policy-probe/' },
-  palettes: ['cabinet'],
+  palettes: ['@mosetta/cabinet'],
   servedPalettes: [],
   disabledDistributions: [],
   publicOrigin: null,
@@ -36,9 +37,9 @@ const ORIGIN_POLICY_PROBE_PROJECT: IProjectRecord = {
   ready: true,
 };
 
-const EDITOR_CONTENT_MODULE_RE = /^_ns_mosetta-editor_t_server_n_(?:content|memory)_v_[0-9_]+$/;
-const EDITOR_MEMORY_MODULE_RE = /^_ns_mosetta-editor_t_server_n_memory_v_[0-9_]+$/;
-const CABINET_PLATFORM_MODULE_RE = /^_ns_cabinet_t_server_n_[A-Za-z0-9_-]+_v_[0-9_]+$/;
+const EDITOR_CONTENT_MODULE_RE = /^@mosetta\/editor@[^/]+\/(?:content|memory)\/server$/;
+const EDITOR_MEMORY_MODULE_RE = /^@mosetta\/editor@[^/]+\/memory\/server$/;
+const CABINET_PLATFORM_MODULE_RE = /^@mosetta\/cabinet@[^/]+\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\/server$/;
 
 export function platformOriginRulesOf(
   rootSourceMode: string | undefined,
@@ -55,10 +56,10 @@ export function platformOriginRulesOf(
       { slot: 'personal', storePrefix, modulePattern: EDITOR_MEMORY_MODULE_RE },
     );
   }
-  const cabinetPrivate = providers.find((p) => p.store === 'private-code' && p.source === 'cabinet');
+  const cabinetPrivate = providers.find((p) => p.store === 'private-code' && (p.source === '@mosetta/cabinet' || p.source === 'cabinet'));
   if (cabinetPrivate) {
     const storePrefix = new ConnectorHandle(cabinetPrivate).urlFor('');
-    rules.push({ slot: 'platform', storePrefix, provider: 'cabinet', modulePattern: CABINET_PLATFORM_MODULE_RE });
+    rules.push({ slot: 'platform', storePrefix, provider: cabinetPrivate.source, modulePattern: CABINET_PLATFORM_MODULE_RE });
   }
   return rules.length ? rules : undefined;
 }
@@ -158,13 +159,14 @@ export function portablePlatformSiteIconFor(
 
 export function portablePlatformPreviewReadConfigOf(
   database: ISqlDatabase,
-  platform: Pick<IPortablePlatformConfig, 'storeTemplate'>,
+  platform: Pick<IPortablePlatformConfig, 'storeTemplate'> & { readonly secrets?: ProjectSecrets | null },
   ticketKey: string,
 ): IRootPreviewReadConfig {
   return {
     database,
     ticketKey,
     providers: (project) => providersFor(platform.storeTemplate, project),
+    ...(platform.secrets !== undefined ? { secrets: platform.secrets } : {}),
   };
 }
 

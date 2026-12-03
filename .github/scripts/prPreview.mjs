@@ -9,8 +9,8 @@ import path from 'node:path';
 export const COMMENT_MARKER = '<!-- mosetta-draft-preview -->';
 
 const DRAFT_PALETTES = [
-  { name: 'cabinet', root: 'apps/cabinet', prefixes: ['apps/cabinet/'] },
-  { name: 'docs', root: 'apps/docs', prefixes: ['apps/docs/'] },
+  { name: '@mosetta/cabinet', project: 'cabinet', root: 'apps/cabinet', prefixes: ['apps/cabinet/'] },
+  { name: '@mosetta/docs', project: 'docs', root: 'apps/docs', prefixes: ['apps/docs/'] },
 ];
 
 const PLATFORM_BUNDLE_PREFIXES = [
@@ -61,45 +61,21 @@ function buildTargets() {
       id: 'stage-cf',
       label: `\`stage-cf\` (\`${cfDomain}\`)`,
       target: 'stage',
-      domain: cfDomain,
-      ephemeralManifestTarget: false,
+      cabinet: `https://platform.${cfDomain}`,
+      api: `https://api.${cfDomain}`,
       tokenEnv: 'MOSETTA_TOKEN_STAGE_CF',
-      authOrigins: `https://platform.${cfDomain},https://api.${cfDomain}`,
+      authOrigins: [`https://platform.${cfDomain}`, `https://api.${cfDomain}`],
     },
     {
       id: 'stage-vps',
       label: `\`stage-vps\` (\`${vpsDomain}\`)`,
       target: 'stage-vps',
-      domain: vpsDomain,
-      ephemeralManifestTarget: true,
+      cabinet: `https://platform.${vpsDomain}`,
+      api: `https://api.${vpsDomain}`,
       tokenEnv: 'MOSETTA_TOKEN_STAGE_VPS',
-      authOrigins: `https://platform.${vpsDomain},https://api.${vpsDomain}`,
+      authOrigins: [`https://platform.${vpsDomain}`, `https://api.${vpsDomain}`],
     },
   ];
-}
-
-function withEphemeralPublishTarget(palette, stageTarget, fn) {
-  if (!stageTarget.ephemeralManifestTarget) return fn();
-  const manifestPath = path.resolve(palette.root, 'mosetta.json');
-  const original = fs.readFileSync(manifestPath, 'utf8');
-  try {
-    const manifest = JSON.parse(original);
-    const cabinet = `https://platform.${stageTarget.domain}`;
-    const api = `https://api.${stageTarget.domain}`;
-    manifest.publish = {
-      ...(manifest.publish ?? {}),
-      [stageTarget.target]: {
-        cabinet,
-        api,
-        authOrigins: [cabinet, api],
-        target: `palettes/${palette.name}`,
-      },
-    };
-    fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-    return fn();
-  } finally {
-    fs.writeFileSync(manifestPath, original, 'utf8');
-  }
 }
 
 export function classifyChanges(changedFiles) {
@@ -138,8 +114,9 @@ function pushPaletteDraft(palette, stageTarget, pr) {
   }
 
   const cliBin = path.resolve('packages/cli/bin/mosetta.mjs');
+  const targetPath = `palettes/${palette.name}`;
   try {
-    const stdout = withEphemeralPublishTarget(palette, stageTarget, () => execFileSync(
+    const stdout = execFileSync(
       process.execPath,
       [
         cliBin,
@@ -149,6 +126,15 @@ function pushPaletteDraft(palette, stageTarget, pr) {
         palette.root,
         '--target',
         stageTarget.target,
+        '--cabinet',
+        stageTarget.cabinet,
+        '--api',
+        stageTarget.api,
+        '--target-path',
+        targetPath,
+        '--project',
+        palette.project,
+        ...stageTarget.authOrigins.flatMap((origin) => ['--auth-origin', origin]),
         '--channel',
         `pr-${pr.number}`,
         '--source',
@@ -164,11 +150,15 @@ function pushPaletteDraft(palette, stageTarget, pr) {
         env: {
           ...process.env,
           MOSETTA_TOKEN: token,
-          MOSETTA_AUTH_ORIGINS: stageTarget.authOrigins,
+          MOSETTA_CABINET: stageTarget.cabinet,
+          MOSETTA_API: stageTarget.api,
+          MOSETTA_TARGET: targetPath,
+          MOSETTA_PROJECT: palette.project,
+          MOSETTA_AUTH_ORIGINS: stageTarget.authOrigins.join(','),
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       },
-    ));
+    );
     const jsonLine = stdout.trim().split('\n').reverse().find((line) => line.trim().startsWith('{')) ?? stdout;
     const parsed = JSON.parse(jsonLine);
     return {

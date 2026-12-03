@@ -155,7 +155,7 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
       if (closePromise) return closePromise;
       closePromise = (async () => {
         shutdownController.abort();
-        devContentProject?.close();
+        await devContentProject?.close();
         db.close();
         if (ownsLoader && loader instanceof NodeWorkerLoader) await loader.dispose();
       })();
@@ -172,7 +172,7 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
     };
   } catch (error) {
     shutdownController.abort();
-    devContentProject?.close();
+    await devContentProject?.close();
     projectDatabase?.close();
     if (ownsLoader && loader instanceof NodeWorkerLoader) await loader.dispose();
     throw error;

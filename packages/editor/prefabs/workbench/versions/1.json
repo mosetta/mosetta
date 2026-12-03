@@ -1,34 +1,34 @@
 {
   "root": {
     "id": "workbench",
-    "reference": "_ns_mosetta-editor_t_component_n_page_v_0_0_1",
+    "reference": "@mosetta/editor@0.0.1/page",
     "children": [
       {
         "id": "workbench-dock",
-        "reference": "_ns_mosetta-ui_t_component_n_dock_v_0_0_1",
+        "reference": "@mosetta/ui-kit-react@0.0.1/dock",
         "children": [
           {
             "id": "wb-canvas",
-            "reference": "_ns_mosetta-editor_t_component_n_canvas_v_0_0_1",
+            "reference": "@mosetta/editor@0.0.1/canvas",
             "children": []
           },
           {
             "id": "wb-palette",
-            "reference": "_ns_mosetta-editor_t_component_n_palette_v_0_0_1",
+            "reference": "@mosetta/editor@0.0.1/palette",
             "children": []
           },
           {
             "id": "wb-tree",
-            "reference": "_ns_mosetta-editor_t_component_n_treeView_v_0_0_1",
+            "reference": "@mosetta/editor@0.0.1/treeView",
             "children": []
           },
           {
             "id": "wb-settings",
-            "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_1",
+            "reference": "@mosetta/ui-kit-react@0.0.1/card",
             "children": [
               {
                 "id": "wb-settings-form",
-                "reference": "_ns_mosetta-editor_t_component_n_settings_v_0_0_1",
+                "reference": "@mosetta/editor@0.0.1/settings",
                 "children": []
               }
             ],
@@ -39,12 +39,12 @@
           },
           {
             "id": "wb-pages",
-            "reference": "_ns_mosetta-editor_t_component_n_pagesPanel_v_0_0_1",
+            "reference": "@mosetta/editor@0.0.1/pagesPanel",
             "children": []
           },
           {
             "id": "wb-prefabs",
-            "reference": "_ns_mosetta-editor_t_component_n_pagesPanel_v_0_0_1",
+            "reference": "@mosetta/editor@0.0.1/pagesPanel",
             "settings": {
               "kind": "prefabs"
             },
@@ -52,7 +52,7 @@
           },
           {
             "id": "wb-empty",
-            "reference": "_ns_mosetta-editor_t_component_n_workbenchEmpty_v_0_0_1",
+            "reference": "@mosetta/editor@0.0.1/workbenchEmpty",
             "settings": {
               "pagesSlot": "pages",
               "prefabsSlot": "prefabs"
@@ -61,7 +61,7 @@
           },
           {
             "id": "wb-newtab",
-            "reference": "_ns_mosetta-editor_t_component_n_newTabButton_v_0_0_1",
+            "reference": "@mosetta/editor@0.0.1/newTabButton",
             "settings": {},
             "children": []
           }

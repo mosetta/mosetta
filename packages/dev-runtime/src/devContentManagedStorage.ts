@@ -2,13 +2,27 @@
 import type { IContentMutationTarget } from '@mosetta/content';
 import { parseContentPath } from '@mosetta/content/policy';
 import type { DevContentCommands } from './devContentCommands';
-import type { IDevContentEnv, IManagedListEntry, IManagedReadResult } from './devContentProject';
+import type { IDevContentEnv } from './devContentProject';
 import { DevDiskTransport } from './devContentTransport';
 import type { DevIconObjects } from './devIconObjects';
 import type { DevProjectMemory } from './devMemory';
 import { isIconStorageKey, sha256Hex } from './devUtils';
 import { detectVirtualWorkbench, VIRTUAL_WORKBENCH_TARGET } from './devVirtualWorkbench';
 import { DevContentFailure } from './errors';
+
+export interface IManagedReadResult {
+  readonly status: number;
+  readonly body: string | null;
+  readonly etag?: string;
+  readonly target?: IContentMutationTarget;
+}
+
+export interface IManagedListEntry {
+  readonly Key: string;
+  readonly Size: number;
+  readonly ETag: string;
+  readonly Target: IContentMutationTarget;
+}
 
 export interface IManagedStorageContext {
   readonly env: IDevContentEnv;

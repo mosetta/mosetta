@@ -12,7 +12,7 @@ import type { ICreateSchema, IServerActionAccess, IServerActionPayload } from '.
 const block: IBlock = {
   page: 'home',
   node: 'contacts/form',
-  reference: '_ns_shop_t_component_n_bookingForm_v_0_0_3',
+  reference: 'shop@0.0.3/bookingForm/component',
   settings: { hours: ['10:00'], title: { en: 'Book a table', ru: 'Забронировать столик' }, note: { $ref: 'i18n/t1' } },
   draft: false,
 };
@@ -62,7 +62,7 @@ class BookAction extends ServerAction<{ at: string }, { booked: string }> {
 }
 
 const module = defineServerSide({ services: [BookAction] });
-const call = (headers: Record<string, string>) => module.fetch(new Request('https://shop.example/api/server-action/_ns_shop_t_server_n_booking_v_0_0_3/book', {
+const call = (headers: Record<string, string>) => module.fetch(new Request('https://shop.example/api/server-action/shop@0.0.3/booking/server/book', {
   method: 'POST',
   headers: { 'content-type': 'application/json', ...headers },
   body: JSON.stringify({ at: '10:00' }),

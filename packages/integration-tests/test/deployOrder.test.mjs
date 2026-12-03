@@ -26,20 +26,20 @@ const f = (key) => ({ file: `/dist/${key}`, key });
 describe('deploy upload phases', () => {
   it('uploads artifacts first and the catalogs last, the private aggregate at the very end', () => {
     const phases = uploadPhases(
-      [f('modules.json'), f('modules/a/a.js'), f('modules/a/a.json')],
-      [f('modules.json'), f('modules/s/s.js')],
+      [f('modules.json'), f('acme-ui@1.0.0/a/a.component.js'), f('acme-ui@1.0.0/a/a.component.json')],
+      [f('modules.json'), f('acme-ui@1.0.0/s/s.server.mjs')],
     );
     expect(phases.map((p) => [p.store, p.files.map((x) => x.key)])).toEqual([
-      ['public-code', ['modules/a/a.js', 'modules/a/a.json']],
-      ['private-code', ['modules/s/s.js']],
+      ['public-code', ['acme-ui@1.0.0/a/a.component.js', 'acme-ui@1.0.0/a/a.component.json']],
+      ['private-code', ['acme-ui@1.0.0/s/s.server.mjs']],
       ['public-code', ['modules.json']],
       ['private-code', ['modules.json']],
     ]);
   });
 
   it('uploads the distribution\'s prefabs with the public catalog, after every artifact they name', () => {
-    const [artifacts, , catalog] = uploadPhases([f('modules.json'), f('modules/a/a.js'), f('prefabs/workbench.unit.json')], []);
-    expect(artifacts.files.map((x) => x.key)).toEqual(['modules/a/a.js']);
+    const [artifacts, , catalog] = uploadPhases([f('modules.json'), f('acme-ui@1.0.0/a/a.component.js'), f('prefabs/workbench.unit.json')], []);
+    expect(artifacts.files.map((x) => x.key)).toEqual(['acme-ui@1.0.0/a/a.component.js']);
     expect(catalog.files.map((x) => x.key)).toEqual(['modules.json', 'prefabs/workbench.unit.json']);
   });
 
@@ -54,12 +54,12 @@ describe('deploy upload phases', () => {
 // deployed, so pages naming an older one keep rendering
 describe('release plan', () => {
   const mod = (name, version, integrity) => ({
-    id: `_ns_acme-ui_t_component_n_${name}_v_${version.replace(/\./g, '_')}`,
+    id: `acme-ui@${version}/${name}/component`,
     reference: { namespace: 'acme-ui', name, type: 'component', version },
     integrity,
   });
   const pkg = (name, version, integrity, local = false) => ({
-    id: `_ns_package_t_package_n_${name}_v_${version.replace(/\./g, '_')}`,
+    id: `deps/${name}@${version}`,
     reference: { type: 'package', specifier: name, version },
     integrity,
     ...(local ? { local: true } : {}),
@@ -105,19 +105,19 @@ describe('release plan', () => {
   });
 
   it('what a release says about itself is part of it: other words under a deployed version are refused', () => {
-    const distribution = (title) => ({ id: '_ns_acme-ui_t_distribution_n_acme-ui_v_1_0_0', reference: { namespace: 'acme-ui', name: 'acme-ui', type: 'distribution', version: '1.0.0' }, title, assets: [] });
+    const distribution = (title) => ({ id: 'acme-ui@1.0.0/__palette__/distribution', reference: { namespace: 'acme-ui', name: 'acme-ui', type: 'distribution', version: '1.0.0' }, title, assets: [] });
     expect(releasePlan([distribution('Acme UI')], [{ ...distribution('Acme UI') }]).conflicts).toEqual([]);
     expect(releasePlan([distribution('Acme UI')], [distribution('Acme kit')]).conflicts.map((c) => c.release)).toEqual(['acme-ui@1.0.0']);
   });
 });
 
 describe('a rebuild for a new framework is no new version', () => {
-  const button = '_ns_acme-ui_t_component_n_button_v_1_0_0';
-  const code = (framework) => `(globalThis.__mosetta__=globalThis.__mosetta__||{})["${button}"]=[function(){ /* the button */ },["_ns_package_t_package_n_a_mosetta_react_v_${framework}","_ns_package_t_package_n_react_v_19_2_0"]];`;
+  const button = 'acme-ui@1.0.0/button/component';
+  const code = (framework) => `(globalThis.__mosetta__=globalThis.__mosetta__||{})["${button}"]=[function(){ /* the button */ },["deps/@mosetta/react@${framework}","deps/react@19.2.0"]];`;
 
   it('the framework\'s versions are left out of the shape; anything else stays', () => {
-    expect(frameworkFreeShape(code('0_0_1'))).toBe(frameworkFreeShape(code('0_0_2')));
-    expect(frameworkFreeShape(code('0_0_1').replace('19_2_0', '19_3_0')), 'another react is another block').not.toBe(frameworkFreeShape(code('0_0_1')));
+    expect(frameworkFreeShape(code('0.0.1'))).toBe(frameworkFreeShape(code('0.0.2')));
+    expect(frameworkFreeShape(code('0.0.1').replace('19.2.0', '19.3.0')), 'another react is another block').not.toBe(frameworkFreeShape(code('0.0.1')));
   });
 
   it('a conflict that differs only in the framework stays as deployed; a real change is still refused', async () => {
@@ -125,11 +125,11 @@ describe('a rebuild for a new framework is no new version', () => {
       [{ id: button, reference: { namespace: 'acme-ui', type: 'component', version: '1.0.0' }, integrity: 'sha-old' }],
       [{ id: button, reference: { namespace: 'acme-ui', type: 'component', version: '1.0.0' }, integrity: 'sha-new' }],
     );
-    const rebuilt = await settleRebuilds(plan, async () => code('0_0_1'), async () => code('0_0_2'));
+    const rebuilt = await settleRebuilds(plan, async () => code('0.0.1'), async () => code('0.0.2'));
     expect(rebuilt.conflicts).toEqual([]);
     expect(rebuilt.rebuilt).toEqual([button]);
     expect(rebuilt.catalog[0].integrity, 'the catalog names the deployed bytes').toBe('sha-old');
-    const changed = await settleRebuilds(plan, async () => code('0_0_1'), async () => code('0_0_2').replace('the button', 'a new button'));
+    const changed = await settleRebuilds(plan, async () => code('0.0.1'), async () => code('0.0.2').replace('the button', 'a new button'));
     expect(changed.conflicts.map((c) => c.release)).toEqual(['acme-ui@1.0.0']);
   });
 });
@@ -169,7 +169,7 @@ describe('release', () => {
 
   const tileDescriptorsOf = (store) => JSON.parse(new TextDecoder().decode(store.objects.get('modules.json').body));
   const entity = (name, version, integrity, type = 'component') => ({
-    id: `_ns_acme-ui_t_${type}_n_${name}_v_${version.replace(/\./g, '_')}`,
+    id: `acme-ui@${version}/${name}/${type}`,
     reference: { namespace: 'acme-ui', name, type, version },
     integrity,
   });
@@ -181,14 +181,14 @@ describe('release', () => {
     const files = {
       public: {
         'modules.json': '[]',
-        [`modules/${button.id}/${button.id}.js`]: code,
-        [`modules/${button.id}/${button.id}.css`]: '.button{}',
+        [`acme-ui@${version}/button/button.component.js`]: code,
+        [`acme-ui@${version}/button/button.styles.css`]: '.button{}',
         'pages.json': '[]',
         'prefabs/acme-ui/header.json': '{}',
       },
       private: {
         'modules.json': '[]',
-        [`modules/${server.id}/${server.id}.js`]: `server of ${code}`,
+        [`acme-ui@${version}/data/data.server.mjs`]: `server of ${code}`,
       },
     };
     return {
@@ -219,7 +219,7 @@ describe('release', () => {
   it('a distribution of server modules only is new in the private catalog alone — and said so', async () => {
     const stores = { public: memoryStore(), private: memoryStore() };
     const server = entity('data', '1.0.0', 'sha-server', 'server');
-    const files = { 'modules.json': '[]', [`modules/${server.id}/${server.id}.js`]: 'server' };
+    const files = { 'modules.json': '[]', 'acme-ui@1.0.0/data/data.server.mjs': 'server' };
     const result = await release(stores, {
       catalogs: { public: [], private: [server] },
       files: { public: ['modules.json'], private: Object.keys(files) },
@@ -236,7 +236,7 @@ describe('release', () => {
     stores.public.writes.length = 0;
     const again = await release(stores, distribution());
     expect(again.fresh).toEqual([]);
-    expect(stores.public.writes.filter((k) => k.startsWith('modules/')), 'no module file again').toEqual([]);
+    expect(stores.public.writes.filter((k) => k.startsWith('acme-ui@')), 'no module file again').toEqual([]);
     expect(stores.public.objects.get('modules.json').meta.ifMatch, 'written over exactly the copy read').toBe(before);
   });
 
@@ -270,7 +270,7 @@ describe('release', () => {
   it('a module file left with other bytes (a release in flight or failed) is refused; the same bytes finish the job', async () => {
     const leftover = { public: memoryStore(), private: memoryStore() };
     const build = distribution();
-    const key = `modules/${build.ids.button}/${build.ids.button}.js`;
+    const key = 'acme-ui@1.0.0/button/button.component.js';
     await leftover.public.put(key, 'someone else\'s button');
     await expect(release(leftover, build)).rejects.toThrow(/already in the store with other bytes/);
     expect(leftover.public.objects.has('modules.json'), 'no catalog names it').toBe(false);
@@ -340,8 +340,8 @@ describe('push', () => {
   }
 
   async function build(code = 'the button', { vouch = code } = {}) {
-    const id = '_ns_acme-ui_t_component_n_button_v_1_0_0';
-    const files = { public: { 'modules.json': '[]', [`modules/${id}/${id}.js`]: code, [`modules/${id}/${id}.css`]: '.b{}' }, private: { 'modules.json': '[]' } };
+    const id = 'acme-ui@1.0.0/button/component';
+    const files = { public: { 'modules.json': '[]', 'acme-ui@1.0.0/button/button.component.js': code, 'acme-ui@1.0.0/button/button.styles.css': '.b{}' }, private: { 'modules.json': '[]' } };
     const button = { id, reference: { namespace: 'acme-ui', name: 'button', type: 'component', version: '1.0.0' }, integrity: await sriOf(text(vouch)) };
     return {
       id,
@@ -368,20 +368,20 @@ describe('push', () => {
     expect(manifest.provenance).toEqual({ commit: 'abc', dirty: false });
     const plan = await planRelease(stores, describedBuild(manifest));
     expect(plan.fresh).toEqual(['acme-ui@1.0.0']);
-    expect(plan.need.public.sort()).toEqual([`modules/${built.id}/${built.id}.css`, `modules/${built.id}/${built.id}.js`]);
+    expect(plan.need.public.sort()).toEqual(['acme-ui@1.0.0/button/button.component.js', 'acme-ui@1.0.0/button/button.styles.css']);
     const provided = new Map(await Promise.all(plan.need.public.map(async (key) => [`public/${key}`, await built.read('public', key)])));
     const result = await release(stores, await pushedBuild(manifest, provided));
     expect(result.fresh).toEqual(['acme-ui@1.0.0']);
     // a conflict's code is asked for, to settle it on the platform's side
     const again = await planRelease(stores, describedBuild(readManifest(await manifestOf(await build('a changed button'), {}))));
     expect(again.conflicts.map((c) => c.release)).toEqual(['acme-ui@1.0.0']);
-    expect(again.need.public).toContain(`modules/${built.id}/${built.id}.js`);
+    expect(again.need.public).toContain('acme-ui@1.0.0/button/button.component.js');
   }, 2 * COLD_BUILD_TIMEOUT);
 
   it('a push brings only the manifest\'s files, each the one it names', async () => {
     const built = await build();
     const manifest = await manifestOf(built);
-    const key = `modules/${built.id}/${built.id}.js`;
+    const key = 'acme-ui@1.0.0/button/button.component.js';
     await expect(pushedBuild(manifest, new Map([[`public/${key}`, text('tampered')]]))).rejects.toThrow(/is not the file the manifest names/);
     await expect(pushedBuild(manifest, new Map([['public/extra.js', text('x')]]))).rejects.toThrow(/is not in the manifest/);
     expect(() => readManifest({ catalogs: {}, files: {} })).toThrow(ReleaseRefused);
@@ -389,12 +389,16 @@ describe('push', () => {
 });
 
 describe('a tile palette of the platform', () => {
-  const own = (type, name, extra = {}) => ({ id: `_ns_acme_t_${type}_n_${name}_v_1_0_0`, reference: { namespace: 'acme', type, name, version: '1.0.0' }, ...extra });
+  const own = (type, name, extra = {}) => ({
+    id: type === 'distribution' ? 'acme@1.0.0/__palette__/distribution' : `acme@1.0.0/${name}/${type}`,
+    reference: { namespace: 'acme', type, name, version: '1.0.0' },
+    ...extra,
+  });
   const sri = { integrity: 'sha256-x' };
 
   it('holds tiles of its brand and packages, each with its integrity; its descriptor needs none', () => {
     expect(() => checkPaletteBuild({
-      public: [own('component', 'card', sri), own('distribution', 'acme'), { id: '_ns_package_t_package_n_dayjs_v_1_0_0', ...sri }],
+      public: [own('component', 'card', sri), own('distribution', 'acme'), { id: 'deps/dayjs@1.0.0', ...sri }],
       private: [own('server', 'cards', sri)],
     }, 'acme')).not.toThrow();
   });
@@ -403,7 +407,7 @@ describe('a tile palette of the platform', () => {
     let refused;
     try {
       checkPaletteBuild({
-        public: [own('component', 'card'), { id: '_ns_mosetta-ui_t_component_n_text_v_0_0_6', ...sri }, own('prefab', 'hero')],
+        public: [own('component', 'card'), { id: '@mosetta/ui-kit-react@0.0.9/text/component', ...sri }, own('prefab', 'hero')],
         private: [],
       }, 'acme');
     } catch (e) {
@@ -411,9 +415,9 @@ describe('a tile palette of the platform', () => {
     }
     expect(refused).toBeInstanceOf(ReleaseRefused);
     expect(refused.message).toMatch(/not a tile palette of acme/);
-    expect(refused.message).toMatch(/_ns_acme_t_component_n_card_v_1_0_0 names no integrity/);
-    expect(refused.message).toMatch(/_ns_mosetta-ui_t_component_n_text_v_0_0_6 is not of the brand acme/);
-    expect(refused.message).toMatch(/_ns_acme_t_prefab_n_hero_v_1_0_0 is a fragment/);
+    expect(refused.message).toMatch(/acme@1\.0\.0\/card\/component names no integrity/);
+    expect(refused.message).toMatch(/@mosetta\/ui-kit-react@0\.0\.9\/text\/component is not of the brand acme/);
+    expect(refused.message).toMatch(/acme@1\.0\.0\/hero\/prefab is a fragment/);
   });
 });
 

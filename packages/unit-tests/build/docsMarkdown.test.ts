@@ -58,10 +58,10 @@ describe('the docs tool renders Markdown', () => {
 
   it('parses generative @preview and @callout directives and fenced blocks', () => {
     const md = [
-      '@preview docs/demoCard | Live Card | {"headline":"Hello","compact":true}',
+      '@preview @mosetta/docs/demoCard | Live Card | {"headline":"Hello","compact":true}',
       '',
       '```preview',
-      'tile: mosetta-ui/button',
+      'tile: @mosetta/ui-kit-react/button',
       'title: Interactive Button',
       'caption: Try editing props live.',
       'props: {"text":"Click me","variant":"default"}',
@@ -79,7 +79,7 @@ describe('the docs tool renders Markdown', () => {
     expect(blocks).toEqual([
       {
         type: 'preview',
-        tile: 'docs/demoCard',
+        tile: '@mosetta/docs/demoCard',
         title: 'Live Card',
         caption: '',
         props: { headline: 'Hello', compact: true },
@@ -89,7 +89,7 @@ describe('the docs tool renders Markdown', () => {
       },
       {
         type: 'preview',
-        tile: 'mosetta-ui/button',
+        tile: '@mosetta/ui-kit-react/button',
         title: 'Interactive Button',
         caption: 'Try editing props live.',
         props: { text: 'Click me', variant: 'default' },
@@ -113,7 +113,7 @@ describe('the docs tool renders Markdown', () => {
       },
     ]);
     const html = markdownToHtml(md);
-    expect(html).toContain('class="doc-preview" data-tile="docs/demoCard"');
+    expect(html).toContain('class="doc-preview" data-tile="@mosetta/docs/demoCard"');
     expect(html).toContain('class="doc-callout doc-callout--tip"');
     expect(html).toContain('&lt;Mosaic blueprint={bp} /&gt;');
   });
@@ -121,7 +121,7 @@ describe('the docs tool renders Markdown', () => {
   it('reports syntax errors on malformed @preview and @callout directives', () => {
     const blocks = markdownBlocks([
       '@preview invalid-address {}',
-      '@preview docs/demoCard {not-json}',
+      '@preview @mosetta/docs/demoCard {not-json}',
       '@callout bogus | Title | Body',
     ].join('\n'));
     expect(blocks[0]).toMatchObject({ type: 'preview', error: expect.stringContaining('invalid @preview tile address') });

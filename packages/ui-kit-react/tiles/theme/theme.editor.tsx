@@ -16,7 +16,7 @@ import { ThemeFlags, ThemeTabs, ThemeVariableRow } from './themeEditorSections';
 import './theme.styles.css';
 
 /** Siblings of the same distribution at the same version — a preview tree names full references. */
-const UI = (name: string): string => `_ns_mosetta-ui_t_component_n_${name}_v_0_0_1`;
+const UI = (name: string): string => `@mosetta/ui-kit-react@0.0.1/${name}`;
 
 /**
  * The canvas's control: which of the theme's themes the canvas shows the page in — the author's

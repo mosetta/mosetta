@@ -6,6 +6,7 @@ import { EditingSession, editingSessionHubOf } from '@mosetta/content';
 import type { IBlueprintNodeDoc, ICatalogEntry, IEditingState } from '@mosetta/content';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { useDi, useDiOptional } from '@mosetta/react';
+import { formatBlueprintRef } from '@mosetta/runtime/naming';
 import { TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import { upgradeChanges, useUpgrades } from './blockUpgrades';
 import type { IOutdatedNode } from './blockUpgrades';
@@ -214,7 +215,7 @@ export function RootSettingsView({ session, state, node, components, self, upgra
   ssrToggle: ReactNode;
   anchorDraft: string | undefined;
 }): ReactElement {
-  const fallback = `_ns_${self.namespace}_t_component_n_page_v_${self.version}`;
+  const fallback = formatBlueprintRef({ pkg: self.namespace, version: self.version, tile: 'page' });
   const several = (c: ICatalogEntry): boolean => components.some((o) => o.isRoot && o.reference.name === c.reference.name && o.reference.namespace === c.reference.namespace && o.id !== c.id);
   const roots = components.filter((c) => c.isRoot).map((c) => ({ id: c.id, label: several(c) ? `${c.reference.name} ${c.reference.version}` : c.reference.name }));
   if (!roots.some((root) => root.id === fallback)) roots.push({ id: fallback, label: 'page (editor default)' });

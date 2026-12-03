@@ -59,11 +59,11 @@ bunx mosetta dev
 npx mosetta login
 ```
 
-This opens a browser confirmation flow and stores a scoped CLI token locally—no raw storage keys required.
+This opens a browser confirmation flow, stores a scoped CLI token locally, and links `.mosetta/publish.json` (git-ignored) so host URLs stay out of your `package.json`. CI pipelines can skip `.mosetta/publish.json` completely by passing `MOSETTA_*` environment variables or CLI flags (`--cabinet`, `--api`, `--target-path`).
 
 ### 2. Create a tile with UI, settings, and SQLite backend
 
-A tile lives in a single folder under `tiles/<name>/`:
+By convention `mosetta add tile` places each tile under `tiles/<name>/` and registers it in `package.json#exports` (though `package.json#exports` can point to any path):
 
 ```text
 tiles/waitlist/

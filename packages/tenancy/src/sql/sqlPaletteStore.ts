@@ -35,11 +35,10 @@ export class SqlPaletteStore {
   }
 
   private async validateNewClaim(
-    project: IProjectRecord,
-    brand: string,
-    paletteId: string | undefined,
+    ...args: [project: IProjectRecord, brand: string, paletteId: string | undefined, options?: { readonly allowPlatformReserved?: boolean }]
   ): Promise<TPaletteClaimFailure | null> {
-    const brandFailure = PaletteClaimPolicy.validateNewBrand(brand, project.namespace);
+    const [project, brand, paletteId, options] = args;
+    const brandFailure = PaletteClaimPolicy.validateNewBrand(brand, project.namespace, options);
     if (brandFailure) return brandFailure;
     if (brand !== project.namespace) {
       const ownerOfNs = await this.ports.byNamespace(brand);
@@ -80,7 +79,10 @@ export class SqlPaletteStore {
     }
   }
 
-  async ensurePalette(projectId: string, brand: string, paletteId?: string): Promise<TEnsurePaletteResult> {
+  async ensurePalette(
+    ...args: [projectId: string, brand: string, paletteId?: string, options?: { readonly allowPlatformReserved?: boolean }]
+  ): Promise<TEnsurePaletteResult> {
+    const [projectId, brand, paletteId, options] = args;
     const idFailure = PaletteClaimPolicy.validatePaletteId(paletteId);
     if (idFailure) return idFailure;
     const project = await this.ports.byId(projectId);
@@ -93,7 +95,7 @@ export class SqlPaletteStore {
         .bind(projectId, brand, this.ports.now()).run();
       return { ok: true, palette: existing, synced: Boolean(paletteId && existing.id !== paletteId) };
     }
-    const precheck = await this.validateNewClaim(project, brand, paletteId);
+    const precheck = await this.validateNewClaim(project, brand, paletteId, options);
     if (precheck) return precheck;
     const writeFailure = await this.persistPalette(projectId, brand, paletteId);
     if (writeFailure) return writeFailure;

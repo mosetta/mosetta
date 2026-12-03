@@ -249,10 +249,10 @@ export function describeRegistryContract(name: string, make: () => Promise<IProj
       const result = await registry.create({ subdomain: 'acme', owner: alice });
       if (!result.ok) throw new Error(result.message);
       expect((await registry.bySubdomain('acme'))?.disabledDistributions ?? [], 'every one connected at first').toEqual([]);
-      expect(await registry.setDisabledDistributions(result.project.id, ['mosetta-i18n', 'mosetta-blog', 'mosetta-i18n'])).toBe(true);
-      expect((await registry.byId(result.project.id))?.disabledDistributions, 'each once, in order').toEqual(['mosetta-blog', 'mosetta-i18n']);
+      expect(await registry.setDisabledDistributions(result.project.id, ['@mosetta/i18n-kit', '@mosetta/blog-kit', '@mosetta/i18n-kit'])).toBe(true);
+      expect((await registry.byId(result.project.id))?.disabledDistributions, 'each once, in order').toEqual(['@mosetta/blog-kit', '@mosetta/i18n-kit']);
       expect(await registry.setDisabledDistributions(result.project.id, ['Not A Namespace']), 'not a namespace').toBe(false);
-      expect((await registry.byId(result.project.id))?.disabledDistributions).toEqual(['mosetta-blog', 'mosetta-i18n']);
+      expect((await registry.byId(result.project.id))?.disabledDistributions).toEqual(['@mosetta/blog-kit', '@mosetta/i18n-kit']);
       expect(await registry.setDisabledDistributions(result.project.id, [])).toBe(true);
       expect((await registry.byId(result.project.id))?.disabledDistributions ?? []).toEqual([]);
       expect(await registry.setDisabledDistributions('no-such-project', [])).toBe(false);

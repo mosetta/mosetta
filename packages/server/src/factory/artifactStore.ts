@@ -5,14 +5,15 @@ import { ArtifactIntegrityMismatch } from '../errors';
 import { LruCache } from '../internal/lruCache';
 import type { IMaterializedStoreAsset } from '../storeBoundary';
 import type { IResponseCache, TWorkerModule } from '../types';
+import { entityDirOf } from '../router/closure';
 import {
   ARTIFACT_LRU,
   ARTIFACT_STORE_CONTROL,
-  MODULE_PATH_RE,
   asDescriptor,
   errorJson,
   isSiteIsolate,
   msg,
+  privateDescriptorPathOf,
   sriOf,
   text,
   toBase64,
@@ -140,9 +141,9 @@ export class ArtifactStore {
   async describe(ref: IArtifactRef, resolver: StoreResolver, epoch: string): Promise<IPrivateDescriptor | null> {
     if (ref.store !== 'provider-private') return null;
     try {
-      const m = MODULE_PATH_RE.exec(ref.path);
-      if (m) {
-        const located = resolver.locate({ store: 'provider-private', path: `modules/${m[1]}/${m[1]}.json`, ...(ref.provider ? { provider: ref.provider } : {}) });
+      const descPath = privateDescriptorPathOf(ref.path);
+      if (descPath) {
+        const located = resolver.locate({ store: 'provider-private', path: descPath, ...(ref.provider ? { provider: ref.provider } : {}) });
         const raw = located ? await this.artifact(located, epoch) : null;
         return raw === null ? null : asDescriptor(JSON.parse(raw));
       }
@@ -154,9 +155,10 @@ export class ArtifactStore {
 
   async composeAssets(options: IComposeAssetsOptions): Promise<string | null> {
     const { modules, described, resolver, epoch, provider, assets = [] } = options;
+    const dir = entityDirOf(described.id);
     for (const asset of described.assets ?? []) {
       if (!asset.endsWith('.wasm') || modules[asset] !== undefined) continue;
-      const located = resolver.locate({ store: 'provider-private', path: `modules/${described.id}/${asset}`, ...(provider ? { provider } : {}) });
+      const located = resolver.locate({ store: 'provider-private', path: `${dir}/${asset}`, ...(provider ? { provider } : {}) });
       const bytes = located ? await this.artifactBytes(located, epoch) : null;
       if (!bytes) return `${described.id}/${asset}`;
       modules[asset] = { wasm: bytes };

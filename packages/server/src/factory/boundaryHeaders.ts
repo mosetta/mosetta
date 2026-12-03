@@ -1,3 +1,4 @@
+import { isDepId, parseTileArtifactPath, parseTileId, tileArtifactPath } from '@mosetta/runtime/naming';
 import { CONTENT_GENERATION_HEADER, DEGRADED_HEADER, RECOMPOSE_HEADER, RECOMPOSE_REFS_HEADER, RECOMPOSED_HEADER, SITE_ENGINE_HEADER } from '@mosetta/router/core';
 import type { ILineInstruction } from '@mosetta/router/core';
 import { BLOCK_GIVEN_HEADER, BLOCK_HEADER, DESCRIBE_HEADER, DRAFT_ACCESS_HEADER, ENDPOINT_HEADER, IDENTITY_COOKIE_PREFIX, DEV_SESSION_COOKIE, SERVICE_CALL_HEADER, SESSION_COOKIE } from '@mosetta/server-action/core';
@@ -18,11 +19,27 @@ export const RECOMPOSE_REFS_MAX = 256;
 export const COMPOSE_WAIT_MS = 15_000;
 export const BLOCK_WORD_MAX = 48 * 1024;
 
-export const CACHEABLE_ID_RE = /^(shell:[A-Za-z0-9_.-]+:\d+(\+[A-Za-z0-9_.-]+@\d+)*(~l[a-z0-9]+)?|site:[A-Za-z0-9_.-]+:[a-z0-9]+)$/;
-export const ENTITY_ID_RE = /^_ns_[A-Za-z0-9_.-]{1,200}$/;
-export const MODULE_PATH_RE = /^modules\/([A-Za-z0-9_.-]+)\/\1\.js$/;
+export const CACHEABLE_ID_RE = /^(?!.*\.\.)(shell:[A-Za-z0-9_.-]+:\d+(\+(?:@[A-Za-z0-9_-]+\/)?[A-Za-z0-9_.-]+@\d+)*(~l[a-z0-9]+)?|site:[A-Za-z0-9._@/-]+:[a-z0-9]+)$/;
 export const SAFE_NAME_RE = /^[A-Za-z0-9_.-]+$/;
-export const SERVER_MODULE_ID_RE = /^_ns_(.+?)_t_server_n_([A-Za-z0-9]+)_v_[A-Za-z0-9_]+$/;
+const SAFE_ASSET_PATH_RE = /^(?!.*\.\.)(?!\/)(?!.*\/\/)[A-Za-z0-9._@/-]+(?<!\/)$/;
+
+function isSafeAssetPath(asset: unknown): asset is string {
+  if (typeof asset !== 'string' || !asset || !SAFE_ASSET_PATH_RE.test(asset)) return false;
+  return !asset.split('/').some((seg) => seg === '.' || seg === '..');
+}
+
+/** Whether `id` is a valid canonical tile or dependency entity ID. */
+export function isEntityId(id: string): boolean {
+  return parseTileId(id) !== null || isDepId(id);
+}
+
+/** Resolve the private descriptor `.json` path for a private `.mjs` (or `.js`) server/ssr module path. */
+export function privateDescriptorPathOf(refPath: string): string | null {
+  const parsed = parseTileArtifactPath(refPath);
+  if (!parsed || (parsed.facet !== 'server' && parsed.facet !== 'ssr') || parsed.version === 'live') return null;
+  if (parsed.ext !== 'mjs' && parsed.ext !== 'js') return null;
+  return tileArtifactPath(parsed, 'json');
+}
 
 export const CACHE_STORE_CONTROL = 'public, max-age=600';
 export const ARTIFACT_STORE_CONTROL = 'public, max-age=31536000';
@@ -61,7 +78,8 @@ export function siteOf(cacheId: string): string {
 
 /** an engine a site may hand a page over to: an ssr facet's id */
 export function isEngineId(id: string): boolean {
-  return ENTITY_ID_RE.test(id) && id.includes('_t_ssr_');
+  const parsed = parseTileId(id);
+  return parsed !== null && parsed.facet === 'ssr' && parsed.version !== 'live';
 }
 
 /** a version tag as Server-Timing shows it: quotes and weak marks off, short */
@@ -99,11 +117,11 @@ export interface IPrivateDescriptor {
 
 export function asDescriptor(value: unknown): IPrivateDescriptor | null {
   const d = value as { id?: unknown; integrity?: unknown; assets?: unknown };
-  if (typeof d?.id !== 'string' || !SAFE_NAME_RE.test(d.id)) return null;
+  if (typeof d?.id !== 'string' || !isEntityId(d.id)) return null;
   if (d.integrity !== undefined && typeof d.integrity !== 'string') return null;
   const assets = d.assets === undefined ? [] : d.assets;
-  if (!Array.isArray(assets) || assets.some((a) => typeof a !== 'string' || !SAFE_NAME_RE.test(a))) return null;
-  return { id: d.id, integrity: d.integrity, assets: assets as string[] };
+  if (!Array.isArray(assets) || !assets.every(isSafeAssetPath)) return null;
+  return { id: d.id, integrity: d.integrity, assets };
 }
 
 function boundaryCookie(name: string): boolean {

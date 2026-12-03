@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import fs from 'node:fs';
 import path from 'node:path';
 import { startDev } from '../src/dev.mjs';
 import { initProject, parseInitArgs } from '../src/init.mjs';
@@ -41,7 +42,23 @@ const opt = (name, dflt) => {
 
 const values = (name) => args.flatMap((word, index) => word === name && args[index + 1] ? [args[index + 1]] : []);
 
-const root = path.resolve(opt('--root', process.cwd()));
+const publishOverrides = () => ({
+  cabinet: opt('--cabinet', undefined),
+  api: opt('--api', undefined),
+  targetPath: opt('--target-path', undefined),
+  project: opt('--project', opt('--site', undefined)),
+  paletteId: opt('--palette-id', undefined),
+  authOrigins: values('--auth-origin'),
+});
+
+const rawRoot = path.resolve(opt('--root', process.cwd()));
+const root = (() => {
+  try {
+    return fs.realpathSync(rawRoot);
+  } catch {
+    return rawRoot;
+  }
+})();
 
 // Binding the build to the environment happens HERE and only here: the builder itself has no
 // defaults, otherwise a default silently drags node back into portable code.
@@ -136,10 +153,16 @@ switch (cmd) {
     if (releasedFlag) {
       released = await releasedIdsOf(releasedFlag);
     } else if (!flag('--standalone') && !flag('--no-released')) {
-      auto = await resolveAutoReleased(root, {
-        target: opt('--target', 'default'),
-        log: sectionLog('cli'),
-      });
+      try {
+        auto = await resolveAutoReleased(root, {
+          target: opt('--target', 'default'),
+          ...publishOverrides(),
+          log: sectionLog('cli'),
+        });
+      } catch (e) {
+        sectionLog('cli')(e.message);
+        process.exit(1);
+      }
       if (auto) {
         sectionLog('cli')(`build: reusing ${auto.ids.size} released id(s) from ${auto.source}`);
         released = auto.ids;
@@ -205,10 +228,11 @@ switch (cmd) {
   }
   case 'push': {
     // the built distribution released THROUGH the platform's API: no store key here — the token
-    // `mosetta login` kept, the target from mosetta.json's publish.<--target|default>
+    // `mosetta login` kept, resolved from CLI flags > MOSETTA_* env > .mosetta/publish.json
     const asJson = flag('--json');
     const noBuild = flag('--no-build');
     const target = opt('--target', 'default');
+    const overrides = publishOverrides();
     const buildFn = noBuild ? null : async ({ root: buildRoot, target: buildTarget, versionOverride, released: preResolved }) => {
       if (!flag('--no-typecheck') && !(await runTypecheck({ root: buildRoot }))) {
         throw new Error('push: type errors above — nothing pushed (--no-typecheck to bypass)');
@@ -217,6 +241,7 @@ switch (cmd) {
       if (!released && !flag('--standalone') && !flag('--no-released')) {
         const auto = await resolveAutoReleased(buildRoot, {
           target: buildTarget,
+          ...overrides,
           log: asJson ? () => undefined : sectionLog('cli'),
         });
         if (auto) released = auto.ids;
@@ -233,6 +258,7 @@ switch (cmd) {
     try {
       const result = await push(root, {
         target,
+        ...overrides,
         dryRun: flag('--dry-run'),
         check: flag('--check'),
         draft: flag('--draft'),
@@ -260,22 +286,53 @@ switch (cmd) {
     }
     break;
   }
+  case 'link': {
+    try {
+      const target = opt('--target', 'default');
+      const overrides = publishOverrides();
+      const { cabinet, api } = publishTargetOf(root, target, {
+        ...overrides,
+        defaultToCloud: true,
+      });
+      const linked = await linkPublishTarget({
+        root,
+        target,
+        cabinet,
+        api,
+        site: overrides.project,
+        targetPath: overrides.targetPath,
+        paletteId: overrides.paletteId,
+        authOrigins: overrides.authOrigins,
+        force: true,
+        log: sectionLog('cli'),
+      });
+      if (!linked.linked) {
+        throw new Error(`link: could not link targets.${target} (${linked.reason})`);
+      }
+    } catch (e) {
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
+    break;
+  }
   case 'login':
   case 'logout': {
     // a platform's token for this CLI: defaults to Mosetta Cloud (`https://platform.mosetta.org`),
-    // or uses `--cabinet <origin>` / `mosetta.json`'s `publish.<target>`. After sign-in, discovers
-    // available sites and links `publish.<target>` in `mosetta.json` unless `--no-link` is passed.
+    // or uses `--cabinet <origin>` / `.mosetta/publish.json` (`targets.<target>`). After sign-in, discovers
+    // available sites and links `targets.<target>` in `.mosetta/publish.json` unless `--no-link` is passed.
     try {
       const target = opt('--target', 'default');
+      const overrides = publishOverrides();
       const { cabinet, api, authOrigins } = publishTargetOf(root, target, {
-        cabinet: opt('--cabinet', undefined),
+        ...overrides,
         defaultToCloud: true,
       });
-      const resolvedApi = opt('--api', api);
+      const resolvedApi = overrides.api ?? api;
+      const mergedAuthOrigins = [...(authOrigins ?? []), ...(overrides.authOrigins ?? [])];
       if (cmd === 'login') {
         const signedIn = await login(cabinet, {
           api: resolvedApi,
-          authOrigins,
+          authOrigins: mergedAuthOrigins,
           allowOrigins: values('--allow-origin'),
           open: flag('--no-browser') ? () => undefined : undefined,
         });
@@ -285,7 +342,10 @@ switch (cmd) {
             target,
             cabinet,
             api: resolvedApi ?? signedIn.api,
-            site: opt('--project', opt('--site', undefined)),
+            site: overrides.project,
+            targetPath: overrides.targetPath,
+            paletteId: overrides.paletteId,
+            authOrigins: overrides.authOrigins,
             log: sectionLog('cli'),
           });
         }
@@ -301,7 +361,7 @@ switch (cmd) {
   case 'mcp': {
     // the installation's MCP over stdio for an assistant, signed in with this CLI's own sign-in:
     // `claude mcp add mosetta -- mosetta mcp`, `--cabinet https://platform.mosetta.dev` for another
-    // installation (or --target <name> of mosetta.json's publish). stdout is JSON-RPC alone.
+    // installation (or --target <name> of .mosetta/publish.json). stdout is JSON-RPC alone.
     const named = opt('--cabinet', undefined);
     const target = opt('--target', undefined);
     const where = named ? { cabinet: named } : target ? publishTargetOf(root, target) : { cabinet: 'https://platform.mosetta.org', api: 'https://api.mosetta.org' };
@@ -372,7 +432,7 @@ switch (cmd) {
       const parsed = parseDoctorArgs(args);
       const report = await runDoctor(root, parsed);
       if (parsed.json) {
-        console.log(JSON.stringify(report, null, 2));
+        console.log(JSON.stringify(report));
       } else {
         for (const line of doctorLinesOf(report)) sectionLog('doctor')(line);
       }
@@ -385,7 +445,7 @@ switch (cmd) {
   }
   case 'version':
     // a deployed version never changes: a change ships under a new one — `mosetta version patch
-    // --package mosetta-ui` raises it in the distribution's package.json
+    // --package @mosetta/ui-kit-react` raises it in the distribution's package.json
     try {
       raiseVersion(root, { target: opt('--package', undefined), level: args[1] });
     } catch (e) {
@@ -397,24 +457,26 @@ switch (cmd) {
     sectionLog('cli')([
       'usage: mosetta <command> [options]',
       '',
-      '  init [dir] [--template starter|blank|blog] [--brand <name>] [--ci github|gitlab|none] [--yes]',
+      '  init [dir] [--template starter|blank|blog] [--ci github|gitlab|none] [--yes]',
       '      Scaffold a new Mosetta project.',
       '  ci init <github|gitlab> [--branch <name>] [--pm pnpm|npm] [--overwrite]',
       '      Generate GitHub Actions or GitLab CI/CD templates for drafts, version checks, and releases.',
       '  dev [--root <dir>] [--port <n>] [--open] [--write] [--no-typecheck]',
       '      Start the local dev server with SSR, SQLite, and /workbench.',
       '  add tile <name> [--server] [--no-settings] [--no-ui] [--no-styles]',
-      '      Generate a new portable tile under tiles/<name>/.',
+      '      Generate a new portable tile under tiles/<name>/ and register it in package.json#exports.',
       '  eject workbench [--overwrite]',
       '      Materialize an editable pages/workbench/ copy (locked: false).',
       '  build [--root <dir>] [--out <dir>] [--no-typecheck] [--version <X.Y.Z> | --next-version] [--target <name>] [--released <url|file> | --standalone] [--tile-host <[key=]url>] [--spa] [--no-showcase]',
       '      Build client and server tile distributions (or a client-only static SPA with --spa).',
-      '  push [--target <name>] [--no-build] [--check] [--dry-run] [--json] [--draft [--channel <slug>] [--source <kind>] [--title <text>] [--url <https>] [--note <words>]]',
+      '  push [--target <name>] [--cabinet <origin>] [--api <origin>] [--target-path <path>] [--project <name>] [--palette-id <id>] [--auth-origin <origin>] [--no-build] [--check] [--dry-run] [--json] [--draft [--channel <slug>] [--source <kind>] [--title <text>] [--url <https>] [--note <words>]]',
       '      Build and publish a tile palette release or named draft channel through the platform API.',
       '  content <push|pull> [--site <name>] [--target <name>] [--publish] [--overwrite] [--dry-run]',
       '      Sync local pages/ and prefabs/ with a remote site via MCP.',
-      '  login [--cabinet <origin>] [--api <origin>] [--target <name>] [--site <name>] [--no-link] [--no-browser]',
-      '      Sign in (defaults to Mosetta Cloud) and link mosetta.json.',
+      '  login [--cabinet <origin>] [--api <origin>] [--target <name>] [--project <name>] [--target-path <path>] [--palette-id <id>] [--auth-origin <origin>] [--no-link] [--no-browser]',
+      '      Sign in (defaults to Mosetta Cloud) and link .mosetta/publish.json.',
+      '  link [--target <name>] [--cabinet <origin>] [--api <origin>] [--project <name>] [--target-path <path>] [--palette-id <id>] [--auth-origin <origin>]',
+      '      Link or update a target in .mosetta/publish.json.',
       '  logout [--cabinet <origin> | --target <name>]',
       '      Remove the saved local CLI credential.',
       '  site <create <name>|list> [--cabinet <origin>] [--target <name>] [--no-link]',
@@ -431,7 +493,7 @@ switch (cmd) {
       '      Manage site or local dev secrets and settings (value read from stdin).',
       '  doctor [--root <dir>] [--target <name>] [--offline] [--json]',
       '      Check project config, auth, connectivity, secrets, and build readiness.',
-      '  version <patch|minor|major> [--package <brand|name>]',
+      '  version <patch|minor|major> [--package <name>]',
       '      Bump the distribution version before a new release.',
     ].join('\n'));
 }

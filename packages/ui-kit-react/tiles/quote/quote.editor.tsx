@@ -13,11 +13,11 @@ export default defineEditorSide<IQuoteSettings>({
   preview: {
     children: [{
       id: 'quote',
-      reference: '_ns_mosetta-ui_t_component_n_quote_v_0_0_1',
+      reference: '@mosetta/ui-kit-react@0.0.1/quote',
       settings: { cite: 'Someone' },
       children: [{
         id: 'quote-1',
-        reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_1',
+        reference: '@mosetta/ui-kit-react@0.0.1/text',
         settings: { text: 'A quotation is a container: the quoted words are blocks of their own.', tone: 'default', size: 'default' },
         children: [],
       }],

@@ -213,6 +213,28 @@ describe('code sources: stores of one key are one source, the first is the host'
     const parsed = parseStoreConnectors([shop('public-code', 'http://shop/'), { ...web('public-code'), source: '../escape' }, { ...web('public-code'), source: 7 }]);
     expect(parsed).toEqual([shop('public-code', 'http://shop/')]);
   });
+
+  it('parseStoreConnectors: retains scoped npm sources and draft overlay sources while rejecting traversal', () => {
+    const valid = [
+      { ...web('public-code'), source: '@acme/shop' },
+      { ...web('private-code'), source: '@mosetta/cabinet' },
+      { ...web('public-code'), source: '@acme/shop/drafts/pr-42-v1' },
+      { ...web('public-code'), source: 'my.pkg' },
+      { ...web('public-code'), source: 'my.pkg/drafts/pr-42-v1' },
+      { ...web('public-code'), source: 'ext/ext_0123456789abcdef' },
+    ];
+    const invalid = [
+      { ...web('public-code'), source: '@acme' },
+      { ...web('public-code'), source: '@Upper/Pkg' },
+      { ...web('public-code'), source: '@acme/../evil' },
+      { ...web('public-code'), source: '@acme/a/b' },
+      { ...web('public-code'), source: 'a/../escape' },
+      { ...web('public-code'), source: 'foo//bar' },
+      { ...web('public-code'), source: 'foo/' },
+      { ...web('public-code'), source: 'foo.' },
+    ];
+    expect(parseStoreConnectors([...valid, ...invalid])).toEqual(valid);
+  });
 });
 
 describe('connectorsFromSingleOrigin: the single-origin formula (dev descriptor = runner registry)', () => {

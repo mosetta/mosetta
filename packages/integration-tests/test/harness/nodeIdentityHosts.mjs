@@ -108,6 +108,7 @@ import { BROWSER_SESSION_COOKIE } from '../../../server-action/src/core/core.ts'
 import { databaseOf, serverSchemaBuilder } from '../../../server-action/src/server/server.ts';
 import { FactoryGate } from '../../../server/src/FactoryGate.ts';
 import { sriOf } from '../../../server/src/factory/shared.ts';
+import { artifactKeyOf } from '../../../build/src/moduleName.mjs';
 import { SqlSecrets } from '../../../server/src/secrets/sqlSecrets.ts';
 import { createStoreCapability } from '../../../server/src/storeGrant.ts';
 import { ConnectorHandle, StoreCapabilityCore, tileHostOf } from '../../../stores/src/stores.ts';
@@ -141,18 +142,18 @@ function managedFixture(site) {
     const ref = entry.reference;
     if (
       ref?.type !== 'server'
-      || !(ref.namespace === 'mosetta-editor' && ['content', 'memory', 'mcp'].includes(ref.name ?? '')
-        || ref.namespace === 'assistant' && ref.name === 'assistant')
+      || !(ref.namespace === '@mosetta/editor' && ['content', 'memory', 'mcp'].includes(ref.name ?? '')
+        || ref.namespace === '@mosetta/assistant' && ref.name === 'assistant')
     ) {
       continue;
     }
     if (typeof entry.integrity !== 'string' || !/^sha256-[A-Za-z0-9+/]{43}=$/.test(entry.integrity)) {
       throw new Error('The fixture release is missing an exact monolith SRI');
     }
-    const key = `modules/${entry.id}/${entry.id}.js`;
+    const key = artifactKeyOf(entry.id);
     const pin = { moduleId: entry.id, path: key, integrity: entry.integrity, sourceUrl: urlFor(key) };
     pins.content.push(pin);
-    if (ref.namespace === 'mosetta-editor' && ref.name === 'memory') pins.personal.push(pin);
+    if (ref.namespace === '@mosetta/editor' && ref.name === 'memory') pins.personal.push(pin);
   }
   const hash = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
   const seeds = (site.fixture.contentSeeds ?? []).map((name) => {
@@ -500,7 +501,7 @@ export async function startNodeIdentityHosts({ sites, people, shared = false }) 
       if (!actual) {
         const made = await new SqlRegistry(primaryDb, { newId: () => site.projectId }).create({
           subdomain: 'fixture-' + site.name,
-          namespace: site.name,
+          namespace: site.namespace ?? site.name,
           owner,
           status: 'active',
         });
@@ -510,7 +511,7 @@ export async function startNodeIdentityHosts({ sites, people, shared = false }) 
       const state = await registry.roleState(site.projectId);
       if (
         !actual
-        || actual.namespace !== site.name
+        || actual.namespace !== (site.namespace ?? site.name)
         || actual.status !== 'active'
         || actual.ready !== true
         || !state?.members.some((member) => member.userId === owner.id && member.roleId === 'owner')
@@ -696,7 +697,7 @@ export async function startNodeIdentityHosts({ sites, people, shared = false }) 
       if (!site) throw new IdentityError('FORBIDDEN');
       const served = new Set(project.servedPalettes ?? []);
       const extra = (project.palettes ?? []).flatMap((brand) => {
-        const publisher = configured.find((one) => one.name === brand);
+        const publisher = configured.find((one) => (one.namespace ?? one.name) === brand || one.name === brand);
         if (!publisher) return [];
         return publisher.providers
           .filter((entry) => entry.store === 'public-code' || (!served.has(brand) && entry.store === 'private-code'))

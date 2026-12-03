@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { build } from '../../build/src/build.mjs';
+import { artifactKeyOf } from '../../build/src/moduleName.mjs';
 import { checkPaletteBuild } from '../../build/src/release.mjs';
 import { releasedIdsOf } from '../../cli/src/staticBuild.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
@@ -27,7 +28,7 @@ describe('a build into a target that already holds part of it', () => {
 
   it('builds its own, leaves the released library and the released published package', async () => {
     const before = tileDescriptorsOf(full);
-    const uiDistribution = before.find((e) => e.reference?.type === 'distribution' && e.reference.namespace === 'mosetta-ui');
+    const uiDistribution = before.find((e) => e.reference?.type === 'distribution' && e.reference.namespace === '@mosetta/ui-kit-react');
     const react = before.find((e) => e.reference?.type === 'package' && e.reference.specifier === 'react' && !e.local);
     const ownPackage = before.find((e) => e.reference?.type === 'package' && e.local);
     expect(uiDistribution, 'the fixture is built with the ui kit').toBeTruthy();
@@ -39,12 +40,12 @@ describe('a build into a target that already holds part of it', () => {
     const after = tileDescriptorsOf(partial);
     const ids = new Set(after.map((e) => e.id));
 
-    expect(after.some((e) => e.reference?.namespace === 'mosetta-ui'), 'nothing of the released library').toBe(false);
-    expect(partial.fs.get(`public/modules/${react.id}/${react.id}.js`), 'the released package is not built').toBeUndefined();
+    expect(after.some((e) => e.reference?.namespace === '@mosetta/ui-kit-react'), 'nothing of the released library').toBe(false);
+    expect(partial.fs.get(`public/${artifactKeyOf(react.id)}`), 'the released package is not built').toBeUndefined();
     expect(ids.has(react.id)).toBe(false);
     expect(ids.has(ownPackage.id), 'a package of its own sources is built all the same').toBe(true);
 
-    const own = before.filter((e) => e.reference?.namespace === 'renderfx' && e.reference.type !== 'distribution');
+    const own = before.filter((e) => e.reference?.namespace === '@fixture/renderapp' && e.reference.type !== 'distribution');
     expect(own.length).toBeGreaterThan(0);
     for (const entry of own) {
       const built = after.find((e) => e.id === entry.id);
@@ -63,11 +64,11 @@ describe('a build into a target that already holds part of it', () => {
     try {
       // what the platform holds: every tile of another brand, every published package
       const file = path.join(dir, 'modules.json');
-      fs.writeFileSync(file, JSON.stringify(before.filter((e) => e.reference?.namespace !== 'renderfx' && !e.local)));
+      fs.writeFileSync(file, JSON.stringify(before.filter((e) => e.reference?.namespace !== '@fixture/renderapp' && !e.local)));
       const palette = await build(root, { ...nodeBinding, mode: 'production', log: () => {}, released: await releasedIdsOf(file) });
       const catalogs = { public: tileDescriptorsOf(palette), private: JSON.parse(palette.fs.get('private/modules.json')) };
-      expect(() => checkPaletteBuild(catalogs, 'renderfx')).not.toThrow();
-      expect(() => checkPaletteBuild({ public: before, private: [] }, 'renderfx'), 'the whole build is not one').toThrow(/is not of the brand renderfx/);
+      expect(() => checkPaletteBuild(catalogs, '@fixture/renderapp')).not.toThrow();
+      expect(() => checkPaletteBuild({ public: before, private: [] }, '@fixture/renderapp'), 'the whole build is not one').toThrow(/is not of the brand @fixture\/renderapp/);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

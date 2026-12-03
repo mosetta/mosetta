@@ -1,16 +1,17 @@
 // WHICH blocks a text paste becomes: the splitter needs full references (namespace, name,
 // version), and it must not guess them. Two sources, in order: the catalog the palette has in
 // hand (registered here when it arrives), and the page itself — a document that already shows a
-// mosetta-ui block names the version to use. Neither → the paste is declined with a hint.
+// @mosetta/ui-kit-react block names the version to use. Neither → the paste is declined with a hint.
 import { DiContainer, SingleDiToken } from '@mosetta/di';
 import { compareVersions } from '@mosetta/content';
 import type { ICatalogEntry, IBlueprintNodeDoc } from '@mosetta/content';
+import { formatBlueprintRef, parseBlueprintRef } from '@mosetta/runtime/naming';
 import type { IBlockVocabulary } from './pasteText';
 
-const UI_NAMESPACE = 'mosetta-ui';
+const UI_NAMESPACE = '@mosetta/ui-kit-react';
 const NAMES: (keyof IBlockVocabulary)[] = ['heading', 'text', 'list', 'item', 'quote'];
 
-const reference = (version: string, name: string) => `_ns_${UI_NAMESPACE}_t_component_n_${name}_v_${version}`;
+const reference = (version: string, name: string) => formatBlueprintRef({ pkg: UI_NAMESPACE, version, tile: name });
 
 const vocabularyAt = (version: string): IBlockVocabulary => Object.fromEntries(NAMES.map((name) => [name, reference(version, name)])) as unknown as IBlockVocabulary;
 
@@ -36,13 +37,13 @@ export function vocabularyFromCatalog(entries: readonly ICatalogEntry[]): IBlock
   return null;
 }
 
-const NODE_RE = new RegExp(`^_ns_${UI_NAMESPACE}_t_component_n_[A-Za-z0-9]+_v_(.+)$`);
-
-/** the ui-kit version the PAGE already uses — the first mosetta-ui block met in document order */
+/** the ui-kit version the PAGE already uses — the first @mosetta/ui-kit-react block met in document order */
 export function vocabularyFromDoc(doc: IBlueprintNodeDoc): IBlockVocabulary | null {
   const walk = (node: IBlueprintNodeDoc): string | null => {
-    const m = NODE_RE.exec(node.reference);
-    if (m) return m[1];
+    const parsed = parseBlueprintRef(node.reference);
+    if (parsed && parsed.pkg === UI_NAMESPACE && parsed.facet === 'component' && parsed.version !== 'live') {
+      return parsed.version;
+    }
     for (const child of node.children ?? []) {
       const found = walk(child);
       if (found) return found;

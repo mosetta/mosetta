@@ -88,7 +88,7 @@ const queryOf = (host: ReturnType<typeof fakeAddress>) => queryParamsOf(host as 
 describe('QueryParams (the address-bar face)', () => {
   it('the arrangement grammar lands RAW — none of its characters percent-encode', () => {
     const host = fakeAddress('http://localhost/draft');
-    const wire = '20:(60:tree,palette),1*0!~2*0,settings;_ns_x_t_component_n_canvas_v_0_0_1';
+    const wire = '20:(60:tree,palette),1*0!~2*0,settings;x@0.0.1/canvas/component';
     queryOf(host).set('workbench', wire);
     expect(host.location.href).toBe(`http://localhost/draft?workbench=${wire}`);
     expect(queryOf(host).get('workbench')).toBe(wire);

@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DocIndex, docModuleOf, linksIn, parseDocComments, renderLinks, renderModule, renderPackageDocs, renderPaletteDocs,
-  scanDocModules, settingsTable, slugOf, summaryOf, tileDocModule,
+  scanDocModules, settingsTable, slugOf, summaryOf, tileDocHref, tileDocModule,
 } from '../../build/src/docs.mjs';
 
 const ROUTING = `import x from 'y';
@@ -143,12 +143,73 @@ describe('modules and the index', () => {
       '/kit/tiles/heading/heading.icon.svg': '<svg/>',
       '/kit/tiles/text/text.component.tsx': '// plain',
     });
-    const { module, files } = tileDocModule(fs, '/kit/tiles/heading', { brand: 'mosetta-ui', name: 'heading' });
+    const { module, files } = tileDocModule(fs, '/kit/tiles/heading', { brand: '@mosetta/ui-kit-react', name: 'heading' });
     expect(files.map((f: string) => f.split('/').pop())).toEqual(['heading.component.tsx', 'heading.settings.ts', 'heading.editor.tsx']);
-    expect(module).toMatchObject({ kind: 'tile', address: 'mosetta-ui/heading', title: 'Heading', summary: 'A heading of the page.' });
+    expect(module).toMatchObject({ kind: 'tile', address: '@mosetta/ui-kit-react/heading', title: 'Heading', summary: 'A heading of the page.' });
     expect(module!.sections.map((s) => s.title)).toEqual(['Levels']);
     expect(module!.problems.map((p) => p.message)).toEqual([expect.stringContaining('heading.component.tsx already opens')]);
-    expect(tileDocModule(fs, '/kit/tiles/text', { brand: 'mosetta-ui', name: 'text' }).module).toBeNull();
+    expect(tileDocModule(fs, '/kit/tiles/text', { brand: '@mosetta/ui-kit-react', name: 'text' }).module).toBeNull();
+  });
+
+  it('orders nested tile facet files by tileBase ahead of alphabetical helper files in tileDocModule', () => {
+    const fs = fakeFs({
+      '/kit/tiles/forms/button/alpha.ts': 'export const helper = 1;\n',
+      '/kit/tiles/forms/button/button.settings.ts': '/** @topic Label\nButton label. */',
+      '/kit/tiles/forms/button/button.component.tsx': '/** @doc Button\nA nested button. */',
+      '/kit/tiles/forms/button/button.editor.tsx': '/** @topic Editor\nEditor controls. */',
+    });
+    const { module, files } = tileDocModule(fs, '/kit/tiles/forms/button', { brand: '@acme/ui', name: 'forms/button' });
+    expect(files.map((f: string) => f.split('/').pop())).toEqual([
+      'button.component.tsx',
+      'button.settings.ts',
+      'button.editor.tsx',
+      'alpha.ts',
+    ]);
+    expect(module).toMatchObject({ kind: 'tile', address: '@acme/ui/forms/button', title: 'Button' });
+  });
+
+  it('supports explicit Form 2 files in tileDocModule and computes multi-segment relative links in tileDocHref', () => {
+    const fs = fakeFs({
+      '/kit/src/postList/view.tsx': '/** @doc Post list\nSee {@link forms/button#styling} and {@link @mosetta/ui/card}. */',
+      '/kit/src/postList/settings.ts': '/** @topic Limit\nMax items. */',
+      '/kit/src/forms/button/index.tsx': '/** @doc Button\nA button. */\n/** @topic Styling\nColors. */',
+      '/other/src/card/view.tsx': '/** @doc Card\nA card. */',
+      '/acme/src/badge/view.tsx': '/** @doc Badge\nA badge. */',
+    });
+    const postList = tileDocModule(fs, '/kit/src/postList', {
+      brand: '@mosetta/blog-kit',
+      name: 'post-list',
+      files: ['/kit/src/postList/view.tsx', '/kit/src/postList/settings.ts'],
+    }).module!;
+    const button = tileDocModule(fs, '/kit/src/forms/button', {
+      brand: '@mosetta/blog-kit',
+      name: 'forms/button',
+      files: ['/kit/src/forms/button/index.tsx'],
+    }).module!;
+    const card = tileDocModule(fs, '/other/src/card', {
+      brand: '@mosetta/ui',
+      name: 'card',
+      files: ['/other/src/card/view.tsx'],
+    }).module!;
+    const badge = tileDocModule(fs, '/acme/src/badge', {
+      brand: '@acme/kit',
+      name: 'badge',
+      files: ['/acme/src/badge/view.tsx'],
+    }).module!;
+
+    const index = new DocIndex().add(postList).add(button).add(card).add(badge);
+    const paths = new Map([
+      [postList.address, '@mosetta/blog-kit@0.0.6/post-list/doc.md'],
+      [button.address, '@mosetta/blog-kit@0.0.6/forms/button/doc.md'],
+      [card.address, '@mosetta/ui@0.0.9/card/doc.md'],
+      [badge.address, '@acme/kit@0.1.0/badge/doc.md'],
+    ]);
+    const href = tileDocHref(index, (m: { address: string }) => paths.get(m.address)!)(postList);
+
+    expect(href('forms/button#styling')).toBe('../forms/button/doc.md#styling');
+    expect(href('@mosetta/ui/card')).toBe('../../ui@0.0.9/card/doc.md');
+    expect(href('@acme/kit/badge')).toBe('../../../@acme/kit@0.1.0/badge/doc.md');
+    expect(href('#limit')).toBe('#limit');
   });
 });
 

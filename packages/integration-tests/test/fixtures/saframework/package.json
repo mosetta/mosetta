@@ -1,5 +1,10 @@
 {
   "name": "@fixture/saframework",
   "version": "0.0.1",
-  "private": true
+  "private": true,
+  "description": "Integration fixture for @mosetta/server-action framework isolate bundling.",
+  "exports": {
+    "./echo": "./tiles/echo/echo.server.ts"
+  },
+  "mosetta": {}
 }

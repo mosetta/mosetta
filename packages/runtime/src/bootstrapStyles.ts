@@ -1,6 +1,6 @@
 import type { IClosureEntry, TileCatalogIndex } from './bootstrapCatalog';
+import { isDepId } from './naming.js';
 
-const DEP_PREFIX = '_ns_package_t_package_n_';
 const STYLESHEET_PATIENCE_MS = 5000;
 
 /**
@@ -55,7 +55,7 @@ export class StylesheetInjector {
     sheets: Promise<void>[],
   ): void {
     for (const [id, { entity, at }] of closure) {
-      if (id.startsWith(DEP_PREFIX) !== pkgLayer) continue;
+      if (isDepId(id) !== pkgLayer) continue;
       for (const asset of entity?.assets ?? []) {
         if (asset.endsWith('.css')) {
           sheets.push(this.injectOnce(this.catalog.artifactUrl(id, asset, at)));

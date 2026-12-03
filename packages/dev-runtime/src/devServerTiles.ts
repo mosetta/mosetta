@@ -77,19 +77,6 @@ export function renderWorkbenchLoginGuideHtml(): Response {
   });
 }
 
-function readProjectBrand(appRoot: string): string {
-  try {
-    const raw = fs.readFileSync(path.join(appRoot, 'mosetta.json'), 'utf8');
-    const parsed = JSON.parse(raw) as { brand?: unknown } | null;
-    if (typeof parsed?.brand === 'string' && ScaffoldNames.validateBrandName(parsed.brand).ok) {
-      return parsed.brand;
-    }
-  } catch {
-    // fallback: missing or unreadable mosetta.json defaults to brand 'app'.
-  }
-  return 'app';
-}
-
 interface IParsedTileRequest {
   readonly name: string;
   readonly ui?: boolean;
@@ -148,13 +135,20 @@ async function parseTileRequestBody(
   };
 }
 
-export async function handleDevTiles(
+function syncTilePackageExport(appRoot: string, tile: IParsedTileRequest): void {
+  const pkgPath = path.join(appRoot, 'package.json');
+  if (!fs.existsSync(pkgPath)) return;
+  const reg = TileScaffold.registerPackageExport(fs.readFileSync(pkgPath, 'utf8'), tile);
+  if (reg.updated) {
+    fs.writeFileSync(pkgPath, reg.text, 'utf8');
+  }
+}
+
+async function authorizeDevTileRequest(
   request: Request,
   url: URL,
-  options: { readonly env: IDevEnv; readonly reqPath: string },
+  env: IDevEnv,
 ): Promise<Response | null> {
-  const { env, reqPath } = options;
-  if (reqPath !== DEV_TILES_PATH) return null;
   if (request.method !== 'POST') {
     return noStoreJson(405, { error: { code: 'METHOD', message: 'Method not allowed.' } });
   }
@@ -169,20 +163,34 @@ export async function handleDevTiles(
   if (!tilePrincipal) {
     return noStoreJson(403, { error: { code: 'FORBIDDEN', message: 'Authenticated local developer session required.' } });
   }
+  return null;
+}
+
+export async function handleDevTiles(
+  request: Request,
+  url: URL,
+  options: { readonly env: IDevEnv; readonly reqPath: string },
+): Promise<Response | null> {
+  const { env, reqPath } = options;
+  if (reqPath !== DEV_TILES_PATH) return null;
+  const denied = await authorizeDevTileRequest(request, url, env);
+  if (denied) return denied;
 
   const parsed = await parseTileRequestBody(request);
   if (!parsed.ok) return parsed.response;
 
   let files: Map<string, string>;
   try {
-    files = new TileScaffold().generate({ ...parsed.data, brand: readProjectBrand(env.DEV_APP_ROOT) });
+    files = new TileScaffold().generate(parsed.data);
   } catch (error) {
     const cause = Errors.toError(error);
     return noStoreJson(400, { error: { code: 'INVALID_INPUT', message: cause.message || 'Invalid tile options.' } });
   }
 
   try {
-    const result = new ScaffoldWriter().write(env.DEV_APP_ROOT, files, { overwrite: false });
+    const appRoot = env.DEV_APP_ROOT!;
+    const result = new ScaffoldWriter().write(appRoot, files, { overwrite: false });
+    syncTilePackageExport(appRoot, parsed.data);
     return noStoreJson(201, { ok: true, name: parsed.data.name, files: result.created, absolutePaths: result.absolutePaths });
   } catch (error) {
     if (error instanceof ScaffoldConflictError) {

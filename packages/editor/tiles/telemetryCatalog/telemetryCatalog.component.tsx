@@ -35,7 +35,7 @@ function PaletteGroupsSection({
         <div className="tel-catalog__empty">
           {needle
             ? 'No connected palette events match the filter.'
-            : 'No connected palettes declare custom events yet. Add a <tile>.events.ts file or telemetryEvents entry in mosetta.json using TelemetrySchemaValidator.defineEvent() and TelemetrySchemaValidator.defineEvents([...]).'}
+            : 'No connected palettes declare custom events yet. Add a <tile>.events.ts file or mosetta.telemetryEvents entry in package.json using TelemetrySchemaValidator.defineEvent() and TelemetrySchemaValidator.defineEvents([...]).'}
         </div>
       ) : (
         <div className="tel-catalog__groups">

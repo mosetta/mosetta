@@ -37,11 +37,11 @@ export interface ILibraryPrefabEntry {
   readonly name: string;
   /** the distribution version that brought it */
   readonly version: string;
-  /** what a page names to place it: `_ns_<namespace>_t_prefab_n_<name>_v_live` */
+  /** what a page names to place it: `<pkg>@live/<name>/prefab` */
   readonly reference: string;
 }
 
-/** A DISTRIBUTION as its catalog entity describes it (`mosetta.json` of its package). */
+/** A DISTRIBUTION as its catalog entity describes it (`package.json` of its package). */
 export interface IDistributionEntry {
   readonly id: string;
   readonly namespace: string;
@@ -63,7 +63,7 @@ export interface IDistributionEntry {
 }
 
 // Validation primitives shared by the zod factories and any plain-JS consumer (the node provider).
-export const CANONICAL_REFERENCE_RE = /^_ns_[A-Za-z0-9._-]+_t_[a-z][A-Za-z0-9]*_n_[A-Za-z0-9._-]+_v_[A-Za-z0-9_]+$/;
+export const CANONICAL_REFERENCE_RE = /^(?!.*\.\.)(?:@[a-z0-9][a-z0-9-]{0,63}\/)?[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9_-])?@(?:live|[0-9]+(?:\.[0-9]+)*(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\/(?!@)(?!.*(?:^|\/)\.(?:\/|$))(?!.*\/\/)[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
 
 // Entity names follow the module/prefab naming convention: lowerCamel, alphanumeric.
 export const ENTITY_NAME_RE = /^[a-z][A-Za-z0-9]*$/;

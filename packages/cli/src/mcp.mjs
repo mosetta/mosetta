@@ -6,7 +6,7 @@
  * command. The bridge forwards each message to `<api>/mcp` with the token
  * {@link login|mosetta login} keeps, read on every request — no token is copied into the
  * assistant's settings, and signing in again needs no change there. The installation is
- * `platform.mosetta.org` unless `--cabinet` or a `publish.<target>` of `mosetta.json` names another; its
+ * `platform.mosetta.org` unless `--cabinet` or `targets.<target>` in `.mosetta/publish.json` names another; its
  * Known stage/production APIs have explicit defaults; custom installations use `--api`. Standard output carries JSON-RPC alone;
  * everything else goes to standard error.
  */

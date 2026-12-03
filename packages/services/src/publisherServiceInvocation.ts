@@ -1,3 +1,4 @@
+import { isValidPackageName } from '@mosetta/core/naming';
 import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
 import { IdentityError } from '@mosetta/identity';
 import type { IIdentityRequestCaller } from '@mosetta/identity';
@@ -28,9 +29,26 @@ interface IFreshService {
   readonly grants: readonly (readonly string[])[];
 }
 
-const BRAND_RE = /^[a-z][a-z0-9-]{0,54}$/;
 const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]{1,40})?$/;
-const PALETTE_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const SOURCE_OPS = new Set(['sources', 'check', 'draft', 'release']);
+const BUILT_OPS = new Set(['plan', 'push', 'draft', 'drafts']);
+
+function tailAfterPalette(pathname: string, kind: string, palette: string): string | null {
+  for (const seg of [palette, encodeURIComponent(palette)]) {
+    const prefix = `${kind}${seg}/`;
+    if (pathname.startsWith(prefix)) return pathname.slice(prefix.length);
+  }
+  return null;
+}
+
+function codeCallbackOperation(pathname: string, palette: string, method: string): 'code.edit' | 'code.release' | null {
+  const srcOp = tailAfterPalette(pathname, '/v1/palettes/', palette);
+  if (srcOp && SOURCE_OPS.has(srcOp)) return method === (srcOp === 'sources' ? 'GET' : 'POST') ? (srcOp === 'release' ? 'code.release' : 'code.edit') : null;
+  if (method !== 'POST') return null;
+  const builtOp = tailAfterPalette(pathname, '/v1/code/palettes/', palette);
+  if (builtOp && BUILT_OPS.has(builtOp)) return builtOp === 'plan' || builtOp === 'push' ? 'code.release' : 'code.edit';
+  return pathname === `/v1/builds/palettes/${palette}` || pathname === `/v1/builds/palettes/${encodeURIComponent(palette)}` ? 'code.edit' : null;
+}
 const PERSONAL_MEMORY_ACTIONS = new Set([
   'listConversations',
   'readConversation',
@@ -46,7 +64,7 @@ function validatePlan(plan: IServiceInvocationPlan): IServiceInvocationPlan {
   if (
     !ProjectAllowances.isId(plan.consumerProjectId)
     || !ProjectAllowances.isId(plan.installation)
-    || !BRAND_RE.test(plan.brand)
+    || !isValidPackageName(plan.brand)
     || !VERSION_RE.test(plan.version)
     || !grant
     || (plan.block !== null && (typeof plan.block !== 'string' || plan.block.length > SERVICE_BLOCK_MAX))
@@ -124,7 +142,7 @@ export class PublisherServiceInvocation {
     if (!fresh.grants.every((grant) => grant.includes(CODE_GRANT)) || !this.ports.code) return null;
     const code = await this.ports.code();
     if (!code) return null;
-    if (code.projectId !== this.plan.consumerProjectId || !PALETTE_RE.test(code.palette)) {
+    if (code.projectId !== this.plan.consumerProjectId || !isValidPackageName(code.palette)) {
       throw new IdentityError('FORBIDDEN');
     }
     assertValidServiceOrigin(code.api);
@@ -184,16 +202,8 @@ export class PublisherServiceInvocation {
   private authorizeCodeCallback(request: Request, url: URL, context: { readonly fresh: IFreshService; readonly code: ISiteCode }): void {
     const { fresh, code } = context;
     if (!fresh.grants.every((set) => set.includes(CODE_GRANT))) throw new IdentityError('FORBIDDEN');
-    const source = new RegExp(`^/v1/palettes/${code.palette}/(sources|check|draft|release)$`).exec(url.pathname);
-    const built = new RegExp(`^/v1/code/palettes/${code.palette}/(plan|push|draft|drafts)$`).exec(url.pathname);
-    const build = url.pathname === `/v1/builds/palettes/${code.palette}`;
-    const readSources = source?.[1] === 'sources' && request.method === 'GET';
-    if ((!source && !built && !build) || (!readSources && request.method !== 'POST')) {
-      throw new IdentityError('FORBIDDEN');
-    }
-    const operation = source?.[1] === 'release' || (built && ['plan', 'push'].includes(built[1]))
-      ? 'code.release'
-      : 'code.edit';
+    const operation = codeCallbackOperation(url.pathname, code.palette, request.method);
+    if (!operation) throw new IdentityError('FORBIDDEN');
     const policy = new AccessPolicy(fresh.caller.current.projectId, fresh.caller.current.scopeIds);
     if (!policy.can(fresh.caller.current, operation, '*')) throw new IdentityError('FORBIDDEN');
   }
@@ -227,7 +237,7 @@ export class PublisherServiceInvocation {
     if (url.pathname === '/__mosetta__/project') {
       return send.fetch(stripServiceRequestHeaders(request));
     }
-    if (url.pathname === '/__mosetta__/scopes' && fresh.grants.every((grant) => ServiceProtocolCodec.grantAllows(grant, 'mosetta-editor', 'content'))) {
+    if (url.pathname === '/__mosetta__/scopes' && fresh.grants.every((grant) => ServiceProtocolCodec.grantAllows(grant, '@mosetta/editor', 'content'))) {
       return send.fetch(stripServiceRequestHeaders(request));
     }
     if (url.pathname === '/api/server-action/') {
@@ -242,7 +252,7 @@ export class PublisherServiceInvocation {
     const { fresh, send } = context;
     if (url.pathname === PROJECT_MEMORY_PATH || url.pathname === CONTENT_COMMAND_PATH) {
       const tile = url.pathname === PROJECT_MEMORY_PATH ? 'memory' : 'content';
-      const allowed = fresh.grants.every((grant) => ServiceProtocolCodec.grantAllows(grant, 'mosetta-editor', tile));
+      const allowed = fresh.grants.every((grant) => ServiceProtocolCodec.grantAllows(grant, '@mosetta/editor', tile));
       if (request.method !== 'POST' || !this.ports.contentAllowed?.() || !allowed) {
         throw new IdentityError('FORBIDDEN');
       }

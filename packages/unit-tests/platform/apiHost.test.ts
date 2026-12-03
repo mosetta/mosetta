@@ -55,16 +55,36 @@ describe('publish targets', () => {
 describe('the API\'s modules', () => {
   it('a server module of the API at its newest version; other namespaces and kinds are not it', async () => {
     const catalog = [
-      { id: 'a', reference: { namespace: 'mosetta-api', type: 'server', name: 'code', version: '0.0.9' } },
-      { id: 'b', reference: { namespace: 'mosetta-api', type: 'server', name: 'code', version: '0.0.10' } },
-      { id: 'c', reference: { namespace: 'other', type: 'server', name: 'code', version: '9.9.9' } },
-      { id: 'd', reference: { namespace: 'mosetta-api', type: 'component', name: 'code', version: '1.0.0' } },
+      { id: '@mosetta/api@0.0.9/code/server', reference: { namespace: '@mosetta/api', type: 'server', name: 'code', version: '0.0.9' } },
+      { id: '@mosetta/api@0.0.10/code/server', reference: { namespace: '@mosetta/api', type: 'server', name: 'code', version: '0.0.10' } },
+      { id: 'other@9.9.9/code/server', reference: { namespace: 'other', type: 'server', name: 'code', version: '9.9.9' } },
+      { id: '@mosetta/api@1.0.0/code/component', reference: { namespace: '@mosetta/api', type: 'component', name: 'code', version: '1.0.0' } },
     ];
     const fetchImpl = (() => Promise.resolve(new Response(JSON.stringify(catalog), { headers: { etag: '"1"' } }))) as unknown as typeof fetch;
     const own = [{ name: 'api-private', store: 'private-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.example/api/' } }] as const;
-    const modules = new ApiModules(own, 'mosetta-api', fetchImpl);
-    expect(await modules.fullIdOf('code')).toBe('b');
+    const modules = new ApiModules(own, '@mosetta/api', fetchImpl);
+    expect(await modules.fullIdOf('code')).toBe('@mosetta/api@0.0.10/code/server');
     expect(await modules.fullIdOf('nope')).toBeNull();
+  });
+
+  it('ranks stable over prerelease and follows SemVer 2.0.0 prerelease precedence', async () => {
+    const catalog = [
+      { id: '@acme/api@1.0.0-rc.1/forms/pay/server' },
+      { id: '@acme/api@1.0.0/forms/pay/server' },
+      { id: '@acme/api@1.0.0-alpha.1/billing/server' },
+      { id: '@acme/api@1.0.0-beta.1/billing/server' },
+      { id: '@acme/api@1.0.0-1/numeric/server' },
+      { id: '@acme/api@1.0.0-alpha/numeric/server' },
+      { id: '@acme/api@1.0.0-alpha.2/dotnum/server' },
+      { id: '@acme/api@1.0.0-alpha.10/dotnum/server' },
+    ];
+    const fetchImpl = (() => Promise.resolve(new Response(JSON.stringify(catalog)))) as unknown as typeof fetch;
+    const own = [{ name: 'api-private', store: 'private-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.example/api/' } }] as const;
+    const modules = new ApiModules(own, '@acme/api', fetchImpl);
+    expect(await modules.fullIdOf('forms/pay')).toBe('@acme/api@1.0.0/forms/pay/server');
+    expect(await modules.fullIdOf('billing')).toBe('@acme/api@1.0.0-beta.1/billing/server');
+    expect(await modules.fullIdOf('numeric')).toBe('@acme/api@1.0.0-alpha/numeric/server');
+    expect(await modules.fullIdOf('dotnum')).toBe('@acme/api@1.0.0-alpha.10/dotnum/server');
   });
 });
 
@@ -83,10 +103,10 @@ describe('serving the API', () => {
     const host: Omit<IApiHost, 'identity'> = {
       registry,
       cabinetProjectId: cabinet.id,
-      operatorPermission: 'cabinet.operate',
+      operatorPermission: '@mosetta/cabinet.operate',
       targets: parsePublishTargets(TARGETS),
       captureTarget: () => Promise.resolve(),
-      fullIdOf: (module) => Promise.resolve(module === 'code' || module === 'build' ? `_ns_mosetta-api_t_server_n_${module}_v_0_0_1` : null),
+      fullIdOf: (module) => Promise.resolve(module === 'code' || module === 'build' ? `@mosetta/api@0.0.1/${module}/server` : null),
       run: (request, grants) => {
         ran.push(request);
         granted.push(grants?.target.providers);
@@ -184,7 +204,7 @@ describe('serving the API', () => {
     });
     expect(res.status).toBe(200);
     const inward = ran[0];
-    expect(new URL(inward.url).pathname).toBe('/api/server-action/_ns_mosetta-api_t_server_n_code_v_0_0_1/push');
+    expect(new URL(inward.url).pathname).toBe('/api/server-action/@mosetta/api@0.0.1/code/server/push');
     expect(inward.headers.get('authorization')).toBeNull();
     expect(inward.headers.get('cookie')).toBeNull();
     expect(JSON.parse(inward.headers.get('x-mosetta-identity')!)).toMatchObject({ id: 'u_octocat', via: 'github', login: 'octocat', kind: 'program' });
@@ -193,13 +213,13 @@ describe('serving the API', () => {
     expect(await inward.text()).toBe('TAR');
   });
 
-  it('a module that publishes nowhere (the build) requires cabinet.operate — no target is named to it', async () => {
+  it('a module that publishes nowhere (the build) requires @mosetta/cabinet.operate — no target is named to it', async () => {
     const { call, token, eves, ran } = await api();
     expect((await call('/v1/build/run', { headers: { authorization: `Bearer ${eves}` } })).status, 'eve publishes nowhere').toBe(403);
     expect((await call('/v1/nothing/run', { headers: { authorization: `Bearer ${token}` } })).status).toBe(404);
     expect((await call('/v1/build/run', { headers: { authorization: `Bearer ${token}`, 'x-mosetta-publish-target': '{"name":"platform"}' }, body: 'TAR' })).status).toBe(200);
     const inward = ran[0];
-    expect(new URL(inward.url).pathname).toBe('/api/server-action/_ns_mosetta-api_t_server_n_build_v_0_0_1/run');
+    expect(new URL(inward.url).pathname).toBe('/api/server-action/@mosetta/api@0.0.1/build/server/run');
     expect(inward.headers.get('x-mosetta-publish-target'), 'a forged target goes').toBeNull();
     expect(JSON.parse(inward.headers.get('x-mosetta-identity')!)).toMatchObject({ id: 'u_octocat', via: 'github', login: 'octocat', kind: 'program' });
     expect(await inward.text()).toBe('TAR');
@@ -211,7 +231,7 @@ describe('serving the API', () => {
     const building = { ...host, build: (name: string, request: Request) => {
       built.push({ name, request });
       return Promise.resolve(new Response('TAR-OUT', { headers: { 'content-type': 'application/x-tar' } }));
-    }, releasedOf: (target: { name: string }) => Promise.resolve(target.name === 'platform' ? ['_ns_package_t_package_n_react_v_19_2_0'] : []) };
+    }, releasedOf: (target: { name: string }) => Promise.resolve(target.name === 'platform' ? ['deps/react@19.2.0'] : []) };
     const build = (path: string, headers: Record<string, string>) => serving(new Request(`https://api.mosetta.org${path}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', cookie: 'a=b', ...headers }, body: 'ARCHIVE' }), building);
     expect((await build('/v1/builds/platform', {})).status, 'a token is needed').toBe(401);
     expect((await build('/v1/builds/platform', { authorization: `Bearer ${bobs}` })).status, 'bob does not publish the platform').toBe(403);
@@ -225,7 +245,7 @@ describe('serving the API', () => {
     expect(built[0].request.headers.get('cookie')).toBeNull();
     const sent = parseTar(new Uint8Array(await built[0].request.arrayBuffer()));
     expect(new TextDecoder().decode(sent.find((e) => e.name === 'archive.tar')!.data), 'the archive as it came').toBe('ARCHIVE');
-    expect(JSON.parse(new TextDecoder().decode(sent.find((e) => e.name === 'released.json')!.data)), 'what the target holds').toEqual(['_ns_package_t_package_n_react_v_19_2_0']);
+    expect(JSON.parse(new TextDecoder().decode(sent.find((e) => e.name === 'released.json')!.data)), 'what the target holds').toEqual(['deps/react@19.2.0']);
     expect(ran, 'no server action runs for a build').toHaveLength(0);
     expect((await call('/v1/builds/platform', { headers: { authorization: `Bearer ${token}` } })).status, 'an API without containers').toBe(501);
   });

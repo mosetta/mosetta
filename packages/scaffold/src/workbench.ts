@@ -1,6 +1,5 @@
-import { ScaffoldNames } from './validation';
-
-const EDITOR_PAGE_ID_RE = /^_ns_mosetta-editor_t_component_n_page_v_([0-9]+[._][0-9]+[._][0-9]+)$/;
+import { formatBlueprintRef, formatPrefabRef, parseTileId } from '@mosetta/core/naming';
+import { RELEASE_VERSION_RE } from './validation';
 
 export interface IScaffoldWorkbenchOptions {
   readonly editorVersion?: string;
@@ -12,30 +11,33 @@ export class WorkbenchScaffold {
   static editorVersionFromCatalog(entries: readonly { readonly id?: string }[]): string | null {
     for (const entry of entries) {
       if (typeof entry.id !== 'string') continue;
-      const match = EDITOR_PAGE_ID_RE.exec(entry.id);
-      if (match) {
-        return match[1].replace(/_/g, '.');
+      const parsed = parseTileId(entry.id);
+      if (
+        parsed
+        && parsed.pkg === '@mosetta/editor'
+        && parsed.tile === 'page'
+        && parsed.facet === 'component'
+        && RELEASE_VERSION_RE.test(parsed.version)
+      ) {
+        return parsed.version;
       }
     }
     return null;
   }
 
   buildPageDocument(editorVersion: string): Record<string, unknown> {
-    const version = ScaffoldNames.normalizeVersion(editorVersion);
     return {
       id: 'workbench',
-      reference: ScaffoldNames.formatTileReference({
-        brand: 'mosetta-editor',
-        type: 'component',
-        name: 'page',
-        version,
+      reference: formatBlueprintRef({
+        pkg: '@mosetta/editor',
+        tile: 'page',
+        version: editorVersion,
       }),
       pattern: '/workbench/{...rest}',
-      fallback: ScaffoldNames.formatTileReference({
-        brand: 'mosetta-editor',
-        type: 'component',
-        name: 'hostFallback',
-        version,
+      fallback: formatBlueprintRef({
+        pkg: '@mosetta/editor',
+        tile: 'hostFallback',
+        version: editorVersion,
       }),
       settings: {
         versions: {
@@ -51,20 +53,14 @@ export class WorkbenchScaffold {
       children: [
         {
           id: 'platform-workbench',
-          reference: ScaffoldNames.formatTileReference({
-            brand: 'mosetta-editor',
-            type: 'prefab',
-            name: 'workbench',
-            version: 'live',
-          }),
+          reference: formatPrefabRef('@mosetta/editor', 'workbench'),
           children: [
             {
               id: 'workbench-home',
-              reference: ScaffoldNames.formatTileReference({
-                brand: 'mosetta-editor',
-                type: 'component',
-                name: 'workbenchHome',
-                version,
+              reference: formatBlueprintRef({
+                pkg: '@mosetta/editor',
+                tile: 'workbenchHome',
+                version: editorVersion,
               }),
               children: [],
             },

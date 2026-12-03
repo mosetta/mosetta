@@ -66,6 +66,13 @@ async function handleOperatorInspect(rawDb: ISqlDatabase): Promise<Response> {
   }, PRIVATE_NO_STORE);
 }
 
+async function readOptionalMigrationScope(request: Request): Promise<{ readonly projectId?: string; readonly projectSubdomain?: string }> {
+  const body = await request.clone().json().catch(() => null) as { projectId?: unknown; projectSubdomain?: unknown } | null;
+  const projectId = typeof body?.projectId === 'string' && body.projectId.trim() ? body.projectId.trim() : undefined;
+  const projectSubdomain = typeof body?.projectSubdomain === 'string' && body.projectSubdomain.trim() ? body.projectSubdomain.trim() : undefined;
+  return { ...(projectId ? { projectId } : {}), ...(projectSubdomain ? { projectSubdomain } : {}) };
+}
+
 async function handleOperatorManifestRebuild(
   request: Request,
   applied: Awaited<ReturnType<typeof applyRegistrySchema>>,
@@ -91,6 +98,54 @@ async function handleOperatorManifestRebuild(
   }));
   const manifests = await delegated.json().catch(() => ({ ok: false, status: delegated.status })) as unknown;
   return Response.json({ ok: delegated.ok, applied, manifests }, { status: delegated.ok ? 200 : 502, headers: { 'cache-control': 'private, no-store' } });
+}
+
+async function handleOperatorPlatformMigrations(input: {
+  readonly request: Request;
+  readonly applied: Awaited<ReturnType<typeof applyRegistrySchema>>;
+  readonly options: IApiOperatorOptions;
+  readonly flags: {
+    readonly rebuildManifests: boolean;
+    readonly migrateScopes: boolean;
+    readonly migrateContent: boolean;
+    readonly migrateGrants: boolean;
+    readonly migratePalettes: boolean;
+    readonly projectSubdomain?: string;
+  };
+}): Promise<Response> {
+  const { request, applied, options, flags } = input;
+  const secret = options.internalSecret;
+  let platformBinding: IServiceBinding | null = null;
+  try {
+    platformBinding = options.platformBinding();
+  } catch {
+    // fallback: unavailable platform binding reports INVALID_CONFIG cleanly
+    platformBinding = null;
+  }
+  if (!platformBinding || !secret) {
+    return Response.json({ ok: false, applied, error: { code: 'INVALID_CONFIG', message: 'Platform binding is not configured' } }, { status: 503 });
+  }
+  const scope = await readOptionalMigrationScope(request);
+  const projectSubdomain = flags.projectSubdomain ?? scope.projectSubdomain;
+  const base = (options.platformInternalOrigin ?? 'https://platform.internal').replace(/\/+$/, '');
+  const delegated = await platformBinding.fetch(new Request(`${base}/internal/platform/operator/migrate`, {
+    method: 'POST',
+    headers: { [INTERNAL_SECRET_HEADER]: secret, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      ...(scope.projectId ? { projectId: scope.projectId } : {}),
+      ...(projectSubdomain ? { projectSubdomain } : {}),
+      rebuildManifests: flags.rebuildManifests,
+      migrateScopes: flags.migrateScopes,
+      migrateContent: flags.migrateContent,
+      migrateGrants: flags.migrateGrants,
+      migratePalettes: flags.migratePalettes,
+    }),
+  }));
+  const result = await delegated.json().catch(() => ({ ok: false, status: delegated.status })) as Record<string, unknown> | null;
+  return Response.json(
+    { ok: delegated.ok, applied, ...(result && typeof result === 'object' ? result : {}) },
+    { status: delegated.ok ? 200 : 502, headers: { 'cache-control': 'private, no-store' } },
+  );
 }
 
 function isOperatorPath(pathname: string, method: string): boolean {
@@ -119,7 +174,27 @@ export async function handleApiOperatorRoute(request: Request, options: IApiOper
   }
   if (request.method === 'GET') return handleOperatorInspect(rawDb);
   const applied = await applyRegistrySchema(stub);
-  if (url.searchParams.get('rebuildManifests') === '1') {
+  const rebuildManifests = url.searchParams.get('rebuildManifests') === '1';
+  const migrateScopes = url.searchParams.get('migrateScopes') === '1';
+  const migrateContent = url.searchParams.get('migrateContent') === '1';
+  const migrateGrants = url.searchParams.get('migrateGrants') === '1';
+  const migratePalettes = url.searchParams.get('migratePalettes') === '1';
+  if (migrateScopes || migrateContent || migrateGrants || migratePalettes) {
+    return handleOperatorPlatformMigrations({
+      request,
+      applied,
+      options,
+      flags: {
+        rebuildManifests,
+        migrateScopes,
+        migrateContent,
+        migrateGrants,
+        migratePalettes,
+        projectSubdomain: url.searchParams.get('project')?.trim() || undefined,
+      },
+    });
+  }
+  if (rebuildManifests) {
     return handleOperatorManifestRebuild(request, applied, options);
   }
   return Response.json({ ok: true, applied }, PRIVATE_NO_STORE);

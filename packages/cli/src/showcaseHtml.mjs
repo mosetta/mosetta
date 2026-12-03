@@ -11,6 +11,8 @@
  * editor from each tile's JSON Schema (`descriptor.settings`).
  */
 
+import { EMBEDDED_NAMING_SCRIPT } from './namingSnippet.mjs';
+
 /** Escape text for HTML text nodes and double-quoted attributes. */
 export function escapeHtml(value) {
   return String(value ?? '')
@@ -41,7 +43,7 @@ export function toTileHostBase(source) {
     if (parsed.pathname.endsWith('/modules.json')) {
       return new URL('./', parsed).href;
     }
-    if (/\/v1\/palettes\/[^/]+\/released$/i.test(parsed.pathname)) {
+    if (/\/v1\/palettes\/(?:@[^/]+\/[^/]+|[^/]+)\/released$/i.test(parsed.pathname)) {
       if (parsed.hostname.startsWith('api.')) {
         const domain = parsed.hostname.slice('api.'.length);
         if (domain) {
@@ -188,6 +190,7 @@ html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: 
 
 const SHOWCASE_SCRIPT = `
 (function () {
+  ${EMBEDDED_NAMING_SCRIPT}
   var cfgEl = document.getElementById('showcaseConfig');
   var config = cfgEl ? JSON.parse(cfgEl.textContent || '{}') : {};
   var localBase = new URL('./', location.href).href;
@@ -261,19 +264,6 @@ const SHOWCASE_SCRIPT = `
     return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'v=' + tok;
   }
 
-  function parseDepId(id) {
-    var prefix = '_ns_package_t_package_n_';
-    if (typeof id !== 'string' || id.indexOf(prefix) !== 0) return null;
-    var body = id.slice(prefix.length);
-    var idx = body.lastIndexOf('_v_');
-    if (idx < 0) return null;
-    return { normSpecifier: body.slice(0, idx), normVersion: body.slice(idx + 3) };
-  }
-
-  function normSpec(s) {
-    return String(s).replace(/^@/, 'a_').replace(/[\\\\/]/g, '_');
-  }
-
   function toEsmNamespace(exp) {
     if (exp && typeof exp === 'object' && exp.__esModule) return exp;
     if (exp && (typeof exp === 'object' || typeof exp === 'function')) {
@@ -301,21 +291,35 @@ const SHOWCASE_SCRIPT = `
       if (prefer || !catalogMap.has(desc.id)) {
         catalogMap.set(desc.id, { descriptor: desc, base: root });
       }
-      var parsed = parseDepId(desc.id);
-      if (parsed && (prefer || !pkgBySpec.has(parsed.normSpecifier))) {
-        pkgBySpec.set(parsed.normSpecifier, desc.id);
+      var parsed = __mNaming.parseDepId(desc.id);
+      if (parsed) {
+        var specKey = __mNaming.canonicalDepSpecifier(parsed);
+        if (prefer || !pkgBySpec.has(specKey)) {
+          pkgBySpec.set(specKey, desc.id);
+        }
       }
     }
   }
 
   function resolveEntity(id) {
+    var canonical = __mNaming.canonicalTileId(id);
+    if (catalogMap.has(canonical)) return { id: canonical, record: catalogMap.get(canonical) };
     if (catalogMap.has(id)) return { id: id, record: catalogMap.get(id) };
-    var parsed = parseDepId(id);
-    if (parsed && pkgBySpec.has(parsed.normSpecifier)) {
-      var altId = pkgBySpec.get(parsed.normSpecifier);
-      return { id: altId, record: catalogMap.get(altId) };
+    if (__mNaming.isDepId(id)) {
+      var aliases = __mNaming.depAliasesOf(id);
+      for (var i = 0; i < aliases.length; i++) {
+        if (catalogMap.has(aliases[i])) return { id: aliases[i], record: catalogMap.get(aliases[i]) };
+      }
+      var parsed = __mNaming.parseDepId(id);
+      if (parsed) {
+        var specKey = __mNaming.canonicalDepSpecifier(parsed);
+        if (pkgBySpec.has(specKey)) {
+          var altId = pkgBySpec.get(specKey);
+          return { id: altId, record: catalogMap.get(altId) };
+        }
+      }
     }
-    return { id: id, record: null };
+    return { id: canonical, record: null };
   }
 
   function createPassiveLoader() {
@@ -325,20 +329,20 @@ const SHOWCASE_SCRIPT = `
     var inFlight = new Map();
 
     function targetFor(idOrUrl) {
-      if (typeof idOrUrl === 'string' && idOrUrl.indexOf('_ns_') === 0) {
+      if (typeof idOrUrl === 'string' && !__mNaming.isModuleUrl(idOrUrl)) {
         var found = resolveEntity(idOrUrl);
         var id = found.id;
         var rec = found.record;
         var base = rec ? rec.base : localBase;
         var integrity = rec && rec.descriptor ? rec.descriptor.integrity : undefined;
         var isCss = rec && rec.descriptor && rec.descriptor.reference && rec.descriptor.reference.type === 'css';
-        var rawUrl = new URL('modules/' + id + '/' + id + '.js', base).href;
+        var rawUrl = new URL(__mNaming.moduleJsPath(id), base).href;
         return { id: id, url: versionedUrl(rawUrl, integrity), integrity: integrity, isCss: Boolean(isCss), known: Boolean(rec) };
       }
       var abs = new URL(String(idOrUrl), localBase).href;
-      var m = /\\/modules\\/([^/?#]+)\\/([^/?#]+)\\.js(?:[?#]|$)/.exec(abs);
-      var extracted = m && decodeURIComponent(m[1]) === decodeURIComponent(m[2]) ? decodeURIComponent(m[1]) : null;
-      var rec2 = extracted ? catalogMap.get(extracted) : null;
+      var matched = __mNaming.extractModuleMatch(abs);
+      var extracted = matched ? matched.id : null;
+      var rec2 = extracted ? resolveEntity(extracted).record : null;
       return { id: extracted, url: abs, integrity: rec2 && rec2.descriptor ? rec2.descriptor.integrity : undefined, isCss: false, known: Boolean(rec2) };
     }
 
@@ -364,7 +368,7 @@ const SHOWCASE_SCRIPT = `
         urlFactories.set(target.url, registry[target.id]);
         return Promise.resolve(registry[target.id]);
       }
-      if (!target.known && tileHostBases.length === 0 && parseDepId(target.id)) {
+      if (!target.known && tileHostBases.length === 0 && __mNaming.isDepId(target.id)) {
         return Promise.reject(new Error('Shared package "' + target.id + '" is not hosted in this palette.'));
       }
       var pending = inFlight.get(target.url);
@@ -435,7 +439,7 @@ const SHOWCASE_SCRIPT = `
     return {
       import: importModule,
       resolvePkg: function (specifier) {
-        var id = pkgBySpec.get(normSpec(specifier));
+        var id = pkgBySpec.get(__mNaming.canonicalDepSpecifier(specifier));
         return id ? importModule(id) : Promise.resolve(null);
       },
     };
@@ -446,13 +450,16 @@ const SHOWCASE_SCRIPT = `
 
   function installHolder() {
     globalThis.__mosettaModules__ = {
-      getModule: function (ref) { return loadedTiles.get(ref); },
+      getModule: function (ref) { return loadedTiles.get(ref) || loadedTiles.get(__mNaming.canonicalTileId(ref)); },
       loadModule: function (ref) {
-        if (loadedTiles.has(ref)) return Promise.resolve(loadedTiles.get(ref));
-        return loader.import(ref).then(
+        var canonical = __mNaming.canonicalTileId(ref);
+        var cached = loadedTiles.get(ref) || loadedTiles.get(canonical);
+        if (cached) return Promise.resolve(cached);
+        return loader.import(canonical).then(
           function (ns) {
             var item = { reference: ref, module: ns.default !== undefined ? ns.default : ns };
             loadedTiles.set(ref, item);
+            if (canonical !== ref) loadedTiles.set(canonical, item);
             return item;
           },
           function (error) {
@@ -483,11 +490,11 @@ const SHOWCASE_SCRIPT = `
     var order = [];
     var queue = [rootId];
     while (queue.length > 0) {
-      var id = queue.shift();
+      var found = resolveEntity(queue.shift());
+      var id = found.id;
       if (seen.has(id)) continue;
       seen.add(id);
       order.push(id);
-      var found = resolveEntity(id);
       var deps = found.record && found.record.descriptor && Array.isArray(found.record.descriptor.dependencies)
         ? found.record.descriptor.dependencies
         : [];
@@ -505,10 +512,11 @@ const SHOWCASE_SCRIPT = `
       if (!found.record) return;
       var desc = found.record.descriptor;
       var assets = Array.isArray(desc.assets) ? desc.assets : [];
-      var isPkg = id.indexOf('_ns_package_') === 0;
+      var isPkg = __mNaming.isDepId(id);
+      var entityDir = __mNaming.entityDirOf(desc.id);
       assets.forEach(function (asset) {
         if (typeof asset === 'string' && asset.endsWith('.css')) {
-          var href = versionedUrl(new URL('modules/' + desc.id + '/' + asset, found.record.base).href, desc.integrity);
+          var href = versionedUrl(new URL(entityDir + '/' + asset, found.record.base).href, desc.integrity);
           (isPkg ? pkgLinks : tileLinks).push(href);
         }
       });
@@ -658,7 +666,7 @@ const SHOWCASE_SCRIPT = `
     } else if (r.kind === 'react-direct') {
       var el = r.React.createElement(
         'div',
-        { className: descriptor.id },
+        { className: __mNaming.cssScopeClass(descriptor.id) },
         r.React.createElement(r.Component, Object.assign({ settings: state.currentSettings }, state.currentSettings))
       );
       state.activeRoot.render(el);
@@ -833,7 +841,7 @@ const SHOWCASE_SCRIPT = `
       var img = document.createElement('img');
       img.className = 'tile-icon';
       img.alt = '';
-      img.src = new URL('modules/' + descriptor.id + '/' + descriptor.icon, localBase).href;
+      img.src = new URL(__mNaming.entityDirOf(descriptor.id) + '/' + descriptor.icon, localBase).href;
       titleRow.appendChild(img);
     }
     var nameEl = document.createElement('span');
@@ -886,7 +894,7 @@ const SHOWCASE_SCRIPT = `
   function loadDocSummary(descriptor) {
     if (!descriptor.doc) return Promise.resolve('');
     if (state.docCache.has(descriptor.id)) return Promise.resolve(state.docCache.get(descriptor.id));
-    var url = new URL('modules/' + descriptor.id + '/' + descriptor.doc, localBase).href;
+    var url = new URL(__mNaming.entityDirOf(descriptor.id) + '/' + descriptor.doc, localBase).href;
     return fetch(url).then(function (r) { return r.ok ? r.text() : ''; }).then(function (md) {
       var sum = extractDocSummary(md);
       state.docCache.set(descriptor.id, sum);
@@ -1020,7 +1028,7 @@ const SHOWCASE_SCRIPT = `
           var icon = document.createElement('img');
           icon.className = 'tile-icon';
           icon.alt = '';
-          icon.src = new URL('modules/' + desc.id + '/' + desc.icon, localBase).href;
+          icon.src = new URL(__mNaming.entityDirOf(desc.id) + '/' + desc.icon, localBase).href;
           top.appendChild(icon);
         }
         var nameSpan = document.createElement('span');

@@ -98,13 +98,16 @@ const html = (status: number, body: string): Response => new Response(
  * preview it names exactly; a look — any rules, for a key that lets its holder look with any
  * drafts, else exactly its own.
  */
-async function keyOfLink(url: URL, secret: string, now: Date): Promise<{ key: string; exp: number; previewToken: string | null; look: boolean } | null> {
+async function keyOfLink(
+  ...args: [url: URL, secret: string, now: Date, knownPalettes?: ReadonlySet<string> | readonly string[]]
+): Promise<{ key: string; exp: number; previewToken: string | null; look: boolean } | null> {
+  const [url, secret, now, knownPalettes] = args;
   const key = url.searchParams.get(PREVIEW_GRANT_PARAM);
   const verified = key === null ? null : await verifyViewGrant(key, url.hostname, secret, now);
   if (!verified) return null;
   const previewToken = url.searchParams.get(PREVIEW_PARAM);
   const rules = url.searchParams.get(PREVIEW_OVERRIDE_PARAM);
-  const override = rules === null || rules === '' ? null : parsePreviewOverride(rules)?.key ?? rules;
+  const override = rules === null || rules === '' ? null : parsePreviewOverride(rules, knownPalettes)?.key ?? rules;
   const granted = verified.viewed.override;
   const lookFits = granted === ANY_LOOK ? true : granted === override;
   if (verified.viewed.previewToken !== previewToken || !lookFits) return null;
@@ -144,7 +147,7 @@ async function mayTradeOnPath(url: URL, config: Pick<IHostConfig, 'editPages' | 
 
 export async function tradeViewLink(
   request: Request,
-  config: Pick<IHostConfig, 'sessionSecret' | 'editPages' | 'preview' | 'identity'>,
+  config: Pick<IHostConfig, 'sessionSecret' | 'editPages' | 'preview' | 'identity'> & { readonly providers?: readonly { readonly source?: string }[] },
   now = new Date(),
 ): Promise<Response | null> {
   if (request.method !== 'GET' && request.method !== 'HEAD') return null;
@@ -152,7 +155,8 @@ export async function tradeViewLink(
   const key = url.searchParams.get(PREVIEW_GRANT_PARAM);
   const secret = config.sessionSecret;
   if (key === null || !secret || !(await mayTradeOnPath(url, config))) return null;
-  const held = await keyOfLink(url, secret, now);
+  const knownPalettes = config.providers?.length ? new Set(config.providers.flatMap((p) => (p.source ? [p.source] : []))) : undefined;
+  const held = await keyOfLink(url, secret, now, knownPalettes);
   if (!held) return html(403, '<p>This link has expired, or it is not for this page.</p><p>Ask whoever shared it for a new one.</p>');
   if (held.previewToken) {
     const denied = await ensurePreviewLinkOpenable({ key: held.key, previewToken: held.previewToken }, url, { config, now });
@@ -175,11 +179,14 @@ export async function tradeViewLink(
  * whoever holds it, wherever they are — the browser that photographs a draft for an assistant
  * included. The gate then decides as anywhere (an action answers whom its `authorize` admits).
  */
-export async function opensSharedView(request: Request, secret: string | null | undefined, now = new Date()): Promise<boolean> {
+export async function opensSharedView(
+  ...args: [request: Request, secret: string | null | undefined, now?: Date, knownPalettes?: ReadonlySet<string> | readonly string[]]
+): Promise<boolean> {
+  const [request, secret, now = new Date(), knownPalettes] = args;
   if (!secret) return false;
   const url = new URL(request.url);
   const reads = request.method === 'GET' || request.method === 'HEAD';
-  if (reads && await keyOfLink(url, secret, now)) return true;
+  if (reads && await keyOfLink(url, secret, now, knownPalettes)) return true;
   if (await holdsLook(request, secret, now)) return true;
   if (url.pathname.startsWith(ACTIONS_PREFIX)) {
     for (const { previewToken, grant } of previewCookiesOf(request)) {

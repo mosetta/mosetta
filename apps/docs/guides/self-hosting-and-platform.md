@@ -29,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/mosetta/mosetta/main/deploy/vps/ins
 
 - **Portable site archives:** Move any site between a local dev server, a self-hosted VPS, and Mosetta Cloud with `mosetta export <site>` and `mosetta import <archive.tar.gz> --site <site>`.
 
-@callout note | Full reference | Looking for all 18 CLI commands, `mosetta.json` fields, blueprint JSON format, or the complete package catalog? See [Packages, CLI & Protocol Reference](/packages-and-protocol).
+@callout note | Full reference | Looking for all 19 CLI commands, `package.json` palette manifests (`exports` & `mosetta`), `.mosetta/publish.json`, blueprint JSON format, or the complete package catalog? See [Packages, CLI & Protocol Reference](/packages-and-protocol).
 
 ## Self-Host vs Mosetta Cloud
 

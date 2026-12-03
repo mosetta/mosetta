@@ -50,15 +50,15 @@ describe('blocksFromText', () => {
 
 describe('the vocabulary', () => {
   const entry = (name: string, version = '0.0.1'): ICatalogEntry => (({
-    id: `_ns_mosetta-ui_t_component_n_${name}_v_${version.replace(/\./g, '_')}`,
-    reference: { namespace: 'mosetta-ui', name, version, type: 'component' },
+    id: `@mosetta/ui-kit-react@${version}/${name}`,
+    reference: { namespace: '@mosetta/ui-kit-react', name, version, type: 'component' },
     assets: [], dependencies: [], hasEditor: true,
   }));
 
   it('from the catalog: the ui-kit version that ships every text block, highest first', () => {
     const all = ['heading', 'text', 'list', 'item', 'quote'];
     expect(vocabularyFromCatalog([...all.map((n) => entry(n)), ...all.map((n) => entry(n, '0.0.2'))])?.text)
-      .toBe('_ns_mosetta-ui_t_component_n_text_v_0_0_2');
+      .toBe('@mosetta/ui-kit-react@0.0.2/text');
     expect(vocabularyFromCatalog([entry('text'), entry('heading')]), 'an incomplete kit is no vocabulary').toBeNull();
     expect(vocabularyFromCatalog([]), 'nothing at all').toBeNull();
   });
@@ -69,17 +69,17 @@ describe('the vocabulary', () => {
     expect(vocabularyOf(di)).toBeNull();
     publishVocabulary(di, all.map((n) => entry(n)));
     publishVocabulary(di, all.map((n) => entry(n, '0.0.2')));
-    expect(vocabularyOf(di)?.text).toBe('_ns_mosetta-ui_t_component_n_text_v_0_0_2');
+    expect(vocabularyOf(di)?.text).toBe('@mosetta/ui-kit-react@0.0.2/text');
   });
 
-  it('from the page: the first mosetta-ui block met names the version', () => {
+  it('from the page: the first @mosetta/ui-kit-react block met names the version', () => {
     const doc: IBlueprintNodeDoc = {
-      id: 'root', reference: '_ns_app_t_component_n_main_v_1_0_0', children: [
-        { id: 'a', reference: '_ns_other_t_component_n_x_v_9', children: [] },
-        { id: 'b', reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_1', children: [] },
+      id: 'root', reference: 'app@1.0.0/main', children: [
+        { id: 'a', reference: 'other@9.0.0/x', children: [] },
+        { id: 'b', reference: '@mosetta/ui-kit-react@0.0.1/card', children: [] },
       ],
     };
-    expect(vocabularyFromDoc(doc)?.item).toBe('_ns_mosetta-ui_t_component_n_item_v_0_0_1');
-    expect(vocabularyFromDoc({ id: 'r', reference: '_ns_app_t_component_n_main_v_1', children: [] })).toBeNull();
+    expect(vocabularyFromDoc(doc)?.item).toBe('@mosetta/ui-kit-react@0.0.1/item');
+    expect(vocabularyFromDoc({ id: 'r', reference: 'app@1.0.0/main', children: [] })).toBeNull();
   });
 });

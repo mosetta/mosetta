@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
+import { artifactKeyOf, entityDirOf } from '../../build/src/moduleName.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -37,34 +38,38 @@ describe('static publish (stage 4, SSG)', () => {
     // dist split into public/ + private/: client-facing stuff lives under public/,
     // nothing leaks to the dist root (would risk deploying server artifacts to the CDN).
     expect(exists('public'), 'public/ folder emitted').toBeTruthy();
-    expect(exists('modules'), 'no client artifacts at the dist root — they live under public/').toBe(false);
+    expect(exists('@fixture'), 'no client artifacts at the dist root — they live under public/').toBe(false);
   });
 
   it('emits a concrete page as flat public/home.html (relative refs, new-style boot, no livereload)', () => {
     expect(exists('public/home.html'), 'home.html emitted flat in public/').toBeTruthy();
     const home = read('public/home.html');
     expect(home.includes('id="pageContent"'), 'shell embeds page tree').toBeTruthy();
-    expect(home.includes('_ns_renderfx_t_component_n_main_v_0_0_1'), 'app ref in tree').toBeTruthy();
+    expect(home.includes('@fixture/renderapp@0.0.1/main'), 'app ref in tree').toBeTruthy();
     expect(/src="https?:\/\//.test(home), 'static shell uses RELATIVE script srcs (portable)').toBe(false);
     // new-style boot: loader from the root script facet folder + systemjs-module entries,
     // #pageContent BEFORE the loader, no root-level system.js/bootstrap.js in the HTML
-    const HOME_SCRIPT = '_ns_renderfx_t_script_n_main_v_0_0_1';
-    expect(home.includes(`src="modules/${HOME_SCRIPT}/loader.js?v=`), 'loader referenced from the script facet folder (relative, content-addressed)').toBeTruthy();
-    expect(home.includes(`type="mosetta-module" src="modules/${HOME_SCRIPT}/${HOME_SCRIPT}.js?v=`), 'script facet entry emitted, content-addressed').toBeTruthy();
-    expect(home.indexOf('id="pageContent"') < home.indexOf(`modules/${HOME_SCRIPT}/loader.js`), '#pageContent precedes the loader').toBeTruthy();
-    expect(home.includes('bootstrap.js'), 'no legacy bootstrap in a new-style static shell').toBe(false);
+    const HOME_SCRIPT = '@fixture/renderapp@0.0.1/main/script';
+    const homeLoader = `${entityDirOf(HOME_SCRIPT)}/loader.js`;
+    const homeScript = artifactKeyOf(HOME_SCRIPT, 'js');
+    expect(home.includes(`src="${homeLoader}?v=`), 'loader referenced from the script facet folder (relative, content-addressed)').toBeTruthy();
+    expect(home.includes(`type="mosetta-module" src="${homeScript}?v=`), 'script facet entry emitted, content-addressed').toBeTruthy();
+    expect(home.indexOf('id="pageContent"') < home.indexOf(homeLoader), '#pageContent precedes the loader').toBeTruthy();
+    expect(/src="(?:https?:\/\/[^"]+\/)?bootstrap\.js/.test(home), 'no legacy bootstrap in a new-style static shell').toBe(false);
     expect(home.includes('EventSource'), 'no livereload in static HTML').toBe(false);
     // declared browser closure: preload hints down to transitive deps + tree css
-    expect(home.includes(`<link rel="preload" as="script" href="modules/${HOME_SCRIPT}/${HOME_SCRIPT}.js?v=`),
+    expect(home.includes(`<link rel="preload" as="script" href="${homeScript}?v=`),
       'entry artifact preloaded (relative, content-addressed)').toBeTruthy();
     // the preload and the entry that uses it are ONE address — a mismatch would fetch twice and
     // leave the preload's integrity unchecked
-    const preloaded = new RegExp(`href="(modules/${HOME_SCRIPT}/${HOME_SCRIPT}\\.js\\?v=[^"]+)"`).exec(home)?.[1];
+    const escapedHomeScript = homeScript.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const preloaded = new RegExp(`href="(${escapedHomeScript}\\?v=[^"]+)"`).exec(home)?.[1];
     expect(preloaded && home.includes(`type="mosetta-module" src="${preloaded}"`), 'the entry script uses the preloaded address').toBeTruthy();
-    expect(/<link rel="preload" as="script" href="modules\/[^"]*react-dom_client[^"]*" integrity="sha256-[^"]+" crossorigin="anonymous">/.test(home),
-      'transitive dependency (react-dom/client via runtime/react) preloaded (flat layout)').toBeTruthy();
-    const HELLO_CMP = '_ns_renderfx_t_component_n_hello_v_0_0_1';
-    expect(new RegExp(`<link rel="stylesheet" href="modules/${HELLO_CMP}/${HELLO_CMP}\\.css(\\?v=[^"]+)?" crossorigin="anonymous">`).test(home),
+    expect(/<link rel="preload" as="script" href="deps\/react-dom@[^"]+\/client\.js[^"]*" integrity="sha256-[^"]+" crossorigin="anonymous">/.test(home),
+      'transitive dependency (react-dom/client via runtime/react) preloaded').toBeTruthy();
+    const HELLO_CMP = '@fixture/renderapp@0.0.1/hello/component';
+    const helloCss = artifactKeyOf(HELLO_CMP, 'css').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    expect(new RegExp(`<link rel="stylesheet" href="${helloCss}(\\?v=[^"]+)?" crossorigin="anonymous">`).test(home),
       'styled tree module declared as a stylesheet in the SSG shell').toBeTruthy();
     // the landing page has no action-calling modules → ZERO server-action artifacts in
     // its declared closure (the slice self-wires from useServerAction and ships only with users)
@@ -83,7 +88,7 @@ describe('static publish (stage 4, SSG)', () => {
     // ships co-located with script facets, checked in the script-facets phase
     expect(!exists('public/loader.js') && !exists('public/system.js') && !exists('public/bootstrap.js'),
       'no root-level loader.js/system.js/bootstrap.js in the dist').toBe(true);
-    expect(exists('public/modules/_ns_renderfx_t_component_n_main_v_0_0_1/_ns_renderfx_t_component_n_main_v_0_0_1.js'), 'module artifact shipped').toBeTruthy();
+    expect(exists(`public/${artifactKeyOf('@fixture/renderapp@0.0.1/main/component')}`), 'module artifact shipped').toBeTruthy();
   });
 
   it('builds script facets: named-register artifacts, catalog entities, co-located loader, seeded closure, re-keyed ssr grain', () => {
@@ -92,35 +97,37 @@ describe('static publish (stage 4, SSG)', () => {
     // (systemjs + named-register + resolver prolog) co-located into each script facet's folder,
     // the dependency closure seeded by the facet's static imports (runtime/react →
     // react-dom/client), and the default ssr grain re-keyed off the script facet.
-    const SCRIPT_MAIN = '_ns_renderfx_t_script_n_main_v_0_0_1';
-    const SCRIPT_HELLO = '_ns_renderfx_t_script_n_hello_v_0_0_1';
+    const SCRIPT_MAIN = '@fixture/renderapp@0.0.1/main/script';
+    const SCRIPT_HELLO = '@fixture/renderapp@0.0.1/hello/script';
     const catalogIds = new Set(JSON.parse(read('public/modules.json')).map((e) => e.id));
     expect(catalogIds.has(SCRIPT_MAIN) && catalogIds.has(SCRIPT_HELLO), 'script facets are catalog entities').toBe(true);
     expect(fs.existsSync(path.join(outDir, 'public', 'scripts.json')), 'scripts.json is dead (superseded by the unified modules.json catalog)').toBe(false);
-    expect(new RegExp(`__mosetta__\\|\\|\\{\\}\\)\\[["']${SCRIPT_MAIN}["']\\]=\\[function`).test(read(`public/modules/${SCRIPT_MAIN}/${SCRIPT_MAIN}.js`)),
+    expect(new RegExp(`__mosetta__\\|\\|\\{\\}\\)\\[["']${SCRIPT_MAIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']\\]=\\[function`).test(read(`public/${artifactKeyOf(SCRIPT_MAIN)}`)),
       'script facet artifact is a passive factory registration module').toBeTruthy();
     for (const s of [SCRIPT_MAIN, SCRIPT_HELLO]) {
-      const loader = read(`public/modules/${s}/loader.js`);
+      const loader = read(`public/${entityDirOf(s)}/loader.js`);
       expect(loader.includes('mosetta-module'), 'co-located loader discovers mosetta-module entries').toBeTruthy();
       expect(loader.includes('pageContent'), 'co-located loader carries the resolver prolog (reads #pageContent)').toBeTruthy();
     }
-    const deps = fs.readdirSync(path.join(outDir, 'public', 'modules')).filter((d) => d.startsWith('_ns_package_')); // flat layout
-    expect(deps.some((d) => d.includes('a_mosetta_react_start')), '@mosetta/react/start shipped as a dependency artifact').toBeTruthy();
-    expect(deps.some((d) => /a_mosetta_react_v/.test(d)), 'the react binding is ONE root artifact (the singleton entry)').toBeTruthy();
-    expect(deps.some((d) => d.includes('a_mosetta_react_context') || d.includes('a_mosetta_react_hooks')),
+    const mosettaDeps = fs.readdirSync(path.join(outDir, 'public', 'deps', '@mosetta'));
+    const reactPkg = mosettaDeps.find((d) => d.startsWith('react@'));
+    expect(reactPkg, '@mosetta/react dependency artifact shipped').toBeTruthy();
+    expect(exists(`public/deps/@mosetta/${reactPkg}/start.js`), '@mosetta/react/start shipped as a dependency artifact').toBeTruthy();
+    expect(exists(`public/deps/@mosetta/${reactPkg}/${reactPkg}.js`), 'the react binding is ONE root artifact (the singleton entry)').toBeTruthy();
+    expect(exists(`public/deps/@mosetta/${reactPkg}/context.js`) || exists(`public/deps/@mosetta/${reactPkg}/hooks.js`),
       'the merged subpaths no longer ship as artifacts of their own').toBe(false);
-    expect(deps.some((d) => d.includes('react-dom') && d.includes('client')), 'react-dom/client in the closure (seeded via the script facet)').toBeTruthy();
-    const reactDomDir = deps.find((d) => d.includes('react-dom') && d.includes('client'));
-    expect(read(`public/modules/${reactDomDir}/${reactDomDir}.js`).split('\n').length < 50,
+    const reactDomPkg = fs.readdirSync(path.join(outDir, 'public', 'deps')).find((d) => d.startsWith('react-dom@'));
+    expect(reactDomPkg && exists(`public/deps/${reactDomPkg}/client.js`), 'react-dom/client in the closure (seeded via the script facet)').toBeTruthy();
+    expect(read(`public/deps/${reactDomPkg}/client.js`).split('\n').length < 50,
       'production client artifacts are MINIFIED (dev react-dom is thousands of lines)').toBe(true);
-    expect(exists('private/modules/_ns_renderfx_t_ssr_n_hello_v_0_0_1/_ns_renderfx_t_ssr_n_hello_v_0_0_1.js'),
+    expect(exists(`private/${artifactKeyOf('@fixture/renderapp@0.0.1/hello/ssr')}`),
       'default ssr grain generated for the component+script module (re-keyed off the script facet)').toBeTruthy();
   });
 
   it('excludes pages/ collection, devOnly page and prefab; ships the normal prefab', () => {
     expect(exists('public/pages'), 'per-file pages/ collection NOT shipped').toBe(false);
     expect(exists('public/draft.html'), 'devOnly page has no HTML').toBe(false);
-    expect(exists('public/prefabs/renderfx/card.json'), 'non-devOnly prefab shipped as JSON under its author').toBeTruthy();
-    expect(exists('public/prefabs/renderfx/sandbox.json'), 'devOnly prefab excluded').toBe(false);
+    expect(exists('public/prefabs/@fixture/renderapp/card.json'), 'non-devOnly prefab shipped as JSON under its author').toBeTruthy();
+    expect(exists('public/prefabs/@fixture/renderapp/sandbox.json'), 'devOnly prefab excluded').toBe(false);
   });
 });

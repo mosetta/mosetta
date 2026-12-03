@@ -1,5 +1,11 @@
 {
   "name": "@fixture/svcshop",
   "version": "0.0.1",
-  "private": true
+  "private": true,
+  "description": "Integration fixture for consumer site taking a service palette.",
+  "exports": {
+    "./orders": "./tiles/orders/orders.server.ts",
+    "./till": "./tiles/till/till.server.ts"
+  },
+  "mosetta": {}
 }

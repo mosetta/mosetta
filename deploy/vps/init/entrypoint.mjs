@@ -323,6 +323,150 @@ async function hranaExec(sqldUrl, authToken, statements, fetchImpl = fetch) {
   return body.results ?? [];
 }
 
+const CATCHUP_SCHEMA_QUERY_SQL = `SELECT type, name, sql FROM sqlite_schema
+WHERE (type = 'table' AND name IN ('projects', 'tile_palettes', 'project_io_palette_ensures', 'identity_sessions', 'project_external_tile_hosts', 'project_domains'))
+   OR (type = 'index' AND name IN ('tile_palettes_id', 'project_external_tile_hosts_by_project', 'project_domains_by_project'))
+   OR (type = 'trigger' AND name = 'project_io_palette_ensure')`;
+
+const CATCHUP_PALETTE_TRIGGER_SQL = `CREATE TRIGGER project_io_palette_ensure AFTER INSERT ON project_io_palette_ensures BEGIN
+  INSERT INTO project_io_assert(required) SELECT NULL WHERE EXISTS(
+    SELECT 1 FROM projects other WHERE other.id <> NEW.project_id AND COALESCE(other.namespace, other.subdomain) = NEW.brand
+  );
+  INSERT INTO tile_palettes(id, brand, project_id, created_at)
+    VALUES(COALESCE(NEW.palette_id, 'pal_' || lower(hex(randomblob(12)))), NEW.brand, NEW.project_id, NEW.created_at_ms)
+    ON CONFLICT(brand) DO NOTHING;
+  INSERT INTO project_io_assert(required) SELECT NULL WHERE NOT EXISTS(
+    SELECT 1 FROM tile_palettes WHERE brand = NEW.brand AND project_id = NEW.project_id
+  );
+  INSERT INTO palette_attachments(project_id, brand, attached_at) VALUES(NEW.project_id, NEW.brand, NEW.created_at_ms)
+    ON CONFLICT(project_id, brand) DO NOTHING;
+  UPDATE project_io_palette_ensures SET next_generation = (SELECT source_generation FROM project_resource_catalogues WHERE project_id = NEW.project_id)
+    WHERE operation_id = NEW.operation_id;
+  INSERT INTO project_io_assert(required) SELECT NULL WHERE NOT EXISTS(
+    SELECT 1 FROM project_io_palette_ensures WHERE operation_id = NEW.operation_id
+      AND next_generation IN (previous_generation, previous_generation + 1)
+  );
+END`;
+
+const CATCHUP_EXTERNAL_TILE_HOSTS_SQL = `CREATE TABLE IF NOT EXISTS project_external_tile_hosts (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  url TEXT NOT NULL,
+  label TEXT,
+  allow_server_actions INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  UNIQUE(project_id, url)
+)`;
+
+const CATCHUP_PROJECT_DOMAINS_SQL = `CREATE TABLE IF NOT EXISTS project_domains (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  domain TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'pending',
+  verification_token TEXT NOT NULL,
+  verified_at TEXT,
+  created_at TEXT NOT NULL
+)`;
+
+function hranaRows(execResult) {
+  const cols = (execResult?.cols ?? []).map((c, idx) => c.name ?? `col_${idx}`);
+  return (execResult?.rows ?? []).map((row) => {
+    const obj = {};
+    for (let i = 0; i < cols.length; i += 1) {
+      const cell = row[i];
+      obj[cols[i]] = !cell || cell.type === 'null' ? null : (cell.value ?? null);
+    }
+    return obj;
+  });
+}
+
+async function reconcilePreSquashSchema(sqldUrl, authToken, fetchImpl) {
+  const schemaRes = await hranaExec(sqldUrl, authToken, [CATCHUP_SCHEMA_QUERY_SQL], fetchImpl);
+  const schemaRows = hranaRows(schemaRes[0]?.response?.result);
+  const tables = new Set();
+  const indexes = new Set();
+  const triggers = new Map();
+  for (const row of schemaRows) {
+    if (row.type === 'table' && row.name) tables.add(String(row.name));
+    else if (row.type === 'index' && row.name) indexes.add(String(row.name));
+    else if (row.type === 'trigger' && row.name) triggers.set(String(row.name), row.sql ?? null);
+  }
+  if (tables.size === 0) return [];
+
+  const stmts = [];
+  const repaired = [];
+  const columnsOf = async (table) => {
+    const res = await hranaExec(sqldUrl, authToken, [`PRAGMA table_info(${table})`], fetchImpl);
+    return new Set(hranaRows(res[0]?.response?.result).map((r) => String(r.name ?? '')).filter(Boolean));
+  };
+
+  if (tables.has('tile_palettes')) {
+    const cols = await columnsOf('tile_palettes');
+    if (!cols.has('id')) {
+      stmts.push('ALTER TABLE tile_palettes ADD COLUMN id TEXT');
+      stmts.push("UPDATE tile_palettes SET id = 'pal_' || lower(hex(randomblob(12))) WHERE id IS NULL");
+      repaired.push('0045_tile_palettes.id');
+    } else {
+      const missingRes = await hranaExec(sqldUrl, authToken, ['SELECT 1 AS missing FROM tile_palettes WHERE id IS NULL LIMIT 1'], fetchImpl);
+      if ((missingRes[0]?.response?.result?.rows ?? []).length > 0) {
+        stmts.push("UPDATE tile_palettes SET id = 'pal_' || lower(hex(randomblob(12))) WHERE id IS NULL");
+        repaired.push('0045_tile_palettes.backfill_id');
+      }
+    }
+    if (!indexes.has('tile_palettes_id')) {
+      stmts.push('CREATE UNIQUE INDEX IF NOT EXISTS tile_palettes_id ON tile_palettes(id)');
+      repaired.push('0045_tile_palettes_id');
+    }
+  }
+
+  if (tables.has('project_io_palette_ensures')) {
+    const cols = await columnsOf('project_io_palette_ensures');
+    if (!cols.has('palette_id')) {
+      stmts.push('ALTER TABLE project_io_palette_ensures ADD COLUMN palette_id TEXT');
+      repaired.push('0045_project_io_palette_ensures.palette_id');
+    }
+    const triggerSql = triggers.get('project_io_palette_ensure') ?? null;
+    if (!triggers.has('project_io_palette_ensure') || !String(triggerSql ?? '').includes('NEW.palette_id')) {
+      stmts.push('DROP TRIGGER IF EXISTS project_io_palette_ensure');
+      stmts.push(CATCHUP_PALETTE_TRIGGER_SQL);
+      repaired.push('0045_project_io_palette_ensure');
+    }
+  }
+
+  if (tables.has('identity_sessions')) {
+    const cols = await columnsOf('identity_sessions');
+    if (!cols.has('dismissed_at')) {
+      stmts.push('ALTER TABLE identity_sessions ADD COLUMN dismissed_at INTEGER');
+      repaired.push('0046_identity_sessions.dismissed_at');
+    }
+  }
+
+  if (tables.has('projects')) {
+    if (!tables.has('project_external_tile_hosts')) {
+      stmts.push(CATCHUP_EXTERNAL_TILE_HOSTS_SQL);
+      repaired.push('0047_project_external_tile_hosts');
+    }
+    if (!indexes.has('project_external_tile_hosts_by_project')) {
+      stmts.push('CREATE INDEX IF NOT EXISTS project_external_tile_hosts_by_project ON project_external_tile_hosts(project_id)');
+      repaired.push('0047_project_external_tile_hosts_by_project');
+    }
+    if (!tables.has('project_domains')) {
+      stmts.push(CATCHUP_PROJECT_DOMAINS_SQL);
+      repaired.push('0048_project_domains');
+    }
+    if (!indexes.has('project_domains_by_project')) {
+      stmts.push('CREATE INDEX IF NOT EXISTS project_domains_by_project ON project_domains(project_id)');
+      repaired.push('0048_project_domains_by_project');
+    }
+  }
+
+  if (stmts.length > 0) {
+    await hranaExec(sqldUrl, authToken, ['BEGIN', ...stmts, 'COMMIT'], fetchImpl);
+  }
+  return repaired;
+}
+
 /**
  * Applies all `.sql` migrations from `migrationsDir` onto `sqld` idempotently.
  * @param {Record<string, string | undefined>} env
@@ -361,6 +505,13 @@ export async function applyMigrations(env, { migrationsDir = DEFAULT_MIGRATIONS_
       { sql: 'INSERT INTO _mosetta_migrations (name, applied_at) VALUES (?, ?)', args: [name, new Date().toISOString()] },
     ], fetchImpl);
     count += 1;
+  }
+
+  if (applied.has('0001_init')) {
+    const repaired = await reconcilePreSquashSchema(sqldUrl, authToken, fetchImpl);
+    if (repaired.length > 0) {
+      console.info(`[init] Reconciled pre-squash registry schema (${repaired.join(', ')})`);
+    }
   }
 
   // Ensure baseline system projects (`cabinet`, `template`, `landing`), scopes, roles,
@@ -430,12 +581,12 @@ export async function applyMigrations(env, { migrationsDir = DEFAULT_MIGRATIONS_
   if (cabinetId) {
     await hranaExec(sqldUrl, authToken, [
       {
-        sql: 'INSERT INTO tile_palettes (brand, project_id, created_at) VALUES (?, ?, ?) ON CONFLICT (brand) DO NOTHING',
-        args: ['cabinet', cabinetId, now],
+        sql: 'INSERT INTO tile_palettes (id, brand, project_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (brand) DO NOTHING',
+        args: [`pal_${crypto.randomBytes(12).toString('hex')}`, '@mosetta/cabinet', cabinetId, now],
       },
       {
         sql: 'INSERT INTO palette_attachments (project_id, brand, attached_at) VALUES (?, ?, ?) ON CONFLICT (project_id, brand) DO NOTHING',
-        args: [cabinetId, 'cabinet', now],
+        args: [cabinetId, '@mosetta/cabinet', now],
       },
     ], fetchImpl);
   }
@@ -521,7 +672,7 @@ function walkFiles(dir, base = dir) {
 }
 
 /**
- * Uploads prebuilt system code bundles (`platform/`, `palettes/cabinet/`, `api/`) to S3.
+ * Uploads prebuilt system code bundles (`platform/`, `palettes/@mosetta/cabinet/`, `api/`) to S3.
  * @param {Record<string, string | undefined>} env
  * @param {{ seedDir?: string, fetchImpl?: typeof fetch }} [options]
  */
@@ -539,7 +690,7 @@ export async function uploadPrebuiltSeeds(env, { seedDir = DEFAULT_SEED_DIR, fet
 
   const targets = [
     { name: 'platform', prefix: 'platform/' },
-    { name: 'cabinet', prefix: 'palettes/cabinet/' },
+    { name: 'cabinet', prefix: 'palettes/@mosetta/cabinet/' },
     { name: 'api', prefix: 'api/' },
   ];
 

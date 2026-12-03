@@ -50,10 +50,10 @@ describe('@mosetta/host-platform portable host services (no Cloudflare)', () => 
     await registry.setStatus(project.id, 'active');
 
     const distribution = {
-      id: '_ns_assistant_t_distribution_n_assistant_v_1_0_0',
-      reference: { namespace: 'assistant', name: 'assistant', type: 'distribution', version: '1.0.0' },
+      id: '@mosetta/assistant@1.0.0/__palette__/distribution',
+      reference: { namespace: '@mosetta/assistant', name: '@mosetta/assistant', type: 'distribution', version: '1.0.0' },
       permissions: [
-        { name: 'assistant.use', target: 'resource', title: 'Use assistants', about: 'Ask assistants to help' },
+        { name: '@mosetta/assistant.use', target: 'resource', title: 'Use assistants', about: 'Ask assistants to help' },
       ],
     };
     const storeFetch: typeof fetch = () => Promise.resolve(Response.json([distribution]));
@@ -93,7 +93,7 @@ describe('@mosetta/host-platform portable host services (no Cloudflare)', () => 
 
     const snapshot = await client.snapshot(owner.id, project.id, true);
     expect(snapshot.projectId).toBe(project.id);
-    expect(snapshot.operations.some((op) => op.name === 'assistant.use')).toBe(true);
+    expect(snapshot.operations.some((op) => op.name === '@mosetta/assistant.use')).toBe(true);
     expect(snapshot.may).toContainEqual({ projectId: project.id, permission: '*', scopeId: '*' });
 
     const templates = await client.consentTemplates(owner.id, 'https://myblog.mosetta.app');

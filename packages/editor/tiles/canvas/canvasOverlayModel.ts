@@ -1,6 +1,7 @@
 // Pure geometry, tree-inspection, and ghost-placement logic for Canvas.
 import { DEFAULT_SLOT, PageTreeOps, unitOf } from '@mosetta/content';
 import type { IBlueprintNodeDoc, IInsertionPoint, IPageDoc } from '@mosetta/content';
+import { parseBlueprintRef } from '@mosetta/runtime/naming';
 import type { INodeBox, ISlotBox } from '../previewBridge/previewBridgeCommon';
 import { GhostGeometry, TAG_HEIGHT } from './ghosts';
 import type { TAxis } from './ghosts';
@@ -69,7 +70,7 @@ export interface IToolFace {
 /** Pure domain model for Canvas overlay geometry, ghost placement, and tree lookups. */
 export class CanvasOverlayModel {
   static shortName(reference: string): string {
-    return /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
+    return parseBlueprintRef(reference)?.tile ?? reference;
   }
 
   static slotLabel(owner: string, slot: string): string {

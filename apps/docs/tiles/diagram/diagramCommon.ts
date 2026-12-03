@@ -1,4 +1,4 @@
-// Shared types for the `docs/diagram` architecture infographic tile with Lightbox zoom.
+// Shared types for the `@mosetta/docs/diagram` architecture infographic tile with Lightbox zoom.
 import type { TStyles } from '@mosetta/core';
 import type { IStylerPart } from '@mosetta/ui';
 

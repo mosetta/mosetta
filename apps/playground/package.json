@@ -3,9 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "description": "The playground: a local app on the platform's kits to develop and try blocks, pages and the editor",
-  "exports": {
-    ".": "./mosetta.json"
-  },
+  "mosetta": {},
   "scripts": {
     "dev": "node ../../packages/cli/bin/mosetta.mjs dev --root . --write",
     "build": "node ../../packages/cli/bin/mosetta.mjs build --root ."

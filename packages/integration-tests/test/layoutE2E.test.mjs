@@ -17,17 +17,21 @@ import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
+import { formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
+import { tileScopeClass } from '@mosetta/react';
+import { artifactKeyOf } from '../../build/src/moduleName.mjs';
 import { createFileModuleLoader } from './harness/fileLoader.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
+import { KIT_VERSION } from './harness/editorVersion.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
 const require = createRequire(import.meta.url);
 
-const DOCK = '_ns_mosetta-ui_t_component_n_dock_v_0_0_9';
+const DOCK = `@mosetta/ui-kit-react@${KIT_VERSION}/dock/component`;
 
-describe('mosetta-ui dock e2e', () => {
+describe('@mosetta/ui-kit-react dock e2e', () => {
   let distro = '';
   let dom = null;
 
@@ -43,9 +47,9 @@ describe('mosetta-ui dock e2e', () => {
 
   it('builds the dockview chain artifacts + shared unscoped css (global body{} neutralized)', () => {
     // dependency chain became artifacts
-    const deps = fs.readdirSync(path.join(distro, 'modules')).filter((d) => d.startsWith('_ns_package_')); // flat layout
+    const deps = fs.readdirSync(path.join(distro, 'deps'));
     for (const name of ['dockview-react', 'dockview', 'dockview-core']) {
-      expect(deps.some((d) => d.startsWith(`_d_${name}_v_`) || d.includes(`_${name}_v_`)),
+      expect(deps.some((d) => d.startsWith(`${name}@`)),
         `${name} dependency artifact built (got: ${deps.filter((x) => x.includes('dockview')).join(', ') || 'none'})`).toBeTruthy();
     }
 
@@ -53,16 +57,16 @@ describe('mosetta-ui dock e2e', () => {
     // body{} is still neutralized (dead prefix class — same semantics the per-module scope had);
     // dock's own authored styles remain a per-module artifact as before
     const layoutCatalog = Object.fromEntries(JSON.parse(fs.readFileSync(path.join(distro, 'modules.json'), 'utf8')).map((e) => [e.id, e]));
-    const cssDepsOf = (id) => (layoutCatalog[id]?.dependencies ?? []).filter((d) => d.includes('.css_v_')).map((d) => `modules/${d}/${d}.css`);
+    const cssDepsOf = (id) => (layoutCatalog[id]?.dependencies ?? []).filter((d) => d.startsWith('deps/') && d.endsWith('.css')).map((d) => artifactKeyOf(d, 'css'));
     const dockShared = cssDepsOf(DOCK);
     const dockviewCssRel = dockShared.find((p) => p.includes('dockview'));
     expect(dockviewCssRel, `dockview css listed among dock's shared deps (got: ${dockShared.join(', ') || 'none'})`).toBeTruthy();
     const dockviewCss = fs.readFileSync(path.join(distro, dockviewCssRel), 'utf8');
     expect(dockviewCss.includes('.dv-') || dockviewCss.includes('.dockview'), 'dockview css delivered unscoped').toBe(true);
-    expect(dockviewCss.includes(`.${DOCK} `), 'shared css is not re-scoped per module').toBe(false);
+    expect(dockviewCss.includes(`.${tileScopeClass(DOCK)} `), 'shared css is not re-scoped per module').toBe(false);
     expect(/(^|[}\n])\s*body\s*[{,]/.test(dockviewCss), 'no UNSCOPED body rule survives (neutralized)').toBe(false);
-    const dockCss = fs.readFileSync(path.join(distro, 'modules', DOCK, `${DOCK}.css`), 'utf8');
-    expect(dockCss.includes(`.${DOCK} .dock-host`), 'module own css scoped too').toBeTruthy();
+    const dockCss = fs.readFileSync(path.join(distro, artifactKeyOf(DOCK, 'css')), 'utf8');
+    expect(dockCss.includes(`.${tileScopeClass(DOCK)} .dock-host`), 'module own css scoped too').toBeTruthy();
     // dockview states no font of its own, so its tabs would inherit the document's — a bare page
     // means the browser's serif default next to the kit's own blocks
     expect(dockCss.includes('font-family:ui-sans-serif') || dockCss.includes('font-family: ui-sans-serif'),
@@ -101,7 +105,11 @@ describe('mosetta-ui dock e2e', () => {
     })(page);
     if (page.fallback) refs.add(page.fallback);
 
-    const loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    const fullRef = (ref) => {
+      const parsed = parseBlueprintRef(ref);
+      return parsed ? formatTileId(parsed) : ref;
+    };
+    const loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, artifactKeyOf(fullRef(ref)))).href);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
     globalThis.__mosettaModules__ = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
 

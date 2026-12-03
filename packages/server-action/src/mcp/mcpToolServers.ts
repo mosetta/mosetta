@@ -1,4 +1,5 @@
 import { Errors } from '@mosetta/core';
+import { parseTileId } from '@mosetta/runtime/naming';
 import { serverActionRoute } from '../core/core';
 import type { IDescribedAction, IDescribedHandler, ISiteOfCall } from '../core/core';
 import { ServerActionInvariantError } from '../errors';
@@ -12,10 +13,12 @@ export interface IOfferingModule {
   readonly handlers: readonly IDescribedHandler[];
 }
 
-/** a module's palette and name, read off its full id: `_ns_shop_t_server_n_orders_v_1_2_0` */
+/** a module's palette and name, read off its full id: `shop@1.2.0/orders/server` */
 export function moduleParts(module: string): { palette: string; name: string } {
-  const parts = /^_ns_(.+?)_t_server_n_(.+?)_v_.+$/.exec(module);
-  return parts ? { palette: parts[1], name: parts[2] } : { palette: '', name: module };
+  const parsed = parseTileId(module);
+  return parsed && parsed.facet === 'server'
+    ? { palette: parsed.pkg, name: parsed.tile }
+    : { palette: '', name: module };
 }
 
 /** the id of a tool a palette serves by its `tools` action (not an action of its own): `<palette>/<name>` */

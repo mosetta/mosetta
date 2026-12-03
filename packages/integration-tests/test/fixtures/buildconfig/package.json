@@ -1,5 +1,13 @@
 {
   "name": "@fixture/buildconfig",
   "version": "0.0.1",
-  "type": "module"
+  "private": true,
+  "type": "module",
+  "description": "Integration fixture for mosetta.build.mjs plugins and assetExtensions.",
+  "exports": {
+    "./*": "./tiles/*/*.component.tsx"
+  },
+  "mosetta": {
+    "assetExtensions": [".txt"]
+  }
 }

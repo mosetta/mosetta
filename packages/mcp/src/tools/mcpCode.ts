@@ -4,6 +4,7 @@
 // them, nothing kept — and released as the next version. Beside them: the framework's packages
 // read at the version the palette names (their code, their AUTHORING.md), and a server action of
 // the site called the way a page calls it.
+import { formatTileId, isValidPackageName, parseTileId } from '@mosetta/core/naming';
 import type { IPerson } from '@mosetta/tenancy';
 import { versionOf } from '@mosetta/host-platform/palettes';
 import { McpToolError } from '../errors';
@@ -40,8 +41,7 @@ export type {
   ITextEdit,
 };
 
-const PACKAGE_RE = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
-const TILE_RE = /^[a-z][A-Za-z0-9]*$/;
+const TILE_RE = /^[a-zA-Z0-9][A-Za-z0-9_-]*(?:\/[a-zA-Z0-9][A-Za-z0-9_-]*)*$/;
 const ACTION_RE = /^[A-Za-z][A-Za-z0-9]*$/;
 const decoder = new TextDecoder();
 
@@ -173,7 +173,7 @@ export class McpCodeToolset {
   }
 
   private async readPackage(args: TCodeArgs): Promise<unknown> {
-    if (typeof args.package !== 'string' || !PACKAGE_RE.test(args.package)) {
+    if (typeof args.package !== 'string' || !isValidPackageName(args.package)) {
       throw new McpToolError('package: an npm package name');
     }
     if (args.version !== undefined && (typeof args.version !== 'string' || !VERSION_RE.test(args.version))) {
@@ -230,7 +230,7 @@ export class McpCodeToolset {
 
   private async callAction(args: TCodeArgs): Promise<unknown> {
     const site = parseCodeSiteArg(args);
-    if (typeof args.tile !== 'string' || !TILE_RE.test(args.tile)) {
+    if (typeof args.tile !== 'string' || !TILE_RE.test(args.tile) || args.tile.split('/').some((s) => s === '.' || s === '..')) {
       throw new McpToolError('tile: the tile\'s name, as its folder is called');
     }
     if (typeof args.action !== 'string' || !ACTION_RE.test(args.action)) {
@@ -241,7 +241,8 @@ export class McpCodeToolset {
     if (version !== null && !VERSION_RE.test(version)) throw new McpToolError('version: X.Y.Z');
     version ??= versionOf((await this.palette.sourcesOf(site)).files['package.json']);
     if (!version) throw new McpToolError('the palette names no version — release it first');
-    const fullId = `_ns_${brand}_t_server_n_${args.tile}_v_${version.replace(/[^0-9]+/g, '_')}`;
+    const fullId = formatTileId({ pkg: brand, version, tile: args.tile, facet: 'server' });
+    if (!parseTileId(fullId)) throw new McpToolError('tile: invalid server module address');
     const res = await this.palette.reach.site(new Request(
       `https://${site}.${this.palette.reach.projectsDomain}/api/server-action/${fullId}/${args.action}`,
       {

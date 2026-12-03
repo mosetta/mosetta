@@ -35,7 +35,7 @@ const cli = path.resolve(here, '..', '..', 'cli', 'bin', 'mosetta.mjs');
 const CONTENT = editorId('server', 'content');
 const CONNECTOR = editorId('server', 'mcp');
 const MEMORY = editorId('server', 'memory');
-const VAULT = '_ns_vps_t_server_n_vault_v_0_0_1';
+const VAULT = '@fixture/vpssite@0.0.1/vault/server';
 // the CLI runs beside this process's own S3 store: never block the event loop on it
 const run = promisify(execFile);
 
@@ -148,7 +148,7 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
     expect((await act(VAULT, 'peek', { name: 'MAIL_KEY' }, null)).body).toEqual({ value: null });
     expect((await ask('/__mosetta__/secrets', { method: 'PUT', body: { scope: '/', name: 'MAIL_KEY', value: 'k3y-from-the-owner', secret: true } })).status, 'nobody signed in').toBe(401);
     expect((await ask('/__mosetta__/secrets', { method: 'PUT', cookie: stranger, body: { scope: '/', name: 'MAIL_KEY', value: 'x', secret: true } })).status, 'not an editor').toBe(403);
-    const set = await ask('/__mosetta__/secrets', { method: 'PUT', cookie: editor, body: { scope: '/vps', name: 'MAIL_KEY', value: 'k3y-from-the-owner', secret: true } });
+    const set = await ask('/__mosetta__/secrets', { method: 'PUT', cookie: editor, body: { scope: '/@fixture/vpssite', name: 'MAIL_KEY', value: 'k3y-from-the-owner', secret: true } });
     expect(set.status).toBe(200);
     expect(JSON.stringify(await set.json()), 'a secret\'s value never comes back').not.toContain('k3y-from-the-owner');
 
@@ -161,10 +161,10 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
   it('an editor makes a page and publishes it with the editor\'s content module; the page is served', async () => {
     const page = {
       id: 'about',
-      reference: '_ns_vps_t_component_n_main_v_0_0_1',
+      reference: '@fixture/vpssite@0.0.1/main/component',
       pattern: '/about',
       ssr: true,
-      children: [{ id: 'hi', reference: '_ns_vps_t_component_n_greeting_v_0_0_1', settings: { text: 'Written in the editor' }, children: [] }],
+      children: [{ id: 'hi', reference: '@fixture/vpssite@0.0.1/greeting/component', settings: { text: 'Written in the editor' }, children: [] }],
     };
     expect((await act(CONTENT, 'createPage', { scopeId: 'common', name: 'about', page }, stranger)).status, 'not an editor').toBe(403);
     const created = await act(CONTENT, 'createPage', { scopeId: 'common', name: 'about', page });
@@ -271,7 +271,7 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
       reference: CONNECTOR,
       pattern: '/mcp',
       endpoint: { kind: 'handler', handler: 'mcp' },
-      settings: { title: 'The VPS site', instructions: 'Tools of a site of its own.', tools: ['vps/vault.peek'] },
+      settings: { title: 'The VPS site', instructions: 'Tools of a site of its own.', tools: ['@fixture/vpssite/vault.peek'] },
       children: [],
     });
     const anonymous = await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }, null);
@@ -392,7 +392,7 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
       .toMatchObject({ ok: true, target: opened.target, discarded: opened.draftId });
 
     const prefab = await tool('create_prefab', { scopeId: 'common', name: 'callout',
-      children: [{ id: 'say', reference: '_ns_vps_t_component_n_greeting_v_0_0_1', settings: { text: 'Hi' } }],
+      children: [{ id: 'say', reference: '@fixture/vpssite@0.0.1/greeting/component', settings: { text: 'Hi' } }],
       fields: [{ node: 'say', setting: 'text' }],
     });
     expect(prefab).toMatchObject({ ok: true, name: 'callout', seq: 1, target: { accessVersion: 1 } });

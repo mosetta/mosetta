@@ -128,7 +128,7 @@ function describeSecrets(label: string, storeOf: () => ISecretsStore) {
 
     it('names, scopes and sizes are checked', async () => {
       const secrets = new ProjectSecrets(storeOf(), sealer());
-      for (const [scope, name] of [['/', 'd1_token'], ['/', '1KEY'], ['acme', 'KEY'], ['/Acme', 'KEY'], ['/acme/booking/x', 'KEY'], ['/acme/Booking', 'KEY']]) {
+      for (const [scope, name] of [['/', 'd1_token'], ['/', '1KEY'], ['acme', 'KEY'], ['/Acme', 'KEY'], ['/acme/booking/..', 'KEY'], ['/@host', 'KEY']]) {
         expect(await secrets.set('p-1', { scope, name, value: 'v', secret: true }, null), `${scope} ${name}`).toMatchObject({ ok: false, code: 'INVALID_SECRET' });
       }
       expect(await secrets.set('p-1', { scope: '/', name: 'KEY', value: 'x'.repeat(8 * 1024 + 1), secret: false }, null)).toMatchObject({ ok: false });

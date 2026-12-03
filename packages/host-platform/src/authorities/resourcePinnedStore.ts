@@ -39,9 +39,9 @@ export class SourcePinnedStoreCapability implements IStoreCapability {
   async get(key: string): Promise<Response> {
     safeStoreKey(key);
     const sourceUrl = new ConnectorHandle(this.#grant.provider, this.#fetchImpl).urlFor(key);
-    const pin = key.startsWith('modules/') ? this.#assets?.entries.find((one) => one.key === key
+    const pin = this.#assets?.entries.find((one) => one.key === key
       && one.providerKey === tileHostOf(this.#grant.provider) && one.store === this.#grant.provider.store && one.sourceUrl === sourceUrl
-      && /^sha256-[A-Za-z0-9+/]{43}=$/.test(one.integrity)) : null;
+      && /^sha256-[A-Za-z0-9+/]{43}=$/.test(one.integrity));
     if (!pin || !this.#assets) return missing();
     const lease = await this.#assets.admit(Object.freeze({ ...pin }), this.#grant.provider);
     const raw = new StoreCapabilityCore({ ...this.#grant, mode: 'read' }, async (input, init) => {

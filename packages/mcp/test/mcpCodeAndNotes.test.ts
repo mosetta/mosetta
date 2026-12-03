@@ -241,7 +241,7 @@ describe('McpCodeToolset', () => {
     const actionRes = await byName('call_action').call({ site: 'acme', tile: 'hero', action: 'run', version: '1.0.0' });
     expect(actionRes).toEqual({
       status: 201,
-      tile: '_ns_acme-brand_t_server_n_hero_v_1_0_0',
+      tile: 'acme-brand@1.0.0/hero/server',
       answer: 'plain-response',
     });
     await expect(byName('call_action').call({ site: 'acme', tile: 'hero', action: '123bad' })).rejects.toThrow(/action:/);

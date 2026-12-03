@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
+import { artifactKeyOf } from '../../build/src/moduleName.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { createFileModuleLoader } from './harness/fileLoader.mjs';
 
@@ -32,8 +33,8 @@ describe('dependency closure via factory module loader', () => {
   });
 
   it('links & executes the full closure — hello default.Component is a function', async () => {
-    const helloFull = '_ns_renderfx_t_component_n_hello_v_0_0_1';
-    const helloUrl = pathToFileURL(path.join(distro, 'modules', helloFull, `${helloFull}.js`)).href;
+    const helloFull = '@fixture/renderapp@0.0.1/hello/component';
+    const helloUrl = pathToFileURL(path.join(distro, artifactKeyOf(helloFull))).href;
 
     const hello = await moduleLoader.import(helloUrl);
     expect(hello.default, 'hello DEFAULT-exports its module').toBeTruthy();

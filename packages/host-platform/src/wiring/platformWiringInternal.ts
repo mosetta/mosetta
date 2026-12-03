@@ -2,8 +2,8 @@ import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
 import { SITE_ICON_COMMAND_PATH } from '@mosetta/content/siteIconMutations';
 import { IdentityError } from '@mosetta/identity';
 import type { FactoryGate } from '@mosetta/server/factoryGate';
-import { StoreCapabilityCore } from '@mosetta/stores';
-import { rebuildProjectManifests } from '../authorities/content/manifestSync';
+import type { ProjectSecrets } from '@mosetta/server/secrets';
+import { runOperatorMigrationRequest } from '../authorities/content/operatorMigration';
 import type { personalPlatformRuntimeOf } from '../authorities/personal/personalPlatform';
 import { PlatformInternalHttp } from '../authorities/platformInternalHttp';
 import { issuePreview, openPreview, previewFetch } from '../authorities/previewAuthority';
@@ -236,37 +236,36 @@ export function createPlatformInternalHttp(options: IPlatformInternalHttpOptions
   }, options.internalSecret);
 }
 
-/** Handles `/internal/authorization/*`, `/internal/platform/content/rebuild-manifests`, and `/internal/platform/*`. */
-export async function handlePlatformInternalRoutes(
-  request: Request,
-  options: {
-    readonly internalSecret: string | undefined;
-    readonly projectAuthorizationSource: () => IProjectAuthorizationBinding;
-    readonly previewReadConfig: () => IRootPreviewReadConfig;
-    readonly contentFetch: () => typeof fetch;
-    readonly internalHttp: () => PlatformInternalHttp;
-  },
-): Promise<Response | null> {
+interface IInternalRouteOptions {
+  readonly internalSecret: string | undefined;
+  readonly projectAuthorizationSource: () => IProjectAuthorizationBinding;
+  readonly previewReadConfig: () => IRootPreviewReadConfig;
+  readonly contentFetch: () => typeof fetch;
+  readonly internalHttp: () => PlatformInternalHttp;
+  readonly secrets?: () => ProjectSecrets | null;
+}
+
+/** Handles `/internal/authorization/*`, `/internal/platform/content/rebuild-manifests`, `/internal/platform/operator/migrate`, and `/internal/platform/*`. */
+export async function handlePlatformInternalRoutes(request: Request, options: IInternalRouteOptions): Promise<Response | null> {
   const pathname = new URL(request.url).pathname;
   if (pathname.startsWith(PROJECT_AUTHORIZATION_PREFIX + '/')) {
     const handled = await new ProjectAuthorizationHttp(options.projectAuthorizationSource(), options.internalSecret).handle(request);
     if (handled) return handled;
   }
-  if (pathname === PLATFORM_INTERNAL_PREFIX + '/content/rebuild-manifests' && request.method === 'POST') {
+  const isRebuild = pathname === PLATFORM_INTERNAL_PREFIX + '/content/rebuild-manifests';
+  const isMigrate = pathname === PLATFORM_INTERNAL_PREFIX + '/operator/migrate';
+  if ((isRebuild || isMigrate) && request.method === 'POST') {
     const secret = options.internalSecret;
     if (!secret || request.headers.get(INTERNAL_SECRET_HEADER) !== secret) return new Response(null, { status: 403 });
-    const body = await request.json().catch(() => null) as { projectId?: unknown } | null;
-    const { database, providers } = options.previewReadConfig();
-    const send = options.contentFetch();
-    const summary = await rebuildProjectManifests({
+    const { database, providers, secrets: configSecrets } = options.previewReadConfig();
+    return runOperatorMigrationRequest({
+      request,
+      isRebuild,
       database,
-      ...(typeof body?.projectId === 'string' && body.projectId.trim() ? { projectId: body.projectId.trim() } : {}),
-      openStore: (project) => {
-        const provider = providers(project).find((one) => one.store === 'content');
-        return provider ? new StoreCapabilityCore({ provider, mode: 'read-write' }, send) : null;
-      },
+      providers,
+      contentFetch: options.contentFetch(),
+      secrets: options.secrets?.() ?? configSecrets ?? null,
     });
-    return Response.json({ ok: true, ...summary }, { headers: { 'cache-control': 'private, no-store' } });
   }
   if (pathname.startsWith(PLATFORM_INTERNAL_PREFIX + '/')) {
     const handled = await options.internalHttp().handle(request);

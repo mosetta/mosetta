@@ -5,20 +5,20 @@ import { describe, expect, it } from 'vitest';
 import { isPartId, prefabPartOf, PrefabTrees } from '../tiles/content/prefabParts';
 import type { IBlueprintNodeDoc, IPageDoc } from '../../content/src/model';
 
-const LAYOUT = '_ns_site_t_prefab_n_blogLayout_v_live';
-const BUTTON = '_ns_mosetta-ui_t_component_n_button_v_0_0_1';
+const LAYOUT = 'site@live/blogLayout/prefab';
+const BUTTON = '@mosetta/ui-kit-react@0.0.1/button';
 
 const prefabDoc: IPageDoc = {
   id: 'blogLayout',
-  reference: '_ns_mosetta-ui_t_component_n_page_v_0_0_1',
+  reference: '@mosetta/ui-kit-react@0.0.1/page',
   pattern: '/',
-  children: [{ id: 'lay-header', reference: '_ns_mosetta-ui_t_component_n_stack_v_0_0_1', children: [
+  children: [{ id: 'lay-header', reference: '@mosetta/ui-kit-react@0.0.1/stack', children: [
     { id: 'lay-brand', reference: BUTTON, settings: { text: 'Playground' }, children: [] },
   ] }],
 };
 const pageDoc: IBlueprintNodeDoc = {
   id: 'post',
-  reference: '_ns_mosetta-ui_t_component_n_page_v_0_0_1',
+  reference: '@mosetta/ui-kit-react@0.0.1/page',
   children: [{ id: 'frame', reference: LAYOUT, children: [] }],
 };
 const treeOf = (reference: string) => (reference === LAYOUT ? { name: 'blogLayout', rev: 1, doc: prefabDoc } : null);

@@ -105,7 +105,7 @@ Every `ServerAction` and `ServerEndpoint` must implement `authorize()`—it is a
 #### Scoped Secrets (`SECRETS_TOKEN`)
 
 Secrets (`UPPER_SNAKE_CASE`, max 8 KB) are sealed with AES-GCM bound to `(site, scope, name)` and never placed in environment variables. Scopes cascade from narrowest to widest:
-- `/<brand>/<tile>` (one tile, any version) → overrides `/<brand>` (the site's palette) → overrides `/` (all palettes on the site).
+- `/<pkg>/<tile>` (one tile, any version, e.g. `/@acme/billing/pay`) → overrides `/<pkg>` (the site's palette, e.g. `/@acme/billing`) → overrides `/` (all palettes on the site).
 - Set via Cabinet **Secrets** tab, CLI stdin (`mosetta secret put STRIPE_KEY --site acme --tile billing < key.txt`), or locally in `.mosetta/secrets.json` (git-ignored).
 - SSR page renders **never** receive secrets or `DATABASE_TOKEN`—only authorized server actions and endpoints do.
 

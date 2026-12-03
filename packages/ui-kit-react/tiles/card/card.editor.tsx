@@ -9,15 +9,15 @@ import '@mosetta/ui/styler.css';
 import { ICardSettings, CARD_PARTS } from './cardCommon';
 
 // siblings of the SAME distribution at the SAME version — a preview tree names full references
-const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
-const BUTTON = '_ns_mosetta-ui_t_component_n_button_v_0_0_1';
+const TEXT = '@mosetta/ui-kit-react@0.0.1/text';
+const BUTTON = '@mosetta/ui-kit-react@0.0.1/button';
 
 export default defineEditorSide<ICardSettings>({
   // an empty card says nothing about being a container — the specimen fills both named slots
   preview: {
     children: [{
       id: 'card',
-      reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_1',
+      reference: '@mosetta/ui-kit-react@0.0.1/card',
       settings: { title: 'Card', description: 'A short description under the title.' },
       children: [
         {

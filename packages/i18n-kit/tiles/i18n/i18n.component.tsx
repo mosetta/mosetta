@@ -15,7 +15,7 @@
  * A value is a key with a text per language: `{"t51": {"en": "Hello", "ru": "Привет"}}`. The
  * `defaultLanguage` entry is the original, the others its translations. Another block shows a
  * value by holding the reference `{"$ref": "i18n/t51"}` in a setting it declares as translatable
- * text — a {@link mosetta-ui/heading|heading's} `text`, an image's caption — and reads it in the
+ * text — a {@link @mosetta/ui-kit-react/heading|heading's} `text`, an image's caption — and reads it in the
  * language the address names, the original where that language has no text yet. A block finds
  * the nearest translation block of its own document, walking up from where it stands: the first
  * level that holds one wins, so one block among the root's children serves everything on the

@@ -78,7 +78,7 @@ export { z };
  *
  * A setting wrapped in `bindable(schema, type)` may hold, besides a value of its own, a reference
  * to a value a provider block keeps — a translation kept by the i18n block, say, whose
- * {@link mosetta-i18n/i18n#references|references} look like `{ "$ref": "i18n/t51" }`. The page
+ * {@link @mosetta/i18n-kit/i18n#references|references} look like `{ "$ref": "i18n/t51" }`. The page
  * resolves it; the block only ever sees the value, so the setting's type stays the value's. The
  * second argument, `'text'` unless given, names the kind of value a provider may supply. In the
  * JSON Schema the setting carries `bindable: "text"`, and the settings check lets a reference

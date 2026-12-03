@@ -3,11 +3,11 @@ import { DEFAULT_SLOT } from '@mosetta/react';
 import type { IBlueprintNodeDoc, IEditingState } from '@mosetta/content';
 import { TreeViewModel } from '../tiles/treeView/treeViewModel';
 
-const REF_ROOT = '_ns_kit_t_component_n_page_v_0_0_1';
-const REF_BOX = '_ns_kit_t_component_n_box_v_0_0_1';
-const REF_TEXT = '_ns_kit_t_component_n_text_v_0_0_1';
-const REF_PREFAB = '_ns_site_t_prefab_n_header_v_live';
-const REF_OUTLET = '_ns_mosetta-core_t_component_n_outlet_v_0_0_1';
+const REF_ROOT = 'kit@0.0.1/page';
+const REF_BOX = 'kit@0.0.1/box';
+const REF_TEXT = 'kit@0.0.1/text';
+const REF_PREFAB = 'site@live/header/prefab';
+const REF_OUTLET = '@mosetta/core@0.0.1/outlet';
 
 function makeTree(): IBlueprintNodeDoc {
   return {

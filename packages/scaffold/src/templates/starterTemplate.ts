@@ -7,25 +7,25 @@ import { StarterHeroTile } from './starterHeroTile';
 /** Populates the `starter` project template (hero section, SQLite-backed counter tile, and home page). */
 export class StarterProjectTemplate {
   static populate(files: Map<string, string>, context: IProjectTemplateContext): void {
-    const { brand, version } = context;
-    StarterHeroTile.populate(files, brand);
+    const { packageName, version } = context;
+    StarterHeroTile.populate(files, packageName);
     StarterCounterTile.populate(files);
     files.set('pages/home/page.json', ProjectBaseTemplates.pageMetaJson());
-    files.set('pages/home/versions/1.json', StarterProjectTemplate.renderHomePage(brand, version));
+    files.set('pages/home/versions/1.json', StarterProjectTemplate.renderHomePage(packageName, version));
   }
 
-  private static renderHomePage(brand: string, version: string): string {
+  private static renderHomePage(packageName: string, version: string): string {
     return ProjectBaseTemplates.pageDocumentJson({
       id: 'home',
-      brand,
+      packageName,
       version,
       pattern: '/',
       children: [
         {
           id: 'hero-1',
-          reference: ScaffoldNames.formatTileReference({ brand, type: 'component', name: 'hero', version }),
+          reference: ScaffoldNames.formatTileReference({ pkg: packageName, type: 'component', name: 'hero', version }),
           settings: {
-            heading: `Welcome to ${brand}`,
+            heading: `Welcome to ${packageName}`,
             lead: 'Built with portable Mosetta tiles, SSR, and SQLite server actions.',
             ctaLabel: 'Open Workbench',
             ctaHref: '/workbench',
@@ -34,7 +34,7 @@ export class StarterProjectTemplate {
         },
         {
           id: 'counter-1',
-          reference: ScaffoldNames.formatTileReference({ brand, type: 'component', name: 'counter', version }),
+          reference: ScaffoldNames.formatTileReference({ pkg: packageName, type: 'component', name: 'counter', version }),
           settings: {
             label: 'Clicks',
             counterKey: 'home',

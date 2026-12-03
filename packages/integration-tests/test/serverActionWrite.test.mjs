@@ -14,7 +14,7 @@ import { devEditorSession } from './harness/devEditorSession.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'sawrite'); // build root (resolves @mosetta/server-action)
-const FULL = '_ns_sa_t_server_n_store_v_0_0_1';
+const FULL = '@fixture/sawrite@0.0.1/store/server';
 
 describe('server-action write path (stage 3/4)', () => {
   let dev = null;
@@ -77,7 +77,7 @@ describe('server-action write path (stage 3/4)', () => {
   it('a custom raw repository cannot acquire managed write authority by opting into a transport', async () => {
     const res = await session.fetch(`/api/server-action/${FULL}/savePage`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'rawProbe', page: { pattern: '/raw-probe', reference: '_ns_sa_t_component_n_x_v_0_0_1', children: [] } }),
+      body: JSON.stringify({ name: 'rawProbe', page: { pattern: '/raw-probe', reference: '@fixture/sawrite@0.0.1/x/component', children: [] } }),
     });
     const refused = await res.json();
     expect(res.ok, 'the custom action reached the managed-write refusal').toBe(false);
@@ -90,7 +90,7 @@ describe('server-action write path (stage 3/4)', () => {
   it('a module asks the project\'s dev secrets by name: the narrowest scope wins, an edit is seen at once', async () => {
     const file = path.join(root, '.mosetta', 'secrets.json');
     const peek = async (name) => {
-      const res = await session.fetch(`http://127.0.0.1:${port}/api/server-action/_ns_sa_t_server_n_vault_v_0_0_1/peek`, {
+      const res = await session.fetch(`http://127.0.0.1:${port}/api/server-action/@fixture/sawrite@0.0.1/vault/server/peek`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ name }),
@@ -99,11 +99,11 @@ describe('server-action write path (stage 3/4)', () => {
     };
     try {
       expect(await peek('D1_TOKEN'), 'no file: nothing set').toBeNull();
-      fs.writeFileSync(file, JSON.stringify({ '/': { D1_TOKEN: 'wide', MAIL_FROM: 'hello@sa.test' }, '/sa/vault': { D1_TOKEN: 'mine' }, '/sa/store': { D1_TOKEN: 'another module' } }));
+      fs.writeFileSync(file, JSON.stringify({ '/': { D1_TOKEN: 'wide', MAIL_FROM: 'hello@sa.test' }, '/@fixture/sawrite/vault': { D1_TOKEN: 'mine' }, '/@fixture/sawrite/store': { D1_TOKEN: 'another module' } }));
       expect(await peek('D1_TOKEN')).toBe('mine');
       expect(await peek('MAIL_FROM')).toBe('hello@sa.test');
       expect(await peek('NOTHING')).toBeNull();
-      fs.writeFileSync(file, JSON.stringify({ '/sa': { D1_TOKEN: 'edited' } }));
+      fs.writeFileSync(file, JSON.stringify({ '/@fixture/sawrite': { D1_TOKEN: 'edited' } }));
       expect(await peek('D1_TOKEN'), 'read anew').toBe('edited');
       expect(await peek('lower'), 'a name a secret may not have').toMatch(/^500 .*UPPER_SNAKE_CASE/);
     } finally {
@@ -115,7 +115,7 @@ describe('server-action write path (stage 3/4)', () => {
   // action as a D1-shaped client — a table kept across calls, a batch that is all or nothing
   it('a module keeps a table in the project\'s database: counts across calls, a broken batch leaves nothing', async () => {
     const ledger = async (op, name) => {
-      const res = await session.fetch(`http://127.0.0.1:${port}/api/server-action/_ns_sa_t_server_n_ledger_v_0_0_1/ledger`, {
+      const res = await session.fetch(`http://127.0.0.1:${port}/api/server-action/@fixture/sawrite@0.0.1/ledger/server/ledger`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ op, name }),
@@ -138,7 +138,7 @@ describe('server-action write path (stage 3/4)', () => {
 
   // 3) SECURITY: a module that did NOT opt into a transport is DENIED write access — the framework blesses none
   it('security: non-opted-in module is denied write, nothing lands on disk', async () => {
-    const rogue = await session.fetch(`http://127.0.0.1:${port}/api/server-action/_ns_sa_t_server_n_rogue_v_0_0_1/rogueWrite`, {
+    const rogue = await session.fetch(`http://127.0.0.1:${port}/api/server-action/@fixture/sawrite@0.0.1/rogue/server/rogueWrite`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: 'rogue' }),

@@ -1,5 +1,14 @@
 {
   "name": "@fixture/vpssite",
   "version": "0.0.1",
-  "private": true
+  "private": true,
+  "description": "Integration fixture for standalone VPS profile E2E.",
+  "exports": {
+    "./vault": "./tiles/vault/vault.server.ts",
+    "./*": "./tiles/*/*.component.tsx"
+  },
+  "mosetta": {},
+  "dependencies": {
+    "@mosetta/editor": "workspace:*"
+  }
 }

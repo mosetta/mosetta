@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AccessPolicy, ProjectAllowances, RolePolicy } from '../src/authorization/policy';
+import { AccessPolicy, OPERATION_RE, ProjectAllowances, RolePolicy } from '../src/authorization/policy';
 import type { IOperationDefinition, IProjectAllowance, IRoleDefinition } from '../src/authorization/policy';
 
 const operations: IOperationDefinition[] = [
@@ -172,5 +172,14 @@ describe('whole-role definitions', () => {
     expect(graph.expand([{ roleId: 'former-reviewer' }, { roleId: 'review-manager' }])).toEqual([]);
     expect(policy.can({ may: graph.expand([{ roleId: 'owner' }]) }, 'secrets.manage', '*')).toBe(true);
     expect(policy.can({ may: graph.expand([{ roleId: 'reader' }]) }, 'content.read', 'blog')).toBe(true);
+  });
+
+  it('matches dotted package segments in OPERATION_RE while rejecting invalid forms', () => {
+    expect(OPERATION_RE.test('@acme/ui.1kit.edit')).toBe(true);
+    expect(OPERATION_RE.test('foo.1bar.edit')).toBe(true);
+    expect(OPERATION_RE.test('@acme/billing.orders.cancel')).toBe(true);
+    expect(OPERATION_RE.test('pkg..edit')).toBe(false);
+    expect(OPERATION_RE.test('pkg.123')).toBe(false);
+    expect(OPERATION_RE.test('@Uppercase/pkg.op')).toBe(false);
   });
 });

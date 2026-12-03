@@ -10,6 +10,8 @@
 //   tab         = name ["!"]               "!" — the group's front tab (default: the first)
 //   name        = authored-panel-id | "_" | ordinal "*" ref-index
 
+import { parseBlueprintRef } from '@mosetta/core/naming';
+
 /** dynamic blank tabs live under this id prefix, outside the authored panel set */
 export const EMPTY_TAB_PREFIX = 'empty:';
 
@@ -53,7 +55,6 @@ interface IParseState {
 }
 
 const AUTHORED_ID = /^[A-Za-z][A-Za-z0-9_-]*$/;
-const REFERENCE = /^[A-Za-z0-9_-]+$/;
 const COMPONENT_TAB = /^(\d+)\*(\d+)$/;
 const SIZE_PREFIX = /^(\d{1,2}):/;
 
@@ -61,6 +62,10 @@ const SIZE_PREFIX = /^(\d{1,2}):/;
  * Wire-format codec for dock layout arrangements carried in URL query parameters.
  */
 export class DockArrangementCodec {
+  private static isValidReference(reference: string): boolean {
+    return !reference.includes(';') && parseBlueprintRef(reference) !== null;
+  }
+
   /** Serializes an arrangement to its wire string, or `null` when empty. */
   static serialize(arrangement: IArrangement): string | null {
     const references: string[] = [];
@@ -74,7 +79,7 @@ export class DockArrangementCodec {
   static parse(value: string | null): IArrangement | null {
     if (!value) return null;
     const [tree, ...references] = value.split(';');
-    if (!tree || references.some((reference) => !REFERENCE.test(reference))) return null;
+    if (!tree || references.some((reference) => !DockArrangementCodec.isValidReference(reference))) return null;
     const horizontal = !tree.startsWith('-');
     const body = horizontal ? tree : tree.slice(1);
     const items = DockArrangementCodec.parseItems(body, { references, taken: new Set<string>(), emptySeq: 0 });
@@ -85,7 +90,7 @@ export class DockArrangementCodec {
     const mark = tab.active ? '!' : '';
     if (tab.id.startsWith(COMPONENT_TAB_PREFIX)) {
       const ordinal = tab.id.slice(COMPONENT_TAB_PREFIX.length);
-      if (!/^\d+$/.test(ordinal) || !tab.reference || !REFERENCE.test(tab.reference)) return null;
+      if (!/^\d+$/.test(ordinal) || !tab.reference || !DockArrangementCodec.isValidReference(tab.reference)) return null;
       const known = references.indexOf(tab.reference);
       const index = known === -1 ? references.push(tab.reference) - 1 : known;
       return `${ordinal}*${index}${mark}`;

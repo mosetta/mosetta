@@ -63,7 +63,7 @@ export const DEFAULT_SLOT = 'default';
 
 export interface IBlueprintNodeDoc {
   readonly id: string;
-  /** canonical full module name: _ns_<ns>_t_<type>_n_<name>_v_<version> */
+  /** canonical tile reference: <pkg>@<ver>/<tile>(/<facet>) */
   readonly reference: string;
   readonly children: IBlueprintNodeDoc[];
   readonly slot?: string;

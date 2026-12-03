@@ -8,7 +8,7 @@ import { freePort } from './harness/freePort.mjs';
 import { resolveWorkerdBin, writeWorkerdConfig, spawnWorkerd } from './harness/workerd.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const FULL = '_ns_caps_t_server_n_requestCaps_v_0_0_1';
+const FULL = 'caps@0.0.1/requestCaps/server';
 
 describe('request-bound SITE_TOKEN in a cached native action isolate', () => {
   let child;

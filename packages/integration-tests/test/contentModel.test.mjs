@@ -13,8 +13,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const CONTENT_ENTRY = path.resolve(here, '..', '..', 'content', 'src', 'content.ts');
 
 describe('@mosetta/content model', () => {
-  const APP = '_ns_demo_t_component_n_main_v_0_0_1';
-  const CMP = '_ns_demo_t_component_n_hello_v_0_0_1';
+  const APP = 'demo@0.0.1/main/component';
+  const CMP = 'demo@0.0.1/hello/component';
   const page = {
     id: 'home',
     reference: APP,

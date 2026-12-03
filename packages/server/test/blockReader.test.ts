@@ -10,17 +10,17 @@ import { contentBlobOf } from '../../content/src/manifest';
 import type { ISiteManifest } from '../../content/src/manifest';
 import { BlockReader } from '../src/blockReader';
 
-const ACTION = '_ns_shop_t_server_n_booking_v_0_0_3';
-const FORM = '_ns_shop_t_component_n_bookingForm_v_0_0_3';
-const PREFAB = '_ns_site_t_prefab_n_contacts_v_live';
-const PAGE_ROOT = '_ns_mosetta-ui-kit_t_component_n_root_v_0_0_1';
+const ACTION = 'shop@0.0.3/booking/server';
+const FORM = 'shop@0.0.3/bookingForm/component';
+const PREFAB = 'site@live/contacts/prefab';
+const PAGE_ROOT = '@mosetta/ui-kit-react@0.0.1/root/component';
 
 const homeV1 = {
   id: 'root', reference: PAGE_ROOT, pattern: '/',
   children: [
     { id: 'form', reference: FORM, settings: { hours: ['10:00', '11:00'], title: { $ref: 'i18n/t1' } }, children: [] },
-    { id: 'old', reference: '_ns_shop_t_component_n_bookingForm_v_0_0_2', settings: { hours: [] }, children: [] },
-    { id: 'alien', reference: '_ns_other_t_component_n_bookingForm_v_0_0_3', settings: {}, children: [] },
+    { id: 'old', reference: 'shop@0.0.2/bookingForm/component', settings: { hours: [] }, children: [] },
+    { id: 'alien', reference: 'other@0.0.3/bookingForm/component', settings: {}, children: [] },
     { id: 'contacts', reference: PREFAB, settings: { fields: { inner: { hours: ['18:00'] } } }, children: [] },
   ],
 };
@@ -121,10 +121,10 @@ describe('the calling block', () => {
 
   it('in a look with draft blocks, a block overridden is read for its draft\'s server side', async () => {
     const { get } = site();
-    const draftAction = '_ns_shop_t_server_n_booking_v_0_0_4';
+    const draftAction = 'shop@0.0.4/booking/server';
     expect(await new BlockReader().read('page=home&node=form', draftAction, get, live), 'no look: another release').toBeNull();
-    expect(await new BlockReader().read('page=home&node=form', draftAction, get, { ...live, overrides: { 'shop/bookingForm': '0_0_4' } }))
+    expect(await new BlockReader().read('page=home&node=form', draftAction, get, { ...live, overrides: { 'shop/bookingForm': '0.0.4' } }))
       .toMatchObject({ node: 'form', reference: FORM, settings: { hours: ['10:00', '11:00'] } });
-    expect(await new BlockReader().read('page=home&node=form', ACTION, get, { ...live, overrides: { 'shop/bookingForm': '0_0_4' } }), 'the released server side is not the block\'s in the look').toBeNull();
+    expect(await new BlockReader().read('page=home&node=form', ACTION, get, { ...live, overrides: { 'shop/bookingForm': '0.0.4' } }), 'the released server side is not the block\'s in the look').toBeNull();
   });
 });

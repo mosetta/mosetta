@@ -1,3 +1,4 @@
+import { isValidPackageName, parseBlueprintRef } from '@mosetta/core/naming';
 import type { IBlueprintNodeDoc, IPageDoc, IPrefabDoc, IPrefabField } from './model';
 import type { ISiteManifest } from './manifest';
 
@@ -108,7 +109,7 @@ export class UnitLoaders {
 /** the project's own namespace, as its content config names it (`config.json`: `namespace`) — or null */
 export function projectNamespaceOf(config: unknown): string | null {
   const ns = (config as { namespace?: unknown } | null)?.namespace;
-  return typeof ns === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(ns) ? ns : null;
+  return typeof ns === 'string' && isValidPackageName(ns) ? ns : null;
 }
 
 /** the path the canvas previews a prefab under */
@@ -155,8 +156,8 @@ export function pageAsPrefab(page: IPageDoc): IPrefabDoc {
   };
 }
 
-/** the namespace a module or prefab reference is authored under (`_ns_<namespace>_t_…`), or null */
-export const namespaceOfReference = (reference: string): string | null => /^_ns_(.+?)_t_/.exec(reference)?.[1] ?? null;
+/** the package name a module or prefab reference is authored under (`<pkg>@<ver>/…`), or null */
+export const namespaceOfReference = (reference: string): string | null => parseBlueprintRef(reference)?.pkg ?? null;
 
 /** A document without the blocks of disconnected distributions (or replaced by `standIn`). */
 export function withoutDistributions<T extends IBlueprintNodeDoc>(

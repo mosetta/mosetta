@@ -1,7 +1,7 @@
 /**
  * @doc Client-only SPA build and external `tileHosts` support
  *
- * Resolves external HTTPS `tileHosts` from `mosetta.json` and `--tile-host` CLI flags, fetches
+ * Resolves external HTTPS `tileHosts` from `--tile-host` CLI flags or host config, fetches
  * each host's `modules.json` so already-hosted tiles and packages are treated as `released`,
  * builds `dist/public/spa-config.json` (`mosetta-spa-v1`), and renders a catch-all client-only
  * `dist/public/index.html` SPA shell that works on any static host (S3, CDN, GitHub Pages, Nginx)
@@ -9,6 +9,7 @@
  */
 
 import { silentLog } from './log.mjs';
+import { EMBEDDED_NAMING_SCRIPT } from './namingSnippet.mjs';
 import { escapeHtml, safeInlineJson } from './showcaseHtml.mjs';
 
 export const SPA_CONFIG_FORMAT = 'mosetta-spa-v1';
@@ -67,7 +68,7 @@ function deriveHostKey(normalizedUrl, usedKeys) {
 }
 
 /**
- * Merge `mosetta.json`'s `tileHosts` (either `Record<string, string>` or `readonly string[]`)
+ * Merge external `tileHosts` (either `Record<string, string>` or `readonly string[]`)
  * with CLI `--tile-host` flags into a normalized `Record<string, string>` of trailing-slash URLs.
  */
 export function resolveTileHosts(manifestTileHosts, cliTileHosts) {
@@ -221,6 +222,7 @@ export function buildSpaConfig({ tileHosts = {}, pages = [], languages } = {}) {
 
 const SPA_SHELL_SCRIPT = `
 (function () {
+  ${EMBEDDED_NAMING_SCRIPT}
   var DOC_QUERY_PARAM = '__mosetta_doc';
   var PARAM_RE = /^\\{([A-Za-z_][A-Za-z0-9_]*)\\}$/;
   var REST_RE = /^\\{\\.\\.\\.([A-Za-z_][A-Za-z0-9_]*)\\}$/;
@@ -350,27 +352,6 @@ const SPA_SHELL_SCRIPT = `
     return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'v=' + tok;
   }
 
-  function normSpec(s) {
-    return String(s).replace(/^@/, 'a_').replace(/[\\\\/]/g, '_');
-  }
-
-  function normVer(v) {
-    return String(v).trim().replace(/[^a-zA-Z0-9]/g, '_');
-  }
-
-  function depFullId(spec, ver) {
-    return '_ns_package_t_package_n_' + normSpec(spec) + '_v_' + normVer(ver);
-  }
-
-  function parseDepId(id) {
-    var prefix = '_ns_package_t_package_n_';
-    if (typeof id !== 'string' || id.indexOf(prefix) !== 0) return null;
-    var body = id.slice(prefix.length);
-    var idx = body.lastIndexOf('_v_');
-    if (idx < 0) return null;
-    return { normSpecifier: body.slice(0, idx), normVersion: body.slice(idx + 3) };
-  }
-
   function toEsmNamespace(exp) {
     if (exp && typeof exp === 'object' && exp.__esModule) return exp;
     if (exp && (typeof exp === 'object' || typeof exp === 'function')) {
@@ -387,8 +368,14 @@ const SPA_SHELL_SCRIPT = `
 
   function scriptFullIdOf(ref) {
     if (typeof ref !== 'string') return null;
-    var re = /_t_[A-Za-z0-9]+_n_/;
-    return re.test(ref) ? ref.replace(re, '_t_script_n_') : null;
+    var parsed = __mNaming.parseBlueprintRef(ref);
+    if (!parsed) return null;
+    return __mNaming.formatTileId({
+      pkg: parsed.pkg,
+      version: parsed.version,
+      tile: parsed.tile,
+      facet: 'script',
+    });
   }
 
   function collectTreeRefs(node, eagerOnly) {
@@ -430,9 +417,12 @@ const SPA_SHELL_SCRIPT = `
       if (prefer || !mergedCatalog[entry.id]) {
         mergedCatalog[entry.id] = providerKey ? Object.assign({}, entry, { provider: providerKey }) : Object.assign({}, entry);
       }
-      var parsed = parseDepId(entry.id);
-      if (parsed && (prefer || !pkgBySpec.has(parsed.normSpecifier))) {
-        pkgBySpec.set(parsed.normSpecifier, entry.id);
+      var parsed = __mNaming.parseDepId(entry.id);
+      if (parsed) {
+        var specKey = __mNaming.canonicalDepSpecifier(parsed);
+        if (prefer || !pkgBySpec.has(specKey)) {
+          pkgBySpec.set(specKey, entry.id);
+        }
       }
     }
   }
@@ -447,15 +437,16 @@ const SPA_SHELL_SCRIPT = `
 
   function applyVersionPolicy(id, shared) {
     if (!shared) return id;
-    var parsed = parseDepId(id);
+    var parsed = __mNaming.parseDepId(id);
     if (!parsed) return id;
+    var spec = __mNaming.canonicalDepSpecifier(parsed);
     var keys = Object.keys(shared);
     for (var i = 0; i < keys.length; i++) {
       var k = keys[i];
-      if (parsed.normSpecifier !== normSpec(k)) continue;
+      if (spec !== __mNaming.canonicalDepSpecifier(k)) continue;
       var rule = shared[k] || {};
       var ver = rule.pin || rule.version;
-      if (ver) return depFullId(k, ver);
+      if (ver) return __mNaming.formatDepId(parsed.specifier, ver);
       break;
     }
     return id;
@@ -463,11 +454,22 @@ const SPA_SHELL_SCRIPT = `
 
   function resolveCatalogId(id, shared) {
     var mapped = applyVersionPolicy(id, shared);
+    var canonical = __mNaming.canonicalTileId(mapped);
+    if (mergedCatalog[canonical]) return canonical;
     if (mergedCatalog[mapped]) return mapped;
+    if (__mNaming.isDepId(mapped)) {
+      var mappedAliases = __mNaming.depAliasesOf(mapped);
+      for (var i = 0; i < mappedAliases.length; i++) {
+        if (mergedCatalog[mappedAliases[i]]) return mappedAliases[i];
+      }
+    }
     if (mergedCatalog[id]) return id;
-    var parsed = parseDepId(mapped);
-    if (parsed && pkgBySpec.has(parsed.normSpecifier)) return pkgBySpec.get(parsed.normSpecifier);
-    return mapped;
+    var parsed = __mNaming.parseDepId(mapped);
+    if (parsed) {
+      var specKey = __mNaming.canonicalDepSpecifier(parsed);
+      if (pkgBySpec.has(specKey)) return pkgBySpec.get(specKey);
+    }
+    return canonical;
   }
 
   function createSpaModuleLoader() {
@@ -478,19 +480,19 @@ const SPA_SHELL_SCRIPT = `
     var sharedPolicy = {};
 
     function targetFor(idOrUrl, parentUrl) {
-      if (typeof idOrUrl === 'string' && idOrUrl.indexOf('_ns_') === 0) {
+      if (typeof idOrUrl === 'string' && !__mNaming.isModuleUrl(idOrUrl)) {
         var id = resolveCatalogId(idOrUrl, sharedPolicy);
         var entry = mergedCatalog[id];
         var isCss = Boolean(entry && entry.reference && entry.reference.type === 'css');
         var base = baseForId(id);
         var integrity = entry ? entry.integrity : undefined;
-        var raw = new URL('modules/' + id + '/' + id + '.js', base).href;
+        var raw = new URL(__mNaming.moduleJsPath(id), base).href;
         return { id: id, url: versionedUrl(raw, integrity), integrity: integrity, isCss: isCss };
       }
       var abs = new URL(String(idOrUrl), parentUrl || localBase).href;
-      var m = /\\/modules\\/([^/?#]+)\\/([^/?#]+)\\.js(?:[?#]|$)/.exec(abs);
-      var extracted = m && decodeURIComponent(m[1]) === decodeURIComponent(m[2]) ? decodeURIComponent(m[1]) : null;
-      var rec = extracted ? mergedCatalog[extracted] : null;
+      var matched = __mNaming.extractModuleMatch(abs);
+      var extracted = matched ? matched.id : null;
+      var rec = extracted ? mergedCatalog[resolveCatalogId(extracted, sharedPolicy)] : null;
       return { id: extracted, url: abs, integrity: rec ? rec.integrity : undefined, isCss: false };
     }
 
@@ -585,7 +587,7 @@ const SPA_SHELL_SCRIPT = `
       import: importModule,
       setSharedPolicy: function (shared) { sharedPolicy = shared || {}; },
       resolvePkg: function (specifier) {
-        var id = pkgBySpec.get(normSpec(specifier));
+        var id = pkgBySpec.get(__mNaming.canonicalDepSpecifier(specifier));
         return id ? importModule(id) : Promise.resolve(null);
       },
     };
@@ -637,11 +639,12 @@ const SPA_SHELL_SCRIPT = `
       var desc = mergedCatalog[id];
       if (!desc || !Array.isArray(desc.assets)) return;
       var base = baseForId(id);
-      var isPkg = id.indexOf('_ns_package_') === 0;
+      var isPkg = __mNaming.isDepId(id);
+      var entityDir = __mNaming.entityDirOf(desc.id);
       var isCssEntity = Boolean(desc.reference && desc.reference.type === 'css');
       desc.assets.forEach(function (asset) {
         if (typeof asset === 'string' && asset.endsWith('.css')) {
-          var href = versionedUrl(new URL('modules/' + desc.id + '/' + asset, base).href, desc.integrity);
+          var href = versionedUrl(new URL(entityDir + '/' + asset, base).href, desc.integrity);
           (isPkg ? pkgStyles : tileStyles).push({ href: href, integrity: isCssEntity ? desc.integrity : undefined });
         }
       });
@@ -652,31 +655,34 @@ const SPA_SHELL_SCRIPT = `
   }
 
   function loadTile(ref) {
-    var ready = loadedTiles.get(ref);
+    var canonical = __mNaming.canonicalTileId(ref);
+    var ready = loadedTiles.get(ref) || loadedTiles.get(canonical);
     if (ready && !ready.error) return Promise.resolve(ready);
-    var pending = pendingTiles.get(ref);
+    var pending = pendingTiles.get(canonical) || pendingTiles.get(ref);
     if (pending) return pending;
-    var p = Promise.all([ensureStylesForRefs([ref]), moduleLoader.import(ref)]).then(
+    var p = Promise.all([ensureStylesForRefs([canonical]), moduleLoader.import(canonical)]).then(
       function (res) {
         var ns = res[1];
         var item = { reference: ref, module: ns.default !== undefined ? ns.default : ns };
         loadedTiles.set(ref, item);
-        pendingTiles.delete(ref);
+        if (canonical !== ref) loadedTiles.set(canonical, item);
+        pendingTiles.delete(canonical);
         return item;
       },
       function (error) {
         var item = { reference: ref, error: error };
         loadedTiles.set(ref, item);
-        pendingTiles.delete(ref);
+        if (canonical !== ref) loadedTiles.set(canonical, item);
+        pendingTiles.delete(canonical);
         return item;
       }
     );
-    pendingTiles.set(ref, p);
+    pendingTiles.set(canonical, p);
     return p;
   }
 
   var tilesHolder = {
-    getModule: function (ref) { return loadedTiles.get(ref); },
+    getModule: function (ref) { return loadedTiles.get(ref) || loadedTiles.get(__mNaming.canonicalTileId(ref)); },
     loadModule: function (ref) { return loadTile(ref); },
     prepare: function (envelope) {
       if (envelope && envelope.settings && envelope.settings.versions && envelope.settings.versions.shared) {

@@ -4,12 +4,17 @@
 // supplied by the caller — it lives in the app node's settings in the page tree (content-manager
 // configured in the editor), not in this runtime.
 import {
-  normalizeSpecifier,
-  normalizeVersion,
-  dependencyFullId,
-  parseDependencyFullId,
-  isDependencyFullId,
+  canonicalDepSpecifier,
+  depAliasesOf,
+  depCdnPath,
+  formatDepId,
+  isDepId,
+  parseDepArtifactPath,
+  parseDepId,
+  parseTileArtifactPath,
 } from './naming.js';
+
+export { canonicalDepSpecifier, depAliasesOf };
 
 // CONTENT-ADDRESSED ARTIFACT URLS. An artifact's address carries its integrity: `…/<id>.js?v=<hash>`.
 // A versioned folder alone is not enough — a rebuild under an unchanged version (every deploy
@@ -33,17 +38,84 @@ export function versionedUrl(url, integrity) {
   return `${url}${url.includes('?') ? '&' : '?'}v=${token}`;
 }
 
-// Distributive root of the importer: artifacts live at <root>/{modules,dependencies,runtime}/...
+function lookupDepAware(fn, id) {
+  if (!fn) return undefined;
+  const direct = fn(id);
+  if (direct !== undefined) return direct;
+  if (!isDepId(id)) return undefined;
+  for (const alias of depAliasesOf(id)) {
+    if (alias === id) continue;
+    const hit = fn(alias);
+    if (hit !== undefined) return hit;
+  }
+  return undefined;
+}
+
+/**
+ * Inspect a module or runtime URL and return `{ id, root }` where `id` is the parsed canonical
+ * tile/dep module ID and `root` is the provider base URL ending in `/` (or `''` for unrooted).
+ */
+export function extractModuleMatch(url) {
+  if (typeof url !== 'string' || !url) return null;
+  const noQuery = url.split(/[?#]/, 1)[0];
+  let prefixOrigin = '';
+  let rawPath = noQuery;
+  const schemeIdx = noQuery.indexOf('://');
+  if (schemeIdx > 0) {
+    const pathStart = noQuery.indexOf('/', schemeIdx + 3);
+    if (pathStart < 0) return null;
+    prefixOrigin = noQuery.slice(0, pathStart);
+    rawPath = noQuery.slice(pathStart);
+  }
+  const hasLeadingSlash = Boolean(prefixOrigin) || rawPath.startsWith('/');
+  const trimmed = rawPath.replace(/^\/+/, '');
+  if (!trimmed) return null;
+  const rawSegs = trimmed.split('/');
+  const segs = [];
+  for (const seg of rawSegs) {
+    try {
+      const dec = decodeURIComponent(seg);
+      if (dec.includes('/')) return null;
+      segs.push(dec);
+    } catch {
+      return null;
+    }
+  }
+  const buildRoot = (idx) => {
+    const prefix = idx > 0 ? `${rawSegs.slice(0, idx).join('/')}/` : '';
+    if (prefixOrigin) return `${prefixOrigin}/${prefix}`;
+    return hasLeadingSlash ? `/${prefix}` : prefix;
+  };
+  const last = segs[segs.length - 1];
+  for (let i = 0; i < segs.length; i += 1) {
+    if (segs[i] === 'deps' && i + 1 < segs.length) {
+      const parsedDep = parseDepArtifactPath(segs.slice(i).join('/'));
+      if (parsedDep && (parsedDep.ext === 'js' || parsedDep.ext === 'mjs')) {
+        return { id: parsedDep.id, root: buildRoot(i) };
+      }
+    }
+    if (last.endsWith('.js')) {
+      const minSegs = segs[i].startsWith('@') ? 4 : 3;
+      if (segs.length - i >= minSegs) {
+        const parsedTile = parseTileArtifactPath(segs.slice(i).join('/'));
+        if (parsedTile && parsedTile.ext === 'js') {
+          return { id: parsedTile.id, root: buildRoot(i) };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+// Distributive root of the importer: artifacts live at <root>/{<pkg>@<ver>,deps,runtime}/...
 // Derived from parentUrl so an ISOLATED dep resolves against its importer's OWN provider
 // (multi-provider co-location), falling back to a configured base for top-level imports (no parent).
 function providerRootOf(parentUrl, fallbackBase) {
   if (parentUrl) {
-    let best = -1;
-    for (const seg of ['/modules/', '/runtime/']) {
-      const i = parentUrl.lastIndexOf(seg);
-      if (i > best) best = i;
-    }
-    if (best >= 0) return parentUrl.slice(0, best + 1); // keep the leading slash → ends with '/'
+    const match = extractModuleMatch(parentUrl);
+    if (match) return match.root || fallbackBase;
+    const rtIdx = parentUrl.lastIndexOf('/runtime/');
+    if (rtIdx >= 0) return parentUrl.slice(0, rtIdx + 1);
   }
   return fallbackBase;
 }
@@ -53,18 +125,20 @@ function providerRootOf(parentUrl, fallbackBase) {
 // - version remap (pin/version): every version of the pkg collapses to the canonical one.
 // A pkg absent from `shared` is isolatable: identity + co-located origin (multiple versions coexist).
 function applyPolicy(id, shared) {
-  const parsed = parseDependencyFullId(id);
+  const parsed = parseDepId(id);
   if (!parsed) return { target: id, singleton: false };
+  const canonicalSpec = canonicalDepSpecifier(parsed);
   for (const key of Object.keys(shared)) {
-    if (parsed.normSpecifier !== normalizeSpecifier(key)) continue;
+    const normKey = canonicalDepSpecifier(key);
+    if (parsed.specifier !== key && canonicalSpec !== normKey) continue;
     const rule = shared[key] || {};
     const ver = rule.pin || rule.version; // explicit canonical version, if declared
     return {
-      target: ver ? dependencyFullId(key, ver) : id,
+      target: ver ? formatDepId(parsed.specifier, ver) : id,
       singleton: rule.singleton === true,
       key,
-      requested: parsed.normVersion,
-      canonical: ver ? normalizeVersion(ver) : parsed.normVersion,
+      requested: parsed.version,
+      canonical: ver || parsed.version,
     };
   }
   return { target: id, singleton: false };
@@ -94,12 +168,11 @@ export function createResolver({ base, config, warn = (m) => console.warn(m), in
     const k = `${p.key}:${p.requested}->${p.canonical}`;
     if (warned.has(k)) return;
     warned.add(k);
-    const major = (v) => v.split('_')[0];
+    const major = (v) => String(v).split('.')[0];
     const sev = major(p.requested) !== major(p.canonical)
       ? 'major mismatch — likely incompatible'
       : 'version substitution';
-    const dot = (v) => v.replace(/_/g, '.');
-    warn(`[mosetta] singleton ${p.key}: ${dot(p.requested)} → ${dot(p.canonical)} (${sev})`
+    warn(`[mosetta] singleton ${p.key}: ${p.requested} → ${p.canonical} (${sev})`
       + (parentUrl ? ` for ${parentUrl}` : ''));
   }
 
@@ -112,18 +185,21 @@ export function createResolver({ base, config, warn = (m) => console.warn(m), in
     },
     // returns `{ target, url, integrity }` for a dep full-id, or null if `id` is not ours
     resolve(id, parentUrl) {
-      if (!isDependencyFullId(id)) return null;
+      if (!isDepId(id)) return null;
       const p = applyPolicy(id, shared);
       // where the catalog places the (canonical) id; else singleton → canonical HOST origin (base)
       // so cross-provider components dedup to one instance; isolated → co-located with the importer
-      const root = (baseOf && baseOf(p.target)) || (p.singleton ? base : providerRootOf(parentUrl, base));
+      const root = lookupDepAware(baseOf, p.target) || (p.singleton ? base : providerRootOf(parentUrl, base));
       if (p.singleton) maybeWarn(p, parentUrl);
-      const integrity = integrityOf ? integrityOf(p.target) : undefined;
+      const integrity = lookupDepAware(integrityOf, p.target);
+      const cdn = depCdnPath(p.target);
+      if (!cdn) return null;
+      const rawUrl = root ? new URL(cdn, root).href : cdn;
       // content-addressed when the caller knows the artifact's integrity (the browser, from the
       // page's catalog); the server links by address and passes none
       return {
         target: p.target,
-        url: versionedUrl(new URL(`modules/${p.target}/${p.target}.js`, root).href, integrity),
+        url: versionedUrl(rawUrl, integrity),
         integrity,
       };
     },

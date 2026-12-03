@@ -1,6 +1,7 @@
 import type { IContentMutationTarget, IPageDoc } from '@mosetta/content';
 import { PREFAB_CANVAS_PATTERN } from '@mosetta/content/units';
-import { compareVersions, encodeVersion } from '@mosetta/content/versions';
+import { compareVersions } from '@mosetta/content/versions';
+import { formatTileId } from '@mosetta/core/naming';
 import type { IPerson, IProjectRecord } from '@mosetta/tenancy';
 import { PREVIEW_SHARE_PATH } from '@mosetta/host-platform/internal';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
@@ -99,7 +100,7 @@ export class McpSiteCaller {
         && entry.reference.namespace === EDITOR_NAMESPACE
         && typeof entry.reference.version === 'string');
     const newest = McpSiteCaller.latestBy(editors, () => EDITOR_NAMESPACE, (entry) => entry.reference.version)[0];
-    return newest ? `_ns_${EDITOR_NAMESPACE}_t_server_n_content_v_${encodeVersion(newest.reference.version)}` : null;
+    return newest ? formatTileId({ pkg: EDITOR_NAMESPACE, version: newest.reference.version, tile: 'content', facet: 'server' }) : null;
   }
 
   /** Returns a cached lookup for the platform's newest editor content module id, refreshed once a minute. */

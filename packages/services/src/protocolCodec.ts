@@ -1,5 +1,8 @@
+import { isValidPackageName, parseTileId } from '@mosetta/core/naming';
+import { compareVersions } from '@mosetta/content/versions';
 import { workbenchRolesOf } from '@mosetta/content/workbench';
 import type { IServiceConnection } from '@mosetta/host-platform/host';
+import { brandSecretSuffix } from './brandSecretKey';
 import { GRANT_MAX } from './protocolTypes';
 import type {
   IInstallation,
@@ -10,16 +13,34 @@ import type {
 } from './protocolTypes';
 
 const ORIGIN_RE = /^https?:\/\/[a-z0-9.-]+(:\d{1,5})?$/;
-const BRAND_RE = /^[a-z][a-z0-9-]{0,54}$/;
 const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]{1,40})?$/;
-const GRANT_RE = /^(?:@(?:previews|media|code|repositories)|[a-z][a-z0-9-]{0,62}(?:\/[a-z][A-Za-z0-9]{0,63})?)$/;
-const ACTION_RE = /^\/api\/server-action\/(_ns_([a-z0-9-]+)_t_server_n_([A-Za-z0-9]+)_v_[A-Za-z0-9_]+)\/([A-Za-z0-9_]+)$/;
-const MODULE_RE = /^_ns_([a-z0-9-]+)_t_server_n_([A-Za-z0-9]+)_v_/;
+const SYSTEM_GRANTS = new Set(['@previews', '@media', '@code', '@repositories']);
+const TILE_GRANT_RE = /^[a-zA-Z0-9][A-Za-z0-9_.-]*(?:\/[a-zA-Z0-9][A-Za-z0-9_.-]*)*$/;
+const ACTION_NAME_RE = /^[A-Za-z0-9_]+$/;
+const SERVER_ACTION_PREFIX = '/api/server-action/';
 const KEY_ID_RE = /^msi_(ins_[a-f0-9]{32})\.[A-Za-z0-9_-]{32,}$/;
 const BEARER_KEY_RE = /^Bearer\s+(msi_\S+)$/i;
 
 export const CONNECTION_SECRET_PREFIX = 'SERVICE_';
 export const DECLINED_SECRET_PREFIX = 'NO_SERVICE_';
+
+function isValidGrantEntry(entry: string): boolean {
+  if (SYSTEM_GRANTS.has(entry)) return true;
+  if (entry.startsWith('@')) {
+    const first = entry.indexOf('/');
+    if (first < 0 || SYSTEM_GRANTS.has(entry.slice(0, first))) return false;
+    const second = entry.indexOf('/', first + 1);
+    if (second < 0) return isValidPackageName(entry);
+    const pkg = entry.slice(0, second);
+    const tile = entry.slice(second + 1);
+    return isValidPackageName(pkg) && TILE_GRANT_RE.test(tile) && tile.split('/').every((s) => s !== '.' && s !== '..');
+  }
+  const slash = entry.indexOf('/');
+  if (slash < 0) return isValidPackageName(entry);
+  const pkg = entry.slice(0, slash);
+  const tile = entry.slice(slash + 1);
+  return isValidPackageName(pkg) && TILE_GRANT_RE.test(tile) && tile.split('/').every((s) => s !== '.' && s !== '..');
+}
 
 function toHex(bytes: ArrayBuffer): string {
   return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -51,10 +72,16 @@ export class ServiceProtocolCodec {
   }
 
   static actionOfPath(pathname: string): IServiceActionAddress | null {
-    const match = ACTION_RE.exec(pathname);
-    return match
-      ? { fullId: match[1], brand: match[2], tile: match[3], action: match[4] }
-      : null;
+    if (!pathname.startsWith(SERVER_ACTION_PREFIX)) return null;
+    const rest = pathname.slice(SERVER_ACTION_PREFIX.length);
+    const slash = rest.lastIndexOf('/');
+    if (slash <= 0) return null;
+    const fullId = rest.slice(0, slash);
+    const action = rest.slice(slash + 1);
+    if (!ACTION_NAME_RE.test(action)) return null;
+    const parsed = parseTileId(fullId);
+    if (!parsed || parsed.facet !== 'server' || parsed.version === 'live') return null;
+    return { fullId, brand: parsed.pkg, tile: parsed.tile, action };
   }
 
   static grantAllows(grant: readonly string[], brand: string, tile: string): boolean {
@@ -65,7 +92,7 @@ export class ServiceProtocolCodec {
     if (
       !Array.isArray(value)
       || value.length > GRANT_MAX
-      || !value.every((entry): entry is string => typeof entry === 'string' && GRANT_RE.test(entry))
+      || !value.every((entry): entry is string => typeof entry === 'string' && isValidGrantEntry(entry))
     ) {
       return null;
     }
@@ -77,7 +104,7 @@ export class ServiceProtocolCodec {
   }
 
   static isValidBrand(value: unknown): value is string {
-    return typeof value === 'string' && BRAND_RE.test(value);
+    return typeof value === 'string' && isValidPackageName(value);
   }
 
   static isValidVersion(value: unknown): value is string {
@@ -158,13 +185,7 @@ export class ServiceProtocolCodec {
   }
 
   static olderThan(a: string, b: string): boolean {
-    const [left, right] = [a, b].map((ver) => ver.split(/[-+]/)[0].split('.').map(Number));
-    for (let index = 0; index < 3; index += 1) {
-      if ((left[index] ?? 0) !== (right[index] ?? 0)) {
-        return (left[index] ?? 0) < (right[index] ?? 0);
-      }
-    }
-    return false;
+    return compareVersions(a, b) < 0;
   }
 
   static proofAudience(hostname: string): string {
@@ -217,19 +238,21 @@ export class ServiceProtocolCodec {
   }
 
   static brandSecretName(brand: string): string {
-    return `${CONNECTION_SECRET_PREFIX}${brand.toUpperCase().replace(/-/g, '_')}`;
+    return `${CONNECTION_SECRET_PREFIX}${brandSecretSuffix(brand)}`;
   }
 
   static declinedSecretName(brand: string): string {
-    return `${DECLINED_SECRET_PREFIX}${brand.toUpperCase().replace(/-/g, '_')}`;
+    return `${DECLINED_SECRET_PREFIX}${brandSecretSuffix(brand)}`;
   }
 
   static async grantedListing(response: Response, grant: readonly string[]): Promise<Response> {
     if (!response.ok) return response;
     const listed = await response.json().catch(() => null) as { modules?: { module?: unknown }[] } | null;
     const modules = (listed?.modules ?? []).filter((entry) => {
-      const match = typeof entry.module === 'string' ? MODULE_RE.exec(entry.module) : null;
-      return match ? ServiceProtocolCodec.grantAllows(grant, match[1], match[2]) : false;
+      const parsed = typeof entry.module === 'string' ? parseTileId(entry.module) : null;
+      return parsed && parsed.facet === 'server'
+        ? ServiceProtocolCodec.grantAllows(grant, parsed.pkg, parsed.tile)
+        : false;
     });
     return ServiceProtocolCodec.jsonResponse(200, { ...listed, modules });
   }

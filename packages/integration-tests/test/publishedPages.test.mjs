@@ -35,7 +35,7 @@ async function importTs(entry) {
 }
 
 function docOf(pattern, extra = {}) {
-  return { id: 'x', reference: '_ns_renderfx_t_component_n_hello_v_0_0_1', pattern, children: [], ...extra };
+  return { id: 'x', reference: '@fixture/renderapp@0.0.1/hello/component', pattern, children: [], ...extra };
 }
 
 describe('published pages listing', () => {

@@ -43,7 +43,7 @@ mosetta version <patch|minor|major> [--package <brand|name>]
   history and no process list. A secret is sealed on the way in and never shown again; `--setting`
   keeps a plain setting, shown as it is. It goes to the site's own tiles, to one of them with
   `--tile`, or to the scope `--scope` names (`/` — every palette). The site is `--site`, else the
-  brand of `mosetta.json`.
+  linked target in `.mosetta/publish.json` or `package.json#name`.
 
-A site is a folder with `mosetta.json` (its brand and the tile palettes it uses), `tiles/` and
+A site is a folder with `package.json` (`exports` + `mosetta`), `tiles/` and
 `pages/`.

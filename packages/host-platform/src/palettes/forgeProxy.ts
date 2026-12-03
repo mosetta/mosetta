@@ -18,7 +18,7 @@ export { createDefaultForgeCache, createStoreForgeCache } from './forgeCache';
 export type { IForgeArtifactCache, IForgePersistentStore };
 
 const DEFAULT_REGISTRY = 'https://registry.npmjs.org';
-const FRAMEWORK_BUNDLE_KEY_RE = /^fw-([0-9]+\.[0-9]+\.[0-9]+)_r-([0-9]+\.[0-9]+\.[0-9]+)(?:_ui-([0-9]+\.[0-9]+\.[0-9]+))?\.tar$/;
+const FRAMEWORK_BUNDLE_KEY_RE = /^fw-([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)_r-([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)(?:_ui-([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?))?\.tar$/;
 const NPM_TARBALL_PATH_RE = /^\/v1\/forge\/npm\/(.+)\/([^/]+)\.tgz$/;
 const FRAMEWORK_BUNDLE_PATH_RE = /^\/v1\/forge\/framework\/([^/]+)$/;
 

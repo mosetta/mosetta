@@ -4,13 +4,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const CREATE_MOSETTA_HELP = [
-  'Usage: npm create mosetta@latest [dir] [--template starter|blank|blog] [--brand <name>] [--yes]',
+  'Usage: npm create mosetta@latest [dir] [--template starter|blank|blog] [--yes]',
   '',
   'Create a new Mosetta project with portable tiles, SSR pages, and local dev setup.',
   '',
   'Options:',
   '  --template <name>   Project template: starter (default), blank, or blog',
-  '  --brand <name>      Lower-kebab brand slug for your tile namespace',
   '  --yes, -y           Accept default choices without interactive prompts',
   '  --help, -h          Show this help message',
   '',

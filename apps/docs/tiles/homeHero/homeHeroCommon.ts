@@ -1,4 +1,4 @@
-// Shared types and defaults for the Fumadocs-style `docs/homeHero` tile.
+// Shared types and defaults for the Fumadocs-style `@mosetta/docs/homeHero` tile.
 import type { TStyles } from '@mosetta/core';
 import type { IStylerPart } from '@mosetta/ui';
 

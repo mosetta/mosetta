@@ -8,7 +8,7 @@ import type { IStoreConnector } from '../../stores/src/stores';
 
 const approval = { name: 'reviews.approve', title: 'Approve', about: 'Approve reviewed content', target: 'resource' as const };
 const descriptor = (brand: string, permissions: unknown[] = []) => ({
-  id: `_ns_${brand}_t_distribution_n_${brand}_v_1_0_0`,
+  id: `${brand}@1.0.0/__palette__/distribution`,
   reference: { namespace: brand, name: brand, type: 'distribution', version: '1.0.0' }, permissions,
 });
 const provider = (name: string): IStoreConnector => ({
@@ -45,7 +45,7 @@ describe('the current permission catalogue of connected palettes', () => {
   it('also honors namespace ownership established by a private-only module', async () => {
     const { reader, responses, providers } = fixture();
     responses.set('platform-private.test', () => Response.json([{
-      id: '_ns_internal_t_server_n_admin_v_1_0_0', reference: { namespace: 'internal', type: 'server', version: '1.0.0' },
+      id: 'internal@1.0.0/admin/server', reference: { namespace: 'internal', type: 'server', version: '1.0.0' },
     }]));
     responses.set('reviews.test', () => Response.json([descriptor('reviews', [approval]), descriptor('internal', [{ ...approval, name: 'internal.operate' }])]));
     const privateSide = { ...provider('platform-private'), source: 'platform', store: 'private-code' as const };

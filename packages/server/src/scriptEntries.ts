@@ -1,15 +1,16 @@
 // Script facet entries + the declared BROWSER CLOSURE of a page. The shell emits, into <head>:
-//   (1) the LOADER co-located with the ROOT's script facet (`modules/<script-id>/loader.js`),
+//   (1) the LOADER co-located with the ROOT's script facet (`<pkg>@<ver>/<tile>/loader.js`),
 //   (2) one `<script type="mosetta-module">` entry per tree module whose script facet exists,
 //   (3) `<link rel="preload" as="script">` per JS-artifact of the page's eager transitive closure,
 //   (4) `<link rel="stylesheet">` per css asset of the closure's entities (cascade: dependency
 //       entities' css before the module layer; lazy modules get their css on load).
-// All of it comes from the SINGLE entity catalog: a script facet exists = a `_t_script_` entity
+// All of it comes from the SINGLE entity catalog: a script facet exists = a `<pkg>@<ver>/<tile>/script` entity
 // in the catalog, css lives in the entity's assets, the graph is the descriptors' edges.
 // Anything unlisted simply emits nothing. No root facet → scriptEntries null: the page cannot
 // boot.
 import { entityFilePath, artifactPath, resolveClosure, isCssEntityId, isPackageEntityId } from './router/closure';
 import type { TDependencyGraph } from './router/closure';
+import { depCdnPath, formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
 import { versionedUrl } from '@mosetta/runtime/resolver';
 
 export interface IScriptEntries {
@@ -44,16 +45,43 @@ export function tileDescriptorsOf(raw: unknown): TTileDescriptors {
   return (raw ?? {}) as TTileDescriptors;
 }
 
+/** Map `depCdnPath(id)` -> stored catalog ID so alias edges resolve to the stored catalog key. */
+export function byDepCdnOf(catalog: TTileDescriptors): ReadonlyMap<string, string> {
+  const byCdn = new Map<string, string>();
+  for (const id of Object.keys(catalog)) {
+    const cdn = depCdnPath(id);
+    if (cdn && !byCdn.has(cdn)) byCdn.set(cdn, id);
+  }
+  return byCdn;
+}
+
+function resolveCatalogEdges(
+  deps: readonly string[] | undefined,
+  catalog: TTileDescriptors,
+  byCdn: ReadonlyMap<string, string>,
+): readonly string[] {
+  if (!deps?.length) return [];
+  return deps.map((dep) => {
+    if (dep in catalog) return dep;
+    const cdn = depCdnPath(dep);
+    return (cdn && byCdn.get(cdn)) ?? dep;
+  });
+}
+
 /** the catalog's eager edges in closure-graph form (used for preloads and stylesheets) */
 export function graphOf(catalog: TTileDescriptors): TDependencyGraph {
-  return Object.fromEntries(Object.entries(catalog).map(([id, e]) => [id, e.dependencies ?? []]));
+  const byCdn = byDepCdnOf(catalog);
+  return Object.fromEntries(Object.entries(catalog).map(([id, e]) => [id, resolveCatalogEdges(e.dependencies, catalog, byCdn)]));
 }
 
 /** the catalog's full edges (eager + lazy dynamic-import deps, used for envelope slices & SSR isolates) */
 export function fullGraphOf(catalog: TTileDescriptors): TDependencyGraph {
+  const byCdn = byDepCdnOf(catalog);
   return Object.fromEntries(Object.entries(catalog).map(([id, e]) => [
     id,
-    e.lazyDependencies?.length ? [...(e.dependencies ?? []), ...e.lazyDependencies] : (e.dependencies ?? []),
+    e.lazyDependencies?.length
+      ? [...resolveCatalogEdges(e.dependencies, catalog, byCdn), ...resolveCatalogEdges(e.lazyDependencies, catalog, byCdn)]
+      : resolveCatalogEdges(e.dependencies, catalog, byCdn),
   ]));
 }
 
@@ -81,11 +109,17 @@ export interface IBrowserBoot {
   readonly stylePaths: readonly IBootLink[];
 }
 
-const TYPE_SEGMENT = /_t_[A-Za-z0-9]+_n_/;
-
 export function scriptFullIdOf(reference: unknown): string | null {
-  if (typeof reference !== 'string' || !TYPE_SEGMENT.test(reference)) return null;
-  return reference.replace(TYPE_SEGMENT, '_t_script_n_');
+  if (typeof reference !== 'string') return null;
+  const parsed = parseBlueprintRef(reference);
+  if (!parsed || parsed.version === 'live' || parsed.facet === 'prefab' || parsed.facet === 'distribution') return null;
+  return formatTileId({ ...parsed, facet: 'script' });
+}
+
+function canonicalTileRef(reference: unknown): string | null {
+  if (typeof reference !== 'string') return null;
+  const parsed = parseBlueprintRef(reference);
+  return parsed ? formatTileId(parsed) : reference;
 }
 
 interface ITreeNode {
@@ -125,13 +159,13 @@ function collectEagerRefs(doc: ITreeNode): string[] {
   const refs = new Set<string>();
   const walk = (node: ITreeNode, inheritedLazy: boolean): void => {
     const lazy = inheritedLazy || node.lazy === true;
-    if (!lazy && typeof node.reference === 'string') {
-      refs.add(node.reference);
-    }
+    const ref = !lazy ? canonicalTileRef(node.reference) : null;
+    if (ref) refs.add(ref);
     for (const child of node.children ?? []) walk(child as ITreeNode, lazy);
   };
   walk(doc, false);
-  if (typeof doc.fallback === 'string') refs.add(doc.fallback);
+  const fb = canonicalTileRef(doc.fallback);
+  if (fb) refs.add(fb);
   return [...refs];
 }
 
@@ -139,11 +173,13 @@ function collectEagerRefs(doc: ITreeNode): string[] {
 function collectAllRefs(doc: ITreeNode): string[] {
   const refs = new Set<string>();
   const walk = (node: ITreeNode): void => {
-    if (typeof node.reference === 'string') refs.add(node.reference);
+    const ref = canonicalTileRef(node.reference);
+    if (ref) refs.add(ref);
     for (const child of node.children ?? []) walk(child as ITreeNode);
   };
   walk(doc);
-  if (typeof doc.fallback === 'string') refs.add(doc.fallback);
+  const fb = canonicalTileRef(doc.fallback);
+  if (fb) refs.add(fb);
   return [...refs];
 }
 
@@ -209,7 +245,7 @@ export function collectBrowserBoot(page: unknown, catalog: TTileDescriptors, sou
   }));
   return {
     scriptEntries,
-    loaderPath: scriptEntries ? versionedUrl(at(scriptEntries.loaderId, `modules/${scriptEntries.loaderId}/loader.js`), catalog[scriptEntries.loaderId]?.integrity) : null,
+    loaderPath: scriptEntries ? versionedUrl(at(scriptEntries.loaderId, entityFilePath(scriptEntries.loaderId, 'loader.js')), catalog[scriptEntries.loaderId]?.integrity) : null,
     entryPaths: entryLinks.map((l) => l.path),
     entryLinks,
     preloadPaths: closure.filter((id) => !isCssEntityId(id))

@@ -1,4 +1,5 @@
 import { Errors } from '@mosetta/core';
+import { formatTileId, isValidPackageName } from '@mosetta/runtime/naming';
 import { TRANSLATE_PATH } from '@mosetta/content/i18n';
 import type { ITranslateContext, ITranslateItem, ITranslateResponse } from '@mosetta/content/i18n';
 import type { IProviderScope } from '@mosetta/react';
@@ -9,9 +10,8 @@ import { I18nEditorModel } from './i18nEditorModel';
 import type { II18nWorkItem, TMetaWord } from './i18nEditorModel';
 
 const SERVICES_PATH = '/__mosetta__/services';
-const BRAND_RE = /^[a-z][a-z0-9-]*$/;
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
-const ACTION_RE = /^([a-z][A-Za-z0-9]*)\.([A-Za-z][A-Za-z0-9_]*)$/;
+const ACTION_RE = /^([a-z][A-Za-z0-9-]*(?:\/[a-z][A-Za-z0-9-]*)*)\.([A-Za-z][A-Za-z0-9_]{0,63})$/;
 
 interface IServiceWithWorkbench {
   readonly brand?: unknown;
@@ -49,8 +49,9 @@ function routeFromService(service: IServiceWithWorkbench): string | null {
   const action = typeof service?.workbench?.translate === 'string'
     ? ACTION_RE.exec(service.workbench.translate)
     : null;
-  if (!action || !BRAND_RE.test(brand) || !VERSION_RE.test(version)) return null;
-  return `/api/server-action/_ns_${brand}_t_server_n_${action[1]}_v_${version.replaceAll('.', '_')}/${action[2]}`;
+  if (!action || !isValidPackageName(brand) || !VERSION_RE.test(version)) return null;
+  const tileId = formatTileId({ pkg: brand, version, tile: action[1], facet: 'server' });
+  return `/api/server-action/${tileId}/${action[2]}`;
 }
 
 function extractTranslatedItems(items: readonly unknown[], count: number): string[] {

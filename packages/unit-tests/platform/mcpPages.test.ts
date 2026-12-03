@@ -6,12 +6,12 @@ import type { IPageDoc } from '../../content/src/model';
 import { McpToolError } from '../../mcp/src/mcp';
 import { PageEditEngine, PageOutline } from '../../content/src/pageEdits';
 
-const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_2';
-const I18N = '_ns_mosetta-i18n_t_component_n_i18n_v_0_0_1';
+const TEXT = '@mosetta/ui-kit-react@0.0.2/text';
+const I18N = '@mosetta/i18n-kit@0.0.1/i18n';
 
 const page = (): IPageDoc => ({
   id: 'home',
-  reference: '_ns_shop_t_component_n_page_v_1_0_0',
+  reference: 'shop@1.0.0/page',
   pattern: '/',
   meta: { title: 'Home', description: 'Hi' },
   seq: 4,
@@ -22,7 +22,7 @@ const page = (): IPageDoc => ({
     { id: 'words', reference: I18N, settings: { defaultLanguage: 'en', values: { t1: { en: 'Outer', ru: 'Внешний' } } }, children: [] },
     {
       id: 'box',
-      reference: '_ns_mosetta-ui_t_component_n_stack_v_0_0_2',
+      reference: '@mosetta/ui-kit-react@0.0.2/stack',
       children: [
         { id: 'inner-words', reference: I18N, settings: { defaultLanguage: 'en', values: { t1: { en: 'Inner' } } }, children: [] },
         { id: 'a', reference: TEXT, settings: { text: { $ref: 'i18n/t1' } }, children: [] },
@@ -44,10 +44,10 @@ describe('references, shown', () => {
     expect(PageOutline.branchOf(page(), 'c').refs[0].at).toEqual({ node: 'words', path: ['values', 't1'] });
     const outline = PageOutline.outlineOf(page());
     expect(outline.split('\n')[0]).toBe('route / · meta title="Home" description="Hi"');
-    expect(outline).toContain('    a  mosetta-ui/text  text→i18n/t1 "Inner" [en] @ inner-words › values.t1');
-    expect(outline).toContain('    b  mosetta-ui/text  slot=aside  text="B"');
-    expect(outline).toContain('  c  mosetta-ui/text  text→i18n/t1 "Outer" [en ru] @ words › values.t1  styles={…1}');
-    expect(PageOutline.referenceParts('_ns_shop_t_prefab_n_theme_v_live')).toEqual({ namespace: 'shop', type: 'prefab', name: 'theme', version: 'live' });
+    expect(outline).toContain('    a  @mosetta/ui-kit-react/text  text→i18n/t1 "Inner" [en] @ inner-words › values.t1');
+    expect(outline).toContain('    b  @mosetta/ui-kit-react/text  slot=aside  text="B"');
+    expect(outline).toContain('  c  @mosetta/ui-kit-react/text  text→i18n/t1 "Outer" [en ru] @ words › values.t1  styles={…1}');
+    expect(PageOutline.referenceParts('shop@live/theme/prefab')).toEqual({ namespace: 'shop', type: 'prefab', name: 'theme', version: 'live' });
   });
 });
 
@@ -92,10 +92,10 @@ describe('operations', () => {
   });
 
   it('a block takes another version of its tile, its settings and children kept', () => {
-    const { page: next, done } = PageEditEngine.applyEdits(page(), [{ op: 'reference', node: 'c', reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_3' }]);
-    expect(next.children[2]).toMatchObject({ id: 'c', reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_3', settings: { text: { $ref: 'i18n/t1' } } });
-    expect(done).toEqual(['reference c → _ns_mosetta-ui_t_component_n_text_v_0_0_3']);
-    fails([{ op: 'reference', node: 'c', reference: '_ns_mosetta-ui_t_component_n_text' }], 'a tile\'s full id with its version');
+    const { page: next, done } = PageEditEngine.applyEdits(page(), [{ op: 'reference', node: 'c', reference: '@mosetta/ui-kit-react@0.0.3/text' }]);
+    expect(next.children[2]).toMatchObject({ id: 'c', reference: '@mosetta/ui-kit-react@0.0.3/text', settings: { text: { $ref: 'i18n/t1' } } });
+    expect(done).toEqual(['reference c → @mosetta/ui-kit-react@0.0.3/text']);
+    fails([{ op: 'reference', node: 'c', reference: '@mosetta/ui-kit-react/text' }], 'a tile\'s full id with its version');
     fails([{ op: 'reference', node: 'home', reference: TEXT }], 'the root');
   });
 
@@ -131,22 +131,22 @@ describe('a page as data, and a palette\'s release taken in one step', () => {
     const nodes = PageOutline.nodesOf(page());
     expect(nodes.map((n) => n.id)).toEqual(['home', 'words', 'box', 'inner-words', 'a', 'b', 'c']);
     expect(nodes[0]).toMatchObject({ id: 'home', parent: null, depth: 0 });
-    expect(nodes.find((n) => n.id === 'b')).toEqual({ id: 'b', block: 'mosetta-ui/text', reference: TEXT, parent: 'box', slot: 'aside', depth: 2, label: 'B' });
+    expect(nodes.find((n) => n.id === 'b')).toEqual({ id: 'b', block: '@mosetta/ui-kit-react/text', reference: TEXT, parent: 'box', slot: 'aside', depth: 2, label: 'B' });
     expect(nodes.find((n) => n.id === 'a')?.label, 'a reference is no label').toBeUndefined();
   });
 
   it('upgrade: every block of the palette at the new version, settings kept; the root and other palettes untouched', () => {
-    const { page: next, done } = PageEditEngine.applyEdits(page(), [{ op: 'upgrade', palette: 'mosetta-ui', version: '0.0.5' }]);
+    const { page: next, done } = PageEditEngine.applyEdits(page(), [{ op: 'upgrade', palette: '@mosetta/ui-kit-react', version: '0.0.5' }]);
     const references = PageOutline.nodesOf(next).map((n) => n.reference);
-    expect(references.filter((r) => r.includes('mosetta-ui'))).toEqual([
-      '_ns_mosetta-ui_t_component_n_stack_v_0_0_5', '_ns_mosetta-ui_t_component_n_text_v_0_0_5', '_ns_mosetta-ui_t_component_n_text_v_0_0_5', '_ns_mosetta-ui_t_component_n_text_v_0_0_5',
+    expect(references.filter((r) => r.includes('@mosetta/ui-kit-react'))).toEqual([
+      '@mosetta/ui-kit-react@0.0.5/stack', '@mosetta/ui-kit-react@0.0.5/text', '@mosetta/ui-kit-react@0.0.5/text', '@mosetta/ui-kit-react@0.0.5/text',
     ]);
-    expect(references.filter((r) => r.includes('mosetta-i18n'))).toEqual([I18N, I18N]);
+    expect(references.filter((r) => r.includes('@mosetta/i18n-kit'))).toEqual([I18N, I18N]);
     expect(next.reference).toBe(page().reference);
     expect(PageOutline.branchOf(next, 'c').node.settings).toEqual(page().children[2].settings);
-    expect(done[0]).toBe('upgrade mosetta-ui → 0.0.5: box, a, b, c');
-    fails([{ op: 'upgrade', palette: 'mosetta-ui', version: '0.0.2' }], 'no block of mosetta-ui');
-    fails([{ op: 'upgrade', palette: 'mosetta-ui', version: 'latest' }], 'version');
+    expect(done[0]).toBe('upgrade @mosetta/ui-kit-react → 0.0.5: box, a, b, c');
+    fails([{ op: 'upgrade', palette: '@mosetta/ui-kit-react', version: '0.0.2' }], 'no block of @mosetta/ui-kit-react');
+    fails([{ op: 'upgrade', palette: '@mosetta/ui-kit-react', version: 'latest' }], 'version');
   });
 });
 

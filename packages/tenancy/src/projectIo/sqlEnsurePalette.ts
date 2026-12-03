@@ -1,3 +1,4 @@
+import { isValidPackageName } from '@mosetta/core/naming';
 import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import { paletteIdOf } from '../model';
 import { PaletteEnsureConflictError } from '../errors';
@@ -20,6 +21,7 @@ export interface IEnsureProjectPaletteInput {
   readonly brand: string;
   readonly credentialKey: string;
   readonly paletteId?: string;
+  readonly allowPlatformReserved?: boolean;
 }
 
 /** Ensures a project's tile palette exists and is attached under a live Project I/O SQL fence. */
@@ -41,7 +43,9 @@ export class SqlProjectPaletteEnsurer {
       if (conflict) throw PaletteClaimPolicy.toConflictError(conflict);
       return;
     }
-    const brandFailure = PaletteClaimPolicy.validateNewBrand(input.brand, projectRow.ns);
+    const brandFailure = PaletteClaimPolicy.validateNewBrand(input.brand, projectRow.ns, {
+      allowPlatformReserved: input.allowPlatformReserved,
+    });
     if (brandFailure) throw PaletteClaimPolicy.toConflictError(brandFailure);
     if (input.brand !== projectRow.ns) {
       const otherProject = await this.db.prepare('SELECT id FROM projects WHERE id <> ? AND COALESCE(namespace, subdomain) = ?')
@@ -88,7 +92,7 @@ SELECT ?,p.id,?,?,?,c.source_key,c.source_generation,?,t.now_ms ${guard.select.s
 
   /** The active project, full original pass/family/current and actual INSERTs share one transaction. */
   async ensure(input: IEnsureProjectPaletteInput): Promise<IEnsuredProjectPalette> {
-    if (!/^[a-f0-9]{64}$/.test(input.credentialKey) || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(input.brand)) {
+    if (!/^[a-f0-9]{64}$/.test(input.credentialKey) || !isValidPackageName(input.brand)) {
       throw new IdentityError('INVALID_REQUEST');
     }
     const idFailure = PaletteClaimPolicy.validatePaletteId(input.paletteId);

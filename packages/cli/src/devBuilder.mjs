@@ -34,18 +34,25 @@ export async function startDevBuilder({
   // rebuild every artifact. Validity is by mtime of each artifact's graph.
   const cache = new ArtifactCache(fileSystem);
 
+  const realRoot = (() => {
+    try {
+      return typeof fileSystem?.realPath === 'function' ? fileSystem.realPath(root) : root;
+    } catch {
+      return root;
+    }
+  })();
   // the build writes nothing: mirroring into dist for inspection is the host's business
   const runBuild = async () => {
-    const buildConfig = await loadBuildConfig(root);
+    const buildConfig = await loadBuildConfig(realRoot);
     // the package catalog is rescanned ON EVERY iteration: a `pnpm add` mid dev-session is
     // picked up by the next rebuild without a restart
     const resolver = new PackagesResolver({
       fileSystem,
       // dev sees devDependencies (devLibraries live there), but a seed import from devDeps gets
       // an immediate warning — a prod build will not allow it
-      catalog: { ...scanCatalog({ fileSystem, root, frameworkDir, includeDev: true, log: plog }), framework: frameworkResolutions() },
+      catalog: { ...scanCatalog({ fileSystem, root: realRoot, frameworkDir, includeDev: true, log: plog }), framework: frameworkResolutions() },
     });
-    const s = await build(root, { mode: 'development', fileSystem, resolver, engine, frameworkDir, buildConfig, log: plog, cache, evaluate: evaluateModule });
+    const s = await build(realRoot, { mode: 'development', fileSystem, resolver, engine, frameworkDir, buildConfig, log: plog, cache, evaluate: evaluateModule });
     const { hits, misses } = cache.take();
     if (hits) plog(`cache: ${hits} file(s) reused, ${misses} rebuilt`);
     if (write) mirrorArtifacts(s.fs.files, path.join(root, 'dist'));
@@ -55,7 +62,7 @@ export async function startDevBuilder({
   let state = await runBuild();
 
   // The watch set follows the LAST SUCCESSFUL build, not the initial one: a branch checkout or
-  // a mosetta.json edit can add roots and pull sources from previously unknown places.
+  // a package.json edit can add roots and pull sources from previously unknown places.
   let watched = new Set([...(state.watchDirs || []), ...state.watchFiles]);
   const watcher = chokidar.watch([...watched], { ignoreInitial: true });
   const resyncWatcher = () => {

@@ -118,14 +118,14 @@ describe('DockArrangementCodec', () => {
         },
       },
       panels: {
-        'component:1': { params: { reference: '_ns_editor_t_component_n_canvas_v_0_0_1' } },
+        'component:1': { params: { reference: '@mosetta/editor@0.0.1/canvas' } },
         'empty:1': { params: { child: 'c-empty' } },
       },
     };
 
     const arrangement = DockArrangementCodec.toArrangement(dock);
     const wire = WireDockArrangementCodec.serialize(arrangement);
-    expect(wire).toBe('20:(60:tree~pages!,palette),50:1*0~_,settings;_ns_editor_t_component_n_canvas_v_0_0_1');
+    expect(wire).toBe('20:(60:tree~pages!,palette),50:1*0~_,settings;@mosetta/editor@0.0.1/canvas');
 
     const parsed = WireDockArrangementCodec.parse(wire);
     expect(parsed).not.toBeNull();
@@ -141,7 +141,7 @@ describe('DockArrangementCodec', () => {
       id: 'component:1',
       contentComponent: 'content',
       title: 'Tab',
-      params: { reference: '_ns_editor_t_component_n_canvas_v_0_0_1' },
+      params: { reference: '@mosetta/editor@0.0.1/canvas' },
     });
     expect(restored!.panels['empty:1']).toEqual({
       id: 'empty:1',

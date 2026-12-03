@@ -6,7 +6,7 @@ import { StoreConnectors } from '../../stores/src/stores';
 import { StoreResolver, sriOf } from '../src/factory/shared';
 import { LineRunner } from '../src/factory/lineRunner';
 import { SiteKnowledge } from '../src/factory/siteKnowledge';
-const id = '_ns_mosetta-editor_t_server_n_memory_v_0_0_84';
+const id = '@mosetta/editor@0.0.84/memory/server';
 describe('the routed source and materialized personal monolith share one catalogue integrity', () => {
   it('pins the routed private reference before invocation admission and reports integrity mismatch502 without executing other bytes', async () => {
     const integrity = await sriOf('operator approved monolith');

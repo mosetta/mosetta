@@ -85,6 +85,6 @@ export interface IPageReadOptions {
   readonly args: TToolArgs;
 }
 
-export const EDITOR_NAMESPACE = 'mosetta-editor';
+export const EDITOR_NAMESPACE = '@mosetta/editor';
 export const PAGE_PRESET = 'pagePreset';
 export const PREVIEW_HOURS = 24;

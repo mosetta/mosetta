@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PermissionCatalogue, PermissionCatalogueError, SITE_PERMISSIONS } from '../../content/src/permissionCatalogue';
-import { AccessPolicy, RolePolicy } from '../../identity/src/authorization/policy';
+import { AccessPolicy, OPERATION_RE, RolePolicy } from '../../identity/src/authorization/policy';
 
 describe('project permission catalogue', () => {
   const review = { name: 'reviews.approve', target: 'resource' as const, title: 'Approve', about: 'Approve a reviewed document' };
@@ -54,10 +54,22 @@ describe('project permission catalogue', () => {
     expect(second[1].allowances).toHaveLength(3);
   });
 
-  const descriptor = (version: string, permissions?: unknown) => ({
-    id: `_ns_reviews_t_distribution_n_reviews_v_${version.replaceAll('.', '_')}`,
-    reference: { type: 'distribution', namespace: 'reviews', version },
+  const descriptor = (version: string, permissions?: unknown, brand = 'reviews') => ({
+    id: `${brand}@${version}/__palette__/distribution`,
+    reference: { type: 'distribution', namespace: brand, version },
     ...(permissions === undefined ? {} : { permissions }),
+  });
+
+  it('supports scoped @scope/pkg palettes alongside unscoped system operations', () => {
+    const scopedOp = { name: '@acme/reviews.approve', target: 'resource' as const, title: 'Approve', about: 'Approve scoped doc' };
+    const catalog = PermissionCatalogue.fromDescriptors([descriptor('1.0.0', [scopedOp], '@acme/reviews')]);
+    expect(catalog.get('@acme/reviews.approve')).toEqual(scopedOp);
+    expect(OPERATION_RE.test('@mosetta/cabinet.operate')).toBe(true);
+    expect(OPERATION_RE.test('@mosetta/assistant.use')).toBe(true);
+    expect(OPERATION_RE.test('reviews.approve')).toBe(true);
+    expect(OPERATION_RE.test('@acme/billing.refund')).toBe(true);
+    expect(OPERATION_RE.test('@Uppercase/pkg.op')).toBe(false);
+    expect(OPERATION_RE.test('reviews.*')).toBe(false);
   });
 
   it('takes current operations from the newest release rather than reviving a removed operation', () => {
@@ -84,6 +96,6 @@ describe('project permission catalogue', () => {
     expect(() => PermissionCatalogue.fromDescriptors([descriptor('1.0.0', [{ ...review, name: 'content.edit' }])])).toThrow(PermissionCatalogueError);
     expect(() => PermissionCatalogue.fromDescriptors([descriptor('1.0.0', [{ ...review, extra: true }])])).toThrow(PermissionCatalogueError);
     expect(() => PermissionCatalogue.fromDescriptors([descriptor('1.0.0', {})])).toThrow(PermissionCatalogueError);
-    expect(() => PermissionCatalogue.fromDescriptors([{ ...descriptor('1.0.0', [review]), id: '_ns_victim_t_distribution_n_victim_v_1' }])).toThrow(PermissionCatalogueError);
+    expect(() => PermissionCatalogue.fromDescriptors([{ ...descriptor('1.0.0', [review]), id: 'victim@1.0.0/__palette__/distribution' }])).toThrow(PermissionCatalogueError);
   });
 });

@@ -1,5 +1,7 @@
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 import { PREVIEW_GRANT_PARAM, tradeViewLink } from '../src/host/gateKeeper';
+import { asLooked, lookOf, serveDrafts } from '../src/host/previewOverride';
 import type { IHostConfig } from '../src/host/hostConfigTypes';
 import { signViewGrant } from '../src/tokens/tokens';
 
@@ -111,5 +113,184 @@ describe('tradeViewLink on editPages (/workbench/*)', () => {
     }, NOW);
     expect(res).toBeNull();
     expect(preview.open).not.toHaveBeenCalled();
+  });
+
+  it('handles dotted npm palette names in lookOf and tradeViewLink without breaking acme.card', async () => {
+    const grant = await signViewGrant(
+      { sub: 'owner-1', via: 'oidc', login: 'owner' },
+      'template.mosetta.link',
+      { previewToken: null, override: 'my.pkg:d-1', resource: null },
+      SECRET,
+      NOW,
+      3600,
+    );
+    const req = new Request('https://template.mosetta.link/?previewOverride=my.pkg:d-1', {
+      headers: { cookie: `mosetta-look=${encodeURIComponent(grant)}` },
+    });
+    expect(await lookOf(req, SECRET, NOW, ['my.pkg', 'my.pkg.sub'])).toEqual({ key: 'my.pkg:d-1', on: true });
+
+    const traded = await tradeViewLink(
+      new Request(`https://template.mosetta.link/?previewOverride=my.pkg:d-1&${PREVIEW_GRANT_PARAM}=${encodeURIComponent(grant)}`),
+      {
+        sessionSecret: SECRET,
+        editPages: ['/workbench'],
+        providers: [{ name: 'my-pkg', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.test/' }, source: 'my.pkg' }],
+      },
+      NOW,
+    );
+    expect(traded?.status).toBe(302);
+  });
+
+  it('MENU inline script whole-draft filter preserves my.pkg.sub rules when changing my.pkg', async () => {
+    let injected = '';
+    vi.stubGlobal('HTMLRewriter', class {
+      on(_sel: string, handlers: { element(el: { append(s: string): void }): void }) {
+        handlers.element({
+          append: (s: string) => {
+            injected += s;
+          },
+        });
+        return { transform: (r: Response) => r };
+      }
+    });
+    try {
+      asLooked(
+        new Request('https://template.mosetta.link/'),
+        new Response('<html><body></body></html>', { headers: { 'content-type': 'text/html' } }),
+      );
+      const match = /<script>([\s\S]*)<\/script>/.exec(injected);
+      expect(match).not.toBeNull();
+      let assigned = '';
+      const listeners = new Map<string, (() => Promise<void> | void)[]>();
+      const selects: { dataset: Record<string, string>; value: string; addEventListener: (ev: string, fn: () => void) => void }[] = [
+        { dataset: { whole: 'my.pkg' }, value: 'd-9', addEventListener: (_e, fn) => listeners.set('whole', [fn]) },
+      ];
+      const fakePanel = {
+        className: '',
+        innerHTML: '',
+        remove: () => undefined,
+        querySelector: () => ({ addEventListener: () => undefined }),
+        querySelectorAll: (sel: string) => (sel === 'select[data-whole]' ? selects : []),
+      };
+      const fakeButton = { addEventListener: (_e: string, fn: () => Promise<void>) => listeners.set('btn', [fn]) };
+      const fakeHost = { innerHTML: '', appendChild: () => undefined, querySelector: () => fakeButton };
+      const fakeDoc = {
+        querySelector: () => ({ attachShadow: () => fakeHost }),
+        createElement: () => fakePanel,
+      };
+      const fakeLoc = {
+        href: 'https://template.mosetta.link/?previewOverride=my.pkg:d-1,my.pkg.sub.card:d-2,my.pkg.sub:d-6,@acme/shop.forms/pay:d-3',
+        assign: (u: string) => {
+          assigned = u;
+        },
+      };
+      const fakeFetch = () => Promise.resolve(Response.json({
+        palettes: [
+          { palette: 'my.pkg', drafts: [{ id: 'd-1', version: '1.0.0', blocks: ['card'] }, { id: 'd-9', version: '1.0.1', blocks: ['card'] }] },
+          { palette: 'my.pkg.sub', drafts: [{ id: 'd-6', version: '1.0.0', blocks: ['card'] }] },
+        ],
+      }));
+      runInNewContext(match![1], { document: fakeDoc, location: fakeLoc, fetch: fakeFetch, URL, Set });
+      await listeners.get('btn')![0]();
+      await listeners.get('whole')![0]();
+      const nextRules = new URL(assigned).searchParams.get('previewOverride')!.split(',');
+      expect(nextRules).toEqual(['my.pkg.sub.card:d-2', 'my.pkg.sub:d-6', '@acme/shop.forms/pay:d-3', 'my.pkg:d-9']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('serveDrafts emits known palettes with 0 drafts and MENU select[data-block] preserves my.pkg.sub:d-6', async () => {
+    const grant = await signViewGrant(
+      { sub: 'owner-1', via: 'oidc', login: 'owner' },
+      'template.mosetta.link',
+      { previewToken: null, override: '*', resource: null },
+      SECRET,
+      NOW,
+      3600,
+    );
+    vi.useFakeTimers({ now: NOW });
+    let injected = '';
+    vi.stubGlobal('HTMLRewriter', class {
+      on(_sel: string, handlers: { element(el: { append(s: string): void }): void }) {
+        handlers.element({
+          append: (s: string) => {
+            injected += s;
+          },
+        });
+        return { transform: (r: Response) => r };
+      }
+    });
+    try {
+      const draftsRes = await serveDrafts(
+        new Request('https://template.mosetta.link/__mosetta__/preview/drafts', {
+          headers: { cookie: `mosetta-look=${encodeURIComponent(grant)}` },
+        }),
+        [
+          { name: 'pkg-a', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.test/a/' }, source: 'my.pkg' },
+          { name: 'pkg-b', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://cdn.test/b/' }, source: 'my.pkg.sub' },
+        ],
+        SECRET,
+        (input) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          if (url === 'https://cdn.test/a/drafts/pool.json') {
+            return Promise.resolve(Response.json({
+              drafts: [
+                { id: 'd-2', version: '1.0.1', blocks: ['sub'] },
+                { id: 'd-6', version: '1.0.0', blocks: ['sub'] },
+              ],
+            }));
+          }
+          return Promise.resolve(Response.json({ drafts: [] }));
+        },
+      );
+      expect(draftsRes.status).toBe(200);
+      const draftsBody = await draftsRes.json() as { palettes: unknown[]; known: string[] };
+      expect(draftsBody.known).toEqual(['my.pkg', 'my.pkg.sub']);
+      expect(draftsBody.palettes).toHaveLength(1);
+
+      asLooked(
+        new Request('https://template.mosetta.link/'),
+        new Response('<html><body></body></html>', { headers: { 'content-type': 'text/html' } }),
+      );
+      const match = /<script>([\s\S]*)<\/script>/.exec(injected);
+      expect(match).not.toBeNull();
+      let assigned = '';
+      const listeners = new Map<string, (() => Promise<void> | void)[]>();
+      const blockSelect = {
+        dataset: { palette: 'my.pkg', block: 'sub' },
+        value: 'd-2',
+        addEventListener: (_e: string, fn: () => void) => listeners.set('block', [fn]),
+      };
+      const fakePanel = {
+        className: '',
+        innerHTML: '',
+        remove: () => undefined,
+        querySelector: () => ({ addEventListener: () => undefined }),
+        querySelectorAll: (sel: string) => (sel === 'select[data-block]' ? [blockSelect] : []),
+      };
+      const fakeButton = { addEventListener: (_e: string, fn: () => Promise<void>) => listeners.set('btn', [fn]) };
+      const fakeHost = { innerHTML: '', appendChild: () => undefined, querySelector: () => fakeButton };
+      const fakeDoc = {
+        querySelector: () => ({ attachShadow: () => fakeHost }),
+        createElement: () => fakePanel,
+      };
+      const fakeLoc = {
+        href: 'https://template.mosetta.link/?previewOverride=my.pkg.sub:d-6,my.pkg:d-1',
+        assign: (u: string) => {
+          assigned = u;
+        },
+      };
+      const fakeFetch = () => Promise.resolve(Response.json(draftsBody));
+      runInNewContext(match![1], { document: fakeDoc, location: fakeLoc, fetch: fakeFetch, URL, Set });
+      await listeners.get('btn')![0]();
+      expect(fakePanel.innerHTML).not.toContain('value="d-6" selected');
+      await listeners.get('block')![0]();
+      const nextRules = new URL(assigned).searchParams.get('previewOverride')!.split(',');
+      expect(nextRules).toEqual(['my.pkg.sub:d-6', 'my.pkg.sub:d-2']);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });

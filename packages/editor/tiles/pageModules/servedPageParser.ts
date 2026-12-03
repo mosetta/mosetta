@@ -1,4 +1,6 @@
 // HTML, CSS, and font-face parsing for served preview pages.
+import { formatTileId, parseDepArtifactPath, parseTileArtifactPath, parseTileId } from '@mosetta/runtime/naming';
+
 export type TFileKind = 'js' | 'css' | 'image' | 'font' | 'other';
 
 /** A file the page makes the browser fetch. */
@@ -46,9 +48,62 @@ export class ServedPageParser {
     return (extension ? EXTENSION_KINDS[extension] : undefined) ?? (as ? AS_KINDS[as] : undefined) ?? 'other';
   }
 
+  private static decodeSegments(pathname: string): { rawSegs: string[]; segs: string[] } | null {
+    const trimmed = pathname.replace(/^\/+/, '');
+    if (!trimmed) return null;
+    const rawSegs = trimmed.split('/');
+    const segs: string[] = [];
+    for (const seg of rawSegs) {
+      try {
+        const dec = decodeURIComponent(seg);
+        if (dec.includes('/') || dec.includes('\\')) return null;
+        segs.push(dec);
+      } catch {
+        // fallback: malformed percent-encoding cannot map to a module
+        return null;
+      }
+    }
+    return { rawSegs, segs };
+  }
+
+  private static matchModuleAt(segs: readonly string[], idx: number): string | null {
+    if (segs[idx] === 'deps' && idx + 1 < segs.length) {
+      const parsedDep = parseDepArtifactPath(segs.slice(idx).join('/'));
+      return parsedDep && (parsedDep.ext === 'js' || parsedDep.ext === 'mjs' || parsedDep.ext === 'css')
+        ? parsedDep.id
+        : null;
+    }
+    const candidate = segs.slice(idx).join('/');
+    if (!candidate.includes('@')) return null;
+    if (candidate.endsWith('/loader.js')) {
+      const parsed = parseTileId(`${candidate.slice(0, candidate.lastIndexOf('/'))}/component`);
+      return parsed ? formatTileId(parsed) : null;
+    }
+    if (/\.(?:js|mjs|css)$/.test(candidate)) {
+      return parseTileArtifactPath(candidate)?.id ?? null;
+    }
+    return null;
+  }
+
+  static moduleRootAndId(url: URL): { readonly root: string; readonly moduleId: string } | null {
+    const decoded = ServedPageParser.decodeSegments(url.pathname);
+    if (!decoded) return null;
+    const { rawSegs, segs } = decoded;
+    for (let i = 0; i < segs.length; i += 1) {
+      const moduleId = ServedPageParser.matchModuleAt(segs, i);
+      if (!moduleId) continue;
+      const prefix = i > 0 ? `${rawSegs.slice(0, i).join('/')}/` : '';
+      return { root: `${url.origin}/${prefix}`, moduleId };
+    }
+    return null;
+  }
+
   static moduleIdOf(url: URL): string | null {
-    const match = /\/modules\/([^/]+)\/[^/]+$/.exec(url.pathname);
-    return match ? decodeURIComponent(match[1]) : null;
+    return ServedPageParser.moduleRootAndId(url)?.moduleId ?? null;
+  }
+
+  static moduleRootOf(url: URL): string | null {
+    return ServedPageParser.moduleRootAndId(url)?.root ?? null;
   }
 
   static fileKey(url: URL): string {

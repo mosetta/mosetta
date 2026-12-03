@@ -1,5 +1,10 @@
 {
   "name": "@fixture/typecheck",
   "version": "0.0.1",
-  "private": true
+  "private": true,
+  "description": "Integration fixture with an intentional TS2322 error for the CLI typecheck gate.",
+  "exports": {
+    "./bad": "./tiles/bad/bad.component.tsx"
+  },
+  "mosetta": {}
 }

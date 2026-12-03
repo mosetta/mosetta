@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { apiPaletteProject } from '../../host-platform/src/platform/apiHost';
-import { MemoryRegistry, REGISTRY_MIGRATIONS, SqlRegistry } from '../../tenancy/src/tenancy';
+import { isPlatformReservedPaletteBrand, MemoryRegistry, paletteBrandIssue, REGISTRY_MIGRATIONS, SqlRegistry } from '../../tenancy/src/tenancy';
 import type { IProjectRegistry, ISqlDatabase, ISqlStatement } from '../../tenancy/src/tenancy';
 
 function nodeSqliteDatabase(): ISqlDatabase {
@@ -80,6 +80,32 @@ function runSuite(label: string, makeRegistry: () => IProjectRegistry) {
       expect(await apiPaletteProject(registry, 'acme-checkout', 'other')).toBeNull();
       expect((await apiPaletteProject(registry, 'acme-new', 'acme'))?.id).toBe(acme.project.id);
       expect(await apiPaletteProject(registry, 'other', 'acme')).toBeNull();
+    });
+
+    it('gates platform-reserved @mosetta/* brand claims behind explicit allowPlatformReserved', async () => {
+      const registry = makeRegistry();
+      const op = await registry.signIn({ issuer: 'https://id.example', subject: 'op', login: 'operator' });
+      await registry.setProjectLimit(op, 5);
+      const cabinet = await registry.create({ subdomain: 'actual-cabinet', namespace: 'cabinet', owner: op, status: 'active' });
+      if (!cabinet.ok) throw new Error('failed to create cabinet');
+
+      expect(paletteBrandIssue('@mosetta/cabinet')).toBeTruthy();
+      expect(paletteBrandIssue('@mosetta/cabinet', { allowPlatformReserved: true })).toBeNull();
+      expect(paletteBrandIssue('@mosetta/bad--name', { allowPlatformReserved: true })).toBeTruthy();
+      expect(isPlatformReservedPaletteBrand('@mosetta/cabinet')).toBe(true);
+      expect(isPlatformReservedPaletteBrand('@mosetta/docs')).toBe(true);
+      expect(isPlatformReservedPaletteBrand('mosetta-evil')).toBe(true);
+      expect(isPlatformReservedPaletteBrand('cabinet')).toBe(true);
+      expect(isPlatformReservedPaletteBrand('@acme/shop')).toBe(false);
+      expect(isPlatformReservedPaletteBrand('BAD--NAME')).toBe(false);
+
+      expect(await registry.ensurePalette(cabinet.project.id, '@mosetta/cabinet')).toMatchObject({ ok: false, code: 'INVALID_BRAND' });
+      expect(await apiPaletteProject(registry, '@mosetta/cabinet', 'cabinet')).toBeNull();
+      expect((await apiPaletteProject(registry, '@mosetta/cabinet', 'cabinet', { allowPlatformReserved: true }))?.id).toBe(cabinet.project.id);
+
+      const claimed = await registry.ensurePalette(cabinet.project.id, '@mosetta/cabinet', undefined, { allowPlatformReserved: true });
+      expect(claimed).toMatchObject({ ok: true, palette: { brand: '@mosetta/cabinet', projectId: cabinet.project.id } });
+      expect((await apiPaletteProject(registry, '@mosetta/cabinet'))?.id).toBe(cabinet.project.id);
     });
   });
 }

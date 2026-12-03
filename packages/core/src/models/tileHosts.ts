@@ -1,22 +1,24 @@
 // A SITE'S TILE HOSTS, merged: the tile host descriptors (`modules.json`) of every tile
 // host the site's tiles come from — the platform's (the primary, first), a project's tile palettes,
 // another vendor's — as ONE factory tile descriptor, where a tile's address is its host's base and
-// the formula (`modules/<id>/<id>.js`), found by its id. A blueprint never says where its tiles lie:
-// the descriptor does.
+// the canonical formula (`<pkg>@<ver>/<tile>/<tileBase>.<facet>.js`), found by its id. A blueprint never says
+// where its tiles lie: the descriptor does.
 //
 // Conflicts are decided here, by the factory, never in the browser:
-// - a tile BRAND belongs to one tile host — the first that has anything of it: tiles of `acme` are
-//   read only from the host that holds `acme`, and a second host's tiles of it are left out (said,
-//   in the warnings);
-// - PACKAGE tiles (`_ns_package_…`) may sit with several: one id is one set of bytes, and the first
-//   host that has it is the one read from (as the first released copy of a package stands); other
-//   bytes under the same id are said, the first still stands;
+// - a tile BRAND (package name) belongs to one tile host — the first that has anything of it: tiles
+//   of `acme` are read only from the host that holds `acme`, and a second host's tiles of it are
+//   left out (said, in the warnings);
+// - PACKAGE dependencies (`deps/...`) may sit with several: one id is one set of bytes, and the
+//   first host that has it is the one read from (as the first released copy of a package stands);
+//   other bytes under the same id are said, the first still stands;
 // - a tile of a host other than the primary is taken only with its TILE INTEGRITY: the bytes the
 //   factory and the browser load from there are checked against it. A tile palette descriptor and a
 //   fragment name no artifact of their own and need none.
 // - an OVERLAY (a draft build laid over a tile host for one look) is taken over the merge:
 //   its entities of the brands its host owns replace those under the same id and join the rest —
 //   with their integrity, like any host's but the primary's.
+
+import { isDepId, packageOfId } from '../naming.mjs';
 
 /**
  * @doc Tile hosts, merged
@@ -31,7 +33,7 @@
  * (`ITileDescriptorLike`: an `id`, a `reference.type`, an `integrity`), or an overlay (`over`).
  * The result (`IMergedTileHosts`) has both sides merged (`IMergedDescriptors`: the `entities`,
  * each once, and `tileHostOf`, id → the key it is read from) and the warnings. `brandOfId(id)`
- * reads the brand — the namespace — off a tile's id
+ * reads the brand — the package name — off a tile's id
  * ({@link models/commonModels|tile references and nodes}).
  *
  * ![How Tile Palettes, Page Blueprints, and the Mosetta Factory compose a living mosaic across independent tile hosts.](../../docs-assets/architecture-overview.jpg "Mosetta System Architecture")
@@ -40,12 +42,13 @@
 /**
  * @topic Who owns a brand
  *
- * A brand (a namespace: `acme` in `_ns_acme_t_…`) belongs to one host — the first in order that
- * has anything of it, over both its sides. Tiles of that brand are read from that host only; a
- * later host's tiles of it are left out, with a warning naming the owner. The `package`
- * namespace is the exception — shared libraries, one id of which is one set of bytes — and may
- * sit with several hosts: the first that has an id is read from, and another host's copy with
- * other bytes under the same id is said, the first still standing.
+ * A brand (a package name: `acme` in `acme@0.0.1/hero/component` or `@acme/ui` in
+ * `@acme/ui@0.0.1/hero/component`) belongs to one host — the first in order that has anything of
+ * it, over both its sides. Tiles of that brand are read from that host only; a later host's tiles
+ * of it are left out, with a warning naming the owner. Dependency artifacts (`deps/...`, reported
+ * under the `package` shared namespace) are the exception — shared libraries, one id of which is
+ * one set of bytes — and may sit with several hosts: the first that has an id is read from, and
+ * another host's copy with other bytes under the same id is said, the first still standing.
  */
 
 /**
@@ -76,20 +79,20 @@
  * import { mergeTileHosts } from '@mosetta/core';
  *
  * const merged = mergeTileHosts([
- *   { key: 'platform', public: [{ id: '_ns_mosetta-ui_t_component_n_heading_v_0_0_27' }], private: [] },
+ *   { key: 'platform', public: [{ id: '@mosetta/ui-kit-react@0.0.27/heading/component' }], private: [] },
  *   { key: 'acme-site', public: [
- *     { id: '_ns_acme_t_component_n_hero_v_0_0_1', integrity: 'sha384-…' },
- *     { id: '_ns_acme_t_component_n_promo_v_0_0_1' },                                 // no integrity
- *     { id: '_ns_mosetta-ui_t_component_n_heading_v_0_0_27', integrity: 'sha384-…' }, // not its brand
+ *     { id: 'acme@0.0.1/hero/component', integrity: 'sha384-…' },
+ *     { id: 'acme@0.0.1/promo/component' },                                            // no integrity
+ *     { id: '@mosetta/ui-kit-react@0.0.27/heading/component', integrity: 'sha384-…' }, // not its brand
  *   ], private: [] },
- *   { key: 'acme-draft', over: 'acme-site', public: [{ id: '_ns_acme_t_component_n_hero_v_0_0_2', integrity: 'sha384-…' }], private: [] },
+ *   { key: 'acme-draft', over: 'acme-site', public: [{ id: 'acme@0.0.2/hero/component', integrity: 'sha384-…' }], private: [] },
  * ]);
  *
  * merged.public.entities.map((e) => e.id);
  * // the heading (from platform), hero 0.0.1 (provider 'acme-site'), hero 0.0.2 (provider 'acme-draft')
  * merged.warnings;
- * // ['acme-site: _ns_acme_t_component_n_promo_v_0_0_1 names no integrity — not taken',
- * //  'acme-site: mosetta-ui belongs to platform — its entities of mosetta-ui are not taken']
+ * // ['acme-site: acme@0.0.1/promo/component names no integrity — not taken',
+ * //  'acme-site: @mosetta/ui-kit-react belongs to platform — its entities of @mosetta/ui-kit-react are not taken']
  * ```
  */
 
@@ -102,8 +105,6 @@ export interface ITileDescriptorLike {
   readonly provider?: string;
 }
 
-const NAMESPACE_RE = /^_ns_([a-z0-9-]+)_t_/;
-
 /** the namespace whose entities any source may hold: one id is one set of bytes */
 const SHARED_NAMESPACE = 'package';
 
@@ -114,8 +115,8 @@ const WITHOUT_ARTIFACT = new Set(['distribution', 'prefab']);
 const vouched = (entity: ITileDescriptorLike): boolean => WITHOUT_ARTIFACT.has(entity.reference?.type ?? '')
   || (typeof entity.integrity === 'string' && /^sha(256|384|512)-/.test(entity.integrity));
 
-/** the namespace an id names, or null for an id of no namespace */
-export const brandOfId = (id: string): string | null => NAMESPACE_RE.exec(id)?.[1] ?? null;
+/** the brand (package name) an id names, `'package'` for shared deps, or null if invalid */
+export const brandOfId = (id: string): string | null => (isDepId(id) ? SHARED_NAMESPACE : packageOfId(id));
 
 /** one source's catalogs as read: its key, its public and its private entities */
 export interface ITileHostDescriptors<T extends ITileDescriptorLike = ITileDescriptorLike> {

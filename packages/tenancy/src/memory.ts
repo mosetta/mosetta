@@ -184,8 +184,10 @@ export class MemoryRegistry implements IProjectRegistry {
     return Promise.resolve(this.scopeStore.updateScope({ projectId, scopeId, revision, fields, accessRevision }));
   }
 
-  ensurePalette(projectId: string, brand: string, paletteId?: string): Promise<TEnsurePaletteResult> {
-    return Promise.resolve(this.paletteStore.ensurePalette(projectId, brand, paletteId));
+  ensurePalette(
+    ...args: [projectId: string, brand: string, paletteId?: string, options?: { readonly allowPlatformReserved?: boolean }]
+  ): Promise<TEnsurePaletteResult> {
+    return Promise.resolve(this.paletteStore.ensurePalette(...args));
   }
 
   async ensureOwnPalette(projectId: string): Promise<IPaletteRecord | null> {

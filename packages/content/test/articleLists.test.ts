@@ -47,10 +47,10 @@ describe('articleEntries', () => {
 
 describe('enrichArticleLists', () => {
   it('fills every articleList block in the tree, chrome included, and leaves the rest alone', async () => {
-    const LIST = '_ns_mosetta-blog_t_component_n_articleList_v_0_0_1';
+    const LIST = '@mosetta/blog-kit@0.0.1/articleList/component';
     const doc: IBlueprintNodeDoc = {
-      id: 'root', reference: '_ns_app_t_component_n_main_v_1', children: [
-        { id: 'a', reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_1', children: [], settings: { text: 'x' } },
+      id: 'root', reference: 'app@1.0.0/main/component', children: [
+        { id: 'a', reference: '@mosetta/ui-kit-react@0.0.1/text/component', children: [], settings: { text: 'x' } },
         { id: 'n1/list', reference: LIST, children: [], settings: { prefix: '/blog/', limit: 1 } },
       ],
     };

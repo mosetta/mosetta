@@ -5,7 +5,7 @@ import { IdentityError, IdentitySecrets, ProjectCataloguePolicy } from '@mosetta
 import type { ProjectSecrets } from '@mosetta/server/secrets';
 import { SqlProjectIo } from '@mosetta/tenancy';
 import type { IProjectIoOperation, IProjectIoTarget, IProjectRecord, ISqlDatabase } from '@mosetta/tenancy';
-import { SealedServiceConnections } from './protocol';
+import { SealedServiceConnections, ServiceProtocolCodec } from './protocol';
 import type {
   IDefaultService,
   IServiceConnections,
@@ -116,7 +116,7 @@ export function serviceManagementOf(identity: IHostInvocationIdentity, config: I
       };
       const executor = new SqlProjectIo(config.database, () => authority.read(target));
       const handle = await executor.open(operation);
-      const defaults = wanted ? new Set([`SERVICE_${wanted.brand.toUpperCase().replace(/-/g, '_')}`]) : undefined;
+      const defaults = wanted ? new Set([ServiceProtocolCodec.brandSecretName(wanted.brand)]) : undefined;
       const secrets = config.secrets.withStore(
         (store) => new GuardedServiceSecrets({
           db: config.database,

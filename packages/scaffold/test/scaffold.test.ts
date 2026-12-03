@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  BRAND_NAME_RE,
+  PACKAGE_NAME_RE,
   PROJECT_TEMPLATES,
   ProjectScaffold,
   ScaffoldConflictError,
@@ -42,17 +42,16 @@ describe('@mosetta/scaffold validation & naming', () => {
     expect(ScaffoldNames.validateTileName('hero_card').ok).toBe(false);
   });
 
-  it('validates brand names against BRAND_NAME_RE', () => {
-    expect(BRAND_NAME_RE.source).toBe('^[a-z][a-z0-9-]{1,47}$');
-    expect(ScaffoldNames.validateBrandName('acme')).toEqual({ ok: true, brand: 'acme' });
-    expect(ScaffoldNames.validateBrandName('acme-studio-2')).toEqual({ ok: true, brand: 'acme-studio-2' });
+  it('validates scoped and unscoped npm package names via PACKAGE_NAME_RE', () => {
+    expect(PACKAGE_NAME_RE.source).toBe('^(@[a-z0-9][a-z0-9-]{0,63}\\/)?[a-z0-9][a-z0-9._-]{0,63}$');
+    expect(ScaffoldNames.validatePackageName('acme')).toEqual({ ok: true, name: 'acme' });
+    expect(ScaffoldNames.validatePackageName('@acme/studio-2')).toEqual({ ok: true, name: '@acme/studio-2' });
 
-    expect(ScaffoldNames.validateBrandName('').ok).toBe(false);
-    expect(ScaffoldNames.validateBrandName('a').ok).toBe(false);
-    expect(ScaffoldNames.validateBrandName('Acme').ok).toBe(false);
-    expect(ScaffoldNames.validateBrandName('1acme').ok).toBe(false);
-    expect(ScaffoldNames.validateBrandName('acme_studio').ok).toBe(false);
-    expect(ScaffoldNames.validateBrandName(`a${'b'.repeat(48)}`).ok).toBe(false);
+    expect(ScaffoldNames.validatePackageName('').ok).toBe(false);
+    expect(ScaffoldNames.validatePackageName('../evil').ok).toBe(false);
+    expect(ScaffoldNames.validatePackageName('BadCaps').ok).toBe(false);
+    expect(ScaffoldNames.validatePackageName('.dot').ok).toBe(false);
+    expect(ScaffoldNames.validatePackageName('a..b').ok).toBe(false);
   });
 
   it('converts casing and formats canonical tile references', () => {
@@ -60,10 +59,10 @@ describe('@mosetta/scaffold validation & naming', () => {
     expect(ScaffoldNames.toPascalCase('hero')).toBe('Hero');
     expect(ScaffoldNames.toKebabCase('pricingCard')).toBe('pricing-card');
     expect(ScaffoldNames.toKebabCase('postList')).toBe('post-list');
-    expect(ScaffoldNames.formatTileReference({ brand: 'acme', type: 'component', name: 'pricingCard', version: '1.2.3' }))
-      .toBe('_ns_acme_t_component_n_pricingCard_v_1_2_3');
-    expect(ScaffoldNames.formatTileReference({ brand: 'mosetta-editor', type: 'prefab', name: 'workbench', version: 'live' }))
-      .toBe('_ns_mosetta-editor_t_prefab_n_workbench_v_live');
+    expect(ScaffoldNames.formatTileReference({ pkg: '@acme/shop', type: 'component', name: 'pricingCard', version: '1.2.3' }))
+      .toBe('@acme/shop@1.2.3/pricingCard');
+    expect(ScaffoldNames.formatTileReference({ pkg: '@mosetta/editor', type: 'prefab', name: 'workbench', version: 'live' }))
+      .toBe('@mosetta/editor@live/workbench/prefab');
   });
 });
 
@@ -147,7 +146,7 @@ describe('@mosetta/scaffold TileScaffold', () => {
     expect(component).toContain('voteBoxActionToken');
   });
 
-  it('supports server-only tiles', () => {
+  it('supports server-only tiles and registers exports in package.json', () => {
     const files = tileScaffold.generate({
       name: 'auditLog',
       ui: false,
@@ -159,11 +158,69 @@ describe('@mosetta/scaffold TileScaffold', () => {
       'tiles/auditLog/auditLog.server.ts',
       'tiles/auditLog/auditLogCommon.ts',
     ]);
+
+    const regUi = TileScaffold.registerPackageExport(
+      JSON.stringify({ name: '@acme/app', version: '0.1.0', exports: { './home': './tiles/home/home.component.tsx' } }),
+      { name: 'pricingCard', ui: true, server: true },
+    );
+    expect(regUi.updated).toBe(true);
+    expect(JSON.parse(regUi.text).exports['./pricingCard']).toBe('./tiles/pricingCard/pricingCard.component.tsx');
+
+    const regServer = TileScaffold.registerPackageExport(regUi.text, { name: 'auditLog', ui: false, server: true });
+    expect(regServer.updated).toBe(true);
+    expect(JSON.parse(regServer.text).exports['./auditLog']).toBe('./tiles/auditLog/auditLog.server.ts');
+
+    const regWild = TileScaffold.registerPackageExport(
+      JSON.stringify({ name: '@acme/app', exports: { './*': './tiles/*/*.component.tsx' } }),
+      { name: 'pricingCard', ui: true },
+    );
+    expect(regWild.updated).toBe(false);
+
+    // Wildcard suffix mismatch: component-only wildcard does NOT cover a server-only tile
+    const regWildServerMiss = TileScaffold.registerPackageExport(
+      JSON.stringify({ name: '@acme/app', exports: { './*': './tiles/*/*.component.tsx' } }),
+      { name: 'apiOnly', ui: false, server: true },
+    );
+    expect(regWildServerMiss.updated).toBe(true);
+    expect(JSON.parse(regWildServerMiss.text).exports['./apiOnly']).toBe('./tiles/apiOnly/apiOnly.server.ts');
+
+    // Wildcard index pattern mismatch: ./tiles/*/index.component.tsx does NOT cover ./tiles/<name>/<name>.component.tsx
+    const regWildIndexMiss = TileScaffold.registerPackageExport(
+      JSON.stringify({ name: '@acme/app', exports: { './*': './tiles/*/index.component.tsx' } }),
+      { name: 'hero', ui: true },
+    );
+    expect(regWildIndexMiss.updated).toBe(true);
+    expect(JSON.parse(regWildIndexMiss.text).exports['./hero']).toBe('./tiles/hero/hero.component.tsx');
+
+    // Conditional wildcard object covering both component and server facets
+    const condPkg = JSON.stringify({
+      name: '@acme/app',
+      exports: {
+        './*': {
+          'mosetta:component': './tiles/*/*.component.tsx',
+          'mosetta:server': './tiles/*/*.server.ts',
+        },
+      },
+    });
+    expect(TileScaffold.registerPackageExport(condPkg, { name: 'apiOnly', ui: false, server: true }).updated).toBe(false);
+    expect(TileScaffold.registerPackageExport(condPkg, { name: 'voteBox', ui: true, server: true }).updated).toBe(false);
+
+    // Conditional wildcard object without mosetta:server does NOT cover server-only tile
+    const compOnlyCondPkg = JSON.stringify({
+      name: '@acme/app',
+      exports: {
+        './*': {
+          'mosetta:component': './tiles/*/*.component.tsx',
+        },
+      },
+    });
+    const regCondMiss = TileScaffold.registerPackageExport(compOnlyCondPkg, { name: 'apiOnly', ui: false, server: true });
+    expect(regCondMiss.updated).toBe(true);
+    expect(JSON.parse(regCondMiss.text).exports['./apiOnly']).toBe('./tiles/apiOnly/apiOnly.server.ts');
   });
 
-  it('rejects invalid names, invalid brand, or empty facet selection', () => {
+  it('rejects invalid names or empty facet selection', () => {
     expect(() => tileScaffold.generate({ name: 'Bad-Name' })).toThrow(/Invalid tile name/);
-    expect(() => tileScaffold.generate({ name: 'goodName', brand: 'BAD' })).toThrow(/Invalid brand name/);
     expect(() => tileScaffold.generate({ name: 'emptyTile', ui: false, server: false })).toThrow(/at least one/);
   });
 });
@@ -174,9 +231,9 @@ describe('@mosetta/scaffold WorkbenchScaffold', () => {
   it('builds the workbench page document and metadata matching the editor contract', () => {
     const doc = workbenchScaffold.buildPageDocument('0.0.89');
     expect(doc.id).toBe('workbench');
-    expect(doc.reference).toBe('_ns_mosetta-editor_t_component_n_page_v_0_0_89');
+    expect(doc.reference).toBe('@mosetta/editor@0.0.89/page');
     expect(doc.pattern).toBe('/workbench/{...rest}');
-    expect(doc.fallback).toBe('_ns_mosetta-editor_t_component_n_hostFallback_v_0_0_89');
+    expect(doc.fallback).toBe('@mosetta/editor@0.0.89/hostFallback');
 
     const shared = (doc.settings as any).versions.shared;
     expect(Object.keys(shared)).toEqual([
@@ -188,8 +245,8 @@ describe('@mosetta/scaffold WorkbenchScaffold', () => {
     ]);
 
     const children = doc.children as any[];
-    expect(children[0].reference).toBe('_ns_mosetta-editor_t_prefab_n_workbench_v_live');
-    expect(children[0].children[0].reference).toBe('_ns_mosetta-editor_t_component_n_workbenchHome_v_0_0_89');
+    expect(children[0].reference).toBe('@mosetta/editor@live/workbench/prefab');
+    expect(children[0].children[0].reference).toBe('@mosetta/editor@0.0.89/workbenchHome');
 
     expect(workbenchScaffold.buildPageMeta()).toEqual({
       scopeId: 'common',
@@ -209,24 +266,29 @@ describe('@mosetta/scaffold WorkbenchScaffold', () => {
     const meta = JSON.parse(files.get('pages/workbench/page.json')!);
     expect(meta.locked).toBe(false);
     const doc = JSON.parse(files.get('pages/workbench/versions/1.json')!);
-    expect(doc.reference).toBe('_ns_mosetta-editor_t_component_n_page_v_0_0_89');
+    expect(doc.reference).toBe('@mosetta/editor@0.0.89/page');
 
     expect(WorkbenchScaffold.editorVersionFromCatalog([
-      { id: '_ns_acme_t_component_n_main_v_0_0_1' },
-      { id: '_ns_mosetta-editor_t_component_n_page_v_0_0_89' },
+      { id: '@acme/app@0.0.1/main/component' },
+      { id: '@mosetta/editor@0.0.89/page/component' },
     ])).toBe('0.0.89');
-    expect(WorkbenchScaffold.editorVersionFromCatalog([{ id: '_ns_acme_t_component_n_main_v_0_0_1' }])).toBeNull();
+    expect(WorkbenchScaffold.editorVersionFromCatalog([{ id: '@acme/app@0.0.1/main/component' }])).toBeNull();
   });
 });
 
 describe('@mosetta/scaffold ProjectScaffold', () => {
   const projectScaffold = new ProjectScaffold();
 
-  it.each(PROJECT_TEMPLATES)('generates valid manifests, root tiles, AGENTS.md, and pages for "%s"', (template) => {
-    const files = projectScaffold.generate({ name: 'acme-web', brand: 'acme-web', template, version: '0.0.1' });
+  it.each(PROJECT_TEMPLATES)('generates valid package-native manifests, root tiles, AGENTS.md, and pages for "%s"', (template) => {
+    const files = projectScaffold.generate({ name: '@acme/web', template, version: '0.0.1' });
+
+    expect(files.has('mosetta.json')).toBe(false);
 
     const pkg = JSON.parse(files.get('package.json')!);
+    expect(pkg.name).toBe('@acme/web');
     expect(pkg.type).toBe('module');
+    expect(pkg.exports['./main']).toBe('./tiles/main/main.component.tsx');
+    expect(pkg.mosetta).toEqual({ title: '@acme/web' });
     expect(pkg.scripts.dev).toBe('mosetta dev');
     expect(pkg.scripts.build).toBe('mosetta build');
     expect(pkg.scripts.push).toBe('mosetta push');
@@ -238,21 +300,12 @@ describe('@mosetta/scaffold ProjectScaffold', () => {
     expect(tsconfig.compilerOptions.jsx).toBe('react-jsx');
     expect(tsconfig.compilerOptions.strict).toBe(true);
 
-    const mosettaJson = JSON.parse(files.get('mosetta.json')!);
-    expect(mosettaJson.id).toMatch(/^pal_[0-9a-f]{32}$/);
-    expect(mosettaJson).toEqual({
-      id: mosettaJson.id,
-      type: 'library',
-      brand: 'acme-web',
-      devLibraries: ['@mosetta/editor'],
-    });
-
     const configJson = JSON.parse(files.get('config.json')!);
-    expect(configJson).toEqual({ namespace: 'acme-web' });
+    expect(configJson).toEqual({ namespace: '@acme/web' });
 
     expect(files.get('.gitignore')).toContain('.mosetta/');
     const readme = files.get('README.md')!;
-    expect(readme).toContain('# acme-web');
+    expect(readme).toContain('# @acme/web');
     expect(readme).toContain(`\`${template}\``);
     expect(readme).toContain('pnpm install');
     expect(readme).toContain('pnpm dev');
@@ -275,6 +328,8 @@ describe('@mosetta/scaffold ProjectScaffold', () => {
     const agentsMd = files.get('AGENTS.md')!;
     expect(agentsMd).toContain('mosetta add tile');
     expect(agentsMd).not.toContain('workerd');
+    expect(agentsMd).not.toContain('mosetta.json');
+    expect(agentsMd).toContain('.mosetta/publish.json');
     expect(agentsMd).toContain('supabase/edge-runtime');
     expect(agentsMd).toContain('mosetta login');
     expect(agentsMd).toContain('--cabinet');
@@ -286,7 +341,7 @@ describe('@mosetta/scaffold ProjectScaffold', () => {
     expect(files.get('tiles/main/main.component.tsx')).toContain('defineRootComponentSide(defaultReactRoot)');
     expect(files.get('tiles/main/main.script.tsx')).toContain('void startAndMount()');
 
-    // Every JSON page file parses cleanly and references matching tiles of the project brand
+    // Every JSON page file parses cleanly and references canonical package-native tiles
     const pageMetaPaths = [...files.keys()].filter((p) => p.endsWith('/page.json'));
     expect(pageMetaPaths.length).toBeGreaterThanOrEqual(1);
     for (const metaPath of pageMetaPaths) {
@@ -297,12 +352,13 @@ describe('@mosetta/scaffold ProjectScaffold', () => {
       const docPath = metaPath.replace(/\/page\.json$/, '/versions/1.json');
       const doc = JSON.parse(files.get(docPath)!);
       expect(doc.ssr).toBe(true);
-      expect(doc.reference).toBe('_ns_acme-web_t_component_n_main_v_0_0_1');
+      expect(doc.reference).toBe('@acme/web@0.0.1/main');
       for (const child of doc.children) {
-        const match = /^_ns_acme-web_t_component_n_([a-z][A-Za-z0-9]*)_v_0_0_1$/.exec(child.reference);
+        const match = /^@acme\/web@0\.0\.1\/([a-z][A-Za-z0-9]*)$/.exec(child.reference);
         expect(match).not.toBeNull();
         const tileName = match![1];
         expect(files.has(`tiles/${tileName}/${tileName}.component.tsx`)).toBe(true);
+        expect(pkg.exports[`./${tileName}`]).toBe(`./tiles/${tileName}/${tileName}.component.tsx`);
       }
     }
   });

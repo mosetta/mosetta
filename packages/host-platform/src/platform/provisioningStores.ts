@@ -1,6 +1,7 @@
 import { compareVersions } from '@mosetta/content/versions';
 import { GENERATION_PATH } from '@mosetta/content/paths';
 import { Errors } from '@mosetta/core';
+import { parseBlueprintRef } from '@mosetta/core/naming';
 import type { IOperationDefinition } from '@mosetta/server-action/access';
 import { ConnectorHandle, parseStoreConnectors, StoreConnectors } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
@@ -172,7 +173,14 @@ interface IDistributionCatalogEntry {
 export function platformDistributionsOf(catalog: unknown, base: string): IPlatformDistribution[] {
   if (!Array.isArray(catalog)) return [];
   const text = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
-  const file = (id: string, name: unknown): string | undefined => (typeof name === 'string' && name ? `${base}modules/${id}/${name}` : undefined);
+  const file = (id: string, name: unknown): string | undefined => {
+    if (typeof name !== 'string' || !name) return undefined;
+    const parsed = parseBlueprintRef(id);
+    if (!parsed) return `${base}${id}/${name}`;
+    return parsed.facet === 'distribution'
+      ? `${base}${parsed.pkg}@${parsed.version}/${name}`
+      : `${base}${parsed.pkg}@${parsed.version}/${parsed.tile}/${name}`;
+  };
   const newest = new Map<string, IDistributionCatalogEntry>();
   for (const entry of catalog as IDistributionCatalogEntry[]) {
     if (entry?.reference?.type !== 'distribution' || entry.internal === true || typeof entry.id !== 'string' || typeof entry.reference.namespace !== 'string') continue;

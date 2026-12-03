@@ -1,6 +1,6 @@
 // Layer 2 core model invariants:
 // - Tile identity is fully qualified (`namespace`, `type`, `name`, `version`) and serialized as
-//   `_ns_<namespace>_t_<type>_n_<name>_v_<version>` on `IBlueprintNode.reference`.
+//   `<pkg>@<ver>/<tile>` (or `<pkg>@<ver>/<tile>/<facet>`) on `IBlueprintNode.reference`.
 // - Node `settings` are seeded from defaults at edit time and validated before publish; the runtime
 //   never merges defaults or re-validates settings on the hot render path.
 /**
@@ -8,11 +8,12 @@
  *
  * The two shapes everything else is built of: how a tile is named, and how a page's tree is made
  * of nodes. A TILE is a unit of code a site is built from — a block, most of all; its
- * `ITileReference` names it fully: `namespace` (the palette it comes from, `mosetta-ui`), `type`
- * (`component` for a block), `name` (`heading`) and `version` (`0.0.27`). Written as one string
- * the reference is `_ns_<namespace>_t_<type>_n_<name>_v_<version>`, the version's dots as
- * underscores — `_ns_mosetta-ui_t_component_n_heading_v_0_0_27` — and that string is the tile's
- * id wherever one is asked for: in a node, in a catalog entry.
+ * `ITileReference` names it fully: `namespace` (the palette package it comes from,
+ * `@mosetta/ui-kit-react`), `type` (`component` for a block), `name` (`heading`) and `version`
+ * (`0.0.27`). Written as one string, the canonical tile id is
+ * `@mosetta/ui-kit-react@0.0.27/heading/component` (and in a blueprint node reference, the
+ * default `component` facet may be omitted as `@mosetta/ui-kit-react@0.0.27/heading`). That
+ * string identifies the tile wherever one is asked for: in a node, in a catalog entry.
  *
  * A NODE (`IBlueprintNode`) is one placed tile in a page's tree: its `id`, unique on the page; its
  * `reference`, that string; its `settings`, what the tile's

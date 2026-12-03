@@ -2,7 +2,7 @@ import { AccessPolicy, ProjectAccess, PROJECT_ACCESS_HEADER } from '@mosetta/ser
 import { IdentityError } from '@mosetta/identity';
 import type { IIdentityRequestCaller } from '@mosetta/identity';
 import { BLOCK_GIVEN_HEADER, DRAFT_ACCESS_HEADER, IDENTITY_HEADER, PUBLISH_TARGET_HEADER, SERVICE_CALL_HEADER, SITE_HEADER } from '@mosetta/server-action/core';
-import { paletteBrandIssue } from '@mosetta/tenancy';
+import { isPlatformReservedPaletteBrand, paletteBrandIssue } from '@mosetta/tenancy';
 import type { IProjectRecord, IProjectRegistry } from '@mosetta/tenancy';
 import { apiCallerJson } from './apiAccess';
 import { PALETTES_KEY, paletteTargetName } from './apiConfig';
@@ -87,8 +87,11 @@ async function resolveExistingPaletteOwner(registry: IProjectRegistry, brand: st
   return owner;
 }
 
-async function resolveHintedPaletteOwner(registry: IProjectRegistry, brand: string, projectHint: string): Promise<IProjectRecord | null> {
-  if (paletteBrandIssue(brand)) return null;
+async function resolveHintedPaletteOwner(
+  ...args: [registry: IProjectRegistry, brand: string, projectHint: string, options?: { readonly allowPlatformReserved?: boolean }]
+): Promise<IProjectRecord | null> {
+  const [registry, brand, projectHint, options] = args;
+  if (paletteBrandIssue(brand, options)) return null;
   const claimedNs = await registry.byNamespace(brand);
   if (claimedNs && claimedNs.namespace !== projectHint && claimedNs.subdomain !== projectHint) return null;
   const hinted = (await registry.byNamespace(projectHint)) ?? (await registry.bySubdomain(projectHint));
@@ -105,10 +108,13 @@ async function resolveNamespacePaletteOwner(registry: IProjectRegistry, brand: s
 }
 
 /** Resolves the active project owning `brand` (or authorized to claim a new multi-brand palette). */
-export async function apiPaletteProject(registry: IProjectRegistry, brand: string, projectHint?: string): Promise<IProjectRecord | null> {
+export async function apiPaletteProject(
+  ...args: [registry: IProjectRegistry, brand: string, projectHint?: string, options?: { readonly allowPlatformReserved?: boolean }]
+): Promise<IProjectRecord | null> {
+  const [registry, brand, projectHint, options] = args;
   const existing = await registry.palette(brand);
   if (existing) return resolveExistingPaletteOwner(registry, brand, projectHint);
-  if (projectHint && projectHint !== brand) return resolveHintedPaletteOwner(registry, brand, projectHint);
+  if (projectHint && projectHint !== brand) return resolveHintedPaletteOwner(registry, brand, projectHint, options);
   return resolveNamespacePaletteOwner(registry, brand);
 }
 
@@ -131,10 +137,32 @@ export function operatorPermissionOf(host: IApiHost): string {
   return permission;
 }
 
+export async function mayOperateReservedPalette(host: IApiHost, brand: string): Promise<boolean> {
+  if (!isPlatformReservedPaletteBrand(brand)) return false;
+  const permission = (host.operatorPermission ?? '').trim();
+  if (!permission || !host.cabinetProjectId || !host.registry) return false;
+  const cabinet = await host.registry.byId(host.cabinetProjectId);
+  if (!isReadyProject(cabinet)) return false;
+  try {
+    await checkedCaller(host, cabinet, [permission]);
+    return true;
+  } catch (error) {
+    if (error instanceof IdentityError && (error.code === 'FORBIDDEN' || error.code === 'INVALID_PASS')) {
+      return false;
+    }
+    throw error;
+  }
+}
+
 export async function intoTarget(host: IApiHost, target: IPublishTarget, operation: 'code.edit' | 'code.release'): Promise<ICallerOf> {
   if (!target.palette) return checkedCaller(host, await operatorProject(host), [operatorPermissionOf(host), operation]);
   if (target.name !== paletteTargetName(target.palette) || !host.registry) throw new IdentityError('FORBIDDEN');
-  const project = await apiPaletteProject(host.registry, target.palette, target.project);
+  let allowPlatformReserved = false;
+  if (isPlatformReservedPaletteBrand(target.palette) && !(await host.registry.palette(target.palette))) {
+    if (!(await mayOperateReservedPalette(host, target.palette))) throw new IdentityError('FORBIDDEN');
+    allowPlatformReserved = true;
+  }
+  const project = await apiPaletteProject(host.registry, target.palette, target.project, { allowPlatformReserved });
   if (!project) throw new IdentityError('FORBIDDEN');
   return checkedCaller(host, project, [operation]);
 }

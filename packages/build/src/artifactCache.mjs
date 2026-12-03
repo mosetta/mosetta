@@ -16,7 +16,7 @@
  *
  * What graph mtime does NOT catch is whatever changes the build as a whole rather than through
  * files: mode, `mosetta.build.mjs` hooks, the package catalog (a reinstall/`pnpm add` changes
- * resolution while sources do not) and the composition inputs (`mosetta.json`, the roots'
+ * resolution while sources do not) and the composition inputs (the roots'
  * `package.json`, `config.json`). That is the "epoch": changing it wipes the cache entirely.
  * Cheaper and more reliable than weaving all of that into every key.
  *

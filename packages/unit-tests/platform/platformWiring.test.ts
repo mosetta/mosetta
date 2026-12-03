@@ -2,14 +2,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { AccessPassIssuer } from '../../identity/src/identity';
 import { PlatformActor } from '../../host-platform/src/authorities';
 import { extendRootSourceDeployment, OriginSourcePolicies, RootSourcePolicies } from '../../host-platform/src/authorities';
+import { providersFor } from '../../host-platform/src/platform';
+import { platformOriginRulesOf } from '../../host-platform/src/wiring/platformWiringAuthorities';
+import type { IProjectRecord } from '../../tenancy/src/tenancy';
 import { SqlPlatformGithub } from '../../tenancy/src/identity/sqlPlatformGithub';
 import type { TPlatformIo } from '../../tenancy/src/identity/sqlPlatformGuard';
 import { SqlRootSourcePolicies, rootSourcePinId } from '../../tenancy/src/identity/sqlSourcePolicies';
+import { ConnectorHandle } from '../../stores/src/stores';
+import type { IStoreConnector } from '../../stores/src/stores';
 import { authorityFixture } from './contentExecutorFixture';
 
 async function fixture(program = false) {
   const f = await authorityFixture(10_000, program);
-  const pin = { moduleId: '_ns_cabinet_t_server_n_github_v_0_0_1', path: 'github.js', provider: 'cabinet',
+  const pin = { moduleId: '@mosetta/cabinet@0.0.1/github/server', path: 'github.js', provider: 'cabinet',
     integrity: 'sha256-' + btoa('a'.repeat(32)), sourceUrl: 'https://code.test/cabinet/private/github.js' };
   const pinId = await rootSourcePinId(pin);
   f.db.prepare('INSERT INTO root_source_deployments VALUES (?, ?, ?)').run('deployment', 1, 1);
@@ -180,12 +185,12 @@ describe('Root platform global session and private GitHub SQL', () => {
     const f = await authorityFixture(10_000, false);
     const integrity = 'sha256-' + btoa('b'.repeat(32));
     const policies = new OriginSourcePolicies(() => f.sql, [
-      { slot: 'content', storePrefix: 'https://r2.test/code-private/platform/', modulePattern: /^_ns_mosetta-editor_t_server_n_(?:content|memory)_v_[0-9_]+$/ },
-      { slot: 'platform', storePrefix: 'https://r2.test/code-private/palettes/cabinet/', provider: 'cabinet', modulePattern: /^_ns_cabinet_t_server_n_[A-Za-z0-9_-]+_v_[0-9_]+$/ },
+      { slot: 'content', storePrefix: 'https://r2.test/code-private/platform/', modulePattern: /^@mosetta\/editor@[^/]+\/(?:content|memory)\/server$/ },
+      { slot: 'platform', storePrefix: 'https://r2.test/code-private/palettes/cabinet/', provider: 'cabinet', modulePattern: /^@mosetta\/cabinet@[^/]+\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\/server$/ },
     ]);
 
-    const editorId = '_ns_mosetta-editor_t_server_n_content_v_0_0_99';
-    const editorPath = `modules/${editorId}/${editorId}.js`;
+    const editorId = '@mosetta/editor@0.0.99/content/server';
+    const editorPath = '@mosetta/editor@0.0.99/content/content.server.mjs';
     const editorUrl = `https://r2.test/code-private/platform/${editorPath}`;
     const boundEditor = await policies.bind({
       moduleId: editorId,
@@ -198,8 +203,8 @@ describe('Root platform global session and private GitHub SQL', () => {
     await expect(policies.check(boundEditor!)).resolves.toBeDefined();
 
     // Foreign palette module must never be admitted
-    const foreignId = '_ns_evil_t_server_n_content_v_0_0_1';
-    const foreignPath = `modules/${foreignId}/${foreignId}.js`;
+    const foreignId = 'evil@0.0.1/content/server';
+    const foreignPath = 'evil@0.0.1/content/content.server.mjs';
     expect(await policies.bind({
       moduleId: foreignId,
       source: { store: 'provider-private', path: foreignPath, provider: 'evil', integrity },
@@ -208,8 +213,8 @@ describe('Root platform global session and private GitHub SQL', () => {
     }, 'content')).toBeNull();
 
     // Cabinet module from cabinet private store works end-to-end with PlatformActor + SQL guard
-    const cabId = '_ns_cabinet_t_server_n_github_v_0_0_99';
-    const cabPath = `modules/${cabId}/${cabId}.js`;
+    const cabId = '@mosetta/cabinet@0.0.99/github/server';
+    const cabPath = '@mosetta/cabinet@0.0.99/github/github.server.mjs';
     const boundCab = await policies.bind({
       moduleId: cabId,
       source: { store: 'provider-private', path: cabPath, provider: 'cabinet', integrity },
@@ -226,5 +231,72 @@ describe('Root platform global session and private GitHub SQL', () => {
     // Disabling the slot pin in SQL revokes check() immediately
     f.db.prepare('UPDATE root_source_pins SET enabled = 0 WHERE deployment_id = ? AND slot = ?').run('origin-policy-v1', 'content');
     await expect(policies.check(boundEditor!)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it('retains scoped palettes in providersFor and emits all 3 platformOriginRulesOf including @mosetta/cabinet', () => {
+    const tpl = [
+      { name: 'priv', store: 'private-code', intent: 'read', connector: { transport: 'web', url: 'https://r2.test/code-private/platform/' } },
+      { name: 'pal-{palette}-priv', store: 'private-code', intent: 'read', connector: { transport: 'web', url: 'https://r2.test/code-private/palettes/{palette}/' } },
+      { name: 'pal-{palette}-pub', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://r2.test/code/palettes/{palette}/' } },
+    ];
+    const project: IProjectRecord = {
+      id: 'proj-1',
+      subdomain: 'shop',
+      namespace: 'shop',
+      status: 'active',
+      mode: 'shared',
+      storage: { bucket: null, prefix: 'projects/proj-1/' },
+      palettes: ['unscoped-pkg', '@acme/shop'],
+      servedPalettes: [],
+      disabledDistributions: [],
+      publicOrigin: null,
+      createdAt: '',
+      ready: true,
+    };
+    const resolved = providersFor(tpl, project);
+    expect(resolved.filter((r) => r.source === '@acme/shop').map((r) => r.store)).toEqual(['private-code', 'public-code']);
+    expect(resolved.filter((r) => r.source === 'unscoped-pkg').map((r) => r.store)).toEqual(['private-code', 'public-code']);
+
+    const rules = platformOriginRulesOf('origin', JSON.stringify(tpl));
+    expect(rules).toHaveLength(3);
+    expect(rules?.map((r) => r.slot)).toEqual(['content', 'personal', 'platform']);
+    expect(rules?.find((r) => r.slot === 'platform')).toMatchObject({
+      slot: 'platform',
+      provider: '@mosetta/cabinet',
+      storePrefix: 'https://r2.test/code-private/palettes/@mosetta/cabinet/',
+    });
+  });
+
+  it('admits S3 percent-encoded ConnectorHandle sourceUrl values for scoped @mosetta/* modules in OriginSourcePolicies', async () => {
+    const f = await authorityFixture(10_000, false);
+    const integrity = 'sha256-' + btoa('c'.repeat(32));
+    const apiPrivate: IStoreConnector = {
+      name: 'api-private',
+      store: 'private-code',
+      intent: 'read',
+      connector: {
+        transport: 's3',
+        endpoint: 'https://r2.test/',
+        bucket: 'mosetta-stage-api',
+        prefix: 'private/',
+        credentials: { accessKeyId: 'ak', secretAccessKey: 'sk' },
+      },
+    };
+    const handle = new ConnectorHandle(apiPrivate);
+    const policies = new OriginSourcePolicies(() => f.sql, [
+      { slot: 'platform', storePrefix: handle.urlFor(''), modulePattern: /^@mosetta\/api@[^/]+\/code\/server$/ },
+    ]);
+    const path = '@mosetta/api@0.0.18/code/code.server.mjs';
+    const sourceUrl = handle.urlFor(path);
+    expect(sourceUrl).toContain('%40mosetta/api%400.0.18/code/code.server.mjs');
+    const bound = await policies.bind({
+      moduleId: '@mosetta/api@0.0.18/code/server',
+      source: { store: 'provider-private', path, integrity },
+      endpoint: null,
+      sourceUrl,
+    }, 'platform');
+    expect(bound?.slot).toBe('platform');
+    expect(bound?.admission.sourceUrl).toBe(sourceUrl);
+    await expect(policies.check(bound!)).resolves.toBeDefined();
   });
 });

@@ -15,7 +15,7 @@ import { useHostDescription } from '../workbench/projectInfo';
 import { useUpgrades } from './blockUpgrades';
 import { listComponentsToken } from './contentCommon';
 import { disconnectedOf, useDisconnection } from './disconnected';
-import { formRootOf } from './formRoot';
+import { editorFacetRef, formRootOf } from './formRoot';
 import { ensureMediaUpload } from './mediaUpload';
 import { hostedPage, hostFallbackOf } from './mountedTree';
 import { SelectedBlockSettings, SsrToggle } from './nodeSettingsHosted';
@@ -80,7 +80,7 @@ function useMountedFormSpec(options: {
       rootReference,
       tree: hostedPage(rootReference, [{
         id: `settings-form-${selectedNodeId}`,
-        reference: reference.replace('_t_component_', '_t_editor_'),
+        reference: editorFacetRef(reference),
         settings: { placement: 'settings' },
         children: [],
       }], hostFallbackOf(self)),

@@ -1,3 +1,4 @@
+import { formatTileId, parseBlueprintRef } from '@mosetta/core/naming';
 import { ContentBaseError } from './errors';
 import { ContentRepository } from './repository';
 import type { TContentKind, IContentMeta, IBlueprintNodeDoc, IPageDoc, IPrefabDoc, IModuleDescriptor } from './model';
@@ -48,7 +49,10 @@ export function referenceIssues(
   const holdsPrefabs = kind === 'pages' || name === 'pagePreset';
   return refs.flatMap((ref) => {
     if (unitOf(ref) !== null) return holdsPrefabs ? [] : [`a prefab cannot hold a prefab: ${ref}`];
-    return known.has(ref) ? [] : [`unknown tile reference: ${ref}`];
+    if (known.has(ref)) return [];
+    const parsed = parseBlueprintRef(ref);
+    if (parsed && known.has(formatTileId(parsed))) return [];
+    return [`unknown tile reference: ${ref}`];
   });
 }
 

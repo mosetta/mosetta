@@ -1,4 +1,4 @@
-// Shared types and parser for the `docs/tabs` command/code switcher tile.
+// Shared types and parser for the `@mosetta/docs/tabs` command/code switcher tile.
 import type { TStyles } from '@mosetta/core';
 import type { IStylerPart } from '@mosetta/ui';
 

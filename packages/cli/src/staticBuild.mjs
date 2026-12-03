@@ -21,7 +21,7 @@ import { frameworkResolutions } from './scanner.mjs';
 import { importServer, SERVER_RENDER_ENTRY } from './serverPackage.mjs';
 import { sectionLog, silentLog, renderBuildReport } from './log.mjs';
 import { evaluateModule } from './evaluate.mjs';
-import { tokenFor } from './login.mjs';
+import { parsePaletteTarget, publishTargetOf, tokenFor } from './login.mjs';
 import { originOf } from './oauthClient.mjs';
 import { normalizeTileHostBases, renderShowcaseHtml } from './showcaseHtml.mjs';
 import {
@@ -97,11 +97,25 @@ export function siblingCodeModulesUrl(cabinet, api) {
   return null;
 }
 
+function encodeApiPath(pathStr) {
+  return String(pathStr)
+    .split('/')
+    .map((seg) => encodeURIComponent(seg).replace(/%40/g, '@'))
+    .join('/');
+}
+
 /**
- * Automatically resolve released module IDs for palette builds from `mosetta.json`'s `publish.<target>`.
+ * Automatically resolve released module IDs for palette builds from `.mosetta/publish.json`,
+ * `MOSETTA_*` environment variables, or CLI overrides.
  * @param {string} root
  * @param {{
  *   target?: string,
+ *   cabinet?: string,
+ *   api?: string,
+ *   targetPath?: string,
+ *   project?: string,
+ *   paletteId?: string,
+ *   authOrigins?: string[],
  *   fetchImpl?: typeof fetch,
  *   env?: NodeJS.ProcessEnv,
  *   dir?: string,
@@ -110,22 +124,35 @@ export function siblingCodeModulesUrl(cabinet, api) {
  */
 export async function resolveAutoReleased(root, {
   target = 'default',
+  cabinet,
+  api,
+  targetPath,
+  project: projectOpt,
+  paletteId: paletteIdOpt,
+  authOrigins,
   fetchImpl = fetch,
   env = process.env,
   dir,
   log = silentLog,
 } = {}) {
-  let manifest;
+  let entry;
   try {
-    manifest = JSON.parse(fs.readFileSync(path.join(root, 'mosetta.json'), 'utf8'));
-  } catch {
-    return null;
+    entry = publishTargetOf(root, target, {
+      cabinet,
+      api,
+      targetPath,
+      project: projectOpt,
+      paletteId: paletteIdOpt,
+      authOrigins,
+      env,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.startsWith('no installation to sign in to:')) return null;
+    throw err;
   }
-  const entry = manifest?.publish?.[target];
-  if (!entry || typeof entry !== 'object') return null;
-  const paletteMatch = /^palettes\/([a-z0-9][a-z0-9-]*)$/.exec(entry.target ?? '');
-  if (!paletteMatch) return null;
-  const brand = paletteMatch[1];
+  const brand = parsePaletteTarget(entry?.target);
+  if (!brand) return null;
 
   let lastReason = null;
 
@@ -141,18 +168,20 @@ export async function resolveAutoReleased(root, {
   if (entry.cabinet && entry.api) {
     try {
       const apiOrigin = originOf(entry.api);
+      const cliAuthOrigins = Array.isArray(authOrigins) && authOrigins.length > 0 ? authOrigins : undefined;
       const held = await tokenFor(entry.cabinet, {
         env,
         ...(dir ? { dir } : {}),
+        ...(cliAuthOrigins ? { authOrigins: cliAuthOrigins } : {}),
         fetchImpl,
         destination: apiOrigin,
       });
       if (held?.token) {
-        const url = `${apiOrigin}/v1/palettes/${encodeURIComponent(brand)}/released`;
+        const url = `${apiOrigin}/v1/palettes/${encodeApiPath(brand)}/released`;
         const project = typeof (entry.project ?? entry.site) === 'string' && (entry.project ?? entry.site).trim()
           ? (entry.project ?? entry.site).trim()
           : null;
-        const paletteId = typeof manifest.id === 'string' && manifest.id.trim() ? manifest.id.trim() : null;
+        const paletteId = typeof entry.paletteId === 'string' && entry.paletteId.trim() ? entry.paletteId.trim() : null;
         const res = await fetchImpl(url, {
           headers: {
             authorization: `Bearer ${held.token}`,
@@ -280,11 +309,10 @@ export async function staticBuild(root, {
   // quiet (tests): summaries stay silent, build errors are still thrown as exceptions
   const out = quiet ? silentLog : log;
   const dist = outDir || path.join(root, 'dist');
-  const manifest = readOptionalJson(path.join(root, 'mosetta.json'));
   const pkg = readOptionalJson(path.join(root, 'package.json'));
   const projectConfig = readOptionalJson(path.join(root, 'config.json'));
   const languages = parseProjectLanguages(projectConfig);
-  const resolvedTileHosts = resolveTileHosts(manifest?.tileHosts, tileHosts);
+  const resolvedTileHosts = resolveTileHosts(null, tileHosts);
   const hasExternalHosts = Object.keys(resolvedTileHosts).length > 0;
 
   let effectiveReleased = released;
@@ -296,15 +324,22 @@ export async function staticBuild(root, {
     ]);
   }
 
-  const buildFs = withPackageVersionOverride(fileSystem, root, versionOverride);
-  const buildConfig = await loadBuildConfig(root);
+  const realRoot = (() => {
+    try {
+      return typeof fileSystem?.realPath === 'function' ? fileSystem.realPath(root) : fs.realpathSync(root);
+    } catch {
+      return path.resolve(root);
+    }
+  })();
+  const buildFs = withPackageVersionOverride(fileSystem, realRoot, versionOverride);
+  const buildConfig = await loadBuildConfig(realRoot);
   // the package catalog is fresh per build iteration; the prod closure sees dependencies only:
   // importing a devDep fails with a "move it to dependencies" explanation
   const resolver = new PackagesResolver({
     fileSystem: buildFs,
-    catalog: { ...scanCatalog({ fileSystem: buildFs, root, frameworkDir, includeDev: false }), framework: frameworkResolutions() },
+    catalog: { ...scanCatalog({ fileSystem: buildFs, root: realRoot, frameworkDir, includeDev: false }), framework: frameworkResolutions() },
   });
-  const state = await build(root, {
+  const state = await build(realRoot, {
     mode: 'production',
     log: out,
     fileSystem: buildFs,
@@ -352,7 +387,7 @@ export async function staticBuild(root, {
   }
 
   if (spa) {
-    const spaTitle = manifest?.title || manifest?.brand || pkg?.name || undefined;
+    const spaTitle = pkg?.mosetta?.title || pkg?.name || undefined;
     write('public/index.html', renderSpaShellHtml({
       title: spaTitle,
       tileHosts: resolvedTileHosts,
@@ -392,8 +427,8 @@ export async function staticBuild(root, {
       ...(releasedSource ? [releasedSource] : []),
     ]);
     write('public/index.html', renderShowcaseHtml({
-      title: manifest?.title || manifest?.brand || pkg?.name || 'Mosetta Palette',
-      brand: manifest?.brand || undefined,
+      title: pkg?.mosetta?.title || pkg?.name || 'Mosetta Palette',
+      brand: pkg?.name || undefined,
       tileHostBases: showcaseHostBases,
     }));
     showcaseEmitted = true;

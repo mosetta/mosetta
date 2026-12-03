@@ -25,14 +25,13 @@ pnpm create mosetta my-site
 ## Flags
 
 - `--template <starter|blank|blog>` — Choose a project template.
-- `--brand <name>` — Set the lower-kebab brand slug used for tile references.
 - `--yes`, `-y` — Skip interactive prompts and use defaults.
 - `--help`, `-h` — Show usage instructions.
 
 Example:
 
 ```bash
-npm create mosetta@latest my-blog -- --template blog --brand my-blog --yes
+npm create mosetta@latest my-blog -- --template blog --yes
 ```
 
 ## Next Steps

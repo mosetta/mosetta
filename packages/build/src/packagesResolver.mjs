@@ -95,6 +95,13 @@ export class PackagesResolver {
     return hit;
   }
 
+  /**
+   * Resolve the package root directory for `name` as seen from `fromDir`, without requiring `.` in `exports`.
+   */
+  packageDirFor(name, fromDir) {
+    return this.#packageDirFor(name, fromDir);
+  }
+
   // "name → package dir" edge: from the package owning fromDir up through its parents — the same
   // directionality as node's node_modules walk, only over recorded edges.
   #packageDirFor(name, fromDir) {

@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { hostedPage, hostFallbackOf, MountedTree } from '../tiles/content/mountedTree';
 
-const HOST_FALLBACK = hostFallbackOf({ namespace: 'mosetta-editor', version: '0_0_2' });
+const HOST_FALLBACK = hostFallbackOf({ namespace: '@mosetta/editor', version: '0.0.2' });
 import type { IMountSpec } from '../tiles/content/mountedTree';
 import type { ITilesHolder, IMountPreview } from '@mosetta/runtime/client';
 import type { IBlueprintNode } from '@mosetta/core';
@@ -98,7 +98,7 @@ describe('MountedTree', () => {
     const mounted = new MountedTree(holder);
     await mounted.show(spec('root', 'page'), element);
     expect(holder.asked).toContain(HOST_FALLBACK);
-    expect(HOST_FALLBACK, 'the editor\'s own fallback, at the editor\'s version').toBe('_ns_mosetta-editor_t_component_n_hostFallback_v_0_0_2');
+    expect(HOST_FALLBACK, 'the editor\'s own fallback, at the editor\'s version').toBe('@mosetta/editor@0.0.2/hostFallback');
   });
 
   it('a different root — a provider on another binding — starts a new application', async () => {

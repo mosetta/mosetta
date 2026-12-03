@@ -8,7 +8,7 @@ import { SqlResourceReadGuard } from '../../tenancy/src/resources/sqlReadGuard';
 import { ProjectCataloguePolicy } from '../../identity/src/identity';
 import type { IStoreConnector } from '../../stores/src/stores';
 
-const reference = '_ns_project_t_component_n_Page_v_1_0_0';
+const reference = 'project@1.0.0/Page';
 const pageDoc = (seq?: number) => ({ id: 'root', reference, pattern: '/article', children: [], ...(seq ? { seq } : {}) });
 
 function makeMemoryStore() {

@@ -18,7 +18,7 @@ import type { IStoreCapability, IStoreConnector, IListedObject, IPutMeta } from 
 import { HostContextCodec } from '../../server-action/src/core/core';
 import type { ICaller, ISiteOfCall } from '../../server-action/src/core/core';
 
-export const ROOT = '_ns_shop_t_component_n_page_v_1_0_0';
+export const ROOT = 'shop@1.0.0/page';
 
 class MemoryContentStore implements IStoreCapability {
   readonly data = new Map<string, { body: string; etag: string }>();

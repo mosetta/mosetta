@@ -13,6 +13,7 @@ import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
+import { artifactKeyOf } from '../../build/src/moduleName.mjs';
 import { createFileModuleLoader } from './harness/fileLoader.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
@@ -21,10 +22,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
 const require = createRequire(import.meta.url);
 
-const NS = 'renderfx';
-const APP = `_ns_${NS}_t_component_n_main_v_0_0_1`;
-const HELLO = `_ns_${NS}_t_component_n_hello_v_0_0_1`;
-const FALLBACK = `_ns_${NS}_t_component_n_fallback_v_0_0_1`;
+const PKG = '@fixture/renderapp';
+const APP = `${PKG}@0.0.1/main/component`;
+const HELLO = `${PKG}@0.0.1/hello/component`;
+const FALLBACK = `${PKG}@0.0.1/fallback/component`;
 
 const page = {
   id: 'home',
@@ -60,7 +61,7 @@ describe('lazy dynamic module loading', () => {
     const base = pathToFileURL(distro).href.replace(/\/?$/, '/');
     moduleLoader = createFileModuleLoader({ base, config: page.settings.versions });
 
-    const moduleUrl = (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href;
+    const moduleUrl = (ref) => pathToFileURL(path.join(distro, artifactKeyOf(ref))).href;
     loader = createTileLoader(moduleLoader, (ref) => moduleUrl(ref));
   }, COLD_BUILD_TIMEOUT);
 

@@ -11,7 +11,7 @@ export class FixedCredentialProjectAuthority {
 
   private readonly projectId: string;
 
-  private readonly permission: TProjectIoPermission;
+  private readonly permission: TProjectIoPermission | null;
 
   private readonly verifier: AccessPassVerifier;
 
@@ -25,7 +25,7 @@ export class FixedCredentialProjectAuthority {
     ...args: [
       token: string,
       projectId: string,
-      permission: TProjectIoPermission,
+      permission: TProjectIoPermission | null,
       verifier: AccessPassVerifier,
       current: CurrentProjectAccess,
       source?: () => Promise<NonNullable<IProjectIoCheck['sourcePolicy']>>,
@@ -51,8 +51,10 @@ export class FixedCredentialProjectAuthority {
     if (current.personId !== proof.personId || current.sessionId !== proof.sessionId || current.tokenId !== proof.tokenId
       || current.kind !== proof.kind || current.projectId !== this.projectId) return false;
     if (this.permission === 'services.defaults') return current.may.length > 0 && this.additional.length === 0;
+    const required = this.permission === null ? this.additional : [this.permission, ...this.additional];
+    if (required.length === 0) return false;
     const policy = new AccessPolicy(this.projectId, current.scopeIds);
-    return [this.permission, ...this.additional].every((permission) => policy.can(current, permission, '*'));
+    return required.every((permission) => policy.can(current, permission, '*'));
   }
 
   async resolve(expected?: Pick<IProjectIoTarget, 'projectId' | 'sourceKey' | 'sourceGeneration'>): Promise<{ check: IProjectIoCheck; current: ICurrentProjectAccess }> {

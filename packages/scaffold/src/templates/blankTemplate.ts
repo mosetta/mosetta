@@ -5,14 +5,14 @@ import type { IProjectTemplateContext } from './projectBaseTemplates';
 /** Populates the minimal `blank` project template (single welcome tile and home page). */
 export class BlankProjectTemplate {
   static populate(files: Map<string, string>, context: IProjectTemplateContext): void {
-    const { brand, version } = context;
-    files.set('tiles/welcome/welcome.component.tsx', BlankProjectTemplate.renderWelcomeComponent(brand));
+    const { packageName, version } = context;
+    files.set('tiles/welcome/welcome.component.tsx', BlankProjectTemplate.renderWelcomeComponent(packageName));
     files.set('tiles/welcome/welcome.styles.css', BlankProjectTemplate.renderWelcomeStyles());
     files.set('pages/home/page.json', ProjectBaseTemplates.pageMetaJson());
-    files.set('pages/home/versions/1.json', BlankProjectTemplate.renderHomePage(brand, version));
+    files.set('pages/home/versions/1.json', BlankProjectTemplate.renderHomePage(packageName, version));
   }
 
-  private static renderWelcomeComponent(brand: string): string {
+  private static renderWelcomeComponent(packageName: string): string {
     return [
       'import { defineComponentSide } from \'@mosetta/react\';',
       'import \'./welcome.styles.css\';',
@@ -21,7 +21,7 @@ export class BlankProjectTemplate {
       '  Component() {',
       '    return (',
       '      <main className="welcome">',
-      `        <h1 className="welcome__title">${brand}</h1>`,
+      `        <h1 className="welcome__title">${packageName}</h1>`,
       '        <p className="welcome__copy">',
       '          Open <a href="/workbench">/workbench</a> to compose pages or run{ }',
       '          <code>mosetta add tile myTile</code> to generate your first tile.',
@@ -63,16 +63,16 @@ export class BlankProjectTemplate {
     ].join('\n');
   }
 
-  private static renderHomePage(brand: string, version: string): string {
+  private static renderHomePage(packageName: string, version: string): string {
     return ProjectBaseTemplates.pageDocumentJson({
       id: 'home',
-      brand,
+      packageName,
       version,
       pattern: '/',
       children: [
         {
           id: 'welcome-1',
-          reference: ScaffoldNames.formatTileReference({ brand, type: 'component', name: 'welcome', version }),
+          reference: ScaffoldNames.formatTileReference({ pkg: packageName, type: 'component', name: 'welcome', version }),
           settings: {},
           children: [],
         },

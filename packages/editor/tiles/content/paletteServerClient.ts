@@ -138,8 +138,14 @@ export class PaletteServerModel {
     return `${n} ${n === 1 ? 'permission' : 'permissions'}`;
   }
 
+  static parseGrantWord(word: string): { readonly brand: string; readonly tile?: string } {
+    let slash = word.indexOf('/');
+    if (word.startsWith('@') && slash > 0) slash = word.indexOf('/', slash + 1);
+    return slash > 0 ? { brand: word.slice(0, slash), tile: word.slice(slash + 1) } : { brand: word };
+  }
+
   static toolsOf(word: string, modules: readonly IListedModule[]): { name: string; changes: boolean }[] {
-    const [brand, tile] = word.split('/');
+    const { brand, tile } = PaletteServerModel.parseGrantWord(word);
     return modules
       .filter((m) => {
         const parts = ApiOffersModel.moduleParts(m.module);

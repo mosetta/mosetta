@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createStaticProviderHandler } from './harness/staticProvider.mjs';
 import { FactoryGate } from '../../server/src/FactoryGate.ts';
+import { artifactKeyOf, entityDirOf } from '../../build/src/moduleName.mjs';
 import { fakeWorkerLoader } from './fakeWorkerLoader.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
@@ -38,25 +39,25 @@ describe('render worker (node execution of the Workers handler)', () => {
     // The root's script facet drives the boot — the loader from the facet's OWN folder
     // (content-addressed: `?v=<hash>`), entries as systemjs-module tags, #pageContent
     // BEFORE the loader (the resolver prolog reads it synchronously), no bootstrap.js
-    const SCRIPT_MAIN = '_ns_renderfx_t_script_n_main_v_0_0_1';
-    expect(html.includes(`${provider.origin}/modules/${SCRIPT_MAIN}/loader.js`), 'loader from the root script facet folder').toBe(true);
+    const SCRIPT_MAIN = '@fixture/renderapp@0.0.1/main/script';
+    expect(html.includes(`${provider.origin}/${entityDirOf(SCRIPT_MAIN)}/loader.js`), 'loader from the root script facet folder').toBe(true);
     expect(
-      html.includes(`type="mosetta-module" src="${provider.origin}/modules/${SCRIPT_MAIN}/${SCRIPT_MAIN}.js?v=`),
+      html.includes(`type="mosetta-module" src="${provider.origin}/${artifactKeyOf(SCRIPT_MAIN, 'js')}?v=`),
       'root script facet emitted as a mosetta-module entry',
     ).toBe(true);
     expect(
-      html.indexOf('id="pageContent"') < html.indexOf(`modules/${SCRIPT_MAIN}/loader.js`),
+      html.indexOf('id="pageContent"') < html.indexOf(`${entityDirOf(SCRIPT_MAIN)}/loader.js`),
       '#pageContent precedes the loader',
     ).toBe(true);
-    expect(html.includes('bootstrap.js'), 'no legacy bootstrap on a new-style page').toBe(false);
+    expect(/src="(?:https?:\/\/[^"]+\/)?bootstrap\.js/.test(html), 'no legacy bootstrap on a new-style page').toBe(false);
     expect(
       html.includes(`"hostBase":"${provider.origin}/"`) || html.includes(`hostBase&quot;:&quot;${provider.origin}/`),
       'shell stamps the host distributive root into the page envelope',
     ).toBe(true);
     expect(html.includes('id="pageContent"'), 'page content script present').toBe(true);
-    expect(html.includes('_ns_renderfx_t_component_n_main_v_0_0_1'), 'page tree (app ref) embedded').toBe(true);
+    expect(html.includes('@fixture/renderapp@0.0.1/main'), 'page tree (app ref) embedded').toBe(true);
     expect(html.includes('__mosetta__/reload'), 'shell carries NO livereload (the dev prolog listens to SSE itself)').toBe(false);
-    const loaderJs = await (await provider.fetch(`${provider.origin}/modules/${SCRIPT_MAIN}/loader.js`)).text();
+    const loaderJs = await (await provider.fetch(`${provider.origin}/${entityDirOf(SCRIPT_MAIN)}/loader.js`)).text();
     expect(loaderJs.includes('__mosetta__/reload'), 'dev loader prolog carries the SSE listener').toBe(true);
   });
 

@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDevBuilder } from '../../../cli/src/devBuilder.mjs';
+import { artifactKeyOf } from '../../../build/src/moduleName.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -16,11 +17,11 @@ const root = path.join(here, '..', 'fixtures', 'renderapp');
 
 const pageFile = path.join(root, 'pages', 'home', 'versions', '1.json');
 const cssFile = path.join(root, 'tiles', 'hello', 'hello.styles.css');
-const distroFile = path.join(root, 'mosetta.json');
+const distroFile = path.join(root, 'package.json');
 const newModDir = path.join(root, 'tiles', 'tempnew');
 const locallibDir = path.join(root, 'locallib');
 const fixtureLock = path.join(root, 'pnpm-lock.yaml');
-const NEW_FULL = '_ns_renderfx_t_component_n_tempnew_v_0_0_1';
+const NEW_FULL = '@fixture/renderapp@0.0.1/tempnew/component';
 
 async function waitFor(what, cond, timeoutMs = 8000) {
   const startedAt = Date.now();
@@ -121,15 +122,15 @@ describe('dev reload policy', () => {
       'import { defineComponentSide } from \'@mosetta/react\';\n'
       + 'export default defineComponentSide({ Component: () => <b>tempnew</b> });\n');
     await waitFor('new module artifact appeared in the build',
-      () => builder.getState().fs.get(`public/modules/${NEW_FULL}/${NEW_FULL}.js`) !== undefined);
+      () => builder.getState().fs.get(`public/${artifactKeyOf(NEW_FULL)}`) !== undefined);
   });
 
-  it('mosetta.json change → rebuild (composition inputs are watched)', async () => {
+  it('package.json change → rebuild (composition inputs are watched)', async () => {
     const r2 = rebuilds;
     fs.writeFileSync(distroFile, distroOriginal.trimEnd() + '\n');
     // Composition changes invalidate the entire artifact cache. Unlike a one-file edit, this
     // repeats the cold build from beforeAll and needs its build-sized deadline on cloud CPUs.
-    await waitFor('rebuild after mosetta.json touch', () => rebuilds > r2, 60_000);
+    await waitFor('rebuild after package.json touch', () => rebuilds > r2, 60_000);
   }, 90_000);
 
   // resolution freshness: a module imports a subpath of an "installed" (= lock-recorded)
@@ -142,13 +143,13 @@ describe('dev reload policy', () => {
       'import { defineComponentSide } from \'@mosetta/react\';\n'
       + 'import { A } from \'locallib/a\';\n'
       + 'export default defineComponentSide({ Component: () => <b>{A}</b> });\n');
-    await waitFor('locallib/a dependency artifact', () => depKeys().some((k) => k.includes('locallib_a')), 60_000);
+    await waitFor('locallib/a dependency artifact', () => depKeys().some((k) => k === 'deps/locallib@1.0.0/a'), 60_000);
     fs.writeFileSync(path.join(locallibDir, 'package.json'),
       JSON.stringify({ name: 'locallib', version: '1.0.0', type: 'module', exports: { './a': './a.js', './b': './b.js' } }));
     fs.writeFileSync(path.join(newModDir, 'tempnew.component.tsx'),
       'import { defineComponentSide } from \'@mosetta/react\';\n'
       + 'import { B } from \'locallib/b\';\n'
       + 'export default defineComponentSide({ Component: () => <b>{B}</b> });\n');
-    await waitFor('locallib/b resolved after mid-session exports-map edit', () => depKeys().some((k) => k.includes('locallib_b')), 60_000);
+    await waitFor('locallib/b resolved after mid-session exports-map edit', () => depKeys().some((k) => k === 'deps/locallib@1.0.0/b'), 60_000);
   }, 150_000);
 });

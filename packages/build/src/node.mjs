@@ -91,15 +91,22 @@ export function frameworkDirOf(fileSystem = new NodeFileSystem()) {
  */
 export async function buildDirectory(root, { mode = 'production', engine, log = () => {}, evaluate = null, released = null, buildConfig = null } = {}) {
   const fileSystem = new NodeFileSystem();
-  if (!buildConfig && fileSystem.exists(path.join(root, BUILD_CONFIG_FILE))) {
+  const realRoot = (() => {
+    try {
+      return fileSystem.realPath(root);
+    } catch {
+      return root;
+    }
+  })();
+  if (!buildConfig && fileSystem.exists(path.join(realRoot, BUILD_CONFIG_FILE))) {
     throw new Error(`the tile palette uses ${BUILD_CONFIG_FILE} (build hooks), but no executable hooks were passed`);
   }
   const frameworkDir = frameworkDirOf(fileSystem);
   const resolver = new PackagesResolver({
     fileSystem,
-    catalog: { ...scanCatalog({ fileSystem, root, frameworkDir, includeDev: mode !== 'production', log }), framework: frameworkResolutions() },
+    catalog: { ...scanCatalog({ fileSystem, root: realRoot, frameworkDir, includeDev: mode !== 'production', log }), framework: frameworkResolutions() },
   });
-  return build(root, {
+  return build(realRoot, {
     mode,
     log,
     fileSystem,

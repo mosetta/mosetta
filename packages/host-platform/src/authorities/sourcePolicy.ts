@@ -1,4 +1,6 @@
+import { parseTileId, tileArtifactPath } from '@mosetta/core/naming';
 import { IdentityError } from '@mosetta/identity';
+import { encodeKey } from '@mosetta/stores';
 import { SqlRootSourcePolicies, rootSourcePinId } from '@mosetta/tenancy';
 import type { IRootSourcePin, ISqlDatabase, TRootSourceSlot } from '@mosetta/tenancy';
 import type { IExecutionTarget } from '@mosetta/server/factoryGate';
@@ -23,7 +25,7 @@ export interface IOriginSourceRule {
   readonly storePrefix: string;
   /** Expected `target.source.provider` (`undefined` for the primary operator store, or a brand name such as `'cabinet'`). */
   readonly provider?: string;
-  /** Allowed server module ID pattern (e.g. `/^_ns_mosetta-editor_t_server_n_content_v_[0-9_]+$/`). */
+  /** Allowed server module ID pattern (e.g. `/^@mosetta\/editor@[^/]+\/content\/server$/`). */
   readonly modulePattern: RegExp;
 }
 
@@ -34,6 +36,21 @@ function versionedSourceUrl(base: string, integrity: string): string {
   return base + (base.includes('?') ? '&' : '?') + 'v=' + token;
 }
 
+function matchedPinUrl(input: {
+  readonly prefix: string;
+  readonly expectedPath: string;
+  readonly integrity: string;
+  readonly resolvedSourceUrl: string;
+}): string | null {
+  const encodedPath = encodeKey(input.expectedPath);
+  const candidates = encodedPath === input.expectedPath ? [input.expectedPath] : [encodedPath, input.expectedPath];
+  for (const path of candidates) {
+    const baseUrl = `${input.prefix}${path}`;
+    if (input.resolvedSourceUrl === baseUrl || input.resolvedSourceUrl === versionedSourceUrl(baseUrl, input.integrity)) return baseUrl;
+  }
+  return null;
+}
+
 /**
  * Trust-by-origin source policy: admits any version of an allowed operator server module loaded from
  * its operator-owned private-code store without per-release SHA-256 Worker env pins.
@@ -41,27 +58,31 @@ function versionedSourceUrl(base: string, integrity: string): string {
 export class OriginSourcePolicies implements IRootSourcePolicyPort {
   constructor(private readonly db: () => ISqlDatabase, private readonly rules: readonly IOriginSourceRule[]) {}
 
-  private matchPin(target: IExecutionTarget, resolvedSourceUrl: string, slot: TRootSourceSlot): IPersonalMemoryReleasePin | null {
+  private expectedPinPath(target: IExecutionTarget): string | null {
     if (target.endpoint !== null || target.source.store !== 'provider-private') return null;
+    if (typeof target.source.integrity !== 'string' || !SRI_RE.test(target.source.integrity)) return null;
+    const parsed = parseTileId(target.moduleId);
+    if (!parsed) return null;
+    const expectedPath = tileArtifactPath(parsed);
+    return expectedPath && target.source.path === expectedPath ? expectedPath : null;
+  }
+
+  private matchPin(target: IExecutionTarget, resolvedSourceUrl: string, slot: TRootSourceSlot): IPersonalMemoryReleasePin | null {
+    const expectedPath = this.expectedPinPath(target);
     const integrity = target.source.integrity;
-    if (typeof integrity !== 'string' || !SRI_RE.test(integrity)) return null;
-    const expectedPath = `modules/${target.moduleId}/${target.moduleId}.js`;
-    if (target.source.path !== expectedPath) return null;
+    if (!expectedPath || !integrity) return null;
     for (const rule of this.rules) {
-      if (rule.slot !== slot) continue;
-      if (rule.provider !== target.source.provider) continue;
-      if (!rule.modulePattern.test(target.moduleId)) continue;
+      if (rule.slot !== slot || rule.provider !== target.source.provider || !rule.modulePattern.test(target.moduleId)) continue;
       const prefix = rule.storePrefix.endsWith('/') ? rule.storePrefix : `${rule.storePrefix}/`;
-      const baseUrl = `${prefix}${expectedPath}`;
-      if (resolvedSourceUrl === baseUrl || resolvedSourceUrl === versionedSourceUrl(baseUrl, integrity)) {
-        return {
-          moduleId: target.moduleId,
-          path: expectedPath,
-          ...(rule.provider === undefined ? {} : { provider: rule.provider }),
-          integrity,
-          sourceUrl: baseUrl,
-        };
-      }
+      const baseUrl = matchedPinUrl({ prefix, expectedPath, integrity, resolvedSourceUrl });
+      if (!baseUrl) continue;
+      return {
+        moduleId: target.moduleId,
+        path: expectedPath,
+        ...(rule.provider === undefined ? {} : { provider: rule.provider }),
+        integrity,
+        sourceUrl: baseUrl,
+      };
     }
     return null;
   }

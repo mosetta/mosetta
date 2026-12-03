@@ -1,8 +1,8 @@
 {
   "id": "draft",
-  "reference": "_ns_editorapp_t_component_n_main_v_0_0_1",
+  "reference": "@fixture/editorapp@0.0.1/main",
   "pattern": "/draft/{...rest}",
-  "fallback": "_ns_editorapp_t_component_n_fallback_v_0_0_1",
+  "fallback": "@fixture/editorapp@0.0.1/fallback",
   "devOnly": true,
   "settings": {
     "versions": {
@@ -28,11 +28,11 @@
   "children": [
     {
       "id": "workbench-shell",
-      "reference": "_ns_mosetta-editor_t_component_n_workbench_v_0_0_1",
+      "reference": "@mosetta/editor@0.0.96/workbench",
       "children": [
         {
           "id": "workbench-home",
-          "reference": "_ns_mosetta-editor_t_component_n_workbenchHome_v_0_0_1",
+          "reference": "@mosetta/editor@0.0.96/workbenchHome",
           "children": []
         }
       ]

@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { tileArtifactPath } from '@mosetta/core/naming';
 import { fakeWorkerLoader as fakeLoader } from './fakeWorkerLoader.mjs';
 import { factoryPreviewGrant, factoryStoreGrant } from './harness/factoryPreview.mjs';
 
@@ -17,13 +18,13 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const importCode = (code) =>
   import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 
-const MAIN = '_ns_x_t_component_n_main_v_1';
-const OTHER = '_ns_x_t_component_n_other_v_1';
-const HELLO = '_ns_x_t_component_n_hello_v_1';
-const EXTRA = '_ns_x_t_component_n_extra_v_1';
-const ACTION = '_ns_x_t_server_n_probe_v_1';
-const MAIN_ENGINE = '_ns_x_t_ssr_n_main_v_1';
-const OTHER_ENGINE = '_ns_x_t_ssr_n_other_v_1';
+const MAIN = 'x@1.0.0/main/component';
+const OTHER = 'x@1.0.0/other/component';
+const HELLO = 'x@1.0.0/hello/component';
+const EXTRA = 'x@1.0.0/extra/component';
+const ACTION = 'x@1.0.0/probe/server';
+const MAIN_ENGINE = 'x@1.0.0/main/ssr';
+const OTHER_ENGINE = 'x@1.0.0/other/ssr';
 // two pages on the main root, one on the other: the main root's facet is the site's engine
 const ROOTS = { v: 1, pages: { home: { root: MAIN, refs: [HELLO, MAIN] }, about: { root: MAIN, refs: [MAIN] }, side: { root: OTHER, refs: [OTHER] } }, prefabs: {} };
 
@@ -243,15 +244,16 @@ describe('the factory gate', () => {
         const hello = { id: HELLO, dependencies: [], ...(state.helloIntegrity ? { integrity: state.helloIntegrity } : {}) };
         return res.writeHead(200, { ETag: etag }).end(JSON.stringify([hello, { id: EXTRA, dependencies: [] }]));
       }
-      const entity = (id) => `/private/modules/${id}/${id}.js`;
-      if (p === entity(MAIN_ENGINE)) return res.writeHead(200).end(state.engine);
-      if (p === entity(OTHER_ENGINE)) return res.writeHead(200).end(state.other);
-      if (p === entity(ACTION)) return res.writeHead(200).end(state.probe);
-      if (p === `/modules/${HELLO}/${HELLO}.js`) {
+      const privatePath = (id) => `/private/${tileArtifactPath(id)}`;
+      const publicPath = (id) => `/${tileArtifactPath(id)}`;
+      if (p === privatePath(MAIN_ENGINE)) return res.writeHead(200).end(state.engine);
+      if (p === privatePath(OTHER_ENGINE)) return res.writeHead(200).end(state.other);
+      if (p === privatePath(ACTION)) return res.writeHead(200).end(state.probe);
+      if (p === publicPath(HELLO)) {
         state.hits[`${p}${url.search}`] = (state.hits[`${p}${url.search}`] ?? 0) + 1;
         return res.writeHead(200).end(state.helloCode);
       }
-      if (p === `/modules/${EXTRA}/${EXTRA}.js`) return res.writeHead(200).end("export default 'extra-code';");
+      if (p === publicPath(EXTRA)) return res.writeHead(200).end("export default 'extra-code';");
       res.writeHead(404).end('nope');
     });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -538,7 +540,7 @@ describe('the factory gate', () => {
   });
 
   it('answers 404 ARTIFACT_NOT_FOUND when the engine\'s artifact is missing', async () => {
-    state.roots = { v: 1, pages: { gone: { root: '_ns_x_t_component_n_gone_v_1', refs: [] } }, prefabs: {} };
+    state.roots = { v: 1, pages: { gone: { root: 'x@1.0.0/gone/component', refs: [] } }, prefabs: {} };
     const res = await call('/');
     expect(res.status).toBe(404);
     expect((await res.json()).error.code).toBe('ARTIFACT_NOT_FOUND');
@@ -566,7 +568,7 @@ describe('the factory gate', () => {
     expect(await (await hit('/page')).text(), 'first request renders').toBe(`echo:${MAIN_ENGINE}:live:"g-a":hello:/page:`);
     await settle();
     const key = [...store.keys()].find((k) => k.includes('__mosetta_rev='));
-    expect(key, 'the key carries the site and the content generation').toMatch(/__mosetta_rev=site%3A_ns_x_t_ssr_n_main_v_1%3A[a-z0-9]+%40.+%40%22g-a%22/);
+    expect(key, 'the key carries the site and the content generation').toMatch(/__mosetta_rev=site%3Ax%401\.0\.0%2Fmain%2Fssr%3A[a-z0-9]+%40.+%40%22g-a%22/);
     expect(store.get(key).headers.get('cache-control')).toContain('max-age=600');
     state.engine = state.engine.replace("const TAG = 'echo'", "const TAG = 'fresh'");
     const served = await hit('/page');
@@ -752,7 +754,7 @@ describe('the factory gate', () => {
 
   it('concurrent cold requests share ONE composition', async () => {
     const fresh = new FactoryGate(fakeLoader(), origin);
-    const engine = `/private/modules/${MAIN_ENGINE}/${MAIN_ENGINE}.js`;
+    const engine = '/private/x@1.0.0/main/main.ssr.mjs';
     const before = state.hits[engine] ?? 0;
     const answers = await Promise.all(Array.from({ length: 6 }, (_, i) => fresh.fetch(new Request(`http://render:3000/same${i}`))));
     expect(answers.every((r) => r.status === 200)).toBe(true);
@@ -792,7 +794,7 @@ describe('the factory gate', () => {
     await new Promise((r) => setTimeout(r, 5));
     const w = new FactoryGate(fakeLoader(), origin);
     expect(await (await w.fetch(new Request('http://render:3000/sri1'))).text(), 'the right bytes: in the set').toMatch(/:hello:\/sri1:$/);
-    expect(Object.keys(state.hits).some((k) => k.includes(`${HELLO}.js?v=`)), 'read at the browser\'s address (?v=)').toBe(true);
+    expect(Object.keys(state.hits).some((k) => k.includes('x@1.0.0/hello/hello.component.js?v=')), 'read at the browser\'s address (?v=)').toBe(true);
     // the store serves other bytes than the catalog names: the block leaves the set, the site stands
     state.helloCode = "export default 'tampered';";
     state.catalog = `${state.catalog}j`;

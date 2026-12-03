@@ -18,7 +18,7 @@ import type { ICallerOutboundProps } from '../../host-platform/src/host';
 
 const SITE = 'https://shop.test';
 const API = 'https://api.test';
-const MODULE = '_ns_mosetta-editor_t_server_n_content_v_0_0_84';
+const MODULE = '@mosetta/editor@0.0.84/content/server';
 const READ = '/api/server-action/' + MODULE + '/readPage';
 const TARGET: IExecutionTarget = { moduleId: MODULE, source: { store: 'provider-private', path: 'content.server.js' }, endpoint: null };
 const policy = new AccessPassPolicy({ issuer: 'https://root.test', audience: 'mosetta:host-execution', ttlSeconds: 60 });

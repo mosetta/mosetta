@@ -6,12 +6,12 @@
 import { describe, expect, it } from 'vitest';
 import { EMPTY_ROOTS, parseRoots, referencesOfRoots, rootsEntryOf, withRootsEntry } from '../src/roots';
 
-const ROOT = '_ns_app_t_component_n_main_v_1';
-const HEADING = '_ns_ui_t_component_n_heading_v_1';
-const TEXT = '_ns_ui_t_component_n_text_v_1';
-const VIDEO = '_ns_ui_t_component_n_video_v_1';
-const FALLBACK = '_ns_app_t_component_n_fallback_v_1';
-const FRAME = '_ns_app_t_prefab_n_frame_v_live';
+const ROOT = 'app@1.0.0/main/component';
+const HEADING = '@acme/ui@1.0.0/heading/component';
+const TEXT = '@acme/ui@1.0.0/text/component';
+const VIDEO = '@acme/ui@1.0.0/media/video/component';
+const FALLBACK = 'app@1.0.0/fallback/component';
+const FRAME = 'app@live/frame/prefab';
 
 describe('roots of a published document', () => {
   it('a server-rendered page names its root and the modules of its tree — not the browser\'s branches, not prefabs', () => {
@@ -23,7 +23,7 @@ describe('roots of a published document', () => {
         { id: 'a', reference: HEADING, children: [] },
         { id: 'frame', reference: FRAME, children: [{ id: 'b', reference: TEXT, children: [] }] },
         { id: 'c', reference: VIDEO, ssr: false, children: [{ id: 'd', reference: TEXT, children: [] }] },
-        { id: 'e', reference: '_ns_ui_t_component_n_lazy_v_1', lazy: true, children: [] },
+        { id: 'e', reference: '@acme/ui@1.0.0/lazy/component', lazy: true, children: [] },
       ],
     });
     expect(entry).toEqual({ root: ROOT, refs: [FALLBACK, HEADING, ROOT, TEXT].sort() });
@@ -35,8 +35,8 @@ describe('roots of a published document', () => {
   });
 
   it('a prefab names the modules of its blocks, whatever page it lands in decides the rest', () => {
-    expect(rootsEntryOf('prefabs', { root: { id: 'frame', reference: ROOT, children: [{ id: 'h', reference: HEADING, children: [] }, { id: 'o', reference: '_ns_ui_t_component_n_outlet_v_1', children: [] }] } }))
-      .toEqual({ refs: [HEADING, '_ns_ui_t_component_n_outlet_v_1'].sort() });
+    expect(rootsEntryOf('prefabs', { root: { id: 'frame', reference: ROOT, children: [{ id: 'h', reference: HEADING, children: [] }, { id: 'o', reference: '@acme/ui@1.0.0/outlet/component', children: [] }] } }))
+      .toEqual({ refs: [HEADING, '@acme/ui@1.0.0/outlet/component'].sort() });
   });
 });
 

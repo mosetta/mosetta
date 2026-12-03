@@ -1,5 +1,12 @@
 {
   "name": "@fixture/serverbuild",
   "version": "0.0.1",
-  "private": true
+  "private": true,
+  "description": "Integration fixture for standalone server monolith build output.",
+  "exports": {
+    "./greet": {
+      "mosetta:server": "./tiles/greet/greet.server.ts"
+    }
+  },
+  "mosetta": {}
 }

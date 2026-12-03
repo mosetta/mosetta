@@ -1,3 +1,4 @@
+import { parseTileId } from '@mosetta/core/naming';
 import type { IHostPreview } from '../bridges/hostPreview';
 import { hostStoreReadsThrough } from '../bridges/hostResourceStore';
 import type { IResourceReadAuthorityBinding, IStoreReadIdentity } from '../bridges/hostResourceStore';
@@ -44,7 +45,7 @@ export function hostCallbackDestinations(origin: string, code?: ISiteCode | null
   return destinations;
 }
 
-const EDITOR_CONTENT_MODULE_RE = /^_ns_mosetta-editor_t_server_n_content_v_[0-9_]+$/;
+const ACTION_NAME_RE = /^[A-Za-z0-9_.-]+$/;
 const CATALOG_ONLY_CONTENT_ACTIONS = new Set(['listComponents', 'paletteRoles', 'paletteDrafts']);
 const MUTATION_ONLY_CONTENT_ACTIONS = new Set([
   'createPage', 'savePageDraft', 'publishPage', 'discardPageDraft',
@@ -63,8 +64,17 @@ interface IHostExecutionConfig {
 }
 
 function editorContentActionOf(pathname: string): string | null {
-  const actionMatch = /^\/api\/server-action\/([^/]+)\/([^/]+)$/.exec(pathname);
-  return actionMatch && EDITOR_CONTENT_MODULE_RE.test(actionMatch[1]) ? actionMatch[2] : null;
+  if (!pathname.startsWith('/api/server-action/')) return null;
+  const rest = pathname.slice('/api/server-action/'.length);
+  const slash = rest.lastIndexOf('/');
+  if (slash <= 0) return null;
+  const fullId = rest.slice(0, slash);
+  const action = rest.slice(slash + 1);
+  if (!ACTION_NAME_RE.test(action) || action === '.' || action === '..') return null;
+  const parsed = parseTileId(fullId);
+  return parsed && parsed.pkg === '@mosetta/editor' && parsed.tile === 'content' && parsed.facet === 'server' && parsed.version !== 'live'
+    ? action
+    : null;
 }
 
 async function resolveStoreReadGrant(

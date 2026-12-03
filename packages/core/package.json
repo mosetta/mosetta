@@ -16,6 +16,7 @@
   ],
   "exports": {
     ".": "./src/core.ts",
+    "./naming": "./src/naming.mjs",
     "./tsconfig.base.json": "./tsconfig.base.json"
   },
   "scripts": {

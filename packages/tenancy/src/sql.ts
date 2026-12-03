@@ -184,8 +184,10 @@ export class SqlRegistry implements IProjectRegistry {
     return this.paletteStore.paletteById(id);
   }
 
-  ensurePalette(projectId: string, brand: string, paletteId?: string): Promise<TEnsurePaletteResult> {
-    return this.paletteStore.ensurePalette(projectId, brand, paletteId);
+  ensurePalette(
+    ...args: [projectId: string, brand: string, paletteId?: string, options?: { readonly allowPlatformReserved?: boolean }]
+  ): Promise<TEnsurePaletteResult> {
+    return this.paletteStore.ensurePalette(...args);
   }
 
   ensureOwnPalette(projectId: string): Promise<IPaletteRecord | null> {

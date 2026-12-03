@@ -24,8 +24,8 @@ import { ServerActionStreamReader } from '../../server-action/src/core/core.ts';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.join(here, 'fixtures', 'servicesites');
 const cli = path.resolve(here, '..', '..', 'cli', 'bin', 'mosetta.mjs');
-const WORK = '_ns_helper_t_server_n_helper_v_0_0_1';
-const ORDERS = '_ns_shop_t_server_n_orders_v_0_0_1';
+const WORK = '@fixture/svchelper@0.0.1/helper/server';
+const ORDERS = '@fixture/svcshop@0.0.1/orders/server';
 // the CLI runs beside this process's own S3 store: never block the event loop on it
 const run = promisify(execFile);
 
@@ -52,7 +52,7 @@ describe('a palette taken as a service: two sites on pure Node.js', () => {
     const releaseRoot = path.join(tmp, name);
     await run(process.execPath, [cli, 'build', '--root', root, '--out', path.join(releaseRoot, 'dist'), '--no-typecheck']);
     await run(process.execPath, [cli, 'deploy', '--root', releaseRoot, '--registry', registryFile]);
-    return { name, owner, projectId: 'site-' + name,
+    return { name, namespace: `@fixture/svc${name}`, owner, projectId: 'site-' + name,
       text: { PROVIDERS: JSON.stringify(registry), SESSION_SECRET: crypto.randomBytes(32).toString('base64'), SECRETS_KEY: crypto.randomBytes(32).toString('base64') } };
 
   }
@@ -77,7 +77,7 @@ describe('a palette taken as a service: two sites on pure Node.js', () => {
   const connect = async (login) => sites.shop.ask('/__mosetta__/services', {
     method: 'POST',
     cookie: await sites.shop.cookieOf(login),
-    body: { publisher: sites.helper.origin, brand: 'helper', version: '0.0.1', grant: ['shop/orders'] },
+    body: { publisher: sites.helper.origin, brand: '@fixture/svchelper', version: '0.0.1', grant: ['@fixture/svcshop/orders'] },
   });
   const callAtShop = async (action, input, login = 'ann') => sites.shop.ask(`/api/server-action/${WORK}/${action}`, { method: 'POST', cookie: await sites.shop.cookieOf(login), body: input });
 
@@ -87,7 +87,7 @@ describe('a palette taken as a service: two sites on pure Node.js', () => {
 
   it('the helper says what it offers as a service; the shop\'s editors ask it so', async () => {
     const listed = await (await sites.helper.ask('/api/server-action/')).json();
-    expect(listed.services).toEqual([{ brand: 'helper', version: '0.0.1', title: 'Helper', description: 'Works on the shop\'s orders for the person who asks', grant: ['shop/orders'] }]);
+    expect(listed.services).toEqual([{ brand: '@fixture/svchelper', version: '0.0.1', title: 'Helper', description: 'Works on the shop\'s orders for the person who asks', grant: ['@fixture/svcshop/orders'] }]);
     const asked = await sites.shop.ask(`/__mosetta__/services?publisher=${encodeURIComponent(sites.helper.origin)}`, { cookie: await sites.shop.cookieOf('ann') });
     expect(await asked.json()).toEqual({ publisher: sites.helper.origin, offered: listed.services });
     // the shop offers nothing: it publishes no service
@@ -99,12 +99,12 @@ describe('a palette taken as a service: two sites on pure Node.js', () => {
     const res = await connect('ann');
     const said = await res.json();
     expect(res.status, JSON.stringify(said)).toBe(200);
-    expect(said.service).toMatchObject({ brand: 'helper', publisher: sites.helper.origin, version: '0.0.1', grant: ['shop/orders'], by: 'ann' });
+    expect(said.service).toMatchObject({ brand: '@fixture/svchelper', publisher: sites.helper.origin, version: '0.0.1', grant: ['@fixture/svcshop/orders'], by: 'ann' });
     expect(said.service).not.toHaveProperty('key');
     expect(said.composed, 'Root attaches the registered publisher palette in primary').toBe(true);
     expect(JSON.stringify(said)).not.toContain('msi_');
     const listed = await (await sites.shop.ask('/__mosetta__/services', { cookie: await sites.shop.cookieOf('ann') })).json();
-    expect(listed.services.map((s) => s.brand)).toEqual(['helper']);
+    expect(listed.services.map((s) => s.brand)).toEqual(['@fixture/svchelper']);
     // Host-only technical connections are sealed in primary SQL, never in project content.
     expect(s3.keys('shop-site', 'secrets/')).toEqual([]);
   });
@@ -140,7 +140,7 @@ describe('a palette taken as a service: two sites on pure Node.js', () => {
   });
 
   it('ends at the shop\'s owner\'s word: its calls go nowhere any more', async () => {
-    const ended = await sites.shop.ask('/__mosetta__/services?brand=helper', { method: 'DELETE', cookie: await sites.shop.cookieOf('ann') });
+    const ended = await sites.shop.ask(`/__mosetta__/services?brand=${encodeURIComponent('@fixture/svchelper')}`, { method: 'DELETE', cookie: await sites.shop.cookieOf('ann') });
     expect(ended.status).toBe(200);
     expect((await callAtShop('work', {})).status, 'no longer a service: the shop has no such code').not.toBe(200);
     const listed = await (await sites.shop.ask('/__mosetta__/services', { cookie: await sites.shop.cookieOf('ann') })).json();

@@ -11,9 +11,9 @@ import {
 } from '../src/client/refs';
 import type { IRefProviderDeclaration, IRefTreeNode } from '../src/client/refs';
 
-const I18N = '_ns_i18n_t_component_n_i18n_v_1';
-const TEXT = '_ns_kit_t_component_n_text_v_1';
-const BOX = '_ns_kit_t_component_n_box_v_1';
+const I18N = '@mosetta/i18n@1.0.0/i18n/component';
+const TEXT = 'kit@1.0.0/text/component';
+const BOX = 'kit@1.0.0/box/component';
 
 const store: IRefProviderDeclaration<{ values: Record<string, string> }> = {
   name: 'i18n',
@@ -74,7 +74,7 @@ describe('RefTreeResolver.find', () => {
 
 describe('RefTreeResolver.reachable', () => {
   it('lists every reachable provider once per name, nearest first', () => {
-    const OTHER = '_ns_x_t_component_n_other_v_1';
+    const OTHER = 'x@1.0.0/other/component';
     const other: IRefProviderDeclaration = { name: 'other', refs: store.refs };
     const decl = (reference: string) => (reference === OTHER ? other : declarationOf(reference));
     const root = n('root', BOX, [n('far', I18N), n('o', OTHER), n('box', BOX, [n('near', I18N), n('t1', TEXT)])]);
@@ -83,7 +83,7 @@ describe('RefTreeResolver.reachable', () => {
 });
 
 describe('instance addressing', () => {
-  const TABLE = '_ns_x_t_component_n_table_v_1';
+  const TABLE = 'x@1.0.0/table/component';
   const table: IRefProviderDeclaration = { name: 'table', addressedBy: 'id', refs: store.refs };
   const decl = (reference: string) => (reference === TABLE ? table : declarationOf(reference));
 

@@ -224,7 +224,8 @@ async function serveThroughRunner(
   const admitted = await admitThroughGate(request, config, { run, traceSession });
   if (admitted instanceof Response) return admitted;
 
-  const look = await lookOf(request, config.sessionSecret);
+  const knownPalettes = new Set(config.providers.flatMap((p) => (p.source ? [p.source] : [])));
+  const look = await lookOf(request, config.sessionSecret, undefined, knownPalettes);
   if (look.response) {
     traceSession.finish(look.response.status);
     return look.response;

@@ -5,7 +5,7 @@ import type { ICatalogEntry, IDistributionEntry, IBlueprintNodeDoc } from '../..
 import { catalogVersions } from '../tiles/content/catalogVersions';
 import { outdatedNodes, upgradeChanges, upgradeGroups, withLatestTools } from '../tiles/content/blockUpgrades';
 
-const ref = (ns: string, name: string, version: string) => `_ns_${ns}_t_component_n_${name}_v_${version.replace(/\./g, '_')}`;
+const ref = (ns: string, name: string, version: string) => `${ns}@${version}/${name}`;
 const entry = (ns: string, name: string, version: string, extra: Partial<ICatalogEntry> = {}): ICatalogEntry => ({
   id: ref(ns, name, version),
   reference: { namespace: ns, name, version, type: 'component' },
@@ -13,7 +13,7 @@ const entry = (ns: string, name: string, version: string, extra: Partial<ICatalo
   ...extra,
 });
 const distribution = (ns: string, version: string, changes?: string): IDistributionEntry => ({
-  id: `_ns_${ns}_t_distribution_n_${ns}_v_${version.replace(/\./g, '_')}`,
+  id: `${ns}@${version}/__palette__/distribution`,
   namespace: ns,
   version,
   title: ns === 'kit' ? 'Kit' : ns,
@@ -40,13 +40,13 @@ describe('the catalog\'s versions', () => {
     expect(versions.upgradeOf(ref('kit', 'button', '0.0.9'))).toMatchObject({ to: ref('kit', 'button', '0.0.10'), fromVersion: '0.0.9', toVersion: '0.0.10', name: 'button' });
     expect(versions.upgradeOf(ref('kit', 'card', '0.0.9')), 'the card left the kit in 0.0.10: nothing to move to').toBeNull();
     expect(versions.upgradeOf(ref('kit', 'button', '0.0.10'))).toBeNull();
-    expect(versions.upgradeOf('_ns_site_t_prefab_n_hero_v_live')).toBeNull();
+    expect(versions.upgradeOf('site@live/hero/prefab')).toBeNull();
   });
 
   it('where a placed block comes from: its distribution and version, a newer one marked; none for a prefab or a tool', () => {
     expect(versions.placedAt(ref('kit', 'button', '0.0.9'))).toEqual({ namespace: 'kit', version: '0.0.9', newer: '0.0.10' });
     expect(versions.placedAt(ref('kit', 'button', '0.0.10'))).toEqual({ namespace: 'kit', version: '0.0.10', newer: null });
-    expect(versions.placedAt('_ns_site_t_prefab_n_hero_v_live'), 'a prefab is live').toBeNull();
+    expect(versions.placedAt('site@live/hero/prefab'), 'a prefab is live').toBeNull();
     const withTool = catalogVersions([...components, entry('tool', 'page', '0.0.1'), entry('tool', 'page', '0.0.2')], [...distributions, { ...distribution('tool', '0.0.2'), internal: true }]);
     expect(withTool.placedAt(ref('tool', 'page', '0.0.1')), 'a tool runs at its latest, whatever the page names').toBeNull();
   });
@@ -104,7 +104,7 @@ describe('the page\'s outdated blocks', () => {
       loadModule: async (id: string) => {
         await Promise.resolve();
         if (id === ref('kit', 'button', '0.0.10')) return { module: { defaultSettings: () => ({ text: 'Button', look: 'solid' }) } };
-        if (id === ref('kit', 'button', '0.0.10').replace('_t_component_', '_t_editor_')) {
+        if (id === `${ref('kit', 'button', '0.0.10')}/editor`) {
           return { module: { upgrade: (settings: Record<string, unknown>, from: string) => ({ ...settings, migratedFrom: from }) } };
         }
         return undefined;

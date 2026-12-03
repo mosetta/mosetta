@@ -76,14 +76,14 @@ export async function prepareConfigRecompose({ manifest, fileSystem, engine }) {
   const code = await bundleBuildConfig(fileSystem, resolver, {
     engine, root: manifest.root, frameworkDir: manifest.frameworkDir,
   });
-  // the config's wasm is declared as DATA (`buildConfigWasm` in mosetta.json): phase 1 does not
+  // the config's wasm is declared as DATA (`buildConfigWasm` in package.json#mosetta): phase 1 does not
   // execute the config and has no other way to learn its needs
   const wasm = [];
-  let cfg = null;
+  let pkg = null;
   try {
-    cfg = fileSystem.readJson(path.join(manifest.root, 'mosetta.json'));
-  } catch { /* no mosetta.json — no knob either */ }
-  for (const [name, specifier] of Object.entries(cfg?.buildConfigWasm ?? {})) {
+    pkg = fileSystem.readJson(path.join(manifest.root, 'package.json'));
+  } catch { /* no package.json — no knob either */ }
+  for (const [name, specifier] of Object.entries(pkg?.mosetta?.buildConfigWasm ?? {})) {
     wasm.push({ name, bytes: fileSystem.readFile(resolver.resolve(specifier, manifest.root, null)) });
   }
   return { code, wasm };

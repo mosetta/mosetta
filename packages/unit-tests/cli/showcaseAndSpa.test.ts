@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { packageDirOf } from '../../build/src/packagesResolver.mjs';
 import { createEsbuildEngine } from '../../cli/src/esbuildEngine.mjs';
 import { NodeFileSystem } from '../../cli/src/host/nodeFileSystem.mjs';
+import { EMBEDDED_NAMING_SCRIPT } from '../../cli/src/namingSnippet.mjs';
 import { frameworkFileOf } from '../../cli/src/scanner.mjs';
 import {
   normalizeTileHostBases,
@@ -24,6 +25,7 @@ import {
 } from '../../cli/src/spaBuild.mjs';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
 
+const LEGACY_NS_RE = new RegExp(['', 'ns', ''].join('_'));
 const tempDirs: string[] = [];
 
 function makeTempDir(prefix: string): string {
@@ -39,32 +41,28 @@ function extractInlineScript(html: string): string {
 }
 
 function createFixtureProject(options: {
-  brand?: string;
-  tileHosts?: Record<string, string> | readonly string[];
+  pkgName?: string;
   languages?: { languages: string[]; defaultLanguage?: string };
   pages?: Record<string, Record<string, unknown>>;
   withServerSide?: boolean;
 } = {}): string {
-  const brand = options.brand ?? 'demo-shop';
+  const pkgName = options.pkgName ?? '@acme/demo-shop';
   const dir = makeTempDir('mosetta-spa-showcase-');
   fs.writeFileSync(path.join(dir, 'package.json'), `${JSON.stringify({
-    name: brand,
+    name: pkgName,
     version: '1.0.0',
     private: true,
+    exports: { './banner': './tiles/banner/banner.component.tsx' },
+    mosetta: { title: pkgName },
     dependencies: {},
   }, null, 2)}\n`);
   fs.writeFileSync(path.join(dir, 'package-lock.json'), `${JSON.stringify({
-    name: brand,
+    name: pkgName,
     version: '1.0.0',
     lockfileVersion: 3,
     packages: {
-      '': { name: brand, version: '1.0.0', dependencies: {} },
+      '': { name: pkgName, version: '1.0.0', dependencies: {} },
     },
-  }, null, 2)}\n`);
-  fs.writeFileSync(path.join(dir, 'mosetta.json'), `${JSON.stringify({
-    type: options.pages ? 'app' : 'library',
-    brand,
-    ...(options.tileHosts !== undefined ? { tileHosts: options.tileHosts } : {}),
   }, null, 2)}\n`);
   if (options.languages) {
     fs.writeFileSync(path.join(dir, 'config.json'), `${JSON.stringify(options.languages, null, 2)}\n`);
@@ -112,10 +110,11 @@ afterEach(() => {
 });
 
 describe('palette showcase HTML generation', () => {
-  it('normalizes tileHost bases from released URLs and host lists', () => {
+  it('normalizes tileHost bases from released URLs (scoped & unscoped) and host lists', () => {
     expect(toTileHostBase('https://code.mosetta.org/platform/modules.json')).toBe('https://code.mosetta.org/platform/');
     expect(toTileHostBase('https://cdn.example.com/shop')).toBe('https://cdn.example.com/shop/');
     expect(toTileHostBase('https://api.mosetta.org/v1/palettes/acme/released')).toBe('https://code.mosetta.org/platform/');
+    expect(toTileHostBase('https://api.mosetta.org/v1/palettes/@acme/shop/released')).toBe('https://code.mosetta.org/platform/');
     expect(toTileHostBase('/local/file/modules.json')).toBeNull();
     expect(normalizeTileHostBases([
       'https://code.mosetta.org/platform/modules.json',
@@ -127,10 +126,10 @@ describe('palette showcase HTML generation', () => {
     ]);
   });
 
-  it('emits valid self-contained showcase HTML with escaped config, loader, settings editor, and Copy Palette URL', () => {
+  it('emits valid self-contained showcase HTML with canonical naming, escaped config, loader, settings editor, and Copy Palette URL', () => {
     const html = renderShowcaseHtml({
       title: 'Acme </script> Kit',
-      brand: 'acme',
+      brand: '@acme/kit',
       tileHostBases: ['https://code.mosetta.org/platform/modules.json'],
     });
     expect(html).toContain('<!doctype html>');
@@ -144,11 +143,14 @@ describe('palette showcase HTML generation', () => {
 
     const scriptBody = extractInlineScript(html);
     expect(() => new vm.Script(scriptBody)).not.toThrow();
+    expect(scriptBody).not.toMatch(LEGACY_NS_RE);
+    expect(scriptBody).not.toContain('/modules/');
+    expect(scriptBody).toContain('cssScopeClass');
   });
 });
 
 describe('tileHosts resolution, catalog fetching, and SPA shell generation', () => {
-  it('resolves tileHosts from manifest records, arrays, and CLI --tile-host flags', () => {
+  it('resolves tileHosts from records, arrays, and CLI --tile-host flags', () => {
     expect(parseTileHostFlag('https://cdn.example.com/ui')).toEqual({
       key: null,
       url: 'https://cdn.example.com/ui/',
@@ -178,20 +180,20 @@ describe('tileHosts resolution, catalog fetching, and SPA shell generation', () 
     });
   });
 
-  it('fetches modules.json from external tileHosts and collects released IDs', async () => {
+  it('fetches modules.json from external tileHosts and collects canonical released IDs', async () => {
     const requested: string[] = [];
     const fakeFetch: typeof fetch = (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       requested.push(url);
       if (url === 'https://code.mosetta.org/platform/modules.json') {
         return Promise.resolve(Response.json([
-          { id: '_ns_package_t_package_n_react_v_19_0_0', reference: { type: 'package' } },
-          { id: '_ns_platform_t_component_n_root_v_1_0_0', reference: { type: 'component' } },
+          { id: 'deps/react@19.0.0', reference: { type: 'package' } },
+          { id: '@mosetta/platform@1.0.0/root/component', reference: { type: 'component' } },
         ]));
       }
       if (url === 'https://cdn.example.com/shop/modules.json') {
         return Promise.resolve(Response.json([
-          { id: '_ns_shop_t_component_n_card_v_2_0_0', reference: { type: 'component' } },
+          { id: '@acme/shop@2.0.0/card/component', reference: { type: 'component' } },
         ]));
       }
       return Promise.resolve(new Response('not found', { status: 404 }));
@@ -207,11 +209,11 @@ describe('tileHosts resolution, catalog fetching, and SPA shell generation', () 
       'https://cdn.example.com/shop/modules.json',
     ]);
     expect([...result.releasedIds].sort()).toEqual([
-      '_ns_package_t_package_n_react_v_19_0_0',
-      '_ns_platform_t_component_n_root_v_1_0_0',
-      '_ns_shop_t_component_n_card_v_2_0_0',
+      '@acme/shop@2.0.0/card/component',
+      '@mosetta/platform@1.0.0/root/component',
+      'deps/react@19.0.0',
     ]);
-    expect(result.catalog['_ns_shop_t_component_n_card_v_2_0_0']?.provider).toBe('shop');
+    expect(result.catalog['@acme/shop@2.0.0/card/component']?.provider).toBe('shop');
 
     await expect(fetchTileHostCatalogs(
       { broken: 'https://broken.example.com/' },
@@ -219,7 +221,7 @@ describe('tileHosts resolution, catalog fetching, and SPA shell generation', () 
     )).rejects.toThrow(/answered 404/);
   });
 
-  it('builds mosetta-spa-v1 config and valid catch-all SPA shell HTML', () => {
+  it('builds mosetta-spa-v1 config and valid catch-all SPA shell HTML without legacy ns or modules paths', () => {
     expect(parseProjectLanguages({ languages: ['RU', 'en', 'ru'], defaultLanguage: 'en' })).toEqual({
       languages: ['en', 'ru'],
       defaultLanguage: 'en',
@@ -258,6 +260,300 @@ describe('tileHosts resolution, catalog fetching, and SPA shell generation', () 
 
     const scriptBody = extractInlineScript(html);
     expect(() => new vm.Script(scriptBody)).not.toThrow();
+    expect(scriptBody).not.toMatch(LEGACY_NS_RE);
+    expect(scriptBody).not.toContain('/modules/');
+  });
+
+  it('canonicalizes shorthand blueprint refs (<pkg>@<ver>/<tile>) in SPA shell and showcase runtime loaders via node:vm', async () => {
+    const createFakeDom = (
+      startHref: string,
+      inlineCfgId: string,
+      inlineCfgObj: unknown,
+      targetGlobal: Record<string, unknown>,
+    ) => {
+      const requestedScripts: string[] = [];
+      const requestedStyles: string[] = [];
+      const makeEl = (tag: string) => {
+        const listeners: Record<string, (() => void)[]> = {};
+        return {
+          tagName: tag.toUpperCase(),
+          src: '',
+          href: '',
+          rel: '',
+          async: false,
+          crossOrigin: '',
+          integrity: '',
+          style: { cssText: '' },
+          className: '',
+          textContent: '',
+          innerHTML: '',
+          id: '',
+          name: '',
+          type: '',
+          value: '',
+          disabled: false,
+          checked: false,
+          appendChild(child: unknown) {
+            return child;
+          },
+          remove() { /* noop */ },
+          hasAttribute() {
+            return false;
+          },
+          getAttribute() {
+            return null;
+          },
+          setAttribute() { /* noop */ },
+          closest() {
+            return null;
+          },
+          addEventListener(ev: string, fn: () => void) {
+            (listeners[ev] = listeners[ev] || []).push(fn);
+          },
+          _trigger(ev: string) {
+            for (const fn of listeners[ev] || []) fn();
+          },
+        };
+      };
+      const rootEl = makeEl('div');
+      const titleEl = makeEl('h1');
+      const countEl = makeEl('span');
+      const listEl = makeEl('div');
+      const metaBarEl = makeEl('div');
+      const previewEl = makeEl('div');
+      const editorEl = makeEl('div');
+      const cfgEl = { textContent: JSON.stringify(inlineCfgObj) };
+      const byId: Record<string, unknown> = {
+        root: rootEl,
+        [inlineCfgId]: cfgEl,
+        paletteTitle: titleEl,
+        tileCount: countEl,
+        tileList: listEl,
+        tileMetaBar: metaBarEl,
+        previewCanvas: previewEl,
+        editorBody: editorEl,
+      };
+      const head = {
+        appendChild(node: ReturnType<typeof makeEl>) {
+          if (node.tagName === 'SCRIPT') {
+            requestedScripts.push(node.src);
+            const g = (targetGlobal.__mosetta__ ?? {}) as Record<string, unknown>;
+            targetGlobal.__mosetta__ = g;
+            const pathPart = new URL(node.src).pathname.replace(/^\//, '').replace(/\.js$/, '');
+            if (pathPart === '@acme/shop@1.2.3/forms/button/button.component') {
+              g['@acme/shop@1.2.3/forms/button/component'] = [
+                (_req: unknown, exp: Record<string, unknown>) => {
+                  exp.default = {
+                    ok: true,
+                    mount: () => ({ render: () => undefined, unmount: () => undefined }),
+                  };
+                },
+                [],
+              ];
+            } else if (pathPart === 'deps/react@19.2.0/react@19.2.0') {
+              g['deps/react@19.2.0'] = [
+                (_req: unknown, exp: Record<string, unknown>) => {
+                  exp.createElement = () => ({});
+                },
+                [],
+              ];
+            } else if (pathPart === 'deps/react-dom@19.2.0/client') {
+              g['deps/react-dom@19.2.0/client'] = [
+                (_req: unknown, exp: Record<string, unknown>) => {
+                  exp.createRoot = () => ({ render: () => undefined, unmount: () => undefined });
+                },
+                [],
+              ];
+            } else if (pathPart === 'deps/@mosetta/react@1.0.0/react@1.0.0') {
+              g['deps/@mosetta/react@1.0.0'] = [
+                (_req: unknown, exp: Record<string, unknown>) => {
+                  exp.DefaultRootComponent = () => null;
+                },
+                [],
+              ];
+            }
+            queueMicrotask(() => node._trigger('load'));
+          } else if (node.tagName === 'LINK') {
+            requestedStyles.push(node.href);
+            queueMicrotask(() => node._trigger('load'));
+          }
+          return node;
+        },
+      };
+      const doc = {
+        head,
+        documentElement: head,
+        body: makeEl('body'),
+        title: '',
+        createElement: makeEl,
+        getElementById: (id: string) => byId[id] ?? null,
+        querySelector: () => null,
+        addEventListener: () => undefined,
+      };
+      return { requestedScripts, requestedStyles, doc, startUrl: new URL(startHref) };
+    };
+
+    // 1. SPA shell HTML with shorthand blueprint ref in pages.json and full ID in modules.json
+    const spaHtml = renderSpaShellHtml({
+      title: 'SPA Canonical',
+      pages: [{ name: 'home', pattern: '/', title: 'Home' }],
+    });
+    const spaScript = extractInlineScript(spaHtml);
+    const spaContext: Record<string, unknown> = {};
+    const spaDom = createFakeDom('https://spa.example/', 'mosettaSpaConfig', {
+      format: SPA_CONFIG_FORMAT,
+      tileHosts: {},
+      pages: [{ name: 'home', pattern: '/', title: 'Home' }],
+      languages: { languages: ['en'], defaultLanguage: 'en' },
+    }, spaContext);
+    const spaFetch = (input: string | URL) => {
+      const url = String(input);
+      if (url.endsWith('/pages.json')) {
+        return Promise.resolve(Response.json([
+          { id: 'home', pattern: '/', reference: '@acme/shop@1.2.3/forms/button', children: [] },
+        ]));
+      }
+      if (url.endsWith('/modules.json')) {
+        return Promise.resolve(Response.json([
+          {
+            id: '@acme/shop@1.2.3/forms/button/component',
+            reference: { type: 'component', namespace: '@acme/shop', name: 'forms/button', version: '1.2.3' },
+            dependencies: [],
+            assets: ['button.styles.css'],
+          },
+        ]));
+      }
+      return Promise.resolve(new Response('not found', { status: 404 }));
+    };
+    Object.assign(spaContext, {
+      URL,
+      URLSearchParams,
+      Map,
+      Set,
+      Promise,
+      Object,
+      Array,
+      JSON,
+      String,
+      Number,
+      Boolean,
+      Error,
+      Math,
+      setTimeout,
+      clearTimeout,
+      location: spaDom.startUrl,
+      document: spaDom.doc,
+      history: { pushState: () => undefined, replaceState: () => undefined },
+      Response,
+      fetch: spaFetch,
+      addEventListener: () => undefined,
+      scrollTo: () => undefined,
+    });
+    spaContext.window = spaContext;
+    spaContext.globalThis = spaContext;
+    vm.runInNewContext(spaScript, spaContext);
+    for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(spaDom.requestedScripts).toEqual(['https://spa.example/@acme/shop@1.2.3/forms/button/button.component.js']);
+    expect(spaDom.requestedStyles).toEqual(['https://spa.example/@acme/shop@1.2.3/forms/button/button.styles.css']);
+    const spaHolder = spaContext.__mosettaModules__ as { getModule: (ref: string) => { error?: unknown; module?: unknown } };
+    expect(spaHolder.getModule('@acme/shop@1.2.3/forms/button')?.error).toBeUndefined();
+    expect(spaHolder.getModule('@acme/shop@1.2.3/forms/button')?.module).toBeDefined();
+    expect(spaHolder.getModule('@acme/shop@1.2.3/forms/button/component')?.module).toBeDefined();
+
+    // 2. Showcase HTML with shorthand blueprint ref passed to __mosettaModules__.loadModule
+    const showcaseHtml = renderShowcaseHtml({ title: 'Showcase Canonical', brand: '@acme/shop' });
+    const showcaseScript = extractInlineScript(showcaseHtml);
+    const scContext: Record<string, unknown> = {};
+    const scDom = createFakeDom(
+      'https://showcase.example/',
+      'showcaseConfig',
+      { title: 'Showcase Canonical', brand: '@acme/shop' },
+      scContext,
+    );
+    const scFetch = (input: string | URL) => {
+      const url = String(input);
+      if (url.endsWith('/modules.json')) {
+        return Promise.resolve(Response.json([
+          {
+            id: '@acme/shop@1.2.3/forms/button/component',
+            reference: { type: 'component', namespace: '@acme/shop', name: 'forms/button', version: '1.2.3' },
+            dependencies: [],
+            assets: ['button.styles.css'],
+          },
+          { id: 'deps/react@19.2.0', reference: { type: 'package' } },
+          { id: 'deps/react-dom@19.2.0/client', reference: { type: 'package' } },
+          { id: 'deps/@mosetta/react@1.0.0', reference: { type: 'package' } },
+        ]));
+      }
+      return Promise.resolve(new Response('not found', { status: 404 }));
+    };
+    Object.assign(scContext, {
+      URL,
+      URLSearchParams,
+      Map,
+      Set,
+      Promise,
+      Object,
+      Array,
+      JSON,
+      String,
+      Number,
+      Boolean,
+      Error,
+      Math,
+      setTimeout,
+      clearTimeout,
+      location: scDom.startUrl,
+      document: scDom.doc,
+      history: { pushState: () => undefined, replaceState: () => undefined },
+      Response,
+      fetch: scFetch,
+      addEventListener: () => undefined,
+    });
+    scContext.window = scContext;
+    scContext.globalThis = scContext;
+    vm.runInNewContext(showcaseScript, scContext);
+    for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 5));
+    const scHolder = scContext.__mosettaModules__ as { loadModule: (ref: string) => Promise<{ module?: unknown; error?: unknown }> };
+    const loadedItem = await scHolder.loadModule('@acme/shop@1.2.3/forms/button');
+    expect(loadedItem.error).toBeUndefined();
+    expect(loadedItem.module).toBeDefined();
+    expect(scDom.requestedScripts).toContain('https://showcase.example/@acme/shop@1.2.3/forms/button/button.component.js');
+    expect(scDom.requestedScripts).not.toContain('https://showcase.example/@acme/shop@1.2.3/forms/button.js');
+  });
+
+  it('keeps pkg vs pkg/index distinct and parses <pkgName>@<ver>.js vs index.js in EMBEDDED_NAMING_SCRIPT', () => {
+    const ctx: Record<string, unknown> = { URL, Map, Set, String, Array, Boolean };
+    vm.runInNewContext(EMBEDDED_NAMING_SCRIPT, ctx);
+    const naming = ctx.__mNaming as {
+      canonicalDepSpecifier: (s: string) => string;
+      depAliasesOf: (id: string) => string[];
+      parseDepArtifactPath: (p: string) => { id: string; ext: string } | null;
+      extractModuleMatch: (url: string) => { id: string; root: string } | null;
+    };
+
+    expect(naming.canonicalDepSpecifier('pkg')).toBe('pkg');
+    expect(naming.canonicalDepSpecifier('pkg/index')).toBe('pkg/index');
+    expect(naming.canonicalDepSpecifier('pkg/index.js')).toBe('pkg/index');
+    expect(naming.canonicalDepSpecifier('highlight.js')).toBe('highlight.js');
+
+    expect(naming.depAliasesOf('deps/pkg@1.0.0')).toEqual(['deps/pkg@1.0.0']);
+    expect(naming.depAliasesOf('deps/pkg@1.0.0/index')).toEqual(['deps/pkg@1.0.0/index', 'deps/pkg@1.0.0/index.js']);
+
+    expect(naming.extractModuleMatch('https://cdn.example/p/deps/react@19.2.0/react@19.2.0.js')).toEqual({
+      id: 'deps/react@19.2.0',
+      root: 'https://cdn.example/p/',
+    });
+    expect(naming.extractModuleMatch('https://cdn.example/p/deps/@mosetta/runtime@0.0.44/runtime@0.0.44.js')).toEqual({
+      id: 'deps/@mosetta/runtime@0.0.44',
+      root: 'https://cdn.example/p/',
+    });
+    expect(naming.extractModuleMatch('https://cdn.example/p/deps/react@19.2.0/index.js')).toEqual({
+      id: 'deps/react@19.2.0/index',
+      root: 'https://cdn.example/p/',
+    });
+    expect(naming.extractModuleMatch('https://cdn.example/p/deps/react@19.2.0/index.json')).toBeNull();
+    expect(naming.parseDepArtifactPath('deps/react@19.2.0/react@19.2.0.js')?.id).toBe('deps/react@19.2.0');
   });
 });
 
@@ -267,7 +563,7 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
 
   it('emits automatic palette showcase dist/public/index.html unless suppressed or owned by an index page', async () => {
     const engine = await createEsbuildEngine();
-    const root = createFixtureProject({ brand: 'acme-palette' });
+    const root = createFixtureProject({ pkgName: '@acme/palette' });
     const outDir = makeTempDir('mosetta-out-showcase-');
 
     const built = await staticBuild(root, {
@@ -303,14 +599,14 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
 
     // Site with an `index` page keeps its own rendered index.html
     const siteRoot = createFixtureProject({
-      brand: 'acme-site',
+      pkgName: 'acme-site',
       pages: {
         index: {
           id: 'root',
           name: 'index',
           pattern: '/',
           meta: { title: 'Real Index Page' },
-          reference: '_ns_acme-site_t_component_n_banner_v_1_0_0',
+          reference: 'acme-site@1.0.0/banner',
           children: [],
         },
       },
@@ -332,10 +628,7 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
   it('supports mosetta build --spa with external tileHosts, spa-config.json, catch-all index.html, and no dist/private/', async () => {
     const engine = await createEsbuildEngine();
     const root = createFixtureProject({
-      brand: 'shop-spa',
-      tileHosts: {
-        platform: 'https://code.mosetta.org/platform',
-      },
+      pkgName: 'shop-spa',
       languages: { languages: ['en', 'fr'], defaultLanguage: 'en' },
       withServerSide: true,
       pages: {
@@ -344,7 +637,7 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
           name: 'home',
           pattern: '/',
           meta: { title: 'Shop Home' },
-          reference: '_ns_shop-spa_t_component_n_banner_v_1_0_0',
+          reference: 'shop-spa@1.0.0/banner',
           children: [],
         },
         catalog: {
@@ -352,7 +645,7 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
           name: 'catalog',
           pattern: '/catalog',
           meta: { title: 'Catalog' },
-          reference: '_ns_shop-spa_t_component_n_banner_v_1_0_0',
+          reference: 'shop-spa@1.0.0/banner',
           children: [],
         },
         product: {
@@ -360,7 +653,7 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
           name: 'product',
           pattern: '/products/{slug}',
           meta: { title: 'Product Detail' },
-          reference: '_ns_shop-spa_t_component_n_banner_v_1_0_0',
+          reference: 'shop-spa@1.0.0/banner',
           children: [],
         },
       },
@@ -372,12 +665,12 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
       fetchedUrls.push(url);
       if (url === 'https://code.mosetta.org/platform/modules.json') {
         return Promise.resolve(Response.json([
-          { id: '_ns_package_t_package_n_react_v_19_0_0', reference: { type: 'package' } },
+          { id: 'deps/react@19.0.0', reference: { type: 'package' } },
         ]));
       }
       if (url === 'https://cdn.example.com/extras/modules.json') {
         return Promise.resolve(Response.json([
-          { id: '_ns_extras_t_component_n_badge_v_1_0_0', reference: { type: 'component' } },
+          { id: '@acme/extras@1.0.0/badge/component', reference: { type: 'component' } },
         ]));
       }
       return Promise.resolve(new Response('not found', { status: 404 }));
@@ -391,7 +684,7 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
       frameworkDir,
       quiet: true,
       spa: true,
-      tileHosts: ['extras=https://cdn.example.com/extras'],
+      tileHosts: ['platform=https://code.mosetta.org/platform', 'extras=https://cdn.example.com/extras'],
       fetchImpl: fakeFetch,
     });
 
@@ -443,6 +736,8 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
       name: 'host-consumer',
       version: '1.0.0',
       private: true,
+      exports: { './card': './tiles/card/card.component.tsx' },
+      mosetta: { title: 'Host Consumer' },
       dependencies: { 'hosted-lib': '1.0.0' },
     }, null, 2)}\n`);
     fs.writeFileSync(path.join(root, 'package-lock.json'), `${JSON.stringify({
@@ -453,11 +748,6 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
         '': { name: 'host-consumer', version: '1.0.0', dependencies: { 'hosted-lib': '1.0.0' } },
         'node_modules/hosted-lib': { version: '1.0.0' },
       },
-    }, null, 2)}\n`);
-    fs.writeFileSync(path.join(root, 'mosetta.json'), `${JSON.stringify({
-      type: 'library',
-      brand: 'host-consumer',
-      tileHosts: ['https://cdn.example.com/shared'],
     }, null, 2)}\n`);
 
     const depDir = path.join(root, 'node_modules', 'hosted-lib');
@@ -481,7 +771,7 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
       '',
     ].join('\n'));
 
-    const depId = '_ns_package_t_package_n_hosted-lib_v_1_0_0';
+    const depId = 'deps/hosted-lib@1.0.0';
     const fakeFetch: typeof fetch = (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (url === 'https://cdn.example.com/shared/modules.json') {
@@ -499,13 +789,14 @@ describe('staticBuild integration for showcase, tileHosts, and --spa', () => {
       engine,
       frameworkDir,
       quiet: true,
+      tileHosts: ['https://cdn.example.com/shared'],
       fetchImpl: fakeFetch,
     });
 
     expect(built.showcase).toBe(true);
     const localModules = JSON.parse(fs.readFileSync(path.join(outDir, 'public', 'modules.json'), 'utf8')) as { id: string }[];
     expect(localModules.some((m) => m.id === depId)).toBe(false);
-    expect(fs.existsSync(path.join(outDir, 'public', 'modules', depId))).toBe(false);
+    expect(fs.existsSync(path.join(outDir, 'public', 'deps', 'hosted-lib@1.0.0'))).toBe(false);
 
     // Non-SPA build with external tileHosts still emits spa-config.json and passes tileHostBases to showcase
     const spaConfig = JSON.parse(fs.readFileSync(path.join(outDir, 'public', 'spa-config.json'), 'utf8'));

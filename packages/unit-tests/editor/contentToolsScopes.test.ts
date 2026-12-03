@@ -8,7 +8,7 @@ import { CONTENT_TRANSPORT_TOKEN } from '../../content/src/transport';
 import type { IContentTransport } from '../../content/src/transport';
 import { CALLER_TOKEN, HostContextCodec } from '../../server-action/src/core/core';
 import type { ICaller, ISiteOfCall } from '../../server-action/src/core/core';
-import { __createSyntheticServerActionToken, DATABASE_TOKEN, REQUEST_TOKEN, SITE_TOKEN } from '../../server-action/src/server/server';
+import { __createSyntheticServerActionToken, DATABASE_TOKEN, REQUEST_TOKEN, SITE_TOKEN, TILE_HOSTS_TOKEN } from '../../server-action/src/server/server';
 import { ProjectAccess } from '../../server-action/src/access/access';
 import { MemoryRegistry } from '../../tenancy/src/tenancy';
 import { handleScopes } from '../../host-platform/src/host-platform';
@@ -16,7 +16,7 @@ import { SITE_PERMISSIONS } from '../../content/src/permissionCatalogue';
 import { CONTENT_TOOLS } from '../../editor/tiles/content/contentTools';
 import { CATALOG_TOKEN, CatalogService } from '../../editor/tiles/content/contentBase';
 
-const ROOT = '_ns_shop_t_component_n_page_v_1_0_0';
+const ROOT = 'shop@1.0.0/page';
 type TArgs = Record<string, unknown>;
 
 afterEach(() => vi.unstubAllGlobals());
@@ -186,5 +186,63 @@ describe('the embedded assistant\'s scope contract', () => {
     expect(await call('toolListPages', {})).toMatchObject({ ok: true, pages: [{ name: 'post', scopeId: blog }] });
     expect(await call('toolListPages', { scopeId: 'common' })).toEqual({ ok: true, pages: [] });
     expect(await call('toolListPages', { kind: 'prefabs', scopeId: blog })).toMatchObject({ ok: true, pages: [{ name: 'footer', scopeId: blog }] });
+  });
+
+  it('invokes toolListBlocks and toolDescribeBlock via DiContainer and CatalogService for scoped and nested tiles', async () => {
+    const modules = [
+      {
+        id: '@acme/ui@1.0.0/forms/card/component',
+        reference: { namespace: '@acme/ui', type: 'component', name: 'forms/card', version: '1.0.0' },
+        hasEditor: true,
+        settings: { type: 'object', description: 'Nested form card', properties: { heading: { type: 'string' } } },
+      },
+      {
+        id: '@acme/ui@1.0.0/card/styles/component',
+        reference: { namespace: '@acme/ui', type: 'component', name: 'card/styles', version: '1.0.0' },
+        hasEditor: false,
+        settings: { type: 'object', description: 'Facet-named nested tile', properties: { tone: { type: 'string' } } },
+      },
+    ];
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json(modules))));
+    const { content, transport } = memoryContent();
+    const request = ProjectAccess.withContext(
+      new Request('https://site.test/api/server-action/content/toolListBlocks'),
+      { projectId: 'p1', scopeIds: ['common'] },
+    );
+    const di = new DiContainer();
+    di.registerServices(...CONTENT_TOOLS, CatalogService);
+    di.registerValueOfToken(TILE_HOSTS_TOKEN, [{ key: '@acme/ui', publicBase: 'https://cdn.test/palettes/@acme/ui/' }]);
+    di.registerValueOfToken(CONTENT_REPOSITORY_TOKEN, content);
+    di.registerValueOfToken(CONTENT_TRANSPORT_TOKEN, transport);
+    di.registerValueOfToken(REQUEST_TOKEN, request);
+    di.registerValueOfToken(CALLER_TOKEN, { id: 'editor-1', may: [{ projectId: 'p1', permission: 'content.read', scopeId: 'common' }] });
+    di.registerValueOfToken(DATABASE_TOKEN, {} as never);
+    di.registerValueOfToken(SITE_TOKEN, HostContextCodec.siteOfRequest(request));
+
+    const invoke = async (name: string, input: TArgs) => {
+      const found = di.getByToken(__createSyntheticServerActionToken<TArgs, TArgs>(name));
+      const parsed = found.createSchema({ builder: z }).parse(input);
+      expect(await found.authorize({ caller: { id: 'editor-1', may: [{ projectId: 'p1', permission: 'content.read', scopeId: 'common' }] }, request, input: parsed, block: null })).toBe(true);
+      return found.action({ input: parsed, block: null });
+    };
+
+    const listed = await invoke('toolListBlocks', {}) as { blocks: { reference: string; palette: string; name: string }[] };
+    expect(listed.blocks).toEqual([
+      { reference: '@acme/ui@1.0.0/card/styles/component', palette: '@acme/ui', name: 'card/styles', about: 'Facet-named nested tile' },
+      { reference: '@acme/ui@1.0.0/forms/card/component', palette: '@acme/ui', name: 'forms/card', about: 'Nested form card' },
+    ]);
+
+    expect(await invoke('toolDescribeBlock', { reference: '@acme/ui/forms/card' })).toMatchObject({
+      reference: '@acme/ui@1.0.0/forms/card/component',
+      settings: { type: 'object', properties: { heading: { type: 'string' } } },
+    });
+    expect(await invoke('toolDescribeBlock', { reference: '@acme/ui/card/styles' })).toMatchObject({
+      reference: '@acme/ui@1.0.0/card/styles/component',
+      settings: { type: 'object', properties: { tone: { type: 'string' } } },
+    });
+    expect(await invoke('toolDescribeBlock', { reference: '@acme/ui@1.0.0/card/styles/component' })).toMatchObject({
+      reference: '@acme/ui@1.0.0/card/styles/component',
+      settings: { type: 'object', properties: { tone: { type: 'string' } } },
+    });
   });
 });

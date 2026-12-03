@@ -2,7 +2,7 @@
 // any SQL — under a root key the host keeps wherever it keeps it; never a key made up.
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { aesGcmSealer, ProjectSecrets, SECRETS_TABLE_SQL, secretsKeyOf, SqlSecrets, StoreSecrets } from '../src/secrets';
+import { aesGcmSealer, HOST_HELD_SCOPE, ProjectSecrets, secretScopeIssue, SECRETS_TABLE_SQL, secretsKeyOf, SqlSecrets, StoreSecrets } from '../src/secrets';
 import type { ISecretsObjects, ISqlDatabase, ISqlStatement } from '../src/secrets';
 
 const KEY = btoa(String.fromCharCode(...Array.from({ length: 32 }, (_, i) => (i * 13) % 256)));
@@ -68,5 +68,27 @@ describe('a host\'s secrets', () => {
     expect(await secretsKeyOf({ SECRETS_KEY: '  own-key  ' })!()).toBe('own-key');
     expect(secretsKeyOf({})).toBeNull();
     expect(secretsKeyOf({ SECRETS_KEY: '   ' })).toBeNull();
+  });
+
+  it('supports scoped @scope/pkg and nested tile secret scopes while rejecting /@host', async () => {
+    expect(secretScopeIssue('/')).toBeNull();
+    expect(secretScopeIssue('/@acme/shop')).toBeNull();
+    expect(secretScopeIssue('/@acme/shop/forms/booking')).toBeNull();
+    expect(secretScopeIssue(HOST_HELD_SCOPE)).not.toBeNull();
+    expect(secretScopeIssue(`${HOST_HELD_SCOPE}/tile`)).not.toBeNull();
+    expect(secretScopeIssue('/@acme/shop/')).not.toBeNull();
+    expect(secretScopeIssue('/@acme/shop/../evil')).not.toBeNull();
+
+    const secrets = new ProjectSecrets(new StoreSecrets(objects()), aesGcmSealer(() => Promise.resolve(KEY)));
+    expect(await secrets.set('site', { scope: '/@acme/shop', name: 'API_KEY', value: 'pkg-wide', secret: true }, null)).toEqual({ ok: true });
+    expect(await secrets.set('site', { scope: '/@acme/shop/forms/booking', name: 'API_KEY', value: 'tile-narrow', secret: true }, null)).toEqual({ ok: true });
+    expect(await secrets.resolve('site', '@acme/shop', 'forms/booking', 'API_KEY')).toBe('tile-narrow');
+    expect(await secrets.resolve('site', '@acme/shop', 'cart', 'API_KEY')).toBe('pkg-wide');
+
+    await secrets.hold('site', 'SERVICE_KEY', 'host-only-secret', 'system');
+    expect(await secrets.held('site', 'SERVICE_KEY')).toBe('host-only-secret');
+    expect(await secrets.resolve('site', '@host', 'x', 'SERVICE_KEY')).toBeNull();
+    expect(await secrets.resolve('site', '@host/tile', 'x', 'SERVICE_KEY')).toBeNull();
+    expect(await secrets.resolve('site', 'Bad Pkg', 'x', 'SERVICE_KEY')).toBeNull();
   });
 });

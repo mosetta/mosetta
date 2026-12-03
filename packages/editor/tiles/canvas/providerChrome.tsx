@@ -13,10 +13,11 @@ import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { useComponent, useDi } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
 import type { ICatalogEntry, IBlueprintNodeDoc } from '@mosetta/content';
+import { parseBlueprintRef } from '@mosetta/runtime/naming';
 import { listComponentsToken } from '../content/contentCommon';
 import { hostedPage, hostFallbackOf } from '../content/mountedTree';
 import { useMountedTree } from '../content/useMountedTree';
-import { formRootOf } from '../content/formRoot';
+import { editorFacetRef, formRootOf } from '../content/formRoot';
 import { ensureRefsEditing } from '../content/refsEditing';
 import { ChromeNodeSelector } from './chromeNodes';
 import type { IChromeNode } from './chromeNodes';
@@ -30,7 +31,7 @@ function ProviderChrome({ node, rootReference }: { node: IChromeNode; rootRefere
     rootReference,
     tree: hostedPage(rootReference, [{
       id: `chrome-${node.id}`,
-      reference: node.reference.replace('_t_component_', '_t_editor_'),
+      reference: editorFacetRef(node.reference),
       settings: { placement: 'chrome', subject: node.settings, subjectId: node.id },
       children: [],
     }], fallback),
@@ -139,7 +140,7 @@ export const PageSettingsIcon = (
   </svg>
 );
 
-const shortName = (reference: string): string => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
+const shortName = (reference: string): string => parseBlueprintRef(reference)?.tile ?? reference;
 
 /**
  * A control's glyph and words for the bar, by what its module is: the canvas knows no provider,

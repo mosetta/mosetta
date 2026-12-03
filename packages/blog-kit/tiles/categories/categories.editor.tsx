@@ -14,7 +14,7 @@ export default defineEditorSide({
   preview: {
     children: [{
       id: 'categories',
-      reference: '_ns_mosetta-blog_t_component_n_categories_v_0_0_1',
+      reference: '@mosetta/blog-kit@0.0.1/categories',
       settings: {},
       children: [category('all', 'All articles', ''), category('grammar', 'Grammar', 'grammar'), category('interviews', 'Interview tips', 'interviews')],
     }],

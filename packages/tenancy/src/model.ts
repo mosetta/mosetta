@@ -1,3 +1,4 @@
+import { isValidPackageName, parsePackageName } from '@mosetta/core/naming';
 import type { IRoleDefinition, IRoleAssignment } from '@mosetta/server-action/access';
 
 // The platform's tenancy model: people, projects, who may do what where. Records are plain data
@@ -99,7 +100,7 @@ export interface IProjectRecord {
  * `palettes/<brand>/` of the platform's code stores).
  */
 export interface IPaletteRecord {
-  /** stable unique identifier (`pal_...`) shared between the platform and `mosetta.json` */
+  /** stable unique identifier (`pal_...`) shared between the platform and palette publish config */
   readonly id: string;
   readonly brand: string;
   /** the project whose members publish into it */
@@ -107,18 +108,15 @@ export interface IPaletteRecord {
   readonly createdAt: string;
 }
 
-/** a palette GUID stored in `mosetta.json` and `tile_palettes.id` */
+/** a palette GUID stored in palette publish config and `tile_palettes.id` */
 export const PALETTE_ID_RE = /^[a-z0-9][a-z0-9_-]{7,63}$/i;
 
 /** generates a fresh palette GUID (`pal_<uuid>`) */
 export const paletteIdOf = (unique: string = crypto.randomUUID()): string => `pal_${unique.replace(/-/g, '')}`;
 
-/** a distribution namespace as the catalog names it */
-const NAMESPACE_RE = /^[a-z][a-z0-9-]{0,62}$/;
-
 /** the disconnected namespaces as they are kept: well-formed, each once, in order; null — not a list */
 export function asDisabledDistributions(namespaces: readonly unknown[]): string[] | null {
-  if (!namespaces.every((n): n is string => typeof n === 'string' && NAMESPACE_RE.test(n))) return null;
+  if (!namespaces.every((n): n is string => typeof n === 'string' && isValidPackageName(n))) return null;
   return [...new Set(namespaces as string[])].sort();
 }
 
@@ -187,11 +185,20 @@ export function subdomainIssue(subdomain: string): string | null {
 }
 
 /** why a brand cannot be registered as a new tile palette, or null when it can */
-export function paletteBrandIssue(brand: string): string | null {
-  if (!NAMESPACE_RE.test(brand)) return 'lowercase letters, digits and hyphens, starting with a letter (1–63 chars)';
+export function paletteBrandIssue(brand: string, options?: { readonly allowPlatformReserved?: boolean }): string | null {
+  const parsed = parsePackageName(brand);
+  if (!parsed) return 'lowercase npm package name (optional @scope/name)';
   if (brand.includes('--')) return 'no double hyphens';
-  if (RESERVED_SUBDOMAINS.has(brand) || brand.startsWith('mosetta')) return 'reserved by the platform';
+  if (!options?.allowPlatformReserved) {
+    if (parsed.scope === '@mosetta' || brand.startsWith('mosetta')) return 'reserved by the platform';
+    if (!parsed.scope && RESERVED_SUBDOMAINS.has(parsed.name)) return 'reserved by the platform';
+  }
   return null;
+}
+
+/** whether `brand` is a valid package name reserved for platform-operated system palettes (`@mosetta/*`, `mosetta*`, or reserved subdomain) */
+export function isPlatformReservedPaletteBrand(brand: string): boolean {
+  return paletteBrandIssue(brand) !== null && paletteBrandIssue(brand, { allowPlatformReserved: true }) === null;
 }
 
 /** an https origin (`https://www.acme.com`) — what a public origin must be — or null */

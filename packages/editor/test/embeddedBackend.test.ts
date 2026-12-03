@@ -26,7 +26,7 @@ const INITIAL_DOC: IPageDoc = {
 
 function call(backend: InMemoryEditorBackend, actionName: string, input: Record<string, unknown> = {}) {
   return backend.executeServerAction<Record<string, unknown>>({
-    request: { fullId: '_ns_mosetta-editor_t_server_n_content_v_0_0_89', actionName, input },
+    request: { fullId: '@mosetta/editor@0.0.89/content/server', actionName, input },
     requestHash: `${actionName}:hash`,
   });
 }
@@ -101,11 +101,11 @@ describe('InMemoryEditorBackend', () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const pkg = JSON.parse(readFileSync(resolve(here, '../package.json'), 'utf8')) as { version: string };
     expect(EmbeddedEditorRuntime.detectVersion(null)).toBe(pkg.version);
-    expect(EmbeddedEditorRuntime.tileRef('landing', 'ask', '0.0.6')).toBe('_ns_landing_t_component_n_ask_v_0_0_6');
+    expect(EmbeddedEditorRuntime.tileRef('landing', 'ask', '0.0.6')).toBe('landing@0.0.6/ask');
 
     const envelopeDoc = {
       getElementById: (id: string) => (id === 'pageContent'
-        ? { textContent: '{"fallback":"_ns_mosetta-editor_t_component_n_hostFallback_v_0_0_95"}' }
+        ? { textContent: '{"fallback":"@mosetta/editor@0.0.95/hostFallback"}' }
         : null),
       querySelectorAll: () => [],
     } as unknown as Document;
@@ -115,18 +115,38 @@ describe('InMemoryEditorBackend', () => {
       getElementById: () => null,
       querySelectorAll: () => [
         {
-          getAttribute: () => 'https://code.mosetta.org/palettes/landing/modules/_ns_package_t_package_n_a_mosetta_editor_src_embedded_embeddedEditor.css_v_0_1_2/file.css',
+          getAttribute: () => 'https://code.mosetta.org/palettes/landing/deps/@mosetta/editor@0.1.2/embedded.css',
         },
       ],
     } as unknown as Document;
     expect(EmbeddedEditorRuntime.detectVersion(linkDoc)).toBe('0.1.2');
+
+    const depInPageContentDoc = {
+      getElementById: (id: string) => (id === 'pageContent'
+        ? { textContent: '{"deps":["deps/@mosetta/editor@0.1.2-rc.1/editor@0.1.2-rc.1.js"]}' }
+        : null),
+      querySelectorAll: () => [
+        {
+          getAttribute: (attr: string) => (attr === 'href' ? 'https://code.test/@mosetta/editor@0.2.3/canvas/canvas.styles.css' : null),
+        },
+      ],
+    } as unknown as Document;
+    expect(EmbeddedEditorRuntime.detectVersion(depInPageContentDoc)).toBe('0.2.3');
+
+    const onlyDepInPageContentDoc = {
+      getElementById: (id: string) => (id === 'pageContent'
+        ? { textContent: '{"deps":["deps/@mosetta/editor@0.1.2-rc.1/editor@0.1.2-rc.1.js"]}' }
+        : null),
+      querySelectorAll: () => [],
+    } as unknown as Document;
+    expect(EmbeddedEditorRuntime.detectVersion(onlyDepInPageContentDoc)).toBe(pkg.version);
   });
 
   it('gives dark studio overrides higher specificity than dynamically-loaded scoped editor tile CSS', () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const css = readFileSync(resolve(here, '../src/embedded/embeddedEditor.css'), 'utf8');
     // Every dark rule inside the embedded editor must use the triple-compound prefix (0,3,0+)
-    // so it beats later-inserted `._ns_mosetta-editor_* .<class>` (0,2,0) rules.
+    // so it beats later-inserted `.m-<slug>-<hash> .<class>` (0,2,0) rules.
     const weakDarkSelector = /^\.mosetta-embedded-editor--dark\s/m;
     expect(css).not.toMatch(weakDarkSelector);
     expect(css).toContain('.mosetta-embedded-editor.mosetta-embedded-editor--dark[data-embedded-theme="dark"] .canvas-view__bar');

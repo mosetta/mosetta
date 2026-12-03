@@ -15,7 +15,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'editorapp');
 
 describe('typed content commands and closed raw endpoints (real dev worker)', () => {
-  const page = { id: 'home', reference: '_ns_editorapp_t_component_n_main_v_0_0_1', pattern: '/', children: [] };
+  const page = { id: 'home', reference: '@fixture/editorapp@0.0.1/main/component', pattern: '/', children: [] };
   let dev = null;
   let session = null;
   let contentRoot = '';

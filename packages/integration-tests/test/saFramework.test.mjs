@@ -20,10 +20,9 @@ describe('server-action framework bundling', () => {
   }, COLD_BUILD_TIMEOUT);
 
   it('bundles a DI + executor-aspect server module into a clean Web-API monolith with no node builtins', () => {
-    const full = '_ns_sa_t_server_n_echo_v_0_0_1';
-    const code = state.fs.get(`private/modules/${full}/${full}.js`);
+    const code = state.fs.get('private/@fixture/saframework@0.0.1/echo/echo.server.mjs');
 
-    expect(code, 'server monolith emitted at private/modules/<full-id>/').toBeTruthy();
+    expect(code, 'server monolith emitted at private/<pkg>@<ver>/<tile>/<tileBase>.server.mjs').toBeTruthy();
     expect(/from\s*['"]node:|require\(\s*['"]node:/.test(code), 'monolith has NO node: builtins').toBe(false);
     expect(/^\s*import\s/m.test(code), 'monolith is self-contained (DI + zod + core bundled in)').toBe(false);
     expect(/export/.test(code) && code.includes('module'), 'monolith exports `module`').toBe(true);

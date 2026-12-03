@@ -1,3 +1,5 @@
+import { compareVersions } from '@mosetta/content/versions';
+import { parseTileId } from '@mosetta/core/naming';
 import { IdentityError } from '@mosetta/identity';
 import { parseStoreConnectors, StoreConnectors } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
@@ -11,7 +13,7 @@ import type { IApiIdentity } from './apiAccess';
 
 /** Header naming the target project (namespace or subdomain) when publishing a multi-brand palette. */
 export const PROJECT_HEADER = 'x-mosetta-project';
-/** Header carrying the palette's local GUID (`id` from `mosetta.json`) for verification and resync. */
+/** Header carrying the palette's local GUID for verification and resync. */
 export const PALETTE_ID_HEADER = 'x-mosetta-palette-id';
 /** The key of PUBLISH_TARGETS that is no target but the template of every tile palette's stores. */
 export const PALETTES_KEY = 'palettes';
@@ -170,16 +172,6 @@ export function parsePublishTargets(raw: string | undefined): Map<string, IPubli
   return targets;
 }
 
-const versionKey = (version: string): number[] => version.split('.').map((part) => Number.parseInt(part, 10) || 0);
-
-function newerVersion(a: string, b: string): boolean {
-  const [x, y] = [versionKey(a), versionKey(b)];
-  for (let i = 0; i < Math.max(x.length, y.length); i++) {
-    if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
-  }
-  return false;
-}
-
 interface IModuleCatalogEntry {
   readonly id?: string;
   readonly reference?: { readonly namespace?: string; readonly type?: string; readonly name?: string; readonly version?: string };
@@ -216,13 +208,26 @@ export class ApiModules {
     return this.indexCatalog(Array.isArray(entities) ? entities : []);
   }
 
+  private catalogEntryOf(entity: IModuleCatalogEntry): { readonly name: string; readonly version: string } | null {
+    const ref = entity.reference;
+    if (ref?.namespace === this.namespace && ref.type === 'server' && ref.name && ref.version) {
+      return { name: ref.name, version: ref.version };
+    }
+    const parsed = entity.id ? parseTileId(entity.id) : null;
+    if (parsed && parsed.pkg === this.namespace && parsed.facet === 'server' && parsed.version !== 'live') {
+      return { name: parsed.tile, version: parsed.version };
+    }
+    return null;
+  }
+
   private indexCatalog(entities: readonly IModuleCatalogEntry[]): Map<string, string> {
     const latest = new Map<string, { id: string; version: string }>();
     for (const entity of entities) {
-      const ref = entity.reference;
-      if (!entity.id || ref?.namespace !== this.namespace || ref.type !== 'server' || !ref.name || !ref.version) continue;
-      const held = latest.get(ref.name);
-      if (!held || newerVersion(ref.version, held.version)) latest.set(ref.name, { id: entity.id, version: ref.version });
+      if (!entity.id) continue;
+      const entry = this.catalogEntryOf(entity);
+      if (!entry) continue;
+      const held = latest.get(entry.name);
+      if (!held || compareVersions(entry.version, held.version) > 0) latest.set(entry.name, { id: entity.id, version: entry.version });
     }
     return new Map([...latest].map(([name, held]) => [name, held.id]));
   }

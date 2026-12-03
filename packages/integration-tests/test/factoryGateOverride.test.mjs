@@ -20,14 +20,14 @@ const importCode = (code) => import(`data:text/javascript;base64,${Buffer.from(c
 const sri = (s) => `sha256-${crypto.createHash('sha256').update(s).digest('base64')}`;
 
 const OVERRIDE = 'x-mosetta-preview-override';
-const MAIN = '_ns_x_t_component_n_main_v_1';
-const ENGINE = '_ns_x_t_ssr_n_main_v_1';
-const CARD = '_ns_acme_t_component_n_card_v_0_0_1';
-const CARD_DRAFT = '_ns_acme_t_component_n_card_v_0_0_2';
-const BANNER_DRAFT = '_ns_acme_t_component_n_banner_v_0_0_2';
-const HELPER_DRAFT = '_ns_package_t_package_n_a_acme_helper_v_0_0_2';
-const ACTION = '_ns_acme_t_server_n_card_v_0_0_1';
-const ACTION_DRAFT = '_ns_acme_t_server_n_card_v_0_0_2';
+const MAIN = 'x@1.0.0/main/component';
+const ENGINE = 'x@1.0.0/main/ssr';
+const CARD = 'acme@0.0.1/card/component';
+const CARD_DRAFT = 'acme@0.0.2/card/component';
+const BANNER_DRAFT = 'acme@0.0.2/banner/component';
+const HELPER_DRAFT = 'deps/@acme/helper@0.0.2';
+const ACTION = 'acme@0.0.1/card/server';
+const ACTION_DRAFT = 'acme@0.0.2/card/server';
 const ROOTS = { v: 1, pages: { home: { root: MAIN, refs: [MAIN, CARD] } }, prefabs: {} };
 const pageDraft = (previewOverride) => ({ id: 'home', reference: MAIN, pattern: '/', children: [{ id: 'c', reference: CARD, children: [] }], ...(previewOverride ? { previewOverride } : {}) });
 
@@ -77,25 +77,25 @@ describe('a look with draft blocks', () => {
     const files = {
       '/modules.json': [{ id: MAIN, dependencies: [] }],
       '/private/modules.json': [{ id: ENGINE, dependencies: [] }],
-      [`/private/modules/${ENGINE}/${ENGINE}.js`]: engine,
-      [`/modules/${MAIN}/${MAIN}.js`]: "export default 'main';",
+      '/private/x@1.0.0/main/main.ssr.mjs': engine,
+      '/x@1.0.0/main/main.component.js': "export default 'main';",
       // the palette as released
       '/acme/modules.json': [{ id: CARD, dependencies: [], integrity: sri(CODE.card) }],
       '/acme/private/modules.json': [{ id: ACTION, dependencies: [], integrity: sri(CODE.action) }],
-      [`/acme/modules/${CARD}/${CARD}.js`]: CODE.card,
-      [`/acme/private/modules/${ACTION}/${ACTION}.js`]: CODE.action,
+      '/acme/acme@0.0.1/card/card.component.js': CODE.card,
+      '/acme/private/acme@0.0.1/card/card.server.mjs': CODE.action,
       // its draft `pr-42-v3`: the card and a banner at the next version, a package of the palette's own
       '/acme/drafts/pr-42-v3/modules.json': [
         { id: CARD_DRAFT, reference: { type: 'component' }, dependencies: [HELPER_DRAFT], integrity: sri(CODE.cardDraft) },
         { id: BANNER_DRAFT, reference: { type: 'component' }, dependencies: [], integrity: sri(CODE.bannerDraft) },
         { id: HELPER_DRAFT, reference: { type: 'package' }, dependencies: [], integrity: sri(CODE.helperDraft) },
-        { id: '_ns_acme_t_distribution_n_acme_v_0_0_2', reference: { type: 'distribution' } },
+        { id: 'acme@0.0.2/__palette__/distribution', reference: { type: 'distribution' } },
       ],
       '/acme/private/drafts/pr-42-v3/modules.json': [{ id: ACTION_DRAFT, dependencies: [], integrity: sri(CODE.actionDraft) }],
-      [`/acme/drafts/pr-42-v3/modules/${CARD_DRAFT}/${CARD_DRAFT}.js`]: CODE.cardDraft,
-      [`/acme/drafts/pr-42-v3/modules/${BANNER_DRAFT}/${BANNER_DRAFT}.js`]: CODE.bannerDraft,
-      [`/acme/drafts/pr-42-v3/modules/${HELPER_DRAFT}/${HELPER_DRAFT}.js`]: CODE.helperDraft,
-      [`/acme/private/drafts/pr-42-v3/modules/${ACTION_DRAFT}/${ACTION_DRAFT}.js`]: CODE.actionDraft,
+      '/acme/drafts/pr-42-v3/acme@0.0.2/card/card.component.js': CODE.cardDraft,
+      '/acme/drafts/pr-42-v3/acme@0.0.2/banner/banner.component.js': CODE.bannerDraft,
+      '/acme/drafts/pr-42-v3/deps/@acme/helper@0.0.2/helper@0.0.2.js': CODE.helperDraft,
+      '/acme/private/drafts/pr-42-v3/acme@0.0.2/card/card.server.mjs': CODE.actionDraft,
       // two drafts of the page: one takes the card from draft `pr-42-v3`, one names nothing
       '/__mosetta_s3__/content/pages/home/drafts/withdraft.json': pageDraft('acme.card:pr-42-v3'),
       '/__mosetta_s3__/content/pages/home/drafts/plaindraft.json': pageDraft(null),
@@ -136,7 +136,7 @@ describe('a look with draft blocks', () => {
 
   it('a block overridden: its draft laid over the palette with what it needs, the site told to lead it there', async () => {
     const told = await look('acme.card:pr-42-v3');
-    expect(told.overrides).toEqual({ 'acme/card': '0_0_2' });
+    expect(told.overrides).toEqual({ 'acme/card': '0.0.2' });
     expect(told.providers).toEqual(['host', 'acme', 'acme/drafts/pr-42-v3']);
     expect(told.bases[2].endsWith('/acme/drafts/pr-42-v3/')).toBe(true);
     expect(told.placed[CARD_DRAFT]).toBe('acme/drafts/pr-42-v3');
@@ -149,7 +149,7 @@ describe('a look with draft blocks', () => {
 
   it('a whole draft: every block of it', async () => {
     const told = await look('acme:pr-42-v3');
-    expect(told.overrides).toEqual({ 'acme/card': '0_0_2', 'acme/banner': '0_0_2' });
+    expect(told.overrides).toEqual({ 'acme/card': '0.0.2', 'acme/banner': '0.0.2' });
     expect(told.placed[BANNER_DRAFT]).toBe('acme/drafts/pr-42-v3');
   });
 
@@ -180,10 +180,10 @@ describe('a look with draft blocks', () => {
   it('a page draft\'s own blocks from drafts: its previews show them, with the tab\'s rules beside', async () => {
     const preview = async (token, override) => (await call(`/?previewToken=${token}`, override)).json();
     const told = await preview('home.withdraft', null);
-    expect(told.overrides, 'no word from the host needed: the draft names them').toEqual({ 'acme/card': '0_0_2' });
+    expect(told.overrides, 'no word from the host needed: the draft names them').toEqual({ 'acme/card': '0.0.2' });
     expect(told.placed[CARD_DRAFT]).toBe('acme/drafts/pr-42-v3');
     expect(told.placed[BANNER_DRAFT]).toBeUndefined();
-    expect((await preview('home.withdraft', 'acme:pr-42-v3')).overrides, 'the tab adds its own').toEqual({ 'acme/card': '0_0_2', 'acme/banner': '0_0_2' });
+    expect((await preview('home.withdraft', 'acme:pr-42-v3')).overrides, 'the tab adds its own').toEqual({ 'acme/card': '0.0.2', 'acme/banner': '0.0.2' });
     expect((await preview('home.plaindraft', null)).overrides).toBeNull();
     expect((await look(null)).overrides, 'the live site never').toBeNull();
   });

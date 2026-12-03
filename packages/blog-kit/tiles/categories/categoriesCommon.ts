@@ -11,4 +11,4 @@ export const CATEGORIES_PARTS: readonly IStylerPart[] = [
 ];
 
 /** the block the list is made of — one per category */
-export const CATEGORY_REFERENCE = '_ns_mosetta-blog_t_component_n_category_v_0_0_1';
+export const CATEGORY_REFERENCE = '@mosetta/blog-kit@0.0.1/category';

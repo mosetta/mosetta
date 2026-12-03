@@ -32,8 +32,11 @@ describe('bootstrapCatalog helpers', () => {
 
 describe('TileCatalogIndex', () => {
   it('resolves catalog entries, provider bases, integrity-versioned URLs, and on-demand descriptor discovery', async () => {
+    const modA = '@acme/ui@1.0.0/forms/card/component';
+    const modB = 'acme@1.0.0/badge/component';
+    const depOutside = 'deps/@acme/outside@1.2.0';
     const realmCatalog: Record<string, ITileDescriptor> = {
-      modA: { id: 'modA', provider: 'kit', integrity: 'sha256-AA==', dependencies: ['depOutside'] },
+      [modA]: { id: modA, provider: 'kit', integrity: 'sha256-AA==', dependencies: [depOutside] },
     };
     const sources: Record<string, string> = { kit: 'https://kit.example/' };
     const placed: Record<string, string> = {};
@@ -42,8 +45,8 @@ describe('TileCatalogIndex', () => {
     const fetchImpl = ((input: string | URL | Request): Promise<Response> => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       fetchedUrls.push(url);
-      if (url === 'https://host.example/modules/depOutside/depOutside.json') {
-        return Promise.resolve(new Response(JSON.stringify({ id: 'depOutside', assets: ['dep.css'] }), { status: 200 }));
+      if (url === 'https://host.example/deps/@acme/outside@1.2.0/outside@1.2.0.json') {
+        return Promise.resolve(new Response(JSON.stringify({ id: depOutside, assets: ['dep.css'] }), { status: 200 }));
       }
       return Promise.resolve(new Response(null, { status: 404 }));
     }) as typeof fetch;
@@ -56,31 +59,97 @@ describe('TileCatalogIndex', () => {
       fetchImpl,
     });
 
-    expect(index.sourceBaseOf('modA', 'https://host.example/')).toBe('https://kit.example/');
-    expect(index.artifactUrl('modA', 'modA.js', 'https://host.example/'))
-      .toBe('https://kit.example/modules/modA/modA.js?v=AA');
+    expect(index.sourceBaseOf(modA, 'https://host.example/')).toBe('https://kit.example/');
+    expect(index.artifactUrl(modA, `${modA}.js`, 'https://host.example/'))
+      .toBe('https://kit.example/@acme/ui@1.0.0/forms/card/card.component.js?v=AA');
+    expect(index.artifactUrl(modA, 'card.component.js', 'https://host.example/'))
+      .toBe('https://kit.example/@acme/ui@1.0.0/forms/card/card.component.js?v=AA');
+    expect(index.artifactUrl('@acme/ui@1.0.0/forms/card', '@acme/ui@1.0.0/forms/card.js', 'https://host.example/'))
+      .toBe('https://kit.example/@acme/ui@1.0.0/forms/card/card.component.js?v=AA');
+    expect(index.artifactUrl(modA, 'card.styles.css', 'https://host.example/'))
+      .toBe('https://kit.example/@acme/ui@1.0.0/forms/card/card.styles.css?v=AA');
 
-    const closure = await index.closureOf('modA', 'https://host.example/');
-    expect([...closure.keys()]).toEqual(['modA', 'depOutside']);
-    expect(placed.depOutside).toBe('https://host.example/');
-    expect(fetchedUrls).toContain('https://host.example/modules/depOutside/depOutside.json');
+    const closure = await index.closureOf(modA, 'https://host.example/');
+    expect([...closure.keys()]).toEqual([modA, depOutside]);
+    expect(placed[depOutside]).toBe('https://host.example/');
+    expect(fetchedUrls).toContain('https://host.example/deps/@acme/outside@1.2.0/outside@1.2.0.json');
+
+    await index.ensureDescriptorBeforeLoad(
+      'deps/extra-dep@0.1.0',
+      'https://kit.example/@acme/ui@1.0.0/forms/card/card.component.js',
+    );
+    expect(fetchedUrls).toContain('https://kit.example/deps/extra-dep@0.1.0/extra-dep@0.1.0.json');
 
     index.mergePage({
       providers: { extra: 'https://extra.example' },
-      catalog: { modB: { id: 'modB', provider: 'extra' } },
+      catalog: { [modB]: { id: modB, provider: 'extra' } },
     });
-    expect(index.sourceBaseOf('modB', 'https://host.example/')).toBe('https://extra.example/');
+    expect(index.sourceBaseOf(modB, 'https://host.example/')).toBe('https://extra.example/');
+  });
+
+  it('derives importerRootOf from percent-encoded %2B build metadata and %40 scoped parentUrl without fallback or root corruption', async () => {
+    const requested: string[] = [];
+    const fetchImpl = ((input: string | URL | Request): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      requested.push(url);
+      return Promise.resolve(new Response(JSON.stringify({ id: 'ok', assets: [] }), { status: 200 }));
+    }) as typeof fetch;
+
+    const index = new TileCatalogIndex({
+      base: 'https://primary.test/',
+      realmCatalog: {},
+      sources: {},
+      placed: {},
+      fetchImpl,
+    });
+
+    await index.ensureDescriptorBeforeLoad(
+      'deps/helper1@1.0.0',
+      'https://cdn2.test/sub/deps/pkg@1.0.0%2Bbuild.1/pkg@1.0.0%2Bbuild.1.js',
+    );
+    expect(requested[0]).toBe('https://cdn2.test/sub/deps/helper1@1.0.0/helper1@1.0.0.json');
+
+    await index.ensureDescriptorBeforeLoad(
+      'deps/helper2@1.0.0',
+      'https://cdn2.test/sub/%40acme/kit@1.0.0/card/card.component.js',
+    );
+    expect(requested[1]).toBe('https://cdn2.test/sub/deps/helper2@1.0.0/helper2@1.0.0.json');
+
+    await index.ensureDescriptorBeforeLoad(
+      'deps/helper3@1.0.0',
+      'https://cdn2.test/sub/app@1.0.0%2B1/card/card.component.js',
+    );
+    expect(requested[2]).toBe('https://cdn2.test/sub/deps/helper3@1.0.0/helper3@1.0.0.json');
+
+    await index.ensureDescriptorBeforeLoad(
+      'deps/helper4@1.0.0',
+      'https://cdn2.test/my%20site/%40acme/kit@1.0.0/card/card.component.js',
+    );
+    expect(requested[3]).toBe('https://cdn2.test/my%20site/deps/helper4@1.0.0/helper4@1.0.0.json');
+
+    // Smuggled %2F or %5C in segment must NOT match as module root; falls back to primary base
+    await index.ensureDescriptorBeforeLoad(
+      'deps/helper5@1.0.0',
+      'https://cdn2.test/sub/%40acme%2Fkit@1.0.0/card/card.component.js',
+    );
+    expect(requested[4]).toBe('https://primary.test/deps/helper5@1.0.0/helper5@1.0.0.json');
+
+    await index.ensureDescriptorBeforeLoad(
+      'deps/helper6@1.0.0',
+      'https://cdn2.test/sub/deps/pkg@1.0.0/a%5Cb.js',
+    );
+    expect(requested[5]).toBe('https://primary.test/deps/helper6@1.0.0/helper6@1.0.0.json');
   });
 });
 
 describe('StylesheetInjector', () => {
   it('injects dependency CSS before module CSS and deduplicates already-declared sheets', async () => {
-    const pkgId = '_ns_package_t_package_n_ui_v_1';
-    const tileId = '_ns_app_t_component_n_card_v_1';
+    const pkgId = 'deps/@acme/ui@1.0.0';
+    const tileId = '@acme/app@1.0.0/forms/card/component';
     const index = new TileCatalogIndex({
       base: 'https://host.example/',
       realmCatalog: {
-        [tileId]: { id: tileId, assets: ['card.css'], dependencies: [pkgId] },
+        [tileId]: { id: tileId, assets: ['card.styles.css'], dependencies: [pkgId] },
         [pkgId]: { id: pkgId, assets: ['pkg.css', 'already.css'] },
       },
       sources: {},
@@ -88,7 +157,7 @@ describe('StylesheetInjector', () => {
     });
 
     const appended: Array<{ rel: string; href: string }> = [];
-    const existingLinks = [{ href: `https://host.example/modules/${pkgId}/already.css` }];
+    const existingLinks = [{ href: 'https://host.example/deps/@acme/ui@1.0.0/already.css' }];
     const fakeDocument = {
       querySelectorAll: () => existingLinks,
       createElement: () => {
@@ -121,8 +190,8 @@ describe('StylesheetInjector', () => {
     await injector.ensureCss(tileId, 'https://host.example/');
 
     expect(appended).toEqual([
-      { rel: 'stylesheet', href: `https://host.example/modules/${pkgId}/pkg.css` },
-      { rel: 'stylesheet', href: `https://host.example/modules/${tileId}/card.css` },
+      { rel: 'stylesheet', href: 'https://host.example/deps/@acme/ui@1.0.0/pkg.css' },
+      { rel: 'stylesheet', href: 'https://host.example/@acme/app@1.0.0/forms/card/card.styles.css' },
     ]);
   });
 });

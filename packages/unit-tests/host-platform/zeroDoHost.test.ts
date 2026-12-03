@@ -238,7 +238,7 @@ class InMemoryBuildCoordinator implements IBuildCoordinator {
 // ---- Test suite ----
 
 const SAMPLE_TARGET: IExecutionTarget = {
-  moduleId: '_ns_forms_t_server_n_submit_v_1_0_0',
+  moduleId: 'forms@1.0.0/submit/server',
   source: { store: 'provider-private', path: 'forms.js', integrity: 'sha256-forms' },
   endpoint: null,
 };

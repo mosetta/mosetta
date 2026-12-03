@@ -18,6 +18,7 @@ import { createTileLoader } from '@mosetta/runtime/tile-loader';
 import { createFileModuleLoader } from './harness/fileLoader.mjs';
 import { build } from '../../build/src/build.mjs';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
+import { artifactKeyOf } from '../../build/src/moduleName.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
@@ -25,11 +26,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
 const require = createRequire(import.meta.url);
 
-const APP = '_ns_renderfx_t_component_n_main_v_0_0_1';
-const SSR = '_ns_renderfx_t_ssr_n_main_v_0_0_1';
-const HELLO = '_ns_renderfx_t_component_n_hello_v_0_0_1';
-const HEADMETA = '_ns_renderfx_t_component_n_headmeta_v_0_0_1';
-const ACTIONDEMO = '_ns_renderfx_t_component_n_actiondemo_v_0_0_1';
+const APP = '@fixture/renderapp@0.0.1/main/component';
+const SSR = '@fixture/renderapp@0.0.1/main/ssr';
+const HELLO = '@fixture/renderapp@0.0.1/hello/component';
+const HEADMETA = '@fixture/renderapp@0.0.1/headmeta/component';
+const ACTIONDEMO = '@fixture/renderapp@0.0.1/actiondemo/component';
 
 describe('SSR hydration stage 4 (mirror pass with holes)', () => {
   // root ssr:true; n1 server-rendered; n2 is the SAME module but opted out → a HOLE;
@@ -84,7 +85,7 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
 
     const tree = JSON.parse(dom.window.document.getElementById('pageContent').textContent);
     const moduleLoader = createFileModuleLoader({ base: pathToFileURL(distro).href.replace(/\/?$/, '/'), config: tree.settings?.versions });
-    const loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    const loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, artifactKeyOf(ref))).href);
     const refs = new Set();
     (function walk(n) { if (n.reference) refs.add(n.reference); (n.children ?? []).forEach(walk); })(tree);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
@@ -150,9 +151,11 @@ describe('SSR hydration stage 4 (mirror pass with holes)', () => {
     const CLIENT_MODULES = resolveClosure(collectSsrRefs(PAGE), graph).map((id) => `${id}.js`);
     const PROVIDERS = [{ publicBase: origin, modules: JSON.parse(state.fs.get('public/modules.json')) }];
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-ssr-hydrate-'));
-    fs.writeFileSync(path.join(dir, 'module.js'), state.fs.get(`private/modules/${SSR}/${SSR}.js`));
+    fs.writeFileSync(path.join(dir, 'module.js'), state.fs.get(`private/${artifactKeyOf(SSR)}`));
     for (const name of CLIENT_MODULES) {
-      fs.writeFileSync(path.join(dir, name), state.fs.get(`public/${artifactPath(name.replace(/\.js$/, ''))}`));
+      const dest = path.join(dir, name);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, state.fs.get(`public/${artifactPath(name.replace(/\.js$/, ''))}`));
     }
     const ssrModule = (await import(pathToFileURL(path.join(dir, 'module.js')).href)).default;
     serverHtml = await (await ssrModule.fetch(new Request(`${requestOrigin}/`), {

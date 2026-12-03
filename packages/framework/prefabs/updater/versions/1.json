@@ -1,11 +1,11 @@
 {
   "root": {
     "id": "updater-frame",
-    "reference": "_ns_mosetta-editor_t_component_n_page_v_0_0_1",
+    "reference": "@mosetta/editor@0.0.1/page",
     "children": [
       {
         "id": "updater",
-        "reference": "_ns_mosetta-framework_t_component_n_updater_v_0_0_1",
+        "reference": "@mosetta/framework@0.0.1/updater",
         "children": []
       }
     ]

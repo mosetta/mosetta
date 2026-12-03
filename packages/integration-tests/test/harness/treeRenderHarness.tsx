@@ -15,7 +15,7 @@ import { useDi } from '@mosetta/react';
 import { MODULES_HOLDER_GLOBAL, PAGE_MANAGER_TOKEN, PageManager } from '@mosetta/runtime/client';
 import type { IBlueprintNode, IBlueprint } from '@mosetta/core';
 
-const ref = (name: string) => `_ns_probe_t_component_n_${name}_v_0_0_1`;
+const ref = (name: string) => `probe@0.0.1/${name}/component`;
 
 /** how many times each module's Component ran, by node name */
 const renders: Record<string, number> = {};

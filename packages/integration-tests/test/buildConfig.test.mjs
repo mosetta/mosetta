@@ -1,6 +1,6 @@
 // Build extensibility — mosetta.build.mjs hooks (unified esbuild API).
 //  - plugins: user esbuild plugins run BEFORE the framework chain (a toy ".magic compiler");
-//  - assetExtensions (mosetta.json, data knob): a custom asset type without any plugin;
+//  - assetExtensions (package.json#mosetta, data knob): a custom asset type without any plugin;
 //  - esbuildOptions: transforms the composed esbuild options (e.g. an ssr facet's banner);
 //  - invariant guard: a hook breaking the passive factory registration fails the build LOUDLY,
 //    pointing at mosetta.build.mjs; the second build() in the SAME process also proves the
@@ -20,7 +20,7 @@ const root = path.join(here, 'fixtures', 'buildconfig');
 const cfgFile = path.join(root, 'mosetta.build.mjs');
 const cfgOriginal = fs.readFileSync(cfgFile, 'utf8');
 
-const FULL = '_ns_bcfg_t_component_n_hello_v_0_0_1';
+const FULL = '@fixture/buildconfig@0.0.1/hello/component';
 
 describe('mosetta.build.mjs extensibility', () => {
   afterAll(() => {
@@ -29,15 +29,14 @@ describe('mosetta.build.mjs extensibility', () => {
 
   it('runs plugins (.magic) + assetExtensions (.txt) + esbuildOptions (banner) on a clean build', async () => {
     const state = await build(root, { ...nodeBinding, buildConfig: await loadBuildConfig(root), log: () => {} });
-    const art = state.fs.get(`public/modules/${FULL}/${FULL}.js`);
+    const art = state.fs.get('public/@fixture/buildconfig@0.0.1/hello/hello.component.js');
     expect(art.includes('HELLO MAGIC'), 'plugins toy compiler ran (onLoad hook on .magic)').toBe(true);
     expect(
-      [...state.fs.files.keys()].some((k) => k.startsWith(`public/modules/${FULL}/`) && k.endsWith('.txt')),
-      'assetExtensions (mosetta.json) co-located the .txt asset without any plugin',
+      [...state.fs.files.keys()].some((k) => k.startsWith('public/@fixture/buildconfig@0.0.1/hello/') && k.endsWith('.txt')),
+      'assetExtensions (package.json#mosetta) co-located the .txt asset without any plugin',
     ).toBe(true);
-    const SSR = '_ns_bcfg_t_ssr_n_main_v_0_0_1';
     expect(
-      state.fs.get(`private/modules/${SSR}/${SSR}.js`).startsWith('// TAGGED-BY-HOOK'),
+      state.fs.get('private/@fixture/buildconfig@0.0.1/main/main.ssr.mjs').startsWith('// TAGGED-BY-HOOK'),
       'esbuildOptions hook reached the ssr monolith (banner)',
     ).toBe(true);
   }, COLD_BUILD_TIMEOUT);

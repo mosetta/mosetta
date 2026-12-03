@@ -1,5 +1,5 @@
 // THE FRAMEWORK ON A PAGE. Every block is built against some version of the framework's
-// packages and names it in its graph (`…_n_a_mosetta_di_v_0_0_1`); a page must run ONE copy of each
+// packages and names it in its graph (`deps/@mosetta/di@0.0.1`); a page must run ONE copy of each
 // of them — two copies of the react binding are two sets of contexts, and a block of one never
 // finds the providers of the other. Which copy is the page's RULE: `settings.versions.shared` of its
 // root, over the default — every package of the `@mosetta/*` family a singleton at the HIGHEST
@@ -12,9 +12,19 @@
 // with a catalog whose edges already lead where the rule says: the closure, the preloads, the
 // integrities and the linked set are the aligned ones, computed by the very same functions.
 import { compareVersions } from '@mosetta/content/versions';
-import { normalizeSpecifier, normalizeVersion, parseDependencyFullId } from '@mosetta/runtime/naming';
+import {
+  depCdnPath,
+  formatBlueprintRef,
+  formatDepId,
+  formatTileId,
+  isDepId,
+  parseBlueprintRef,
+  parseDepId,
+  parseTileId,
+} from '@mosetta/runtime/naming';
+import { canonicalDepSpecifier } from './router/closure';
 import type { TDependencyGraph } from './router/closure';
-import { mosaicTileSlice, fullGraphOf } from './scriptEntries';
+import { byDepCdnOf, mosaicTileSlice, fullGraphOf } from './scriptEntries';
 import type { ITileDescriptor, TTileDescriptors } from './scriptEntries';
 
 interface IRule {
@@ -31,8 +41,8 @@ export const DEFAULT_SHARED: TShared = { '@mosetta/*': { singleton: true, versio
 
 const HIGHEST = 'highest';
 
-/** a wildcard key (`@scope/*`) → the normalized prefix its packages share, or null */
-const prefixOf = (key: string): string | null => (key.endsWith('/*') ? normalizeSpecifier(key.slice(0, -1)) : null);
+/** a wildcard key (`@scope/*`) → the package prefix its packages share, or null */
+const prefixOf = (key: string): string | null => (key.endsWith('/*') ? key.slice(0, -1) : null);
 
 interface IVersioned {
   readonly settings?: { readonly versions?: { readonly shared?: TShared } & Record<string, unknown> } & Record<string, unknown>;
@@ -58,16 +68,19 @@ interface IWildcardRule {
   readonly rule: IRule;
 }
 
-function collectPackageVersions(packageIds: Iterable<string>): Map<string, Set<string>> {
-  const versions = new Map<string, Set<string>>();
+function collectPackageVersions(packageIds: Iterable<string>): Map<string, Map<string, Set<string>>> {
+  const bySpec = new Map<string, Map<string, Set<string>>>();
   for (const id of packageIds) {
-    const parsed = parseDependencyFullId(id);
+    const parsed = parseDepId(id);
     if (!parsed) continue;
-    const seen = versions.get(parsed.normSpecifier) ?? new Set<string>();
-    seen.add(parsed.normVersion);
-    versions.set(parsed.normSpecifier, seen);
+    const spec = canonicalDepSpecifier(parsed);
+    let byVer = bySpec.get(spec);
+    if (!byVer) bySpec.set(spec, (byVer = new Map()));
+    let rawIds = byVer.get(parsed.version);
+    if (!rawIds) byVer.set(parsed.version, (rawIds = new Set()));
+    rawIds.add(id);
   }
-  return versions;
+  return bySpec;
 }
 
 function stripHighestRules(rules: Record<string, IRule>): Record<string, IRule> {
@@ -80,13 +93,30 @@ function stripHighestRules(rules: Record<string, IRule>): Record<string, IRule> 
   return resolved;
 }
 
-function settlePackageVersion(rule: IRule, seen: Set<string>): { readonly version: string; readonly settled: string[]; readonly target: string } | null {
+function settlePackageVersion(
+  rule: IRule,
+  byVer: ReadonlyMap<string, ReadonlySet<string>>,
+): { readonly version: string; readonly remaps: Array<readonly [string, string]> } | null {
   const wanted = rule.pin ?? rule.version;
-  const version = wanted === HIGHEST ? [...seen].sort((a, b) => compareVersions(b, a))[0] : wanted;
+  const seen = [...byVer.keys()];
+  const version = wanted === HIGHEST ? seen.sort((a, b) => compareVersions(b, a))[0] : wanted;
   if (!version) return null;
-  const target = normalizeVersion(version);
-  const settled = [...seen].filter((at) => at !== target);
-  return settled.length ? { version, settled, target } : null;
+  const targetByCdn = new Map<string, string>();
+  for (const rawId of byVer.get(version) ?? []) {
+    const cdn = depCdnPath(rawId);
+    if (cdn && !targetByCdn.has(cdn)) targetByCdn.set(cdn, rawId);
+  }
+  const remaps: Array<readonly [string, string]> = [];
+  for (const [ver, rawIds] of byVer) {
+    if (ver === version) continue;
+    for (const rawId of rawIds) {
+      const parsed = parseDepId(rawId)!;
+      const candidate = formatDepId(parsed.specifier, version);
+      const cdn = depCdnPath(candidate);
+      remaps.push([rawId, (cdn && targetByCdn.get(cdn)) ?? candidate]);
+    }
+  }
+  return remaps.length ? { version, remaps } : null;
 }
 
 export function resolveRule(shared: TShared | undefined, packageIds: Iterable<string>): { shared: Record<string, IRule>; remap: Map<string, string> } {
@@ -95,22 +125,20 @@ export function resolveRule(shared: TShared | undefined, packageIds: Iterable<st
     const prefix = prefixOf(key);
     return prefix ? [{ prefix, rule }] : [];
   });
-  const ownKeyOf = new Map(Object.keys(rules).filter((key) => !prefixOf(key)).map((key) => [normalizeSpecifier(key), key]));
+  const ownKeyOf = new Map(Object.keys(rules).filter((key) => !prefixOf(key)).map((key) => [canonicalDepSpecifier(key), key]));
   const versions = collectPackageVersions(packageIds);
   const resolved = stripHighestRules(rules);
   const remap = new Map<string, string>();
-  for (const [specifier, seen] of versions) {
+  for (const [specifier, byVer] of versions) {
     const own = ownKeyOf.get(specifier);
     const wildcard = wildcards.find((w) => specifier.startsWith(w.prefix))?.rule;
     if (!own && !wildcard) continue;
     const rule: IRule = { ...(wildcard ?? {}), ...(own ? rules[own] : {}) };
-    const outcome = settlePackageVersion(rule, seen);
+    const outcome = settlePackageVersion(rule, byVer);
     if (!outcome) continue;
-    for (const at of outcome.settled) {
-      remap.set(`_ns_package_t_package_n_${specifier}_v_${at}`, `_ns_package_t_package_n_${specifier}_v_${outcome.target}`);
-    }
+    for (const [fromId, toId] of outcome.remaps) remap.set(fromId, toId);
     const { version: _version, pin: _pin, ...rest } = rule;
-    resolved[own ?? specifier] = { ...rest, version: outcome.version.replace(/_/g, '.') };
+    resolved[own ?? specifier] = { ...rest, version: outcome.version };
   }
   return { shared: resolved, remap };
 }
@@ -124,10 +152,17 @@ function alignedCatalog(catalog: TTileDescriptors, remap: ReadonlyMap<string, st
   if (!byRemap) alignedCatalogs.set(catalog, (byRemap = new Map()));
   const known = byRemap.get(key);
   if (known) return known;
+  const byCdn = byDepCdnOf(catalog);
+  const rewriteDep = (dep: string): string => {
+    const mapped = remap.get(dep) ?? dep;
+    if (mapped in catalog) return mapped;
+    const cdn = depCdnPath(mapped);
+    return (cdn && byCdn.get(cdn)) ?? mapped;
+  };
   const led: Record<string, ITileDescriptor> = {};
   for (const [id, entity] of Object.entries(catalog)) {
-    const dependencies = entity.dependencies?.map((dep) => remap.get(dep) ?? dep);
-    const lazyDependencies = entity.lazyDependencies?.map((dep) => remap.get(dep) ?? dep);
+    const dependencies = entity.dependencies?.map(rewriteDep);
+    const lazyDependencies = entity.lazyDependencies?.map(rewriteDep);
     led[id] = dependencies || lazyDependencies
       ? { ...entity, ...(dependencies ? { dependencies } : {}), ...(lazyDependencies ? { lazyDependencies } : {}) }
       : entity;
@@ -136,8 +171,6 @@ function alignedCatalog(catalog: TTileDescriptors, remap: ReadonlyMap<string, st
   byRemap.set(key, made);
   return made;
 }
-
-const MODULE_REFERENCE_RE = /^(_ns_(.+?)_t_[a-z][A-Za-z0-9]*_n_.+)_v_([A-Za-z0-9_]+)$/;
 
 /** each catalog's tools, led to their latest — computed once per catalog */
 const toolLeads = new WeakMap<TTileDescriptors, (reference: unknown) => unknown>();
@@ -155,23 +188,24 @@ export function toolLeadOf(catalog: TTileDescriptors): (reference: unknown) => u
   const tools = new Set<string>();
   const latest = new Map<string, { version: string; id: string }>();
   for (const [id, entity] of Object.entries(catalog)) {
-    const reference = (entity as { reference?: { type?: string; namespace?: string } }).reference;
-    if (reference?.type === 'distribution' && (entity as { internal?: unknown }).internal === true && reference.namespace) tools.add(reference.namespace);
-    const match = MODULE_REFERENCE_RE.exec(id);
-    if (!match || match[2] === 'package') continue;
-    const at = latest.get(match[1]);
-    if (!at || compareVersions(match[3], at.version) > 0) latest.set(match[1], { version: match[3], id });
+    const ref = (entity as { reference?: { type?: string; namespace?: string } }).reference;
+    if (ref?.type === 'distribution' && (entity as { internal?: unknown }).internal === true && ref.namespace) tools.add(ref.namespace);
+    const parsed = parseTileId(id);
+    if (!parsed || parsed.version === 'live' || parsed.facet === 'distribution' || parsed.facet === 'prefab') continue;
+    const key = `${parsed.pkg}\0${parsed.tile}\0${parsed.facet}`;
+    const at = latest.get(key);
+    if (!at || compareVersions(parsed.version, at.version) > 0) latest.set(key, { version: parsed.version, id });
   }
   const lead = (reference: unknown): unknown => {
     if (typeof reference !== 'string' || !tools.size) return reference;
-    const match = MODULE_REFERENCE_RE.exec(reference);
-    // a facet the catalog does not list (an ssr engine) follows its component's latest
-    if (!match || !tools.has(match[2])) return reference;
-    const facet = /_t_([a-z][A-Za-z0-9]*)_n_/.exec(reference)?.[1];
-    const id = latest.get(match[1])?.id ?? (facet && facet !== 'component'
-      ? latest.get(match[1].replace(`_t_${facet}_n_`, '_t_component_n_'))?.id.replace('_t_component_n_', `_t_${facet}_n_`)
-      : undefined);
-    return id ?? reference;
+    const parsed = parseBlueprintRef(reference);
+    if (!parsed || parsed.version === 'live' || !tools.has(parsed.pkg)) return reference;
+    const own = latest.get(`${parsed.pkg}\0${parsed.tile}\0${parsed.facet}`)?.id;
+    if (own) return parseTileId(reference) ? own : formatBlueprintRef(parseTileId(own)!);
+    if (parsed.facet === 'component') return reference;
+    const comp = latest.get(`${parsed.pkg}\0${parsed.tile}\0component`)?.id;
+    const compParsed = comp ? parseTileId(comp) : null;
+    return compParsed ? formatTileId({ ...compParsed, facet: parsed.facet }) : reference;
   };
   toolLeads.set(catalog, lead);
   return lead;
@@ -201,12 +235,25 @@ export function withLatestTools<TDoc>(doc: TDoc, catalog: TTileDescriptors): TDo
  * catalog its closure is computed over, with the edges led by the rule. A page that needs no remap
  * keeps its catalog as it is.
  */
+function collectSliceDepIds(slice: TTileDescriptors): Set<string> {
+  const packageIds = new Set<string>();
+  const addDeps = (deps?: readonly string[]) => {
+    for (const dep of deps ?? []) if (isDepId(dep)) packageIds.add(dep);
+  };
+  for (const [id, entity] of Object.entries(slice)) {
+    if (isDepId(id)) packageIds.add(id);
+    addDeps(entity.dependencies);
+    addDeps(entity.lazyDependencies);
+  }
+  return packageIds;
+}
+
 export function alignPage<TDoc>(given: TDoc, catalog: TTileDescriptors, graph: TDependencyGraph = fullGraphOf(catalog)): IAlignedPage<TDoc> {
   // the tools first: what they are at decides which packages the page's graphs name
   const doc = withLatestTools(given, catalog);
   const page = doc as unknown as IVersioned;
-  const packages = Object.keys(mosaicTileSlice(doc, catalog)).filter((id) => parseDependencyFullId(id) !== null);
-  const { shared, remap } = resolveRule(page.settings?.versions?.shared, packages);
+  const packageIds = collectSliceDepIds(mosaicTileSlice(doc, catalog));
+  const { shared, remap } = resolveRule(page.settings?.versions?.shared, packageIds);
   const versions = { ...(page.settings?.versions ?? {}), shared };
   const aligned = { ...page, settings: { ...(page.settings ?? {}), versions } } as unknown as TDoc;
   if (!remap.size) return { doc: aligned, catalog, graph };

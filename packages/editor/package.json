@@ -12,14 +12,23 @@
     "src",
     "tiles",
     "prefabs",
-    "mosetta.json",
     "README.md",
     "docs.md"
   ],
   "exports": {
-    ".": "./mosetta.json",
     "./embedded": "./src/embedded/index.ts",
-    "./embedded.css": "./src/embedded/embeddedEditor.css"
+    "./embedded.css": "./src/embedded/embeddedEditor.css",
+    "./content": "./tiles/content/content.server.ts",
+    "./memory": "./tiles/memory/memory.server.ts",
+    "./mcp": {
+      "mosetta:editor": "./tiles/mcp/mcp.editor.tsx",
+      "mosetta:server": "./tiles/mcp/mcp.server.ts"
+    },
+    "./*": "./tiles/*/*.component.tsx"
+  },
+  "mosetta": {
+    "title": "Editor",
+    "internal": true
   },
   "dependencies": {
     "@mosetta/browser-forge": "workspace:*",

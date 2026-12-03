@@ -2,22 +2,97 @@
  * @doc mosetta doctor
  *
  * `mosetta doctor [--root <dir>] [--target <name>] [--offline] [--json]` — diagnose local project
- * configuration, Node.js version, publish link, brand/target alignment, saved CLI authentication,
- * installation connectivity, local dev secrets, and build readiness. Never prints secret or token
- * values.
+ * configuration, Node.js version, package.json manifest/exports, .gitignore, publish link,
+ * package/target alignment, saved CLI authentication, installation connectivity, local dev secrets,
+ * and build readiness. Never prints secret or token values.
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { isValidPackageName } from '@mosetta/runtime/naming';
 import {
   DEFAULT_CLOUD_CABINET,
-  brandTargetMismatch,
   configDir,
+  packageTargetMismatch,
+  parsePaletteTarget,
+  publishConfigPath,
+  publishTargetOf,
+  readPublishConfig,
 } from './login.mjs';
 import { originOf } from './oauthClient.mjs';
 import { credentialPath, readCredential } from './oauthCredentials.mjs';
 
-const BRAND_RE = /^[a-z0-9][a-z0-9-]*$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const HOST_URL_RE = /(?:https?:\/\/(?:[a-z0-9-]+\.)?|\b)mosetta\.(?:org|dev|link)\b/i;
+const FORBIDDEN_MOSETTA_KEYS = new Set([
+  'brand',
+  'namespace',
+  'type',
+  'libraries',
+  'devLibraries',
+  'publish',
+  'id',
+  'tileHosts',
+  'devPages',
+]);
+const ALLOWED_MOSETTA_KEYS = new Set([
+  'title',
+  'description',
+  'icon',
+  'cover',
+  'base',
+  'internal',
+  'permissions',
+  'service',
+  'workbench',
+  'telemetryEvents',
+  'excludeLibraries',
+  'assetExtensions',
+  'buildConfigWasm',
+  'source',
+]);
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function findHostUrl(value) {
+  if (typeof value === 'string') return HOST_URL_RE.test(value) ? value : null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const hit = findHostUrl(item);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (isPlainObject(value)) {
+    for (const v of Object.values(value)) {
+      const hit = findHostUrl(v);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+function findGitignoreRoot(startDir) {
+  let dir = path.resolve(startDir);
+  for (;;) {
+    const gitignore = path.join(dir, '.gitignore');
+    const gitDir = path.join(dir, '.git');
+    if (fs.existsSync(gitignore) || fs.existsSync(gitDir)) {
+      return { dir, gitignore, hasGit: fs.existsSync(gitDir) };
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
+function gitignoreIgnoresMosetta(content) {
+  return content.split(/\r?\n/).some((rawLine) => {
+    const line = rawLine.replace(/#.*$/, '').trim();
+    return line === '.mosetta' || line === '.mosetta/' || line === '/.mosetta' || line === '/.mosetta/' || line === '.mosetta/**';
+  });
+}
 
 /** Parse CLI arguments for `mosetta doctor [--target <name>] [--offline] [--json]`. */
 export function parseDoctorArgs(args) {
@@ -64,6 +139,179 @@ function checkNodeVersion(nodeVersion) {
   };
 }
 
+function validatePackageJsonCheck(root) {
+  const pkgPath = path.join(root, 'package.json');
+  if (!fs.existsSync(pkgPath)) {
+    return {
+      pkg: null,
+      check: {
+        id: 'package',
+        status: 'fail',
+        message: `package.json not found in ${root}`,
+        hint: 'Run "mosetta init" or create package.json with name, version, exports, and mosetta.',
+      },
+    };
+  }
+
+  let pkg;
+  try {
+    pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  } catch (err) {
+    return {
+      pkg: null,
+      check: {
+        id: 'package',
+        status: 'fail',
+        message: `package.json is not valid JSON (${err instanceof Error ? err.message : String(err)})`,
+        hint: 'Fix JSON syntax errors in package.json.',
+      },
+    };
+  }
+
+  if (!isPlainObject(pkg)) {
+    return {
+      pkg: null,
+      check: {
+        id: 'package',
+        status: 'fail',
+        message: 'package.json must be a JSON object',
+        hint: 'Fix package.json.',
+      },
+    };
+  }
+
+  if (typeof pkg.name !== 'string' || !isValidPackageName(pkg.name)) {
+    return {
+      pkg,
+      check: {
+        id: 'package',
+        status: 'fail',
+        message: `package.json has missing or invalid npm package "name" (${JSON.stringify(pkg.name ?? null)})`,
+        hint: 'Set "name" to a valid lowercase npm package name (e.g. "@acme/my-palette" or "my-palette").',
+      },
+    };
+  }
+
+  for (const forbiddenTop of ['brand', 'libraries', 'devLibraries', 'publish']) {
+    if (Object.hasOwn(pkg, forbiddenTop)) {
+      return {
+        pkg,
+        check: {
+          id: 'package',
+          status: 'fail',
+          message: `package.json contains forbidden legacy field "${forbiddenTop}"`,
+          hint: 'Remove legacy manifest fields from package.json; move publish settings to .mosetta/publish.json.',
+        },
+      };
+    }
+  }
+
+  if (pkg.exports !== undefined) {
+    if (!isPlainObject(pkg.exports)) {
+      return {
+        pkg,
+        check: {
+          id: 'package',
+          status: 'fail',
+          message: 'package.json "exports" must be a plain JSON object',
+          hint: 'Declare tiles in package.json#exports.',
+        },
+      };
+    }
+    if (Object.hasOwn(pkg.exports, '.') && typeof pkg.exports['.'] !== 'string') {
+      return {
+        pkg,
+        check: {
+          id: 'package',
+          status: 'fail',
+          message: 'package.json exports["."] must be a string entrypoint when present',
+          hint: 'Set exports["."] to a string module path.',
+        },
+      };
+    }
+  }
+
+  if (pkg.mosetta !== undefined) {
+    if (!isPlainObject(pkg.mosetta)) {
+      return {
+        pkg,
+        check: {
+          id: 'package',
+          status: 'fail',
+          message: 'package.json "mosetta" must be a plain JSON object',
+          hint: 'Set package.json#mosetta to an object.',
+        },
+      };
+    }
+    for (const key of Object.keys(pkg.mosetta)) {
+      if (FORBIDDEN_MOSETTA_KEYS.has(key)) {
+        return {
+          pkg,
+          check: {
+            id: 'package',
+            status: 'fail',
+            message: `package.json#mosetta contains forbidden legacy key "${key}"`,
+            hint: `Remove "${key}" from package.json#mosetta.`,
+          },
+        };
+      }
+      if (!ALLOWED_MOSETTA_KEYS.has(key)) {
+        return {
+          pkg,
+          check: {
+            id: 'package',
+            status: 'fail',
+            message: `package.json#mosetta contains unknown key "${key}"`,
+            hint: `Remove unknown key "${key}" from package.json#mosetta.`,
+          },
+        };
+      }
+    }
+    const hostHit = findHostUrl(pkg.mosetta);
+    if (hostHit) {
+      return {
+        pkg,
+        check: {
+          id: 'package',
+          status: 'fail',
+          message: `package.json#mosetta contains forbidden Mosetta host URL (${hostHit})`,
+          hint: 'Move host origins to .mosetta/publish.json.',
+        },
+      };
+    }
+  }
+
+  const metaHostHit = findHostUrl(pkg.homepage) ?? findHostUrl(pkg.repository);
+  if (metaHostHit) {
+    return {
+      pkg,
+      check: {
+        id: 'package',
+        status: 'fail',
+        message: `package.json contains forbidden Mosetta host URL (${metaHostHit})`,
+        hint: 'Remove Mosetta host URLs from package.json.',
+      },
+    };
+  }
+
+  if (typeof pkg.version !== 'string' || !SEMVER_RE.test(pkg.version)) {
+    return {
+      pkg,
+      check: {
+        id: 'package',
+        status: 'warn',
+        message: `package.json has missing or invalid semver "version" (${JSON.stringify(pkg.version ?? null)})`,
+        hint: 'Set a valid semver "version" (for example "0.0.1") in package.json.',
+      },
+    };
+  }
+
+  return {
+    pkg,
+    check: { id: 'package', status: 'pass', message: `package.json valid (${pkg.name}@${pkg.version})` },
+  };
+}
+
 async function probeWellKnown(origin, fetchImpl) {
   const url = `${origin}/.well-known/oauth-protected-resource/mcp`;
   try {
@@ -96,129 +344,112 @@ export async function runDoctor(root, {
   // 1. node
   checks.push(checkNodeVersion(nodeVersion));
 
-  // 2. manifest
-  let manifest = null;
-  const manifestPath = path.join(root, 'mosetta.json');
-  if (!fs.existsSync(manifestPath)) {
+  // 2. legacy manifest rejection (mosetta.json is abolished)
+  const legacyManifestPath = path.join(root, 'mosetta.json');
+  if (fs.existsSync(legacyManifestPath)) {
     checks.push({
-      id: 'manifest',
+      id: 'legacy-manifest',
       status: 'fail',
-      message: `mosetta.json not found in ${root}`,
-      hint: 'Run "mosetta init" or pass --root <project-dir>.',
+      message: `Legacy mosetta.json found in ${root} — abolished by package-native palettes`,
+      hint: 'Migrate tile declarations to package.json#exports + package.json#mosetta, move publish targets to .mosetta/publish.json, and delete mosetta.json.',
     });
-  } else {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        checks.push({
-          id: 'manifest',
-          status: 'fail',
-          message: 'mosetta.json must be a JSON object',
-          hint: 'Fix the structure of mosetta.json.',
-        });
-      } else {
-        manifest = parsed;
-        if (typeof manifest.brand === 'string' && BRAND_RE.test(manifest.brand)) {
-          checks.push({ id: 'manifest', status: 'pass', message: `mosetta.json valid (brand: "${manifest.brand}")` });
-        } else {
-          checks.push({
-            id: 'manifest',
-            status: 'fail',
-            message: `mosetta.json has missing or invalid "brand" (${JSON.stringify(manifest.brand ?? null)})`,
-            hint: 'Set "brand" to a lowercase kebab-case name matching ^[a-z0-9][a-z0-9-]*$.',
-          });
-        }
-      }
-    } catch (err) {
-      checks.push({
-        id: 'manifest',
-        status: 'fail',
-        message: `mosetta.json is not valid JSON (${err instanceof Error ? err.message : String(err)})`,
-        hint: 'Fix JSON syntax errors in mosetta.json.',
-      });
-    }
   }
 
   // 3. package
-  const pkgPath = path.join(root, 'package.json');
-  if (!fs.existsSync(pkgPath)) {
-    checks.push({
-      id: 'package',
-      status: 'fail',
-      message: `package.json not found in ${root}`,
-      hint: 'Create package.json with a valid semver "version".',
-    });
-  } else {
-    try {
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-      if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) {
-        checks.push({
-          id: 'package',
-          status: 'fail',
-          message: 'package.json must be a JSON object',
-          hint: 'Fix package.json.',
-        });
-      } else if (typeof pkg.version === 'string' && SEMVER_RE.test(pkg.version)) {
-        checks.push({ id: 'package', status: 'pass', message: `package.json valid (version: ${pkg.version})` });
+  const pkgResult = validatePackageJsonCheck(root);
+  const pkg = pkgResult.pkg;
+  checks.push(pkgResult.check);
+
+  // 4. gitignore (.mosetta/ should be ignored when git or .mosetta/ is present)
+  const gitInfo = findGitignoreRoot(root);
+  const hasMosettaDir = fs.existsSync(path.join(root, '.mosetta'));
+  if (gitInfo?.hasGit || hasMosettaDir) {
+    const gitignoreFile = gitInfo?.gitignore ?? path.join(root, '.gitignore');
+    if (!fs.existsSync(gitignoreFile)) {
+      checks.push({
+        id: 'gitignore',
+        status: 'warn',
+        message: '.gitignore is missing and does not ignore .mosetta/',
+        hint: 'Create .gitignore with ".mosetta/" so local publish targets and secrets are never committed.',
+      });
+    } else {
+      const gitignoreText = fs.readFileSync(gitignoreFile, 'utf8');
+      if (gitignoreIgnoresMosetta(gitignoreText)) {
+        checks.push({ id: 'gitignore', status: 'pass', message: '.gitignore ignores .mosetta/' });
       } else {
         checks.push({
-          id: 'package',
+          id: 'gitignore',
           status: 'warn',
-          message: `package.json has missing or invalid semver "version" (${JSON.stringify(pkg.version ?? null)})`,
-          hint: 'Set a valid semver "version" (for example "0.0.1") in package.json.',
+          message: '.gitignore does not list .mosetta/',
+          hint: 'Add ".mosetta/" to .gitignore so local publish targets and secrets are never committed.',
         });
       }
-    } catch (err) {
-      checks.push({
-        id: 'package',
-        status: 'fail',
-        message: `package.json is not valid JSON (${err instanceof Error ? err.message : String(err)})`,
-        hint: 'Fix JSON syntax errors in package.json.',
-      });
     }
   }
 
-  // 4. publish
-  const entry = manifest?.publish?.[target] && typeof manifest.publish[target] === 'object'
-    ? manifest.publish[target]
-    : null;
-  if (entry) {
+  // 5. publish (.mosetta/publish.json + MOSETTA_* env)
+  let entry = null;
+  let publishError = null;
+  let hasConfiguredPublish = false;
+  try {
+    const fileState = readPublishConfig(root);
+    const fileEntry = fileState.config.targets?.[target] ?? null;
+    const resolved = publishTargetOf(root, target, { env, defaultToCloud: true });
+    const hasEnvConfig = Boolean(env.MOSETTA_CABINET || env.MOSETTA_API || env.MOSETTA_TARGET || env.MOSETTA_PROJECT);
+    if (fileEntry || hasEnvConfig) {
+      hasConfiguredPublish = true;
+      entry = resolved;
+    } else {
+      entry = resolved;
+    }
+  } catch (err) {
+    publishError = err instanceof Error ? err.message : String(err);
+  }
+
+  if (publishError) {
+    checks.push({
+      id: 'publish',
+      status: 'fail',
+      message: publishError,
+      hint: `Fix ${publishConfigPath(root)} or run: mosetta link`,
+    });
+  } else if (hasConfiguredPublish && entry) {
     const linkedProject = entry.project ?? entry.site;
     const details = [
       entry.cabinet ? `cabinet: ${entry.cabinet}` : null,
       linkedProject ? `project: ${linkedProject}` : null,
       entry.target ? `target: ${entry.target}` : null,
     ].filter(Boolean).join(', ');
-    checks.push({ id: 'publish', status: 'pass', message: `publish.${target} configured (${details || 'present'})` });
+    checks.push({ id: 'publish', status: 'pass', message: `publish targets.${target} configured (${details || 'present'})` });
   } else {
     checks.push({
       id: 'publish',
       status: 'warn',
-      message: `publish.${target} is not configured in mosetta.json`,
-      hint: 'Run: mosetta login',
+      message: `targets.${target} is not configured in .mosetta/publish.json`,
+      hint: 'Run: mosetta link (or mosetta login)',
     });
   }
 
-  // 5. brand-match
-  if (entry && /^palettes\/([a-z0-9][a-z0-9-]*)$/.test(entry.target ?? '')) {
-    const mismatch = brandTargetMismatch(manifest, entry);
+  // 6. package-match
+  if (entry && parsePaletteTarget(entry.target)) {
+    const mismatch = packageTargetMismatch(pkg, entry);
     if (mismatch) {
       checks.push({
-        id: 'brand-match',
+        id: 'package-match',
         status: 'fail',
-        message: `mosetta.json "brand" ("${mismatch.brand}") does not match publish.${target}.target ("palettes/${mismatch.palette}")`,
-        hint: `Set "brand": "${mismatch.palette}" in mosetta.json and rebuild, or create a site named "${mismatch.brand}" (mosetta site create ${mismatch.brand}).`,
+        message: `package.json "name" ("${mismatch.packageName}") does not match targets.${target}.target ("palettes/${mismatch.palette}")`,
+        hint: `Run "mosetta link --target-path palettes/${mismatch.packageName}" or update package.json "name" to "${mismatch.palette}".`,
       });
-    } else if (manifest?.brand) {
+    } else if (pkg?.name) {
       checks.push({
-        id: 'brand-match',
+        id: 'package-match',
         status: 'pass',
-        message: `brand "${manifest.brand}" matches publish.${target}.target ("${entry.target}")`,
+        message: `package "${pkg.name}" matches targets.${target}.target ("${entry.target}")`,
       });
     }
   }
 
-  // 6. auth
+  // 7. auth
   let cabinetOrigin = null;
   let apiOrigin = null;
   try {
@@ -227,8 +458,8 @@ export async function runDoctor(root, {
     checks.push({
       id: 'auth',
       status: 'fail',
-      message: `publish.${target}.cabinet is not a valid origin (${err instanceof Error ? err.message : String(err)})`,
-      hint: 'Set publish.<target>.cabinet to an HTTPS origin and run: mosetta login',
+      message: `targets.${target}.cabinet is not a valid origin (${err instanceof Error ? err.message : String(err)})`,
+      hint: 'Set targets.<target>.cabinet to an HTTPS origin and run: mosetta login',
     });
   }
   if (entry?.api) {
@@ -302,7 +533,7 @@ export async function runDoctor(root, {
     }
   }
 
-  // 7. connectivity
+  // 8. connectivity
   if (!offline && cabinetOrigin) {
     const originsToProbe = [cabinetOrigin];
     if (apiOrigin && apiOrigin !== cabinetOrigin) {
@@ -326,7 +557,7 @@ export async function runDoctor(root, {
     }
   }
 
-  // 8. local-secrets
+  // 9. local-secrets
   const localSecretsPath = path.join(root, '.mosetta', 'secrets.json');
   if (!fs.existsSync(localSecretsPath)) {
     checks.push({
@@ -337,7 +568,7 @@ export async function runDoctor(root, {
   } else {
     try {
       const parsed = JSON.parse(fs.readFileSync(localSecretsPath, 'utf8'));
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      if (!isPlainObject(parsed)) {
         checks.push({
           id: 'local-secrets',
           status: 'fail',
@@ -347,7 +578,7 @@ export async function runDoctor(root, {
       } else {
         let count = 0;
         for (const entries of Object.values(parsed)) {
-          if (entries && typeof entries === 'object' && !Array.isArray(entries)) {
+          if (isPlainObject(entries)) {
             count += Object.keys(entries).length;
           }
         }
@@ -367,7 +598,7 @@ export async function runDoctor(root, {
     }
   }
 
-  // 9. build
+  // 10. build
   const modulesPath = path.join(root, 'dist', 'public', 'modules.json');
   if (fs.existsSync(modulesPath)) {
     checks.push({ id: 'build', status: 'pass', message: 'dist/public/modules.json is present' });

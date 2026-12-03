@@ -12,6 +12,8 @@
 // The runner serves addresses from the roots file (roots.ts): every publish writes an address's
 // route and what it points at there, so a request finds its address without reading the page.
 
+import { parseTileId } from '@mosetta/core/naming';
+
 export type TEndpointKind = 'handler' | 'action';
 
 /** what makes a page document an address: a handler of the root module, or one of its actions */
@@ -36,7 +38,12 @@ export interface IEndpointEntry {
 export const RESERVED_ENDPOINT_PREFIXES: readonly string[] = ['/__mosetta__', '/api/server-action'];
 
 const HANDLER_RE = /^[A-Za-z][A-Za-z0-9_]*$/;
-const SERVER_MODULE_RE = /^_ns_[A-Za-z0-9._-]+_t_server_n_[A-Za-z0-9._-]+_v_[A-Za-z0-9_]+$/;
+
+const isServerModule = (ref: unknown): ref is string => {
+  if (typeof ref !== 'string') return false;
+  const parsed = parseTileId(ref);
+  return parsed !== null && parsed.facet === 'server' && parsed.version !== 'live';
+};
 
 /** whether a route belongs to the host (an address there would never be reached) */
 export function isReservedRoute(pattern: string): boolean {
@@ -73,7 +80,7 @@ export function endpointEntryOf(doc: unknown): IEndpointEntry | null {
   const spec = endpointSpecOf(doc);
   const page = doc as { pattern?: unknown; reference?: unknown; settings?: unknown } | null;
   if (!spec || typeof page?.pattern !== 'string' || !page.pattern.startsWith('/') || isReservedRoute(page.pattern)) return null;
-  if (typeof page.reference !== 'string' || !SERVER_MODULE_RE.test(page.reference) || !HANDLER_RE.test(nameOf(spec))) return null;
+  if (typeof page.reference !== 'string' || !isServerModule(page.reference) || !HANDLER_RE.test(nameOf(spec))) return null;
   if (spec.kind === 'action') return { pattern: page.pattern, kind: 'action', module: page.reference, action: spec.action };
   const settings = settingsOf(page);
   return { pattern: page.pattern, kind: 'handler', module: page.reference, handler: spec.handler, ...(Object.keys(settings).length ? { settings } : {}) };
@@ -82,7 +89,7 @@ export function endpointEntryOf(doc: unknown): IEndpointEntry | null {
 /** an entry as read from the roots file — tolerant: anything malformed is none */
 export function parseEndpointEntry(raw: unknown): IEndpointEntry | null {
   const e = raw as Partial<IEndpointEntry> | null;
-  if (!e || typeof e.pattern !== 'string' || !e.pattern.startsWith('/') || typeof e.module !== 'string' || !SERVER_MODULE_RE.test(e.module)) return null;
+  if (!e || typeof e.pattern !== 'string' || !e.pattern.startsWith('/') || !isServerModule(e.module)) return null;
   if (e.kind === 'action') return typeof e.action === 'string' && HANDLER_RE.test(e.action) ? { pattern: e.pattern, kind: 'action', module: e.module, action: e.action } : null;
   if (e.kind !== 'handler' || typeof e.handler !== 'string' || !HANDLER_RE.test(e.handler)) return null;
   const settings = e.settings && typeof e.settings === 'object' && !Array.isArray(e.settings) ? { settings: e.settings } : {};

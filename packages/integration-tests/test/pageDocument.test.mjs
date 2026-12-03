@@ -36,7 +36,7 @@ describe('the document form of a page', () => {
     expect(res.headers.get('content-type')).toMatch(/^application\/json/);
     expect(res.headers.get('x-mosetta-document')).toBe('1');
     const doc = await res.json();
-    expect(doc.reference, 'the root module').toBe('_ns_renderfx_t_component_n_main_v_0_0_1');
+    expect(doc.reference, 'the root module').toBe('@fixture/renderapp@0.0.1/main');
     expect(doc.children.map((c) => c.id), 'the tree').toEqual(['shared-counter', 'nav-link', 'hello-a']);
     expect(doc.route.pattern).toBe('/nav/a');
     expect(doc.route.path).toBe('/nav/a');
@@ -45,7 +45,7 @@ describe('the document form of a page', () => {
     expect(doc.hostBase, 'the host base, as the html stamps it').toMatch(/^http/);
     expect(doc.origin, 'where its blocks call their actions from: the page by its name').toMatch(/^page=[A-Za-z]/);
     expect(doc.ssrRendered, 'nothing was rendered').toBe(false);
-    expect(doc.catalog['_ns_renderfx_t_component_n_counter_v_0_0_1']?.integrity, 'the slice of the catalog, with content addresses').toMatch(/^sha256-/);
+    expect(doc.catalog['@fixture/renderapp@0.0.1/counter/component']?.integrity, 'the slice of the catalog, with content addresses').toMatch(/^sha256-/);
     expect(doc.head.map((t) => t.key), 'the head the protocol writes').toContain('seo:canonical');
   });
 

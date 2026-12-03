@@ -5,17 +5,22 @@ import {
   ProjectScaffold,
 } from '../src/scaffold';
 
-describe('@mosetta/scaffold CI templates and palette GUIDs', () => {
-  it('generates a fresh pal_<hex> id in mosetta.json for each scaffolded project', () => {
+describe('@mosetta/scaffold CI templates and package-native manifests', () => {
+  it('emits package.json#exports and package.json#mosetta without legacy manifest for scaffolded projects', () => {
     const projectScaffold = new ProjectScaffold();
     const first = projectScaffold.generate({ name: 'acme-ui', template: 'blank' });
-    const second = projectScaffold.generate({ name: 'acme-ui', template: 'blank' });
-    const m1 = JSON.parse(first.get('mosetta.json')!) as { id?: string; brand?: string };
-    const m2 = JSON.parse(second.get('mosetta.json')!) as { id?: string; brand?: string };
-    expect(m1.id).toMatch(/^pal_[0-9a-f]{32}$/);
-    expect(m2.id).toMatch(/^pal_[0-9a-f]{32}$/);
-    expect(m1.id).not.toBe(m2.id);
-    expect(ProjectScaffold.generatePaletteId('11111111-2222-3333-4444-555555555555')).toBe('pal_11111111222233334444555555555555');
+    expect(first.has('mosetta.json')).toBe(false);
+    const pkg = JSON.parse(first.get('package.json')!) as {
+      name?: string;
+      exports?: Record<string, string>;
+      mosetta?: Record<string, unknown>;
+    };
+    expect(pkg.name).toBe('acme-ui');
+    expect(pkg.exports).toEqual({
+      './main': './tiles/main/main.component.tsx',
+      './welcome': './tiles/welcome/welcome.component.tsx',
+    });
+    expect(pkg.mosetta).toEqual({ title: 'acme-ui' });
   });
 
   it('scaffolds GitHub Actions workflow with env-safe PR metadata, pnpm version fallback, deep-link token URL, version check, and main release', () => {

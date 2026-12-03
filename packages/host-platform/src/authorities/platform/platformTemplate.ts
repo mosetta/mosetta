@@ -1,3 +1,4 @@
+import { formatPrefabRef, parsePrefabRef } from '@mosetta/core/naming';
 import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import type { TContentKind, TContentSchemas } from '@mosetta/content';
 import { MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
@@ -32,11 +33,10 @@ export function remapTemplateDocument(
 ): unknown {
   const [kind, document, from, to] = args;
   const copy: unknown = structuredClone(document);
-  const reference = (value: unknown): unknown => (
-    typeof value === 'string' && value.startsWith(`_ns_${from}_t_prefab_n_`)
-      ? `_ns_${to}_t_prefab_n_` + value.slice(`_ns_${from}_t_prefab_n_`.length)
-      : value
-  );
+  const reference = (value: unknown): unknown => {
+    const parsed = typeof value === 'string' ? parsePrefabRef(value) : null;
+    return parsed && parsed.pkg === from ? formatPrefabRef(to, parsed.name) : value;
+  };
   const node = (value: unknown): void => {
     if (!value || typeof value !== 'object') return;
     const record = value as Record<string, unknown>;

@@ -6,15 +6,15 @@ A complete, two-palette storefront built on the open Mosetta protocol. It demons
 
 This example splits storefront concerns into **two independent tile palettes**:
 
-- **`shop-ui-kit/`** (`brand: "shop-ui"`, `type: "library"`, `version: "1.0.0"`) — pure reusable presentation tiles with zero store-specific backend coupling:
+- **`shop-ui-kit/`** (`"name": "shop-ui-kit"`, `"version": "1.0.0"`, `package.json#exports` + `package.json#mosetta`) — pure reusable presentation tiles with zero store-specific backend coupling:
   - `shopHeader` — sticky storefront header with nav links (`/`, `/catalog`, `/checkout`) and a live cart count badge synced via `localStorage` + the `mosetta-merch-cart` window event.
   - `heroBanner` — configurable headline, eyebrow, subtitle, CTA link, and accent color.
   - `featureStrip` — three-column highlight strip (`Modular Tiles`, `Zero Lock-In`, `Instant Publishing`).
-- **`merch-store/`** (`brand: "merch-store"`, `version: "1.0.0"`, `libraries: ["../shop-ui-kit"]`) — commerce tiles and site pages:
+- **`merch-store/`** (`"name": "merch-store"`, `"version": "1.0.0"`, `"dependencies": { "shop-ui-kit": "^1.0.0" }` auto-discovered) — commerce tiles and site pages:
   - `main` — React root (`DefaultRootComponent` + `startAndMount`).
   - `catalog` — interactive product grid (tees, hoodies, stickers, desk mats) with category filter pills, search, configurable `productsJson`, and live cart sync.
   - `cartCheckout` — cart +/- controls, checkout form, SQLite Server Actions (`submitOrder` / `listOrders` via `DATABASE_TOKEN`), and a graceful client-only demo fallback when deployed as a static SPA without a backend.
-  - `pages/` — `home` (`/`), `catalog` (`/catalog`), and `checkout` (`/checkout`) composing tiles from both `shop-ui` and `merch-store`.
+  - `pages/` — `home` (`/`), `catalog` (`/catalog`), and `checkout` (`/checkout`) composing tiles from both `shop-ui-kit` and `merch-store`.
 
 ## 2. Running Locally (`mosetta dev`)
 
@@ -33,7 +33,7 @@ cd examples/merch-shop/merch-store
 npx mosetta dev
 ```
 
-`mosetta dev` serves SSR pages, bundles both `shop-ui` and `merch-store` tiles, and runs `cartCheckout.server.ts` against a local SQLite database so submitted orders persist immediately.
+`mosetta dev` serves SSR pages, bundles both `shop-ui-kit` and `merch-store` tiles, and runs `cartCheckout.server.ts` against a local SQLite database so submitted orders persist immediately.
 
 ## 3. Building `shop-ui-kit` Showcase & Connecting by HTTPS URL
 
@@ -48,7 +48,7 @@ npx mosetta build
 Host `shop-ui-kit/dist/public/` on any static host (GitHub Pages, Cloudflare Pages, S3/R2, Nginx) at e.g. `https://tiles.example.com/shop-ui/`:
 
 - Open `https://tiles.example.com/shop-ui/` in a browser to preview `shopHeader`, `heroBanner`, and `featureStrip`, tweak their settings live, and click **Copy Palette URL**.
-- Connect that hosted palette to any Mosetta site by URL in `mosetta.json` (`"tileHosts": { "shop-ui": "https://tiles.example.com/shop-ui/" }`) or via CLI flag (`mosetta build --tile-host shop-ui=https://tiles.example.com/shop-ui/`).
+- Connect that hosted palette to any Mosetta site via CLI flag (`mosetta build --tile-host shop-ui-kit=https://tiles.example.com/shop-ui/`).
 
 ## 4. Static Client-Only SPA vs. Full SSR + SQLite on a Mosetta VPS
 

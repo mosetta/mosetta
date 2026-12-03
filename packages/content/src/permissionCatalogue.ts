@@ -1,7 +1,8 @@
 import { AppError } from '@mosetta/core';
+import { DISTRIBUTION_TILE_NAME, formatDistributionId, isValidPackageName, parseTileId } from '@mosetta/core/naming';
 import { COMMON_SCOPE, OPERATION_RE } from '@mosetta/server-action/access';
 import type { IOperationDefinition, IRoleDefinition } from '@mosetta/server-action/access';
-import { compareVersions, encodeVersion } from './versions';
+import { compareVersions } from './versions';
 
 /** a named operation exposed by the platform or an installed palette */
 export interface IPermissionDefinition extends IOperationDefinition {
@@ -46,7 +47,7 @@ export class PermissionCatalogue {
   constructor(palettes: readonly IPalettePermissions[] = []) {
     for (const permission of SITE_PERMISSIONS) this.add(permission);
     for (const palette of palettes) {
-      if (!/^[a-z][a-z0-9-]{0,62}$/.test(palette.brand)) throw new PermissionCatalogueError(palette.brand, 'invalid palette brand');
+      if (!isValidPackageName(palette.brand)) throw new PermissionCatalogueError(palette.brand, 'invalid palette brand');
       for (const permission of palette.permissions) {
         if (typeof permission.name !== 'string' || !permission.name.startsWith(`${palette.brand}.`)) {
           throw new PermissionCatalogueError(permission.name, `must belong to palette ${palette.brand}`);
@@ -61,9 +62,13 @@ export class PermissionCatalogue {
     const raw = descriptor as { id?: unknown; reference?: { type?: unknown; namespace?: unknown; version?: unknown }; permissions?: unknown };
     if (raw.reference?.type !== 'distribution') return null;
     const { namespace: brand, version } = raw.reference;
-    const validBrand = typeof brand === 'string' && /^[a-z][a-z0-9-]{0,62}$/.test(brand);
+    const validBrand = typeof brand === 'string' && isValidPackageName(brand);
     const validVersion = typeof version === 'string' && Boolean(version) && version.length <= 128;
-    if (!validBrand || !validVersion || raw.id !== `_ns_${brand}_t_distribution_n_${brand}_v_${encodeVersion(version)}`) {
+    const parsedId = typeof raw.id === 'string' ? parseTileId(raw.id) : null;
+    if (!validBrand || !validVersion || !parsedId
+      || parsedId.tile !== DISTRIBUTION_TILE_NAME
+      || parsedId.facet !== 'distribution'
+      || raw.id !== formatDistributionId(brand, version)) {
       throw new PermissionCatalogueError('distribution', 'invalid identity in permission descriptor');
     }
     return { brand, version, permissions: raw.permissions };

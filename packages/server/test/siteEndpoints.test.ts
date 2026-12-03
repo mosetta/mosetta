@@ -9,13 +9,13 @@ import type { IModuleDescription } from '../../server-action/src/core/core';
 import { actionCallOf, descriptorOffers, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf } from '../src/siteEndpoints';
 import { pageCallerWord } from '../src/siteComposition';
 
-const MCP = '_ns_mosetta-editor_t_server_n_mcp_v_0_0_69';
-const ORDERS = '_ns_shop_t_server_n_orders_v_1_2_0';
+const MCP = '@mosetta/editor@0.0.69/mcp/server';
+const ORDERS = 'shop@1.2.0/orders/server';
 
 const roots: IBlueprintManifest = {
   v: 1,
   pages: {
-    home: { root: '_ns_ui_t_component_n_root_v_1', refs: [] },
+    home: { root: 'ui@1.0.0/root/component', refs: [] },
     mcp: { refs: [], endpoint: { pattern: '/mcp', kind: 'handler', module: MCP, handler: 'mcp', settings: { title: 'Shop' } } },
     feed: { refs: [], endpoint: { pattern: '/feed/{lang}', kind: 'handler', module: ORDERS, handler: 'feed' } },
   },
@@ -33,14 +33,14 @@ describe('an address found by its route', () => {
 });
 
 describe('the editor\'s own modules at their latest', () => {
-  const catalog = { '_ns_mosetta-editor_t_distribution_n_mosetta-editor_v_0_0_70': { reference: { type: 'distribution', namespace: 'mosetta-editor' }, internal: true } };
-  const privateIds = [MCP, '_ns_mosetta-editor_t_server_n_mcp_v_0_0_70', '_ns_mosetta-editor_t_server_n_mcp_v_0_0_9', ORDERS, '_ns_shop_t_server_n_orders_v_1_3_0'];
+  const catalog = { '@mosetta/editor@0.0.70/__palette__/distribution': { reference: { type: 'distribution', namespace: '@mosetta/editor' }, internal: true } };
+  const privateIds = [MCP, '@mosetta/editor@0.0.70/mcp/server', '@mosetta/editor@0.0.9/mcp/server', ORDERS, 'shop@1.3.0/orders/server'];
   const lead = serverToolLeadOf(catalog, privateIds);
 
   it('an internal palette\'s module leads to the newest version held; the site\'s own stays as published', () => {
-    expect(lead(MCP)).toBe('_ns_mosetta-editor_t_server_n_mcp_v_0_0_70');
+    expect(lead(MCP)).toBe('@mosetta/editor@0.0.70/mcp/server');
     expect(lead(ORDERS)).toBe(ORDERS);
-    expect(ledEndpoint(matchEndpoint(roots, new URL('https://shop.example/mcp'))!, lead).entry.module).toBe('_ns_mosetta-editor_t_server_n_mcp_v_0_0_70');
+    expect(ledEndpoint(matchEndpoint(roots, new URL('https://shop.example/mcp'))!, lead).entry.module).toBe('@mosetta/editor@0.0.70/mcp/server');
   });
 });
 
@@ -48,14 +48,14 @@ describe('what the site\'s modules offer', () => {
   const tools = (name: string): IModuleDescription => ({ actions: [{ name, description: name, input: { type: 'object' }, tool: name }], handlers: [] });
   const offers = new Map<string, IModuleDescription>([
     [ORDERS, tools('old')],
-    ['_ns_shop_t_server_n_orders_v_1_3_0', tools('list')],
+    ['shop@1.3.0/orders/server', tools('list')],
     [MCP, { actions: [], handlers: [{ name: 'mcp', description: 'A connector' }] }],
-    ['_ns_blog_t_server_n_feed_v_1', { actions: [], handlers: [] }],
-    ['_ns_off_t_server_n_x_v_1', tools('x')],
+    ['blog@1.0.0/feed/server', { actions: [], handlers: [] }],
+    ['off@1.0.0/x/server', tools('x')],
   ]);
 
   it('the newest version of each module of a connected palette, the ones offering anything', () => {
-    expect(offersOf(offers, ['off']).map((m) => m.module)).toEqual([MCP, '_ns_shop_t_server_n_orders_v_1_3_0']);
+    expect(offersOf(offers, ['off']).map((m) => m.module)).toEqual([MCP, 'shop@1.3.0/orders/server']);
     expect(offersOf(offers, ['off'])[1].actions[0].name).toBe('list');
   });
 

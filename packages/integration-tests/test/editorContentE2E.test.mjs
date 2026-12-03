@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { freePort } from './harness/freePort.mjs';
 import { startDev } from '../../cli/src/dev.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
-import { editorId } from './harness/editorVersion.mjs';
+import { editorId, KIT_VERSION } from './harness/editorVersion.mjs';
 import { devEditorSession } from './harness/devEditorSession.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -23,7 +23,7 @@ const FULL = editorId('server', 'content');
 
 const APP_REF = editorId('component', 'page');
 const CMP_REF = editorId('component', 'treeView');
-const UNKNOWN_REF = '_ns_nowhere_t_component_n_ghost_v_9_9_9';
+const UNKNOWN_REF = 'nowhere@9.9.9/ghost/component';
 
 describe('editor content API e2e (real workerd)', () => {
   const page = { id: 'landing', reference: APP_REF, pattern: '/landing', children: [{ id: 'c1', reference: CMP_REF, children: [] }] };
@@ -87,9 +87,9 @@ describe('editor content API e2e (real workerd)', () => {
     const catalog = await ok('listComponents', {});
     const fulls = catalog.components.map((c) => c.id);
     expect(fulls.includes(CMP_REF), 'editor components are in the catalog').toBe(true);
-    expect(fulls.includes('_ns_editorapp_t_component_n_fallback_v_0_0_1'), 'app components too').toBe(true);
+    expect(fulls.includes('@fixture/editorapp@0.0.1/fallback/component'), 'app components too').toBe(true);
     expect(catalog.components.every((c) => c.reference.type === 'component'), 'default filter = components').toBe(true);
-    // facet pairing BOTH ways: mosetta-ui modules ship real `.editor.tsx` forms →
+    // facet pairing BOTH ways: @mosetta/ui-kit-react modules ship real `.editor.tsx` forms →
     // hasEditor=true; modules without a facet (the canvas — the preview-recursion breaker,
     // deliberately unpreviewable) stay false
     const byFull = new Map(catalog.components.map((c) => [c.id, c]));
@@ -104,10 +104,10 @@ describe('editor content API e2e (real workerd)', () => {
       'a marked fallback module → internal too').toBe(true);
     expect(byFull.get(editorId('component', 'page'))?.isRoot,
       'defineRootComponentSide → isRoot').toBe(true);
-    expect('internal' in byFull.get('_ns_mosetta-ui_t_component_n_heading_v_0_0_9'),
+    expect('internal' in byFull.get(`@mosetta/ui-kit-react@${KIT_VERSION}/heading/component`),
       'a plain block is not marked').toBe(false);
-    const uiHeading = byFull.get('_ns_mosetta-ui_t_component_n_heading_v_0_0_9');
-    expect(uiHeading, 'mosetta-ui modules joined the app catalog (libraries root)').toBeTruthy();
+    const uiHeading = byFull.get(`@mosetta/ui-kit-react@${KIT_VERSION}/heading/component`);
+    expect(uiHeading, '@mosetta/ui-kit-react modules joined the app catalog (exports root)').toBeTruthy();
     expect(uiHeading.hasEditor, 'editor facet shipped → hasEditor=true (pairing positive)').toBe(true);
     const scripts = await ok('listComponents', { types: ['script'] });
     expect(
@@ -195,13 +195,13 @@ describe('editor content API e2e (real workerd)', () => {
   });
 
   it('a draft may hold settings a block does not take; publishing refuses them, naming each', async () => {
-    const HEADING = '_ns_mosetta-ui_t_component_n_heading_v_0_0_9';
+    const HEADING = `@mosetta/ui-kit-react@${KIT_VERSION}/heading/component`;
     const probe = (settings) => ({ id: 'settingsProbe', reference: APP_REF, pattern: '/settings-probe', children: [{ id: 'h1', reference: HEADING, settings, children: [] }] });
     const { draftId } = await ok('createPage', { scopeId: 'common', name: 'settingsProbe', page: probe({ text: 'Hi', level: 7, badge: 'new' }) });
     const refused = await domainFail('publishPage', { name: 'settingsProbe', draftId }, 'PUBLISH_VALIDATION');
     expect(refused.issues).toEqual(expect.arrayContaining([
-      'h1 (mosetta-ui/heading) › level: must be one of 1, 2, 3, 4, not 7',
-      'h1 (mosetta-ui/heading) › badge: is no setting here — there are: text, level, styles',
+      'h1 (@mosetta/ui-kit-react/heading) › level: must be one of 1, 2, 3, 4, not 7',
+      'h1 (@mosetta/ui-kit-react/heading) › badge: is no setting here — there are: text, level, styles',
     ]));
     // a reference stands where the block lets one stand
     await ok('savePageDraft', { name: 'settingsProbe', draftId, page: { ...probe({ text: { $ref: 'i18n/t1' }, level: 2 }), seq: 2 } });
@@ -211,10 +211,10 @@ describe('editor content API e2e (real workerd)', () => {
 
   it('a draft may take blocks from palette drafts; publishing refuses it until it gives them back', async () => {
     const fromDrafts = (extra) => ({ ...page, id: 'fromDrafts', pattern: '/from-drafts', ...extra });
-    const { draftId } = await ok('createPage', { scopeId: 'common', name: 'fromDrafts', page: fromDrafts({ previewOverride: 'mosetta-ui.heading:2' }) });
-    expect(readDisk('pages', 'fromDrafts', 'drafts', `${draftId}.json`).previewOverride, 'the schema keeps the rules').toBe('mosetta-ui.heading:2');
+    const { draftId } = await ok('createPage', { scopeId: 'common', name: 'fromDrafts', page: fromDrafts({ previewOverride: '@mosetta/ui-kit-react.heading:2' }) });
+    expect(readDisk('pages', 'fromDrafts', 'drafts', `${draftId}.json`).previewOverride, 'the schema keeps the rules').toBe('@mosetta/ui-kit-react.heading:2');
     const refused = await domainFail('publishPage', { name: 'fromDrafts', draftId }, 'PUBLISH_VALIDATION');
-    expect(refused.issues.join(' ')).toContain('blocks from drafts (mosetta-ui.heading:2)');
+    expect(refused.issues.join(' ')).toContain('blocks from drafts (@mosetta/ui-kit-react.heading:2)');
     await ok('savePageDraft', { name: 'fromDrafts', draftId, page: { ...fromDrafts({}), seq: 2 } });
     expect((await ok('publishPage', { name: 'fromDrafts', draftId })).live).toBe(1);
     await ok('deletePage', { name: 'fromDrafts' });
@@ -249,7 +249,7 @@ describe('editor content API e2e (real workerd)', () => {
     expect(prefabs.pages.map((p) => [p.name, p.livePattern])).toEqual([['promo', null]]);
     expect((await ok('listPages', {})).pages.map((p) => p.name), 'the pages listing knows no prefab').not.toContain('promo');
     // a prefab holds no prefab: one level only
-    const nested = { ...asPage, children: [{ id: 'n', reference: '_ns_app_t_prefab_n_other_v_live', children: [] }] };
+    const nested = { ...asPage, children: [{ id: 'n', reference: 'app@live/other/prefab', children: [] }] };
     const again = (await ok('createPageDraft', { name: 'promo', fromRev: 1, kind: 'prefabs' })).draftId;
     await ok('savePageDraft', { name: 'promo', draftId: again, page: { ...nested, seq: 2 }, kind: 'prefabs' });
     const refused = await domainFail('publishPage', { name: 'promo', draftId: again, kind: 'prefabs' }, 'PUBLISH_VALIDATION');
@@ -261,8 +261,8 @@ describe('editor content API e2e (real workerd)', () => {
     // the project's namespace is what its content config names (the fixture's: editorapp)
     const draftOnly = (await ok('createPage', { scopeId: 'common', name: 'banner', page: { id: 'b', reference: CMP_REF, pattern: '/', children: [] }, kind: 'prefabs' })).draftId;
     const placing = { id: 'withBanner', reference: CMP_REF, pattern: '/with-banner', children: [
-      { id: 'n1', reference: '_ns_editorapp_t_prefab_n_banner_v_live', children: [] },
-      { id: 'n2', reference: '_ns_other_t_prefab_n_elsewhere_v_live', children: [] },
+      { id: 'n1', reference: 'editorapp@live/banner/prefab', children: [] },
+      { id: 'n2', reference: 'other@live/elsewhere/prefab', children: [] },
     ] };
     const pageDraft = (await ok('createPage', { scopeId: 'common', name: 'withBanner', page: placing })).draftId;
     const refused = await domainFail('publishPage', { name: 'withBanner', draftId: pageDraft }, 'PUBLISH_VALIDATION');
@@ -277,9 +277,9 @@ describe('editor content API e2e (real workerd)', () => {
   });
 
   it('a new page starts from the site\'s preset — copied, its own blocks in the outlet; a site without one, in its home page\'s frame', async () => {
-    const OUTLET = '_ns_mosetta-ui_t_component_n_outlet_v_0_0_9';
+    const OUTLET = `@mosetta/ui-kit-react@${KIT_VERSION}/outlet/component`;
     // published by the test before: a prefab of the project's
-    const FRAME = '_ns_editorapp_t_prefab_n_banner_v_live';
+    const FRAME = 'editorapp@live/banner/prefab';
     const own = [{ id: 'hello', reference: CMP_REF, children: [] }];
     const make = async (name, preset = true) => {
       const { draftId, started } = await ok('createPage', { scopeId: 'common', name, page: { id: name, reference: APP_REF, pattern: `/${name}`, children: own }, preset });

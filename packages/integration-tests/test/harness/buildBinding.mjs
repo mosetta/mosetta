@@ -15,11 +15,31 @@ const frameworkDir = packageDirOf(fileSystem, frameworkFileOf('@mosetta/build'))
 
 const fixturesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures');
 const edges = {};
-for (const e of fs.readdirSync(fixturesDir, { withFileTypes: true })) {
-  if (!e.isDirectory() || !fs.existsSync(path.join(fixturesDir, e.name, 'mosetta.json'))) continue;
-  const scanned = scanCatalog({ fileSystem, root: path.join(fixturesDir, e.name), frameworkDir });
-  for (const [dir, bucket] of Object.entries(scanned.edges)) Object.assign((edges[dir] ??= {}), bucket);
+function scanFixtures(dir) {
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const e of entries) {
+    if (!e.isDirectory() || e.name.startsWith('mosetta-forge-')) continue;
+    const sub = path.join(dir, e.name);
+    let hasManifest = false;
+    try {
+      hasManifest = fs.existsSync(path.join(sub, 'package.json'));
+    } catch {
+      continue;
+    }
+    if (hasManifest) {
+      const scanned = scanCatalog({ fileSystem, root: sub, frameworkDir });
+      for (const [pkgDir, bucket] of Object.entries(scanned.edges)) Object.assign((edges[pkgDir] ??= {}), bucket);
+    } else {
+      scanFixtures(sub);
+    }
+  }
 }
+scanFixtures(fixturesDir);
 const resolver = new PackagesResolver({
   fileSystem,
   catalog: { edges, framework: frameworkResolutions() },

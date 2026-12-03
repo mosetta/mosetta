@@ -5,7 +5,11 @@
   "type": "module",
   "description": "Flagship Mosetta merch storefront composing shop-ui-kit presentation tiles with interactive catalog and SQLite-backed checkout tiles.",
   "exports": {
-    ".": "./mosetta.json"
+    "./cartCheckout": "./tiles/cartCheckout/cartCheckout.component.tsx",
+    "./*": "./tiles/*/*.component.tsx"
+  },
+  "mosetta": {
+    "title": "Mosetta Merch Store"
   },
   "scripts": {
     "dev": "mosetta dev",
@@ -18,7 +22,8 @@
     "@mosetta/server-action": "latest",
     "@mosetta/settings": "latest",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "shop-ui-kit": "^1.0.0"
   },
   "devDependencies": {
     "@mosetta/cli": "latest",

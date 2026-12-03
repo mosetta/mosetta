@@ -20,15 +20,15 @@ const SHOP = 'https://shop.test';
 const PUBLISHER = 'https://assistant.test';
 const API = 'https://api.test';
 const PROJECT = 'consumer-project';
-const BRAND = 'assistant';
+const BRAND = '@mosetta/assistant';
 const VERSION = '1.2.3';
 const MODULE = fullServerTileId({ namespace: BRAND, name: 'chat', version: VERSION });
 const TURN = `/api/server-action/${MODULE}/turn`;
-const CONTENT = '_ns_mosetta-editor_t_server_n_content_v_0_0_84';
-const MEMORY = '_ns_mosetta-editor_t_server_n_memory_v_0_0_84';
+const CONTENT = '@mosetta/editor@0.0.84/content/server';
+const MEMORY = '@mosetta/editor@0.0.84/memory/server';
 const TARGET: IExecutionTarget = { moduleId: MODULE, source: { store: 'provider-private', path: 'chat.server.js' }, endpoint: null };
-const BLOCK = HostContextCodec.encodeBlock({ page: 'home', node: 'chat', reference: '_ns_assistant_t_component_n_chat_v_1_2_3', settings: { greeting: 'Hello' }, draft: false });
-const grants = () => ['mosetta-editor/content', 'mosetta-editor/memory', CODE_GRANT, MEDIA_GRANT, PREVIEWS_GRANT, REPOSITORIES_GRANT];
+const BLOCK = HostContextCodec.encodeBlock({ page: 'home', node: 'chat', reference: '@mosetta/assistant@1.2.3/chat', settings: { greeting: 'Hello' }, draft: false });
+const grants = () => ['@mosetta/editor/content', '@mosetta/editor/memory', CODE_GRANT, MEDIA_GRANT, PREVIEWS_GRANT, REPOSITORIES_GRANT];
 const policy = new AccessPassPolicy({ issuer: 'https://root.test', audience: 'mosetta:services' });
 let keys: AccessKeyRepository;
 
@@ -80,7 +80,7 @@ async function fixture(ttlMs = 10_000) {
   const sessions = new MemoryIdentitySessions();
   const manager = new IdentitySessionManager(policy, keys, sessions, seconds);
   const human = await manager.open({ personId: 'alice', kind: 'session', label: 'Browser' });
-  const floor = ['content.read', 'content.edit', 'assistant.use'].map((permission) => ({ projectId: PROJECT, permission, scopeId: 'common' }));
+  const floor = ['content.read', 'content.edit', '@mosetta/assistant.use'].map((permission) => ({ projectId: PROJECT, permission, scopeId: 'common' }));
   floor.push({ projectId: PROJECT, permission: 'code.edit', scopeId: '*' });
   const program = await manager.open({ personId: 'alice', kind: 'program', label: 'Program', grant: { id: 'program-floor', ceiling: floor } });
   const verifier = new AccessPassVerifier(policy, keys, seconds);
@@ -186,7 +186,7 @@ describe('consumer service invocation through its private bridge', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it.each([['https://foreign.test', TURN], [SHOP, TURN.replace('_v_1_2_3', '_v_9_0_0')], [SHOP, TURN.replace('_ns_assistant_', '_ns_foreign_')]])('rejects mismatched consumer origin or connected module version: %s %s', async (origin, path) => {
+  it.each([['https://foreign.test', TURN], [SHOP, TURN.replace('@1.2.3/', '@9.0.0/')], [SHOP, TURN.replace('/@mosetta/assistant@', '/foreign@')]])('rejects mismatched consumer origin or connected module version: %s %s', async (origin, path) => {
     const dispatch = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
     const port = new ConsumerServiceInvocation({ consumerOrigin: SHOP, consumerProjectId: PROJECT, connections: connections(() => connection()), transport: { dispatch } });
     await expect(port.invoke(rawRequest(origin, path), { brand: BRAND, publisher: PUBLISHER, installation: 'installation_1', block: null })).rejects.toMatchObject({ status: 403 });
@@ -310,11 +310,11 @@ describe('publisher delegated admission and per-operation bounds', () => {
 
   it('keeps the invocation grant frozen when current connection and installation grants grow', async () => {
     const f = await fixture();
-    f.originalGrant.push('mosetta-editor/secrets');
-    f.setConnection(connection([...grants(), 'mosetta-editor/secrets']));
-    f.setInstallation({ grant: [...grants(), 'mosetta-editor/secrets'] });
+    f.originalGrant.push('@mosetta/editor/secrets');
+    f.setConnection(connection([...grants(), '@mosetta/editor/secrets']));
+    f.setInstallation({ grant: [...grants(), '@mosetta/editor/secrets'] });
     const send = { fetch: vi.fn(() => Promise.resolve(Response.json({ ok: true }))) };
-    const secrets = '_ns_mosetta-editor_t_server_n_secrets_v_0_0_84';
+    const secrets = '@mosetta/editor@0.0.84/secrets/server';
     await expect(f.invocation.callback(new Request(`${SHOP}/api/server-action/${secrets}/read`, { method: 'POST' }), send)).rejects.toMatchObject({ status: 403 });
     expect(send.fetch).not.toHaveBeenCalled();
   });
@@ -346,8 +346,8 @@ describe('publisher delegated admission and per-operation bounds', () => {
 
   it('narrows listings to the intersection of all three module grants, and refuses personal memory callbacks', async () => {
     const f = await fixture();
-    f.setConnection(connection(['mosetta-editor/content', 'mosetta-editor/memory']));
-    f.setInstallation({ grant: ['mosetta-editor/content'] });
+    f.setConnection(connection(['@mosetta/editor/content', '@mosetta/editor/memory']));
+    f.setInstallation({ grant: ['@mosetta/editor/content'] });
     const send = { fetch: vi.fn(() => Promise.resolve(Response.json({ modules: [{ module: CONTENT }, { module: MEMORY }, { module: MODULE }] }))) };
     expect(await (await f.invocation.callback(new Request(`${SHOP}/api/server-action/`), send)).json()).toEqual({ modules: [{ module: CONTENT }] });
     f.setInstallation({ grant: grants() });

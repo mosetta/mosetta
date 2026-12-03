@@ -102,33 +102,53 @@ function normalizeEntries(files) {
   return map;
 }
 
+function defaultExportsFromNormalized(normalized) {
+  const byTile = new Map();
+  const priority = { component: 3, server: 2, script: 1 };
+  for (const key of normalized.keys()) {
+    const m = /^tiles\/([^/]+)\/([^/]+)\.(component|server|script)\.(tsx?|jsx?)$/.exec(key);
+    if (!m) continue;
+    const [, tile, stem, facet, ext] = m;
+    if (stem !== tile) continue;
+    const prev = byTile.get(tile);
+    if (!prev || priority[facet] > prev.rank) {
+      byTile.set(tile, { rank: priority[facet], path: `./tiles/${tile}/${stem}.${facet}.${ext}` });
+    }
+  }
+  const exportsMap = {};
+  for (const [tile, entry] of byTile) exportsMap[`./${tile}`] = entry.path;
+  return exportsMap;
+}
+
 /**
  * Builds an inline Mosetta project map (`{ 'tiles/...': '...', 'pages/...': '...' }`) completely
  * in RAM without writing sources or build outputs to disk.
  *
- * Auto-provides `mosetta.json` and `package.json` defaults when omitted.
+ * Auto-provides `package.json` (`exports` + `mosetta`) defaults when omitted.
  */
 export async function buildInMemory(files, {
+  pkg,
   brand = 'memapp',
   version = '0.0.1',
+  exports,
+  mosetta = {},
   mode = 'development',
   buildConfig,
   quiet = true,
 } = {}) {
   const normalized = normalizeEntries(files);
+  const pkgName = pkg ?? brand;
 
-  if (!normalized.has('mosetta.json')) {
-    normalized.set('mosetta.json', JSON.stringify({ type: 'library', brand }));
-  }
   if (!normalized.has('package.json')) {
-    normalized.set('package.json', JSON.stringify({ name: `@memory/${brand}`, version, private: true }));
+    normalized.set('package.json', JSON.stringify({
+      name: pkgName,
+      version,
+      private: true,
+      exports: exports ?? defaultExportsFromNormalized(normalized),
+      mosetta,
+    }));
   }
 
-  const parsedMosetta = JSON.parse(
-    typeof normalized.get('mosetta.json') === 'string'
-      ? normalized.get('mosetta.json')
-      : new TextDecoder().decode(normalized.get('mosetta.json')),
-  );
   const parsedPkg = JSON.parse(
     typeof normalized.get('package.json') === 'string'
       ? normalized.get('package.json')
@@ -169,7 +189,8 @@ export async function buildInMemory(files, {
   return {
     fs: result.fs,
     files: result.fs.files,
-    brand: parsedMosetta.brand ?? brand,
+    brand: parsedPkg.name ?? pkgName,
+    pkg: parsedPkg.name ?? pkgName,
     version: parsedPkg.version ?? version,
     virtualRoot,
     result,

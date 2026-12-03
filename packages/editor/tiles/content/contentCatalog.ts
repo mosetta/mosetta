@@ -10,6 +10,7 @@ import {
 } from '@mosetta/content';
 import { workbenchRolesOf } from '@mosetta/content/workbench';
 import { mergeTileHosts } from '@mosetta/core';
+import { parseBlueprintRef } from '@mosetta/runtime/naming';
 import { DiService, SingleDiToken } from '@mosetta/di';
 import { DiInject, TILE_HOSTS_TOKEN } from '@mosetta/server-action/server';
 import type { ITileHostBase } from '@mosetta/server-action/server';
@@ -107,7 +108,12 @@ export class CatalogService {
   private fileUrl(entity: IModuleDescriptor, file: unknown): string | undefined {
     const key = (entity as { provider?: string }).provider;
     const base = (key ? this.hosts.find((h) => h.key === key) : undefined) ?? this.hosts[0];
-    return typeof file === 'string' && file && base ? `${base.publicBase}modules/${entity.id}/${file}` : undefined;
+    if (typeof file !== 'string' || !file || !base) return undefined;
+    const parsed = parseBlueprintRef(entity.id);
+    if (!parsed) return `${base.publicBase}${entity.id}/${file}`;
+    return parsed.facet === 'distribution'
+      ? `${base.publicBase}${parsed.pkg}@${parsed.version}/${file}`
+      : `${base.publicBase}${parsed.pkg}@${parsed.version}/${parsed.tile}/${file}`;
   }
 
   /** the public base of an entity's tile host when it is not the primary — where a page loads it from */

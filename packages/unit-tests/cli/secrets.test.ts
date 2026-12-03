@@ -115,9 +115,9 @@ describe('mosetta secret', () => {
   it('manages local dev secrets in .mosetta/secrets.json with 0o600 mode and never leaks values', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-local-secrets-'));
     try {
-      fs.writeFileSync(path.join(root, 'mosetta.json'), JSON.stringify({ brand: 'acme' }));
+      fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: '@acme/shop', version: '0.1.0' }));
 
-      // put default scope (/acme) from stdin
+      // put default scope (/@acme/shop) from stdin
       const putBrand = await secretCommand(root, {
         sub: 'put',
         name: 'API_KEY',
@@ -128,15 +128,15 @@ describe('mosetta secret', () => {
         sub: 'put',
         site: 'local (.mosetta/secrets.json)',
         local: true,
-        scope: '/acme',
+        scope: '/@acme/shop',
         name: 'API_KEY',
         secret: true,
-        secrets: [{ scope: '/acme', name: 'API_KEY', secret: true }],
+        secrets: [{ scope: '/@acme/shop', name: 'API_KEY', secret: true }],
       });
       const secretsFile = path.join(root, '.mosetta', 'secrets.json');
       expect(fs.statSync(secretsFile).mode & 0o777).toBe(0o600);
       expect(JSON.parse(fs.readFileSync(secretsFile, 'utf8'))).toEqual({
-        '/acme': { API_KEY: 'super-secret-value' },
+        '/@acme/shop': { API_KEY: 'super-secret-value' },
       });
       expect(secretLinesOf(putBrand).join('\n')).not.toContain('super-secret-value');
 
@@ -159,11 +159,11 @@ describe('mosetta secret', () => {
       const listed = await secretCommand(root, { sub: 'list', local: true });
       expect(listed.secrets).toEqual([
         { scope: '/', name: 'GLOBAL_TOKEN', secret: true },
-        { scope: '/acme', name: 'API_KEY', secret: true },
-        { scope: '/acme/checkout', name: 'STRIPE_KEY', secret: true },
+        { scope: '/@acme/shop', name: 'API_KEY', secret: true },
+        { scope: '/@acme/shop/checkout', name: 'STRIPE_KEY', secret: true },
       ]);
       const lines = secretLinesOf(listed).join('\n');
-      expect(lines).toContain('/acme/checkout  STRIPE_KEY  (secret)');
+      expect(lines).toContain('/@acme/shop/checkout  STRIPE_KEY  (secret)');
       expect(lines).not.toContain('sk_live_123');
       expect(lines).not.toContain('global-val');
 
@@ -176,11 +176,11 @@ describe('mosetta secret', () => {
       });
       expect(removed.secrets).toEqual([
         { scope: '/', name: 'GLOBAL_TOKEN', secret: true },
-        { scope: '/acme', name: 'API_KEY', secret: true },
+        { scope: '/@acme/shop', name: 'API_KEY', secret: true },
       ]);
       expect(JSON.parse(fs.readFileSync(secretsFile, 'utf8'))).toEqual({
         '/': { GLOBAL_TOKEN: 'global-val' },
-        '/acme': { API_KEY: 'super-secret-value' },
+        '/@acme/shop': { API_KEY: 'super-secret-value' },
       });
 
       // rejects invalid names and TTY stdin
@@ -197,7 +197,7 @@ describe('mosetta secret', () => {
         stdin: { isTTY: true } as unknown as Readable,
       })).rejects.toThrow(/standard input/);
 
-      // without brand: --tile requires brand/site, default scope falls back to /
+      // without package name: --tile requires package/site, default scope falls back to /
       const noBrandRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-local-secrets-nobrand-'));
       try {
         await expect(secretCommand(noBrandRoot, {
@@ -206,7 +206,7 @@ describe('mosetta secret', () => {
           tile: 'hero',
           local: true,
           stdin: Readable.from(['v']),
-        })).rejects.toThrow(/--tile needs mosetta\.json "brand"/);
+        })).rejects.toThrow(/--tile needs package\.json "name"/);
         const rootPut = await secretCommand(noBrandRoot, {
           sub: 'put',
           name: 'ROOT_KEY',

@@ -1,8 +1,8 @@
+import { parseBlueprintRef } from '@mosetta/core/naming';
 import type { IBlueprintNodeDoc, IPageDoc, IPrefabField } from './model';
 import { PageTreeOps } from './editingTree';
 import { isRefValue, PageEditError } from './pageOutline';
 
-const REFERENCE_RE = /^_ns_[A-Za-z0-9._-]+_t_[a-z][A-Za-z0-9]*_n_[A-Za-z0-9._-]+_v_[A-Za-z0-9_]+$/;
 const SETTING_NAME_RE = /^[A-Za-z][A-Za-z0-9]*$/;
 const FIELDS_MAX = 50;
 const LABEL_MAX = 100;
@@ -73,18 +73,24 @@ function claimBlockId(rawId: unknown, taken: Set<string>, where: string): string
   return rawId;
 }
 
-function buildBlockNode(value: unknown, taken: Set<string>, where: string): IBlueprintNodeDoc {
-  if (!isPlainObject(value)) throw new PageEditError(`${where}: a block is {reference, settings?, slot?, children?, id?}`);
-  if (typeof value.reference !== 'string' || !REFERENCE_RE.test(value.reference)) {
+function validBlockReference(raw: unknown, where: string): string {
+  const parsed = typeof raw === 'string' ? parseBlueprintRef(raw) : null;
+  if (!parsed || parsed.facet === 'distribution' || (parsed.version === 'live' && parsed.facet !== 'prefab')) {
     throw new PageEditError(`${where}: reference — a block reference from list_blocks`);
   }
+  return raw as string;
+}
+
+function buildBlockNode(value: unknown, taken: Set<string>, where: string): IBlueprintNodeDoc {
+  if (!isPlainObject(value)) throw new PageEditError(`${where}: a block is {reference, settings?, slot?, children?, id?}`);
+  const reference = validBlockReference(value.reference, where);
   const id = claimBlockId(value.id, taken, where);
   if (value.settings !== undefined && !isPlainObject(value.settings)) throw new PageEditError(`${where}: settings is an object`);
   if (value.slot !== undefined && (typeof value.slot !== 'string' || !value.slot)) throw new PageEditError(`${where}: slot is a name`);
   if (value.children !== undefined && !Array.isArray(value.children)) throw new PageEditError(`${where}: children is a list of blocks`);
   return {
     id,
-    reference: value.reference,
+    reference,
     ...(value.slot ? { slot: value.slot } : {}),
     ...(value.settings ? { settings: value.settings } : {}),
     children: ((value.children ?? []) as unknown[]).map((child, i) => buildBlockNode(child, taken, `${where}.children[${i}]`)),

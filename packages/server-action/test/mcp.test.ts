@@ -9,8 +9,8 @@ import { ActionMcpToolsServer, JoinedMcpServer, McpRpcDispatcher, resourceMetada
 import type { ISiteOfCall } from '../src/core/core';
 import type { IMcpServer, IOfferingModule } from '../src/mcp/mcp';
 
-const CONTENT = '_ns_mosetta-editor_t_server_n_content_v_0_0_69';
-const ORDERS = '_ns_shop_t_server_n_orders_v_1_2_0';
+const CONTENT = '@mosetta/editor@0.0.69/content/server';
+const ORDERS = 'shop@1.2.0/orders/server';
 
 const offers: IOfferingModule[] = [
   { module: CONTENT, actions: [{ name: 'toolListPages', description: 'The site\'s pages', input: { type: 'object', properties: {} }, tool: 'list_pages', readOnly: true }], handlers: [] },
@@ -34,6 +34,7 @@ describe('the site\'s actions as tools', () => {
 
   it('an address serves only the tools it names, by an id that stays through releases', () => {
     expect(toolIdOf(ORDERS, 'list')).toBe('shop/orders.list');
+    expect(toolIdOf('@acme/shop@1.0.0/billing/orders/server', 'refund')).toBe('@acme/shop/billing/orders.refund');
     expect(toolsOfOffers(offers, ['shop/orders.list']).map((t) => t.name)).toEqual(['list']);
   });
 });
@@ -112,7 +113,7 @@ describe('the tools one action serves, and servers joined', () => {
     if (body.call.name === 'read_code') return Promise.resolve(Response.json({ error: { code: 'FORBIDDEN', message: 'the site gave no way to its code' } }, { status: 403 }));
     return Promise.resolve(Response.json({ result: { content: [{ type: 'text', text: 'looked' }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }] } }));
   }) as typeof fetch;
-  const host = (only: ReadonlySet<string> | null = null) => new ActionMcpToolsServer('https://shop.example/api/server-action/_ns_assistant_t_server_n_assistant_v_0_0_6/tools', { name: 'assistant', only, fetch: hostFetch });
+  const host = (only: ReadonlySet<string> | null = null) => new ActionMcpToolsServer('https://shop.example/api/server-action/@mosetta/assistant@0.0.6/assistant/server/tools', { name: 'assistant', only, fetch: hostFetch });
 
   it('lists and calls the action\'s tools through its supplied transport; a picture comes through; a refusal is the tool\'s answer', async () => {
     asked.length = 0;

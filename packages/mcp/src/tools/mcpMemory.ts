@@ -2,6 +2,7 @@
 // what it links from outside, as the editor's own memory module on the site answers the person —
 // the same notes and resources the workbench and its assistant keep.
 import { NOTES_MAX, createProjectMemorySchemas } from '@mosetta/content';
+import { formatTileId, parseTileId } from '@mosetta/core/naming';
 import { serverSchemaBuilder } from '@mosetta/server-action/server';
 import { McpToolError } from '../errors';
 import type { IMcpTool } from '../protocol/mcp';
@@ -43,7 +44,8 @@ export class McpMemoryToolset {
 
   /** Maps the editor's content module id to its sibling memory module id. */
   static memoryModuleOf(contentModule: string): string {
-    return contentModule.replace('_t_server_n_content_v_', '_t_server_n_memory_v_');
+    const parsed = parseTileId(contentModule);
+    return parsed ? formatTileId({ ...parsed, tile: 'memory', facet: 'server' }) : contentModule;
   }
 
   tools(): IMcpTool[] {

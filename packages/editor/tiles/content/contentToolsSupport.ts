@@ -3,6 +3,7 @@ import { ContentError, ContentRepository, IBlueprintNodeDoc, IPageDoc } from '@m
 import type { TContentKind } from '@mosetta/content';
 import { PREFAB_CANVAS_PATTERN, unitOf } from '@mosetta/content/units';
 import { compareVersions } from '@mosetta/content/versions';
+import { formatTileId, isValidPackageName, parseBlueprintRef } from '@mosetta/runtime/naming';
 import { ServerActionToken } from '@mosetta/server-action/core';
 import type { ISiteOfCall } from '@mosetta/server-action/core';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
@@ -45,7 +46,26 @@ export class ContentToolsSupport {
 
   private static readonly ISSUES_SHOWN = 30;
 
-  private static readonly EDITOR_PALETTE = 'mosetta-editor';
+  private static readonly EDITOR_PALETTE = '@mosetta/editor';
+
+  static resolveBlockReference(asked: string, entries: readonly { readonly id: string; readonly reference: { readonly namespace: string; readonly name: string; readonly version: string } }[]): string | undefined {
+    const bp = parseBlueprintRef(asked);
+    if (bp) return formatTileId(bp);
+    let pkgEnd = asked.indexOf('/');
+    if (asked.startsWith('@') && pkgEnd > 0) pkgEnd = asked.indexOf('/', pkgEnd + 1);
+    if (pkgEnd > 0) {
+      const pkg = asked.slice(0, pkgEnd);
+      const tile = asked.slice(pkgEnd + 1);
+      if (isValidPackageName(pkg) && /^[a-zA-Z0-9][A-Za-z0-9_-]*(?:\/[a-zA-Z0-9][A-Za-z0-9_-]*)*$/.test(tile) && tile.split('/').every((s) => s !== '.' && s !== '..')) {
+        return ContentToolsSupport.latestBy(
+          entries.filter((e) => e.reference.namespace === pkg && e.reference.name === tile),
+          () => 'one',
+          (e) => e.reference.version,
+        )[0]?.id;
+      }
+    }
+    return asked;
+  }
 
   static token<TIn extends {}, TOut>(actionName: string): ServerActionToken<TIn, TOut> {
     return new ServerActionToken<TIn, TOut>({ actionName, serverModuleName: 'content' });

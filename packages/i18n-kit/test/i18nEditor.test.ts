@@ -114,14 +114,22 @@ describe('I18nEditorModel', () => {
 
 describe('I18nTranslator', () => {
   it('resolves a connected workbench translate service or falls back to local dev path', async () => {
-    const withService = new I18nTranslator(() => Promise.resolve(new Response(JSON.stringify({
+    const withScopedService = new I18nTranslator(() => Promise.resolve(new Response(JSON.stringify({
       services: [
         { brand: 'INVALID', version: '1.0.0', workbench: { translate: 'ai.translate' } },
-        { brand: 'mosetta-ai', version: '1.2.3', workbench: { translate: 'translator.runBatch' } },
+        { brand: '@mosetta/ai', version: '1.2.3', workbench: { translate: 'translator.runBatch' } },
       ],
     }), { status: 200 })));
-    expect(await withService.resolveRoute())
-      .toBe('/api/server-action/_ns_mosetta-ai_t_server_n_translator_v_1_2_3/runBatch');
+    expect(await withScopedService.resolveRoute())
+      .toBe('/api/server-action/@mosetta/ai@1.2.3/translator/server/runBatch');
+
+    const withUnscopedService = new I18nTranslator(() => Promise.resolve(new Response(JSON.stringify({
+      services: [
+        { brand: 'mosetta-ai', version: '1.2.3', workbench: { translate: 'nested-tile/translator.runBatch' } },
+      ],
+    }), { status: 200 })));
+    expect(await withUnscopedService.resolveRoute())
+      .toBe('/api/server-action/mosetta-ai@1.2.3/nested-tile/translator/server/runBatch');
 
     const failing = new I18nTranslator(() => Promise.reject(new Error('offline')));
     expect(await failing.resolveRoute()).toBe(TRANSLATE_PATH);

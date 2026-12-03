@@ -1,4 +1,5 @@
 // A LIVE PREFAB is a tree embedded in a page by reference and always taken at its current published form.
+import { formatPrefabRef, parseBlueprintRef, parsePrefabRef } from '@mosetta/core/naming';
 import type { IBlueprintNodeDoc, IPrefabField } from './model';
 import type { IUnitRef, IUnitSource } from './unitLoaders';
 
@@ -16,24 +17,27 @@ export {
 } from './unitLoaders';
 export type { IUnitRef, IUnitSource } from './unitLoaders';
 
-export const PREFAB_REFERENCE_RE = /^_ns_([a-z0-9][a-z0-9-]*)_t_prefab_n_([a-z][A-Za-z0-9]*)_v_live$/;
+export const PREFAB_REFERENCE_RE = /^(@[a-z0-9][a-z0-9-]{0,63}\/)?[a-z0-9][a-z0-9._-]{0,63}@live\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\/prefab$/;
 /** kept for the callers that say "unit": a live prefab is the only kind */
 export const UNIT_REFERENCE_RE = PREFAB_REFERENCE_RE;
 
 /** the reference a page tree uses to embed a prefab live */
-export const prefabReference = (namespace: string, name: string): string => `_ns_${namespace}_t_prefab_n_${name}_v_live`;
+export const prefabReference = (namespace: string, name: string): string => formatPrefabRef(namespace, name);
 export const unitReference = prefabReference;
 
 export const unitOf = (reference: string): IUnitRef | null => {
-  const match = PREFAB_REFERENCE_RE.exec(reference);
-  return match ? { namespace: match[1], name: match[2] } : null;
+  const parsed = parsePrefabRef(reference);
+  return parsed ? { namespace: parsed.pkg, name: parsed.name } : null;
 };
 
 /** the prefab's name — null for a module reference */
 export const unitNameOf = (reference: string): string | null => unitOf(reference)?.name ?? null;
 
 /** the outlet block: whatever module is named `outlet` (the ui-kit ships one) — its children are the page */
-export const isOutletReference = (reference: string): boolean => /_t_component_n_outlet_v_/.test(reference);
+export const isOutletReference = (reference: string): boolean => {
+  const parsed = parseBlueprintRef(reference);
+  return parsed !== null && parsed.facet === 'component' && (parsed.tile === 'outlet' || parsed.tile.endsWith('/outlet'));
+};
 
 /** the separator between a prefab node's id and the ids of the blocks it expands into */
 export const UNIT_ID_SEPARATOR = '/';

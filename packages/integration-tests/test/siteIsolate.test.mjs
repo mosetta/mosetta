@@ -14,17 +14,17 @@ import { startDev } from '../../cli/src/dev.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { freePort } from './harness/freePort.mjs';
 import { signedFetch } from './harness/sign.mjs';
-import { editorId } from './harness/editorVersion.mjs';
+import { editorId, KIT_VERSION } from './harness/editorVersion.mjs';
 import { devEditorSession } from './harness/devEditorSession.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'editorapp');
 
-const MAIN = '_ns_editorapp_t_component_n_main_v_0_0_1';
-const FALLBACK = '_ns_editorapp_t_component_n_fallback_v_0_0_1';
-const HEADING = '_ns_mosetta-ui_t_component_n_heading_v_0_0_9';
-const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_9';
-const OUTLET = '_ns_mosetta-ui_t_component_n_outlet_v_0_0_9';
+const MAIN = '@fixture/editorapp@0.0.1/main/component';
+const FALLBACK = '@fixture/editorapp@0.0.1/fallback/component';
+const HEADING = `@mosetta/ui-kit-react@${KIT_VERSION}/heading/component`;
+const TEXT = `@mosetta/ui-kit-react@${KIT_VERSION}/text/component`;
+const OUTLET = `@mosetta/ui-kit-react@${KIT_VERSION}/outlet/component`;
 const EDITOR_ROOT = editorId('component', 'page');
 const VERSIONS = { shared: { react: { singleton: true }, 'react-dom': { singleton: true }, scheduler: { singleton: true }, '@mosetta/di': { singleton: true }, '@mosetta/runtime': { singleton: true } } };
 
@@ -54,7 +54,7 @@ describe('the site isolate', () => {
     });
     publish(contentRoot, 'pages', 'framed', {
       id: 'framed', reference: MAIN, pattern: '/framed', fallback: FALLBACK, ssr: true, settings: { versions: VERSIONS },
-      children: [{ id: 'f', reference: '_ns_editorapp_t_prefab_n_frame_v_live', children: [
+      children: [{ id: 'f', reference: 'editorapp@live/frame/prefab', children: [
         { id: 't', reference: TEXT, settings: { text: 'Inside the frame' }, children: [] },
       ] }],
     });
@@ -62,7 +62,7 @@ describe('the site isolate', () => {
     // the project, so the roots do not name them
     publish(contentRoot, 'pages', 'sitewb', {
       id: 'sitewb', reference: MAIN, pattern: '/site-wb', fallback: FALLBACK, ssr: true, settings: { versions: VERSIONS },
-      children: [{ id: 'wb', reference: '_ns_mosetta-editor_t_prefab_n_workbench_v_live', children: [] }],
+      children: [{ id: 'wb', reference: '@mosetta/editor@live/workbench/prefab', children: [] }],
     });
     // a page on ANOTHER ROOT — the editor's page root, whose generated ssr facet is another engine:
     // the site of the fixture's root (two pages use it) hands it over
@@ -76,7 +76,7 @@ describe('the site isolate', () => {
       id: 'framed', reference: MAIN, pattern: '/framed', fallback: FALLBACK, ssr: true, settings: { versions: VERSIONS },
       children: [{ id: 'd', reference: TEXT, settings: { text: 'Only in the draft' }, children: [] }],
     }));
-    dev = await startDev({ ...nodeBinding, root, contentRoot, port: await freePort(), typecheck: false });
+    dev = await startDev({ ...nodeBinding, root, contentRoot, port: await freePort(), typecheck: false, limits: { maxCpuMs: 5_000 } });
   }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {

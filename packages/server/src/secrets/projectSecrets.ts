@@ -6,6 +6,7 @@
 // Scopes are paths — `/` (the whole project), `/<namespace>` (a distribution), `/<namespace>/<module>`
 // (one server module, without its version, so a new version keeps its secrets). A module is given
 // the narrowest scope that names a value, like a CSS cascade: three lookups by prefix, no tree.
+import { isValidPackageName, parseTileId } from '@mosetta/runtime/naming';
 import { SecretValidationError } from '../errors';
 import { sealPlace } from './sealing';
 import type { ISealer } from './sealing';
@@ -34,8 +35,6 @@ export interface ISecretsStore {
 }
 
 const NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
-const NAMESPACE_RE = /^[a-z][a-z0-9-]{0,62}$/;
-const MODULE_RE = /^[a-z][A-Za-z0-9]{0,63}$/;
 
 /** the most a value may hold — a token or a key, not a file */
 export const SECRET_VALUE_MAX = 8 * 1024;
@@ -44,15 +43,33 @@ export function secretNameIssue(name: string): string | null {
   return NAME_RE.test(name) ? null : 'a name is UPPER_SNAKE_CASE: a capital letter, then capitals, digits and _ (64 at most)';
 }
 
-export function secretScopeIssue(scope: string): string | null {
-  if (scope === '/') return null;
-  const [, namespace, module, ...rest] = scope.split('/');
-  if (scope.startsWith('/') && NAMESPACE_RE.test(namespace ?? '') && (module === undefined || MODULE_RE.test(module)) && !rest.length) return null;
-  return 'a scope is /, /<brand> or /<brand>/<tile>';
+function splitScopeBody(body: string): { readonly pkg: string; readonly tile?: string } | null {
+  const start = body.startsWith('@') ? body.indexOf('/') : 0;
+  if (body.startsWith('@') && start <= 1) return null;
+  const slash = body.indexOf('/', body.startsWith('@') ? start + 1 : 0);
+  return slash >= 0
+    ? { pkg: body.slice(0, slash), tile: body.slice(slash + 1) }
+    : { pkg: body };
 }
 
 /** the host's own scope (ProjectSecrets.hold): never a module's, never one a setting may name */
 export const HOST_HELD_SCOPE = '/@host';
+
+export function secretScopeIssue(scope: string): string | null {
+  if (scope === '/') return null;
+  if (scope === HOST_HELD_SCOPE || scope.startsWith(`${HOST_HELD_SCOPE}/`)) {
+    return 'a scope is /, /<brand> or /<brand>/<tile>';
+  }
+  if (!scope.startsWith('/') || scope.endsWith('/') || scope.includes('//')) {
+    return 'a scope is /, /<brand> or /<brand>/<tile>';
+  }
+  const split = splitScopeBody(scope.slice(1));
+  if (!split || !isValidPackageName(split.pkg)) return 'a scope is /, /<brand> or /<brand>/<tile>';
+  if (split.tile !== undefined && (split.tile.length > 128 || parseTileId(`${split.pkg}@0.0.0/${split.tile}/server`) === null)) {
+    return 'a scope is /, /<brand> or /<brand>/<tile>';
+  }
+  return null;
+}
 
 /** the scopes a server module is given, the widest first */
 export const scopesOfModule = (namespace: string, module: string): string[] => ['/', `/${namespace}`, `/${namespace}/${module}`];
@@ -143,10 +160,12 @@ export class ProjectSecrets {
   async resolve(...args: [projectId: string, namespace: string, module: string, name: string]): Promise<string | null> {
     const [projectId, namespace, module, name] = args;
     if (secretNameIssue(name)) throw new SecretValidationError(`${name} is not a name a secret may have — UPPER_SNAKE_CASE`);
+    if (!isValidPackageName(namespace) || namespace === '@host' || namespace.startsWith('@host/')) return null;
     const key = `${projectId}\n${namespace}/${module}\n${name}`;
     const kept = this.opened.get(key);
     if (kept && this.now() - kept.at < this.cacheMs) return kept.value;
-    const scopes = scopesOfModule(namespace, module);
+    const scopes = scopesOfModule(namespace, module)
+      .filter((scope) => scope !== HOST_HELD_SCOPE && !scope.startsWith(`${HOST_HELD_SCOPE}/`));
     const found = (await this.store.lookup(projectId, name, scopes))
       .sort((a, b) => scopes.indexOf(b.scope) - scopes.indexOf(a.scope))[0];
     const value = !found ? null : found.secret ? await this.sealer.open(found.value, sealPlace(projectId, found.scope, found.name)) : found.value;

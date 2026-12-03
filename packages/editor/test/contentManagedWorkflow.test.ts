@@ -7,7 +7,7 @@ import { EditingAutosave } from '../tiles/content/editingAutosave';
 type THandle = ConstructorParameters<typeof EditingAutosave>[1];
 type TInput = Parameters<NonNullable<ReturnType<THandle['snapshot']>['start']>>[0];
 const target = (incarnation: string): IContentMutationTarget => ({ resourceId: 'resource', incarnation, accessVersion: 1 });
-const page = (): IPageDoc => ({ id: 'root', reference: '_ns_test_t_component_n_Page_v_1_0_0', pattern: '/', children: [] });
+const page = (): IPageDoc => ({ id: 'root', reference: 'test@1.0.0/Page', pattern: '/', children: [] });
 
 function writer() {
   const inputs: TInput[] = [];

@@ -15,18 +15,19 @@ Mosetta replaces the tangled layers of a traditional web stack with **four clean
 
 ## 1. The Tile (self-contained unit of UI + backend)
 
-A **tile** is a folder in a palette with clear, optional sides:
+A **tile** is a self-contained unit exported via `package.json#exports` (commonly under `tiles/<name>/`) with clear, optional facets:
 
 - `*.component.tsx` — the React component rendered on the page (SSR and browser).
 - `*.settings.ts` — a typed Zod schema describing editable fields and translatable text bindings.
 - `*.editor.tsx` — optional custom editor controls and live **variants** (like Storybook stories, running on the real runtime).
 - `*.styles.css` — scoped styles automatically split so pages load CSS only for the tiles they use.
 - `*.server.ts` — optional **server actions** that run inside isolated edge workers, execute during SSR for instant data, stream responses, and inject the site's `DATABASE_TOKEN` (SQLite) or scoped secrets.
+- `*.script.tsx` / `*.events.ts` — optional browser root entry and typed telemetry event declarations.
 
-Every published tile version is **immutable** and content-addressed. Shipping `acme-ui/pricing@2.0.0` can never silently break a page pinned to `1.4.0`.
+Every published tile version is **immutable** and content-addressed. Shipping `@acme/ui@2.0.0/pricing` can never silently break a page pinned to `@acme/ui@1.4.0/pricing`.
 
 ```preview
-tile: docs/demoCounter
+tile: @mosetta/docs/demoCounter
 title: Stateful Micro-Frontend Tile
 caption: Interact with the counter below or tweak `initialCount`, `step`, and `unit` in **Live Props**. Each tile manages isolated client state without touching neighboring blocks.
 props: {"title":"Autonomous Stateful Micro-Frontend","initialCount":3,"step":1,"unit":"revisions"}
@@ -34,10 +35,10 @@ props: {"title":"Autonomous Stateful Micro-Frontend","initialCount":3,"step":1,"
 
 ## 2. Palettes and Service Palettes
 
-Tiles are grouped and released as versioned **tile palettes** (defined by `mosetta.json`). A single page can freely mix tiles from multiple palettes while sharing one deduplicated copy of React and framework runtime packages.
+Tiles are grouped and released as versioned **tile palettes** (standard npm packages declaring `package.json#exports` and optional `package.json#mosetta`). A single page can freely mix tiles from multiple palettes while sharing one deduplicated copy of React and framework runtime packages.
 
 ```preview
-tile: docs/demoMosaic
+tile: @mosetta/docs/demoMosaic
 title: Decentralized Multi-Host Composition
 caption: Click **Switch Billing tile** to see how a single page pins and upgrades tiles from independent CDN hosts side by side via `<MosaicProvider tileHosts={[...]} />`.
 props: {"title":"One Page · Two Independent Tile Hosts","hostAUrl":"https://cdn.acme.dev/palettes/ui/","hostBUrl":"https://tiles.billing.internal/v2/","showReferences":true}

@@ -5,7 +5,7 @@ What a block of a mosetta site is made of, and the rules it lives by. Written fo
 
 ## A tile palette
 
-A tile palette is a folder: `package.json` (its version), `mosetta.json` (its brand), `tsconfig.json`
+A tile palette is an npm package: `package.json` (`name`, `version`, `exports`, `mosetta`), `tsconfig.json`
 and `tiles/`. A tile is a folder under `tiles/`; its files are its **sides**:
 
 ```
@@ -18,7 +18,7 @@ tiles/greeting/greetingCommon.ts        what the sides share: types, tokens, con
 tiles/greeting/greeting.styles.css      its own stylesheet, imported by the component (any name)
 ```
 
-A tile's full id is `_ns_<brand>_t_<side>_n_<name>_v_<version>`. A page names blocks by full id, so a
+A tile's full id is `<pkg>@<ver>/<tile>/<facet>` (blueprint reference `<pkg>@<ver>/<tile>`). A page names blocks by full id, so a
 released version never changes: a change is a new version, and a page takes it when its author
 updates the block. The tile's name is its folder's name: letters and digits, starting with a letter
 (`greeting`, `bookingForm`).
@@ -242,8 +242,8 @@ lists every block with a line from it.
 | `@pitfall Title` | what goes wrong, how to tell, what to do instead |
 
 The body is Markdown. `{@link target|words}` links to another block's page or a section of it:
-`{@link button}` (a block of the same palette), `{@link mosetta-ui/card#slots}` (a block by its
-palette's brand and a section's anchor — the section's title as a slug), `{@link #a-band-without-words}`
+`{@link button}` (a block of the same palette), `{@link @mosetta/ui-kit-react/card#slots}` (a block by its
+package name and a section's anchor — the section's title as a slug), `{@link #a-band-without-words}`
 (a section of this page). A link to a framework module names the package and the file:
 `{@link @mosetta/react/hooks/useStyler}`. Write for a reader who sees the page alone — an author
 in the editor, an assistant choosing a block — and describe the settings in the schema, not here:
@@ -251,7 +251,7 @@ the page ends with a table made from the schema.
 
 ## Rules of a project's palette on the platform
 
-- Its brand is the project's own; it holds the project's tiles (and the packages they import), every
+- Its package name is the project's own; it holds the project's tiles (and the packages they import), every
   tile with its integrity — the build writes it. No prefabs: a project's prefabs are its content.
 - It is built over the platform's tiles: the UI kit and the framework come from the platform, not
   from the palette. Name them in `package.json` at the versions the template gives.

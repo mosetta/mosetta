@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { parseBlocks, serializeBlocks } from '../tiles/content/editingClipboard';
 import type { IBlueprintNodeDoc } from '@mosetta/content';
 
-const REF = '_ns_shop_t_component_n_card_v_0_0_1';
+const REF = 'shop@0.0.1/card';
 const node = (id: string, extra: Partial<IBlueprintNodeDoc> = {}): IBlueprintNodeDoc => ({
   id, reference: REF, children: [], ...extra,
 });

@@ -1,6 +1,7 @@
 // Editor tools contract: workbench shell tools slot and per-canvas tool DI context.
 import { SingleDiToken } from '@mosetta/di';
 import type { EditingSession } from '@mosetta/content';
+import { parseBlueprintRef } from '@mosetta/runtime/naming';
 
 export interface IToolNode {
   readonly id: string;
@@ -36,6 +37,6 @@ export class CanvasTools {
   static labelOf(node: IToolNode): string {
     const label = node.settings?.label;
     if (typeof label === 'string' && label.trim()) return label.trim();
-    return /_n_(.+?)_v_/.exec(node.reference)?.[1] ?? node.reference;
+    return parseBlueprintRef(node.reference)?.tile ?? node.reference;
   }
 }

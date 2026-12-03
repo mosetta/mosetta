@@ -5,6 +5,9 @@ import { hashedAssetName } from './hash.mjs';
 
 // Scope every rule's selectors under `.<scopeClass>` (skip @keyframes steps).
 function scopePlugin(scopeClass) {
+  if (!/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(scopeClass)) {
+    throw new Error(`invalid CSS scopeClass: ${scopeClass}`);
+  }
   const plugin = () => ({
     postcssPlugin: 'mosetta-scope',
     // Once + walkRules visits each existing rule exactly once (the Rule visitor re-runs on mutation).

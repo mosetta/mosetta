@@ -21,7 +21,8 @@ import { nodeBinding } from './harness/buildBinding.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const platformRoot = path.join(here, 'fixtures', 'buildaction');
 const tenantRoot = path.join(here, 'fixtures', 'renderapp');
-const FULL = '_ns_platform_t_server_n_builder_v_0_0_1';
+const FULL = '@fixture/buildaction@0.0.1/builder/server';
+const BUILDER_DIR = '@fixture/buildaction@0.0.1/builder';
 
 describe('build action e2e', () => {
   let provider = null;
@@ -71,9 +72,9 @@ describe('build action e2e', () => {
 
   it('bundles the platform: monolith + esbuild.wasm as descriptor asset', () => {
     const state = provider.getState();
-    const descriptor = JSON.parse(state.fs.get(`private/modules/${FULL}/${FULL}.json`));
+    const descriptor = JSON.parse(state.fs.get(`private/${BUILDER_DIR}/builder.server.json`));
     expect(descriptor.assets.includes('esbuild.wasm'), 'esbuild.wasm is a descriptor asset').toBe(true);
-    expect(state.fs.get(`private/modules/${FULL}/esbuild.wasm`).length > 5_000_000, 'engine bytes are in place').toBe(true);
+    expect(state.fs.get(`private/${BUILDER_DIR}/esbuild.wasm`).length > 5_000_000, 'engine bytes are in place').toBe(true);
   });
 
   it('builds the tenant container inside the isolate', async () => {
@@ -155,7 +156,7 @@ describe('build action e2e', () => {
     }
     expect(selfDiffs, `self-build diverged in ${selfDiffs} files`).toBe(0);
     // the self-build artifacts contain both the builder monolith and its wasm engines
-    expect(out3.files[`private/modules/${FULL}/${FULL}.js`], 'builder monolith built').toBeTruthy();
-    expect(out3.files[`private/modules/${FULL}/esbuild.wasm`], 'wasm engine re-emitted as an asset').toBeTruthy();
+    expect(out3.files[`private/${BUILDER_DIR}/builder.server.mjs`], 'builder monolith built').toBeTruthy();
+    expect(out3.files[`private/${BUILDER_DIR}/esbuild.wasm`], 'wasm engine re-emitted as an asset').toBeTruthy();
   }, 2 * COLD_BUILD_TIMEOUT);
 });

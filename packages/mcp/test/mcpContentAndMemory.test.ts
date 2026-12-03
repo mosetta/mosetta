@@ -10,9 +10,10 @@ import {
   McpToolError,
 } from '../src/mcp';
 import type { IMcpTool, ISiteReach } from '../src/mcp';
+import { McpToolArgs } from '../src/tools/mcpToolSchemas';
 
 const ALICE = { id: 'u_alice', via: 'oidc', login: 'alice' };
-const CONTENT_MODULE = '_ns_mosetta-editor_t_server_n_content_v_0_1_0';
+const CONTENT_MODULE = '@mosetta/editor@0.1.0/content/server';
 const TARGET: IContentMutationTarget = { resourceId: 'res-1', incarnation: 'inc-1', accessVersion: 1 };
 
 function projectRecord(subdomain: string, extra: Partial<IProjectRecord> = {}): IProjectRecord {
@@ -49,11 +50,11 @@ describe('McpSiteCaller', () => {
 
   it('resolves the newest editor distribution and caches latestEditorContent', async () => {
     const catalog = [
-      { id: 'other', reference: { namespace: 'mosetta-ui', name: 'ui', type: 'distribution', version: '9.9.9' } },
-      { id: 'ed1', reference: { namespace: 'mosetta-editor', name: 'mosetta-editor', type: 'distribution', version: '0.1.0' } },
-      { id: 'ed2', reference: { namespace: 'mosetta-editor', name: 'mosetta-editor', type: 'distribution', version: '0.2.3' } },
+      { id: 'other', reference: { namespace: '@mosetta/ui-kit-react', name: '@mosetta/ui-kit-react', type: 'distribution', version: '9.9.9' } },
+      { id: 'ed1', reference: { namespace: '@mosetta/editor', name: '@mosetta/editor', type: 'distribution', version: '0.1.0' } },
+      { id: 'ed2', reference: { namespace: '@mosetta/editor', name: '@mosetta/editor', type: 'distribution', version: '0.2.3' } },
     ];
-    expect(McpSiteCaller.editorContentModuleOf(catalog)).toBe('_ns_mosetta-editor_t_server_n_content_v_0_2_3');
+    expect(McpSiteCaller.editorContentModuleOf(catalog)).toBe('@mosetta/editor@0.2.3/content/server');
     expect(McpSiteCaller.editorContentModuleOf('not-an-array')).toBeNull();
 
     let fetches = 0;
@@ -63,8 +64,8 @@ describe('McpSiteCaller', () => {
       urls.push(url);
       return Promise.resolve(Response.json(catalog));
     });
-    expect(await lookup()).toBe('_ns_mosetta-editor_t_server_n_content_v_0_2_3');
-    expect(await lookup()).toBe('_ns_mosetta-editor_t_server_n_content_v_0_2_3');
+    expect(await lookup()).toBe('@mosetta/editor@0.2.3/content/server');
+    expect(await lookup()).toBe('@mosetta/editor@0.2.3/content/server');
     expect(fetches).toBe(1);
     expect(urls).toEqual(['https://code.test/base/modules.json']);
 
@@ -131,10 +132,10 @@ describe('McpContentToolset', () => {
   function mockReach(withBrowser = false): ISiteReach {
     const doc = {
       id: 'home',
-      reference: '_ns_shop_t_component_n_page_v_1_0_0',
+      reference: 'shop@1.0.0/page',
       pattern: '/',
       seq: 1,
-      children: [{ id: 'hero', reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_1', settings: { text: 'Hi' }, children: [] }],
+      children: [{ id: 'hero', reference: '@mosetta/ui-kit-react@0.0.1/text', settings: { text: 'Hi' }, children: [] }],
     };
     return {
       projectsDomain: 'mosetta.app',
@@ -155,7 +156,7 @@ describe('McpContentToolset', () => {
         if (action === 'listPages') return Promise.resolve(Response.json({ ok: true, pages: [{ name: 'home', target: TARGET, meta: { scopeId: 'common', live: 1 }, livePattern: '/', drafts: [] }] }));
         if (action === 'loadPage') return Promise.resolve(Response.json({ ok: true, target: TARGET, page: { rev: 1, meta: { live: 1 }, doc } }));
         if (action === 'loadPageDraft') return Promise.resolve(Response.json({ ok: true, target: TARGET, draft: { doc } }));
-        if (action === 'listComponents') return Promise.resolve(Response.json({ ok: true, components: [{ id: '_ns_shop_t_component_n_page_v_1_0_0', reference: { namespace: 'shop', name: 'page', type: 'component', version: '1.0.0' }, isRoot: true }] }));
+        if (action === 'listComponents') return Promise.resolve(Response.json({ ok: true, components: [{ id: 'shop@1.0.0/page', reference: { namespace: 'shop', name: 'page', type: 'component', version: '1.0.0' }, isRoot: true }] }));
         if (action === 'savePageDraft') return Promise.resolve(Response.json({ ok: true, warnings: [] }));
         if (action === 'publishPage') return Promise.resolve(Response.json({ ok: true, live: 2 }));
         if (action === 'discardPageDraft') return Promise.resolve(Response.json({ ok: true }));
@@ -200,6 +201,37 @@ describe('McpContentToolset', () => {
     })).toEqual({ url: 'https://cdn.test/img.png' });
   });
 
+  it('validates dotted/scoped McpToolArgs.override values and forwards previewOverride from share_preview', async () => {
+    expect(McpToolArgs.override({ override: 'my.pkg:d-1' })).toBe('my.pkg:d-1');
+    expect(McpToolArgs.override({ override: 'my.pkg:d-1,@acme/my.pkg.forms/card:d-2' })).toBe('@acme/my.pkg.forms/card:d-2,my.pkg:d-1');
+    expect(() => McpToolArgs.override({ override: 'bad override!' })).toThrow(McpToolError);
+
+    const shareBodies: unknown[] = [];
+    const baseReach = mockReach(false);
+    const reach: ISiteReach = {
+      ...baseReach,
+      fetch: async (request) => {
+        if (new URL(request.url).pathname === '/__mosetta__/preview/share') {
+          shareBodies.push(await request.clone().json());
+        }
+        return baseReach.fetch(request);
+      },
+    };
+    const tools = McpContentToolset.forReach(reach, ALICE, {}).tools();
+    const share = tools.find((tool) => tool.name === 'share_preview')!;
+    expect(await share.call({ site: 'shop', name: 'home', override: 'my.pkg:d-1' })).toMatchObject({
+      name: 'home',
+      rev: 1,
+      url: 'https://shop.mosetta.app/?grant=1',
+    });
+    expect(shareBodies).toEqual([{
+      previewToken: 'home.r1',
+      path: '/',
+      hours: 24,
+      previewOverride: 'my.pkg:d-1',
+    }]);
+  });
+
   it('validates read_web_page responses and surfaces network/content-type errors as McpToolError', async () => {
     vi.stubGlobal('fetch', (url: string) => {
       if (url === 'https://article.test/ok') {
@@ -230,7 +262,7 @@ describe('McpContentToolset', () => {
 
 describe('McpMemoryToolset', () => {
   it('maps content module ids and executes read/create/edit notes and list_resources', async () => {
-    expect(McpMemoryToolset.memoryModuleOf(CONTENT_MODULE)).toBe('_ns_mosetta-editor_t_server_n_memory_v_0_1_0');
+    expect(McpMemoryToolset.memoryModuleOf(CONTENT_MODULE)).toBe('@mosetta/editor@0.1.0/memory/server');
 
     const calls: { site: string; path: string; body: unknown }[] = [];
     const onSite = (site: string, path: string, body: unknown) => {
@@ -258,7 +290,7 @@ describe('McpMemoryToolset', () => {
         { kind: 'site', title: 'Old site', address: 'https://old.example', linkedBy: 'bob' },
       ],
     });
-    expect(calls[0].path).toBe('/api/server-action/_ns_mosetta-editor_t_server_n_memory_v_0_1_0/readNotes');
+    expect(calls[0].path).toBe('/api/server-action/@mosetta/editor@0.1.0/memory/server/readNotes');
 
     await expect(byName('read_notes').call({ site: '' })).rejects.toThrow('Name the site');
     const noEditor = new McpMemoryToolset(onSite, () => Promise.resolve(null)).tools();

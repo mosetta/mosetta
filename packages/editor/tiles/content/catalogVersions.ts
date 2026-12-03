@@ -5,6 +5,7 @@
 import { compareVersions, versionOfReference, withVersion } from '@mosetta/content';
 import type { ICatalogEntry, IDistributionEntry } from '@mosetta/content';
 import { namespaceOfReference } from '@mosetta/content/units';
+import { parseBlueprintRef } from '@mosetta/runtime/naming';
 
 /** a block that has a newer version: where it is, and where it would go */
 export interface IUpgrade {
@@ -33,6 +34,8 @@ export interface IVersionChanges {
 }
 
 export interface ICatalogVersions {
+  /** every palette namespace known to the catalog */
+  namespaces(): readonly string[];
   /** the versions of a namespace's distribution, the latest first */
   versions(namespace: string): readonly string[];
   /** the latest version of a namespace, or undefined for one the catalog does not know */
@@ -55,8 +58,6 @@ export interface ICatalogVersions {
   leadTool(reference: string): string;
 }
 
-const NAME_RE = /_t_component_n_(.+)_v_[A-Za-z0-9_]+$/;
-
 export function catalogVersions(components: readonly ICatalogEntry[], distributions: readonly IDistributionEntry[]): ICatalogVersions {
   const byNamespace = new Map<string, Set<string>>();
   // a block's versions, by namespace and name: a block may come into a distribution later, or leave it
@@ -70,16 +71,16 @@ export function catalogVersions(components: readonly ICatalogEntry[], distributi
   const sorted = (versions: Set<string> | undefined) => [...(versions ?? [])].sort((a, b) => compareVersions(b, a));
   const same = (a: string, b: string) => compareVersions(a, b) === 0;
   const upgradeOf = (reference: string): IUpgrade | null => {
-    const namespace = namespaceOfReference(reference);
-    const name = NAME_RE.exec(reference)?.[1];
-    const fromVersion = versionOfReference(reference);
-    if (!namespace || !name || !fromVersion) return null;
+    const parsed = parseBlueprintRef(reference);
+    if (!parsed || parsed.version === 'live' || parsed.facet !== 'component') return null;
+    const { pkg: namespace, tile: name, version: fromVersion } = parsed;
     const toVersion = sorted(byBlock.get(`${namespace}/${name}`))[0];
     if (!toVersion || compareVersions(toVersion, fromVersion) <= 0) return null;
     return { from: reference, to: withVersion(reference, toVersion), namespace, name, fromVersion, toVersion };
   };
 
   return {
+    namespaces: () => [...byNamespace.keys()],
     versions: (namespace) => sorted(byNamespace.get(namespace)),
     latest: (namespace) => sorted(byNamespace.get(namespace))[0],
     distribution: (namespace, version) => distributions.find((d) => d.namespace === namespace && same(d.version, version)),

@@ -8,6 +8,7 @@
 //
 // A HINT, not a contract: a module missing from it (a library's prefab, a stale file) is learned
 // by recomposition at the first visit — a render never depends on the file being right.
+import { parseBlueprintRef } from '@mosetta/core/naming';
 import type { TContentKind } from './model';
 import { endpointEntryOf, isEndpointDoc, parseEndpointEntry } from './endpoints';
 import type { IEndpointEntry } from './endpoints';
@@ -43,7 +44,11 @@ interface INodeLike {
 }
 
 /** a module a render links: a component (prefab references are expanded, never linked) */
-const isLinkable = (ref: unknown): ref is string => typeof ref === 'string' && /_t_component_/.test(ref);
+const isLinkable = (ref: unknown): ref is string => {
+  if (typeof ref !== 'string') return false;
+  const parsed = parseBlueprintRef(ref);
+  return parsed !== null && parsed.facet === 'component' && parsed.version !== 'live';
+};
 
 /**
  * The modules a subtree needs where the server renders it — the rule the server's closure

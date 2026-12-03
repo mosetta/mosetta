@@ -1,8 +1,8 @@
 /**
  * @doc mosetta init
  *
- * `mosetta init [dir] [--template starter|blank|blog] [--brand <name>] [--yes]` — create a new
- * Mosetta project with portable tiles, SSR pages, and local dev configuration.
+ * `mosetta init [dir] [--template starter|blank|blog] [--ci github|gitlab|none] [--yes]` —
+ * create a new package-native Mosetta project with portable tiles, SSR pages, and local dev configuration.
  */
 import path from 'node:path';
 import readline from 'node:readline/promises';
@@ -15,27 +15,22 @@ const TEMPLATE_CHOICES = [
   { key: '3', id: 'blog', label: 'blog — Post Header + SQLite Post List + / & /post/{slug}' },
 ];
 
-/** Sanitize a directory or project name into a valid lower-kebab brand slug (`BRAND_NAME_RE`). */
-export function sanitizeBrandName(raw, brandRe = /^[a-z][a-z0-9-]{1,47}$/) {
+/** Sanitize a directory name into a valid npm package name (`PACKAGE_NAME_RE`). */
+export function sanitizePackageName(raw) {
   let cleaned = String(raw ?? '')
     .trim()
     .toLowerCase()
-    .replace(/^@[^/]+\//, '')
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  if (!cleaned) cleaned = 'mosetta-app';
-  if (!/^[a-z]/.test(cleaned)) cleaned = `app-${cleaned}`;
-  if (cleaned.length < 2) cleaned = `${cleaned}-app`;
-  cleaned = cleaned.slice(0, 48).replace(/-+$/, '');
-  return brandRe.test(cleaned) ? cleaned : 'mosetta-app';
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/\.{2,}/g, '.')
+    .replace(/^[._-]+|[._-]+$/g, '');
+  if (!cleaned || !/^[a-z0-9]/.test(cleaned)) cleaned = 'mosetta-app';
+  return cleaned.slice(0, 64);
 }
 
-/** Parse CLI arguments for `mosetta init [dir] [--template <t>] [--brand <name>] [--ci github|gitlab|none] [--yes]`. */
+/** Parse CLI arguments for `mosetta init [dir] [--template <t>] [--ci github|gitlab|none] [--yes]`. */
 export function parseInitArgs(args) {
   let dir;
   let template;
-  let brand;
   let ci;
   let yes = false;
   let overwrite = false;
@@ -48,9 +43,6 @@ export function parseInitArgs(args) {
     } else if (word === '--template') {
       template = args[i + 1];
       i += 1;
-    } else if (word === '--brand') {
-      brand = args[i + 1];
-      i += 1;
     } else if (word === '--ci') {
       ci = args[i + 1]?.toLowerCase();
       i += 1;
@@ -60,10 +52,10 @@ export function parseInitArgs(args) {
       dir = word;
     }
   }
-  return { dir, template, brand, ci, yes, overwrite };
+  return { dir, template, ci, yes, overwrite };
 }
 
-async function promptInitChoices({ defaultBrand, stdin, stdout, validateBrandName }) {
+async function promptInitChoices({ defaultName, stdin, stdout, validatePackageName }) {
   const rl = readline.createInterface({ input: stdin, output: stdout });
   try {
     stdout.write('Select a project template:\n');
@@ -77,21 +69,38 @@ async function promptInitChoices({ defaultBrand, stdin, stdout, validateBrandNam
     }
     const template = matched ? matched.id : 'starter';
 
-    const rawBrand = (await rl.question(`Brand slug [${defaultBrand}]: `)).trim();
-    const brand = rawBrand || defaultBrand;
-    const check = validateBrandName(brand);
+    const rawName = (await rl.question(`Package name [${defaultName}]: `)).trim();
+    const name = rawName || defaultName;
+    const check = validatePackageName(name);
     if (!check.ok) throw new Error(check.error);
-    return { template, brand: check.brand };
+    return { template, name: check.name };
   } finally {
     rl.close();
   }
+}
+
+/** Derive a default package name from the user-supplied `dir` and resolved `targetDir`. */
+function deriveDefaultPackageName(dir, targetDir, validatePackageName) {
+  const dirBase = path.basename(targetDir) || 'mosetta-app';
+  const parentBase = path.basename(path.dirname(targetDir));
+  const rawSegments = typeof dir === 'string'
+    ? dir.replace(/\\/g, '/').replace(/\/+$/, '').split('/').filter(Boolean)
+    : [];
+  const hasExplicitScope = rawSegments.length >= 2 && rawSegments[rawSegments.length - 2].startsWith('@');
+  if ((dir === undefined || dir === '.' || hasExplicitScope) && parentBase.startsWith('@')) {
+    const scoped = `${parentBase}/${dirBase}`;
+    if (validatePackageName(scoped).ok) return scoped;
+    const sanitizedScoped = `@${sanitizePackageName(parentBase.slice(1))}/${sanitizePackageName(dirBase)}`;
+    if (validatePackageName(sanitizedScoped).ok) return sanitizedScoped;
+  }
+  return validatePackageName(dirBase).ok ? dirBase : sanitizePackageName(dirBase);
 }
 
 export async function initProject({
   dir,
   cwd = process.cwd(),
   template,
-  brand,
+  name,
   ci,
   version,
   yes = false,
@@ -102,12 +111,22 @@ export async function initProject({
   log = quiet ? silentLog : sectionLog('init'),
 } = {}) {
   const scaffold = await loadScaffold();
+  if (typeof dir === 'string' && !path.isAbsolute(dir)) {
+    const resolved = path.resolve(cwd, dir);
+    const relFromCwd = path.relative(path.resolve(cwd), resolved);
+    if (relFromCwd === '..' || relFromCwd.startsWith(`..${path.sep}`)) {
+      throw new Error(`init: target directory "${dir}" escapes working directory`);
+    }
+  }
   const targetDir = path.resolve(cwd, dir ?? '.');
-  const projectName = path.basename(targetDir) || 'mosetta-app';
-  const defaultBrand = sanitizeBrandName(projectName, scaffold.BRAND_NAME_RE);
+  const defaultName = deriveDefaultPackageName(
+    dir,
+    targetDir,
+    (value) => scaffold.ScaffoldNames.validatePackageName(value),
+  );
 
   let chosenTemplate = template;
-  let chosenBrand = brand;
+  let chosenName = name;
   const chosenCi = ci ?? 'none';
   if (chosenCi !== 'none' && !scaffold.CI_PROVIDERS.includes(chosenCi)) {
     throw new Error(`init: unknown --ci "${chosenCi}" — choose github, gitlab, or none`);
@@ -115,26 +134,25 @@ export async function initProject({
 
   if (!chosenTemplate && !yes && stdin?.isTTY) {
     const prompted = await promptInitChoices({
-      defaultBrand: chosenBrand ?? defaultBrand,
+      defaultName: chosenName ?? defaultName,
       stdin,
       stdout,
-      validateBrandName: (value) => scaffold.ScaffoldNames.validateBrandName(value),
+      validatePackageName: (value) => scaffold.ScaffoldNames.validatePackageName(value),
     });
     chosenTemplate = prompted.template;
-    chosenBrand = chosenBrand ?? prompted.brand;
+    chosenName = chosenName ?? prompted.name;
   } else {
     chosenTemplate = chosenTemplate ?? 'starter';
-    chosenBrand = chosenBrand ?? defaultBrand;
+    chosenName = chosenName ?? defaultName;
   }
 
-  const brandCheck = scaffold.ScaffoldNames.validateBrandName(chosenBrand);
-  if (!brandCheck.ok) {
-    throw new Error(brandCheck.error);
+  const nameCheck = scaffold.ScaffoldNames.validatePackageName(chosenName);
+  if (!nameCheck.ok) {
+    throw new Error(nameCheck.error);
   }
 
   const files = new scaffold.ProjectScaffold().generate({
-    name: projectName,
-    brand: brandCheck.brand,
+    name: nameCheck.name,
     template: chosenTemplate,
     ...(chosenCi !== 'none' ? { ci: chosenCi } : {}),
     ...(version ? { version } : {}),
@@ -142,7 +160,7 @@ export async function initProject({
   const result = new scaffold.ScaffoldWriter().write(targetDir, files, { overwrite });
 
   const ciTokenUrl = chosenCi !== 'none'
-    ? scaffold.CiScaffold.buildTokenUrl({ provider: chosenCi, project: brandCheck.brand })
+    ? scaffold.CiScaffold.buildTokenUrl({ provider: chosenCi, project: nameCheck.name })
     : null;
   const relDir = path.relative(cwd, targetDir);
   const steps = [
@@ -155,12 +173,11 @@ export async function initProject({
       ? ['  npx mosetta ci init github  # or gitlab']
       : [`  # Create MOSETTA_TOKEN for CI/CD: ${ciTokenUrl}`]),
   ];
-  log(`Created ${result.created.length} file(s) in ${targetDir} (template: ${chosenTemplate}, brand: ${brandCheck.brand}${chosenCi !== 'none' ? `, ci: ${chosenCi}` : ''}).\n\nNext steps:\n${steps.join('\n')}`);
+  log(`Created ${result.created.length} file(s) in ${targetDir} (template: ${chosenTemplate}, package: ${nameCheck.name}${chosenCi !== 'none' ? `, ci: ${chosenCi}` : ''}).\n\nNext steps:\n${steps.join('\n')}`);
 
   return {
     dir: targetDir,
-    name: projectName,
-    brand: brandCheck.brand,
+    name: nameCheck.name,
     template: chosenTemplate,
     ...(chosenCi !== 'none' ? { ci: chosenCi } : {}),
     created: result.created,

@@ -6,19 +6,19 @@ import { describe, expect, it } from 'vitest';
 import { endpointEntryOf, isReservedRoute } from '../src/endpoints';
 import { endpointsOfRoots, parseRoots, referencesOfRoots, rootsEntryOf, withRootsEntry, EMPTY_ROOTS } from '../src/roots';
 
-const MCP = '_ns_mosetta-editor_t_server_n_mcp_v_0_0_69';
+const MCP = '@mosetta/editor@0.0.69/tools/mcp/server';
 
 const connector = { id: 'mcp', reference: MCP, pattern: '/mcp', endpoint: { kind: 'handler', handler: 'mcp' }, settings: { title: 'Shop', tools: ['shop/orders.list'] }, children: [] };
 
 describe('an address of the site', () => {
   it('a handler of a server module, with the address\'s own settings — or it cannot be served', () => {
     expect(endpointEntryOf(connector)).toEqual({ pattern: '/mcp', kind: 'handler', module: MCP, handler: 'mcp', settings: { title: 'Shop', tools: ['shop/orders.list'] } });
-    expect(endpointEntryOf({ ...connector, reference: '_ns_shop_t_component_n_card_v_1' })).toBeNull();
+    expect(endpointEntryOf({ ...connector, reference: 'shop@1.0.0/card/component' })).toBeNull();
     expect(endpointEntryOf({ ...connector, endpoint: { kind: 'handler' } })).toBeNull();
     expect(endpointEntryOf({ ...connector, endpoint: { kind: 'mcp' } }), 'no other kind').toBeNull();
     expect(endpointEntryOf({ ...connector, endpoint: { kind: 'action', action: 'toolListPages' } }), 'an action: no settings of the address')
       .toEqual({ pattern: '/mcp', kind: 'action', module: MCP, action: 'toolListPages' });
-    expect(endpointEntryOf({ id: 'p', reference: '_ns_ui_t_component_n_root_v_1', pattern: '/', children: [] }), 'a page').toBeNull();
+    expect(endpointEntryOf({ id: 'p', reference: 'ui@1.0.0/root/component', pattern: '/', children: [] }), 'a page').toBeNull();
   });
 
   it('the host\'s own routes are no address\'s', () => {

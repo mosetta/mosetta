@@ -11,9 +11,9 @@ const iso = (cacheId: string) => ({ cacheId } as unknown as Parameters<typeof da
 describe('the database grant', () => {
   it('a server action\'s isolate gets the stub; a site, a render, or no grant gets nothing', () => {
     const stub = { query: () => Promise.resolve(), batch: () => Promise.resolve() };
-    expect(databaseEnv(iso('sa:_ns_acme_t_server_n_booking_v_0_0_1'), () => stub)).toEqual({ DATABASE: stub });
+    expect(databaseEnv(iso('sa:acme@0.0.1/booking/server'), () => stub)).toEqual({ DATABASE: stub });
     expect(databaseEnv(iso('site:acme'), () => stub)).toEqual({});
-    expect(databaseEnv(iso('sa:_ns_acme_t_server_n_booking_v_0_0_1'), null)).toEqual({});
+    expect(databaseEnv(iso('sa:acme@0.0.1/booking/server'), null)).toEqual({});
   });
 
   it('the grant through ctx.exports fixes the project in the props; none without the export or a project', () => {

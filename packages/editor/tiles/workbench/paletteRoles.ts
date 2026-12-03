@@ -1,6 +1,6 @@
 // THE PARTS PALETTES PLAY IN THE WORKBENCH (@mosetta/content/workbench): a palette may be its
 // ASSISTANT (the action a turn of the conversation is), write DICTATION out, DRAW THE SITE'S ICON —
-// it says so itself (`workbench` in its mosetta.json), whichever way the site connects it.
+// it says so itself (`mosetta.workbench` in its package.json), whichever way the site connects it.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Errors } from '@mosetta/core';
 import { useServerAction } from '@mosetta/react/server-action';

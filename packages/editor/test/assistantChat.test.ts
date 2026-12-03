@@ -110,10 +110,10 @@ describe('the assistant\'s conversation', () => {
   it('the assistant among the palettes a site is connected to: where its turn is asked, at the site\'s own address', () => {
     const helper = { brand: 'helper', publisher: 'https://helper.example', version: '0.1.0' };
     const assistant = { brand: 'assistant', publisher: 'https://assistant.example', version: '0.2.3', workbench: { assistant: 'assistant.turn' } };
-    expect(roleRouteOf([assistant], 'assistant')).toBe('/api/server-action/_ns_assistant_t_server_n_assistant_v_0_2_3/turn');
+    expect(roleRouteOf([assistant], 'assistant')).toBe('/api/server-action/assistant@0.2.3/assistant/server/turn');
     expect(roleRouteOf([helper], 'assistant')).toBeNull();
     expect(roleRouteOf([{ ...assistant, workbench: { assistant: '../x' } }], 'assistant')).toBeNull();
-    expect(roleRouteOf([helper, assistant], 'assistant'), 'the first that plays the part').toBe('/api/server-action/_ns_assistant_t_server_n_assistant_v_0_2_3/turn');
+    expect(roleRouteOf([helper, assistant], 'assistant'), 'the first that plays the part').toBe('/api/server-action/assistant@0.2.3/assistant/server/turn');
     expect(roleRouteOf([], 'assistant')).toBeNull();
   });
 
@@ -126,13 +126,13 @@ describe('the assistant\'s conversation', () => {
     const taken = [{ brand: 'assistant', publisher: 'https://assistant.example', version: '0.2.2', workbench: { assistant: 'assistant.turn' } }];
     const held = heldRolePalettes(catalog, ['off'], taken);
     expect(held).toEqual([{ brand: 'own', version: '0.4.0', workbench: { assistant: 'chat.turn' } }]);
-    expect(roleRouteOf(held, 'assistant')).toBe('/api/server-action/_ns_own_t_server_n_chat_v_0_4_0/turn');
+    expect(roleRouteOf(held, 'assistant')).toBe('/api/server-action/own@0.4.0/chat/server/turn');
     expect(roleRouteOf(held, 'transcribe')).toBeNull();
   });
 
   it('dictation a palette writes out: its action\'s address, the recording sent as base64, the words back', async () => {
     const dictates = { brand: 'assistant', publisher: 'https://assistant.example', version: '0.2.3', workbench: { assistant: 'assistant.turn', transcribe: 'assistant.transcribe' } };
-    expect(roleRouteOf([{ brand: 'helper', version: '0.1.0' }, dictates], 'transcribe')).toBe('/api/server-action/_ns_assistant_t_server_n_assistant_v_0_2_3/transcribe');
+    expect(roleRouteOf([{ brand: 'helper', version: '0.1.0' }, dictates], 'transcribe')).toBe('/api/server-action/assistant@0.2.3/assistant/server/transcribe');
     expect(roleRouteOf([], 'transcribe')).toBeNull();
     const sent: unknown[] = [];
     const transcribe = PaletteRoleActions.transcribe('/api/server-action/x/transcribe', (_url, init) => {

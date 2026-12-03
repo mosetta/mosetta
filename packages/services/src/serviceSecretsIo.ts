@@ -3,7 +3,7 @@ import { HOST_HELD_SCOPE } from '@mosetta/server/secrets';
 import type { ISecretEntry, ISecretsStore } from '@mosetta/server/secrets';
 import type { IProjectIoOperation, ISqlDatabase, SqlProjectIo } from '@mosetta/tenancy';
 
-const SERVICE_SECRET_NAME_RE = /^(?:SERVICE_|NO_SERVICE_)[A-Z0-9_]{1,54}$/;
+const SERVICE_SECRET_NAME_RE = /^(?:SERVICE_[A-Z0-9_]{1,54}|NO_SERVICE_[A-Z0-9_]{1,53})$/;
 const SEALED_VALUE_RE = /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
 /** Configuration for `GuardedServiceSecrets`. */

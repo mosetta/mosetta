@@ -9,23 +9,36 @@ import { NodeFileSystem } from '../../cli/src/host/nodeFileSystem.mjs';
 
 const tempDirs: string[] = [];
 
-function makeTempProject({ brand = 'acme-shop', project = 'acme', paletteId = 'pal_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', version = '1.0.0' } = {}) {
+function makeTempProject({
+  pkgName = '@acme/shop',
+  project = 'acme',
+  paletteId = 'pal_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  version = '1.0.0',
+  withPublishFile = true,
+} = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-ci-push-'));
   tempDirs.push(dir);
-  fs.writeFileSync(path.join(dir, 'package.json'), `${JSON.stringify({ name: brand, version, private: true }, null, 2)}\n`);
-  fs.writeFileSync(path.join(dir, 'mosetta.json'), `${JSON.stringify({
-    ...(paletteId ? { id: paletteId } : {}),
-    type: 'library',
-    brand,
-    publish: {
-      default: {
-        cabinet: 'https://platform.mosetta.org',
-        api: 'https://api.mosetta.org',
-        project,
-        target: `palettes/${brand}`,
-      },
-    },
+  fs.writeFileSync(path.join(dir, 'package.json'), `${JSON.stringify({
+    name: pkgName,
+    version,
+    private: true,
+    exports: { './hero': './tiles/hero/hero.component.tsx' },
+    mosetta: { title: 'Acme Shop' },
   }, null, 2)}\n`);
+  if (withPublishFile) {
+    fs.mkdirSync(path.join(dir, '.mosetta'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.mosetta', 'publish.json'), `${JSON.stringify({
+      targets: {
+        default: {
+          cabinet: 'https://platform.mosetta.org',
+          api: 'https://api.mosetta.org',
+          project,
+          target: `palettes/${pkgName}`,
+          ...(paletteId ? { paletteId } : {}),
+        },
+      },
+    }, null, 2)}\n`);
+  }
   fs.mkdirSync(path.join(dir, 'dist/public'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'dist/private'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'dist/public/modules.json'), '[]');
@@ -100,7 +113,9 @@ describe('CLI CI templates, version check, auto-draft build, and palette GUID re
   it('fails push --check on released-version conflicts and passes when clean', async () => {
     const dir = makeTempProject();
     const seenHeaders: Record<string, string | null>[] = [];
-    const fetchConflict = withOAuthDiscovery((_url, init) => {
+    const seenUrls: string[] = [];
+    const fetchConflict = withOAuthDiscovery((url, init) => {
+      seenUrls.push(url);
       const headers = new Headers(init?.headers);
       seenHeaders.push({ project: headers.get('x-mosetta-project'), paletteId: headers.get('x-mosetta-palette-id') });
       return Promise.resolve(new Response(JSON.stringify({
@@ -109,7 +124,7 @@ describe('CLI CI templates, version check, auto-draft build, and palette GUID re
         same: 0,
         rebuilt: 0,
         kept: 0,
-        conflicts: [{ id: '_ns_acme-shop_t_component_n_hero_v_1_0_0', release: 'acme-shop@1.0.0' }],
+        conflicts: [{ id: '@acme/shop@1.0.0/hero/component', release: '@acme/shop@1.0.0' }],
         need: { public: [], private: [] },
       }), { status: 200, headers: { 'content-type': 'application/json' } }));
     });
@@ -121,11 +136,12 @@ describe('CLI CI templates, version check, auto-draft build, and palette GUID re
       fetchImpl: fetchConflict,
       log: () => undefined,
     })).rejects.toThrow(/mosetta version patch/);
+    expect(seenUrls[0]).toBe('https://api.mosetta.org/v1/code/palettes/@acme/shop/plan');
     expect(seenHeaders[0]).toEqual({ project: 'acme', paletteId: 'pal_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' });
 
     const fetchClean = withOAuthDiscovery(() => Promise.resolve(new Response(JSON.stringify({
       ok: true,
-      fresh: ['acme-shop@1.0.1'],
+      fresh: ['@acme/shop@1.0.1'],
       same: 0,
       rebuilt: 0,
       kept: 0,
@@ -143,16 +159,18 @@ describe('CLI CI templates, version check, auto-draft build, and palette GUID re
     expect(result).toMatchObject({ ok: true, check: true, conflicts: [] });
   });
 
-  it('auto-builds draft with nextVersion without editing package.json and resyncs remote paletteId locally', async () => {
+  it('auto-builds draft with nextVersion without editing package.json and resyncs remote paletteId in .mosetta/publish.json', async () => {
     const dir = makeTempProject({ version: '1.0.0', paletteId: 'pal_local1111111111111111111111111' });
     const buildCalls: { versionOverride: string | null }[] = [];
     const logs: string[] = [];
+    const seenUrls: string[] = [];
     const fetchMock = withOAuthDiscovery((url) => {
+      seenUrls.push(url);
       if (url.endsWith('/released')) {
         return Promise.resolve(new Response(JSON.stringify({
           ok: true,
-          brand: 'acme-shop',
-          released: ['_ns_acme-shop_t_distribution_n_acme-shop_v_1_0_0'],
+          brand: '@acme/shop',
+          released: ['@acme/shop@1.0.0/__palette__/distribution'],
           nextVersion: '1.0.1',
           paletteId: 'pal_remote999999999999999999999999',
         }), { status: 200, headers: { 'content-type': 'application/json' } }));
@@ -163,7 +181,7 @@ describe('CLI CI templates, version check, auto-draft build, and palette GUID re
           draft: { id: 'pr-42-v2', channel: 'pr-42', revision: 2, version: '1.0.1', blocks: ['hero'] },
           replaced: 'pr-42-v1',
           evicted: [],
-          look: 'https://acme.mosetta.org/?previewOverride=acme-shop%3Apr-42-v2&previewGrant=k',
+          look: 'https://acme.mosetta.org/?previewOverride=%40acme%2Fshop%3Apr-42-v2&previewGrant=k',
           paletteId: 'pal_remote999999999999999999999999',
           paletteIdSynced: true,
         }), { status: 200, headers: { 'content-type': 'application/json' } }));
@@ -186,23 +204,28 @@ describe('CLI CI templates, version check, auto-draft build, and palette GUID re
       log: (line: string) => logs.push(line),
     });
 
+    expect(seenUrls).toEqual([
+      'https://api.mosetta.org/v1/palettes/@acme/shop/released',
+      'https://api.mosetta.org/v1/code/palettes/@acme/shop/draft',
+    ]);
     expect(buildCalls).toEqual([{ versionOverride: '1.0.1' }]);
     expect(JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).version).toBe('1.0.0');
-    expect(JSON.parse(fs.readFileSync(path.join(dir, 'mosetta.json'), 'utf8')).id).toBe('pal_remote999999999999999999999999');
+    const publishCfg = JSON.parse(fs.readFileSync(path.join(dir, '.mosetta', 'publish.json'), 'utf8'));
+    expect(publishCfg.targets.default.paletteId).toBe('pal_remote999999999999999999999999');
     expect(result).toMatchObject({
       draft: 'pr-42-v2',
       channel: 'pr-42',
       revision: 2,
       version: '1.0.1',
-      override: 'acme-shop:pr-42-v2',
+      override: '@acme/shop:pr-42-v2',
       replaced: 'pr-42-v1',
       paletteId: 'pal_remote999999999999999999999999',
       paletteIdSynced: true,
     });
-    expect(logs.some((l) => l.includes('Synced "id" in mosetta.json'))).toBe(true);
+    expect(logs.some((l) => l.includes('Synced targets.default.paletteId in .mosetta/publish.json'))).toBe(true);
   });
 
-  it('does not edit mosetta.json in CI mode when remote paletteId differs, logging a warning instead', async () => {
+  it('does not edit .mosetta/publish.json in CI mode when remote paletteId differs, and works file-free via env + CLI overrides', async () => {
     const dir = makeTempProject({ paletteId: 'pal_local1111111111111111111111111' });
     const logs: string[] = [];
     const fetchMock = withOAuthDiscovery(() => Promise.resolve(new Response(JSON.stringify({
@@ -223,7 +246,43 @@ describe('CLI CI templates, version check, auto-draft build, and palette GUID re
       log: (line: string) => logs.push(line),
     });
 
-    expect(JSON.parse(fs.readFileSync(path.join(dir, 'mosetta.json'), 'utf8')).id).toBe('pal_local1111111111111111111111111');
-    expect(logs.some((l) => l.includes('Warning: local mosetta.json "id"'))).toBe(true);
+    const publishCfg = JSON.parse(fs.readFileSync(path.join(dir, '.mosetta', 'publish.json'), 'utf8'));
+    expect(publishCfg.targets.default.paletteId).toBe('pal_local1111111111111111111111111');
+    expect(logs.some((l) => l.includes('Warning: local .mosetta/publish.json'))).toBe(true);
+
+    // File-free push with CLI overrides beating MOSETTA_* env vars
+    const fileFreeDir = makeTempProject({ pkgName: '@acme/file-free', withPublishFile: false });
+    const seenUrls: string[] = [];
+    const fileFreeFetch = withOAuthDiscovery((url) => {
+      seenUrls.push(url);
+      return Promise.resolve(Response.json({
+        ok: true,
+        draft: { id: 'pr-1-v1', channel: 'pr-1', revision: 1, version: '1.0.0', blocks: [] },
+        paletteId: 'pal_remote_new',
+      }));
+    });
+    const res = await push(fileFreeDir, {
+      draft: true,
+      noBuild: true,
+      channel: 'pr-1',
+      cabinet: 'https://platform.mosetta.org',
+      api: 'https://api.mosetta.org',
+      targetPath: 'palettes/@acme/file-free',
+      project: 'cli-proj',
+      paletteId: 'pal_cli',
+      authOrigins: ['https://api.mosetta.org'],
+      env: {
+        MOSETTA_TOKEN: TEST_TOKEN,
+        MOSETTA_CABINET: 'https://dead.example.test',
+        MOSETTA_API: 'https://dead.example.test',
+        MOSETTA_TARGET: 'palettes/@acme/wrong',
+        MOSETTA_AUTH_ORIGINS: 'https://dead.example.test',
+      },
+      fetchImpl: fileFreeFetch,
+      log: () => undefined,
+    });
+    expect(res.override).toBe('@acme/file-free:pr-1-v1');
+    expect(seenUrls).toEqual(['https://api.mosetta.org/v1/code/palettes/@acme/file-free/draft']);
+    expect(fs.existsSync(path.join(fileFreeDir, '.mosetta', 'publish.json'))).toBe(false);
   });
 });

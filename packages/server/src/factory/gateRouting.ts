@@ -9,7 +9,7 @@ import { blockFitsModule } from '../blockReader';
 import type { LruCache } from '../internal/lruCache';
 import type { IPreviewOverride, TOverrides } from '../previewOverride';
 import type { ServerTiming } from '../serverTiming';
-import { ACTION_ROUTE_PREFIX, actionLineInstruction, defaultRootRendererOf, disabledDistributionsOf, manifestAtLatestTools, normalizedSiteUrl, siteLineInstruction, siteLineSet } from '../siteComposition';
+import { ACTION_ROUTE_PREFIX, actionLineInstruction, defaultRootRendererOf, disabledDistributionsOf, manifestAtLatestTools, normalizedSiteUrl, parseServerActionRoute, siteLineInstruction, siteLineSet } from '../siteComposition';
 import { actionCallOf, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf, servicesOffered } from '../siteEndpoints';
 import type { IMatchedEndpoint } from '../siteEndpoints';
 import type { IResponseCache } from '../types';
@@ -135,7 +135,7 @@ async function resolveActionLine(
   ctx: { readonly request: Request; readonly site: ISiteAsked; readonly grants: IGrants; readonly timing: ServerTiming; readonly chosen: TBaseChosen },
 ): Promise<ILineChosen | Response> {
   const { request, site, grants, timing, chosen } = ctx;
-  const fullId = chosen.url.pathname.slice(ACTION_ROUTE_PREFIX.length).split('/').filter(Boolean)[0] ?? '';
+  const fullId = parseServerActionRoute(chosen.url.pathname)?.fullId ?? '';
   const from = request.headers.get(BLOCK_ORIGIN_HEADER);
   const content = from ? site.manager.pick('content', 'get') : null;
   const readBlock = (overrides?: TOverrides): Promise<IBlock | null> => (from && content

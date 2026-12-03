@@ -3,13 +3,17 @@
 // and the pages' own meta — no request from the browser, nothing the client has to fetch through
 // a foreign proxy. The block itself only renders what it was given. A blog-kit thing by origin,
 // a generic "settings enriched on the server" seam by shape.
+import { parseBlueprintRef } from '@mosetta/core/naming';
 import type { IBlueprintNodeDoc, IPageMeta } from './model';
 
 export type { IPageMeta } from './model';
 import { textDigest, UNIT_ID_SEPARATOR } from './units';
 
 /** the block any distribution ships under this name receives entries */
-export const isArticleListReference = (reference: string): boolean => /_t_component_n_articleList_v_/.test(reference);
+export const isArticleListReference = (reference: string): boolean => {
+  const parsed = parseBlueprintRef(reference);
+  return parsed !== null && parsed.facet === 'component' && (parsed.tile === 'articleList' || parsed.tile.endsWith('/articleList'));
+};
 
 /** pages under this prefix are never articles (layouts) */
 export const LAYOUTS_PREFIX = '/_layouts/';

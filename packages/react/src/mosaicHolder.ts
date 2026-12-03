@@ -13,7 +13,7 @@ import type {
 } from '@mosetta/runtime/bootstrap';
 import { createBrowserScriptLoader, createModuleLoader } from '@mosetta/runtime/loader';
 import type { IModuleLoader } from '@mosetta/runtime/loader';
-import { normalizeSpecifier } from '@mosetta/runtime/naming';
+import { parseBlueprintRef, parseDepId, tileArtifactFilename } from '@mosetta/core/naming';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
 import type { ITileLoader } from '@mosetta/runtime/tile-loader';
 import * as mosettaReact from './react';
@@ -85,6 +85,11 @@ function normalizeTileHosts(inputs: readonly TTileHostInput[]): readonly INormal
   });
 }
 
+function canonicalSpecifierKey(raw: string): string {
+  const dep = parseDepId(raw);
+  return dep ? dep.specifier : raw;
+}
+
 function buildSubstitutions(extra?: Readonly<Record<string, unknown>>): ReadonlyMap<string, Record<string, unknown>> {
   const entries: ReadonlyArray<readonly [string, unknown]> = [
     ['react', reactModule], ['react/jsx-runtime', reactJsxRuntime], ['react/jsx-dev-runtime', reactJsxDevRuntime],
@@ -93,7 +98,7 @@ function buildSubstitutions(extra?: Readonly<Record<string, unknown>>): Readonly
     ...Object.entries(extra ?? {}),
   ];
   const map = new Map<string, Record<string, unknown>>();
-  for (const [specifier, mod] of entries) map.set(normalizeSpecifier(specifier), (mod ?? {}) as Record<string, unknown>);
+  for (const [specifier, mod] of entries) map.set(canonicalSpecifierKey(specifier), (mod ?? {}) as Record<string, unknown>);
   return map;
 }
 
@@ -169,7 +174,10 @@ export class MosaicTilesHolder implements IMosaicTilesHolder {
       if (this.moduleLoader.resolve(id, parentUrl).startsWith(SUB_PREFIX)) return;
       return catalog.ensureDescriptorBeforeLoad(id, parentUrl);
     });
-    const loader = createTileLoader(this.moduleLoader, (ref: string, pb: string) => catalog.artifactUrl(ref, `${ref}.js`, pb));
+    const loader = createTileLoader(this.moduleLoader, (ref: string, pb: string) => {
+      const parsed = parseBlueprintRef(ref);
+      return catalog.artifactUrl(ref, parsed ? tileArtifactFilename(parsed.tile, parsed.facet) : `${ref}.js`, pb);
+    });
     this.rt = {
       hosts, base, fetchImpl, catalog, styles, loader,
       refBases: new Map(), handedOver: new Set(), handing: new Map(),

@@ -58,15 +58,15 @@ describe('@mosetta/scaffold error hierarchy', () => {
   });
 
   it('constructs ScaffoldValidationError as an AppError subclass with 400 public metadata', () => {
-    const error = new ScaffoldValidationError('Invalid brand', 'brand');
+    const error = new ScaffoldValidationError('Invalid name', 'name');
     expect(error).toBeInstanceOf(AppError);
     expect(error).toBeInstanceOf(ScaffoldError);
     expect(AppError.isAppError<ScaffoldValidationError>(error, 'SCAFFOLD_VALIDATION')).toBe(true);
     expect(error.name).toBe('ScaffoldValidationError');
     expect(error.status).toBe(400);
     expect(error.exposure).toBe('public');
-    expect(error.field).toBe('brand');
-    expect(error.details).toEqual({ field: 'brand' });
+    expect(error.field).toBe('name');
+    expect(error.details).toEqual({ field: 'name' });
   });
 
   it('constructs ScaffoldPathError as an AppError subclass with 400 public metadata', () => {
@@ -83,25 +83,25 @@ describe('@mosetta/scaffold error hierarchy', () => {
 });
 
 describe('ScaffoldNames', () => {
-  it('validates names, normalizes casing/versions, and formats canonical tile references', () => {
+  it('validates names, normalizes casing, and formats canonical tile references', () => {
     expect(ScaffoldNames.validateTileName('priceCard')).toEqual({ ok: true, name: 'priceCard' });
     expect(ScaffoldNames.validateTileName('bad-name').ok).toBe(false);
-    expect(ScaffoldNames.validateBrandName('acme-corp')).toEqual({ ok: true, brand: 'acme-corp' });
-    expect(ScaffoldNames.validateBrandName('X').ok).toBe(false);
+    expect(ScaffoldNames.validatePackageName('acme-corp')).toEqual({ ok: true, name: 'acme-corp' });
+    expect(ScaffoldNames.validatePackageName('@acme/corp')).toEqual({ ok: true, name: '@acme/corp' });
+    expect(ScaffoldNames.validatePackageName('X').ok).toBe(false);
     expect(ScaffoldNames.toPascalCase('price_card-box')).toBe('PriceCardBox');
     expect(ScaffoldNames.toKebabCase('XMLParser')).toBe('xml-parser');
-    expect(ScaffoldNames.normalizeVersion('1.2.3')).toBe('1_2_3');
     expect(ScaffoldNames.formatTileReference({
-      brand: 'acme',
+      pkg: '@acme/shop',
       type: 'server',
       name: 'counter',
-    })).toBe('_ns_acme_t_server_n_counter_v_0_0_1');
+    })).toBe('@acme/shop@0.0.1/counter/server');
     expect(ScaffoldNames.formatTileReference({
-      brand: 'acme',
+      pkg: 'acme',
       type: 'component',
       name: 'hero',
       version: '2.4.0',
-    })).toBe('_ns_acme_t_component_n_hero_v_2_4_0');
+    })).toBe('acme@2.4.0/hero');
   });
 });
 
@@ -185,8 +185,8 @@ describe('OOP Scaffold classes', () => {
     const emptyNameErr = captureError(() => scaffold.generate({ name: '   ' }));
     expect(AppError.isAppError<ScaffoldValidationError>(emptyNameErr, 'SCAFFOLD_VALIDATION')).toBe(true);
 
-    const badBrandErr = captureError(() => scaffold.generate({ name: 'demo', brand: 'INVALID' }));
-    expect(AppError.isAppError<ScaffoldValidationError>(badBrandErr, 'SCAFFOLD_VALIDATION')).toBe(true);
+    const badNameErr = captureError(() => scaffold.generate({ name: 'BadCaps' }));
+    expect(AppError.isAppError<ScaffoldValidationError>(badNameErr, 'SCAFFOLD_VALIDATION')).toBe(true);
 
     const badTemplateErr = captureError(() => scaffold.generate({ name: 'demo', template: 'nope' as any }));
     expect(AppError.isAppError<ScaffoldValidationError>(badTemplateErr, 'SCAFFOLD_VALIDATION')).toBe(true);
@@ -194,14 +194,16 @@ describe('OOP Scaffold classes', () => {
     const badVersionErr = captureError(() => scaffold.generate({ name: 'demo', version: '1.0' }));
     expect(AppError.isAppError<ScaffoldValidationError>(badVersionErr, 'SCAFFOLD_VALIDATION')).toBe(true);
 
-    expect(ProjectScaffold.deriveBrandFromName('@acme/My App!')).toBe('my-app');
     const files = scaffold.generate({
       name: '@acme/demo-blog',
       template: 'blog',
-      paletteId: 'pal_custom123',
       ci: 'gitlab',
     });
-    expect(JSON.parse(files.get('mosetta.json')!).id).toBe('pal_custom123');
+    expect(files.has('mosetta.json')).toBe(false);
+    const pkg = JSON.parse(files.get('package.json')!);
+    expect(pkg.name).toBe('@acme/demo-blog');
+    expect(pkg.exports['./postHeader']).toBe('./tiles/postHeader/postHeader.component.tsx');
+    expect(pkg.mosetta).toEqual({ title: '@acme/demo-blog' });
     expect(files.has('.gitlab-ci.yml')).toBe(true);
     expect(files.has('tiles/postList/postList.server.ts')).toBe(true);
   });
@@ -210,9 +212,6 @@ describe('OOP Scaffold classes', () => {
     const scaffold = new TileScaffold();
     const badName = captureError(() => scaffold.generate({ name: 'BadTile' }));
     expect(AppError.isAppError<ScaffoldValidationError>(badName, 'SCAFFOLD_VALIDATION')).toBe(true);
-
-    const badBrand = captureError(() => scaffold.generate({ name: 'goodTile', brand: 'A' }));
-    expect(AppError.isAppError<ScaffoldValidationError>(badBrand, 'SCAFFOLD_VALIDATION')).toBe(true);
 
     const noFacets = captureError(() => scaffold.generate({ name: 'goodTile', ui: false, server: false }));
     expect(AppError.isAppError<ScaffoldValidationError>(noFacets, 'SCAFFOLD_VALIDATION')).toBe(true);
@@ -231,10 +230,10 @@ describe('OOP Scaffold classes', () => {
     const files = scaffold.generate({ editorVersion: '1.2.3', locked: true });
     expect(JSON.parse(files.get('pages/workbench/page.json')!).locked).toBe(true);
     expect(JSON.parse(files.get('pages/workbench/versions/1.json')!).reference)
-      .toBe('_ns_mosetta-editor_t_component_n_page_v_1_2_3');
+      .toBe('@mosetta/editor@1.2.3/page');
     expect(WorkbenchScaffold.editorVersionFromCatalog([
       { id: undefined },
-      { id: '_ns_mosetta-editor_t_component_n_page_v_2.3.4' },
+      { id: '@mosetta/editor@2.3.4/page/component' },
     ])).toBe('2.3.4');
   });
 

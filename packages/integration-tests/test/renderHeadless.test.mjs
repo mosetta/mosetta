@@ -11,6 +11,9 @@ import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
+import { formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
+import { tileScopeClass } from '@mosetta/react';
+import { artifactKeyOf } from '../../build/src/moduleName.mjs';
 import { createFileModuleLoader } from './harness/fileLoader.mjs';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
@@ -59,7 +62,11 @@ describe('headless render (script-facet mount path)', () => {
     const refs = collectRefs(page, new Set());
     if (page.fallback) refs.add(page.fallback);
 
-    const moduleUrl = (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href;
+    const fullRef = (ref) => {
+      const parsed = parseBlueprintRef(ref);
+      return parsed ? formatTileId(parsed) : ref;
+    };
+    const moduleUrl = (ref) => pathToFileURL(path.join(distro, artifactKeyOf(fullRef(ref)))).href;
 
     loader = createTileLoader(moduleLoader, (ref) => moduleUrl(ref));
     await Promise.all([...refs].map((ref) => loader.load(ref)));
@@ -88,10 +95,10 @@ describe('headless render (script-facet mount path)', () => {
     const helloRef = page.children[0].reference;
     const html = rootEl.innerHTML;
     expect(html.includes('Hello from mosetta'), 'rendered output must contain the hello content').toBe(true);
-    expect(html.includes('renderfx/hello'), 'rendered reference line present').toBe(true);
+    expect(html.includes('@fixture/renderapp/hello'), 'rendered reference line present').toBe(true);
     expect(html.includes('hello-box'), 'component markup present').toBe(true);
     expect(html.includes('display: contents'), 'scope wrapper (display:contents) present').toBe(true);
-    expect(html.includes(helloRef), 'scope wrapper carries the child module reference class').toBe(true);
+    expect(html.includes(tileScopeClass(helloRef)), 'scope wrapper carries the child module reference class').toBe(true);
     expect(html, 'JS-imported asset resolved to hashed url').toMatch(/icon_[0-9a-f]{8}\.svg/);
     // node-settings: node.settings from the page tree reach the component via useSettings
     // AS-IS (no defaultSettings merge — 'hello-default' must NOT appear, the node's value must)

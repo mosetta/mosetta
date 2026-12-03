@@ -18,8 +18,13 @@ const decoder = new TextDecoder();
 const text = (value) => (typeof value === 'string' ? value : decoder.decode(value));
 
 const PALETTE = {
-  'package.json': JSON.stringify({ name: '@fixture/forgefx', version: '0.0.1', private: true }),
-  'mosetta.json': JSON.stringify({ brand: 'forgefx', type: 'library' }),
+  'package.json': JSON.stringify({
+    name: '@fixture/forgefx',
+    version: '0.0.1',
+    private: true,
+    exports: { './*': './tiles/*/*.component.tsx' },
+    mosetta: {},
+  }),
   'tiles/hello/hello.component.tsx': [
     "import { defineComponentSide } from '@mosetta/react';",
     '',
@@ -52,10 +57,10 @@ describe('a build from a palette\'s sources', () => {
     expect(result.ok, result.output).toBe(true);
     const files = new Map(result.files);
     const catalog = JSON.parse(text(files.get('public/modules.json')));
-    const hello = catalog.find((entry) => entry.id === '_ns_forgefx_t_component_n_hello_v_0_0_1');
+    const hello = catalog.find((entry) => entry.id === '@fixture/forgefx@0.0.1/hello/component');
     expect(hello, 'the palette\'s tile in its descriptor').toBeTruthy();
     expect(hello.integrity).toMatch(/^sha256-/);
-    expect(text(files.get(`public/modules/${hello.id}/${hello.id}.js`))).toContain('hello from the forge');
+    expect(text(files.get('public/@fixture/forgefx@0.0.1/hello/hello.component.js'))).toContain('hello from the forge');
     expect(files.has('private/modules.json')).toBe(true);
     expect(result.lock, 'the install wrote no lock').toBeNull();
     expect(leftovers(), 'the palette\'s folder is gone').toEqual([]);

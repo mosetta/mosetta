@@ -1,6 +1,6 @@
 # @mosetta/i18n-kit
 
-The `mosetta-i18n` tile palette: one block, **i18n** — a page's words in every language the
+The `@mosetta/i18n-kit` tile palette: one block, **i18n** — a page's words in every language the
 project serves.
 
 - Place it in the root of a page (a layout carries its own, for its own words). It draws nothing.

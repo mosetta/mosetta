@@ -5,27 +5,29 @@ import {
   MEDIA_GRANT,
   PREVIEWS_GRANT,
   REPOSITORIES_GRANT,
+  SealedServiceConnections,
   ServiceProtocolCodec,
   assertValidServiceOrigin,
   stripServiceRequestHeaders,
 } from '../src/protocolEntry';
+import type { IHeldValues } from '../src/protocolTypes';
 
 describe('ServiceProtocolCodec', () => {
   it('parses server-action paths and rejects invalid formats', () => {
-    expect(ServiceProtocolCodec.actionOfPath('/api/server-action/_ns_mosetta-ui_t_server_n_search_v_1_2_3/run')).toEqual({
-      fullId: '_ns_mosetta-ui_t_server_n_search_v_1_2_3',
-      brand: 'mosetta-ui',
+    expect(ServiceProtocolCodec.actionOfPath('/api/server-action/@mosetta/ui@1.2.3/search/server/run')).toEqual({
+      fullId: '@mosetta/ui@1.2.3/search/server',
+      brand: '@mosetta/ui',
       tile: 'search',
       action: 'run',
     });
-    expect(ServiceProtocolCodec.actionOfPath('/api/server-action/_ns_bad/run')).toBeNull();
-    expect(ServiceProtocolCodec.actionOfPath('/api/server-action/_ns_a_t_client_n_b_v_1/c')).toBeNull();
-    expect(ServiceProtocolCodec.actionOfPath('/api/server-action/_ns_a_t_server_n_b_v_1/c/extra')).toBeNull();
+    expect(ServiceProtocolCodec.actionOfPath('/api/server-action/bad/run')).toBeNull();
+    expect(ServiceProtocolCodec.actionOfPath('/api/server-action/a@1.0.0/b/component/c')).toBeNull();
+    expect(ServiceProtocolCodec.actionOfPath('/api/server-action/a@1.0.0/b/server/c/extra')).toBeNull();
   });
 
   it('validates, deduplicates, and checks grants', () => {
     const valid = ServiceProtocolCodec.grantOf([
-      'mosetta-editor/content',
+      '@mosetta/editor/content',
       'blog-kit',
       PREVIEWS_GRANT,
       MEDIA_GRANT,
@@ -34,7 +36,7 @@ describe('ServiceProtocolCodec', () => {
       'blog-kit',
     ]);
     expect(valid).toEqual([
-      'mosetta-editor/content',
+      '@mosetta/editor/content',
       'blog-kit',
       PREVIEWS_GRANT,
       MEDIA_GRANT,
@@ -42,8 +44,8 @@ describe('ServiceProtocolCodec', () => {
       REPOSITORIES_GRANT,
     ]);
     expect(ServiceProtocolCodec.grantAllows(valid!, 'blog-kit', 'anything')).toBe(true);
-    expect(ServiceProtocolCodec.grantAllows(valid!, 'mosetta-editor', 'content')).toBe(true);
-    expect(ServiceProtocolCodec.grantAllows(valid!, 'mosetta-editor', 'memory')).toBe(false);
+    expect(ServiceProtocolCodec.grantAllows(valid!, '@mosetta/editor', 'content')).toBe(true);
+    expect(ServiceProtocolCodec.grantAllows(valid!, '@mosetta/editor', 'memory')).toBe(false);
 
     expect(ServiceProtocolCodec.grantOf('not-an-array')).toBeNull();
     expect(ServiceProtocolCodec.grantOf(['@secrets'])).toBeNull();
@@ -58,8 +60,8 @@ describe('ServiceProtocolCodec', () => {
     expect(ServiceProtocolCodec.isValidOrigin('https://shop.mosetta.dev/path')).toBe(false);
     expect(ServiceProtocolCodec.isValidOrigin('javascript:alert(1)')).toBe(false);
 
-    expect(ServiceProtocolCodec.isValidBrand('mosetta-assistant')).toBe(true);
-    expect(ServiceProtocolCodec.isValidBrand('1-starts-with-digit')).toBe(false);
+    expect(ServiceProtocolCodec.isValidBrand('@mosetta/assistant')).toBe(true);
+    expect(ServiceProtocolCodec.isValidBrand('.starts-with-dot')).toBe(false);
     expect(ServiceProtocolCodec.isValidBrand('BadCase')).toBe(false);
 
     expect(ServiceProtocolCodec.isValidVersion('1.2.3')).toBe(true);
@@ -70,6 +72,10 @@ describe('ServiceProtocolCodec', () => {
     expect(ServiceProtocolCodec.olderThan('1.0.0', '1.0.1')).toBe(true);
     expect(ServiceProtocolCodec.olderThan('1.2.0', '1.2.0')).toBe(false);
     expect(ServiceProtocolCodec.olderThan('2.0.0', '1.9.9')).toBe(false);
+    expect(ServiceProtocolCodec.olderThan('1.0.0-rc.1', '1.0.0')).toBe(true);
+    expect(ServiceProtocolCodec.olderThan('1.0.0', '1.0.0-rc.1')).toBe(false);
+    expect(ServiceProtocolCodec.olderThan('1.0.0-alpha.1', '1.0.0-beta.1')).toBe(true);
+    expect(ServiceProtocolCodec.olderThan('1.0.0+1', '1.0.0+2')).toBe(false);
 
     const asked = { publisher: 'https://pub.test', brand: 'assistant', version: '1.0.0', grant: ['@code'] };
     expect(ServiceProtocolCodec.sameAsked(asked, { ...asked })).toBe(true);
@@ -188,5 +194,50 @@ describe('ServiceProtocolCodec', () => {
     expect(() => assertValidServiceOrigin('https://user:pass@ok.test')).toThrowError();
     expect(() => assertValidServiceOrigin('ftp://ok.test')).toThrowError();
     expect(() => assertValidServiceOrigin('not a url')).toThrowError();
+  });
+
+  it('derives collision-free secret names <= 64 chars across valid npm package names and SealedServiceConnections', async () => {
+    expect(ServiceProtocolCodec.brandSecretName('assistant')).toBe('SERVICE_ASSISTANT');
+    expect(ServiceProtocolCodec.declinedSecretName('assistant')).toBe('NO_SERVICE_ASSISTANT');
+    expect(ServiceProtocolCodec.brandSecretName('mosetta-assistant')).toBe('SERVICE_MOSETTA_ASSISTANT');
+    expect(ServiceProtocolCodec.declinedSecretName('mosetta-assistant')).toBe('NO_SERVICE_MOSETTA_ASSISTANT');
+
+    const pairs: [string, string][] = [
+      ['@acme/billing', 'at_acme__billing'],
+      ['my.pkg', 'my_dot_pkg'],
+      ['my_pkg', 'my-pkg'],
+      ['@acme/a_b', '@acme/a-b'],
+      [`@acme/${'x'.repeat(208)}`, `@acme/${'x'.repeat(207)}y`],
+    ];
+    for (const [a, b] of pairs) {
+      const ka = ServiceProtocolCodec.brandSecretName(a);
+      const kb = ServiceProtocolCodec.brandSecretName(b);
+      const da = ServiceProtocolCodec.declinedSecretName(a);
+      const db = ServiceProtocolCodec.declinedSecretName(b);
+      expect(ka).toMatch(/^SERVICE_[A-Z0-9_]{1,54}$/);
+      expect(kb).toMatch(/^SERVICE_[A-Z0-9_]{1,54}$/);
+      expect(da).toBe(`NO_${ka}`);
+      expect(db).toBe(`NO_${kb}`);
+      expect(da.length).toBeLessThanOrEqual(64);
+      expect(db.length).toBeLessThanOrEqual(64);
+      expect(ka).not.toBe(kb);
+      expect(da).not.toBe(db);
+    }
+
+    const stored = new Map<string, string>();
+    const values: IHeldValues = {
+      heldNames: () => Promise.resolve([...stored.keys()]),
+      held: (_p, name) => Promise.resolve(stored.get(name) ?? null),
+      hold: (_p, name, value) => {
+        stored.set(name, value);
+        return Promise.resolve();
+      },
+      release: (_p, name) => Promise.resolve(stored.delete(name)),
+    };
+    const conns = new SealedServiceConnections({ values, projectId: 'proj-collision', cacheMs: 0 });
+    await conns.put({ brand: 'my.pkg', publisher: 'https://a.test', installation: 'ins_1', key: 'k1', version: '1.0.0', grant: ['@code'], at: '2026-01-01T00:00:00Z', by: 'alice' });
+    await conns.put({ brand: 'my_dot_pkg', publisher: 'https://b.test', installation: 'ins_2', key: 'k2', version: '1.0.0', grant: ['@code'], at: '2026-01-01T00:00:00Z', by: 'bob' });
+    expect((await conns.get('my.pkg'))?.installation).toBe('ins_1');
+    expect((await conns.get('my_dot_pkg'))?.installation).toBe('ins_2');
   });
 });

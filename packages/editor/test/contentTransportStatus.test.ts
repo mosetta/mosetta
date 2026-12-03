@@ -7,7 +7,7 @@ import { ProjectAccess } from '../../server-action/src/access/access';
 const projectId = 'content-status';
 const writer: ICaller = { id: 'writer', may: [{ projectId, permission: 'content.edit', scopeId: 'blog' }] };
 const target = { resourceId: 'opaque-page', incarnation: 'first', accessVersion: 1 };
-const input = { scopeId: 'blog', name: 'probe', page: { id: 'probe', reference: '_ns_shop_t_component_n_page_v_1_0_0', pattern: '/probe', children: [] } };
+const input = { scopeId: 'blog', name: 'probe', page: { id: 'probe', reference: 'shop@1.0.0/page', pattern: '/probe', children: [] } };
 const request = (caller: ICaller = writer, action = 'createPage', given: object = input) => ProjectAccess.withContext(new Request('https://site.test/api/server-action/content/' + action, {
   method: 'POST', headers: { 'content-type': 'application/json', [IDENTITY_HEADER]: JSON.stringify(caller) }, body: JSON.stringify(given),
 }), { projectId, scopeIds: ['common', 'blog'] });

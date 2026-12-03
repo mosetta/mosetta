@@ -11,23 +11,28 @@ import { COLD_BUILD_TIMEOUT } from '../harness/coldBuild.mjs';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { MessageChannel } from 'node:worker_threads';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { JSDOM } from 'jsdom';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
+import { artifactKeyOf } from '../../../build/src/moduleName.mjs';
+import { staticBuild } from '../../../cli/src/staticBuild.mjs';
+import { nodeBinding } from '../harness/buildBinding.mjs';
 import { createFileModuleLoader } from '../harness/fileLoader.mjs';
 import { DockArrangementCodec } from '@mosetta/ui';
+import { KIT_VERSION } from '../harness/editorVersion.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..', 'fixtures', 'editorapp');
-const distro = path.join(root, 'dist', 'public');
 const require = createRequire(import.meta.url);
 const HOLDER = '__mosettaModules__';
 
-const ROOT_REF = '_ns_editorapp_t_component_n_main_v_0_0_1';
-const DOCK_REF = '_ns_mosetta-ui_t_component_n_dock_v_0_0_9';
-const TEXT_REF = '_ns_mosetta-ui_t_component_n_text_v_0_0_9';
+const ROOT_REF = '@fixture/editorapp@0.0.1/main/component';
+const DOCK_REF = `@mosetta/ui-kit-react@${KIT_VERSION}/dock/component`;
+const TEXT_REF = `@mosetta/ui-kit-react@${KIT_VERSION}/text/component`;
 const PARAM = 'arrange-e2e';
 
 describe('dock arrange (the offered left/center/right arrangement)', () => {
@@ -63,6 +68,8 @@ describe('dock arrange (the offered left/center/right arrangement)', () => {
 
   let dom = null;
   let rootEl = null;
+  let outDir = '';
+  let distro = '';
 
   async function until(what, cond, timeoutMs = 15000) {
     const startedAt = Date.now();
@@ -95,6 +102,10 @@ describe('dock arrange (the offered left/center/right arrangement)', () => {
   };
 
   beforeAll(async () => {
+    outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-dock-arrange-'));
+    distro = path.join(outDir, 'public');
+    await staticBuild(root, { ...nodeBinding, outDir, log: () => {} });
+
     dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
       url: 'http://localhost/arrange',
       pretendToBeVisual: true,
@@ -108,7 +119,7 @@ describe('dock arrange (the offered left/center/right arrangement)', () => {
 
     const moduleLoader = createFileModuleLoader({ base: pathToFileURL(distro).href.replace(/\/?$/, '/') });
 
-    const loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    const loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, artifactKeyOf(ref))).href);
     await Promise.all([ROOT_REF, DOCK_REF, TEXT_REF].map((ref) => loader.load(ref)));
 
     globalThis[HOLDER] = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
@@ -116,6 +127,10 @@ describe('dock arrange (the offered left/center/right arrangement)', () => {
     rootEl.setAttribute('data-modules-holder', HOLDER);
     await mountRoot({ moduleLoader, loader, distro, rootEl, page });
   }, COLD_BUILD_TIMEOUT);
+
+  afterAll(() => {
+    if (outDir) fs.rmSync(outDir, { recursive: true, force: true });
+  });
 
   // NO global teardown: react's scheduler keeps flushing after the file ends, and tearing the
   // window from under it turns every late tick into an uncaught error. The next exclusive file

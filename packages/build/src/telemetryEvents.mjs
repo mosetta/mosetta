@@ -4,9 +4,9 @@ import { monolithCompat, monolithCompatOptions } from './plugins/monolithCompat.
 import { MONOLITH_CONDITIONS } from './conditions.mjs';
 
 // A TILE'S OR PALETTE'S TELEMETRY EVENTS SCHEMA in its catalog entry. A tile may declare the
-// custom telemetry events it emits — `<name>/<name>.events.ts` beside its component module —
-// or a palette may declare shared events via `mosetta.json` (`"telemetryEvents": "./..."`) or
-// `telemetry.events.ts`, exporting `telemetryEvents` (or default) built with
+// custom telemetry events it emits — `<stem>.events.ts` beside its component module or via
+// `mosetta:events` in `package.json#exports` — or a palette may declare shared events via
+// `package.json#mosetta` (`"telemetryEvents": "./..."`) or `telemetry.events.ts`, exporting
 // `TelemetrySchemaValidator.defineEvents([TelemetrySchemaValidator.defineEvent(...), ...])`. The build bundles that file and has
 // the host `evaluate` it into plain JSON schemas for `modules.json`.
 

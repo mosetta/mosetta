@@ -17,6 +17,7 @@ export interface IInitialInventoryOptions {
 /** Inventories existing source pages/prefabs once when initializing a managed-local project. */
 export async function runInitialInventory(options: IInitialInventoryOptions): Promise<void> {
   const { persistence, root, env, schemas, check } = options;
+  check();
   let state = persistence.read();
   if (state) {
     if (state.v !== 1 || state.root !== root || !state.initialized || state.active) {
@@ -46,6 +47,7 @@ export async function runInitialInventory(options: IInitialInventoryOptions): Pr
       });
     }
   }
+  check();
   state.initialized = true;
   state.active = null;
   persistence.write(state);

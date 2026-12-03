@@ -94,7 +94,7 @@ class MemoryStreamAction extends ServerStreamAction<{}, ITick> {
 }
 
 const module = defineServerSide({ services: [CountAction, WaitAction, PlainAction, MemoryStreamAction] });
-const FULL_ID = '_ns_demo_t_server_n_counter_v_1';
+const FULL_ID = '@acme/demo@1.0.0/forms/counter/server';
 
 /** the module as a site answers it: `fetch` of the action's address */
 const asSite = (caller?: unknown): typeof fetch => (address, init) => {

@@ -492,13 +492,13 @@ describe('ServiceManagementController, ServiceConnectionClient, ServiceDefaultsC
     };
     const proxyNoBridge = new ServiceProxyClient(unreachableHost);
     const mismatch = await proxyNoBridge.forward(
-      new Request('https://shop.test/api/server-action/_ns_other_t_server_n_x_v_1_0_0/y', { method: 'POST' }),
+      new Request('https://shop.test/api/server-action/other@1.0.0/x/server/y', { method: 'POST' }),
       connection,
     );
     expect(mismatch.status).toBe(403);
 
     const noBridge = await proxyNoBridge.forward(
-      new Request('https://shop.test/api/server-action/_ns_assistant_t_server_n_chat_v_1_0_0/turn', { method: 'POST' }),
+      new Request('https://shop.test/api/server-action/assistant@1.0.0/chat/server/turn', { method: 'POST' }),
       connection,
     );
     expect(noBridge.status).toBe(501);
@@ -514,7 +514,7 @@ describe('ServiceManagementController, ServiceConnectionClient, ServiceDefaultsC
       },
     });
     const forwarded = await proxyWithBridge.forward(
-      new Request('https://shop.test/api/server-action/_ns_assistant_t_server_n_chat_v_1_0_0/turn', { method: 'POST' }),
+      new Request('https://shop.test/api/server-action/assistant@1.0.0/chat/server/turn', { method: 'POST' }),
       connection,
       'x'.repeat(60_000),
     );
@@ -534,6 +534,6 @@ describe('ServiceManagementController, ServiceConnectionClient, ServiceDefaultsC
       () => Promise.resolve(new Response(null, { headers: { [SERVICE_CALL_HEADER]: '1', [BLOCK_HEADER]: 'encoded-block' } })),
     );
     expect(probed).toBe('encoded-block');
-    expect(ServiceProtocolCodec.actionOfPath('/api/server-action/_ns_assistant_t_server_n_chat_v_1_0_0/turn')).not.toBeNull();
+    expect(ServiceProtocolCodec.actionOfPath('/api/server-action/assistant@1.0.0/chat/server/turn')).not.toBeNull();
   });
 });

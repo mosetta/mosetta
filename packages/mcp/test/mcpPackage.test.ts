@@ -79,12 +79,12 @@ describe('@mosetta/mcp standalone package (no Cloudflare)', () => {
 
   it('reuses cached components in pageRootOf and skips extra loadPageDraft when createPage returns doc', async () => {
     const calls: string[] = [];
-    const rootId = '_ns_shop_t_component_n_page_v_1_0_0';
+    const rootId = 'shop@1.0.0/page';
     const createdDoc = { id: 'about', reference: rootId, pattern: '/about', ssr: true, children: [] };
     const reach = {
       projectsDomain: 'mosetta.app',
       sitesOf: () => Promise.resolve([]),
-      contentModule: () => Promise.resolve('_ns_mosetta-editor_t_server_n_content_v_1_0_0'),
+      contentModule: () => Promise.resolve('@mosetta/editor@1.0.0/content/server'),
       fetch: (request: Request) => {
         const pathname = new URL(request.url).pathname;
         calls.push(pathname);

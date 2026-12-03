@@ -128,8 +128,8 @@ export function ProductPromo({ blueprint }) {
   return (
     <MosaicProvider
       tileHosts={[
-        { brand: 'acme-ui', url: 'https://cdn.acme.dev/palettes/ui/' },
-        { brand: 'billing', url: 'https://tiles.billing.internal/v2/' },
+        'https://cdn.acme.dev/palettes/ui/',
+        'https://tiles.billing.internal/v2/',
       ]}
     >
       <Mosaic blueprint={blueprint} />
@@ -138,7 +138,7 @@ export function ProductPromo({ blueprint }) {
 }
 ```
 
-Different versions of the same tile (`_ns_acme-ui_t_component_n_heroCard_v_1_0_0` and `v_2_0_0`) coexist cleanly on the exact same page — upgrades never break live pages behind your back.
+Different versions of the same tile (`@acme/ui@1.0.0/heroCard/component` and `@acme/ui@2.0.0/heroCard/component`) coexist cleanly on the exact same page — upgrades never break live pages behind your back.
 
 ---
 

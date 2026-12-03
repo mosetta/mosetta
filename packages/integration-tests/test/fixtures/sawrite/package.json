@@ -1,5 +1,16 @@
 {
   "name": "@fixture/sawrite",
   "version": "0.0.1",
-  "private": true
+  "private": true,
+  "description": "Integration fixture for server-action managed writes, secrets, and SQLite database.",
+  "exports": {
+    "./ledger": "./tiles/ledger/ledger.server.ts",
+    "./rogue": "./tiles/rogue/rogue.server.ts",
+    "./store": "./tiles/store/store.server.ts",
+    "./vault": "./tiles/vault/vault.server.ts"
+  },
+  "mosetta": {},
+  "devDependencies": {
+    "@mosetta/editor": "workspace:*"
+  }
 }

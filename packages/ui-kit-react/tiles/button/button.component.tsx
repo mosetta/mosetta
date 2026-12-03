@@ -31,10 +31,10 @@
  * @example Live preview
  *
  * Try changing `text`, `variant` (`default`, `secondary`, `outline`, `ghost`, `destructive`,
- * `link`), or `size` (`sm`, `default`, `lg`) in **Live Props** to re-render the real `mosetta-ui/button`
+ * `link`), or `size` (`sm`, `default`, `lg`) in **Live Props** to re-render the real `@mosetta/ui-kit-react/button`
  * tile without rebuilding the docs site.
  *
- * @preview mosetta-ui/button | Interactive Button Tile | {"text":"Explore Mosetta","href":"#","variant":"default","size":"default"}
+ * @preview @mosetta/ui-kit-react/button | Interactive Button Tile | {"text":"Explore Mosetta","href":"#","variant":"default","size":"default"}
  *
  * @callout tip | Theme-aware by default | Button colors and border radius inherit from the active site theme unless overridden via `styles`.
  */

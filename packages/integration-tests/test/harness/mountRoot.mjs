@@ -6,14 +6,15 @@ import { pathToFileURL } from 'node:url';
 // hydrateRoot of the root module's Component — with react/react-dom resolved through the SAME
 // factory module loader space the tree's modules linked against.
 export async function mountRoot({ moduleLoader, loader, distro, rootEl, page }) {
-  const depDir = path.join(distro, 'modules');
-  const depNs = (re) => {
-    const full = fs.readdirSync(depDir).find((d) => re.test(d));
-    if (!full) throw new Error(`dependency artifact matching ${re} not found in ${depDir}`);
-    return moduleLoader.import(pathToFileURL(path.join(depDir, full, `${full}.js`)).href);
+  const depsDir = path.join(distro, 'deps');
+  const depDir = (re, subpath) => {
+    const match = fs.readdirSync(depsDir).find((d) => re.test(d));
+    if (!match) throw new Error(`dependency artifact matching ${re} not found in ${depsDir}`);
+    const file = typeof subpath === 'function' ? subpath(match) : (subpath ?? `${match}.js`);
+    return moduleLoader.import(pathToFileURL(path.join(depsDir, match, file)).href);
   };
-  const react = await depNs(/_n_react_v_/);
-  const reactDomClient = await depNs(/_n_react-dom_client_v_/);
+  const react = await depDir(/^react@/);
+  const reactDomClient = await depDir(/^react-dom@/, 'client.js');
   const Root = loader.get(page.reference).module.Component;
   if (typeof Root !== 'function') throw new Error(`root module ${page.reference} has no Component export`);
   const createElement = react.createElement ?? react.default?.createElement;

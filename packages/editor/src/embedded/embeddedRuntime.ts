@@ -1,6 +1,7 @@
 // Non-React runtime assembly and version/catalog helpers for @mosetta/editor/embedded.
 import { DiContainer } from '@mosetta/di';
 import type { IBlueprint } from '@mosetta/core';
+import { formatBlueprintRef, formatDistributionId } from '@mosetta/runtime/naming';
 import {
   ensureEditingSession,
   type EditingSession,
@@ -38,10 +39,7 @@ import { EmbeddedDocuments, InMemoryEditorBackend } from './inMemoryBackend';
 import { LocalTilesHolder } from './localTilesHolder';
 
 const DEFAULT_EDITOR_VERSION = '0.0.96';
-const EDITOR_VERSION_PATTERNS = [
-  /_ns_mosetta-editor_t_[a-zA-Z]+_n_[a-zA-Z0-9_-]+_v_(\d+_\d+_\d+)/,
-  /_ns_package_t_package_n_a_mosetta_editor_[^"'\s/]*_v_(\d+_\d+_\d+)/,
-];
+const EDITOR_VERSION_RE = /@mosetta\/editor@([0-9]+(?:\.[0-9]+)*(?:-[0-9A-Za-z.-]+)?)(?:\/([A-Za-z0-9_.-]+))?/g;
 
 export interface IEmbeddedPaletteInfo {
   readonly brand: string;
@@ -92,16 +90,17 @@ export interface IEmbeddedEditorRuntimeOptions {
   readonly onPublish?: (doc: IPageDoc, rev: number) => void;
 }
 
-function versionSlug(version: string): string {
-  return version.replace(/\./g, '_');
-}
-
-function parseEditorVersionFromText(text: string): string | null {
-  for (const pattern of EDITOR_VERSION_PATTERNS) {
-    const match = pattern.exec(text);
-    if (match?.[1]) return match[1].replace(/_/g, '.');
+function findEditorVersion(text: string): { readonly tile: string | null; readonly dep: string | null } {
+  let tile: string | null = null;
+  let dep: string | null = null;
+  for (const match of text.matchAll(EDITOR_VERSION_RE)) {
+    const idx = match.index ?? 0;
+    const isDep = text.slice(0, idx).endsWith('deps/') && (idx === 5 || !/[A-Za-z0-9_.-]/.test(text[idx - 6]));
+    if (isDep) dep ??= match[1];
+    else if (match[2]) tile ??= match[1];
+    if (tile) break;
   }
-  return null;
+  return { tile, dep };
 }
 
 /**
@@ -156,38 +155,40 @@ export class EmbeddedEditorRuntime {
 
     const envelopeText = targetDoc.getElementById('pageContent')?.textContent;
     if (envelopeText) {
-      const found = parseEditorVersionFromText(envelopeText);
-      if (found) return found;
+      const { tile } = findEditorVersion(envelopeText);
+      if (tile) return tile;
     }
 
-    for (const link of targetDoc.querySelectorAll('link[href]')) {
-      const href = link.getAttribute('href');
-      if (!href) continue;
-      const found = parseEditorVersionFromText(href);
-      if (found) return found;
+    let depFallback: string | null = null;
+    for (const el of targetDoc.querySelectorAll('link[href], script[src]')) {
+      const href = el.getAttribute('href');
+      const url = href ?? el.getAttribute('src');
+      if (!url) continue;
+      const { tile, dep } = findEditorVersion(url);
+      if (tile) return tile;
+      if (href && dep && !depFallback) depFallback = dep;
     }
 
-    return DEFAULT_EDITOR_VERSION;
+    return depFallback ?? DEFAULT_EDITOR_VERSION;
   }
 
   /** Build a canonical component reference string for an embedded tile. */
   static tileRef(brand: string, name: string, version: string): string {
-    return `_ns_${brand}_t_component_n_${name}_v_${versionSlug(version)}`;
+    return formatBlueprintRef({ pkg: brand, version, tile: name });
   }
 
   /** Resolve the three internal editor tile references for a given editor version. */
   static editorRefsFor(version: string): IEmbeddedEditorRefs {
     return {
-      canvas: EmbeddedEditorRuntime.tileRef('mosetta-editor', 'canvas', version),
-      tree: EmbeddedEditorRuntime.tileRef('mosetta-editor', 'treeView', version),
-      bridge: EmbeddedEditorRuntime.tileRef('mosetta-editor', 'previewBridge', version),
+      canvas: EmbeddedEditorRuntime.tileRef('@mosetta/editor', 'canvas', version),
+      tree: EmbeddedEditorRuntime.tileRef('@mosetta/editor', 'treeView', version),
+      bridge: EmbeddedEditorRuntime.tileRef('@mosetta/editor', 'previewBridge', version),
     };
   }
 
   /** Build the local catalog, distribution metadata, and module map for the embedded sandbox. */
   static buildCatalog(options: IBuildEmbeddedCatalogOptions): IEmbeddedCatalogBundle {
     const { palette, tiles, editorRefs, editorModules } = options;
-    const vSlug = versionSlug(palette.version);
     const modules: Record<string, unknown> = {};
     if (editorModules) {
       modules[editorRefs.canvas] = editorModules.canvas;
@@ -210,7 +211,7 @@ export class EmbeddedEditorRuntime {
     }
     const distributions: IDistributionEntry[] = [
       {
-        id: `_ns_${palette.brand}_t_distribution_n_${palette.brand}_v_${vSlug}`,
+        id: formatDistributionId(palette.brand, palette.version),
         namespace: palette.brand,
         version: palette.version,
         title: palette.title,

@@ -1,7 +1,7 @@
 {
   "root": {
     "id": "site-theme-frame",
-    "reference": "_ns_mosetta-editor_t_component_n_page_v_0_0_1",
+    "reference": "@mosetta/editor@0.0.96/page",
     "settings": {
       "versions": {
         "shared": {
@@ -26,7 +26,7 @@
     "children": [
       {
         "id": "site-theme",
-        "reference": "_ns_mosetta-ui_t_component_n_theme_v_0_0_1",
+        "reference": "@mosetta/ui-kit-react@0.0.9/theme",
         "settings": {
           "variables": [
             {
@@ -133,7 +133,7 @@
         "children": [
           {
             "id": "site-theme-body",
-            "reference": "_ns_mosetta-ui_t_component_n_outlet_v_0_0_1",
+            "reference": "@mosetta/ui-kit-react@0.0.9/outlet",
             "children": []
           }
         ]

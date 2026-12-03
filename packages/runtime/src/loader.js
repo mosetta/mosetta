@@ -25,22 +25,31 @@
 // The registry holds ONLY pure `[factory, deps]` tuples; instantiated `exports`, version policies
 // and script-loading state live per loader instance — multiple linkers with different version
 // policies (e.g. an SSR site isolate) safely read the same `globalThis.__mosetta__` map.
-import { createResolver, versionedUrl } from './resolver.js';
-import { parseDependencyFullId, isDependencyFullId } from './naming.js';
+import {
+  canonicalDepSpecifier,
+  createResolver,
+  depAliasesOf,
+  extractModuleMatch,
+  versionedUrl,
+} from './resolver.js';
+import {
+  formatTileId,
+  isDepId,
+  isModuleUrl,
+  parseBlueprintRef,
+  parseDepId,
+  tileArtifactPath,
+} from './naming.js';
 
 export const FACTORY_REGISTRY_GLOBAL = '__mosetta__';
 export const LOADER_GLOBAL = '__mosettaLoader__';
 
 const SUB_PREFIX = 'mosetta-sub:';
-const MODULE_URL_RE = /\/modules\/([^/?#]+)\/([^/?#]+)\.js(?:[?#]|$)/;
 
-/** Extract `<full-id>` from a canonical module URL (`…/modules/<id>/<id>.js`), or null. */
+/** Extract canonical module ID (`<pkg>@<ver>/<tile>/<facet>` or `deps/<spec>@<ver>`) from URL, or null. */
 export function extractModuleIdFromUrl(url) {
-  const m = MODULE_URL_RE.exec(url);
-  if (!m) return null;
-  const folder = decodeURIComponent(m[1]);
-  const file = decodeURIComponent(m[2]);
-  return folder === file ? folder : null;
+  const match = extractModuleMatch(url);
+  return match ? match.id : null;
 }
 
 const esmNsCache = new WeakMap();
@@ -135,15 +144,32 @@ export function createModuleLoader({
   // Optional mutable beforeLoad hook (bootstrap attaches descriptor discovery after initial prolog).
   let beforeLoadHook = beforeLoad || null;
 
+  function lookupRegistered(reg, id) {
+    if (!id) return null;
+    if (reg[id]) return reg[id];
+    if (isDepId(id)) {
+      for (const alias of depAliasesOf(id)) {
+        if (reg[alias]) return reg[alias];
+      }
+    }
+    return null;
+  }
+
   function resolveTarget(idOrUrl, parentUrl, explicitIntegrity) {
-    if (substitutions && isDependencyFullId(idOrUrl)) {
-      const parsed = parseDependencyFullId(idOrUrl);
-      if (parsed && substitutions.has(parsed.normSpecifier)) {
-        return {
-          kind: 'sub',
-          key: `${SUB_PREFIX}${parsed.normSpecifier}`,
-          sub: substitutions.get(parsed.normSpecifier),
-        };
+    if (substitutions && isDepId(idOrUrl)) {
+      const parsed = parseDepId(idOrUrl);
+      if (parsed) {
+        const canonical = canonicalDepSpecifier(parsed);
+        const subKey = substitutions.has(parsed.specifier)
+          ? parsed.specifier
+          : (substitutions.has(canonical) ? canonical : null);
+        if (subKey) {
+          return {
+            kind: 'sub',
+            key: `${SUB_PREFIX}${subKey}`,
+            sub: substitutions.get(subKey),
+          };
+        }
       }
     }
 
@@ -157,13 +183,19 @@ export function createModuleLoader({
       };
     }
 
-    if (typeof idOrUrl === 'string' && idOrUrl.startsWith('_ns_')) {
-      const root = (baseOf && baseOf(idOrUrl)) || base;
-      const integrity = explicitIntegrity || (integrityOf ? integrityOf(idOrUrl) : undefined);
-      const rawUrl = root ? new URL(`modules/${idOrUrl}/${idOrUrl}.js`, root).href : `modules/${idOrUrl}/${idOrUrl}.js`;
+    const parsedTile = typeof idOrUrl === 'string' && !isModuleUrl(idOrUrl)
+      ? parseBlueprintRef(idOrUrl)
+      : null;
+    if (parsedTile) {
+      const id = formatTileId(parsedTile);
+      const root = (baseOf && (baseOf(id) ?? baseOf(idOrUrl))) || base;
+      const integrity = explicitIntegrity
+        || (integrityOf ? (integrityOf(id) ?? integrityOf(idOrUrl)) : undefined);
+      const rel = tileArtifactPath(parsedTile) ?? `${id}.js`;
+      const rawUrl = root ? new URL(rel, root).href : rel;
       return {
         kind: 'module',
-        id: idOrUrl,
+        id,
         url: versionedUrl(rawUrl, integrity),
         integrity,
       };
@@ -171,16 +203,23 @@ export function createModuleLoader({
 
     const url = base ? new URL(idOrUrl, parentUrl || base).href : String(idOrUrl);
     const id = extractModuleIdFromUrl(url);
-    const integrity = explicitIntegrity || (id && integrityOf ? integrityOf(id) : undefined);
+    let integrity = explicitIntegrity;
+    if (!integrity && id && integrityOf) {
+      integrity = integrityOf(id);
+      if (integrity === undefined && isDepId(id)) {
+        for (const alias of depAliasesOf(id)) {
+          integrity = integrityOf(alias);
+          if (integrity !== undefined) break;
+        }
+      }
+    }
     return { kind: 'module', id, url, integrity };
   }
 
   function lookupFactory(id, url) {
     const byUrl = urlFactories.get(url);
     if (byUrl) return byUrl;
-    const reg = getRegistry();
-    if (id && reg[id]) return reg[id];
-    return null;
+    return lookupRegistered(getRegistry(), id);
   }
 
   async function ensureLoaded(id, url, integrity) {
@@ -197,8 +236,7 @@ export function createModuleLoader({
       pending = Promise.resolve()
         .then(() => loadScript(url, integrity))
         .then(() => {
-          const reg = getRegistry();
-          const entry = id ? reg[id] : null;
+          const entry = lookupRegistered(getRegistry(), id);
           if (!Array.isArray(entry) || typeof entry[0] !== 'function') {
             throw new Error(`[mosetta] module did not register factory: ${id || url}`);
           }
@@ -269,8 +307,9 @@ export function createModuleLoader({
   }
 
   async function importModule(idOrUrl, parentUrl, explicitIntegrity) {
-    if (beforeLoadHook && typeof idOrUrl === 'string' && idOrUrl.startsWith('_ns_')) {
-      await beforeLoadHook(idOrUrl, parentUrl);
+    if (beforeLoadHook && typeof idOrUrl === 'string' && !isModuleUrl(idOrUrl)) {
+      const parsedTile = parseBlueprintRef(idOrUrl);
+      await beforeLoadHook(parsedTile ? formatTileId(parsedTile) : idOrUrl, parentUrl);
     }
     const target = resolveTarget(idOrUrl, parentUrl, explicitIntegrity);
     if (target.kind === 'sub') return toEsmNamespace(target.sub);

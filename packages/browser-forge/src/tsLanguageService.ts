@@ -2,6 +2,7 @@ import type ts from 'typescript';
 import { path } from './nodeApiBrowser';
 import { normalizeVirtualPath } from './mutableMemoryFileSystem';
 import type { MutableMemoryFileSystem } from './mutableMemoryFileSystem';
+import { discoverPaletteTsFiles } from './paletteSourceDiscovery';
 import { findEnclosingPackageDir, resolveTypesForPackage, splitBareSpecifier } from './tsTypeResolution';
 
 const TS_SOURCE_RE = /\.(?:ts|tsx)$/;
@@ -133,8 +134,7 @@ export class PaletteTypeChecker {
   }
 
   paletteSourceFiles(): string[] {
-    const tilesDir = path.join(this.root, 'tiles');
-    return this.fs.listFiles(tilesDir).filter((f) => TS_SOURCE_RE.test(f) && !f.endsWith('.d.ts'));
+    return discoverPaletteTsFiles(this.fs, this.root);
   }
 
   check(targetFiles?: readonly string[] | null): ITypecheckResult {

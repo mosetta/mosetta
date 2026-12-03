@@ -5,11 +5,11 @@ import { RefsEditing } from '../../editor/tiles/content/refsEditing';
 import { i18nRefs } from '../../i18n-kit/tiles/i18n/i18nCommon';
 import type { ITilesHolder, IRefTreeNode } from '@mosetta/runtime/client';
 
-const I18N = '_ns_mosetta-i18n_t_component_n_i18n_v_0_0_1';
-const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
-const BOX = '_ns_mosetta-ui_t_component_n_stack_v_0_0_1';
-const LINK = '_ns_mosetta-ui_t_component_n_link_v_0_0_1';
-const LEGACY = '_ns_acme_t_component_n_badge_v_0_0_1';
+const I18N = '@mosetta/i18n-kit@0.0.1/i18n';
+const TEXT = '@mosetta/ui-kit-react@0.0.1/text';
+const BOX = '@mosetta/ui-kit-react@0.0.1/stack';
+const LINK = '@mosetta/ui-kit-react@0.0.1/link';
+const LEGACY = 'acme@0.0.1/badge';
 
 const modules: Record<string, unknown> = {
   [I18N]: { provides: { name: 'i18n', refs: i18nRefs, type: 'text' } },

@@ -15,6 +15,8 @@ import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDev } from '../../../cli/src/dev.mjs';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
+import { formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
+import { artifactKeyOf } from '../../../build/src/moduleName.mjs';
 import { createFileModuleLoader } from '../harness/fileLoader.mjs';
 import { freePort } from '../harness/freePort.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
@@ -102,9 +104,9 @@ describe('workbench reload (open canvases survive it)', () => {
     fs.mkdirSync(path.join(contentRoot, 'pages', 'sandbox', 'drafts'), { recursive: true });
     const doc = {
       id: 'sandbox',
-      reference: '_ns_editorapp_t_component_n_main_v_0_0_1',
+      reference: '@fixture/editorapp@0.0.1/main/component',
       pattern: '/sandbox',
-      fallback: '_ns_editorapp_t_component_n_fallback_v_0_0_1',
+      fallback: '@fixture/editorapp@0.0.1/fallback/component',
       children: [],
     };
     fs.writeFileSync(path.join(contentRoot, 'pages', 'sandbox', 'page.json'), JSON.stringify({ scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' } }));
@@ -143,7 +145,11 @@ describe('workbench reload (open canvases survive it)', () => {
 
     const refs = collect(page, new Set());
     if (page.fallback) refs.add(page.fallback);
-    loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    const fullRef = (ref) => {
+      const parsed = parseBlueprintRef(ref);
+      return parsed ? formatTileId(parsed) : ref;
+    };
+    loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, artifactKeyOf(fullRef(ref)))).href);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
     // `prepare` makes the client router live: a move fetches the next page's document
     // from the dev server and loads its modules here, the way the browser bootstrap would

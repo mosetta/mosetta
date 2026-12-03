@@ -32,3 +32,6 @@ export function versionTokenOf(integrity: string | undefined | null): string | n
 
 /** `url` addressed by its content: `?v=<token>` appended when the integrity is known */
 export function versionedUrl(url: string, integrity: string | undefined | null): string;
+
+/** Inspect a module or runtime URL and return `{ id, root }` or `null`. */
+export function extractModuleMatch(url: string): { readonly id: string; readonly root: string } | null;

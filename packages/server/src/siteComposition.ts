@@ -13,41 +13,43 @@ import type { IRootsEntry, IBlueprintManifest } from '@mosetta/content/roots';
 import { MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
 import { isIgnoredQuery } from '@mosetta/content/queryPolicy';
 import { DOCUMENT_QUERY_PARAM, Errors } from '@mosetta/core';
+import { formatTileId, isValidPackageName, parseBlueprintRef } from '@mosetta/runtime/naming';
 import { BlueprintManifestUnreadable } from './errors';
 import { jsonErrorResponse } from './internal/httpHelpers';
-import { artifactPath, closureHash, isCssEntityId, isRuntimeSubstitutedId, resolveClosure, ssrFullIdOf } from './router/closure';
+import {
+  ACTION_ROUTE_PREFIX, artifactPath, closureHash, isCssEntityId, isRuntimeSubstitutedId,
+  parseServerActionRoute, resolveClosure, ssrFullIdOf,
+} from './router/closure';
 import type { TDependencyGraph } from './router/closure';
 import type { ITileDescriptor, TTileDescriptors } from './scriptEntries';
 import { toolLeadOf } from './versionAlignment';
 import { overriddenReference } from './previewOverride';
 import type { TOverrides } from './previewOverride';
 
-export { BlueprintManifestUnreadable };
+export { ACTION_ROUTE_PREFIX, BlueprintManifestUnreadable, parseServerActionRoute };
 
 /** the live site of a project: every page, one isolate per engine and set */
 export const SITE_PREFIX = 'site:';
 /** the site as the editor previews it: drafts readable, never kept at the edge */
 export const SITE_PREVIEW_PREFIX = 'site-preview:';
-/** where server actions are called: `/api/server-action/<module full id>/<action>` */
-export const ACTION_ROUTE_PREFIX = '/api/server-action/';
 
 /**
  * The distributions a project has DISCONNECTED, as the platform's Worker names them on
- * each request — comma-separated namespaces. Per request, not per runner.
+ * each request — comma-separated package names. Per request, not per runner.
  */
 export const DISABLED_DISTRIBUTIONS_HEADER = 'x-mosetta-disabled-distributions';
 
-/** the header's namespaces — well-formed, each once, in order; none when absent */
+/** the header's package names — well-formed, each once, in order; none when absent */
 export function disabledDistributionsOf(headers: Headers): string[] {
   const raw = headers.get(DISABLED_DISTRIBUTIONS_HEADER);
   if (!raw) return [];
-  return [...new Set(raw.split(',').map((n) => n.trim()).filter((n) => /^[a-z][a-z0-9-]{0,62}$/.test(n)))].sort();
+  return [...new Set(raw.split(',').map((n) => n.trim()).filter(isValidPackageName))].sort();
 }
 
-/** a module of a disconnected distribution: authored under one of the namespaces */
+/** a module of a disconnected distribution: authored under one of the packages */
 function disconnected(id: string, disabled: readonly string[]): boolean {
-  const namespace = /^_ns_(.+?)_t_/.exec(id)?.[1];
-  return namespace !== undefined && disabled.includes(namespace);
+  const parsed = parseBlueprintRef(id);
+  return parsed !== null && disabled.includes(parsed.pkg);
 }
 
 /**
@@ -117,7 +119,7 @@ function privateRef(fullId: string, snap: IFactoryTileDescriptor | null): IArtif
   const integrity = snap?.privateCatalog?.[fullId]?.integrity;
   return {
     store: 'provider-private',
-    path: `modules/${fullId}/${fullId}.js`,
+    path: artifactPath(fullId),
     ...(integrity ? { integrity } : {}),
     ...(source && source !== host ? { provider: source } : {}),
   };
@@ -196,7 +198,11 @@ export function siteLineSet(
     ...roots,
     pages: Object.fromEntries(Object.entries(roots.pages).filter(([, entry]) => ssrFullIdOf(entry.root) === engine)),
   };
-  const closure = resolveClosure(referencesOfRoots(own), snap.graph)
+  const rootRefs = referencesOfRoots(own).map((ref) => {
+    const p = parseBlueprintRef(ref);
+    return p ? formatTileId(p) : ref;
+  });
+  const closure = resolveClosure(rootRefs, snap.graph)
     .filter((id) => !isCssEntityId(id) && !isRuntimeSubstitutedId(id) && snap.catalog[id] !== undefined && !disconnected(id, disabled));
   const siblings: Record<string, IArtifactRef> = {};
   for (const id of closure) {
@@ -232,10 +238,9 @@ export function actionLineInstruction(
   ]
 ): ILineInstruction | Response {
   const [pathname, registry, disabled = [], grants = [], snap = null] = args;
-  const [fullId, actionName] = pathname.slice(ACTION_ROUTE_PREFIX.length).split('/').filter(Boolean);
-  if (!fullId || !actionName || !/^[A-Za-z0-9_.-]+$/.test(fullId)) {
-    return jsonErrorResponse(400, { code: 'BAD_SERVER_ACTION_ROUTE' });
-  }
+  const parsed = parseServerActionRoute(pathname);
+  if (!parsed) return jsonErrorResponse(400, { code: 'BAD_SERVER_ACTION_ROUTE' });
+  const { fullId } = parsed;
   if (disconnected(fullId, disabled)) {
     return jsonErrorResponse(404, { code: 'DISTRIBUTION_DISCONNECTED' });
   }

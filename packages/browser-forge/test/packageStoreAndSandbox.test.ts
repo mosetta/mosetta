@@ -16,6 +16,7 @@ import {
   verifyIntegrity,
 } from '../src/browser-forge';
 import type { ICacheLike } from '../src/browser-forge';
+import { discoverPaletteTsFiles } from '../src/paletteSourceDiscovery';
 
 class MemoryCache implements ICacheLike {
   readonly store = new Map<string, Uint8Array>();
@@ -133,6 +134,84 @@ describe('@mosetta/browser-forge: PaletteTypeChecker & sandboxEvaluate', () => {
     expect(broken.ok).toBe(false);
     expect(checker.formatText(broken.diagnostics)).toContain('tiles/demo/demo.ts(2,14): error TS2322');
     checker.dispose();
+  });
+
+  it('discovers Form 1, Form 2 (mosetta:*), Form 3 (./* wildcard), and telemetryEvents outside tiles/', () => {
+    const req = createRequire(import.meta.url);
+    const tsLibDir = nodePath.dirname(req.resolve('typescript'));
+    const mfs = new MutableMemoryFileSystem();
+    for (const file of fs.readdirSync(tsLibDir)) {
+      if (file.startsWith('lib.es') && file.endsWith('.d.ts')) {
+        mfs.set(`/ts-lib/${file}`, fs.readFileSync(nodePath.join(tsLibDir, file)));
+      }
+    }
+
+    mfs.writeText('/palette/package.json', JSON.stringify({
+      name: '@acme/multi-form',
+      version: '1.0.0',
+      exports: {
+        './card': './src/card/card.component.tsx',
+        './api': {
+          'mosetta:server': './src/api/handler.ts',
+        },
+        './*': './blocks/*/index.component.tsx',
+        './blocked': null,
+      },
+      mosetta: {
+        title: 'Multi Form',
+        telemetryEvents: './src/telemetry.ts',
+      },
+    }));
+    mfs.writeText('/palette/src/card/card.component.tsx', 'export const ok: string = "card";\n');
+    mfs.writeText('/palette/src/card/card.settings.ts', 'export const badSetting: number = "not-a-number";\n');
+    mfs.writeText('/palette/src/api/handler.ts', 'export const handle = (): number => 42;\n');
+    mfs.writeText('/palette/blocks/badge/index.component.tsx', 'export const badge: string = "ok";\n');
+    mfs.writeText('/palette/blocks/blocked/index.component.tsx', 'export const blockedErr: number = "ignored";\n');
+    mfs.writeText('/palette/src/telemetry.ts', 'export const ev = "evt";\n');
+
+    const checker = new PaletteTypeChecker({
+      ts,
+      fs: mfs,
+      root: '/palette',
+      libDir: '/ts-lib',
+      typesDir: '/palette/node_modules/@types',
+      resolver: { resolve: () => null },
+    });
+    try {
+      const files = checker.paletteSourceFiles();
+      expect(files).toEqual([
+        '/palette/blocks/badge/index.component.tsx',
+        '/palette/src/api/handler.ts',
+        '/palette/src/card/card.component.tsx',
+        '/palette/src/card/card.settings.ts',
+        '/palette/src/telemetry.ts',
+      ]);
+      const result = checker.check();
+      expect(result.fileCount).toBe(5);
+      expect(result.ok).toBe(false);
+      expect(result.diagnostics.some((d) => d.file === '/palette/src/card/card.settings.ts')).toBe(true);
+    } finally {
+      checker.dispose();
+    }
+  });
+
+  it('discovers Form 3 wildcard exports when palette root is "/"', () => {
+    const mfs = new MutableMemoryFileSystem();
+    mfs.writeText('/package.json', JSON.stringify({
+      name: '@acme/root-palette',
+      version: '1.0.0',
+      exports: {
+        './*': './tiles/*/index.component.tsx',
+      },
+    }));
+    mfs.writeText('/tiles/hero/index.component.tsx', 'export const hero = 1;\n');
+    mfs.writeText('/tiles/hero/index.settings.ts', 'export const settings = 1;\n');
+    mfs.writeText('/node_modules/pkg/tiles/ignored/index.component.tsx', 'export const ignored = 1;\n');
+
+    expect(discoverPaletteTsFiles(mfs, '/')).toEqual([
+      '/tiles/hero/index.component.tsx',
+      '/tiles/hero/index.settings.ts',
+    ]);
   });
 
   it('rejects with retryable ForgeBuildError when sandbox port times out', async () => {

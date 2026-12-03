@@ -1,4 +1,4 @@
-// Shared types and parser for the `docs/steps` vertical timeline tile.
+// Shared types and parser for the `@mosetta/docs/steps` vertical timeline tile.
 import type { TStyles } from '@mosetta/core';
 import type { IStylerPart } from '@mosetta/ui';
 

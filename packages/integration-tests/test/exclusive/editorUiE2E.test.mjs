@@ -13,6 +13,8 @@ import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDev } from '../../../cli/src/dev.mjs';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
+import { formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
+import { artifactKeyOf } from '../../../build/src/moduleName.mjs';
 import { createFileModuleLoader } from '../harness/fileLoader.mjs';
 import { freePort } from '../harness/freePort.mjs';
 import { mountRoot } from '../harness/mountRoot.mjs';
@@ -74,9 +76,9 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     fs.cpSync(path.join(root, 'pages'), path.join(contentRoot, 'pages'), { recursive: true });
     const seedDoc = (marker) => ({
       id: 'seed',
-      reference: '_ns_editorapp_t_component_n_main_v_0_0_1',
+      reference: '@fixture/editorapp@0.0.1/main/component',
       pattern: '/seed',
-      fallback: '_ns_editorapp_t_component_n_fallback_v_0_0_1',
+      fallback: '@fixture/editorapp@0.0.1/fallback/component',
       children: [{ id: marker, reference: editorId('component', 'treeView'), children: [] }],
     });
     fs.mkdirSync(path.join(contentRoot, 'pages', 'seed', 'versions'), { recursive: true });
@@ -133,7 +135,11 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     };
     const refs = collect(page, new Set());
     if (page.fallback) refs.add(page.fallback);
-    const loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    const fullRef = (ref) => {
+      const parsed = parseBlueprintRef(ref);
+      return parsed ? formatTileId(parsed) : ref;
+    };
+    const loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, artifactKeyOf(fullRef(ref)))).href);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
 
     const HOLDER = '__mosettaModules__';
@@ -189,12 +195,13 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     const pageSettings = () => rootEl.querySelector('[data-test-id="workbench-canvas"][data-front] [data-test-id="canvas-page-settings"]');
     await until('the canvas bar is up', () => pageSettings() !== null);
     click(pageSettings());
-    await until('the page settings list the catalog\'s roots', () => rootEl.querySelectorAll('[data-test-id="settings-root-select"] option').length > 1);
+    await until('the page settings list the catalog\'s roots', () =>
+      rootEl.querySelector(`[data-test-id="settings-root-select"] option[value="${editorId('component', 'page')}"]`) !== null);
     const select = rootEl.querySelector('[data-test-id="settings-root-select"]');
     const roots = [...select.querySelectorAll('option')].map((el) => el.value);
-    expect(roots.includes('_ns_editorapp_t_component_n_main_v_0_0_1'), 'the app\'s own root, stamped by the build').toBe(true);
+    expect(roots.includes('@fixture/editorapp@0.0.1/main/component'), 'the app\'s own root, stamped by the build').toBe(true);
     expect(roots.includes(editorId('component', 'page')), 'and the editor\'s generic page root').toBe(true);
-    expect(select.value, 'the app\'s own root is the default').toBe('_ns_editorapp_t_component_n_main_v_0_0_1');
+    expect(select.value, 'the app\'s own root is the default').toBe('@fixture/editorapp@0.0.1/main/component');
     // and it can be swapped — the children stay, the step is undoable
     Object.getOwnPropertyDescriptor(dom.window.HTMLSelectElement.prototype, 'value').set.call(select, editorId('component', 'page'));
     select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));

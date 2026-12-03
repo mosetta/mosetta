@@ -15,8 +15,6 @@ export const PROJECT_TEMPLATES: readonly TProjectTemplate[] = ['starter', 'blank
 
 export interface IScaffoldProjectOptions {
   readonly name: string;
-  readonly brand?: string;
-  readonly paletteId?: string;
   readonly template?: TProjectTemplate;
   readonly version?: string;
   readonly ci?: TCiProvider | 'none';
@@ -24,10 +22,8 @@ export interface IScaffoldProjectOptions {
 
 interface IResolvedProjectConfig {
   readonly name: string;
-  readonly brand: string;
   readonly template: TProjectTemplate;
   readonly version: string;
-  readonly paletteId: string;
   readonly ci?: TCiProvider | 'none';
 }
 
@@ -35,35 +31,18 @@ interface IResolvedProjectConfig {
 export class ProjectScaffold {
   constructor(private readonly ciScaffold: CiScaffold = new CiScaffold()) {}
 
-  /** Generates a fresh stable palette GUID (`pal_<hex>`). */
-  static generatePaletteId(unique: string = crypto.randomUUID()): string {
-    return `pal_${unique.replace(/-/g, '')}`;
-  }
-
-  static deriveBrandFromName(name: string): string {
-    return name
-      .trim()
-      .toLowerCase()
-      .replace(/^@[^/]+\//, '')
-      .replace(/[^a-z0-9-]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 48);
-  }
-
   generate(options: IScaffoldProjectOptions): Map<string, string> {
     const config = this.resolveConfig(options);
     const files = new Map<string, string>();
 
     ProjectBaseTemplates.populate(files, {
       name: config.name,
-      brand: config.brand,
       version: config.version,
-      paletteId: config.paletteId,
       template: config.template,
     });
 
     this.populateTemplate(files, config.template, {
-      brand: config.brand,
+      packageName: config.name,
       version: config.version,
     });
 
@@ -78,15 +57,9 @@ export class ProjectScaffold {
   }
 
   private resolveConfig(options: IScaffoldProjectOptions): IResolvedProjectConfig {
-    const name = options.name.trim();
-    if (!name) {
-      throw new ScaffoldValidationError('Project name must be a non-empty string.', 'name');
-    }
-
-    const brand = options.brand ?? ProjectScaffold.deriveBrandFromName(name);
-    const brandCheck = ScaffoldNames.validateBrandName(brand);
-    if (!brandCheck.ok) {
-      throw new ScaffoldValidationError(brandCheck.error, 'brand');
+    const nameCheck = ScaffoldNames.validatePackageName(options.name);
+    if (!nameCheck.ok) {
+      throw new ScaffoldValidationError(nameCheck.error, 'name');
     }
 
     const template: TProjectTemplate = options.template ?? 'starter';
@@ -106,11 +79,9 @@ export class ProjectScaffold {
     }
 
     return {
-      name,
-      brand: brandCheck.brand,
+      name: nameCheck.name,
       template,
       version,
-      paletteId: options.paletteId?.trim() || ProjectScaffold.generatePaletteId(),
       ci: options.ci,
     };
   }
@@ -118,7 +89,7 @@ export class ProjectScaffold {
   private populateTemplate(
     files: Map<string, string>,
     template: TProjectTemplate,
-    context: { readonly brand: string; readonly version: string },
+    context: { readonly packageName: string; readonly version: string },
   ): void {
     switch (template) {
       case 'starter':

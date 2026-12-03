@@ -3,7 +3,7 @@
 // does it build into" — shared by the closure walker (build.mjs) and the per-build external
 // rewriter (output.paths in buildModules/buildDependencies).
 import { builtinModules } from './nodeApi.mjs';
-import { dependencyFullId } from '@mosetta/runtime/naming';
+import { formatDepId } from '@mosetta/runtime/naming';
 import { CLIENT_CONDITIONS } from './conditions.mjs';
 import { applyBrowserField, applyBrowserEntry } from './browserField.mjs';
 import { packageVersionOf } from './packageMeta.mjs';
@@ -26,7 +26,7 @@ const SKIP_PREFIXES = ['@types/'];
 
 // Version-qualified id of an external dependency artifact — re-exported from the
 // shared naming module so the build and the runtime resolver form ids identically.
-export { dependencyFullId };
+export { formatDepId };
 
 /**
  * Resolve a bare specifier to its built-dependency identity, as seen FROM `fromDir`
@@ -72,5 +72,5 @@ export function resolveSpecifier(fileSystem, resolver, specifier, fromDir, log =
     version = packageVersionOf(fileSystem, resolvedFile);
     kind = 'npm';
   }
-  return { specifier, full: dependencyFullId(specifier, version), resolvedFile, version, kind };
+  return { specifier, full: formatDepId(specifier, version), resolvedFile, version, kind };
 }

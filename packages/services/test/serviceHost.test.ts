@@ -106,7 +106,7 @@ describe('serviceInvocationFetch & serviceCallbackFetch error boundary', () => {
   it('returns 501 PRIVATE_SERVICE_UNAVAILABLE with cache-control: no-store when publisher is external', async () => {
     const runtime = makeRuntime({ project: () => Promise.resolve(null) });
     const response = await serviceInvocationFetch(
-      new Request('https://pub.test/api/server-action/_ns_assistant_t_server_n_chat_v_1_0_0/turn', { method: 'POST' }),
+      new Request('https://pub.test/api/server-action/assistant@1.0.0/chat/server/turn', { method: 'POST' }),
       { env: DUMMY_ENV, ctx: DUMMY_CTX, props: makeProps(), runtime },
     );
     expect(response.status).toBe(501);
@@ -194,9 +194,9 @@ describe('serviceConsumerOf, serviceInstallRun & serviceCallFor', () => {
   it('rejects non-install routes in serviceInstallRun and routes unknown paths to null in serviceCallFor', async () => {
     const run = vi.fn(() => Promise.resolve(new Response('ok')));
     const install = serviceInstallRun({ run, publisherOrigin: 'https://pub.test', publisherId: 'p_publisher' });
-    await expect(install(new Request('https://evil.test/api/server-action/_ns_a_t_server_n_service_v_1_0_0/install', { method: 'POST' })))
+    await expect(install(new Request('https://evil.test/api/server-action/a@1.0.0/service/server/install', { method: 'POST' })))
       .rejects.toMatchObject({ code: 'FORBIDDEN' });
-    await expect(install(new Request('https://pub.test/api/server-action/_ns_a_t_server_n_other_v_1_0_0/install', { method: 'POST' })))
+    await expect(install(new Request('https://pub.test/api/server-action/a@1.0.0/other/server/install', { method: 'POST' })))
       .rejects.toMatchObject({ code: 'FORBIDDEN' });
 
     const identity: IHostCallbackIdentity = {

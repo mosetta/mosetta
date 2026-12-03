@@ -4,10 +4,12 @@ import { z } from 'zod';
 import { ServerActionError, ServerActionInvariantError } from '../src/errors';
 import {
   CallerFetchError,
+  fullServerTileId,
   HostContextCodec,
   PersonalMemoryError,
   ServerActionStreamReader,
   ServerActionToken,
+  serverActionRoute,
   STREAM_END_FRAME,
   streamEventFrame,
   WireCodec,
@@ -77,6 +79,19 @@ describe('@mosetta/server-action OOP classes', () => {
       origin: 'https://demo.test',
       code: { api: 'https://api.test', palette: 'demo-kit' },
     });
+
+    const scopedSiteHeader = HostContextCodec.encodeSite({
+      origin: 'https://demo.test',
+      code: { api: 'https://api.test', palette: '@acme/pay-flow' },
+    });
+    expect(HostContextCodec.parseSite(scopedSiteHeader)).toEqual({
+      origin: 'https://demo.test',
+      code: { api: 'https://api.test', palette: '@acme/pay-flow' },
+    });
+    expect(fullServerTileId({ namespace: '@acme/billing', name: 'forms/checkout', version: '1.2.3' }))
+      .toBe('@acme/billing@1.2.3/forms/checkout/server');
+    expect(serverActionRoute('@acme/billing@1.2.3/forms/checkout/server', 'charge'))
+      .toBe('/api/server-action/@acme/billing@1.2.3/forms/checkout/server/charge');
   });
 
   it('describes and executes actions through ServiceDescriber, ZodJsonSchemaConverter, and ServerSideRunner', async () => {
@@ -108,7 +123,7 @@ describe('@mosetta/server-action OOP classes', () => {
     });
 
     const runner = new ServerSideRunner([PingAction]);
-    const res = await runner.fetch(new Request('https://site.test/api/server-action/_ns_a_t_server_n_b_v_1/ping', {
+    const res = await runner.fetch(new Request('https://site.test/api/server-action/a@1.0.0/b/server/ping', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ text: 'ok' }),

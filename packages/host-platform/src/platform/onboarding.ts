@@ -162,7 +162,7 @@ function planTask(plan: IOnboardingPlan | null | undefined): string {
   if (!plan) return '';
   return `\n\nWe agreed on a plan — build exactly its "now" part, nothing more:\n${planLines(plan)}
 
-For what waits ("later"), put the block mosetta-ui/planned in its place, so the site is whole and its gaps are in sight:
+For what waits ("later"), put the block @mosetta/ui-kit-react/planned in its place, so the site is whole and its gaps are in sight:
 - a later page: a page at its path holding one planned block (size "page", title — the page's title, note — why it waits), its meta noindex; it stays out of the menu;
 - a later section of a page built now: a planned block (size "section", title — the section's title) where the section goes.
 Read its settings with describe_block first.`;

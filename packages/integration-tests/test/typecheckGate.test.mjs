@@ -15,7 +15,7 @@ import { startTypecheckWatch } from '../../cli/src/typecheck.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'typecheck');
 const bin = path.join(here, '..', '..', 'cli', 'bin', 'mosetta.mjs');
-const ARTIFACT = '_ns_tcheck_t_component_n_bad_v_0_0_1';
+const ARTIFACT = path.join('@fixture', 'typecheck@0.0.1', 'bad', 'bad.component.js');
 
 describe('typecheck gate', () => {
   let outFail = '';
@@ -40,7 +40,7 @@ describe('typecheck gate', () => {
     outOk = fs.mkdtempSync(path.join(os.tmpdir(), 'tcheck-ok-'));
     const ok = spawnSync(process.execPath, [bin, 'build', '--root', root, '--out', outOk, '--no-typecheck'], { encoding: 'utf8' });
     expect(ok.status, `--no-typecheck build failed:\n${ok.stdout}\n${ok.stderr}`).toBe(0);
-    expect(fs.existsSync(path.join(outOk, 'public', 'modules', ARTIFACT)), 'artifact emitted with --no-typecheck').toBe(true);
+    expect(fs.existsSync(path.join(outOk, 'public', ARTIFACT)), 'artifact emitted with --no-typecheck').toBe(true);
   }, 120_000);
 
   it('dev companion: type errors reach the log AND the status, checker stops', async () => {

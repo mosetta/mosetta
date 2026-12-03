@@ -19,13 +19,13 @@ describe('serverAction support helpers', () => {
 
   it('builds deterministic query keys with optional block origin', () => {
     const plain = buildActionQueryKey({
-      fullId: '_ns_shop_t_server_n_cart_v_1',
+      fullId: '@acme/shop@1.0.0/cart/server',
       actionName: 'get',
       input: { b: 2, a: 1 },
       origin: null,
     });
     const reordered = buildActionQueryKey({
-      fullId: '_ns_shop_t_server_n_cart_v_1',
+      fullId: '@acme/shop@1.0.0/cart/server',
       actionName: 'get',
       input: { a: 1, b: 2 },
       origin: null,
@@ -33,7 +33,7 @@ describe('serverAction support helpers', () => {
     expect(plain).toBe(reordered);
 
     const withOrigin = buildActionQueryKey({
-      fullId: '_ns_shop_t_server_n_cart_v_1',
+      fullId: '@acme/shop@1.0.0/cart/server',
       actionName: 'get',
       input: { a: 1 },
       origin: 'page:home#n1',
@@ -44,7 +44,7 @@ describe('serverAction support helpers', () => {
   it('resolves block origin from the active page manager and node id', () => {
     const pages = new DefaultPageManager({
       id: 'home',
-      reference: '_ns_app_t_component_n_main_v_1',
+      reference: 'app@1.0.0/main/component',
       pattern: '/',
       origin: 'pages/home',
       children: [],

@@ -13,7 +13,7 @@ Unlike traditional single-bundle React apps, Mosetta separates **page structure*
 
 ## From Blueprint JSON to React Tree
 
-Every page in Mosetta is stored as a tree of `IBlueprintNode` objects. Each node carries four things: a stable `id`, a versioned tile `reference` (`_ns_<brand>_t_component_n_<name>_v_<version>`), its validated `settings`, and an optional list of `children` (which may also belong to named slots).
+Every page in Mosetta is stored as a tree of `IBlueprintNode` objects. Each node carries four things: a stable `id`, a versioned tile `reference` (`<pkg>@<ver>/<tile>`, or `<pkg>@<ver>/<tile>/<facet>` for non-component facets), its validated `settings`, and an optional list of `children` (which may also belong to named slots).
 
 @diagram ../../../packages/react/docs-assets/frontend-render-tree.jpg | Frontend Rendering Tree | How PageManager, BlueprintNodeRenderer, isolated DI BlockScopes, and useChildren slots assemble a live React page without full-tree re-renders.
 
@@ -28,7 +28,7 @@ The runtime walks this tree through four focused layers:
 
 ## Tiles, Palettes & Pattern Routing
 
-A **palette** is a versioned collection of tiles built together from one `mosetta.json` manifest. Palettes can live on the same host, on separate CDN origins, or in local development simultaneously.
+A **palette** is a standard npm package declaring its tiles in `package.json#exports` and optional palette metadata in `package.json#mosetta`. Palettes can live on the same host, on separate CDN origins, or in local development simultaneously.
 
 @diagram ../../../packages/router/docs-assets/tile-palette-router.jpg | Tiles, Palettes & Router | How URL patterns match routes, pin immutable tile versions across multiple hosts, and load tile code on demand via the esbuild passive factory loader.
 
@@ -46,10 +46,10 @@ When a visitor clicks `<Link href="/blog/hello-world">`, the client router fetch
 
 ### Decentralized Multi-Host Composition
 
-Because every tile reference encodes its namespace (`brand`) and exact version, any existing React application can embed live Mosetta pages from multiple independent tile hosts using `<MosaicProvider>`:
+Because every tile reference encodes its npm package name (`<pkg>`) and exact version, any existing React application can embed live Mosetta pages from multiple independent tile hosts using `<MosaicProvider>`:
 
 ```preview
-tile: docs/demoMosaic
+tile: @mosetta/docs/demoMosaic
 title: Live Multi-Host Tile Composition
 caption: Click **Switch Billing tile** to watch a single page upgrade one tile from an independent host without rebuilding neighboring blocks.
 props: {"title":"One Page · Two Independent Tile Hosts","hostAUrl":"https://cdn.acme.dev/palettes/ui/","hostBUrl":"https://tiles.billing.internal/v2/","showReferences":true}

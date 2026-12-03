@@ -10,6 +10,7 @@ import {
   createNodeDevRuntime,
   createPrefixedMemoryFetcher,
   IntersectionLimitError,
+  startDevServer,
   toMemoryFileMap,
 } from '../src/dev-runtime';
 import { devContentFailure } from '../src/devContent';
@@ -298,6 +299,8 @@ describe('createDevSecrets', () => {
     }));
 
     expect(devSecretOf({ '/': { X: '1' } }, 'acme', 'mail', 'X')).toBe('1');
+    expect(devSecretOf({ '/@host': { X: 'secret' }, '/': { X: 'secret' } }, '@host', 'internal', 'X')).toBeNull();
+    expect(devSecretOf({ '/@host/sub': { X: 'secret' }, '/': { X: 'secret' } }, '@host/sub', 'mod', 'X')).toBeNull();
     const reader = createDevSecrets(dir, { namespace: 'acme', module: 'mail' });
     expect(await reader.get('A')).toBe('root');
     expect(await reader.get('B')).toBe('ns-b');
@@ -525,7 +528,7 @@ describe('createMemoryDevRuntime', () => {
   });
 
   it('executes a real server action inside NodeWorkerLoader backed by :memory: SQLite with 0 ports', async () => {
-    const moduleId = '_ns_memtest_t_server_n_counter_v_1_0_0';
+    const moduleId = 'memtest@1.0.0/counter/server';
     const actionCode = `export default {
       async fetch(request, env) {
         const body = await request.json();
@@ -544,7 +547,7 @@ describe('createMemoryDevRuntime', () => {
       files: {
         'public/modules.json': '[]',
         'private/modules.json': JSON.stringify([{ id: moduleId, dependencies: [], integrity }]),
-        [`private/modules/${moduleId}/${moduleId}.js`]: actionCode,
+        'private/memtest@1.0.0/counter/counter.server.mjs': actionCode,
       },
       content: {
         'config.json': '{"namespace":"memtest"}',
@@ -705,7 +708,7 @@ describe('createMemoryBuildStore', () => {
     expect(directBody).toContain('CF ∩ VPS runtime limit violation [WALL_TIMEOUT]');
     expect(directBody).toContain('How to fix:');
 
-    const targetId = '_ns_memtest_t_server_n_callee_v_1_0_0';
+    const targetId = 'memtest@1.0.0/callee/server';
     const targetCode = `export default {
       async fetch(request) {
         const body = await request.json();
@@ -714,7 +717,7 @@ describe('createMemoryBuildStore', () => {
     };`;
     const targetIntegrity = `sha256-${crypto.createHash('sha256').update(targetCode, 'utf8').digest('base64')}`;
 
-    const callerId = '_ns_memtest_t_server_n_caller_v_1_0_0';
+    const callerId = 'memtest@1.0.0/caller/server';
     const callerCode = `export default {
       async fetch(request) {
         const url = new URL(request.url);
@@ -743,8 +746,8 @@ describe('createMemoryBuildStore', () => {
           { id: targetId, dependencies: [], integrity: targetIntegrity },
           { id: callerId, dependencies: [], integrity: callerIntegrity },
         ]),
-        [`private/modules/${targetId}/${targetId}.js`]: targetCode,
-        [`private/modules/${callerId}/${callerId}.js`]: callerCode,
+        'private/memtest@1.0.0/callee/callee.server.mjs': targetCode,
+        'private/memtest@1.0.0/caller/caller.server.mjs': callerCode,
       },
       content: {
         'config.json': '{"namespace":"memtest"}',
@@ -785,8 +788,8 @@ describe('createMemoryBuildStore', () => {
           { id: targetId, dependencies: [], integrity: targetIntegrity },
           { id: callerId, dependencies: [], integrity: callerIntegrity },
         ]),
-        [`private/modules/${targetId}/${targetId}.js`]: targetCode,
-        [`private/modules/${callerId}/${callerId}.js`]: callerCode,
+        'private/memtest@1.0.0/callee/callee.server.mjs': targetCode,
+        'private/memtest@1.0.0/caller/caller.server.mjs': callerCode,
       });
       const cleared = (await (await runtime.fetch('/__mosetta_dev__/status.json')).json()) as {
         ok: boolean;
@@ -816,7 +819,7 @@ describe('virtual locked /workbench, login guide, and devTools tile creator', ()
   it('synthesizes virtual locked /workbench via S3, manifest, and published routes, and lets user eject override it', async () => {
     const store = createMemoryBuildStore({
       'public/modules.json': JSON.stringify([
-        { id: '_ns_mosetta-editor_t_component_n_page_v_0_2_5', dependencies: [] },
+        { id: '@mosetta/editor@0.2.5/page/component', dependencies: [] },
       ]),
       'private/modules.json': '[]',
     });
@@ -851,7 +854,7 @@ describe('virtual locked /workbench, login guide, and devTools tile creator', ()
       const doc = (await docRes.json()) as { id: string; pattern: string; reference: string };
       expect(doc.id).toBe('workbench');
       expect(doc.pattern).toBe('/workbench/{...rest}');
-      expect(doc.reference).toBe('_ns_mosetta-editor_t_component_n_page_v_0_2_5');
+      expect(doc.reference).toBe('@mosetta/editor@0.2.5/page');
 
       // Public published listing & immutable doc endpoint include virtual workbench.
       const published = (await (await runtime.fetch('/__mosetta__/pages/published/')).json()) as string[];
@@ -865,7 +868,7 @@ describe('virtual locked /workbench, login guide, and devTools tile creator', ()
       const publicDocRes = await runtime.fetch('/__mosetta__/pages/workbench/1.json');
       expect(publicDocRes.status).toBe(200);
       expect(publicDocRes.headers.get('cache-control')).toContain('immutable');
-      expect((await publicDocRes.json() as { reference: string }).reference).toBe('_ns_mosetta-editor_t_component_n_page_v_0_2_5');
+      expect((await publicDocRes.json() as { reference: string }).reference).toBe('@mosetta/editor@0.2.5/page');
 
       // Manifest includes virtual workbench route & roots.
       const manifestRes = await runtime.fetch('/__mosetta_s3__/content/manifest.json');
@@ -886,14 +889,14 @@ describe('virtual locked /workbench, login guide, and devTools tile creator', ()
       // Rebuilding modules.json with a newer editor version refreshes virtual workbench automatically.
       store.publish({
         'public/modules.json': JSON.stringify([
-          { id: '_ns_mosetta-editor_t_component_n_page_v_0_3_0', dependencies: [] },
+          { id: '@mosetta/editor@0.3.0/page/component', dependencies: [] },
         ]),
         'private/modules.json': '[]',
       });
       const updatedDoc = (await (await runtime.fetch('/__mosetta_s3__/content/pages/workbench/versions/1.json')).json()) as {
         reference: string;
       };
-      expect(updatedDoc.reference).toBe('_ns_mosetta-editor_t_component_n_page_v_0_3_0');
+      expect(updatedDoc.reference).toBe('@mosetta/editor@0.3.0/page');
 
       // Typed content mutations reject create & delete on virtual workbench with LOCKED.
       const login = await runtime.fetch(`/__mosetta__/dev/session?key=${bootstrap}`, { redirect: 'manual' });
@@ -907,7 +910,7 @@ describe('virtual locked /workbench, login guide, and devTools tile creator', ()
             kind: 'pages',
             name: 'workbench',
             scopeId: 'common',
-            document: { id: 'workbench', reference: '_ns_app_t_component_n_main_v_0_0_1', pattern: '/workbench', children: [] },
+            document: { id: 'workbench', reference: 'app@0.0.1/main', pattern: '/workbench', children: [] },
           },
         }),
       });
@@ -929,7 +932,7 @@ describe('virtual locked /workbench, login guide, and devTools tile creator', ()
       const customRuntime = await createMemoryDevRuntime({
         files: {
           'public/modules.json': JSON.stringify([
-            { id: '_ns_mosetta-editor_t_component_n_page_v_0_2_5', dependencies: [] },
+            { id: '@mosetta/editor@0.2.5/page/component', dependencies: [] },
           ]),
           'private/modules.json': '[]',
         },
@@ -938,7 +941,7 @@ describe('virtual locked /workbench, login guide, and devTools tile creator', ()
           'pages/workbench/page.json': JSON.stringify({ scopeId: 'common', accessVersion: 1, locked: false, live: 1, versions: { 1: 'published' } }),
           'pages/workbench/versions/1.json': JSON.stringify({
             id: 'workbench',
-            reference: '_ns_custom_t_component_n_wb_v_0_0_1',
+            reference: 'custom@0.0.1/wb',
             pattern: '/custom-wb/{...rest}',
             children: [],
           }),
@@ -954,7 +957,7 @@ describe('virtual locked /workbench, login guide, and devTools tile creator', ()
           reference: string;
         };
         expect(userDoc.pattern).toBe('/custom-wb/{...rest}');
-        expect(userDoc.reference).toBe('_ns_custom_t_component_n_wb_v_0_0_1');
+        expect(userDoc.reference).toBe('custom@0.0.1/wb');
         const userManifest = (await (await customRuntime.fetch('/__mosetta_s3__/content/manifest.json')).json()) as {
           routes: { name: string; pattern: string }[];
         };
@@ -1012,8 +1015,17 @@ describe('virtual locked /workbench, login guide, and devTools tile creator', ()
 
   it('exposes devTools in /__mosetta__/dev/info only when authenticated with appRoot and creates tiles via POST /__mosetta_dev__/tiles', async () => {
     const appRoot = makeTempDir('mosetta-dev-tiles-');
-    fs.writeFileSync(path.join(appRoot, 'mosetta.json'), JSON.stringify({ brand: 'acme-demo' }), 'utf8');
-    fs.writeFileSync(path.join(appRoot, 'config.json'), JSON.stringify({ namespace: 'acme-demo' }), 'utf8');
+    fs.writeFileSync(
+      path.join(appRoot, 'package.json'),
+      JSON.stringify({
+        name: '@acme/demo',
+        version: '0.1.0',
+        exports: { './home': './tiles/home/home.component.tsx' },
+        mosetta: { title: 'Acme Demo' },
+      }, null, 2),
+      'utf8',
+    );
+    fs.writeFileSync(path.join(appRoot, 'config.json'), JSON.stringify({ namespace: '@acme/demo' }), 'utf8');
 
     const bootstrap = '1'.repeat(96);
     const buildStore = createMemoryBuildStore({
@@ -1137,6 +1149,10 @@ describe('virtual locked /workbench, login guide, and devTools tile creator', ()
       for (const absPath of createdBody.absolutePaths) {
         expect(fs.existsSync(absPath)).toBe(true);
       }
+      const updatedPkg = JSON.parse(fs.readFileSync(path.join(appRoot, 'package.json'), 'utf8')) as {
+        exports: Record<string, string>;
+      };
+      expect(updatedPkg.exports['./pricingCard']).toBe('./tiles/pricingCard/pricingCard.component.tsx');
 
       // Duplicate tile -> 409 ALREADY_EXISTS.
       const duplicate = await runtime.fetch('/__mosetta_dev__/tiles', {
@@ -1150,6 +1166,47 @@ describe('virtual locked /workbench, login guide, and devTools tile creator', ()
       expect(dupBody.error.existing.length).toBeGreaterThan(0);
     } finally {
       await runtime.close();
+    }
+  });
+
+  it('serves scoped <pkg>@<ver>/<tile>/<tileBase>.<facet>.(js|css) and deps/ over ephemeral HTTP while blocking private <tileBase>.server.mjs and traversal', async () => {
+    const appRoot = makeTempDir('mosetta-dev-http-');
+    const buildStore = createMemoryBuildStore({
+      'public/modules.json': '[]',
+      'private/modules.json': '[]',
+      'public/@acme/ui@1.2.3/forms/button/button.component.js': 'export const ok = true;\n',
+      'public/@acme/ui@1.2.3/forms/button/button.styles.css': '.btn { color: red; }\n',
+      'public/deps/@acme/helper@0.1.0/format.js': 'export const fmt = (v) => v;\n',
+      'private/@acme/ui@1.2.3/forms/button/button.server.mjs': 'export default {};\n',
+    });
+
+    const server = await startDevServer({
+      port: 0,
+      appRoot,
+      contentRoot: appRoot,
+      buildStore,
+      log: () => {},
+    });
+    try {
+      expect(server.port).toBeGreaterThan(0);
+      expect(server.port).not.toBe(3000);
+
+      const jsRes = await fetch(`${server.origin}/@acme/ui@1.2.3/forms/button/button.component.js`);
+      expect(jsRes.status).toBe(200);
+      expect(jsRes.headers.get('content-type')).toContain('text/javascript');
+      expect(await jsRes.text()).toContain('export const ok = true');
+
+      const cssRes = await fetch(`${server.origin}/@acme/ui@1.2.3/forms/button/button.styles.css`);
+      expect(cssRes.status).toBe(200);
+      expect(cssRes.headers.get('content-type')).toContain('text/css');
+
+      const depRes = await fetch(`${server.origin}/deps/@acme/helper@0.1.0/format.js`);
+      expect(depRes.status).toBe(200);
+
+      expect((await fetch(`${server.origin}/@acme/ui@1.2.3/forms/button/button.server.mjs`)).status).toBe(404);
+      expect([400, 404]).toContain((await fetch(`${server.origin}/%2e%2e/private/server.mjs`)).status);
+    } finally {
+      await server.close();
     }
   });
 });

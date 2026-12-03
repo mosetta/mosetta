@@ -123,12 +123,24 @@ describe('@mosetta/host-platform: forgeProxy', () => {
     expect(unchanged).toMatchObject({ ok: true, changed: false });
 
     const meta = releasedMetadataOf('acme', [
-      '_ns_package_t_package_n_a_mosetta_react_v_0_0_35',
-      '_ns_package_t_package_n_react_v_19_2_0',
-      '_ns_mosetta-ui_t_distribution_n_mosetta-ui_v_0_0_7',
+      'deps/@mosetta/react@0.0.35',
+      'deps/react@19.2.0',
+      '@mosetta/ui-kit-react@0.0.7/__palette__/distribution',
     ], '0.0.2');
     expect(meta.frameworkBundleKey).toBe('fw-0.0.35_r-19.2.0_ui-0.0.7.tar');
     expect(meta.nextVersion).toBe('0.0.2');
+
+    const preKey = frameworkBundleKeyOf({ framework: '0.1.0-rc.1', react: '19.2.0-canary.1', uiKit: '0.2.0-beta.2' });
+    expect(preKey).toBe('fw-0.1.0-rc.1_r-19.2.0-canary.1_ui-0.2.0-beta.2.tar');
+    expect(parseFrameworkBundleKey(preKey)).toEqual({ framework: '0.1.0-rc.1', react: '19.2.0-canary.1', uiKit: '0.2.0-beta.2' });
+
+    const buildKey = frameworkBundleKeyOf({ framework: '0.1.0-rc.1+build.5', react: '19.2.0+b1', uiKit: '0.2.0+ui.1' });
+    expect(buildKey).toBe('fw-0.1.0-rc.1+build.5_r-19.2.0+b1_ui-0.2.0+ui.1.tar');
+    expect(parseFrameworkBundleKey(buildKey)).toEqual({ framework: '0.1.0-rc.1+build.5', react: '19.2.0+b1', uiKit: '0.2.0+ui.1' });
+
+    const noUiBuildKey = frameworkBundleKeyOf({ framework: '0.1.0+build.1', react: '19.2.0+b2', uiKit: null });
+    expect(noUiBuildKey).toBe('fw-0.1.0+build.1_r-19.2.0+b2.tar');
+    expect(parseFrameworkBundleKey(noUiBuildKey)).toEqual({ framework: '0.1.0+build.1', react: '19.2.0+b2', uiKit: null });
   });
 
   it('persists tarballs through createStoreForgeCache (L3) and deduplicates concurrent fetches', async () => {

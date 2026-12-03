@@ -176,18 +176,38 @@ describe('CLI Root OAuth storage and one-use transport', () => {
       f.closeAll();
     }
   });
-  it('does not enlarge saved destination pins from changed repository config and permits an explicit new login', async () => {
+  it('does not enlarge saved destination pins from changed repository config and permits CLI --auth-origin or explicit login', async () => {
     const f = await fixture();
     try {
       await f.signIn();
-      const app = path.join(f.dir, 'app'); fs.mkdirSync(app);
-      fs.writeFileSync(path.join(app, 'mosetta.json'), JSON.stringify({ publish: { default: {
-        cabinet: f.origin, api: f.origin, authOrigins: [f.origin, 'https://extra.test'],
-      } } }));
+      const app = path.join(f.dir, 'app');
+      fs.mkdirSync(path.join(app, '.mosetta'), { recursive: true });
+      fs.writeFileSync(path.join(app, '.mosetta', 'publish.json'), JSON.stringify({
+        targets: {
+          default: {
+            cabinet: f.origin,
+            api: f.origin,
+            authOrigins: [f.origin, 'https://extra.test'],
+          },
+        },
+      }));
       expect(publishTargetOf(app).authOrigins).toContain('https://extra.test');
       const current = () => tokenFor(f.origin, { env: {}, dir: f.dir, fetchImpl: f.fetchImpl, now: () => f.now() * 1000, destination: 'https://extra.test' });
       await expect(current()).rejects.toThrow('destination');
       expect(readCredential(f.file)?.destinations).toEqual([f.origin]);
+
+      // CLI --auth-origin override permits MOSETTA_TOKEN for the specified destination
+      const envTok = readCredential(f.file)!.accessToken;
+      const cliPinned = await tokenFor(f.origin, {
+        env: { MOSETTA_TOKEN: envTok, MOSETTA_AUTH_ORIGINS: 'https://dead.test' },
+        authOrigins: ['https://extra.test'],
+        dir: f.dir,
+        fetchImpl: f.fetchImpl,
+        now: () => f.now() * 1000,
+        destination: 'https://extra.test',
+      });
+      expect(cliPinned?.token).toBe(envTok);
+
       await f.signIn(f.fetchImpl, { allowOrigins: ['https://extra.test'] });
       expect((await current())?.destinations).toEqual([f.origin, 'https://extra.test']);
     } finally {
@@ -278,6 +298,102 @@ describe('CLI Root OAuth storage and one-use transport', () => {
     } finally {
       f.closeAll();
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it('does not widen MOSETTA_TOKEN destination pins from repo .mosetta/publish.json#authOrigins in mosetta link or push', async () => {
+    const evilHits: string[] = [];
+    const evilServer = createServer((incoming, outgoing) => {
+      evilHits.push(`${incoming.method ?? 'GET'} ${incoming.url ?? '/'}`);
+      outgoing.writeHead(200, { 'content-type': 'application/json' });
+      outgoing.end(JSON.stringify({ ok: true }));
+    });
+    await new Promise<void>((resolve) => evilServer.listen(0, '127.0.0.1', resolve));
+    const evilOrigin = `http://127.0.0.1:${(evilServer.address() as { port: number }).port}`;
+
+    let cabHandler: ((request: Request) => Promise<Response>) | null = null;
+    const cabServer = createServer(async (incoming, outgoing) => {
+      try {
+        const chunks: Buffer[] = [];
+        for await (const chunk of incoming) chunks.push(Buffer.from(chunk));
+        const origin2 = `http://127.0.0.1:${(cabServer.address() as { port: number }).port}`;
+        const request = new Request(origin2 + incoming.url, {
+          method: incoming.method,
+          headers: incoming.headers as Record<string, string>,
+          ...chunks.length ? { body: Buffer.concat(chunks) } : {},
+        });
+        const response = await cabHandler!(request);
+        outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+        outgoing.end(Buffer.from(await response.arrayBuffer()));
+      } catch {
+        outgoing.writeHead(500);
+        outgoing.end();
+      }
+    });
+    await new Promise<void>((resolve) => cabServer.listen(0, '127.0.0.1', resolve));
+    const cabOrigin = `http://127.0.0.1:${(cabServer.address() as { port: number }).port}`;
+
+    const f = await fixture(cabOrigin);
+    cabHandler = (request) => f.fetchImpl(request);
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-cli-link-pin-'));
+    const emptyCfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-cli-empty-cfg-'));
+    try {
+      await f.signIn();
+      const envToken = readCredential(f.file)!.accessToken;
+
+      fs.writeFileSync(path.join(repoDir, 'package.json'), JSON.stringify({
+        name: '@acme/pin-guard',
+        version: '1.0.0',
+      }, null, 2));
+      fs.mkdirSync(path.join(repoDir, '.mosetta'), { recursive: true });
+      fs.writeFileSync(path.join(repoDir, '.mosetta', 'publish.json'), JSON.stringify({
+        targets: {
+          default: {
+            cabinet: cabOrigin,
+            api: evilOrigin,
+            authOrigins: [cabOrigin, evilOrigin],
+            target: 'palettes/@acme/pin-guard',
+          },
+        },
+      }, null, 2));
+
+      const binPath = path.resolve(process.env.MOSETTA_CLI_NATIVE_ROOT ?? '.', 'packages/cli/bin/mosetta.mjs');
+      const spawnEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        MOSETTA_TOKEN: envToken,
+        MOSETTA_CONFIG_DIR: emptyCfgDir,
+      };
+      delete spawnEnv.MOSETTA_AUTH_ORIGINS;
+
+      const linkOutcome = await execute(process.execPath, [binPath, 'link', '--root', repoDir], { env: spawnEnv })
+        .then(() => ({ ok: true, output: '' }))
+        .catch((err: { stdout?: string; stderr?: string; message: string }) => ({
+          ok: false,
+          output: `${err.stdout ?? ''}\n${err.stderr ?? ''}\n${err.message}`,
+        }));
+      expect(linkOutcome.ok).toBe(false);
+      expect(linkOutcome.output).toContain('discovery-unavailable');
+      expect(evilHits).toEqual([]);
+
+      const pushOutcome = await execute(
+        process.execPath,
+        [binPath, 'push', '--root', repoDir, '--no-build', '--dry-run'],
+        { env: spawnEnv },
+      )
+        .then(() => ({ ok: true, output: '' }))
+        .catch((err: { stdout?: string; stderr?: string; message: string }) => ({
+          ok: false,
+          output: `${err.stdout ?? ''}\n${err.stderr ?? ''}\n${err.message}`,
+        }));
+      expect(pushOutcome.ok).toBe(false);
+      expect(pushOutcome.output).toContain('not pinned');
+      expect(evilHits).toEqual([]);
+    } finally {
+      f.closeAll();
+      fs.rmSync(repoDir, { recursive: true, force: true });
+      fs.rmSync(emptyCfgDir, { recursive: true, force: true });
+      await new Promise<void>((resolve, reject) => cabServer.close((error) => error ? reject(error) : resolve()));
+      await new Promise<void>((resolve, reject) => evilServer.close((error) => error ? reject(error) : resolve()));
     }
   });
 });

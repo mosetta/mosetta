@@ -64,7 +64,7 @@ async function fixture(kind: 'session' | 'program' | 'delegated' = 'session', pe
   return { ...f, objects, config, token, send };
 }
 async function source(f: Awaited<ReturnType<typeof fixture>>, slot: 'content' | 'platform' = 'content') {
-  const pin = { moduleId: '_ns_fixture_t_server_n_' + slot + '_v_1_0_0', provider: 'host', path: 'server/' + slot + '/1.0.0/worker.js', integrity: 'sha256-' + 'A'.repeat(43) + '=', sourceUrl: 'https://code.invalid/server/' + slot + '/1.0.0/worker.js' };
+  const pin = { moduleId: 'fixture@1.0.0/' + slot + '/server', provider: 'host', path: 'server/' + slot + '/1.0.0/worker.js', integrity: 'sha256-' + 'A'.repeat(43) + '=', sourceUrl: 'https://code.invalid/server/' + slot + '/1.0.0/worker.js' };
   const pinId = await rootSourcePinId(pin); f.db.prepare('INSERT INTO root_source_deployments (deployment_id,revision,enabled) VALUES (?,?,1)').run('icon-deployment', 1);
   f.db.prepare('INSERT INTO root_source_pins (deployment_id,slot,pin_id,module_id,path,provider,integrity,source_url,enabled) VALUES (?,?,?,?,?,?,?,?,1)').run('icon-deployment', slot, pinId, pin.moduleId, pin.path, pin.provider, pin.integrity, pin.sourceUrl);
   const policies = new RootSourcePolicies(()=>new SqlRootSourcePolicies(f.sql), { deploymentId: 'icon-deployment', pins: { [slot]: [pin] } });

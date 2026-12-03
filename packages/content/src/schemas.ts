@@ -65,7 +65,7 @@ function createDraftFields(z: typeof Z): {
 export function createContentSchemas(z: typeof Z): TContentSchemas {
   const canonicalReference = z.string().regex(
     CANONICAL_REFERENCE_RE,
-    'expected a canonical module reference (_ns_<ns>_t_<type>_n_<name>_v_<version>)',
+    'expected a canonical module reference (<pkg>@<ver>/<tile>(/<facet>))',
   );
   const entityName = z.string().regex(ENTITY_NAME_RE, 'expected a lowerCamel alphanumeric entity name');
   const revision = z.number().int().positive();

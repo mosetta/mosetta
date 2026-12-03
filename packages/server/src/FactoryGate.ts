@@ -265,9 +265,10 @@ export class FactoryGate {
     if (!this.registry.has(withSlash(origin))) return text(403, `mosetta factory gate: bucket not served here (${origin})`);
     if (!this.loader) return text(501, 'mosetta factory gate: no Worker Loader binding (LOADER)');
     const baseRegistry = this.registryForOrigin(origin);
-    const tab = parsePreviewOverride(request.headers.get(PREVIEW_OVERRIDE_HEADER));
+    const knownPalettes = new Set(baseRegistry.flatMap((p) => (p.source ? [p.source] : [])));
+    const tab = parsePreviewOverride(request.headers.get(PREVIEW_OVERRIDE_HEADER), knownPalettes);
     const page = await this.knowledge.pageDraftOverridesOf(request, new FactoryContentStores({ registry: baseRegistry, fetchImpl: this.fetchImpl, grant: grants.store, request }));
-    const override = page ? parsePreviewOverride([page, tab?.key].filter(Boolean).join(',')) : tab;
+    const override = page ? parsePreviewOverride([page, tab?.key].filter(Boolean).join(','), knownPalettes) : tab;
     const ownSources = tileHostsOf(baseRegistry);
     const registry = override ? [...baseRegistry, ...draftConnectorsOf(baseRegistry, override)] : baseRegistry;
     const manager = new FactoryContentStores({ registry, fetchImpl: this.fetchImpl, grant: grants.store, request });

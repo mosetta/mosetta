@@ -9,7 +9,7 @@ import '@mosetta/ui/styler.css';
 import { COLUMNS_PARTS, IColumnsSettings } from './columnsCommon';
 
 /** a sibling of the SAME distribution at the SAME version — a preview tree names full references */
-const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
+const TEXT = '@mosetta/ui-kit-react@0.0.1/text';
 const column = (id: string, text: string) => ({ id, reference: TEXT, settings: { text, tone: 'default', size: 'default' }, children: [] });
 
 export default defineEditorSide<IColumnsSettings>({
@@ -17,7 +17,7 @@ export default defineEditorSide<IColumnsSettings>({
   preview: {
     children: [{
       id: 'columns',
-      reference: '_ns_mosetta-ui_t_component_n_columns_v_0_0_1',
+      reference: '@mosetta/ui-kit-react@0.0.1/columns',
       settings: { template: '1fr 1fr', gap: '32px', align: 'center', stackOnMobile: true },
       children: [column('columns-a', 'The first column.'), column('columns-b', 'The second one, as wide.')],
     }],

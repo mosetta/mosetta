@@ -1,16 +1,14 @@
 import { SingleDiToken } from '@mosetta/di';
+import { formatTileId } from '@mosetta/runtime/naming';
 
 // ---- canonical naming ----
-// MUST agree with cli/runtime/naming.js (the build-side single source of truth for artifact ids).
-export const normalizeVersion = (v: string): string => String(v).trim().replace(/[^a-zA-Z0-9]/g, '_');
-
-/** canonical full-id of a SERVER module: _ns_<ns>_t_server_n_<name>_v_<normalized-version> */
+/** canonical full-id of a SERVER module: <pkg>@<ver>/<tile>/server */
 export function fullServerTileId({ namespace, name, version }: {
   readonly namespace: string;
   readonly name: string;
   readonly version: string;
 }): string {
-  return `_ns_${namespace}_t_server_n_${name}_v_${normalizeVersion(version)}`;
+  return formatTileId({ pkg: namespace, version: String(version).trim(), tile: name, facet: 'server' });
 }
 
 // ---- request / result shapes ----

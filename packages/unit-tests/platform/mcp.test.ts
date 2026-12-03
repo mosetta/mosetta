@@ -90,7 +90,7 @@ describe('the protocol', () => {
 
 // ---- a site as the tools see it: the editor's content actions behind the site's gate ----
 
-const CONTENT = '_ns_mosetta-editor_t_server_n_content_v_0_0_13';
+const CONTENT = '@mosetta/editor@0.0.13/content/server';
 const HOME_TARGET: IContentMutationTarget = { resourceId: 'resource-pages-home', incarnation: 'incarnation-pages-home', accessVersion: 1 };
 const BANNER_TARGET: IContentMutationTarget = { resourceId: 'resource-prefabs-banner', incarnation: 'incarnation-prefabs-banner', accessVersion: 1 };
 const record = (subdomain: string, extra: Partial<IProjectRecord> = {}): IProjectRecord => ({
@@ -100,7 +100,7 @@ const record = (subdomain: string, extra: Partial<IProjectRecord> = {}): IProjec
 function fakeSite(editorToken: string, { started, scopeCapability = '/project/scopes', scopeStatus = 200, readAllowed = true }: { started?: string; scopeCapability?: unknown; scopeStatus?: number; readAllowed?: boolean } = {}) {
   const drafts = new Map<string, Record<string, unknown>>();
   const live = new Map<string, { rev: number; doc: Record<string, unknown> }>([
-    ['home', { rev: 2, doc: { id: 'home', reference: '_ns_shop_t_component_n_page_v_1_0_0', pattern: '/', children: [] } }],
+    ['home', { rev: 2, doc: { id: 'home', reference: 'shop@1.0.0/page', pattern: '/', children: [] } }],
   ]);
   const seen: Request[] = [];
   const writes: string[] = [];
@@ -120,7 +120,7 @@ function fakeSite(editorToken: string, { started, scopeCapability = '/project/sc
       const url = new URL(request.url);
       if (url.hostname !== 'shop.mosetta.app') return new Response('There is no site at that host.', { status: 404 });
       if (request.headers.get('authorization') !== `Bearer ${editorToken}`) return new Response('eve is not an editor of this project', { status: 403 });
-      if (url.pathname === '/__mosetta__/project') return answer({ editor: true, disabledDistributions: ['mosetta-blog'], capabilities: scopeCapability === null ? {} : { scopes: scopeCapability } });
+      if (url.pathname === '/__mosetta__/project') return answer({ editor: true, disabledDistributions: ['@mosetta/blog-kit'], capabilities: scopeCapability === null ? {} : { scopes: scopeCapability } });
       if (url.pathname === '/project/scopes') return scopeStatus === 200 ? answer({ projectId: 'p-shop', revision: 3, create: false,
         scopes: [{ id: 'common', title: 'Common', description: '', revision: 1, manage: false }, { id: 'blog', title: 'Blog', description: 'Posts', revision: 2, manage: false }] })
         : answer({ error: { message: 'This list is for project participants.' } }, scopeStatus);
@@ -154,15 +154,15 @@ function fakeSite(editorToken: string, { started, scopeCapability = '/project/sc
           return answer({
             ok: true,
             components: [
-              { id: '_ns_mosetta-editor_t_component_n_page_v_0_0_13', reference: { namespace: 'mosetta-editor', name: 'page', type: 'component', version: '0.0.13' }, isRoot: true },
-              { id: '_ns_shop_t_component_n_page_v_1_0_0', reference: { namespace: 'shop', name: 'page', type: 'component', version: '1.0.0' }, isRoot: true },
-              { id: '_ns_mosetta-ui_t_component_n_text_v_0_0_9', reference: { namespace: 'mosetta-ui', name: 'text', type: 'component', version: '0.0.9' } },
-              { id: '_ns_mosetta-ui_t_component_n_text_v_0_0_10', reference: { namespace: 'mosetta-ui', name: 'text', type: 'component', version: '0.0.10' }, settings: TEXT_SETTINGS, docUrl: 'https://cdn.example/modules/text/text.doc.md' },
-              { id: '_ns_mosetta-editor_t_component_n_canvas_v_0_0_13', reference: { namespace: 'mosetta-editor', name: 'canvas', type: 'component', version: '0.0.13' }, internal: true },
-              { id: '_ns_mosetta-blog_t_component_n_list_v_0_0_1', reference: { namespace: 'mosetta-blog', name: 'list', type: 'component', version: '0.0.1' } },
+              { id: '@mosetta/editor@0.0.13/page', reference: { namespace: '@mosetta/editor', name: 'page', type: 'component', version: '0.0.13' }, isRoot: true },
+              { id: 'shop@1.0.0/page', reference: { namespace: 'shop', name: 'page', type: 'component', version: '1.0.0' }, isRoot: true },
+              { id: '@mosetta/ui-kit-react@0.0.9/text', reference: { namespace: '@mosetta/ui-kit-react', name: 'text', type: 'component', version: '0.0.9' } },
+              { id: '@mosetta/ui-kit-react@0.0.10/text', reference: { namespace: '@mosetta/ui-kit-react', name: 'text', type: 'component', version: '0.0.10' }, settings: TEXT_SETTINGS, docUrl: 'https://cdn.example/@mosetta/ui-kit-react@0.0.10/text/doc.md' },
+              { id: '@mosetta/editor@0.0.13/canvas', reference: { namespace: '@mosetta/editor', name: 'canvas', type: 'component', version: '0.0.13' }, internal: true },
+              { id: '@mosetta/blog-kit@0.0.1/list', reference: { namespace: '@mosetta/blog-kit', name: 'list', type: 'component', version: '0.0.1' } },
             ],
-            prefabs: [{ namespace: 'mosetta-ui', name: 'card', version: '0.0.2', reference: '_ns_mosetta-ui_t_prefab_n_card_v_live' }],
-            distributions: [{ namespace: 'mosetta-ui', version: '0.0.10', title: 'UI' }, { namespace: 'mosetta-editor', version: '0.0.13', title: 'Editor', internal: true }],
+            prefabs: [{ namespace: '@mosetta/ui-kit-react', name: 'card', version: '0.0.2', reference: '@mosetta/ui-kit-react@live/card/prefab' }],
+            distributions: [{ namespace: '@mosetta/ui-kit-react', version: '0.0.10', title: 'UI' }, { namespace: '@mosetta/editor', version: '0.0.13', title: 'Editor', internal: true }],
           });
         case 'listPages':
           return answer({ ok: true, pages: input.kind === 'prefabs'
@@ -172,8 +172,8 @@ function fakeSite(editorToken: string, { started, scopeCapability = '/project/sc
           return answer({ ok: true, target: targets.get(entity), page: { name: input.name, rev: input.rev ?? 2, meta: { live: 2 }, doc: live.get(String(input.name))!.doc } });
         case 'prefabTrees':
           return answer({ ok: true, prefabs: (input.names as string[]).includes('theme') ? [{ name: 'theme', rev: 1, doc: {
-            id: 'theme', reference: '_ns_shop_t_component_n_page_v_1_0_0', pattern: '/',
-            children: [{ id: 'title', reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_10', children: [] }, { id: 'body', reference: '_ns_mosetta-ui_t_component_n_outlet_v_0_0_4', children: [] }],
+            id: 'theme', reference: 'shop@1.0.0/page', pattern: '/',
+            children: [{ id: 'title', reference: '@mosetta/ui-kit-react@0.0.10/text', children: [] }, { id: 'body', reference: '@mosetta/ui-kit-react@0.0.4/outlet', children: [] }],
             fields: [{ node: 'title', setting: 'text', label: 'Title' }],
           } }] : [] });
         case 'createPageDraft': {
@@ -262,8 +262,8 @@ describe('the content tools', () => {
     expect(await call(t, 'create_prefab', { site: 'shop', scopeId: 'blog', name: 'contact', children: [] })).toMatchObject({ scopeId: 'blog' });
     const creations = await Promise.all(seen.filter((request) => request.url.endsWith('/createPage')).map((request) => request.json()));
     expect(creations).toEqual([
-      { name: 'about', scopeId: 'blog', page: { id: 'about', reference: '_ns_shop_t_component_n_page_v_1_0_0', pattern: '/about', ssr: true, children: [] }, preset: true },
-      { name: 'contact', scopeId: 'blog', page: { id: 'contact', reference: '_ns_shop_t_component_n_page_v_1_0_0', pattern: '/', children: [] }, kind: 'prefabs' },
+      { name: 'about', scopeId: 'blog', page: { id: 'about', reference: 'shop@1.0.0/page', pattern: '/about', ssr: true, children: [] }, preset: true },
+      { name: 'contact', scopeId: 'blog', page: { id: 'contact', reference: 'shop@1.0.0/page', pattern: '/', children: [] }, kind: 'prefabs' },
     ]);
     const pages = await call(t, 'list_pages', { site: 'shop', scopeId: 'common' });
     expect(pages).toMatchObject([{ name: 'home', scopeId: 'common' }]);
@@ -392,7 +392,7 @@ describe('the content tools', () => {
     expect(openedPage, 'a preview anybody can open for a day').toMatchObject({ seq: 1, preview: 'https://shop.mosetta.app/?previewToken=home.d-000001&previewGrant=g24' });
     expect(openedPage.outline).toContain('home  shop/page');
 
-    const hello = { reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_10', settings: { text: 'Hi' } };
+    const hello = { reference: '@mosetta/ui-kit-react@0.0.10/text', settings: { text: 'Hi' } };
     const edited = await call(t, 'edit_draft', { site: 'shop', target: HOME_TARGET, name: 'home', draftId: 'd-000001', seq: 1, ops: [{ op: 'insert', parent: 'home', block: hello }, { op: 'meta', meta: { title: 'Home' } }] });
     expect(edited).toMatchObject({ seq: 2, done: ['insert node-1 into home', 'meta title'] });
     let stored = drafts.get('home/d-000001')!;
@@ -419,12 +419,12 @@ describe('the content tools', () => {
     const { tools: t, drafts } = tools();
     await call(t, 'create_draft', { site: 'shop', target: HOME_TARGET, name: 'home' });
     await call(t, 'edit_draft', { site: 'shop', target: HOME_TARGET, name: 'home', draftId: 'd-000001', seq: 1, ops: [
-      { op: 'insert', parent: 'home', block: { id: 'words', reference: '_ns_mosetta-i18n_t_component_n_i18n_v_0_0_1', settings: { defaultLanguage: 'en', values: { t1: { en: 'Hello', ru: 'Привет' } } } } },
-      { op: 'insert', parent: 'home', block: { id: 'title', reference: '_ns_mosetta-ui_t_component_n_heading_v_0_0_2', settings: { text: { $ref: 'i18n/t1' }, level: 1 } } },
+      { op: 'insert', parent: 'home', block: { id: 'words', reference: '@mosetta/i18n-kit@0.0.1/i18n', settings: { defaultLanguage: 'en', values: { t1: { en: 'Hello', ru: 'Привет' } } } } },
+      { op: 'insert', parent: 'home', block: { id: 'title', reference: '@mosetta/ui-kit-react@0.0.2/heading', settings: { text: { $ref: 'i18n/t1' }, level: 1 } } },
     ] });
     const outline = await call(t, 'read_page', { site: 'shop', name: 'home', draftId: 'd-000001' }) as { outline: string; blocks: number };
     expect(outline.blocks).toBe(3);
-    expect(outline.outline).toContain('title  mosetta-ui/heading  text→i18n/t1 "Hello" [en ru] @ words › values.t1  level=1');
+    expect(outline.outline).toContain('title  @mosetta/ui-kit-react/heading  text→i18n/t1 "Hello" [en ru] @ words › values.t1  level=1');
     const branch = await call(t, 'read_node', { site: 'shop', name: 'home', draftId: 'd-000001', node: 'title' });
     expect(branch).toMatchObject({ node: { id: 'title' }, refs: [{ setting: 'text', ref: 'i18n/t1', at: { node: 'words', path: ['values', 't1'] }, value: { en: 'Hello', ru: 'Привет' } }] });
     // the words change in every language at once, through the path the outline showed
@@ -435,7 +435,7 @@ describe('the content tools', () => {
   it('a new page starts on the site\'s own page root, as the editor\'s does, rendered on the server', async () => {
     const { tools: t, drafts } = tools();
     expect(await call(t, 'create_page', { site: 'shop', scopeId: 'common', name: 'about', pattern: '/about', meta: { title: 'About' } })).toMatchObject({ draftId: 'd-000002', seq: 1, preview: 'https://shop.mosetta.app/about?previewToken=about.d-000002&previewGrant=g24' });
-    expect(drafts.get('about/d-000002')).toMatchObject({ id: 'about', reference: '_ns_shop_t_component_n_page_v_1_0_0', pattern: '/about', ssr: true, meta: { title: 'About' }, children: [] });
+    expect(drafts.get('about/d-000002')).toMatchObject({ id: 'about', reference: 'shop@1.0.0/page', pattern: '/about', ssr: true, meta: { title: 'About' }, children: [] });
     await expect(call(t, 'create_page', { site: 'shop', scopeId: 'common', name: 'About Us', pattern: '/x' })).rejects.toThrow('name');
     await expect(call(t, 'create_page', { site: 'shop', scopeId: 'common', name: 'x', pattern: 'no-slash' })).rejects.toThrow('pattern');
   });
@@ -443,31 +443,31 @@ describe('the content tools', () => {
   it('a new prefab: its blocks, ids made where not given, its open fields — and how to place it once published', async () => {
     const { tools: t, drafts } = tools();
     const made = await call(t, 'create_prefab', { site: 'shop', scopeId: 'common', name: 'contactCard', children: [
-      { id: 'card', reference: '_ns_mosetta-ui_t_component_n_card_v_0_0_4', children: [
-        { id: 'heading', reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_10', settings: { text: 'Call us' } },
-        { reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_10', settings: { text: '+1 555' } },
+      { id: 'card', reference: '@mosetta/ui-kit-react@0.0.4/card', children: [
+        { id: 'heading', reference: '@mosetta/ui-kit-react@0.0.10/text', settings: { text: 'Call us' } },
+        { reference: '@mosetta/ui-kit-react@0.0.10/text', settings: { text: '+1 555' } },
       ] },
     ], fields: [{ node: 'heading', setting: 'text', label: 'Heading' }] }) as Record<string, string>;
-    expect(made).toMatchObject({ name: 'contactCard', draftId: 'd-000002', seq: 1, reference: '_ns_shop_t_prefab_n_contactCard_v_live', preview: 'https://shop.mosetta.app/?previewToken=prefab.contactCard.d-000002&previewGrant=g24' });
+    expect(made).toMatchObject({ name: 'contactCard', draftId: 'd-000002', seq: 1, reference: 'shop@live/contactCard/prefab', preview: 'https://shop.mosetta.app/?previewToken=prefab.contactCard.d-000002&previewGrant=g24' });
     expect(made.outline).toContain('open fields heading.text "Heading"');
     expect(made.placing).toContain('"fields"');
     expect(drafts.get('contactCard/d-000002')).toMatchObject({
-      id: 'contactCard', reference: '_ns_shop_t_component_n_page_v_1_0_0', pattern: '/',
+      id: 'contactCard', reference: 'shop@1.0.0/page', pattern: '/',
       children: [{ id: 'card', children: [{ id: 'heading' }, { id: 'node-1' }] }],
       fields: [{ node: 'heading', setting: 'text', label: 'Heading' }],
     });
 
-    await expect(call(t, 'create_prefab', { site: 'shop', scopeId: 'common', name: 'framed', children: [{ id: 'inner', reference: '_ns_shop_t_prefab_n_theme_v_live' }] }), 'one level deep').rejects.toThrow('a prefab holds no other prefab');
-    await expect(call(t, 'create_prefab', { site: 'shop', scopeId: 'common', name: 'x', children: [{ id: 'a', reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_10' }], fields: [{ node: 'nope', setting: 'text' }] })).rejects.toThrow('no block nope');
-    await expect(call(t, 'create_prefab', { site: 'shop', scopeId: 'common', name: 'x', children: [{ id: 'a', reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_10' }], fields: [{ node: 'x', setting: 'text' }] }), 'the root is not placed').rejects.toThrow('root');
-    await expect(call(t, 'create_prefab', { site: 'shop', scopeId: 'common', name: 'x', children: [{ id: 'a', reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_10' }], fields: [{ node: 'a', setting: 'text' }, { node: 'a', setting: 'text' }] })).rejects.toThrow('twice');
+    await expect(call(t, 'create_prefab', { site: 'shop', scopeId: 'common', name: 'framed', children: [{ id: 'inner', reference: 'shop@live/theme/prefab' }] }), 'one level deep').rejects.toThrow('a prefab holds no other prefab');
+    await expect(call(t, 'create_prefab', { site: 'shop', scopeId: 'common', name: 'x', children: [{ id: 'a', reference: '@mosetta/ui-kit-react@0.0.10/text' }], fields: [{ node: 'nope', setting: 'text' }] })).rejects.toThrow('no block nope');
+    await expect(call(t, 'create_prefab', { site: 'shop', scopeId: 'common', name: 'x', children: [{ id: 'a', reference: '@mosetta/ui-kit-react@0.0.10/text' }], fields: [{ node: 'x', setting: 'text' }] }), 'the root is not placed').rejects.toThrow('root');
+    await expect(call(t, 'create_prefab', { site: 'shop', scopeId: 'common', name: 'x', children: [{ id: 'a', reference: '@mosetta/ui-kit-react@0.0.10/text' }], fields: [{ node: 'a', setting: 'text' }, { node: 'a', setting: 'text' }] })).rejects.toThrow('twice');
   });
 
   it('a prefab\'s open fields change by an edit of its draft; one of a block taken out goes with it; a page has none', async () => {
     const { tools: t, drafts } = tools();
     await call(t, 'create_prefab', { site: 'shop', scopeId: 'common', name: 'banner', children: [
-      { id: 'title', reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_10', settings: { text: 'Sale' } },
-      { id: 'note', reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_10', settings: { text: 'Today' } },
+      { id: 'title', reference: '@mosetta/ui-kit-react@0.0.10/text', settings: { text: 'Sale' } },
+      { id: 'note', reference: '@mosetta/ui-kit-react@0.0.10/text', settings: { text: 'Today' } },
     ] });
     const edited = await call(t, 'edit_draft', { site: 'shop', target: BANNER_TARGET, name: 'banner', kind: 'prefabs', draftId: 'd-000002', seq: 1, ops: [{ op: 'fields', fields: [{ node: 'title', setting: 'text' }, { node: 'note', setting: 'text', label: 'Note' }] }] });
     expect(edited).toMatchObject({ seq: 2, done: ['fields title.text, note.text'] });
@@ -495,13 +495,13 @@ describe('the content tools', () => {
   it('blocks at their latest, none of a tool\'s own or of a disconnected distribution; the site\'s published prefabs by its namespace', async () => {
     const { tools: t } = tools();
     expect(await call(t, 'list_blocks', { site: 'shop' })).toEqual({
-      blocks: [{ reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_10', distribution: 'mosetta-ui', name: 'text', about: 'A paragraph of words', documented: true }],
-      roots: ['_ns_mosetta-editor_t_component_n_page_v_0_0_13', '_ns_shop_t_component_n_page_v_1_0_0'],
+      blocks: [{ reference: '@mosetta/ui-kit-react@0.0.10/text', distribution: '@mosetta/ui-kit-react', name: 'text', about: 'A paragraph of words', documented: true }],
+      roots: ['@mosetta/editor@0.0.13/page', 'shop@1.0.0/page'],
       prefabs: [
-        { reference: '_ns_shop_t_prefab_n_theme_v_live', of: 'this site', fields: [{ node: 'title', setting: 'text', label: 'Title' }], frame: expect.stringContaining('outlet') as string },
-        { reference: '_ns_mosetta-ui_t_prefab_n_card_v_live', of: 'mosetta-ui' },
+        { reference: 'shop@live/theme/prefab', of: 'this site', fields: [{ node: 'title', setting: 'text', label: 'Title' }], frame: expect.stringContaining('outlet') as string },
+        { reference: '@mosetta/ui-kit-react@live/card/prefab', of: '@mosetta/ui-kit-react' },
       ],
-      distributions: [{ namespace: 'mosetta-ui', version: '0.0.10', title: 'UI' }],
+      distributions: [{ namespace: '@mosetta/ui-kit-react', version: '0.0.10', title: 'UI' }],
     });
   });
 });
@@ -509,23 +509,23 @@ describe('the content tools', () => {
 describe('what blocks take', () => {
   const owner = { id: 'u_octocat', via: 'github', login: 'Octocat' };
   const tools = () => McpContentToolset.forReach(fakeSite('site-owner-pass').reach, owner, { authorization: 'Bearer site-owner-pass' }).tools();
-  const OLD_TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_9';
+  const OLD_TEXT = '@mosetta/ui-kit-react@0.0.9/text';
 
   it('the blocks come with a line on each; describe_block gives a block\'s page and settings — its newest version\'s where its own has none', async () => {
     const fetched: string[] = [];
     vi.stubGlobal('fetch', (url: string) => {
       fetched.push(url);
-      return Promise.resolve(url.endsWith('/text.doc.md') ? new Response('# Text\n\nA paragraph of words.\n') : new Response('no', { status: 404 }));
+      return Promise.resolve(url.endsWith('/doc.md') ? new Response('# Text\n\nA paragraph of words.\n') : new Response('no', { status: 404 }));
     });
     try {
       const t = tools();
       const listed = await call(t, 'list_blocks', { site: 'shop' }) as { blocks: { name: string; about?: string }[] };
       expect(listed.blocks.find((b) => b.name === 'text')).toMatchObject({ about: 'A paragraph of words' });
-      expect(await call(t, 'describe_block', { site: 'shop', reference: 'mosetta-ui/text' })).toEqual({ reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_10', doc: '# Text\n\nA paragraph of words.\n', settings: TEXT_SETTINGS });
-      expect(fetched).toEqual(['https://cdn.example/modules/text/text.doc.md']);
+      expect(await call(t, 'describe_block', { site: 'shop', reference: '@mosetta/ui-kit-react/text' })).toEqual({ reference: '@mosetta/ui-kit-react@0.0.10/text', doc: '# Text\n\nA paragraph of words.\n', settings: TEXT_SETTINGS });
+      expect(fetched).toEqual(['https://cdn.example/@mosetta/ui-kit-react@0.0.10/text/doc.md']);
       expect(await call(t, 'describe_block', { site: 'shop', reference: OLD_TEXT }), 'an older version without a page of its own: the settings only').toEqual({ reference: OLD_TEXT, settings: TEXT_SETTINGS, note: expect.stringContaining('version 0.0.10') as string });
-      await expect(call(t, 'describe_block', { site: 'shop', reference: 'mosetta-ui/carousel' })).rejects.toThrow('no block mosetta-ui/carousel');
-      await expect(call(t, 'describe_block', { site: 'shop', reference: '_ns_mosetta-blog_t_component_n_list_v_0_0_1' })).rejects.toThrow('describes no settings and has no page');
+      await expect(call(t, 'describe_block', { site: 'shop', reference: '@mosetta/ui-kit-react/carousel' })).rejects.toThrow('no block @mosetta/ui-kit-react/carousel');
+      await expect(call(t, 'describe_block', { site: 'shop', reference: '@mosetta/blog-kit@0.0.1/list' })).rejects.toThrow('describes no settings and has no page');
     } finally {
       vi.unstubAllGlobals();
     }
@@ -534,12 +534,12 @@ describe('what blocks take', () => {
   it('a write is checked against the blocks\' schemas: saved, and what does not fit is named — once, by the write that made it', async () => {
     const t = tools();
     const made = await call(t, 'create_page', { site: 'shop', scopeId: 'common', name: 'about', pattern: '/about', children: [{ id: 'intro', reference: OLD_TEXT, settings: { text: 'Hi', tone: 'loud' }, children: [] }] }) as Record<string, unknown>;
-    expect(made.settingsIssues).toEqual(['intro (mosetta-ui/text) › tone: must be one of "default", "muted", not "loud" (checked by version 0.0.10)']);
+    expect(made.settingsIssues).toEqual(['intro (@mosetta/ui-kit-react/text) › tone: must be one of "default", "muted", not "loud" (checked by version 0.0.10)']);
     await call(t, 'create_draft', { site: 'shop', target: HOME_TARGET, name: 'home' });
     const inserted = await call(t, 'edit_draft', { site: 'shop', target: HOME_TARGET, name: 'home', draftId: 'd-000001', seq: 1, ops: [
-      { op: 'insert', parent: 'home', block: { id: 'lead', reference: '_ns_mosetta-ui_t_component_n_text_v_0_0_10', settings: { text: { $ref: 'i18n/t1' }, tone: 'muted', badge: 'new' } } },
+      { op: 'insert', parent: 'home', block: { id: 'lead', reference: '@mosetta/ui-kit-react@0.0.10/text', settings: { text: { $ref: 'i18n/t1' }, tone: 'muted', badge: 'new' } } },
     ] }) as Record<string, unknown>;
-    expect(inserted.settingsIssues).toEqual(['lead (mosetta-ui/text) › badge: is no setting here — there are: text, tone']);
+    expect(inserted.settingsIssues).toEqual(['lead (@mosetta/ui-kit-react/text) › badge: is no setting here — there are: text, tone']);
     // an edit elsewhere does not repeat what was already wrong; the one that fixes it says nothing
     const other = await call(t, 'edit_draft', { site: 'shop', target: HOME_TARGET, name: 'home', draftId: 'd-000001', seq: 2, ops: [{ op: 'meta', meta: { title: 'Home' } }] }) as Record<string, unknown>;
     expect(other).not.toHaveProperty('settingsIssues');
@@ -688,7 +688,7 @@ describe('looking at a page', () => {
 
 describe('the editor the tools call', () => {
   it('the content module of the newest editor the platform\'s catalog lists, read once a minute', async () => {
-    const catalog = ['0.0.9', '0.0.13', '0.0.12'].map((version) => ({ id: `_ns_mosetta-editor_t_distribution_n_mosetta-editor_v_${version.replace(/\./g, '_')}`, reference: { namespace: 'mosetta-editor', name: 'mosetta-editor', type: 'distribution', version } }));
+    const catalog = ['0.0.9', '0.0.13', '0.0.12'].map((version) => ({ id: `@mosetta/editor@${version}/__palette__/distribution`, reference: { namespace: '@mosetta/editor', name: '@mosetta/editor', type: 'distribution', version } }));
     expect(McpSiteCaller.editorContentModuleOf(catalog)).toBe(CONTENT);
     expect(McpSiteCaller.editorContentModuleOf([])).toBeNull();
     let reads = 0;

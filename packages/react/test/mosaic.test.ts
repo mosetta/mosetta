@@ -7,24 +7,24 @@ import { AppError } from '@mosetta/core';
 import type { IBlueprint, IBlueprintNode } from '@mosetta/core';
 import { FACTORY_REGISTRY_GLOBAL } from '@mosetta/runtime/loader';
 import type { TFactoryRegistry, TModuleFactory } from '@mosetta/runtime/loader';
-import { dependencyFullId } from '@mosetta/runtime/naming';
+import { depCdnPath, formatDepId } from '@mosetta/core/naming';
 import { HEAD_KEY_ATTRIBUTE } from '@mosetta/runtime/client';
 import { Mosaic, MosaicProvider, useMosaic } from '../src/mosaic';
 import { MosaicTilesHolder } from '../src/mosaicHolder';
 import type { IMosaicTilesHolder } from '../src/mosaicHolder';
 
-const BANNER_REF = '_ns_core-ui_t_component_n_banner_v_1_0_0';
-const CARD_REF = '_ns_acme_t_component_n_card_v_1_0_0';
-const UNVOUCHED_REF = '_ns_acme_t_component_n_unvouched_v_1_0_0';
-const STOLEN_REF = '_ns_core-ui_t_component_n_hijack_v_1_0_0';
-const FALLBACK_ONLY_REF = '_ns_fallback_t_component_n_widget_v_1_0_0';
-const STYLED_REF = '_ns_acme_t_component_n_styled_v_1_0_0';
+const BANNER_REF = '@core/ui@1.0.0/banner/component';
+const CARD_REF = 'acme@1.0.0/card/component';
+const UNVOUCHED_REF = 'acme@1.0.0/unvouched/component';
+const STOLEN_REF = '@core/ui@1.0.0/hijack/component';
+const FALLBACK_ONLY_REF = 'fallback@1.0.0/widget/component';
+const STYLED_REF = 'acme@1.0.0/styled/component';
 
-const REACT_DEP = dependencyFullId('react', '19.2.0');
-const JSX_RUNTIME_DEP = dependencyFullId('react/jsx-runtime', '19.2.0');
-const JSX_DEV_RUNTIME_DEP = dependencyFullId('react/jsx-dev-runtime', '19.2.0');
-const MOSETTA_REACT_DEP = dependencyFullId('@mosetta/react', '0.0.43');
-const CUSTOM_SDK_DEP = dependencyFullId('acme-sdk', '1.0.0');
+const REACT_DEP = formatDepId('react', '19.2.0');
+const JSX_RUNTIME_DEP = formatDepId('react/jsx-runtime', '19.2.0');
+const JSX_DEV_RUNTIME_DEP = formatDepId('react/jsx-dev-runtime', '19.2.0');
+const MOSETTA_REACT_DEP = formatDepId('@mosetta/react', '0.0.43');
+const CUSTOM_SDK_DEP = formatDepId('acme-sdk', '1.0.0');
 
 interface IRegistryGlobal {
   [FACTORY_REGISTRY_GLOBAL]?: TFactoryRegistry;
@@ -198,7 +198,7 @@ describe('@mosetta/react/mosaic', () => {
 
     const page: IBlueprint = {
       id: 'home',
-      reference: '_ns_app_t_component_n_root_v_1_0_0',
+      reference: 'app@1.0.0/root/component',
       pattern: '/home',
       children: [
         { id: 'n-banner', reference: BANNER_REF, settings: { headline: 'Welcome SPA' }, children: [] },
@@ -215,16 +215,16 @@ describe('@mosetta/react/mosaic', () => {
       'https://secondary.test/palettes/modules.json',
     ]);
     expect(holder.warnings.some((w) => w.includes(UNVOUCHED_REF))).toBe(true);
-    expect(holder.warnings.some((w) => w.includes('core-ui belongs to host-0'))).toBe(true);
+    expect(holder.warnings.some((w) => w.includes('@core/ui belongs to host-0'))).toBe(true);
 
     expect(holder.moduleLoader.resolve(BANNER_REF)).toBe(
-      `https://primary.test/tiles/modules/${BANNER_REF}/${BANNER_REF}.js`,
+      'https://primary.test/tiles/@core/ui@1.0.0/banner/banner.component.js',
     );
     expect(holder.moduleLoader.resolve(CARD_REF)).toBe(
-      `https://secondary.test/palettes/modules/${CARD_REF}/${CARD_REF}.js?v=abcdef0123456789`,
+      'https://secondary.test/palettes/acme@1.0.0/card/card.component.js?v=abcdef0123456789',
     );
-    expect(holder.moduleLoader.resolve(dependencyFullId('lodash', '4.17.20'))).toBe(
-      `https://primary.test/tiles/modules/${dependencyFullId('lodash', '4.17.21')}/${dependencyFullId('lodash', '4.17.21')}.js`,
+    expect(holder.moduleLoader.resolve(formatDepId('lodash', '4.17.20'))).toBe(
+      `https://primary.test/tiles/${depCdnPath(formatDepId('lodash', '4.17.21'))}`,
     );
 
     expect(seenDeps.react).toBe(React);
@@ -253,7 +253,7 @@ describe('@mosetta/react/mosaic', () => {
 
     const blueprint: IBlueprint = {
       id: 'page-1',
-      reference: '_ns_unused_t_component_n_root_v_1_0_0',
+      reference: 'unused@1.0.0/root/component',
       pattern: '/products',
       children: [
         { id: 'hero-1', reference: BANNER_REF, settings: { text: 'Catalog Page' }, children: [] },
@@ -323,7 +323,7 @@ describe('@mosetta/react/mosaic', () => {
       exports.default = { Component: Widget };
     });
 
-    const tileJsonUrl = `https://secondary.test/modules/${FALLBACK_ONLY_REF}/${FALLBACK_ONLY_REF}.json`;
+    const tileJsonUrl = 'https://secondary.test/fallback@1.0.0/widget/widget.component.json';
     const fetchMock = createFetchMock({
       'https://primary.test/modules.json': () => new Response('Not Found', { status: 404 }),
       'https://secondary.test/modules.json': () => Promise.reject(new Error('network down')),
@@ -351,7 +351,7 @@ describe('@mosetta/react/mosaic', () => {
     expect(loaded?.error).toBeUndefined();
     expect(loaded?.module?.Component).toBeTypeOf('function');
     expect(holder.moduleLoader.resolve(FALLBACK_ONLY_REF)).toBe(
-      `https://secondary.test/modules/${FALLBACK_ONLY_REF}/${FALLBACK_ONLY_REF}.js?v=fallback12345678`,
+      'https://secondary.test/fallback@1.0.0/widget/widget.component.js?v=fallback12345678',
     );
 
     const html = renderWithPreparedHolder(holder, createElement(Mosaic, { blueprint: node }));

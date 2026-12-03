@@ -16,11 +16,11 @@ A `/** */` comment whose first line opens with `@doc`, `@topic`, `@howto`, `@exa
 comment body or conceptual guide (`apps/docs/guides/*.md`), authors can also embed first-class
 interactive tiles and callouts:
 
-- `@preview <palette>/<tile> [| Title |] { ...props }` or a fenced ```` ```preview ```` block —
-  embeds the target Mosetta tile live inside `docs/liveExample` (with Preview, Live Props, and Code
+- `@preview <package>/<tile> [| Title |] { ...props }` or a fenced ```` ```preview ```` block —
+  embeds the target Mosetta tile live inside `@mosetta/docs/liveExample` (with Preview, Live Props, and Code
   tabs). Validated by `docs:check` against every palette in the repository.
 - `@callout <why|tip|note|warning> | Title | Body` or a fenced ```` ```callout ```` block —
-  renders a native `docs/callout` tile.
+  renders a native `@mosetta/docs/callout` tile.
 
 The rules for a tile's author are in `packages/react/AUTHORING.md` ("Documenting a tile"); a
 package's module is a source file under `src` with a `@doc`, addressed `<package>/<path without extension>`.
@@ -34,13 +34,13 @@ comments.
 The same documentation as a site on the platform: the platform's own site `docs`, a page for each
 documented package (`/core`, `/ui-kit-react`) and a home page listing them. Prose is the tile kit's
 blocks; a heading a link lands on and a code sample are the site palette's own (`apps/docs`,
-brand `docs`). A `{@link}` leads to `#anchor` on its own page and to `/<package>#anchor` across
+package `@mosetta/docs`). A `{@link}` leads to `#anchor` on its own page and to `/<package>#anchor` across
 pages; a block's page ends with its settings, as its released version describes them.
 
 ```
-node tools/docs/compose.mjs --cabinet https://mosetta.dev --api https://api.mosetta.dev            # drafts, preview links printed
-node tools/docs/compose.mjs --cabinet https://mosetta.dev --api https://api.mosetta.dev --publish  # and published
-node tools/docs/compose.mjs … --only core,react                                                    # some pages only
+node tools/docs/compose.mjs --cabinet https://platform.mosetta.dev --api https://api.mosetta.dev            # drafts, preview links printed
+node tools/docs/compose.mjs --cabinet https://platform.mosetta.dev --api https://api.mosetta.dev --publish  # and published
+node tools/docs/compose.mjs … --only core,react                                                             # some pages only
 ```
 
 It goes through the installation's MCP server, signed in as the CLI is (`mosetta login`). The

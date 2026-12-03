@@ -33,7 +33,7 @@ describe('public MCP managed content through the real dev worker', () => {
   }
 
   async function seed(name) {
-    const page = { id: 'root', reference: '_ns_editorapp_t_component_n_main_v_0_0_1', pattern: `/${name}`, children: [], meta: { title: 'Original revision' } };
+    const page = { id: 'root', reference: '@fixture/editorapp@0.0.1/main/component', pattern: `/${name}`, children: [], meta: { title: 'Original revision' } };
     const created = await command('create', { kind: 'pages', name, scopeId: 'common', document: page });
     await command('publish', { target: created.target, draftId: created.draftId });
     return { page, target: Object.freeze({ ...created.target }) };
@@ -67,7 +67,7 @@ describe('public MCP managed content through the real dev worker', () => {
     expect(described.signedIn).toMatchObject({ via: 'local', login: 'Developer' });
     expect(described.may).toContainEqual({ projectId: 'dev', permission: '*', scopeId: 'common' });
     const contentModule = McpSiteCaller.latestEditorContent(`${dev.origin}/`);
-    expect(await contentModule(), 'the actual public catalog selects the editor content module').toMatch(/^_ns_mosetta-editor_t_server_n_content_v_/);
+    expect(await contentModule(), 'the actual public catalog selects the editor content module').toMatch(/^@mosetta\/editor@[^/]+\/content\/server$/);
     tools = McpContentToolset.forReach({
       projectsDomain: 'mcp.test',
       async sitesOf() { throw new Error('This content lifecycle does not need a membership fixture.'); },

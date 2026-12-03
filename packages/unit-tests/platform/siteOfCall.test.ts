@@ -109,7 +109,7 @@ const module = defineServerSide({ services: [WhereAction] });
 describe('the SDK invocation scope', () => {
   it('injects a fresh callback for consecutive calls to the same module with the same metadata', async () => {
     for (const marker of ['first', 'second']) {
-      const response = await module.fetch(new Request('https://assistant.example/api/server-action/_ns_test_t_server_n_where_v_1/where', {
+      const response = await module.fetch(new Request('https://assistant.example/api/server-action/test@1.0.0/where/server/where', {
         method: 'POST', headers: { 'content-type': 'application/json', [SITE_HEADER]: HostContextCodec.encodeSite({ origin: 'https://shop.example' }) }, body: '{}',
       }), { CALLER_OUTBOUND: { fetch: () => Promise.resolve(Response.json({ marker })) } });
       expect(await response.json()).toEqual({ origin: 'https://shop.example', callback: { marker }, transferable: false });
@@ -121,7 +121,7 @@ describe('the SDK invocation scope', () => {
     const caller: ICallerFetch = { fetch: (request) => {
       seen.push(request);
       if (new URL(request.url).pathname === '/api/server-action/') return Promise.resolve(Response.json({ modules: [
-        { module: '_ns_shop_t_server_n_orders_v_1', handlers: [], actions: [{ name: 'list', description: 'Orders', input: { type: 'object' }, tool: 'list_orders' }] },
+        { module: 'shop@1.0.0/orders/server', handlers: [], actions: [{ name: 'list', description: 'Orders', input: { type: 'object' }, tool: 'list_orders' }] },
       ] }));
       return Promise.resolve(Response.json({ orders: [] }));
     } };

@@ -15,6 +15,7 @@
 // at render time (the STORED doc stays environment-agnostic). Absent → resolved relative to the
 // page's own URL ('.'), which covers SSG/static hosting where the page sits at the provider root.
 import { Errors } from '@mosetta/core';
+import { parseBlueprintRef, tileArtifactFilename } from './naming.js';
 import {
   bootMosettaScripts,
   createBrowserScriptLoader,
@@ -27,7 +28,9 @@ import type { ITileLoader } from './tileLoader.js';
 import { RuntimeError } from './errors';
 import {
   addSources,
+  canonicalCatalogId,
   collectTreeRefs,
+  lookupCatalogEntry,
   TileCatalogIndex,
   withSlash,
 } from './bootstrapCatalog';
@@ -101,15 +104,15 @@ export function installLoaderFromPage(): IPageBootContext {
   const placed: Record<string, string> = {};
 
   const baseOf = (id: string): string | undefined => {
-    const entry = catalog[id];
-    if (!entry) return placed[id];
+    const entry = lookupCatalogEntry(catalog, id);
+    if (!entry) return placed[id] ?? placed[canonicalCatalogId(id)];
     return entry.provider ? sources[entry.provider] : base;
   };
 
   const moduleLoader = createModuleLoader({
     base,
     config: tree.settings?.versions as Parameters<typeof createModuleLoader>[0] extends { config?: infer C } ? C : undefined,
-    integrityOf: (id: string) => catalog[id]?.integrity,
+    integrityOf: (id: string) => lookupCatalogEntry(catalog, id)?.integrity,
     baseOf,
     loadScript: createBrowserScriptLoader(),
   });
@@ -158,7 +161,10 @@ class BootstrapTilesHolder implements ITilesHolder {
     this.styles = options.styles;
     this.loader = createTileLoader(
       options.moduleLoader,
-      (ref: string, pb: string) => this.catalog.artifactUrl(ref, `${ref}.js`, pb),
+      (ref: string, pb: string) => {
+        const parsed = parseBlueprintRef(ref);
+        return this.catalog.artifactUrl(ref, parsed ? tileArtifactFilename(parsed.tile, parsed.facet) : `${ref}.js`, pb);
+      },
     );
   }
 

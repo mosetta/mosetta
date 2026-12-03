@@ -1,6 +1,6 @@
 import { path } from './nodeApi.mjs';
 import { packageDirOf } from './packageMeta.mjs';
-import { fullTileName } from './moduleName.mjs';
+import { fullTileName, tileCssFilename, tileScopeClass } from './moduleName.mjs';
 import { cssIntercept } from './plugins/cssIntercept.mjs';
 import { assets } from './plugins/assets.mjs';
 import { portResolveClient } from './plugins/portResolveClient.mjs';
@@ -149,12 +149,16 @@ export async function buildModule(fileSystem, mod, { resolver, mode = 'developme
   // per closure (emitted by build()). realpath — because of workspace symlinks.
   const ownPkg = packageDirOf(fileSystem, fileSystem.realPath(mod.file));
   const ownCss = [];
+  const ownCssReal = new Set();
   const sharedCss = []; // {file, specifier: '<pkg>/<rel>', version}
   for (const ref of cssRefs) {
     const real = fileSystem.realPath(ref);
     const pkgDir = packageDirOf(fileSystem, real);
     if (!pkgDir || pkgDir === ownPkg) {
-      ownCss.push(ref);
+      if (!ownCssReal.has(real)) {
+        ownCssReal.add(real);
+        ownCss.push(ref);
+      }
       continue;
     }
     const pkg = fileSystem.readJson(path.join(pkgDir, 'package.json'));
@@ -164,11 +168,20 @@ export async function buildModule(fileSystem, mod, { resolver, mode = 'developme
       version: pkg.version ?? '0.0.0',
     });
   }
+  if (mod.stylesFile && fileSystem.exists(mod.stylesFile)) {
+    const realStyles = fileSystem.realPath(mod.stylesFile);
+    if (!ownCssReal.has(realStyles)) {
+      ownCssReal.add(realStyles);
+      ownCss.push(mod.stylesFile);
+      watched.add(realStyles);
+    }
+  }
 
   let css = null;
+  const cssFilename = tileCssFilename(mod.name, mod.type);
   const allAssets = new Map(jsAssets);
   if (ownCss.length) {
-    const r = await processCss({ fileSystem, cssFiles: ownCss, scopeClass: full, engine, mode });
+    const r = await processCss({ fileSystem, cssFiles: ownCss, scopeClass: tileScopeClass(full), engine, mode });
     css = r.css;
     for (const [out, src] of r.assets) allAssets.set(out, src);
   }
@@ -183,14 +196,14 @@ export async function buildModule(fileSystem, mod, { resolver, mode = 'developme
       type: mod.type,
       version: mod.version,
     },
-    assets: [...(css ? [`${full}.css`] : []), ...allAssets.keys()],
+    assets: [...(css ? [cssFilename] : []), ...allAssets.keys()],
     dependencies: imports, // version-qualified full-ids (eager dependencies)
     ...(lazyImports.length ? { lazyDependencies: lazyImports } : {}),
     ...(ROOT_DEFINER_RE.test(code) ? { isRoot: true } : {}),
     ...(INTERNAL_MARK_RE.test(code) ? { internal: true } : {}),
   };
 
-  return { full, descriptor, jsCode: code, map, css, sharedCss, assets: allAssets, watchFiles, rawImports };
+  return { full, cssFilename, descriptor, jsCode: code, map, css, sharedCss, assets: allAssets, watchFiles: [...watched], rawImports };
 }
 
 /** how `import { defineRootComponentSide } from '@mosetta/react'` looks once bundled */

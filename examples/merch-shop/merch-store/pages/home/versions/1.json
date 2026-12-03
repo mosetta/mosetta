@@ -6,7 +6,7 @@
   "meta": {
     "title": "Mosetta Merch Store — Open-Protocol Gear"
   },
-  "reference": "_ns_merch-store_t_component_n_main_v_1_0_0",
+  "reference": "merch-store@1.0.0/main",
   "settings": {
     "versions": {
       "shared": {
@@ -21,7 +21,7 @@
   "children": [
     {
       "id": "shop-header",
-      "reference": "_ns_shop-ui_t_component_n_shopHeader_v_1_0_0",
+      "reference": "shop-ui-kit@1.0.0/shopHeader",
       "settings": {
         "brandTitle": "Mosetta Merch",
         "tagline": "Modular open-protocol gear",
@@ -35,7 +35,7 @@
     },
     {
       "id": "hero-banner",
-      "reference": "_ns_shop-ui_t_component_n_heroBanner_v_1_0_0",
+      "reference": "shop-ui-kit@1.0.0/heroBanner",
       "settings": {
         "eyebrow": "Two-Palette Open Showcase",
         "title": "Wear the open web protocol.",
@@ -48,7 +48,7 @@
     },
     {
       "id": "feature-strip",
-      "reference": "_ns_shop-ui_t_component_n_featureStrip_v_1_0_0",
+      "reference": "shop-ui-kit@1.0.0/featureStrip",
       "settings": {
         "item1Title": "Modular Tiles",
         "item1Body": "Presentation tiles from shop-ui compose directly with commerce tiles from merch-store on the same page.",
@@ -61,7 +61,7 @@
     },
     {
       "id": "home-catalog",
-      "reference": "_ns_merch-store_t_component_n_catalog_v_1_0_0",
+      "reference": "merch-store@1.0.0/catalog",
       "settings": {
         "heading": "Featured Merch Drop",
         "subheading": "Filter by category, search, and add items — the header badge and checkout page update live.",

@@ -29,7 +29,7 @@ export * from './hooks/useRouter';
 export * from './hooks/useResolvedSettings';
 export * from './hooks/useLocalStorageKey';
 export * from './hooks/useTelemetry';
-export { BlueprintRoot, BlueprintNodeRenderer, NODE_ID_ATTRIBUTE } from './components/BlueprintNodeRenderer';
+export { BlueprintRoot, BlueprintNodeRenderer, NODE_ID_ATTRIBUTE, NODE_REF_ATTRIBUTE } from './components/BlueprintNodeRenderer';
 export { DefaultRootComponent } from './components/DefaultRootComponent';
 export { Link } from './components/Link';
 export type { ILinkProps } from './components/Link';

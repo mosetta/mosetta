@@ -87,7 +87,7 @@ describe('ExternalTileHostPolicy & providersFor', () => {
     const fakeFetch: typeof fetch = (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       if (url === 'https://cdn.alice.dev/ui-kit/modules.json') {
-        return Promise.resolve(Response.json([{ id: '_ns_alice_t_component_n_card_v_1_0_0' }]));
+        return Promise.resolve(Response.json([{ id: 'alice@1.0.0/card/component' }]));
       }
       return Promise.resolve(new Response('not found', { status: 404 }));
     };

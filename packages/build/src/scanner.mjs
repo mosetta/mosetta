@@ -8,8 +8,8 @@ import { depPathToFilename } from '@pnpm/dependency-path';
  * The input is exactly what a scanner isolate would have: a file port under which the
  * distributive sources and the lockfile live. No node_modules traversal, no `createRequire`,
  * no direct disk access: the "(importer, name) → package dir" edges are read from the lock,
- * the narrowing seeds come from bare specifiers in the sources and from `mosetta.json`, and the
- * closure is completed over the lock edges without reading third-party code. In dev the CLI
+ * the narrowing seeds come from bare specifiers in the sources and from `package.json#mosetta`
+ * library auto-discovery, and the closure is completed over the lock edges without reading third-party code. In dev the CLI
  * calls this same scanner before every build iteration.
  *
  * The package-manager extension point is the LOCK ADAPTER (contract: "(port, lock dir) →
@@ -97,6 +97,7 @@ export function loadLockEdges(fileSystem, startDir) {
     throw new Error(`lockfile not found upwards from ${startDir} `
       + `(supported: ${LOCK_DIALECTS.map((d) => d.file).join(', ')})`);
   }
+  /** @type {Record<string, Record<string, string>>} */
   const edges = {}; // importerPkgDir -> { name -> pkgDir }
   const devNames = {}; // importerPkgDir -> { name: true } — declared ONLY in devDependencies
   for (const { dir, read } of locks) read(fileSystem, dir, edges, devNames);
@@ -248,8 +249,11 @@ export function scanSourceSpecifiers(fileSystem, rootDir, { skipFiles = new Set(
         if (!SKIP_DIRS.has(e.name) && !e.name.startsWith('.')) walk(path.join(dir, e.name));
         continue;
       }
-      if (!SOURCE_EXTENSIONS.has(path.extname(e.name))) continue;
+      const ext = path.extname(e.name);
+      if (!SOURCE_EXTENSIONS.has(ext)) continue;
       if (skipFiles.has(e.name)) continue;
+      if (ext === '.tsx' || ext === '.jsx') found.add('react/jsx-runtime');
+      if (e.name.endsWith('.settings.ts')) found.add('@mosetta/settings');
       for (const spec of specifiersOfFile(fileSystem, path.join(dir, e.name))) found.add(spec);
     }
   };
@@ -261,14 +265,15 @@ export function scanSourceSpecifiers(fileSystem, rootDir, { skipFiles = new Set(
 
 /**
  * PRODUCT closure of the distributive: lock edges narrowed to the seeds — imports of the
- * sources (EXCEPT the build config) and the mosetta.json libraries — plus the framework layer
+ * sources (EXCEPT the build config) and dependency packages with a `"mosetta"` manifest section
+ * (unless listed in `mosetta.excludeLibraries`) — plus the framework layer
  * as a whole. Packages outside the closure do not enter the catalog: importing an undeclared
  * one is a resolve error.
  *
  * devDependencies policy is a parity policy:
  *   - prod (`includeDev: false`): devDeps edges are CUT OUT and the names go to
  *     `catalog.devOnly` — the resolver throws on them with a "move to dependencies" explanation;
- *   - dev (`includeDev: true`): the edges are available (devLibraries live exactly there), but
+ *   - dev (`includeDev: true`): the edges are available (dev-only palettes live there), but
  *     a source seed resolved through devDependencies immediately gets a warning in `log`.
  *
  * Imports of `mosetta.build.mjs` do NOT enter this closure: the build config is a TOOL, its
@@ -288,16 +293,73 @@ export function scanCatalog({ fileSystem, root, frameworkDir, includeDev = true,
     .filter((d) => root === d || root.startsWith(d + path.sep))
     .sort((a, b) => b.length - a.length); // nearest first — node ordering
 
-  const names = new Set(
+  const sourceNames = new Set(
     [...scanSourceSpecifiers(fileSystem, root, { skipFiles: new Set([BUILD_CONFIG_FILE]) })].map(packageNameOf),
   );
-  let cfg = null;
-  try {
-    cfg = fileSystem.readJson(path.join(root, 'mosetta.json'));
-  } catch { /* not a distributive — imports only */ }
-  for (const lib of [...(cfg?.libraries ?? []), ...(cfg?.devLibraries ?? [])]) {
-    names.add(packageNameOf(lib));
-  }
+  const names = new Set(sourceNames);
+  const pkgCache = new Map();
+  const readPkg = (dir) => {
+    if (pkgCache.has(dir)) return pkgCache.get(dir);
+    let parsed = null;
+    try {
+      parsed = fileSystem.readJson(path.join(dir, 'package.json'));
+    } catch {
+      parsed = null;
+    }
+    pkgCache.set(dir, parsed);
+    return parsed;
+  };
+  const isSubset = (small, large) => {
+    if (small.size > large.size) return false;
+    for (const item of small) {
+      if (!large.has(item)) return false;
+    }
+    return true;
+  };
+
+  const rootPkg = readPkg(root);
+  const hasSettingsExport = (pkg) => {
+    const exp = pkg?.exports;
+    if (!exp || typeof exp !== 'object' || Array.isArray(exp)) return false;
+    return Object.values(exp).some((val) => (typeof val === 'string' && val.endsWith('.settings.ts'))
+      || (val && typeof val === 'object' && !Array.isArray(val) && 'mosetta:settings' in val));
+  };
+  if (hasSettingsExport(rootPkg)) names.add('@mosetta/settings');
+  const rootExcludes = new Set(Array.isArray(rootPkg?.mosetta?.excludeLibraries) ? rootPkg.mosetta.excludeLibraries : []);
+  const seenPaletteExcludes = new Map([[root, [rootExcludes]]]);
+
+  const collectMosettaDeps = (pkgDir, allowDev, inheritedExcludes, ancestors) => {
+    const pkg = readPkg(pkgDir);
+    if (!pkg) return;
+    const depMaps = allowDev ? [pkg?.dependencies, pkg?.devDependencies] : [pkg?.dependencies];
+    const dirContexts = Object.keys(full)
+      .filter((d) => pkgDir === d || pkgDir.startsWith(d + path.sep))
+      .sort((a, b) => b.length - a.length);
+    for (const depMap of depMaps) {
+      for (const depName of Object.keys(depMap ?? {})) {
+        if (inheritedExcludes.has(depName)) continue;
+        const ctx = dirContexts.find((c) => full[c]?.[depName]);
+        if (!ctx) continue;
+        const depDir = full[ctx][depName];
+        if (!depDir || ancestors.has(depDir)) continue;
+        const depPkg = readPkg(depDir);
+        if (!depPkg?.mosetta || typeof depPkg.mosetta !== 'object' || Array.isArray(depPkg.mosetta)) continue;
+        names.add(depName);
+        const nextExcludes = new Set([
+          ...inheritedExcludes,
+          ...(Array.isArray(depPkg.mosetta.excludeLibraries) ? depPkg.mosetta.excludeLibraries : []),
+        ]);
+        const seenList = seenPaletteExcludes.get(depDir) ?? [];
+        if (seenList.some((prev) => isSubset(prev, nextExcludes))) continue;
+        seenList.push(nextExcludes);
+        seenPaletteExcludes.set(depDir, seenList);
+        ancestors.add(depDir);
+        collectMosettaDeps(depDir, false, nextExcludes, ancestors);
+        ancestors.delete(depDir);
+      }
+    }
+  };
+  collectMosettaDeps(root, includeDev, rootExcludes, new Set([root]));
 
   const keep = new Set(contexts);
   const queue = [];
@@ -310,7 +372,7 @@ export function scanCatalog({ fileSystem, root, frameworkDir, includeDev = true,
   for (const name of names) {
     const ctx = contexts.find((c) => full[c]?.[name]);
     if (!ctx) continue; // greedy-scan noise or an honest phantom (fails at resolve)
-    if (devNames[ctx]?.[name]) {
+    if (sourceNames.has(name) && devNames[ctx]?.[name]) {
       log(`  ! ${name} is declared in devDependencies (${ctx}) — a prod build will not resolve it; move it to dependencies`);
     }
     enqueue(full[ctx][name]);
@@ -323,6 +385,7 @@ export function scanCatalog({ fileSystem, root, frameworkDir, includeDev = true,
     for (const target of Object.values(full[dir] ?? {})) enqueue(target);
   }
 
+  /** @type {Record<string, Record<string, string>>} */
   const edges = {};
   for (const dir of keep) {
     const bucket = full[dir];
@@ -362,9 +425,9 @@ export function scanToolingCatalog({ fileSystem, root, frameworkDir }) {
     [...specifiersOfFile(fileSystem, path.join(root, BUILD_CONFIG_FILE))].map(packageNameOf),
   );
   try {
-    const cfg = fileSystem.readJson(path.join(root, 'mosetta.json'));
-    for (const spec of Object.values(cfg?.buildConfigWasm ?? {})) names.add(packageNameOf(spec));
-  } catch { /* no mosetta.json — config imports only */ }
+    const pkg = fileSystem.readJson(path.join(root, 'package.json'));
+    for (const spec of Object.values(pkg?.mosetta?.buildConfigWasm ?? {})) names.add(packageNameOf(spec));
+  } catch { /* no package.json or buildConfigWasm — config imports only */ }
 
   const keep = new Set([...contexts, frameworkDir]);
   const queue = [];
@@ -383,6 +446,7 @@ export function scanToolingCatalog({ fileSystem, root, frameworkDir }) {
     for (const target of Object.values(full[dir] ?? {})) enqueue(target);
   }
 
+  /** @type {Record<string, Record<string, string>>} */
   const edges = {};
   for (const dir of keep) {
     const bucket = full[dir];

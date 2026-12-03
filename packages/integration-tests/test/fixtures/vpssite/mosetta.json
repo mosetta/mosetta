@@ -1,5 +1,0 @@
-{
-  "type": "library",
-  "brand": "vps",
-  "libraries": ["@mosetta/editor"]
-}

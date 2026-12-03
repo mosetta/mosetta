@@ -29,9 +29,13 @@ export class PaletteClaimPolicy {
     return null;
   }
 
-  static validateNewBrand(brand: string, projectNamespace: string): IPaletteConflictFailure | null {
+  static validateNewBrand(
+    brand: string,
+    projectNamespace: string,
+    options?: { readonly allowPlatformReserved?: boolean },
+  ): IPaletteConflictFailure | null {
     if (brand === projectNamespace) return null;
-    const issue = paletteBrandIssue(brand);
+    const issue = paletteBrandIssue(brand, options);
     return issue ? { ok: false, code: 'INVALID_BRAND', message: `brand "${brand}": ${issue}` } : null;
   }
 
@@ -47,7 +51,7 @@ export class PaletteClaimPolicy {
       return {
         ok: false,
         code: 'PALETTE_ID_CONFLICT',
-        message: `palette id "${paletteId}" already belongs to palette "${existingBrand}" — generate a new id in mosetta.json`,
+        message: `palette id "${paletteId}" already belongs to palette "${existingBrand}" — generate a new palette id`,
       };
     }
     return null;

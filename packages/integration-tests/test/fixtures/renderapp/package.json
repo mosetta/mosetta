@@ -1,5 +1,14 @@
 {
   "name": "@fixture/renderapp",
   "version": "0.0.1",
-  "private": true
+  "private": true,
+  "description": "Integration fixture for SSR, hydration, navigation, CSS sharing, and UI kit E2E.",
+  "exports": {
+    "./demo": "./tiles/demo/demo.server.ts",
+    "./*": "./tiles/*/*.component.tsx"
+  },
+  "mosetta": {},
+  "dependencies": {
+    "@mosetta/ui-kit-react": "workspace:*"
+  }
 }

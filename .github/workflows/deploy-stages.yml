@@ -132,28 +132,17 @@ jobs:
             echo "MOSETTA_TOKEN_STAGE_VPS not set; skipping palette push to stage-vps."
             exit 0
           fi
-          export MOSETTA_AUTH_ORIGINS="https://platform.${STAGE_VPS_DOMAIN},https://api.${STAGE_VPS_DOMAIN}"
-          # Inject ephemeral stage-vps target in CI only (keeps public mosetta.json free of internal staging domains).
-          node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          const domain = process.env.STAGE_VPS_DOMAIN;
-          const cabinet = `https://platform.${domain}`;
-          const api = `https://api.${domain}`;
-          for (const [file, target] of [
-            ['apps/platform/mosetta.json', 'platform'],
-            ['apps/cabinet/mosetta.json', 'palettes/cabinet'],
-            ['apps/docs/mosetta.json', 'palettes/docs'],
-          ]) {
-            const m = JSON.parse(fs.readFileSync(file, 'utf8'));
-            m.publish = { ...(m.publish ?? {}), 'stage-vps': { cabinet, api, authOrigins: [cabinet, api], target } };
-            fs.writeFileSync(file, `${JSON.stringify(m, null, 2)}\n`);
-          }
-          JS
-          node packages/cli/bin/mosetta.mjs build --root apps/platform
-          node packages/cli/bin/mosetta.mjs push --root apps/platform --target stage-vps --no-build
-          for app in apps/cabinet apps/docs; do
-            echo "Pushing $app to stage-vps..."
-            node packages/cli/bin/mosetta.mjs push --root "$app" --target stage-vps || echo "::warning::Palette push failed for $app on stage-vps (check if site is provisioned on ${STAGE_VPS_DOMAIN})"
+          export MOSETTA_CABINET="https://platform.${STAGE_VPS_DOMAIN}"
+          export MOSETTA_API="https://api.${STAGE_VPS_DOMAIN}"
+          export MOSETTA_AUTH_ORIGINS="${MOSETTA_CABINET},${MOSETTA_API}"
+          node packages/cli/bin/mosetta.mjs build --root apps/platform --no-released
+          node packages/cli/bin/mosetta.mjs push --root apps/platform --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path platform --no-build
+          for spec in \
+            "apps/cabinet|palettes/@mosetta/cabinet|cabinet" \
+            "apps/docs|palettes/@mosetta/docs|docs"; do
+            IFS='|' read -r app target_path project <<< "$spec"
+            echo "Pushing $app ($target_path) to stage-vps..."
+            node packages/cli/bin/mosetta.mjs push --root "$app" --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path "$target_path" --project "$project" || echo "::warning::Palette push failed for $app on stage-vps (check if site is provisioned on ${STAGE_VPS_DOMAIN})"
           done
 
       - name: HTTP smoke check stage-vps

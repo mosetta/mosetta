@@ -22,6 +22,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDev } from '../../../cli/src/dev.mjs';
+import { artifactKeyOf, entityDirOf } from '../../../build/src/moduleName.mjs';
 import { probePort } from '../harness/workerd.mjs';
 import { nodeBinding } from '../harness/buildBinding.mjs';
 import { freePort } from '../harness/freePort.mjs';
@@ -35,8 +36,7 @@ const componentFile = path.join(root, 'tiles', 'hello', 'hello.component.tsx');
 const PROBE = 'tmpprobe'; // temporary content entity: created and removed through the channel itself
 
 function cssUrlOf(name) {
-  const id = `_ns_renderfx_t_component_n_${name}_v_0_0_1`;
-  return `/modules/${id}/${id}.css`;
+  return `/${artifactKeyOf(`@fixture/renderapp@0.0.1/${name}/component`, 'css')}`;
 }
 
 /** frames off the dev stream: a chunk boundary is not a frame boundary, so buffer until a blank line */
@@ -77,7 +77,7 @@ describe('dev single port', () => {
   let target = null;
   let state = null;
   let entities = null;
-  let jsId = null;
+  let jsRel = null;
   let sse = null;
 
   // Status-only assertions still own their response body. Drain it before the next request
@@ -100,7 +100,7 @@ describe('dev single port', () => {
   const contentUrl = (rel) => `/__mosetta__/content/${rel}`;
   const s3ContentUrl = (rel) => `/__mosetta_s3__/content/${rel}`;
   const put = (rel, body) => wsend(contentUrl(rel), { method: 'PUT', body: JSON.stringify(body) });
-  const doc = (pattern) => ({ id: PROBE, reference: '_ns_renderfx_t_component_n_main_v_0_0_1', pattern, children: [] });
+  const doc = (pattern) => ({ id: PROBE, reference: '@fixture/renderapp@0.0.1/main/component', pattern, children: [] });
   async function command(action, input) {
     const response = await session.fetch('/__mosetta__/content/commands', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, input }) });
     const body = await response.json(); expect(response.status, `${action}: ${JSON.stringify(body)}`).toBe(200);
@@ -118,7 +118,8 @@ describe('dev single port', () => {
     session = await devEditorSession(dev);
     state = dev.builder.getState();
     entities = JSON.parse(state.fs.get('public/modules.json'));
-    jsId = entities.find((e) => state.fs.get(`public/modules/${e.id}/${e.id}.js`) !== undefined).id;
+    const jsEntry = entities.find((e) => state.fs.get(`public/${artifactKeyOf(e.id)}`) !== undefined);
+    jsRel = artifactKeyOf(jsEntry.id);
   }, COLD_BUILD_TIMEOUT);
 
   afterAll(async () => {
@@ -134,26 +135,26 @@ describe('dev single port', () => {
     const catalog = await get('/modules.json');
     expect(catalog.status, 'public zone is served from the root, like a CDN').toBe(200);
     expect(await catalog.text(), 'bytes are the same as built').toBe(state.fs.get('public/modules.json'));
-    const js = await get(`/modules/${jsId}/${jsId}.js`);
+    const js = await get(`/${jsRel}`);
     expect(js.status, 'module artifact is served').toBe(200);
-    expect(js.headers.get('sourcemap'), 'sourcemap pairing preserved: the map is in the private twin')
-      .toBe(`/private/modules/${jsId}/${jsId}.js.map`);
+    expect(decodeURIComponent(js.headers.get('sourcemap') ?? ''), 'sourcemap pairing preserved: the map is in the private twin')
+      .toBe(`/private/${jsRel}.map`);
     // the map WITHOUT a signature but with a loopback Host — the only exception of closed dev:
     // DevTools cannot sign; through a tunnel the Host is public and maps are closed
-    expect((await get(`/private/modules/${jsId}/${jsId}.js.map`)).status, 'private zone is on this port too').toBe(200);
-    expect((await get(`/private/modules/${jsId}/${jsId}.js`)).status,
+    expect((await get(`/private/${jsRel}.map`)).status, 'private zone is on this port too').toBe(200);
+    expect((await get(`/private/${jsRel}`)).status,
       'but a NON-map from the private zone without a signature is closed even from loopback').toBe(403);
     const etag = js.headers.get('etag');
     expect(etag, 'artifact carries an ETag').toBeTruthy();
-    expect((await get(`/modules/${jsId}/${jsId}.js`, { headers: { 'If-None-Match': etag } })).status,
+    expect((await get(`/${jsRel}`, { headers: { 'If-None-Match': etag } })).status,
       'conditional request → 304 (browser and runner caches work)').toBe(304);
   });
 
   it('S3 entry: private-code listing + read by key, code buckets read-only', async () => {
     // S3-like entry — bucket = store; private buckets require a signature
-    const listing = await (await rget('/__mosetta_s3__/private-code/?prefix=modules/')).json();
+    const listing = await (await rget('/__mosetta_s3__/private-code/?prefix=@fixture/')).json();
     assert.ok(Array.isArray(listing.Contents) && listing.Contents.length > 0, 'listing by prefix returns objects');
-    assert.ok(listing.Contents.every((o) => o.Key.startsWith('modules/') && typeof o.Size === 'number' && o.ETag),
+    assert.ok(listing.Contents.every((o) => o.Key.startsWith('@fixture/') && typeof o.Size === 'number' && o.ETag),
       'keys are bucket-relative, objects carry a size and an ETag');
     expect(await (await get('/__mosetta_s3__/public-code/modules.json')).text(), 'object read through the S3 entry')
       .toBe(state.fs.get('public/modules.json'));
@@ -242,7 +243,7 @@ describe('dev single port', () => {
       'status: build and types are clean').toEqual({ ok: true, build: null, typescript: null, runtime: null, stamp: '' });
     // the error overlay lives in the dev prolog (it ships with the LAST SUCCESSFUL build and thus
     // works when the build is broken); check that it is in the artifact and polls the status
-    const prolog = await (await get(`/modules/${entities.find((e) => e.reference?.type === 'script').id}/loader.js`)).text();
+    const prolog = await (await get(`/${entityDirOf(entities.find((e) => e.reference?.type === 'script').id)}/loader.js`)).text();
     // the status rides the reload STREAM — the browser spends no socket and no second of latency
     // on polling (the endpoint above stays for tools and for this very test)
     expect(/addEventListener\(['"]status['"]/.test(prolog), 'the dev prolog takes the status off the stream').toBe(true);

@@ -1,6 +1,6 @@
 // DOM hit-testing, layout measurement, and live tree merging for PreviewAgent.
 // Kept separate from PreviewAgent's transport and event-loop lifecycle.
-import { NODE_ID_ATTRIBUTE, previewSlots, SLOT_ATTRIBUTE, slotKey } from '@mosetta/react';
+import { NODE_ID_ATTRIBUTE, NODE_REF_ATTRIBUTE, previewSlots, SLOT_ATTRIBUTE, slotKey } from '@mosetta/react';
 import type { IBlueprint, IBlueprintNode } from '@mosetta/core';
 import { isOutletReference, UnitExpander, unitOwnerOf } from '@mosetta/content/units';
 import type { IBlueprintNodeDoc } from '@mosetta/content/units';
@@ -20,6 +20,7 @@ export interface IMeasuredGeometry {
 // A block of an expanded prefab carries `<prefabNode>/<inner>` as its id: to the editor it IS
 // the prefab node — hovering or picking the prefab's blocks addresses the prefab, never its insides.
 const ownerOf = (id: string): string => unitOwnerOf(id) ?? id;
+const referenceOf = (element: Element): string => element.getAttribute(NODE_REF_ATTRIBUTE) ?? element.className.trim();
 
 /** Measures rendered tile geometry and hit-tests DOM targets inside a preview realm. */
 export class PreviewDomInspector {
@@ -52,7 +53,7 @@ export class PreviewDomInspector {
     while (host) {
       const id = host.getAttribute(NODE_ID_ATTRIBUTE) ?? '';
       if (unitOwnerOf(id) === null) return null;
-      if (!isOutletReference(host.className)) return id;
+      if (!isOutletReference(referenceOf(host))) return id;
       host = host.parentElement?.closest(NODE_SELECTOR) ?? null;
     }
     return null;
@@ -94,7 +95,7 @@ export class PreviewDomInspector {
       acc.boxes.push(box);
       return;
     }
-    if (!isOutletReference(element.className)) acc.parts.push(box);
+    if (!isOutletReference(referenceOf(element))) acc.parts.push(box);
     acc.unions.set(owner, PreviewDomInspector.mergeUnion(acc.unions.get(owner), owner, box));
   }
 
@@ -128,7 +129,7 @@ export class PreviewDomInspector {
     if (!rect.width && !rect.height) return null;
     return {
       id,
-      reference: element.firstElementChild?.getAttribute(STAND_IN_ATTRIBUTE) ?? element.className.trim(),
+      reference: element.firstElementChild?.getAttribute(STAND_IN_ATTRIBUTE) ?? referenceOf(element),
       depth: this.depthOf(element),
       x: rect.x,
       y: rect.y,
@@ -170,7 +171,7 @@ export class PreviewDomInspector {
     const owner = unitOwnerOf(raw.ownerId);
     if (owner === null) return raw;
     const host = marker.closest(NODE_SELECTOR);
-    if (!host || !isOutletReference(host.className)) return null;
+    if (!host || !isOutletReference(referenceOf(host))) return null;
     return { ...raw, ownerId: owner };
   }
 

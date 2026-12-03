@@ -4,7 +4,11 @@
   "private": true,
   "description": "mosetta platform API: what a person does on the platform from a program — publishing code into the platform's code stores and into projects' tile palettes — as server actions of a tile palette the platform runs on its own Worker",
   "exports": {
-    ".": "./mosetta.json"
+    "./code": "./tiles/code/code.server.ts"
+  },
+  "mosetta": {
+    "title": "mosetta API",
+    "internal": true
   },
   "scripts": {
     "build": "node ../../packages/cli/bin/mosetta.mjs build --root .",

@@ -1,6 +1,7 @@
 // The page as a reader gets it: the files its HTML fetches, the modules they belong to,
 // what each module asked for against what the page loads, the sums and the page's rules.
 import { describe, expect, it } from 'vitest';
+import { depCdnPath } from '@mosetta/core/naming';
 import {
   BUILT_IN_RULES,
   ServedPageAnalyzer,
@@ -10,28 +11,35 @@ import {
 import type { ICatalogItem, IFileSize, IOrder } from '../../editor/tiles/pageModules/servedPage';
 import { DEFAULT_SHARED } from '../../server/src/versionAlignment';
 
-const CDN = 'https://cdn.example/platform/modules';
-const at = (id: string, file = `${id}.js`) => `${CDN}/${id}/${file}?v=abc`;
-const HEADING = '_ns_kit_t_component_n_heading_v_0_0_1';
-const REACT_1 = '_ns_package_t_package_n_a_mosetta_react_v_0_0_1';
-const REACT_2 = '_ns_package_t_package_n_a_mosetta_react_v_0_0_2';
-const UI = '_ns_package_t_package_n_a_mosetta_ui_v_0_0_1';
-const DI_3 = '_ns_package_t_package_n_a_mosetta_di_v_0_0_3';
-const DI_2 = '_ns_package_t_package_n_a_mosetta_di_v_0_0_2';
-const ROOT_SCRIPT = '_ns_tool_t_script_n_page_v_0_0_3';
+const CDN = 'https://cdn.example/platform';
+const at = (id: string, file?: string) => {
+  if (file) return `${CDN}/${file}?v=abc`;
+  if (id.startsWith('deps/')) return `${CDN}/${depCdnPath(id)}?v=abc`;
+  const parts = id.split('/');
+  const facet = parts.pop()!;
+  const tileBase = parts[parts.length - 1];
+  return `${CDN}/${parts.join('/')}/${tileBase}.${facet}.js?v=abc`;
+};
+const HEADING = 'kit@0.0.1/heading/component';
+const REACT_1 = 'deps/@mosetta/react@0.0.1';
+const REACT_2 = 'deps/@mosetta/react@0.0.2';
+const UI = 'deps/@mosetta/ui@0.0.1';
+const DI_3 = 'deps/@mosetta/di@0.0.3';
+const DI_2 = 'deps/@mosetta/di@0.0.2';
+const ROOT_SCRIPT = 'tool@0.0.3/page/component';
 
 const html = `<!doctype html><html><head>
 <link rel="preload" as="script" href="${at(HEADING)}" integrity="sha256-x" crossorigin="anonymous">
 <link rel="preload" as="script" href="${at(REACT_2)}">
 <link rel="preload" as="script" href="${at(UI)}">
 <link rel="preload" as="script" href="${at(DI_2)}">
-<link rel="stylesheet" href="${at(HEADING, `${HEADING}.css`)}">
+<link rel="stylesheet" href="${at(HEADING, 'kit@0.0.1/heading/heading.styles.css')}">
 <link rel="icon" href="/favicon.ico">
 </head><body>
 <img src="/media/cover.webp" loading="lazy" alt="">
 <img src="data:image/png;base64,AAAA" alt="">
 <script id="pageContent" type="application/json">{"id":"home","settings":{"versions":{"shared":{"react":{"singleton":true}}}}}</script>
-<script src="${CDN}/${ROOT_SCRIPT}/loader.js?v=1"></script>
+<script src="${CDN}/tool@0.0.3/page/loader.js?v=1"></script>
 <script type="mosetta-module" src="${at(HEADING)}"></script>
 </body></html>`;
 
@@ -58,6 +66,45 @@ describe('the served page', () => {
     ]);
     expect(files[6].url).toBe('https://site.example/media/cover.webp');
     expect(ServedPageRules.pageRulesOf(doc?.settings as Record<string, unknown>)).toEqual({ react: { singleton: true } });
+  });
+
+  it('preserves nested tile segments ending in a facet name for <tileBase>.styles.css and loader.js', () => {
+    expect(ServedPageParser.moduleIdOf(new URL('https://code.test/@acme/ui@1.0.0/card/styles/styles.styles.css')))
+      .toBe('@acme/ui@1.0.0/card/styles/component');
+    expect(ServedPageParser.moduleIdOf(new URL('https://code.test/@acme/ui@1.0.0/card/styles/loader.js')))
+      .toBe('@acme/ui@1.0.0/card/styles/component');
+    expect(ServedPageParser.moduleIdOf(new URL('https://code.test/@acme/ui@1.0.0/card/styles/styles.component.js')))
+      .toBe('@acme/ui@1.0.0/card/styles/component');
+    expect(ServedPageParser.moduleIdOf(new URL('https://code.test/@acme/ui@1.0.0/card/styles/styles.editor.css')))
+      .toBe('@acme/ui@1.0.0/card/styles/editor');
+    expect(ServedPageParser.moduleIdOf(new URL('https://code.test/@acme/ui@1.0.0/styles/styles.styles.css')))
+      .toBe('@acme/ui@1.0.0/styles/component');
+    expect(ServedPageParser.moduleIdOf(new URL('https://code.test/@acme/ui@1.0.0/card/styles/styles.css')))
+      .toBeNull();
+  });
+
+  it('preserves raw percent-encoded prefix roots, scans every /deps/ boundary, and rejects %2F/%5C smuggling', () => {
+    expect(ServedPageParser.moduleRootAndId(new URL('https://cdn.test/my%20site/@acme/kit@1.0.0/card/card.component.js')))
+      .toEqual({ root: 'https://cdn.test/my%20site/', moduleId: '@acme/kit@1.0.0/card/component' });
+    expect(ServedPageParser.moduleRootAndId(new URL('https://cdn.test/my%20site/%40acme/kit@1.0.0/card/loader.js')))
+      .toEqual({ root: 'https://cdn.test/my%20site/', moduleId: '@acme/kit@1.0.0/card/component' });
+    expect(ServedPageParser.moduleRootAndId(new URL('https://cdn.test/deps/mirror/deps/react@19.2.0/react@19.2.0.js')))
+      .toEqual({ root: 'https://cdn.test/deps/mirror/', moduleId: 'deps/react@19.2.0' });
+    expect(ServedPageParser.moduleRootAndId(new URL('https://cdn.test/deps/@mosetta/runtime@0.0.44/runtime@0.0.44.js')))
+      .toEqual({ root: 'https://cdn.test/', moduleId: 'deps/@mosetta/runtime@0.0.44' });
+    expect(ServedPageParser.moduleRootAndId(new URL('https://cdn.test/deps/react@19.2.0/index.js')))
+      .toEqual({ root: 'https://cdn.test/', moduleId: 'deps/react@19.2.0/index' });
+    expect(ServedPageParser.moduleRootAndId(new URL('https://cdn.test/deps/@mosetta/editor@0.1.2/embedded.css')))
+      .toEqual({ root: 'https://cdn.test/', moduleId: 'deps/@mosetta/editor@0.1.2/embedded.css' });
+    expect(ServedPageParser.moduleRootAndId(new URL('https://cdn.test/deps/@mosetta/ui@1.0.0/fonts/inter.woff2')))
+      .toBeNull();
+    expect(ServedPageParser.moduleRootAndId(new URL('https://cdn.test/deps/mirror/@acme/kit@1.0.0/card/card.component.js')))
+      .toEqual({ root: 'https://cdn.test/deps/mirror/', moduleId: '@acme/kit@1.0.0/card/component' });
+
+    expect(ServedPageParser.moduleRootAndId(new URL('https://cdn.test/tenant%2Fone/@acme/kit@1.0.0/card/card.component.js'))).toBeNull();
+    expect(ServedPageParser.moduleRootAndId(new URL('https://cdn.test/p/deps/foo@1.0.0/a%2Fb.js'))).toBeNull();
+    expect(ServedPageParser.moduleRootAndId(new URL('https://cdn.test/p/%40acme%2Fkit@1.0.0/card/card.component.js'))).toBeNull();
+    expect(ServedPageParser.moduleRootAndId(new URL('https://cdn.test/p/deps/foo@1.0.0/a%5Cb.js'))).toBeNull();
   });
 
   it('a stylesheet\'s fonts and images, each once, relative to the stylesheet', () => {
@@ -185,9 +232,9 @@ describe('the order and the bars', () => {
   });
 
   it('the tool\'s state in the address: the order and the open rows, read back as written', () => {
-    const state = ServedPageRules.writeToolState({ by: 'size', descending: true }, new Set(['packages', 'mosetta-ui@0.0.1/theme', 'mosetta-ui@0.0.1']));
-    expect(state).toBe('order:size-down,mosetta-ui@0.0.1,mosetta-ui@0.0.1/theme,packages');
-    expect(ServedPageRules.readToolState(state)).toEqual({ order: { by: 'size', descending: true }, opened: new Set(['packages', 'mosetta-ui@0.0.1', 'mosetta-ui@0.0.1/theme']) });
+    const state = ServedPageRules.writeToolState({ by: 'size', descending: true }, new Set(['packages', '@mosetta/ui-kit-react@0.0.1/theme', '@mosetta/ui-kit-react@0.0.1']));
+    expect(state).toBe('order:size-down,@mosetta/ui-kit-react@0.0.1,@mosetta/ui-kit-react@0.0.1/theme,packages');
+    expect(ServedPageRules.readToolState(state)).toEqual({ order: { by: 'size', descending: true }, opened: new Set(['packages', '@mosetta/ui-kit-react@0.0.1', '@mosetta/ui-kit-react@0.0.1/theme']) });
     expect(ServedPageRules.writeToolState(null, []), 'nothing to say').toBeNull();
     expect(ServedPageRules.readToolState(null)).toEqual({ order: null, opened: new Set() });
     expect(ServedPageRules.readToolState('order:weird-down,rules').order, 'an order it does not know is none').toBeNull();

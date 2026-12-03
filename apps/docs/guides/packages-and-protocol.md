@@ -2,67 +2,101 @@
 title: Packages, CLI & Protocol Reference
 shortTitle: Protocol & CLI Reference
 group: Reference
-description: Tile anatomy, mosetta.json manifest, variants & versioning, blueprint schema, all 18 CLI commands, glossary, and complete package catalog for the Mosetta open protocol.
+description: Tile anatomy, package.json palette manifests (exports & mosetta), .mosetta/publish.json, canonical IDs, variants & versioning, blueprint schema, all 19 CLI commands, glossary, and complete package catalog for the Mosetta open protocol.
 slug: packages-and-protocol
 order: 9
 ---
 
 # Packages, CLI & Protocol Reference
 
-Everything you need to navigate Mosetta's tile sides, `mosetta.json` manifest, versioning rules, blueprint format, command-line workflow, and open-source packages in one reference page.
+Everything you need to navigate Mosetta's tile facets, `package.json` palette manifest (`exports` and `mosetta`), `.mosetta/publish.json`, versioning rules, blueprint format, command-line workflow, and open-source packages in one reference page.
 
-## Tile sides
+## Tile facets
 
-A tile is a folder under `tiles/<name>/` whose files are its **sides** (`<name>.<side>.tsx`):
+A tile is declared in `package.json#exports` (by convention under `tiles/<name>/<name>.<facet>.tsx`, or at any custom path via `mosetta:*` export conditions or a `"./*"` wildcard):
 
-| Side | File | What it provides |
+| Facet | File | What it provides |
 |---|---|---|
 | `component` | `card.component.tsx` | What visitors see (browser + SSR) |
 | `settings` | `card.settings.ts` | Zod settings schema — read by the visual editor, showcase, and AI assistant |
 | `editor` | `card.editor.tsx` | Optional custom settings form, live `variants`, and settings `upgrade(settings, from)` |
 | `server` | `card.server.ts` | Optional server actions (`@DiServerAction`) and HTTP handlers (`@DiServerEndpoint`) executed in isolated action lines |
-| `styles` | `card.styles.css` | Scoped CSS split automatically per tile |
-| `icon` | `card.icon.svg` | Optional 24×24 SVG icon shown in the editor block picker |
-| `script` | `main.script.tsx` | Browser entry of a page's root tile |
+| `events` | `card.events.ts` | Optional typed telemetry event declarations |
+| `styles` | `card.styles.css` | Scoped CSS (`m-<slug>-<hash>`) split automatically per tile |
+| `icon` | `card.icon.svg` | Optional 24×24 SVG icon resolved beside the component file for the editor block picker |
+| `script` | `main.script.tsx` | Browser entry of a page's root tile (paired with `loader.js`) |
 | `ssr` | `main.ssr.tsx` | Root SSR renderer (auto-generated unless customized) |
 
-Every compiled tile artifact is addressed by a deterministic reference id:
+Every compiled tile artifact and npm dependency is addressed by a deterministic canonical reference id (`@mosetta/core/naming` / `@mosetta/runtime/naming`):
 
-```text
-_ns_<brand>_t_<side>_n_<name>_v_<version>
-```
+| Entity | Canonical ID | Artifact Path (`public/` or `private/`) |
+|---|---|---|
+| Client tile facet (`component`, `editor`, `script`) | `<pkg>@<ver>/<tile>/<facet>` (e.g. `@mosetta/blog-kit@0.0.6/card/component`) | `public/@mosetta/blog-kit@0.0.6/card/card.component.js`, `card.component.json` |
+| Tile styles | `<pkg>@<ver>/<tile>/styles` (or `<facet>`) | `public/@mosetta/blog-kit@0.0.6/card/card.styles.css` (or `card.editor.css`, `card.script.css`) |
+| Server / SSR facet | `<pkg>@<ver>/<tile>/server` or `ssr` | `private/@mosetta/blog-kit@0.0.6/card/card.server.mjs`, `card.ssr.mjs`, `.json`, `.map` |
+| Palette descriptor | `<pkg>@<ver>/__palette__/distribution` | `public/<pkg>@<ver>/distribution.json` |
+| NPM dependency | `deps/<spec>@<ver>` (e.g. `deps/@mosetta/runtime@0.0.44`, `deps/react@19.2.0`, `deps/react@19.2.0/jsx-runtime`) | Root: `public/deps/<pkg>@<ver>/<pkgName>@<ver>.js` + `<pkgName>@<ver>.json` (`private/.../<pkgName>@<ver>.js.map`), e.g. `runtime@0.0.44.js`, `react@19.2.0.js`; subpath: `<subpath>.js` (`.mjs`/`.css`, `pkg/index` → `index.js`) |
+| Blueprint tile ref | `<pkg>@<ver>/<tile>` (defaults to `component`, or full `<pkg>@<ver>/<tile>/<facet>`) | — |
+| Blueprint prefab | `<pkg>@live/<name>/prefab` | `public/prefabs/<pkg>/<name>.json` |
+| Draft override | `<pkg>:<draft>` or `<pkg>.<tile>:<draft>` | — |
+
+Built tile facet files use `<tileBase>.<facet>.<ext>`, where `<tileBase>` is the last `/`-segment of `<tile>` (for example, `hero` → `hero.component.js`, nested `forms/button` → `button.component.js` and `button.styles.css`, and `card/styles` → `styles.styles.css`), so browser DevTools and Network views always show the tile name alongside the facet even without sourcemaps. Component styles emit as `<tileBase>.styles.css`, while `editor` and `script` styles emit as `<tileBase>.editor.css` and `<tileBase>.script.css`. Private outputs emit `<tileBase>.server.mjs`, `<tileBase>.ssr.mjs`, `<tileBase>.<facet>.json`, and sourcemaps (`<tileBase>.<facet>.(js|mjs).map`) under `private/`. Canonical logical module IDs (`<pkg>@<ver>/<tile>/<facet>`), blueprint refs (`<pkg>@<ver>/<tile>`), dependencies (`deps/<spec>@<ver>`), prefabs (`<pkg>@live/<name>/prefab`), drafts (`<pkg>:<draft>`), and auxiliary files (`distribution.json`, `loader.js`, `doc.md`, icons/assets, `modules.json`) remain unchanged.
+
+Root npm dependency artifacts follow the same readability convention: logical dependency IDs remain `deps/<pkg>@<ver>` (root) and `deps/<pkg>@<ver>/<subpath>` (subpath), while root dependency files emit at `deps/<pkg>@<ver>/<pkgName>@<ver>.js` (`<pkgName>@<ver>.json` and `private/deps/<pkg>@<ver>/<pkgName>@<ver>.js.map`), where `<pkgName>` is the unscoped package name without `@scope/` (for example, `deps/react@19.2.0/react@19.2.0.js` and `deps/@mosetta/runtime@0.0.44/runtime@0.0.44.js`). Subpath dependencies keep `deps/<pkg>@<ver>/<subpath>.js` (or `.mjs`/`.css`), so an explicit `import 'pkg/index'` or `import 'pkg/index.js'` maps cleanly to `deps/<pkg>@<ver>/index.js` (`index.json`, `private/deps/<pkg>@<ver>/index.js.map`) without colliding with the root artifact. The unified helpers in `@mosetta/core/naming` (re-exported via `@mosetta/runtime/naming`) — `depCdnPath`, `parseDepArtifactPath`, `canonicalDepSpecifier`, and `depAliasesOf` — share this rule across build, runtime, server, editor, and host adapters (root `deps/<pkg>@<ver>` aliases only `[id]` without `/index`, while subpath `deps/<pkg>@<ver>/<subpath>` aliases `<subpath>` ↔ `<subpath>.js`).
 
 Artifacts are compiled by `esbuild` as passive CJS factories (`globalThis.__mosetta__[id] = [factory, deps]`) alongside a `modules.json` descriptor with SHA-384 integrity hashes, so tiles from independent tile hosts resolve side by side without regenerating import maps.
 
-## Tile Palette Manifest (`mosetta.json`)
+## Tile Palette Manifest (`package.json`)
 
-Every tile palette or site project carries a `mosetta.json` at its root:
+Every tile palette or site project is a standard npm package declaring its tiles in `package.json#exports` and optional palette metadata in `package.json#mosetta` (no separate palette manifest file, no legacy host bindings or host URLs inside `package.json`):
 
-```json title="mosetta.json"
+```json title="package.json"
 {
-  "type": "library",
-  "brand": "acme-ui",
-  "title": "Acme UI",
-  "description": "Buttons, cards, and forms in Acme's design system.",
-  "icon": "./assets/icon.svg",
-  "cover": "./assets/cover.svg",
-  "libraries": ["@mosetta/ui-kit-react"],
-  "devLibraries": ["@mosetta/editor"]
+  "name": "@acme/ui",
+  "version": "0.1.0",
+  "exports": {
+    ".": "./src/index.ts",
+    "./card": "./tiles/card/card.component.tsx",
+    "./post-list": {
+      "mosetta:component": "./src/postList/view.tsx",
+      "mosetta:editor": "./src/postList/inspector.tsx",
+      "mosetta:server": "./src/postList/actions.ts",
+      "mosetta:styles": "./src/postList/styles.css",
+      "default": "./src/postList/view.tsx"
+    },
+    "./*": "./tiles/*/index.component.tsx"
+  },
+  "dependencies": {
+    "@mosetta/react": "^0.0.44",
+    "@mosetta/ui-kit-react": "^0.0.9"
+  },
+  "mosetta": {
+    "title": "Acme UI",
+    "description": "Buttons, cards, and forms in Acme's design system.",
+    "icon": "./assets/icon.svg",
+    "cover": "./assets/cover.svg",
+    "excludeLibraries": []
+  }
 }
 ```
 
-| Field | Purpose |
-|---|---|
-| `type` | `"library"` for a reusable tile palette, or omitted for a site project |
-| `brand` | Immutable namespace owning this palette (`_ns_<brand>_t_...`) |
-| `libraries` / `devLibraries` | Tile palettes bundled with the site (or dev-only palettes) |
-| `title`, `description`, `icon`, `cover`, `source` | Metadata shown in the editor block picker and Tile Palettes tab |
-| `assetExtensions` | Extra static asset extensions tiles may import |
-| `internal` / `base` | `internal: true` hides tool palettes from picker; `base: true` prevents disconnecting a foundational palette |
+### `exports` discovery rules
+- **Form 1 — Explicit entry (`"./card": "./tiles/card/card.component.tsx"` or `{ "default": "..." }`):** Resolves the primary facet from the filename suffix and auto-discovers adjacent facets in the same folder matching `<stem>.<facet>.(ts|tsx|mts|cts|js|mjs|jsx)` and `<stem>.styles.css`.
+- **Form 2 — Conditional `mosetta:*` exports:** `{ "mosetta:component": "...", "mosetta:editor": "...", "mosetta:server": "...", "mosetta:script": "...", "mosetta:styles": "...", "mosetta:settings": "...", "mosetta:events": "...", "mosetta:ssr": "..." }` maps arbitrary file layouts explicitly without adjacent scanning.
+- **Form 3 — Wildcard (`"./*"`):** Supports both string/`default` templates and conditional `mosetta:*` objects; explicit entries always take precedence.
+- **Non-tile exports:** Entries such as `"."`, `"./types"`, or `"./utils"` are ignored as tiles unless they carry `mosetta:*` conditions or point to a primary facet filename. When `"."` is present, its value must remain a string.
+
+### `package.json#mosetta` fields & library auto-discovery
+- **Library auto-discovery:** The builder inspects `dependencies` (and root `devDependencies` during `mosetta dev`). Any dependency whose `package.json` contains a `"mosetta"` object is automatically included unless excluded via `mosetta.excludeLibraries`.
+- **Supported `package.json#mosetta` fields:** `title`, `description`, `icon`, `cover`, `base`, `internal`, `permissions` (`<pkg>.<op>`), `service` (`{ grant }`), `workbench` (`assistant`, `transcribe`, `translate`, `tools`, `icon`), `telemetryEvents`, `excludeLibraries`, `assetExtensions`, `buildConfigWasm`, and `source`. Host URLs (`mosetta.org`, `mosetta.dev`, `mosetta.link`) and legacy fields (`brand`, `namespace`, `type`, `libraries`, `devLibraries`, `publish`, `id`, `tileHosts`, `devPages`) are forbidden in `package.json`.
+
+### External publish configuration (`.mosetta/publish.json`, env & CLI flags)
+- **Local config:** `mosetta login` and `mosetta link` store host targets in `.mosetta/publish.json` (git-ignored): `{ "targets": { "<name>": { "cabinet", "api", "authOrigins", "target", "project", "paletteId" } } }`.
+- **File-free CI & precedence:** Platform publish commands (`mosetta push`, `mosetta push --draft`, `mosetta login`, `mosetta link`, and `mosetta build`'s auto-released lookup) work with zero `.mosetta/publish.json` on disk via `MOSETTA_*` environment variables (`MOSETTA_CABINET`, `MOSETTA_API`, `MOSETTA_TARGET`, `MOSETTA_PROJECT`, `MOSETTA_PALETTE_ID`, `MOSETTA_AUTH_ORIGINS`, `MOSETTA_TOKEN`) and CLI flags (`--cabinet`, `--api`, `--target-path`, `--project`, `--palette-id`, `--auth-origin`), following the precedence **CLI flags > `MOSETTA_*` env > `.mosetta/publish.json`**. (Direct S3 deployment via `mosetta deploy` does not use `.mosetta/publish.json` or `MOSETTA_*`; it reads store credentials from `--registry <file>` or `.mosetta/providers[.<target>].json`.)
 
 ## Versions, Variants & Upgrades
 
-- **Immutable versions:** A palette's version comes from `package.json` (`X.Y.Z`). Released bytes at a version never change—`mosetta push` / `mosetta deploy` refuses modified bytes under an already-released version. Bump with `mosetta version patch|minor|major --package <brand>`.
+- **Immutable versions:** A palette's version comes from `package.json` (`X.Y.Z`). Released bytes at a version never change—`mosetta push` / `mosetta deploy` refuses modified bytes under an already-released version. Bump with `mosetta version patch|minor|major [--package <name>]` (accepts `@scope/pkg` or `pkg`; omit `--package` for the root package).
 - **Live variants & `upgrade()`:** Declare live visual states in `<name>.editor.tsx` (`variants: [{ name, description?, settings, children? }]`) for Storybook-style preview inside the workbench, and provide `upgrade(settings, from)` when a new tile version reshapes its settings.
 - **Framework deduplication:** A page runs **one copy** of each `@mosetta/*` framework package (by default the highest version requested by any tile on the page), overridable via `settings.versions.shared` on the page root.
 
@@ -75,11 +109,11 @@ A page is a versioned JSON tree of tile references stored via an atomic `manifes
   "id": "home",
   "pattern": "/",
   "ssr": true,
-  "reference": "_ns_shop_t_component_n_main_v_0_0_1",
+  "reference": "@acme/shop@0.0.1/main",
   "children": [
     {
       "id": "node-1",
-      "reference": "_ns_shop_t_component_n_greeting_v_0_0_1",
+      "reference": "@acme/shop@0.0.1/greeting",
       "settings": { "text": "Hello Mosaic" },
       "children": []
     }
@@ -87,32 +121,33 @@ A page is a versioned JSON tree of tile references stored via an atomic `manifes
 }
 ```
 
-## CLI commands (18 commands)
+## CLI commands (19 commands)
 
 ```bash
 # Project creation & local development
-mosetta init    [dir] [--template starter|blank|blog] [--brand <name>] [--ci] [--yes]
-mosetta add     <palette>
+mosetta init    [dir] [--template starter|blank|blog] [--ci github|gitlab|none] [--yes]
+mosetta add     tile <name> [--server] [--no-settings] [--no-ui] [--no-styles]
 mosetta dev     [--root <dir>] [--port <n>] [--open] [--write] [--no-typecheck]
-mosetta doctor  [--root <dir>]
+mosetta doctor  [--root <dir>] [--target <name>] [--offline] [--json]
 
 # Build, version & release
-mosetta build   [--root <dir>] [--out <dir>] [--spa] [--standalone] [--tile-host <brand=url>] [--version <v>] [--no-showcase]
-mosetta version <patch|minor|major> [--package <brand>]
-mosetta push    [--root <dir>] [--target <name>] [--draft] [--check] [--dry-run] [--no-build] [--json]
-mosetta deploy  [--root <dir>] [--dry-run]
+mosetta build   [--root <dir>] [--out <dir>] [--no-typecheck] [--version <X.Y.Z> | --next-version] [--target <name>] [--released <url|file> | --standalone] [--tile-host <[key=]url>] [--spa] [--no-showcase]
+mosetta version <patch|minor|major> [--package <name>]
+mosetta push    [--target <name>] [--cabinet <origin>] [--api <origin>] [--target-path <path>] [--project <name>] [--palette-id <id>] [--auth-origin <origin>] [--no-build] [--check] [--dry-run] [--json] [--draft [--channel <slug>] [--source <kind>] [--title <text>] [--url <https>] [--note <words>]]
+mosetta deploy  [--registry <file> | --target <name>] [--content|--force-content|--content-only] [--dry-run]
 
 # Authentication, sites, secrets, portability & AI
-mosetta login   [--cabinet <url>]
-mosetta logout
-mosetta site    <list|create|domains|...>
-mosetta secret  <put|list|remove> <NAME> [--site <site>] [--tile <name>] [--scope <path>] [--setting]
-mosetta content <pull|push|...>
-mosetta export  <site> [--out <file.tar.gz>]
-mosetta import  <file.tar.gz> --site <site> [--target <name>]
-mosetta mcp     [--site <site>]
-mosetta ci      <init|...>
-mosetta eject   [--out <dir>]
+mosetta login   [--cabinet <origin>] [--api <origin>] [--target <name>] [--project <name>] [--target-path <path>] [--palette-id <id>] [--auth-origin <origin>] [--no-link] [--no-browser]
+mosetta link    [--target <name>] [--cabinet <origin>] [--api <origin>] [--project <name>] [--target-path <path>] [--palette-id <id>] [--auth-origin <origin>]
+mosetta logout  [--cabinet <origin> | --target <name>]
+mosetta site    <create <name>|list> [--cabinet <origin>] [--target <name>] [--no-link]
+mosetta secret  <put|list|remove> [NAME] [--local] [--site <name>] [--tile <name> | --scope <path>] [--setting]
+mosetta content <push|pull> [--site <name>] [--target <name>] [--publish] [--overwrite] [--dry-run]
+mosetta export  <site> [--out <file.tar.gz>] [--cabinet <url>] [--target <name>] [--root <dir>]
+mosetta import  <file.tar.gz> --site <site> [--cabinet <url>] [--target <name>] [--root <dir>]
+mosetta mcp     [--cabinet <origin> | --target <name>] [--api <origin>]
+mosetta ci      init <github|gitlab> [--branch <name>] [--pm pnpm|npm] [--overwrite]
+mosetta eject   workbench [--overwrite]
 ```
 
 - `mosetta build` emits `dist/public/` (browser passive factories, `modules.json`, per-tile CSS, auto-generated `index.html` tile showcase) and `dist/private/` (server actions and SSR renderers).
@@ -123,9 +158,9 @@ mosetta eject   [--out <dir>]
 
 | Word | Meaning |
 |---|---|
-| **tile** | A versioned unit of UI + settings + optional server code addressed by a full reference id |
-| **tile brand** | Namespace owning a palette (`mosetta-ui`, `shop`, `docs`) |
-| **tile palette** | A released set of tiles under one brand (`mosetta.json` + `modules.json`) |
+| **tile** | A versioned unit of UI + settings + optional server code addressed by `<pkg>@<ver>/<tile>/<facet>` |
+| **package / palette name** | Standard npm `package.json#name` owning a palette (e.g. `@mosetta/ui-kit-react`, `@acme/shop`, `@mosetta/docs`) |
+| **tile palette** | A released set of tiles from one npm package (`package.json#exports` + `package.json#mosetta` + `modules.json`) |
 | **tile host** | Any static server or bucket hosting a palette's `dist/public/` artifacts |
 | **blueprint** | A page stored as a revisioned JSON tree of tile nodes (`draft → published → archived`) |
 | **factory** | The portable isolate runtime (Node.js dev, Deno Edge Runtime on VPS, or managed edge) combining blueprints and tiles into SSR HTML, previews, and actions |
@@ -143,7 +178,7 @@ mosetta eject   [--out <dir>]
 | `@mosetta/react` | React binding: side definers, hooks, `<BlueprintNodeRenderer>`, `<MosaicProvider>` |
 | `@mosetta/settings` | Zod settings schema helpers, bindable fields, schema checker without Zod |
 | `@mosetta/build` | Portable `esbuild` build core (Node, CI, browser forge) + generative `@doc` scanner |
-| `@mosetta/cli` | CLI (18 commands: `init`, `dev`, `build`, `push`, `export`, `import`, `secret`, `site`, `mcp`, …) |
+| `@mosetta/cli` | CLI (19 commands: `init`, `dev`, `build`, `push`, `login`, `link`, `export`, `import`, `secret`, `site`, `mcp`, …) |
 | `@mosetta/server` | Portable factory core: `FactoryGate`, site lines, SSR renderer, revision-keyed caching |
 | `@mosetta/router` | Route matching and line wiring glue |
 | `@mosetta/server-action` | Typed `ServerActionToken`, `authorize()`, `DATABASE_TOKEN`, `SECRETS_TOKEN`, streaming, `/mcp` bridge |

@@ -3,6 +3,7 @@
 // and the API's routes — read, write over the snapshot read, release through the build container
 // and the same push `mosetta push` makes.
 import { describe, expect, it } from 'vitest';
+import { discoverTilesIn } from '../../build/src/discovery.mjs';
 import { filesOf, readHead, readSnapshot, sourcePathIssue, writeSnapshot } from '../../host-platform/src/palettes';
 import type { ISourceStore } from '../../host-platform/src/palettes';
 import { frameworkVersionsOf, nextVersion, paletteTemplate, pushBodyOf, versionOf, withVersion } from '../../host-platform/src/palettes';
@@ -34,7 +35,7 @@ function memoryStore(): ISourceStore & { objects: Map<string, { body: Uint8Array
   };
 }
 
-const TEMPLATE = { 'package.json': '{"name":"acme","version":"0.0.1"}\n', 'mosetta.json': '{"brand":"acme","type":"library"}\n' };
+const TEMPLATE = { 'package.json': '{"name":"acme","version":"0.0.1"}\n', 'tsconfig.json': '{"compilerOptions":{"strict":true}}\n' };
 const CARD = 'export default \'card\';\n';
 
 describe('palette sources: snapshots', () => {
@@ -45,11 +46,11 @@ describe('palette sources: snapshots', () => {
     if (!first.ok) throw new Error(first.message);
     expect(first.snapshot).toMatchObject({ n: 1, base: null, by: 'test:a', at: '2026-10-22T10:00:00.000Z' });
     expect(await filesOf(store, first.snapshot)).toEqual({ ...TEMPLATE, 'tiles/card/card.component.tsx': CARD });
-    const second = await writeSnapshot(store, { base: 1, write: { 'tiles/card/card.component.tsx': 'export default \'card 2\';\n' }, remove: ['mosetta.json'], by: 'test:b' });
+    const second = await writeSnapshot(store, { base: 1, write: { 'tiles/card/card.component.tsx': 'export default \'card 2\';\n' }, remove: ['tsconfig.json'], by: 'test:b' });
     if (!second.ok) throw new Error(second.message);
     expect(second.snapshot).toMatchObject({ n: 2, base: 1 });
     expect(Object.keys(second.snapshot.files)).toEqual(['package.json', 'tiles/card/card.component.tsx']);
-    expect((await readSnapshot(store, 1))?.files['mosetta.json'], 'the first is kept as it was').toBe(first.snapshot.files['mosetta.json']);
+    expect((await readSnapshot(store, 1))?.files['tsconfig.json'], 'the first is kept as it was').toBe(first.snapshot.files['tsconfig.json']);
     expect((await readHead(store))?.snapshot.n).toBe(2);
     expect([...store.objects.keys()].filter((k) => k.startsWith('sources/blobs/')), 'four files: the template\'s two, the card twice').toHaveLength(4);
   });
@@ -80,25 +81,63 @@ describe('palette sources: snapshots', () => {
 
 describe('palette release: the pieces', () => {
   const ids = [
-    '_ns_package_t_package_n_a_mosetta_react_v_0_0_8',
-    '_ns_package_t_package_n_a_mosetta_react_v_0_0_9',
-    '_ns_package_t_package_n_react_v_19_2_0',
-    '_ns_mosetta-ui_t_distribution_n_mosetta-ui_v_0_0_4',
-    '_ns_acme_t_distribution_n_acme_v_0_0_2',
-    '_ns_acme_t_distribution_n_acme_v_0_0_10',
+    'deps/@mosetta/react@0.0.8',
+    'deps/@mosetta/react@0.0.9',
+    'deps/react@19.2.0',
+    '@mosetta/ui-kit-react@0.0.4/__palette__/distribution',
+    'acme@0.0.2/__palette__/distribution',
+    'acme@0.0.10/__palette__/distribution',
   ];
 
   it('a new palette starts on the platform\'s newest framework, UI kit and React', () => {
     const versions = frameworkVersionsOf(ids)!;
     expect(versions).toEqual({ framework: '0.0.9', react: '19.2.0', uiKit: '0.0.4' });
     const files = paletteTemplate('acme', versions);
-    const pkg = JSON.parse(files['package.json']) as { name: string; dependencies: Record<string, string>; devDependencies: Record<string, string> };
+    const pkg = JSON.parse(files['package.json']) as {
+      name: string;
+      exports: Record<string, string>;
+      dependencies: Record<string, string>;
+      devDependencies: Record<string, string>;
+      mosetta: Record<string, unknown>;
+    };
     expect(pkg.name).toBe('acme');
+    expect(pkg.exports).toEqual({ './*': './tiles/*/*.component.tsx' });
     expect(pkg.dependencies).toMatchObject({ '@mosetta/react': '0.0.9', '@mosetta/ui-kit-react': '0.0.4', react: '19.2.0', 'react-dom': '19.2.0' });
     expect(pkg.devDependencies['@types/react-dom'], 'a portal type-checks').toBe('^19');
     expect(pkg.devDependencies['@mosetta/build'], 'built by the build of its framework').toBe('0.0.9');
-    expect(JSON.parse(files['mosetta.json'])).toEqual({ brand: 'acme', type: 'library', libraries: ['@mosetta/ui-kit-react'] });
-    expect(frameworkVersionsOf(['_ns_mosetta-ui_t_component_n_text_v_0_0_4']), 'no framework — no template').toBeNull();
+    expect(pkg.mosetta).toEqual({ title: 'acme' });
+    expect(files['mosetta.json']).toBeUndefined();
+    expect(frameworkVersionsOf(['@mosetta/ui-kit-react@0.0.4/text']), 'no framework — no template').toBeNull();
+
+    // Confirm @mosetta/build discoverTilesIn discovers tiles/<name>/<name>.component.tsx from paletteTemplate
+    const vfsFiles: Record<string, string> = {
+      '/pal/package.json': files['package.json'],
+      '/pal/tiles/card/card.component.tsx': 'export default function Card() { return null; }\n',
+    };
+    const vfs = {
+      exists: (p: string) => Object.keys(vfsFiles).some((f) => f === p || f.startsWith(`${p}/`)),
+      isDirectory: (p: string) => Object.keys(vfsFiles).some((f) => f.startsWith(`${p}/`)),
+      readFile: (p: string) => vfsFiles[p],
+      readJson: (p: string) => JSON.parse(vfsFiles[p]),
+      readDir: (dir: string) => {
+        const entries = new Map<string, boolean>();
+        const prefix = dir.endsWith('/') ? dir : `${dir}/`;
+        for (const f of Object.keys(vfsFiles)) {
+          if (!f.startsWith(prefix)) continue;
+          const rest = f.slice(prefix.length);
+          const head = rest.split('/')[0];
+          entries.set(head, rest.includes('/'));
+        }
+        return [...entries].map(([name, isDirectory]) => ({ name, isDirectory }));
+      },
+      realPath: (p: string) => p,
+    };
+    const discovered = discoverTilesIn(vfs, { dir: '/pal', namespace: 'acme', version: '0.0.1' });
+    expect(discovered).toHaveLength(1);
+    expect(discovered[0]).toMatchObject({
+      name: 'card',
+      facets: { component: '/pal/tiles/card/card.component.tsx' },
+    });
   });
 
   it('a release is the patch after the newest released, or package.json\'s when that is newer', () => {
@@ -110,19 +149,35 @@ describe('palette release: the pieces', () => {
     expect(versionOf('not json')).toBeNull();
   });
 
+  it('orders and parses SemVer 2.0.0 prerelease and build metadata versions accurately', () => {
+    const versions = frameworkVersionsOf([
+      'deps/@mosetta/react@0.1.0-rc.1',
+      'deps/@mosetta/react@0.1.0',
+      'deps/react@19.2.0',
+      '@mosetta/ui-kit-react@0.2.0-rc.1/__palette__/distribution',
+      '@mosetta/ui-kit-react@0.2.0/__palette__/distribution',
+    ]);
+    expect(versions).toEqual({ framework: '0.1.0', react: '19.2.0', uiKit: '0.2.0' });
+    expect(nextVersion('@acme/shop', ['@acme/shop@1.0.0-rc.1/__palette__/distribution'], '1.0.0')).toBe('1.0.0');
+    expect(nextVersion('@acme/shop', ['@acme/shop@1.0.0/__palette__/distribution'], '1.0.0-rc.1')).toBe('1.0.1');
+    expect(versionOf('{"version":"1.0.0-rc.1"}')).toBe('1.0.0-rc.1');
+    expect(versionOf('{"version":"1.0.0-alpha.1+build.9"}')).toBe('1.0.0-alpha.1+build.9');
+    expect(versionOf('{"version":"1.0.0-01"}')).toBeNull();
+  });
+
   it('a build\'s files become the push `mosetta push` makes: both descriptors, every file with its hash', async () => {
     const files = new Map([
       ['public/modules.json', encoder.encode('[{"id":"x"}]')],
-      ['public/modules/x/x.js', encoder.encode('x')],
+      ['public/acme@0.0.1/x/x.component.js', encoder.encode('x')],
       ['private/modules.json', encoder.encode('[]')],
     ]);
     const entries = parseTar(await pushBodyOf(files, { snapshot: 3 })) as { name: string; data: Uint8Array }[];
     const manifest = JSON.parse(decoder.decode(entries.find((e) => e.name === 'release.json')!.data)) as { catalogs: unknown; files: { public: { key: string; size: number; sha256: string }[] }; provenance: unknown };
     expect(manifest.catalogs).toEqual({ public: [{ id: 'x' }], private: [] });
-    expect(manifest.files.public.map((f) => f.key)).toEqual(['modules.json', 'modules/x/x.js']);
-    expect(manifest.files.public[1]).toEqual({ key: 'modules/x/x.js', size: 1, sha256: '2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881' });
+    expect(manifest.files.public.map((f) => f.key)).toEqual(['acme@0.0.1/x/x.component.js', 'modules.json']);
+    expect(manifest.files.public[0]).toEqual({ key: 'acme@0.0.1/x/x.component.js', size: 1, sha256: '2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881' });
     expect(manifest.provenance).toEqual({ snapshot: 3 });
-    expect(entries.map((e) => e.name).sort()).toEqual(['private/modules.json', 'public/modules.json', 'public/modules/x/x.js', 'release.json']);
+    expect(entries.map((e) => e.name).sort()).toEqual(['private/modules.json', 'public/acme@0.0.1/x/x.component.js', 'public/modules.json', 'release.json']);
   });
 });
 
@@ -145,7 +200,7 @@ describe('the API: a palette\'s sources and its release from them', () => {
       cabinetProjectId: authority.cabinet.id,
       targets: new Map(),
       captureTarget: () => Promise.resolve(),
-      fullIdOf: (module) => Promise.resolve(module === 'code' ? '_ns_mosetta-api_t_server_n_code_v_0_0_7' : null),
+      fullIdOf: (module) => Promise.resolve(module === 'code' ? '@mosetta/api@0.0.7/code/server' : null),
       run: (request, grants) => {
         pushed.push({ request, grants: grants?.target.providers.map((g) => g.name) });
         return Promise.resolve(new Response(JSON.stringify({ ok: true, release: { id: 'r1' } })));
@@ -159,7 +214,7 @@ describe('the API: a palette\'s sources and its release from them', () => {
         built.push(body);
         return new Response(forge(body));
       },
-      releasedOf: () => Promise.resolve(['_ns_acme_t_distribution_n_acme_v_0_0_3']),
+      releasedOf: () => Promise.resolve(['acme@0.0.3/__palette__/distribution']),
     };
     const call = (path: string, init: RequestInit = {}, who = token) => {
       const request = new Request(`https://api.mosetta.org${path}`, { ...init, headers: { authorization: `Bearer ${who}`, 'content-type': 'application/json', ...(init.headers ?? {}) } });
@@ -181,7 +236,7 @@ describe('the API: a palette\'s sources and its release from them', () => {
     expect((await call('/v1/palettes/acme/sources', { method: 'GET' }, eves)).status, 'not a member').toBe(403);
     expect((await call('/v1/palettes/nobody/sources', { method: 'GET' })).status).toBe(404);
     const written = await call('/v1/palettes/acme/sources', { method: 'POST', body: JSON.stringify({ base: null, write: { 'tiles/card/card.component.tsx': CARD } }) });
-    expect(await written.json()).toMatchObject({ snapshot: 1, base: null, files: ['mosetta.json', 'package.json', 'tiles/card/card.component.tsx'] });
+    expect(await written.json()).toMatchObject({ snapshot: 1, base: null, files: ['package.json', 'tiles/card/card.component.tsx', 'tsconfig.json'] });
     expect((await call('/v1/palettes/acme/sources', { method: 'POST', body: JSON.stringify({ base: null, write: {} }) })).status, 'base moved').toBe(409);
     const read = await (await call('/v1/palettes/acme/sources', { method: 'GET' })).json() as { snapshot: number; files: Record<string, string> };
     expect(read.snapshot).toBe(1);
@@ -198,7 +253,7 @@ describe('the API: a palette\'s sources and its release from them', () => {
     const asked = new Map((parseTar(built[0]) as { name: string; data: Uint8Array }[]).map((e) => [e.name, decoder.decode(e.data)]));
     expect(versionOf(asked.get('sources/package.json'))).toBe('0.0.4');
     expect(asked.get('sources/tiles/card/card.component.tsx')).toBe(CARD);
-    expect(JSON.parse(asked.get('released.json')!)).toEqual(['_ns_acme_t_distribution_n_acme_v_0_0_3']);
+    expect(JSON.parse(asked.get('released.json')!)).toEqual(['acme@0.0.3/__palette__/distribution']);
     // the version and the lock are a snapshot of their own
     const head = (await readHead(store))!.snapshot;
     expect(head).toMatchObject({ n: 2, base: 1, note: 'release 0.0.4' });
@@ -206,7 +261,7 @@ describe('the API: a palette\'s sources and its release from them', () => {
     // pushed as `mosetta push` pushes, the palette's target bound to that request alone
     expect(pushed).toHaveLength(1);
     expect(pushed[0].grants).toEqual(['palettes/acme:public-code', 'palettes/acme:private-code']);
-    expect(new URL(pushed[0].request.url).pathname).toBe('/api/server-action/_ns_mosetta-api_t_server_n_code_v_0_0_7/push');
+    expect(new URL(pushed[0].request.url).pathname).toBe('/api/server-action/@mosetta/api@0.0.7/code/server/push');
     expect(JSON.parse(pushed[0].request.headers.get('x-mosetta-publish-target')!)).toMatchObject({ name: 'palettes/acme', palette: 'acme' });
     const manifest = JSON.parse(decoder.decode((parseTar(new Uint8Array(await pushed[0].request.arrayBuffer())) as { name: string; data: Uint8Array }[]).find((e) => e.name === 'release.json')!.data)) as { provenance: unknown };
     expect(manifest.provenance).toEqual({ snapshot: 2, built: 'platform', dirty: false });

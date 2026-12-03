@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { spawn } from 'node:child_process';
+import { isValidPackageName, parsePackageName } from '@mosetta/runtime/naming';
 import { credentialPath, forgetCredential, readCredential, withCredentialLock, writeCredential } from './oauthCredentials.mjs';
 import { currentToken, deviceLogin, discover, originOf } from './oauthClient.mjs';
 import { answersOf } from './mcp.mjs';
@@ -22,6 +23,10 @@ const KNOWN_CABINET_APIS = {
   'https://platform.mosetta.org': 'https://api.mosetta.org',
   'https://platform.mosetta.dev': 'https://api.mosetta.dev',
 };
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
 
 function knownApiForCabinet(cabinet) {
   try {
@@ -57,7 +62,7 @@ export async function discoverSiblingApi(cabinet, expectedIssuer, fetchImpl = fe
     });
     if (res.status !== 200) return null;
     const value = await res.json();
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    if (!isPlainObject(value)) return null;
     if (value.resource !== `${candidate}/mcp`) return null;
     if (!Array.isArray(value.authorization_servers) || value.authorization_servers.length !== 1) return null;
     if (originOf(value.authorization_servers[0]) !== expectedOrigin) return null;
@@ -72,36 +77,173 @@ export function pinnedSiblingApi(cabinet, destinations) {
   return candidate && Array.isArray(destinations) && destinations.includes(candidate) ? candidate : null;
 }
 
-export function brandTargetMismatch(manifest, publishEntry) {
-  const palette = /^palettes\/([a-z0-9][a-z0-9-]*)$/.exec(publishEntry?.target ?? '')?.[1] ?? null;
-  const brand = typeof manifest?.brand === 'string' && manifest.brand ? manifest.brand : null;
-  return palette && brand && brand !== palette ? { brand, palette } : null;
+export function publishConfigPath(root) {
+  return path.join(root, '.mosetta', 'publish.json');
 }
 
-export function brandMismatchWarning(mismatch) {
-  return `Warning: mosetta.json "brand" ("${mismatch.brand}") does not match linked site palette "palettes/${mismatch.palette}". Update "brand" in mosetta.json (and page tile references) to "${mismatch.palette}", or create a site named "${mismatch.brand}", before running mosetta push.`;
+export function hasPublishConfigFile(root) {
+  return fs.existsSync(publishConfigPath(root));
 }
 
-export function publishTargetOf(root, name = 'default', { cabinet, defaultToCloud = false } = {}) {
-  let entry = null;
+export function readPublishConfig(root) {
+  const file = publishConfigPath(root);
+  let raw;
   try {
-    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'mosetta.json'), 'utf8'));
-    entry = manifest?.publish?.[name] ?? null;
-  } catch { /* no manifest — the flags must say it */ }
-  const chosen = { ...(entry ?? {}), ...(cabinet ? { cabinet } : {}) };
+    raw = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err && typeof err === 'object' && err.code === 'ENOENT') {
+      return { exists: false, config: { targets: {} } };
+    }
+    throw new Error(`publish: failed to read ${file} (${err instanceof Error ? err.message : String(err)})`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`publish: ${file} is malformed JSON (${err instanceof Error ? err.message : String(err)})`);
+  }
+  if (!isPlainObject(parsed)) {
+    throw new Error(`publish: ${file} must contain a JSON object`);
+  }
+  if (parsed.targets !== undefined && !isPlainObject(parsed.targets)) {
+    throw new Error(`publish: ${file} "targets" must be a JSON object`);
+  }
+  return {
+    exists: true,
+    config: { targets: isPlainObject(parsed.targets) ? { ...parsed.targets } : {} },
+  };
+}
+
+export function writePublishConfig(root, config) {
+  const file = publishConfigPath(root);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+  return file;
+}
+
+export function parsePaletteTarget(target) {
+  if (typeof target !== 'string' || !target.startsWith('palettes/')) return null;
+  const pkg = target.slice('palettes/'.length);
+  return isValidPackageName(pkg) ? pkg : null;
+}
+
+export function packageTargetMismatch(pkgJson, publishEntry) {
+  const palette = parsePaletteTarget(publishEntry?.target);
+  const packageName = typeof pkgJson?.name === 'string' && pkgJson.name ? pkgJson.name : null;
+  return palette && packageName && packageName !== palette ? { packageName, palette } : null;
+}
+
+export function packageMismatchWarning(mismatch) {
+  return `Warning: package.json "name" ("${mismatch.packageName}") does not match linked site palette "palettes/${mismatch.palette}". Update the linked target with "mosetta link --target-path palettes/${mismatch.packageName}", or update package.json "name" to "${mismatch.palette}", before running mosetta push.`;
+}
+
+function readOptionalPackageJson(root) {
+  const pkgPath = path.join(root, 'package.json');
+  if (!fs.existsSync(pkgPath)) return { exists: false, pkg: null };
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  } catch {
+    return { exists: true, invalid: true, pkg: null };
+  }
+  if (!isPlainObject(parsed)) {
+    return { exists: true, invalid: true, pkg: null };
+  }
+  return { exists: true, invalid: false, pkg: parsed };
+}
+
+function normalizeAuthOriginsList(value) {
+  if (value === undefined) return undefined;
+  const list = Array.isArray(value)
+    ? value
+    : typeof value === 'string'
+      ? value.split(',').map((s) => s.trim()).filter(Boolean)
+      : null;
+  if (!list || list.length > 16) {
+    throw new Error('login: publish target.authOrigins must list at most 16 exact HTTPS origins');
+  }
+  return list.map((origin) => {
+    const trimmed = String(origin).trim();
+    if (originOf(trimmed) !== trimmed) {
+      throw new Error('login: publish target.authOrigins must list exact HTTPS origins');
+    }
+    return trimmed;
+  });
+}
+
+function trimmedString(value) {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+export function publishTargetOf(
+  root,
+  name = 'default',
+  {
+    cabinet,
+    api,
+    targetPath,
+    project,
+    paletteId,
+    authOrigins,
+    released,
+    env = process.env,
+    defaultToCloud = false,
+  } = {},
+) {
+  const { config } = readPublishConfig(root);
+  const rawEntry = config.targets?.[name];
+  if (rawEntry !== undefined && !isPlainObject(rawEntry)) {
+    throw new Error(`publish: ${publishConfigPath(root)} targets.${name} must be a JSON object`);
+  }
+  const entry = rawEntry ?? null;
+
+  const envCabinet = trimmedString(env?.MOSETTA_CABINET);
+  const envApi = trimmedString(env?.MOSETTA_API);
+  const envTarget = trimmedString(env?.MOSETTA_TARGET);
+  const envProject = trimmedString(env?.MOSETTA_PROJECT);
+  const envPaletteId = trimmedString(env?.MOSETTA_PALETTE_ID);
+  const envAuthOrigins = trimmedString(env?.MOSETTA_AUTH_ORIGINS)
+    ? env.MOSETTA_AUTH_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
+    : undefined;
+
+  const cliCabinet = trimmedString(cabinet);
+  const cliApi = trimmedString(api);
+  const cliTarget = trimmedString(targetPath);
+  const cliProject = trimmedString(project);
+  const cliPaletteId = trimmedString(paletteId);
+  const cliAuthOrigins = Array.isArray(authOrigins) && authOrigins.length > 0
+    ? authOrigins.map((s) => String(s).trim()).filter(Boolean)
+    : undefined;
+
+  const chosen = { ...(entry ?? {}) };
+  const mergedCabinet = cliCabinet ?? envCabinet ?? trimmedString(entry?.cabinet);
+  const mergedApi = cliApi ?? envApi ?? trimmedString(entry?.api);
+  const mergedTarget = cliTarget ?? envTarget ?? trimmedString(entry?.target);
+  const mergedProject = cliProject ?? envProject ?? trimmedString(entry?.project ?? entry?.site);
+  const mergedPaletteId = cliPaletteId ?? envPaletteId ?? trimmedString(entry?.paletteId);
+  const mergedAuthOrigins = cliAuthOrigins ?? envAuthOrigins ?? entry?.authOrigins;
+  const mergedReleased = trimmedString(released) ?? trimmedString(entry?.released);
+
+  if (mergedCabinet !== undefined) chosen.cabinet = originOf(mergedCabinet);
+  if (mergedApi !== undefined) chosen.api = originOf(mergedApi);
+  if (mergedTarget !== undefined) chosen.target = mergedTarget;
+  if (mergedProject !== undefined) chosen.project = mergedProject;
+  if (mergedPaletteId !== undefined) chosen.paletteId = mergedPaletteId;
+  if (mergedReleased !== undefined) chosen.released = mergedReleased;
+  if (mergedAuthOrigins !== undefined) chosen.authOrigins = normalizeAuthOriginsList(mergedAuthOrigins);
+
   if (!chosen.cabinet) {
     if (defaultToCloud) {
       chosen.cabinet = DEFAULT_CLOUD_CABINET;
       if (!chosen.api) chosen.api = DEFAULT_CLOUD_API;
     } else {
-      throw new Error(`no installation to sign in to: ${path.join(root, 'mosetta.json')} has no publish.${name}.cabinet — or name one with --cabinet <origin>`);
+      throw new Error(`no installation to sign in to: ${publishConfigPath(root)} has no targets.${name}.cabinet — run "mosetta link" or pass --cabinet <origin> / MOSETTA_CABINET`);
     }
   } else if (defaultToCloud && !chosen.api) {
     const inferredApi = knownApiForCabinet(chosen.cabinet);
     if (inferredApi) chosen.api = inferredApi;
   }
-  if (chosen.authOrigins !== undefined && (!Array.isArray(chosen.authOrigins) || chosen.authOrigins.length > 16
-    || chosen.authOrigins.some((origin) => originOf(origin) !== origin))) throw new Error('login: publish target.authOrigins must list exact HTTPS origins');
+
   return chosen;
 }
 
@@ -190,7 +332,7 @@ async function promptCreateSiteFromTty({ defaultName = '', stdin, stdout }) {
 async function promptSiteFromTty(sites, { defaultName = '', stdin, stdout }) {
   const rl = readline.createInterface({ input: stdin, output: stdout });
   try {
-    stdout.write('Select a site to link in mosetta.json:\n');
+    stdout.write('Select a site to link in .mosetta/publish.json:\n');
     sites.forEach((entry, index) => {
       const addr = entry.address ? ` (${entry.address})` : '';
       stdout.write(`  ${index + 1}) ${entry.site}${addr}\n`);
@@ -219,14 +361,17 @@ async function promptSiteFromTty(sites, { defaultName = '', stdin, stdout }) {
 }
 
 /**
- * Post-login best-effort discovery & linking of `publish.<target>` in `<root>/mosetta.json`.
- * Never throws when MCP discovery is offline or unavailable.
+ * Post-login discovery & linking of `targets.<target>` in `<root>/.mosetta/publish.json`.
+ * Never mutates `package.json` and never writes `mosetta.json`.
  * @param {{
  *   root: string,
  *   target?: string,
  *   cabinet?: string,
  *   api?: string,
  *   site?: string,
+ *   targetPath?: string,
+ *   paletteId?: string,
+ *   authOrigins?: string[],
  *   namespace?: string,
  *   force?: boolean,
  *   token?: string,
@@ -247,6 +392,9 @@ export async function linkPublishTarget({
   cabinet,
   api,
   site,
+  targetPath,
+  paletteId,
+  authOrigins,
   namespace,
   force = false,
   token,
@@ -260,21 +408,14 @@ export async function linkPublishTarget({
   stdin = process.stdin,
   stdout = process.stdout,
 } = {}) {
-  const manifestPath = path.join(root, 'mosetta.json');
-  if (!fs.existsSync(manifestPath)) {
-    return { linked: false, reason: 'no-manifest' };
+  const pkgInfo = readOptionalPackageJson(root);
+  if (pkgInfo.invalid) {
+    return { linked: false, reason: 'invalid-package' };
   }
-  let manifest;
-  try {
-    manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  } catch {
-    return { linked: false, reason: 'invalid-manifest' };
-  }
-  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
-    return { linked: false, reason: 'invalid-manifest' };
-  }
+  const pkg = pkgInfo.pkg;
 
-  const existing = manifest.publish?.[target];
+  const { config } = readPublishConfig(root);
+  const existing = config.targets?.[target] ?? null;
   if (existing && !site && !force) {
     return { linked: false, reason: 'already-linked', entry: existing };
   }
@@ -290,13 +431,23 @@ export async function linkPublishTarget({
       ? originOf(existing.api)
       : knownApiForCabinet(resolvedCabinet) ?? pinnedSiblingApi(resolvedCabinet, savedDestinations);
 
-  const defaultName = typeof manifest.brand === 'string' && isValidSiteName(manifest.brand)
-    ? manifest.brand
-    : '';
+  const cliAuthOrigins = Array.isArray(authOrigins) && authOrigins.length > 0
+    ? authOrigins.map((o) => originOf(String(o).trim()))
+    : undefined;
+
+  const pkgName = typeof pkg?.name === 'string' && isValidPackageName(pkg.name) ? pkg.name : null;
+  const parsedPkgName = pkgName ? parsePackageName(pkgName) : null;
+  const defaultName = parsedPkgName && isValidSiteName(parsedPkgName.name) ? parsedPkgName.name : '';
 
   const resolveCabinetAuth = async () => {
     if (token) return { token, destinations: [resolvedCabinet] };
-    const held = await tokenFor(resolvedCabinet, { env, dir, fetchImpl, destination: resolvedCabinet });
+    const held = await tokenFor(resolvedCabinet, {
+      env,
+      dir,
+      fetchImpl,
+      destination: resolvedCabinet,
+      ...(cliAuthOrigins ? { authOrigins: cliAuthOrigins } : {}),
+    });
     return held ? { token: held.token, destinations: held.destinations ?? [resolvedCabinet] } : null;
   };
 
@@ -327,7 +478,13 @@ export async function linkPublishTarget({
     }
     let sites = null;
     try {
-      const bearer = token ?? (await tokenFor(resolvedCabinet, { env, dir, fetchImpl, destination: resolvedApi }))?.token ?? null;
+      const bearer = token ?? (await tokenFor(resolvedCabinet, {
+        env,
+        dir,
+        fetchImpl,
+        destination: resolvedApi,
+        ...(cliAuthOrigins ? { authOrigins: cliAuthOrigins } : {}),
+      }))?.token ?? null;
       if (!bearer) return { linked: false, reason: 'no-token' };
       const discovered = await callMcpTool({ api: resolvedApi, token: bearer, name: 'list_sites', args: {}, fetchImpl });
       sites = Array.isArray(discovered) ? discovered.filter((item) => typeof item?.site === 'string' && item.site) : [];
@@ -383,48 +540,51 @@ export async function linkPublishTarget({
   }
 
   const finalNamespace = resolvedNamespace ?? selectedEntry?.namespace ?? chosenSite;
-  const manifestBrand = typeof manifest.brand === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(manifest.brand) ? manifest.brand : null;
   const existingProject = existing?.project ?? existing?.site;
-  const nextTarget = (force && namespace)
-    ? `palettes/${finalNamespace}`
-    : (existing?.target && existingProject === chosenSite)
-      ? existing.target
-      : `palettes/${manifestBrand ?? finalNamespace}`;
+  const nextTarget = trimmedString(targetPath)
+    ?? ((force && namespace)
+      ? `palettes/${finalNamespace}`
+      : (existing?.target && existingProject === chosenSite)
+        ? existing.target
+        : `palettes/${pkgName ?? finalNamespace}`);
 
+  const resolvedPaletteId = trimmedString(paletteId)
+    ?? trimmedString(existing?.paletteId)
+    ?? `pal_${crypto.randomUUID().replace(/-/g, '')}`;
+
+  const nextAuthOrigins = cliAuthOrigins ?? (Array.isArray(existing?.authOrigins) ? existing.authOrigins : undefined);
   const { site: _legacySite, ...keptExisting } = existing ?? {};
   const nextEntry = {
     ...keptExisting,
     cabinet: resolvedCabinet,
     ...(resolvedApi ? { api: resolvedApi } : {}),
+    ...(nextAuthOrigins ? { authOrigins: nextAuthOrigins } : {}),
     project: chosenSite,
     target: nextTarget,
+    ...(parsePaletteTarget(nextTarget) || trimmedString(paletteId) ? { paletteId: resolvedPaletteId } : {}),
   };
-  const paletteId = typeof manifest.id === 'string' && manifest.id.trim()
-    ? manifest.id.trim()
-    : `pal_${crypto.randomUUID().replace(/-/g, '')}`;
-  const nextManifest = {
-    id: paletteId,
-    ...manifest,
-    publish: {
-      ...(manifest.publish ?? {}),
+
+  const nextConfig = {
+    targets: {
+      ...config.targets,
       [target]: nextEntry,
     },
   };
-  fs.writeFileSync(manifestPath, `${JSON.stringify(nextManifest, null, 2)}\n`, 'utf8');
-  log(`Linked publish.${target} in mosetta.json -> project "${chosenSite}" (${resolvedCabinet})`);
-  const mismatch = brandTargetMismatch(nextManifest, nextEntry);
+  writePublishConfig(root, nextConfig);
+  log(`Linked targets.${target} in .mosetta/publish.json -> project "${chosenSite}" (${resolvedCabinet})`);
+  const mismatch = packageTargetMismatch(pkg, nextEntry);
   if (mismatch) {
-    log(brandMismatchWarning(mismatch));
+    log(packageMismatchWarning(mismatch));
   }
   return {
     linked: true,
     target,
     project: chosenSite,
     site: chosenSite,
-    paletteId,
+    paletteId: nextEntry.paletteId ?? resolvedPaletteId,
     entry: nextEntry,
     ...(createdSite ? { created: createdSite } : {}),
-    ...(mismatch ? { brandMismatch: mismatch } : {}),
+    ...(mismatch ? { packageMismatch: mismatch } : {}),
   };
 }
 
@@ -436,11 +596,15 @@ export function configDir(env = process.env) {
 
 export const installationOf = originOf;
 
-/** A current pass from the environment or the new OAuth store; legacy credential files are ignored. */
+/**
+ * A current pass from the environment or the new OAuth store; legacy credential files are ignored.
+ * @param {string} cabinet
+ * @param {{ env?: NodeJS.ProcessEnv, dir?: string, now?: (() => number) | Date, fetchImpl?: typeof fetch, destination?: string, authOrigins?: string[], lockOptions?: any }} [options]
+ */
 export async function tokenFor(cabinet, { env = process.env, dir = configDir(env), now = () => Date.now(), fetchImpl = fetch,
-  destination = cabinet, lockOptions } = {}) {
+  destination = cabinet, authOrigins, lockOptions } = {}) {
   const clock = typeof now === 'function' ? now : () => now.getTime();
-  return currentToken(cabinet, { env, dir, now: clock, fetchImpl, destination, lockOptions });
+  return currentToken(cabinet, { env, dir, now: clock, fetchImpl, destination, authOrigins, lockOptions });
 }
 
 export function forget(cabinet, { dir = configDir() } = {}) {

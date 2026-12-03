@@ -31,7 +31,7 @@ import type { SiteKnowledge } from './siteKnowledge';
 export { DISABLED_DISTRIBUTIONS_HEADER } from '../siteComposition';
 
 // These immutable Cabinet renderers retain the first request's store capability in module state.
-const REQUEST_LOCAL_CABINET_RENDERERS = new Set(['_ns_cabinet_t_ssr_n_main_v_0_0_34', '_ns_cabinet_t_ssr_n_main_v_0_0_41']);
+const REQUEST_LOCAL_CABINET_RENDERERS = new Set(['@mosetta/cabinet@0.0.34/main/ssr', '@mosetta/cabinet@0.0.41/main/ssr']);
 
 /** Options for running a line with recomposition-by-reference / tar learning support. */
 export interface IRunLearningOptions {

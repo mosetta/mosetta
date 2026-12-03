@@ -10,7 +10,7 @@ import { DefaultPageManager } from '../src/client/pageManager';
 import type { IHeadWriter } from '../src/client/headWriter';
 import type { ITilesHolder } from '../src/client/tokens';
 
-const ROOT = '_ns_app_t_component_n_main_v_0_0_1';
+const ROOT = '@acme/app@0.0.1/main/component';
 const addressing = { scheme: 'prefix' as const, languages: ['en', 'ru'], defaultLanguage: 'en' };
 
 function docOf(pattern: string, path: string, extra: Partial<IPageDocument> = {}): IPageDocument {
@@ -23,7 +23,7 @@ function docOf(pattern: string, path: string, extra: Partial<IPageDocument> = {}
     settings: { versions: { shared: { react: { singleton: true } } } },
     meta: { title: `Title of ${path}`, description: `About ${path}` },
     head: [{ key: 'seo:canonical', tag: 'link', attributes: { rel: 'canonical', href: `https://site.test${path}` } }],
-    children: [{ id: 'frame', reference: '_ns_app_t_component_n_frame_v_0_0_1', children: [] }],
+    children: [{ id: 'frame', reference: '@acme/app@0.0.1/frame/component', children: [] }],
     ...extra,
   };
 }
@@ -111,7 +111,7 @@ function fakeHead(initial: string[]): IHeadWriter & { keys: string[]; written: s
 
 function setup(startPath = '/a') {
   const a = docOf('/a', '/a');
-  const b = docOf('/b', '/b', { children: [{ id: 'frame', reference: '_ns_app_t_component_n_frame_v_0_0_1', children: [] }, { id: 'only-b', reference: '_ns_app_t_component_n_x_v_0_0_1', children: [] }] });
+  const b = docOf('/b', '/b', { children: [{ id: 'frame', reference: '@acme/app@0.0.1/frame/component', children: [] }, { id: 'only-b', reference: '@acme/app@0.0.1/x/component', children: [] }] });
   const documents = new Map<string, IPageDocument | null>([['/b?__mosetta_doc=1', b], ['/a?__mosetta_doc=1', a]]);
   const browser = fakeBrowser(startPath, documents);
   const manager = new DefaultPageManager(a);
@@ -171,7 +171,7 @@ describe('client router: a move in place', () => {
     documents.set('/gone?__mosetta_doc=1', null);
     expect(await router.navigate('/gone'), 'taken: the router started the load itself').toBe(true);
     expect(browser.calls.at(-1)).toBe('assign /gone');
-    documents.set('/other?__mosetta_doc=1', docOf('/other', '/other', { reference: '_ns_app_t_component_n_otherRoot_v_0_0_1' }));
+    documents.set('/other?__mosetta_doc=1', docOf('/other', '/other', { reference: '@acme/app@0.0.1/otherRoot/component' }));
     await router.navigate('/other');
     expect(browser.calls.at(-1), 'another root module: a whole load').toBe('assign /other');
     documents.set('/far?__mosetta_doc=1', docOf('/far', '/far', { hostBase: 'https://cdn.elsewhere.test/' }));
@@ -298,7 +298,7 @@ describe('client router: Back and forward', () => {
   it('a catch-all page does not claim the way back to another page: the entry says which page it was', async () => {
     const documents = new Map<string, IPageDocument | null>();
     const home = docOf('/wb/{...rest}', '/wb');
-    const editor = docOf('/wb/{kind}/{name}', '/wb/pages/x', { children: [{ id: 'editor', reference: '_ns_app_t_component_n_editor_v_0_0_1', children: [] }] });
+    const editor = docOf('/wb/{kind}/{name}', '/wb/pages/x', { children: [{ id: 'editor', reference: '@acme/app@0.0.1/editor/component', children: [] }] });
     documents.set('/wb/pages/x?__mosetta_doc=1', editor);
     documents.set('/wb?__mosetta_doc=1', home);
     const browser = fakeBrowser('/wb', documents);
@@ -351,7 +351,7 @@ describe('InertRouter and RouterHeadSync', () => {
     const sync = new RouterHeadSync(browser.host, head);
     sync.sync(docOf('/ar', '/ar', {
       route: { pattern: '/ar', params: {}, query: {}, lang: 'ar', addressing, path: '/ar', search: {} },
-      children: [{ id: 'kept', reference: '_ns_a_t_component_n_b_v_1', children: [] }],
+      children: [{ id: 'kept', reference: 'a@1.0.0/b/component', children: [] }],
     }));
     expect(browser.described[0]).toMatchObject({ lang: 'ar', rtl: true });
     expect(head.keys.sort()).toEqual(['custom:keep', 'seo:canonical', 'styler:kept']);

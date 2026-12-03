@@ -10,6 +10,7 @@ export {
   asPublicOrigin,
   folded,
   holdsRole,
+  isPlatformReservedPaletteBrand,
   limitOf,
   OWNER,
   PALETTE_ID_RE,
@@ -74,6 +75,7 @@ export { resourceIdOf } from './resources';
 export type { IProjectResource, TResourceLink } from './resources';
 export { REGISTRY_MIGRATIONS } from './migrations';
 export type { IMigration } from './migrations';
+export { reconcileRegistrySchema } from './schemaCatchup';
 
 export { ProjectRoleChanges } from './roleChanges';
 export type { IProjectRoleState, IRoleActor, IRoleMembership, IRoleInvitation, TRoleChange, TRoleChangeResult, TRoleUse } from './roleChanges';

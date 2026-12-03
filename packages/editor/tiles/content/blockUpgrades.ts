@@ -12,6 +12,7 @@ import { listComponentsToken } from './contentCommon';
 import { catalogVersions } from './catalogVersions';
 import type { ICatalogVersions, IUpgrade } from './catalogVersions';
 import { disconnectedOf, useDisabledDistributions } from './disconnected';
+import { editorFacetRef } from './formRoot';
 import { loadModule } from './mountedTree';
 
 /** a node of the document whose block has a newer version */
@@ -108,7 +109,7 @@ interface IDefaultsFacet {
 export async function upgradedSettings(holder: ITilesHolder, node: IOutdatedNode, hasEditor: boolean): Promise<Record<string, unknown>> {
   const [component, editor] = await Promise.all([
     loadModule(holder, node.upgrade.to),
-    hasEditor ? loadModule(holder, node.upgrade.to.replace('_t_component_', '_t_editor_')) : Promise.resolve(undefined),
+    hasEditor ? loadModule(holder, editorFacetRef(node.upgrade.to)) : Promise.resolve(undefined),
   ]);
   const defaults = (component?.module as IDefaultsFacet | undefined)?.defaultSettings?.() ?? {};
   const upgrade = (editor?.module as IUpgradingFacet | undefined)?.upgrade;

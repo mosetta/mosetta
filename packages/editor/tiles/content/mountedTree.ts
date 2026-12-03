@@ -8,6 +8,7 @@
 // binding — or a different element is worth building a new application for.
 import { Errors } from '@mosetta/core';
 import type { IBlueprintNode } from '@mosetta/core';
+import { formatBlueprintRef } from '@mosetta/runtime/naming';
 import type { DiContainer } from '@mosetta/di';
 import type { IMountHandle, IRootComponentSide } from '@mosetta/react';
 import type { IMountPreview, ITilesHolder } from '@mosetta/runtime/client';
@@ -17,7 +18,7 @@ import { EditorUnavailableError } from '../../src/errors';
  * What a HOST shows in place of anything it mounted that failed to render: the editor's own
  * fallback, at the editor's own version (`editor` — its reference, as `useComponent` names it).
  */
-export const hostFallbackOf = (editor: { namespace: string; version: string }): string => `_ns_${editor.namespace}_t_component_n_hostFallback_v_${editor.version}`;
+export const hostFallbackOf = (editor: { namespace: string; version: string }): string => formatBlueprintRef({ pkg: editor.namespace, version: editor.version, tile: 'hostFallback' });
 
 export interface IMountSpec {
   /** the root module that will mount this tree — its binding is what actually renders */

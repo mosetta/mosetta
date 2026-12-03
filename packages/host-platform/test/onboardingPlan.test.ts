@@ -36,7 +36,7 @@ describe('the plan of a first version', () => {
     const task = onboardingTask(o);
     expect(task).toContain('build exactly its "now" part');
     expect(task).toContain('- /cart — Cart (needs payments — not yet)');
-    expect(task).toContain('mosetta-ui/planned');
+    expect(task).toContain('@mosetta/ui-kit-react/planned');
     expect(onboardingNotes(o)).toContain('## The plan');
     expect(planLines(o.plan!)).toMatch(/^Build now:\n- \/ — Home: Handmade cups, Reviews \(later\), Odd one/);
     expect((onboardingOf({ about: 'cups', plan: { pages: 'nope' } }, 'octocat') as IOnboarding).plan, 'no plan, no harm').toBeUndefined();

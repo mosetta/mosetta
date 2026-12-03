@@ -9,7 +9,7 @@ const declaration = { name: 'reviews.approve', title: 'Approve', about: 'Approve
 describe('palette permission declarations', () => {
   it('ships validated declarations in the distribution descriptor consumed by the role catalogue', () => {
     const fileSystem = {
-      readJson: (file: string) => file.endsWith('mosetta.json') ? { brand: 'reviews', permissions: [declaration] } : {},
+      readJson: (file: string) => file.endsWith('package.json') ? { name: 'reviews', version: '1.0.0', mosetta: { permissions: [declaration] } } : {},
       exists: () => false,
     };
     const descriptor = distributionDescriptor(fileSystem, { dir: '/reviews', namespace: 'reviews', version: '1.0.0' }, () => null);
@@ -17,6 +17,30 @@ describe('palette permission declarations', () => {
     if (!descriptor.permissions) throw new Error('the palette lost its declared permissions');
     const catalogue = new PermissionCatalogue([{ brand: 'reviews', permissions: descriptor.permissions }]);
     expect(catalogue.get('reviews.approve')).toEqual(declaration);
+  });
+
+  it('supports scoped package names and dotted package segments while rejecting .. or trailing dots', () => {
+    const scopedDecl = { name: '@acme/reviews.approve', title: 'Approve', about: 'Approve item', target: 'resource' as const };
+    expect(permissionDefinitionsOf('@acme/reviews', [scopedDecl])).toEqual([scopedDecl]);
+    expect(() => permissionDefinitionsOf('@acme/reviews', [{ ...scopedDecl, name: 'reviews.approve' }])).toThrow(/under @acme\/reviews/);
+    expect(mergePermissionDefinitions('@acme/reviews', [scopedDecl], [scopedDecl])).toEqual([scopedDecl]);
+
+    const dottedScoped = { name: '@acme/foo.bar.op', title: 'Op', about: 'Dotted scoped op', target: 'resource' as const };
+    const dottedUnscoped = { name: 'foo.bar.op', title: 'Op', about: 'Dotted unscoped op', target: 'project' as const };
+    expect(permissionDefinitionsOf('@acme/foo.bar', [dottedScoped])).toEqual([dottedScoped]);
+    expect(mergePermissionDefinitions('@acme/foo.bar', [], [dottedScoped])).toEqual([dottedScoped]);
+    expect(permissionDefinitionsOf('foo.bar', [dottedUnscoped])).toEqual([dottedUnscoped]);
+    expect(mergePermissionDefinitions('foo.bar', [], [dottedUnscoped])).toEqual([dottedUnscoped]);
+
+    for (const [brand, badName] of [
+      ['@acme/foo..bar', '@acme/foo..bar.op'],
+      ['@acme/foo.', '@acme/foo..op'],
+      ['foo.', 'foo..op'],
+    ] as const) {
+      const badDecl = { name: badName, title: 'Bad', about: 'Invalid segment', target: 'resource' as const };
+      expect(() => permissionDefinitionsOf(brand, [badDecl])).toThrow(/explicit operation/);
+      expect(() => mergePermissionDefinitions(brand, [], [badDecl])).toThrow(/explicit operation/);
+    }
   });
 
   it('rejects foreign prefixes, wildcard grants, duplicate operations and unknown declaration fields', () => {
@@ -34,7 +58,7 @@ describe('palette permission declarations', () => {
     expect(permissionDefinitionsOf('reviews', undefined)).toEqual([]);
   });
 
-  it('collects declarative permissions from server actions and endpoints and merges them with mosetta.json', () => {
+  it('collects declarative permissions from server actions and endpoints and merges them with package.json#mosetta', () => {
     const approve = new ServerActionToken<{}, { ok: boolean }>({ actionName: 'approve' });
     const publish = new ServerActionToken<{}, { ok: boolean }>({ actionName: 'publish' });
     const publishPermission = { name: 'reviews.publish', title: 'Publish review', about: 'Publish an approved review', target: 'resource' as const };

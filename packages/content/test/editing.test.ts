@@ -6,9 +6,9 @@ import { EditingSession, EditingSessionHub, PageTreeOps } from '../src/editing';
 import { PAGE_HISTORY_LIMIT } from '../src/model';
 import type { IBlueprintNodeDoc, IPageDoc } from '../src/model';
 
-const node = (id: string, slot?: string): IBlueprintNodeDoc => ({ id, reference: `_ns_shop_t_component_n_${id}_v_0_0_1`, children: [], ...(slot ? { slot } : {}) });
+const node = (id: string, slot?: string): IBlueprintNodeDoc => ({ id, reference: `shop@0.0.1/${id}/component`, children: [], ...(slot ? { slot } : {}) });
 
-const page = (children: IBlueprintNodeDoc[]): IPageDoc => ({ id: 'home', reference: '_ns_shop_t_component_n_main_v_0_0_1', pattern: '/', children });
+const page = (children: IBlueprintNodeDoc[]): IPageDoc => ({ id: 'home', reference: 'shop@0.0.1/main/component', pattern: '/', children });
 
 const idsOf = (doc: IPageDoc) => doc.children.map((c) => `${c.id}${c.slot ? `#${c.slot}` : ''}`);
 
@@ -73,7 +73,7 @@ describe('EditingSession: the place picked in the preview', () => {
   it('an insert lands in the picked place and consumes it', () => {
     const session = open();
     session.setInsertionPoint({ parentId: 'card', slot: 'footer', index: 0 });
-    session.insertNode('_ns_shop_t_component_n_text_v_0_0_1', { text: 'hi' });
+    session.insertNode('shop@0.0.1/text/component', { text: 'hi' });
 
     const card = session.snapshot().doc!.children[0];
     expect(card.children).toHaveLength(1);
@@ -86,7 +86,7 @@ describe('EditingSession: the place picked in the preview', () => {
   it('with nothing picked: the end of the selected node, as before', () => {
     const session = open();
     session.selectNode('card');
-    session.insertNode('_ns_shop_t_component_n_text_v_0_0_1', {});
+    session.insertNode('shop@0.0.1/text/component', {});
     expect(session.snapshot().doc!.children[0].children).toHaveLength(1);
   });
 
@@ -145,14 +145,14 @@ describe('EditingSession: the draft carries its own history', () => {
   it('every mutator speaks through the channel — each kind leaves its own record', () => {
     const session = open();
     session.selectNode('card');
-    session.insertNode('_ns_shop_t_component_n_text_v_0_0_1', {});
+    session.insertNode('shop@0.0.1/text/component', {});
     const inserted = session.snapshot().selectedNodeId!;
     session.setNodeSsr('card', false);
     session.removeNode(inserted);
 
     expect(session.snapshot().doc!.history!.map((h) => h.action.type)).toEqual(['insert', 'ssr', 'remove']);
     expect(session.snapshot().doc!.history![0].action.reference, 'an insert names what went in')
-      .toBe('_ns_shop_t_component_n_text_v_0_0_1');
+      .toBe('shop@0.0.1/text/component');
   });
 
   it('snapshots never nest: a recorded page carries no history of its own', () => {
@@ -538,7 +538,7 @@ describe('EditingSession: undo/redo move steps between the stacks', () => {
   it('undoing an insert takes the selection with it — back to the root, not to a ghost', () => {
     const session = open();
     session.selectNode('card');
-    session.insertNode('_ns_shop_t_component_n_text_v_0_0_1', {});
+    session.insertNode('shop@0.0.1/text/component', {});
     expect(session.snapshot().selectedNodeId, 'the insert selected the new node').not.toBe('home');
     session.undo();
     expect(session.snapshot().selectedNodeId, 'its node is gone — the root takes the selection').toBe('home');
@@ -555,7 +555,7 @@ describe('EditingSession: undo/redo move steps between the stacks', () => {
   it('a full round trip returns the very page: N edits, N undos, N redos', () => {
     const session = open();
     session.selectNode('card');
-    session.insertNode('_ns_shop_t_component_n_text_v_0_0_1', { text: 'hi' });
+    session.insertNode('shop@0.0.1/text/component', { text: 'hi' });
     session.updateNodeSettings('card', { title: 'typed' });
     session.setNodeSsr('card', false);
     const edited = session.snapshot().doc!;
@@ -665,15 +665,15 @@ describe('EditingSession: stability sweep — the edges the widgets can reach', 
     session.toggleMultiSelect('second');
     const blocks = session.copySelection();
     expect(blocks.map((b) => b.reference)).toEqual([
-      '_ns_shop_t_component_n_mid_v_0_0_1',
-      '_ns_shop_t_component_n_second_v_0_0_1',
+      'shop@0.0.1/mid/component',
+      'shop@0.0.1/second/component',
     ]);
     session.selectNode('other');
     session.pasteNodes(blocks);
     const root = session.snapshot().doc!;
     expect(root.children.slice(2).map((c) => c.reference), 'landed in the same order').toEqual([
-      '_ns_shop_t_component_n_mid_v_0_0_1',
-      '_ns_shop_t_component_n_second_v_0_0_1',
+      'shop@0.0.1/mid/component',
+      'shop@0.0.1/second/component',
     ]);
   });
 
@@ -1281,7 +1281,7 @@ describe('EditingSession: a step and what follows it', () => {
 
   it('links folded into an insert: one step, one undo takes the block and its links back', () => {
     const session = open();
-    session.insertNode('_ns_shop_t_component_n_text_v_0_0_1', { text: 'Hello' });
+    session.insertNode('shop@0.0.1/text/component', { text: 'Hello' });
     const doc = session.snapshot().doc!;
     const step = doc.history!.at(-1)!.action;
     const fresh = doc.children[1].id;
@@ -1301,7 +1301,7 @@ describe('EditingSession: a step and what follows it', () => {
 
   it('the author did something meanwhile: the links are a step of their own', () => {
     const session = open();
-    session.insertNode('_ns_shop_t_component_n_text_v_0_0_1', { text: 'Hello' });
+    session.insertNode('shop@0.0.1/text/component', { text: 'Hello' });
     const step = session.snapshot().doc!.history!.at(-1)!.action;
     session.updateNodeSettings('i18n', { notes: 'typed' });
     expect(session.amendStep(step, [{ nodeId: 'i18n', patch: { values: { k: { en: 'Hello' } } } }])).toBe(false);
@@ -1343,7 +1343,7 @@ describe('EditingSession: a prefab\'s own block selected — seen, never edited'
     session.selectNode('frame/brand');
     const before = session.snapshot().doc!;
     session.removeNode('frame/brand');
-    session.insertNode('_ns_shop_t_component_n_text_v_0_0_1', {});
+    session.insertNode('shop@0.0.1/text/component', {});
     session.removeSelection();
     expect(session.snapshot().doc, 'no step at all').toBe(before);
     expect(session.copySelection()).toEqual([]);
@@ -1371,11 +1371,11 @@ describe('EditingSession: blocks updated to newer versions', () => {
     session.openPage('home', 'draft-abcdef', page([{ ...node('card'), settings: { title: 'Old' }, children: [node('inner')] }, node('button')]));
     const before = session.snapshot().doc!;
     session.upgradeNodes([
-      { nodeId: 'card', reference: '_ns_shop_t_component_n_card_v_0_0_2', settings: { title: 'Old', look: 'flat' } },
-      { nodeId: 'button', reference: '_ns_shop_t_component_n_button_v_0_0_2', settings: {} },
+      { nodeId: 'card', reference: 'shop@0.0.2/card/component', settings: { title: 'Old', look: 'flat' } },
+      { nodeId: 'button', reference: 'shop@0.0.2/button/component', settings: {} },
     ]);
     const after = session.snapshot().doc!;
-    expect(after.children.map((c) => c.reference)).toEqual(['_ns_shop_t_component_n_card_v_0_0_2', '_ns_shop_t_component_n_button_v_0_0_2']);
+    expect(after.children.map((c) => c.reference)).toEqual(['shop@0.0.2/card/component', 'shop@0.0.2/button/component']);
     expect(after.children[0].settings).toEqual({ title: 'Old', look: 'flat' });
     expect(after.children[0].children.map((c) => c.id), 'what the block holds stays').toEqual(['inner']);
     expect(after.history, 'one step').toHaveLength(1);

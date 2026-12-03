@@ -1,3 +1,5 @@
+import { isValidPackageName } from '@mosetta/core/naming';
+
 /**
  * @doc Storage ports and connectors
  *
@@ -94,6 +96,22 @@ export interface IStoreConnector {
 
 /** what a tile host's key may be */
 const SOURCE_RE = /^[a-z0-9][a-z0-9._/-]{0,127}$/;
+const DRAFT_SEGMENT_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+
+function isValidSource(source: unknown): source is string {
+  if (typeof source !== 'string' || source === '') return false;
+  if (source.startsWith('@')) {
+    if (isValidPackageName(source)) return true;
+    const draftsIdx = source.indexOf('/drafts/');
+    if (draftsIdx <= 0) return false;
+    const pkg = source.slice(0, draftsIdx);
+    const draft = source.slice(draftsIdx + '/drafts/'.length);
+    return isValidPackageName(pkg) && DRAFT_SEGMENT_RE.test(draft) && !draft.includes('..');
+  }
+  if (source.includes('..') || source.includes('//') || source.endsWith('/')) return false;
+  if (!source.includes('/') && source.endsWith('.')) return false;
+  return SOURCE_RE.test(source);
+}
 
 export interface IListedObject {
   readonly key: string;
@@ -198,7 +216,7 @@ function parseConnectorEntry(entry: unknown, bindings?: Record<string, unknown>)
   if (!STORES.includes(p.store as TStoreKind)) return null;
   if (p.intent !== 'read' && p.intent !== 'read-write') return null;
   // a store of a source whose key is malformed is dropped whole — never taken for the host's
-  if (p.source !== undefined && (typeof p.source !== 'string' || !SOURCE_RE.test(p.source))) return null;
+  if (p.source !== undefined && !isValidSource(p.source)) return null;
   const connector = asConnector(p.connector);
   if (!connector) return null;
   if (connector.transport === 'capability') {

@@ -1,5 +1,6 @@
 // Pure document/outline tree helpers for the TreeView panel.
 import { DEFAULT_SLOT } from '@mosetta/react';
+import { parseBlueprintRef } from '@mosetta/runtime/naming';
 import { isOutletReference, PageTreeOps, unitOf } from '@mosetta/content';
 import type { IBlueprintNodeDoc, IEditingState } from '@mosetta/content';
 import { unitOwnerOf } from '@mosetta/content/units';
@@ -9,7 +10,7 @@ export class TreeViewModel {
   static shortName(reference: string): string {
     const unit = unitOf(reference);
     if (unit !== null) return `prefab · ${unit.name}`;
-    return /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
+    return parseBlueprintRef(reference)?.tile ?? reference;
   }
 
   /** Node ids above `id` from root downward; empty for root or unknown id. */

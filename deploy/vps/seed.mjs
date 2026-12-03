@@ -5,7 +5,7 @@
  * Step A (Code bundles):
  *   Builds `apps/platform`, `apps/cabinet`, and `apps/api` into a temporary directory (always
  *   cleaned up in `finally`) and uploads:
- *     - `public/**`  -> S3_BUCKET_CODE (`mosetta-code`) under `platform/`, `palettes/cabinet/`, `api/`
+ *     - `public/**`  -> S3_BUCKET_CODE (`mosetta-code`) under `platform/`, `palettes/@mosetta/cabinet/`, `api/`
  *     - `private/**` -> S3_BUCKET_CODE_PRIVATE (`mosetta-code-private`) under the same prefixes
  *
  * Step B (Site content manifests + immutable blobs + SQLite registry metadata):
@@ -15,7 +15,7 @@
  *     - `cabinet`  (real pages from `apps/cabinet/pages/*` aligned to built module versions)
  *     - `template` (6 starter entities: `prefabs/theme`, `pages/home`, `pages/mcp`,
  *                   locked `pages/workbench`, `pages/workbenchEditor`, `pages/workbenchList`)
- *     - `landing`  (SSR `pages/home` at `/` using built `mosetta-editor` + `mosetta-ui`)
+ *     - `landing`  (SSR `pages/home` at `/` using built `@mosetta/editor` + `@mosetta/ui-kit-react`)
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -40,7 +40,7 @@ const SHARED_RUNTIME_VERSIONS = {
 
 const CODE_TARGETS = [
   { name: 'platform', appDir: path.join(REPO_ROOT, 'apps', 'platform'), prefix: 'platform/' },
-  { name: 'cabinet', appDir: path.join(REPO_ROOT, 'apps', 'cabinet'), prefix: 'palettes/cabinet/' },
+  { name: 'cabinet', appDir: path.join(REPO_ROOT, 'apps', 'cabinet'), prefix: 'palettes/@mosetta/cabinet/' },
   { name: 'api', appDir: path.join(REPO_ROOT, 'apps', 'api'), prefix: 'api/' },
 ];
 
@@ -513,18 +513,83 @@ async function seedCodeBundles({ s3, codeBucket, codePrivateBucket, force, concu
 // ---------------------------------------------------------------------------
 // Module catalog index & reference alignment
 // ---------------------------------------------------------------------------
-const MODULE_ID_RE = /^_ns_([A-Za-z0-9._-]+)_t_([A-Za-z0-9._-]+)_n_([A-Za-z0-9._-]+)_v_([A-Za-z0-9_]+)$/;
+const TILE_FACETS = new Set([
+  'component', 'editor', 'server', 'script', 'styles', 'settings', 'events', 'prefab', 'ssr', 'doc', 'distribution',
+]);
+
+function splitPkgAndRest(ref) {
+  if (typeof ref !== 'string') return null;
+  let slash = ref.indexOf('/');
+  if (ref.startsWith('@') && slash > 0) slash = ref.indexOf('/', slash + 1);
+  if (slash <= 0) return null;
+  const head = ref.slice(0, slash);
+  const rest = ref.slice(slash + 1);
+  const at = head.lastIndexOf('@');
+  if (at <= 0) return null;
+  const pkg = head.slice(0, at);
+  const version = head.slice(at + 1);
+  return pkg && version && rest ? { pkg, version, rest } : null;
+}
+
+function parseCanonicalTileId(id) {
+  const split = splitPkgAndRest(id);
+  if (!split) return null;
+  const lastSlash = split.rest.lastIndexOf('/');
+  if (lastSlash <= 0) return null;
+  const facet = split.rest.slice(lastSlash + 1);
+  if (!TILE_FACETS.has(facet)) return null;
+  const tile = split.rest.slice(0, lastSlash);
+  if (facet === 'distribution' && tile !== '__palette__') return null;
+  return { pkg: split.pkg, version: split.version, tile, facet };
+}
+
+function parseCanonicalBlueprintRef(ref) {
+  const parsed = parseCanonicalTileId(ref);
+  if (parsed) return parsed;
+  const split = splitPkgAndRest(ref);
+  return split ? { pkg: split.pkg, version: split.version, tile: split.rest, facet: 'component' } : null;
+}
+
+function formatCanonicalBlueprintRef({ pkg, version, tile, facet }) {
+  const lastSeg = tile.includes('/') ? tile.slice(tile.lastIndexOf('/') + 1) : tile;
+  if ((!facet || facet === 'component') && !TILE_FACETS.has(lastSeg)) return `${pkg}@${version}/${tile}`;
+  return `${pkg}@${version}/${tile}/${facet || 'component'}`;
+}
+
+const NUMERIC_PRE_RE = /^[0-9]+$/;
+
+function parseSemverParts(version) {
+  const noBuild = version.trim().split('+', 1)[0];
+  const dash = noBuild.indexOf('-');
+  const coreStr = dash >= 0 ? noBuild.slice(0, dash) : noBuild;
+  const preStr = dash >= 0 ? noBuild.slice(dash + 1) : '';
+  return {
+    core: coreStr.split(/[._]/).map((part) => Number.parseInt(part, 10) || 0),
+    pre: preStr ? preStr.split('.') : [],
+  };
+}
 
 function compareVersionStrings(a, b) {
-  const pa = a.split('_').map((n) => Number(n));
-  const pb = b.split('_').map((n) => Number(n));
-  const len = Math.max(pa.length, pb.length);
-  for (let i = 0; i < len; i += 1) {
-    const na = Number.isFinite(pa[i]) ? pa[i] : 0;
-    const nb = Number.isFinite(pb[i]) ? pb[i] : 0;
-    if (na !== nb) return na - nb;
+  const left = parseSemverParts(a);
+  const right = parseSemverParts(b);
+  for (let i = 0; i < Math.max(left.core.length, right.core.length); i += 1) {
+    const delta = (left.core[i] ?? 0) - (right.core[i] ?? 0);
+    if (delta) return delta;
   }
-  return a.localeCompare(b);
+  if (!left.pre.length && !right.pre.length) return 0;
+  if (!left.pre.length) return 1;
+  if (!right.pre.length) return -1;
+  for (let i = 0; i < Math.min(left.pre.length, right.pre.length); i += 1) {
+    const li = left.pre[i];
+    const ri = right.pre[i];
+    if (li === ri) continue;
+    const lNum = NUMERIC_PRE_RE.test(li);
+    const rNum = NUMERIC_PRE_RE.test(ri);
+    if (lNum && rNum) return Number(li) - Number(ri);
+    if (lNum !== rNum) return lNum ? -1 : 1;
+    return li < ri ? -1 : 1;
+  }
+  return left.pre.length - right.pre.length;
 }
 
 async function ensureCatalogsLoaded(s3, codeBucket, codePrivateBucket, catalogs) {
@@ -537,8 +602,8 @@ async function ensureCatalogsLoaded(s3, codeBucket, codePrivateBucket, catalogs)
   const [platformPublic, platformPrivate, cabinetPublic, cabinetPrivate] = await Promise.all([
     catalogs.platformPublic ?? fetchJson(codeBucket, 'platform/modules.json'),
     catalogs.platformPrivate ?? fetchJson(codePrivateBucket, 'platform/modules.json'),
-    catalogs.cabinetPublic ?? fetchJson(codeBucket, 'palettes/cabinet/modules.json'),
-    catalogs.cabinetPrivate ?? fetchJson(codePrivateBucket, 'palettes/cabinet/modules.json'),
+    catalogs.cabinetPublic ?? fetchJson(codeBucket, 'palettes/@mosetta/cabinet/modules.json'),
+    catalogs.cabinetPrivate ?? fetchJson(codePrivateBucket, 'palettes/@mosetta/cabinet/modules.json'),
   ]);
 
   const byKey = new Map();
@@ -547,13 +612,12 @@ async function ensureCatalogsLoaded(s3, codeBucket, codePrivateBucket, catalogs)
     for (const item of list) {
       const id = item?.id;
       if (typeof id !== 'string') continue;
-      const match = MODULE_ID_RE.exec(id);
-      if (!match) continue;
-      const [, ns, type, name, ver] = match;
-      const lookup = `${ns}\0${type}\0${name}`;
+      const parsed = parseCanonicalTileId(id);
+      if (!parsed) continue;
+      const lookup = `${parsed.pkg}\0${parsed.facet}\0${parsed.tile}`;
       const existing = byKey.get(lookup);
-      if (!existing || compareVersionStrings(ver, existing.ver) > 0) {
-        byKey.set(lookup, { id, ver });
+      if (!existing || compareVersionStrings(parsed.version, existing.ver) > 0) {
+        byKey.set(lookup, { id, ver: parsed.version, blueprintRef: formatCanonicalBlueprintRef(parsed) });
       }
     }
   };
@@ -569,20 +633,19 @@ async function ensureCatalogsLoaded(s3, codeBucket, codePrivateBucket, catalogs)
       if (!found) {
         throw new Error(`seed: required built module not found in modules.json: ${ns}/${type}/${name}`);
       }
-      return found.id;
+      return type === 'component' ? found.blueprintRef : found.id;
     },
     resolveRef(ref, { legacyNamespace = null } = {}) {
       if (typeof ref !== 'string') return ref;
-      const match = MODULE_ID_RE.exec(ref);
-      if (!match) return ref;
-      const [, rawNs, type, name] = match;
-      if (type === 'prefab') return ref;
-      const ns = rawNs === 'mosetta' && legacyNamespace ? legacyNamespace : rawNs;
-      const found = byKey.get(`${ns}\0${type}\0${name}`);
+      const parsed = parseCanonicalBlueprintRef(ref);
+      if (!parsed) return ref;
+      if (parsed.version === 'live' || parsed.facet === 'prefab') return ref;
+      const ns = parsed.pkg === 'mosetta' && legacyNamespace ? legacyNamespace : parsed.pkg;
+      const found = byKey.get(`${ns}\0${parsed.facet}\0${parsed.tile}`);
       if (!found) {
-        throw new Error(`seed: cannot resolve built version for module reference "${ref}" (looked up ${ns}/${type}/${name})`);
+        throw new Error(`seed: cannot resolve built version for module reference "${ref}" (looked up ${ns}/${parsed.facet}/${parsed.tile})`);
       }
-      return found.id;
+      return parsed.facet === 'component' ? found.blueprintRef : found.id;
     },
   };
 }
@@ -616,8 +679,14 @@ function alignDocumentRefs(kind, doc, resolver, opts) {
 // ---------------------------------------------------------------------------
 // Content manifest & roots helpers (matches @mosetta/content/manifest & roots)
 // ---------------------------------------------------------------------------
-const isLinkableComponent = (ref) => typeof ref === 'string' && /_t_component_/.test(ref);
-const SERVER_MODULE_RE = /^_ns_[A-Za-z0-9._-]+_t_server_n_[A-Za-z0-9._-]+_v_[A-Za-z0-9_]+$/;
+const isLinkableComponent = (ref) => {
+  const parsed = typeof ref === 'string' ? parseCanonicalBlueprintRef(ref) : null;
+  return Boolean(parsed && parsed.version !== 'live' && parsed.facet === 'component');
+};
+const isServerModule = (ref) => {
+  const parsed = typeof ref === 'string' ? parseCanonicalTileId(ref) : null;
+  return Boolean(parsed && parsed.version !== 'live' && parsed.facet === 'server');
+};
 const HANDLER_RE = /^[A-Za-z][A-Za-z0-9_]*$/;
 
 function serverRefsOf(node, refs) {
@@ -645,7 +714,7 @@ function endpointEntryOf(doc) {
   const spec = endpointSpecOf(doc);
   if (!spec || typeof doc?.pattern !== 'string' || !doc.pattern.startsWith('/')) return null;
   const targetName = spec.kind === 'handler' ? spec.handler : spec.action;
-  if (typeof doc.reference !== 'string' || !SERVER_MODULE_RE.test(doc.reference) || !HANDLER_RE.test(targetName)) {
+  if (typeof doc.reference !== 'string' || !isServerModule(doc.reference) || !HANDLER_RE.test(targetName)) {
     return null;
   }
   if (spec.kind === 'action') {
@@ -722,23 +791,23 @@ function readDiskEntities(appDir, kind, resolver, alignOpts) {
 }
 
 function buildCabinetEntities(resolver, cabinetDir = path.join(REPO_ROOT, 'apps', 'cabinet')) {
-  const alignOpts = { legacyNamespace: 'cabinet' };
+  const alignOpts = { legacyNamespace: '@mosetta/cabinet' };
   const prefabs = readDiskEntities(cabinetDir, 'prefabs', resolver, alignOpts);
   const pages = readDiskEntities(cabinetDir, 'pages', resolver, alignOpts);
   return [...prefabs, ...pages];
 }
 
 function buildWelcomeHomeChildren(resolver) {
-  const sectionRef = resolver.require('mosetta-ui', 'component', 'section');
-  const stackRef = resolver.require('mosetta-ui', 'component', 'stack');
-  const columnsRef = resolver.require('mosetta-ui', 'component', 'columns');
-  const cardRef = resolver.require('mosetta-ui', 'component', 'card');
-  const headingRef = resolver.require('mosetta-ui', 'component', 'heading');
-  const textRef = resolver.require('mosetta-ui', 'component', 'text');
-  const buttonRef = resolver.require('mosetta-ui', 'component', 'button');
-  const listRef = resolver.require('mosetta-ui', 'component', 'list');
-  const itemRef = resolver.require('mosetta-ui', 'component', 'item');
-  const themeSwitchRef = resolver.require('mosetta-ui', 'component', 'themeSwitch');
+  const sectionRef = resolver.require('@mosetta/ui-kit-react', 'component', 'section');
+  const stackRef = resolver.require('@mosetta/ui-kit-react', 'component', 'stack');
+  const columnsRef = resolver.require('@mosetta/ui-kit-react', 'component', 'columns');
+  const cardRef = resolver.require('@mosetta/ui-kit-react', 'component', 'card');
+  const headingRef = resolver.require('@mosetta/ui-kit-react', 'component', 'heading');
+  const textRef = resolver.require('@mosetta/ui-kit-react', 'component', 'text');
+  const buttonRef = resolver.require('@mosetta/ui-kit-react', 'component', 'button');
+  const listRef = resolver.require('@mosetta/ui-kit-react', 'component', 'list');
+  const itemRef = resolver.require('@mosetta/ui-kit-react', 'component', 'item');
+  const themeSwitchRef = resolver.require('@mosetta/ui-kit-react', 'component', 'themeSwitch');
 
   return [
     {
@@ -951,9 +1020,9 @@ function buildWelcomeHomeChildren(resolver) {
 
 function buildTemplateEntities(resolver) {
   const playgroundDir = path.join(REPO_ROOT, 'apps', 'playground');
-  const pageRootRef = resolver.require('mosetta-editor', 'component', 'page');
-  const hostFallbackRef = resolver.require('mosetta-editor', 'component', 'hostFallback');
-  const mcpServerRef = resolver.require('mosetta-editor', 'server', 'mcp');
+  const pageRootRef = resolver.require('@mosetta/editor', 'component', 'page');
+  const hostFallbackRef = resolver.require('@mosetta/editor', 'component', 'hostFallback');
+  const mcpServerRef = resolver.require('@mosetta/editor', 'server', 'mcp');
 
   const loadPlaygroundDoc = (relPath, kind) => {
     const raw = JSON.parse(fs.readFileSync(path.join(playgroundDir, relPath), 'utf8'));
@@ -989,7 +1058,7 @@ function buildTemplateEntities(resolver) {
         children: [
           {
             id: 'site',
-            reference: '_ns_template_t_prefab_n_theme_v_live',
+            reference: 'template@live/theme/prefab',
             children: buildWelcomeHomeChildren(resolver),
           },
         ],
@@ -1070,10 +1139,10 @@ function buildTemplateEntities(resolver) {
 }
 
 function buildLandingEntities(resolver) {
-  const pageRootRef = resolver.require('mosetta-editor', 'component', 'page');
-  const hostFallbackRef = resolver.require('mosetta-editor', 'component', 'hostFallback');
-  const headingRef = resolver.require('mosetta-ui', 'component', 'heading');
-  const textRef = resolver.require('mosetta-ui', 'component', 'text');
+  const pageRootRef = resolver.require('@mosetta/editor', 'component', 'page');
+  const hostFallbackRef = resolver.require('@mosetta/editor', 'component', 'hostFallback');
+  const headingRef = resolver.require('@mosetta/ui-kit-react', 'component', 'heading');
+  const textRef = resolver.require('@mosetta/ui-kit-react', 'component', 'text');
 
   return [
     {
@@ -1465,6 +1534,8 @@ export async function seedSystemSiteContent(
 
   return seededSites;
 }
+
+export { compareVersionStrings, parseCanonicalBlueprintRef, parseCanonicalTileId };
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 if (isMain) {

@@ -19,9 +19,9 @@ const importCode = (code) =>
 
 const sri = (s) => `sha256-${crypto.createHash('sha256').update(s).digest('base64')}`;
 
-const ID = '_ns_x_t_server_n_ok_v_1';
-const BAD = '_ns_x_t_server_n_bad_v_1';
-const GREEDY = '_ns_x_t_server_n_greedy_v_1';
+const ID = 'x@1.0.0/ok/server';
+const BAD = 'x@1.0.0/bad/server';
+const GREEDY = 'x@1.0.0/greedy/server';
 const monolith = 'export default { async fetch() { return new Response("ok-with-assets"); } };\n';
 const wasmBytes = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]); // magic + version
 
@@ -29,7 +29,7 @@ const state = { aggregate: null };
 // catalog: ok has the correct SRI + a wasm asset + a sourcemap (never shipped to the set);
 // bad carries a deliberately foreign SRI
 const descriptors = () => ({
-  [ID]: { id: ID, reference: {}, assets: ['add.wasm', `${ID}.js.map`], dependencies: [], integrity: sri(monolith) },
+  [ID]: { id: ID, reference: {}, assets: ['add.wasm', 'ok.server.mjs.map'], dependencies: [], integrity: sri(monolith) },
   [BAD]: { id: BAD, reference: {}, assets: [], dependencies: [], integrity: 'sha256-DEADBEEF' },
   [GREEDY]: { id: GREEDY, reference: {}, assets: [], dependencies: [] },
 });
@@ -73,13 +73,13 @@ describe('the factory gate lays lines from the private tile host descriptor', ()
         if (req.headers['if-none-match'] === etag) return res.writeHead(304, { ETag: etag }).end();
         return res.writeHead(200, { ETag: etag }).end(body);
       }
-      if (p === `/private/modules/${ID}/${ID}.js`) return res.writeHead(200).end(monolith);
-      if (p === `/private/modules/${ID}/${ID}.json`) return res.writeHead(200).end(JSON.stringify(descriptors()[ID]));
-      if (p === `/private/modules/${ID}/add.wasm`) return res.writeHead(200).end(wasmBytes);
-      if (p === `/private/modules/${ID}/${ID}.js.map`) return res.writeHead(200).end('{}');
-      if (p === `/private/modules/${BAD}/${BAD}.js`) return res.writeHead(200).end(monolith);
-      if (p === `/private/modules/${BAD}/${BAD}.json`) return res.writeHead(200).end(JSON.stringify(descriptors()[BAD]));
-      if (p === `/private/modules/${GREEDY}/${GREEDY}.js`) return res.writeHead(200).end(greedy);
+      if (p === '/private/x@1.0.0/ok/ok.server.mjs') return res.writeHead(200).end(monolith);
+      if (p === '/private/x@1.0.0/ok/ok.server.json') return res.writeHead(200).end(JSON.stringify(descriptors()[ID]));
+      if (p === '/private/x@1.0.0/ok/add.wasm') return res.writeHead(200).end(wasmBytes);
+      if (p === '/private/x@1.0.0/ok/ok.server.mjs.map') return res.writeHead(200).end('{}');
+      if (p === '/private/x@1.0.0/bad/bad.server.mjs') return res.writeHead(200).end(monolith);
+      if (p === '/private/x@1.0.0/bad/bad.server.json') return res.writeHead(200).end(JSON.stringify(descriptors()[BAD]));
+      if (p === '/private/x@1.0.0/greedy/greedy.server.mjs') return res.writeHead(200).end(greedy);
       res.writeHead(404).end('nope');
     });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -110,7 +110,7 @@ describe('the factory gate lays lines from the private tile host descriptor', ()
       'the catalog wasm asset entered the set as a declared module',
     ).toBeTruthy();
     expect(Buffer.compare(Buffer.from(set.modules['add.wasm'].wasm), wasmBytes), 'wasm bytes arrived as-is').toBe(0);
-    expect(set.modules[`${ID}.js.map`], 'the sourcemap never ships to the isolate set').toBe(undefined);
+    expect(set.modules['ok.server.mjs.map'], 'the sourcemap never ships to the isolate set').toBe(undefined);
   });
 
   it('rejects a tampered monolith: SRI mismatch → 502, no isolate composed', async () => {
@@ -121,7 +121,7 @@ describe('the factory gate lays lines from the private tile host descriptor', ()
   });
 
   it('runs only what the catalog names: a module merely lying in the store is not found', async () => {
-    const stray = '_ns_x_t_server_n_stray_v_1';
+    const stray = 'x@1.0.0/stray/server';
     const res = await call(`/api/server-action/${stray}/run`);
     expect(res.status).toBe(404);
     expect((await res.json()).error).toEqual({ code: 'ARTIFACT_NOT_FOUND', name: stray });

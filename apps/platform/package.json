@@ -3,9 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "description": "The mosetta platform tile palette: the UI kits, the blog kit, i18n and the editor, built and deployed once for every project of the platform's shared Worker",
-  "exports": {
-    ".": "./mosetta.json"
-  },
+  "mosetta": {},
   "scripts": {
     "build": "node ../../packages/cli/bin/mosetta.mjs build --root .",
     "deploy": "node ../../packages/cli/bin/mosetta.mjs deploy --root ."

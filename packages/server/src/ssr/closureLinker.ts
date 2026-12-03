@@ -1,9 +1,9 @@
 import { Errors } from '@mosetta/core';
 import { createModuleLoader } from '@mosetta/runtime/loader';
 import type { IModuleLoader } from '@mosetta/runtime/loader';
-import { normalizeSpecifier } from '@mosetta/runtime/naming';
+import { formatTileId, isDepId, parseBlueprintRef, parseDepId } from '@mosetta/runtime/naming';
 import { withOptionalSlash } from '../internal/httpHelpers';
-import { collectSsrRefs, isCssEntityId, isRuntimeSubstitutedId, resolveClosure } from '../router/closure';
+import { canonicalDepSpecifier, collectSsrRefs, isCssEntityId, isRuntimeSubstitutedId, resolveClosure } from '../router/closure';
 import { fullGraphOf, tileDescriptorsOf } from '../scriptEntries';
 import type { TTileDescriptors } from '../scriptEntries';
 import { brandOfId } from '../tileHosts';
@@ -11,7 +11,6 @@ import type { IBlueprint } from '../types';
 import type { IAlignedPage } from '../versionAlignment';
 import type { IHeldModule, ILineTileDescriptor, ILinkedClosure, ISiteLineEnv, ISsrBinding, ITileHostSnapshot } from './types';
 
-const DEP_PREFIX = '_ns_package_t_package_n_';
 const HOLDER = '__mosettaModules__';
 const CATALOG_MODULE_RE = /^[A-Za-z0-9_.-]+\.js$/;
 
@@ -84,6 +83,15 @@ export interface IClosureLinkerOptions {
   readonly baseOf?: (id: string) => string | undefined;
 }
 
+/** Resolves a held module by canonical tile ID or shorthand blueprint reference (`<pkg>@<ver>/<tile>`). */
+export function heldModuleOf(held: ReadonlyMap<string, IHeldModule>, ref: unknown): IHeldModule | undefined {
+  if (typeof ref !== 'string') return undefined;
+  const hit = held.get(ref);
+  if (hit) return hit;
+  const parsed = parseBlueprintRef(ref);
+  return parsed ? held.get(formatTileId(parsed)) : undefined;
+}
+
 /**
  * Links composed isolate sibling modules through `@mosetta/runtime/loader` and exposes them
  * via the well-known module holder global read by `createAppContainer`.
@@ -100,7 +108,9 @@ export class ClosureLinker {
   constructor(options: IClosureLinkerOptions) {
     const substitutions = new Map<string, Record<string, unknown>>();
     for (const [specifier, ns] of Object.entries(options.binding.substitutions)) {
-      substitutions.set(normalizeSpecifier(specifier), (ns ?? {}) as Record<string, unknown>);
+      const parsed = parseDepId(specifier);
+      const key = parsed ? canonicalDepSpecifier(parsed) : canonicalDepSpecifier(specifier);
+      substitutions.set(key, (ns ?? {}) as Record<string, unknown>);
     }
     this.loader = createModuleLoader({
       base: options.base,
@@ -110,7 +120,7 @@ export class ClosureLinker {
       warn: () => undefined,
     });
     (globalThis as Record<string, unknown>)[HOLDER] = {
-      getModule: (ref: string): IHeldModule | undefined => this.held.get(ref),
+      getModule: (ref: string): IHeldModule | undefined => heldModuleOf(this.held, ref),
     };
   }
 
@@ -130,7 +140,7 @@ export class ClosureLinker {
       this.imported.add(id);
     }
     for (const id of ids) {
-      if (id.startsWith(DEP_PREFIX) || this.held.has(id)) continue;
+      if (isDepId(id) || this.held.has(id)) continue;
       try {
         const ns = (await this.loader.import(id)) as { default?: unknown };
         this.held.set(id, { reference: id, module: ns.default });
@@ -139,7 +149,7 @@ export class ClosureLinker {
         this.held.set(id, { reference: id, error: Errors.toError(caught) });
       }
     }
-    const rootModule = typeof rootRef === 'string' ? this.held.get(rootRef)?.module : undefined;
+    const rootModule = heldModuleOf(this.held, rootRef)?.module;
     const app = rootModule && typeof (rootModule as { Component?: unknown }).Component === 'function'
       ? (rootModule as { Component: unknown })
       : null;

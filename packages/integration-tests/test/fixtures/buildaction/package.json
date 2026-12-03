@@ -1,5 +1,10 @@
 {
   "name": "@fixture/buildaction",
   "version": "0.0.1",
-  "private": true
+  "private": true,
+  "description": "Integration fixture for in-isolate build action server module.",
+  "exports": {
+    "./builder": "./tiles/builder/builder.server.ts"
+  },
+  "mosetta": {}
 }

@@ -1,6 +1,7 @@
 import type { IBlueprintNodeDoc, IPageDoc } from '@mosetta/content';
 import { hostCapabilitiesOf, PROJECT_INFO_PATH } from '@mosetta/content/host';
 import { isOutletReference, prefabReference } from '@mosetta/content/units';
+import { formatBlueprintRef, formatTileId, isValidPackageName, parseBlueprintRef } from '@mosetta/core/naming';
 import { McpToolError } from '../errors';
 import type { IMcpTool } from '../protocol/mcp';
 import { McpSiteCaller } from './mcpSiteCaller';
@@ -12,6 +13,17 @@ import type { TToolArgs } from './mcpToolSchemas';
 /** Maximum characters returned from a block's fetched documentation page. */
 const DOC_CHARS_MAX = 24_000;
 const { SITE } = MCP_TOOL_SCHEMAS;
+const SHORT_TILE_RE = /^[a-zA-Z0-9][A-Za-z0-9_-]*(?:\/[a-zA-Z0-9][A-Za-z0-9_-]*)*$/;
+
+function parseShortBlockRef(asked: string): { readonly pkg: string; readonly tile: string } | null {
+  let pkgEnd = asked.indexOf('/');
+  if (asked.startsWith('@') && pkgEnd > 0) pkgEnd = asked.indexOf('/', pkgEnd + 1);
+  if (pkgEnd <= 0) return null;
+  const pkg = asked.slice(0, pkgEnd);
+  const tile = asked.slice(pkgEnd + 1);
+  if (!isValidPackageName(pkg) || !SHORT_TILE_RE.test(tile) || tile.split('/').some((s) => s === '.' || s === '..')) return null;
+  return { pkg, tile };
+}
 
 function holdsOutlet(node: IBlueprintNodeDoc): boolean {
   return isOutletReference(node.reference) || (node.children ?? []).some(holdsOutlet);
@@ -194,7 +206,7 @@ export class McpCatalogToolset {
         site: SITE,
         reference: {
           type: 'string',
-          description: 'the block, as list_blocks or an outline names it: _ns_mosetta-ui_t_component_n_card_v_0_0_5, or mosetta-ui/card for its newest version',
+          description: 'the block, as list_blocks or an outline names it: @mosetta/ui-kit-react@0.0.5/card/component, or @mosetta/ui-kit-react/card for its newest version',
         },
       }, ['site', 'reference']),
       annotations: { readOnlyHint: true },
@@ -208,16 +220,19 @@ export class McpCatalogToolset {
       pattern: /^\S{3,200}$/,
       expected: 'a block reference from list_blocks, or <distribution>/<name>',
     });
-    const short = /^([a-z0-9][a-z0-9-]*)\/([a-z][A-Za-z0-9]*)$/.exec(asked);
+    const bp = parseBlueprintRef(asked);
+    const short = bp ? null : parseShortBlockRef(asked);
     const entries = await this.site.componentsOf(site);
-    const reference = short
-      ? McpSiteCaller.latestBy(
-        entries.filter((entry) => entry.reference.namespace === short[1] && entry.reference.name === short[2]),
-        () => 'one',
-        (entry) => entry.reference.version,
-      )[0]?.id
-      : asked;
-    const entry = entries.find((candidate) => candidate.id === reference);
+    const entry = bp
+      ? entries.find((candidate) => candidate.id === formatBlueprintRef(bp) || candidate.id === formatTileId(bp))
+      : short
+        ? McpSiteCaller.latestBy(
+          entries.filter((candidate) => candidate.reference.namespace === short.pkg && candidate.reference.name === short.tile),
+          () => 'one',
+          (candidate) => candidate.reference.version,
+        )[0]
+        : entries.find((candidate) => candidate.id === asked);
+    const reference = entry?.id;
     if (!reference || !entry) throw new McpToolError(`no block ${asked} on ${site} — list_blocks names them`);
     const [described, doc] = await Promise.all([
       this.site.schemasOf(site).then((schemaOf) => schemaOf(reference)),

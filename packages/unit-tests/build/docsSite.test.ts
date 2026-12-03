@@ -60,13 +60,13 @@ const HEADING = `/**
 function fixture() {
   const routing = docModuleOf([{ file: 'routing.ts', text: ROUTING }], { owner: '@mosetta/core', slug: 'routing' })!;
   const hook = docModuleOf([{ file: 'useRoute.ts', text: HOOK }], { owner: '@mosetta/react', slug: 'useRoute' })!;
-  const heading = docModuleOf([{ file: 'tiles/heading/heading.component.tsx', text: HEADING }], { owner: 'mosetta-ui', slug: 'heading', kind: 'tile' })!;
+  const heading = docModuleOf([{ file: 'tiles/heading/heading.component.tsx', text: HEADING }], { owner: '@mosetta/ui-kit-react', slug: 'heading', kind: 'tile' })!;
   const index = new DocIndex();
   for (const m of [routing, hook, heading]) index.add(m);
   const documented = [
     { name: '@mosetta/core', description: 'The core: routes | addresses', palette: null, owners: ['@mosetta/core'], modules: [routing] },
     { name: '@mosetta/react', description: 'React binding', palette: null, owners: ['@mosetta/react'], modules: [hook] },
-    { name: '@mosetta/ui-kit-react', description: 'The kit', palette: { brand: 'mosetta-ui', title: 'UI' }, owners: ['@mosetta/ui-kit-react', 'mosetta-ui'], modules: [heading] },
+    { name: '@mosetta/ui-kit-react', description: 'The kit', palette: { title: 'UI' }, owners: ['@mosetta/ui-kit-react'], modules: [heading] },
   ];
   return { documented, index, routing, hook, heading };
 }
@@ -147,7 +147,7 @@ describe('the docs site lays the documentation out as Fumadocs pages', () => {
 
     const kit = flat(pages[3].layout);
     expect(kit.find((n) => n.reference === 'ui:text' && String(n.settings!.text).startsWith('Its tile'))!.settings!.text)
-      .toBe('Its tile palette is **mosetta-ui** (UI): a block\'s address is `mosetta-ui/<block>`.');
+      .toBe('Its tile palette is **@mosetta/ui-kit-react** (UI): a block\'s address is `@mosetta/ui-kit-react/<block>`.');
     expect(kit.find((n) => n.settings?.anchor === 'heading--settings')!.settings!.text).toBe('Settings');
     expect(String(kit.filter((n) => n.reference === 'ui:table').at(-1)!.settings!.text)).toContain('`level`');
 
@@ -164,8 +164,8 @@ describe('the docs site lays the documentation out as Fumadocs pages', () => {
   it('refuses a page where two parts would land on one anchor', () => {
     const { index } = fixture();
     const one = docModuleOf([{ file: 'a.ts', text: '/**\n * @doc A\n */\n' }], { owner: '@mosetta/x', slug: 'a' })!;
-    const two = docModuleOf([{ file: 'tiles/a/a.component.tsx', text: '/**\n * @doc A\n */\n' }], { owner: 'x-ui', slug: 'a', kind: 'tile' })!;
-    const documented = [{ name: '@mosetta/x', description: '', palette: { brand: 'x-ui' }, owners: ['@mosetta/x', 'x-ui'], modules: [one, two] }];
+    const two = docModuleOf([{ file: 'tiles/a/a.component.tsx', text: '/**\n * @doc A\n */\n' }], { owner: '@mosetta/x', slug: 'a', kind: 'tile' })!;
+    const documented = [{ name: '@mosetta/x', description: '', palette: {}, owners: ['@mosetta/x'], modules: [one, two] }];
     expect(() => docsSitePages({ documented, index, refs })).toThrow('@mosetta/x: two parts of its page land on #a');
   });
 
@@ -196,7 +196,7 @@ describe('the docs site lays the documentation out as Fumadocs pages', () => {
 
     const howNodes = flat(pages.find((p) => p.route === '/how-it-works')!.layout);
     expect(howNodes.some((n) => n.reference === 'docs:diagram' && n.settings?.src === 'https://cdn.example.dev/packages/core/docs-assets/architecture-overview.jpg')).toBe(true);
-    expect(howNodes.some((n) => n.reference === 'docs:liveExample' && n.settings?.tileAddress === 'docs/demoCounter')).toBe(true);
+    expect(howNodes.some((n) => n.reference === 'docs:liveExample' && n.settings?.tileAddress === '@mosetta/docs/demoCounter')).toBe(true);
 
     const quickNodes = flat(pages.find((p) => p.route === '/quick-start')!.layout);
     expect(quickNodes.some((n) => n.reference === 'docs:steps')).toBe(true);
@@ -231,18 +231,18 @@ describe('the docs site lays the documentation out as Fumadocs pages', () => {
         ' * @doc Button',
         ' * A button.',
         ' * ![Button diagram](../../docs-assets/button.jpg "Button Anatomy")',
-        ' * @preview mosetta-ui/button | Live Button | {"text":"Go","variant":"default"}',
+        ' * @preview @mosetta/ui-kit-react/button | Live Button | {"text":"Go","variant":"default"}',
         ' * @callout tip | Theme | Uses theme tokens.',
         ' */',
       ].join('\n'),
-    }], { owner: 'mosetta-ui', slug: 'button', kind: 'tile' })!;
+    }], { owner: '@mosetta/ui-kit-react', slug: 'button', kind: 'tile' })!;
     const index = new DocIndex();
     index.add(withDirectives);
-    const documented = [{ name: '@mosetta/ui-kit-react', description: 'Kit', palette: { brand: 'mosetta-ui' }, owners: ['@mosetta/ui-kit-react', 'mosetta-ui'], modules: [withDirectives] }];
+    const documented = [{ name: '@mosetta/ui-kit-react', description: 'Kit', palette: {}, owners: ['@mosetta/ui-kit-react'], modules: [withDirectives] }];
     const pages = docsSitePages({ documented, index, refs, imageUrlOf: (p) => `https://cdn.example.dev/${p}` });
     const nodes = flat(pages[1].layout);
     const live = nodes.find((n) => n.reference === 'docs:liveExample')!;
-    expect(live.settings).toMatchObject({ title: 'Live Button', tileAddress: 'mosetta-ui/button', targetReference: 'ui:button' });
+    expect(live.settings).toMatchObject({ title: 'Live Button', tileAddress: '@mosetta/ui-kit-react/button', targetReference: 'ui:button' });
     expect(live.children[0]).toMatchObject({ reference: 'ui:button', settings: { text: 'Go', variant: 'default' } });
     expect(nodes.find((n) => n.reference === 'docs:callout')!.settings).toEqual({ tone: 'tip', title: 'Theme', text: 'Uses theme tokens.' });
     expect(nodes.find((n) => n.reference === 'docs:diagram')!.settings).toMatchObject({

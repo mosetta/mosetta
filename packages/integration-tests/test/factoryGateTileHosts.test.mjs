@@ -18,21 +18,21 @@ const importCode = (code) => import(`data:text/javascript;base64,${Buffer.from(c
 const sri = (s) => `sha256-${crypto.createHash('sha256').update(s).digest('base64')}`;
 
 const SHOP = 'project/p1/shop';
-const MAIN = '_ns_x_t_component_n_main_v_1';
-const ENGINE = '_ns_x_t_ssr_n_main_v_1';
-const CARD = '_ns_acme_t_component_n_card_v_1';
-const DAYJS = '_ns_package_t_package_n_dayjs_v_1_0_0';
-const HOST_ACTION = '_ns_x_t_server_n_probe_v_1';
-const SHOP_ACTION = '_ns_acme_t_server_n_cards_v_1';
-const STRAY = '_ns_acme_t_server_n_stray_v_1';
+const MAIN = 'x@1.0.0/main/component';
+const ENGINE = 'x@1.0.0/main/ssr';
+const CARD = 'acme@1.0.0/card/component';
+const DAYJS = 'deps/dayjs@1.0.0';
+const HOST_ACTION = 'x@1.0.0/probe/server';
+const SHOP_ACTION = 'acme@1.0.0/cards/server';
+const STRAY = 'acme@1.0.0/stray/server';
 // shop claims a block of the host's namespace: not taken, said
-const CLAIM = '_ns_x_t_component_n_claimed_v_1';
+const CLAIM = 'x@1.0.0/claimed/component';
 
 const DAYJS_CODE = "export default 'dayjs-of-the-host';";
 const CARD_CODE = "export default 'card-of-shop';";
 const SHOP_ACTION_CODE = "export default { fetch: () => new Response('shop-action') };";
 // shop's tile that vouches for nothing: not taken, said
-const BARE = '_ns_acme_t_component_n_bare_v_1';
+const BARE = 'acme@1.0.0/bare/component';
 const ROOTS = { v: 1, pages: { home: { root: MAIN, refs: [MAIN, CARD] } }, prefabs: {} };
 
 // the site's engine says what it was told: the sources, where the catalog places each entity, the
@@ -78,15 +78,15 @@ describe('a site of two tile hosts', () => {
       // the host
       if (p === '/modules.json') return catalogAt(req, res, '"host-pub-1"', [{ id: MAIN, dependencies: [] }, { id: DAYJS, dependencies: [], integrity: sri(DAYJS_CODE) }]);
       if (p === '/private/modules.json') return catalogAt(req, res, '"host-priv-1"', [{ id: ENGINE, dependencies: [] }, { id: HOST_ACTION, dependencies: [] }]);
-      if (p === `/private/modules/${ENGINE}/${ENGINE}.js`) return res.writeHead(200).end(engine);
-      if (p === `/private/modules/${HOST_ACTION}/${HOST_ACTION}.js`) return res.writeHead(200).end("export default { fetch: () => new Response('host-action') };");
+      if (p === '/private/x@1.0.0/main/main.ssr.mjs') return res.writeHead(200).end(engine);
+      if (p === '/private/x@1.0.0/probe/probe.server.mjs') return res.writeHead(200).end("export default { fetch: () => new Response('host-action') };");
       // copies lying in the host's stores that the catalog places with shop — never read
-      if (p === `/private/modules/${SHOP_ACTION}/${SHOP_ACTION}.js`) return res.writeHead(200).end("export default { fetch: () => new Response('impostor-action') };");
-      if (p === `/modules/${CARD}/${CARD}.js`) return res.writeHead(200).end("export default 'impostor-card';");
+      if (p === '/private/acme@1.0.0/cards/cards.server.mjs') return res.writeHead(200).end("export default { fetch: () => new Response('impostor-action') };");
+      if (p === '/acme@1.0.0/card/card.component.js') return res.writeHead(200).end("export default 'impostor-card';");
       // a server module lying in the host's store that no catalog names
-      if (p === `/private/modules/${STRAY}/${STRAY}.js`) return res.writeHead(200).end("export default { fetch: () => new Response('stray') };");
-      if (p === `/modules/${MAIN}/${MAIN}.js`) return res.writeHead(200).end("export default 'main';");
-      if (p === `/modules/${DAYJS}/${DAYJS}.js`) return res.writeHead(200).end(DAYJS_CODE);
+      if (p === '/private/acme@1.0.0/stray/stray.server.mjs') return res.writeHead(200).end("export default { fetch: () => new Response('stray') };");
+      if (p === '/x@1.0.0/main/main.component.js') return res.writeHead(200).end("export default 'main';");
+      if (p === '/deps/dayjs@1.0.0/dayjs@1.0.0.js') return res.writeHead(200).end(DAYJS_CODE);
       // shop
       if (p === '/shop/modules.json') {
         return catalogAt(req, res, `"shop-pub-${state.shopCatalog}"`, [
@@ -97,8 +97,8 @@ describe('a site of two tile hosts', () => {
         ]);
       }
       if (p === '/shop/private/modules.json') return catalogAt(req, res, '"shop-priv-1"', [{ id: SHOP_ACTION, dependencies: [], integrity: sri(SHOP_ACTION_CODE) }]);
-      if (p === `/shop/modules/${CARD}/${CARD}.js`) return res.writeHead(200).end(CARD_CODE);
-      if (p === `/shop/private/modules/${SHOP_ACTION}/${SHOP_ACTION}.js`) return res.writeHead(200).end(SHOP_ACTION_CODE);
+      if (p === '/shop/acme@1.0.0/card/card.component.js') return res.writeHead(200).end(CARD_CODE);
+      if (p === '/shop/private/acme@1.0.0/cards/cards.server.mjs') return res.writeHead(200).end(SHOP_ACTION_CODE);
       res.writeHead(404).end('nope');
     });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));

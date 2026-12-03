@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AppError } from '@mosetta/core';
+import { cssScopeClass } from '@mosetta/core/naming';
 import { parseReference, tileScopeClass } from '../src/utils/tileReference';
 import {
   defineComponentSide,
@@ -12,16 +13,25 @@ import { previewSlots, slotKey } from '../src/utils/previewSlots';
 import { ReactBindingError } from '../src/errors';
 
 describe('tileReference helpers', () => {
-  it('parses canonical tile references and composes matching CSS scope classes', () => {
-    const ref = '_ns_mosetta-ui_t_component_n_heading_v_1_2_3';
-    const parsed = parseReference(ref);
-    expect(parsed).toEqual({
-      namespace: 'mosetta-ui',
+  it('parses canonical and shorthand tile references and composes matching CSS scope classes', () => {
+    const fullRef = '@mosetta/ui-kit-react@1.2.3/forms/heading/component';
+    const shortRef = '@mosetta/ui-kit-react@1.2.3/forms/heading';
+    const parsedFull = parseReference(fullRef);
+    const parsedShort = parseReference(shortRef);
+
+    expect(parsedFull).toEqual({
+      namespace: '@mosetta/ui-kit-react',
       type: 'component',
-      name: 'heading',
-      version: '1_2_3',
+      name: 'forms/heading',
+      version: '1.2.3',
     });
-    expect(tileScopeClass(parsed)).toBe(ref);
+    expect(parsedShort).toEqual(parsedFull);
+
+    const expectedClass = cssScopeClass(fullRef);
+    expect(expectedClass).toMatch(/^m-[a-zA-Z0-9_-]+-[0-9a-f]{8}$/);
+    expect(tileScopeClass(parsedFull)).toBe(expectedClass);
+    expect(tileScopeClass(shortRef)).toBe(expectedClass);
+    expect(tileScopeClass(fullRef)).toBe(expectedClass);
   });
 
   it('throws ReactBindingError for invalid tile references', () => {

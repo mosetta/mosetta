@@ -13,7 +13,7 @@ import { signRequest } from '../../stores/src/stores';
 import type { IStoreConnector, IStoreCapability } from '../../stores/src/stores';
 
 const ORIGIN = 'https://dev.test';
-const REF = '_ns_local_t_component_n_Page_v_1_0_0';
+const REF = 'local@1.0.0/Page/component';
 const DRAFT = 'pages/article/drafts/d-000001.json';
 const PREVIEW = '/article?previewToken=article.d-000001';
 const OPEN = '/__mosetta__/preview/open?previewToken=article.d-000001&path=/article';
@@ -178,7 +178,7 @@ describe('local publication validation details', () => {
       const response = await f.call('/__mosetta__/content/commands', { method: 'POST', headers: { cookie: f.cookie, origin: ORIGIN }, body: JSON.stringify({ action, input }) });
       expect(response.status).toBe(200); return response.json() as Promise<Record<string, unknown>>;
     };
-    const reference = '_ns_unknown_t_component_n_Missing_v_1_0_0';
+    const reference = 'unknown@1.0.0/Missing/component';
     const created = await command('create', { kind: 'pages', name: 'broken', scopeId: 'common', document: { ...f.document('/broken'), reference } });
     expect(created.ok).toBe(true);
     const rejected = await command('publish', { target: created.target, draftId: created.draftId });

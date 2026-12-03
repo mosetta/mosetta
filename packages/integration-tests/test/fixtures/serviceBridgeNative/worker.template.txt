@@ -24,7 +24,7 @@ const BRAND = 'service-probe';
 const VERSION = '1.0.0';
 const MODULE = fullServerTileId({ namespace: BRAND, name: 'bridgeProbe', version: VERSION });
 const TURN = '/api/server-action/' + MODULE + '/turn';
-const CONTENT = '_ns_mosetta-editor_t_server_n_content_v_0_0_94';
+const CONTENT = '@mosetta/editor@0.0.96/content/server';
 const policy = new AccessPassPolicy({ issuer: 'https://root.test', audience: 'mosetta:native-service-proof' });
 const keys = new AccessKeyRepository({ keys: [PRIVATE_KEY] }, PRIVATE_KEY.kid);
 const sessions = new MemoryIdentitySessions();
@@ -46,7 +46,7 @@ let forwards = 0;
 let runner;
 const shop = { id: PROJECT, namespace: 'shop', subdomain: 'shop', status: 'active', ready: true, mode: 'shared', storage: { bucket: null, prefix: 'shop/' }, createdAt: '2026-01-01T00:00:00Z' };
 const publisher = { ...shop, id: 'publisher-project', namespace: BRAND, subdomain: 'assistant' };
-const technicalGrant = ['mosetta-editor/content', CODE_GRANT];
+const technicalGrant = ['@mosetta/editor/content', CODE_GRANT];
 const held = { brand: BRAND, publisher: PUBLISHER, installation: 'installation_1', key: 'msi_technical-not-human', version: VERSION,
   grant: technicalGrant, at: '2026-01-01T00:00:00Z', by: 'operator' };
 const installation = { id: held.installation, keyHash: 'not-a-human-credential', consumer: SHOP, brand: BRAND, version: VERSION,
@@ -143,11 +143,11 @@ export default {
     if (url.pathname === '/reset') { active = true; return Response.json({ ready: true }); }
     if (url.pathname === '/seed') {
       const alice = await manager.open({ personId: 'alice', kind: 'program', label: 'Native Alice', grant: { id: crypto.randomUUID(), ceiling: [
-        { projectId: PROJECT, permission: 'assistant.use', scopeId: 'common' }, { projectId: PROJECT, permission: 'content.read', scopeId: 'common' },
+        { projectId: PROJECT, permission: '@mosetta/assistant.use', scopeId: 'common' }, { projectId: PROJECT, permission: 'content.read', scopeId: 'common' },
         { projectId: PROJECT, permission: 'content.edit', scopeId: 'common' }, { projectId: PROJECT, permission: 'code.edit', scopeId: '*' },
       ] } });
       const bob = await manager.open({ personId: 'bob', kind: 'program', label: 'Native Bob', grant: { id: crypto.randomUUID(), ceiling: [
-        { projectId: PROJECT, permission: 'assistant.use', scopeId: 'blog' }, { projectId: PROJECT, permission: 'content.read', scopeId: 'blog' },
+        { projectId: PROJECT, permission: '@mosetta/assistant.use', scopeId: 'blog' }, { projectId: PROJECT, permission: 'content.read', scopeId: 'blog' },
       ] } });
       // Establish readiness through the real public-key RPC before the parallel service scenario.
       // The key cache deliberately rejects overlapping cold reads; its separate tests cover that policy.

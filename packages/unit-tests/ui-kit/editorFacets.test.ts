@@ -6,13 +6,14 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { IBlueprintNode } from '@mosetta/core';
+import { parseBlueprintRef } from '@mosetta/core';
 import type { IEditorSide } from '../../react/src/utils/definers';
 
 const PACKAGES = path.resolve(__dirname, '../..');
 const KITS = [
-  { dir: 'ui-kit-react', namespace: 'mosetta-ui' },
-  { dir: 'blog-kit', namespace: 'mosetta-blog' },
-  { dir: 'i18n-kit', namespace: 'mosetta-i18n' },
+  { dir: 'ui-kit-react', namespace: '@mosetta/ui-kit-react' },
+  { dir: 'blog-kit', namespace: '@mosetta/blog-kit' },
+  { dir: 'i18n-kit', namespace: '@mosetta/i18n-kit' },
 ];
 
 const facets = KITS.flatMap(({ dir, namespace }) => readdirSync(path.join(PACKAGES, dir, 'tiles'))
@@ -22,7 +23,7 @@ const facets = KITS.flatMap(({ dir, namespace }) => readdirSync(path.join(PACKAG
 /** the components the kits bring, by full reference */
 const known = new Set(KITS.flatMap(({ dir, namespace }) => readdirSync(path.join(PACKAGES, dir, 'tiles'))
   .filter((name) => existsSync(path.join(PACKAGES, dir, 'tiles', name, `${name}.component.tsx`)))
-  .map((name) => `_ns_${namespace}_t_component_n_${name}_v_0_0_1`)));
+  .map((name) => `${namespace}@0.0.1/${name}`)));
 
 function walk(nodes: readonly IBlueprintNode[], visit: (node: IBlueprintNode) => void): void {
   for (const node of nodes) {
@@ -38,7 +39,7 @@ function checkTree(where: string, nodes: readonly IBlueprintNode[]): void {
     ids.add(node.id);
     expect(known.has(node.reference), `${where}: ${node.reference} is a module of the kits`).toBe(true);
     const panels = (node.settings as { panels?: readonly { id?: string; child?: string }[] } | undefined)?.panels;
-    if (node.reference.includes('_n_dock_') && panels) {
+    if (parseBlueprintRef(node.reference)?.tile === 'dock' && panels) {
       const held = new Set((node.children ?? []).map((child) => child.id));
       for (const panel of panels) {
         expect(typeof panel.id, `${where}: a dock panel has an id`).toBe('string');
@@ -52,7 +53,7 @@ describe('the editor facets of the kits', () => {
   // Cold Vite transforms share CPU with the other suites; these assertions check metadata, not import speed.
   it.each(facets)('$namespace/$name: its preview and variants stand', async ({ name, namespace, file }) => {
     const facet = (await import(file) as { default: IEditorSide }).default;
-    const self = `_ns_${namespace}_t_component_n_${name}_v_0_0_1`;
+    const self = `${namespace}@0.0.1/${name}`;
     if (typeof facet.preview === 'object') checkTree(`${name} preview`, facet.preview.children);
     const names = new Set<string>();
     for (const variant of facet.variants ?? []) {

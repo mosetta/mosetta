@@ -22,7 +22,7 @@ function fixture() {
     ['/article/drafts/d-000001.json', { seq: 1, content: 'Private draft fixture' }],
   ]);
   const files = new Map([
-    ['/current/private/modules/secret.js', 'private artifact fixture'],
+    ['/current/private/acme@1.0.0/secret/secret.server.mjs', 'private artifact fixture'],
     ['/current/public/assets/logo%wide.png', 'public percent filename'],
     ['/current/public/assets/лого.svg', 'public Unicode asset'],
     ['/current/public/assets/скрипт.js', 'public Unicode script'],
@@ -66,8 +66,8 @@ function fixture() {
 
 describe('one canonical dev provider path for authorization and dispatch', () => {
   it.each([DRAFT, ALIAS, '/__mosetta__%2fcontent/pages/article/drafts/d-000001.json',
-    '/%70rivate/modules/secret.js', '/__mosetta_s3__/%63ontent/pages/article/drafts/d-000001.json',
-    '/%5f_mosetta_s3__/private-code/modules/secret.js'])('requires the private signature before dispatch or disk access: %s', async (path) => {
+    '/%70rivate/acme@1.0.0/secret/secret.server.mjs', '/__mosetta_s3__/%63ontent/pages/article/drafts/d-000001.json',
+    '/%5f_mosetta_s3__/private-code/acme@1.0.0/secret/secret.server.mjs'])('requires the private signature before dispatch or disk access: %s', async (path) => {
     const f = fixture();
     expect((await f.call(path)).status).toBe(403);
     expect(f.draftReads).toEqual([]);
@@ -81,7 +81,7 @@ describe('one canonical dev provider path for authorization and dispatch', () =>
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ seq: 1, content: 'Private draft fixture' });
     expect(f.draftReads).toEqual(['/article/drafts/d-000001.json']);
-    const privateCode = await f.signed('/%70rivate/modules/secret.js');
+    const privateCode = await f.signed('/%70rivate/acme@1.0.0/secret/secret.server.mjs');
     expect(privateCode.status).toBe(200);
     expect(await privateCode.text()).toBe('private artifact fixture');
   });
@@ -106,13 +106,13 @@ describe('one canonical dev provider path for authorization and dispatch', () =>
 
   it('does not decode a residual escape into another private route or let a later disk URL normalize traversal', async () => {
     const f = fixture();
-    for (const path of ['/__mosetta__/%2563ontent/pages/article/drafts/d-000001.json', '/%2570rivate/modules/secret.js',
-      '/%252e%252e/private/modules/secret.js', '/assets/%252e%252e/%252e%252e/private/modules/secret.js']) {
+    for (const path of ['/__mosetta__/%2563ontent/pages/article/drafts/d-000001.json', '/%2570rivate/acme@1.0.0/secret/secret.server.mjs',
+      '/%252e%252e/private/acme@1.0.0/secret/secret.server.mjs', '/assets/%252e%252e/%252e%252e/private/acme@1.0.0/secret/secret.server.mjs']) {
       expect((await f.call(path)).status, path).toBe(404);
     }
     expect(f.draftReads).toEqual([]);
     expect(f.privateArtifacts).toEqual([]);
-    expect(f.diskReads).not.toContain('/current/private/modules/secret.js');
+    expect(f.diskReads).not.toContain('/current/private/acme@1.0.0/secret/secret.server.mjs');
     expect(f.writes).toEqual([]);
   });
 

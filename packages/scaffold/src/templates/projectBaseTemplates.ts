@@ -5,20 +5,18 @@ export type TProjectTemplate = 'starter' | 'blank' | 'blog';
 
 export interface IProjectBaseContext {
   readonly name: string;
-  readonly brand: string;
   readonly version: string;
-  readonly paletteId: string;
   readonly template: TProjectTemplate;
 }
 
 export interface IProjectTemplateContext {
-  readonly brand: string;
+  readonly packageName: string;
   readonly version: string;
 }
 
 export interface IPageDocumentParams {
   readonly id: string;
-  readonly brand: string;
+  readonly packageName: string;
   readonly version: string;
   readonly pattern: string;
   readonly children: readonly Record<string, unknown>[];
@@ -31,6 +29,22 @@ const SHARED_SINGLETONS = {
   '@mosetta/di': { singleton: true },
   '@mosetta/runtime': { singleton: true },
 };
+
+function exportsForTemplate(template: TProjectTemplate): Record<string, string> {
+  const base: Record<string, string> = {
+    './main': './tiles/main/main.component.tsx',
+  };
+  if (template === 'starter') {
+    base['./hero'] = './tiles/hero/hero.component.tsx';
+    base['./counter'] = './tiles/counter/counter.component.tsx';
+  } else if (template === 'blank') {
+    base['./welcome'] = './tiles/welcome/welcome.component.tsx';
+  } else if (template === 'blog') {
+    base['./postHeader'] = './tiles/postHeader/postHeader.component.tsx';
+    base['./postList'] = './tiles/postList/postList.component.tsx';
+  }
+  return base;
+}
 
 /** Renders manifests, root tiles, guides, and page documents shared by all project templates. */
 export class ProjectBaseTemplates {
@@ -49,7 +63,7 @@ export class ProjectBaseTemplates {
     return `${JSON.stringify({
       id: params.id,
       reference: ScaffoldNames.formatTileReference({
-        brand: params.brand,
+        pkg: params.packageName,
         type: 'component',
         name: 'main',
         version: params.version,
@@ -66,24 +80,27 @@ export class ProjectBaseTemplates {
   }
 
   static populate(files: Map<string, string>, context: IProjectBaseContext): void {
-    files.set('package.json', ProjectBaseTemplates.renderPackageJson(context.name, context.version));
+    files.set('package.json', ProjectBaseTemplates.renderPackageJson(context.name, context.version, context.template));
     files.set('tsconfig.json', ProjectBaseTemplates.renderTsconfigJson());
-    files.set('mosetta.json', ProjectBaseTemplates.renderMosettaJson(context.brand, context.paletteId));
-    files.set('config.json', ProjectBaseTemplates.renderConfigJson(context.brand));
+    files.set('config.json', ProjectBaseTemplates.renderConfigJson(context.name));
     files.set('.gitignore', ProjectBaseTemplates.renderGitignore());
-    files.set('README.md', ProjectDocsTemplates.renderReadmeMd(context.brand, context.template));
-    files.set('AGENTS.md', ProjectDocsTemplates.renderAgentsMd(context.brand, context.template));
+    files.set('README.md', ProjectDocsTemplates.renderReadmeMd(context.name, context.template));
+    files.set('AGENTS.md', ProjectDocsTemplates.renderAgentsMd(context.name, context.template));
     files.set('tiles/global.d.ts', 'declare module \'*.css\';\n');
     files.set('tiles/main/main.component.tsx', ProjectBaseTemplates.renderMainComponent());
     files.set('tiles/main/main.script.tsx', ProjectBaseTemplates.renderMainScript());
   }
 
-  private static renderPackageJson(name: string, version: string): string {
+  private static renderPackageJson(name: string, version: string, template: TProjectTemplate): string {
     return `${JSON.stringify({
       name,
       version,
       private: true,
       type: 'module',
+      exports: exportsForTemplate(template),
+      mosetta: {
+        title: name,
+      },
       scripts: {
         dev: 'mosetta dev',
         build: 'mosetta build',
@@ -133,18 +150,9 @@ export class ProjectBaseTemplates {
     }, null, 2)}\n`;
   }
 
-  private static renderMosettaJson(brand: string, paletteId: string): string {
+  private static renderConfigJson(packageName: string): string {
     return `${JSON.stringify({
-      id: paletteId,
-      type: 'library',
-      brand,
-      devLibraries: ['@mosetta/editor'],
-    }, null, 2)}\n`;
-  }
-
-  private static renderConfigJson(brand: string): string {
-    return `${JSON.stringify({
-      namespace: brand,
+      namespace: packageName,
     }, null, 2)}\n`;
   }
 

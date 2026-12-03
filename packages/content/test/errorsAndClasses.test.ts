@@ -70,12 +70,12 @@ describe('@mosetta/content error hierarchy', () => {
 describe('@mosetta/content OOP classes', () => {
   const samplePage: IPageDoc = {
     id: 'root',
-    reference: '_ns_mosetta-ui_t_component_n_page_v_1_0_0',
+    reference: '@mosetta/ui@1.0.0/page/component',
     pattern: '/hello',
     children: [
       {
         id: 'node-1',
-        reference: '_ns_mosetta-ui_t_component_n_heading_v_1_0_0',
+        reference: '@mosetta/ui@1.0.0/heading/component',
         settings: { text: 'Welcome' },
         children: [],
       },
@@ -95,5 +95,28 @@ describe('@mosetta/content OOP classes', () => {
     expect(PageTreeOps.findNode(edited.page, 'node-1')?.settings?.text).toBe('Updated');
     expect(edited.page.history).toHaveLength(1);
     expect(edited.done).toEqual(['set node-1 › text', 'route /updated']);
+  });
+
+  it('supports scoped @scope/pkg and multi-segment tiles in PageEditEngine upgrade/insert/reference', () => {
+    const scopedPage: IPageDoc = {
+      id: 'root',
+      reference: '@acme/site@1.0.0/shell/main/component',
+      pattern: '/scoped',
+      children: [
+        { id: 'n1', reference: '@acme/ui@1.0.0/forms/button/component', children: [] },
+        { id: 'n2', reference: '@acme/ui@1.0.0/forms/card', children: [] },
+      ],
+    };
+    const upgraded = PageEditEngine.applyEdits(scopedPage, [
+      { op: 'upgrade', palette: '@acme/ui', version: '2.0.0' },
+      { op: 'insert', parent: 'root', block: { reference: '@acme/ui@2.0.0/forms/badge/component' } },
+      { op: 'reference', node: 'n1', reference: '@acme/ui@2.0.0/forms/link/component' },
+    ]);
+    expect(upgraded.page.children.map((c) => c.reference)).toEqual([
+      '@acme/ui@2.0.0/forms/link/component',
+      '@acme/ui@2.0.0/forms/card',
+      '@acme/ui@2.0.0/forms/badge/component',
+    ]);
+    expect(PageOutline.nodesOf(upgraded.page)[1]?.block).toBe('@acme/ui/forms/link');
   });
 });

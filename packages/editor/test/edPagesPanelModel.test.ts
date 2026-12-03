@@ -60,8 +60,8 @@ describe('PagesPanelModel', () => {
 
 describe('PreviewBridgeProtocol', () => {
   it('builds bridge ids and validates hello/port-offer envelopes', () => {
-    expect(PreviewBridgeProtocol.bridgeIdOf({ namespace: 'mosetta-editor', type: 'component', name: 'canvas', version: '0_0_9' }))
-      .toBe('_ns_mosetta-editor_t_component_n_previewBridge_v_0_0_9');
+    expect(PreviewBridgeProtocol.bridgeIdOf({ namespace: '@mosetta/editor', type: 'component', name: 'canvas', version: '0.0.9' }))
+      .toBe('@mosetta/editor@0.0.9/previewBridge');
     expect(PreviewBridgeProtocol.isHello({ mosetta: PREVIEW_HELLO, protocol: PREVIEW_PROTOCOL_VERSION })).toBe(true);
     expect(PreviewBridgeProtocol.isHello({ mosetta: PREVIEW_HELLO, protocol: 99 })).toBe(false);
     expect(PreviewBridgeProtocol.isPortOffer({ mosetta: PREVIEW_PORT, protocol: PREVIEW_PROTOCOL_VERSION })).toBe(true);

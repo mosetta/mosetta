@@ -1,6 +1,6 @@
 # mosetta documentation site
 
-The blocks and conceptual guides of mosetta's documentation site (`brand: docs`). The site is an
+The blocks and conceptual guides of mosetta's documentation site (`@mosetta/docs`). The site is an
 ordinary site on the platform: its pages are composed from the tile kit's blocks, these site-palette
 blocks, the conceptual guides in `guides/`, and the reference gathered from doc comments in the
 framework's code.
@@ -27,6 +27,8 @@ framework's code.
 node ../../packages/cli/bin/mosetta.mjs build --root . --released https://code.mosetta.org/platform/modules.json
 node ../../packages/cli/bin/mosetta.mjs push --root .
 ```
+
+Host binding lives outside `package.json` in `.mosetta/publish.json` (managed via `mosetta login` / `mosetta link`) or can be passed directly with `MOSETTA_*` environment variables and CLI flags (`--cabinet`, `--api`, `--target-path`, `--project`, `--palette-id`).
 
 Pages are laid out by `tools/docs/compose.mjs` from `apps/docs/guides/` and the repository's
 packages, through the installation's MCP server.

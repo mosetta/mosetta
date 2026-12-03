@@ -541,6 +541,140 @@ function createHranaClient(opts, env) {
   return { query, batch, pipelineUrl, useDockerProxy };
 }
 
+const CATCHUP_SCHEMA_QUERY_SQL = `SELECT type, name, sql FROM sqlite_schema
+WHERE (type = 'table' AND name IN ('projects', 'tile_palettes', 'project_io_palette_ensures', 'identity_sessions', 'project_external_tile_hosts', 'project_domains'))
+   OR (type = 'index' AND name IN ('tile_palettes_id', 'project_external_tile_hosts_by_project', 'project_domains_by_project'))
+   OR (type = 'trigger' AND name = 'project_io_palette_ensure')`;
+
+const CATCHUP_PALETTE_TRIGGER_SQL = `CREATE TRIGGER project_io_palette_ensure AFTER INSERT ON project_io_palette_ensures BEGIN
+  INSERT INTO project_io_assert(required) SELECT NULL WHERE EXISTS(
+    SELECT 1 FROM projects other WHERE other.id <> NEW.project_id AND COALESCE(other.namespace, other.subdomain) = NEW.brand
+  );
+  INSERT INTO tile_palettes(id, brand, project_id, created_at)
+    VALUES(COALESCE(NEW.palette_id, 'pal_' || lower(hex(randomblob(12)))), NEW.brand, NEW.project_id, NEW.created_at_ms)
+    ON CONFLICT(brand) DO NOTHING;
+  INSERT INTO project_io_assert(required) SELECT NULL WHERE NOT EXISTS(
+    SELECT 1 FROM tile_palettes WHERE brand = NEW.brand AND project_id = NEW.project_id
+  );
+  INSERT INTO palette_attachments(project_id, brand, attached_at) VALUES(NEW.project_id, NEW.brand, NEW.created_at_ms)
+    ON CONFLICT(project_id, brand) DO NOTHING;
+  UPDATE project_io_palette_ensures SET next_generation = (SELECT source_generation FROM project_resource_catalogues WHERE project_id = NEW.project_id)
+    WHERE operation_id = NEW.operation_id;
+  INSERT INTO project_io_assert(required) SELECT NULL WHERE NOT EXISTS(
+    SELECT 1 FROM project_io_palette_ensures WHERE operation_id = NEW.operation_id
+      AND next_generation IN (previous_generation, previous_generation + 1)
+  );
+END`;
+
+const CATCHUP_EXTERNAL_TILE_HOSTS_SQL = `CREATE TABLE IF NOT EXISTS project_external_tile_hosts (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  url TEXT NOT NULL,
+  label TEXT,
+  allow_server_actions INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  UNIQUE(project_id, url)
+)`;
+
+const CATCHUP_PROJECT_DOMAINS_SQL = `CREATE TABLE IF NOT EXISTS project_domains (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  domain TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'pending',
+  verification_token TEXT NOT NULL,
+  verified_at TEXT,
+  created_at TEXT NOT NULL
+)`;
+
+async function reconcilePreSquashSchema(db) {
+  const schemaRows = await db.query(CATCHUP_SCHEMA_QUERY_SQL);
+  const tables = new Set();
+  const indexes = new Set();
+  const triggers = new Map();
+  for (const row of schemaRows) {
+    if (row.type === 'table') tables.add(String(row.name));
+    else if (row.type === 'index') indexes.add(String(row.name));
+    else if (row.type === 'trigger') triggers.set(String(row.name), row.sql ?? null);
+  }
+  if (tables.size === 0) return [];
+
+  const stmts = [];
+  const repaired = [];
+  const columnsOf = async (table) => new Set((await db.query(`PRAGMA table_info(${table})`)).map((r) => String(r.name)));
+
+  if (tables.has('tile_palettes')) {
+    const cols = await columnsOf('tile_palettes');
+    if (!cols.has('id')) {
+      stmts.push({ sql: 'ALTER TABLE tile_palettes ADD COLUMN id TEXT', params: [] });
+      stmts.push({ sql: "UPDATE tile_palettes SET id = 'pal_' || lower(hex(randomblob(12))) WHERE id IS NULL", params: [] });
+      repaired.push('0045_tile_palettes.id');
+    } else {
+      const missing = await db.query('SELECT 1 AS missing FROM tile_palettes WHERE id IS NULL LIMIT 1');
+      if (missing.length > 0) {
+        stmts.push({ sql: "UPDATE tile_palettes SET id = 'pal_' || lower(hex(randomblob(12))) WHERE id IS NULL", params: [] });
+        repaired.push('0045_tile_palettes.backfill_id');
+      }
+    }
+    if (!indexes.has('tile_palettes_id')) {
+      stmts.push({ sql: 'CREATE UNIQUE INDEX IF NOT EXISTS tile_palettes_id ON tile_palettes(id)', params: [] });
+      repaired.push('0045_tile_palettes_id');
+    }
+  }
+
+  if (tables.has('project_io_palette_ensures')) {
+    const cols = await columnsOf('project_io_palette_ensures');
+    if (!cols.has('palette_id')) {
+      stmts.push({ sql: 'ALTER TABLE project_io_palette_ensures ADD COLUMN palette_id TEXT', params: [] });
+      repaired.push('0045_project_io_palette_ensures.palette_id');
+    }
+    const triggerSql = triggers.get('project_io_palette_ensure') ?? null;
+    if (!triggers.has('project_io_palette_ensure') || !String(triggerSql ?? '').includes('NEW.palette_id')) {
+      stmts.push({ sql: 'DROP TRIGGER IF EXISTS project_io_palette_ensure', params: [] });
+      stmts.push({ sql: CATCHUP_PALETTE_TRIGGER_SQL, params: [] });
+      repaired.push('0045_project_io_palette_ensure');
+    }
+  }
+
+  if (tables.has('identity_sessions')) {
+    const cols = await columnsOf('identity_sessions');
+    if (!cols.has('dismissed_at')) {
+      stmts.push({ sql: 'ALTER TABLE identity_sessions ADD COLUMN dismissed_at INTEGER', params: [] });
+      repaired.push('0046_identity_sessions.dismissed_at');
+    }
+  }
+
+  if (tables.has('projects')) {
+    if (!tables.has('project_external_tile_hosts')) {
+      stmts.push({ sql: CATCHUP_EXTERNAL_TILE_HOSTS_SQL, params: [] });
+      repaired.push('0047_project_external_tile_hosts');
+    }
+    if (!indexes.has('project_external_tile_hosts_by_project')) {
+      stmts.push({
+        sql: 'CREATE INDEX IF NOT EXISTS project_external_tile_hosts_by_project ON project_external_tile_hosts(project_id)',
+        params: [],
+      });
+      repaired.push('0047_project_external_tile_hosts_by_project');
+    }
+    if (!tables.has('project_domains')) {
+      stmts.push({ sql: CATCHUP_PROJECT_DOMAINS_SQL, params: [] });
+      repaired.push('0048_project_domains');
+    }
+    if (!indexes.has('project_domains_by_project')) {
+      stmts.push({
+        sql: 'CREATE INDEX IF NOT EXISTS project_domains_by_project ON project_domains(project_id)',
+        params: [],
+      });
+      repaired.push('0048_project_domains_by_project');
+    }
+  }
+
+  if (stmts.length > 0) {
+    await db.batch(stmts);
+  }
+  return repaired;
+}
+
 async function applyRegistryMigrations(db) {
   console.log(`bootstrap: waiting for sqld (${db.pipelineUrl}${db.useDockerProxy ? ' via caddy' : ''})...`);
   await retry('sqld readiness', () => db.query('SELECT 1 AS ok'), { attempts: 30, delayMs: 1_000 });
@@ -564,6 +698,11 @@ async function applyRegistryMigrations(db) {
     });
     await db.batch(stmts);
     newlyApplied.push(name);
+  }
+
+  const repaired = appliedSet.has('0001_init') ? await reconcilePreSquashSchema(db) : [];
+  if (repaired.length > 0) {
+    console.log(`bootstrap: reconciled pre-squash registry schema (${repaired.join(', ')})`);
   }
 
   console.log(
@@ -732,7 +871,7 @@ async function ensureDevOwnerUser(db, env, projectIds, now) {
   }
 
   // The `owner` role carries `[{"permission":"*","scopeId":"*"}]`, which grants full ownership
-  // on every seeded project including `cabinet.operate` on `cabinet`.
+  // on every seeded project including `@mosetta/cabinet.operate` on `cabinet`.
   for (const projectId of projectIds) {
     stmts.push({
       sql: 'INSERT OR IGNORE INTO grants (project_id, user_id, role_id) VALUES (?, ?, ?)',
@@ -761,15 +900,15 @@ async function ensureSystemProjects(opts, db, env) {
     envUpdated = true;
   }
 
-  // Register and attach the `cabinet` tile palette to the `cabinet` project idempotently.
+  // Register and attach the `@mosetta/cabinet` tile palette to the `cabinet` project idempotently.
   await db.batch([
     {
-      sql: 'INSERT INTO tile_palettes (brand, project_id, created_at) VALUES (?, ?, ?) ON CONFLICT (brand) DO NOTHING',
-      params: ['cabinet', cabinetId, now],
+      sql: 'INSERT INTO tile_palettes (id, brand, project_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (brand) DO NOTHING',
+      params: [`pal_${crypto.randomBytes(12).toString('hex')}`, '@mosetta/cabinet', cabinetId, now],
     },
     {
       sql: 'INSERT INTO palette_attachments (project_id, brand, attached_at) VALUES (?, ?, ?) ON CONFLICT (project_id, brand) DO NOTHING',
-      params: [cabinetId, 'cabinet', now],
+      params: [cabinetId, '@mosetta/cabinet', now],
     },
   ]);
 

@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { defineEditorSide, useEditorEndpoint, useSettingsDraft } from '@mosetta/react';
-import { paletteToolIdOf, toolIdOf } from '@mosetta/server-action/mcp';
+import { moduleParts, paletteToolIdOf, toolIdOf } from '@mosetta/server-action/mcp';
 import type { IMcpTool, IOfferingModule } from '@mosetta/server-action/mcp';
 import { Composer } from '@mosetta/ui';
 import '@mosetta/ui/composer.css';
@@ -42,7 +42,7 @@ function useToolsOffered(): Map<string, IToolOffered[]> | null {
       for (const action of actions) {
         if (!action.tool) continue;
         const id = toolIdOf(module, action.name);
-        const palette = id.split('/')[0];
+        const palette = moduleParts(module).palette;
         byPalette.set(palette, [...byPalette.get(palette) ?? [], { id, name: action.tool, description: action.description, readOnly: action.readOnly === true }]);
       }
     }

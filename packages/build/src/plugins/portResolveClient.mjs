@@ -4,7 +4,7 @@ import { applyBrowserField, applyBrowserEntry, applyBrowserBareMap, BROWSER_EMPT
 import { probeFile, isDirectoryRequest } from '../probeFile.mjs';
 import { inlineInputSourcemap } from './portResolveEsbuild.mjs';
 
-const LOADER = { '.ts': 'ts', '.tsx': 'tsx', '.js': 'js', '.mjs': 'js', '.cjs': 'js', '.json': 'json' };
+const LOADER = { '.ts': 'ts', '.tsx': 'tsx', '.js': 'js', '.jsx': 'jsx', '.mjs': 'js', '.cjs': 'js', '.json': 'json' };
 
 /**
  * Client-side esbuild resolver & loader ON TOP OF THE PORT.

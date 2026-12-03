@@ -1,8 +1,8 @@
 {
   "id": "ui",
-  "reference": "_ns_renderfx_t_component_n_main_v_0_0_1",
+  "reference": "@fixture/renderapp@0.0.1/main",
   "pattern": "/ui",
-  "fallback": "_ns_renderfx_t_component_n_fallback_v_0_0_1",
+  "fallback": "@fixture/renderapp@0.0.1/fallback",
   "settings": {
     "versions": {
       "shared": {
@@ -17,41 +17,41 @@
   "children": [
     {
       "id": "root-stack",
-      "reference": "_ns_mosetta-ui_t_component_n_stack_v_0_0_9",
+      "reference": "@mosetta/ui-kit-react@0.0.9/stack",
       "settings": { "direction": "horizontal", "gap": "lg", "align": "start" },
       "children": [
         {
           "id": "title",
-          "reference": "_ns_mosetta-ui_t_component_n_heading_v_0_0_9",
+          "reference": "@mosetta/ui-kit-react@0.0.9/heading",
           "settings": { "text": "UI Kit demo", "level": 1 },
           "children": []
         },
         {
           "id": "subtitle",
-          "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_9",
+          "reference": "@mosetta/ui-kit-react@0.0.9/text",
           "settings": { "text": "built from mosetta-ui", "tone": "muted", "size": "sm" },
           "children": []
         },
         {
           "id": "buy",
-          "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_9",
+          "reference": "@mosetta/ui-kit-react@0.0.9/button",
           "settings": { "text": "Buy now", "href": "/buy", "variant": "destructive", "size": "lg" },
           "children": []
         },
         {
           "id": "promo",
-          "reference": "_ns_mosetta-ui_t_component_n_card_v_0_0_9",
+          "reference": "@mosetta/ui-kit-react@0.0.9/card",
           "settings": { "title": "Deal of the week", "description": "today only" },
           "children": [
             {
               "id": "promo-text",
-              "reference": "_ns_mosetta-ui_t_component_n_text_v_0_0_9",
+              "reference": "@mosetta/ui-kit-react@0.0.9/text",
               "settings": { "text": "inside the card", "tone": "default", "size": "default" },
               "children": []
             },
             {
               "id": "promo-cta",
-              "reference": "_ns_mosetta-ui_t_component_n_button_v_0_0_9",
+              "reference": "@mosetta/ui-kit-react@0.0.9/button",
               "slot": "footer",
               "settings": { "text": "Add to cart", "href": "/cart", "variant": "default", "size": "sm" },
               "children": []
@@ -60,7 +60,7 @@
         },
         {
           "id": "pic",
-          "reference": "_ns_mosetta-ui_t_component_n_image_v_0_0_9",
+          "reference": "@mosetta/ui-kit-react@0.0.9/image",
           "settings": { "src": "", "alt": "", "rounded": true },
           "children": []
         }

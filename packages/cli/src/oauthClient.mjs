@@ -106,7 +106,7 @@ export function unwrapEnvToken(raw) {
   return '';
 }
 
-export async function currentToken(installation, { env, dir, fetchImpl = fetch, now = Date.now, destination = installation, lockOptions } = {}) {
+export async function currentToken(installation, { env, dir, fetchImpl = fetch, now = Date.now, destination = installation, authOrigins, lockOptions } = {}) {
   const metadata = await discover(installation, fetchImpl);
   const target = originOf(destination);
   if (env.MOSETTA_TOKEN) {
@@ -118,7 +118,10 @@ export async function currentToken(installation, { env, dir, fetchImpl = fetch, 
     };
     const saved = readCredential(credentialPath(dir, metadata.installation));
     const persisted = saved?.installation === metadata.installation && saved?.issuer === metadata.issuer && Array.isArray(saved.destinations) ? saved.destinations : [];
-    const explicit = env.MOSETTA_AUTH_ORIGINS ? env.MOSETTA_AUTH_ORIGINS.split(',').map((one) => originOf(one.trim())) : [];
+    const cliExplicit = Array.isArray(authOrigins) && authOrigins.length > 0
+      ? authOrigins.map((one) => originOf(String(one).trim()))
+      : null;
+    const explicit = cliExplicit ?? (env.MOSETTA_AUTH_ORIGINS ? env.MOSETTA_AUTH_ORIGINS.split(',').map((one) => originOf(one.trim())) : []);
     const destinations = [...new Set([...persisted, ...(known[metadata.installation] ?? []), ...explicit])];
     if (!destinations.includes(metadata.installation) || !destinations.includes(target)) {
       throw new Error('login: MOSETTA_TOKEN destination is not pinned; set MOSETTA_AUTH_ORIGINS explicitly for this custom installation');

@@ -6,34 +6,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DocIndex, scanDocModules, tileDocModule } from '../../packages/build/src/docs.mjs';
+import { discoverTilesIn } from '../../packages/build/src/discovery.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const FACET_ORDER = ['component', 'settings', 'editor', 'server', 'script', 'events', 'ssr', 'styles'];
 
 /** the file port the scanner reads through — the repository's files, read only */
 const fileSystem = {
   readFile: (file, encoding = null) => (encoding ? fs.readFileSync(file, encoding) : fs.readFileSync(file)),
+  readJson: (file) => JSON.parse(fs.readFileSync(file, 'utf8')),
   exists: (file) => fs.existsSync(file),
   readDir: (dir) => fs.readdirSync(dir, { withFileTypes: true }).map((e) => ({ name: e.name, isDirectory: e.isDirectory() })),
 };
 
-/** the tile folders under a palette's `tiles/`: a folder with a `<name>.<side>.*` file of its own name */
-export function tileDirsOf(dir) {
-  const out = [];
-  const walk = (folder) => {
-    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const sub = path.join(folder, entry.name);
-      const own = new RegExp(`^${entry.name}\\.[a-z][A-Za-z0-9]*\\.(ts|tsx|mjs|js)$`);
-      if (fs.readdirSync(sub).some((f) => own.test(f))) out.push({ dir: sub, name: entry.name });
-      else walk(sub);
-    }
-  };
-  if (fs.existsSync(dir)) walk(dir);
-  return out;
-}
-
 /**
- * All tile addresses (`<brand>/<tile>`) exported by public packages and `apps/docs` so
+ * All tile addresses (`<package>/<tile>`) exported by public packages and `apps/docs` so
  * `@preview` blocks in `@doc` comments and guides can be validated strictly.
  */
 export function knownTilesOf(repo = REPO) {
@@ -44,12 +31,12 @@ export function knownTilesOf(repo = REPO) {
     for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const dir = path.join(root, entry.name);
-      const paletteFile = path.join(dir, 'mosetta.json');
-      if (!fs.existsSync(paletteFile)) continue;
-      const palette = JSON.parse(fs.readFileSync(paletteFile, 'utf8'));
-      if (typeof palette.brand !== 'string') continue;
-      for (const tile of tileDirsOf(path.join(dir, 'tiles'))) {
-        tiles.add(`${palette.brand}/${tile.name}`);
+      const pkgFile = path.join(dir, 'package.json');
+      if (!fs.existsSync(pkgFile)) continue;
+      const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
+      if (typeof pkg.name !== 'string' || !pkg.name) continue;
+      for (const tile of discoverTilesIn(fileSystem, { dir, namespace: pkg.name, version: pkg.version ?? '0.0.0' })) {
+        tiles.add(`${pkg.name}/${tile.name}`);
       }
     }
   }
@@ -58,7 +45,7 @@ export function knownTilesOf(repo = REPO) {
 
 /**
  * The repository's public packages with what they document: their modules (from `src`) and their
- * palette's tiles (from `tiles`), each package with the owners its modules are addressed under.
+ * palette's tiles (from `package.json#exports`), each package with the owners its modules are addressed under.
  */
 function packagesOf(repo) {
   const dirs = fs.readdirSync(path.join(repo, 'packages'), { withFileTypes: true })
@@ -71,19 +58,22 @@ function packagesOf(repo) {
     const owners = [pkg.name];
     const modules = scanDocModules(fileSystem, path.join(dir, 'src'), { owner: pkg.name });
     const tiles = [];
-    const paletteFile = path.join(dir, 'mosetta.json');
-    let palette = null;
-    if (fs.existsSync(paletteFile)) {
-      palette = JSON.parse(fs.readFileSync(paletteFile, 'utf8'));
-      if (typeof palette.brand === 'string') {
-        owners.push(palette.brand);
-        for (const tile of tileDirsOf(path.join(dir, 'tiles'))) {
-          const { module } = tileDocModule(fileSystem, tile.dir, { brand: palette.brand, name: tile.name });
-          if (module) {
-            module.files = module.files.map((f) => path.relative(dir, path.join(tile.dir, f)));
-            tiles.push(module);
-          }
-        }
+    const palette = pkg.mosetta && typeof pkg.mosetta === 'object' && !Array.isArray(pkg.mosetta) ? pkg.mosetta : null;
+    for (const tile of discoverTilesIn(fileSystem, { dir, namespace: pkg.name, version: pkg.version ?? '0.0.0' })) {
+      const ordered = [];
+      for (const facet of FACET_ORDER) {
+        if (tile.facets[facet]) ordered.push(tile.facets[facet]);
+      }
+      for (const [facet, file] of Object.entries(tile.facets)) {
+        if (!FACET_ORDER.includes(facet) && file) ordered.push(file);
+      }
+      const { module } = tileDocModule(fileSystem, tile.dir, { brand: pkg.name, name: tile.name, files: ordered });
+      if (module) {
+        module.files = module.files.map((f) => {
+          const matched = ordered.find((p) => path.basename(p) === f) ?? path.join(tile.dir, f);
+          return path.relative(dir, matched).replace(/\\/g, '/');
+        });
+        tiles.push(module);
       }
     }
     out.push({ dir, name: pkg.name, description: pkg.description ?? '', palette, owners, modules: [...modules, ...tiles] });
@@ -94,7 +84,7 @@ function packagesOf(repo) {
 /**
  * Everything the repository documents: `all` — every public package (documented or not), `index` —
  * every module of them for resolving links, `documented` — the packages with at least one module,
- * `knownTiles` — every `<brand>/<tile>` address in the repository's palettes.
+ * `knownTiles` — every `<package>/<tile>` address in the repository's palettes.
  * @param {string} [repo] the repository's root (this one's by default)
  */
 export function gatherDocs(repo = REPO) {

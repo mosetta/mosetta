@@ -5,8 +5,8 @@ import type { IBlueprint } from '@mosetta/core';
 import { PreviewLandingTree } from '../tiles/previewBridge/landing';
 import { LANDING_NODE_ID } from '../tiles/previewBridge/previewBridgeCommon';
 
-const AGENT = '_ns_ed_t_component_n_previewBridge_v_1';
-const node = (id: string, children: unknown[] = [], extra: Record<string, unknown> = {}) => ({ id, reference: `_ns_x_t_component_n_${id}_v_1`, children, ...extra });
+const AGENT = 'ed@1.0.0/previewBridge';
+const node = (id: string, children: unknown[] = [], extra: Record<string, unknown> = {}) => ({ id, reference: `x@1.0.0/${id}`, children, ...extra });
 const page = (children: unknown[]) => ({ id: 'root', reference: 'root', children } as unknown as IBlueprint);
 const ids = (nodes: readonly { id: string }[] | undefined) => (nodes ?? []).map((n) => n.id);
 
@@ -36,7 +36,7 @@ describe('PreviewLandingTree.withLanding', () => {
   });
 
   it('a prefab expanded in the realm: the space goes into its outlet', () => {
-    const outlet = { id: 'theme/o', reference: '_ns_ui_t_component_n_outlet_v_1', children: [node('h'), node('t')] };
+    const outlet = { id: 'theme/o', reference: '@mosetta/ui-kit-react@1.0.0/outlet', children: [node('h'), node('t')] };
     const expanded = page([{ id: 'theme/frame', reference: 'frame', children: [outlet] }]);
     const placed = PreviewLandingTree.withLanding(expanded, { parentId: 'theme', slot: 'default', index: 1 }, AGENT);
     expect(ids(placed.children?.[0].children?.[0].children)).toEqual(['h', LANDING_NODE_ID, 't']);

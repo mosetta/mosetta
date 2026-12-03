@@ -19,11 +19,12 @@ import { useTile } from '../src/hooks/useTile';
 import { useSettingsDraft } from '../src/hooks/useSettingsDraft';
 import { RefValueReader } from '../src/hooks/useResolvedSettings';
 import { ThemeControl } from '../src/hooks/useTheme';
-import { BlueprintRoot, NODE_ID_ATTRIBUTE } from '../src/components/BlueprintNodeRenderer';
+import { BlueprintRoot, NODE_ID_ATTRIBUTE, NODE_REF_ATTRIBUTE } from '../src/components/BlueprintNodeRenderer';
+import { tileScopeClass } from '../src/utils/tileReference';
 import { ReactBindingError } from '../src/errors';
 
-const CARD_REF = '_ns_ui_t_component_n_card_v_1_0_0';
-const I18N_REF = '_ns_i18n_t_component_n_i18n_v_1_0_0';
+const CARD_REF = '@mosetta/ui-kit-react@1.0.0/card';
+const I18N_REF = '@mosetta/i18n-kit@1.0.0/i18n';
 
 describe('Tree rendering and hooks', () => {
   it('renders a blueprint node via BlueprintRoot with scope class, node attribute, and resolved ref settings', () => {
@@ -56,7 +57,7 @@ describe('Tree rendering and hooks', () => {
 
     const page = {
       id: 'page',
-      reference: '_ns_app_t_component_n_root_v_1_0_0',
+      reference: 'app@1.0.0/root/component',
       pattern: '/',
       ssrRendered: true,
       children: [
@@ -71,8 +72,9 @@ describe('Tree rendering and hooks', () => {
     di.registerValueOfToken(REF_VIEWS_TOKEN, new MemoryRefViews());
 
     const html = renderToStaticMarkup(createElement(BlueprintRoot, { di, moduleTreeNode: page.children[1] }));
-    expect(html).toContain(`class="${CARD_REF}"`);
+    expect(html).toContain(`class="${tileScopeClass(CARD_REF)}"`);
     expect(html).toContain(`${NODE_ID_ATTRIBUTE}="card-1"`);
+    expect(html).toContain(`${NODE_REF_ATTRIBUTE}="${CARD_REF}"`);
     expect(html).toContain('data-name="card"');
     expect(html).toContain('Hello World');
   });

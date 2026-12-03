@@ -70,28 +70,50 @@ describe('settings, checked', () => {
 });
 
 describe('a page\'s blocks against the catalog', () => {
-  const entry = (version: string, settings?: Record<string, unknown>) => ({
-    id: `_ns_kit_t_component_n_card_v_${version.replace(/\./g, '_')}`,
-    reference: { namespace: 'kit', name: 'card', type: 'component', version },
+  const entry = (version: string, settings?: Record<string, unknown>, pkg = 'kit', name = 'card') => ({
+    id: `${pkg}@${version}/${name}/component`,
+    reference: { namespace: pkg, name, type: 'component', version },
     ...(settings ? { settings } : {}),
   });
-  const schemaOf = blockSchemas([entry('0.0.1'), entry('0.0.10', card), entry('0.0.9', settingsJsonSchema(z.object({})))]);
+  const schemaOf = blockSchemas([
+    entry('0.0.1'),
+    entry('0.0.10', card),
+    entry('0.0.9', settingsJsonSchema(z.object({}))),
+    entry('1.2.0', card, '@acme/ui', 'forms/card'),
+  ]);
 
   it('a block is checked by its own version\'s schema, else by the newest version\'s that has one, else not at all', () => {
-    expect(schemaOf('_ns_kit_t_component_n_card_v_0_0_10')).toEqual({ schema: card, version: '0.0.10', own: true });
-    expect(schemaOf('_ns_kit_t_component_n_card_v_0_0_1'), '0.0.10 is newer than 0.0.9').toMatchObject({ schema: card, version: '0.0.10', own: false });
-    expect(schemaOf('_ns_kit_t_component_n_list_v_0_0_1')).toBeNull();
+    expect(schemaOf('kit@0.0.10/card/component')).toEqual({ schema: card, version: '0.0.10', own: true });
+    expect(schemaOf('kit@0.0.10/card'), 'shorthand blueprint ref resolves own schema').toEqual({ schema: card, version: '0.0.10', own: true });
+    expect(schemaOf('@acme/ui@1.2.0/forms/card')).toEqual({ schema: card, version: '1.2.0', own: true });
+    expect(schemaOf('@acme/ui@1.0.0/forms/card')).toMatchObject({ schema: card, version: '1.2.0', own: false });
+    expect(schemaOf('kit@0.0.1/card/component'), '0.0.10 is newer than 0.0.9').toMatchObject({ schema: card, version: '0.0.10', own: false });
+    expect(schemaOf('kit@0.0.1/list/component')).toBeNull();
   });
 
   it('every block under the page, its root aside, in a line each', () => {
-    const page = { id: 'home', reference: '_ns_kit_t_component_n_page_v_1_0_0', settings: { versions: {} }, children: [
-      { id: 'a', reference: '_ns_kit_t_component_n_card_v_0_0_10', settings: { title: 'Pro', columns: 2 }, children: [
-        { id: 'b', reference: '_ns_kit_t_component_n_card_v_0_0_1', settings: { title: 'Team', columns: 9 } },
+    const page = { id: 'home', reference: 'kit@1.0.0/page/component', settings: { versions: {} }, children: [
+      { id: 'a', reference: 'kit@0.0.10/card/component', settings: { title: 'Pro', columns: 2 }, children: [
+        { id: 'b', reference: 'kit@0.0.1/card/component', settings: { title: 'Team', columns: 9 } },
       ] },
-      { id: 'c', reference: '_ns_kit_t_component_n_list_v_0_0_1', settings: { anything: true } },
+      { id: 'c', reference: 'kit@0.0.1/list/component', settings: { anything: true } },
     ] };
     expect(treeSettingsIssues(page, schemaOf).map(settingsIssueLine)).toEqual([
       'b (kit/card) › columns: must be one of 1, 2, 3, not 9 (checked by version 0.0.10)',
     ]);
+  });
+
+  it('orders stable releases above prereleases when picking the newest fallback schema', () => {
+    const preVsStable = blockSchemas([
+      entry('1.0.0-alpha.1', settingsJsonSchema(z.object({})), '@acme/pre', 'box'),
+      entry('1.0.0', card, '@acme/pre', 'box'),
+    ]);
+    expect(preVsStable('@acme/pre@0.9.0/box')).toEqual({ schema: card, version: '1.0.0', own: false });
+
+    const preOrder = blockSchemas([
+      entry('1.0.0-beta.2', settingsJsonSchema(z.object({})), '@acme/pre', 'box'),
+      entry('1.0.0-beta.11', card, '@acme/pre', 'box'),
+    ]);
+    expect(preOrder('@acme/pre@0.9.0/box')).toEqual({ schema: card, version: '1.0.0-beta.11', own: false });
   });
 });

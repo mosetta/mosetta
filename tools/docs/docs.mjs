@@ -95,7 +95,7 @@ function check() {
 
 function list() {
   for (const p of documented) {
-    console.log(`${p.name}${p.palette?.brand ? ` (palette ${p.palette.brand})` : ''}`);
+    console.log(`${p.name}${p.palette ? ` (palette${p.palette.title ? ` ${p.palette.title}` : ''})` : ''}`);
     for (const m of p.modules) console.log(`  ${m.address}${m.sections.length ? ` — ${m.sections.map((s) => `#${s.anchor}`).join(' ')}` : ''}`);
   }
 }
@@ -130,7 +130,7 @@ function siteMarkdown() {
   for (const p of documented) {
     out.push('', `<a id="${slugOf(p.name)}" name="${slugOf(p.name)}"></a>`, `## ${p.name}`);
     if (p.description) out.push('', p.description);
-    if (p.palette?.brand) out.push('', `Its tile palette is **${p.palette.brand}**${p.palette.title ? ` (${p.palette.title})` : ''}: a block's address is \`${p.palette.brand}/<block>\`.`);
+    if (p.palette) out.push('', `Its tile palette is **${p.name}**${p.palette.title ? ` (${p.palette.title})` : ''}: a block's address is \`${p.name}/<block>\`.`);
     for (const m of p.modules) out.push('', renderModule(m, { level: 3, id: siteId, href: (t) => href(t, m) }).trimEnd());
   }
   return `${out.join('\n')}\n`;

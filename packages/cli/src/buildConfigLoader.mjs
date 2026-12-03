@@ -3,7 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { INERT_BUILD_CONFIG } from '@mosetta/build';
 
-// mosetta.build.mjs: build extension hooks. `mosetta.json` is pure data, while build CODE lives in
+// mosetta.build.mjs: build extension hooks. `package.json` is pure data, while build CODE lives in
 // this co-located file. Loading cache-busts by mtime (the ESM import cache is permanent, a
 // re-import needs a fresh URL) — config edits are picked up by the dev server without a restart.
 //

@@ -29,10 +29,10 @@
 /**
  * @example Live preview
  *
- * Edit `title` or `description` in **Live Props** to watch this `mosetta-ui/card` tile re-render
+ * Edit `title` or `description` in **Live Props** to watch this `@mosetta/ui-kit-react/card` tile re-render
  * directly inside the documentation page.
  *
- * @preview mosetta-ui/card | Interactive Card Tile | {"title":"Autonomous Tile","description":"Versioned UI, Zod settings, and scoped CSS traveling together."}
+ * @preview @mosetta/ui-kit-react/card | Interactive Card Tile | {"title":"Autonomous Tile","description":"Versioned UI, Zod settings, and scoped CSS traveling together."}
  */
 
 /**

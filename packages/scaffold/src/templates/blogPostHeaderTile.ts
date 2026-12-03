@@ -1,8 +1,8 @@
 /** Renders the `postHeader` masthead tile files for the `blog` project template. */
 export class BlogPostHeaderTile {
-  static populate(files: Map<string, string>, brand: string): void {
+  static populate(files: Map<string, string>, packageName: string): void {
     files.set('tiles/postHeader/postHeader.settings.ts', BlogPostHeaderTile.renderSettings());
-    files.set('tiles/postHeader/postHeader.component.tsx', BlogPostHeaderTile.renderComponent(brand));
+    files.set('tiles/postHeader/postHeader.component.tsx', BlogPostHeaderTile.renderComponent(packageName));
     files.set('tiles/postHeader/postHeader.styles.css', BlogPostHeaderTile.renderStyles());
   }
 
@@ -21,7 +21,7 @@ export const settings = settingsOf<IPostHeaderSettings>()(z.object({
 `;
   }
 
-  private static renderComponent(brand: string): string {
+  private static renderComponent(packageName: string): string {
     return `import { defineComponentSide, Link, useRouteParam, useSettings } from '@mosetta/react';
 import type { IPostHeaderSettings } from './postHeader.settings';
 import './postHeader.styles.css';
@@ -45,7 +45,7 @@ export default defineComponentSide<IPostHeaderSettings>({
   },
   bindable: { blogTitle: 'text', tagline: 'text' },
   defaultSettings() {
-    return { blogTitle: '${brand} Blog', tagline: 'Notes and release updates.' };
+    return { blogTitle: '${packageName} Blog', tagline: 'Notes and release updates.' };
   },
 });
 `;

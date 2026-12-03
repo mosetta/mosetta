@@ -1,4 +1,4 @@
-// Shared types, JSON parsers, and client-side search ranker for `docs/docsShell`.
+// Shared types, JSON parsers, and client-side search ranker for `@mosetta/docs/docsShell`.
 import type { TStyles } from '@mosetta/core';
 import type { IStylerPart } from '@mosetta/ui';
 

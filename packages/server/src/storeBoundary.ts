@@ -79,9 +79,9 @@ export class MaterializedAssetCapability extends ClosedStoreCapability {
   override async get(key: string): Promise<Response> {
     safeStoreKey(key);
     const sourceUrl = new ConnectorHandle(this.#grant.provider, this.#fetchImpl).urlFor(key);
-    const pin = key.startsWith('modules/') ? this.#assets.find((one) => one.key === key && one.sourceUrl === sourceUrl
+    const pin = this.#assets.find((one) => one.key === key && one.sourceUrl === sourceUrl
       && one.providerKey === tileHostOf(this.#grant.provider) && one.store === this.#grant.provider.store
-      && /^sha256-[A-Za-z0-9+/]{43}=$/.test(one.integrity)) : null;
+      && /^sha256-[A-Za-z0-9+/]{43}=$/.test(one.integrity));
     if (!pin) return new Response(null, { status: 404 });
     const response = await new StoreCapabilityCore({ ...this.#grant, mode: 'read' }, this.#fetchImpl).get(key);
     if (!response.ok) return response;

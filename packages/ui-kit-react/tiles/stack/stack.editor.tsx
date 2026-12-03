@@ -25,7 +25,7 @@ function Select<T extends string>({ field, value, options, onPick }: {
 }
 
 /** a sibling of the SAME distribution at the SAME version — a preview tree names full references */
-const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
+const TEXT = '@mosetta/ui-kit-react@0.0.1/text';
 
 const line = (id: string, text: string) => ({
   id,
@@ -39,7 +39,7 @@ export default defineEditorSide<IStackSettings>({
   preview: {
     children: [{
       id: 'stack',
-      reference: '_ns_mosetta-ui_t_component_n_stack_v_0_0_1',
+      reference: '@mosetta/ui-kit-react@0.0.1/stack',
       settings: { direction: 'vertical', gap: 'md', align: 'stretch' },
       children: [
         line('stack-1', 'The stack lays out its children.'),

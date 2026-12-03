@@ -115,7 +115,10 @@ export function ApiView(): ReactElement {
 }
 
 function readInstallTarget(): IInstallTarget | null {
-  const [module, asked] = (ApiOffersModel.readParam(INSTALL_PARAM) ?? '').split('/');
+  const raw = ApiOffersModel.readParam(INSTALL_PARAM) ?? '';
+  const slash = raw.lastIndexOf('/');
+  const module = slash > 0 ? raw.slice(0, slash) : '';
+  const asked = slash > 0 ? raw.slice(slash + 1) : '';
   const as = ApiOffersModel.readParam(INSTALL_AS_PARAM);
   return module && asked && (as === 'handler' || as === 'action') ? { module, name: asked, as } : null;
 }

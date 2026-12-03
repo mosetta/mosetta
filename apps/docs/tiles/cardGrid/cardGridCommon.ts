@@ -1,4 +1,4 @@
-// Shared types and parser for the `docs/cardGrid` Fumadocs navigation card grid tile.
+// Shared types and parser for the `@mosetta/docs/cardGrid` Fumadocs navigation card grid tile.
 import type { TStyles } from '@mosetta/core';
 import type { IStylerPart } from '@mosetta/ui';
 

@@ -8,7 +8,7 @@ import '@mosetta/ui/styler.css';
 import { ISectionSettings, SECTION_PARTS } from './sectionCommon';
 
 /** siblings of the SAME distribution at the SAME version — a preview tree names full references */
-const UI = (name: string) => `_ns_mosetta-ui_t_component_n_${name}_v_0_0_1`;
+const UI = (name: string) => `@mosetta/ui-kit-react@0.0.1/${name}`;
 
 export default defineEditorSide<ISectionSettings>({
   // an empty band says nothing — the specimen is a band with a heading and a line in its column

@@ -29,7 +29,7 @@
   "updateInternalDependencies": "patch",
   "ignore": [
     "@mosetta/api",
-    "@mosetta/docs-site",
+    "@mosetta/docs",
     "@mosetta/builder",
     "@mosetta/blog-kit",
     "@mosetta/editor",

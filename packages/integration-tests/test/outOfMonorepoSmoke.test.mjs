@@ -6,15 +6,24 @@
 // `POST /__mosetta_dev__/tiles` -> live rebuild + new SQLite server action -> clean shutdown ->
 // `mosetta eject workbench`.
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { afterAll, describe, expect, it } from 'vitest';
 import { freePort } from './harness/freePort.mjs';
 
 const execFileAsync = promisify(execFile);
+const PNPM = (() => {
+  try {
+    execFileSync('pnpm', ['--version'], { stdio: 'ignore' });
+    return { cmd: 'pnpm', prefix: [] };
+  } catch {
+    return { cmd: 'corepack', prefix: ['pnpm@9.15.9'] };
+  }
+})();
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(THIS_DIR, '..', '..', '..');
 const PACKAGES_DIR = path.join(REPO_ROOT, 'packages');
@@ -30,7 +39,7 @@ const CLOSURE_ROOTS = [
 const tempDirs = [];
 
 function makeTempDir(prefix) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
   tempDirs.push(dir);
   return dir;
 }
@@ -88,8 +97,8 @@ async function packTarballs(closure, tarballsDir) {
     const batch = list.slice(i, i + concurrency);
     await Promise.all(batch.map(async (pkg) => {
       const { stdout } = await runCmd(
-        'pnpm',
-        ['pack', '--pack-destination', tarballsDir],
+        PNPM.cmd,
+        [...PNPM.prefix, 'pack', '--pack-destination', tarballsDir],
         { cwd: pkg.dir },
       );
       const lines = stdout.trim().split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -126,6 +135,81 @@ function extractCookieHeader(response) {
   return raw.map((header) => header.split(';')[0]).filter(Boolean).join('; ');
 }
 
+async function isExpectedDevServerReady({
+  origin,
+  appName,
+  devChild,
+  devLogs,
+  loginUrlPath,
+  lockPath,
+}) {
+  if (devChild.exitCode !== null) {
+    const output = devLogs.join('');
+    if (/port \d+ is taken|EADDRINUSE/i.test(output)) {
+      return 'retry';
+    }
+    throw new Error(`mosetta dev exited early (${devChild.exitCode}):\n${output}`);
+  }
+  const output = devLogs.join('');
+  if (!output.includes(`dev: ${origin}`)) return false;
+  if (!fs.existsSync(loginUrlPath) || !fs.existsSync(lockPath)) return false;
+  try {
+    const loginUrl = fs.readFileSync(loginUrlPath, 'utf8').trim();
+    const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+    if (!loginUrl.startsWith(`${origin}/__mosetta__/dev/session?`) || lock.pid !== devChild.pid) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  const ping = await fetch(`${origin}/__mosetta_ping__`);
+  if (ping.status !== 204) return false;
+  const modsRes = await fetch(`${origin}/modules.json`);
+  if (!modsRes.ok) return false;
+  const catalog = await modsRes.json().catch(() => null);
+  return Array.isArray(catalog)
+    && catalog.some((entry) => typeof entry?.id === 'string' && entry.id.startsWith(`${appName}@`));
+}
+
+async function startDevServerVerified({ appMosettaBin, appDir, appName, pnpmEnv }) {
+  const loginUrlPath = path.join(appDir, '.mosetta', 'content-profile', 'developer-login.url');
+  const lockPath = path.join(appDir, '.mosetta', 'content-profile', 'writer.lock');
+  const maxAttempts = 5;
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const port = await freePort();
+    const origin = `http://127.0.0.1:${port}`;
+    const devLogs = [];
+    const devChild = spawn(appMosettaBin, ['dev', '--port', String(port), '--no-typecheck'], {
+      cwd: appDir,
+      env: pnpmEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    devChild.stdout.on('data', (chunk) => devLogs.push(chunk.toString('utf8')));
+    devChild.stderr.on('data', (chunk) => devLogs.push(chunk.toString('utf8')));
+
+    try {
+      const outcome = await pollUntil(() => isExpectedDevServerReady({
+        origin,
+        appName,
+        devChild,
+        devLogs,
+        loginUrlPath,
+        lockPath,
+      }), { timeoutMs: 60_000, label: `mosetta dev readiness (attempt ${attempt})` });
+      if (outcome === 'retry') {
+        if (devChild.exitCode === null) devChild.kill('SIGKILL');
+        continue;
+      }
+      return { port, origin, devChild, devLogs, loginUrlPath, lockPath };
+    } catch (error) {
+      lastError = error;
+      if (devChild.exitCode === null) devChild.kill('SIGKILL');
+    }
+  }
+  throw lastError ?? new Error('Failed to start verified mosetta dev server');
+}
+
 afterAll(() => {
   for (const dir of tempDirs) {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -144,7 +228,7 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
     const tarballByName = await packTarballs(closure, tarballsDir);
 
     const overrides = Object.fromEntries(
-      [...tarballByName.entries()].map(([name, tgzPath]) => [name, `file:${tgzPath}`]),
+      [...tarballByName.entries()].map(([name, tgzPath]) => [name, `file:../tarballs/${path.basename(tgzPath)}`]),
     );
     const workspaceYaml = [
       'packages:',
@@ -168,12 +252,12 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
       version: '0.0.0',
       private: true,
       dependencies: {
-        '@mosetta/cli': `file:${tarballByName.get('@mosetta/cli')}`,
+        '@mosetta/cli': `file:../tarballs/${path.basename(tarballByName.get('@mosetta/cli'))}`,
       },
       pnpm: { overrides },
     }, null, 2)}\n`);
 
-    await runCmd('pnpm', ['install', '--no-frozen-lockfile', '--ignore-scripts'], {
+    await runCmd(PNPM.cmd, [...PNPM.prefix, 'install', '--no-frozen-lockfile', '--ignore-scripts'], {
       cwd: cliRunnerDir,
       env: pnpmEnv,
       timeout: 120_000,
@@ -185,7 +269,7 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
       cwd: workDir,
       env: pnpmEnv,
     });
-    expect(fs.existsSync(path.join(appDir, 'mosetta.json'))).toBe(true);
+    expect(fs.existsSync(path.join(appDir, 'mosetta.json'))).toBe(false);
     expect(fs.existsSync(path.join(appDir, 'package.json'))).toBe(true);
     expect(fs.existsSync(path.join(appDir, 'README.md'))).toBe(true);
     expect(fs.existsSync(path.join(appDir, 'AGENTS.md'))).toBe(true);
@@ -197,7 +281,7 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
       if (!appPkg[section]) continue;
       for (const depName of Object.keys(appPkg[section])) {
         if (tarballByName.has(depName)) {
-          appPkg[section][depName] = `file:${tarballByName.get(depName)}`;
+          appPkg[section][depName] = `file:../tarballs/${path.basename(tarballByName.get(depName))}`;
         }
       }
     }
@@ -205,7 +289,7 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
     fs.writeFileSync(appPkgPath, `${JSON.stringify(appPkg, null, 2)}\n`);
     fs.writeFileSync(path.join(appDir, 'pnpm-workspace.yaml'), workspaceYaml);
 
-    await runCmd('pnpm', ['install', '--no-frozen-lockfile', '--ignore-scripts'], {
+    await runCmd(PNPM.cmd, [...PNPM.prefix, 'install', '--no-frozen-lockfile', '--ignore-scripts'], {
       cwd: appDir,
       env: pnpmEnv,
       timeout: 120_000,
@@ -221,26 +305,27 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
     });
     expect(fs.existsSync(path.join(appDir, 'dist', 'public', 'modules.json'))).toBe(true);
 
-    // 4. Start `mosetta dev` on an ephemeral port and verify the live developer journey
-    const port = await freePort();
-    const origin = `http://127.0.0.1:${port}`;
-    const devLogs = [];
-    const devChild = spawn(appMosettaBin, ['dev', '--port', String(port), '--no-typecheck'], {
-      cwd: appDir,
+    // 3b. Verify symlinked --root resolves non-hoisted .pnpm dependencies cleanly (Advisory 5)
+    const symlinkRoot = path.join(workDir, 'my-app-symlink');
+    const symlinkOut = path.join(workDir, 'my-app-symlink-dist');
+    fs.symlinkSync(appDir, symlinkRoot);
+    await runCmd(appMosettaBin, ['build', '--root', symlinkRoot, '--out', symlinkOut, '--no-typecheck'], {
+      cwd: workDir,
       env: pnpmEnv,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 120_000,
     });
-    devChild.stdout.on('data', (chunk) => devLogs.push(chunk.toString('utf8')));
-    devChild.stderr.on('data', (chunk) => devLogs.push(chunk.toString('utf8')));
+    const symlinkModules = JSON.parse(fs.readFileSync(path.join(symlinkOut, 'public', 'modules.json'), 'utf8'));
+    expect(symlinkModules.some((entry) => entry?.id === 'my-app@0.0.1/hero/component' && Boolean(entry?.settings))).toBe(true);
+
+    // 4. Start `mosetta dev` with verified readiness (TOCTOU retry + process/app identity check)
+    const { origin, devChild, loginUrlPath } = await startDevServerVerified({
+      appMosettaBin,
+      appDir,
+      appName: 'my-app',
+      pnpmEnv,
+    });
 
     try {
-      await pollUntil(async () => {
-        if (devChild.exitCode !== null) {
-          throw new Error(`mosetta dev exited early (${devChild.exitCode}):\n${devLogs.join('')}`);
-        }
-        const res = await fetch(`${origin}/__mosetta_ping__`);
-        return res.status === 204;
-      }, { timeoutMs: 60_000, label: 'mosetta dev ping' });
 
       // 4a. SSR `/` renders starter Hero + Counter
       const homeRes = await fetch(`${origin}/`);
@@ -260,7 +345,6 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
       expect(guideHtml).toContain('mosetta dev --open');
 
       // 4c. Sign in using the one-time developer-login.url -> `/workbench` renders 200
-      const loginUrlPath = path.join(appDir, '.mosetta', 'content-profile', 'developer-login.url');
       const loginUrl = fs.readFileSync(loginUrlPath, 'utf8').trim();
       const loginRes = await fetch(loginUrl, { redirect: 'manual' });
       expect(loginRes.status).toBe(303);
@@ -297,10 +381,10 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
         if (!modsRes.ok) return false;
         const catalog = await modsRes.json();
         return Array.isArray(catalog)
-          && catalog.some((entry) => entry?.id === '_ns_my-app_t_component_n_pricingCard_v_0_0_1');
+          && catalog.some((entry) => entry?.id === 'my-app@0.0.1/pricingCard/component');
       }, { timeoutMs: 60_000, label: 'live rebuild of pricingCard' });
 
-      const actionRes = await fetch(`${origin}/api/server-action/_ns_my-app_t_server_n_pricingCard_v_0_0_1/run`, {
+      const actionRes = await fetch(`${origin}/api/server-action/my-app@0.0.1/pricingCard/server/run`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ key: 'pro', delta: 5 }),
@@ -329,4 +413,37 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
     const wbMeta = JSON.parse(fs.readFileSync(path.join(appDir, 'pages', 'workbench', 'page.json'), 'utf8'));
     expect(wbMeta).toMatchObject({ scopeId: 'common', locked: false, live: 1 });
   }, 240_000);
+
+  it('rejects a competing server returning 204 on /__mosetta_ping__ instead of mistaking it for devChild readiness', async () => {
+    const tempDir = makeTempDir('mosetta-ping-spoof-');
+    const loginUrlPath = path.join(tempDir, 'developer-login.url');
+    const lockPath = path.join(tempDir, 'writer.lock');
+    const server = http.createServer((req, res) => {
+      if (req.url === '/__mosetta_ping__') {
+        res.statusCode = 204;
+        res.end();
+        return;
+      }
+      res.statusCode = 502;
+      res.end('competing server');
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const origin = `http://127.0.0.1:${port}`;
+    try {
+      fs.writeFileSync(loginUrlPath, `${origin}/__mosetta__/dev/session?key=abc\n`);
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: 999999 }));
+      const ready = await isExpectedDevServerReady({
+        origin,
+        appName: 'my-app',
+        devChild: { exitCode: null, pid: 999999 },
+        devLogs: [`[cli] dev: ${origin}  (ready)\n`],
+        loginUrlPath,
+        lockPath,
+      });
+      expect(ready).toBe(false);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
 });

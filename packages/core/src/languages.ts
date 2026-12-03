@@ -73,7 +73,7 @@
  * or with `under`, anywhere beneath it (`/blog` is current under `/blog/hello`). The link to it
  * can then carry `aria-current`, which the styler's `current` state styles
  * ({@link styler#parts-and-states|parts and states}) — the ui kit's link block does both, see
- * {@link mosetta-ui/link#current-page|the current page}.
+ * {@link @mosetta/ui-kit-react/link#current-page|the current page}.
  */
 
 /**

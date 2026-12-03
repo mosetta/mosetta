@@ -16,8 +16,8 @@ import type { IRootSourceInvocationProps } from '../../host-platform/src/bridges
 
 const SITE = 'https://site.test';
 const PROJECT = 'actual-cabinet-project';
-const MODULE = '_ns_mosetta-platform_t_server_n_projects_v_0_0_1';
-const PATH = `modules/${MODULE}/${MODULE}.js`;
+const MODULE = '@mosetta/platform@0.0.1/projects/server';
+const PATH = '@mosetta/platform@0.0.1/projects/projects.server.mjs';
 const SOURCE = 'https://trusted.test/private/' + PATH;
 const COOKIE = 'a'.repeat(43);
 const policy = new AccessPassPolicy({ issuer: 'https://root.test', audience: 'mosetta:source-bindings', ttlSeconds: 60 });
@@ -70,7 +70,7 @@ async function fixture(kind: 'session' | 'program' | 'anonymous' = 'session', he
   };
   const ctx = { exports: { PersonalMemory: create(personal), PlatformControl: create(platform) } };
   const request = () => new Request(SITE + `/api/server-action/${MODULE}/create`, { method: 'POST', headers: { [IDENTITY_HEADER]: '{"id":"owner","kind":"session"}', 'cf-connecting-ip': '2001:db8::7' },
-    body: '{"projectId":"foreign-project","personId":"owner","namespace":"mosetta-editor"}' });
+    body: '{"projectId":"foreign-project","personId":"owner","namespace":"@mosetta/editor"}' });
   const run = async (chosen = target): Promise<IRequestExecution> => {
     const execution = await sourceBindingsOf(identity, PROJECT, { personal: () => active, platform: () => active }, ctx)(request(), chosen);
     if (execution instanceof Response) throw new Error('Expected execution bindings');
@@ -96,7 +96,7 @@ describe('Root source-qualified invocation ports', () => {
     expect(f.personal[0].admission.sourceUrl).toBe(SOURCE);
     expect(f.currentCall).not.toHaveBeenCalled();
     expect(result.request.headers.has('authorization')).toBe(false);
-    expect(await result.request.json()).toEqual({ projectId: 'foreign-project', personId: 'owner', namespace: 'mosetta-editor' });
+    expect(await result.request.json()).toEqual({ projectId: 'foreign-project', personId: 'owner', namespace: '@mosetta/editor' });
   });
 
   it('preserves a programme kind and parent floor for platform controllers and never supplies it to personal memory', async () => {

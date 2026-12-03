@@ -4,6 +4,7 @@ import { ENTITY_NAME_RE } from '@mosetta/content';
 import type { ICatalogEntry, IContentMutationTarget, IPageDoc } from '@mosetta/content';
 import { Errors } from '@mosetta/core';
 import { useComponent, useRouter } from '@mosetta/react';
+import { parseBlueprintRef } from '@mosetta/runtime/naming';
 import { fullServerTileId, serverActionRoute } from '@mosetta/server-action/core';
 import type { IDescribedAction, IDescribedHandler } from '@mosetta/server-action/core';
 import { EditorRequestError } from '../../src/errors';
@@ -56,8 +57,10 @@ export interface ICatalogCtx {
 /** Pure domain helpers for parsing server module offers, validating routes, and building workbench URLs. */
 export class ApiOffersModel {
   static moduleParts(module: string): { palette: string; name: string; version: string } {
-    const parts = /^_ns_(.+?)_t_server_n_(.+?)_v_(.+)$/.exec(module);
-    return parts ? { palette: parts[1], name: parts[2], version: parts[3].replace(/_/g, '.') } : { palette: '?', name: module, version: '' };
+    const parsed = parseBlueprintRef(module);
+    return parsed
+      ? { palette: parsed.pkg, name: parsed.tile, version: parsed.version }
+      : { palette: '?', name: module, version: '' };
   }
 
   static offeredOf(modules: readonly IOfferingModule[]): IOffered[] {

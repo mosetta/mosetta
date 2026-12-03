@@ -1,7 +1,0 @@
-{
-  "type": "library",
-  "brand": "sa",
-  "devLibraries": [
-    "@mosetta/editor"
-  ]
-}

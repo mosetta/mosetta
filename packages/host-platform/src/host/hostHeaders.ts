@@ -1,3 +1,4 @@
+import { parseTileId } from '@mosetta/core/naming';
 import { DRAFT_ACCESS_HEADER, HostContextCodec, SITE_HEADER } from '@mosetta/server-action/core';
 import type { ISiteCode } from '@mosetta/server-action/core';
 import { DISABLED_DISTRIBUTIONS_HEADER } from '@mosetta/server/factoryGate';
@@ -98,6 +99,14 @@ export const VISITOR_BODY_MAX = 64 * 1024;
 
 const ACTION_PATH_RE = /^\/api\/server-action\/([A-Za-z0-9_.-]+)\//;
 
+function actionModuleOf(pathname: string): string {
+  if (!pathname.startsWith('/api/server-action/')) return 'unknown';
+  const rest = pathname.slice('/api/server-action/'.length);
+  const slash = rest.lastIndexOf('/');
+  if (slash > 0 && parseTileId(rest.slice(0, slash))) return rest.slice(0, slash);
+  return ACTION_PATH_RE.exec(pathname)?.[1] ?? 'unknown';
+}
+
 /** a body read up to `max` bytes; null — it is larger (a request need not say its length: HTTP/2 does not) */
 async function boundedBody(request: Request, max: number): Promise<Uint8Array<ArrayBuffer> | null> {
   if (!request.body) return new Uint8Array(0);
@@ -140,7 +149,7 @@ export async function visitorBounds(request: Request, config: IHostConfig): Prom
   const limiter = config.publicActions;
   if (limiter) {
     const url = new URL(request.url);
-    const module = ACTION_PATH_RE.exec(url.pathname)?.[1] ?? 'unknown';
+    const module = actionModuleOf(url.pathname);
     const address = config.clientIp?.(request) ?? 'unknown';
     const { success } = await limiter.limit({ key: `${url.host}|${module}|${address}` });
     if (!success) return visitorError(429, 'RATE_LIMITED', 'too many calls from this address — try again in a minute');

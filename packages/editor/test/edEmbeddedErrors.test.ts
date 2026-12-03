@@ -65,9 +65,9 @@ describe('EditorError hierarchy and EmbeddedTileNotFoundError', () => {
 
   it('builds embedded catalogs and deep-clones page documents without mutating originals', () => {
     const refs = EmbeddedEditorRuntime.editorRefsFor('0.0.95');
-    expect(refs.canvas).toBe('_ns_mosetta-editor_t_component_n_canvas_v_0_0_95');
-    expect(refs.tree).toBe('_ns_mosetta-editor_t_component_n_treeView_v_0_0_95');
-    expect(refs.bridge).toBe('_ns_mosetta-editor_t_component_n_previewBridge_v_0_0_95');
+    expect(refs.canvas).toBe('@mosetta/editor@0.0.95/canvas');
+    expect(refs.tree).toBe('@mosetta/editor@0.0.95/treeView');
+    expect(refs.bridge).toBe('@mosetta/editor@0.0.95/previewBridge');
 
     const bundle = EmbeddedEditorRuntime.buildCatalog({
       palette: { brand: 'demo', version: '1.2.3', title: 'Demo Palette', description: 'Sample' },
@@ -77,8 +77,8 @@ describe('EditorError hierarchy and EmbeddedTileNotFoundError', () => {
     });
 
     expect(bundle.catalog).toHaveLength(1);
-    expect(bundle.catalog[0].id).toBe('_ns_demo_t_component_n_hero_v_1_2_3');
-    expect(bundle.distributions[0].id).toBe('_ns_demo_t_distribution_n_demo_v_1_2_3');
+    expect(bundle.catalog[0].id).toBe('demo@1.2.3/hero');
+    expect(bundle.distributions[0].id).toBe('demo@1.2.3/__palette__/distribution');
     expect(bundle.modules[refs.canvas]).toBe('C');
 
     const source = { nested: { title: 'a' } };

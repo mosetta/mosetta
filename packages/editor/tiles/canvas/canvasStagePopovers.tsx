@@ -1,6 +1,7 @@
 // Popovers, chrome cards, tool panels, and publish/upgrade modals mounted over the Canvas stage.
 import type { ReactElement, RefObject } from 'react';
 import type { EditingSession, IBlueprintNodeDoc, IEditingState, IInsertionPoint } from '@mosetta/content';
+import { parseBlueprintRef } from '@mosetta/runtime/naming';
 import type { IPaletteDrafts } from '../content/contentCommon';
 import type { IUpgradeGroup, useUpgrades } from '../content/blockUpgrades';
 import { UpdatesModal } from '../content/updatesModal';
@@ -15,6 +16,7 @@ import { SettingsPopover } from './settingsPopover';
 import type { IPopoverContent } from './settingsPopover';
 import type { IPopoverPlacement, ISeam } from './popoverPlacement';
 import type { IPopoverSize } from './popoverSize';
+import { CanvasOverlayModel } from './canvasOverlayModel';
 import type { IAddPoint, IGhost } from './canvasOverlayModel';
 import { GhostTab } from './canvasInspectorBox';
 
@@ -94,9 +96,25 @@ function StageModals({ props }: { readonly props: ICanvasStagePopoversProps }): 
   );
 }
 
+export function knownPalettesOf(
+  paletteDrafts: readonly IPaletteDrafts[],
+  versions: ICanvasStagePopoversProps['versions'],
+  doc: IEditingState['doc'],
+): ReadonlySet<string> {
+  const set = new Set<string>();
+  for (const entry of paletteDrafts) set.add(entry.palette);
+  for (const ns of versions.namespaces()) set.add(ns);
+  for (const ref of CanvasOverlayModel.referencesOf(doc)) {
+    const parsed = parseBlueprintRef(ref);
+    if (parsed) set.add(parsed.pkg);
+  }
+  return set;
+}
+
 function StageSettingsPopover({ props }: { readonly props: ICanvasStagePopoversProps }): ReactElement | null {
   const { showSettings, selectedNode, session, state, settingsAway, settingsPlacement, popoverSize, onResizePopover, onPopoverContent, onSettingsLoading, onCloseSettings, settingsSeam, ghostOnSeam, onPickPlace, onHoverAdd, stageSize, versions, takesDrafts, paletteDrafts, pageOverrides } = props;
   if (!showSettings || !selectedNode) return null;
+  const knownPalettes = knownPalettesOf(paletteDrafts, versions, state.doc);
   return (
     <SettingsPopover session={session}
                      state={state}
@@ -117,9 +135,9 @@ function StageSettingsPopover({ props }: { readonly props: ICanvasStagePopoversP
                      reference={selectedNode.reference}
                      placed={versions.placedAt(selectedNode.reference)}
                      drafts={takesDrafts ? BlockDraftRules.draftsOfBlock(paletteDrafts, selectedNode.reference) : undefined}
-                     draft={BlockDraftRules.draftOfBlock(pageOverrides, selectedNode.reference)}
+                     draft={BlockDraftRules.draftOfBlock(pageOverrides, selectedNode.reference, knownPalettes)}
                      onDraft={takesDrafts
-                       ? (draft) => session.setPreviewOverride(BlockDraftRules.withBlockDraft(pageOverrides, selectedNode.reference, draft))
+                       ? (draft) => session.setPreviewOverride(BlockDraftRules.withBlockDraft(pageOverrides, selectedNode.reference, draft, knownPalettes))
                        : undefined} />
   );
 }

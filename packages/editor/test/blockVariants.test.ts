@@ -14,10 +14,10 @@ import {
   variantSource,
 } from '../tiles/content/blockVariants';
 
-const BUTTON = '_ns_mosetta-ui_t_component_n_button_v_0_0_1';
-const LIST = '_ns_mosetta-ui_t_component_n_list_v_0_0_1';
-const ITEM = '_ns_mosetta-ui_t_component_n_item_v_0_0_1';
-const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
+const BUTTON = '@mosetta/ui-kit-react@0.0.1/button';
+const LIST = '@mosetta/ui-kit-react@0.0.1/list';
+const ITEM = '@mosetta/ui-kit-react@0.0.1/item';
+const TEXT = '@mosetta/ui-kit-react@0.0.1/text';
 const defaults = { text: 'Button', variant: 'default', size: 'default' };
 
 describe('block variants', () => {
@@ -95,28 +95,28 @@ describe('the playground', () => {
 
 describe('a facet at its own version', () => {
   it('its own distribution\'s blocks follow the facet; another distribution\'s keep the version written', () => {
-    const IMAGE_OLD = '_ns_mosetta-ui_t_component_n_image_v_0_0_1';
-    const SLIDER_OLD = '_ns_mosetta-blog_t_component_n_slider_v_0_0_1';
+    const IMAGE_OLD = '@mosetta/ui-kit-react@0.0.1/image';
+    const SLIDER_OLD = '@mosetta/blog-kit@0.0.1/slider';
     const facet = {
       preview: { children: [{ id: 's', reference: SLIDER_OLD, children: [{ id: 'p', reference: IMAGE_OLD, children: [] }] }] },
       variants: [{ name: 'Tall', settings: {}, children: [{ id: 'q', reference: SLIDER_OLD, children: [] }] }, { name: 'Low' }],
     };
-    const read = atOwnVersion(facet, '_ns_mosetta-blog_t_component_n_slider_v_0_2_0');
+    const read = atOwnVersion(facet, '@mosetta/blog-kit@0.2.0/slider');
     const preview = read.preview as { children: { reference: string; children: { reference: string }[] }[] };
-    expect(preview.children[0].reference).toBe('_ns_mosetta-blog_t_component_n_slider_v_0_2_0');
+    expect(preview.children[0].reference).toBe('@mosetta/blog-kit@0.2.0/slider');
     expect(preview.children[0].children[0].reference, 'the UI kit\'s image stays as written').toBe(IMAGE_OLD);
-    expect(read.variants?.[0].children?.[0].reference).toBe('_ns_mosetta-blog_t_component_n_slider_v_0_2_0');
+    expect(read.variants?.[0].children?.[0].reference).toBe('@mosetta/blog-kit@0.2.0/slider');
     expect(read.variants?.[1], 'a variant naming no contents is left as it is').toBe(facet.variants[1]);
     expect(facet.preview.children[0].reference, 'the loaded facet is not touched').toBe(SLIDER_OLD);
 
     // with the site's catalog: another distribution's blocks at the newest version it serves — the
     // version written was built over a framework long gone (the blog's slider over the UI kit's
     // image 0.0.1 failed on today's: "n is not a function")
-    const latest = latestIn(['_ns_mosetta-ui_t_component_n_image_v_0_0_4', '_ns_mosetta-ui_t_component_n_image_v_0_0_10', '_ns_mosetta-ui_t_component_n_text_v_0_0_9', '_ns_mosetta-ui_t_component_n_image_v_0_0_9']);
-    const served = atOwnVersion(facet, '_ns_mosetta-blog_t_component_n_slider_v_0_2_0', latest);
+    const latest = latestIn(['@mosetta/ui-kit-react@0.0.4/image', '@mosetta/ui-kit-react@0.0.10/image', '@mosetta/ui-kit-react@0.0.9/text', '@mosetta/ui-kit-react@0.0.9/image']);
+    const served = atOwnVersion(facet, '@mosetta/blog-kit@0.2.0/slider', latest);
     const shown = served.preview as { children: { reference: string; children: { reference: string }[] }[] };
-    expect(shown.children[0].children[0].reference, 'the newest image the catalog has').toBe('_ns_mosetta-ui_t_component_n_image_v_0_0_10');
-    expect(shown.children[0].reference, 'its own distribution\'s still at the facet\'s version').toBe('_ns_mosetta-blog_t_component_n_slider_v_0_2_0');
-    expect(latest('_ns_mosetta-ui_t_component_n_video_v_0_0_1'), 'none of it in the catalog: the version written stays').toBeUndefined();
+    expect(shown.children[0].children[0].reference, 'the newest image the catalog has').toBe('@mosetta/ui-kit-react@0.0.10/image');
+    expect(shown.children[0].reference, 'its own distribution\'s still at the facet\'s version').toBe('@mosetta/blog-kit@0.2.0/slider');
+    expect(latest('@mosetta/ui-kit-react@0.0.1/video'), 'none of it in the catalog: the version written stays').toBeUndefined();
   });
 });

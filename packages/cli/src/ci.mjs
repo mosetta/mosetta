@@ -7,6 +7,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { readPublishConfig } from './login.mjs';
 import { loadScaffold } from './serverPackage.mjs';
 import { sectionLog, silentLog } from './log.mjs';
 
@@ -56,11 +57,10 @@ function authOriginOfCabinet(cabinet) {
 }
 
 function readProjectHint(root) {
-  const manifestPath = path.join(root, 'mosetta.json');
-  if (!fs.existsSync(manifestPath)) return { project: undefined, authOrigin: 'https://auth.mosetta.org' };
   try {
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    const entry = manifest?.publish?.default ?? null;
+    const { exists, config } = readPublishConfig(root);
+    if (!exists) return { project: undefined, authOrigin: 'https://auth.mosetta.org' };
+    const entry = config.targets?.default ?? null;
     const project = typeof entry?.project === 'string' && entry.project.trim()
       ? entry.project.trim()
       : typeof entry?.site === 'string' && entry.site.trim()

@@ -158,7 +158,7 @@ describe('source identity and pinned artifact materialization', () => {
 
   it('uses a new isolate for each live request to both Cabinet renderers that retain store capabilities', async () => {
     const f = world();
-    const site = (version: number): ILineInstruction => ({ cacheId: `site:_ns_cabinet_t_ssr_n_main_v_0_0_${version}:set`,
+    const site = (version: number): ILineInstruction => ({ cacheId: `site:@mosetta/cabinet@0.0.${version}/main/ssr:set`,
       modules: {}, sources: { [ISOLATE_ENTRY_MODULE]: CODE_A } });
     for (const version of [34, 41, 46]) {
       expect((await f.run(site(version))).status).toBe(200);
@@ -167,6 +167,6 @@ describe('source identity and pinned artifact materialization', () => {
     expect(f.loaded).toHaveLength(4);
     expect(new Set(f.loaded)).toHaveProperty('size', 4);
     expect(f.created).toHaveLength(1);
-    expect(f.created[0]).toContain('_ns_cabinet_t_ssr_n_main_v_0_0_46');
+    expect(f.created[0]).toContain('@mosetta/cabinet@0.0.46/main/ssr');
   });
 });

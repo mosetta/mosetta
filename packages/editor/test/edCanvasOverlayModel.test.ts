@@ -5,10 +5,10 @@ import { CanvasOverlayModel } from '../tiles/canvas/canvasOverlayModel';
 import { CanvasClipboardController } from '../tiles/canvas/canvasClipboard';
 import type { INodeBox, ISlotBox } from '../tiles/previewBridge/previewBridgeCommon';
 
-const REF_ROOT = '_ns_kit_t_component_n_page_v_0_0_1';
-const REF_HEAD = '_ns_kit_t_component_n_heading_v_0_0_1';
-const REF_CARD = '_ns_kit_t_component_n_card_v_0_0_1';
-const REF_PREFAB = '_ns_site_t_prefab_n_hero_v_live';
+const REF_ROOT = 'kit@0.0.1/page';
+const REF_HEAD = 'kit@0.0.1/heading';
+const REF_CARD = 'kit@0.0.1/card';
+const REF_PREFAB = 'site@live/hero/prefab';
 
 const box = (id: string, reference: string, x: number, y: number, width = 200, height = 50): INodeBox => ({
   id, reference, depth: 1, x, y, width, height,

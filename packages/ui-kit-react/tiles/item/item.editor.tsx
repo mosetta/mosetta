@@ -13,9 +13,9 @@ export default defineEditorSide({
   preview: {
     children: [{
       id: 'item-list',
-      reference: '_ns_mosetta-ui_t_component_n_list_v_0_0_1',
+      reference: '@mosetta/ui-kit-react@0.0.1/list',
       settings: { ordered: false },
-      children: [{ id: 'item', reference: '_ns_mosetta-ui_t_component_n_item_v_0_0_1', settings: { text: 'List item' }, children: [] }],
+      children: [{ id: 'item', reference: '@mosetta/ui-kit-react@0.0.1/item', settings: { text: 'List item' }, children: [] }],
     }],
   },
   Component() {

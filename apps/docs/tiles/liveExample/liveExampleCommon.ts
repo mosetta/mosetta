@@ -28,7 +28,7 @@ export const LIVE_EXAMPLE_PARTS: readonly IStylerPart[] = [
 export const LIVE_EXAMPLE_DEFAULTS: ILiveExampleSettings = {
   title: 'Live Tile Preview',
   caption: 'Edit props in the Live Props tab to re-render the embedded Mosetta tile immediately.',
-  tileAddress: 'docs/demoCard',
+  tileAddress: '@mosetta/docs/demoCard',
   targetReference: '',
   initialPropsJson: '{}',
   code: '',
@@ -77,7 +77,12 @@ export class LiveExamplePropsCodec {
   }
 
   private static fallbackReference(tileAddress: string): string {
-    const [brand = 'docs', name = 'tile'] = tileAddress.split('/');
-    return `_ns_${brand}_t_component_n_${name}_v_0_0_1`;
+    const parts = tileAddress.trim().split('/').filter(Boolean);
+    if (parts[0]?.startsWith('@') && parts.length >= 3) {
+      return `${parts[0]}/${parts[1]}@0.0.1/${parts.slice(2).join('/')}`;
+    }
+    const pkg = parts[0] || '@mosetta/docs';
+    const tile = parts.slice(1).join('/') || 'tile';
+    return `${pkg}@0.0.1/${tile}`;
   }
 }

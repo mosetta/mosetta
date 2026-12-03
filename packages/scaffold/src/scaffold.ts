@@ -6,7 +6,7 @@ export {
 } from './errors';
 
 export {
-  BRAND_NAME_RE,
+  PACKAGE_NAME_RE,
   RELEASE_VERSION_RE,
   ScaffoldNames,
   TILE_NAME_RE,
@@ -14,12 +14,12 @@ export {
 export type {
   ITileReferenceParts,
   TTileFacetType,
-  TValidateBrandNameResult,
+  TValidatePackageNameResult,
   TValidateTileNameResult,
 } from './validation';
 
 export { TileScaffold } from './tile';
-export type { IScaffoldTileOptions } from './tile';
+export type { IRegisterPackageExportResult, IScaffoldTileOptions } from './tile';
 
 export { WorkbenchScaffold } from './workbench';
 export type { IScaffoldWorkbenchOptions } from './workbench';

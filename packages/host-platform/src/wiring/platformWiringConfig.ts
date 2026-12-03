@@ -1,5 +1,6 @@
 import type { ITranslator } from '@mosetta/content/i18n';
 import { Errors } from '@mosetta/core';
+import { isValidPackageName } from '@mosetta/core/naming';
 import type { IGithubApp } from '@mosetta/github';
 import type { ProjectSecrets } from '@mosetta/server/secrets';
 import type { IWorkerLoader } from '@mosetta/server/types';
@@ -147,7 +148,7 @@ export function defaultServicesOf(raw: string | undefined): IDefaultService[] {
     || !parsed.every((s: { publisher?: unknown; brand?: unknown }) => typeof s?.publisher === 'string'
       && /^https?:\/\/[a-z0-9.-]+(:\d+)?$/.test(s.publisher)
       && typeof s.brand === 'string'
-      && /^[a-z][a-z0-9-]{0,54}$/.test(s.brand))
+      && isValidPackageName(s.brand))
   ) {
     throw new PlatformConfigError('DEFAULT_SERVICES: a list of {"publisher": "<a site\'s origin>", "brand": "<its palette>"}');
   }

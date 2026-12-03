@@ -7,6 +7,7 @@
 // such node, another palette's tile, and the action is told of no block. Inside a prefab the node
 // is read as rendered: the instance's fields filled. What is found goes to the action as is:
 // translation references stay references.
+import { parseBlueprintRef, parseTileId } from '@mosetta/runtime/naming';
 import { BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER } from '@mosetta/server-action/core';
 import type { IBlock } from '@mosetta/server-action/core';
 import { MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
@@ -30,8 +31,6 @@ export interface IBlockReadOptions {
   readonly overrides?: TOverrides;
 }
 
-const SERVER_MODULE_RE = /^_ns_(.+?)_t_server_n_([A-Za-z0-9]+)_v_([A-Za-z0-9_]+)$/;
-const COMPONENT_RE = /^_ns_(.+?)_t_component_n_([A-Za-z0-9]+)_v_([A-Za-z0-9_]+)$/;
 const PAGE_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{0,127}$/;
 const NODE_ID_MAX = 256;
 /** published revision blobs kept — immutable blobs never change */
@@ -71,11 +70,13 @@ function findNode(node: IBlueprintNodeDoc, id: string): IBlueprintNodeDoc | null
  * and release — in a look with overrides, a block overridden runs at its draft's version.
  */
 export function blockFitsModule(reference: string, fullId: string, overrides?: TOverrides): boolean {
-  const module = SERVER_MODULE_RE.exec(fullId);
-  const tile = COMPONENT_RE.exec(reference);
-  if (!module || !tile) return false;
-  const version = overrides?.[`${tile[1]}/${tile[2]}`] ?? tile[3];
-  return tile[1] === module[1] && version === module[3];
+  const module = parseTileId(fullId);
+  const tile = parseBlueprintRef(reference);
+  if (!module || module.facet !== 'server' || module.version === 'live' || !tile || tile.facet !== 'component' || tile.version === 'live') {
+    return false;
+  }
+  const version = overrides?.[`${tile.pkg}/${tile.tile}`] ?? tile.version;
+  return tile.pkg === module.pkg && version === module.version;
 }
 
 /** the calling block's reader; one per runner, keeping the manifests and blobs it read */
@@ -92,10 +93,10 @@ export class BlockReader {
    */
   async read(...args: [origin: string, fullId: string, get: TContentGet, options: IBlockReadOptions]): Promise<IBlock | null> {
     const [origin, fullId, get, options] = args;
-    const module = SERVER_MODULE_RE.exec(fullId);
+    const module = parseTileId(fullId);
     const asked = new URLSearchParams(origin);
     const node = asked.get('node');
-    if (!module || !node || node.length > NODE_ID_MAX) return null;
+    if (!module || module.facet !== 'server' || module.version === 'live' || !node || node.length > NODE_ID_MAX) return null;
     let loadedManifest: ISiteManifest | null | undefined;
     const ensureManifest = async (): Promise<ISiteManifest | null> => {
       if (loadedManifest === undefined) {

@@ -1,8 +1,8 @@
 /** Renders the `hero` tile files for the `starter` project template. */
 export class StarterHeroTile {
-  static populate(files: Map<string, string>, brand: string): void {
+  static populate(files: Map<string, string>, packageName: string): void {
     files.set('tiles/hero/hero.settings.ts', StarterHeroTile.renderSettings());
-    files.set('tiles/hero/hero.component.tsx', StarterHeroTile.renderComponent(brand));
+    files.set('tiles/hero/hero.component.tsx', StarterHeroTile.renderComponent(packageName));
     files.set('tiles/hero/hero.styles.css', StarterHeroTile.renderStyles());
   }
 
@@ -27,7 +27,7 @@ export class StarterHeroTile {
     ].join('\n');
   }
 
-  private static renderComponent(brand: string): string {
+  private static renderComponent(packageName: string): string {
     return [
       'import { defineComponentSide, useSettings } from \'@mosetta/react\';',
       'import type { IHeroSettings } from \'./hero.settings\';',
@@ -52,7 +52,7 @@ export class StarterHeroTile {
       '  bindable: { heading: \'text\', lead: \'text\', ctaLabel: \'text\' },',
       '  defaultSettings() {',
       '    return {',
-      `      heading: 'Welcome to ${brand}',`,
+      `      heading: 'Welcome to ${packageName}',`,
       '      lead: \'Built with portable Mosetta tiles, SSR, and SQLite server actions.\',',
       '      ctaLabel: \'Open Workbench\',',
       '      ctaHref: \'/workbench\',',

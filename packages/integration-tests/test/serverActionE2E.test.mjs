@@ -25,7 +25,7 @@ import { handleDevProjectMemory } from '../../dev-runtime/src/devMemory.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'saframework');
-const FULL = '_ns_sa_t_server_n_echo_v_0_0_1';
+const FULL = '@fixture/saframework@0.0.1/echo/server';
 const APP_ORIGIN = 'http://app.mosetta.local';
 
 describe('server-action E2E through Node worker runner (stage 3/4)', () => {
@@ -120,7 +120,7 @@ describe('server-action E2E through Node worker runner (stage 3/4)', () => {
 
   afterAll(async () => {
     await loader?.dispose();
-    devContentProject?.close();
+    await devContentProject?.close();
     await provider?.close();
     if (contentRoot) fs.rmSync(contentRoot, { recursive: true, force: true });
   });
@@ -154,7 +154,7 @@ describe('server-action E2E through Node worker runner (stage 3/4)', () => {
       expect(response.status).toBe(200); return (await response.json()).block;
     };
     expect(await whence({ 'x-mosetta-block-origin': 'page=home&node=form' })).toEqual({
-      page: 'home', node: 'form', reference: '_ns_sa_t_component_n_echo_v_0_0_1', settings: { greeting: 'Здравствуйте', hours: ['10:00'] }, draft: false,
+      page: 'home', node: 'form', reference: '@fixture/saframework@0.0.1/echo', settings: { greeting: 'Здравствуйте', hours: ['10:00'] }, draft: false,
     });
     const forged = btoa(JSON.stringify({ page: 'home', node: 'form', reference: 'x', settings: { hours: ['03:00'] }, draft: false }));
     expect(await whence({ 'x-mosetta-block': forged }), 'a block from outside is nobody\'s word').toBeNull();
@@ -179,9 +179,9 @@ describe('server-action E2E through Node worker runner (stage 3/4)', () => {
     expect(none.status).toBe(204);
     expect(none.headers.get('x-mosetta-block'), 'a call from no page').toBeNull();
     const whence = async (headers) => (await (await post(`${FULL}/whence`, {}, headers)).json()).block;
-    const given = { page: 'shop-home', node: 'chat', reference: '_ns_sa_t_component_n_echo_v_0_0_1', settings: { greeting: 'from the consumer' }, draft: false };
+    const given = { page: 'shop-home', node: 'chat', reference: '@fixture/saframework@0.0.1/echo', settings: { greeting: 'from the consumer' }, draft: false };
     expect(await whence({ 'x-mosetta-block-given': HostContextCodec.encodeBlock(given) })).toEqual(given);
-    expect(await whence({ 'x-mosetta-block-given': HostContextCodec.encodeBlock({ ...given, reference: '_ns_other_t_component_n_echo_v_0_0_1' }) }), 'another palette\'s block').toBeNull();
+    expect(await whence({ 'x-mosetta-block-given': HostContextCodec.encodeBlock({ ...given, reference: 'other@0.0.1/echo/component' }) }), 'another palette\'s block').toBeNull();
     expect(await whence({ 'x-mosetta-block-given': '', 'x-mosetta-block-origin': 'page=home&node=form' }), 'never the publisher\'s own page').toBeNull();
   });
 
@@ -230,7 +230,7 @@ describe('server-action E2E through Node worker runner (stage 3/4)', () => {
   // 5) unknown module → 404 (private monolith not found; the THIN RUNNER answers "can't serve"
   // generically — it fetches whatever artifact the verdict names)
   it('answers 404 ARTIFACT_NOT_FOUND for an unknown module', async () => {
-    const noMod = await post('_ns_sa_t_server_n_missing_v_0_0_1/echo', { text: 'x' });
+    const noMod = await post('@fixture/saframework@0.0.1/missing/server/echo', { text: 'x' });
     expect(noMod.status, 'unknown module → 404').toBe(404);
     expect((await noMod.json()).error.code, 'artifact-not-found surfaced').toBe('ARTIFACT_NOT_FOUND');
   });

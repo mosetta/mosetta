@@ -42,7 +42,7 @@ describe('SchemaFieldsModel', () => {
 
 describe('ApiOffersModel and ApiContentClient', () => {
   it('parses module parts, validates routes, and deduplicates address storage names', () => {
-    expect(ApiOffersModel.moduleParts('_ns_shop_t_server_n_orders_v_1_2_0')).toEqual({
+    expect(ApiOffersModel.moduleParts('shop@1.2.0/orders/server')).toEqual({
       palette: 'shop',
       name: 'orders',
       version: '1.2.0',
@@ -60,15 +60,15 @@ describe('ApiOffersModel and ApiContentClient', () => {
     await expect(httpFail.listOffers()).rejects.toSatisfy((err: unknown) => AppError.isAppError(err, 'EDITOR_REQUEST_ERROR') && err instanceof EditorRequestError);
 
     const refused = new ApiContentClient(vi.fn(() => Promise.resolve(new Response(JSON.stringify({ ok: false, issues: ['bad route', 'dup'] }), { status: 200 }))));
-    await expect(refused.callAction('_ns_a_t_server_n_content_v_1', 'createPage', {})).rejects.toThrow('bad route; dup');
+    await expect(refused.callAction('a@1.0.0/content/server', 'createPage', {})).rejects.toThrow('bad route; dup');
   });
 });
 
 describe('PaletteServerModel and PaletteServerClient', () => {
   it('sorts read-only tools before mutating tools and wraps failed host requests in EditorRequestError', async () => {
-    const tools = PaletteServerModel.toolsOf('mosetta-editor/content', [
+    const tools = PaletteServerModel.toolsOf('@mosetta/editor/content', [
       {
-        module: '_ns_mosetta-editor_t_server_n_content_v_0_0_1',
+        module: '@mosetta/editor@0.0.1/content/server',
         actions: [
           { name: 'a', description: '', input: {}, tool: 'write_z', readOnly: false },
           { name: 'b', description: '', input: {}, tool: 'read_b', readOnly: true },
@@ -114,12 +114,12 @@ describe('NewTileModel and DevTileCreatorClient', () => {
 describe('BlockPickerModel and ContentToolsSupport', () => {
   it('filters roots and internals and groups recent items first', () => {
     const comp = {
-      id: '_ns_ui_t_component_n_card_v_1_0_0',
+      id: 'ui@1.0.0/card',
       reference: { namespace: 'ui', type: 'component', name: 'card', version: '1.0.0' },
       hasEditor: true,
     } as any;
     const root = {
-      id: '_ns_ui_t_component_n_page_v_1_0_0',
+      id: 'ui@1.0.0/page',
       reference: { namespace: 'ui', type: 'component', name: 'page', version: '1.0.0' },
       hasEditor: false,
       isRoot: true,

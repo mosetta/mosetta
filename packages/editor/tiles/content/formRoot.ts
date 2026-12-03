@@ -5,14 +5,19 @@
 import { compareVersions, versionOfReference } from '@mosetta/content';
 import type { ICatalogEntry } from '@mosetta/content';
 import type { ITileReference } from '@mosetta/core';
+import { formatBlueprintRef, formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
 
-const namespaceOf = (reference: string) => /^_ns_(.+?)_t_/.exec(reference)?.[1] ?? '';
+const namespaceOf = (reference: string) => parseBlueprintRef(reference)?.pkg ?? '';
+
+export function editorFacetRef(reference: string): string {
+  const parsed = parseBlueprintRef(reference);
+  return parsed ? formatTileId({ ...parsed, facet: 'editor' }) : reference;
+}
 
 export function formRootOf(components: readonly ICatalogEntry[], blockReference: string, editor: ITileReference): string {
-  // the catalog names a version dotted, an id spells it with underscores: compared as versions
   const version = versionOfReference(blockReference);
   const library = version === null ? undefined : components.find((c) => c.isRoot
     && c.reference.namespace === namespaceOf(blockReference)
     && compareVersions(c.reference.version, version) === 0)?.id;
-  return library ?? `_ns_${editor.namespace}_t_component_n_page_v_${editor.version}`;
+  return library ?? formatBlueprintRef({ pkg: editor.namespace, version: editor.version, tile: 'page' });
 }

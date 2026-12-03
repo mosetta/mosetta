@@ -11,14 +11,14 @@ import { PreviewStandInTree } from '../../editor/tiles/previewBridge/standIn';
 import type { IBlueprint } from '../../server/src/types';
 import type { IBlueprintNodeDoc } from '../../content/src/model';
 
-const ROOT = '_ns_mosetta-editor_t_component_n_page_v_0_0_1';
-const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
-const SLIDER = '_ns_mosetta-blog_t_component_n_slider_v_0_0_1';
+const ROOT = '@mosetta/editor@0.0.1/page/component';
+const TEXT = '@mosetta/ui-kit-react@0.0.1/text/component';
+const SLIDER = '@mosetta/blog-kit@0.0.1/slider/component';
 
 const snap = (): IFactoryTileDescriptor => {
   const entities = [
     { id: ROOT, dependencies: [] },
-    { id: ROOT.replace('_t_component_', '_t_ssr_'), dependencies: [] },
+    { id: ROOT.replace(/\/component$/, '/ssr'), dependencies: [] },
     { id: TEXT, dependencies: [], integrity: 'sha256-a' },
     { id: SLIDER, dependencies: [], integrity: 'sha256-b' },
   ];
@@ -26,36 +26,36 @@ const snap = (): IFactoryTileDescriptor => {
   return { entities, catalog, graph: graphOf(catalog) };
 };
 const roots = { v: 1 as const, pages: { home: { root: ROOT, refs: [ROOT, TEXT, SLIDER] } }, prefabs: {} };
-const engine = ROOT.replace('_t_component_', '_t_ssr_');
+const engine = ROOT.replace(/\/component$/, '/ssr');
 
 describe('disconnected distributions', () => {
   it('the header names them: well-formed, each once, in order', () => {
-    expect(disabledDistributionsOf(new Headers({ 'x-mosetta-disabled-distributions': ' mosetta-i18n,mosetta-blog,,Bad Name,mosetta-blog' })))
-      .toEqual(['mosetta-blog', 'mosetta-i18n']);
+    expect(disabledDistributionsOf(new Headers({ 'x-mosetta-disabled-distributions': ' @mosetta/i18n-kit,@mosetta/blog-kit,,Bad Name,@mosetta/i18n-kit' })))
+      .toEqual(['@mosetta/blog-kit', '@mosetta/i18n-kit']);
     expect(disabledDistributionsOf(new Headers())).toEqual([]);
   });
 
   it('the site is composed without their modules, and named apart from the site with them', () => {
     const all = siteLineSet(roots, snap(), engine);
-    const without = siteLineSet(roots, snap(), engine, ['mosetta-blog']);
+    const without = siteLineSet(roots, snap(), engine, ['@mosetta/blog-kit']);
     expect(Object.keys(all.siblings)).toContain(`${SLIDER}.js`);
     expect(Object.keys(without.siblings)).not.toContain(`${SLIDER}.js`);
     expect(Object.keys(without.siblings)).toContain(`${TEXT}.js`);
     expect(without.hash).not.toBe(all.hash);
     // even when no page uses what went off: the site's catalog differs, so does its name
-    expect(siteLineSet(roots, snap(), engine, ['mosetta-i18n']).hash).not.toBe(all.hash);
-    const instruction = siteLineInstruction({ engine, preview: false, set: without, registry: [], snap: snap(), disabled: ['mosetta-blog'] });
-    expect(instruction.data).toMatchObject({ DISABLED_NAMESPACES: ['mosetta-blog'] });
+    expect(siteLineSet(roots, snap(), engine, ['@mosetta/i18n-kit']).hash).not.toBe(all.hash);
+    const instruction = siteLineInstruction({ engine, preview: false, set: without, registry: [], snap: snap(), disabled: ['@mosetta/blog-kit'] });
+    expect(instruction.data).toMatchObject({ DISABLED_NAMESPACES: ['@mosetta/blog-kit'] });
   });
 
   it('their server actions answer no more', async () => {
-    const refused = actionLineInstruction('/api/server-action/_ns_mosetta-blog_t_server_n_articles_v_0_0_1/list', [], ['mosetta-blog']);
+    const refused = actionLineInstruction('/api/server-action/@mosetta/blog-kit@0.0.1/articles/server/list', [], ['@mosetta/blog-kit']);
     expect(refused).toBeInstanceOf(Response);
     expect((refused as Response).status).toBe(404);
     expect(await (refused as Response).json()).toEqual({ error: { code: 'DISTRIBUTION_DISCONNECTED' } });
-    const UI_ACTION = '_ns_mosetta-ui_t_server_n_x_v_0_0_1';
+    const UI_ACTION = '@mosetta/ui-kit-react@0.0.1/x/server';
     const site = { ...snap(), privateTileHostOf: new Map([[UI_ACTION, 'host']]) };
-    expect(actionLineInstruction(`/api/server-action/${UI_ACTION}/run`, [], ['mosetta-blog'], [], site)).not.toBeInstanceOf(Response);
+    expect(actionLineInstruction(`/api/server-action/${UI_ACTION}/run`, [], ['@mosetta/blog-kit'], [], site)).not.toBeInstanceOf(Response);
   });
 
   it('a page loses their blocks with what they hold; untouched branches keep their identity', () => {
@@ -69,7 +69,7 @@ describe('disconnected distributions', () => {
         { id: 'box', reference: TEXT, children: [{ id: 'deep', reference: SLIDER, children: [] }] },
       ],
     };
-    const pruned = withoutDistributions(doc, ['mosetta-blog']);
+    const pruned = withoutDistributions(doc, ['@mosetta/blog-kit']);
     expect(pruned.children.map((c) => c.id)).toEqual(['a', 'box']);
     expect(pruned.children[1].children).toEqual([]);
     expect(pruned.children[0]).toBe(kept);
@@ -78,7 +78,7 @@ describe('disconnected distributions', () => {
 
   // the EDITOR's preview keeps the place: a placeholder of the agent's own module under the
   // block's very id — the author sees what the site leaves out, selects it, takes it away
-  const BRIDGE = '_ns_mosetta-editor_t_component_n_previewBridge_v_0_0_1';
+  const BRIDGE = '@mosetta/editor@0.0.1/previewBridge/component';
   const childrenOf = (doc: IBlueprint): IBlueprintNodeDoc[] => (doc as unknown as IBlueprintNodeDoc).children;
   const page = (): IBlueprintNodeDoc => ({
     id: 'page',
@@ -90,20 +90,20 @@ describe('disconnected distributions', () => {
   });
 
   it('the editable preview stands in for their blocks, under their ids, in their slots', () => {
-    const shown = withoutDistributions(page(), ['mosetta-blog'], editorStandIn(BRIDGE));
+    const shown = withoutDistributions(page(), ['@mosetta/blog-kit'], editorStandIn(BRIDGE));
     expect(shown.children.map((c) => c.id)).toEqual(['a', 'slides']);
     expect(shown.children[1]).toEqual({ id: 'slides', reference: BRIDGE, slot: 'aside', settings: { standIn: SLIDER }, children: [], ssr: false });
     // the agent learns what is off: it stands in alike for every tree the editor sends it later
-    const attached = withEditorBridge(shown as unknown as IBlueprint, BRIDGE, ['mosetta-blog']);
+    const attached = withEditorBridge(shown as unknown as IBlueprint, BRIDGE, ['@mosetta/blog-kit']);
     const agent = childrenOf(attached).find((c) => c.id === EDITOR_BRIDGE_NODE_ID);
-    expect(agent?.settings).toEqual({ disconnected: ['mosetta-blog'] });
+    expect(agent?.settings).toEqual({ disconnected: ['@mosetta/blog-kit'] });
     expect(childrenOf(withEditorBridge(shown as unknown as IBlueprint, BRIDGE)).at(-1)?.settings, 'nothing off: the agent as ever').toEqual({});
   });
 
   it('the agent stands in for them in a tree the editor sends, as the server did', () => {
     const sent = page() as unknown as Parameters<typeof PreviewStandInTree.withStandIns>[0];
-    const shown = PreviewStandInTree.withStandIns(sent, ['mosetta-blog'], BRIDGE) as unknown as IBlueprintNodeDoc;
-    expect(shown.children[1]).toEqual(withoutDistributions(page(), ['mosetta-blog'], editorStandIn(BRIDGE)).children[1]);
+    const shown = PreviewStandInTree.withStandIns(sent, ['@mosetta/blog-kit'], BRIDGE) as unknown as IBlueprintNodeDoc;
+    expect(shown.children[1]).toEqual(withoutDistributions(page(), ['@mosetta/blog-kit'], editorStandIn(BRIDGE)).children[1]);
     expect(PreviewStandInTree.withStandIns(sent, [], BRIDGE), 'nothing off: the very tree').toBe(sent);
   });
 });

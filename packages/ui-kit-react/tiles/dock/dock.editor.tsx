@@ -8,7 +8,7 @@ import '@mosetta/ui/form.css';
 import { IDockSettings } from './dockCommon';
 
 /** a sibling of the SAME distribution at the SAME version — a preview tree names full references */
-const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
+const TEXT = '@mosetta/ui-kit-react@0.0.1/text';
 
 const panelText = (id: string, text: string) => ({
   id,
@@ -22,7 +22,7 @@ export default defineEditorSide({
   preview: {
     children: [{
       id: 'dock',
-      reference: '_ns_mosetta-ui_t_component_n_dock_v_0_0_1',
+      reference: '@mosetta/ui-kit-react@0.0.1/dock',
       settings: {
         // NOT 'workbench': a preview realm never persists at all, but a distinct name keeps
         // the specimen honest even if it ever renders outside one

@@ -9,20 +9,24 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { parseTileArtifactPath, tileArtifactPath } from '@mosetta/core/naming';
+import { parseDepArtifactPath } from '@mosetta/runtime/naming';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-const APP = '_ns_demo_t_component_n_main_v_0_0_1';
-const HELLO = '_ns_demo_t_component_n_hello_v_0_0_1';
-const CARD = '_ns_shop_t_component_n_card_v_0_0_1';
-const LAZY = '_ns_demo_t_component_n_later_v_0_0_1';
-const FALLBACK = '_ns_demo_t_component_n_fallback_v_0_0_1';
-const DAYJS = '_ns_package_t_package_n_dayjs_v_1_0_0';
-const ZUSTAND = '_ns_package_t_package_n_zustand_v_4_0_0';
+const APP = 'demo@0.0.1/main/component';
+const HELLO = 'demo@0.0.1/hello/component';
+const CARD = 'shop@0.0.1/card/component';
+const LAZY = 'demo@0.0.1/later/component';
+const FALLBACK = 'demo@0.0.1/fallback/component';
+const DAYJS = 'deps/dayjs@1.0.0';
+const ZUSTAND = 'deps/zustand@4.0.0';
 // a package of the host's: a block of shop (a palette built over the host) imports it
-const JSX = '_ns_package_t_package_n_react_jsx-runtime_v_19_2_0';
+const JSX = 'deps/react@19.2.0/jsx-runtime';
 // a block of shop the page's slice does not name (placed in the editor), first asked of the host
-const PLACED = '_ns_shop_t_component_n_banner_v_0_0_1';
+const PLACED = 'shop@0.0.1/banner/component';
+const PLACED_JS = tileArtifactPath(PLACED);
+const PLACED_JSON = tileArtifactPath(PLACED, 'json');
 const SHOP = 'https://cdn-shop.example/';
 const HOST = 'https://host.example/site/';
 
@@ -73,13 +77,16 @@ describe('tree loading over several code sources', () => {
         appendChild(el) {
           if (el.src) {
             importedUrls.push(el.src);
-            if (el.src.includes(PLACED) && !el.src.startsWith(SHOP)) {
+            if (el.src.includes(PLACED_JS) && !el.src.startsWith(SHOP)) {
               queueMicrotask(() => el._trigger('error'));
               return;
             }
-            const m = /\/modules\/([^/?#]+)\//.exec(el.src);
-            if (m) {
-              globalThis.__mosetta__[m[1]] = [
+            const rel = String(el.src).replace(SHOP, '').replace(HOST, '').replace(/[?#].*$/, '');
+            const id = rel.startsWith('deps/')
+              ? (parseDepArtifactPath(rel)?.id ?? rel.replace(/\.m?js$/, ''))
+              : (parseTileArtifactPath(rel)?.id ?? rel.replace(/\.m?js$/, ''));
+            if (id) {
+              globalThis.__mosetta__[id] = [
                 (_r, exp) => { exp.__esModule = true; exp.default = { Component() {} }; },
                 [],
               ];
@@ -94,7 +101,7 @@ describe('tree loading over several code sources', () => {
     // the placed block's descriptor lies with shop alone
     globalThis.fetch = (u) => {
       fetchedUrls.push(u);
-      const missing = String(u).includes(PLACED) && !String(u).startsWith(SHOP);
+      const missing = String(u).includes(PLACED_JSON) && !String(u).startsWith(SHOP);
       return Promise.resolve({ ok: !missing, json: () => Promise.resolve({ id: PLACED, dependencies: [] }) });
     };
 
@@ -112,53 +119,53 @@ describe('tree loading over several code sources', () => {
   }, 120_000);
 
   it('loads each module from the source its catalog entry names; lazy node skipped', () => {
-    const urlOf = (ref) => importedUrls.find((u) => u.includes(`/${ref}/`));
-    expect(urlOf(APP).startsWith(`${HOST}modules/`), 'root loads from host').toBeTruthy();
-    expect(urlOf(HELLO).startsWith(`${HOST}modules/`), 'host component loads from host').toBeTruthy();
-    expect(urlOf(FALLBACK).startsWith(`${HOST}modules/`), 'fallback loads from host').toBeTruthy();
-    expect(urlOf(CARD).startsWith(`${SHOP}modules/`), 'a block of another source loads from its base').toBeTruthy();
+    const urlOf = (ref) => importedUrls.find((u) => u.includes(`/${tileArtifactPath(ref)}`));
+    expect(urlOf(APP).startsWith(HOST), 'root loads from host').toBeTruthy();
+    expect(urlOf(HELLO).startsWith(HOST), 'host component loads from host').toBeTruthy();
+    expect(urlOf(FALLBACK).startsWith(HOST), 'fallback loads from host').toBeTruthy();
+    expect(urlOf(CARD).startsWith(SHOP), 'a block of another source loads from its base').toBeTruthy();
     expect(urlOf(LAZY), 'lazy node is NOT preloaded (loads on demand)').toBe(undefined);
   });
 
   it('fetches co-located descriptors only for entities outside the slice, no manifest fetches', () => {
-    // unified catalog: an entity outside the slice is fetched via its co-located `<id>.json`
+    // unified catalog: an entity outside the slice is fetched via its co-located `<tileBase>.<facet>.json`
     // descriptor; one in the slice is never asked for
-    expect(fetchedUrls.some((u) => u === `${HOST}modules/${HELLO}/${HELLO}.json`), 'host descriptor fetched co-located').toBeTruthy();
-    expect(fetchedUrls.some((u) => String(u).includes(`${CARD}.json`)), 'an entity of the slice is not fetched').toBe(false);
+    expect(fetchedUrls.some((u) => u === `${HOST}${tileArtifactPath(HELLO, 'json')}`), 'host descriptor fetched co-located').toBeTruthy();
+    expect(fetchedUrls.some((u) => String(u).includes(tileArtifactPath(CARD, 'json'))), 'an entity of the slice is not fetched').toBe(false);
     expect(fetchedUrls.some((u) => String(u).includes('styles.json')), 'no styles.json manifest fetch (dead, superseded by the unified catalog)').toBe(false);
   });
 
   it('resolver: an id goes where the catalog places it; an unknown one co-locates with its importer', () => {
     // resolver (installed by the idempotent prolog)
-    const cardParent = `${SHOP}modules/${CARD}/${CARD}.js`;
-    const helloParent = `${HOST}modules/${HELLO}/${HELLO}.js`;
-    const lodash = '_ns_package_t_package_n_lodash_v_1_0_0';
-    expect(globalThis.__mosettaLoader__.resolve(DAYJS, helloParent), 'a package the catalog places with shop, imported by a host block').toBe(`${SHOP}modules/${DAYJS}/${DAYJS}.js`);
-    expect(globalThis.__mosettaLoader__.resolve(lodash, cardParent).startsWith(`${SHOP}modules/`), 'an id the catalog does not know co-locates with the importer').toBeTruthy();
-    expect(globalThis.__mosettaLoader__.resolve(lodash, helloParent).startsWith(`${HOST}modules/`), 'the same id imported by a host block stays with the host').toBeTruthy();
-    expect(globalThis.__mosettaLoader__.resolve(JSX, cardParent), 'a package the catalog places with the host, imported by shop\'s block').toBe(`${HOST}modules/${JSX}/${JSX}.js`);
+    const cardParent = `${SHOP}${tileArtifactPath(CARD)}`;
+    const helloParent = `${HOST}${tileArtifactPath(HELLO)}`;
+    const lodash = 'deps/lodash@1.0.0';
+    expect(globalThis.__mosettaLoader__.resolve(DAYJS, helloParent), 'a package the catalog places with shop, imported by a host block').toBe(`${SHOP}${DAYJS}/dayjs@1.0.0.js`);
+    expect(globalThis.__mosettaLoader__.resolve(lodash, cardParent).startsWith(`${SHOP}deps/`), 'an id the catalog does not know co-locates with the importer').toBeTruthy();
+    expect(globalThis.__mosettaLoader__.resolve(lodash, helloParent).startsWith(`${HOST}deps/`), 'the same id imported by a host block stays with the host').toBeTruthy();
+    expect(globalThis.__mosettaLoader__.resolve(JSX, cardParent), 'a package the catalog places with the host, imported by shop\'s block').toBe(`${HOST}${JSX}.js`);
   });
 
   it('resolver: a singleton goes where its aligned version lies, the host when nowhere', () => {
-    const cardParent = `${SHOP}modules/${CARD}/${CARD}.js`;
-    const helloParent = `${HOST}modules/${HELLO}/${HELLO}.js`;
+    const cardParent = `${SHOP}${tileArtifactPath(CARD)}`;
+    const helloParent = `${HOST}${tileArtifactPath(HELLO)}`;
     expect(
-      globalThis.__mosettaLoader__.resolve('_ns_package_t_package_n_react_v_18_0_0', cardParent),
+      globalThis.__mosettaLoader__.resolve('deps/react@18.0.0', cardParent),
       'a singleton without an entry: the host base, collapsed to the pinned version',
-    ).toBe(`${HOST}modules/_ns_package_t_package_n_react_v_19_2_0/_ns_package_t_package_n_react_v_19_2_0.js`);
+    ).toBe(`${HOST}deps/react@19.2.0/react@19.2.0.js`);
     expect(
-      globalThis.__mosettaLoader__.resolve('_ns_package_t_package_n_zustand_v_3_0_0', helloParent),
+      globalThis.__mosettaLoader__.resolve('deps/zustand@3.0.0', helloParent),
       'a singleton aligned to a version only shop has: shop, even from a host block',
-    ).toBe(`${SHOP}modules/${ZUSTAND}/${ZUSTAND}.js`);
+    ).toBe(`${SHOP}${ZUSTAND}/zustand@4.0.0.js`);
   });
 
   it('a block the slice does not name is found at the tile host that has it — a failure asked elsewhere is tried again', async () => {
     const asked = await boot.holder.loadModule(PLACED, HOST);
     expect(asked.error, 'not at the host it was asked of — found at shop').toBeUndefined();
-    expect(importedUrls.filter((u) => u.includes(PLACED))).toEqual([`${SHOP}modules/${PLACED}/${PLACED}.js`]);
-    expect(fetchedUrls.filter((u) => String(u).includes(PLACED)), 'the host first, then shop').toEqual([
-      `${HOST}modules/${PLACED}/${PLACED}.json`,
-      `${SHOP}modules/${PLACED}/${PLACED}.json`,
+    expect(importedUrls.filter((u) => u.includes(PLACED_JS))).toEqual([`${SHOP}${PLACED_JS}`]);
+    expect(fetchedUrls.filter((u) => String(u).includes(PLACED_JSON)), 'the host first, then shop').toEqual([
+      `${HOST}${PLACED_JSON}`,
+      `${SHOP}${PLACED_JSON}`,
     ]);
     expect(boot.holder.getModule(PLACED)?.module, 'handed over').toBeTruthy();
   });

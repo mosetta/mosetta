@@ -3,7 +3,8 @@
 // (useComponent), and its siblings shipped in the same build, so deriving is exact where a
 // hard-coded reference would rot with every version bump.
 import type { ITileReference } from '@mosetta/core';
+import { formatBlueprintRef } from '@mosetta/runtime/naming';
 
 export function siblingReference({ namespace, version }: ITileReference, name: string): string {
-  return `_ns_${namespace}_t_component_n_${name}_v_${version}`;
+  return formatBlueprintRef({ pkg: namespace, version, tile: name });
 }

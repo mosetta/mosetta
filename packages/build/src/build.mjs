@@ -18,12 +18,12 @@
  */
 import { crypto, path } from './nodeApi.mjs';
 import { packageDirOf } from './packageMeta.mjs';
-import { discoverRoots, discoverModulesIn, discoverServerModulesIn, discoverRouterModulesIn, discoverPrefabsIn, discoverPagesIn, readConfig } from './discovery.mjs';
+import { discoverRoots, discoverModulesIn, discoverServerModulesIn, discoverRouterModulesIn, discoverPrefabsIn, discoverPagesIn, readManifest } from './discovery.mjs';
 import { buildModule, buildLoader } from './buildModules.mjs';
-import { fullTileName } from './moduleName.mjs';
+import { artifactKeyOf, entityDirOf, formatBlueprintRef, formatDepId, formatDistributionId, fullTileName, parseBlueprintRef } from './moduleName.mjs';
 import { buildServerModule, buildSsrModule } from './buildServer.mjs';
 import { buildDependency } from './buildDependencies.mjs';
-import { resolveSpecifier, dependencyFullId } from './specifiers.mjs';
+import { resolveSpecifier } from './specifiers.mjs';
 import { processCss } from './css.mjs';
 import { INERT_BUILD_CONFIG } from './buildConfig.mjs';
 import { formatBytes } from './format.mjs';
@@ -120,6 +120,10 @@ async function mapLimit(items, limit, fn) {
   return results;
 }
 
+/**
+ * @param {string} root
+ * @param {{ mode?: string, log: (msg: string) => void, fileSystem: any, resolver: any, engine: any, frameworkDir: string, buildConfig?: any, cache?: any, evaluate?: ((code: string) => Promise<any>) | null, released?: Set<string> | null }} options
+ */
 export async function build(root, { mode = 'development', log, fileSystem: rawFileSystem, resolver, engine, frameworkDir, buildConfig = INERT_BUILD_CONFIG, cache = null, evaluate = null, released = null }) {
   const fileSystem = snapshotFileSystem(rawFileSystem);
   const concurrency = Math.max(1, Number(engine?.concurrency) || 1);
@@ -160,21 +164,20 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
   // comment for the public zone — we hash exactly what goes over the wire)
   const sriOf = (rel) => `sha256-${crypto.createHash('sha256').update(out.get(rel)).digest('base64')}`;
 
-  // 1) distributive roots (app + libraries; devLibraries only outside production) → modules
+  // 1) distributive roots (app + auto-discovered mosetta dependencies; devDependencies outside production) -> modules
   const roots = discoverRoots(fileSystem, root, { resolver, includeDev: mode !== 'production', log });
   // ALREADY RELEASED where this build goes (`released` — the ids of the target's catalog): a library
   // whose distribution is there at this version is there whole — its blocks, facets, server modules
   // and prefabs — and is not built again. The app itself always builds.
-  const releasedRoot = (r) => r.dir !== root && !!released?.has(fullTileName({ namespace: r.namespace, type: 'distribution', name: r.namespace, version: r.version }));
+  const releasedRoot = (r) => r.dir !== root && !!released?.has(formatDistributionId(r.namespace, r.version));
   const builtRoots = roots.filter((r) => !releasedRoot(r));
   const mods = builtRoots.flatMap((r) => discoverModulesIn(fileSystem, r));
   log(`mosetta: ${roots.length} root(s)${builtRoots.length < roots.length ? ` (${roots.length - builtRoots.length} released — not built)` : ''}, ${mods.length} client tile side(s)`);
-  // composition inputs are watched too: mosetta.json (library list), package.json (version feeds
-  // full-ids) of the app and every root, plus the app's content config.json (languages, namespace) —
+  // composition inputs are watched too: package.json (exports, mosetta config, version, deps)
+  // of the app and every root, plus the app's content config.json (languages, namespace) —
   // a checkout or a hand edit that changes ANY of them must trigger a rescan-rebuild, not require
   // a dev-server restart (chokidar accepts not-yet-existing paths and fires on creation)
   for (const dir of new Set([root, ...roots.map((r) => r.dir)])) {
-    watchFiles.add(path.join(dir, 'mosetta.json'));
     watchFiles.add(path.join(dir, 'package.json'));
   }
   watchFiles.add(path.join(root, 'config.json'));
@@ -184,11 +187,11 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
   if (buildConfig.file) watchFiles.add(buildConfig.file);
   // the data-level knob rides along: extra asset extensions (a custom asset type in
   // the simple case needs no plugin at all)
-  const assetExtensions = readConfig(fileSystem, root).assetExtensions ?? [];
+  const assetExtensions = readManifest(fileSystem, root).mosetta.assetExtensions ?? [];
 
   // Artifact-cache EPOCH: everything that changes the build as a whole rather than through
   // individual graph files — mode, config hooks, the package catalog (a reinstall changes
-  // resolution without touching sources) and the composition inputs (mosetta.json/package.json of
+  // resolution without touching sources) and the composition inputs (package.json of
   // the roots, config.json, mosetta.build.mjs itself). An epoch change wipes the cache entirely;
   // within an epoch artifacts live by the mtime of their graphs.
   cache?.epoch([mode, buildConfig?.stamp ?? 'none', resolver.stamp, mtimeStamp(fileSystem, [...watchFiles])].join('|'));
@@ -226,15 +229,18 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
   const fullOfDoc = new Map(); // a doc module's address -> full
   const docIndex = new DocIndex();
   for (const m of mods.filter((x) => x.type === 'component')) {
-    const { module: docModule, files } = tileDocModule(fileSystem, path.dirname(m.file), { brand: m.namespace, name: m.name });
+    const orderedFiles = [m.file, m.settingsFile, ...(m.facetFiles ?? [])].filter(Boolean);
+    const { module: docModule, files } = tileDocModule(fileSystem, path.dirname(m.file), { brand: m.namespace, name: m.name, files: orderedFiles });
     for (const f of files) watchFiles.add(f);
     if (!docModule) continue;
-    tileDocs.set(fullTileName(m), docModule);
-    fullOfDoc.set(docModule.address, fullTileName(m));
+    const full = fullTileName(m);
+    tileDocs.set(full, docModule);
+    fullOfDoc.set(docModule.address, full);
     docIndex.add(docModule);
   }
-  const docFileOf = (full) => `${full}.doc.md`;
-  const docHref = tileDocHref(docIndex, (module) => `${fullOfDoc.get(module.address)}/${docFileOf(fullOfDoc.get(module.address))}`);
+  const docFileOf = () => 'doc.md';
+  const docPathOf = (full) => `${entityDirOf(full)}/doc.md`;
+  const docHref = tileDocHref(docIndex, (module) => docPathOf(fullOfDoc.get(module.address)));
 
   // Bundle client tile sides (and their settings schemas, when present) in parallel up to
   // `concurrency`, then emit artifacts in deterministic `mods` order so `modules.json` is
@@ -249,7 +255,8 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     let eventsFile = null;
     let describedEvents = null;
     if (m.type === 'component') {
-      settingsFile = path.join(path.dirname(m.file), `${m.name}${SETTINGS_SUFFIX}`);
+      const stem = m.stem ?? path.posix.basename(m.name);
+      settingsFile = m.settingsFile ?? path.join(path.dirname(m.file), `${stem}${SETTINGS_SUFFIX}`);
       if (fileSystem.exists(settingsFile)) {
         if (evaluate) {
           described = await memo(`settings:${full}`,
@@ -258,7 +265,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
           settingsSkipped = true;
         }
       }
-      eventsFile = path.join(path.dirname(m.file), `${m.name}${TELEMETRY_EVENTS_SUFFIX}`);
+      eventsFile = m.eventsFile ?? path.join(path.dirname(m.file), `${stem}${TELEMETRY_EVENTS_SUFFIX}`);
       if (fileSystem.exists(eventsFile) && evaluate) {
         describedEvents = await memo(`events:${full}`,
           () => describeTelemetryEvents(fileSystem, eventsFile, { resolver, engine, evaluate, frameworkDir, sourceBase: root }));
@@ -276,26 +283,31 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     moduleResults.push(r);
     addWatch(r.watchFiles);
     for (const s of r.sharedCss) {
-      const cssFull = dependencyFullId(s.specifier, s.version);
+      const cssFull = formatDepId(s.specifier, s.version);
       if (!sharedCssArtifacts.has(cssFull)) sharedCssArtifacts.set(cssFull, s);
       // a css dependency is a graph node: an edge in the importer's descriptor
       if (!r.descriptor.dependencies.includes(cssFull)) r.descriptor.dependencies.push(cssFull);
     }
-    writeJs(`${PUB}/modules/${r.full}/${r.full}.js`, r.jsCode, r.map);
-    r.descriptor.integrity = sriOf(`${PUB}/modules/${r.full}/${r.full}.js`);
-    // a block's ICON: `<name>.icon.svg` beside its module — shipped in the module's folder under a
-    // name of its content (a new icon is a new name: no cache keeps the old one) and named by the
-    // descriptor; the pickers show it
+    const dir = entityDirOf(r.full);
+    const jsKey = artifactKeyOf(r.full, 'js');
+    const jsonKey = artifactKeyOf(r.full, 'json');
+    const cssKey = r.css ? artifactKeyOf(r.full, 'css') : null;
+    writeJs(`${PUB}/${jsKey}`, r.jsCode, r.map);
+    r.descriptor.integrity = sriOf(`${PUB}/${jsKey}`);
+    // a block's ICON: `<stem>.icon.svg` (or `<tileBase>.icon.svg`) beside its module
     if (m.type === 'component') {
-      const iconFile = path.join(path.dirname(m.file), `${m.name}.icon.svg`);
-      watchFiles.add(iconFile);
-      if (fileSystem.exists(iconFile)) {
+      const stem = m.stem ?? path.posix.basename(m.name);
+      const primaryIcon = path.join(path.dirname(m.file), `${stem}.icon.svg`);
+      const altIcon = path.join(path.dirname(m.file), `${path.posix.basename(m.name)}.icon.svg`);
+      watchFiles.add(primaryIcon);
+      if (altIcon !== primaryIcon) watchFiles.add(altIcon);
+      const iconFile = fileSystem.exists(primaryIcon) ? primaryIcon : (fileSystem.exists(altIcon) ? altIcon : null);
+      if (iconFile) {
         const icon = fileSystem.readFile(iconFile);
-        r.descriptor.icon = `${r.full}.icon.${contentHash(icon)}.svg`;
-        out.set(`${PUB}/modules/${r.full}/${r.descriptor.icon}`, icon);
+        r.descriptor.icon = `component.icon.${contentHash(icon)}.svg`;
+        out.set(`${PUB}/${dir}/${r.descriptor.icon}`, icon);
       }
-      // its SETTINGS: `<name>.settings.ts` beside it — what the block's node keeps, as JSON Schema
-      // in the descriptor (settings.mjs); run by the host, skipped where the host runs nothing
+      // its SETTINGS: `<stem>.settings.ts` or `mosetta:settings` — JSON Schema in descriptor
       watchFiles.add(settingsFile);
       if (described) {
         addWatch(described.watchFiles);
@@ -303,27 +315,26 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       } else if (settingsSkipped) {
         skippedSettings++;
       }
-      // its TELEMETRY EVENTS: `<name>.events.ts` beside it — schema-driven telemetry event catalog
+      // its TELEMETRY EVENTS: `<stem>.events.ts` or `mosetta:events`
       watchFiles.add(eventsFile);
       if (describedEvents) {
         addWatch(describedEvents.watchFiles);
         if (describedEvents.events.length) r.descriptor.telemetryEvents = describedEvents.events;
       }
-      // its PAGE: what its sides say of it in doc comments, as Markdown beside it — `<id>.doc.md`,
-      // named by the descriptor's `doc`; the settings schema, when read, closes it as a table
+      // its PAGE: what its sides say of it in doc comments, as Markdown beside it — `doc.md`
       const docModule = tileDocs.get(r.full);
       if (docModule) {
-        r.descriptor.doc = docFileOf(r.full);
-        out.set(`${PUB}/modules/${r.full}/${r.descriptor.doc}`, renderTileDocs(docModule, { schema: r.descriptor.settings ?? null, href: docHref(docModule) }));
+        r.descriptor.doc = docFileOf();
+        out.set(`${PUB}/${dir}/${r.descriptor.doc}`, renderTileDocs(docModule, { schema: r.descriptor.settings ?? null, href: docHref(docModule) }));
       }
     }
-    out.set(`${PUB}/modules/${r.full}/${r.full}.json`, JSON.stringify(r.descriptor, null, 2));
-    if (r.css) out.set(`${PUB}/modules/${r.full}/${r.full}.css`, r.css);
-    if (m.type === 'script') out.set(`${PUB}/modules/${r.full}/loader.js`, loaderJs);
+    out.set(`${PUB}/${jsonKey}`, JSON.stringify(r.descriptor, null, 2));
+    if (r.css && cssKey) out.set(`${PUB}/${cssKey}`, r.css);
+    if (m.type === 'script') out.set(`${PUB}/${dir}/loader.js`, loaderJs);
     let assetBytes = 0;
     for (const [outName, srcAbs] of r.assets) {
       const content = fileSystem.readFile(srcAbs);
-      out.set(`${PUB}/modules/${r.full}/${outName}`, content);
+      out.set(`${PUB}/${dir}/${outName}`, content);
       assetBytes += content.length;
     }
     record(m, m.type, r.jsCode.length, r.assets.size ? `${r.assets.size} asset(s) ${formatBytes(assetBytes)}` : '');
@@ -336,13 +347,13 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
   // are GONE: the loader ships co-located with script facets (§ above), the
   // bootstrap logic lives in @mosetta/runtime shipped as an ordinary dependency artifact.
 
-  // 3) dependency closure — keyed by version-qualified full-id. Specifiers resolve
+  // 3) dependency closure — keyed by version-qualified full-id (`deps/<spec>@<ver>`). Specifiers resolve
   // FROM THE IMPORTER (node semantics): a module's externals from its package, a
-  // dependency's transitives from its own .pnpm neighbourhood — the app manifest no longer
-  // carries foreign transitives (scheduler/dockview/zod-style leaks). Dedup builds by full-id,
+  // dependency's transitives from its own .pnpm neighbourhood. Dedup builds by full-id,
   // so distinct versions of one lib produce distinct artifacts. No import map is emitted: the
-  // runtime resolver derives each URL by formula (modules/<full-id>/<full-id>.js — flat layout).
+  // runtime resolver derives each URL by formula (deps/<spec>@<ver>/<pkgName>@<ver>.js or <subpath>.js).
   const seen = new Set(); // full-ids already built
+  const emittedDepByKey = new Map(); // depJsKey -> { full, resolvedFile, realResolved, descriptor }
   const queued = new Set(); // importerDir|specifier pairs already enqueued
   const queue = []; // [specifier, importerDir]
   const enqueue = (specs, importerDir) => specs.forEach((s) => {
@@ -362,6 +373,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
   while (queue.length) {
     const rawWave = queue.splice(0);
     const wave = [];
+    const waveAliases = [];
     for (const [specifier, importerDir] of rawWave) {
       const resolved = resolveSpecifier(fileSystem, resolver, specifier, importerDir, log);
       if (!resolved) continue;
@@ -371,42 +383,71 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       // a PUBLISHED package already released where this build goes is there with everything it
       // imports (released together with it): neither it nor its closure is built again. A package of
       // the distribution's own sources always is — new bytes under its version must be seen
-      const inNodeModules = fileSystem.realPath(resolvedFile).split(/[\\/]/).includes('node_modules');
+      const realResolved = fileSystem.realPath(resolvedFile);
+      const inNodeModules = realResolved.split(/[\\/]/).includes('node_modules');
       if (released?.has(full) && inNodeModules) {
         releasedDeps++;
         continue;
       }
-      wave.push({ specifier, full, resolvedFile, version, inNodeModules });
+      const depJsKey = artifactKeyOf(full, 'js');
+      const existing = depJsKey ? emittedDepByKey.get(depJsKey) : null;
+      if (existing) {
+        if (existing.realResolved !== realResolved) {
+          throw new Error(`mosetta: dependency artifact key conflict on ${depJsKey}: ${existing.full} (${existing.resolvedFile}) and ${full} (${resolvedFile}) resolve to different files`);
+        }
+        waveAliases.push({ specifier, full, version, inNodeModules, depJsKey });
+        continue;
+      }
+      if (depJsKey) emittedDepByKey.set(depJsKey, { full, resolvedFile, realResolved, descriptor: null });
+      wave.push({ specifier, full, resolvedFile, version, inNodeModules, depJsKey });
     }
-    if (!wave.length) continue;
+    if (!wave.length && !waveAliases.length) continue;
 
-    const builtWave = await mapLimit(wave, concurrency, ({ full, resolvedFile }) => memo(`dep:${full}`, () => buildDependency(fileSystem, {
-      resolver, resolvedFile, full, mode, buildConfig, engine, sourceBase: root,
-    })));
+    const builtWave = wave.length
+      ? await mapLimit(wave, concurrency, ({ full, resolvedFile }) => memo(`dep:${full}`, () => buildDependency(fileSystem, {
+        resolver, resolvedFile, full, mode, buildConfig, engine, sourceBase: root,
+      })))
+      : [];
 
     for (let i = 0; i < wave.length; i++) {
-      const { specifier, full, resolvedFile, version: depVersion, inNodeModules } = wave[i];
+      const { specifier, full, resolvedFile, version: depVersion, inNodeModules, depJsKey } = wave[i];
       const res = builtWave[i];
       addWatch(res.watchFiles);
-      writeJs(`${PUB}/modules/${full}/${full}.js`, res.jsCode, res.map);
+      const depJsonKey = artifactKeyOf(full, 'json');
+      writeJs(`${PUB}/${depJsKey}`, res.jsCode, res.map);
       const depDescriptor = {
         id: full,
         reference: { type: 'package', specifier, version: depVersion },
         assets: [],
         dependencies: res.imports,
         ...(res.lazyImports?.length ? { lazyDependencies: res.lazyImports } : {}),
-        integrity: sriOf(`${PUB}/modules/${full}/${full}.js`),
+        integrity: sriOf(`${PUB}/${depJsKey}`),
         // built from the distribution's OWN sources (a workspace package), not a published one: new
         // bytes under its version are a change that needs a new version — a published package's
         // bytes may differ by build tooling alone, and its first deployed copy stands (deploy.mjs)
         ...(inNodeModules ? {} : { local: true }),
       };
-      out.set(`${PUB}/modules/${full}/${full}.json`, JSON.stringify(depDescriptor, null, 2));
+      if (depJsKey && emittedDepByKey.has(depJsKey)) emittedDepByKey.get(depJsKey).descriptor = depDescriptor;
+      out.set(`${PUB}/${depJsonKey}`, JSON.stringify(depDescriptor, null, 2));
       entityDescriptors.push(depDescriptor);
       depRows.push({ specifier, version: depVersion, bytes: res.jsCode.length });
       // this artifact's own imports resolve from ITS package next
       enqueue(res.rawImports, packageDirOf(fileSystem, resolvedFile) ?? path.dirname(resolvedFile));
       depCount++;
+    }
+
+    for (const alias of waveAliases) {
+      const target = emittedDepByKey.get(alias.depJsKey)?.descriptor;
+      if (!target) continue;
+      entityDescriptors.push({
+        id: alias.full,
+        reference: { type: 'package', specifier: alias.specifier, version: alias.version },
+        assets: [],
+        dependencies: [...target.dependencies],
+        ...(target.lazyDependencies?.length ? { lazyDependencies: [...target.lazyDependencies] } : {}),
+        integrity: target.integrity,
+        ...(alias.inNodeModules ? {} : { local: true }),
+      });
     }
   }
 
@@ -418,38 +459,46 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       const r = await processCss({ fileSystem, cssFiles: [s.file], scopeClass: null, engine, mode });
       return { ...r, watchFiles: [s.file, ...r.assets.values()] };
     }));
+  const emittedCssByKey = new Map();
   for (let i = 0; i < sharedCssEntries.length; i++) {
     const [cssFull, s] = sharedCssEntries[i];
     const { css, assets: cssAssets } = builtSharedCss[i];
-    out.set(`${PUB}/modules/${cssFull}/${cssFull}.css`, css);
+    const cssKey = artifactKeyOf(cssFull, 'css');
+    const cssJsonKey = artifactKeyOf(cssFull, 'json');
+    const realCssFile = fileSystem.realPath(s.file);
+    const existingCss = cssKey ? emittedCssByKey.get(cssKey) : null;
+    if (existingCss) {
+      if (existingCss.realFile !== realCssFile) {
+        throw new Error(`mosetta: dependency CSS artifact key conflict on ${cssKey}: ${existingCss.cssFull} (${existingCss.file}) and ${cssFull} (${s.file}) resolve to different files`);
+      }
+      continue;
+    }
+    if (cssKey) emittedCssByKey.set(cssKey, { cssFull, file: s.file, realFile: realCssFile });
+    const cssDir = path.posix.dirname(cssKey);
+    out.set(`${PUB}/${cssKey}`, css);
     for (const [outName, srcAbs] of cssAssets) {
-      out.set(`${PUB}/modules/${cssFull}/${outName}`, fileSystem.readFile(srcAbs));
+      out.set(`${PUB}/${cssDir}/${outName}`, fileSystem.readFile(srcAbs));
     }
     const cssDescriptor = {
       id: cssFull,
       // type 'css' (not 'package'): the entity has no JS facet — preloader/linking tell these apart
       reference: { type: 'css', specifier: s.specifier, version: s.version },
-      assets: [`${cssFull}.css`, ...cssAssets.keys()],
+      assets: [path.posix.basename(cssKey), ...cssAssets.keys()],
       dependencies: [],
-      integrity: sriOf(`${PUB}/modules/${cssFull}/${cssFull}.css`),
+      integrity: sriOf(`${PUB}/${cssKey}`),
     };
-    out.set(`${PUB}/modules/${cssFull}/${cssFull}.json`, JSON.stringify(cssDescriptor, null, 2));
+    out.set(`${PUB}/${cssJsonKey}`, JSON.stringify(cssDescriptor, null, 2));
     entityDescriptors.push(cssDescriptor);
     watchFiles.add(s.file);
     depRows.push({ specifier: `${s.specifier} (css)`, version: s.version, bytes: css.length });
   }
 
   // 3c) DISTRIBUTIONS name themselves: one entity per root that brings blocks or prefabs — its
-  // title, description, icon, cover and where its source lives. The descriptor is the root's
-  // mosetta.json; the description falls back to package.json's, the source to its `repository`
-  // (url + directory). Files ship in the entity's folder under names of their content.
+  // title, description, icon, cover and where its source lives. The descriptor reads from
+  // package.json#mosetta; description falls back to package.json's, source to `repository`.
   const distributionByNamespace = new Map();
   for (const r of builtRoots) {
-    // the APP's own prefabs are its site's content (the picker's "prefabs of this site"), not a
-    // distribution: the app counts only for blocks of its own
-    // (a palette offering itself as a service, or playing a part in a workbench, is named too: its
-    // offer and its parts are read here)
-    const cfg = readConfig(fileSystem, r.dir);
+    const { mosetta: cfg } = readManifest(fileSystem, r.dir);
     const configuredEventsFile = typeof cfg?.telemetryEvents === 'string'
       ? path.join(r.dir, cfg.telemetryEvents)
       : null;
@@ -465,6 +514,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       || cfg?.permissions !== undefined
       || hasPaletteEvents;
     if (!brings) continue;
+    const distDir = `${r.namespace}@${r.version}`;
     const descriptor = distributionDescriptor(fileSystem, r, (key, file) => {
       watchFiles.add(file);
       if (!fileSystem.exists(file)) {
@@ -473,13 +523,13 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       }
       const bytes = fileSystem.readFile(file);
       const name = `${key}.${contentHash(bytes)}${path.extname(file)}`;
-      out.set(`${PUB}/modules/${fullTileName({ namespace: r.namespace, type: 'distribution', name: r.namespace, version: r.version })}/${name}`, bytes);
+      out.set(`${PUB}/${distDir}/${name}`, bytes);
       return name;
     });
     if (hasPaletteEvents && evaluate) {
       const paletteEventsFile = configuredEventsFile ?? defaultEventsFile;
       if (configuredEventsFile && !fileSystem.exists(configuredEventsFile)) {
-        throw new Error(`mosetta.json: ${r.namespace} telemetryEvents file ${cfg.telemetryEvents} does not exist`);
+        throw new Error(`package.json#mosetta: ${r.namespace} telemetryEvents file ${cfg.telemetryEvents} does not exist`);
       }
       if (fileSystem.exists(paletteEventsFile)) {
         const describedPaletteEvents = await memo(`palette-events:${r.namespace}@${r.version}`,
@@ -499,28 +549,21 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       .sort((a, b) => a.name.localeCompare(b.name));
     if (blocks.length) {
       descriptor.doc = 'doc.md';
-      out.set(`${PUB}/modules/${descriptor.id}/${descriptor.doc}`, renderPaletteDocs({ title: descriptor.title, description: descriptor.description ?? '', version: r.version }, blocks, (b) => (tileDocs.has(b.full) ? `../${b.full}/${docFileOf(b.full)}` : null)));
+      out.set(`${PUB}/${distDir}/${descriptor.doc}`, renderPaletteDocs(
+        { title: descriptor.title, description: descriptor.description ?? '', version: r.version },
+        blocks,
+        (b) => (tileDocs.has(b.full) ? path.posix.relative(distDir, docPathOf(b.full)) : null),
+      ));
     }
-    out.set(`${PUB}/modules/${descriptor.id}/${descriptor.id}.json`, JSON.stringify(descriptor, null, 2));
+    out.set(`${PUB}/${artifactKeyOf(descriptor.id, 'json')}`, JSON.stringify(descriptor, null, 2));
     entityDescriptors.push(descriptor);
     distributionByNamespace.set(r.namespace, { root: r, descriptor });
   }
 
-  // 4) manifests + prefabs (namespaces.json is dead — namespaces derive from the catalog).
-  // scripts.json/styles.json/dependencies.json are dead — their roles are carried by the catalog
-  // below. The unified entity catalog: an aggregate of ALL public descriptors of the provider —
-  // modules + package entities (deps, css). Replaces scripts.json / styles.json /
-  // dependencies.json: a script facet's presence = a `_t_script_` entity in the catalog, css
-  // lives in the entity's assets, the graph is the descriptor edges. One fetch for
-  // shell/runner/editor.
-  // prefabs = reusable templates (all roots); pages = routed/servable trees (app root only — they are
-  // the application's pages, not a library's). Both stored per-file; the render path reads PAGES.
-  // a prefab is filed under its AUTHOR — the root's namespace — so two libraries may name theirs
-  // alike; a page embeds one as `_ns_<namespace>_t_prefab_n_<name>_v_live`
+  // 4) manifests + prefabs
+  // a prefab is filed under its AUTHOR — the root's package name — so two libraries may name theirs
+  // alike; a page embeds one as `<pkg>@live/<name>/prefab`
   const prefabs = builtRoots.flatMap((r) => discoverPrefabsIn(fileSystem, r.dir, log).map((p) => ({ ...p, namespace: r.namespace, library: r.dir !== root, version: r.version })));
-  // a library's prefab is LIVE — taken at its current form wherever it is placed — and it names the
-  // blocks of the distributions built with it at the versions they are built at now, whatever
-  // version its file was written at
   const builtVersions = new Map(roots.map((r) => [r.namespace, r.version]));
   for (const p of prefabs) out.set(`${PUB}/prefabs/${p.namespace}/${p.name}.json`, JSON.stringify(atBuiltVersions(p.json, builtVersions), null, 2));
   // …and the catalog names it, so the editor can offer it beside its distribution's blocks
@@ -536,37 +579,27 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
   const pages = discoverPagesIn(fileSystem, root, log);
   for (const pg of pages) out.set(`${PUB}/pages/${pg.name}.json`, JSON.stringify(pg.json, null, 2));
 
-  // 5) server-action modules → PRIVATE monoliths: one self-contained ESM per module, run
-  // in a Worker Loader isolate; not client artifacts, not split into deps. Legacy @mosetta/* server
-  // modules can't bundle for Web API yet (node builtins) → each is warn-skipped (not silently dropped)
-  // until the framework is consolidated into @mosetta/server-action.
-  //
-  // PRIVATE CATALOG: private entities carry the same descriptors as public ones:
-  // id + reference + assets + dependencies + integrity, a per-entity json next to the monolith
-  // plus the private/modules.json aggregate. This gives the runner the isolate's file list and an
-  // integrity check on delivery, and gives future action assets (wasm build engines) a place to be
-  // declared. dependencies is always [] — a monolith is self-contained.
+  // 5) server-action modules → PRIVATE monoliths
   const privateDescriptors = [];
   const recordPrivate = (full, reference, extra = {}, moreAssets = []) => {
-    const base = `private/modules/${full}`;
+    const codeKey = `private/${artifactKeyOf(full)}`;
+    const jsonKey = `private/${artifactKeyOf(full, 'json')}`;
+    const mapName = `${path.posix.basename(codeKey)}.map`;
     const descriptor = {
       id: full,
       reference,
-      assets: [...moreAssets, ...(out.get(`${base}/${full}.js.map`) ? [`${full}.js.map`] : [])],
+      assets: [...moreAssets, ...(out.get(`${codeKey}.map`) ? [mapName] : [])],
       dependencies: [],
-      integrity: sriOf(`${base}/${full}.js`),
+      integrity: sriOf(codeKey),
       ...extra,
     };
-    out.set(`${base}/${full}.json`, JSON.stringify(descriptor, null, 2));
+    out.set(jsonKey, JSON.stringify(descriptor, null, 2));
     privateDescriptors.push(descriptor);
   };
   const serverMods = builtRoots.flatMap((r) => discoverServerModulesIn(fileSystem, r));
   const actionPermissionsByNamespace = new Map();
   const builtServerMods = await mapLimit(serverMods, concurrency, async (sm) => {
     try {
-      // what the module OFFERS — its actions that offer themselves as tools, its handlers, their
-      // input and settings as JSON Schema — asked of the built module itself, kept with the build
-      // (and rebuilt with it): the site lists it from the descriptor without running the module
       const s = await memo(`server:${fullTileName(sm)}`, async () => {
         const built = await buildServerModule(fileSystem, sm, { resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir });
         return { ...built, offers: evaluate ? await offersOf(built.jsCode, evaluate) : null };
@@ -586,11 +619,13 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     }
     const { s } = item;
     addWatch(s.watchFiles);
-    writeJs(`private/modules/${s.full}/${s.full}.js`, s.jsCode, s.map);
+    const codeKey = `private/${artifactKeyOf(s.full)}`;
+    const privDir = `private/${entityDirOf(s.full)}`;
+    writeJs(codeKey, s.jsCode, s.map);
     // the facet's wasm imports travel as assets next to the monolith: the runner will declare
     // them as bundle modules under the same relative names
     for (const [assetName, srcFile] of s.wasmAssets) {
-      out.set(`private/modules/${s.full}/${assetName}`, fileSystem.readFile(srcFile));
+      out.set(`${privDir}/${assetName}`, fileSystem.readFile(srcFile));
     }
     if (s.offers?.permissions?.length) {
       const list = actionPermissionsByNamespace.get(sm.namespace) ?? [];
@@ -615,28 +650,21 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     }
     const merged = mergePermissionDefinitions(namespace, entry.descriptor.permissions, declared);
     if (merged.length) entry.descriptor.permissions = merged;
-    out.set(`${PUB}/modules/${entry.descriptor.id}/${entry.descriptor.id}.json`, JSON.stringify(entry.descriptor, null, 2));
+    out.set(`${PUB}/${artifactKeyOf(entry.descriptor.id, 'json')}`, JSON.stringify(entry.descriptor, null, 2));
   }
   const entityCatalog = [...moduleResults.map((r) => r.descriptor), ...entityDescriptors];
   out.set(`${PUB}/modules.json`, JSON.stringify(entityCatalog, null, 2));
-  // no glue artifacts anymore: the UNIVERSAL glue is embedded in the runner and
-  // composed with every isolate — monoliths carry their aspects themselves.
 
-  // 6) there is NO router: the runner dispatches by path and the site isolate routes —
-  // an authored `.router.ts` facet is a mistake to name, not a file to ignore
+  // 6) there is NO router
   const routerFacets = roots.flatMap((r) => discoverRouterModulesIn(fileSystem, r));
   if (routerFacets.length) {
     throw new Error(`mosetta: router sides are no longer built — the site line routes (${routerFacets.map((rm) => path.relative(root, rm.file)).join(', ')})`);
   }
 
-  // 7) ssr facet per ROOT-CAPABLE module (the shell is a degenerate SSR case): the
-  // coder's <name>.ssr.tsx or the generated react default → private/modules/<full-id>/ —
-  // what the site isolate of its engine runs. Root-capable = component facet + script facet in one module
-  // (the script facet marks root-capability, the default ssr grain is keyed off it;
-  // script-only modules are pure early scripts — nothing to render).
+  // 7) ssr facet per ROOT-CAPABLE tile (component facet + script facet for the same tile)
   let ssrCount = 0;
-  const scriptDirs = new Set(mods.filter((m) => m.type === 'script').map((m) => path.dirname(m.file)));
-  const ssrRoots = mods.filter((m) => m.type === 'component' && scriptDirs.has(path.dirname(m.file)));
+  const scriptTiles = new Set(mods.filter((m) => m.type === 'script').map((m) => `${m.namespace}::${m.name}`));
+  const ssrRoots = mods.filter((m) => m.type === 'component' && scriptTiles.has(`${m.namespace}::${m.name}`));
   const builtSsrRoots = await mapLimit(ssrRoots, concurrency, (am) => memo(`ssr:${fullTileName(am)}`,
     () => buildSsrModule(fileSystem, am, { resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir })));
   for (let i = 0; i < ssrRoots.length; i++) {
@@ -644,7 +672,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     const s = builtSsrRoots[i];
     if (s.watchFile) watchFiles.add(s.watchFile);
     addWatch(s.watchFiles);
-    writeJs(`private/modules/${s.full}/${s.full}.js`, s.jsCode, s.map);
+    writeJs(`private/${artifactKeyOf(s.full)}`, s.jsCode, s.map);
     recordPrivate(s.full, { namespace: am.namespace, name: am.name, type: 'ssr', version: am.version });
     record(am, 'ssr', s.jsCode.length, s.watchFile ? 'private' : 'private, generated default');
     ssrCount++;
@@ -657,7 +685,9 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
   log(`mosetta: ${moduleResults.length} tile side(s), ${depCount} package tile(s)${releasedDeps ? ` (${releasedDeps} released — not built)` : ''}, ${prefabs.length} prefab(s), ${pages.length} page(s)`
     + (serverCount ? `, ${serverCount} server monolith(s)` : '')
     + `, ${ssrCount} ssr`);
+  const tileWatchDirs = new Set(mods.map((m) => path.dirname(m.file)));
   const watchDirs = [
+    ...tileWatchDirs,
     ...roots.flatMap((r) => [path.join(r.dir, 'tiles'), path.join(r.dir, 'prefabs')]),
     path.join(root, 'pages'),
   ];
@@ -688,51 +718,53 @@ export function sourceLinkOf(repository) {
 }
 
 /** what a service may be granted on a site that takes it: palettes, a palette's tile, or the host's doors */
-const SERVICE_GRANT_RE = /^(?:@(?:previews|media|code|repositories)|[a-z][a-z0-9-]{0,62}(?:\/[a-z][A-Za-z0-9]{0,63})?)$/;
+const SERVICE_GRANT_RE = /^(?:@(?:previews|media|code|repositories)|(?:@[a-z0-9][a-z0-9-]{0,63}\/)?[a-z0-9][a-z0-9._-]{0,63}(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*)*)?)$/;
 /** an action of the palette named for a workbench: `<tile>.<action>` */
-const WORKBENCH_ACTION_RE = /^[a-z][A-Za-z0-9]{0,63}\.[A-Za-z][A-Za-z0-9_]{0,63}$/;
+const WORKBENCH_ACTION_RE = /^[a-z][a-zA-Z0-9-]*(?:\/[a-z][a-zA-Z0-9-]*)*\.[A-Za-z][A-Za-z0-9_]{0,63}$/;
 /** the parts a palette may play in a workbench (@mosetta/content/workbench) */
 const WORKBENCH_ROLES = ['assistant', 'transcribe', 'translate', 'tools', 'icon'];
 
 /**
- * A distribution's offer of itself as a service (mosetta.json `service: { grant: [...] }`): what it
+ * A distribution's offer of itself as a service (package.json#mosetta `service: { grant: [...] }`): what it
  * asks to call on a site that takes it, as the person a call comes from. Anything else is no offer —
  * loudly: a palette that meant one must not ship without it.
  */
 export function serviceOf(raw) {
   if (raw === undefined) return null;
   const unknown = raw !== null && typeof raw === 'object' ? Object.keys(raw).find((key) => key !== 'grant') : undefined;
-  if (unknown !== undefined) throw new Error(`mosetta.json: service.${unknown} is no part of a service's offer — it is { "grant": [...] }`);
+  if (unknown !== undefined) throw new Error(`package.json#mosetta: service.${unknown} is no part of a service's offer — it is { "grant": [...] }`);
   const grant = raw?.grant ?? [];
   if (!Array.isArray(grant) || grant.length > 32 || !grant.every((g) => typeof g === 'string' && SERVICE_GRANT_RE.test(g))) {
-    throw new Error('mosetta.json: service.grant is up to 32 palettes (`brand`), tiles (`brand/tile`) or host doors (`@previews`, `@media`, `@code`, `@repositories`) the service asks to call');
+    throw new Error('package.json#mosetta: service.grant is up to 32 palettes (`pkg`), tiles (`pkg/tile`) or host doors (`@previews`, `@media`, `@code`, `@repositories`) the service asks to call');
   }
   return { grant: [...new Set(grant)] };
 }
 
 /**
- * The parts a palette plays in the workbench of a site it is connected to (mosetta.json
+ * The parts a palette plays in the workbench of a site it is connected to (package.json#mosetta
  * `workbench: { assistant, transcribe, tools, icon }`): the assistant's turn, dictation, its own tools
  * for the site's connector, the site's icon drawn — each an action of its own, `<tile>.<action>`. The palette's own, whichever way a site connects it — as code or as a
  * service. A part named wrong stops the build: a palette that meant one must not ship without it.
  */
 export function workbenchOf(raw) {
   if (raw === undefined) return null;
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`mosetta.json: workbench names the parts the palette plays in a workbench, each \`<tile>.<action>\`: ${WORKBENCH_ROLES.join(', ')}`);
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`package.json#mosetta: workbench names the parts the palette plays in a workbench, each \`<tile>.<action>\`: ${WORKBENCH_ROLES.join(', ')}`);
   const unknown = Object.keys(raw).find((role) => !WORKBENCH_ROLES.includes(role));
-  if (unknown !== undefined) throw new Error(`mosetta.json: workbench.${unknown} is no part of a workbench — the parts are ${WORKBENCH_ROLES.join(', ')}`);
+  if (unknown !== undefined) throw new Error(`package.json#mosetta: workbench.${unknown} is no part of a workbench — the parts are ${WORKBENCH_ROLES.join(', ')}`);
   const workbench = {};
   for (const role of WORKBENCH_ROLES) {
     const named = raw[role];
     if (named === undefined) continue;
-    if (typeof named !== 'string' || !WORKBENCH_ACTION_RE.test(named)) throw new Error(`mosetta.json: workbench.${role} names an action of the palette, \`<tile>.<action>\``);
+    if (typeof named !== 'string' || !WORKBENCH_ACTION_RE.test(named)) throw new Error(`package.json#mosetta: workbench.${role} names an action of the palette, \`<tile>.<action>\``);
     workbench[role] = named;
   }
   return Object.keys(workbench).length ? workbench : null;
 }
 
-/** Operations a palette declares under its own brand for a project's role catalogue. */
-export function permissionDefinitionsOf(brand, raw, source = 'mosetta.json') {
+const PERMISSION_NAME_RE = /^(?!.*\.\.)(?:@[a-z0-9][a-z0-9-]{0,63}\/)?[a-z0-9][a-z0-9._-]*(?<!\.)(?:\.[a-z][a-z0-9-]*)+$/;
+
+/** Operations a palette declares under its own package name for a project's role catalogue. */
+export function permissionDefinitionsOf(brand, raw, source = 'package.json#mosetta') {
   if (raw === undefined) return [];
   if (!Array.isArray(raw) || raw.length > 200) throw new Error(`${source}: ${brand} permissions must be an array of at most 200 operations`);
   const seen = new Set();
@@ -743,7 +775,7 @@ export function permissionDefinitionsOf(brand, raw, source = 'mosetta.json') {
       throw new Error(`${at} requires name, title, about and target`);
     }
     const { name, title, about, target } = permission;
-    if (typeof name !== 'string' || name.length > 200 || !/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$/.test(name)
+    if (typeof name !== 'string' || name.length > 200 || !PERMISSION_NAME_RE.test(name)
       || !name.startsWith(`${brand}.`)) throw new Error(`${at} name must be an explicit operation under ${brand}.`);
     if (typeof title !== 'string' || !title.trim() || title.length > 160
       || typeof about !== 'string' || !about.trim() || about.length > 2000) throw new Error(`${at} requires a title and description`);
@@ -754,10 +786,10 @@ export function permissionDefinitionsOf(brand, raw, source = 'mosetta.json') {
   });
 }
 
-/** Merge palette permissions declared in mosetta.json and on server actions/endpoints. */
+/** Merge palette permissions declared in package.json#mosetta and on server actions/endpoints. */
 export function mergePermissionDefinitions(brand, configured = [], fromActions = []) {
   const merged = new Map();
-  for (const permission of permissionDefinitionsOf(brand, configured, 'mosetta.json')) {
+  for (const permission of permissionDefinitionsOf(brand, configured, 'package.json#mosetta')) {
     merged.set(permission.name, permission);
   }
   const normalizedActions = fromActions.map((entry, index) => {
@@ -767,7 +799,7 @@ export function mergePermissionDefinitions(brand, configured = [], fromActions =
       throw new Error(`${at} requires name, title, about and target`);
     }
     const { name, title, about, target } = entry;
-    if (typeof name !== 'string' || name.length > 200 || !/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$/.test(name)
+    if (typeof name !== 'string' || name.length > 200 || !PERMISSION_NAME_RE.test(name)
       || !name.startsWith(`${brand}.`)) throw new Error(`${at} name must be an explicit operation under ${brand}.`);
     if (typeof title !== 'string' || !title.trim() || title.length > 160
       || typeof about !== 'string' || !about.trim() || about.length > 2000) throw new Error(`${at} requires a title and description`);
@@ -789,17 +821,13 @@ export function mergePermissionDefinitions(brand, configured = [], fromActions =
 }
 
 /**
- * A distribution's catalog entity: what it calls itself, from its mosetta.json (title,
+ * A distribution's catalog entity: what it calls itself, from its package.json#mosetta (title,
  * description, icon, cover, source) with package.json behind the description and the source.
  * `ship(key, file)` puts a file into the entity's folder and answers its shipped name (null: none).
  */
 export function distributionDescriptor(fileSystem, root, ship) {
-  const cfg = readConfig(fileSystem, root.dir);
+  const { pkg, mosetta: cfg } = readManifest(fileSystem, root.dir);
   const permissions = permissionDefinitionsOf(root.namespace, cfg.permissions);
-  let pkg = {};
-  try {
-    pkg = fileSystem.readJson(path.join(root.dir, 'package.json'));
-  } catch { /* a root without package.json names no description or source */ }
   const text = (value) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
   const files = {};
   for (const key of ['icon', 'cover']) {
@@ -808,7 +836,7 @@ export function distributionDescriptor(fileSystem, root, ship) {
     if (name) files[key] = name;
   }
   const descriptor = {
-    id: fullTileName({ namespace: root.namespace, type: 'distribution', name: root.namespace, version: root.version }),
+    id: formatDistributionId(root.namespace, root.version),
     reference: { namespace: root.namespace, name: root.namespace, type: 'distribution', version: root.version },
     assets: [],
     dependencies: [],
@@ -830,20 +858,19 @@ export function distributionDescriptor(fileSystem, root, ship) {
   return descriptor;
 }
 
-/** a module reference with a version (not a live prefab): its namespace, the rest, its version */
-const VERSIONED_REFERENCE_RE = /^_ns_(.+?)(_t_[a-z][A-Za-z0-9]*_n_.+)_v_(\d+(?:_\d+)*)$/;
-
 /**
  * A library prefab's tree with every block of a distribution built with it at that distribution's
- * version now (`versions`: namespace → X.Y.Z) — a prefab written when its kit was 0.0.1 names the
- * kit's blocks at 0.0.1, and is shipped live with the kit at 0.0.2. Other references stay.
+ * version now (`versions`: packageName -> X.Y.Z) — a prefab written when its kit was 0.0.1 names the
+ * kit's blocks at 0.0.1, and is shipped live with the kit at 0.0.2. Live prefabs and other references stay.
  */
 export function atBuiltVersions(json, versions) {
   const visit = (node) => {
     if (!node || typeof node !== 'object') return node;
-    const match = typeof node.reference === 'string' ? VERSIONED_REFERENCE_RE.exec(node.reference) : null;
-    const version = match ? versions.get(match[1]) : undefined;
-    const reference = version ? `_ns_${match[1]}${match[2]}_v_${version.replace(/[^a-zA-Z0-9]/g, '_')}` : node.reference;
+    const parsed = typeof node.reference === 'string' ? parseBlueprintRef(node.reference) : null;
+    const version = parsed && parsed.version !== 'live' ? versions.get(parsed.pkg) : undefined;
+    const reference = parsed && version
+      ? formatBlueprintRef({ pkg: parsed.pkg, version, tile: parsed.tile, facet: parsed.facet })
+      : node.reference;
     return {
       ...node,
       ...(reference !== node.reference ? { reference } : {}),

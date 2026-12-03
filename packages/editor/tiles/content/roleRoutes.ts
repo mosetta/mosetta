@@ -2,6 +2,7 @@
 // own address — the site's server answers for a palette held as code, the host sends the call on to
 // the publisher for one taken as a service. Words alone: the workbench (its hooks are in
 // workbench/paletteRoles.ts) and the site's connector for assistants (mcp/mcp.server.ts) both ask here.
+import { isValidPackageName } from '@mosetta/runtime/naming';
 import { fullServerTileId, serverActionRoute } from '@mosetta/server-action/core';
 import type { TWorkbenchRole, TWorkbenchRoles } from '@mosetta/content/workbench';
 
@@ -18,12 +19,12 @@ export interface ITakenService extends IRolePalette {
   readonly publisher: string;
 }
 
-const ACTION_RE = /^([a-z][A-Za-z0-9]*)\.([A-Za-z][A-Za-z0-9_]*)$/;
+const ACTION_RE = /^([a-z][A-Za-z0-9-]*(?:\/[a-z][A-Za-z0-9-]*)*)\.([A-Za-z][A-Za-z0-9_]{0,63})$/;
 
 /** this site's own address of the action that plays a part for a palette — null: it plays no such part */
 export function roleRoute(palette: IRolePalette, role: TWorkbenchRole): string | null {
   const named = ACTION_RE.exec(palette.workbench?.[role] ?? '');
-  if (!named || !/^[a-z][a-z0-9-]*$/.test(palette.brand) || !/^\d+\.\d+\.\d+$/.test(palette.version)) return null;
+  if (!named || !isValidPackageName(palette.brand) || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(palette.version)) return null;
   return serverActionRoute(fullServerTileId({ namespace: palette.brand, name: named[1], version: palette.version }), named[2]);
 }
 

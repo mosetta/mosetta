@@ -1,4 +1,4 @@
-// Top navigation bar, grouped sticky sidebar, and Prev/Next footer for `docs/docsShell`.
+// Top navigation bar, grouped sticky sidebar, and Prev/Next footer for `@mosetta/docs/docsShell`.
 import type { ReactElement } from 'react';
 import { Link } from '@mosetta/react';
 import type { INavGroup, IPageLink } from './docsShellCommon';

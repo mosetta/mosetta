@@ -1,7 +1,7 @@
 {
   "name": "@mosetta/ui-kit-react",
   "version": "0.0.9",
-  "description": "mosetta-ui tile palette (react component kit): declarative blocks over @mosetta/ui + the dock layout block (dockview)",
+  "description": "@mosetta/ui-kit-react tile palette (react component kit): declarative blocks over @mosetta/ui + the dock layout block (dockview)",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/mosetta/mosetta.git",
@@ -9,7 +9,14 @@
   },
   "license": "MIT",
   "exports": {
-    ".": "./mosetta.json"
+    "./*": "./tiles/*/*.component.tsx"
+  },
+  "mosetta": {
+    "title": "UI kit",
+    "description": "The everyday blocks of a page: text, headings, images and video, buttons and links, lists and tables, cards, sections and columns, themes.",
+    "icon": "./assets/icon.svg",
+    "cover": "./assets/cover.svg",
+    "base": true
   },
   "dependencies": {
     "@mosetta/core": "workspace:*",
@@ -34,7 +41,6 @@
   "files": [
     "tiles",
     "assets",
-    "mosetta.json",
     "README.md",
     "docs.md"
   ]

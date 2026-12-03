@@ -23,6 +23,7 @@ import type { ReactPortal } from 'react';
 import { TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import type { IMountPreview, ITilesHolder } from '@mosetta/runtime/client';
 import type { IBlueprintNode } from '@mosetta/core';
+import { formatBlueprintRef, formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
 import { PALETTE_PREVIEW, useComponent } from '@mosetta/react';
 import { useDi } from '@mosetta/react';
 import { tileScopeClass } from '@mosetta/react';
@@ -63,7 +64,10 @@ export interface IPreviewTarget {
   readonly latest?: TLatestOf;
 }
 
-export const editorReferenceOf = (reference: string): string => reference.replace('_t_component_', '_t_editor_');
+export const editorReferenceOf = (reference: string): string => {
+  const parsed = parseBlueprintRef(reference);
+  return parsed ? formatTileId({ ...parsed, facet: 'editor' }) : reference;
+};
 
 /** the mount option every specimen gets: "you are a palette preview" (IMountOptions.preview) */
 const PALETTE_MOUNT: IMountPreview = { type: PALETTE_PREVIEW };
@@ -86,7 +90,7 @@ export function previewMountFor(facet: object | undefined, services: IEditorSide
 }
 
 /** the editor's own root — every root can host, so this is simply ours */
-export const previewRootOf = ({ namespace, version }: { namespace: string; version: string }): string => `_ns_${namespace}_t_component_n_page_v_${version}`;
+export const previewRootOf = ({ namespace, version }: { namespace: string; version: string }): string => formatBlueprintRef({ pkg: namespace, version, tile: 'page' });
 
 export interface IComponentFacet {
   defaultSettings?: () => Record<string, unknown>;

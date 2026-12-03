@@ -2,6 +2,8 @@
 // new palette starts with, the version a release takes, the build container's answer read, and the
 // push a release is (the very body `mosetta push` sends, so the release rules are the ones every
 // publisher runs).
+import { compareVersions } from '@mosetta/content/versions';
+import { parseDepId, parseTileId } from '@mosetta/core/naming';
 import { parseTar, writeTar } from '@mosetta/tar';
 
 /** the versions a new palette starts on */
@@ -13,25 +15,28 @@ export interface IFrameworkVersions {
   readonly react: string;
 }
 
-const VERSION_RE = /_v_(\d+)_(\d+)_(\d+)$/;
+const coreParts = (v: string): number[] => v.split(/[-+]/)[0].split('.').map((x) => Number.parseInt(x, 10) || 0);
 
-const versionKey = (v: string): number[] => v.split('.').map((x) => Number.parseInt(x, 10) || 0);
+const newer = (a: string, b: string): boolean => compareVersions(a, b) > 0;
 
-function newer(a: string, b: string): boolean {
-  const [x, y] = [versionKey(a), versionKey(b)];
-  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
-  return false;
-}
+const SEMVER_2_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
-/** the newest X.Y.Z among the ids that start with `prefix` */
-function newestOf(ids: readonly string[], prefix: string): string | null {
+function newestDep(ids: readonly string[], pkg: string): string | null {
   let best: string | null = null;
   for (const id of ids) {
-    if (!id.startsWith(prefix)) continue;
-    const m = VERSION_RE.exec(id);
-    if (!m) continue;
-    const version = `${m[1]}.${m[2]}.${m[3]}`;
-    if (!best || newer(version, best)) best = version;
+    const parsed = parseDepId(id);
+    if (parsed?.pkg === pkg && (!best || newer(parsed.version, best))) best = parsed.version;
+  }
+  return best;
+}
+
+function newestDist(ids: readonly string[], pkg: string): string | null {
+  let best: string | null = null;
+  for (const id of ids) {
+    const parsed = parseTileId(id);
+    if (parsed?.pkg === pkg && parsed.facet === 'distribution' && (!best || newer(parsed.version, best))) {
+      best = parsed.version;
+    }
   }
   return best;
 }
@@ -41,10 +46,10 @@ function newestOf(ids: readonly string[], prefix: string): string | null {
  * descriptor holds — the versions the platform's pages run, so a new palette's tiles share them.
  */
 export function frameworkVersionsOf(ids: readonly string[]): IFrameworkVersions | null {
-  const framework = newestOf(ids, '_ns_package_t_package_n_a_mosetta_react_v_');
-  const react = newestOf(ids, '_ns_package_t_package_n_react_v_');
+  const framework = newestDep(ids, '@mosetta/react');
+  const react = newestDep(ids, 'react');
   if (!framework || !react) return null;
-  return { framework, react, uiKit: newestOf(ids, '_ns_mosetta-ui_t_distribution_n_mosetta-ui_v_') };
+  return { framework, react, uiKit: newestDist(ids, '@mosetta/ui-kit-react') };
 }
 
 /** the files a new palette of `brand` starts with */
@@ -56,6 +61,9 @@ export function paletteTemplate(brand: string, versions: IFrameworkVersions): Re
       name: brand,
       version: '0.0.1',
       private: true,
+      exports: {
+        './*': './tiles/*/*.component.tsx',
+      },
       dependencies: {
         '@mosetta/core': v,
         '@mosetta/react': v,
@@ -73,11 +81,9 @@ export function paletteTemplate(brand: string, versions: IFrameworkVersions): Re
         '@types/react-dom': '^19',
         typescript: '^5',
       },
-    }),
-    'mosetta.json': json({
-      brand,
-      type: 'library',
-      ...(versions.uiKit ? { libraries: ['@mosetta/ui-kit-react'] } : {}),
+      mosetta: {
+        title: brand,
+      },
     }),
     'tsconfig.json': json({
       compilerOptions: {
@@ -106,9 +112,9 @@ export function paletteTemplate(brand: string, versions: IFrameworkVersions): Re
  * descriptor's ids), or `current` (its package.json's) when none is released or `current` is newer.
  */
 export function nextVersion(brand: string, releasedIds: readonly string[], current: string): string {
-  const released = newestOf(releasedIds, `_ns_${brand}_t_distribution_n_${brand}_v_`);
+  const released = newestDist(releasedIds, brand);
   if (!released || newer(current, released)) return current;
-  const [x, y, z] = versionKey(released);
+  const [x, y, z] = coreParts(released);
   return `${x}.${y}.${z + 1}`;
 }
 
@@ -122,7 +128,7 @@ export function withVersion(packageJson: string, version: string): string {
 export function versionOf(packageJson: string | undefined): string | null {
   try {
     const version = (JSON.parse(packageJson ?? '') as { version?: unknown }).version;
-    return typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version) ? version : null;
+    return typeof version === 'string' && SEMVER_2_RE.test(version) ? version : null;
   } catch {
     // fallback: malformed package.json has no parseable version
     return null;

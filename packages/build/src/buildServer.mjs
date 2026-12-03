@@ -87,11 +87,12 @@ export async function buildServerModule(fileSystem, { file, name, type, namespac
     format: 'esm',
     platform: 'neutral',
     target: 'es2022',
+    jsx: 'automatic',
     write: false,
     minify: mode === 'production',
     logLevel: 'silent', // the caller reports a concise warn-skip on failure; suppress esbuild's own dump
     ...SOURCEMAP,
-    tsconfigRaw: { compilerOptions: { experimentalDecorators: true, jsx: 'automatic' } },
+    tsconfigRaw: { compilerOptions: { experimentalDecorators: true } },
   }, 'server', mode));
   return { full, wasmAssets, watchFiles: [...watched], ...pickOutputs(result) };
 }
@@ -117,10 +118,10 @@ export default defineSsrSide();
 // be picked up.
 let defaultSsrCache = null; // { mode, configStamp, jsCode, map, watchFiles, stamp }
 
-export async function buildSsrModule(fileSystem, { file, name, namespace, version }, { resolver, mode = 'development', buildConfig = null, engine, sourceBase, frameworkDir } = {}) {
+export async function buildSsrModule(fileSystem, { file, name, namespace, version, ssrFile = null }, { resolver, mode = 'development', buildConfig = null, engine, sourceBase, frameworkDir } = {}) {
   const full = fullTileName({ namespace, type: 'ssr', name, version });
-  const grain = path.join(path.dirname(file), `${name}.ssr.tsx`);
-  const custom = fileSystem.exists(grain);
+  const grain = ssrFile ?? path.join(path.dirname(file), `${name}.ssr.tsx`);
+  const custom = Boolean(grain && fileSystem.exists(grain));
 
   const configStamp = buildConfig?.stamp ?? 'none';
   if (!custom && defaultSsrCache && defaultSsrCache.mode === mode && defaultSsrCache.configStamp === configStamp
@@ -140,13 +141,13 @@ export async function buildSsrModule(fileSystem, { file, name, namespace, versio
     format: 'esm',
     platform: 'neutral',
     target: 'es2022',
+    jsx: 'automatic',
     write: false,
     minify: mode === 'production',
     logLevel: 'silent',
     ...SOURCEMAP,
     // react packages branch on it; workerd has no `process`
     define: { ...monolithCompatOptions().define, 'process.env.NODE_ENV': JSON.stringify(mode) },
-    tsconfigRaw: { compilerOptions: { jsx: 'automatic' } },
   }, 'ssr', mode));
   const { jsCode, map } = pickOutputs(result);
   const watchFiles = [...watched];

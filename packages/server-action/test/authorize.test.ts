@@ -50,7 +50,7 @@ class LikeAction extends ServerAction<{ id: string }, { liked: string }> {
 }
 
 const module = defineServerSide({ services: [RemoveAction, LikeAction] });
-const call = (action: string, caller?: unknown, body: unknown = { id: 'c-1' }) => module.fetch(new Request(`https://blog.example/api/server-action/_ns_blog_t_server_n_comments_v_1/${action}`, {
+const call = (action: string, caller?: unknown, body: unknown = { id: 'c-1' }) => module.fetch(new Request(`https://blog.example/api/server-action/@acme/blog@1.0.0/forms/comments/server/${action}`, {
   method: 'POST',
   headers: { 'content-type': 'application/json', ...(caller === undefined ? {} : { [IDENTITY_HEADER]: JSON.stringify(caller) }) },
   body: JSON.stringify(body),
@@ -68,7 +68,7 @@ describe('an action\'s authorize', () => {
 
     const moderator = await call('remove', { sub: 'u-2', groups: ['moderators'] });
     expect(await moderator.json()).toEqual({ removed: 'c-1' });
-    expect(seen.at(-1)).toEqual({ input: { id: 'c-1' }, caller: { sub: 'u-2', groups: ['moderators'] }, url: 'https://blog.example/api/server-action/_ns_blog_t_server_n_comments_v_1/remove' });
+    expect(seen.at(-1)).toEqual({ input: { id: 'c-1' }, caller: { sub: 'u-2', groups: ['moderators'] }, url: 'https://blog.example/api/server-action/@acme/blog@1.0.0/forms/comments/server/remove' });
 
     expect(await (await call('like')).json(), 'open to anyone — said so').toEqual({ liked: 'c-1' });
     expect(ran).toEqual(['remove c-1', 'like c-1']);

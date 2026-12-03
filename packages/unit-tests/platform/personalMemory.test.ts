@@ -15,8 +15,8 @@ import { PersonalMemoryExecutor, PersonalMemoryReleases } from '../../host-platf
 import type { IPersonalConversation, IPersonalConversationState, IPersonalMemoryBinding, IPersonalMemoryPorts, TPersonalMemoryIo,
   IPersonalMemoryReleasePin, IPersonalMemoryRepository, IPersonalWaitingTask } from '../../host-platform/src/bridges';
 
-const MODULE = '_ns_mosetta-editor_t_server_n_memory_v_0_0_84';
-const PATH = `modules/${MODULE}/server.js`;
+const MODULE = '@mosetta/editor@0.0.84/memory/server';
+const PATH = '@mosetta/editor@0.0.84/memory/memory.server.mjs';
 const SOURCE = 'https://trusted.test/private-code/' + PATH;
 const ID = 'aaaaaaaa-1';
 
@@ -138,7 +138,7 @@ describe('Root-owned personal memory release policy', () => {
     expect(f.releases.admit(f.target, SOURCE).mode).toBe('release');
     const changed = { ...f.target, source: { ...f.target.source } };
     const held = f.releases.admit(changed, f.located.url);
-    changed.source.path = 'modules/foreign/server.js';
+    changed.source.path = 'foreign@0.0.84/memory/memory.server.mjs';
     expect(held.source.path).toBe(PATH);
     expect(() => f.releases.require(held)).not.toThrow();
   });
@@ -146,9 +146,9 @@ describe('Root-owned personal memory release policy', () => {
   it('refuses identical bytes under a foreign provider, namespace, source URL, path or endpoint', async () => {
     const f = await release();
     const attempts: { target: IExecutionTarget; url: string }[] = [
-      { target: { ...f.target, moduleId: MODULE.replace('mosetta-editor', 'forged') }, url: f.located.url },
+      { target: { ...f.target, moduleId: MODULE.replace('@mosetta/editor', 'forged') }, url: f.located.url },
       { target: { ...f.target, source: { ...f.target.source, provider: 'foreign' } }, url: f.located.url },
-      { target: { ...f.target, source: { ...f.target.source, path: 'modules/foreign/server.js' } }, url: f.located.url },
+      { target: { ...f.target, source: { ...f.target.source, path: 'foreign@0.0.84/memory/memory.server.mjs' } }, url: f.located.url },
       { target: f.target, url: f.located.url.replace('trusted.test', 'foreign.test') },
       { target: { ...f.target, source: { ...f.target.source, store: 'content-private' } }, url: f.located.url },
       { target: { ...f.target, endpoint: { address: '/custom', pattern: '/custom', params: {}, handler: 'memory', settings: {} } }, url: f.located.url },

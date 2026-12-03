@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import type { EditingSession, IEditingState } from '@mosetta/content';
+import { parseBlueprintRef } from '@mosetta/runtime/naming';
 import type { IPlacedVersion } from '../content/catalogVersions';
 import type { IPaletteDraft } from '../content/contentCommon';
 import { draftLabel } from '../content/drafts';
@@ -24,7 +25,7 @@ export type { IPopoverContent };
 
 const NO_DRAFTS: readonly IPaletteDraft[] = [];
 const RELEASED = 'released';
-const nameOf = (reference: string): string => /_n_(.+?)_v_/.exec(reference)?.[1] ?? reference;
+const nameOf = (reference: string): string => parseBlueprintRef(reference)?.tile ?? reference;
 
 export interface ISettingsPopoverProps {
   readonly session: EditingSession;

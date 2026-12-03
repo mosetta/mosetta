@@ -163,8 +163,10 @@ export class CachedRegistry implements IProjectRegistry {
     return this.inner.paletteById(id);
   }
 
-  async ensurePalette(projectId: string, brand: string, paletteId?: string): Promise<TEnsurePaletteResult> {
-    const result = await this.inner.ensurePalette(projectId, brand, paletteId);
+  async ensurePalette(
+    ...args: [projectId: string, brand: string, paletteId?: string, options?: { readonly allowPlatformReserved?: boolean }]
+  ): Promise<TEnsurePaletteResult> {
+    const result = await this.inner.ensurePalette(...args);
     if (result.ok) this.cache.clear();
     return result;
   }

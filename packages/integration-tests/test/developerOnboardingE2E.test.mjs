@@ -157,14 +157,14 @@ function createMockMcpServer({ sites = [], initialPages = {}, initialPrefabs = {
       const doc = kind === 'prefabs'
         ? {
           id: args.name,
-          reference: '_ns_test_t_component_n_main_v_0_0_1',
+          reference: 'test@0.0.1/main/component',
           pattern: '/__prefab__',
           children: args.children ?? [],
           ...(args.fields ? { fields: args.fields } : {}),
         }
         : {
           id: args.name,
-          reference: args.root ?? '_ns_test_t_component_n_main_v_0_0_1',
+          reference: args.root ?? 'test@0.0.1/main/component',
           pattern: args.pattern,
           ssr: true,
           children: args.children ?? [],
@@ -252,12 +252,12 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
       const initResult = await initProject({
         dir,
         template: 'starter',
-        brand: 'starter-demo',
+        name: 'starter-demo',
         yes: true,
         quiet: true,
       });
       expect(initResult.template).toBe('starter');
-      expect(initResult.brand).toBe('starter-demo');
+      expect(initResult.name).toBe('starter-demo');
 
       const files = readTreeToMap(dir);
       const built = await buildInMemory(files, { brand: 'starter-demo', version: '0.0.1' });
@@ -274,7 +274,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
         expect(html).toContain('Clicks');
         expect(html).toContain('"ssrRendered":true');
 
-        const counterSrv = '_ns_starter-demo_t_server_n_counter_v_0_0_1';
+        const counterSrv = 'starter-demo@0.0.1/counter/server';
         const read1 = await runtime.fetch(`/api/server-action/${counterSrv}/read`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -309,7 +309,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
       const initResult = await initProject({
         dir,
         template: 'blank',
-        brand: 'blank-demo',
+        name: 'blank-demo',
         yes: true,
         quiet: true,
       });
@@ -340,7 +340,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
       const initResult = await initProject({
         dir,
         template: 'blog',
-        brand: 'blog-demo',
+        name: 'blog-demo',
         yes: true,
         quiet: true,
       });
@@ -370,7 +370,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
         expect(detailHtml).toContain('Hello, World');
         expect(detailHtml).toContain('"ssrRendered":true');
 
-        const postListSrv = '_ns_blog-demo_t_server_n_postList_v_0_0_1';
+        const postListSrv = 'blog-demo@0.0.1/postList/server';
         const listRes = await runtime.fetch(`/api/server-action/${postListSrv}/list`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -401,7 +401,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
     await initProject({
       dir,
       template: 'blank',
-      brand: 'tile-demo',
+      name: 'tile-demo',
       yes: true,
       quiet: true,
     });
@@ -411,7 +411,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
       server: true,
       quiet: true,
     });
-    expect(added.brand).toBe('tile-demo');
+    expect(added.name).toBe('pricingCard');
     expect(added.created).toEqual(expect.arrayContaining([
       'tiles/pricingCard/pricingCard.settings.ts',
       'tiles/pricingCard/pricingCardCommon.ts',
@@ -434,7 +434,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
       limits: { maxCpuMs: 5_000 },
     });
     try {
-      const actionRes = await runtime.fetch('/api/server-action/_ns_tile-demo_t_server_n_pricingCard_v_0_0_1/run', {
+      const actionRes = await runtime.fetch('/api/server-action/tile-demo@0.0.1/pricingCard/server/run', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ key: 'pro', delta: 5 }),
@@ -461,9 +461,10 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
 
   it('defaults login to Mosetta Cloud, supports --cabinet override, and links publish.default via MCP list_sites', async () => {
     const dir = makeTempDir('mosetta-onboarding-login-');
-    fs.writeFileSync(path.join(dir, 'mosetta.json'), JSON.stringify({
-      type: 'library',
-      brand: 'acme-site',
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
+      name: 'acme-site',
+      version: '0.0.1',
+      mosetta: {},
     }, null, 2));
 
     // Strict mode (push/secret) still requires explicit config or --cabinet
@@ -513,16 +514,17 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
         api: DEFAULT_CLOUD_API,
         project: 'acme-prod',
         target: 'palettes/acme-site',
+        paletteId: linked.paletteId,
       },
     });
 
-    const savedManifest = JSON.parse(fs.readFileSync(path.join(dir, 'mosetta.json'), 'utf8'));
-    expect(savedManifest.id).toBe(linked.paletteId);
-    expect(savedManifest.publish.default).toEqual({
+    const savedPublish = JSON.parse(fs.readFileSync(path.join(dir, '.mosetta', 'publish.json'), 'utf8'));
+    expect(savedPublish.targets.default).toEqual({
       cabinet: DEFAULT_CLOUD_CABINET,
       api: DEFAULT_CLOUD_API,
       project: 'acme-prod',
       target: 'palettes/acme-site',
+      paletteId: linked.paletteId,
     });
 
     // Already linked: does not overwrite unless --site is explicitly provided
@@ -543,22 +545,23 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
     await initProject({
       dir: pushDir,
       template: 'starter',
-      brand: 'sync-demo',
+      name: 'sync-demo',
       yes: true,
       quiet: true,
     });
 
-    // Link publish.default in mosetta.json
-    const manifestPath = path.join(pushDir, 'mosetta.json');
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    manifest.publish = {
-      default: {
-        cabinet: 'https://platform.mosetta.org',
-        api: 'https://api.mosetta.org',
-        site: 'sync-site',
+    // Link targets.default in .mosetta/publish.json
+    const publishPath = path.join(pushDir, '.mosetta', 'publish.json');
+    fs.mkdirSync(path.dirname(publishPath), { recursive: true });
+    fs.writeFileSync(publishPath, `${JSON.stringify({
+      targets: {
+        default: {
+          cabinet: 'https://platform.mosetta.org',
+          api: 'https://api.mosetta.org',
+          project: 'sync-site',
+        },
       },
-    };
-    fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    }, null, 2)}\n`);
 
     // Add a locked page (must be skipped)
     fs.mkdirSync(path.join(pushDir, 'pages/workbench/versions'), { recursive: true });
@@ -566,7 +569,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
       scopeId: 'common', accessVersion: 1, locked: true, live: 1, versions: { 1: 'published' },
     }));
     fs.writeFileSync(path.join(pushDir, 'pages/workbench/versions/1.json'), JSON.stringify({
-      id: 'workbench', reference: '_ns_mosetta-editor_t_component_n_page_v_0_0_1', pattern: '/workbench/{...rest}', children: [],
+      id: 'workbench', reference: '@mosetta/editor@0.0.1/page/component', pattern: '/workbench/{...rest}', children: [],
     }));
 
     // Add a draft-only page with live: null (must be skipped)
@@ -582,12 +585,12 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
     }));
     fs.writeFileSync(path.join(pushDir, 'prefabs/siteHeader/versions/1.json'), JSON.stringify({
       id: 'siteHeader',
-      reference: '_ns_sync-demo_t_component_n_main_v_0_0_1',
+      reference: 'sync-demo@0.0.1/main/component',
       pattern: '/__prefab__',
       children: [
         {
           id: 'header-hero',
-          reference: '_ns_sync-demo_t_component_n_hero_v_0_0_1',
+          reference: 'sync-demo@0.0.1/hero/component',
           settings: { heading: 'Header' },
           children: [],
         },
@@ -672,7 +675,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
       live: 2,
       liveDoc: {
         id: 'about',
-        reference: '_ns_sync-demo_t_component_n_main_v_0_0_1',
+        reference: 'sync-demo@0.0.1/main/component',
         pattern: '/about',
         ssr: true,
         children: [],
@@ -682,14 +685,18 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
     });
 
     const pullDir = makeTempDir('mosetta-onboarding-pull-');
-    fs.writeFileSync(path.join(pullDir, 'mosetta.json'), JSON.stringify({
-      type: 'library',
-      brand: 'sync-demo',
-      publish: {
+    fs.writeFileSync(path.join(pullDir, 'package.json'), JSON.stringify({
+      name: 'sync-demo',
+      version: '0.0.1',
+      mosetta: {},
+    }, null, 2));
+    fs.mkdirSync(path.join(pullDir, '.mosetta'), { recursive: true });
+    fs.writeFileSync(path.join(pullDir, '.mosetta', 'publish.json'), JSON.stringify({
+      targets: {
         default: {
           cabinet: 'https://platform.mosetta.org',
           api: 'https://api.mosetta.org',
-          site: 'sync-site',
+          project: 'sync-site',
         },
       },
     }, null, 2));
@@ -751,9 +758,10 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
 
   it('creates and lists sites via Cabinet server-action API and handles login zero-sites flow', async () => {
     const dir = makeTempDir('mosetta-onboarding-site-');
-    fs.writeFileSync(path.join(dir, 'mosetta.json'), JSON.stringify({
-      type: 'library',
-      brand: 'acme-blog',
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
+      name: 'acme-blog',
+      version: '0.0.1',
+      mosetta: {},
     }, null, 2));
 
     expect(parseSiteArgs(['site', 'create', 'my-blog', '--cabinet', 'https://platform.mosetta.dev', '--target', 'stage', '--no-link'])).toEqual({
@@ -773,7 +781,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
       link: true,
     });
 
-    const projectsModuleId = '_ns_cabinet_t_server_n_projects_v_0_0_1';
+    const projectsModuleId = '@mosetta/cabinet@0.0.1/projects/server';
     const createdSites = [];
     const takenSubdomains = new Set(['taken-site']);
 
@@ -793,7 +801,7 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
       if (url.pathname === '/api/server-action/' && req.method === 'GET') {
         return Response.json({
           modules: [
-            { module: '_ns_cabinet_t_server_n_other_v_0_0_1', actions: ['ping'] },
+            { module: '@mosetta/cabinet@0.0.1/other/server', actions: ['ping'] },
             { module: projectsModuleId, actions: [{ name: 'myAccount' }, { name: 'createSite' }, { name: 'removeSite' }] },
           ],
         });
@@ -900,8 +908,8 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
       },
     });
 
-    const manifestAfterCreate = JSON.parse(fs.readFileSync(path.join(dir, 'mosetta.json'), 'utf8'));
-    expect(manifestAfterCreate.publish.default).toEqual({
+    const publishAfterCreate = JSON.parse(fs.readFileSync(path.join(dir, '.mosetta', 'publish.json'), 'utf8'));
+    expect(publishAfterCreate.targets.default).toMatchObject({
       cabinet: DEFAULT_CLOUD_CABINET,
       api: DEFAULT_CLOUD_API,
       project: 'my-first-site',
@@ -934,9 +942,10 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
 
     // 6. linkPublishTarget zero-sites flow: non-interactive logs hint & returns no-sites
     const zeroDir = makeTempDir('mosetta-onboarding-zero-');
-    fs.writeFileSync(path.join(zeroDir, 'mosetta.json'), JSON.stringify({
-      type: 'library',
-      brand: 'brand-site',
+    fs.writeFileSync(path.join(zeroDir, 'package.json'), JSON.stringify({
+      name: 'brand-site',
+      version: '0.0.1',
+      mosetta: {},
     }, null, 2));
 
     const combinedFetch = async (input, init) => {
@@ -994,8 +1003,8 @@ describe('developer onboarding CLI E2E (Stage 1 & Stage 2)', () => {
       },
     });
 
-    const zeroManifest = JSON.parse(fs.readFileSync(path.join(zeroDir, 'mosetta.json'), 'utf8'));
-    expect(zeroManifest.publish.default).toEqual({
+    const zeroPublish = JSON.parse(fs.readFileSync(path.join(zeroDir, '.mosetta', 'publish.json'), 'utf8'));
+    expect(zeroPublish.targets.default).toMatchObject({
       cabinet: DEFAULT_CLOUD_CABINET,
       api: DEFAULT_CLOUD_API,
       project: 'brand-site',

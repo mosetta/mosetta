@@ -7,7 +7,7 @@ import type { ICapabilityGrant, IStoreConnector } from '../../stores/src/stores'
 const request = new Request('https://site.test/');
 const content: ICapabilityGrant = { mode: 'read-write', provider: { name: 'content', store: 'content', intent: 'read-write', connector: { transport: 'web', url: 'https://content.test/' } } };
 const code: ICapabilityGrant = { mode: 'read-write', provider: { name: 'code', store: 'private-code', intent: 'read-write', connector: { transport: 'web', url: 'https://code.test/' } } };
-const key = 'modules/module/module.js';
+const key = '@acme/shop@1.0.0/booking/booking.server.mjs';
 describe('trusted host store issuance', () => {
   it('denies action content reads and writes without a native Root reader, including read-write grants', async () => {
     let calls = 0; const cap = createStoreCapability(storeGrantFor(content, request, 'action'), () => {
@@ -30,8 +30,8 @@ describe('trusted host store issuance', () => {
     const cap = createStoreCapability(storeGrantFor(code, request, view, [pin]), () => {
       calls++; return Promise.resolve(new Response(body));
     });
-    expect(await (await cap.get(key)).text()).toBe(body); expect((await cap.get('head/source.ts')).status).toBe(404); expect((await cap.get('modules/other/other.js')).status).toBe(404);
-    expect(await cap.list('modules/')).toEqual([]); expect(() => cap.put(key, body)).toThrow(); expect(() => cap.delete(key)).toThrow(); expect(calls).toBe(1);
+    expect(await (await cap.get(key)).text()).toBe(body); expect((await cap.get('head/source.ts')).status).toBe(404); expect((await cap.get('@acme/shop@1.0.0/other/other.server.mjs')).status).toBe(404);
+    expect(await cap.list('@acme/shop@1.0.0/')).toEqual([]); expect(() => cap.put(key, body)).toThrow(); expect(() => cap.delete(key)).toThrow(); expect(calls).toBe(1);
   });
   it.each(['providerKey', 'sourceUrl', 'store'] as const)('rejects a materialized %s mismatch before physical fetch', async (field) => {
     let calls = 0; const pin = { providerKey: 'host', store: 'private-code' as 'private-code' | 'public-code', key, sourceUrl: 'https://code.test/' + key, integrity: await sriOf('source') };

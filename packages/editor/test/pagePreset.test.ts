@@ -5,11 +5,11 @@ import { describe, expect, it } from 'vitest';
 import { homeFrameOf, startedPage } from '../tiles/content/pagePreset';
 import type { IBlueprintNodeDoc } from '@mosetta/content';
 
-const THEME = '_ns_shop_t_prefab_n_theme_v_live';
-const HEADER = '_ns_shop_t_prefab_n_header_v_live';
-const OUTLET = '_ns_mosetta-ui_t_component_n_outlet_v_0_0_4';
-const I18N = '_ns_mosetta-i18n_t_component_n_translations_v_0_0_3';
-const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_4';
+const THEME = 'shop@live/theme/prefab';
+const HEADER = 'shop@live/header/prefab';
+const OUTLET = '@mosetta/ui-kit-react@0.0.4/outlet';
+const I18N = '@mosetta/i18n-kit@0.0.3/translations';
+const TEXT = '@mosetta/ui-kit-react@0.0.4/text';
 
 const node = (id: string, reference: string, children: IBlueprintNodeDoc[] = [], settings?: Record<string, unknown>): IBlueprintNodeDoc => ({ id, reference, children, ...(settings ? { settings } : {}) });
 

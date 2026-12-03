@@ -3,10 +3,10 @@
 import { describe, expect, it } from 'vitest';
 import { ChromeNodeSelector } from '../tiles/canvas/chromeNodes';
 
-const I18N = '_ns_mosetta-i18n_t_component_n_i18n_v_0_0_1';
-const THEME = '_ns_mosetta-ui_t_component_n_theme_v_0_0_1';
-const PRICES = '_ns_shop_t_component_n_prices_v_0_0_1';
-const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
+const I18N = '@mosetta/i18n-kit@0.0.1/i18n';
+const THEME = '@mosetta/ui-kit-react@0.0.1/theme';
+const PRICES = 'shop@0.0.1/prices';
+const TEXT = '@mosetta/ui-kit-react@0.0.1/text';
 const declarations: Record<string, object> = {
   [I18N]: { provides: { name: 'i18n', refs: {} } },
   [THEME]: { editorChrome: true },

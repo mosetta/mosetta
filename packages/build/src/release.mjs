@@ -15,6 +15,8 @@
 //   over exactly the copy the plan was made from (`If-Match`), and a module file only where none is
 //   (`If-None-Match: *`).
 
+import { artifactKeyOf, entityDirOf, formatTileId, isDepId, packageOfId, parseDepArtifactPath, parseDepId, parseTileArtifactPath, parseTileId } from './moduleName.mjs';
+
 export const CATALOG_KEY = 'modules.json';
 export const PREFABS_PREFIX = 'prefabs/';
 // Artifact names are version-qualified and a deployed version never takes new bytes — yet the
@@ -73,20 +75,32 @@ export function contentTypeOf(key) {
  * @returns { catalog, fresh: Set<id>, same: id[], kept: id[], conflicts: { id, release }[] }
  */
 export function releasePlan(existing, built) {
+  const depKeyOf = (entity) => (isDepId(entity.id)
+    ? artifactKeyOf(entity.id, entity.reference?.type === 'css' ? 'css' : 'js')
+    : null);
   const held = new Map(existing.map((entity) => [entity.id, entity]));
+  const heldByDepKey = new Map();
+  for (const entity of existing) {
+    const depKey = depKeyOf(entity);
+    if (depKey && !heldByDepKey.has(depKey)) heldByDepKey.set(depKey, entity);
+  }
   const fingerprint = (entity) => entity.integrity ?? stableJson(entity);
   const fresh = new Set();
   const same = [];
   const kept = [];
   const conflicts = [];
   for (const entity of built) {
-    const there = held.get(entity.id);
+    const depKey = depKeyOf(entity);
+    const exact = held.get(entity.id);
+    const there = exact ?? (depKey ? heldByDepKey.get(depKey) : undefined);
     if (!there) {
       fresh.add(entity.id);
       held.set(entity.id, entity);
+      if (depKey && !heldByDepKey.has(depKey)) heldByDepKey.set(depKey, entity);
     } else if (fingerprint(there) === fingerprint(entity)) {
       same.push(entity.id);
-    } else if (entity.reference?.type === 'package' && !entity.local) {
+      if (!exact) held.set(entity.id, entity);
+    } else if (entity.reference?.type === 'package' && !entity.local && !there.local) {
       kept.push(entity.id);
     } else {
       conflicts.push({ id: entity.id, release: releaseOf(entity) });
@@ -96,7 +110,7 @@ export function releasePlan(existing, built) {
 }
 
 /** a framework package's id in code — its version is the page's business (aligned at run time) */
-const FRAMEWORK_DEPENDENCY_RE = /(_ns_package_t_package_n_a_mosetta_[A-Za-z0-9_.-]*?)_v_[0-9_]+/g;
+const FRAMEWORK_DEPENDENCY_RE = /(deps\/@mosetta\/[a-z0-9._-]+)@[0-9]+(?:\.[0-9]+)*(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?((?:\/[A-Za-z0-9._/-]+)?)/g;
 
 /**
  * A module's code with the versions of the FRAMEWORK packages it names left out: a page runs one
@@ -104,7 +118,7 @@ const FRAMEWORK_DEPENDENCY_RE = /(_ns_package_t_package_n_a_mosetta_[A-Za-z0-9_.
  * rebuilt only because a new framework came out is the same block — not a new version of it.
  */
 export function frameworkFreeShape(code) {
-  return String(code).replace(FRAMEWORK_DEPENDENCY_RE, '$1_v_*');
+  return String(code).replace(FRAMEWORK_DEPENDENCY_RE, '$1@*$2');
 }
 
 /**
@@ -128,7 +142,7 @@ export async function settleRebuilds(plan, readStored, readBuilt) {
 /** what a version bump is asked of: a distribution (`mosetta-ui@0.0.1`) or a package of its own */
 function releaseOf(entity) {
   const ref = entity.reference ?? {};
-  return ref.type === 'package' ? `package ${ref.specifier}@${ref.version}` : `${ref.namespace}@${ref.version}`;
+  return ref.namespace ? `${ref.namespace}@${ref.version}` : `package ${ref.specifier}@${ref.version}`;
 }
 
 /** JSON with sorted keys — two descriptors with the same fields compare equal */
@@ -151,11 +165,44 @@ export function conflictMessage(conflicts, storeLabel) {
     + `${commands.join('\n')}\nRaise each version, build again and deploy.`;
 }
 
-/** the module folder a dist key belongs to (`modules/<id>/…`), or null for anything else */
-export const moduleIdOf = (key) => /^modules\/([^/]+)\//.exec(key)?.[1] ?? null;
+/** the entity ID a dist key belongs to (`<pkg>@<ver>/<tile>/...` or `deps/<spec>@<ver>/...`), or null */
+export function moduleIdOf(key) {
+  if (typeof key !== 'string' || !key) return null;
+  if (key === CATALOG_KEY || key.startsWith(PREFABS_PREFIX) || key.startsWith('pages/')) return null;
+
+  if (key.startsWith('deps/')) return parseDepArtifactPath(key)?.id ?? null;
+
+  const parsedArtifact = parseTileArtifactPath(key);
+  if (parsedArtifact) {
+    if ((parsedArtifact.facet === 'server' || parsedArtifact.facet === 'ssr')
+      && (parsedArtifact.ext === 'js' || parsedArtifact.ext === 'js.map')) {
+      return null;
+    }
+    return parsedArtifact.id;
+  }
+
+  let cut = -1;
+  if (key.startsWith('@')) {
+    const s1 = key.indexOf('/');
+    cut = s1 >= 1 ? key.indexOf('/', s1 + 1) : -1;
+  } else {
+    cut = key.indexOf('/');
+  }
+  if (cut < 1) return null;
+  const head = key.slice(0, cut);
+  const rest = key.slice(cut + 1);
+  if (!rest || !parseTileId(`${head}/x/component`)) return null;
+  if (!rest.includes('/')) return null;
+
+  const lastSlash = rest.lastIndexOf('/');
+  const tile = rest.slice(0, lastSlash);
+  const file = rest.slice(lastSlash + 1);
+  if (file === 'loader.js' && parseTileId(`${head}/${tile}/script`)) return `${head}/${tile}/script`;
+  return null;
+}
 
 /** the file of a module's code, by its id */
-export const moduleCodeKey = (id) => `modules/${id}/${id}.js`;
+export const moduleCodeKey = (id) => artifactKeyOf(id);
 
 /**
  * The code upload, in phases: every artifact first, the catalogs last. A catalog names the
@@ -242,25 +289,86 @@ async function planAgainst(stores, build) {
   }
   // a module folder goes up only when its id is new to the store; a map or a server facet of a
   // public module rides with it. A folder no catalog names (a server-render facet) belongs to its
-  // component.
+  // component. Co-located assets of any fresh entity (including `deps/.../*.css` with fonts/images
+  // when the package's JS entity is already known) belong to that fresh entity.
   const fresh = new Set([...plans.public.fresh, ...plans.private.fresh]);
   const known = new Set([...plans.public.catalog, ...plans.private.catalog].map((e) => e.id));
-  const ownerOf = (id) => (known.has(id) ? id : id.replace('_t_ssr_', '_t_component_'));
-  const wanted = (key) => {
+  const entityDirFor = (entity) => {
+    if (isDepId(entity.id)) {
+      const key = artifactKeyOf(entity.id, entity.reference?.type === 'css' ? 'css' : undefined);
+      if (!key) return null;
+      const slash = key.lastIndexOf('/');
+      return slash >= 0 ? key.slice(0, slash) : '';
+    }
+    return entityDirOf(entity.id);
+  };
+  const freshAssetOwners = new Map();
+  const knownAssetOwners = new Map();
+  const freshDepKeyOwners = new Map();
+  const knownDepKeyOwners = new Map();
+  for (const side of SIDES) {
+    for (const entity of plans[side].catalog) {
+      const isFresh = plans[side].fresh.has(entity.id);
+      if (isDepId(entity.id)) {
+        const targetDepMap = isFresh ? freshDepKeyOwners : knownDepKeyOwners;
+        const isCss = entity.reference?.type === 'css';
+        const codeKey = artifactKeyOf(entity.id, isCss ? 'css' : 'js');
+        const jsonKey = artifactKeyOf(entity.id, 'json');
+        const mapKey = artifactKeyOf(entity.id, 'js.map');
+        if (codeKey && !targetDepMap.has(`public/${codeKey}`)) targetDepMap.set(`public/${codeKey}`, entity.id);
+        if (jsonKey && !targetDepMap.has(`public/${jsonKey}`)) targetDepMap.set(`public/${jsonKey}`, entity.id);
+        if (mapKey && !targetDepMap.has(`private/${mapKey}`)) targetDepMap.set(`private/${mapKey}`, entity.id);
+      }
+      const dir = entityDirFor(entity);
+      if (dir === null) continue;
+      const targetMap = isFresh ? freshAssetOwners : knownAssetOwners;
+      for (const asset of Array.isArray(entity.assets) ? entity.assets : []) {
+        if (typeof asset !== 'string' || !asset) continue;
+        const assetKey = dir ? `${dir}/${asset}` : asset;
+        if (!targetMap.has(`${side}/${assetKey}`)) targetMap.set(`${side}/${assetKey}`, entity.id);
+      }
+      for (const field of ['icon', 'cover', 'doc']) {
+        const extra = entity[field];
+        if (typeof extra !== 'string' || !extra) continue;
+        const assetKey = dir ? `${dir}/${extra}` : extra;
+        if (!targetMap.has(`${side}/${assetKey}`)) targetMap.set(`${side}/${assetKey}`, entity.id);
+      }
+    }
+  }
+  const ownerOf = (id) => {
+    if (known.has(id)) return id;
+    if (isDepId(id)) {
+      if (parseDepId(id)?.subpath && known.has(`${id}.js`)) return `${id}.js`;
+      return id;
+    }
+    const parsed = parseTileId(id);
+    if (!parsed) return id;
+    for (const fallbackFacet of ['component', 'script', 'editor', 'server']) {
+      const candidate = formatTileId({ ...parsed, facet: fallbackFacet });
+      if (known.has(candidate)) return candidate;
+    }
+    return id;
+  };
+  const wanted = (side, key) => {
+    const scopedKey = `${side}/${key}`;
+    if (freshAssetOwners.has(scopedKey) || freshDepKeyOwners.has(scopedKey)) return true;
+    const knownOwner = knownAssetOwners.get(scopedKey) ?? knownDepKeyOwners.get(scopedKey);
+    if (knownOwner) return fresh.has(knownOwner) || !known.has(knownOwner);
     const id = moduleIdOf(key);
     if (id === null) return true;
     const owner = ownerOf(id);
     return fresh.has(owner) || !known.has(owner);
   };
-  const files = Object.fromEntries(SIDES.map((side) => [side, build.files[side].filter((key) => key !== CATALOG_KEY && wanted(key))]));
+  const files = Object.fromEntries(SIDES.map((side) => [side, build.files[side].filter((key) => key !== CATALOG_KEY && wanted(side, key))]));
   // the bytes a fresh module's catalog entry vouches for — its code, or a stylesheet entity's sheet
   // — must be them (the integrity the build writes; another kind is not this build's to check)
   const vouched = new Map();
   for (const side of SIDES) {
     for (const entity of plans[side].catalog) {
       if (!plans[side].fresh.has(entity.id) || !String(entity.integrity ?? '').startsWith('sha256-')) continue;
-      const ext = entity.reference?.type === 'css' ? 'css' : 'js';
-      vouched.set(`${side}/modules/${entity.id}/${entity.id}.${ext}`, entity.integrity);
+      const ext = entity.reference?.type === 'css' ? 'css' : undefined;
+      const key = artifactKeyOf(entity.id, ext);
+      if (key) vouched.set(`${side}/${key}`, entity.integrity);
     }
   }
   return { catalogs, plans, files, vouched };
@@ -453,7 +561,7 @@ export function checkPaletteBuild(catalogs, brand) {
   for (const side of SIDES) {
     for (const entity of catalogs?.[side] ?? []) {
       const id = String(entity?.id ?? '');
-      const of = /^_ns_([a-z0-9-]+)_t_/.exec(id)?.[1] ?? null;
+      const of = isDepId(id) ? 'package' : packageOfId(id);
       const type = entity?.reference?.type;
       if (of !== brand && of !== 'package') issues.push(`${id} is not of the brand ${brand}`);
       else if (type === 'prefab') issues.push(`${id} is a fragment — a project's fragments are its content`);

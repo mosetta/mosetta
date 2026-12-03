@@ -16,7 +16,7 @@ import esbuild from 'esbuild';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 describe('FetchServerActionExecutor contract (error trichotomy)', () => {
-  const REQ = { fullId: '_ns_x_t_server_n_srv_v_1', actionName: 'do', input: { a: 1 } };
+  const REQ = { fullId: 'x@1.0.0/srv/server', actionName: 'do', input: { a: 1 } };
 
   let tmp = '';
   let impl = () => { throw new Error('fetch stub not set'); };
@@ -61,7 +61,7 @@ describe('FetchServerActionExecutor contract (error trichotomy)', () => {
     impl = () => Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
     const ok = await call();
     expect(ok.output, 'success output parsed').toEqual({ ok: true });
-    expect(seen.at(-1).url, 'canonical route').toBe('/api/server-action/_ns_x_t_server_n_srv_v_1/do');
+    expect(seen.at(-1).url, 'canonical route').toBe('/api/server-action/x@1.0.0/srv/server/do');
   });
 
   it('resolve+error: wire code / html snippet / non-wire json / empty-body fallback', async () => {

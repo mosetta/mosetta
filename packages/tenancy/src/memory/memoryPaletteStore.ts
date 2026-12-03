@@ -54,8 +54,11 @@ export class MemoryPaletteStore {
     if (!attached.includes(brand)) this.attachments.set(projectId, [...attached, brand]);
   }
 
-  private validateNewClaim(project: IProjectRecord, brand: string, paletteId: string | undefined): TEnsurePaletteResult | null {
-    const brandFailure = PaletteClaimPolicy.validateNewBrand(brand, project.namespace);
+  private validateNewClaim(
+    ...args: [project: IProjectRecord, brand: string, paletteId: string | undefined, options?: { readonly allowPlatformReserved?: boolean }]
+  ): TEnsurePaletteResult | null {
+    const [project, brand, paletteId, options] = args;
+    const brandFailure = PaletteClaimPolicy.validateNewBrand(brand, project.namespace, options);
     if (brandFailure) return brandFailure;
     if (brand !== project.namespace) {
       const ownerOfNs = [...this.ports.projects.values()].find((p) => p.namespace === brand && p.id !== project.id);
@@ -67,7 +70,10 @@ export class MemoryPaletteStore {
     return PaletteClaimPolicy.checkPaletteIdConflict(byId?.brand ?? null, brand, paletteId);
   }
 
-  ensurePalette(projectId: string, brand: string, paletteId?: string): TEnsurePaletteResult {
+  ensurePalette(
+    ...args: [projectId: string, brand: string, paletteId?: string, options?: { readonly allowPlatformReserved?: boolean }]
+  ): TEnsurePaletteResult {
+    const [projectId, brand, paletteId, options] = args;
     const idFailure = PaletteClaimPolicy.validatePaletteId(paletteId);
     if (idFailure) return idFailure;
     const project = this.ports.projects.get(projectId);
@@ -79,7 +85,7 @@ export class MemoryPaletteStore {
       this.attach(projectId, known.brand);
       return { ok: true, palette: known, synced: Boolean(paletteId && known.id !== paletteId) };
     }
-    const precheck = this.validateNewClaim(project, brand, paletteId);
+    const precheck = this.validateNewClaim(project, brand, paletteId, options);
     if (precheck) return precheck;
     const palette: IPaletteRecord = { id: paletteId ?? paletteIdOf(this.ports.newId()), brand, projectId, createdAt: this.ports.now() };
     this.palettes.set(palette.brand, palette);

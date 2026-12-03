@@ -1,4 +1,5 @@
 import { path } from './nodeApi.mjs';
+import { tileBaseOf } from './moduleName.mjs';
 
 /**
  * @typedef {{ kind: string, title: string, anchor: string, body: string, file?: string, line: number }} TDocSection
@@ -41,7 +42,7 @@ import { path } from './nodeApi.mjs';
  * another module or one of its sections — the address is
  * `#anchor` (this module), `routing#specificity` (a module of the same package or palette),
  * `@mosetta/core/routing#specificity` (a module of a package: its name, then the file's path under
- * `src` without the extension), `mosetta-ui/heading#restyling` (a tile: its palette's brand, then
+ * `src` without the extension), `@mosetta/ui-kit-react/heading#restyling` (a tile: its package's name, then
  * its name). An anchor is the section's title as a slug — letters and digits kept, the rest a
  * dash. A bare name (`useTile`) finds the one module of that name anywhere in the index; two of
  * them make the link ambiguous, and the index says so.
@@ -144,7 +145,7 @@ export function parseDocComments(text) {
 /**
  * One documented module out of its files ([{ file, text }], the first file's @doc wins): its
  * title (falls back to `name`), body, sections and problems — or null when none of the files
- * documents anything. `owner` is the package name or the palette brand the address starts with.
+ * documents anything. `owner` is the package name the address starts with.
  * @param {{ file: string, text: string }[]} files
  * @param {{ owner: string, slug: string, name?: string, kind?: 'module' | 'tile' }} identity
  * @returns {TDocModule | null}
@@ -190,12 +191,13 @@ export function docModuleOf(files, { owner, slug, name = slug, kind = 'module' }
 
 /** the files a tile is made of, its component side first (its @doc is the tile's page by rule) */
 function tileFilesOf(fileSystem, dir, name) {
+  const tileBase = tileBaseOf(name);
   const order = (file) => {
     const base = path.basename(file);
-    if (base.startsWith(`${name}.component.`)) return 0;
-    if (base.startsWith(`${name}.settings.`)) return 1;
-    if (base.startsWith(`${name}.editor.`)) return 2;
-    if (base.startsWith(`${name}.server.`)) return 3;
+    if (base.startsWith(`${tileBase}.component.`)) return 0;
+    if (base.startsWith(`${tileBase}.settings.`)) return 1;
+    if (base.startsWith(`${tileBase}.editor.`)) return 2;
+    if (base.startsWith(`${tileBase}.server.`)) return 3;
     return 4;
   };
   return fileSystem.readDir(dir)
@@ -205,12 +207,18 @@ function tileFilesOf(fileSystem, dir, name) {
 }
 
 /**
- * A tile's documentation: the doc comments of every side in its folder as one module addressed
- * `<brand>/<name>`. Null when no side documents anything. `files` lists what was read (watched).
+ * A tile's documentation: the doc comments of every side in its folder (or explicit `files`) as one
+ * module addressed `<package>/<name>`. Null when no side documents anything. `files` lists what was
+ * read (watched).
+ * @param {any} fileSystem
+ * @param {string} dir
+ * @param {{ brand: string, name: string, files?: string[] | null }} options
  * @returns {{ module: TDocModule | null, files: string[] }}
  */
-export function tileDocModule(fileSystem, dir, { brand, name }) {
-  const files = tileFilesOf(fileSystem, dir, name);
+export function tileDocModule(fileSystem, dir, { brand, name, files: explicitFiles = null }) {
+  const files = Array.isArray(explicitFiles) && explicitFiles.length
+    ? [...new Set(explicitFiles)].filter((f) => typeof f === 'string' && SOURCE_EXTENSIONS.has(path.extname(f)) && fileSystem.exists(f))
+    : tileFilesOf(fileSystem, dir, name);
   const module = docModuleOf(files.map((file) => ({ file: path.basename(file), text: fileSystem.readFile(file, 'utf8') })), { owner: brand, slug: name, kind: 'tile' });
   return { module, files };
 }
@@ -448,8 +456,7 @@ export const sectionIdOf = (module, section) => (section ? `${moduleIdOf(module)
 /**
  * A package's `docs.md`: its name and description, a contents list, then every module of it from
  * `index` — links inside the package land on anchors in this file, links elsewhere keep their
- * address in code (where to read next). `owners` — whose modules are the package's: its name, and
- * its palette's brand when it brings tiles.
+ * address in code (where to read next). `owners` — whose modules are the package's: its name.
  * @param {{ name: string, description?: string, note?: string, owners?: string[] }} pkg
  * @param {DocIndex} index
  */
@@ -513,10 +520,10 @@ export function renderTileDocs(module, { schema = null, href = () => null } = {}
 
 /**
  * Where a `{@link}` of one block's page leads among the pages of a build: `#anchor` stays on the
- * page; a block of the build (`brand/name`, or `name` within the same palette) — its page by the
- * relative address `../<its id>/<its doc>#anchor`; anything else (a package) — nowhere here.
+ * page; a block of the build (`<package>/name`, or `name` within the same palette) — its page by
+ * relative path (`path.posix.relative`) + `#anchor`; anything else (a package) — nowhere here.
  * @param {DocIndex} index  the build's documented tiles
- * @param {(module: TDocModule) => string} docPathOf  a tile module's page, relative to the modules folder
+ * @param {(module: TDocModule) => string} docPathOf  a tile module's page, relative to the public root
  */
 export function tileDocHref(index, docPathOf) {
   return (/** @type {TDocModule} */ from) => (/** @type {string} */ target) => {
@@ -524,7 +531,9 @@ export function tileDocHref(index, docPathOf) {
     if (found.error) return null;
     const anchor = found.section ? `#${found.section.anchor}` : '';
     if (found.module === from) return anchor || null;
-    return `../${docPathOf(found.module)}${anchor}`;
+    const fromDir = path.posix.dirname(docPathOf(from));
+    const rel = path.posix.relative(fromDir, docPathOf(found.module));
+    return `${rel}${anchor}`;
   };
 }
 

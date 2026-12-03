@@ -25,7 +25,7 @@ describe('esbuild factory toolchain, dynamic import(), native SRI, WASM parity',
   it('order-independent passive registration + cross-artifact live bindings', async () => {
     const registry = Object.create(null);
     // Simulate scripts executing BEFORE any loader exists
-    registry['_ns_t_t_component_n_a_v_0_0_1'] = [
+    registry['t@0.0.1/a/component'] = [
       (_req, exports) => {
         let count = 1;
         Object.defineProperty(exports, '__esModule', { value: true });
@@ -34,9 +34,9 @@ describe('esbuild factory toolchain, dynamic import(), native SRI, WASM parity',
       },
       [],
     ];
-    registry['_ns_t_t_component_n_b_v_0_0_1'] = [
+    registry['t@0.0.1/b/component'] = [
       (req, exports) => {
-        const a = req('_ns_t_t_component_n_a_v_0_0_1');
+        const a = req('t@0.0.1/a/component');
         exports.__esModule = true;
         exports.run = () => {
           const before = a.count;
@@ -44,11 +44,11 @@ describe('esbuild factory toolchain, dynamic import(), native SRI, WASM parity',
           return [before, a.count];
         };
       },
-      ['_ns_t_t_component_n_a_v_0_0_1'],
+      ['t@0.0.1/a/component'],
     ];
 
     const loader = createModuleLoader({ base: 'https://cdn.test/', registry });
-    const b = await loader.import('_ns_t_t_component_n_b_v_0_0_1');
+    const b = await loader.import('t@0.0.1/b/component');
     expect(b.run()).toEqual([1, 2]);
   });
 
@@ -64,18 +64,18 @@ describe('esbuild factory toolchain, dynamic import(), native SRI, WASM parity',
       ].join('\n'),
     }, { brand: 'dynfx', mode: 'production' });
 
-    const ID = '_ns_dynfx_t_component_n_lazyhost_v_0_0_1';
+    const ID = 'dynfx@0.0.1/lazyhost/component';
     const catalogArr = JSON.parse(built.fs.get('public/modules.json'));
     const catalog = tileDescriptorsOf(catalogArr);
     const tileDesc = catalog[ID];
     expect(tileDesc, 'tile descriptor emitted').toBeTruthy();
 
-    const tarId = tileDesc.lazyDependencies?.find((d) => d.includes('_n_a_mosetta_tar_v_'));
+    const tarId = tileDesc.lazyDependencies?.find((d) => d.startsWith('deps/@mosetta/tar@'));
     expect(tarId, '@mosetta/tar recorded in lazyDependencies').toBeTruthy();
-    expect(tileDesc.dependencies.some((d) => d.includes('_n_a_mosetta_tar_v_')), '@mosetta/tar NOT in eager dependencies').toBe(false);
+    expect(tileDesc.dependencies.some((d) => d.startsWith('deps/@mosetta/tar@')), '@mosetta/tar NOT in eager dependencies').toBe(false);
     expect(catalog[tarId], '@mosetta/tar artifact built into the catalog').toBeTruthy();
 
-    const tileCode = built.fs.get(`public/modules/${ID}/${ID}.js`);
+    const tileCode = built.fs.get('public/dynfx@0.0.1/lazyhost/lazyhost.component.js');
     expect(tileCode.includes('__meta.import('), 'ImportExpression rewritten to __meta.import(...)').toBe(true);
     expect(tileCode.includes(`__meta.import("${tarId}")`), 'specifier rewritten to full-id').toBe(true);
     expect(tileCode.endsWith('];\n')).toBe(true);
@@ -85,7 +85,7 @@ describe('esbuild factory toolchain, dynamic import(), native SRI, WASM parity',
     // Boot links: @mosetta/tar must NOT be preloaded eagerly, MUST be in the envelope catalog slice
     const page = { id: 'p', reference: ID, children: [] };
     const boot = collectBrowserBoot(page, catalog);
-    expect(boot.preloadPaths.some((l) => l.path.includes(tarId)), 'lazy dep NOT preloaded').toBe(false);
+    expect(boot.preloadPaths.some((l) => l.path.includes('@mosetta/tar@')), 'lazy dep NOT preloaded').toBe(false);
     const slice = mosaicTileSlice(page, catalog);
     expect(slice[tarId]?.integrity, 'lazy dep integrity present in envelope catalog slice').toMatch(/^sha256-/);
 
@@ -115,10 +115,10 @@ describe('esbuild factory toolchain, dynamic import(), native SRI, WASM parity',
     });
 
     const ns = await loader.import(ID);
-    expect(fetchedUrls.some((u) => u.includes(tarId)), '@mosetta/tar NOT fetched on initial tile load').toBe(false);
+    expect(fetchedUrls.some((u) => u.includes('@mosetta/tar@')), '@mosetta/tar NOT fetched on initial tile load').toBe(false);
     const kind = await ns.loadTar();
     expect(kind, 'dynamic import("@mosetta/tar") resolved and executed at runtime').toBe('function');
-    const tarUrl = fetchedUrls.find((u) => u.includes(tarId));
+    const tarUrl = fetchedUrls.find((u) => u.includes('@mosetta/tar@'));
     expect(tarUrl, '@mosetta/tar fetched on demand').toBeTruthy();
     expect(fetchedIntegrities.get(tarUrl), 'native SRI passed for lazy dep').toBe(slice[tarId].integrity);
   }, COLD_BUILD_TIMEOUT);
@@ -144,10 +144,10 @@ describe('esbuild factory toolchain, dynamic import(), native SRI, WASM parity',
     };
     try {
       const loadScript = createBrowserScriptLoader();
-      await loadScript('https://cdn.test/modules/a/a.js?v=1', 'sha256-abc123');
+      await loadScript('https://cdn.test/a@1.0.0/a/a.component.js?v=1', 'sha256-abc123');
       expect(created[0].integrity).toBe('sha256-abc123');
       expect(created[0].crossOrigin).toBe('anonymous');
-      await loadScript('https://cdn.test/modules/b/b.js');
+      await loadScript('https://cdn.test/b@1.0.0/b/b.component.js');
       expect(created[1].integrity).toBeUndefined();
       expect(created[1].crossOrigin).toBeUndefined();
     } finally {
@@ -196,9 +196,8 @@ describe('esbuild factory toolchain, dynamic import(), native SRI, WASM parity',
       'tiles/mapcheck/mapcheck.component.tsx': srcLines.join('\n'),
     }, { brand: 'mapfx', mode: 'production' });
 
-    const ID = '_ns_mapfx_t_component_n_mapcheck_v_0_0_1';
-    const js = built.fs.get(`public/modules/${ID}/${ID}.js`);
-    const mapRaw = built.fs.get(`private/modules/${ID}/${ID}.js.map`);
+    const js = built.fs.get('public/mapfx@0.0.1/mapcheck/mapcheck.component.js');
+    const mapRaw = built.fs.get('private/mapfx@0.0.1/mapcheck/mapcheck.component.js.map');
     expect(mapRaw, 'private sourcemap emitted').toBeTruthy();
 
     // Locate the sentinel string in the minified JS (line 1, 0-based, right after the banner line 0)

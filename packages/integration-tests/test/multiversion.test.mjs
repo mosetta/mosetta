@@ -4,14 +4,15 @@
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { tileArtifactPath } from '@mosetta/core/naming';
 import { createFileModuleLoader } from './harness/fileLoader.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const base = pathToFileURL(path.join(here, 'fixtures', 'multiversion')).href.replace(/\/?$/, '/');
+const base = pathToFileURL(path.join(here, 'fixtures', 'multiversion', 'modules')).href.replace(/\/?$/, '/');
 
-const A = '_ns_app_t_component_n_a_v_0_0_1';
-const B = '_ns_app_t_component_n_b_v_0_0_1';
-const modUrl = (full) => `${base}modules/${full}/${full}.js`;
+const A = 'app@0.0.1/a/component';
+const B = 'app@0.0.1/b/component';
+const modUrl = (full) => `${base}${tileArtifactPath(full)}`;
 
 async function run(config) {
   const loader = createFileModuleLoader({ base, config, warn: () => {} });

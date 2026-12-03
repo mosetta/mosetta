@@ -12,6 +12,7 @@
 // the editor spans exactly that viewport, so the overlay draws the numbers as they arrive: no
 // scroll arithmetic, and no way for the two sides to disagree about the origin of the axes.
 import type { ITileReference, IBlueprint } from '@mosetta/core';
+import { formatBlueprintRef } from '@mosetta/runtime/naming';
 
 /** bumped when the shape below changes incompatibly — an older agent is ignored, not crashed */
 export const PREVIEW_PROTOCOL_VERSION = 1;
@@ -55,7 +56,7 @@ export interface IPreviewPortOffer {
 /** Protocol helpers for the editor <-> preview MessageChannel handshake and bridge identity. */
 export class PreviewBridgeProtocol {
   static bridgeIdOf({ namespace, version }: ITileReference): string {
-    return `_ns_${namespace}_t_component_n_${PREVIEW_BRIDGE_NAME}_v_${version}`;
+    return formatBlueprintRef({ pkg: namespace, version, tile: PREVIEW_BRIDGE_NAME });
   }
 
   static isHello(data: unknown): data is IPreviewHello {

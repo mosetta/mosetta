@@ -1,5 +1,20 @@
 {
   "name": "@fixture/editorapp",
   "version": "0.0.1",
-  "private": true
+  "private": true,
+  "description": "Integration fixture for visual editor workbench and content lifecycle E2E.",
+  "exports": {
+    "./fallback": {
+      "mosetta:component": "./tiles/fallback/fallback.component.tsx",
+      "mosetta:editor": "./tiles/fallback/fallback.editor.tsx"
+    },
+    "./*": "./tiles/*/*.component.tsx"
+  },
+  "mosetta": {},
+  "dependencies": {
+    "@mosetta/ui-kit-react": "workspace:*"
+  },
+  "devDependencies": {
+    "@mosetta/editor": "workspace:*"
+  }
 }

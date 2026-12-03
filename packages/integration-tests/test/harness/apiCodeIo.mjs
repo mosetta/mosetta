@@ -36,7 +36,7 @@ export function apiCodeIoHarness(lib, { original, identity, authority, send, run
       const project = target.palette ? await lib.apiPaletteProject(authority.registry, target.palette) : await authority.registry.byId(authority.cabinet.id);
       if (!project || project.status !== 'active' || project.ready !== true) throw new lib.IdentityError('FORBIDDEN');
       const resolved = await identity.caller(project.id);
-      const permissions = target.palette ? [permission] : ['cabinet.operate', permission];
+      const permissions = target.palette ? [permission] : ['@mosetta/cabinet.operate', permission];
       requireCurrent(resolved.current, project.id, permissions);
       captured = { name: target.name, palette: target.palette ?? null, projectId: project.id, permission, permissions, proof: resolved.proof,
         deadlineMs: Math.min(resolved.proof.expiresAt * 1000, resolved.current.cacheable ? resolved.current.expiresAtMs : Infinity) };

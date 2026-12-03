@@ -38,9 +38,8 @@ export class PageModulesMeasurer {
     const html: IFileSize = { bytes: page.byteLength, gzip: await PageModulesMeasurer.gzipped(page) };
     const served = ServedPageParser.readServedPage(new TextDecoder().decode(page), res.url || pageUrl);
     const firstMod = served.files.find((file) => file.moduleId);
-    const catalog = firstMod
-      ? await this.catalogAt(`${firstMod.url.slice(0, firstMod.url.indexOf('/modules/') + 1)}modules.json`)
-      : [];
+    const root = firstMod ? ServedPageParser.moduleRootOf(new URL(firstMod.url)) : null;
+    const catalog = root ? await this.catalogAt(`${root}modules.json`) : [];
     const sizes = new Map<string, IFileSize>();
     const faces: IFontFace[] = [];
     const named: IServedFile[] = [];

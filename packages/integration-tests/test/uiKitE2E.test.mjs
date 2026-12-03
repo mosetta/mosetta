@@ -16,6 +16,9 @@ import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
+import { formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
+import { tileScopeClass } from '@mosetta/react';
+import { artifactKeyOf } from '../../build/src/moduleName.mjs';
 import { createFileModuleLoader } from './harness/fileLoader.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
@@ -26,18 +29,18 @@ const root = path.join(here, 'fixtures', 'renderapp');
 const require = createRequire(import.meta.url);
 
 function UI(type, name) {
-  return `_ns_mosetta-ui_t_${type}_n_${name}_v_${KIT_VERSION.replace(/\./g, '_')}`;
+  return `@mosetta/ui-kit-react@${KIT_VERSION}/${name}/${type}`;
 }
 const NAMES = ['stack', 'heading', 'text', 'button', 'card', 'image', 'video', 'theme', 'link', 'section', 'columns', 'dock', 'list', 'item', 'quote', 'outlet'];
 
-describe('mosetta-ui distributive e2e', () => {
+describe('@mosetta/ui-kit-react distributive e2e', () => {
   let distro = '';
   let modulesIndex = null;
   let catalogById = null;
   let dom = null;
 
   function cssDeps(id) {
-    return (catalogById[id]?.dependencies ?? []).filter((d) => d.includes('.css_v_')).map((d) => `modules/${d}/${d}.css`);
+    return (catalogById[id]?.dependencies ?? []).filter((d) => d.startsWith('deps/') && d.endsWith('.css')).map((d) => artifactKeyOf(d, 'css'));
   }
 
   beforeAll(async () => {
@@ -52,7 +55,7 @@ describe('mosetta-ui distributive e2e', () => {
     dom?.window.close();
   });
 
-  it('builds 16 component + 16 editor mosetta-ui modules into modules.json', () => {
+  it('builds 16 component + 16 editor @mosetta/ui-kit-react modules into modules.json', () => {
     // modules.json: component + editor facets for every ui module (the hasEditor pairing base)
     const fulls = new Set(modulesIndex.map((m) => m.id));
     for (const n of NAMES) {
@@ -67,7 +70,7 @@ describe('mosetta-ui distributive e2e', () => {
     // authored styles stay a per-module scoped artifact as before
     const headingShared = cssDeps(UI('component', 'heading'));
     expect(headingShared?.length, `heading css → base + typography + inline slices (got: ${headingShared?.join(', ')})`).toBe(3);
-    expect(headingShared.every((p) => p.startsWith('modules/')), 'slices are catalog entities (flat layout)').toBe(true);
+    expect(headingShared.every((p) => p.startsWith('deps/')), 'slices are dependency catalog entities').toBe(true);
     const buttonShared = cssDeps(UI('component', 'button'));
     expect(buttonShared[0], 'base.css — ONE shared artifact for the whole ui-kit').toBe(headingShared[0]);
     expect(buttonShared[1], 'component slices differ (button vs typography)').not.toBe(headingShared[1]);
@@ -75,13 +78,13 @@ describe('mosetta-ui distributive e2e', () => {
     expect(baseCss.includes('.dui-root') && baseCss.includes('--dui-primary'), 'base: theme delivered self-isolated').toBe(true);
     const typoCss = fs.readFileSync(path.join(distro, headingShared[1]), 'utf8');
     expect(typoCss.includes('dui\\:text-4xl'), 'typography slice utilities delivered').toBeTruthy();
-    expect(typoCss.includes(`.${UI('component', 'heading')} `), 'shared css is not re-scoped per module').toBe(false);
+    expect(typoCss.includes(`.${tileScopeClass(UI('component', 'heading'))} `), 'shared css is not re-scoped per module').toBe(false);
     for (const css of [baseCss, typoCss]) {
       expect(/(^|[}\n])\s*(html|body|:root|:host)[\s{,]/.test(css), 'no global selectors in shared artifacts').toBe(false);
     }
-    const imageCss = fs.readFileSync(
-      path.join(distro, 'modules', UI('component', 'image'), `${UI('component', 'image')}.css`), 'utf8');
-    expect(imageCss.includes(`.${UI('component', 'image')} .ui-image`), 'plain module css scoped as usual').toBeTruthy();
+    const imageId = UI('component', 'image');
+    const imageCss = fs.readFileSync(path.join(distro, artifactKeyOf(imageId, 'css')), 'utf8');
+    expect(imageCss.includes(`.${tileScopeClass(imageId)} .ui-image`), 'plain module css scoped as usual').toBeTruthy();
   });
 
   it('covers every dui:* class in ui-kit sources with the imported slices', () => {
@@ -129,7 +132,11 @@ describe('mosetta-ui distributive e2e', () => {
     })(page);
     if (page.fallback) refs.add(page.fallback);
 
-    const loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, 'modules', ref, `${ref}.js`)).href);
+    const fullRef = (ref) => {
+      const parsed = parseBlueprintRef(ref);
+      return parsed ? formatTileId(parsed) : ref;
+    };
+    const loader = createTileLoader(moduleLoader, (ref) => pathToFileURL(path.join(distro, artifactKeyOf(fullRef(ref)))).href);
     await Promise.all([...refs].map((ref) => loader.load(ref)));
     globalThis.__mosettaModules__ = { getModule: (ref) => loader.get(ref), loadModule: (ref) => loader.load(ref) };
 

@@ -1,8 +1,12 @@
 {
-  "name": "@mosetta/docs-site",
+  "name": "@mosetta/docs",
   "version": "0.0.11",
   "private": true,
   "description": "The blocks of mosetta's documentation site: a site on the platform whose pages are made from the doc comments in the framework's code",
+  "exports": {
+    "./*": "./tiles/*/*.component.tsx"
+  },
+  "mosetta": {},
   "scripts": {
     "build": "node ../../packages/cli/bin/mosetta.mjs build --root .",
     "typecheck": "tsc --noEmit"

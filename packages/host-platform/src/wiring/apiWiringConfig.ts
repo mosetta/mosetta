@@ -198,7 +198,7 @@ export function portableApiConfigOf(env: IPortableApiEnv, ports: IApiPorts): IPo
     operatorPermission: (env.OPERATOR_PERMISSION ?? '').trim() || null,
     identityIssuer: apiIdentitySettingsOf(env, { allowHttpLocal: ports.allowHttpLocalIssuer }).issuer,
     palettes: template && projectRegistry ? { template, registry: projectRegistry, permissions } : null,
-    namespace: (env.API_NAMESPACE ?? '').trim() || 'mosetta-api',
+    namespace: (env.API_NAMESPACE ?? '').trim() || '@mosetta/api',
     sites: sitesConfigOf(env, projectRegistry),
     builder: ports.builder ?? null,
     registry: (env.NPM_REGISTRY ?? '').trim() || ports.defaultNpmRegistry || DEFAULT_API_NPM_REGISTRY,
@@ -236,7 +236,7 @@ export function portableApiCodeIoConfigOf(options: {
     ? new OriginSourcePolicies(() => database, [{
       slot: 'platform',
       storePrefix: new ConnectorHandle(apiPrivate).urlFor(''),
-      modulePattern: new RegExp(`^_ns_${escapedNs}_t_server_n_code_v_[0-9_]+$`),
+      modulePattern: new RegExp(`^${escapedNs}@[^/]+/code/server$`),
     }])
     : compiled
       ? new RootSourcePolicies(() => new SqlRootSourcePolicies(database), compiled)

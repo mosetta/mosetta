@@ -2,6 +2,7 @@ import { CurrentIdentity, IdentityError, ProjectCataloguePolicy } from '@mosetta
 import { SqlContentManifest, SqlPreviewReads, SqlProjectResourceCatalogues, SqlResourceReadGuard } from '@mosetta/tenancy';
 import type { IPrimaryPreviewTarget } from '@mosetta/tenancy';
 import { StoreCapabilityCore } from '@mosetta/stores';
+import type { ProjectSecrets } from '@mosetta/server/secrets';
 import { parsePreviewToken, previewDocPath } from '@mosetta/server/previewToken';
 import { isPreviewResourceGrant } from '@mosetta/server/previewGrant';
 import type { IPreviewResourceGrant } from '@mosetta/server/previewGrant';
@@ -14,7 +15,10 @@ import { FixedCredentialStoreReadAuthority, readBoundedResponseBody } from './re
 import { logTelemetry } from '../platform/telemetry';
 
 export type { IPreviewInvocationProps };
-export interface IRootPreviewReadConfig extends Pick<IRootResourceRuntimeConfig, 'database' | 'providers'> { readonly ticketKey: string }
+export interface IRootPreviewReadConfig extends Pick<IRootResourceRuntimeConfig, 'database' | 'providers'> {
+  readonly ticketKey: string;
+  readonly secrets?: ProjectSecrets | null;
+}
 export interface IRootPreviewConfig extends IRootResourceRuntimeConfig, IRootPreviewReadConfig {}
 
 const targetOf = ({ resourceId, incarnation, accessVersion }: Pick<IPrimaryPreviewTarget, 'resourceId' | 'incarnation' | 'accessVersion'>): {

@@ -229,17 +229,17 @@ describe('Host /__mosetta__/telemetry/schema & query autocomplete', () => {
 
     const modulesJson = [
       {
-        id: '_ns_shop_t_component_n_checkout_v_1_0_0',
+        id: 'shop@1.0.0/checkout/component',
         reference: { namespace: 'shop', name: 'checkout', type: 'component', version: '1.0.0' },
         telemetryEvents: [checkoutStarted.schema],
       },
       {
-        id: '_ns_shop_t_distribution_n_shop_v_1_0_0',
+        id: 'shop@1.0.0/__palette__/distribution',
         reference: { namespace: 'shop', name: 'shop', type: 'distribution', version: '1.0.0' },
         paletteTelemetryEvents: [itemAdded.schema],
       },
       {
-        id: '_ns_disabled-kit_t_component_n_banner_v_1_0_0',
+        id: 'disabled-kit@1.0.0/banner/component',
         reference: { namespace: 'disabled-kit', name: 'banner', type: 'component', version: '1.0.0' },
         telemetryEvents: [TelemetrySchemaValidator.defineEvent({ name: 'banner.hidden', fields: {} }).schema],
       },
@@ -364,7 +364,8 @@ describe('@mosetta/build telemetry .events.ts extraction', () => {
   it('skips .events.ts in client discovery and extracts schemas via describeTelemetryEvents', async () => {
     const fileSystem = new NodeFileSystem();
     const editorDir = path.resolve(import.meta.dirname, '../../editor');
-    const clientMods = discoverModulesIn(fileSystem, { dir: editorDir, namespace: 'mosetta-editor', version: '0.0.95' });
+    const editorVersion = (JSON.parse(fs.readFileSync(path.join(editorDir, 'package.json'), 'utf8')) as { version: string }).version;
+    const clientMods = discoverModulesIn(fileSystem, { dir: editorDir, namespace: '@mosetta/editor', version: editorVersion });
     expect(clientMods.some((m: { type: string }) => m.type === 'events')).toBe(false);
     expect(clientMods.some((m: { name: string }) => m.name === 'telemetryCatalog')).toBe(true);
 

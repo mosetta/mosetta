@@ -1,4 +1,5 @@
 import { SingleDiToken } from '@mosetta/di';
+import { isValidPackageName } from '@mosetta/runtime/naming';
 import { ServerActionInvariantError } from '../errors';
 import type { ICallerFetch } from './callerFetch';
 
@@ -142,7 +143,7 @@ function parseSiteCode(rawCode: unknown): ISiteCode | null {
   const code = WireCodec.parseRecord(rawCode);
   if (!code) return null;
   const api = parseSiteOrigin(code.api);
-  const validPalette = typeof code.palette === 'string' && /^[a-z0-9][a-z0-9-]{0,62}$/.test(code.palette);
+  const validPalette = typeof code.palette === 'string' && isValidPackageName(code.palette);
   const validKeys = Object.keys(code).every((key) => key === 'api' || key === 'palette');
   if (!api || !validPalette || !validKeys) return null;
   return { api, palette: code.palette as string };

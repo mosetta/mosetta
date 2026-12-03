@@ -38,8 +38,8 @@ describe('naming parity (core vs cli encoders)', () => {
 
   it('core fullServerTileId === cli fullTileName(type=server)', () => {
     const cases = [
-      { namespace: 'mosetta-editor', name: 'content', version: '0.0.1' },
-      { namespace: 'renderfx', name: 'store', version: '1.2.3-beta.4' },
+      { namespace: '@mosetta/editor', name: 'content', version: '0.0.1' },
+      { namespace: '@fixture/renderapp', name: 'store', version: '1.2.3-beta.4' },
       { namespace: 'a-b_c', name: 'x9', version: '2026.06.30+build.7' },
     ];
     for (const c of cases) {
@@ -51,8 +51,8 @@ describe('naming parity (core vs cli encoders)', () => {
 
   it('serverActionRoute is canonical + origin-absolute', () => {
     expect(
-      core.serverActionRoute('_ns_x_t_server_n_y_v_1', 'doIt'),
+      core.serverActionRoute('x@1.0.0/y/server', 'doIt'),
       'route is origin-absolute (leading slash)',
-    ).toBe('/api/server-action/_ns_x_t_server_n_y_v_1/doIt');
+    ).toBe('/api/server-action/x@1.0.0/y/server/doIt');
   });
 });

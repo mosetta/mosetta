@@ -1,3 +1,5 @@
+import { formatTileId, parseBlueprintRef } from '@mosetta/core/naming';
+import type { TTileFacet } from '@mosetta/core/naming';
 import { checkSettings } from './schemaCheck';
 import type { ISettingsIssue, TSchema } from './schemaCheck';
 
@@ -18,18 +20,54 @@ export interface IBlockSchema {
 
 export type TBlockSchemaOf = (reference: string) => IBlockSchema | null;
 
-const REFERENCE_RE = /^_ns_(.+?)_t_([a-z][A-Za-z0-9]*)_n_(.+)_v_([A-Za-z0-9_]+)$/;
+const NUMERIC_ID_RE = /^[0-9]+$/;
+
+function parseSemver(version: string): { readonly core: number[]; readonly pre: string[] } {
+  const noBuild = version.trim().split('+', 1)[0];
+  const dash = noBuild.indexOf('-');
+  const coreStr = dash >= 0 ? noBuild.slice(0, dash) : noBuild;
+  const preStr = dash >= 0 ? noBuild.slice(dash + 1) : '';
+  return {
+    core: coreStr.split('.').map((p) => Number.parseInt(p, 10) || 0),
+    pre: preStr ? preStr.split('.') : [],
+  };
+}
+
+function comparePre(a: string, b: string): number {
+  const aNum = NUMERIC_ID_RE.test(a);
+  const bNum = NUMERIC_ID_RE.test(b);
+  if (aNum && bNum) return Number(a) - Number(b);
+  if (aNum !== bNum) return aNum ? -1 : 1;
+  return a < b ? -1 : 1;
+}
 
 const newer = (a: string, b: string): number => {
-  const x = a.split('.').map(Number);
-  const y = b.split('.').map(Number);
-  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
-  return 0;
+  const left = parseSemver(a);
+  const right = parseSemver(b);
+  for (let i = 0; i < Math.max(left.core.length, right.core.length); i++) {
+    if ((left.core[i] ?? 0) !== (right.core[i] ?? 0)) return (left.core[i] ?? 0) - (right.core[i] ?? 0);
+  }
+  if (!left.pre.length && !right.pre.length) return 0;
+  if (!left.pre.length) return 1;
+  if (!right.pre.length) return -1;
+  for (let i = 0; i < Math.min(left.pre.length, right.pre.length); i++) {
+    if (left.pre[i] !== right.pre[i]) return comparePre(left.pre[i], right.pre[i]);
+  }
+  return left.pre.length - right.pre.length;
 };
 
 /** where the catalog's blocks find their schemas */
 export function blockSchemas(entries: readonly ICatalogSettingsEntry[]): TBlockSchemaOf {
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const byCanonical = new Map(entries.map((entry) => [
+    formatTileId({
+      pkg: entry.reference.namespace,
+      version: entry.reference.version,
+      tile: entry.reference.name,
+      facet: entry.reference.type as TTileFacet,
+    }),
+    entry,
+  ]));
   const newest = new Map<string, ICatalogSettingsEntry>();
   for (const entry of entries) {
     if (!entry.settings) continue;
@@ -38,10 +76,11 @@ export function blockSchemas(entries: readonly ICatalogSettingsEntry[]): TBlockS
     if (!held || newer(entry.reference.version, held.reference.version) > 0) newest.set(key, entry);
   }
   return (reference) => {
-    const own = byId.get(reference);
+    const parsed = parseBlueprintRef(reference);
+    const canonical = parsed ? formatTileId(parsed) : reference;
+    const own = byId.get(reference) ?? byCanonical.get(canonical);
     if (own?.settings) return { schema: own.settings, version: own.reference.version, own: true };
-    const m = REFERENCE_RE.exec(reference);
-    const other = m ? newest.get(`${m[1]}/${m[2]}/${m[3]}`) : undefined;
+    const other = parsed ? newest.get(`${parsed.pkg}/${parsed.facet}/${parsed.tile}`) : undefined;
     return other?.settings ? { schema: other.settings, version: other.reference.version, own: false } : null;
   };
 }
@@ -86,7 +125,7 @@ export function treeSettingsIssues(root: ISettingsNode, schemaOf: TBlockSchemaOf
 
 /** an issue in a line: `<node> (<namespace>/<name>) › <path>: <what is wrong>` */
 export function settingsIssueLine(issue: INodeSettingsIssue): string {
-  const m = REFERENCE_RE.exec(issue.reference);
-  const block = m ? `${m[1]}/${m[3]}` : issue.reference;
+  const parsed = parseBlueprintRef(issue.reference);
+  const block = parsed ? `${parsed.pkg}/${parsed.tile}` : issue.reference;
   return `${issue.node} (${block}) › ${issue.path || 'settings'}: ${issue.message}${issue.by ? ` (checked by version ${issue.by})` : ''}`;
 }

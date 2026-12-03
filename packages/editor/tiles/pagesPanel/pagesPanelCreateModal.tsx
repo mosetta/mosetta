@@ -6,6 +6,7 @@ import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { EServerActionStart } from '@mosetta/server-action/client';
 import { ENTITY_NAME_RE, PREFAB_CANVAS_PATTERN } from '@mosetta/content';
 import type { ITileReference } from '@mosetta/core';
+import { formatBlueprintRef, parseBlueprintRef } from '@mosetta/runtime/naming';
 import { createPageToken, listComponentsToken } from '../content/contentCommon';
 import { noticesOf } from '../content/editingNotices';
 import { useSelectedScope } from '../workbench/selectedScope';
@@ -88,8 +89,8 @@ function useCreateDraftSetup(own: ITileReference) {
     : components.isSuccess() && !components.serverData.ok ? components.serverData.code : null;
   const rootId = useMemo(() => {
     const listed = availableComponents?.filter((c) => c.isRoot).map((c) => c.id) ?? [];
-    const fallback = `_ns_${own.namespace}_t_component_n_page_v_${own.version}`;
-    return listed.find((id) => !id.startsWith(`_ns_${own.namespace}_`)) ?? listed[0] ?? fallback;
+    const fallback = formatBlueprintRef({ pkg: own.namespace, version: own.version, tile: 'page' });
+    return listed.find((id) => parseBlueprintRef(id)?.pkg !== own.namespace) ?? listed[0] ?? fallback;
   }, [availableComponents, own.namespace, own.version]);
   return { availableComponents, componentsError, rootId };
 }

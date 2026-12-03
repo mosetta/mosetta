@@ -2,8 +2,9 @@
 // react (hookClient.mjs), once with react aliased to preact/compat (hookPreact.mjs) — the dual-runtime
 // contract is not a claim, it's a matrix. Runs inside jsdom; a FAKE executor (DI-substituted) gives the
 // test full control over response timing.
-import { tileScopeClass, nodeStatesOf, ProvideNode } from '@mosetta/react';
+import { nodeStatesOf, ProvideNode } from '@mosetta/react';
 import type { INodePointer } from '@mosetta/react';
+import { formatTileId } from '@mosetta/core';
 import { ProvideDi } from '@mosetta/react';
 import { ServerActionCallError, useServerAction, useServerActionCall } from '@mosetta/react/server-action';
 import { Suspense, useState, type ReactNode } from 'react';
@@ -143,12 +144,12 @@ function Ask() {
 }
 
 // ---- helpers ----
-const REFERENCE = { namespace: 'ed', name: 'ui', version: '0.0.1', type: 'component' };
+const REFERENCE = formatTileId({ pkg: 'ed', version: '0.0.1', tile: 'ui', facet: 'component' });
 // the node POINTER the hooks under test derive from (NodeContext) — id only; the node's DATA
 // goes into the DI-keyed store, exactly as the renderer would put it (primeNode below)
 const NODE: INodePointer = { id: 'test-node' };
 const primeNode = (di: Parameters<typeof nodeStatesOf>[0]) => nodeStatesOf(di).set('test-node', {
-  node: { id: 'test-node', reference: tileScopeClass(REFERENCE), children: [] },
+  node: { id: 'test-node', reference: REFERENCE, children: [] },
   ssrRendered: false,
   children: [],
 });
@@ -180,7 +181,7 @@ async function origins(log: (line: string) => void): Promise<void> {
   const pages = new DefaultPageManager({ id: 'root', reference: 'r', children: [], origin: 'page=home' } as unknown as IBlueprint);
   di.registerValueOfToken(PAGE_MANAGER_TOKEN, pages);
   for (const id of ['form', 'other']) {
-    nodeStatesOf(di).set(id, { node: { id, reference: tileScopeClass(REFERENCE), children: [] }, ssrRendered: false, children: [] });
+    nodeStatesOf(di).set(id, { node: { id, reference: REFERENCE, children: [] }, ssrRendered: false, children: [] });
   }
   const host = document.createElement('div');
   document.body.appendChild(host);

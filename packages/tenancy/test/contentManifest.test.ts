@@ -101,9 +101,9 @@ async function createFixture() {
 describe('SqlContentManifest.seedInitial and buildManifest roundtrip', () => {
   it('seeds a ready=0 project atomically and roundtrips through parseSiteManifest', async () => {
     const f = await createFixture();
-    const homeBlob = blob({ id: 'root', reference: '_ns_ui_t_component_n_page_v_1', pattern: '/', children: [] });
-    const cardBlob = blob({ root: { id: 'r', reference: '_ns_ui_t_component_n_box_v_1', children: [] } });
-    const draftBlob = blob({ id: 'root', reference: '_ns_ui_t_component_n_page_v_1', pattern: '/', children: [], seq: 1 });
+    const homeBlob = blob({ id: 'root', reference: '@mosetta/ui-kit-react@1.0.0/page', pattern: '/', children: [] });
+    const cardBlob = blob({ root: { id: 'r', reference: '@mosetta/ui-kit-react@1.0.0/box', children: [] } });
+    const draftBlob = blob({ id: 'root', reference: '@mosetta/ui-kit-react@1.0.0/page', pattern: '/', children: [], seq: 1 });
 
     const seeded = await f.manifest.seedInitial({
       projectId: 'boot',
@@ -128,7 +128,7 @@ describe('SqlContentManifest.seedInitial and buildManifest roundtrip', () => {
               blobKey: homeBlob.key,
               blobSha256: homeBlob.sha256,
               pattern: '/',
-              rootsEntry: { root: '_ns_ui_t_component_n_page_v_1', refs: ['_ns_ui_t_component_n_page_v_1'] },
+              rootsEntry: { root: '@mosetta/ui-kit-react@1.0.0/page', refs: ['@mosetta/ui-kit-react@1.0.0/page'] },
             },
           ],
           drafts: [
@@ -158,7 +158,7 @@ describe('SqlContentManifest.seedInitial and buildManifest roundtrip', () => {
               status: 'published',
               blobKey: cardBlob.key,
               blobSha256: cardBlob.sha256,
-              rootsEntry: { refs: ['_ns_ui_t_component_n_box_v_1'] },
+              rootsEntry: { refs: ['@mosetta/ui-kit-react@1.0.0/box'] },
             },
           ],
         },
@@ -175,8 +175,8 @@ describe('SqlContentManifest.seedInitial and buildManifest roundtrip', () => {
     expect(seeded.prefabs).toEqual({ heroCard: { rev: 1, blob: cardBlob.key, type: 'unit' } });
     expect(seeded.roots).toEqual({
       v: 1,
-      pages: { home: { root: '_ns_ui_t_component_n_page_v_1', refs: ['_ns_ui_t_component_n_page_v_1'] } },
-      prefabs: { heroCard: { refs: ['_ns_ui_t_component_n_box_v_1'] } },
+      pages: { home: { root: '@mosetta/ui-kit-react@1.0.0/page', refs: ['@mosetta/ui-kit-react@1.0.0/page'] } },
+      prefabs: { heroCard: { refs: ['@mosetta/ui-kit-react@1.0.0/box'] } },
     });
 
     const parsed = parseSiteManifest(JSON.parse(JSON.stringify(seeded)));
@@ -354,7 +354,7 @@ describe('SqlContentManifest full content lifecycle', () => {
       blobKey: bPub1.key,
       blobSha256: bPub1.sha256,
       pattern: '/about',
-      rootsEntry: { root: '_ns_ui_t_component_n_page_v_1', refs: ['_ns_ui_t_component_n_hero_v_1'] },
+      rootsEntry: { root: '@mosetta/ui-kit-react@1.0.0/page', refs: ['@mosetta/ui-kit-react@1.0.0/hero'] },
       generation: 'gen-1',
       draftId: 'draft-main1',
       title: 'First release',
@@ -377,7 +377,7 @@ describe('SqlContentManifest full content lifecycle', () => {
       blobKey: bPub2.key,
       blobSha256: bPub2.sha256,
       pattern: '/about-us',
-      rootsEntry: { root: '_ns_ui_t_component_n_page_v_1', refs: [] },
+      rootsEntry: { root: '@mosetta/ui-kit-react@1.0.0/page', refs: [] },
       generation: 'gen-2',
       title: 'Second release',
     });
@@ -446,7 +446,7 @@ describe('SqlContentManifest full content lifecycle', () => {
     expect(moved.wasLive).toBe(true);
     expect(moved.revision).toBe(3);
     expect(moved.manifest.routes).toEqual([{ pattern: '/about-us', name: 'company', rev: 2, blob: bPub2.key }]);
-    expect(moved.manifest.roots.pages.company).toEqual({ root: '_ns_ui_t_component_n_page_v_1', refs: [] });
+    expect(moved.manifest.roots.pages.company).toEqual({ root: '@mosetta/ui-kit-react@1.0.0/page', refs: [] });
     expect(moved.manifest.roots.pages.about).toBeUndefined();
     expect(await f.manifest.readEntity('proj', 'pages', 'about')).toBeNull();
     expect((await f.manifest.readEntity('proj', 'pages', 'company'))?.ownership).toMatchObject({

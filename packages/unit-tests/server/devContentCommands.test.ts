@@ -9,7 +9,7 @@ import { signRequest } from '../../stores/src/sigv4';
 import type { IContentMutationTarget, TContentMutationResult } from '../../content/src/mutations';
 import type { IHostContext } from '../../server/src/storeCapability';
 
-const REF = '_ns_local_t_component_n_Page_v_1_0_0';
+const REF = 'local@1.0.0/Page/component';
 const doc = (seq?: number) => ({ id: 'root', reference: REF, pattern: '/article', children: [], ...(seq === undefined ? {} : { seq }) });
 const databases: DatabaseSync[] = [];
 afterEach(() => {

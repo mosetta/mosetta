@@ -2,11 +2,11 @@
  * @doc mosetta push
  *
  * `mosetta push [--root <dir>] [--target <name>] [--no-build] [--dry-run] [--check] [--json]
+ * [--cabinet <origin>] [--api <origin>] [--target-path <path>] [--project <name>] [--palette-id <id>] [--auth-origin <origin>]
  * [--draft [--channel <slug>] [--source <kind>] [--title <text>] [--url <https>] [--note <words>]]`
  * — release a tile palette (or push a draft into a named channel) through a platform's API, with no
- * store key on this machine. By default, `push` builds the palette first unless `--no-build` is
- * given. `--check` verifies the build against the platform catalog and exits non-zero when tiles
- * changed under an already-released version.
+ * store key on this machine. Configuration resolves in strict precedence:
+ * CLI flags > `MOSETTA_*` environment variables > `.mosetta/publish.json`.
  */
 
 /**
@@ -34,10 +34,26 @@ import { execFileSync } from 'node:child_process';
 import { manifestOf } from '@mosetta/build/release';
 import { writeTar } from '@mosetta/build/archive';
 import { builtDistribution } from './deploy.mjs';
-import { brandTargetMismatch, publishTargetOf, tokenFor } from './login.mjs';
+import {
+  hasPublishConfigFile,
+  packageTargetMismatch,
+  parsePaletteTarget,
+  publishConfigPath,
+  publishTargetOf,
+  readPublishConfig,
+  tokenFor,
+  writePublishConfig,
+} from './login.mjs';
 import { sectionLog, silentLog } from './log.mjs';
 
 const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)$/;
+
+function encodeApiPath(pathStr) {
+  return String(pathStr)
+    .split('/')
+    .map((seg) => encodeURIComponent(seg).replace(/%40/g, '@'))
+    .join('/');
+}
 
 function compareSemver(a, b) {
   const ma = SEMVER_RE.exec(a ?? '');
@@ -97,45 +113,55 @@ function failureOf(res, body, doing) {
   return new Error(`push: ${doing} failed — ${message}`);
 }
 
-function readLocalPackageVersion(root) {
+function readOptionalPackageJson(root) {
   try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-    return typeof pkg?.version === 'string' && SEMVER_RE.test(pkg.version) ? pkg.version : null;
+    const parsed = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
   } catch {
     return null;
   }
 }
 
-function writeManifestPaletteId(root, paletteId) {
-  const manifestPath = path.join(root, 'mosetta.json');
+function readLocalPackageVersion(root) {
+  const pkg = readOptionalPackageJson(root);
+  return typeof pkg?.version === 'string' && SEMVER_RE.test(pkg.version) ? pkg.version : null;
+}
+
+function writePublishPaletteId(root, target, paletteId) {
   try {
-    const current = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    if (!current || typeof current !== 'object' || Array.isArray(current)) return false;
-    if (current.id === paletteId) return false;
-    const { id: _previousId, ...rest } = current;
-    const updated = { id: paletteId, ...rest };
-    fs.writeFileSync(manifestPath, `${JSON.stringify(updated, null, 2)}\n`, 'utf8');
+    const { exists, config } = readPublishConfig(root);
+    if (!exists) return false;
+    const entry = config.targets?.[target];
+    if (!entry || typeof entry !== 'object') return false;
+    if (entry.paletteId === paletteId) return false;
+    writePublishConfig(root, {
+      targets: {
+        ...config.targets,
+        [target]: { ...entry, paletteId },
+      },
+    });
     return true;
   } catch {
     return false;
   }
 }
 
-function handlePaletteIdResync(root, localId, remoteId, { isCi, log }) {
+function handlePaletteIdResync(root, target, localId, remoteId, { isCi, hasPublishFile, log }) {
   if (typeof remoteId !== 'string' || !remoteId || remoteId === localId) return false;
+  if (!hasPublishFile) return false;
   if (isCi) {
-    log(`Warning: local mosetta.json "id" (${localId ?? 'missing'}) differs from remote palette "${remoteId}". Update "id": "${remoteId}" in mosetta.json locally and commit it.`);
+    log(`Warning: local .mosetta/publish.json targets.${target}.paletteId (${localId ?? 'missing'}) differs from remote palette "${remoteId}". Update "paletteId": "${remoteId}" in .mosetta/publish.json locally or run mosetta link.`);
     return true;
   }
-  if (writeManifestPaletteId(root, remoteId)) {
-    log(`Synced "id" in mosetta.json to remote palette "${remoteId}" — commit this change.`);
+  if (writePublishPaletteId(root, target, remoteId)) {
+    log(`Synced targets.${target}.paletteId in .mosetta/publish.json to remote palette "${remoteId}".`);
   }
   return true;
 }
 
 async function fetchDraftNextVersion({ apiOrigin, brand, authorization, project, paletteId, fetchImpl }) {
   try {
-    const res = await fetchImpl(`${apiOrigin}/v1/palettes/${encodeURIComponent(brand)}/released`, {
+    const res = await fetchImpl(`${apiOrigin}/v1/palettes/${encodeApiPath(brand)}/released`, {
       headers: {
         authorization,
         accept: 'application/json',
@@ -155,9 +181,15 @@ async function fetchDraftNextVersion({ apiOrigin, brand, authorization, project,
 }
 
 /**
- * @param {string} root app root (holds dist/ after `mosetta build`, and mosetta.json with its publish targets)
+ * @param {string} root app root (holds dist/ after `mosetta build`)
  * @param {{
  *   target?: string,
+ *   cabinet?: string,
+ *   api?: string,
+ *   targetPath?: string,
+ *   project?: string,
+ *   paletteId?: string,
+ *   authOrigins?: string[],
  *   dryRun?: boolean,
  *   check?: boolean,
  *   draft?: boolean,
@@ -178,6 +210,12 @@ async function fetchDraftNextVersion({ apiOrigin, brand, authorization, project,
  */
 export async function push(root, {
   target = 'default',
+  cabinet,
+  api,
+  targetPath,
+  project: projectOpt,
+  paletteId: paletteIdOpt,
+  authOrigins,
   dryRun = false,
   check = false,
   draft = false,
@@ -196,30 +234,46 @@ export async function push(root, {
   log = json ? silentLog : sectionLog('push'),
 } = {}) {
   const isCi = Boolean(env?.CI && env.CI !== '0' && env.CI !== 'false');
-  const where = publishTargetOf(root, target);
-  if (!where.api || !where.target) throw new Error(`push: publish.${target} in ${path.join(root, 'mosetta.json')} names no "api" and "target"`);
-  let manifestJson = null;
-  try {
-    manifestJson = JSON.parse(fs.readFileSync(path.join(root, 'mosetta.json'), 'utf8'));
-  } catch { /* no manifest or invalid json */ }
-  const mismatch = brandTargetMismatch(manifestJson, where);
-  if (mismatch) {
-    throw new Error(`push: mosetta.json "brand" ("${mismatch.brand}") does not match publish.${target}.target ("palettes/${mismatch.palette}"). Set "brand": "${mismatch.palette}" in mosetta.json and rebuild, or update publish.${target}.target to "palettes/${mismatch.brand}".`);
+  const hasPublishFile = hasPublishConfigFile(root);
+  const where = publishTargetOf(root, target, {
+    cabinet,
+    api,
+    targetPath,
+    project: projectOpt,
+    paletteId: paletteIdOpt,
+    authOrigins,
+    env,
+  });
+  if (!where.api || !where.target) {
+    throw new Error(`push: targets.${target} in ${publishConfigPath(root)} (or --api / --target-path / MOSETTA_API / MOSETTA_TARGET) must name "api" and "target"`);
   }
 
-  const brand = /^palettes\/([a-z0-9][a-z0-9-]*)$/.exec(where.target)?.[1] ?? null;
+  const pkgJson = readOptionalPackageJson(root);
+  const mismatch = packageTargetMismatch(pkgJson, where);
+  if (mismatch) {
+    throw new Error(`push: package.json "name" ("${mismatch.packageName}") does not match publish target "${where.target}". Pass --target-path palettes/${mismatch.packageName} or update .mosetta/publish.json.`);
+  }
+
+  const brand = parsePaletteTarget(where.target);
   const project = typeof (where.project ?? where.site) === 'string' && (where.project ?? where.site).trim()
     ? (where.project ?? where.site).trim()
     : null;
 
-  let localPaletteId = typeof manifestJson?.id === 'string' && manifestJson.id.trim() ? manifestJson.id.trim() : null;
-  if (brand && !localPaletteId && !isCi && manifestJson && typeof manifestJson === 'object') {
+  let localPaletteId = typeof where.paletteId === 'string' && where.paletteId.trim() ? where.paletteId.trim() : null;
+  if (brand && !localPaletteId && !isCi && hasPublishFile) {
     localPaletteId = `pal_${crypto.randomUUID().replace(/-/g, '')}`;
-    writeManifestPaletteId(root, localPaletteId);
+    writePublishPaletteId(root, target, localPaletteId);
   }
 
   const apiOrigin = new URL(where.api).origin;
-  const held = await tokenFor(where.cabinet, { env, fetchImpl, destination: apiOrigin, ...(dir ? { dir } : {}) });
+  const cliAuthOrigins = Array.isArray(authOrigins) && authOrigins.length > 0 ? authOrigins : undefined;
+  const held = await tokenFor(where.cabinet, {
+    env,
+    fetchImpl,
+    destination: apiOrigin,
+    ...(cliAuthOrigins ? { authOrigins: cliAuthOrigins } : {}),
+    ...(dir ? { dir } : {}),
+  });
   if (!held) throw new Error(`push: not signed in to ${where.cabinet} — mosetta login${target === 'default' ? '' : ` --target ${target}`}`);
   const authorization = `Bearer ${held.token}`;
 
@@ -245,8 +299,8 @@ export async function push(root, {
 
   const build = builtDistribution(path.join(root, 'dist'));
   const manifest = await manifestOf(build, provenance);
-  // a palette's target has a slash of its own (`palettes/<brand>`): each part encoded, the slash kept
-  const base = `${apiOrigin}/v1/code/${where.target.split('/').map(encodeURIComponent).join('/')}`;
+  // Preserve `@` for scoped package paths (`palettes/@scope/pkg`) while escaping individual segments.
+  const base = `${apiOrigin}/v1/code/${encodeApiPath(where.target)}`;
 
   if (draft) {
     const said = note ?? subjectOf(root);
@@ -265,11 +319,13 @@ export async function push(root, {
     const described = { ...manifest, provenance: draftProvenance };
     return pushDraft(build, described, {
       root,
+      target,
       base,
       authorization,
       extraHeaders,
       localPaletteId,
       isCi,
+      hasPublishFile,
       where,
       dryRun,
       fetchImpl,
@@ -284,7 +340,7 @@ export async function push(root, {
   });
   const plan = await answerOf(planned);
   if (!planned.ok) throw failureOf(planned, plan, 'planning');
-  handlePaletteIdResync(root, localPaletteId, plan.paletteId, { isCi, log });
+  handlePaletteIdResync(root, target, localPaletteId, plan.paletteId, { isCi, hasPublishFile, log });
   const asked = [...plan.need.public.map((key) => ['public', key]), ...plan.need.private.map((key) => ['private', key])];
   log(`release into "${where.target}" at ${where.api}: new ${plan.fresh.join(', ') || 'nothing'}; ${plan.same} tile(s) as deployed, `
     + `${plan.rebuilt} rebuilt only for a new framework, ${plan.kept} published package(s) kept; ${asked.length} file(s) to send`);
@@ -311,7 +367,7 @@ export async function push(root, {
   });
   const answer = await answerOf(pushed);
   if (!pushed.ok || !answer.ok) throw failureOf(pushed, answer, 'pushing');
-  const synced = handlePaletteIdResync(root, localPaletteId, answer.paletteId, { isCi, log });
+  const synced = handlePaletteIdResync(root, target, localPaletteId, answer.paletteId, { isCi, hasPublishFile, log });
   const { release } = answer;
   log(`released ${release.fresh.join(', ') || 'nothing new'} into "${where.target}" (${release.uploaded.public} public, ${release.uploaded.private} private file(s)); trace ${release.id}`);
   return {
@@ -322,9 +378,9 @@ export async function push(root, {
 }
 
 /** the whole build into the palette's named draft channel */
-async function pushDraft(build, manifest, { root, base, authorization, extraHeaders, localPaletteId, isCi, where, dryRun, fetchImpl, log }) {
-  const brand = /^palettes\/([a-z0-9][a-z0-9-]*)$/.exec(where.target)?.[1];
-  if (!brand) throw new Error(`push: a draft goes into a tile palette — "${where.target}" is none (its target is palettes/<brand>)`);
+async function pushDraft(build, manifest, { root, target, base, authorization, extraHeaders, localPaletteId, isCi, hasPublishFile, where, dryRun, fetchImpl, log }) {
+  const brand = parsePaletteTarget(where.target);
+  if (!brand) throw new Error(`push: a draft goes into a tile palette — "${where.target}" is none (its target is palettes/<package>)`);
   const files = [...manifest.files.public.map((f) => ['public', f.key]), ...manifest.files.private.map((f) => ['private', f.key])];
   log(`draft of ${brand} (channel: ${manifest.provenance.channel}) at ${where.api}: ${files.length} file(s) to send`);
   if (dryRun) return { dryRun: true, draft: true, channel: manifest.provenance.channel, files: files.length };
@@ -341,7 +397,7 @@ async function pushDraft(build, manifest, { root, base, authorization, extraHead
   });
   const answer = await answerOf(pushed);
   if (!pushed.ok || !answer.ok) throw failureOf(pushed, answer, 'pushing the draft');
-  const synced = handlePaletteIdResync(root, localPaletteId, answer.paletteId, { isCi, log });
+  const synced = handlePaletteIdResync(root, target, localPaletteId, answer.paletteId, { isCi, hasPublishFile, log });
   const { draft } = answer;
   const cleanupNote = [
     answer.replaced ? `replaced ${answer.replaced}` : null,

@@ -13,15 +13,17 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import esbuild from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from '../../build/src/build.mjs';
+import { artifactKeyOf, entityDirOf } from '../../build/src/moduleName.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 import { editorId } from './harness/editorVersion.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const APP = '_ns_renderfx_t_component_n_main_v_0_0_1';
-const SSR = '_ns_renderfx_t_ssr_n_main_v_0_0_1';
-const HELLO = '_ns_renderfx_t_component_n_hello_v_0_0_1';
-const HEADMETA = '_ns_renderfx_t_component_n_headmeta_v_0_0_1';
-const ACTIONDEMO = '_ns_renderfx_t_component_n_actiondemo_v_0_0_1';
+const APP = '@fixture/renderapp@0.0.1/main/component';
+const SSR = '@fixture/renderapp@0.0.1/main/ssr';
+const SCRIPT_MAIN = '@fixture/renderapp@0.0.1/main/script';
+const HELLO = '@fixture/renderapp@0.0.1/hello/component';
+const HEADMETA = '@fixture/renderapp@0.0.1/headmeta/component';
+const ACTIONDEMO = '@fixture/renderapp@0.0.1/actiondemo/component';
 
 describe('SSR render stage 3 (real server render into #root)', () => {
   const PAGE = {
@@ -54,12 +56,14 @@ describe('SSR render stage 3 (real server render into #root)', () => {
   async function composeSsr({ clientModules = CLIENT_MODULES, drop = [] } = {}) {
     const dir = path.join(tmp, String(dirSeq++));
     fs.mkdirSync(dir);
-    fs.writeFileSync(path.join(dir, 'module.js'), state.fs.get(`private/modules/${SSR}/${SSR}.js`));
+    fs.writeFileSync(path.join(dir, 'module.js'), state.fs.get(`private/${artifactKeyOf(SSR)}`));
     for (const name of clientModules) {
       if (drop.includes(name)) continue;
       const code = state.fs.get(`public/${artifactPath(name.replace(/\.js$/, ''))}`);
       expect(code, `artifact for ${name} exists in the build`).toBeTruthy();
-      fs.writeFileSync(path.join(dir, name), code);
+      const dest = path.join(dir, name);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, code);
     }
     return (await import(pathToFileURL(path.join(dir, 'module.js')).href)).default;
   }
@@ -133,7 +137,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     expect(root.includes('hello-box') && root.includes('Hello from mosetta'),
       'the hello module\'s markup is INSIDE #root — real server render, not a shell').toBeTruthy();
     expect(root.includes('ssr-greetings'), 'node-settings flow through the server render').toBeTruthy();
-    expect(root.includes(`${origin}modules/${HELLO}/icon`),
+    expect(root.includes(`${origin}${entityDirOf(HELLO)}/icon`),
       'asset URL resolved via the substituted import.meta.url (provider URL, workerd has none)').toBeTruthy();
     expect(html.includes('id="pageContent"') && html.includes('"hostBase"'),
       'shell envelope intact around the rendered app').toBeTruthy();
@@ -144,7 +148,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
       'the envelope still precedes the loader (read synchronously by it)').toBeTruthy();
     // new-style boot — the loader rides the root script facet's folder on the PROVIDER
     // (immutable URL, no ?v=), the content-store runtime files are gone from the shell
-    expect(html.includes(`${origin}modules/_ns_renderfx_t_script_n_main_v_0_0_1/loader.js`),
+    expect(html.includes(`${origin}${entityDirOf(SCRIPT_MAIN)}/loader.js`),
       'loader from the root script facet folder (provider, version-qualified)').toBeTruthy();
     expect(!html.includes('http://content:9/'), 'no content-store runtime references on a new-style page').toBeTruthy();
     expect(!/\$R[CX]|<template|div hidden/.test(html),
@@ -191,8 +195,8 @@ describe('SSR render stage 3 (real server render into #root)', () => {
   it('links the host\'s packages a block of another code source imports at the host', async () => {
     const SHOP = 'project/p1/shop';
     const shopBase = 'http://shop.example/code/';
-    const modules = PROVIDERS[0].modules.map((e) => (e.id === HELLO || e.id === HELLO.replace('_t_component_n_', '_t_script_n_') ? { ...e, provider: SHOP } : e));
-    const reactPackage = modules.find((e) => e.id === HELLO).dependencies.find((id) => id.includes('_n_a_mosetta_react_v_'));
+    const modules = PROVIDERS[0].modules.map((e) => (e.id === HELLO || e.id === HELLO.replace(/\/component$/, '/script') ? { ...e, provider: SHOP } : e));
+    const reactPackage = modules.find((e) => e.id === HELLO).dependencies.find((id) => id.startsWith('deps/@mosetta/react@'));
     expect(reactPackage, 'the block imports a package of the host').toBeTruthy();
     expect(modules.find((e) => e.id === reactPackage).provider, 'the catalog keeps it with the host').toBeUndefined();
     const ssr = await composeSsr();
@@ -201,7 +205,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
     const html = await res.text();
     const root = html.slice(html.indexOf('<div id="root"'), html.indexOf('<script id="pageContent"'));
     expect(root.includes('hello-box'), 'the block of the other source rendered on the server').toBe(true);
-    expect(root.includes(`${shopBase}modules/${HELLO}/icon`), 'the block itself is linked at its own source').toBe(true);
+    expect(root.includes(`${shopBase}${entityDirOf(HELLO)}/icon`), 'the block itself is linked at its own source').toBe(true);
     expect(root.includes('<!--$!-->'), 'no boundary left for the client to render').toBe(false);
   });
 
@@ -284,7 +288,7 @@ describe('SSR render stage 3 (real server render into #root)', () => {
       'nothing of the agent is server-rendered into #root').toBeFalsy();
     expect(Object.keys(envelope.catalog).includes(BRIDGE),
       'the agent is in the envelope\'s closure slice — the browser will load it').toBeTruthy();
-    expect(editable.slice(0, editable.indexOf('<div id="root"')).includes(`modules/${BRIDGE}/${BRIDGE}.js`),
+    expect(editable.slice(0, editable.indexOf('<div id="root"')).includes(artifactKeyOf(BRIDGE)),
       'and it is preloaded like any other node of the tree').toBeTruthy();
 
     // the plain preview URL — what an observer gets — carries no agent at all

@@ -29,7 +29,7 @@ export async function apiIdentityFixture(options: { readonly paletteOwner?: 'oct
   const sessions = new MemoryIdentitySessions();
   const manager = new IdentitySessionManager(policy, keys, sessions);
   const verifier = new AccessPassVerifier(policy, keys);
-  const operations = [...SITE_PERMISSIONS, { name: 'cabinet.operate', target: 'project' as const, title: 'Operate cabinet', about: 'Installation operations' }];
+  const operations = [...SITE_PERMISSIONS, { name: '@mosetta/cabinet.operate', target: 'project' as const, title: 'Operate cabinet', about: 'Installation operations' }];
   const capabilities = new CurrentProjectAccess(sessions, sessions, { read: async (personId, projectId) => {
     const state = await registry.roleState(projectId);
     if (!state) throw new IdentityError('FORBIDDEN');
@@ -50,7 +50,7 @@ export async function apiIdentityFixture(options: { readonly paletteOwner?: 'oct
   const env = { IDENTITY_ISSUER: policy.issuer, IDENTITY_AUDIENCE: policy.audience, IDENTITY_AUTHORITY: binding };
   const issue = async (person: IPerson, ceiling?: readonly IProjectAllowance[]) => {
     const issued = await manager.open({ personId: person.id, kind: 'program', label: 'API test',
-      grant: { id: crypto.randomUUID(), ceiling: ceiling ?? [{ projectId: cabinet.id, permission: 'cabinet.operate', scopeId: '*' },
+      grant: { id: crypto.randomUUID(), ceiling: ceiling ?? [{ projectId: cabinet.id, permission: '@mosetta/cabinet.operate', scopeId: '*' },
         { projectId: cabinet.id, permission: 'code.edit', scopeId: '*' }, { projectId: cabinet.id, permission: 'code.release', scopeId: '*' },
         { projectId: acme.id, permission: 'code.edit', scopeId: '*' }, { projectId: acme.id, permission: 'code.release', scopeId: '*' }] } });
     const proof = await verifier.verify(issued.accessToken);

@@ -20,9 +20,8 @@
 //
 // A plain preview URL — the one shared with observers — names no agent and renders exactly what
 // publishing would.
+import { parseTileId } from '@mosetta/runtime/naming';
 import type { IBlueprint } from './types';
-
-const COMPONENT_FACET = '_t_component_n_';
 
 /**
  * Reserved id — outside the `node-<n>` space the editor allocates, so the attached node can never
@@ -36,8 +35,9 @@ export const EDITOR_BRIDGE_NODE_ID = '__mosettaEditorBridge';
  */
 export function requestedEditorBridge(url: URL, catalog: Readonly<Record<string, unknown>>): string | null {
   const requested = url.searchParams.get('editorBridge');
-  if (!requested || !requested.includes(COMPONENT_FACET)) return null;
-  return requested in catalog ? requested : null;
+  const parsed = requested ? parseTileId(requested) : null;
+  if (!parsed || parsed.facet !== 'component' || parsed.version === 'live') return null;
+  return requested! in catalog ? requested : null;
 }
 
 /**

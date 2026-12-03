@@ -1,8 +1,8 @@
 {
   "id": "workbenchTelemetryMetrics",
-  "reference": "_ns_mosetta-editor_t_component_n_page_v_0_0_1",
+  "reference": "@mosetta/editor@0.0.96/page",
   "pattern": "/workbench/telemetry/metrics",
-  "fallback": "_ns_mosetta-editor_t_component_n_hostFallback_v_0_0_1",
+  "fallback": "@mosetta/editor@0.0.96/hostFallback",
   "settings": {
     "versions": {
       "shared": {
@@ -17,17 +17,17 @@
   "children": [
     {
       "id": "platform-workbench",
-      "reference": "_ns_mosetta-editor_t_prefab_n_workbench_v_live",
+      "reference": "@mosetta/editor@live/workbench/prefab",
       "children": [
         {
           "id": "telemetry-query-bar",
-          "reference": "_ns_mosetta-editor_t_component_n_telemetryQueryBar_v_0_0_1",
+          "reference": "@mosetta/editor@0.0.96/telemetryQueryBar",
           "settings": { "activeTab": "metrics", "showNav": true },
           "children": []
         },
         {
           "id": "telemetry-metrics",
-          "reference": "_ns_mosetta-editor_t_component_n_telemetryMetrics_v_0_0_1",
+          "reference": "@mosetta/editor@0.0.96/telemetryMetrics",
           "settings": { "showPresets": true },
           "children": []
         }

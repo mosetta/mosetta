@@ -36,9 +36,9 @@ describe('create-mosetta', () => {
       help: false,
       args: ['init', 'my-app', '--template', 'blog', '--yes'],
     });
-    expect(buildInitArgv(['init', 'my-app', '--brand', 'demo-app'])).toEqual({
+    expect(buildInitArgv(['init', 'my-app', '--yes'])).toEqual({
       help: false,
-      args: ['init', 'my-app', '--brand', 'demo-app'],
+      args: ['init', 'my-app', '--yes'],
     });
     expect(buildInitArgv(['--help'])).toEqual({ help: true, args: [] });
     expect(buildInitArgv(['-h'])).toEqual({ help: true, args: [] });
@@ -76,13 +76,13 @@ describe('create-mosetta', () => {
     expect(result.stdout).toContain('npm create mosetta@latest');
   });
 
-  it('executes bin/create-mosetta.mjs into a temp directory and scaffolds a full project', () => {
+  it('executes bin/create-mosetta.mjs into a temp directory and scaffolds a package-native project', () => {
     const parentDir = makeTempDir();
     const targetDir = path.join(parentDir, 'demo-app');
 
     const result = spawnSync(
       process.execPath,
-      [CREATE_MOSETTA_BIN, targetDir, '--template', 'blank', '--brand', 'demo-app', '--yes'],
+      [CREATE_MOSETTA_BIN, targetDir, '--template', 'blank', '--yes'],
       {
         cwd: parentDir,
         encoding: 'utf8',
@@ -93,27 +93,32 @@ describe('create-mosetta', () => {
     expect(result.status).toBe(0);
 
     const pkgPath = path.join(targetDir, 'package.json');
-    const mosettaJsonPath = path.join(targetDir, 'mosetta.json');
     const readmePath = path.join(targetDir, 'README.md');
     const agentsPath = path.join(targetDir, 'AGENTS.md');
+    const gitignorePath = path.join(targetDir, '.gitignore');
+    const homePagePath = path.join(targetDir, 'pages', 'home', 'versions', '1.json');
 
     expect(fs.existsSync(pkgPath)).toBe(true);
-    expect(fs.existsSync(mosettaJsonPath)).toBe(true);
+    expect(fs.existsSync(path.join(targetDir, 'mosetta.json'))).toBe(false);
     expect(fs.existsSync(readmePath)).toBe(true);
     expect(fs.existsSync(agentsPath)).toBe(true);
+    expect(fs.existsSync(gitignorePath)).toBe(true);
 
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
     expect(pkg.name).toBe('demo-app');
+    expect(pkg.exports).toEqual({
+      './main': './tiles/main/main.component.tsx',
+      './welcome': './tiles/welcome/welcome.component.tsx',
+    });
+    expect(pkg.mosetta).toEqual({ title: 'demo-app' });
+    expect(pkg.brand).toBeUndefined();
     expect(pkg.scripts.dev).toBe('mosetta dev');
 
-    const mosettaJson = JSON.parse(fs.readFileSync(mosettaJsonPath, 'utf8'));
-    expect(mosettaJson.id).toMatch(/^pal_[0-9a-f]{32}$/);
-    expect(mosettaJson).toEqual({
-      id: mosettaJson.id,
-      type: 'library',
-      brand: 'demo-app',
-      devLibraries: ['@mosetta/editor'],
-    });
+    expect(fs.readFileSync(gitignorePath, 'utf8')).toContain('.mosetta/');
+
+    const homePage = JSON.parse(fs.readFileSync(homePagePath, 'utf8'));
+    expect(homePage.reference).toBe('demo-app@0.0.1/main');
+    expect(homePage.children[0].reference).toBe('demo-app@0.0.1/welcome');
 
     const readme = fs.readFileSync(readmePath, 'utf8');
     expect(readme).toContain('# demo-app');
@@ -123,6 +128,29 @@ describe('create-mosetta', () => {
     const agentsMd = fs.readFileSync(agentsPath, 'utf8');
     expect(agentsMd).toContain('# demo-app — Mosetta Project Guide');
     expect(agentsMd).toContain('supabase/edge-runtime');
+    expect(agentsMd).toContain('.mosetta/publish.json');
+    expect(agentsMd).not.toContain('mosetta.json');
     expect(agentsMd).not.toContain('workerd');
+  });
+
+  it('derives scoped package.json#name when invoked with @scope/pkg argument', () => {
+    const parentDir = makeTempDir();
+    const targetDir = path.join(parentDir, '@acme', 'cli-shop');
+
+    const result = spawnSync(
+      process.execPath,
+      [CREATE_MOSETTA_BIN, '@acme/cli-shop', '--template', 'blank', '--yes'],
+      {
+        cwd: parentDir,
+        encoding: 'utf8',
+      },
+    );
+
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+
+    const pkg = JSON.parse(fs.readFileSync(path.join(targetDir, 'package.json'), 'utf8'));
+    expect(pkg.name).toBe('@acme/cli-shop');
+    expect(pkg.mosetta).toEqual({ title: '@acme/cli-shop' });
   });
 });

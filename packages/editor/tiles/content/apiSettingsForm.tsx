@@ -8,7 +8,7 @@ import type { ISettingsDraftContract } from '@mosetta/react';
 import { Composer } from '@mosetta/ui';
 import '@mosetta/ui/composer.css';
 import type { ICatalogCtx, IOffered, TAddressSettings } from './apiClient';
-import { formRootOf } from './formRoot';
+import { editorFacetRef, formRootOf } from './formRoot';
 import { hostedPage, hostFallbackOf } from './mountedTree';
 import { useMountedTree } from './useMountedTree';
 
@@ -221,7 +221,7 @@ function SchemaForm({ schema, value, onChange, disabled }: {
 }
 
 const editorOf = (module: string, editors: ReadonlySet<string>): string | null => {
-  const editor = module.replace('_t_server_', '_t_editor_');
+  const editor = editorFacetRef(module);
   return editors.has(editor) ? editor : null;
 };
 

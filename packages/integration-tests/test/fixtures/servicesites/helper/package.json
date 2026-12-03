@@ -1,5 +1,17 @@
 {
   "name": "@fixture/svchelper",
   "version": "0.0.1",
-  "private": true
+  "private": true,
+  "description": "Works on the shop's orders for the person who asks",
+  "exports": {
+    "./helper": "./tiles/helper/helper.server.ts",
+    "./service": "./tiles/service/service.server.ts"
+  },
+  "mosetta": {
+    "title": "Helper",
+    "description": "Works on the shop's orders for the person who asks",
+    "service": {
+      "grant": ["@fixture/svcshop/orders"]
+    }
+  }
 }

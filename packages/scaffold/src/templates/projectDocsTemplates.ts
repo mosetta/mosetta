@@ -2,22 +2,22 @@ import type { TProjectTemplate } from './projectBaseTemplates';
 
 /** Renders `README.md` and `AGENTS.md` project documentation files. */
 export class ProjectDocsTemplates {
-  static renderReadmeMd(brand: string, template: TProjectTemplate): string {
+  static renderReadmeMd(packageName: string, template: TProjectTemplate): string {
     return [
-      ...ProjectDocsTemplates.renderReadmeQuickStart(brand, template),
+      ...ProjectDocsTemplates.renderReadmeQuickStart(packageName, template),
       ...ProjectDocsTemplates.renderReadmePublishing(),
     ].join('\n');
   }
 
-  static renderAgentsMd(brand: string, template: TProjectTemplate): string {
+  static renderAgentsMd(packageName: string, template: TProjectTemplate): string {
     return [
-      `# ${brand} — Mosetta Project Guide`,
+      `# ${packageName} — Mosetta Project Guide`,
       '',
       `Template: \`${template}\`.`,
       '',
       '## Tile Layout',
       '',
-      'Each tile lives in `tiles/<name>/` (lowerCamelCase `<name>`, matching folder and file prefix):',
+      'Each tile lives in `tiles/<name>/` (lowerCamelCase `<name>`, matching folder and file prefix) and is declared in `package.json#exports`:',
       '',
       '- `tiles/<name>/<name>.component.tsx` — UI component (`defineComponentSide`, `useSettings`, `useServerAction`).',
       '- `tiles/<name>/<name>.settings.ts` — Zod settings schema (`settingsOf`, `bindable`, `z` from `@mosetta/settings`).',
@@ -39,7 +39,7 @@ export class ProjectDocsTemplates {
       '- `mosetta add tile <name>` — Scaffold a new tile (pass `--server` for a server action facet).',
       '- `mosetta dev` — Run the local dev server with live SSR, SQLite, and `/workbench`.',
       '- `mosetta secret put <NAME> --local` — Store a local secret in `.mosetta/secrets.json` (read from stdin, reloaded live).',
-      '- `mosetta login` — Sign in to Mosetta Cloud (pass `--cabinet <origin>` for a self-hosted VPS) and link `mosetta.json`.',
+      '- `mosetta login` — Sign in to Mosetta Cloud (pass `--cabinet <origin>` for a self-hosted VPS) and link `.mosetta/publish.json`.',
       '- `mosetta site create <name>` — Create a site on the connected Mosetta installation.',
       '- `mosetta build` — Build the client and server tile distribution.',
       '- `mosetta push --draft` — Upload a draft build for preview before promoting.',
@@ -51,9 +51,9 @@ export class ProjectDocsTemplates {
     ].join('\n');
   }
 
-  private static renderReadmeQuickStart(brand: string, template: TProjectTemplate): string[] {
+  private static renderReadmeQuickStart(packageName: string, template: TProjectTemplate): string[] {
     return [
-      `# ${brand}`,
+      `# ${packageName}`,
       '',
       `Mosetta project created with the \`${template}\` template.`,
       '',

@@ -2,6 +2,7 @@
 // shows, `open` carries every tab — and a mangled address degrades to Home or to fewer tabs,
 // never to an error.
 import { describe, expect, it } from 'vitest';
+import { roleRoute } from '../tiles/content/roleRoutes';
 import { WorkbenchAddress } from '../tiles/workbench/workbenchAddress';
 
 const query = (search: string) => new URLSearchParams(search);
@@ -62,10 +63,10 @@ describe('workbench address', () => {
   });
 
   it('the distributions have an address of their own — the opened one rides the query', () => {
-    expect(WorkbenchAddress.parseWorkbenchPath('/workbench/palettes', '/workbench', query('?palette=mosetta-ui'))).toEqual({ view: 'distributions' });
+    expect(WorkbenchAddress.parseWorkbenchPath('/workbench/palettes', '/workbench', query('?palette=@mosetta/ui-kit-react'))).toEqual({ view: 'distributions' });
     expect(WorkbenchAddress.pathOfView('/workbench', { view: 'distributions' })).toEqual({ pathname: '/workbench/palettes', version: {} });
     // a distribution is no document: a name after it is nothing known
-    expect(WorkbenchAddress.parseWorkbenchPath('/workbench/palettes/mosetta-ui', '/workbench', query(''))).toEqual({ view: 'home' });
+    expect(WorkbenchAddress.parseWorkbenchPath('/workbench/palettes/@mosetta/ui-kit-react', '/workbench', query(''))).toEqual({ view: 'home' });
   });
 
   it('an address that names nothing known is Home', () => {
@@ -119,5 +120,13 @@ describe('workbench address', () => {
     expect(at('draft=d1&tool=workbench-tool-modules&tool-state=order%3Asize-down%2Cpackages')).toEqual({ tool: 'workbench-tool-modules', state: 'order:size-down,packages' });
     expect(at('draft=d1&tool=workbench-tool-modules')).toEqual({ tool: 'workbench-tool-modules', state: null });
     expect(at('draft=d1&tool-state=packages'), 'a state without a tool is nothing').toBeNull();
+  });
+
+  it('resolves workbench role routes for hyphenated tile segments and build metadata', () => {
+    expect(roleRoute({
+      brand: '@acme/shop',
+      version: '1.0.0+build.1',
+      workbench: { assistant: 'forms/sign-in.submit' },
+    }, 'assistant')).toBe('/api/server-action/@acme/shop@1.0.0+build.1/forms/sign-in/server/submit');
   });
 });

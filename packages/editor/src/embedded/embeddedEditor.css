@@ -135,7 +135,7 @@
    Dark Studio Theme (.mosetta-embedded-editor--dark)
    Uses a triple-compound container selector (specificity 0,3,0+) so dark
    rules reliably override dynamically-loaded, per-tile scoped stylesheets
-   (._ns_mosetta-editor_* .tree-view / .canvas-view / .settings / .block-picker)
+   (.m-<scope> .tree-view / .canvas-view / .settings / .block-picker)
    regardless of stylesheet insertion order in <head>.
    ========================================================================== */
 .mosetta-embedded-editor.mosetta-embedded-editor--dark[data-embedded-theme="dark"] {

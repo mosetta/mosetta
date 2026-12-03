@@ -11,9 +11,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  brandMismatchWarning,
   installationOf,
   linkPublishTarget,
+  packageMismatchWarning,
   pinnedSiblingApi,
   publishTargetOf,
   tokenFor,
@@ -345,7 +345,7 @@ export async function siteCommand(root, {
       fetchImpl,
     });
     let linked = null;
-    if (link && fs.existsSync(path.join(root, 'mosetta.json'))) {
+    if (link && fs.existsSync(path.join(root, 'package.json'))) {
       linked = await linkPublishTarget({
         root,
         target,
@@ -390,10 +390,10 @@ export function siteSummaryLines(result) {
     const hostNote = host ? ` (${/^https?:\/\//.test(host) ? host : `https://${host}`})` : '';
     lines.push(`Created site "${result.site.subdomain}"${hostNote} on ${result.cabinet}`);
     if (result.linked?.linked) {
-      lines.push(`Linked publish.${result.linked.target} in mosetta.json -> project "${result.linked.project ?? result.linked.site}", target "${result.linked.entry.target}"`);
+      lines.push(`Linked targets.${result.linked.target} in .mosetta/publish.json -> project "${result.linked.project ?? result.linked.site}", target "${result.linked.entry.target}"`);
     }
-    if (result.linked?.brandMismatch) {
-      lines.push(brandMismatchWarning(result.linked.brandMismatch));
+    if (result.linked?.packageMismatch) {
+      lines.push(packageMismatchWarning(result.linked.packageMismatch));
     }
     lines.push('Next: mosetta build && mosetta push --draft');
     return lines;

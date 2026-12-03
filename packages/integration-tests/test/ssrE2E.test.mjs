@@ -11,11 +11,13 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createStaticProviderHandler } from './harness/staticProvider.mjs';
 import { createNodeRunner } from './harness/nodeRunner.mjs';
+import { artifactKeyOf, entityDirOf } from '../../build/src/moduleName.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'renderapp');
-const HELLO = '_ns_renderfx_t_component_n_hello_v_0_0_1';
+const HELLO = '@fixture/renderapp@0.0.1/hello/component';
+const SCRIPT_MAIN = '@fixture/renderapp@0.0.1/main/script';
 
 describe('SSR E2E through Node worker runner (stage 5)', () => {
   let provider = null;
@@ -48,12 +50,12 @@ describe('SSR E2E through Node worker runner (stage 5)', () => {
     ).toBe(true);
     expect(rootSlice.includes('hole-not-on-server'), 'ssr:false hole absent from server markup').toBe(false);
     expect(
-      rootSlice.includes(`${provider.origin}/modules/${HELLO}/icon`),
+      rootSlice.includes(`${provider.origin}/${entityDirOf(HELLO)}/icon`),
       'asset URLs are provider-absolute (import.meta.url via MiniSystem)',
     ).toBe(true);
     expect(html.includes('"ssrRendered":true'), 'envelope stamped: the server actually rendered').toBe(true);
     expect(
-      html.includes(`${provider.origin}/modules/_ns_renderfx_t_script_n_main_v_0_0_1/loader.js`),
+      html.includes(`${provider.origin}/${entityDirOf(SCRIPT_MAIN)}/loader.js`),
       'new-style boot: the loader rides the root script facet folder',
     ).toBe(true);
     // the ssr isolate executed the REAL action through the runner's own endpoint

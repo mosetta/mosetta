@@ -1,8 +1,9 @@
 // Server-environment scenario: with EXECUTION_ENV_TOKEN = 'server' the hook must render
 // synchronous per-hook stubs (query → loading, manual → idle) and NEVER touch the transport. Rendered
 // to a string by the runtime-specific renderer the test injects (react-dom/server / preact-render-to-string).
-import { tileScopeClass, nodeStatesOf, ProvideNode } from '@mosetta/react';
+import { nodeStatesOf, ProvideNode } from '@mosetta/react';
 import type { INodePointer } from '@mosetta/react';
+import { formatTileId } from '@mosetta/core';
 import { ProvideDi } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
 import { DiContainer } from '@mosetta/di';
@@ -51,10 +52,10 @@ export function buildServerScenario(): { element: ReactElement; transportCalls: 
   di.registerValueOfToken(SSR_ACTION_RECORDER_TOKEN, null);
   void di.getByToken(SERVER_DATA_MANAGER);
 
-  const reference = { namespace: 'ed', name: 'ui', version: '0.0.1', type: 'component' };
+  const reference = formatTileId({ pkg: 'ed', version: '0.0.1', tile: 'ui', facet: 'component' });
   const NODE: INodePointer = { id: 'test-node' };
   nodeStatesOf(di).set('test-node', {
-    node: { id: 'test-node', reference: tileScopeClass(reference), children: [] },
+    node: { id: 'test-node', reference, children: [] },
     ssrRendered: false,
     children: [],
   });

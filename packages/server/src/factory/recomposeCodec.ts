@@ -9,13 +9,13 @@ import type { IWorkerCode, TWorkerModule } from '../types';
 import {
   COMPAT_DATE,
   COMPAT_FLAGS,
-  ENTITY_ID_RE,
   RECOMPOSE_MAX_BYTES,
   RECOMPOSE_REFS_MAX,
   SAFE_NAME_RE,
   databaseEnv,
   engineOf,
   grantedEnv,
+  isEntityId,
   isLiveSite,
   isSiteIsolate,
   secretsEnv,
@@ -35,7 +35,7 @@ export function parseRecomposeRefs(body: string): string[] {
   if (!Array.isArray(parsed.ids) || parsed.ids.length === 0) throw protocolError('no ids');
   if (parsed.ids.length > RECOMPOSE_REFS_MAX) throw protocolError(`more than ${RECOMPOSE_REFS_MAX} ids`);
   for (const id of parsed.ids) {
-    if (typeof id !== 'string' || !ENTITY_ID_RE.test(id)) throw protocolError(`bad id ${String(id)}`);
+    if (typeof id !== 'string' || !isEntityId(id)) throw protocolError(`bad id ${String(id)}`);
   }
   return parsed.ids as string[];
 }

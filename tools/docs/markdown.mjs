@@ -2,6 +2,7 @@
 // fenced code (with optional title="..."), lists, quotes, tables, inline code, emphasis, links —
 // plus generative doc directives (`@preview`, `@callout`, `@diagram`, standalone `![alt](src)`,
 // ```preview, ```callout, ```tabs, ```steps, ```cards) and explicit `<a id>` anchors.
+import { isValidPackageName } from '../../packages/core/src/naming.mjs';
 
 const escape = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -9,7 +10,20 @@ const escape = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;
 export const CALLOUT_TONES = Object.freeze(['why', 'tip', 'note', 'warning']);
 
 const CALLOUT_TONE_SET = new Set(CALLOUT_TONES);
-const TILE_ADDRESS_RE = /^[a-z][a-z0-9-]*\/[a-z][A-Za-z0-9-]*$/;
+const TILE_PATH_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*)*$/;
+
+function isValidTileAddress(address) {
+  if (typeof address !== 'string' || !address || address.includes('..')) return false;
+  let slash = address.indexOf('/');
+  if (address.startsWith('@')) {
+    if (slash <= 1) return false;
+    slash = address.indexOf('/', slash + 1);
+  }
+  if (slash <= 0) return false;
+  const pkg = address.slice(0, slash);
+  const tile = address.slice(slash + 1);
+  return isValidPackageName(pkg) && TILE_PATH_RE.test(tile);
+}
 
 /** inline Markdown of one line or paragraph: code first (its insides are literal), then the rest */
 export function inline(text) {
@@ -111,7 +125,7 @@ function parsePreviewFence(lines) {
     i += 1;
   }
   if (!tile) error = error ?? 'preview block requires a "tile: <palette>/<name>" field';
-  else if (!TILE_ADDRESS_RE.test(tile)) error = error ?? `invalid preview tile address "${tile}" (expected <palette>/<tile>)`;
+  else if (!isValidTileAddress(tile)) error = error ?? `invalid preview tile address "${tile}" (expected <palette>/<tile>)`;
   const parsedProps = parsePropsObject(propsRaw);
   error = error ?? parsedProps.error;
   return {
@@ -134,7 +148,7 @@ function parsePreviewDirective(rest) {
     const title = parts[1] ?? '';
     const propsRaw = parts.slice(2).join('|').trim();
     const parsed = parsePropsObject(propsRaw);
-    const error = !TILE_ADDRESS_RE.test(tile)
+    const error = !isValidTileAddress(tile)
       ? `invalid @preview tile address "${tile}" (expected <palette>/<tile>)`
       : parsed.error;
     return { type: 'preview', tile, title, caption: '', props: parsed.props, propsRaw: propsRaw || '{}', code: '', error };
@@ -143,7 +157,7 @@ function parsePreviewDirective(rest) {
   const tile = space < 0 ? trimmed : trimmed.slice(0, space);
   const propsRaw = space < 0 ? '' : trimmed.slice(space).trim();
   const parsed = parsePropsObject(propsRaw);
-  const error = !TILE_ADDRESS_RE.test(tile)
+  const error = !isValidTileAddress(tile)
     ? `invalid @preview tile address "${tile}" (expected <palette>/<tile>)`
     : parsed.error;
   return { type: 'preview', tile, title: '', caption: '', props: parsed.props, propsRaw: propsRaw || '{}', code: '', error };

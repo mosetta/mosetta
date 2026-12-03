@@ -4,9 +4,11 @@
   "private": true,
   "type": "module",
   "description": "Reusable storefront presentation tile palette for the Mosetta Merch Shop showcase.",
-  "main": "./mosetta.json",
   "exports": {
-    ".": "./mosetta.json"
+    "./*": "./tiles/*/*.component.tsx"
+  },
+  "mosetta": {
+    "title": "Shop UI Kit"
   },
   "scripts": {
     "dev": "mosetta dev",

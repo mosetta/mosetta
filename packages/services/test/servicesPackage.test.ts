@@ -12,34 +12,34 @@ import {
 
 describe('@mosetta/services portable package (zero Cloudflare)', () => {
   it('parses server-action paths, validates grants, and filters listings without Cloudflare runtime', async () => {
-    const parsed = ServiceProtocolCodec.actionOfPath('/api/server-action/_ns_assistant_t_server_n_assistant_v_0_0_7/turn');
+    const parsed = ServiceProtocolCodec.actionOfPath('/api/server-action/assistant@0.0.7/assistant/server/turn');
     expect(parsed).toEqual({
-      fullId: '_ns_assistant_t_server_n_assistant_v_0_0_7',
+      fullId: 'assistant@0.0.7/assistant/server',
       brand: 'assistant',
       tile: 'assistant',
       action: 'turn',
     });
     expect(ServiceProtocolCodec.actionOfPath('/not-an-action')).toBeNull();
 
-    const grant = ServiceProtocolCodec.grantOf(['mosetta-editor/content', PREVIEWS_GRANT, MEDIA_GRANT, CODE_GRANT, 'mosetta-editor/content']);
-    expect(grant).toEqual(['mosetta-editor/content', PREVIEWS_GRANT, MEDIA_GRANT, CODE_GRANT]);
+    const grant = ServiceProtocolCodec.grantOf(['@mosetta/editor/content', PREVIEWS_GRANT, MEDIA_GRANT, CODE_GRANT, '@mosetta/editor/content']);
+    expect(grant).toEqual(['@mosetta/editor/content', PREVIEWS_GRANT, MEDIA_GRANT, CODE_GRANT]);
     expect(ServiceProtocolCodec.grantOf(['../bad'])).toBeNull();
 
-    expect(ServiceProtocolCodec.grantAllows(grant!, 'mosetta-editor', 'content')).toBe(true);
-    expect(ServiceProtocolCodec.grantAllows(grant!, 'mosetta-editor', 'memory')).toBe(false);
-    expect(ServiceProtocolCodec.grantAllows(['mosetta-editor'], 'mosetta-editor', 'memory')).toBe(true);
+    expect(ServiceProtocolCodec.grantAllows(grant!, '@mosetta/editor', 'content')).toBe(true);
+    expect(ServiceProtocolCodec.grantAllows(grant!, '@mosetta/editor', 'memory')).toBe(false);
+    expect(ServiceProtocolCodec.grantAllows(['@mosetta/editor'], '@mosetta/editor', 'memory')).toBe(true);
 
     const filtered = await ServiceProtocolCodec.grantedListing(
       Response.json({
         modules: [
-          { module: '_ns_mosetta-editor_t_server_n_content_v_0_0_1' },
-          { module: '_ns_mosetta-editor_t_server_n_memory_v_0_0_1' },
+          { module: '@mosetta/editor@0.0.1/content/server' },
+          { module: '@mosetta/editor@0.0.1/memory/server' },
         ],
       }),
-      ['mosetta-editor/content'],
+      ['@mosetta/editor/content'],
     );
     expect(await filtered.json()).toEqual({
-      modules: [{ module: '_ns_mosetta-editor_t_server_n_content_v_0_0_1' }],
+      modules: [{ module: '@mosetta/editor@0.0.1/content/server' }],
     });
   });
 

@@ -176,7 +176,7 @@ describe('the cabinet host in front of the platform site', () => {
 
   it('forwards first-party actions with the selected pass and leaves visitors and cross-site cookie requests anonymous', async () => {
     const signed = await setup();
-    const action = (cookie: string) => new Request(CABINET + '/api/server-action/_ns_cabinet_t_server_n_projects_v_0_0_34/mySites', { method: 'POST', headers: { origin: CABINET, cookie } });
+    const action = (cookie: string) => new Request(CABINET + '/api/server-action/@mosetta/cabinet@0.0.34/projects/server/mySites', { method: 'POST', headers: { origin: CABINET, cookie } });
     await signed.serve(action(signed.cookie));
     expect(signed.forwarded[0].headers.get(VOUCHED_HEADER)).toBeNull();
     expect(signed.forwarded[0].headers.get('authorization')).toMatch(/^Bearer ey/);

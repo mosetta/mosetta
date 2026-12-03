@@ -137,7 +137,6 @@ export {
 export type { ICaller, IBlock, ISiteWord, ISiteCode, ISiteCodeOfCall, ISiteOfCall, IEndpointCall } from './hostContext';
 
 export {
-  normalizeVersion,
   fullServerTileId,
   EServerActionStart,
   ClientSerializer,

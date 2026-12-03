@@ -149,9 +149,9 @@ describe('the tools', () => {
   it('calls a server action of the site\'s own tile at the version last released', async () => {
     const { tool, calls } = await tools();
     expect(await tool('call_action').call({ site: 'acme', tile: 'booking', action: 'book', input: { slot: 'mon' } })).toEqual({
-      status: 200, tile: '_ns_acme-shop_t_server_n_booking_v_0_0_4', answer: { ok: true, answer: 42 },
+      status: 200, tile: 'acme-shop@0.0.4/booking/server', answer: { ok: true, answer: 42 },
     });
-    expect(calls.at(-1)).toMatchObject({ url: 'https://acme.mosetta.app/api/server-action/_ns_acme-shop_t_server_n_booking_v_0_0_4/book', method: 'POST', body: { slot: 'mon' } });
+    expect(calls.at(-1)).toMatchObject({ url: 'https://acme.mosetta.app/api/server-action/acme-shop@0.0.4/booking/server/book', method: 'POST', body: { slot: 'mon' } });
     await expect(tool('call_action').call({ site: 'acme', tile: 'Bad Name', action: 'book' })).rejects.toThrow('tile:');
   });
 });

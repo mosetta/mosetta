@@ -10,6 +10,7 @@
 // site's isolate is told which blocks to lead to their draft version, and does so where it aligns
 // every page (versionAlignment.ts).
 import type { IStoreConnector } from '@mosetta/stores';
+import { parseTileId } from '@mosetta/runtime/naming';
 import { PREVIEW_OVERRIDE_PARAM, overriddenReference, parsePreviewOverride, withOverrides } from '@mosetta/content/preview';
 import type { IOverrideRule, IPreviewOverride, TOverrides } from '@mosetta/content/preview';
 import type { ITileDescriptor } from './scriptEntries';
@@ -52,13 +53,6 @@ export function draftConnectorsOf(registry: readonly IStoreConnector[], override
   return out;
 }
 
-const TILE_ID_RE = /^_ns_([a-z0-9][a-z0-9-]*)_t_([a-z][A-Za-z0-9]*)_n_([A-Za-z0-9]+)_v_([A-Za-z0-9_]+)$/;
-const COMPONENT_ID_RE = /^_ns_([a-z0-9][a-z0-9-]*)_t_component_n_([A-Za-z0-9]+)_v_([A-Za-z0-9_]+)$/;
-
-/**
- * What a draft brings to a look: the blocks its rules name — every side of each — and the packages
- * they need, as the draft's own catalogs hold them. Nothing else of the draft is laid over.
- */
 export function overlayOf<T extends ITileDescriptor>(
   ...args: [override: IPreviewOverride, namespace: string, draft: string, catalogs: { public: readonly T[]; private: readonly T[] }]
 ): { public: T[]; private: T[] } {
@@ -77,9 +71,9 @@ export function overlayOf<T extends ITileDescriptor>(
     for (const dep of entry.dependencies ?? []) want(dep);
   };
   for (const entry of all) {
-    const tile = TILE_ID_RE.exec(entry.id);
-    if (!tile || tile[1] !== namespace || tile[2] === 'distribution') continue;
-    if (whole || named.has(tile[3])) want(entry.id);
+    const tile = parseTileId(entry.id);
+    if (!tile || tile.pkg !== namespace || tile.facet === 'distribution' || tile.facet === 'prefab' || tile.version === 'live') continue;
+    if (whole || named.has(tile.tile)) want(entry.id);
   }
   return { public: catalogs.public.filter((entry) => wanted.has(entry.id)), private: catalogs.private.filter((entry) => wanted.has(entry.id)) };
 }
@@ -89,8 +83,10 @@ export function overridesOf(overlays: readonly { public: readonly ITileDescripto
   const leads: Record<string, string> = {};
   for (const overlay of overlays) {
     for (const entry of overlay.public) {
-      const match = COMPONENT_ID_RE.exec(entry.id);
-      if (match) leads[`${match[1]}/${match[2]}`] = match[3];
+      const parsed = parseTileId(entry.id);
+      if (parsed && parsed.facet === 'component' && parsed.version !== 'live') {
+        leads[`${parsed.pkg}/${parsed.tile}`] = parsed.version;
+      }
     }
   }
   return leads;

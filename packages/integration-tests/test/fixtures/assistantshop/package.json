@@ -1,5 +1,13 @@
 {
   "name": "@fixture/assistantshop",
   "version": "0.0.1",
-  "private": true
+  "private": true,
+  "description": "Integration fixture for assistant shop palette and pages.",
+  "exports": {
+    "./*": "./tiles/*/*.component.tsx"
+  },
+  "mosetta": {},
+  "dependencies": {
+    "@mosetta/editor": "workspace:*"
+  }
 }

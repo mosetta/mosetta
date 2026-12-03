@@ -6,15 +6,14 @@
  * value comes from standard input and never from an argument — `mosetta secret put D1_TOKEN <
  * token.txt`, or a pipe — so it is in no shell history and no process list. By default the value
  * is a secret, sealed on the way in and never shown again; `--setting` keeps it a plain setting,
- * shown as it is. It is given to the site's own tiles (`/<brand>` — the brand of `mosetta.json`, else
+ * shown as it is. It is given to the site's own tiles (`/<pkg>` — the `name` of `package.json`, else
  * the site's name), to one of them with
- * `--tile <name>` (`/<brand>/<tile>`), or to the scope `--scope` names (`/` — every tile palette of
+ * `--tile <name>` (`/<pkg>/<tile>`), or to the scope `--scope` names (`/` — every tile palette of
  * the site). `mosetta secret list` shows what is set — a secret's value never comes back — and
  * `mosetta secret remove <NAME>` removes the one of the same scope. The site is `--site <address>`
- * (the part before the platform's domain), else the brand of `mosetta.json` in `--root` — a site's
- * own palette carries its name; the installation is `--cabinet` or the `publish.<target>` of
- * `mosetta.json`; who sets is the token {@link login|mosetta login} keeps (or `MOSETTA_TOKEN`), and
- * only the site's owner may.
+ * (the part before the platform's domain), else `targets.<target>.project` or the package name in `--root`;
+ * the installation is `--cabinet` or `.mosetta/publish.json`; who sets is the token
+ * {@link login|mosetta login} keeps (or `MOSETTA_TOKEN`), and only the site's owner may.
  */
 
 /**
@@ -32,6 +31,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isValidPackageName, parsePackageName } from '@mosetta/runtime/naming';
 import { installationOf, publishTargetOf, tokenFor } from './login.mjs';
 
 // `mosetta secret`: a site's secrets and settings from the command line, through the cabinet to the
@@ -96,10 +96,11 @@ export async function valueFromStdin(stdin = process.stdin) {
   return value;
 }
 
-/** the brand of the app at `root`, if any — a site's own palette carries the site's name */
-function brandOf(root) {
+/** the package name of the app at `root`, if any */
+function packageNameOf(root) {
   try {
-    return JSON.parse(fs.readFileSync(path.join(root, 'mosetta.json'), 'utf8'))?.brand ?? null;
+    const name = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))?.name ?? null;
+    return typeof name === 'string' && isValidPackageName(name) ? name : null;
   } catch {
     return null;
   }
@@ -142,7 +143,7 @@ async function answerOf(res) {
 /**
  * The command: `put` (the value on standard input), `list`, or `remove`, on the site named or the
  * one the app at `root` belongs to, as the token the CLI holds for the installation.
- * @param {string} root the app's folder — its mosetta.json names the installation and, by its brand, the site
+ * @param {string} root the app's folder — its `package.json` and `.mosetta/publish.json` name the package and site
  * @param {{
  *   sub?: string | null, name?: string | null, site?: string, tile?: string, scope?: string, setting?: boolean,
  *   local?: boolean, target?: string, cabinet?: string, fetchImpl?: typeof fetch,
@@ -173,15 +174,15 @@ export async function secretCommand(root, {
       throw new Error(`secret: invalid NAME "${name}" — use UPPER_SNAKE_CASE (1-64 chars, starting with A-Z)`);
     }
     const filePath = path.join(root, '.mosetta', 'secrets.json');
-    const brand = brandOf(root) ?? site ?? null;
+    const pkgName = packageNameOf(root) ?? site ?? null;
     let given;
     if (scope) {
       given = scope;
     } else if (tile) {
-      if (!brand) throw new Error('secret: --tile needs mosetta.json "brand" or --site <name> (or pass --scope /<ns>/<tile>)');
-      given = `/${brand}/${tile}`;
+      if (!pkgName) throw new Error('secret: --tile needs package.json "name" or --site <name> (or pass --scope /<pkg>/<tile>)');
+      given = `/${pkgName}/${tile}`;
     } else {
-      given = brand ? `/${brand}` : '/';
+      given = pkgName ? `/${pkgName}` : '/';
     }
 
     let existed = false;
@@ -244,15 +245,17 @@ export async function secretCommand(root, {
   const origin = installationOf(where.cabinet);
   const held = await tokenFor(origin, { env, fetchImpl, destination: origin, ...(dir ? { dir } : {}) });
   if (!held) throw new Error(`secret: not signed in to ${origin} — mosetta login${cabinet ? ` --cabinet ${cabinet}` : target === 'default' ? '' : ` --target ${target}`}`);
-  const subdomain = site ?? brandOf(root);
-  if (!subdomain) throw new Error('secret: which site? --site <its address> — or run it in an app whose mosetta.json names a brand');
+  const pkgName = packageNameOf(root);
+  const parsedPkg = pkgName ? parsePackageName(pkgName) : null;
+  const subdomain = site ?? where.project ?? where.site ?? parsedPkg?.name ?? null;
+  if (!subdomain) throw new Error('secret: which site? --site <its address> — or link a project in .mosetta/publish.json');
 
   const call = (url, init = {}) => callOf(fetchImpl, origin, url, { ...init, headers: { authorization: `Bearer ${held.token}`, ...(init.headers ?? {}) } }, held.destinations);
   // the site's own host answers — it seals the secrets and decides who may set them; the cabinet
   // forwards the selected access through its private installation transport
   const at = `${origin}/__mosetta__/sites/${encodeURIComponent(subdomain)}/secrets`;
-  // its own code's scope: the palette's brand — the app's here, else the site's name (--scope for another)
-  const namespace = brandOf(root) ?? subdomain;
+  // its own code's scope: the package's name — the app's here, else the site's name (--scope for another)
+  const namespace = pkgName ?? subdomain;
   const given = scope ?? (tile ? `/${namespace}/${tile}` : `/${namespace}`);
   const withBody = (method, body) => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   let answer;

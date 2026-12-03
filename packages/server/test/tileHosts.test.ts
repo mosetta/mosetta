@@ -9,13 +9,13 @@ import type { IFactoryTileDescriptor } from '../src/siteComposition';
 import { tileDescriptorsOf, collectBrowserBoot, graphOf } from '../src/scriptEntries';
 import type { ITileDescriptor } from '../src/scriptEntries';
 
-const ROOT = '_ns_mosetta-editor_t_component_n_page_v_0_0_1';
-const ROOT_SCRIPT = '_ns_mosetta-editor_t_script_n_page_v_0_0_1';
-const TEXT = '_ns_mosetta-ui_t_component_n_text_v_0_0_1';
-const CARD = '_ns_acme_t_component_n_card_v_1_0_0';
-const CARD_ACTION = '_ns_acme_t_server_n_cards_v_1_0_0';
-const DAYJS = '_ns_package_t_package_n_dayjs_v_1_0_0';
-const LODASH = '_ns_package_t_package_n_lodash_v_4_0_0';
+const ROOT = '@mosetta/editor@0.0.1/page/component';
+const ROOT_SCRIPT = '@mosetta/editor@0.0.1/page/script';
+const TEXT = '@mosetta/ui@0.0.1/text/component';
+const CARD = 'acme@1.0.0/card/component';
+const CARD_ACTION = 'acme@1.0.0/cards/server';
+const DAYJS = 'deps/dayjs@1.0.0';
+const LODASH = 'deps/lodash@4.0.0';
 const SHOP = 'project/p1/shop';
 const OTHER = 'project/p1/other';
 
@@ -46,20 +46,20 @@ describe('mergeTileHosts: one catalog of every source', () => {
     const merged = mergeTileHosts([
       part('host', [{ id: TEXT }]),
       part(SHOP, [], [{ id: CARD_ACTION, integrity: 'sha256-a' }]),
-      part(OTHER, [{ id: CARD, integrity: 'sha256-c' }, { id: '_ns_mosetta-ui_t_component_n_button_v_0_0_1', integrity: 'sha256-b' }]),
+      part(OTHER, [{ id: CARD, integrity: 'sha256-c' }, { id: '@mosetta/ui@0.0.1/button/component', integrity: 'sha256-b' }]),
     ]);
     // shop holds acme by its PRIVATE side: other's public card of acme is not taken
     expect(merged.public.tileHostOf.has(CARD)).toBe(false);
-    expect(merged.public.tileHostOf.has('_ns_mosetta-ui_t_component_n_button_v_0_0_1'), 'nor a block of the host\'s namespace').toBe(false);
+    expect(merged.public.tileHostOf.has('@mosetta/ui@0.0.1/button/component'), 'nor a block of the host\'s namespace').toBe(false);
     expect(merged.warnings).toEqual([
       `${OTHER}: acme belongs to ${SHOP} — its entities of acme are not taken`,
-      `${OTHER}: mosetta-ui belongs to host — its entities of mosetta-ui are not taken`,
+      `${OTHER}: @mosetta/ui belongs to host — its entities of @mosetta/ui are not taken`,
     ]);
   });
 
   it('a host past the primary vouches for its tiles\' bytes: one without integrity is left out, said; a palette descriptor and a fragment need none', () => {
-    const PALETTE = '_ns_acme_t_distribution_n_acme_v_1_0_0';
-    const FRAGMENT = '_ns_acme_t_prefab_n_hero_v_1_0_0';
+    const PALETTE = 'acme@1.0.0/__palette__/distribution';
+    const FRAGMENT = 'acme@1.0.0/hero/prefab';
     const merged = mergeTileHosts([
       part('host', [{ id: ROOT }]),
       part(SHOP, [{ id: CARD }, { id: PALETTE, reference: { type: 'distribution' } }, { id: FRAGMENT, reference: { type: 'prefab' } }, { id: DAYJS, integrity: 'md5-x' }], [{ id: CARD_ACTION }]),
@@ -90,14 +90,22 @@ describe('actionLineInstruction: an action runs only when a private catalog of t
   const route = (id: string): string => `/api/server-action/${id}/list`;
 
   it('named by the host: read from the host\'s private store', () => {
-    const made = actionLineInstruction(route('_ns_mosetta-blog_t_server_n_articles_v_0_0_1'), [], [], [], snapOf(new Map([['_ns_mosetta-blog_t_server_n_articles_v_0_0_1', 'host']])));
+    const blogAction = '@mosetta/blog@0.0.1/posts/articles/server';
+    const made = actionLineInstruction(route(blogAction), [], [], [], snapOf(new Map([[blogAction, 'host']])));
     expect(made).not.toBeInstanceOf(Response);
-    expect(Object.values((made as { modules: Record<string, unknown> }).modules)[0]).toEqual({ store: 'provider-private', path: 'modules/_ns_mosetta-blog_t_server_n_articles_v_0_0_1/_ns_mosetta-blog_t_server_n_articles_v_0_0_1.js' });
+    expect(Object.values((made as { modules: Record<string, unknown> }).modules)[0]).toEqual({
+      store: 'provider-private',
+      path: '@mosetta/blog@0.0.1/posts/articles/articles.server.mjs',
+    });
   });
 
   it('named by another source: read from that source\'s private store', () => {
     const made = actionLineInstruction(route(CARD_ACTION), [], [], [], snapOf(new Map([[CARD_ACTION, SHOP]])));
-    expect(Object.values((made as { modules: Record<string, unknown> }).modules)[0]).toEqual({ store: 'provider-private', path: `modules/${CARD_ACTION}/${CARD_ACTION}.js`, provider: SHOP });
+    expect(Object.values((made as { modules: Record<string, unknown> }).modules)[0]).toEqual({
+      store: 'provider-private',
+      path: 'acme@1.0.0/cards/cards.server.mjs',
+      provider: SHOP,
+    });
   });
 
   it('named by none — a module of another site lying in a store — is not found', async () => {
@@ -130,23 +138,23 @@ describe('the site isolate is told of every source', () => {
 describe('collectBrowserBoot: links at the base of the entity\'s source', () => {
   const merged = mergeTileHosts([
     part('host', [{ id: ROOT_SCRIPT, integrity: 'sha384-s' }, { id: ROOT, dependencies: [] }]),
-    part(SHOP, [{ id: CARD, dependencies: [DAYJS], assets: [`${CARD}.css`], integrity: 'sha384-c' }, { id: DAYJS, integrity: 'sha384-d' }]),
+    part(SHOP, [{ id: CARD, dependencies: [DAYJS], assets: ['card.styles.css'], integrity: 'sha384-c' }, { id: DAYJS, integrity: 'sha384-d' }]),
   ]);
   const catalog = tileDescriptorsOf(merged.public.entities);
   const page = { reference: ROOT, children: [{ reference: CARD, children: [] }] };
   const boot = collectBrowserBoot(page, catalog, { [SHOP]: 'https://code/projects/p1/shop/' });
 
   it('the host\'s stay relative (the renderer prepends its base); another source\'s are absolute', () => {
-    expect(boot.loaderPath?.startsWith(`modules/${ROOT_SCRIPT}/loader.js`)).toBe(true);
+    expect(boot.loaderPath?.startsWith('@mosetta/editor@0.0.1/page/loader.js')).toBe(true);
     const preloads = boot.preloadPaths.map((l) => l.path);
-    expect(preloads.some((p) => p.startsWith(`modules/${ROOT}/`))).toBe(true);
-    expect(preloads.some((p) => p.startsWith(`https://code/projects/p1/shop/modules/${CARD}/${CARD}.js`))).toBe(true);
-    expect(preloads.some((p) => p.startsWith(`https://code/projects/p1/shop/modules/${DAYJS}/${DAYJS}.js`)), 'a package of the source, by its own entry').toBe(true);
-    expect(boot.stylePaths.map((l) => l.path)).toEqual([expect.stringMatching(new RegExp(`^https://code/projects/p1/shop/modules/${CARD}/${CARD}\\.css`))]);
+    expect(preloads.some((p) => p.startsWith('@mosetta/editor@0.0.1/page/page.component.js'))).toBe(true);
+    expect(preloads.some((p) => p.startsWith('https://code/projects/p1/shop/acme@1.0.0/card/card.component.js'))).toBe(true);
+    expect(preloads.some((p) => p.startsWith('https://code/projects/p1/shop/deps/dayjs@1.0.0/dayjs@1.0.0.js')), 'a package of the source, by its own entry').toBe(true);
+    expect(boot.stylePaths.map((l) => l.path)).toEqual([expect.stringMatching(/^https:\/\/code\/projects\/p1\/shop\/acme@1\.0\.0\/card\/card\.styles\.css/)]);
   });
 
   it('a key the page has no base for falls back to the host (a stale slice never points nowhere)', () => {
     const lost = collectBrowserBoot(page, catalog);
-    expect(lost.preloadPaths.some((l) => l.path.startsWith(`modules/${CARD}/`))).toBe(true);
+    expect(lost.preloadPaths.some((l) => l.path.startsWith('acme@1.0.0/card/card.component.js'))).toBe(true);
   });
 });

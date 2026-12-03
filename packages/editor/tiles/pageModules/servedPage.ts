@@ -1,5 +1,6 @@
 // Served-page module grouping and byte-weight summation, re-exporting parser & rules helpers.
 import { compareVersions } from '@mosetta/content';
+import { formatDepId, parseDepId, parseTileId } from '@mosetta/runtime/naming';
 import { ServedPageParser } from './servedPageParser';
 import type { IFontFace, ILoadedFont, IServedFile, TFileKind } from './servedPageParser';
 import { BUILT_IN_RULES, ServedPageRules } from './servedPageRules';
@@ -63,9 +64,6 @@ export interface IWeight {
   readonly bytes: number;
   readonly gzip: number | null;
 }
-
-const PACKAGE_PREFIX = '_ns_package_t_package_n_';
-const MODULE_ID_RE = /^_ns_(.+?)_t_([a-z][A-Za-z0-9]*)_n_(.+)_v_([A-Za-z0-9_]+)$/;
 
 /** Groups served page files into package/module trees and sums raw and gzipped byte weights. */
 export class ServedPageAnalyzer {
@@ -148,10 +146,8 @@ export class ServedPageAnalyzer {
   }
 
   private static packagePartsOf(id: string): { specifier: string; version: string } | null {
-    if (!id.startsWith(PACKAGE_PREFIX)) return null;
-    const body = id.slice(PACKAGE_PREFIX.length);
-    const at = body.lastIndexOf('_v_');
-    return at < 0 ? null : { specifier: body.slice(0, at), version: body.slice(at + 3) };
+    const parsed = parseDepId(id);
+    return parsed ? { specifier: parsed.specifier, version: parsed.version } : null;
   }
 
   private static buildModuleRow(input: {
@@ -162,15 +158,15 @@ export class ServedPageAnalyzer {
   }): IModuleRow {
     const { id, own, catalog, loaded } = input;
     const parts = ServedPageAnalyzer.packagePartsOf(id);
-    const match = MODULE_ID_RE.exec(id);
-    const version = (parts?.version ?? match?.[4] ?? '').replace(/_/g, '.');
+    const tile = parts ? null : parseTileId(id);
+    const version = parts?.version ?? tile?.version ?? '';
     const labelOf = (entryId: string): string => catalog.get(entryId)?.reference.specifier
       ?? ServedPageAnalyzer.packagePartsOf(entryId)?.specifier
       ?? entryId;
     const title = parts
       ? labelOf(id)
-      : match
-        ? (match[2] === 'component' ? match[3] : `${match[3]} · ${match[2]}`)
+      : tile
+        ? (tile.facet === 'component' ? tile.tile : `${tile.tile} · ${tile.facet}`)
         : id;
     const dependencies: IDependencyEdge[] = (catalog.get(id)?.dependencies ?? []).flatMap((dep) => {
       const depParts = ServedPageAnalyzer.packagePartsOf(dep);
@@ -180,11 +176,11 @@ export class ServedPageAnalyzer {
       return [{
         id: dep,
         label: labelOf(dep),
-        asked: depParts.version.replace(/_/g, '.'),
-        given: given === null ? null : given.replace(/_/g, '.'),
+        asked: depParts.version,
+        given,
         crossed,
         lower: crossed && compareVersions(given, depParts.version) < 0,
-        loadedId: given === null ? null : `${PACKAGE_PREFIX}${depParts.specifier}_v_${given}`,
+        loadedId: given === null ? null : formatDepId(depParts.specifier, given),
       }];
     });
     return { id, kind: parts ? 'package' : 'block', title, version, files: own, dependencies };
@@ -195,8 +191,7 @@ export class ServedPageAnalyzer {
     row: IModuleRow,
   ): { key: string; kind: 'distribution' | 'package'; name: string } {
     const isPkg = row.kind === 'package';
-    const match = MODULE_ID_RE.exec(id);
-    const name = isPkg ? ServedPageAnalyzer.packageNameOf(row.title) : match?.[1] ?? id;
+    const name = isPkg ? ServedPageAnalyzer.packageNameOf(row.title) : parseTileId(id)?.pkg ?? id;
     return { key: `${name}@${row.version}`, kind: isPkg ? 'package' : 'distribution', name };
   }
 }

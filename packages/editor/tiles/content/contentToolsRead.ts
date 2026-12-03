@@ -241,14 +241,7 @@ class ToolDescribeBlock extends ContentAction<{ reference: string }, TToolArgs> 
 
   protected async run({ reference: asked }: { reference: string }): Promise<TToolArgs> {
     const entries = await this.catalog.entries();
-    const short = /^([a-z0-9][a-z0-9-]*)\/([a-z][A-Za-z0-9]*)$/.exec(asked);
-    const reference = short
-      ? ContentToolsSupport.latestBy(
-        entries.filter((e) => e.reference.namespace === short[1] && e.reference.name === short[2]),
-        () => 'one',
-        (e) => e.reference.version,
-      )[0]?.id
-      : asked;
+    const reference = ContentToolsSupport.resolveBlockReference(asked, entries);
     if (!reference || !entries.some((e) => e.id === reference)) {
       throw new ContentError('NOT_FOUND', `no block ${asked} here — list_blocks names them`);
     }

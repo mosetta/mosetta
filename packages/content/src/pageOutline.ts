@@ -1,3 +1,4 @@
+import { parseBlueprintRef } from '@mosetta/core/naming';
 import { ContentBaseError } from './errors';
 import type { IBlueprintNodeDoc, IPageDoc } from './model';
 import { PageTreeOps } from './editingTree';
@@ -77,8 +78,8 @@ function parentsOf(root: IBlueprintNodeDoc): Map<string, IBlueprintNodeDoc> {
 }
 
 function parseReferenceParts(reference: string): { namespace: string; type: string; name: string; version: string } | null {
-  const m = /^_ns_(.+?)_t_([a-z][A-Za-z0-9]*)_n_(.+)_v_([A-Za-z0-9_]+)$/.exec(reference);
-  return m ? { namespace: m[1], type: m[2], name: m[3], version: m[4].replace(/_/g, '.') } : null;
+  const parsed = parseBlueprintRef(reference);
+  return parsed ? { namespace: parsed.pkg, type: parsed.facet, name: parsed.tile, version: parsed.version } : null;
 }
 
 function blockLabelOf(reference: string): string {

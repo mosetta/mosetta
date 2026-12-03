@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { blueprintManifestOf, BlueprintManifestUnreadable } from '../src/siteComposition';
 
-const MAIN = '_ns_app_t_component_n_main_v_1';
+const MAIN = 'app@1.0.0/main/component';
 
 function source(objects: Record<string, unknown>, failing: readonly string[] = []) {
   return {

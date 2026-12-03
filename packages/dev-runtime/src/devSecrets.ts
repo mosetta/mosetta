@@ -28,6 +28,7 @@ export function devSecretOf(
   ...[file, namespace, module, name]: [file: unknown, namespace: string, module: string, name: string]
 ): string | null {
   if (!file || typeof file !== 'object') return null;
+  if (namespace === '@host' || namespace.startsWith('@host/')) return null;
   const scopes = namespace && module
     ? [`/${namespace}/${module}`, `/${namespace}`, '/']
     : namespace

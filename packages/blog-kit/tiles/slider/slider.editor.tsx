@@ -7,7 +7,7 @@ import '@mosetta/ui/typography.css';
 import '@mosetta/ui/form.css';
 import { ISliderSettings } from './sliderCommon';
 
-const IMAGE = '_ns_mosetta-ui_t_component_n_image_v_0_0_1';
+const IMAGE = '@mosetta/ui-kit-react@0.0.1/image';
 const picture = (id: string, seed: number) => ({
   id, reference: IMAGE, children: [],
   settings: { src: `https://picsum.photos/seed/${seed}/480/320`, alt: `Sample ${seed}`, rounded: true },
@@ -17,7 +17,7 @@ export default defineEditorSide<ISliderSettings>({
   // an empty strip is invisible — the specimen slides three sample pictures
   preview: {
     children: [{
-      id: 'slider', reference: '_ns_mosetta-blog_t_component_n_slider_v_0_0_1', settings: { height: 200 },
+      id: 'slider', reference: '@mosetta/blog-kit@0.0.1/slider', settings: { height: 200 },
       children: [picture('s1', 11), picture('s2', 12), picture('s3', 13)],
     }],
   },

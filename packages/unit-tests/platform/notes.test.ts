@@ -75,14 +75,14 @@ describe('the project\'s notes', () => {
     const calls: [string, string, unknown][] = [];
     const target = { resourceId: 'notes-id', incarnation: 'notes-incarnation', accessVersion: 1 };
     const notes = { text: '# Acme', rev: 4, at: null, by: 'octocat', target, scopeId: 'blog' };
-    const MEMORY = '/api/server-action/_ns_mosetta-editor_t_server_n_memory_v_0_0_76';
+    const MEMORY = '/api/server-action/@mosetta/editor@0.0.76/memory/server';
     const onSite = (site: string, path: string, body: unknown) => {
       calls.push([site, path, body]);
       if (path === `${MEMORY}/toolEditNotes`) return Promise.resolve({ ok: true, target, rev: 5 });
       if (path === `${MEMORY}/readNotes`) return Promise.resolve({ notes });
       return Promise.resolve({ resources: [{ kind: 'github', title: 'octocat/acme', href: 'https://github.com/octocat/acme', addedBy: { via: 'github', login: 'octocat' } }] });
     };
-    const tools = new McpMemoryToolset(onSite, () => Promise.resolve('_ns_mosetta-editor_t_server_n_content_v_0_0_76')).tools();
+    const tools = new McpMemoryToolset(onSite, () => Promise.resolve('@mosetta/editor@0.0.76/content/server')).tools();
     const read = tools.find((tool) => tool.name === 'read_notes'); const edit = tools.find((tool) => tool.name === 'edit_notes'); const list = tools.find((tool) => tool.name === 'list_resources');
     if (!read || !edit || !list) throw new Error('Missing memory tools');
     expect(await read.call({ site: 'acme' })).toEqual(notes);
