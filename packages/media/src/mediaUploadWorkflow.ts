@@ -9,7 +9,7 @@ import type {
   IResourceMutationIntent,
   IResourceOwnership,
 } from '@mosetta/tenancy';
-import { MediaAuthError } from './errors';
+import { MediaAuthError, MediaRequestError } from './errors';
 import { MediaResourceGate } from './mediaResourceGate';
 import { MediaValidator } from './mediaValidation';
 import type { IMediaCompleteInput } from './mediaValidation';
@@ -91,6 +91,7 @@ export class MediaUploadWorkflow {
       this.#gate.assertBinding(check);
       const issued = await this.#gate.tickets.issueDirect(check, record);
       if (!issued.ok) {
+        if (issued.code === 'QUOTA') throw new MediaRequestError('Project media quota exceeded', { status: 429, publicMessage: 'Project media quota exceeded' });
         throw MediaAuthError.forbidden('Media upload ticket issuance was rejected');
       }
       const checkpoint = (): void => {

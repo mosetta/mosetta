@@ -263,7 +263,7 @@ export class ClickHouseSqlBuilder {
            FROM (
              SELECT
                trace_id,
-               arrayCompact(groupArray(name)) AS names,
+               groupArray(name) AS names,
                groupArray(toUInt8(kind = 'error' OR level = 'error')) AS errs
              FROM (
                SELECT trace_id, name, kind, level, ts, stage

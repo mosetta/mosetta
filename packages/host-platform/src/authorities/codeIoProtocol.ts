@@ -2,6 +2,7 @@ import { IdentityError } from '@mosetta/identity';
 import type { IPutMeta, IStoreConnector } from '@mosetta/stores';
 import { CODE_IO_ERROR, CODE_IO_META, CODE_IO_ORIGIN } from '@mosetta/server-action/server';
 import { RootCodeStore } from './codeIo';
+import { prepareCataloguePlan } from './catalogueRecovery';
 import type { ICodePhysicalContext, TCodeIoOperation } from './codeIo';
 
 export interface ICodeIoRuntime {
@@ -14,10 +15,10 @@ export interface ICodeIoRuntime {
 /** Constructed from native props/current env after body preparation, never application JSON. */
 export type TCodeIoRuntime = () => Promise<ICodeIoRuntime>;
 
-type TCodeIoAction = 'get' | 'conditional' | 'list' | 'put' | 'delete' | 'trace' | 'finish' | 'build' | 'abandon';
+type TCodeIoAction = 'get' | 'conditional' | 'list' | 'put' | 'delete' | 'trace' | 'finish' | 'build' | 'abandon' | 'indexes';
 
-const VALID_ACTIONS = new Set<string>(['get', 'conditional', 'list', 'put', 'delete', 'trace', 'finish', 'build', 'abandon']);
-const POST_ACTIONS = new Set<string>(['put', 'trace', 'finish', 'build', 'abandon']);
+const VALID_ACTIONS = new Set<string>(['get', 'conditional', 'list', 'put', 'delete', 'trace', 'finish', 'build', 'abandon', 'indexes']);
+const POST_ACTIONS = new Set<string>(['put', 'trace', 'finish', 'build', 'abandon', 'indexes']);
 
 const asciiError = (error: unknown): Response => {
   const failure = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
@@ -77,7 +78,7 @@ async function handleControlAction(action: 'build' | 'abandon' | 'finish', key: 
 
 async function executeStoreAction(
   store: RootCodeStore,
-  action: Exclude<TCodeIoAction, 'build' | 'abandon' | 'finish'>,
+  action: Exclude<TCodeIoAction, 'build' | 'abandon' | 'finish' | 'indexes'>,
   options: { readonly key: string; readonly meta: IPutMeta; readonly bytes: Uint8Array | null },
 ): Promise<Response> {
   switch (action) {
@@ -101,8 +102,13 @@ export async function codeIoFetch(request: Request, runtimeOf: TCodeIoRuntime, s
   try {
     const { action, side, key } = parseCodeIoRequest(request);
     const meta = metaOf(request);
-    const bytes = action === 'put' || action === 'trace' ? new Uint8Array(await request.arrayBuffer()) : null;
+    const bytes = ['put', 'trace'].includes(action) ? new Uint8Array(await request.arrayBuffer()) : null;
     const runtime = await runtimeOf();
+    if (action === 'indexes') {
+      if (key !== '' || side !== 'private') throw new IdentityError('FORBIDDEN');
+      await prepareCataloguePlan(runtime, await request.text(), send);
+      return new Response(null, { status: 204 });
+    }
     if (action === 'build' || action === 'abandon' || action === 'finish') {
       return await handleControlAction(action, key, { side, runtime });
     }

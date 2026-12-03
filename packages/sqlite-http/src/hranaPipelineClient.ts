@@ -116,7 +116,7 @@ export class HranaPipelineClient {
     for (let i = 0; i < errorLimit; i += 1) {
       const err = result.step_errors[i];
       if (err) {
-        throw new HranaError(err.message, { code: err.code });
+        throw Object.assign(new HranaError(err.message, { code: err.code }), { statementIndex: i - (transactional ? 1 : 0) });
       }
     }
 

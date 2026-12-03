@@ -193,6 +193,7 @@ describe('MediaAuthorityServer & HostMediaBridge', () => {
       new Date(),
       60,
       'grant-token-1',
+      'proj-1',
     );
 
     const bindingFetch = vi.fn((req: Request) => {

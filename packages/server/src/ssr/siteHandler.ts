@@ -19,8 +19,7 @@ import { PublishedBlueprintCache, PublishedBlueprints } from '../PagesRepository
 import { withOverrides } from '../previewOverride';
 import { PatternRouter } from '../Router';
 import { ssrFullIdOf } from '../router/closure';
-import { GONE_HTML, isIndexable, publicOriginOf, robotsTxt, SEO_CACHE_CONTROL, sitemapXml } from '../seo';
-import type { ISitemapPage } from '../seo';
+import { GONE_HTML, publicOriginOf, robotsTxt, SEO_CACHE_CONTROL, sitemapXml } from '../seo';
 import type { IBlueprint } from '../types';
 import { alignPage } from '../versionAlignment';
 import type { IAlignedPage } from '../versionAlignment';
@@ -138,13 +137,7 @@ export class SiteRequestHandler {
     repo: PublishedBlueprints,
     input: { readonly routes: readonly ISiteManifestRoute[]; readonly languages: ILanguages },
   ): Promise<Response> {
-    const docs = await Promise.all(input.routes.map((r) => repo.doc(r.name, r.rev) as Promise<{ ssr?: unknown; meta?: { noindex?: unknown; date?: unknown } } | null>));
-    const pages: ISitemapPage[] = [];
-    input.routes.forEach((r, i) => {
-      const doc = docs[i];
-      if (!isIndexable(r.pattern, doc)) return;
-      pages.push({ pattern: r.pattern, ...(typeof doc?.meta?.date === 'string' ? { date: doc.meta.date } : {}) });
-    });
+    const pages = await repo.sitemapPages(input.routes);
     return new Response(sitemapXml(publicOriginOf(request), pages, input.languages), {
       headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': SEO_CACHE_CONTROL },
     });

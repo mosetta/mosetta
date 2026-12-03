@@ -1,5 +1,5 @@
 import { BackupIntegrityError } from './errors';
-import { INSTANCE_BACKUP_FORMAT } from './manifest';
+import { INSTANCE_BACKUP_FORMAT, LEGACY_BACKUP_FORMAT } from './manifest';
 import type { IBackupSnapshotManifest } from './manifest';
 import type { S3BackupBucketClient } from './s3BucketClient';
 
@@ -31,11 +31,12 @@ function collectReferencedBlobKeys(
 ): Set<string> {
   const referenced = new Set<string>();
   for (const manifest of snapshots) {
-    if (manifest.format !== INSTANCE_BACKUP_FORMAT || !isArrayValue(manifest.objects)) {
+    if ((manifest.format !== INSTANCE_BACKUP_FORMAT && manifest.format !== LEGACY_BACKUP_FORMAT) || !isArrayValue(manifest.objects)) {
       throw new BackupIntegrityError(
         `Cannot prune orphan blobs: invalid snapshot manifest "${String(manifest.snapshotId)}"`,
       );
     }
+    if (manifest.format === INSTANCE_BACKUP_FORMAT) continue;
     for (const rec of manifest.objects) {
       referenced.add(`${blobsPrefix}${rec.bucket}/${rec.key}`);
     }

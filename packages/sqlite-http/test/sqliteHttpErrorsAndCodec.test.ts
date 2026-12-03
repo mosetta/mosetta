@@ -242,15 +242,14 @@ describe('@mosetta/sqlite-http errors, codec, and migration edge cases', () => {
         expect(Errors.chain(migrationError).length).toBeGreaterThanOrEqual(2);
       }
 
-      // 001_ok succeeded, 002_fails rolled back completely (neither table nor ledger row exists)
+      // The first migration and the new journal roll back with the failing second migration.
       const tables = await db.prepare(
         'SELECT name FROM sqlite_master WHERE type = \'table\' ORDER BY name',
       ).all<{ name: string }>();
-      expect(tables.results.map((r) => r.name)).toContain('t_ok');
+      expect(tables.results.map((r) => r.name)).not.toContain('t_ok');
       expect(tables.results.map((r) => r.name)).not.toContain('t_rolled_back');
 
-      const ledger = await db.prepare('SELECT name FROM _mosetta_migrations').all<{ name: string }>();
-      expect(ledger.results).toEqual([{ name: '001_ok' }]);
+      expect(tables.results.map((r) => r.name)).not.toContain('_mosetta_migrations');
     });
   });
 });

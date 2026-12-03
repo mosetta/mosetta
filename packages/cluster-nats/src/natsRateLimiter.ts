@@ -58,6 +58,25 @@ export class NatsRateLimiter {
 
   private readonly subscription: INatsSubscription;
 
+  private sweep: MapIterator<[string, number[]]> | null = null;
+
+  /** Sample a fixed number of buckets per interval. Admission evicts one LRU key at capacity. */
+  private tickPrune(at: number): void {
+    this.operations += 1;
+    if (this.operations % this.pruneInterval !== 0) return;
+    this.sweep ??= this.buckets.entries();
+    const cutoff = at - this.periodMs;
+    for (let checked = 0; checked < 16; checked++) {
+      const entry = this.sweep.next();
+      if (entry.done) {
+        this.sweep = null;
+        break;
+      }
+      const [key, timestamps] = entry.value;
+      if (timestamps.every((ts) => ts <= cutoff)) this.buckets.delete(key);
+    }
+  }
+
   private operations = 0;
 
   constructor(options: INatsRateLimiterOptions) {
@@ -71,7 +90,7 @@ export class NatsRateLimiter {
     this.subscription = this.bus.subscribe<IRateLimitHitEvent>(
       this.topic,
       (event) => {
-        if (!event || typeof event.key !== 'string' || typeof event.ts !== 'number') return;
+        if (!event || typeof event.key !== 'string' || !Number.isFinite(event.ts)) return;
         this.recordPeerHit(event.key, event.ts);
       },
       { excludeSelf: true },
@@ -126,7 +145,12 @@ export class NatsRateLimiter {
     this.tickPrune(at);
     const active = this.activeTimestamps(key, at);
     this.buckets.delete(key);
-    active.push(ts);
+    active.push(Math.min(at, ts));
+    if (active.length > this.maxHits) {
+      // Peer messages can arrive out of order. Only the newest maxHits affect the decision.
+      active.sort((a, b) => a - b);
+      active.splice(0, active.length - this.maxHits);
+    }
     this.evictIfFull();
     this.buckets.set(key, active);
   }
@@ -135,13 +159,6 @@ export class NatsRateLimiter {
     const cutoff = at - this.periodMs;
     const existing = this.buckets.get(key);
     return existing ? existing.filter((ts) => ts > cutoff) : [];
-  }
-
-  private tickPrune(at: number): void {
-    this.operations += 1;
-    if (this.operations % this.pruneInterval === 0 || this.buckets.size >= this.maxKeys) {
-      this.prune(at);
-    }
   }
 
   private evictIfFull(): void {

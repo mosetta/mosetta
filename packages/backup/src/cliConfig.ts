@@ -1,3 +1,4 @@
+import { HranaShardRouter } from '@mosetta/sqlite-http';
 import fs from 'node:fs';
 import { BackupConfigError } from './errors';
 import { InstanceBackupService } from './instanceBackup';
@@ -83,13 +84,17 @@ function requireEnv(env: Record<string, string | undefined>, name: string): stri
   return value;
 }
 
+function sqlNamespaceMode(raw: string | undefined): 'header' | 'subdomain' | 'path' | undefined {
+  const mode = raw?.trim();
+  return mode === 'header' || mode === 'subdomain' || mode === 'path' ? mode : undefined;
+}
+
 export function createSqldClientFromEnv(env: Record<string, string | undefined>): SqldDumpClient {
-  const modeRaw = env.SQLD_NAMESPACE_MODE?.trim();
-  const namespaceMode = modeRaw === 'header' || modeRaw === 'subdomain' || modeRaw === 'path' ? modeRaw : undefined;
   return new SqldDumpClient({
-    url: env.SQLD_URL?.trim() || 'http://sqld:8080',
+    url: env.SQLD_PRIMARY_URL?.trim() || env.SQLD_URL?.trim() || 'http://sqld:8080',
+    shardRouter: HranaShardRouter.parse(env.SQLD_SHARDS),
     namespaceUrl: env.SQLD_NAMESPACE_URL?.trim() || undefined,
-    namespaceMode,
+    namespaceMode: sqlNamespaceMode(env.SQLD_NAMESPACE_MODE),
     adminUrl: env.SQLD_ADMIN_URL?.trim() || undefined,
     authToken: env.SQLD_AUTH_TOKEN?.trim() || undefined,
     adminAuthToken: env.SQLD_ADMIN_AUTH_TOKEN?.trim() || undefined,

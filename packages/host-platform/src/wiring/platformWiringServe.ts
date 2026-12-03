@@ -47,6 +47,7 @@ export async function isPlatformSite(
 }
 
 export interface IPlatformServeOptions {
+  readonly admitPreview?: (projectId: string) => Promise<boolean>;
   readonly ctx?: IHostContext;
   readonly service?: IPrivateServiceAdmission;
   readonly contentSource?: IRootSourceAdmission;
@@ -176,6 +177,7 @@ export async function servePlatformProject(request: Request, options: IPlatformS
   if (target instanceof Response) return target;
 
   const { project, host } = target;
+  if (options.admitPreview && !await options.admitPreview(project.id)) return plainText(403, 'This preview is unavailable.');
   const reenter = (inner: Request): Promise<Response> => servePlatformProject(inner, { ...options, service: undefined, contentSource: undefined });
   const siteFetch: typeof fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const asked = new Request(input, init);

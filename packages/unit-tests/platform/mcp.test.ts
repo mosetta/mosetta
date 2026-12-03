@@ -110,6 +110,7 @@ function fakeSite(editorToken: string, { started, scopeCapability = '/project/sc
   const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const reach: ISiteReach = {
     projectsDomain: 'mosetta.app',
+    publicFetch: (input, init) => fetch(input, init),
     sitesOf: () => Promise.resolve<IMembership[]>([
       { project: record('shop'), grants: [{ roleId: 'owner' }] },
       { project: record('old', { status: 'suspended' }), grants: [{ roleId: 'editor' }] },

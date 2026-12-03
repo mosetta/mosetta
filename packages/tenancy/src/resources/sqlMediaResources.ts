@@ -1,6 +1,8 @@
 import { AccessPassPolicy, IdentityError } from '@mosetta/identity';
 import type { ISqlDatabase } from '../sql';
-import type { IResourceAuthorityCheck } from './model';
+import type { IResourceAuthorityCheck, IResourceOwnership } from './model';
+import { SqlResourceOwnership } from './sqlOwnership';
+import type { IResourceOwnershipRow } from './sqlOwnership';
 import {
   RESOURCE_AUTHORITY_CTE,
   RESOURCE_CURRENT_GUARD,
@@ -244,5 +246,54 @@ export class SqlMediaResources {
       const live = await this.isAuthorityLive(authorityJson, proofJson, input.projectId);
       return { ok: false, code: live ? 'CONFLICT' : 'FORBIDDEN' };
     }
+  }
+
+  /** Commits the publisher's decision before an immutable public copy may be created. */
+  async sealPublication(authority: IResourceAuthorityCheck, input: Omit<IMediaPublishDirectInput, 'publicVersion' | 'requestDigest'>): Promise<IMediaPublicationRecord32> {
+    const auth = JSON.stringify(authority);
+    try {
+      await this.db.batch([
+        this.db.prepare(AUTHORITY_GATE_SQL).bind(auth, '{}', '', JSON.stringify(authority.proof), input.projectId),
+        this.db.prepare(PUBLISH_ASSET_GATE_SQL).bind(input.projectId, input.resourceId, input.incarnation, input.savedVersion, input.sha256, input.accessVersion),
+        this.db.prepare(`INSERT INTO media_resource_publications
+          (project_id, resource_id, incarnation, operation_id, copy_digest, public_url, state)
+          VALUES (?, ?, ?, ?, ?, ?, 'sealed') ON CONFLICT(project_id, resource_id) DO NOTHING`)
+          .bind(input.projectId, input.resourceId, input.incarnation, input.operationId, input.copyDigest, input.publicUrl),
+      ]);
+    } catch (error) {
+      if (isGuardError(error)) throw new IdentityError('FORBIDDEN');
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+    const row = await this.publication(input.projectId, input.resourceId);
+    if (!row || row.incarnation !== input.incarnation || row.copyDigest !== input.copyDigest || row.publicUrl !== input.publicUrl) {
+      throw new IdentityError('FORBIDDEN');
+    }
+    return row;
+  }
+
+  async finishPublication(plan: IMediaPublicationRecord32, version: string, digest: string): Promise<void> {
+    await this.db.prepare(`UPDATE media_resource_publications SET state='published', public_version=?, request_digest=?
+      WHERE project_id=? AND resource_id=? AND incarnation=? AND operation_id=? AND copy_digest=? AND state='sealed'`)
+      .bind(version, digest, plan.projectId, plan.resourceId, plan.incarnation, plan.operationId, plan.copyDigest).run();
+    const result = await this.publication(plan.projectId, plan.resourceId);
+    if (result?.state !== 'published' || result.operationId !== plan.operationId || result.publicVersion !== version || result.requestDigest !== digest) {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
+  async previewTargets(projectId: string, references: readonly { resourceId: string; incarnation: string }[]): Promise<{ ownership: IResourceOwnership; version: string; sha256: string }[]> {
+    if (!references.length) return [];
+    const { results } = await this.db.prepare(`SELECT o.*, s.saved_version, s.sha256, p.state AS publication
+      FROM json_each(?) j
+      JOIN resource_ownership o ON o.project_id=? AND o.resource_id=json_extract(j.value,'$.resourceId')
+        AND o.incarnation=json_extract(j.value,'$.incarnation') AND o.kind='media' AND o.state='live' AND o.scope_id IS NOT NULL
+      JOIN media_saved_resources s ON s.project_id=o.project_id AND s.resource_id=o.resource_id AND s.incarnation=o.incarnation
+      LEFT JOIN media_resource_publications p ON p.project_id=o.project_id AND p.resource_id=o.resource_id AND p.incarnation=o.incarnation
+      ORDER BY j.key`).bind(JSON.stringify(references), projectId)
+      .all<IResourceOwnershipRow & { saved_version: string; sha256: string; publication: string | null }>();
+    if (results.length !== references.length) throw new IdentityError('FORBIDDEN');
+    return results.filter((row) => row.publication !== 'published').map((row) => ({
+      ownership: SqlResourceOwnership.of(row), version: row.saved_version, sha256: row.sha256,
+    }));
   }
 }

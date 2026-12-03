@@ -3,6 +3,7 @@ import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import { StoreCapabilityCore, safeStoreKey } from '@mosetta/stores';
 import type { IListedObject, IPutMeta, IStoreCapability, IStoreConnector } from '@mosetta/stores';
 import type { IProjectIoOperation, SqlProjectCataloguePublish, SqlProjectIo } from '@mosetta/tenancy';
+import { persistReceipt } from './catalogueReceipt';
 
 export type TCodeIoOperation = 'sources.read' | 'sources.write' | 'release.plan' | 'release.push' | 'release.trace' | 'release.sources' | 'release.settle' | 'draft.add' | 'draft.list' | 'builder.edit' | 'builder.release';
 
@@ -139,18 +140,31 @@ export class RootCodeStore implements IStoreCapability {
         }
         return { confirmed: true as const, status: response.status, value: new Response([204, 205, 304].includes(response.status) ? null : body, response) };
       };
-      const reqMethod = init?.method ?? (input instanceof Request ? input.method : 'GET');
       const catalogue = context.catalogue;
-      if (this.operation === 'release.push' && key === STORE_INDEX_KEY && reqMethod === 'PUT') {
+      if (this.operation === 'release.push' && key === STORE_INDEX_KEY && method === 'PUT') {
         if (!catalogue) throw new IdentityError('INVALID_CONFIG');
         await catalogue.begin();
       }
       if (catalogue && await catalogue.pending()) {
-        if (['PUT', 'DELETE'].includes(reqMethod)) return catalogue.step(digest, physical);
+        if (method === 'PUT' && key === STORE_INDEX_KEY) {
+          const request = new Request(input, init);
+          const hash = await ProjectCataloguePolicy.hash(await request.text());
+          return catalogue.step(digest, physical, { side: this.provider.store === 'public-code' ? 'public' : 'private', hash,
+            match: request.headers.get('if-match'), noneMatch: request.headers.get('if-none-match') });
+        }
+        if (this.operation === 'release.trace') {
+          const text = await new Request(input, init).text(), hash = await ProjectCataloguePolicy.hash(text);
+          const lease = await catalogue.confirm();
+          lease.checkpoint();
+          const receipt = new StoreCapabilityCore({ provider: this.provider, mode: 'read-write' }, (request, init) => send(request, { ...init, redirect: 'manual' }));
+          await persistReceipt(receipt, { id: context.operation.id, digest: hash, text });
+          return catalogue.step(digest, physical, { trace: key, hash });
+        }
+        if (['PUT', 'DELETE'].includes(method)) return catalogue.step(digest, physical);
         const lease = await catalogue.confirm();
         return (await physical(lease.checkpoint)).value;
       }
-      if (['PUT', 'DELETE'].includes(reqMethod) && context.handle) return context.executor.step(context.handle, crypto.randomUUID(), digest, physical);
+      if (['PUT', 'DELETE'].includes(method) && context.handle) return context.executor.step(context.handle, crypto.randomUUID(), digest, physical);
       const lease = await context.executor.confirm(context.operation);
       return (await physical(lease.checkpoint)).value;
     });

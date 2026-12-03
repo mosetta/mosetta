@@ -187,10 +187,14 @@ export class McpMediaToolset {
   private async uploadMediaFromUrl(args: TToolArgs): Promise<unknown> {
     const site = McpToolArgs.site(args);
     const source = McpToolArgs.stringArg(args, 'source', { pattern: HTTP_URL_RE, expected: 'an http(s) address' });
-    const fetched = await fetch(source, { redirect: 'follow' });
-    if (!fetched.ok) throw new McpToolError(`${source} answered ${fetched.status}`);
+    const fetched = await this.site.fetchPublic(source, { redirect: 'follow', signal: AbortSignal.timeout(30_000) });
+    if (!fetched.ok) {
+      await fetched.body?.cancel();
+      throw new McpToolError(`${source} answered ${fetched.status}`);
+    }
     const declared = Number(fetched.headers.get('content-length') ?? '0');
     if (declared > FETCHED_MEDIA_MAX) {
+      await fetched.body?.cancel();
       throw new McpToolError(`the file is ${declared} bytes — more than 20 MB; use media_upload_url`);
     }
     const bytes = await McpMediaToolset.bytesUpTo(fetched, FETCHED_MEDIA_MAX);

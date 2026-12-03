@@ -29,6 +29,8 @@ export interface IEdgeRuntimeCreateOptions {
   readonly memoryLimitMb?: number;
   readonly workerTimeoutMs?: number;
   readonly noModuleCache?: boolean;
+  readonly allowRemoteModules?: boolean;
+  readonly permissions?: { readonly allow_net: readonly string[] };
   readonly importMapPath?: string;
   readonly envVars?: readonly (readonly [string, string])[];
   readonly forceCreate?: boolean;
@@ -51,7 +53,7 @@ export interface IEdgeRuntimeLoaderOptions {
   readonly isolatesDir?: string;
   /** Maximum number of warm isolates retained in the LRU cache (default: `64`). */
   readonly maxWarmIsolates?: number;
-  /** Localhost port serving `/__mosetta_vps_cap__` (default: `9000`). */
+  /** Private egress port serving `/__mosetta_vps_cap__` (default: `9001`). */
   readonly capPort?: number;
   /** Memory limit in MB passed to `createUserWorker` (default: `128`). */
   readonly memoryLimitMb?: number;

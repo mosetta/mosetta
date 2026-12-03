@@ -23,7 +23,7 @@ export const RESOURCE_SOURCE_POLICY_GUARD = ` AND (json_type(i.authority, '$.sou
  AND pin.slot = json_extract(i.authority, '$.sourcePolicy.slot')
  AND pin.pin_id = json_extract(i.authority, '$.sourcePolicy.pinId') AND pin.enabled = 1))
 `;
-export const RESOURCE_CATALOGUE_TRANSITION_GUARD = ' AND NOT EXISTS(SELECT 1 FROM project_io_catalogues transition WHERE transition.state<>\'completed\' AND (transition.brand IS NULL OR EXISTS(SELECT 1 FROM project_io_catalogue_projects affected WHERE affected.operation_id=transition.operation_id AND affected.project_id=p.id) OR EXISTS(SELECT 1 FROM palette_attachments attachment WHERE attachment.project_id=p.id AND attachment.brand=transition.brand)))';
+export const RESOURCE_CATALOGUE_TRANSITION_GUARD = ' AND NOT EXISTS(SELECT 1 FROM project_io_catalogues transition WHERE transition.state<>\'completed\' AND ((transition.brand IS NULL AND NOT EXISTS(SELECT 1 FROM project_io_catalogue_independent plan JOIN project_resource_catalogues witness ON witness.project_id=plan.project_id WHERE plan.project_id=p.id AND plan.operation_id=transition.operation_id AND witness.checked_at_ms>=plan.prepared_at_ms)) OR EXISTS(SELECT 1 FROM project_io_catalogue_projects affected WHERE affected.operation_id=transition.operation_id AND affected.project_id=p.id) OR EXISTS(SELECT 1 FROM palette_attachments attachment WHERE attachment.project_id=p.id AND attachment.brand=transition.brand)))';
 export const RESOURCE_CURRENT_GUARD = `${RESOURCE_SOURCE_POLICY_GUARD}${RESOURCE_CATALOGUE_TRANSITION_GUARD} AND p.status = 'active'
  AND c.source_key = json_extract(i.authority, '$.catalogue.sourceKey')
  AND c.source_generation = json_extract(i.authority, '$.catalogue.sourceGeneration')

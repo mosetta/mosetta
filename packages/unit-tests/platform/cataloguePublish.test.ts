@@ -1,10 +1,39 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { SqlProjectCataloguePublish } from '../../tenancy/src/projectIo/sqlCataloguePublish';
+import { SqlProjectResourceCatalogues } from '../../tenancy/src/resources/sqlCatalogue';
+import { RESOURCE_CATALOGUE_TRANSITION_GUARD } from '../../tenancy/src/resources/reserveSql';
 import { projectIoFixture, cleanupProjectIo } from './projectIoFixture';
 
 afterEach(cleanupProjectIo);
 const digest = 'f'.repeat(64);
 describe('owned catalogue publication', () => {
+  it('lets an independent editor revalidate unchanged rights while the affected global publication stays blocked', async () => {
+    const f = await projectIoFixture();
+    await f.registry.setProjectLimit(f.person, 3);
+    const tenant = await f.registry.create({ subdomain: 'independent', owner: f.person });
+    if (!tenant.ok) throw new Error('Tenant fixture failed');
+    await f.registry.setStatus(tenant.project.id, 'active');
+    f.db.prepare('UPDATE projects SET ready=1,disabled_distributions=? WHERE id=?').run('["news"]', tenant.project.id);
+    const cache = new SqlProjectResourceCatalogues(f.sql), key = 'b'.repeat(64);
+    const existing = await cache.source(tenant.project.id);
+    await cache.bindSource(tenant.project.id, existing.sourceGeneration, key);
+    const source = () => cache.source(tenant.project.id);
+    await cache.materialize(await source(), key, [], f.now(), f.now() + 90000);
+    const operation = { ...f.operation, target: { ...f.operation.target, name: 'platform' } };
+    await f.engine.open(operation);
+    const publish = new SqlProjectCataloguePublish(f.sql, operation, f.read, f.now);
+    await publish.begin({ digest, public: digest, private: digest, changedBrands: ['news'], before: { public: null, private: null } });
+    await publish.abandon();
+    const admitted = (id: string) => f.db.prepare('SELECT p.id FROM projects p WHERE p.id=?' + RESOURCE_CATALOGUE_TRANSITION_GUARD).get(id);
+    expect(admitted(tenant.project.id)).toBeUndefined();
+    const checked = Date.now() + 20;
+    await expect(cache.materialize(await source(), key, [{ name: 'test.access', target: 'project' }], checked, checked + 90000)).rejects.toMatchObject({ status: 503 });
+    await cache.materialize(await source(), key, [], checked, checked + 90000);
+    expect(admitted(tenant.project.id)).toBeDefined();
+    expect(admitted(f.projectId)).toBeUndefined();
+    f.db.prepare('UPDATE projects SET disabled_distributions=NULL WHERE id=?').run(tenant.project.id);
+    expect(admitted(tenant.project.id)).toBeUndefined();
+  });
   it('publishes normally and invalidates all actual attached consumers using exactly one owned generation', async () => {
     const f = await projectIoFixture();
     await f.registry.ensureOwnPalette(f.projectId);

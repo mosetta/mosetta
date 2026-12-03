@@ -1,3 +1,5 @@
+import { egressPort } from './publicFetch';
+import { scheduleMediaMaintenance } from '@mosetta/media';
 // Layer 1 VPS host entrypoint invariants:
 // - Zero Durable Objects: all host state is mediated through stateless portable ports
 //   (`IDatabaseRpc`, `IStoreCapability`, `IRateLimiter`, `IBrowserSessionBinding`, `IWorkerLoader`).
@@ -149,7 +151,7 @@ function createVpsLoader(options: {
   return runtime.loader ?? new EdgeRuntimeWorkerLoader(runtime.edgeHost, {
     isolatesDir: env.EDGE_ISOLATES_DIR?.trim() || '/var/lib/mosetta/isolates',
     maxWarmIsolates: parsePositiveInt(env.EDGE_MAX_WARM_ISOLATES, 64),
-    capPort: parsePositiveInt(env.EDGE_CAP_PORT, parsePositiveInt(env.PORT, 9000)),
+    capPort: egressPort(env.EDGE_EGRESS_PORT, parsePositiveInt(env.PORT, 9000)),
     now: runtime.now,
     publicReadOrigins: [cfg.codeOrigin, cfg.cdnOrigin].filter(Boolean),
     publicReadFetch,
@@ -242,6 +244,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
   authRouterRef = authRouter;
 
   const apiGateway = new VpsApiGateway({
+    publicReadFetch: loopback.publicReadFetch,
     config: cfg,
     providers,
     db,
@@ -269,12 +272,14 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
 
   const handler = createHostDispatcher({ cfg, db, loader, cluster, devIdp, authRouter, apiGateway, platformHost });
   loopback.setDispatch(handler);
+  const stopMediaMaintenance = db.s3MediaBackend ? scheduleMediaMaintenance(authorities.mediaRuntimeOf) : undefined;
 
   return Object.assign(handler, {
     loader,
     devIdp,
     internalFetch: loopback.fetch,
     dispose: () => {
+      stopMediaMaintenance?.();
       cluster.dispose();
       loader.dispose();
     },

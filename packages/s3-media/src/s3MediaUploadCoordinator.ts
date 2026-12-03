@@ -1,6 +1,9 @@
+import { createVerifyingPipe } from './s3CopyStream';
+import type { IVerifyingPipeState } from './s3CopyStream';
 import { Errors } from '@mosetta/core';
 import { MAX_VIDEO_BYTES } from '@mosetta/content/media';
 import type { IMediaStoredBytes, TMediaCheckpoint } from '@mosetta/media';
+import { MediaIntegrityError, mediaStreamWithVerifiedType } from '@mosetta/media';
 import type { IProjectMediaStorageBinding } from '@mosetta/tenancy';
 import { S3MediaIntegrityError, S3MediaUpstreamError } from './errors';
 import type { S3Client } from './s3Client';
@@ -35,13 +38,7 @@ export interface IS3CopyObjectRequest {
   readonly destinationLogicalKey: string;
   readonly destination: TS3CopyDestination;
   readonly checkpoint: TMediaCheckpoint;
-}
-
-interface IVerifyingPipeState {
-  readonly stream: TransformStream<Uint8Array, Uint8Array>;
-  readonly isVerified: () => boolean;
-  readonly bytes: () => number;
-  readonly digestHex: () => string | null;
+  readonly beforePublicWrite?: TMediaCheckpoint;
 }
 
 function throwForMode(
@@ -66,46 +63,6 @@ function throwForMode(
     default:
       Errors.assertNever(mode, 'TS3VerificationMode');
   }
-}
-
-function createVerifyingPipe(expected: IS3ExpectedObject): IVerifyingPipeState {
-  let verifiedBytes = 0;
-  let streamVerified = false;
-  let finalDigest: string | null = null;
-  const hasher = Sha256StreamHasher.create();
-
-  const stream = new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      verifiedBytes += chunk.byteLength;
-      if (verifiedBytes > expected.size) {
-        controller.error(new S3MediaIntegrityError('Copied payload exceeded expected byte size', {
-          code: 'FORBIDDEN',
-          details: { expectedSize: expected.size, actualBytes: verifiedBytes },
-        }));
-        return;
-      }
-      hasher.update(chunk);
-      controller.enqueue(chunk);
-    },
-    flush(controller) {
-      const digest = hasher.digestHex();
-      if (verifiedBytes !== expected.size || digest !== expected.sha256) {
-        controller.error(new S3MediaIntegrityError('Copied payload failed streaming SHA-256 verification', {
-          code: 'FORBIDDEN',
-        }));
-        return;
-      }
-      finalDigest = digest;
-      streamVerified = true;
-    },
-  });
-
-  return {
-    stream,
-    isVerified: () => streamVerified,
-    bytes: () => verifiedBytes,
-    digestHex: () => finalDigest,
-  };
 }
 
 function resolveCopyTarget(
@@ -238,8 +195,12 @@ export class S3MediaUploadCoordinator {
     const pipe = createVerifyingPipe(request.source);
     let piped: ReadableStream<Uint8Array> | null = null;
     try {
+      piped = (await mediaStreamWithVerifiedType(loaded.body, request.source.type, request.source.size)).pipeThrough(pipe.stream);
       await request.checkpoint();
-      piped = loaded.body.pipeThrough(pipe.stream);
+      if (request.destination === 'public') {
+        if (!request.beforePublicWrite) throw new S3MediaIntegrityError('Missing public release decision');
+        await request.beforePublicWrite();
+      }
       const putRes = await this.#client.putObject({
         bucket: target.bucket,
         key: target.key,
@@ -274,6 +235,7 @@ export class S3MediaUploadCoordinator {
     } catch (caught) {
       await Sha256StreamHasher.cancelQuietly(piped);
       await Sha256StreamHasher.cancelQuietly(loaded.body);
+      if (caught instanceof MediaIntegrityError) throw new S3MediaIntegrityError(caught.message, { code: 'FORBIDDEN', parentError: caught });
       throw caught;
     }
   }

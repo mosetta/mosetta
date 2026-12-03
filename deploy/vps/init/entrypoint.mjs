@@ -15,6 +15,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { seedSystemSiteContent } from '../seed.mjs';
+import { restrictGaragePublicReader } from '../garage-reader.mjs';
+import { legacyGaragePublicReader } from '../../../packages/vps/src/garagePublicReader.mjs';
 
 const DEFAULT_MIGRATIONS_DIR = process.env.MOSETTA_MIGRATIONS_DIR || '/app/migrations';
 const DEFAULT_SEED_DIR = process.env.MOSETTA_SEED_DIR || '/opt/mosetta-seed';
@@ -219,6 +221,16 @@ export async function bootstrapGarageHttp(env, fetchImpl = fetch) {
   if (!adminToken || !accessKeyId || !secretAccessKey) {
     throw new Error('[init] GARAGE_ADMIN_TOKEN, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY are required');
   }
+  let readerId = env.S3_PUBLIC_READ_ACCESS_KEY_ID?.trim();
+  let readerSecret = env.S3_PUBLIC_READ_SECRET_ACCESS_KEY?.trim();
+  if (!readerId && !readerSecret && env.PLATFORM_INTERNAL_SECRET?.trim().length >= 32) {
+    const derived = await legacyGaragePublicReader(env.PLATFORM_INTERNAL_SECRET.trim());
+    readerId = derived.accessKeyId;
+    readerSecret = derived.secretAccessKey;
+  }
+  if (!readerId || !readerSecret || readerId === accessKeyId) {
+    throw new Error('[init] A separate S3 identity for public reads is required');
+  }
 
   await waitForEndpoint('Garage Admin API', async () => {
     const res = await fetchImpl(`${adminUrl}/health`);
@@ -246,17 +258,13 @@ export async function bootstrapGarageHttp(env, fetchImpl = fetch) {
     if (!apply.ok) throw new Error(`[init] Garage ApplyClusterLayout failed (${apply.status}): ${apply.text}`);
   }
 
-  const keyInfo = await garageAdmin(adminUrl, adminToken, 'GET', `/v2/GetKeyInfo?id=${encodeURIComponent(accessKeyId)}`, undefined, fetchImpl);
-  if (!keyInfo.ok) {
-    console.info('[init] Importing platform S3 key into Garage');
-    const imp = await garageAdmin(adminUrl, adminToken, 'POST', '/v2/ImportKey', {
-      accessKeyId,
-      secretAccessKey,
-      name: 'mosetta-platform',
-    }, fetchImpl);
-    if (!imp.ok && imp.status !== 409) {
-      throw new Error(`[init] Garage ImportKey failed (${imp.status}): ${imp.text}`);
-    }
+  const admin = (method, endpoint, body) => garageAdmin(adminUrl, adminToken, method, endpoint, body, fetchImpl);
+  for (const [id, secret, name] of [[accessKeyId, secretAccessKey, 'mosetta-platform'], [readerId, readerSecret, 'mosetta-public-read']]) {
+    const info = await admin('GET', `/v2/GetKeyInfo?id=${encodeURIComponent(id)}`);
+    if (info.ok) continue;
+    if (info.status !== 404) throw new Error(`[init] Garage GetKeyInfo failed (${info.status})`);
+    const imp = await admin('POST', '/v2/ImportKey', { accessKeyId: id, secretAccessKey: secret, name });
+    if (!imp.ok && imp.status !== 409) throw new Error(`[init] Garage ImportKey failed (${imp.status})`);
   }
 
   const projectsBucket = env.S3_BUCKET_PROJECTS || 'mosetta-projects';
@@ -265,6 +273,8 @@ export async function bootstrapGarageHttp(env, fetchImpl = fetch) {
   const cdnBucket = env.S3_BUCKET_CDN || 'mosetta-cdn';
   const allBuckets = [projectsBucket, codeBucket, codePrivateBucket, cdnBucket];
   const publicBuckets = new Set([codeBucket, cdnBucket]);
+  if (new Set(allBuckets).size !== allBuckets.length) throw new Error('[init] S3 bucket roles must be distinct');
+  const bucketIds = new Map();
 
   for (const alias of allBuckets) {
     let info = await garageAdmin(adminUrl, adminToken, 'GET', `/v2/GetBucketInfo?globalAlias=${encodeURIComponent(alias)}`, undefined, fetchImpl);
@@ -275,7 +285,13 @@ export async function bootstrapGarageHttp(env, fetchImpl = fetch) {
     }
     const bucketId = info.json?.id;
     if (!bucketId) throw new Error(`[init] Bucket "${alias}" response missing id`);
+    bucketIds.set(alias, bucketId);
+  }
+  if (new Set(bucketIds.values()).size !== allBuckets.length) throw new Error('[init] S3 bucket aliases must refer to distinct buckets');
 
+  await restrictGaragePublicReader(admin, readerId, new Set([...publicBuckets].map((alias) => bucketIds.get(alias))));
+
+  for (const [alias, bucketId] of bucketIds) {
     const allow = await garageAdmin(adminUrl, adminToken, 'POST', '/v2/AllowBucketKey', {
       bucketId,
       accessKeyId,

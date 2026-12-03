@@ -1,9 +1,14 @@
 import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
-import type { ISqlDatabase } from '../sql';
+import type { ISqlDatabase, ISqlStatement } from '../sql';
 import type { IProjectIoCheck, IProjectIoLease, IProjectIoOperation, TReadProjectIo } from './model';
 import { projectIoGuard } from './guardSql';
+import { RESOURCE_SQL_NOW } from '../resources/reserveSql';
 
 interface IPhase { authority_json: string; deadline_ms: number; state: string }
+export interface ICataloguePlanHashes { readonly digest: string; readonly public: string; readonly private: string; readonly changedBrands: string[] | null; readonly before: Record<'public' | 'private', string | null> }
+type TCatalogueWrite = { readonly side: 'public' | 'private'; readonly hash: string; readonly match: string | null; readonly noneMatch: string | null }
+  | { readonly trace: string; readonly hash: string };
+
 /** The only permitted generation change is the next generation recorded by this CAS. */
 export class SqlProjectCataloguePublish {
   private readonly db: ISqlDatabase;
@@ -46,10 +51,33 @@ export class SqlProjectCataloguePublish {
     return (await this.phase()) !== null;
   }
 
-  /** Call only after artifact uploads and immediately before the first permission catalogue PUT. */
-  async begin(): Promise<void> {
+  private planStatements(plan: ICataloguePlanHashes): ISqlStatement[] {
+    return [
+      this.db.prepare(`INSERT INTO project_io_catalogue_plans(operation_id,digest,public_hash,private_hash,public_before,private_before,changed_brands,prepared_at_ms)
+SELECT ?,?,?,?,?,?,?,${RESOURCE_SQL_NOW} WHERE EXISTS(SELECT 1 FROM project_io_catalogues c JOIN project_io_operations o USING(operation_id)
+ WHERE c.operation_id=? AND c.state='pending' AND o.state='active' AND c.deadline_ms>${RESOURCE_SQL_NOW})
+ AND NOT EXISTS(SELECT 1 FROM project_io_steps WHERE operation_id=? AND state<>'confirmed')
+ON CONFLICT(operation_id) DO UPDATE SET digest=excluded.digest,public_hash=excluded.public_hash,private_hash=excluded.private_hash,public_before=excluded.public_before,private_before=excluded.private_before,
+ prepared_at_ms=excluded.prepared_at_ms,changed_brands=CASE WHEN changed_brands IS NULL OR excluded.changed_brands IS NULL THEN NULL
+ ELSE (SELECT json_group_array(value) FROM (SELECT value FROM json_each(changed_brands) UNION SELECT value FROM json_each(excluded.changed_brands))) END`)
+        .bind(this.operation.id, plan.digest, plan.public, plan.private, plan.before.public, plan.before.private, plan.changedBrands ? JSON.stringify(plan.changedBrands) : null, this.operation.id, this.operation.id),
+      this.db.prepare('INSERT INTO project_io_assert(required) SELECT NULL WHERE changes()<>1'),
+      ...(!this.operation.target.name.startsWith('palettes/') ? [this.db.prepare(
+        'UPDATE project_resource_catalogues SET checked_at_ms=0,expires_at_ms=1 WHERE operations_hash IS NOT NULL AND project_id<>?').bind(this.operation.target.projectId)] : []),
+    ];
+  }
+
+  /** Call after artifact uploads and immediately before either root index changes. */
+  async begin(plan?: ICataloguePlanHashes): Promise<void> {
     if (this.operation.permission !== 'code.release') throw new IdentityError('FORBIDDEN');
-    if (await this.phase()) return;
+    const planStatements = plan ? this.planStatements(plan) : [];
+    if (await this.phase()) {
+      if (plan) {
+        await this.confirm();
+        await this.db.batch(planStatements);
+      }
+      return;
+    }
     const check = await this.read();
     if (JSON.stringify(check.proof) !== JSON.stringify(this.operation.originalProof)
       || check.catalogue.sourceKey !== this.operation.target.sourceKey
@@ -91,6 +119,7 @@ AND NOT EXISTS(SELECT 1 FROM project_io_catalogue_projects a JOIN project_io_cat
 OR EXISTS(SELECT 1 FROM service_technical_attempts technical WHERE (technical.consumer_project_id=? OR technical.publisher_project_id=?) AND technical.state<>'completed')`)
           .bind(targetId, this.operation.id, targetId, targetId),
         this.db.prepare('UPDATE project_resource_catalogues SET source_generation=source_generation+1 WHERE project_id IN(SELECT project_id FROM project_io_catalogue_projects WHERE operation_id=?)').bind(this.operation.id),
+        ...planStatements,
       ]);
       this.lease(check, deadline).checkpoint();
     } catch (error) {
@@ -116,16 +145,32 @@ OR EXISTS(SELECT 1 FROM service_technical_attempts technical WHERE (technical.co
     lease.checkpoint(); return lease;
   }
 
-  async step<T>(digest: string, send: (checkpoint: () => void) => Promise<{ confirmed: true; status: number; value: T }>): Promise<T> {
+  private writeMetadata(id: string, index: TCatalogueWrite): ISqlStatement[] {
+    if ('trace' in index) return [this.db.prepare('INSERT INTO project_io_catalogue_traces(operation_id,step_id,trace_key,body_hash) VALUES(?,?,?,?)')
+      .bind(this.operation.id, id, index.trace, index.hash)];
+    return [
+      this.db.prepare('INSERT INTO project_io_catalogue_index_steps(operation_id,step_id,side,body_hash) VALUES(?,?,?,?)')
+        .bind(this.operation.id, id, index.side, index.hash),
+      this.db.prepare(`INSERT INTO project_io_assert(required) SELECT NULL FROM project_io_catalogue_plans WHERE operation_id=?
+ AND (?<>CASE ? WHEN 'public' THEN public_hash ELSE private_hash END
+ OR ? IS NOT CASE ? WHEN 'public' THEN public_before ELSE private_before END
+ OR ? IS NOT CASE WHEN (CASE ? WHEN 'public' THEN public_before ELSE private_before END) IS NULL THEN '*' ELSE NULL END)`)
+        .bind(this.operation.id, index.hash, index.side, index.match, index.side, index.noneMatch, index.side),
+    ];
+  }
+
+  async step<T>(digest: string, send: (checkpoint: () => void) => Promise<{ confirmed: true; status: number; value: T }>,
+    metadata?: TCatalogueWrite): Promise<T> {
     const id = crypto.randomUUID();
     try {
       const { guard, lease } = await this.admission();
-      const result = await this.db.prepare(`${guard.cte}INSERT INTO project_io_steps(operation_id,step_id,nonce,request_digest,state,started_at_ms)
+      const claim = this.db.prepare(`${guard.cte}INSERT INTO project_io_steps(operation_id,step_id,nonce,request_digest,state,started_at_ms)
 SELECT ?,?,?,?,'claimed',t.now_ms ${guard.select.slice('SELECT p.id '.length)}
 AND EXISTS(SELECT 1 FROM project_io_catalogues WHERE operation_id=? AND state='pending' AND deadline_ms>t.now_ms)
 AND NOT EXISTS(SELECT 1 FROM project_io_catalogue_projects a JOIN project_resource_catalogues c ON c.project_id=a.project_id
  WHERE a.operation_id=? AND (c.source_key IS NOT a.source_key OR c.source_generation<>a.next_generation))`)
-        .bind(...guard.values.slice(0, 4), this.operation.id, id, id, digest, ...guard.values.slice(4), this.operation.id, this.operation.id).run();
+        .bind(...guard.values.slice(0, 4), this.operation.id, id, id, digest, ...guard.values.slice(4), this.operation.id, this.operation.id);
+      const result = metadata ? (await this.db.batch([claim, ...this.writeMetadata(id, metadata)]))[0] : await claim.run();
       if (result.meta.changes !== 1) throw new IdentityError('FORBIDDEN');
       lease.checkpoint(); const answer = await send(lease.checkpoint);
       if (answer.confirmed !== true || !Number.isSafeInteger(answer.status) || answer.status < 100 || answer.status > 599) throw new IdentityError('IDENTITY_UNAVAILABLE');
@@ -146,6 +191,10 @@ AND NOT EXISTS(SELECT 1 FROM project_io_catalogue_projects a JOIN project_resour
       await this.db.batch([
         this.db.prepare('UPDATE project_io_catalogues SET state=\'completed\' WHERE operation_id=? AND state=\'pending\' '
           + 'AND EXISTS(SELECT 1 FROM project_io_operations o WHERE o.operation_id=project_io_catalogues.operation_id AND o.nonce=? AND o.capability_hash=? AND o.state=\'active\') '
+          + `AND NOT EXISTS(SELECT 1 FROM project_io_catalogue_plans plan WHERE plan.operation_id=project_io_catalogues.operation_id
+ AND 2<>(SELECT COUNT(DISTINCT k.side) FROM project_io_catalogue_index_steps k JOIN project_io_steps s USING(operation_id,step_id)
+ WHERE k.operation_id=plan.operation_id AND s.state='confirmed' AND s.result_status BETWEEN 200 AND 299
+ AND k.body_hash=CASE k.side WHEN 'public' THEN plan.public_hash ELSE plan.private_hash END)) `
           + 'AND NOT EXISTS(SELECT 1 FROM project_io_steps s WHERE s.operation_id=project_io_catalogues.operation_id AND s.state<>\'confirmed\') '
           + 'AND NOT EXISTS(SELECT 1 FROM project_io_catalogue_projects a JOIN project_resource_catalogues c ON c.project_id=a.project_id WHERE a.operation_id=project_io_catalogues.operation_id AND (c.source_key IS NOT a.source_key OR c.source_generation<>a.next_generation))')
           .bind(this.operation.id, this.operation.nonce, secret),

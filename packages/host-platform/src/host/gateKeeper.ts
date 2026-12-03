@@ -99,11 +99,11 @@ const html = (status: number, body: string): Response => new Response(
  * drafts, else exactly its own.
  */
 async function keyOfLink(
-  ...args: [url: URL, secret: string, now: Date, knownPalettes?: ReadonlySet<string> | readonly string[]]
+  ...args: [url: URL, secret: string, now: Date, knownPalettes?: ReadonlySet<string> | readonly string[], projectId?: string | null]
 ): Promise<{ key: string; exp: number; previewToken: string | null; look: boolean } | null> {
-  const [url, secret, now, knownPalettes] = args;
+  const [url, secret, now, knownPalettes, projectId] = args;
   const key = url.searchParams.get(PREVIEW_GRANT_PARAM);
-  const verified = key === null ? null : await verifyViewGrant(key, url.hostname, secret, now);
+  const verified = key === null ? null : await verifyViewGrant(key, url.hostname, secret, now, projectId);
   if (!verified) return null;
   const previewToken = url.searchParams.get(PREVIEW_PARAM);
   const rules = url.searchParams.get(PREVIEW_OVERRIDE_PARAM);
@@ -124,9 +124,9 @@ async function keyOfLink(
 async function ensurePreviewLinkOpenable(
   held: { readonly key: string; readonly previewToken: string },
   url: URL,
-  context: { readonly config: Pick<IHostConfig, 'sessionSecret' | 'preview'>; readonly now: Date },
+  context: { readonly config: Pick<IHostConfig, 'sessionSecret' | 'preview' | 'projectId'>; readonly now: Date },
 ): Promise<Response | null> {
-  const verified = await verifyViewGrant(held.key, url.hostname, context.config.sessionSecret!, context.now);
+  const verified = await verifyViewGrant(held.key, url.hostname, context.config.sessionSecret!, context.now, context.config.projectId ?? url.hostname);
   if (!verified?.viewed.resource || !context.config.preview) return html(403, '<p>This preview is unavailable.</p>');
   try {
     await context.config.preview.open(held.previewToken, verified.viewed.resource);
@@ -147,7 +147,7 @@ async function mayTradeOnPath(url: URL, config: Pick<IHostConfig, 'editPages' | 
 
 export async function tradeViewLink(
   request: Request,
-  config: Pick<IHostConfig, 'sessionSecret' | 'editPages' | 'preview' | 'identity'> & { readonly providers?: readonly { readonly source?: string }[] },
+  config: Pick<IHostConfig, 'sessionSecret' | 'editPages' | 'preview' | 'identity' | 'projectId'> & { readonly providers?: readonly { readonly source?: string }[] },
   now = new Date(),
 ): Promise<Response | null> {
   if (request.method !== 'GET' && request.method !== 'HEAD') return null;
@@ -156,7 +156,7 @@ export async function tradeViewLink(
   const secret = config.sessionSecret;
   if (key === null || !secret || !(await mayTradeOnPath(url, config))) return null;
   const knownPalettes = config.providers?.length ? new Set(config.providers.flatMap((p) => (p.source ? [p.source] : []))) : undefined;
-  const held = await keyOfLink(url, secret, now, knownPalettes);
+  const held = await keyOfLink(url, secret, now, knownPalettes, config.projectId ?? url.hostname);
   if (!held) return html(403, '<p>This link has expired, or it is not for this page.</p><p>Ask whoever shared it for a new one.</p>');
   if (held.previewToken) {
     const denied = await ensurePreviewLinkOpenable({ key: held.key, previewToken: held.previewToken }, url, { config, now });
@@ -180,17 +180,17 @@ export async function tradeViewLink(
  * included. The gate then decides as anywhere (an action answers whom its `authorize` admits).
  */
 export async function opensSharedView(
-  ...args: [request: Request, secret: string | null | undefined, now?: Date, knownPalettes?: ReadonlySet<string> | readonly string[]]
+  ...args: [request: Request, secret: string | null | undefined, now?: Date, knownPalettes?: ReadonlySet<string> | readonly string[], projectId?: string]
 ): Promise<boolean> {
-  const [request, secret, now = new Date(), knownPalettes] = args;
+  const [request, secret, now = new Date(), knownPalettes, projectId] = args;
   if (!secret) return false;
   const url = new URL(request.url);
   const reads = request.method === 'GET' || request.method === 'HEAD';
-  if (reads && await keyOfLink(url, secret, now, knownPalettes)) return true;
-  if (await holdsLook(request, secret, now)) return true;
+  if (reads && await keyOfLink(url, secret, now, knownPalettes, projectId)) return true;
+  if (await holdsLook(request, secret, now, projectId)) return true;
   if (url.pathname.startsWith(ACTIONS_PREFIX)) {
     for (const { previewToken, grant } of previewCookiesOf(request)) {
-      if (await verifyPreviewGrant(grant, url.hostname, previewToken, secret, now)) return true;
+      if (await verifyPreviewGrant(grant, url.hostname, previewToken, secret, now, projectId)) return true;
     }
     return false;
   }
@@ -198,7 +198,7 @@ export async function opensSharedView(
   const previewToken = url.searchParams.get(PREVIEW_PARAM);
   if (!previewToken || !PREVIEW_TOKEN_RE.test(previewToken)) return false;
   for (const grant of cookieValues(request, previewCookieOf(previewToken))) {
-    if (await verifyPreviewGrant(grant, url.hostname, previewToken, secret, now)) return true;
+    if (await verifyPreviewGrant(grant, url.hostname, previewToken, secret, now, projectId)) return true;
   }
   return false;
 }
@@ -226,13 +226,13 @@ export async function callFromHeldPreview(request: Request, secret: string | nul
  * workbench asks for one too (PREVIEW_OPEN_PATH, project.ts), nobody's identity opens one.
  */
 export async function holdsPreview(
-  ...args: [request: Request, previewToken: string, secret: string | null | undefined, now?: Date]
+  ...args: [request: Request, previewToken: string, secret: string | null | undefined, now?: Date, projectId?: string | null]
 ): Promise<boolean> {
-  const [request, previewToken, secret, now = new Date()] = args;
+  const [request, previewToken, secret, now = new Date(), projectId] = args;
   if (!secret || !PREVIEW_TOKEN_RE.test(previewToken)) return false;
   const host = new URL(request.url).hostname;
   for (const held of cookieValues(request, previewCookieOf(previewToken))) {
-    if (await verifyPreviewGrant(held, host, previewToken, secret, now)) return true;
+    if (await verifyPreviewGrant(held, host, previewToken, secret, now, projectId)) return true;
   }
   return false;
 }

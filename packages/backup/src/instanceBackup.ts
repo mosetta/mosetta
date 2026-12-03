@@ -1,13 +1,14 @@
 import { gunzip, gzip } from '@mosetta/tar';
 import { pruneOrphanBlobs } from './blobGc';
 import type { IPruneBlobsResult } from './blobGc';
+import { SnapshotObjects } from './snapshotObjects';
+import { registryRecoveryDump } from './registryRecoveryDump';
 import { BackupEnvelopeCrypto } from './crypto';
 import { BackupConfigError, BackupIntegrityError } from './errors';
-import { INSTANCE_BACKUP_FORMAT, formatSnapshotId, normalizePrefix, sha256Hex } from './manifest';
+import { INSTANCE_BACKUP_FORMAT, LEGACY_BACKUP_FORMAT, formatSnapshotId, normalizePrefix, sha256Hex } from './manifest';
 import type {
   IBackupDatabaseRecord,
   IBackupEnvRecord,
-  IBackupObjectRecord,
   IBackupRunResult as IManifestBackupRunResult,
   IBackupSnapshotManifest,
   IRestoreSnapshotResult,
@@ -41,12 +42,14 @@ const DECODER = new TextDecoder();
 
 /**
  * Full VPS instance backup, verification, retention pruning, and disaster-recovery restore service.
- * Syncs S3 buckets incrementally under `blobs/` and writes versioned SQLite dumps + manifest under `snapshots/`.
+ * Reuses unchanged objects through server-side copies and stores independently verifiable snapshots.
  */
 export class InstanceBackupService {
   private readonly cfg: IInstanceBackupServiceConfig;
 
   private readonly prefix: string;
+
+  private readonly snapshotObjects: SnapshotObjects;
 
   private readonly now: () => Date;
 
@@ -56,8 +59,9 @@ export class InstanceBackupService {
     if (!config.backupBucket?.trim()) throw new BackupConfigError('InstanceBackupService requires a non-empty backupBucket');
     this.cfg = config;
     this.prefix = normalizePrefix(config.backupPrefix);
+    this.snapshotObjects = new SnapshotObjects(config, this.prefix);
     this.now = config.now ?? (() => new Date());
-    this.idSuffix = config.idSuffix ?? (() => crypto.randomUUID().slice(0, 6));
+    this.idSuffix = config.idSuffix ?? (() => crypto.randomUUID());
   }
 
   async backup(options?: {
@@ -69,7 +73,7 @@ export class InstanceBackupService {
     const snapshotId = formatSnapshotId(createdAt, this.idSuffix());
     const snapPrefix = `${this.prefix}snapshots/${snapshotId}/`;
     const { databases, dbBytesUploaded } = await this.backupDatabases(snapPrefix);
-    const { objects, objectsUploaded, objectsSkipped, blobBytesUploaded } = await this.syncBuckets();
+    const { objects, objectsUploaded, objectsSkipped, blobBytesUploaded } = await this.snapshotObjects.capture(snapshotId, (await this.committedSnapshots().next()).value);
     const env = await this.backupEnvIfEnabled(snapPrefix, options?.envText);
     const manifest: IBackupSnapshotManifest = {
       format: INSTANCE_BACKUP_FORMAT,
@@ -97,14 +101,19 @@ export class InstanceBackupService {
   }
 
   async listSnapshots(): Promise<IBackupSnapshotManifest[]> {
-    const listed = await this.cfg.backupS3.listAll(this.cfg.backupBucket, `${this.prefix}snapshots/`);
-    const manifestKeys = listed.map((o) => o.key).filter((k) => k.endsWith('/manifest.json')).sort().reverse();
     const manifests: IBackupSnapshotManifest[] = [];
-    for (const key of manifestKeys) {
-      const obj = await this.cfg.backupS3.getBytes(this.cfg.backupBucket, key);
-      if (obj) manifests.push(JSON.parse(DECODER.decode(obj.bytes)) as IBackupSnapshotManifest);
+    for await (const manifest of this.committedSnapshots()) manifests.push(manifest);
+    return manifests.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  private async *committedSnapshots(): AsyncGenerator<IBackupSnapshotManifest, undefined> {
+    const root = `${this.prefix}snapshots/`;
+    const prefixes = await this.cfg.backupS3.listPrefixes(this.cfg.backupBucket, root);
+    for (const prefix of prefixes.sort().reverse()) {
+      if (!prefix.startsWith(root) || !/^[\w.-]+\/$/.test(prefix.slice(root.length))) continue;
+      const obj = await this.cfg.backupS3.getBytes(this.cfg.backupBucket, `${prefix}manifest.json`);
+      if (obj) yield JSON.parse(DECODER.decode(obj.bytes)) as IBackupSnapshotManifest;
     }
-    return manifests;
   }
 
   async loadManifest(snapshotId: string): Promise<IBackupSnapshotManifest> {
@@ -112,7 +121,7 @@ export class InstanceBackupService {
     const obj = await this.cfg.backupS3.getBytes(this.cfg.backupBucket, key);
     if (!obj) throw new BackupIntegrityError(`Backup snapshot "${snapshotId}" manifest not found at ${key}`);
     const manifest = JSON.parse(DECODER.decode(obj.bytes)) as IBackupSnapshotManifest;
-    if (manifest.format !== INSTANCE_BACKUP_FORMAT) {
+    if (manifest.format !== INSTANCE_BACKUP_FORMAT && manifest.format !== LEGACY_BACKUP_FORMAT) {
       throw new BackupIntegrityError(`Unsupported backup manifest format: ${String(manifest.format)}`);
     }
     return manifest;
@@ -129,14 +138,16 @@ export class InstanceBackupService {
         errors.push(`SHA-256 mismatch for database ${dbRec.namespace}`);
       }
     }
-    const blobsPrefix = `${this.prefix}blobs/`;
-    const existingBlobs = new Map((await this.cfg.backupS3.listAll(this.cfg.backupBucket, blobsPrefix)).map((o) => [o.key, o]));
-    for (const rec of manifest.objects) {
-      const blobKey = `${blobsPrefix}${rec.bucket}/${rec.key}`;
-      const found = existingBlobs.get(blobKey);
-      if (!found) errors.push(`Missing synced blob ${blobKey}`);
-      else if (found.size !== rec.size) errors.push(`Size mismatch for blob ${blobKey}: expected ${rec.size}, got ${found.size}`);
+    for (const record of manifest.objects) {
+      try {
+        await this.snapshotObjects.read(manifest, record);
+      } catch (error) {
+        if (!(error instanceof BackupIntegrityError)) throw error;
+        errors.push(error.message);
+      }
     }
+    const warnings = manifest.format === LEGACY_BACKUP_FORMAT && manifest.objects.length
+      ? ['Historical objects were checked against their recorded size and S3 ETag. This format has no content SHA-256.'] : undefined;
     let envVerified = false;
     if (manifest.env) {
       const envObj = await this.cfg.backupS3.getBytes(this.cfg.backupBucket, manifest.env.path);
@@ -147,7 +158,7 @@ export class InstanceBackupService {
         envVerified = true;
       }
     }
-    return { ok: errors.length === 0, snapshotId, databasesChecked: manifest.databases.length, objectsChecked: manifest.objects.length, envVerified, errors };
+    return { ok: errors.length === 0, snapshotId, databasesChecked: manifest.databases.length, objectsChecked: manifest.objects.length, envVerified, warnings, errors };
   }
 
   async restoreSnapshot(
@@ -162,18 +173,15 @@ export class InstanceBackupService {
         if (!obj) throw new BackupIntegrityError(`Missing database dump ${dbRec.path}`);
         const raw = await gunzip(obj.bytes);
         if (sha256Hex(raw) !== dbRec.sha256) throw new BackupIntegrityError(`SHA-256 mismatch for database "${dbRec.namespace}"`);
-        await this.cfg.sqld.restoreNamespace(dbRec.namespace, raw);
+        await this.cfg.sqld.restoreNamespace(dbRec.namespace, dbRec.namespace === 'default' ? registryRecoveryDump(raw) : raw);
         databasesRestored.push(dbRec.namespace);
       }
     }
     let objectsRestored = 0;
     if (options?.restoreBuckets !== false) {
-      const blobsPrefix = `${this.prefix}blobs/`;
       for (const rec of manifest.objects) {
-        const blobKey = `${blobsPrefix}${rec.bucket}/${rec.key}`;
-        const downloaded = await this.cfg.backupS3.getBytes(this.cfg.backupBucket, blobKey);
-        if (!downloaded) throw new BackupIntegrityError(`Missing backup blob ${blobKey}`);
-        await this.cfg.sourceS3.putBytes({ bucket: rec.bucket, key: rec.key, bytes: downloaded.bytes, contentType: downloaded.contentType });
+        const downloaded = await this.snapshotObjects.read(manifest, rec);
+        await this.cfg.sourceS3.putBytes({ bucket: rec.bucket, key: rec.key, bytes: downloaded.bytes, contentType: rec.contentType ?? downloaded.contentType });
         objectsRestored += 1;
       }
     }
@@ -223,8 +231,12 @@ export class InstanceBackupService {
     const databases: IBackupDatabaseRecord[] = [];
     let dbBytesUploaded = 0;
     for (const ns of namespaces) {
-      const raw = await this.cfg.sqld.dumpNamespace(ns);
-      if (!raw) continue;
+      const dumped = await this.cfg.sqld.dumpNamespace(ns);
+      if (!dumped) {
+        if (ns === 'default') throw new BackupIntegrityError('The registry database is missing');
+        continue;
+      }
+      const raw = ns === 'default' ? registryRecoveryDump(dumped) : dumped;
       const compressed = await gzip(raw);
       const path = `${snapPrefix}db/${ns}.sql.gz`;
       await this.cfg.backupS3.putBytes({
@@ -243,37 +255,6 @@ export class InstanceBackupService {
       dbBytesUploaded += compressed.byteLength;
     }
     return { databases, dbBytesUploaded };
-  }
-
-  private async syncBuckets(): Promise<{
-    readonly objects: IBackupObjectRecord[];
-    readonly objectsUploaded: number;
-    readonly objectsSkipped: number;
-    readonly blobBytesUploaded: number;
-  }> {
-    const objects: IBackupObjectRecord[] = [];
-    let objectsUploaded = 0;
-    let objectsSkipped = 0;
-    let blobBytesUploaded = 0;
-
-    for (const bucket of this.cfg.sourceBuckets) {
-      const listed = await this.cfg.sourceS3.listAll(bucket);
-      const stats = await this.cfg.backupS3.syncFrom({
-        source: this.cfg.sourceS3,
-        sourceBucket: bucket,
-        sourceObjects: listed,
-        destBucket: this.cfg.backupBucket,
-        destPrefix: `${this.prefix}blobs/${bucket}/`,
-        concurrency: this.cfg.concurrency,
-      });
-      objectsUploaded += stats.uploaded;
-      objectsSkipped += stats.skipped;
-      blobBytesUploaded += stats.bytesUploaded;
-      for (const obj of listed) {
-        objects.push({ bucket, key: obj.key, size: obj.size, etag: obj.etag });
-      }
-    }
-    return { objects, objectsUploaded, objectsSkipped, blobBytesUploaded };
   }
 
   private async backupEnvIfEnabled(snapPrefix: string, envText?: string): Promise<IBackupEnvRecord | undefined> {

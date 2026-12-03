@@ -17,8 +17,9 @@ WORKDIR /app
 ENV MOSETTA_MIGRATIONS_DIR=/app/migrations \
     MOSETTA_SEED_DIR=/opt/mosetta-seed \
     MOSETTA_CABINET_APP_DIR=/opt/mosetta-seed/cabinet-app
-COPY deploy/vps/seed.mjs ./deploy/vps/seed.mjs
+COPY deploy/vps/seed.mjs deploy/vps/garage-reader.mjs ./deploy/vps/
 COPY deploy/vps/init/entrypoint.mjs ./deploy/vps/init/entrypoint.mjs
+COPY packages/vps/src/garagePublicReader.mjs ./packages/vps/src/garagePublicReader.mjs
 COPY packages/tenancy/migrations ./migrations
 COPY apps/cabinet/pages /opt/mosetta-seed/cabinet-app/pages
 COPY apps/playground/pages /app/apps/playground/pages

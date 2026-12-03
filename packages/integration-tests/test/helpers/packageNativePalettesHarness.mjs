@@ -14,6 +14,8 @@ export const MOSETTA_ROOT = path.resolve(HERE, '..', '..', '..', '..');
 export const WORKSPACE_ROOT = path.dirname(MOSETTA_ROOT);
 export const MOSETTA_CLOUD_ROOT = path.join(WORKSPACE_ROOT, 'mosetta-cloud');
 export const MOSETTA_DOCS_ROOT = path.join(WORKSPACE_ROOT, 'mosetta-docs');
+export const HAS_CLOUD = fs.existsSync(path.join(MOSETTA_CLOUD_ROOT, 'package.json'));
+export const HAS_DOCS = fs.existsSync(path.join(MOSETTA_DOCS_ROOT, 'AGENTS.md'));
 export const MOSETTA_BIN = path.join(MOSETTA_ROOT, 'packages', 'cli', 'bin', 'mosetta.mjs');
 export const CREATE_MOSETTA_BIN = path.join(MOSETTA_ROOT, 'packages', 'create-mosetta', 'bin', 'create-mosetta.mjs');
 
@@ -530,10 +532,11 @@ export function walkRepoFiles(rootDir, {
   return out.sort((a, b) => a.relPath.localeCompare(b.relPath));
 }
 
-export async function gitLsFiles(repoRoot, pathspecs = []) {
-  const { stdout } = await execFileAsync('git', ['ls-files', '--', ...pathspecs], {
+export async function gitLsFiles(repoRoot, pathspecs = [], { includeUntracked = false } = {}) {
+  const sources = includeUntracked ? ['--cached', '--others', '--exclude-standard'] : [];
+  const { stdout } = await execFileAsync('git', ['ls-files', '-z', ...sources, '--', ...pathspecs], {
     cwd: repoRoot,
     maxBuffer: 16 * 1024 * 1024,
   });
-  return stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return stdout.split('\0').filter(Boolean);
 }

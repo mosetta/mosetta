@@ -157,7 +157,7 @@ mosetta eject   workbench [--overwrite]
 
 - `mosetta build` emits `dist/public/` (browser passive factories, the three-tier catalog `index.json` + `<pkg>@<ver>/manifest.json` + `deps/index.json`, per-tile `<tileBase>.component.json` and CSS, auto-generated `index.html` tile showcase) and `dist/private/` (server actions, SSR renderers, and mirrored private `index.json` + `<pkg>@<ver>/manifest.json`).
 - `mosetta build --spa` emits a static client-only SPA bundle (`index.html` + `spa-config.json`) loading tiles from any static CDN or S3 URL.
-- `mosetta export` / `mosetta import` move complete sites as portable `mosetta-site-v1` `.tar.gz` archives between hosts.
+- `mosetta export` / `mosetta import` move complete sites as portable `mosetta-site-v2` `.tar.gz` archives between hosts.
 
 ## Glossary
 
@@ -202,7 +202,7 @@ mosetta eject   workbench [--overwrite]
 | `@mosetta/sqlite-http` | Portable SQLite / libSQL (`sqld` Hrana) & `node:sqlite` client + trigger-safe migrations |
 | `@mosetta/s3-media` | Portable S3 media store with streaming SHA-256 and split internal/presign endpoints |
 | `@mosetta/cluster-nats` | Zero-dependency WebSocket NATS client for multi-node VPS rate limiting & KV |
-| `@mosetta/backup` | Full-instance encrypted S3 backup (`mosetta-backup-v1`) and portable site archives (`mosetta-site-v1`) |
+| `@mosetta/backup` | Full-instance encrypted S3 backup (`mosetta-backup-v2`) and portable site archives (`mosetta-site-v2`) |
 
 ### Platform Services, Editor, Palettes & Tooling (Layer 3)
 

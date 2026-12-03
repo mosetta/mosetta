@@ -14,6 +14,12 @@ export const isMember = (config: { readonly people: TPeople }, id: string): bool
 
 type TProjectPeople = { readonly people: TPeople; readonly projectId?: string | null; readonly scopeIds?: readonly string[] };
 
+/** Project ownership is universal access in the presented caller's current ceiling. */
+export function ownsHere(config: TProjectPeople, id: string): boolean {
+  const projectId = config.projectId ?? 'site';
+  return mayOf(config, id).some((one) => one.projectId === projectId && one.permission === '*' && one.scopeId === '*');
+}
+
 /** One actual scope or the project-wide target; never an unnamed resource. */
 export function mayHere(...args: [config: TProjectPeople, id: string, permission: string, scopeId?: string]): boolean {
   const [config, id, permission, scopeId = '*'] = args;

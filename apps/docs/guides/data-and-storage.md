@@ -80,22 +80,24 @@ The editor or MCP client calls `media_upload_url` with file name, MIME type, siz
 After the `PUT`, the host verifies the actual stored bytes, magic header, and SHA-256 checksum, then records a stable private media reference visible only inside drafts.
 
 ### 3. Explicit Publication (`publish_media`)
-With verified `content.publish` permission, the host streams the verified bytes to an immutable CDN key (`media/YYYY/MM/<stamp>-<slug>.<ext>`) and returns the public URL.
+The host records a verified `content.publish` decision before writing the immutable CDN key (`media/YYYY/MM/<stamp>-<slug>.<ext>`) and returns the public URL.
 ```
+
+Each project can reserve 1 GiB of saved and pending bytes and retain 64 upload tickets by default. Operators can configure `project_media_limits` per project. The maintenance task retries authorized publications, removes expired staging objects and frees reservations after successful cleanup.
 
 ## Portable Site Archives (`export` & `import`)
 
-Because every site's entire state consists of its **Blueprints + Media objects + Site SQLite snapshot**, moving a site between local dev, a self-hosted VPS, and Mosetta Cloud is a single archive command:
+The `mosetta-site-v2` archive stores page and prefab revisions, drafts, content blobs, saved and published media, and the site's application database. The importer uses the destination project's registered storage, rebuilds media URLs, and rejects conflicting editor histories. Older `mosetta-site-v1` archives restore the files and application database they contain.
 
 ```tabs
-=== Export from VPS or Cloud bash
+=== Export from a host with site archives enabled bash
 npx mosetta export docs.acme.com --out docs-backup.tar.gz
 
-=== Import into any Mosetta host bash
+=== Import into a registered destination site bash
 npx mosetta import docs-backup.tar.gz --site docs.acme.com --target stage
 ```
 
-On self-hosted VPS deployments, the same architecture powers automated encrypted S3 backups (`mosetta-backup-v1`) and one-command disaster recovery—with zero vendor lock-in.
+On self-hosted VPS deployments, the same architecture powers automated encrypted S3 backups (`mosetta-backup-v2`) and one-command disaster recovery—with zero vendor lock-in.
 
 ```cards
 - [Self-Hosting & Mosetta Cloud](/self-hosting-and-platform) | server | Deploy your own Deno Edge Runtime + sqld + Garage v2 stack in one command, or let Mosetta Cloud run it for you.

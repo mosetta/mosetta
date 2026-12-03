@@ -98,7 +98,7 @@ export class McpScoutToolset {
     const url = McpToolArgs.stringArg(args, 'url', { pattern: HTTP_URL_RE, expected: 'an http(s) address' });
     let res: Response;
     try {
-      res = await fetch(url, {
+      res = await this.site.fetchPublic(url, {
         redirect: 'follow',
         headers: { accept: 'text/html,application/xhtml+xml', 'user-agent': 'Mozilla/5.0 (compatible; mosetta-assistant)' },
         signal: AbortSignal.timeout(15_000),

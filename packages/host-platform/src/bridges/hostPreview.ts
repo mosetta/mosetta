@@ -48,7 +48,7 @@ export function hostPreviewOf(
       if (!selected || !secret || !parsePreviewToken(selected)) return Promise.resolve(null);
       opened ??= (async () => {
         for (const token of cookieValues(request, 'mosetta-preview.' + selected)) {
-          const verified = await verifyViewGrant(token, url.hostname, secret);
+          const verified = await verifyViewGrant(token, url.hostname, secret, undefined, projectId);
           if (verified?.viewed.previewToken === selected && verified.viewed.resource) {
             try {
               return await open(selected, verified.viewed.resource);

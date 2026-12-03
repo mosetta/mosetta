@@ -46,7 +46,7 @@ function collectPreviewCookieNames(request: Request): readonly string[] {
   return [...names];
 }
 
-async function extractSharedMediaGrants(request: Request, secret: string | null): Promise<readonly string[]> {
+async function extractSharedMediaGrants(request: Request, secret: string | null, projectId: string): Promise<readonly string[]> {
   if (!secret) return [];
   const host = new URL(request.url).hostname;
   const grants = new Set<string>();
@@ -54,7 +54,7 @@ async function extractSharedMediaGrants(request: Request, secret: string | null)
   for (const name of collectPreviewCookieNames(request)) {
     for (const token of cookieValues(request, name)) {
       if (++checked > MAX_PREVIEW_COOKIE_CHECKS) return [...grants];
-      const verified = await verifyViewGrant(token, host, secret);
+      const verified = await verifyViewGrant(token, host, secret, undefined, projectId);
       const grant = verified?.grant as { readonly mediaGrant?: unknown } | undefined;
       if (verified && typeof grant?.mediaGrant === 'string') {
         grants.add(grant.mediaGrant);
@@ -124,7 +124,7 @@ export class HostMediaBridge {
     const response = await port.fetch(new Request(target, { headers }));
     if (response.status !== 401) return response;
     await response.body?.cancel();
-    for (const grant of await extractSharedMediaGrants(request, this.#options.previewSecret)) {
+    for (const grant of await extractSharedMediaGrants(request, this.#options.previewSecret, this.#options.projectId)) {
       const addressed = new URL(target.url);
       addressed.searchParams.set('mediaGrant', grant);
       const shared = await port.fetch(new Request(addressed, { method: request.method, headers }));

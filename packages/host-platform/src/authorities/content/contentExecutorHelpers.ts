@@ -174,26 +174,31 @@ export async function collectPagePublishIssues(
   options: { readonly projectId: string; readonly name: string; readonly livePattern: string | null; readonly refs: readonly string[] },
 ): Promise<string[]> {
   const issues: string[] = [];
-  const [namespace, allPrefabs, allPages] = await Promise.all([
-    projectNamespaceOf(database, manifests, options.projectId),
-    manifests.listEntities(options.projectId, 'prefabs'),
-    manifests.listEntities(options.projectId, 'pages'),
-  ]);
-  if (namespace) {
-    const livePrefabs = new Set(allPrefabs.filter((p) => p.liveRev !== null).map((p) => p.name));
-    for (const unit of options.refs.map(unitOf).filter((u) => u !== null && u.namespace === namespace)) {
-      if (!livePrefabs.has(unit!.name)) issues.push(`the prefab ${unit!.name} is not published`);
-    }
+  const units = options.refs.map(unitOf).filter(unit => unit !== null);
+  const namespace = units.length ? await projectNamespaceOf(database, manifests, options.projectId) : null;
+  const names = [...new Set(units.filter(unit => unit.namespace === namespace).map(unit => unit.name))];
+  if (names.length) {
+    const { results } = await database.prepare(
+      'SELECT e.name FROM project_content_entities e JOIN resource_ownership r USING (project_id, resource_id) '
+      + 'WHERE e.project_id=? AND e.kind=\'prefabs\' AND e.deleted=0 AND e.live_rev IS NOT NULL AND r.state=\'live\' '
+      + 'AND e.name IN (SELECT value FROM json_each(?))',
+    ).bind(options.projectId, JSON.stringify(names)).all<{ name: string }>();
+    const live = new Set(results.map(row => row.name));
+    for (const name of names) if (!live.has(name)) issues.push(`the prefab ${name} is not published`);
   }
   if (options.livePattern !== null) {
-    for (const other of allPages) {
-      if (other.name === options.name || other.liveRev === null) continue;
-      const otherLive = other.versions.find((v) => v.rev === other.liveRev);
-      if (!otherLive?.pattern) continue;
-      if (other.locked && underFrozenRoute(options.livePattern, otherLive.pattern)) {
+    const { results } = await database.prepare(
+      'SELECT e.name, e.locked, v.pattern FROM project_content_entities e '
+      + 'JOIN project_content_versions v ON v.project_id=e.project_id AND v.resource_id=e.resource_id AND v.rev=e.live_rev '
+      + 'JOIN resource_ownership r ON r.project_id=e.project_id AND r.resource_id=e.resource_id AND r.state=\'live\' '
+      + 'WHERE e.project_id=? AND e.kind=\'pages\' AND e.name<>? AND e.deleted=0 AND (e.locked=1 OR v.pattern=?)',
+    ).bind(options.projectId, options.name, options.livePattern).all<{ name: string; locked: number; pattern: string | null }>();
+    for (const other of results) {
+      if (!other.pattern) continue;
+      if (other.locked && underFrozenRoute(options.livePattern, other.pattern)) {
         throw new ContentError('LOCKED', `${options.livePattern} belongs to the platform's page ${other.name}`);
       }
-      if (otherLive.pattern === options.livePattern) issues.push(`pattern ${options.livePattern} is already live on page ${other.name}`);
+      if (other.pattern === options.livePattern) issues.push(`pattern ${options.livePattern} is already live on page ${other.name}`);
     }
   }
   return issues;

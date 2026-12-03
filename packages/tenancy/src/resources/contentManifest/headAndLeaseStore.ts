@@ -220,10 +220,18 @@ export class ContentManifestHeadStore {
           + 'SELECT ?, r.project_id, NULL, ?, ?, ? FROM resource_ownership r '
           + 'WHERE r.project_id = ? AND r.resource_id = ? AND r.incarnation = ? AND r.access_version = ? '
           + 'AND r.kind IN (\'pages\', \'prefabs\') AND r.state = \'live\' AND r.scope_id IS NOT NULL '
+          + `AND NOT EXISTS (SELECT 1 FROM json_each(?) j WHERE NOT EXISTS (
+              SELECT 1 FROM resource_ownership o JOIN media_saved_resources s
+                ON s.project_id=o.project_id AND s.resource_id=o.resource_id AND s.incarnation=o.incarnation
+              WHERE o.project_id=r.project_id AND o.resource_id=json_extract(j.value,'$.resourceId')
+                AND o.incarnation=json_extract(j.value,'$.incarnation') AND o.access_version=json_extract(j.value,'$.accessVersion')
+                AND o.kind='media' AND o.state='live' AND o.scope_id IS NOT NULL
+                AND s.saved_version=json_extract(j.value,'$.version') AND s.sha256=json_extract(j.value,'$.sha256')
+            )) `
           + `AND ? > ${RESOURCE_SQL_NOW}`,
         ).bind(
           input.leaseId, input.previewToken, assetsJson, input.expiresAtMs,
-          input.projectId, input.pageResourceId, input.pageIncarnation, input.pageAccessVersion, input.expiresAtMs,
+          input.projectId, input.pageResourceId, input.pageIncarnation, input.pageAccessVersion, assetsJson, input.expiresAtMs,
         ),
         this.guard.assertChanged(),
       ]);

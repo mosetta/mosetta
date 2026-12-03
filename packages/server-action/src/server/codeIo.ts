@@ -114,7 +114,7 @@ export class CodeIoSession {
     this.private = new CodeIoStore(this.port, 'private');
   }
 
-  private async command(action: 'trace' | 'finish' | 'abandon', key: string, body?: string): Promise<Response> {
+  private async command(action: 'trace' | 'finish' | 'abandon' | 'indexes', key: string, body?: string): Promise<Response> {
     const url = new URL('/' + action, CODE_IO_ORIGIN);
     url.searchParams.set('side', 'private');
     url.searchParams.set('key', key);
@@ -130,6 +130,12 @@ export class CodeIoSession {
 
   trace(id: string, record: unknown): Promise<Response> {
     return this.command('trace', `releases/${id}.json`, JSON.stringify(record));
+  }
+
+  async prepareIndexes(plan: Readonly<Record<'public' | 'private', { readonly before: string | null; readonly body: string }>>): Promise<void> {
+    const response = await this.command('indexes', '', JSON.stringify(plan));
+    if (!response.ok) throw new CodeIoRefused(response.status, 'IDENTITY_UNAVAILABLE');
+    await response.arrayBuffer();
   }
 
   async abandon(): Promise<void> {

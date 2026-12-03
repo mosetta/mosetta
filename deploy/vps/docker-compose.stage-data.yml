@@ -1,0 +1,32 @@
+# A one-shot stage upgrade using the release's bundled registry migrations.
+services:
+  stage-data-prepare:
+    image: node:24-alpine
+    entrypoint: ["node", "/app/prepare.mjs"]
+    user: node
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ../../packages/vps/dist/stage-data/prepare.mjs:/app/prepare.mjs:ro
+    networks:
+      - ${STAGE_NETWORK:-mosetta}
+    extra_hosts:
+      - "sqld-primary:${PRIMARY_HOST:-127.0.0.1}"
+      - "stage-garage-primary:${PRIMARY_HOST:-127.0.0.1}"
+    environment:
+      SQLD_PRIMARY_URL: ${SQLD_PRIMARY_URL:-}
+      SQLD_URL: ${SQLD_URL:-}
+      SQLD_AUTH_TOKEN: ${SQLD_AUTH_TOKEN:-}
+      GARAGE_ADMIN_URL: ${GARAGE_ADMIN_URL:-http://garage:3903}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN:-}
+      S3_INTERNAL_ENDPOINT: ${S3_INTERNAL_ENDPOINT:-http://garage:3900}
+      S3_REGION: ${S3_REGION:-auto}
+      S3_BUCKET_PROJECTS: ${S3_BUCKET_PROJECTS:-mosetta-projects}
+      S3_BUCKET_CODE: ${S3_BUCKET_CODE:-mosetta-code}
+      S3_BUCKET_CODE_PRIVATE: ${S3_BUCKET_CODE_PRIVATE:-mosetta-code-private}
+      S3_BUCKET_CDN: ${S3_BUCKET_CDN:-mosetta-cdn}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_PUBLIC_READ_ACCESS_KEY_ID: ${S3_PUBLIC_READ_ACCESS_KEY_ID:-}
+      S3_PUBLIC_READ_SECRET_ACCESS_KEY: ${S3_PUBLIC_READ_SECRET_ACCESS_KEY:-}
+      PLATFORM_INTERNAL_SECRET: ${PLATFORM_INTERNAL_SECRET:-}

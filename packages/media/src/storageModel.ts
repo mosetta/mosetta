@@ -1,6 +1,7 @@
 import type { IMediaUploadTicket } from '@mosetta/content/media';
 import type { IResourceReadLease } from '@mosetta/host-platform/authorities';
 import type { IMediaSavedRecord, IMediaTicketRecord } from '@mosetta/tenancy';
+import { MediaIntegrityError } from './errors';
 
 export interface IMediaStoredBytes {
   readonly version: string;
@@ -11,6 +12,17 @@ export interface IMediaStoredBytes {
 }
 
 export type TMediaCheckpoint = () => void | Promise<void>;
+
+export type TExpiredMediaUpload = Pick<IMediaTicketRecord, 'projectId' | 'resourceId' | 'incarnation' | 'sha256' | 'stagingKey'>;
+
+export function expiredUploadKeys(projectId: string, ticket: TExpiredMediaUpload, unclaimed: boolean): string[] {
+  const suffix = `${encodeURIComponent(projectId)}/${ticket.resourceId}/${ticket.incarnation}`;
+  if (ticket.projectId !== projectId || !/^[\w-]+$/.test(ticket.resourceId) || !/^[\w-]+$/.test(ticket.incarnation)
+    || !/^[a-f0-9]{64}$/.test(ticket.sha256) || ticket.stagingKey !== `staging/${suffix}`) {
+    throw new MediaIntegrityError('Expired media upload does not match storage binding');
+  }
+  return unclaimed ? [ticket.stagingKey, `saved/${suffix}/${ticket.sha256}`] : [ticket.stagingKey];
+}
 
 export interface IMediaSaveCopy {
   readonly ticket: IMediaTicketRecord;
@@ -23,6 +35,8 @@ export interface IMediaPublishCopy {
   readonly asset: IMediaSavedRecord;
   readonly source: IMediaStoredBytes;
   readonly copyDigest: string;
+  /** Commit or verify the durable public release after checking the source and immediately before the PUT. */
+  readonly beforePublicWrite: TMediaCheckpoint;
 }
 
 export interface IMediaStorageReadOptions {
@@ -39,6 +53,7 @@ export interface IMediaStorageBinding {
   readonly sourceGeneration: number;
   issue(ticket: IMediaTicketRecord, checkpoint: () => void): Promise<IMediaUploadTicket['upload']>;
   inspectStage(ticket: IMediaTicketRecord, checkpoint: TMediaCheckpoint): Promise<IMediaStoredBytes>;
+  discardExpired(ticket: TExpiredMediaUpload, unclaimed: boolean): Promise<void>;
   save(plan: IMediaSaveCopy, checkpoint: TMediaCheckpoint): Promise<IMediaStoredBytes>;
   inspectSaved(asset: IMediaSavedRecord, checkpoint: TMediaCheckpoint): Promise<IMediaStoredBytes>;
   publish(plan: IMediaPublishCopy, checkpoint: TMediaCheckpoint): Promise<IMediaStoredBytes>;

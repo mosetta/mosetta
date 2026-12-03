@@ -1,5 +1,5 @@
 import { MEDIA_SHARE_PATH } from '@mosetta/content/media';
-import { previewOpenTarget } from '@mosetta/content/preview';
+import { previewOpenTarget, previewPageUrl } from '@mosetta/content/preview';
 import { IdentityError } from '@mosetta/identity';
 import { parsePreviewOverride, PREVIEW_OVERRIDE_PARAM } from '@mosetta/server/previewOverride';
 import { parsePreviewToken } from '@mosetta/server/previewToken';
@@ -167,7 +167,8 @@ export async function sharePreview(
   if (parsed.look && !mayHere(config, options.session.sub, 'code.edit')) return jsonError(403, 'NOT_ALLOWED');
 
   const now = options.now ?? new Date();
-  const url = new URL(parsed.path, request.url);
+  const url = previewPageUrl(parsed.path, new URL(request.url));
+  if (!url) return jsonError(400, 'BAD_PREVIEW');
   const expiresAtMs = now.getTime() + parsed.hours * 3_600_000;
   const issued = await issuePreviewResources(request, config, { previewToken: parsed.previewToken, expiresAtMs, keepAlive: options.keepAlive });
   if (issued instanceof Response) return issued;
@@ -175,7 +176,7 @@ export async function sharePreview(
   const viewed = { previewToken: parsed.previewToken, override: parsed.look ? ANY_LOOK : null, resource: issued.resource };
   if (viewed.previewToken) url.searchParams.set('previewToken', viewed.previewToken);
   if (parsed.look) url.searchParams.set(PREVIEW_OVERRIDE_PARAM, parsed.overrideKey);
-  url.searchParams.set(PREVIEW_GRANT_PARAM, await signViewGrant(options.session, url.hostname, viewed, config.sessionSecret, now, parsed.hours * 3600, issued.mediaGrant));
+  url.searchParams.set(PREVIEW_GRANT_PARAM, await signViewGrant(options.session, url.hostname, viewed, config.sessionSecret, now, parsed.hours * 3600, issued.mediaGrant, config.projectId));
   return jsonReply(200, { url: url.toString(), expiresAt: new Date(expiresAtMs).toISOString() });
 }
 
@@ -207,6 +208,6 @@ export async function openPreview(
 
   const viewed = { previewToken: selected, override: target.searchParams.has(PREVIEW_OVERRIDE_PARAM) ? ANY_LOOK : null, resource: issued.resource };
   if (viewed.override && !mayHere(config, session.sub, 'code.edit')) return jsonError(403, 'NOT_ALLOWED');
-  target.searchParams.set(PREVIEW_GRANT_PARAM, await signViewGrant(session, url.hostname, viewed, config.sessionSecret, now, OPEN_HOURS * 3600, issued.mediaGrant));
+  target.searchParams.set(PREVIEW_GRANT_PARAM, await signViewGrant(session, url.hostname, viewed, config.sessionSecret, now, OPEN_HOURS * 3600, issued.mediaGrant, config.projectId));
   return new Response(null, { status: 302, headers: { location: target.toString(), 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
 }

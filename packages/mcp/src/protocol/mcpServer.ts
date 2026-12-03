@@ -1,3 +1,4 @@
+import { MAX_BATCH_MESSAGES, MAX_PARALLEL_CALLS, McpRequestTooLarge, readMessages } from './mcpRequest';
 import { ErrorGate, Errors } from '@mosetta/core';
 import type { IPerson } from '@mosetta/tenancy';
 import { IdentityError } from '@mosetta/identity';
@@ -200,8 +201,9 @@ export class McpProtocolServer {
 
     let body: unknown;
     try {
-      body = await request.json();
-    } catch {
+      body = await readMessages(request);
+    } catch (error) {
+      if (error instanceof McpRequestTooLarge) return jsonResponse(413, rpcFailure(null, INVALID_REQUEST, 'MCP request exceeds 16 MiB'));
       // fallback: malformed JSON body is reported as a JSON-RPC parse error
       return jsonResponse(400, rpcFailure(null, PARSE_ERROR, 'the body is not JSON'));
     }
@@ -212,9 +214,18 @@ export class McpProtocolServer {
       return jsonResponse(400, rpcFailure(null, INVALID_REQUEST, 'an empty batch'));
     }
 
+    if (messages.length > MAX_BATCH_MESSAGES) return jsonResponse(413, rpcFailure(null, INVALID_REQUEST, 'MCP batch exceeds 32 messages'));
     const tools = this.server.tools(caller, request);
-    const answers = (await Promise.all(messages.map((item) => this.answer(item, tools))))
-      .filter((entry): entry is IMcpRpcAnswer => entry !== null);
+    const results: (IMcpRpcAnswer | null)[] = Array.from({ length: messages.length }, () => null);
+    let next = 0;
+    const run = async (): Promise<void> => {
+      while (next < messages.length) {
+        const index = next++;
+        results[index] = await this.answer(messages[index], tools);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(MAX_PARALLEL_CALLS, messages.length) }, run));
+    const answers = results.filter((entry): entry is IMcpRpcAnswer => entry !== null);
     // Notifications and responses only: accepted, nothing to say.
     if (!answers.length) return new Response(null, { status: 202 });
     return jsonResponse(200, batch ? answers : answers[0]);

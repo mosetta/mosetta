@@ -1,5 +1,5 @@
 import { Errors } from '@mosetta/core';
-import { HranaNamespacePool, HranaPipelineClient, HranaSqlDatabase, HranaUrlBuilder } from '@mosetta/sqlite-http';
+import { HranaNamespacePool, HranaPipelineClient, HranaShardRouter, HranaSqlDatabase, HranaUrlBuilder } from '@mosetta/sqlite-http';
 import { BackupConfigError, BackupIntegrityError, BackupTransportError } from './errors';
 
 export interface ISqldDumpClientConfig {
@@ -7,6 +7,7 @@ export interface ISqldDumpClientConfig {
   readonly url: string;
   /** Optional base URL for tenant namespaces (e.g. `http://caddy:8082` in `path` mode). */
   readonly namespaceUrl?: string;
+  readonly shardRouter?: HranaShardRouter | null;
   readonly namespaceMode?: 'header' | 'subdomain' | 'path';
   /** Optional sqld admin URL (e.g. `http://sqld:8081`) for creating namespaces during restore. */
   readonly adminUrl?: string;
@@ -23,6 +24,16 @@ export interface IProjectRowSummary {
 }
 
 const DECODER = new TextDecoder();
+
+function missingNamespace(body: string, namespace: string): boolean {
+  try {
+    const payload = JSON.parse(body) as { error?: string };
+    return payload?.error === `Namespace \`${namespace}\` doesn't exist`;
+  } catch {
+    // safe: an unrecognized response cannot authorize omission from a snapshot
+    return false;
+  }
+}
 
 /**
  * Consistent HTTP dump, restore, integrity-check, and project discovery client for `sqld`.
@@ -42,7 +53,7 @@ export class SqldDumpClient {
 
   private readonly fetchImpl: typeof fetch;
 
-  constructor(config: ISqldDumpClientConfig) {
+  constructor(private readonly config: ISqldDumpClientConfig) {
     if (!config.url?.trim()) {
       throw new BackupConfigError('SqldDumpClient requires a non-empty sqld url');
     }
@@ -55,13 +66,17 @@ export class SqldDumpClient {
     this.fetchImpl = (config.fetch ?? fetch).bind(globalThis);
   }
 
-  /** Reads project IDs and metadata from the `default` registry namespace. */
-  async listProjects(): Promise<IProjectRowSummary[]> {
-    const db = new HranaSqlDatabase({
+  registryDatabase(): HranaSqlDatabase {
+    return new HranaSqlDatabase({
       url: this.baseUrl,
       authToken: this.authToken,
       fetchImpl: this.fetchImpl,
     });
+  }
+
+  /** Reads project IDs and metadata from the `default` registry namespace. */
+  async listProjects(): Promise<IProjectRowSummary[]> {
+    const db = this.registryDatabase();
     const { results } = await db
       .prepare('SELECT id, subdomain, COALESCE(namespace, subdomain) AS namespace FROM projects ORDER BY id')
       .all<{ id: string; subdomain: string; namespace: string }>();
@@ -88,6 +103,8 @@ export class SqldDumpClient {
 
   /** Fetches a consistent SQL dump (`GET /dump`) for `default` or a tenant namespace; returns `null` if 404. */
   async dumpNamespace(namespace: string): Promise<Uint8Array | null> {
+    const shard = this.forShard(namespace);
+    if (shard) return shard.dumpNamespace(namespace);
     const { url, headers } = this.dumpRequestFor(namespace);
     let res: Response;
     try {
@@ -97,7 +114,12 @@ export class SqldDumpClient {
         parentError: Errors.toError(caught),
       });
     }
-    if (res.status === 404) return null;
+    if (res.status === 404) {
+      const detail = await res.text();
+      // sqld identifies the missing namespace in its JSON response. A proxy 404 can hide an entire shard.
+      if (namespace !== 'default' && missingNamespace(detail, namespace)) return null;
+      throw new BackupTransportError(`sqld did not confirm the requested namespace "${namespace}" was absent (HTTP 404)`, { status: 404 });
+    }
     if (!res.ok) {
       const detail = (await res.text()).slice(0, 200);
       throw new BackupTransportError(`sqld /dump for "${namespace}" returned HTTP ${res.status}: ${detail}`, {
@@ -114,6 +136,8 @@ export class SqldDumpClient {
 
   /** Provisions the namespace (when non-default & adminUrl is set), restores SQL dump, and runs `PRAGMA integrity_check`. */
   async restoreNamespace(namespace: string, sqlBytes: Uint8Array): Promise<void> {
+    const shard = this.forShard(namespace);
+    if (shard) return shard.restoreNamespace(namespace, sqlBytes);
     if (namespace !== 'default' && this.adminUrl) {
       const pool = new HranaNamespacePool({
         baseUrl: this.baseUrl,
@@ -144,6 +168,17 @@ export class SqldDumpClient {
     if (firstVal !== 'ok') {
       throw new BackupIntegrityError(`SQLite integrity_check failed after restoring "${namespace}": ${String(firstVal)}`);
     }
+  }
+
+  private forShard(namespace: string): SqldDumpClient | null {
+    const projectId = /^(?:app|internal)-(.+)$/.exec(namespace)?.[1];
+    const shard = projectId ? this.config.shardRouter?.shardFor(projectId) : undefined;
+    if (!shard) return null;
+    return new SqldDumpClient({
+      url: shard.url, namespaceUrl: shard.namespaceUrl ?? shard.url, namespaceMode: shard.namespaceMode ?? this.namespaceMode,
+      adminUrl: shard.adminUrl ?? this.adminUrl, authToken: shard.authToken ?? this.authToken,
+      adminAuthToken: shard.adminAuthToken ?? this.adminAuthToken, fetch: this.fetchImpl,
+    });
   }
 
   private dumpRequestFor(namespace: string): { readonly url: string; readonly headers: Record<string, string> } {

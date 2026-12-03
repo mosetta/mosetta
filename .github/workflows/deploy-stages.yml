@@ -46,7 +46,7 @@ jobs:
       group: deploy-stage-vps
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
@@ -55,6 +55,7 @@ jobs:
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_DEPLOY_SSH_KEY }}
           VPS_PRIMARY: ${{ secrets.VPS_PRIMARY_HOST }}
+          VPS_WORKER: ${{ secrets.VPS_WORKER_HOST }}
         run: |
           if [ -z "$VPS_SSH_KEY" ] || [ -z "$VPS_PRIMARY" ]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
@@ -62,6 +63,9 @@ jobs:
               echo "### stage-vps deploy skipped"
               echo "Configure \`VPS_DEPLOY_SSH_KEY\` and \`VPS_PRIMARY_HOST\` in the \`stage-vps\` GitHub Environment to enable automatic deployment to \`mosetta.link\`."
             } >> "$GITHUB_STEP_SUMMARY"
+          elif [ -z "$VPS_WORKER" ]; then
+            echo '::error::Configure VPS_WORKER_HOST so both stage-vps nodes receive the runtime and builder.'
+            exit 1
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
@@ -79,6 +83,8 @@ jobs:
         run: |
           pnpm run vps:bundle
           node packages/telemetry/scripts/bundleIngest.mjs
+          pnpm --filter @mosetta/builder deploy --prod "$RUNNER_TEMP/mosetta-stage-builder"
+          COPYFILE_DISABLE=1 tar --no-xattrs -czf "$RUNNER_TEMP/mosetta-stage-builder.tgz" -C "$RUNNER_TEMP/mosetta-stage-builder" .
 
       - name: Configure SSH for VPS cluster
         if: steps.check_secrets.outputs.ready == 'true'
@@ -90,37 +96,30 @@ jobs:
           chmod 700 ~/.ssh
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
+          echo "VPS_SSH_IDENTITY_FILE=$HOME/.ssh/id_deploy" >> "$GITHUB_ENV"
           if [ -n "$VPS_KNOWN_HOSTS" ]; then
             printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
             chmod 644 ~/.ssh/known_hosts
+            echo 'VPS_SSH_HOST_KEY_POLICY=yes' >> "$GITHUB_ENV"
+          else
+            echo 'VPS_SSH_HOST_KEY_POLICY=accept-new' >> "$GITHUB_ENV"
           fi
 
-      - name: Sync bundles and restart primary VPS node
+      - name: Deploy stage runtime, egress and isolated builder on the primary
         if: steps.check_secrets.outputs.ready == 'true'
         env:
-          VPS_PRIMARY: ${{ secrets.VPS_PRIMARY_HOST }}
-          VPS_USER: ${{ secrets.VPS_SSH_USER }}
-        run: |
-          SSH_USER="${VPS_USER:-root}"
-          SSH_OPTS="-i ~/.ssh/id_deploy -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
-          rsync -az --delete -e "ssh $SSH_OPTS" packages/vps/dist/main/ "${SSH_USER}@${VPS_PRIMARY}:/opt/mosetta/packages/vps/dist/main/"
-          rsync -az -e "ssh $SSH_OPTS" deploy/vps/seed.mjs "${SSH_USER}@${VPS_PRIMARY}:/opt/mosetta/deploy/vps/seed.mjs"
-          ssh $SSH_OPTS "${SSH_USER}@${VPS_PRIMARY}" "cd /opt/mosetta/deploy/vps && docker compose -f docker-compose.yml -f docker-compose.cluster.yml -f docker-compose.override.yml restart edge-runtime"
+          VPS_HOST: ${{ secrets.VPS_PRIMARY_HOST }}
+          VPS_USER: ${{ secrets.VPS_SSH_USER || 'root' }}
+          STAGE_BUILDER_ARCHIVE: ${{ runner.temp }}/mosetta-stage-builder.tgz
+        run: bash .github/scripts/deployStageVps.sh primary
 
-      - name: Sync bundle and restart worker VPS node (if configured)
+      - name: Deploy stage runtime, egress and isolated builder on the worker
         if: steps.check_secrets.outputs.ready == 'true'
         env:
-          VPS_WORKER: ${{ secrets.VPS_WORKER_HOST }}
-          VPS_USER: ${{ secrets.VPS_SSH_USER }}
-        run: |
-          if [ -z "$VPS_WORKER" ]; then
-            echo "VPS_WORKER_HOST not set; skipping worker node."
-            exit 0
-          fi
-          SSH_USER="${VPS_USER:-root}"
-          SSH_OPTS="-i ~/.ssh/id_deploy -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
-          rsync -az --delete -e "ssh $SSH_OPTS" packages/vps/dist/main/ "${SSH_USER}@${VPS_WORKER}:/opt/mosetta/packages/vps/dist/main/"
-          ssh $SSH_OPTS "${SSH_USER}@${VPS_WORKER}" "cd /opt/mosetta/deploy/vps && docker compose -f docker-compose.worker.yml -p mosetta-worker --env-file .env.worker restart edge-runtime"
+          VPS_HOST: ${{ secrets.VPS_WORKER_HOST }}
+          VPS_USER: ${{ secrets.VPS_SSH_USER || 'root' }}
+          STAGE_BUILDER_ARCHIVE: ${{ runner.temp }}/mosetta-stage-builder.tgz
+        run: bash .github/scripts/deployStageVps.sh worker
 
       - name: Push mosetta system palettes to stage-vps (if token configured)
         if: steps.check_secrets.outputs.ready == 'true'

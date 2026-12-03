@@ -134,6 +134,30 @@ describe('McpProtocolServer', () => {
     ]);
   });
 
+  it('caps streamed bytes and batch size before dispatch, and preserves ordered replies with bounded parallelism', async () => {
+    let calls = 0;
+    let active = 0;
+    let peak = 0;
+    const server = makeServer({ tools: () => [{
+      name: 'echo', description: 'Echo', inputSchema: {},
+      call: async () => {
+        calls++;
+        peak = Math.max(peak, ++active);
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        active--;
+        return 'ok';
+      },
+    }] });
+    const batch = Array.from({ length: 33 }, (_, id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'echo' } }));
+    expect((await server.serve(postJson(batch))).status).toBe(413);
+    expect((await server.serve(postJson(' '.repeat(16 * 1024 * 1024 + 1)))).status).toBe(413);
+    expect(calls).toBe(0);
+    const accepted = batch.slice(0, 12);
+    const answers = await (await server.serve(postJson(accepted))).json() as { id: number }[];
+    expect(answers.map((answer) => answer.id)).toEqual(accepted.map((message) => message.id));
+    expect(peak).toBe(4);
+  });
+
   it('handles JSON-RPC parse errors, invalid requests, batches, notifications, and unknown methods/tools', async () => {
     const server = makeServer();
 

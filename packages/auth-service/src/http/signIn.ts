@@ -164,15 +164,22 @@ export class IdentitySignIn {
 
   private async logout(request: Request): Promise<Response> {
     if (request.headers.get('origin') !== this.config.origin) return new Response(null, { status: 403 });
-    const selected = await this.select(request);
-    if (selected) {
-      if (!selected.binding) throw new IdentityError('FORBIDDEN');
-      const proof = await this.config.runtime.verifier.verify(selected.access);
-      if (!await this.config.runtime.account.revoke(selected.access, proof.sessionId)) throw new IdentityError('INVALID_PASS');
-      IdentityReplies.value(await selected.binding.revoke());
+    if (request.headers.has('authorization')) {
+      await this.select(request);
+      throw new IdentityError('FORBIDDEN');
+    }
+    for (const cookie of AuthCookies.values(request, BROWSER_SESSION_COOKIE)) {
+      if (!AuthHttpProtocol.isOpaqueToken(cookie)) continue;
+      const binding = await BrowserSessionLocator.open(this.config.sessions, this.config.origin, cookie);
+      let personId: string | undefined;
       if (this.config.revokeUpstream) {
-        await this.config.revokeUpstream(proof.personId).catch(() => undefined);
+        const access = await binding.access().catch(() => null);
+        if (access?.ok) personId = (await this.config.runtime.verifier.verify(access.value).catch(() => null))?.personId;
       }
+      // The slot owns its family even when the previous refresh has an unknown outcome.
+      if (!IdentityReplies.value(await binding.revoke())) continue;
+      if (personId) await this.config.revokeUpstream!(personId).catch(() => undefined);
+      break;
     }
     return IdentitySignIn.redirect(this.config.origin + '/signed-out', [AuthCookies.header(BROWSER_SESSION_COOKIE, '', { maxAge: 0 })]);
   }

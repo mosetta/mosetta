@@ -66,6 +66,8 @@ describe('VPS init container & install.sh', () => {
   it('bootstraps Garage layout, key import, buckets, and public website access via Admin HTTP API', async () => {
     const calls: string[] = [];
     const createdBuckets = new Map<string, string>();
+    const keys = new Map<string, string>();
+    const readerGrants = new Map<string, { read: boolean; write: boolean; owner: boolean }>();
     let layoutVersion = 0;
 
     const fakeFetch: typeof fetch = (input, init) => {
@@ -81,8 +83,25 @@ describe('VPS init container & install.sh', () => {
         layoutVersion = 1;
         return Promise.resolve(Response.json({ ok: true }));
       }
-      if (url.pathname === '/v2/GetKeyInfo') return Promise.resolve(new Response('not found', { status: 404 }));
-      if (url.pathname === '/v2/ImportKey') return Promise.resolve(Response.json({ accessKeyId: 'GK1234' }));
+      const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}');
+      if (url.pathname === '/v2/GetKeyInfo') {
+        return Promise.resolve(keys.has(url.searchParams.get('id')!) ? Response.json({}) : new Response(null, { status: 404 }));
+      }
+      if (url.pathname === '/v2/ImportKey') {
+        keys.set(body.accessKeyId, body.name);
+        return Promise.resolve(Response.json({ accessKeyId: body.accessKeyId }));
+      }
+      if (url.pathname === '/v2/UpdateKey') {
+        expect(body.deny.createBucket).toBe(true);
+        return Promise.resolve(Response.json({ buckets: Array.from(readerGrants.keys(), (id) => ({ id })) }));
+      }
+      if (url.pathname === '/v2/DenyBucketKey') {
+        const old = readerGrants.get(body.bucketId)!;
+        readerGrants.set(body.bucketId, {
+          read: old.read && !body.permissions.read, write: old.write && !body.permissions.write, owner: old.owner && !body.permissions.owner,
+        });
+        return Promise.resolve(Response.json({}));
+      }
       if (url.pathname === '/v2/GetBucketInfo') {
         const alias = url.searchParams.get('globalAlias') ?? '';
         const id = createdBuckets.get(alias);
@@ -95,20 +114,30 @@ describe('VPS init container & install.sh', () => {
         return Promise.resolve(Response.json({ id }));
       }
       if (url.pathname === '/v2/AllowBucketKey' || url.pathname === '/v2/UpdateBucket') {
+        if (url.pathname === '/v2/AllowBucketKey' && keys.get(body.accessKeyId) === 'mosetta-public-read') {
+          readerGrants.set(body.bucketId, body.permissions);
+        }
         return Promise.resolve(Response.json({ ok: true }));
       }
       return Promise.resolve(new Response('unexpected', { status: 500 }));
     };
 
-    await bootstrapGarageHttp(
-      {
-        GARAGE_ADMIN_URL: 'http://garage:3903',
-        GARAGE_ADMIN_TOKEN: 'admin-tok',
-        S3_ACCESS_KEY_ID: 'GK1234',
-        S3_SECRET_ACCESS_KEY: 'secret-5678',
-      },
-      fakeFetch,
-    );
+    const legacyEnv = {
+      GARAGE_ADMIN_URL: 'http://garage:3903',
+      GARAGE_ADMIN_TOKEN: 'admin-tok',
+      S3_ACCESS_KEY_ID: 'GK1234',
+      S3_SECRET_ACCESS_KEY: 'secret-5678',
+      PLATFORM_INTERNAL_SECRET: 'local-migration-fixture'.repeat(2),
+    };
+    await bootstrapGarageHttp(legacyEnv, fakeFetch);
+    readerGrants.set('old-private-fixture', { read: true, write: true, owner: true });
+    await bootstrapGarageHttp(legacyEnv, fakeFetch);
+    expect(keys.size).toBe(2);
+    expect(readerGrants).toEqual(new Map([
+      ['bkt-mosetta-code', { read: true, write: false, owner: false }],
+      ['bkt-mosetta-cdn', { read: true, write: false, owner: false }],
+      ['old-private-fixture', { read: false, write: false, owner: false }],
+    ]));
 
     expect(calls).toContain('POST /v2/ApplyClusterLayout');
     expect(calls).toContain('POST /v2/ImportKey');
@@ -119,7 +148,7 @@ describe('VPS init container & install.sh', () => {
       'mosetta-projects',
     ]);
     const webCalls = calls.filter((c) => c.startsWith('POST /v2/UpdateBucket'));
-    expect(webCalls).toHaveLength(2);
+    expect(webCalls).toHaveLength(4);
   });
 
   it('applies pending SQL migrations idempotently and uploads prebuilt seed files', async () => {

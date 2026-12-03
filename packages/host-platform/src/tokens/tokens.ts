@@ -154,37 +154,41 @@ function validViewed(value: unknown): value is IViewed {
 }
 
 export function signViewGrant(
-  ...args: [by: ISessionIdentity, host: string, viewed: IViewed, secret: string, now: Date, ttlSeconds: number, mediaGrant?: string | null]
+  ...args: [by: ISessionIdentity, host: string, viewed: IViewed, secret: string, now: Date, ttlSeconds: number, mediaGrant?: string | null, projectId?: string | null]
 ): Promise<string> {
-  const [by, host, viewed, secret, now, ttlSeconds, mediaGrant] = args;
+  const [by, host, viewed, secret, now, ttlSeconds, mediaGrant, projectId] = args;
   if (!validViewed(viewed)) throw new HostPlatformValidationError('A preview requires a sealed saved target');
-  const claims = { sub: by.sub, via: by.via, login: by.login, aud: viewAudience(host), viewed, ...(mediaGrant ? { mediaGrant } : {}) };
+  const claims = { sub: by.sub, via: by.via, login: by.login, aud: viewAudience(host), projectId: projectId ?? host.toLowerCase(), viewed, ...(mediaGrant ? { mediaGrant } : {}) };
   return signSession(claims, secret, now, ttlSeconds);
 }
 
 export async function verifyViewGrant(
-  ...args: [token: string | null | undefined, host: string, secret: string, now?: Date]
+  ...args: [token: string | null | undefined, host: string, secret: string, now?: Date, projectId?: string | null]
 ): Promise<{ grant: ISession; viewed: IViewed } | null> {
-  const [token, host, secret, now = new Date()] = args;
+  const [token, host, secret, now = new Date(), projectId] = args;
   const grant = await verifySession(token, secret, now);
   const aud = grant?.aud;
   if (!grant || !aud) return null;
-  const data = (grant as ISession & { readonly viewed?: unknown }).viewed;
-  return aud === viewAudience(host) && validViewed(data) ? { grant, viewed: data } : null;
+  const { viewed, projectId: bound } = grant as ISession & { readonly viewed?: unknown; readonly projectId?: unknown };
+  if (aud !== viewAudience(host) || !validViewed(viewed)) return null;
+  // Legacy document-only links have a separate, project-checked resource proof. Old look permissions do not.
+  if (bound === undefined) return viewed.override === null && viewed.resource !== null ? { grant, viewed } : null;
+  if (typeof bound !== 'string' || !bound || (projectId != null && bound !== projectId)) return null;
+  return { grant, viewed };
 }
 
 export async function verifyPreviewGrant(
-  ...args: [token: string | null | undefined, host: string, previewToken: string, secret: string, now?: Date]
+  ...args: [token: string | null | undefined, host: string, previewToken: string, secret: string, now?: Date, projectId?: string | null]
 ): Promise<ISession | null> {
-  const [token, host, previewToken, secret, now = new Date()] = args;
-  const verified = await verifyViewGrant(token, host, secret, now);
+  const [token, host, previewToken, secret, now = new Date(), projectId] = args;
+  const verified = await verifyViewGrant(token, host, secret, now, projectId);
   return verified && verified.viewed.previewToken === previewToken ? verified.grant : null;
 }
 
 export async function verifyOverrideGrant(
-  ...args: [token: string | null | undefined, host: string, override: string, secret: string, now?: Date]
+  ...args: [token: string | null | undefined, host: string, override: string, secret: string, now?: Date, projectId?: string | null]
 ): Promise<ISession | null> {
-  const [token, host, override, secret, now = new Date()] = args;
-  const verified = await verifyViewGrant(token, host, secret, now);
+  const [token, host, override, secret, now = new Date(), projectId] = args;
+  const verified = await verifyViewGrant(token, host, secret, now, projectId);
   return verified && (verified.viewed.override === ANY_LOOK || verified.viewed.override === override) ? verified.grant : null;
 }

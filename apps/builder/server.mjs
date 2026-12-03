@@ -10,7 +10,7 @@
 //                       registry, type checked, built by its own build → the same tar, and the lock the
 //                       install wrote (pnpm-lock.yaml) when it moved; a check answers with no artifacts
 //
-// One build at a time: a second waits for the first. A build that fails answers 200 too — its
+// One container handles one job. A build that fails answers 200 too — its
 // report says what went wrong (the log and the error), for whoever wrote the code to read.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -22,6 +22,7 @@ import { buildConfigFrom, buildUnpacked, parseTar, prepareConfigRecompose, unpac
 import { buildSources } from './sources.mjs';
 
 const PORT = Number(process.env.PORT ?? 8080);
+const MAX_INPUT_BYTES = 64 * 1024 * 1024;
 const VERSION = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 
 // Native esbuild (same pinned version as esbuild-wasm in browser-forge/isolates — byte-identical).
@@ -118,34 +119,64 @@ async function buildFromSources(body) {
   }
 }
 
-let queue = Promise.resolve();
+async function resultOf(pathname, input) {
+  const { report, files, lock = null } = pathname === '/build-sources' ? await buildFromSources(input) : await buildOne(input);
+  const bytes = writeTar([
+    { name: 'report.json', data: Buffer.from(JSON.stringify(report, null, 2)) },
+    ...(lock ? [{ name: 'pnpm-lock.yaml', data: Buffer.from(lock) }] : []),
+    ...files.map(({ name, data }) => ({ name: `out/${name}`, data })),
+  ]);
+  return { ok: report.ok, bytes };
+}
 
-const server = http.createServer((req, res) => {
-  const url = new URL(req.url ?? '/', 'http://builder');
-  if (req.method === 'GET' && url.pathname === '/ping') {
-    res.writeHead(204, { 'x-mosetta-builder': VERSION }).end();
-    return;
-  }
-  const fromSources = url.pathname === '/build-sources';
-  if (req.method !== 'POST' || (url.pathname !== '/build' && !fromSources)) {
-    res.writeHead(404, { 'content-type': 'text/plain' }).end('GET /ping, POST /build, POST /build-sources');
-    return;
-  }
+async function readInput(stream) {
   const chunks = [];
-  req.on('data', (chunk) => chunks.push(chunk));
-  req.on('end', () => {
-    const archive = new Uint8Array(Buffer.concat(chunks));
-    queue = queue.then(async () => {
-      const { report, files, lock = null } = fromSources ? await buildFromSources(archive) : await buildOne(archive);
-      console.log(`build ${report.ok ? 'ok' : `failed${report.stage ? ` (${report.stage})` : ''}`}: ${report.ms} ms, ${files.length} artifact(s)`);
-      const body = writeTar([
-        { name: 'report.json', data: Buffer.from(JSON.stringify(report, null, 2)) },
-        ...(lock ? [{ name: 'pnpm-lock.yaml', data: Buffer.from(lock) }] : []),
-        ...files.map(({ name, data }) => ({ name: `out/${name}`, data })),
-      ]);
-      res.writeHead(200, { 'content-type': 'application/x-tar', 'x-mosetta-build': report.ok ? 'ok' : 'failed' }).end(Buffer.from(body));
-    });
-  });
-});
+  let size = 0;
+  for await (const chunk of stream) {
+    size += chunk.length;
+    if (size > MAX_INPUT_BYTES) throw new RangeError('Build archive is too large');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, size);
+}
 
-server.listen(PORT, () => console.log(`mosetta builder ${VERSION} on :${PORT}`));
+if (process.argv[2] === '--stdio') {
+  const pathname = process.argv[3];
+  if (!['/build', '/build-sources'].includes(pathname)) throw new Error('Invalid build operation');
+  const output = process.stdout.write.bind(process.stdout);
+  // Only the framed result goes to the broker; compiler diagnostics use the container's stderr.
+  process.stdout.write = process.stderr.write.bind(process.stderr);
+  const registry = pathname === '/build-sources' ? await (await import('./registryProxy.mjs')).connectJobRegistry() : null;
+  try {
+    const { ok, bytes } = await resultOf(pathname, await readInput(process.stdin));
+    output(Buffer.from([ok ? 1 : 0]));
+    output(bytes);
+  } finally {
+    registry?.close();
+  }
+} else {
+  let used = false;
+  const server = http.createServer(async (req, res) => {
+    const { pathname } = new URL(req.url ?? '/', 'http://builder');
+    if (req.method === 'GET' && pathname === '/ping') {
+      res.writeHead(204, { 'x-mosetta-builder': VERSION }).end();
+      return;
+    }
+    if (req.method !== 'POST' || !['/build', '/build-sources'].includes(pathname)) {
+      res.writeHead(404).end();
+      return;
+    }
+    if (used) {
+      res.writeHead(409).end('Build container already used');
+      return;
+    }
+    used = true;
+    try {
+      const { ok, bytes } = await resultOf(pathname, await readInput(req));
+      res.writeHead(200, { 'content-type': 'application/x-tar', 'x-mosetta-build': ok ? 'ok' : 'failed' }).end(bytes);
+    } catch (error) {
+      res.writeHead(error instanceof RangeError ? 413 : 500).end('Could not complete the build');
+    }
+  });
+  server.listen(PORT);
+}

@@ -15,7 +15,7 @@ import { editorsOnly, editorsOrGranted, hostCapabilitiesOf, hostNeedsEditors, se
 import type { IHostExtension } from '../host/host';
 import { REPOSITORIES_GRANT } from '../host/hostConfigTypes';
 import type { IHostConfig } from '../host/hostConfigTypes';
-import { mayHere } from '../host/people';
+import { mayHere, ownsHere } from '../host/people';
 import { ProjectPermissionsUnavailable } from '../permissions/projectPermissions';
 import { personOf } from '../tokens/tokens';
 import type { IFrontDoor, ISiteFront } from './frontDoor';
@@ -149,8 +149,8 @@ const EXACT_PLATFORM_ROUTES: Readonly<Record<string, TPlatformRouteHandler>> = {
   [REPOSITORIES_PATH]: (request, config) => editorsOrGranted(request, config, REPOSITORIES_GRANT, (session) => handleRepositories(request, personOf(session), config.repositories)),
   [DISTRIBUTIONS_PATH]: (request, config) => editorsOnly(request, config, (session) => handlePalettesSwitch(request, config.palettes, mayHere(config, session.sub, 'palettes.manage'))),
   [EXTERNAL_TILE_HOSTS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleExternalTileHosts(request, config.externalTileHosts, mayHere(config, session.sub, 'palettes.manage'))),
-  [SITE_EXPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteExport(request, config.sitePortability, mayHere(config, session.sub, 'secrets.manage'))),
-  [SITE_IMPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteImport(request, config.sitePortability, mayHere(config, session.sub, 'secrets.manage'))),
+  [SITE_EXPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteExport(request, config.sitePortability, ownsHere(config, session.sub))),
+  [SITE_IMPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteImport(request, config.sitePortability, ownsHere(config, session.sub))),
   [DOMAINS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleProjectDomains(request, config.domains, mayHere(config, session.sub, 'secrets.manage'))),
   [MEMBERS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleMembers(request, config.members, { userId: session.sub, ceiling: config.people.get(session.sub) ?? [] })),
   [SCOPES_PATH]: (request, config) => editorsOnly(request, config, (session) => handleScopes(request, config.scopes, { userId: session.sub, ceiling: config.people.get(session.sub) ?? [] })),

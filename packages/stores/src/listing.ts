@@ -24,6 +24,7 @@ function tagValue(block: string, tag: string): string | null {
 
 export interface IListingPage {
   readonly contents: IListedObject[];
+  readonly prefixes?: readonly string[];
   /** next page token; null — this page is the last one */
   readonly next: string | null;
 }
@@ -31,7 +32,7 @@ export interface IListingPage {
 export function parseListing(body: string): IListingPage {
   if (!body.trimStart().startsWith('<')) {
     // dev imitation: JSON without pagination
-    const json = JSON.parse(body) as { Contents?: { Key?: unknown; Size?: unknown; ETag?: unknown; Target?: unknown }[] };
+    const json = JSON.parse(body) as { CommonPrefixes?: { Prefix: string }[]; Contents?: { Key?: unknown; Size?: unknown; ETag?: unknown; Target?: unknown }[] };
     return {
       contents: (json.Contents ?? [])
         .filter((c) => typeof c.Key === 'string')
@@ -41,6 +42,7 @@ export function parseListing(body: string): IListingPage {
           etag: typeof c.ETag === 'string' ? c.ETag : '',
           ...(c.Target !== undefined ? { target: c.Target } : {}),
         })),
+      ...(json.CommonPrefixes?.length ? { prefixes: json.CommonPrefixes.map(entry => entry.Prefix) } : {}),
       next: null,
     };
   }
@@ -51,7 +53,9 @@ export function parseListing(body: string): IListingPage {
       etag: unescapeXml(tagValue(block, 'ETag') ?? ''),
     }))
     .filter((c) => c.key !== '');
+  const prefixes = [...body.matchAll(/<CommonPrefixes>([\s\S]*?)<\/CommonPrefixes>/g)]
+    .map(([, block]) => unescapeXml(tagValue(block, 'Prefix') ?? '')).filter(Boolean);
   const truncated = tagValue(body, 'IsTruncated') === 'true';
   const next = truncated ? unescapeXml(tagValue(body, 'NextContinuationToken') ?? '') : '';
-  return { contents, next: next === '' ? null : next };
+  return { contents, next: next === '' ? null : next, ...(prefixes.length ? { prefixes } : {}) };
 }

@@ -5,6 +5,11 @@ import { createHash, randomBytes } from 'node:crypto';
 const fail = () => new Error('login: the previous token operation has an unknown outcome; run mosetta logout, then mosetta login');
 export const credentialPath = (dir, installation) => path.join(dir, 'oauth-v1', createHash('sha256').update(installation).digest('hex') + '.json');
 
+export const cloudApiOrigins = {
+  'https://platform.mosetta.org': 'https://api.mosetta.org',
+  'https://platform.mosetta.dev': 'https://api.mosetta.dev',
+};
+
 function directory(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = fs.lstatSync(dir);
@@ -22,7 +27,13 @@ export function readCredential(file) {
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077) || process.getuid && stat.uid !== process.getuid()) throw new Error('login: credential file must be readable only by its owner');
     const value = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (!value || value.version !== 1 || typeof value !== 'object' || Array.isArray(value)) throw new Error('login: invalid OAuth credential file');
+    if (!value || ![1, 2].includes(value.version) || typeof value !== 'object' || Array.isArray(value)) throw new Error('login: invalid OAuth credential file');
+    if (value.version === 1 && Array.isArray(value.destinations)) {
+      // Old records mixed personal choices with destinations supplied by the working directory.
+      const cloudApi = cloudApiOrigins[value.installation];
+      const trusted = cloudApi ? [value.installation, cloudApi] : [value.issuer];
+      return { ...value, destinations: value.destinations.filter((origin) => trusted.includes(origin)) };
+    }
     return value;
   } catch (error) {
     if (error.code === 'ENOENT') return null;

@@ -29,6 +29,9 @@ export interface IVpsEnv {
   readonly S3_PUBLIC_ENDPOINT?: string;
   readonly S3_ACCESS_KEY_ID?: string;
   readonly S3_SECRET_ACCESS_KEY?: string;
+  readonly S3_PUBLIC_READ_ACCESS_KEY_ID?: string;
+  readonly S3_PUBLIC_READ_SECRET_ACCESS_KEY?: string;
+  readonly S3_PUBLIC_READ_GARAGE_DERIVE?: string;
   readonly S3_REGION?: string;
   readonly S3_BUCKET_PROJECTS?: string;
   readonly S3_BUCKET_CODE?: string;
@@ -62,7 +65,7 @@ export interface IVpsEnv {
   readonly BUILDER_VERSION?: string;
   readonly EDGE_ISOLATES_DIR?: string;
   readonly EDGE_MAX_WARM_ISOLATES?: string;
-  readonly EDGE_CAP_PORT?: string;
+  readonly EDGE_EGRESS_PORT?: string;
   readonly CABINET_PROJECT?: string;
   readonly CABINET_SITE?: string;
   readonly LANDING_SITE?: string;
@@ -139,6 +142,7 @@ export interface IVpsResolvedConfig {
   readonly s3ProviderEndpoint: string;
   readonly s3InternalVirtualOrigin: string;
   readonly s3Credentials: IS3Credentials | null;
+  readonly s3PublicReadCredentials: IS3Credentials | null;
   readonly s3Region: string;
   readonly projectsBucket: string;
   readonly codeBucket: string;

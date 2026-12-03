@@ -75,6 +75,9 @@ function makeVerificationToken(newId: () => string): string {
   return `mosetta-verify-${newId().replace(/-/g, '')}`;
 }
 
+// DNS propagation can take two days; an unverified claim reserves the name for three.
+const pendingCutoff = (now: string): string => new Date(Date.parse(now) - 72 * 3_600_000).toISOString();
+
 /** SQLite / D1 store for project custom domains. */
 export class SqlProjectDomainsStore implements IProjectDomainsStore {
   constructor(
@@ -87,9 +90,9 @@ export class SqlProjectDomainsStore implements IProjectDomainsStore {
     const { results } = await this.db
       .prepare(
         'SELECT id, project_id, domain, status, verification_token, verified_at, created_at '
-        + 'FROM project_domains WHERE project_id = ? ORDER BY created_at, id',
+          + 'FROM project_domains WHERE project_id = ? AND (status = \'verified\' OR julianday(created_at) > julianday(?)) ORDER BY created_at, id',
       )
-      .bind(projectId)
+      .bind(projectId, pendingCutoff(this.now()))
       .all<IProjectDomainRow>();
     return results.map(mapRow);
   }
@@ -98,9 +101,9 @@ export class SqlProjectDomainsStore implements IProjectDomainsStore {
     const row = await this.db
       .prepare(
         'SELECT id, project_id, domain, status, verification_token, verified_at, created_at '
-        + 'FROM project_domains WHERE project_id = ? AND id = ?',
+        + 'FROM project_domains WHERE project_id = ? AND id = ? AND (status = \'verified\' OR julianday(created_at) > julianday(?))',
       )
-      .bind(projectId, id)
+      .bind(projectId, id, pendingCutoff(this.now()))
       .first<IProjectDomainRow>();
     return row ? mapRow(row) : null;
   }
@@ -112,13 +115,15 @@ export class SqlProjectDomainsStore implements IProjectDomainsStore {
     const verificationToken = makeVerificationToken(this.newId);
     const createdAt = this.now();
     try {
-      const result = await this.db
-        .prepare(
+      const [, result] = await this.db.batch([
+        this.db.prepare('DELETE FROM project_domains WHERE domain = ? AND status = \'pending\' AND julianday(created_at) <= julianday(?) AND EXISTS (SELECT 1 FROM projects WHERE id = ?)')
+          .bind(domain, pendingCutoff(createdAt), projectId),
+        this.db.prepare(
           'INSERT INTO project_domains (id, project_id, domain, status, verification_token, verified_at, created_at) '
           + 'SELECT ?, id, ?, \'pending\', ?, NULL, ? FROM projects WHERE id = ?',
         )
-        .bind(id, domain, verificationToken, createdAt, projectId)
-        .run();
+          .bind(id, domain, verificationToken, createdAt, projectId),
+      ]);
       if (SqlHelpers.changed(result) === 0) return { ok: false, code: 'NOT_FOUND', message: 'Project not found' };
       return {
         ok: true,
@@ -133,15 +138,11 @@ export class SqlProjectDomainsStore implements IProjectDomainsStore {
   }
 
   async markVerified(projectId: string, id: string): Promise<IProjectDomainRecord | null> {
-    const existing = await this.byId(projectId, id);
-    if (!existing) return null;
-    if (existing.status === 'verified') return existing;
     const verifiedAt = this.now();
-    await this.db
-      .prepare('UPDATE project_domains SET status = \'verified\', verified_at = ? WHERE project_id = ? AND id = ?')
-      .bind(verifiedAt, projectId, id)
-      .run();
-    return { ...existing, status: 'verified', verifiedAt };
+    const row = await this.db.prepare('UPDATE project_domains SET status = \'verified\', verified_at = COALESCE(verified_at, ?) '
+      + 'WHERE project_id = ? AND id = ? AND (status = \'verified\' OR julianday(created_at) > julianday(?)) RETURNING *')
+      .bind(verifiedAt, projectId, id, pendingCutoff(verifiedAt)).first<IProjectDomainRow>();
+    return row ? mapRow(row) : null;
   }
 
   async remove(projectId: string, id: string): Promise<IProjectDomainRecord | null> {
@@ -175,7 +176,7 @@ export class MemoryProjectDomainsStore implements IProjectDomainsStore {
   list(projectId: string): Promise<IProjectDomainRecord[]> {
     return Promise.resolve(
       [...this.records.values()]
-        .filter((r) => r.projectId === projectId)
+        .filter((r) => r.projectId === projectId && this.current(r))
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
         .map((r) => ({ ...r })),
     );
@@ -183,7 +184,11 @@ export class MemoryProjectDomainsStore implements IProjectDomainsStore {
 
   byId(projectId: string, id: string): Promise<IProjectDomainRecord | null> {
     const found = this.records.get(id);
-    return Promise.resolve(found && found.projectId === projectId ? { ...found } : null);
+    return Promise.resolve(found && found.projectId === projectId && this.current(found) ? { ...found } : null);
+  }
+
+  private current(record: IProjectDomainRecord): boolean {
+    return record.status === 'verified' || Date.parse(record.createdAt) > Date.parse(pendingCutoff(this.now()));
   }
 
   add(projectId: string, rawDomain: string): Promise<TAddProjectDomainResult> {
@@ -192,6 +197,10 @@ export class MemoryProjectDomainsStore implements IProjectDomainsStore {
     if (!domain) return Promise.resolve({ ok: false, code: 'INVALID_DOMAIN', message: 'Enter a valid public domain name (e.g. shop.yourdomain.com)' });
     for (const existing of this.records.values()) {
       if (existing.domain === domain) {
+        if (!this.current(existing)) {
+          this.records.delete(existing.id);
+          break;
+        }
         return Promise.resolve({ ok: false, code: 'DOMAIN_TAKEN', message: `${domain} is already attached to a site` });
       }
     }
@@ -211,7 +220,7 @@ export class MemoryProjectDomainsStore implements IProjectDomainsStore {
 
   markVerified(projectId: string, id: string): Promise<IProjectDomainRecord | null> {
     const found = this.records.get(id);
-    if (!found || found.projectId !== projectId) return Promise.resolve(null);
+    if (!found || found.projectId !== projectId || !this.current(found)) return Promise.resolve(null);
     if (found.status === 'verified') return Promise.resolve({ ...found });
     const updated: IProjectDomainRecord = { ...found, status: 'verified', verifiedAt: this.now() };
     this.records.set(id, updated);

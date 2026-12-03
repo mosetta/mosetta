@@ -1,16 +1,19 @@
-// Architectural invariants for `mosetta-site-v1` single-site portability archives:
+// Architectural invariants for `mosetta-site-v2` single-site portability archives:
 // - Produces and verifies self-contained `.tar.gz` archives (`manifest.json` + `content/` + `media/`
 //   + optional `db/app.sql`) with per-file SHA-256 verification before writing any restored bytes.
 // - Strictly excludes `SECRETS_KEY`, host environment secrets, staging uploads (`__mosetta_media__/staging/`),
 //   and all other projects' buckets/databases (instance backups use `mosetta-backup-v1` instead).
 // - Blob GC runs ONLY via explicit `--prune-blobs`, never in the background during import/restore.
-import { gunzip, gzip, parseTar, writeTar } from '@mosetta/tar';
+import { gzip, writeTar } from '@mosetta/tar';
 import type { ITarEntry } from '@mosetta/tar';
+import { assertArchivePath, assertProjectId, verifySiteArchive } from './siteArchiveVerification';
 import { BackupConfigError, BackupIntegrityError } from './errors';
 import { SITE_ARCHIVE_FORMAT, sha256Hex } from './manifest';
 import type { ISiteArchiveFileRecord, ISiteArchiveManifest } from './manifest';
 import type { S3BackupBucketClient } from './s3BucketClient';
 import type { SqldDumpClient } from './sqldDumpClient';
+import { SITE_REGISTRY_PATH, SiteRegistryState } from './siteRegistryState';
+import { SiteArchiveObjects } from './siteArchiveObjects';
 
 export interface ISitePortabilityConfig {
   readonly s3: S3BackupBucketClient;
@@ -31,10 +34,10 @@ export interface ISiteImportResult {
   readonly contentFilesRestored: number;
   readonly mediaFilesRestored: number;
   readonly appDatabaseRestored: boolean;
+  readonly editorStateRestored: boolean;
 }
 
 const ENCODER = new TextEncoder();
-const DECODER = new TextDecoder();
 
 /**
  * Open-protocol single-site exporter and importer producing self-contained `.tar.gz` archives
@@ -60,39 +63,38 @@ export class SitePortabilityService {
     if (!project) {
       throw new BackupConfigError(`Site "${subdomainOrProjectId}" not found in registry`);
     }
+    assertProjectId(project.id);
+    const db = this.cfg.sqld.registryDatabase();
+    const state = await SiteRegistryState.read(db, project.id);
+    const objects = await SiteArchiveObjects.open(this.cfg, db, { state, sourceProject: project.id, targetProject: project.id });
 
     const entries: ITarEntry[] = [];
     const files: ISiteArchiveFileRecord[] = [];
-    const pushFile = (path: string, data: Uint8Array): void => {
+    const seen = new Map<string, Uint8Array>();
+    const pushFile = (path: string, data: Uint8Array, contentType?: string): void => {
+      assertArchivePath(path);
+      const old = seen.get(path);
+      if (old) {
+        if (sha256Hex(old) !== sha256Hex(data)) throw new BackupIntegrityError('Site objects changed during export');
+        return;
+      }
+      seen.set(path, data);
       entries.push({ name: path, data });
-      files.push({ path, bytes: data.byteLength, sha256: sha256Hex(data) });
+      files.push({ path, bytes: data.byteLength, sha256: sha256Hex(data), ...(contentType ? { contentType } : {}) });
     };
 
-    const contentPrefix = `projects/${project.id}/`;
-    const contentObjs = await this.cfg.s3.listAll(this.cfg.projectsBucket, contentPrefix);
-    for (const obj of contentObjs) {
-      const rel = obj.key.slice(contentPrefix.length);
-      if (!rel || rel.startsWith('__mosetta_media__/staging/')) continue;
-      const downloaded = await this.cfg.s3.getBytes(this.cfg.projectsBucket, obj.key);
-      if (!downloaded) continue;
-      pushFile(`content/${rel}`, downloaded.bytes);
-    }
-
-    const mediaPrefix = `projects/${project.id}/`;
-    const mediaObjs = await this.cfg.s3.listAll(this.cfg.cdnBucket, mediaPrefix);
-    for (const obj of mediaObjs) {
-      const rel = obj.key.slice(mediaPrefix.length);
-      if (!rel) continue;
-      const downloaded = await this.cfg.s3.getBytes(this.cfg.cdnBucket, obj.key);
-      if (!downloaded) continue;
-      pushFile(`media/${rel}`, downloaded.bytes);
-    }
-
+    await objects.exportFiles(pushFile);
     const appSql = await this.cfg.sqld.dumpNamespace(`app-${project.id}`);
     if (appSql) {
       pushFile('db/app.sql', appSql);
     }
+    if (state.records.length) {
+      state.validate(seen, project.id);
+      pushFile(SITE_REGISTRY_PATH, ENCODER.encode(JSON.stringify({ version: 1, records: state.records })));
+    }
 
+    const end = await SiteRegistryState.read(db, project.id);
+    if (JSON.stringify(end.records) !== JSON.stringify(state.records)) throw new BackupIntegrityError('Site editor changed during export');
     const manifest: ISiteArchiveManifest = {
       format: SITE_ARCHIVE_FORMAT,
       exportedAt: this.now().toISOString(),
@@ -101,6 +103,7 @@ export class SitePortabilityService {
       namespace: project.namespace,
       palettes: project.palettes,
       hasAppDatabase: appSql !== null,
+      hasEditorState: state.records.length > 0,
       files,
     };
 
@@ -117,62 +120,53 @@ export class SitePortabilityService {
     archiveBytes: Uint8Array,
     options?: { readonly targetProjectId?: string },
   ): Promise<ISiteImportResult> {
-    const tarBytes = await gunzip(archiveBytes);
-    const entries = parseTar(tarBytes);
-    const byName = new Map<string, Uint8Array>(entries.map((e) => [e.name, e.data]));
-
-    const manifestRaw = byName.get('manifest.json');
-    if (!manifestRaw) {
-      throw new BackupIntegrityError('Site archive is missing manifest.json');
-    }
-    const manifest = JSON.parse(DECODER.decode(manifestRaw)) as ISiteArchiveManifest;
-    if (manifest.format !== SITE_ARCHIVE_FORMAT) {
-      throw new BackupIntegrityError(`Unsupported site archive format: ${String(manifest.format)}`);
-    }
-
-    for (const rec of manifest.files) {
-      const data = byName.get(rec.path);
-      if (!data) throw new BackupIntegrityError(`Site archive missing file "${rec.path}"`);
-      if (sha256Hex(data) !== rec.sha256) {
-        throw new BackupIntegrityError(`Site archive SHA-256 mismatch for "${rec.path}"`);
-      }
-    }
-
-    const targetProjectId = options?.targetProjectId?.trim() || manifest.projectId;
-    let contentFilesRestored = 0;
-    let mediaFilesRestored = 0;
-    let appDatabaseRestored = false;
-
-    for (const rec of manifest.files) {
-      const data = byName.get(rec.path)!;
-      if (rec.path.startsWith('content/')) {
-        const rel = rec.path.slice('content/'.length);
-        await this.cfg.s3.putBytes({
-          bucket: this.cfg.projectsBucket,
-          key: `projects/${targetProjectId}/${rel}`,
-          bytes: data,
-        });
-        contentFilesRestored += 1;
-      } else if (rec.path.startsWith('media/')) {
-        const rel = rec.path.slice('media/'.length);
-        await this.cfg.s3.putBytes({
-          bucket: this.cfg.cdnBucket,
-          key: `projects/${targetProjectId}/${rel}`,
-          bytes: data,
-        });
-        mediaFilesRestored += 1;
-      } else if (rec.path === 'db/app.sql') {
-        await this.cfg.sqld.restoreNamespace(`app-${targetProjectId}`, data);
-        appDatabaseRestored = true;
-      }
+    const { byName, manifest, targetProjectId, state } = await verifySiteArchive(archiveBytes, options?.targetProjectId);
+    const db = manifest.format === SITE_ARCHIVE_FORMAT ? this.cfg.sqld.registryDatabase() : null;
+    if (db && state) await state.assertTarget(db, targetProjectId);
+    const objects = db ? await SiteArchiveObjects.open(this.cfg, db, { state, sourceProject: manifest.projectId, targetProject: targetProjectId }) : null;
+    const app = byName.get('db/app.sql');
+    const appAlreadyRestored = await this.sameTargetApp(targetProjectId, db ? app : undefined);
+    const counts = await this.restoreObjects({ manifest, byName, targetProjectId }, objects);
+    if (app && !appAlreadyRestored) await this.cfg.sqld.restoreNamespace(`app-${targetProjectId}`, app);
+    if (state && db && objects) {
+      await state.restore(db, { project: targetProjectId, media: objects.restoredMedia, source: objects.source });
+      await objects.releasePublicFiles(db);
     }
 
     return {
       manifest,
       targetProjectId,
-      contentFilesRestored,
-      mediaFilesRestored,
-      appDatabaseRestored,
+      ...counts,
+      appDatabaseRestored: Boolean(app),
+      editorStateRestored: Boolean(state),
     };
+  }
+
+  private async restoreObjects(
+    archive: { manifest: ISiteArchiveManifest; byName: Map<string, Uint8Array>; targetProjectId: string }, objects: SiteArchiveObjects | null,
+  ): Promise<{ contentFilesRestored: number; mediaFilesRestored: number }> {
+    const { manifest, byName, targetProjectId } = archive;
+    let contentFilesRestored = 0;
+    let mediaFilesRestored = 0;
+    for (const rec of manifest.files) {
+      const content = rec.path.startsWith('content/');
+      if (!content && !rec.path.startsWith('media/')) continue;
+      const data = byName.get(rec.path)!;
+      if (objects) await objects.put(rec.path, data, rec.contentType);
+      else await this.cfg.s3.putBytes({
+        bucket: content ? this.cfg.projectsBucket : this.cfg.cdnBucket,
+        key: `projects/${targetProjectId}/${rec.path.slice(content ? 8 : 6)}`, bytes: data, contentType: rec.contentType,
+      });
+      if (content) contentFilesRestored++;
+      else mediaFilesRestored++;
+    }
+    return { contentFilesRestored, mediaFilesRestored };
+  }
+
+  private async sameTargetApp(target: string, app?: Uint8Array): Promise<boolean> {
+    if (!app) return false;
+    const current = await this.cfg.sqld.dumpNamespace(`app-${target}`);
+    if (current && sha256Hex(current) !== sha256Hex(app)) throw new BackupIntegrityError('Target already has a different application database');
+    return Boolean(current);
   }
 }

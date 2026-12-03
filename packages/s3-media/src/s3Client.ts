@@ -1,5 +1,5 @@
 import { AppError, Errors } from '@mosetta/core';
-import { encodeKey } from '@mosetta/stores';
+import { encodeKey, safeStoreKey } from '@mosetta/stores';
 import type { IS3Credentials } from '@mosetta/stores';
 import { S3MediaConfigError, S3MediaUpstreamError } from './errors';
 import { S3_DEFAULT_REGION, S3_UNSIGNED_PAYLOAD, S3SigV4Signer } from './s3SigV4Signer';
@@ -130,11 +130,11 @@ export class S3Client {
   }
 
   objectUrl(bucket: string, key: string, target: TS3EndpointTarget = 'internal'): string {
-    if (!bucket) {
-      throw new S3MediaConfigError('S3 bucket name must be non-empty');
+    if (!bucket || bucket.includes('/') || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(bucket)) {
+      throw new S3MediaConfigError('S3 bucket name must be a non-empty path segment');
     }
     const base = target === 'presign' ? this.presignEndpoint : this.internalEndpoint;
-    return `${base}${encodeURIComponent(bucket)}/${encodeKey(key)}`;
+    return `${base}${encodeURIComponent(bucket)}/${encodeKey(safeStoreKey(key))}`;
   }
 
   async #send(request: ISignedFetchRequest): Promise<Response> {

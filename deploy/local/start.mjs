@@ -140,10 +140,10 @@ function ensureLocalEnv() {
     'DEV_IDP_ORIGIN=https://idp.mosetta.localhost',
     '',
     'BUILDER_URL=http://builder:8080',
-    'BUILDER_VERSION=0.0.12',
+    'BUILDER_VERSION=0.0.14',
     'EDGE_ISOLATES_DIR=/var/lib/mosetta/isolates',
     'EDGE_MAX_WARM_ISOLATES=64',
-    'EDGE_CAP_PORT=9000',
+    'EDGE_EGRESS_PORT=9001',
     `CABINET_PROJECT=${crypto.randomUUID()}`,
     '',
   ].join('\n');

@@ -107,12 +107,12 @@ export class MediaConfigError extends MediaError {
 
 /** Raised when caller-supplied media request parameters, JSON payloads, or byte ranges are invalid. */
 export class MediaRequestError extends MediaError {
-  constructor(message: string, options: IMediaErrorMetadata = {}) {
+  constructor(message: string, options: IMediaErrorMetadata & { status?: 400 | 429 } = {}) {
     super({
       appErrorType: 'MEDIA_REQUEST_ERROR',
       code: 'INVALID_REQUEST',
       message,
-      status: 400,
+      status: options.status ?? 400,
       exposure: 'public',
       publicMessage: options.publicMessage ?? 'The media request is invalid',
       retryable: false,

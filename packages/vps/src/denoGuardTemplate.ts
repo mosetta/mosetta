@@ -1,3 +1,4 @@
+import { EGRESS_HOST, fetchThroughGateway } from './publicFetch';
 import {
   VPS_CAPABILITY_PATH,
   VPS_CAP_FETCH_METHOD_HEADER,
@@ -66,9 +67,11 @@ export function isBlockedInternalUrl(rawUrl: string): boolean {
 
 /** Renders the `__mosetta_guard.ts` module loaded first by every user isolate to lock `globalThis.fetch`. */
 export function renderDenoGuardSource(options: IDenoGuardTemplateOptions): string {
-  const capEndpoint = `http://127.0.0.1:${options.capPort}${VPS_CAPABILITY_PATH}`;
+  const capEndpoint = `http://${EGRESS_HOST}:${options.capPort}${VPS_CAPABILITY_PATH}`;
   return `const rawFetch = globalThis.fetch.bind(globalThis);
 const CAP_URL = ${JSON.stringify(capEndpoint)};
+const PUBLIC_FETCH_URL = ${JSON.stringify(new URL('/fetch', capEndpoint).href)};
+const publicFetch = ${fetchThroughGateway.toString()};
 const PUBLIC_READ_ORIGINS = new Set<string>(${JSON.stringify(options.publicReadOrigins)});
 const PUBLIC_READ_TOKEN = ${JSON.stringify(options.publicReadToken)};
 
@@ -102,7 +105,7 @@ function guardedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Res
   if (isBlockedInternalUrl(rawUrl)) {
     return Promise.reject(new globalThis.TypeError('Blocked internal network fetch: ' + rawUrl));
   }
-  return rawFetch(input, init);
+  return publicFetch(rawFetch, PUBLIC_FETCH_URL, new Request(input, init));
 }
 
 Object.defineProperty(globalThis, 'fetch', {

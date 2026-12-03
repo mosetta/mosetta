@@ -1,0 +1,228 @@
+import { mediaBytesMatchType } from '@mosetta/media/signature';
+import type { ISqlDatabase, ISqlStatement } from '@mosetta/sqlite-http';
+import { safeStoreKey } from '@mosetta/stores';
+import { BackupIntegrityError } from './errors';
+import { sha256Hex } from './manifest';
+
+type TCell = string | number | null;
+export type TSiteRow = Record<string, TCell>;
+interface ISection {
+  table: string;
+  columns: string[];
+  key: string[];
+  filter?: string;
+}
+const OWNED = `(kind IN ('pages','prefabs') OR (kind='media' AND EXISTS
+  (SELECT 1 FROM media_saved_resources m WHERE m.project_id=resource_ownership.project_id AND m.resource_id=resource_ownership.resource_id)))`;
+const sections: ISection[] = [
+  { table: 'project_scopes', columns: ['id', 'title', 'title_key', 'description', 'revision', 'created_at'], key: ['id'],
+    filter: `id IN (SELECT scope_id FROM resource_ownership WHERE project_id=?1 AND ${OWNED})` },
+  { table: 'resource_ownership', columns: ['resource_id', 'kind', 'lookup_key', 'incarnation', 'scope_id', 'access_version', 'state'], key: ['resource_id'], filter: OWNED },
+  { table: 'project_content_entities', columns: ['resource_id', 'kind', 'name', 'live_rev', 'next_rev', 'locked', 'type', 'endpoint', 'names_json', 'deleted'], key: ['resource_id'] },
+  { table: 'project_content_versions', columns: ['resource_id', 'rev', 'status', 'blob_key', 'blob_sha256', 'pattern', 'roots_entry_json', 'created_at_ms'], key: ['resource_id', 'rev'] },
+  { table: 'project_content_drafts', columns: ['resource_id', 'draft_id', 'seq', 'base_rev', 'blob_key', 'blob_sha256', 'created_at', 'title', 'pattern', 'updated_at_ms'], key: ['resource_id', 'draft_id'] },
+  { table: 'project_content_gone', columns: ['pattern'], key: ['pattern'] },
+  { table: 'project_content_heads', columns: ['revision', 'generation', 'config_json', 'icon_tag', 'icon_type', 'updated_at_ms'], key: [] },
+  { table: 'media_saved_resources', columns: ['resource_id', 'incarnation', 'sha256', 'size', 'content_type', 'md5', 'final_key'], key: ['resource_id'] },
+  { table: 'media_resource_publications', columns: ['resource_id', 'incarnation', 'state'], key: ['resource_id'] },
+];
+const readSql = sections.map(({ table, columns, filter }) => `SELECT '${table}' AS section,
+  json_object(${columns.map((col) => `'${col}',${col}`).join(',')}) AS value
+  FROM ${table} WHERE project_id=?1 ${filter ? `AND ${filter}` : ''}`).join(' UNION ALL ');
+const RECORDS = `SELECT section,value FROM (${readSql}) ORDER BY section,value`;
+export const SITE_REGISTRY_PATH = 'registry/site.json';
+export interface ISiteStateRecord { section: string; value: string }
+export interface IPortableMediaRow { resourceId: string; incarnation: string; sha256: string; size: number; type: string; finalKey: string }
+export interface ISiteMediaSource { key: string; generation: number }
+interface IRestoreTarget { project: string; media: Map<string, IRestoredMedia>; source: ISiteMediaSource | null }
+export interface IRestoredMedia { savedVersion: string; publicUrl?: string }
+const invalid = (message: string): never => {
+  throw new BackupIntegrityError(message);
+};
+const fingerprint = (values: unknown[]) => sha256Hex(new TextEncoder().encode(JSON.stringify(values)));
+
+export class SiteRegistryState {
+  readonly rows = new Map<string, TSiteRow[]>();
+
+  constructor(readonly records: ISiteStateRecord[]) {
+    if (!Array.isArray(records)) invalid('Malformed site registry archive');
+    const seen = new Set<string>();
+    for (const record of records) {
+      const def = sections.find((s) => s.table === record?.section);
+      if (!def || typeof record.value !== 'string') throw new BackupIntegrityError('Unknown site registry section');
+      const row = JSON.parse(record.value) as TSiteRow;
+      if (!row || Object.keys(row).length !== def.columns.length || !def.columns.every((k) => Object.hasOwn(row, k) && (row[k] === null || typeof row[k] === 'string' || Number.isSafeInteger(row[k])))) {
+        invalid('Malformed site registry row');
+      }
+      const pk = JSON.stringify([def.table, ...def.key.map((k) => row[k])]);
+      if (seen.has(pk)) invalid('Duplicate site registry identity');
+      seen.add(pk);
+      const rows = this.rows.get(def.table) ?? [];
+      rows.push(row);
+      this.rows.set(def.table, rows);
+    }
+  }
+
+  static async read(db: ISqlDatabase, project: string): Promise<SiteRegistryState> {
+    const result = await db.prepare(RECORDS).bind(project).all<ISiteStateRecord>();
+    return new SiteRegistryState(result.results);
+  }
+
+  media(): IPortableMediaRow[] {
+    return (this.rows.get('media_saved_resources') ?? []).map((r) => {
+      if (typeof r.resource_id !== 'string' || typeof r.incarnation !== 'string' || !/^[\w-]+$/.test(r.resource_id)
+        || !/^[\w-]+$/.test(r.incarnation) || typeof r.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(r.sha256)
+        || typeof r.size !== 'number' || r.size <= 0 || typeof r.content_type !== 'string' || typeof r.final_key !== 'string') {
+        throw new BackupIntegrityError('Invalid saved media in site archive');
+      }
+      return { resourceId: r.resource_id, incarnation: r.incarnation, sha256: r.sha256, size: r.size, type: r.content_type, finalKey: safeStoreKey(r.final_key) };
+    });
+  }
+
+  validate(files: ReadonlyMap<string, Uint8Array>, project: string): void {
+    this.validateBlobs(files);
+    this.validateOwnership();
+    this.validateEditorReferences();
+    this.validateMedia(files, project);
+  }
+
+  private validateBlobs(files: ReadonlyMap<string, Uint8Array>): void {
+    for (const kind of ['project_content_drafts', 'project_content_versions']) {
+      for (const row of this.rows.get(kind) ?? []) {
+        const body = files.get(`content/${row.blob_key}`);
+        if (typeof row.blob_sha256 !== 'string' || row.blob_key !== `blobs/${row.blob_sha256}.json`
+          || !body || sha256Hex(body) !== row.blob_sha256) invalid('Missing or inconsistent editor blob');
+      }
+    }
+  }
+
+  private ownership(): Map<TCell, TSiteRow> {
+    return new Map((this.rows.get('resource_ownership') ?? []).map((r) => [r.resource_id, r]));
+  }
+
+  private validateOwnership(): void {
+    const ownership = this.ownership();
+    const scopes = new Set((this.rows.get('project_scopes') ?? []).map((r) => r.id));
+    for (const row of ownership.values()) {
+      if (!['media', 'pages', 'prefabs'].includes(String(row.kind)) || (row.state === 'live' && !scopes.has(row.scope_id))) invalid('Invalid resource scope');
+    }
+    for (const row of this.rows.get('project_content_entities') ?? []) {
+      const owner = ownership.get(row.resource_id);
+      if (!owner || owner.kind !== row.kind || (owner.state === 'live' && owner.lookup_key !== `${row.kind}/${row.name}`)) invalid('Invalid editor ownership');
+    }
+  }
+
+  private validateEditorReferences(): void {
+    const entities = new Map((this.rows.get('project_content_entities') ?? []).map((r) => [r.resource_id, r]));
+    const versions = new Set((this.rows.get('project_content_versions') ?? []).map((r) => JSON.stringify([r.resource_id, r.rev])));
+    for (const entity of entities.values()) {
+      if (typeof entity.name !== 'string' || !/^[a-z][A-Za-z0-9]*$/.test(entity.name)) invalid('Invalid archived entity name');
+      if (entity.live_rev !== null && !versions.has(JSON.stringify([entity.resource_id, entity.live_rev]))) invalid('Missing live editor version');
+    }
+    for (const table of ['project_content_drafts', 'project_content_versions']) {
+      for (const row of this.rows.get(table) ?? []) {
+        if (!entities.has(row.resource_id)) invalid('Missing parent for editor revision');
+        if (table === 'project_content_drafts' && (typeof row.draft_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(row.draft_id))) {
+          invalid('Invalid archived draft ID');
+        }
+      }
+    }
+  }
+
+  private validateMedia(files: ReadonlyMap<string, Uint8Array>, project: string): void {
+    const ownership = this.ownership();
+    const media = new Map(this.media().map((r) => [r.resourceId, r]));
+    const savedPaths = new Set([...media.values()].map((item) => `content/__mosetta_media__/${SiteRegistryState.savedKey(project, item)}`));
+    for (const path of files.keys()) {
+      if (path.startsWith('content/__mosetta_media__/') && !savedPaths.has(path)) invalid('Unknown managed media object in archive');
+    }
+    for (const m of media.values()) {
+      const owner = ownership.get(m.resourceId);
+      const bytes = files.get(`content/__mosetta_media__/${SiteRegistryState.savedKey(project, m)}`);
+      if (!owner || owner.kind !== 'media' || owner.incarnation !== m.incarnation || !bytes
+        || bytes.length !== m.size || sha256Hex(bytes) !== m.sha256) throw new BackupIntegrityError('Incomplete archived private media');
+      if (!mediaBytesMatchType(bytes, m.type)) invalid('Archived media bytes do not match their declared format');
+    }
+    this.validatePublicMedia(files, media);
+  }
+
+  private validatePublicMedia(files: ReadonlyMap<string, Uint8Array>, media: Map<string, IPortableMediaRow>): void {
+    for (const row of this.rows.get('media_resource_publications') ?? []) {
+      const m = media.get(String(row.resource_id));
+      const bytes = m && files.get(`media/${m.finalKey}`);
+      if ((row.state !== 'published' && row.state !== 'sealed') || row.incarnation !== m?.incarnation || !bytes || sha256Hex(bytes) !== m.sha256) invalid('Incomplete public media release');
+    }
+  }
+
+  static savedKey(project: string, m: IPortableMediaRow): string {
+    return `saved/${project}/${m.resourceId}/${m.incarnation}/${m.sha256}`;
+  }
+
+  private async matchingPublications(db: ISqlDatabase, project: string, rows: TSiteRow[]): Promise<TSiteRow[]> {
+    const sealed = await db.prepare(`SELECT resource_id,incarnation,operation_id FROM media_resource_publications
+      WHERE project_id=? AND state='sealed'`).bind(project).all<{ resource_id: string; incarnation: string; operation_id: string }>();
+    const pending = new Set(sealed.results.filter((r) => r.operation_id === fingerprint([project, 'media_resource_publications', r.resource_id, r.incarnation])).map((r) => r.resource_id));
+    return rows.map((r) => r.state === 'sealed' && pending.has(String(r.resource_id)) ? { ...r, state: 'published' } : r);
+  }
+
+  async assertTarget(db: ISqlDatabase, project: string): Promise<SiteRegistryState> {
+    if (!await db.prepare('SELECT 1 AS ok FROM projects WHERE id=?').bind(project).first()) invalid('Register the target project before importing its editor');
+    const existing = await SiteRegistryState.read(db, project);
+    for (const def of sections) {
+      const archived = this.rows.get(def.table) ?? [];
+      const incoming = def.table === 'media_resource_publications' ? archived.map((r) => ({ ...r, state: 'published' })) : archived;
+      const actual = existing.rows.get(def.table) ?? [];
+      const old = def.table === 'media_resource_publications' ? await this.matchingPublications(db, project, actual) : actual;
+      if (def.table === 'project_scopes') continue;
+      // Disjoint projects have separate route manifests. Do not mix independently edited histories.
+      if (old.length && (incoming.length !== old.length || JSON.stringify(incoming) !== JSON.stringify(old))) {
+        invalid('Target project already contains conflicting editable state');
+      }
+    }
+    for (const row of this.rows.get('project_scopes') ?? []) {
+      const old = await db.prepare('SELECT id,title_key FROM project_scopes WHERE project_id=? AND (id=? OR title_key=?)')
+        .bind(project, row.id, row.title_key).all<{ id: string; title_key: string }>();
+      if (old.results.some((s) => s.id !== row.id || s.title_key !== row.title_key)) invalid('Conflicting scope in target project');
+    }
+    return existing;
+  }
+
+  async restore(db: ISqlDatabase, target: IRestoreTarget): Promise<void> {
+    const { project } = target;
+    const expected = await this.assertTarget(db, project);
+    const records = JSON.stringify(expected.records);
+    const plan: ISqlStatement[] = [db.prepare(`WITH current AS (${RECORDS}), expected AS
+        (SELECT json_extract(value,'$.section') AS section,json_extract(value,'$.value') AS value FROM json_each(?2))
+      INSERT INTO project_io_assert(required) SELECT NULL WHERE EXISTS(SELECT * FROM current EXCEPT SELECT * FROM expected)
+      OR EXISTS(SELECT * FROM expected EXCEPT SELECT * FROM current)`).bind(project, records)];
+    plan.push(db.prepare(`INSERT INTO project_io_assert(required) SELECT NULL WHERE EXISTS (
+      SELECT 1 FROM json_each(?) j JOIN project_scopes s ON s.project_id=? AND
+      (s.id=json_extract(j.value,'$.id') OR s.title_key=json_extract(j.value,'$.title_key'))
+      WHERE s.id<>json_extract(j.value,'$.id') OR s.title_key<>json_extract(j.value,'$.title_key'))`)
+      .bind(JSON.stringify(this.rows.get('project_scopes') ?? []), project));
+    for (const def of sections) {
+      const rows = (this.rows.get(def.table) ?? []).map((r) => this.targetRow(def.table, r, target));
+      if (!rows.length) continue;
+      const cols = Object.keys(rows[0]);
+      // Columns originate only from the fixed section schema and target-side media facts.
+      plan.push(db.prepare(`INSERT INTO ${def.table}(project_id,${cols.join(',')}) SELECT ?, ${cols.map((c) => `json_extract(value,'$.${c}')`).join(',')}
+        FROM json_each(?) WHERE 1 ON CONFLICT(project_id${def.key.map((k) => `,${k}`).join('')}) DO NOTHING`).bind(project, JSON.stringify(rows)));
+    }
+    await db.batch(plan);
+  }
+
+  private targetRow(table: string, row: TSiteRow, target: IRestoreTarget): TSiteRow {
+    const { project, media, source } = target;
+    if (table !== 'media_saved_resources' && table !== 'media_resource_publications') return row;
+    const id = String(row.resource_id);
+    const stored = media.get(id);
+    if (!stored || !source) throw new BackupIntegrityError('Target media binding is incomplete');
+    const operation = fingerprint([project, table, id, row.incarnation]);
+    if (table === 'media_resource_publications') {
+      if (!stored.publicUrl) throw new BackupIntegrityError('Target public media is incomplete');
+      return { ...row, state: 'sealed', operation_id: operation, copy_digest: operation, public_url: stored.publicUrl, public_version: null, request_digest: null };
+    }
+    return { ...row, completion_operation_id: operation, source_key: source.key, source_generation: source.generation,
+      saved_key: `saved/${project}/${id}/${row.incarnation}/${row.sha256}`, saved_version: stored.savedVersion };
+  }
+}

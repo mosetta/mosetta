@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   NatsClusterBus,
   NatsJetStreamKv,
@@ -383,6 +383,17 @@ describe('@mosetta/cluster-nats', () => {
 
     client1.close();
     client2.close();
+  });
+
+  it('keeps foreground pruning bounded for 10,000 active cluster keys', async () => {
+    const bus = { subscribe: () => ({ unsubscribe() {} }), publish() {} };
+    const limiter = new NatsRateLimiter({ bus, limit: 1, maxKeys: 10_000, pruneInterval: 1, now: () => 10_000 });
+    const fullSweep = vi.spyOn(limiter, 'prune');
+    for (let n = 0; n < 10_100; n++) await limiter.limit({ key: 'key-' + n });
+    expect(limiter.size).toBe(10_000);
+    expect((await limiter.limit({ key: 'key-10099' })).success).toBe(false);
+    expect(fullSweep).not.toHaveBeenCalled();
+    limiter.dispose();
   });
 
   it('enforces a shared sliding-window limit across 2 nodes and degrades gracefully when offline', async () => {

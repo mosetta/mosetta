@@ -1,3 +1,4 @@
+import { HranaShardRouter } from '@mosetta/sqlite-http';
 import {
   S3BackupBucketClient,
   SitePortabilityService,
@@ -39,6 +40,7 @@ export function createVpsSitePortabilityFor(
     cdnBucket: config.cdnBucket,
     sqld: new SqldDumpClient({
       url: sqldUrl,
+      shardRouter: HranaShardRouter.parse(env.SQLD_SHARDS),
       namespaceUrl: optStr(env.SQLD_NAMESPACE_URL),
       namespaceMode,
       adminUrl: optStr(env.SQLD_ADMIN_URL),
@@ -65,6 +67,7 @@ export function createVpsSitePortabilityFor(
         contentFilesRestored: imported.contentFilesRestored,
         mediaFilesRestored: imported.mediaFilesRestored,
         appDatabaseRestored: imported.appDatabaseRestored,
+        editorStateRestored: imported.editorStateRestored,
       };
     },
   });

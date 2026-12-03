@@ -12,6 +12,8 @@ export * from './storageModel';
 export * from './mediaPublication';
 export * from './mediaPreviewGrants';
 export * from './mediaValidation';
+export * from './mediaSignature';
+export * from './mediaMaintenance';
 export * from './mediaResourceGate';
 export * from './mediaUploadWorkflow';
 export * from './mediaAccessWorkflow';

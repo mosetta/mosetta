@@ -6,8 +6,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import { login, tokenFor, publishTargetOf } from '../../cli/src/login.mjs';
-import { credentialPath, readCredential } from '../../cli/src/oauthCredentials.mjs';
+import { login, loginTargetOf, tokenFor, publishTargetOf } from '../../cli/src/login.mjs';
+import { credentialPath, readCredential, writeCredential } from '../../cli/src/oauthCredentials.mjs';
 import { deviceFixture } from '../identity/deviceFixture';
 const urlOf = (value: RequestInfo | URL) => value instanceof Request ? value.url : value.toString();
 const execute = promisify(execFile);
@@ -66,6 +66,38 @@ async function fixture(origin = 'https://root.test') {
   };
 }
 describe('CLI Root OAuth storage and one-use transport', () => {
+  it('pins personal login inputs and reuses the public client even across separate consent flows', async () => {
+    const f = await fixture();
+    try {
+      const extra = 'https://other.example';
+      fs.mkdirSync(path.join(f.dir, '.mosetta'));
+      fs.writeFileSync(path.join(f.dir, '.mosetta', 'publish.json'), JSON.stringify({ targets: { default: {
+        cabinet: f.origin, api: extra, authOrigins: [extra],
+      } } }));
+      const env = { MOSETTA_CONFIG_DIR: f.dir };
+      expect(() => loginTargetOf(f.dir, 'default', {}, env)).toThrow('--cabinet');
+      expect(loginTargetOf(f.dir, 'default', { cabinet: f.origin }, env)).toEqual({ cabinet: f.origin, api: undefined, authOrigins: [] });
+      expect(loginTargetOf(f.dir, 'default', { cabinet: f.origin, api: extra }, env).api).toBe(extra);
+      let registrations = 0;
+      const fetcher: typeof fetch = (input, init) => {
+        if (new URL(urlOf(input)).pathname === '/register') registrations++;
+        return f.fetchImpl(input, init);
+      };
+      await f.signIn(fetcher);
+      await f.signIn(fetcher);
+      expect(registrations).toBe(1);
+      expect(loginTargetOf(f.dir, 'default', {}, env).authOrigins).toEqual([]);
+      const saved = readCredential(f.file);
+      writeCredential(f.file, { ...saved, version: 1, destinations: [f.origin, extra] });
+      for (const tokenEnv of [{}, { MOSETTA_TOKEN: saved.accessToken }]) {
+        await expect(tokenFor(f.origin, { dir: f.dir, env: tokenEnv, fetchImpl: f.fetchImpl,
+          now: () => f.now() * 1000, destination: extra })).rejects.toThrow('destination');
+      }
+      expect((await f.current())?.token).toBe(saved.accessToken);
+    } finally {
+      f.closeAll();
+    }
+  });
   it('runs headlessly through actual program consent and refreshes within the fixed family end', async () => {
     const f = await fixture();
     try {

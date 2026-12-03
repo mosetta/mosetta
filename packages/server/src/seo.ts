@@ -124,10 +124,7 @@ export function robotsTxt(publicOrigin: string): string {
 }
 
 /** a published page belongs in the sitemap: a concrete route, rendered on the server, not hidden, not a layout */
-export function isIndexable(pattern: string, doc: { ssr?: unknown; meta?: { noindex?: unknown } } | null): boolean {
-  if (!doc || doc.ssr !== true || doc.meta?.noindex === true) return false;
-  return !pattern.includes('{') && !pattern.includes('?') && !pattern.startsWith('/_');
-}
+export { isIndexableRoute as isIndexable } from '@mosetta/content/sitemap';
 
 /** how long a site's robots, sitemap and gone answers may be kept */
 export const SEO_CACHE_CONTROL = 'public, max-age=300';

@@ -1,5 +1,6 @@
 import { Errors } from '@mosetta/core';
 import type { ITelemetryEventSchema } from './schemaTypes';
+import { TelemetryStorageError } from './errors';
 import { TelemetrySchemaValidator } from './schemaValidator';
 import type {
   ITelemetryBatchResult,
@@ -44,7 +45,9 @@ export class TelemetryIngestBuffer {
 
   private timer: ReturnType<typeof setInterval> | null = null;
 
-  private flushing = false;
+  private pendingFlush: Promise<number> | null = null;
+
+  private closing: Promise<void> | null = null;
 
   private acceptedTotal = 0;
 
@@ -92,6 +95,10 @@ export class TelemetryIngestBuffer {
   }
 
   enqueue(events: readonly ITelemetryEvent[]): ITelemetryBatchResult {
+    if (this.closing) {
+      this.droppedTotal += events.length;
+      return { accepted: 0, dropped: events.length };
+    }
     let accepted = 0;
     let dropped = 0;
     const byProject = new Map<string, ITelemetryEvent[]>();
@@ -124,24 +131,27 @@ export class TelemetryIngestBuffer {
     return { accepted, dropped };
   }
 
-  async flush(): Promise<number> {
-    if (this.flushing || this.buffer.length === 0) return 0;
-    this.flushing = true;
+  flush(): Promise<number> {
+    if (!this.pendingFlush && this.buffer.length > 0) {
+      this.pendingFlush = this.drain().finally(() => {
+        this.pendingFlush = null;
+      });
+    }
+    return this.pendingFlush ?? Promise.resolve(0);
+  }
+
+  private async drain(): Promise<number> {
     let written = 0;
-    try {
-      while (this.buffer.length > 0) {
-        const batch = this.buffer.splice(0, this.flushBatchSize);
-        try {
-          await this.store.writeBatch(batch);
-          written += batch.length;
-          this.flushedTotal += batch.length;
-        } catch (err) {
-          this.recordFlushFailure(batch, Errors.toError(err));
-          break;
-        }
+    while (this.buffer.length > 0) {
+      const batch = this.buffer.splice(0, this.flushBatchSize);
+      try {
+        await this.store.writeBatch(batch);
+        written += batch.length;
+        this.flushedTotal += batch.length;
+      } catch (err) {
+        this.recordFlushFailure(batch, Errors.toError(err));
+        break;
       }
-    } finally {
-      this.flushing = false;
     }
     return written;
   }
@@ -171,12 +181,22 @@ export class TelemetryIngestBuffer {
     };
   }
 
-  async close(): Promise<void> {
+  close(): Promise<void> {
+    this.closing ??= Promise.resolve().then(() => this.finish());
+    return this.closing;
+  }
+
+  private async finish(): Promise<void> {
     if (this.timer !== null) {
       clearInterval(this.timer);
       this.timer = null;
     }
+    const errors = this.flushErrors;
     await this.flush();
+    if (this.buffer.length && this.flushErrors === errors) await this.flush();
     await this.store.close?.();
+    if (this.buffer.length || this.flushErrors > errors) {
+      throw new TelemetryStorageError('Telemetry store could not persist the final batch');
+    }
   }
 }

@@ -89,10 +89,10 @@ function summarizeDistributions(
   }));
 }
 
-async function fetchBlockDoc(entry: ICatalogEntry): Promise<string | null> {
+async function fetchBlockDoc(entry: ICatalogEntry, publicFetch: typeof fetch): Promise<string | null> {
   if (!entry.docUrl) return null;
   try {
-    const res = await fetch(entry.docUrl, { signal: AbortSignal.timeout(10_000) });
+    const res = await publicFetch(entry.docUrl, { signal: AbortSignal.timeout(10_000) });
     if (!res.ok) return null;
     const text = await res.text();
     return text.length > DOC_CHARS_MAX ? `${text.slice(0, DOC_CHARS_MAX)}\n\n… (the page goes on)` : text;
@@ -239,7 +239,7 @@ export class McpCatalogToolset {
     if (!reference || !entry) throw new McpToolError(`no block ${asked} on ${site} — list_blocks names them`);
     const [described, doc] = await Promise.all([
       this.site.schemasOf(site, [reference]).then((schemaOf) => schemaOf(reference)),
-      fetchBlockDoc(entry),
+      fetchBlockDoc(entry, this.site.fetchPublic),
     ]);
     if (!described && !doc) {
       throw new McpToolError(`${asked} describes no settings and has no page — read a block of its kind on a page (read_node)`);

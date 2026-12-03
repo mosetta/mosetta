@@ -14,6 +14,9 @@ import { SCHEMA_TABLES_PART_4 } from './migrations/schemaTablesPart4';
 import { SCHEMA_INDEXES_AND_VIEWS } from './migrations/schemaIndexesAndViews';
 import { SCHEMA_TRIGGERS_PART_1 } from './migrations/schemaTriggersPart1';
 import { SCHEMA_TRIGGERS_PART_2 } from './migrations/schemaTriggersPart2';
+import { MEDIA_LIFECYCLE_SQL } from './migrations/mediaLifecycle';
+import { IDENTITY_LIFECYCLE_SQL } from './migrations/identityLifecycle';
+import { CATALOGUE_RECOVERY_SQL } from './migrations/catalogueRecovery';
 import type { IMigration } from './migrations/types';
 
 export type { IMigration };
@@ -30,4 +33,7 @@ const BASELINE_SQL = [
 
 export const REGISTRY_MIGRATIONS: readonly IMigration[] = [
   { name: '0001_init', sql: BASELINE_SQL },
+  { name: '0002_media_lifecycle', sql: MEDIA_LIFECYCLE_SQL },
+  { name: '0004_identity_lifecycle', sql: IDENTITY_LIFECYCLE_SQL },
+  { name: '0005_catalogue_recovery', sql: CATALOGUE_RECOVERY_SQL },
 ];

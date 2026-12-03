@@ -11,7 +11,7 @@ import { releasedIdsOf, resolveAutoReleased, staticBuild } from '../src/staticBu
 import { deploy } from '../src/deploy.mjs';
 import { doctorLinesOf, parseDoctorArgs, runDoctor } from '../src/doctor.mjs';
 import { raiseVersion } from '../src/version.mjs';
-import { forget, linkPublishTarget, login, publishTargetOf, tokenFor } from '../src/login.mjs';
+import { forget, linkPublishTarget, login, loginTargetOf, publishTargetOf, tokenFor } from '../src/login.mjs';
 import { apiOfCabinet, bridgeMcp } from '../src/mcp.mjs';
 import { push } from '../src/push.mjs';
 import { secretArgsOf, secretCommand, secretLinesOf } from '../src/secrets.mjs';
@@ -323,16 +323,11 @@ switch (cmd) {
     try {
       const target = opt('--target', 'default');
       const overrides = publishOverrides();
-      const { cabinet, api, authOrigins } = publishTargetOf(root, target, {
-        ...overrides,
-        defaultToCloud: true,
-      });
-      const resolvedApi = overrides.api ?? api;
-      const mergedAuthOrigins = [...(authOrigins ?? []), ...(overrides.authOrigins ?? [])];
       if (cmd === 'login') {
+        const { cabinet, api, authOrigins } = loginTargetOf(root, target, overrides);
         const signedIn = await login(cabinet, {
-          api: resolvedApi,
-          authOrigins: mergedAuthOrigins,
+          api,
+          authOrigins,
           allowOrigins: values('--allow-origin'),
           open: flag('--no-browser') ? () => undefined : undefined,
         });
@@ -341,7 +336,7 @@ switch (cmd) {
             root,
             target,
             cabinet,
-            api: resolvedApi ?? signedIn.api,
+            api: signedIn.api,
             site: overrides.project,
             targetPath: overrides.targetPath,
             paletteId: overrides.paletteId,
@@ -350,6 +345,7 @@ switch (cmd) {
           });
         }
       } else {
+        const { cabinet } = publishTargetOf(root, target, { ...overrides, defaultToCloud: true });
         sectionLog('cli')((await forget(cabinet)) ? `signed out of ${cabinet} here — revoke the program connection in Root to end it everywhere` : `not signed in to ${cabinet}`);
       }
     } catch (e) {

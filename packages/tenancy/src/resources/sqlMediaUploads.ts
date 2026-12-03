@@ -32,7 +32,7 @@ export interface IMediaTicketRecord {
 }
 
 export type TMediaIssueDirectResult = { readonly ok: true; readonly ownership: IResourceOwnership }
-  | { readonly ok: false; readonly code: 'FORBIDDEN' | 'CONFLICT' };
+  | { readonly ok: false; readonly code: 'FORBIDDEN' | 'CONFLICT' | 'QUOTA' };
 
 const columns = ['ticket_digest', 'project_id', 'resource_id', 'incarnation', 'scope_id', 'access_version', 'owner_person_id', 'owner_proof_digest',
   'continuation_json', 'source_key', 'source_generation', 'command_digest', 'expected_sha256', 'size', 'content_type', 'staging_key', 'final_key', 'issue_operation_id', 'publish_operation_id', 'expires_at_ms'];
@@ -133,6 +133,7 @@ export class SqlMediaUploads {
         },
       };
     } catch (error) {
+      if (String(error).includes('media_project_quota')) return { ok: false, code: 'QUOTA' };
       if (!isGuardError(error)) throw new IdentityError('IDENTITY_UNAVAILABLE');
       const live = await this.db.prepare(AUTHORITY_LIVE_SQL)
         .bind(authorityJson, '{}', '', proofJson, ticket.projectId, ticket.expiresAtMs, ticket.scopeId)

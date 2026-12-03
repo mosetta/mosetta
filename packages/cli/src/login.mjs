@@ -11,7 +11,7 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import { spawn } from 'node:child_process';
 import { isValidPackageName, parsePackageName } from '@mosetta/runtime/naming';
-import { credentialPath, forgetCredential, readCredential, withCredentialLock, writeCredential } from './oauthCredentials.mjs';
+import { cloudApiOrigins, credentialPath, forgetCredential, readCredential, withCredentialLock, writeCredential } from './oauthCredentials.mjs';
 import { currentToken, deviceLogin, discover, originOf } from './oauthClient.mjs';
 import { answersOf } from './mcp.mjs';
 import { createSiteOnCabinet, isValidSiteName } from './site.mjs';
@@ -19,18 +19,13 @@ import { createSiteOnCabinet, isValidSiteName } from './site.mjs';
 export const DEFAULT_CLOUD_CABINET = 'https://platform.mosetta.org';
 export const DEFAULT_CLOUD_API = 'https://api.mosetta.org';
 
-const KNOWN_CABINET_APIS = {
-  'https://platform.mosetta.org': 'https://api.mosetta.org',
-  'https://platform.mosetta.dev': 'https://api.mosetta.dev',
-};
-
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function knownApiForCabinet(cabinet) {
   try {
-    return KNOWN_CABINET_APIS[originOf(cabinet)] ?? null;
+    return cloudApiOrigins[originOf(cabinet)] ?? null;
   } catch {
     return null;
   }
@@ -596,6 +591,21 @@ export function configDir(env = process.env) {
 
 export const installationOf = originOf;
 
+/** Project metadata may select a known installation, but only the user can trust a new one. */
+export function loginTargetOf(root, target, overrides = {}, env = process.env) {
+  const { cabinet } = publishTargetOf(root, target, { ...overrides, env, defaultToCloud: true });
+  if (!overrides.cabinet && !env.MOSETTA_CABINET && !knownApiForCabinet(cabinet)) {
+    const saved = readCredential(credentialPath(configDir(env), cabinet));
+    if (saved?.installation !== cabinet || !saved.destinations?.includes(cabinet)) {
+      throw new Error('login: confirm the custom installation with --cabinet or MOSETTA_CABINET');
+    }
+  }
+  const api = overrides.api || env.MOSETTA_API;
+  const authOrigins = overrides.authOrigins?.length ? overrides.authOrigins
+    : (env.MOSETTA_AUTH_ORIGINS ?? '').split(',').map((item) => item.trim()).filter(Boolean);
+  return { cabinet, api, authOrigins };
+}
+
 /**
  * A current pass from the environment or the new OAuth store; legacy credential files are ignored.
  * @param {string} cabinet
@@ -630,9 +640,9 @@ export async function login(cabinet, { label = `Mosetta CLI on ${os.hostname()}`
   const resolvedApi = api ? originOf(api) : await discoverSiblingApi(metadata.installation, metadata.issuer, fetchImpl);
   const destinations = [...new Set([metadata.installation, ...(resolvedApi ? [resolvedApi] : []), ...authOrigins.map(originOf), ...allowOrigins.map(originOf)])];
   log('Allowed destinations: ' + destinations.join(', '));
-  const record = await deviceLogin(metadata, { label, fetchImpl, log, open, sleep, now,
-    destinations });
   const file = credentialPath(dir, metadata.installation);
+  const record = await deviceLogin(metadata, { label, fetchImpl, log, open, sleep, now,
+    destinations, registrationFile: file + '.client' });
   await withCredentialLock(file, () => writeCredential(file, record));
   log(`Connected to ${metadata.issuer}. This program connection ends on ${new Date(record.sessionExpiresAt).toISOString().slice(0, 10)}.`);
   log(`Manage or revoke this connection at ${metadata.issuer}/account`);

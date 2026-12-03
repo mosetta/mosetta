@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@mosetta/core": "workspace:*",
+    "@mosetta/media": "workspace:*",
     "@mosetta/s3-media": "workspace:*",
     "@mosetta/sqlite-http": "workspace:*",
     "@mosetta/stores": "workspace:*",

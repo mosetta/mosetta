@@ -1,3 +1,4 @@
+import { VpsConfigError } from './errors';
 import { hostResourceMetadata, isHostResourceMetadata } from '@mosetta/auth-service';
 import type { IRootProjectTemplateData } from '@mosetta/host-platform/wiring';
 import type { IS3Credentials } from '@mosetta/stores';
@@ -99,10 +100,21 @@ export function hostIdentityDiscoveryFor(
   return hostResourceMetadata(request, issuer);
 }
 
-function s3CredentialsOf(env: IVpsEnv): IS3Credentials | null {
-  const accessKeyId = optStr(env.S3_ACCESS_KEY_ID);
-  const secretAccessKey = optStr(env.S3_SECRET_ACCESS_KEY);
+function s3CredentialsOf(id: string | undefined, secret: string | undefined): IS3Credentials | null {
+  const accessKeyId = optStr(id);
+  const secretAccessKey = optStr(secret);
   return accessKeyId && secretAccessKey ? { accessKeyId, secretAccessKey } : null;
+}
+
+function publicReaderOf(env: IVpsEnv): IS3Credentials | null {
+  const publicReader = s3CredentialsOf(env.S3_PUBLIC_READ_ACCESS_KEY_ID, env.S3_PUBLIC_READ_SECRET_ACCESS_KEY);
+  if (!publicReader && (optStr(env.S3_PUBLIC_READ_ACCESS_KEY_ID) || optStr(env.S3_PUBLIC_READ_SECRET_ACCESS_KEY))) {
+    throw new VpsConfigError('Public S3 reads require both reader credentials');
+  }
+  if (publicReader?.accessKeyId && publicReader.accessKeyId === optStr(env.S3_ACCESS_KEY_ID)) {
+    throw new VpsConfigError('Public S3 reads require a separate read-only identity');
+  }
+  return publicReader;
 }
 
 function s3ProviderEndpointOf(internalEndpoint: string): string {
@@ -204,6 +216,7 @@ function resolveS3Config(
   | 's3ProviderEndpoint'
   | 's3InternalVirtualOrigin'
   | 's3Credentials'
+  | 's3PublicReadCredentials'
   | 's3Region'
   | 'projectsBucket'
   | 'codeBucket'
@@ -227,6 +240,10 @@ function resolveS3Config(
   const codeBucket = strOr(env.S3_BUCKET_CODE, 'mosetta-code');
   const codePrivateBucket = strOr(env.S3_BUCKET_CODE_PRIVATE, 'mosetta-code-private');
   const cdnBucket = strOr(env.S3_BUCKET_CDN, 'mosetta-cdn');
+  if (new Set([codeBucket, cdnBucket, projectsBucket, codePrivateBucket]).size !== 4) {
+    throw new VpsConfigError('Public and private S3 buckets must have distinct names');
+  }
+
 
   const joinBucket = (base: string, bucket: string): string => (base ? `${base}/${bucket}` : '');
   const subOrigin = (sub: string): string => hostWithScheme(domains.scheme, prefixHost(sub, domains.platformDomain));
@@ -246,7 +263,8 @@ function resolveS3Config(
     s3PublicEndpoint,
     s3ProviderEndpoint,
     s3InternalVirtualOrigin,
-    s3Credentials: s3CredentialsOf(env),
+    s3Credentials: s3CredentialsOf(env.S3_ACCESS_KEY_ID, env.S3_SECRET_ACCESS_KEY),
+    s3PublicReadCredentials: publicReaderOf(env),
     s3Region: strOr(env.S3_REGION, 'auto'),
     projectsBucket,
     codeBucket,

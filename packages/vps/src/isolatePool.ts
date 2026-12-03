@@ -1,3 +1,4 @@
+import { EGRESS_HOST } from './publicFetch';
 import { Errors } from '@mosetta/core';
 import type { IWorkerCode } from '@mosetta/server/types';
 import type { IEdgeRuntimeHost, IWarmIsolate } from './edgeRuntimeTypes';
@@ -6,6 +7,7 @@ import { hashName } from './vpsEncoding';
 
 export interface IWarmIsolatePoolOptions {
   readonly host: IEdgeRuntimeHost;
+  readonly capPort: number;
   readonly materializer: IsolateMaterializer;
   readonly isolatesDir: string;
   readonly maxWarmIsolates: number;
@@ -72,6 +74,8 @@ export class WarmIsolatePool {
 
   private readonly isolatesDir: string;
 
+  private readonly allowedHost: string;
+
   private readonly maxWarmIsolates: number;
 
   private readonly memoryLimitMb: number;
@@ -82,6 +86,7 @@ export class WarmIsolatePool {
 
   constructor(options: IWarmIsolatePoolOptions) {
     this.host = options.host;
+    this.allowedHost = EGRESS_HOST + ':' + options.capPort;
     this.materializer = options.materializer;
     this.isolatesDir = options.isolatesDir;
     this.maxWarmIsolates = options.maxWarmIsolates;
@@ -124,6 +129,8 @@ export class WarmIsolatePool {
     const importMapPath = await this.materializer.materialize(dir, code);
     const worker = await this.host.createUserWorker({
       servicePath: dir,
+      allowRemoteModules: false,
+      permissions: { allow_net: [this.allowedHost] },
       memoryLimitMb: this.memoryLimitMb,
       workerTimeoutMs: this.workerTimeoutMs,
       noModuleCache: ephemeral,
@@ -147,6 +154,8 @@ export class WarmIsolatePool {
     try {
       const worker = await this.host.createUserWorker({
         servicePath: previous.dir,
+        allowRemoteModules: false,
+        permissions: { allow_net: [this.allowedHost] },
         memoryLimitMb: this.memoryLimitMb,
         workerTimeoutMs: this.workerTimeoutMs,
         noModuleCache: false,

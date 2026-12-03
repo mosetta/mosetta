@@ -36,6 +36,21 @@ services:
     networks:
       - mosetta
 
+  public-egress:
+    image: node:24-alpine
+    restart: unless-stopped
+    networks: [egress-link, egress-internet]
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    command: ["node", "/app/public-egress.mjs"]
+    volumes:
+      - ./public-egress.mjs:/app/public-egress.mjs:ro
+    environment:
+      EGRESS_PORT: ${EDGE_EGRESS_PORT:-9001}
+      MAIN_PORT: "9000"
+
   edge-runtime:
     image: public.ecr.aws/supabase/edge-runtime:v1.79.5
     restart: unless-stopped
@@ -64,6 +79,8 @@ services:
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-https://s3.${PLATFORM_DOMAIN}}
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_PUBLIC_READ_ACCESS_KEY_ID: ${S3_PUBLIC_READ_ACCESS_KEY_ID:-}
+      S3_PUBLIC_READ_SECRET_ACCESS_KEY: ${S3_PUBLIC_READ_SECRET_ACCESS_KEY:-}
       S3_REGION: ${S3_REGION:-auto}
       S3_BUCKET_PROJECTS: ${S3_BUCKET_PROJECTS:-mosetta-projects}
       S3_BUCKET_CODE: ${S3_BUCKET_CODE:-mosetta-code}
@@ -86,10 +103,10 @@ services:
       DEV_IDP_ENABLED: "0"
       DEV_IDP_ORIGIN: ""
       BUILDER_URL: ${BUILDER_URL:-http://builder:8080}
-      BUILDER_VERSION: ${BUILDER_VERSION:-0.0.12}
+      BUILDER_VERSION: ${BUILDER_VERSION:-0.0.14}
       EDGE_ISOLATES_DIR: ${EDGE_ISOLATES_DIR:-/var/lib/mosetta/isolates}
       EDGE_MAX_WARM_ISOLATES: ${EDGE_MAX_WARM_ISOLATES:-64}
-      EDGE_CAP_PORT: ${EDGE_CAP_PORT:-9000}
+      EDGE_EGRESS_PORT: ${EDGE_EGRESS_PORT:-9001}
       CABINET_PROJECT: ${CABINET_PROJECT:-}
       TELEMETRY_INGEST_URL: ${TELEMETRY_INGEST_URL:-}
       TELEMETRY_INGEST_SECRET: ${TELEMETRY_INGEST_SECRET:-}
@@ -99,6 +116,7 @@ services:
     tmpfs:
       - /var/lib/mosetta/isolates:rw,nosuid,nodev,size=512m
     depends_on:
+      - public-egress
       - sqld
       - garage
     healthcheck:
@@ -111,6 +129,7 @@ services:
       start_period: 10s
     networks:
       - mosetta
+      - egress-link
 
   sqld:
     image: ghcr.io/tursodatabase/libsql-server:latest
@@ -173,13 +192,21 @@ services:
       - builder
     restart: unless-stopped
     build:
-      context: ../../apps/builder
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: apps/builder/Dockerfile
+      args:
+        BUILDER_CONTEXT: workspace
+    user: "0:0"
+    command: ["node", "broker.mjs"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - builder_registry:/run/mosetta-registry
     environment:
       PORT: "8080"
-      BUILDER_VERSION: ${BUILDER_VERSION:-0.0.12}
+      BUILDER_VERSION: ${BUILDER_VERSION:-0.0.14}
     networks:
-      - mosetta
+      mosetta:
+        aliases: [mosetta-build-broker]
 
   clickhouse:
     profiles:
@@ -227,6 +254,9 @@ services:
       dockerfile: deploy/vps/backup/Dockerfile
     environment:
       VPS_NODE_ID: ${VPS_NODE_ID:-vps-primary}
+      SQLD_PRIMARY_URL: ${SQLD_PRIMARY_URL:-}
+      SQLD_SHARDS: ${SQLD_SHARDS:-}
+      SQLD_ADMIN_AUTH_TOKEN: ${SQLD_ADMIN_AUTH_TOKEN:-}
       SQLD_URL: ${SQLD_URL:-http://sqld:8080}
       SQLD_AUTH_TOKEN: ${SQLD_AUTH_TOKEN:-}
       SQLD_NAMESPACE_URL: ${SQLD_NAMESPACE_URL:-http://caddy:8082}
@@ -262,6 +292,7 @@ services:
       - mosetta
 
 volumes:
+  builder_registry:
   caddy_data:
   caddy_config:
   sqld_data:
@@ -271,5 +302,8 @@ volumes:
   pocket_id_data:
 
 networks:
+  egress-link:
+    internal: true
+  egress-internet: {}
   mosetta:
     driver: bridge

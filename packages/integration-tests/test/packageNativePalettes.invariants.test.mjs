@@ -10,6 +10,8 @@ import {
   LEGACY_DOCS_SITE,
   LEGACY_MANIFEST_NAME,
   LEGACY_NS_RE,
+  HAS_CLOUD,
+  HAS_DOCS,
   MOSETTA_CLOUD_ROOT,
   MOSETTA_DOCS_ROOT,
   MOSETTA_ROOT,
@@ -98,25 +100,30 @@ const WORKSPACE_PALETTE_ROOTS = [
   'mosetta-cloud/apps/landing',
 ];
 
+const repositories = [['mosetta', MOSETTA_ROOT], ...(HAS_CLOUD ? [['mosetta-cloud', MOSETTA_CLOUD_ROOT]] : [])];
+const belongsToCheckout = rel => !rel.startsWith('mosetta-cloud/') || HAS_CLOUD;
+
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 const FORBIDDEN_PALETTE_KEYS = ['brand', 'libraries', 'devLibraries', 'publish'];
 const CANONICAL_REF_RE = /^(?:@[a-z0-9][a-z0-9-]{0,63}\/)?[a-z0-9][a-z0-9._-]{0,63}@(?:live|\d+\.\d+\.\d+)\/[a-zA-Z0-9/_-]+$/;
 
 function resolveWorkspaceRel(rel) {
-  return path.join(path.dirname(MOSETTA_ROOT), rel);
+  return rel.startsWith('mosetta/') ? path.join(MOSETTA_ROOT, rel.slice(8)) : path.join(path.dirname(MOSETTA_ROOT), rel);
 }
 
-function scanTextMatches(repoRoot, pattern, {
+async function scanTextMatches(repoRoot, pattern, {
   excludeFileNames = new Set(['CHANGELOG.md']),
   skipE2ESelf = true,
 } = {}) {
   const hits = [];
-  const files = walkRepoFiles(repoRoot, { excludeDirs: DEFAULT_EXCLUDED_DIRS, excludeFileNames });
-  for (const f of files) {
-    if (BINARY_EXTENSIONS.has(path.extname(f.name).toLowerCase())) continue;
-    if (skipE2ESelf && E2E_SELF_TEST_RE.test(f.relPath)) continue;
-    const text = fs.readFileSync(f.absPath, 'utf8');
-    if (pattern.test(text)) hits.push(f.relPath);
+  const files = await gitLsFiles(repoRoot, [], { includeUntracked: true });
+  for (const relative of files) {
+    if (relative.split('/').some(part => DEFAULT_EXCLUDED_DIRS.has(part))) continue;
+    if (excludeFileNames.has(path.basename(relative)) || BINARY_EXTENSIONS.has(path.extname(relative).toLowerCase())) continue;
+    if (skipE2ESelf && E2E_SELF_TEST_RE.test(relative)) continue;
+    const file = path.join(repoRoot, relative);
+    if (!fs.existsSync(file) || !fs.lstatSync(file).isFile()) continue;
+    if (pattern.test(fs.readFileSync(file, 'utf8'))) hits.push(relative);
   }
   return hits;
 }
@@ -170,18 +177,18 @@ describe(`Feature 1: Rename ${LEGACY_DOCS_SITE} -> @mosetta/docs`, () => {
       assertNoForbiddenPaletteFields(pkg, 'apps/docs/package.json');
     });
 
-    it(`contains zero stale ${LEGACY_DOCS_SITE} references across mosetta/`, () => {
-      const hits = scanTextMatches(MOSETTA_ROOT, new RegExp(LEGACY_DOCS_SITE.replace('/', '\\/')));
+    it(`contains zero stale ${LEGACY_DOCS_SITE} references across mosetta/`, async () => {
+      const hits = await scanTextMatches(MOSETTA_ROOT, new RegExp(LEGACY_DOCS_SITE.replace('/', '\\/')));
       expect(hits).toEqual([]);
     });
 
-    it(`contains zero stale ${LEGACY_DOCS_SITE} references across mosetta-cloud/`, () => {
-      const hits = scanTextMatches(MOSETTA_CLOUD_ROOT, new RegExp(LEGACY_DOCS_SITE.replace('/', '\\/')));
+    it.runIf(HAS_CLOUD)(`contains zero stale ${LEGACY_DOCS_SITE} references across mosetta-cloud/`, async () => {
+      const hits = await scanTextMatches(MOSETTA_CLOUD_ROOT, new RegExp(LEGACY_DOCS_SITE.replace('/', '\\/')));
       expect(hits).toEqual([]);
     });
 
     it('preserves all 8 other system palette package names unchanged', () => {
-      for (const [relPath, expectedName] of SYSTEM_PALETTE_PACKAGES) {
+      for (const [relPath, expectedName] of SYSTEM_PALETTE_PACKAGES.filter(([rel]) => belongsToCheckout(rel))) {
         const pkg = readJson(resolveWorkspaceRel(relPath));
         expect(pkg.name, relPath).toBe(expectedName);
       }
@@ -206,7 +213,7 @@ describe(`Feature 1: Rename ${LEGACY_DOCS_SITE} -> @mosetta/docs`, () => {
       expect(LEGACY_MANIFEST_RE.test(gatherText)).toBe(false);
     });
 
-    it(`contains zero stale ${LEGACY_DOCS_SITE} references in mosetta-cloud/tools/`, () => {
+    it.runIf(HAS_CLOUD)(`contains zero stale ${LEGACY_DOCS_SITE} references in mosetta-cloud/tools/`, () => {
       const toolsDir = path.join(MOSETTA_CLOUD_ROOT, 'tools');
       const files = walkRepoFiles(toolsDir, { excludeDirs: DEFAULT_EXCLUDED_DIRS });
       const hits = files
@@ -216,7 +223,7 @@ describe(`Feature 1: Rename ${LEGACY_DOCS_SITE} -> @mosetta/docs`, () => {
       expect(hits).toEqual([]);
     });
 
-    it(`contains zero stale ${LEGACY_DOCS_SITE} references in mosetta-docs core architecture docs`, () => {
+    it.runIf(HAS_DOCS)(`contains zero stale ${LEGACY_DOCS_SITE} references in mosetta-docs core architecture docs`, () => {
       for (const rel of ['docs/llm-context.md', 'docs/architecture.md', 'docs/roadmap.md']) {
         const text = fs.readFileSync(path.join(MOSETTA_DOCS_ROOT, rel), 'utf8');
         expect(text, rel).not.toContain(LEGACY_DOCS_SITE);
@@ -239,26 +246,26 @@ describe(`Feature 1: Rename ${LEGACY_DOCS_SITE} -> @mosetta/docs`, () => {
 
 describe('Feature 12: Repo-wide invariants across all 28 palettes, kits, apps, examples & fixtures', () => {
   describe('Tier 1: Zero legacy manifests, zero legacy ns tokens, zero host URLs, zero forbidden fields, gitignore hygiene', () => {
-    it('has zero legacy manifest files across mosetta/ and mosetta-cloud/', () => {
+    it('has zero legacy manifest files across mosetta/ and mosetta-cloud/', async () => {
       const mosettaHits = walkRepoFiles(MOSETTA_ROOT, { excludeDirs: DEFAULT_EXCLUDED_DIRS })
         .filter((f) => f.name === LEGACY_MANIFEST_NAME)
         .map((f) => `mosetta/${f.relPath}`);
-      const cloudHits = walkRepoFiles(MOSETTA_CLOUD_ROOT, { excludeDirs: DEFAULT_EXCLUDED_DIRS })
+      const cloudHits = !HAS_CLOUD ? [] : walkRepoFiles(MOSETTA_CLOUD_ROOT, { excludeDirs: DEFAULT_EXCLUDED_DIRS })
         .filter((f) => f.name === LEGACY_MANIFEST_NAME)
         .map((f) => `mosetta-cloud/${f.relPath}`);
       expect([...mosettaHits, ...cloudHits]).toEqual([]);
     });
 
-    it('has zero legacy ns templates, regexes, or identifiers across mosetta/ and mosetta-cloud/', () => {
-      const mosettaHits = scanTextMatches(MOSETTA_ROOT, LEGACY_NS_RE).map((p) => `mosetta/${p}`);
-      const cloudHits = scanTextMatches(MOSETTA_CLOUD_ROOT, LEGACY_NS_RE, { skipE2ESelf: false })
+    it('has zero legacy ns templates, regexes, or identifiers across mosetta/ and mosetta-cloud/', async () => {
+      const mosettaHits = (await scanTextMatches(MOSETTA_ROOT, LEGACY_NS_RE)).map((p) => `mosetta/${p}`);
+      const cloudHits = !HAS_CLOUD ? [] : (await scanTextMatches(MOSETTA_CLOUD_ROOT, LEGACY_NS_RE, { skipE2ESelf: false }))
         .map((p) => `mosetta-cloud/${p}`);
       expect([...mosettaHits, ...cloudHits]).toEqual([]);
     });
 
     it('has zero host URLs (mosetta.org, mosetta.dev, mosetta.link) in any package.json across both repos', () => {
       const violations = [];
-      for (const [label, root] of [['mosetta', MOSETTA_ROOT], ['mosetta-cloud', MOSETTA_CLOUD_ROOT]]) {
+      for (const [label, root] of repositories) {
         const pkgs = walkRepoFiles(root, { excludeDirs: DEFAULT_EXCLUDED_DIRS })
           .filter((f) => f.name === 'package.json');
         for (const pkgFile of pkgs) {
@@ -270,7 +277,7 @@ describe('Feature 12: Repo-wide invariants across all 28 palettes, kits, apps, e
     });
 
     it('has zero forbidden legacy fields across all 28 palette/app/example/fixture package.json files', () => {
-      for (const relRoot of FORMER_PALETTE_ROOTS) {
+      for (const relRoot of FORMER_PALETTE_ROOTS.filter(belongsToCheckout)) {
         const pkgPath = path.join(resolveWorkspaceRel(relRoot), 'package.json');
         const pkg = readJson(pkgPath);
         assertNoForbiddenPaletteFields(pkg, `${relRoot}/package.json`);
@@ -278,21 +285,17 @@ describe('Feature 12: Repo-wide invariants across all 28 palettes, kits, apps, e
     });
 
     it('ignores .mosetta in both .gitignore files and tracks zero .mosetta/publish.json files in git', async () => {
-      const mosettaIgnore = fs.readFileSync(path.join(MOSETTA_ROOT, '.gitignore'), 'utf8');
-      const cloudIgnore = fs.readFileSync(path.join(MOSETTA_CLOUD_ROOT, '.gitignore'), 'utf8');
-      expect(mosettaIgnore).toMatch(/^\.mosetta\/?$/m);
-      expect(cloudIgnore).toMatch(/^\.mosetta\/?$/m);
-
-      const trackedMosetta = await gitLsFiles(MOSETTA_ROOT, ['.mosetta/publish.json', '**/.mosetta/publish.json']);
-      const trackedCloud = await gitLsFiles(MOSETTA_CLOUD_ROOT, ['.mosetta/publish.json', '**/.mosetta/publish.json']);
-      expect([...trackedMosetta, ...trackedCloud]).toEqual([]);
+      for (const [, root] of repositories) {
+        expect(fs.readFileSync(path.join(root, '.gitignore'), 'utf8')).toMatch(/^\.mosetta\/?$/m);
+        expect(await gitLsFiles(root, ['.mosetta/publish.json', '**/.mosetta/publish.json'])).toEqual([]);
+      }
     });
   });
 
   describe('Tier 2: Structural validity across all 28 palette roots, blueprints, dependencies & lint gates', () => {
     it('gives all 28 former palette roots valid semver X.Y.Z, mosetta/exports declarations, and string exports["."]', () => {
       expect(FORMER_PALETTE_ROOTS).toHaveLength(28);
-      for (const relRoot of FORMER_PALETTE_ROOTS) {
+      for (const relRoot of FORMER_PALETTE_ROOTS.filter(belongsToCheckout)) {
         const pkg = readJson(path.join(resolveWorkspaceRel(relRoot), 'package.json'));
         expect(SEMVER_RE.test(pkg.version ?? ''), `${relRoot}: non-X.Y.Z version "${pkg.version}"`).toBe(true);
         const hasMosetta = Boolean(pkg.mosetta && typeof pkg.mosetta === 'object' && !Array.isArray(pkg.mosetta));
@@ -305,7 +308,7 @@ describe('Feature 12: Repo-wide invariants across all 28 palettes, kits, apps, e
     });
 
     it('verifies all declared exports, icon, cover, and telemetryEvents paths exist on disk in workspace palettes', () => {
-      for (const relRoot of WORKSPACE_PALETTE_ROOTS) {
+      for (const relRoot of WORKSPACE_PALETTE_ROOTS.filter(belongsToCheckout)) {
         const absRoot = resolveWorkspaceRel(relRoot);
         const pkg = readJson(path.join(absRoot, 'package.json'));
 
@@ -347,7 +350,7 @@ describe('Feature 12: Repo-wide invariants across all 28 palettes, kits, apps, e
 
     it('uses canonical <pkg>@<ver>/<tile> or <pkg>@live/<name>/prefab refs with zero legacy ns tokens across all blueprints and prefabs', () => {
       const jsonFiles = [];
-      for (const root of [MOSETTA_ROOT, MOSETTA_CLOUD_ROOT]) {
+      for (const root of repositories.map(([, dir]) => dir)) {
         for (const f of walkRepoFiles(root, { excludeDirs: DEFAULT_EXCLUDED_DIRS, extensions: new Set(['.json']) })) {
           const isContentJson = /(?:^|\/)(?:pages|prefabs)\/[^/]+\/versions\/\d+\.json$/.test(f.relPath)
             || /(?:^|\/)(?:examples|fixtures)\/.+\.json$/.test(f.relPath);
@@ -381,7 +384,7 @@ describe('Feature 12: Repo-wide invariants across all 28 palettes, kits, apps, e
 
 describe('Feature 14: Documentation (ADR-0093, ADR-0001 supersession, public guides & private docs)', () => {
   describe('Tier 1: ADR-0093, ADR-0001 status & public guides hygiene', () => {
-    it('creates ADR-0093-*.md with accepted/implemented status superseding ADR-0001', () => {
+    it.runIf(HAS_DOCS)('creates ADR-0093-*.md with accepted/implemented status superseding ADR-0001', () => {
       const decisionsDir = path.join(MOSETTA_DOCS_ROOT, 'docs', 'decisions');
       const matches = fs.readdirSync(decisionsDir).filter((n) => /^ADR-0093-.*\.md$/.test(n));
       expect(matches).toHaveLength(1);
@@ -391,7 +394,7 @@ describe('Feature 14: Documentation (ADR-0093, ADR-0001 supersession, public gui
       expect(adr93).toContain('ADR-0001');
     });
 
-    it('marks ADR-0001-module-name-encoding.md as superseded with a reference to ADR-0093', () => {
+    it.runIf(HAS_DOCS)('marks ADR-0001-module-name-encoding.md as superseded with a reference to ADR-0093', () => {
       const adr01 = fs.readFileSync(
         path.join(MOSETTA_DOCS_ROOT, 'docs', 'decisions', 'ADR-0001-module-name-encoding.md'),
         'utf8',
@@ -440,7 +443,7 @@ describe('Feature 14: Documentation (ADR-0093, ADR-0001 supersession, public gui
   });
 
   describe('Tier 2: Private docs, READMEs, docs:check & ADR uniqueness', () => {
-    it('updates architecture.md and llm-context.md to ADR-0093 without active legacy prescriptions', () => {
+    it.runIf(HAS_DOCS)('updates architecture.md and llm-context.md to ADR-0093 without active legacy prescriptions', () => {
       for (const rel of ['docs/architecture.md', 'docs/llm-context.md']) {
         const text = fs.readFileSync(path.join(MOSETTA_DOCS_ROOT, rel), 'utf8');
         expect(text, rel).toContain('ADR-0093');
@@ -449,7 +452,7 @@ describe('Feature 14: Documentation (ADR-0093, ADR-0001 supersession, public gui
       }
     });
 
-    it('removes active legacy manifest and legacy ns prescriptions from code-conventions.md and glossary.md', () => {
+    it.runIf(HAS_DOCS)('removes active legacy manifest and legacy ns prescriptions from code-conventions.md and glossary.md', () => {
       for (const rel of ['docs/code-conventions.md', 'docs/glossary.md']) {
         const text = fs.readFileSync(path.join(MOSETTA_DOCS_ROOT, rel), 'utf8');
         expect(LEGACY_MANIFEST_RE.test(text), `${rel} still contains legacy manifest`).toBe(false);
@@ -466,7 +469,7 @@ describe('Feature 14: Documentation (ADR-0093, ADR-0001 supersession, public gui
         'mosetta/apps/api/README.md',
         'mosetta-cloud/apps/assistant/README.md',
       ];
-      for (const rel of readmes) {
+      for (const rel of readmes.filter(belongsToCheckout)) {
         const text = fs.readFileSync(resolveWorkspaceRel(rel), 'utf8');
         expect(LEGACY_MANIFEST_RE.test(text), `${rel} contains legacy manifest`).toBe(false);
         expect(LEGACY_NS_RE.test(text), `${rel} contains legacy ns token`).toBe(false);
@@ -481,7 +484,7 @@ describe('Feature 14: Documentation (ADR-0093, ADR-0001 supersession, public gui
       expect(stdout).toContain('0 problem(s)');
     });
 
-    it('preserves ADR-0001 for history and keeps exactly one ADR-0093 file in mosetta-docs/docs/decisions/', () => {
+    it.runIf(HAS_DOCS)('preserves ADR-0001 for history and keeps exactly one ADR-0093 file in mosetta-docs/docs/decisions/', () => {
       const decisionsDir = path.join(MOSETTA_DOCS_ROOT, 'docs', 'decisions');
       const files = fs.readdirSync(decisionsDir);
       expect(files).toContain('ADR-0001-module-name-encoding.md');

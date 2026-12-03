@@ -32,7 +32,7 @@ export async function servePlatformRequest(
     readonly previewReadConfig: () => IRootPreviewReadConfig;
     readonly contentFetch: () => typeof fetch;
     readonly internalHttp: () => PlatformInternalHttp;
-    readonly serveProject: (request: Request) => Promise<Response>;
+    readonly serveProject: (request: Request, admitPreview?: (projectId: string) => Promise<boolean>) => Promise<Response>;
     readonly onError?: (error: unknown) => Response;
   },
 ): Promise<Response> {
@@ -42,7 +42,8 @@ export async function servePlatformRequest(
   if (closed && !(await opensSharedView(request, options.previewKey))) return closed;
   const fail = options.onError ?? identityFailureResponse;
   try {
-    return withBoundedBrowserCaching(await options.serveProject(request));
+    const admitPreview = closed ? (projectId: string) => opensSharedView(request, options.previewKey, undefined, undefined, projectId) : undefined;
+    return withBoundedBrowserCaching(await options.serveProject(request, admitPreview));
   } catch (error) {
     // safe: top-level platform fetch boundary converts errors into sanitized HTTP failure responses
     return fail(error);

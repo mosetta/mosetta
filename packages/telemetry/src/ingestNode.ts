@@ -1,7 +1,10 @@
 import http from 'node:http';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { ErrorGate } from '@mosetta/core';
 import { ClickHouseTelemetryStore } from './clickhouse';
-import { TelemetryIngestError } from './errors';
+import { TelemetryIngestError, TelemetryStorageError } from './errors';
 import { TelemetryIngestController } from './ingest';
 import type { ITelemetryIngestOptions } from './ingest';
 import { MemoryTelemetryStore } from './memory';
@@ -17,6 +20,7 @@ export interface INodeIngestServer {
 export type TNodeIngestServerOptions = ITelemetryIngestOptions & {
   readonly host?: string;
   readonly port?: number;
+  readonly shutdownTimeoutMs?: number;
 };
 
 const MAX_NODE_BODY_BYTES = 600 * 1024;
@@ -55,13 +59,7 @@ async function writeWebResponse(webRes: Response, res: http.ServerResponse): Pro
     res.end();
     return;
   }
-  const reader = webRes.body.getReader();
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) res.write(value);
-  }
-  res.end();
+  await pipeline(Readable.fromWeb(webRes.body as NodeReadableStream<Uint8Array>), res);
 }
 
 function envPositiveInt(value: string | undefined, fallback: number): number {
@@ -90,8 +88,10 @@ export class TelemetryNodeIngestServer {
     const host = options.host ?? '0.0.0.0';
     const port = options.port ?? 9100;
 
+    const stop = new AbortController();
+    let closing: Promise<void> | undefined;
     const server = http.createServer((req, res) => {
-      void TelemetryNodeIngestServer.handleRequest(req, res, { service, port });
+      void TelemetryNodeIngestServer.handleRequest(req, res, { service, port, stop: stop.signal });
     });
 
     await new Promise<void>((resolve, reject) => {
@@ -108,9 +108,20 @@ export class TelemetryNodeIngestServer {
       server,
       service,
       port: actualPort,
-      async close() {
-        await new Promise<void>((resolve) => server.close(() => resolve()));
-        await service.close();
+      close() {
+        if (closing) return closing;
+        const disconnected = new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
+        stop.abort();
+        const finished = disconnected.then(() => service.close());
+        let timer: ReturnType<typeof setTimeout>;
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            server.closeAllConnections();
+            reject(new TelemetryStorageError('Timed out draining telemetry at shutdown'));
+          }, options.shutdownTimeoutMs ?? 10_000);
+        });
+        closing = Promise.race([finished, timeout]).finally(() => clearTimeout(timer));
+        return closing;
       },
     };
   }
@@ -118,10 +129,10 @@ export class TelemetryNodeIngestServer {
   private static async handleRequest(
     req: http.IncomingMessage,
     res: http.ServerResponse,
-    ctx: { readonly service: TelemetryIngestController; readonly port: number },
+    ctx: { readonly service: TelemetryIngestController; readonly port: number; readonly stop: AbortSignal },
   ): Promise<void> {
     const controller = new AbortController();
-    req.on('close', () => controller.abort());
+    res.once('close', () => controller.abort());
     try {
       const method = req.method ?? 'GET';
       const origin = `http://${req.headers.host ?? `127.0.0.1:${ctx.port}`}`;
@@ -132,7 +143,7 @@ export class TelemetryNodeIngestServer {
         method,
         headers: buildWebHeaders(req.headers),
         ...(body ? { body: body as BodyInit } : {}),
-        signal: controller.signal,
+        signal: AbortSignal.any([controller.signal, ctx.stop]),
       });
       const webRes = await ctx.service.handle(webReq);
       await writeWebResponse(webRes, res);
@@ -164,7 +175,10 @@ export class TelemetryNodeIngestServer {
     });
 
     const shutdown = (): void => {
-      void instance.close().finally(() => process.exit(0));
+      void instance.close().then(() => process.exit(0), (error: unknown) => {
+        console.error('[mosetta telemetry-ingest] shutdown failed', error);
+        process.exit(1);
+      });
     };
     process.once('SIGTERM', shutdown);
     process.once('SIGINT', shutdown);

@@ -9,7 +9,8 @@
   ],
   "exports": {
     ".": "./src/media.ts",
-    "./host": "./src/host.ts"
+    "./host": "./src/host.ts",
+    "./signature": "./src/mediaSignature.ts"
   },
   "dependencies": {
     "@mosetta/content": "workspace:*",

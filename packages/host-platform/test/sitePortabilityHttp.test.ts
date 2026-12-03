@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AppError } from '@mosetta/core';
 import {
   handleSiteExport,
@@ -9,8 +9,30 @@ import {
   SITE_WORD_RE,
 } from '../src/platform';
 import type { ISitePortabilityHere } from '../src/platform';
+import { platformRoutes } from '../src/platform/project';
+import type { IProjectConfig } from '../src/platform/project';
+import { boundedHostConfig } from '../src/host/hostHeaders';
 
 describe('sitePortabilityHttp', () => {
+  it('checks universal access in the presented project ceiling on both archive routes', async () => {
+    const port = { exportSite: vi.fn().mockResolvedValue({ archiveBytes: new Uint8Array([1]), filename: 'site.tar.gz' }),
+      importSite: vi.fn().mockResolvedValue({}) };
+    const route = async (path: string, projectId: string, permission: string) => {
+      const current = { scopeIds: [], may: [{ projectId, permission, scopeId: '*' }] };
+      const caller = { person: { id: 'alice', login: 'Alice', via: 'test' }, proof: { via: [] }, current };
+      const config = await boundedHostConfig({ projectId: 'site-a', sitePortability: port,
+        identity: { caller: () => Promise.resolve(caller) } } as unknown as IProjectConfig);
+      return platformRoutes.serve(new Request('https://site.test' + path,
+        path === SITE_IMPORT_PATH ? { method: 'POST', body: new Uint8Array([1]) } : {}), config);
+    };
+    for (const path of [SITE_IMPORT_PATH, SITE_EXPORT_PATH]) {
+      expect((await route(path, 'site-a', 'secrets.manage'))?.status).toBe(403);
+      expect((await route(path, 'site-b', '*'))?.status).toBe(403);
+    }
+    expect(port.importSite).not.toHaveBeenCalled();
+    expect(port.exportSite).not.toHaveBeenCalled();
+    for (const path of [SITE_IMPORT_PATH, SITE_EXPORT_PATH]) expect((await route(path, 'site-a', '*'))?.status).toBe(200);
+  });
   it('allows site-export and site-import through SITE_WORD_RE', () => {
     expect(SITE_WORD_RE.test('/__mosetta__/sites/demo-shop/secrets')).toBe(true);
     expect(SITE_WORD_RE.test('/__mosetta__/sites/demo-shop/site-export')).toBe(true);

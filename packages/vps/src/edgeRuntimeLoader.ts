@@ -1,3 +1,4 @@
+import { DEFAULT_EGRESS_PORT } from './publicFetch';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { IWorkerCode, IWorkerLoader, IWorkerStub } from '@mosetta/server/types';
 import { CapabilityBridge } from './capabilityBridge';
@@ -67,7 +68,6 @@ export function runWithRootRequest<T>(request: Request, fn: () => T): T {
 
 const DEFAULT_ISOLATES_DIR = '/var/lib/mosetta/isolates';
 const DEFAULT_MAX_WARM = 64;
-const DEFAULT_CAP_PORT = 9000;
 const DEFAULT_MEMORY_LIMIT_MB = 128;
 const DEFAULT_WORKER_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_CAP_LIFETIME_MS = 300_000;
@@ -120,11 +120,12 @@ export class EdgeRuntimeWorkerLoader implements IWorkerLoader {
     });
     const materializer = new IsolateMaterializer({
       host: this.host,
-      capPort: options.capPort ?? DEFAULT_CAP_PORT,
+      capPort: options.capPort ?? DEFAULT_EGRESS_PORT,
       publicReadOrigins,
       publicReadToken: this.bridge.publicReadToken,
     });
     this.pool = new WarmIsolatePool({
+      capPort: options.capPort ?? DEFAULT_EGRESS_PORT,
       host: this.host,
       materializer,
       isolatesDir: (options.isolatesDir ?? DEFAULT_ISOLATES_DIR).replace(/\/+$/, ''),

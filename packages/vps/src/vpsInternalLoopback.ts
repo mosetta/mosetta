@@ -1,4 +1,8 @@
+import { isValidPackageName, parseTileId } from '@mosetta/core/naming';
 import { EMPTY_SHA256_HEX, S3Client, S3SigV4Signer } from '@mosetta/s3-media';
+import { encodeKey, safeStoreKey } from '@mosetta/stores';
+import type { IS3Credentials } from '@mosetta/stores';
+import { legacyGaragePublicReader } from './garagePublicReader.mjs';
 import type { IDevIdp } from './devIdp';
 import type { IVpsResolvedConfig } from './vpsEnvConfig';
 
@@ -9,7 +13,14 @@ export interface IVpsInternalLoopbackOptions {
   readonly devIdp: IDevIdp | null;
 }
 
-function matchPublicOriginKey(url: URL, originBase: string): string | null {
+// Historical code URLs encode a scoped package name as one path component.
+function isScopedPackageSegment(segment: string): boolean {
+  if (!segment.startsWith('@') || segment.indexOf('/') !== segment.lastIndexOf('/')) return false;
+  return isValidPackageName(segment) || Boolean(parseTileId(`${segment}/__palette__/distribution`));
+}
+
+/** null means another origin/prefix, false means this public origin contained an invalid key. */
+function matchPublicOriginKey(url: URL, originBase: string, scopedPackages = false): string | null | false {
   if (!originBase) return null;
   let parsed: URL;
   try {
@@ -20,18 +31,15 @@ function matchPublicOriginKey(url: URL, originBase: string): string | null {
   }
   if (url.origin !== parsed.origin) return null;
   const basePath = parsed.pathname.replace(/\/+$/, '');
-  const rel = basePath
-    ? (url.pathname.startsWith(`${basePath}/`) ? url.pathname.slice(basePath.length + 1) : '')
-    : url.pathname.replace(/^\/+/, '');
-  if (!rel) return null;
-  return rel.split('/').map((segment) => {
-    try {
-      return decodeURIComponent(segment);
-    } catch {
-      // fallback: keep raw path segment when percent-decoding fails
-      return segment;
-    }
-  }).join('/');
+  if (!url.pathname.startsWith(`${basePath}/`)) return null;
+  try {
+    const segments = url.pathname.slice(basePath.length + 1).split('/').map(decodeURIComponent);
+    if (segments.some((segment) => segment.includes('/') && !(scopedPackages && isScopedPackageSegment(segment)))) return false;
+    return safeStoreKey(segments.join('/'));
+  } catch {
+    // safe: reject malformed keys before any physical request.
+    return false;
+  }
 }
 
 function copyConditionalHeaders(source: Headers, target: Headers): void {
@@ -56,7 +64,7 @@ export class VpsInternalLoopback {
 
   private readonly devIdp: IDevIdp | null;
 
-  private readonly internalS3Client: S3Client | null;
+  private readonly publicReader: Promise<{ client: S3Client; credentials: IS3Credentials } | null>;
 
   private readonly externalOidcHost: string;
 
@@ -79,15 +87,28 @@ export class VpsInternalLoopback {
       }
     }
     this.externalOidcHost = oidcHost;
-    this.internalS3Client = this.cfg.s3InternalEndpoint && this.cfg.s3Credentials
-      ? new S3Client({
+    this.publicReader = this.createPublicReader();
+  }
+
+  private async createPublicReader(): Promise<{ client: S3Client; credentials: IS3Credentials } | null> {
+    if (!this.cfg.s3InternalEndpoint) return null;
+    let credentials = this.cfg.s3PublicReadCredentials;
+    const secret = this.cfg.env.PLATFORM_INTERNAL_SECRET?.trim();
+    const managedGarage = this.cfg.s3InternalEndpoint === 'http://garage:3900' || this.cfg.env.S3_PUBLIC_READ_GARAGE_DERIVE === '1';
+    if (!credentials && managedGarage && secret && secret.length >= 32) {
+      credentials = await legacyGaragePublicReader(secret);
+    }
+    if (!credentials || credentials.accessKeyId === this.cfg.s3Credentials?.accessKeyId) return null;
+    return {
+      credentials,
+      client: new S3Client({
         internalEndpoint: `${this.cfg.s3InternalEndpoint}/`,
-        credentials: this.cfg.s3Credentials,
+        credentials,
         region: this.cfg.s3Region,
         fetch: this.baseFetch,
         now: this.now,
-      })
-      : null;
+      }),
+    };
   }
 
   /** Binds the unified main request handler once all host services are constructed. */
@@ -166,12 +187,14 @@ export class VpsInternalLoopback {
   }
 
   private async tryFetchPublicBucket(url: URL, req: Request): Promise<Response | null> {
-    const codeKey = matchPublicOriginKey(url, this.cfg.codeOrigin);
+    const codeKey = matchPublicOriginKey(url, this.cfg.codeOrigin, true);
+    if (codeKey === false) return new Response('Invalid public object key', { status: 400 });
     if (codeKey) {
       const res = await this.fetchInternalBucketObject(this.cfg.codeBucket, codeKey, req);
       if (res) return res;
     }
     const cdnKey = matchPublicOriginKey(url, this.cfg.cdnOrigin);
+    if (cdnKey === false) return new Response('Invalid public object key', { status: 400 });
     if (cdnKey) {
       const res = await this.fetchInternalBucketObject(this.cfg.cdnBucket, cdnKey, req);
       if (res) return res;
@@ -183,27 +206,28 @@ export class VpsInternalLoopback {
     const method = req.method.toUpperCase();
     if (method !== 'GET' && method !== 'HEAD') return null;
 
-    if (this.internalS3Client && this.cfg.s3Credentials) {
-      const s3Url = this.internalS3Client.objectUrl(bucket, key, 'internal');
+    const reader = await this.publicReader;
+    if (reader) {
+      const s3Url = reader.client.objectUrl(bucket, key, 'internal');
       const signed = await S3SigV4Signer.signRequest({
         method,
         url: s3Url,
-        credentials: this.cfg.s3Credentials,
+        credentials: reader.credentials,
         region: this.cfg.s3Region,
         payloadHash: EMPTY_SHA256_HEX,
         now: new Date(this.now()),
       });
       const headers = new Headers({ ...signed });
       copyConditionalHeaders(req.headers, headers);
-      return this.baseFetch(s3Url, { method, headers });
+      return this.baseFetch(s3Url, { method, headers, redirect: 'manual' });
     }
 
     if (this.cfg.garageWebEndpoint) {
       const headers = new Headers();
       headers.set('host', `${bucket}.${this.cfg.garageWebDomain}`);
       copyConditionalHeaders(req.headers, headers);
-      return this.baseFetch(`${this.cfg.garageWebEndpoint}/${key}`, { method, headers });
+      return this.baseFetch(`${this.cfg.garageWebEndpoint}/${encodeKey(key)}`, { method, headers, redirect: 'manual' });
     }
-    return null;
+    return new Response('Public object storage unavailable', { status: 503, headers: { 'cache-control': 'no-store' } });
   }
 }

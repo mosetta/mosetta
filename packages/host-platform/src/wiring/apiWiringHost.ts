@@ -187,8 +187,8 @@ export function createApiHost(
       const [name, build, permission, projectHint] = buildArgs;
       const target = name.startsWith('palettes/') && ready.palettes ? await paletteTargetOf(ready.palettes, name.slice(9), projectHint, isOperator) : ready.targets.get(name);
       if (!target) throw new IdentityError('FORBIDDEN');
-      const { port } = await apiCodeIoPort(ready.codeIo(), identity, target, permission === 'code.release' ? 'builder.release' : 'builder.edit', '0'.repeat(64));
-      return runBuildRequest(ready.builder!.coordinator(name, ready.builder!.version), ready.builder!.version, build, port);
+      const { port, caller } = await apiCodeIoPort(ready.codeIo(), identity, target, permission === 'code.release' ? 'builder.release' : 'builder.edit', '0'.repeat(64));
+      return runBuildRequest(ready.builder!.coordinator(caller.current.projectId, ready.builder!.version), ready.builder!.version, build, port);
     } : null,
     releasedOf: (target) => releasedFor(target, ready.sites),
     lookLink: ready.palettes && ready.sites

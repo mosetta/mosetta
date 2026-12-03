@@ -54,6 +54,11 @@ export class McpSiteCaller {
     private readonly credentials: Readonly<Record<string, string>>,
   ) {}
 
+  readonly fetchPublic: typeof fetch = (input, init) => {
+    if (!this.reach.publicFetch) return Promise.reject(new McpProtocolError('Public web transport is unavailable'));
+    return this.reach.publicFetch(input, init);
+  };
+
   /** Filters empty strings and nulls that models sometimes emit for optional schema fields. */
   static meantArgs(args: TToolArgs): TToolArgs {
     return Object.fromEntries(Object.entries(args).filter(([, value]) => value !== '' && value !== null));
@@ -199,7 +204,7 @@ export class McpSiteCaller {
     const enriched = await Promise.all(components.map(async (entry) => {
       if (entry.settings !== undefined || !entry.settingsUrl) return entry;
       if (refs && !wanted.has(entry.id)) return entry;
-      const settings = await fetchLazySettings(entry.settingsUrl, this.settingsCache);
+      const settings = await fetchLazySettings(entry.settingsUrl, this.settingsCache, this.fetchPublic);
       return settings ? { ...entry, settings } : entry;
     }));
     return blockSchemas(enriched);

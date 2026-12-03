@@ -54,7 +54,7 @@ type TWords = { sub: string | null; name: string | null; site?: string; tile?: s
 const run = async (fetchImpl: typeof fetch, words: string[], stdin: Readable = Readable.from([]), destinations = ['https://example.org', 'https://platform.example.org']) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mosetta-secret-oauth-'));
   try {
-    writeCredential(credentialPath(dir, 'https://example.org'), { version: 1, installation: 'https://example.org', issuer: 'https://root.example.org',
+    writeCredential(credentialPath(dir, 'https://example.org'), { version: 2, installation: 'https://example.org', issuer: 'https://root.example.org',
       clientId: 'client', state: 'ready', destinations, accessToken: currentPass, refreshToken: 'r'.repeat(43),
       accessExpiresAt: Date.now() + 600_000, sessionExpiresAt: Date.now() + 86400_000 });
     return await secretCommand('/nowhere', {

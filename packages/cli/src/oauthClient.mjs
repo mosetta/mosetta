@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { credentialPath, readCredential, requireReady, withCredentialLock, writeCredential } from './oauthCredentials.mjs';
+import { cloudApiOrigins, credentialPath, readCredential, requireReady, withCredentialLock, writeCredential } from './oauthCredentials.mjs';
 
 export const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 export function originOf(value) {
@@ -59,15 +59,32 @@ function tokens(value, issuer, now, oldEnd = null) {
     accessExpiresAt: Math.min(now + value.expires_in * 1000, value.session_expires_at * 1000), sessionExpiresAt: value.session_expires_at * 1000 };
 }
 
-export async function deviceLogin(metadata, { label, fetchImpl = fetch, log, open, sleep, now = Date.now, destinations = [metadata.installation] }) {
-  const registered = await json(fetchImpl, metadata.registration_endpoint, { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ client_name: label, redirect_uris: [metadata.issuer + '/device/complete'], token_endpoint_auth_method: 'none',
-      grant_types: ['authorization_code', 'refresh_token', DEVICE_GRANT], response_types: ['code'] }) });
-  if (registered.response.status !== 201 || typeof registered.value.client_id !== 'string' || !registered.value.client_id) throw new Error('login: Root did not register the CLI');
-  const clientId = registered.value.client_id;
+async function registeredClient(metadata, label, fetchImpl, file, obsolete) {
+  const load = async () => {
+    const saved = file ? readCredential(file) : null;
+    if (saved?.issuer === metadata.issuer && saved.installation === metadata.installation && saved.label === label
+      && typeof saved.clientId === 'string' && saved.clientId && saved.clientId !== obsolete) return saved.clientId;
+    const registered = await json(fetchImpl, metadata.registration_endpoint, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ client_name: label, redirect_uris: [metadata.issuer + '/device/complete'], token_endpoint_auth_method: 'none',
+        grant_types: ['authorization_code', 'refresh_token', DEVICE_GRANT], response_types: ['code'] }) });
+    const clientId = registered.value.client_id;
+    if (registered.response.status !== 201 || typeof clientId !== 'string' || !clientId) throw new Error('login: Root did not register the CLI');
+    if (file) writeCredential(file, { version: 2, installation: metadata.installation, issuer: metadata.issuer, label, clientId });
+    return clientId;
+  };
+  return file ? withCredentialLock(file, load) : load();
+}
+
+export async function deviceLogin(metadata, { label, fetchImpl = fetch, log, open, sleep, now = Date.now, destinations = [metadata.installation], registrationFile = null }) {
+  let clientId = await registeredClient(metadata, label, fetchImpl, registrationFile, null);
   const verifier = randomBytes(32).toString('base64url');
   const challenge = createHash('sha256').update(verifier).digest('base64url');
-  const started = await json(fetchImpl, metadata.device_authorization_endpoint, form({ client_id: clientId, code_challenge: challenge, code_challenge_method: 'S256' }));
+  const start = () => json(fetchImpl, metadata.device_authorization_endpoint, form({ client_id: clientId, code_challenge: challenge, code_challenge_method: 'S256' }));
+  let started = await start();
+  if (registrationFile && [400, 401].includes(started.response.status) && ['invalid_client', 'invalid_grant'].includes(started.value.error)) {
+    clientId = await registeredClient(metadata, label, fetchImpl, registrationFile, clientId);
+    started = await start();
+  }
   const value = started.value;
   if (!started.response.ok || !/^[A-Za-z0-9_-]{43}$/.test(value.device_code) || !/^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/.test(value.user_code)
     || value.verification_uri !== metadata.issuer + '/device' || value.verification_uri_complete !== metadata.issuer + '/device?user_code=' + value.user_code
@@ -83,7 +100,7 @@ export async function deviceLogin(metadata, { label, fetchImpl = fetch, log, ope
     // Transport failure, redirects or malformed/unknown token replies abort. Only explicit
     // authorization_pending/slow_down replies allow another request with this device secret.
     const polled = await json(fetchImpl, metadata.token_endpoint, form({ grant_type: DEVICE_GRANT, client_id: clientId, device_code: value.device_code, code_verifier: verifier }));
-    if (polled.response.ok) return { version: 1, installation: metadata.installation, issuer: metadata.issuer,
+    if (polled.response.ok) return { version: 2, installation: metadata.installation, issuer: metadata.issuer,
       clientId, destinations: [...new Set(destinations.map(originOf))], state: 'ready', ...tokens(polled.value, metadata.issuer, now()) };
     if (polled.response.status === 400 && polled.value.error === 'authorization_pending') continue;
     if (polled.response.status === 400 && polled.value.error === 'slow_down') { interval += 5; continue; }
@@ -112,17 +129,14 @@ export async function currentToken(installation, { env, dir, fetchImpl = fetch, 
   if (env.MOSETTA_TOKEN) {
     const envToken = unwrapEnvToken(env.MOSETTA_TOKEN);
     if (!accessPass(envToken, metadata.issuer, { now: now() })) throw new Error('login: MOSETTA_TOKEN must be a current Mosetta access pass for this Root');
-    const known = {
-      'https://platform.mosetta.org': ['https://platform.mosetta.org', 'https://api.mosetta.org'],
-      'https://platform.mosetta.dev': ['https://platform.mosetta.dev', 'https://api.mosetta.dev'],
-    };
+    const known = cloudApiOrigins[metadata.installation] ? [metadata.installation, cloudApiOrigins[metadata.installation]] : [];
     const saved = readCredential(credentialPath(dir, metadata.installation));
     const persisted = saved?.installation === metadata.installation && saved?.issuer === metadata.issuer && Array.isArray(saved.destinations) ? saved.destinations : [];
     const cliExplicit = Array.isArray(authOrigins) && authOrigins.length > 0
       ? authOrigins.map((one) => originOf(String(one).trim()))
       : null;
     const explicit = cliExplicit ?? (env.MOSETTA_AUTH_ORIGINS ? env.MOSETTA_AUTH_ORIGINS.split(',').map((one) => originOf(one.trim())) : []);
-    const destinations = [...new Set([...persisted, ...(known[metadata.installation] ?? []), ...explicit])];
+    const destinations = [...new Set([...persisted, ...known, ...explicit])];
     if (!destinations.includes(metadata.installation) || !destinations.includes(target)) {
       throw new Error('login: MOSETTA_TOKEN destination is not pinned; set MOSETTA_AUTH_ORIGINS explicitly for this custom installation');
     }

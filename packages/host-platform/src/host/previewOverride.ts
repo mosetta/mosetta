@@ -26,21 +26,22 @@ export const lookCookie = (key: string, maxAge: number): string => cookieHeader(
 
 /** whether the browser may look at this host with the rules `override` (a key for any, or for exactly these) */
 export async function mayLook(
-  ...args: [request: Request, override: string, secret: string, now?: Date]
+  ...args: [request: Request, override: string, secret: string, now?: Date, projectId?: string | null]
 ): Promise<boolean> {
-  const [request, override, secret, now = new Date()] = args;
+  const [request, override, secret, now = new Date(), projectId] = args;
   const host = new URL(request.url).hostname;
   for (const held of cookieValues(request, LOOK_COOKIE)) {
-    if (await verifyOverrideGrant(held, host, override, secret, now)) return true;
+    if (await verifyOverrideGrant(held, host, override, secret, now, projectId)) return true;
   }
   return false;
 }
 
 /** whether the browser holds a leave to look at this host at all — what a closed installation lets on */
-export async function holdsLook(request: Request, secret: string, now = new Date()): Promise<boolean> {
+export async function holdsLook(...args: [request: Request, secret: string, now?: Date, projectId?: string]): Promise<boolean> {
+  const [request, secret, now = new Date(), projectId] = args;
   const host = new URL(request.url).hostname;
   for (const held of cookieValues(request, LOOK_COOKIE)) {
-    if ((await verifyViewGrant(held, host, secret, now))?.viewed.override) return true;
+    if ((await verifyViewGrant(held, host, secret, now, projectId))?.viewed.override) return true;
   }
   return false;
 }
@@ -87,9 +88,9 @@ function rejectLook(reads: boolean, status: number, body: string): ILook {
 
 /** The look a request is made with. `secret` — the key the host signs with (none: no looks here). */
 export async function lookOf(
-  ...args: [request: Request, secret: string | null | undefined, now?: Date, knownPalettes?: ReadonlySet<string> | readonly string[]]
+  ...args: [request: Request, secret: string | null | undefined, now?: Date, knownPalettes?: ReadonlySet<string> | readonly string[], projectId?: string | null]
 ): Promise<ILook> {
-  const [request, secret, now = new Date(), knownPalettes] = args;
+  const [request, secret, now = new Date(), knownPalettes, projectId] = args;
   const asked = askedOf(request);
   if (!secret || asked === null) return { key: null, on: false };
   const reads = request.method === 'GET' || request.method === 'HEAD';
@@ -98,7 +99,7 @@ export async function lookOf(
   if (asked !== '' && !override) {
     return rejectLook(reads, 400, '<p>This override is not one the site can read.</p><p>It names blocks as <code>palette.block:draft</code>, comma-separated — <code>acme.button:pr-42-v1</code> — or a whole draft, <code>acme:pr-42-v1</code>.</p>');
   }
-  if (!(await mayLook(request, override?.key ?? ANY_LOOK, secret, now))) {
+  if (!(await mayLook(request, override?.key ?? ANY_LOOK, secret, now, projectId))) {
     // a call from a page that had no leave to look is answered as from the site as it is
     return rejectLook(reads, 403, '<p>Looking at this site with draft blocks takes a link with its key.</p><p>Ask whoever sent this one for the whole link — an editor opens it from the workbench.</p>');
   }
@@ -204,11 +205,11 @@ function collectPoolDrafts(
  * public pool says — for a browser that may look; nobody else is told.
  */
 export async function serveDrafts(
-  ...args: [request: Request, providers: readonly IStoreConnector[], secret: string | null | undefined, fetchImpl?: typeof fetch]
+  ...args: [request: Request, providers: readonly IStoreConnector[], secret: string | null | undefined, fetchImpl?: typeof fetch, projectId?: string | null]
 ): Promise<Response> {
-  const [request, providers, secret, fetchImpl = fetch] = args;
+  const [request, providers, secret, fetchImpl = fetch, projectId] = args;
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
-  if (!secret || !(await mayLook(request, ANY_LOOK, secret))) return json(403, { error: { code: 'NO_LOOK', message: 'a link with its key first' } });
+  if (!secret || !(await mayLook(request, ANY_LOOK, secret, undefined, projectId))) return json(403, { error: { code: 'NO_LOOK', message: 'a link with its key first' } });
   const known = [...new Set(providers.flatMap((p) => (p.palettes?.length ? p.palettes : (p.source ? [p.source] : []))))];
   const hostEntries = new Map<string, { readonly base: string; readonly allowed: Set<string> }>();
   for (const p of providers) {

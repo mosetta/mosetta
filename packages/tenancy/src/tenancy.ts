@@ -155,6 +155,7 @@ export { SqlProjectIo } from './projectIo/sqlProjectIo';
 export type { IProjectIoCheck, IProjectIoTarget, IProjectIoOperation, IProjectIoLease, IProjectIoStep, TProjectIoPermission, TReadProjectIo } from './projectIo/model';
 
 export { SqlProjectCataloguePublish } from './projectIo/sqlCataloguePublish';
+export { SqlCatalogueRecovery } from './projectIo/sqlCatalogueRecovery';
 
 export { PaletteEnsureConflictError, TenancyError, TenancyStorageError } from './errors';
 export type {

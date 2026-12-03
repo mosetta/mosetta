@@ -1,7 +1,7 @@
 import { Errors } from '@mosetta/core';
 import { EMPTY_SHA256_HEX, S3Client, S3SigV4Signer } from '@mosetta/s3-media/http';
 import { parseListing } from '@mosetta/stores';
-import type { IListedObject, IS3Credentials } from '@mosetta/stores';
+import type { IListedObject, IListingPage, IS3Credentials } from '@mosetta/stores';
 import { BackupConfigError, BackupTransportError } from './errors';
 
 export interface IS3BackupEndpointConfig {
@@ -19,11 +19,17 @@ export interface IS3IncrementalSyncStats {
   readonly bytesUploaded: number;
 }
 
-function normalizeEtag(etag: string): string {
+export interface ISnapshotObject {
+  readonly bytes: Uint8Array;
+  readonly contentType?: string;
+  readonly etag: string;
+}
+
+export function normalizeEtag(etag: string): string {
   return etag.trim().replace(/^W\//, '').replace(/^"+|"+$/g, '').toLowerCase();
 }
 
-async function runPool<T>(items: readonly T[], concurrency: number, worker: (item: T) => Promise<void>): Promise<void> {
+export async function runPool<T>(items: readonly T[], concurrency: number, worker: (item: T) => Promise<void>): Promise<void> {
   const limit = Math.max(1, Math.min(concurrency, items.length));
   let index = 0;
   const lanes = Array.from({ length: limit }, async () => {
@@ -70,14 +76,26 @@ export class S3BackupBucketClient {
     this.now = config.now ?? Date.now;
   }
 
-  /** Lists all objects in `bucket` under optional `prefix` across all ListObjectsV2 pages. */
-  async listAll(bucket: string, prefix = ''): Promise<IListedObject[]> {
+  /** Lists all objects under a prefix across ListObjectsV2 pages. */
+  async listAll(bucket: string, prefix = '', required = false): Promise<IListedObject[]> {
     const all: IListedObject[] = [];
+    for await (const page of this.pages(bucket, prefix, { required })) all.push(...page.contents);
+    return all;
+  }
+
+  async listPrefixes(bucket: string, prefix: string): Promise<string[]> {
+    const children: string[] = [];
+    for await (const page of this.pages(bucket, prefix, { delimiter: '/' })) children.push(...(page.prefixes ?? []));
+    return children;
+  }
+
+  private async *pages(bucket: string, prefix: string, options: { required?: boolean; delimiter?: string }): AsyncGenerator<IListingPage> {
     let continuationToken: string | null = null;
     for (;;) {
       const url = new URL(`${this.endpoint}${encodeURIComponent(bucket)}`);
       url.searchParams.set('list-type', '2');
       if (prefix) url.searchParams.set('prefix', prefix);
+      if (options.delimiter) url.searchParams.set('delimiter', options.delimiter);
       if (continuationToken) url.searchParams.set('continuation-token', continuationToken);
 
       const signed = await S3SigV4Signer.signRequest({
@@ -97,7 +115,7 @@ export class S3BackupBucketClient {
           parentError: Errors.toError(caught),
         });
       }
-      if (res.status === 404) return [];
+      if (res.status === 404 && !options.required) return;
       if (!res.ok) {
         const detail = (await res.text()).slice(0, 200);
         throw new BackupTransportError(`S3 ListObjectsV2 "${bucket}" returned HTTP ${res.status}: ${detail}`, {
@@ -106,15 +124,14 @@ export class S3BackupBucketClient {
         });
       }
       const page = parseListing(await res.text());
-      all.push(...page.contents);
-      if (!page.next) break;
+      yield page;
+      if (!page.next) return;
       continuationToken = page.next;
     }
-    return all;
   }
 
-  async getBytes(bucket: string, key: string): Promise<{ readonly bytes: Uint8Array; readonly contentType?: string } | null> {
-    const res = await this.client.get(bucket, key);
+  async getBytes(bucket: string, key: string, ifMatch?: string): Promise<ISnapshotObject | null> {
+    const res = await this.client.get(bucket, key, ifMatch ? { ifMatch: `"${normalizeEtag(ifMatch)}"` } : undefined);
     if (res.status === 404) return null;
     if (!res.ok) {
       throw new BackupTransportError(`S3 GET ${bucket}/${key} failed with HTTP ${res.status}`, {
@@ -123,7 +140,23 @@ export class S3BackupBucketClient {
       });
     }
     const bytes = new Uint8Array(await res.arrayBuffer());
-    return { bytes, contentType: res.headers.get('content-type') ?? undefined };
+    return { bytes, contentType: res.headers.get('content-type') ?? undefined, etag: normalizeEtag(res.headers.get('etag') ?? '') };
+  }
+
+  /** A server-side copy keeps a snapshot independently restorable after its predecessor is pruned. */
+  async copyBytes(bucket: string, sourceKey: string, destinationKey: string): Promise<boolean> {
+    const headers = { 'x-amz-copy-source': `/${[bucket, ...sourceKey.split('/')].map(encodeURIComponent).join('/')}` };
+    const url = await S3SigV4Signer.presignUrl({
+      method: 'PUT', url: this.client.objectUrl(bucket, destinationKey), credentials: this.credentials,
+      region: this.region, headers, expiresSeconds: 300, now: new Date(this.now()),
+    });
+    const response = await this.fetchImpl(url, { method: 'PUT', headers });
+    if (response.status === 404) return false;
+    const body = await response.text();
+    if (!response.ok || !/<CopyObjectResult[\s>]/.test(body) || /<Error[\s>]/.test(body)) {
+      throw new BackupTransportError(`Backup S3 CopyObject failed (HTTP ${response.status})`);
+    }
+    return true;
   }
 
   async putBytes(options: {
@@ -151,6 +184,20 @@ export class S3BackupBucketClient {
       status: res.status,
       retryable: res.status >= 500 || res.status === 429,
     });
+  }
+
+  /** Immutable site import: retries may reuse an identical object, concurrent writes may never be overwritten. */
+  async putSiteFile(file: { bucket: string; key: string; bytes: Uint8Array; contentType?: string; cacheControl?: string }): Promise<string> {
+    const { bucket, key, bytes, contentType } = file;
+    const res = await this.client.put(bucket, key, bytes, { contentType, cacheControl: file.cacheControl, ifNoneMatch: '*' });
+    await res.body?.cancel();
+    if (res.ok) return normalizeEtag(res.headers.get('etag') ?? '');
+    if (res.status !== 412) throw new BackupTransportError(`Site archive object write returned HTTP ${res.status}`, { status: res.status });
+    const prior = await this.getBytes(bucket, key);
+    if (!prior || prior.bytes.length !== bytes.length || !bytes.every((v, i) => v === prior.bytes[i])) {
+      throw new BackupConfigError('Site archive conflicts with an existing target object');
+    }
+    return prior.etag;
   }
 
   /**

@@ -14,6 +14,7 @@
   ],
   "exports": {
     ".": "./src/content.ts",
+    "./sitemap": "./src/sitemap.ts",
     "./manifest": "./src/manifest.ts",
     "./paths": "./src/paths.ts",
     "./policy": "./src/policy.ts",

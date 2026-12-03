@@ -52,7 +52,10 @@ LEFT JOIN identity_grants g ON g.id = s.grant_id AND g.person_id = s.person_id A
 LEFT JOIN identity_session_activity a ON a.session_id = s.id AND a.person_id = s.person_id
 WHERE s.dismissed_at IS NULL AND (? IS NULL OR s.created_at < ? OR (s.created_at = ? AND s.id < ?)) ORDER BY s.created_at DESC, s.id DESC LIMIT 101)
 SELECT (SELECT id FROM actor) AS actor_id,
- (SELECT json_group_object(id, subdomain) FROM projects) AS project_names,
+ (SELECT json_group_object(id, subdomain) FROM projects WHERE id IN (
+   SELECT json_extract(allowance.value, '$.projectId')
+   FROM (SELECT ceiling FROM items ORDER BY created_at DESC, id DESC LIMIT 100) page, json_each(page.ceiling) allowance
+ )) AS project_names,
  json_group_array(json_object('id', id, 'kind', kind, 'label', label,
  'createdAt', created_at, 'expiresAt', expires_at, 'revokedAt', revoked_at, 'clientId', client_id, 'grantId', grant_id,
  'ceiling', ceiling, 'lastVerifiedAtMs', last_verified_at_ms, 'lastVerifiedKind', last_verified_kind)) AS items FROM items`)

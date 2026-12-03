@@ -285,6 +285,9 @@ importers:
       '@mosetta/core':
         specifier: workspace:*
         version: link:../core
+      '@mosetta/media':
+        specifier: workspace:*
+        version: link:../media
       '@mosetta/s3-media':
         specifier: workspace:*
         version: link:../s3-media

@@ -259,7 +259,7 @@ export async function executePublishAction(ctx: ITargetActionContext, store: ISt
   const blob = await putImmutableBlob(store, published);
   const committed = await host.manifests.publish(check, {
     projectId, ...target, blobKey: blob.key, blobSha256: blob.sha256, pattern: livePattern,
-    rootsEntry: rootsEntryOf(entity.kind, published), generation: crypto.randomUUID(), draftId: parsed.draftId!,
+    rootsEntry: rootsEntryOf(entity.kind, published), generation: crypto.randomUUID(), draftId: draft.draftId, expectedDraftSeq: draft.seq,
     title: revisionTitleOf(parsed.publishTitle),
     ...(entity.kind === 'pages' ? { endpoint: endpointSpecOf(published)?.kind ?? null } : {}),
   });

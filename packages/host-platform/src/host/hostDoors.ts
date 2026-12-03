@@ -125,7 +125,7 @@ export function tryHostEditorDoor<C extends IHostConfig>(
   if (pathname === TRANSLATE_PATH) return editorsOnly(request, config, () => handleTranslate(request, config.translator));
   if (pathname === PREVIEW_SHARE_PATH) return editorsOnly(request, config, (session) => sharePreview(request, config, { session, keepAlive }));
   if (pathname === PREVIEW_OPEN_PATH) return openPreview(request, config, { keepAlive });
-  if (pathname === PREVIEW_DRAFTS_PATH) return serveDrafts(request, config.providers, config.sessionSecret);
+  if (pathname === PREVIEW_DRAFTS_PATH) return serveDrafts(request, config.providers, config.sessionSecret, undefined, config.projectId ?? new URL(request.url).hostname);
   if (pathname === SERVICES_PATH || pathname === INSTALLATIONS_PATH || pathname.startsWith(INSTALLATIONS_PATH + '/')) {
     return Promise.resolve(jsonError(501, 'SERVICE_PORT_UNAVAILABLE'));
   }

@@ -35,6 +35,25 @@ export class InMemoryRateLimiter implements IRateLimiter {
 
   private readonly now: () => number;
 
+  private sweep: MapIterator<[string, number[]]> | null = null;
+
+  /** Sample a fixed number of buckets per interval. Admission evicts one LRU key at capacity. */
+  private tickPrune(at: number): void {
+    this.operations += 1;
+    if (this.operations % this.pruneInterval !== 0) return;
+    this.sweep ??= this.buckets.entries();
+    const cutoff = at - this.periodMs;
+    for (let checked = 0; checked < 16; checked++) {
+      const entry = this.sweep.next();
+      if (entry.done) {
+        this.sweep = null;
+        break;
+      }
+      const [key, timestamps] = entry.value;
+      if (timestamps.every((ts) => ts <= cutoff)) this.buckets.delete(key);
+    }
+  }
+
   private operations = 0;
 
   constructor(options: IInMemoryRateLimiterOptions = {}) {
@@ -70,10 +89,7 @@ export class InMemoryRateLimiter implements IRateLimiter {
 
   limit(options: { key: string }): Promise<{ success: boolean }> {
     const at = this.now();
-    this.operations += 1;
-    if (this.operations % this.pruneInterval === 0 || this.buckets.size >= this.maxKeys) {
-      this.prune(at);
-    }
+    this.tickPrune(at);
     const cutoff = at - this.periodMs;
     const existing = this.buckets.get(options.key);
     const active = existing ? existing.filter((ts) => ts > cutoff) : [];

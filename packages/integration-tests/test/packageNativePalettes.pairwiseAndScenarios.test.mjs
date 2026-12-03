@@ -1328,6 +1328,7 @@ describe('Tier 3: Pairwise combinatorial matrix across package-native palette co
         s3ProviderEndpoint: s3.origin,
         s3Region: 'garage',
         s3Credentials: credentials,
+        s3PublicReadCredentials: { accessKeyId: 'fixture-public', secretAccessKey: 'fixture-public-read-secret' },
         garageWebEndpoint: null,
         garageWebDomain: '',
       },

@@ -83,6 +83,7 @@ describe('McpSiteCaller', () => {
     const requests: Request[] = [];
     const reach: ISiteReach = {
       projectsDomain: 'mosetta.app',
+      publicFetch: (input, init) => fetch(input, init),
       sitesOf: () => Promise.resolve<IMembership[]>([{ project: projectRecord('shop'), grants: [{ roleId: 'owner' }] }]),
       contentModule: () => Promise.resolve(CONTENT_MODULE),
       fetch: (request) => {
@@ -141,6 +142,7 @@ describe('McpContentToolset', () => {
     };
     return {
       projectsDomain: 'mosetta.app',
+      publicFetch: (input, init) => fetch(input, init),
       sitesOf: () => Promise.resolve<IMembership[]>([
         { project: projectRecord('shop', { publicOrigin: 'https://shop.example' }), grants: [{ roleId: 'owner' }] },
       ]),

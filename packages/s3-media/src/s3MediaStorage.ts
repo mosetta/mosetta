@@ -1,4 +1,6 @@
 import type { IMediaUploadTicket } from '@mosetta/content/media';
+import { expiredUploadKeys } from '@mosetta/media';
+import type { TExpiredMediaUpload } from '@mosetta/media';
 import type { IResourceReadLease } from '@mosetta/host-platform/authorities';
 import type {
   IMediaPublishCopy,
@@ -160,6 +162,14 @@ export class S3MediaStorage implements IMediaStorageBinding {
     });
   }
 
+  async discardExpired(ticket: TExpiredMediaUpload, unclaimed: boolean): Promise<void> {
+    for (const key of expiredUploadKeys(this.projectId, ticket, unclaimed)) {
+      const res = await this.#client.delete(this.#binding.privateBucket, S3MediaKeyCodec.privateKey(this.#binding, key));
+      await res.body?.cancel();
+      if (!res.ok && res.status !== 404) throw S3MediaUpstreamError.fromStatus('delete expired upload', res.status);
+    }
+  }
+
   inspectSaved(asset: IMediaSavedRecord, checkpoint: TMediaCheckpoint): Promise<IMediaStoredBytes> {
     return this.#coordinator.inspectObject({
       bucket: this.#binding.privateBucket,
@@ -186,6 +196,7 @@ export class S3MediaStorage implements IMediaStorageBinding {
       source: plan.source,
       destinationLogicalKey: plan.asset.finalKey,
       destination: 'public',
+      beforePublicWrite: plan.beforePublicWrite,
       checkpoint,
     });
   }

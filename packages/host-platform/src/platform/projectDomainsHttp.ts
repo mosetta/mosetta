@@ -138,7 +138,8 @@ async function handleVerify(request: Request, here: IProjectDomainsHere, owner: 
     const domains = await here.list();
     return json(200, { verified: false, reason: check.reason, record, domains, cnameTarget: here.cnameTarget, owner });
   }
-  const updated = (await here.markVerified(id)) ?? record;
+  const updated = await here.markVerified(id);
+  if (!updated) return json(404, { error: { code: 'NOT_FOUND', message: 'Domain claim expired or was removed' } });
   here.invalidate?.(updated.domain);
   const domains = await here.list();
   return json(200, { verified: true, record: updated, domains, cnameTarget: here.cnameTarget, owner });

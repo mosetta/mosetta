@@ -371,7 +371,7 @@ async function makeFixture(options?: {
     revision: 1,
   };
 
-  const payload = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  const payload = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6tKsAAAAASUVORK5CYII=', 'base64'));
   const payloadSha = sha256HexNode(payload);
   const ticket: IMediaTicketRecord = {
     ticketDigest: 'b'.repeat(64),
@@ -422,6 +422,23 @@ async function makeFixture(options?: {
 }
 
 describe('streamingSha256 (portable FIPS 180-4 incremental SHA-256)', () => {
+  it('discards only the expired project upload and retains completed bytes', async () => {
+    const f = await makeFixture();
+    const prefix = f.privatePrefix + PRIVATE_MEDIA_PREFIX;
+    const stage = prefix + f.ticket.stagingKey;
+    const saved = prefix + `saved/${f.projectId}/${f.ticket.resourceId}/${f.ticket.incarnation}/${f.payloadSha}`;
+    f.server.seed(f.privateBucket, stage, f.payload, { contentType: 'image/png' });
+    f.server.seed(f.privateBucket, saved, f.payload, { contentType: 'image/png' });
+    await expect(f.storage.discardExpired({ ...f.ticket, projectId: 'other' }, true)).rejects.toThrow();
+    expect(f.server.objects.has(f.privateBucket + '/' + stage)).toBe(true);
+    await f.storage.discardExpired(f.ticket, false);
+    expect(f.server.objects.has(f.privateBucket + '/' + stage)).toBe(false);
+    expect(f.server.objects.has(f.privateBucket + '/' + saved)).toBe(true);
+    await f.storage.discardExpired(f.ticket, true);
+    await f.storage.discardExpired(f.ticket, true);
+    expect(f.server.objects.has(f.privateBucket + '/' + saved)).toBe(false);
+  });
+
   it('matches Node crypto.createHash("sha256") for empty, single-chunk, boundary, multi-chunk, and >64KB inputs', async () => {
     const empty = new Uint8Array(0);
     const emptyHasher = Sha256StreamHasher.create();
@@ -712,7 +729,11 @@ describe('S3MediaStorage', () => {
     const inspected = await f.storage.inspectSaved(asset, () => undefined);
     expect(inspected.version).toBe('saved-etag-1');
 
-    const publishPlan = { asset, source: inspected, copyDigest: 'f'.repeat(64) };
+    const publishPlan = { beforePublicWrite: () => undefined, asset, source: inspected, copyDigest: 'f'.repeat(64) };
+    await expect(f.storage.publish({ ...publishPlan, beforePublicWrite: () => {
+      throw new Error('Public decision declined');
+    } }, () => undefined)).rejects.toThrow('Public decision declined');
+    expect(f.server.objects.has(f.publicBucket + '/' + f.publicPrefix + asset.finalKey)).toBe(false);
     const published = await f.storage.publish(publishPlan, () => undefined);
     expect(published.sha256).toBe(f.payloadSha);
     expect(published.version).toBeTruthy();

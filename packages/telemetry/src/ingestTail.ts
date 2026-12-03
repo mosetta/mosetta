@@ -65,14 +65,16 @@ export class TelemetryTailStream {
             cleanup();
           }
         }, 15_000);
-        options.signal.addEventListener('abort', () => {
+        const end = (): void => {
           cleanup();
           try {
             controller.close();
           } catch {
             // safe: stream controller already closed
           }
-        });
+        };
+        if (options.signal.aborted) end();
+        else options.signal.addEventListener('abort', end, { once: true });
       },
       cancel: () => {
         cleanup();

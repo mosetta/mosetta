@@ -22,7 +22,7 @@ import { parseTar } from '@mosetta/build/archive';
 const LOCK = 'pnpm-lock.yaml';
 /** the most a step's output keeps — what an author reads, not a dump */
 const OUTPUT_MAX = 64 * 1024;
-/** where installed packages are kept between builds of a warm container */
+/** the pnpm store lives only for the lifetime of this single build container */
 const STORE = path.join(os.tmpdir(), 'mosetta-forge-store');
 
 const decoder = new TextDecoder();

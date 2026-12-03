@@ -63,6 +63,9 @@ const state = {
         return json({ inEnv: Boolean(env.PROVIDERS && env.PROVIDERS[0] && env.PROVIDERS[0].modules), module: env.CATALOG_MODULE ?? null, ids: catalog ? catalog.map((e) => e.id) : null, composed: env.COMPOSED });
       }
       if (url.pathname === '/degraded') return new Response('shell only ' + Math.random(), { headers: { 'x-mosetta-degraded': '1' } });
+      if (url.pathname === '/locale') return new Response(request.headers.get('accept-language'), { headers: { vary: 'Accept-Language' } });
+      if (url.pathname === '/validated') return new Response(String(++queryHits), { headers: { 'cache-control': 'public, no-cache' } });
+      if (url.pathname === '/short') return new Response('fresh', { headers: { 'cache-control': 'max-age=90, s-maxage=4' } });
       if (url.pathname === '/personal') return new Response('for one ' + Math.random(), { headers: { 'cache-control': 'private, no-store' } });
       if (url.pathname === '/bigrefs') return new Response('x'.repeat(200 * 1024), { status: 409, headers: { 'x-mosetta-recompose-refs': '1' } });
       if (url.pathname === '/query') return new Response('search=' + url.search + '|n=' + (++queryHits));
@@ -596,6 +599,23 @@ describe('the factory gate', () => {
     expect([...store.keys()].some((k) => k.includes('site-preview')), 'no preview is kept').toBe(false);
     state.engine = state.engine.replace("const TAG = 'deployed'", "const TAG = 'echo'");
     state.generation = null;
+  });
+
+  it('serves language variants and revalidation on every request and respects the shared freshness budget', async () => {
+    state.generation = 'http-policy';
+    const store = new Map();
+    const cache = { match: async (req) => store.get(req.url)?.clone(), put: async (req, res) => { store.set(req.url, res); } };
+    const gate = new FactoryGate(fakeLoader(), origin, undefined, null, cache);
+    const get = async (path, headers) => (await gate.fetch(new Request('http://render:3000' + path, { headers }))).text();
+    try {
+      expect(await get('/locale', { 'accept-language': 'en' })).toBe('en');
+      expect(await get('/locale', { 'accept-language': 'fr' })).toBe('fr');
+      expect(await get('/validated')).not.toBe(await get('/validated'));
+      await get('/short');
+      const stored = [...store].find(([url]) => new URL(url).pathname === '/short');
+      expect(stored?.[1].headers.get('cache-control')).toBe('public, max-age=4');
+      expect([...store.keys()].some((url) => /\/(?:locale|validated)\?/.test(url))).toBe(false);
+    } finally { state.generation = null; }
   });
 
   it('the site\'s own icon: its content says which, the site serves it at /favicon.ico and its pages are rendered wearing it — read once a generation', async () => {

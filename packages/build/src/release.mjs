@@ -597,6 +597,11 @@ export async function release(stores, build, { label = 'the store', dryRun = fal
     // 4) Atomic store root index.json (public first, then private) under CAS If-Match.
     const after = {};
     if (!overtaken) {
+      if (stores.prepareIndexes) {
+        await stores.prepareIndexes(Object.fromEntries(SIDES.map((side) => [side, {
+          before: indexes[side].etag, body: JSON.stringify(nextIndexes[side]),
+        }])));
+      }
       for (const side of SIDES) {
         const condition = indexes[side].etag ? { ifMatch: indexes[side].etag } : { ifNoneMatch: '*' };
         const body = JSON.stringify(nextIndexes[side]);

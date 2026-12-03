@@ -44,7 +44,7 @@ export class ContentManifestPublishStore {
         + 'AND (? IS NULL OR e.kind <> \'pages\' OR NOT EXISTS ('
         + '  SELECT 1 FROM project_content_entities other '
         + '  JOIN project_content_versions ov ON ov.project_id = other.project_id AND ov.resource_id = other.resource_id AND ov.rev = other.live_rev '
-        + '  WHERE other.project_id = e.project_id AND other.kind = \'pages\' AND other.deleted = 0 AND other.locked = 1 '
+        + '  WHERE other.project_id = e.project_id AND other.kind = \'pages\' AND other.deleted = 0 '
         + '  AND other.resource_id <> e.resource_id AND ov.pattern = ?'
         + '))',
       ).bind(
@@ -71,8 +71,11 @@ export class ContentManifestPublishStore {
 
     if (input.draftId !== undefined) {
       statements.push(
-        this.db.prepare('DELETE FROM project_content_drafts WHERE project_id = ? AND resource_id = ? AND draft_id = ?')
-          .bind(input.projectId, input.resourceId, input.draftId),
+        this.db.prepare(
+          'DELETE FROM project_content_drafts WHERE project_id = ? AND resource_id = ? AND draft_id = ? '
+          + 'AND (seq = ? OR (? IS NULL AND blob_key = ? AND blob_sha256 = ?))',
+        ).bind(input.projectId, input.resourceId, input.draftId, input.expectedDraftSeq ?? null,
+          input.expectedDraftSeq ?? null, input.blobKey, input.blobSha256),
         this.guard.assertChanged(),
       );
     }
@@ -132,7 +135,10 @@ export class ContentManifestPublishStore {
     ContentManifestValidator.assertOptionalEntityKinds(input.type, input.endpoint);
     ContentManifestValidator.assertBlobPair(input.blobKey, input.blobSha256);
     const pattern = ContentManifestValidator.assertPattern(input.pattern);
-    if (input.draftId !== undefined) ContentManifestValidator.assertDraftId(input.draftId);
+    if (input.draftId !== undefined) {
+      ContentManifestValidator.assertDraftId(input.draftId);
+      if (input.expectedDraftSeq !== undefined) ContentManifestValidator.assertPositiveInt(input.expectedDraftSeq);
+    }
     const nowMs = ContentManifestValidator.resolveNowMs(input.nowMs, this.now);
     const title = typeof input.title === 'string' && input.title.trim().length > 0 ? input.title.trim() : null;
 

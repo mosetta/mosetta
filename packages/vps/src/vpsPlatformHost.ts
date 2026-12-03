@@ -90,7 +90,7 @@ export class VpsPlatformHost {
           internalSecret: this.opts.config.internalSecret,
           scheme: this.opts.config.scheme,
           clientIpHeader: VPS_CLIENT_IP_HEADER,
-          serveInner: (forwarded, content) => this.servePlatform(forwarded, undefined, content),
+          serveInner: (forwarded, contentSource) => this.servePlatform(forwarded, { contentSource }),
           onError: (error) => IdentityHostAccess.failure(error),
         }),
         codeIo: (req, props) => codeIoFetch(req, () => rootCodeIoRuntime(this.opts.apiGateway.apiCodeIoConfigOf(), props)),
@@ -136,7 +136,7 @@ export class VpsPlatformHost {
       previewReadConfig: authorities.previewReadConfigOf,
       contentFetch: () => fetchImpl,
       internalHttp: authorities.platformInternalHttp,
-      serveProject: (req) => this.servePlatform(req),
+      serveProject: (req, admitPreview) => this.servePlatform(req, { admitPreview }),
       onError: (error) => IdentityHostAccess.failure(error),
     });
   };
@@ -184,14 +184,12 @@ export class VpsPlatformHost {
 
   private servePlatform(
     request: Request,
-    service?: IPrivateServiceAdmission,
-    contentSource?: IRootSourceAdmission,
+    admission: { service?: IPrivateServiceAdmission; contentSource?: IRootSourceAdmission; admitPreview?: (projectId: string) => Promise<boolean> } = {},
   ): Promise<Response> {
     const { config: cfg, authorities, identityConsumerEnv, fetchImpl } = this.opts;
     return servePlatformProject(request, {
       ctx: this.platformCtx,
-      service,
-      contentSource,
+      ...admission,
       scheme: cfg.scheme,
       internalSecret: cfg.internalSecret,
       runnerPool: this.platformRunnerPool,
@@ -258,8 +256,8 @@ export class VpsPlatformHost {
       internalDatabase: db.openInternalDatabase,
       scheme: cfg.scheme,
       clientIpHeader: VPS_CLIENT_IP_HEADER,
-      serveService: (req, publisher, admit) => this.servePlatform(req, { publisherProjectId: publisher.id, admit }),
-      serveReentry: (req, content) => this.servePlatform(req, undefined, content),
+      serveService: (req, publisher, admit) => this.servePlatform(req, { service: { publisherProjectId: publisher.id, admit } }),
+      serveReentry: (req, contentSource) => this.servePlatform(req, { contentSource }),
     });
   }
 }

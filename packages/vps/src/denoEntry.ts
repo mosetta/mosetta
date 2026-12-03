@@ -22,7 +22,7 @@ if (!denoRuntime) {
 
 const rawEnv = denoRuntime.env.toObject();
 const env = rawEnv as unknown as IVpsEnv;
-const port = parsePositiveInt(rawEnv.PORT ?? rawEnv.EDGE_CAP_PORT, 9000);
+const port = parsePositiveInt(rawEnv.PORT, 9000);
 
 const edgeGlobal = (globalThis as { readonly EdgeRuntime?: IEdgeRuntimeWaitUntil }).EdgeRuntime;
 const handler = createVpsMainHandler(env, {

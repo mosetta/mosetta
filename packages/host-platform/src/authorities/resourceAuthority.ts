@@ -2,7 +2,7 @@ import { AccessPolicy, RolePolicy } from '@mosetta/identity/authorization';
 import { CurrentProjectAccess, IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import type { AccessPassVerifier, IAccessProof, IProjectAuthorizationSnapshot, IProjectAuthorizationSource } from '@mosetta/identity';
 import { ResourceReservationAuthority, SqlProjectResourceCatalogues } from '@mosetta/tenancy';
-import type { IProjectRecord, IProjectRegistry, IResourceAuthorityChallenge, IResourceSourcePolicy } from '@mosetta/tenancy';
+import type { IProjectRecord, IProjectRegistry, IResourceAuthorityChallenge, IResourceAuthorityCheck, IResourceSourcePolicy } from '@mosetta/tenancy';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { ProjectPermissionCatalogues } from '../permissions/projectPermissions';
 
@@ -98,7 +98,7 @@ export class FixedCredentialResourceAuthority {
   ) {
     const [token, verifier, current, metadataPermission, sourcePolicy] = args;
     this.#token = token;
-    this.authority = new ResourceReservationAuthority(async (challenge) => {
+    const authorize = async (challenges: readonly IResourceAuthorityChallenge[]): Promise<IResourceAuthorityCheck> => {
       let proof = this.#proof;
       if (!proof) {
         proof = await verifier.verify(this.#token);
@@ -106,16 +106,18 @@ export class FixedCredentialResourceAuthority {
       } else if (proof.expiresAt * 1000 <= Date.now()) {
         throw new IdentityError('INVALID_PASS');
       }
-      const { intent, ownership } = challenge;
-      if (intent.projectId !== ownership.projectId || intent.resourceId !== ownership.resourceId || ownership.scopeId === null || ownership.state !== 'live') {
-        throw new IdentityError('FORBIDDEN');
-      }
-      const result = await current.readForMutation(proof, intent.projectId);
-      const policy = new AccessPolicy(intent.projectId, result.current.scopeIds);
-      const target = targetPermissionOf(challenge, metadataPermission);
-      if (!target || !policy.can(result.current, target.permission, target.scopeId)
-        || (intent.operation === 'move' && (!intent.move || !policy.can(result.current, 'resource.move', intent.move.scopeId)))) {
-        throw new IdentityError('FORBIDDEN');
+      const projectId = challenges[0].intent.projectId;
+      const result = await current.readForMutation(proof, projectId);
+      const policy = new AccessPolicy(projectId, result.current.scopeIds);
+      for (const challenge of challenges) {
+        const { intent, ownership } = challenge;
+        if (intent.projectId !== projectId || projectId !== ownership.projectId || intent.resourceId !== ownership.resourceId
+          || ownership.scopeId === null || ownership.state !== 'live') throw new IdentityError('FORBIDDEN');
+        const target = targetPermissionOf(challenge, metadataPermission);
+        if (!target || !policy.can(result.current, target.permission, target.scopeId)
+          || (intent.operation === 'move' && (!intent.move || !policy.can(result.current, 'resource.move', intent.move.scopeId)))) {
+          throw new IdentityError('FORBIDDEN');
+        }
       }
       return {
         ...(sourcePolicy ? { sourcePolicy: await sourcePolicy() } : {}),
@@ -128,6 +130,7 @@ export class FixedCredentialResourceAuthority {
         cacheable: result.current.cacheable,
         ceilingDigest: await ProjectCataloguePolicy.hash(JSON.stringify(result.current.may)),
       };
-    });
+    };
+    this.authority = new ResourceReservationAuthority((challenge) => authorize([challenge]), authorize);
   }
 }

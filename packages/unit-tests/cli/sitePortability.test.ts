@@ -56,7 +56,7 @@ function withDiscovery(handler: typeof fetch): typeof fetch {
 
 function seedCredential(configDir: string, installation: string, destinations: string[]): void {
   writeCredential(credentialPath(configDir, installation), {
-    version: 1,
+    version: 2,
     installation,
     issuer: 'https://root.example.org',
     clientId: 'cli-test',

@@ -1398,6 +1398,7 @@ describe('Feature 11: Editor, MCP, telemetry, VPS & Cloudflare adapters', () => 
         s3ProviderEndpoint: 'https://s3.vps.test',
         s3Region: 'garage',
         s3Credentials: { accessKeyId: 'k', secretAccessKey: 's' },
+        s3PublicReadCredentials: { accessKeyId: 'public-read-fixture', secretAccessKey: 'public-fixture' },
         garageWebEndpoint: null,
         garageWebDomain: '',
       };
@@ -1505,6 +1506,7 @@ describe('Feature 11: Editor, MCP, telemetry, VPS & Cloudflare adapters', () => 
           s3ProviderEndpoint: 'https://s3.vps.test',
           s3Region: 'garage',
           s3Credentials: { accessKeyId: 'k', secretAccessKey: 's' },
+          s3PublicReadCredentials: { accessKeyId: 'public-read-fixture', secretAccessKey: 'public-fixture' },
           garageWebEndpoint: null,
           garageWebDomain: '',
         },

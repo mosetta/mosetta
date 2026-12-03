@@ -12,6 +12,7 @@ export type { IEncryptedEnvelopeJson } from './crypto';
 
 export {
   INSTANCE_BACKUP_FORMAT,
+  LEGACY_SITE_ARCHIVE_FORMAT,
   SITE_ARCHIVE_FORMAT,
   formatSnapshotId,
   normalizePrefix,

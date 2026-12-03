@@ -41,6 +41,40 @@ async function verifyDomainsContract(registry: IProjectRegistry): Promise<void> 
 }
 
 describe('Project custom domains store (tenancy)', () => {
+  it('reclaims expired pending names once and keeps the verified owner', async () => {
+    const db = migrated();
+    try {
+      for (const storage of ['memory', 'sql']) {
+        let clock = Date.parse('2026-03-01T00:00:00Z');
+        const now = () => new Date(clock).toISOString();
+        const registry = storage === 'memory' ? new MemoryRegistry({ now }) : new SqlRegistry(d1Like(db), { now });
+        const owner = await registry.signIn({ issuer: 'https://idp.example', subject: 'test-domain', login: 'Owner' });
+        const project = async (subdomain: string) => {
+          const created = await registry.create({ subdomain, owner, newcomerLimit: 4 });
+          if (!created.ok) throw new Error('test project creation failed');
+          return created.project.id;
+        };
+        const a = await project('claim-one');
+        const b = await project('claim-two');
+        const name = 'pending.example.com';
+        const first = await registry.domains.add(a, name);
+        if (!first.ok) throw new Error('test claim failed');
+        expect((await registry.domains.add(b, name)).ok).toBe(false);
+        clock += 72 * 3_600_000;
+        const claimants = await Promise.all([registry.domains.add(b, name), registry.domains.add(a, name)]);
+        expect(claimants.filter((one) => one.ok)).toHaveLength(1);
+        const winner = claimants.find((one) => one.ok);
+        if (!winner?.ok) throw new Error('test claim expired');
+        expect(await registry.domains.markVerified(a, first.record.id)).toBeNull();
+        expect((await registry.domains.markVerified(winner.record.projectId, winner.record.id))?.status).toBe('verified');
+        clock += 96 * 3_600_000;
+        expect((await registry.domains.add(a, name)).ok).toBe(false);
+        expect((await registry.byCustomDomain(name))?.id).toBe(winner.record.projectId);
+      }
+    } finally {
+      db.close();
+    }
+  });
   it('validates and normalizes domain names cleanly', () => {
     expect(ProjectDomainName.normalize('  Blog.Acme.IO. ')).toBe('blog.acme.io');
     expect(ProjectDomainName.txtRecordHost('blog.acme.io')).toBe('_mosetta.blog.acme.io');

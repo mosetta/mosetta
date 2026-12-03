@@ -1,0 +1,17 @@
+# Applied last on both stage-vps nodes. The deploy job builds this tag from its checked-out source.
+services:
+  builder:
+    image: mosetta-stage-builder:stage
+    pull_policy: never
+    user: "0:0"
+    command: ["node", "broker.mjs"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/ping').then(r => { if (r.status !== 204 || r.headers.get('x-mosetta-builder') !== require('./package.json').version) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  edge-runtime:
+    environment:
+      BUILDER_URL: http://mosetta-build-broker:8080
+      BUILDER_VERSION: 0.0.14
+      S3_PUBLIC_READ_GARAGE_DERIVE: '1'

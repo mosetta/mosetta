@@ -85,6 +85,25 @@ To include the Cloud Forge palette builder container:
 docker compose -f deploy/vps/docker-compose.yml --profile builder up -d
 ```
 
+The builder service is a trusted broker with access to the local Docker socket. Keep port 8080 on the private platform network. It creates a new, unprivileged container for each job using the broker's image by digest. Jobs have a read-only root filesystem, a 1 GiB temporary filesystem, 2 GiB of RAM, one CPU, and a ten-minute deadline. Source builds can download packages from the public npm registry through a dedicated socket. The job receives neither Docker credentials nor the Docker socket. Set `BUILDER_VERSION=0.0.14` when upgrading an existing installation with a pinned builder version.
+
+For `stage-vps`, select `Deploy stages` in the OSS repository, set `target=stage-vps`, and pass the tested OSS commit as `ref`. The workflow builds the broker image on each host and copies its Compose files, `public-egress.mjs`, and the bundled registry preparation command. The primary prepares the Garage public-reader identity and applies registry migrations. The worker verifies its access and schema. Each node then recreates the broker and egress before switching its edge runtime. Each edge checks the broker's version on its dedicated `mosetta-build-broker` alias and reaches the local egress service. The worker retires the legacy `vps-builder-1` after its new route passes.
+
+The primary uses project `vps` and its operator override before `docker-compose.stage-isolation.yml`. The worker uses project `mosetta-worker` and `.env.worker`. For a manual rollout from the tested OSS checkout, set `STAGE_PRIMARY` and `STAGE_WORKER` to the corresponding SSH aliases. `VPS_USER` and `VPS_SSH_IDENTITY_FILE` override the local SSH configuration when set. Run the worker step after the primary succeeds.
+
+```sh
+set -e
+stage_build_dir=$(mktemp -d)
+corepack pnpm run vps:bundle
+corepack pnpm --filter @mosetta/builder deploy --prod "$stage_build_dir/context"
+export STAGE_BUILDER_ARCHIVE="$stage_build_dir/builder.tgz"
+COPYFILE_DISABLE=1 tar --no-xattrs -czf "$STAGE_BUILDER_ARCHIVE" -C "$stage_build_dir/context" .
+VPS_HOST="${STAGE_PRIMARY:?}" bash .github/scripts/deployStageVps.sh primary
+VPS_HOST="${STAGE_WORKER:?}" bash .github/scripts/deployStageVps.sh worker
+```
+
+The stage workflow runs `stage-data-prepare primary` before restarting the first edge. It requires the existing registry baseline, the four configured Garage buckets and the primary's `GARAGE_ADMIN_TOKEN`. It applies outstanding registry migrations atomically and provisions the dedicated `mosetta-public-read` key. Both nodes use the existing `PLATFORM_INTERNAL_SECRET` to derive that key or the same explicitly provisioned `S3_PUBLIC_READ_ACCESS_KEY_ID` and `S3_PUBLIC_READ_SECRET_ACCESS_KEY` pair. The worker uses `PRIMARY_HOST` on WireGuard and checks both its local SQL replica and the primary. Each node signs bucket HEAD requests to verify public access and private denial. The workflow preserves operator environment files and system-site data.
+
 ### 4. Bootstrap Garage, database migrations, and system projects
 
 ```sh
@@ -193,12 +212,13 @@ docker compose -f deploy/vps/docker-compose.yml --profile backup up -d
 ```
 
 Every `BACKUP_INTERVAL_MINUTES` (default `360` = 6 hours), the sidecar:
-1. Dumps every `sqld` namespace (`default`, `internal-*`, `app-*`) consistently via `GET /dump`,
+1. Dumps the primary registry and each project’s `internal-*` and `app-*` databases from their configured `SQLD_SHARDS` via `GET /dump`,
    gzips each dump with SHA-256 verification, and writes `snapshots/<id>/db/<ns>.sql.gz`.
-2. Incrementally syncs all 4 Garage S3 buckets (`mosetta-projects`, `mosetta-code`,
-   `mosetta-code-private`, `mosetta-cdn`) into `blobs/<bucket>/<key>`, skipping unchanged objects.
+2. Stores the four Garage buckets under `snapshots/<id>/objects/<sha256>`. Each retained snapshot owns a complete set of objects. Unchanged payloads use server-side copies inside the backup bucket. Allow enough offsite capacity for all retained snapshots.
 3. Encrypts `deploy/vps/.env` with AES-256-GCM (`env.enc`) using `BACKUP_ENCRYPTION_KEY`.
 4. Writes `snapshots/<id>/manifest.json` and prunes snapshots beyond `BACKUP_RETENTION_COUNT`.
+
+The registry dump omits browser tokens, login attempts and refresh credentials. Recovery revokes restored session families before the registry opens to traffic. People sign in again and issue replacement programmatic keys. Older v1 snapshots can contain credentials. Restrict access until they expire under your retention policy. Verification of their historical objects uses their recorded S3 ETag and size.
 
 Manual operations:
 
@@ -246,3 +266,9 @@ docker compose -f deploy/vps/docker-compose.yml --profile backup run --rm \
 > Persistent Docker volumes: `sqld_data` (SQLite), `garage_meta` & `garage_data` (S3 blobs),
 > and `deploy/vps/.env` (`SECRETS_KEY` decrypts sealed project secrets). For second-level RPO on `sqld`,
 > you can additionally enable `LIBSQL_BOTTOMLESS_*` S3 WAL replication in `docker-compose.yml`.
+
+Public HTTP requests from MCP tools and server tiles use the `public-egress` sidecar.
+Its dedicated Docker network listener defaults to port 9001 (`EDGE_EGRESS_PORT`). Native user-worker
+network permissions allow only the sidecar hostname and port. It has a separate network namespace and shares no project service network. The listener forwards the capability RPC to its
+fixed host path and resolves every external redirect separately. The outbound socket
+uses the checked public IP and verifies TLS against the original hostname.

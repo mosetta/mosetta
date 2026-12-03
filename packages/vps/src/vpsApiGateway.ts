@@ -1,3 +1,4 @@
+import { EGRESS_HOST, egressPort, fetchThroughGateway } from './publicFetch';
 import {
   IdentityApiAccess,
   apiIdentityDiscovery,
@@ -47,6 +48,7 @@ export interface IVpsApiGatewayOptions {
   readonly platformFetcher: IHttpFetcher;
   readonly identityConsumerEnv: IIdentityConsumerEnv;
   readonly baseFetch: typeof fetch;
+  readonly publicReadFetch?: (request: Request) => Promise<Response>;
   readonly getPlatformCtx: () => IHostContext;
 }
 
@@ -75,7 +77,7 @@ export class VpsApiGateway {
       CABINET_PROJECT: db.currentCabinetProjectIdSync(),
       CABINET_ORIGIN: optStr(cfg.cabinetOrigin),
       OPERATOR_PERMISSION: optStr(env.OPERATOR_PERMISSION),
-      BUILDER_VERSION: strOr(env.BUILDER_VERSION, '0.0.12'),
+      BUILDER_VERSION: strOr(env.BUILDER_VERSION, '0.0.14'),
       NPM_REGISTRY: optStr(env.NPM_REGISTRY),
       ROOT_SOURCE_MODE: strOr(env.ROOT_SOURCE_MODE, 'origin'),
       IDENTITY_ISSUER: optStr(cfg.authOrigin),
@@ -100,7 +102,7 @@ export class VpsApiGateway {
   apiConfigOf(): ReturnType<typeof portableApiConfigOf> {
     const { config: cfg, db, baseFetch } = this.opts;
     const builderUrl = cfg.env.BUILDER_URL?.trim();
-    const builderVersion = cfg.env.BUILDER_VERSION?.trim() || '0.0.12';
+    const builderVersion = cfg.env.BUILDER_VERSION?.trim() || '0.0.14';
     return portableApiConfigOf(this.apiEnvOf(), {
       project: this.apiProjectConfigOf(),
       registryDb: db.registryDb,
@@ -165,7 +167,15 @@ export class VpsApiGateway {
       authenticate: () => identity.person(),
       tools: (caller, toolReq) => {
         const reachOpts = { clientIp: caddyClientIp, clientIpHeader: VPS_CLIENT_IP_HEADER, scheme };
-        const site = createApiSiteReach(sites, editorContent, toolReq, identity, reachOpts);
+        const gateway = `http://${EGRESS_HOST}:${egressPort(this.opts.config.env.EDGE_EGRESS_PORT, Number(this.opts.config.env.PORT ?? 9000))}/fetch`;
+        const publicFetch: typeof fetch = (input, init) => {
+          const request = new Request(input, init);
+          const origin = new URL(request.url).origin;
+          if (['GET', 'HEAD'].includes(request.method) && [this.opts.config.codeOrigin, this.opts.config.cdnOrigin].includes(origin)
+            && this.opts.publicReadFetch) return this.opts.publicReadFetch(request);
+          return fetchThroughGateway(this.opts.baseFetch, gateway, request);
+        };
+        const site = { ...createApiSiteReach(sites, editorContent, toolReq, identity, reachOpts), publicFetch };
         const codeReach = createApiCodeReach(
           ready,
           sites,

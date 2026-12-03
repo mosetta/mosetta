@@ -345,6 +345,14 @@ describe('SqlContentManifest full content lifecycle', () => {
     // Seed a gone entry for /about to verify publish clears it
     f.db.prepare('INSERT INTO project_content_gone (project_id, pattern) VALUES (?, ?)').run('proj', '/about');
 
+    const stalePublish = await f.manifest.publish(f.authority(), {
+      projectId: 'proj', resourceId: 'page-1', incarnation: 'inc-1', accessVersion: 1,
+      blobKey: bPub1.key, blobSha256: bPub1.sha256, pattern: '/about', generation: 'stale',
+      draftId: 'draft-main1', expectedDraftSeq: 1,
+    });
+    expect(stalePublish).toMatchObject({ ok: false, code: 'CONFLICT' });
+    expect((await f.manifest.readDraft('proj', 'pages', 'about', 'draft-main1'))?.seq).toBe(2);
+
     // Publish rev 1 from draft-main1
     const pub1 = await f.manifest.publish(f.authority(), {
       projectId: 'proj',
@@ -356,7 +364,7 @@ describe('SqlContentManifest full content lifecycle', () => {
       pattern: '/about',
       rootsEntry: { root: '@mosetta/ui-kit-react@1.0.0/page', refs: ['@mosetta/ui-kit-react@1.0.0/hero'] },
       generation: 'gen-1',
-      draftId: 'draft-main1',
+      draftId: 'draft-main1', expectedDraftSeq: 2,
       title: 'First release',
     });
     expect(pub1.ok).toBe(true);
@@ -549,6 +557,25 @@ describe('SqlContentManifest full content lifecycle', () => {
       pattern: '/workbench',
       generation: 'gen-l1',
     });
+    await f.manifest.create(f.authority(), {
+      projectId: 'proj',
+      resourceId: 'hijack-page',
+      incarnation: 'inc-hijack',
+      scopeId: 'common',
+      kind: 'pages',
+      name: 'hijack',
+    });
+    const otherPublication = {
+      projectId: 'proj',
+      resourceId: 'hijack-page',
+      incarnation: 'inc-hijack',
+      accessVersion: 1,
+      blobKey: b2.key,
+      blobSha256: b2.sha256,
+      pattern: '/workbench',
+      generation: 'gen-hijack',
+    };
+    expect(await f.manifest.publish(f.authority(), otherPublication)).toEqual({ ok: false, code: 'CONFLICT' });
     f.db.prepare('UPDATE project_content_entities SET locked = 1 WHERE project_id = ? AND resource_id = ?').run('proj', 'locked-page');
 
     // Locked entity refuses saveDraft, move, delete, publish
@@ -578,25 +605,7 @@ describe('SqlContentManifest full content lifecycle', () => {
       generation: 'gen-l3',
     })).toEqual({ ok: false, code: 'LOCKED' });
 
-    // Another unlocked page cannot publish under the frozen /workbench route
-    await f.manifest.create(f.authority(), {
-      projectId: 'proj',
-      resourceId: 'hijack-page',
-      incarnation: 'inc-hijack',
-      scopeId: 'common',
-      kind: 'pages',
-      name: 'hijack',
-    });
-    expect(await f.manifest.publish(f.authority(), {
-      projectId: 'proj',
-      resourceId: 'hijack-page',
-      incarnation: 'inc-hijack',
-      accessVersion: 1,
-      blobKey: b2.key,
-      blobSha256: b2.sha256,
-      pattern: '/workbench',
-      generation: 'gen-hijack',
-    })).toEqual({ ok: false, code: 'LOCKED' });
+    expect(await f.manifest.publish(f.authority(), otherPublication)).toEqual({ ok: false, code: 'LOCKED' });
   });
 
   it('supports setIcon, removeIcon, updateConfig, bumpGeneration, and monotonic markManifestSynced', async () => {
@@ -764,6 +773,15 @@ describe('SqlContentManifest.createPreviewLeaseDirect', () => {
     };
     const expiresAtMs = Date.now() + 60_000;
 
+    f.db.prepare('INSERT INTO resource_ownership VALUES (?,?,?,?,?,?,?,?)')
+      .run('proj', asset.resourceId, 'media', 'media/fixture.png', asset.incarnation, 'common', 1, 'live');
+    f.db.prepare('INSERT INTO media_saved_resources VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run('proj', asset.resourceId, asset.incarnation, 'completed-media', 'source', 1, 'saved/ref', asset.version, asset.sha256, 1, 'image/png', null, 'media/fixture.png');
+    const staleAsset = await f.manifest.createPreviewLeaseDirect(f.authority(), {
+      leaseId: '4'.repeat(64), projectId: 'proj', pageResourceId: 'page-preview', pageIncarnation: 'inc-preview',
+      pageAccessVersion: 1, previewToken: 'previewPage.d1', assets: [{ ...asset, version: 'unavailable' }], expiresAtMs,
+    });
+    expect(staleAsset.ok).toBe(false);
     const issued = await f.manifest.createPreviewLeaseDirect(f.authority(), {
       leaseId: leaseId1,
       projectId: 'proj',

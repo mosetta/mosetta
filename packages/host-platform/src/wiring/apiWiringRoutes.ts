@@ -1,15 +1,17 @@
 import { IdentityError } from '@mosetta/identity';
+import { AccessPolicy } from '@mosetta/server-action/access';
 import { databaseOf } from '@mosetta/server-action/server';
 import type { IHostContext } from '@mosetta/server/storeCapability';
-import { SqlRegistry, SqlResourceReconciler } from '@mosetta/tenancy';
+import { SqlResourceReconciler } from '@mosetta/tenancy';
 import type { ISqlDatabase } from '@mosetta/tenancy';
+import { reconcileCatalogue } from '../authorities/catalogueRecovery';
+import type { IRootCodeIoConfig } from '../authorities/codeIoRuntime';
 import { closedTo } from '../host/addressGate';
 import { ProjectConfigError } from '../host/hostConfigTypes';
 import { INTERNAL_SECRET_HEADER, InternalSecretGuard, stripInternalHeaders } from '../internal/internalAuth';
 import { apiIdentityFailure } from '../platform/apiAccess';
 import type { IApiIdentity } from '../platform/apiAccess';
 import { ApiConfigError, serveApi } from '../platform/apiHost';
-import { mayThere } from '../platform/provisioning';
 import { applyRegistrySchema } from '../platform/registryDatabase';
 import { projectAddressListOf } from './hostWiring';
 import { apiInternalSecretOf } from './apiWiringConfig';
@@ -22,6 +24,7 @@ interface IApiOperatorOptions {
   readonly createIdentity: (request: Request, projectsDomain?: string) => IApiIdentity;
   readonly internalSecret: string | undefined;
   readonly platformBinding: () => IServiceBinding | null;
+  readonly codeIo?: () => IRootCodeIoConfig;
   readonly platformInternalOrigin?: string;
 }
 
@@ -51,7 +54,8 @@ async function readOptionalProjectId(request: Request): Promise<string | undefin
 async function handleOperatorInspect(rawDb: ISqlDatabase): Promise<Response> {
   const [ioOps, ioCats, creations, tech, origin] = await Promise.all([
     rawDb.prepare('SELECT operation_id, project_id, target_name, state FROM project_io_operations WHERE state <> \'completed\' LIMIT 20').all(),
-    rawDb.prepare('SELECT operation_id, brand, state FROM project_io_catalogues WHERE state <> \'completed\' LIMIT 20').all(),
+    rawDb.prepare('SELECT c.operation_id,c.brand,c.state,c.deadline_ms,p.digest AS plan_digest FROM project_io_catalogues c '
+      + 'LEFT JOIN project_io_catalogue_plans p USING(operation_id) WHERE c.state <> \'completed\' LIMIT 20').all(),
     rawDb.prepare('SELECT id, project_id, template_project_id, state, json_extract(project_json, \'$.subdomain\') AS subdomain FROM project_creations WHERE state <> \'completed\' LIMIT 20').all(),
     rawDb.prepare('SELECT proof_digest, consumer_project_id, publisher_project_id, state FROM service_technical_attempts WHERE state <> \'completed\' LIMIT 20').all(),
     rawDb.prepare('SELECT deployment_id, revision, enabled FROM root_source_deployments WHERE deployment_id = \'origin-policy-v1\'').first(),
@@ -153,6 +157,19 @@ function isOperatorPath(pathname: string, method: string): boolean {
     || pathname === '/v1/operator/reconcile' && method === 'POST';
 }
 
+async function operatorReconcile(request: Request, rawDb: ISqlDatabase,
+  options: Pick<IApiOperatorOptions, 'codeIo'> & { authorize: () => Promise<void> }): Promise<Response> {
+  const body = await request.clone().json().catch(() => null) as { catalogueOperationId?: unknown } | null;
+  if (body && Object.hasOwn(body, 'catalogueOperationId')) {
+    if (typeof body.catalogueOperationId !== 'string') throw new IdentityError('INVALID_REQUEST');
+    if (!options.codeIo) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    return reconcileCatalogue(options.codeIo(), body.catalogueOperationId, { authorize: options.authorize });
+  }
+  const projectId = await readOptionalProjectId(request);
+  const abandonedCreations = await new SqlResourceReconciler(rawDb).abandonStaleCreations(projectId ? { projectId } : {});
+  return Response.json({ ok: true, abandonedCreations }, PRIVATE_NO_STORE);
+}
+
 /** Handles `/v1/operator/migrate` and `/v1/operator/reconcile` operator endpoints. */
 export async function handleApiOperatorRoute(request: Request, options: IApiOperatorOptions): Promise<Response | null> {
   const url = new URL(request.url);
@@ -162,16 +179,16 @@ export async function handleApiOperatorRoute(request: Request, options: IApiOper
     return Response.json({ ok: false, error: { code: 'INVALID_CONFIG', message: 'Primary registry migration is not configured' } }, { status: 503 });
   }
   const identity = options.createIdentity(request, target.projectsDomain);
-  const person = await identity.person();
+  const authorize = async (): Promise<void> => {
+    const caller = await identity.caller(target.cabinetProjectId, { fresh: true });
+    if (!new AccessPolicy(target.cabinetProjectId, caller.current.scopeIds).can(caller.current, target.operatorPermission, '*')) {
+      throw new IdentityError('FORBIDDEN');
+    }
+  };
+  await authorize();
   const stub = target.open();
   const rawDb = databaseOf(stub);
-  const allowed = await mayThere(new SqlRegistry(rawDb), target.cabinetProjectId, person, target.operatorPermission, [{ name: target.operatorPermission, target: 'project' }]);
-  if (!allowed) throw new IdentityError('FORBIDDEN');
-  if (url.pathname === '/v1/operator/reconcile') {
-    const projectId = await readOptionalProjectId(request);
-    const abandonedCreations = await new SqlResourceReconciler(rawDb).abandonStaleCreations(projectId ? { projectId } : {});
-    return Response.json({ ok: true, abandonedCreations }, PRIVATE_NO_STORE);
-  }
+  if (url.pathname === '/v1/operator/reconcile') return operatorReconcile(request, rawDb, { codeIo: options.codeIo, authorize });
   if (request.method === 'GET') return handleOperatorInspect(rawDb);
   const applied = await applyRegistrySchema(stub);
   const rebuildManifests = url.searchParams.get('rebuildManifests') === '1';
@@ -197,7 +214,8 @@ export async function handleApiOperatorRoute(request: Request, options: IApiOper
   if (rebuildManifests) {
     return handleOperatorManifestRebuild(request, applied, options);
   }
-  return Response.json({ ok: true, applied }, PRIVATE_NO_STORE);
+  const recorded = await rawDb.prepare('SELECT name FROM _mosetta_migrations ORDER BY name').all<{ name: string }>();
+  return Response.json({ ok: true, applied, recordedMigrations: recorded.results.map((row) => row.name) }, PRIVATE_NO_STORE);
 }
 
 function resolveApiReady(readyOf: () => IPortableApiReady): IPortableApiReady | Response {
@@ -227,6 +245,7 @@ export async function serveApiGateway(request: Request, options: IApiGatewayOpti
       createIdentity: options.createIdentity,
       internalSecret: apiInternalSecretOf(options.env),
       platformBinding: () => options.readyOf().sites?.platform ?? null,
+      codeIo: () => options.readyOf().codeIo(),
       platformInternalOrigin: options.env.PLATFORM_ORIGIN?.trim() || 'https://platform.internal',
     });
     if (operator) return operator;

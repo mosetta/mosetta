@@ -279,6 +279,20 @@ async function setupMigrationHarness() {
 }
 
 describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and SQLite reserved palette claim', () => {
+  it('confirms the primary migration journal when every requested step was already applied', async () => {
+    const f = await setupMigrationHarness();
+    const response = await f.callOperatorMigrate('');
+    expect(await response?.json()).toEqual({ ok: true, applied: [], recordedMigrations: REGISTRY_MIGRATIONS.map((step) => step.name) });
+  });
+
+  it('uses the operator pass ceiling before modifying the registry', async () => {
+    const f = await setupMigrationHarness();
+    const program = await f.manager.open({ personId: f.operator.id, kind: 'program', label: 'Read only', grant: {
+      id: 'readonly-program', ceiling: [{ projectId: f.cabinetId, permission: 'content.read', scopeId: 'common' }],
+    } });
+    await expect(f.callOperatorMigrate('', program.accessToken)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect((await f.callOperatorMigrate(''))?.status).toBe(200);
+  });
   it('re-seals legacy /<ns> and /<ns>/<tile> secrets under /@mosetta/... via AES-GCM without leaking values and is idempotent', async () => {
     const f = await setupMigrationHarness();
     await f.secrets.set(f.assistantId, { scope: '/assistant', name: 'OPENAI_API_KEY', value: 'sk-live-secret-123', secret: true }, 'github:op');

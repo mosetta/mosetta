@@ -240,6 +240,15 @@ function garageExec(opts, args, execOpts = {}) {
   return runCompose(opts, ['exec', '-T', 'garage', '/garage', ...args], execOpts);
 }
 
+function garageKey(opts, name) {
+  const found = garageExec(opts, ['key', 'info', name, '--show-secret'], { allowFailure: true });
+  const info = found.status === 0 ? found.stdout : garageExec(opts, ['key', 'create', name]).stdout;
+  const id = /Key ID:\s*(\S+)/i.exec(info)?.[1];
+  const secret = /Secret key:\s*(\S+)/i.exec(info)?.[1];
+  if (!id || !secret) throw new Error(`Could not read Garage credentials for "${name}"`);
+  return { id, secret, info };
+}
+
 async function bootstrapGarage(opts, env) {
   console.log('bootstrap: waiting for Garage v2...');
   const statusOut = await retry('Garage status', () => {
@@ -269,48 +278,50 @@ async function bootstrapGarage(opts, env) {
   const codePrivateBucket = env.get('S3_BUCKET_CODE_PRIVATE') || 'mosetta-code-private';
   const cdnBucket = env.get('S3_BUCKET_CDN') || 'mosetta-cdn';
   const allBuckets = [projectsBucket, codeBucket, codePrivateBucket, cdnBucket];
+  if (new Set(allBuckets).size !== allBuckets.length) throw new Error('Public and private Garage buckets must be distinct');
 
+  const resolvedBuckets = new Set();
   for (const bucket of allBuckets) {
     const probe = garageExec(opts, ['bucket', 'info', bucket], { allowFailure: true });
     if (probe.status !== 0) {
       console.log(`bootstrap: creating Garage bucket "${bucket}"...`);
       garageExec(opts, ['bucket', 'create', bucket]);
     }
+    const info = probe.status === 0 ? probe.stdout : garageExec(opts, ['bucket', 'info', bucket]).stdout;
+    const bucketId = /^\s*Bucket(?: ID)?:\s*([\da-f]{64})\s*$/im.exec(info)?.[1];
+    if (!bucketId || resolvedBuckets.has(bucketId)) throw new Error('Garage bucket roles require four distinct bucket IDs');
+    resolvedBuckets.add(bucketId);
   }
 
-  let keyOut;
-  const existingKey = garageExec(opts, ['key', 'info', opts.keyName, '--show-secret'], { allowFailure: true });
-  if (existingKey.status === 0) {
-    keyOut = existingKey.stdout;
-  } else {
-    console.log(`bootstrap: creating Garage S3 access key "${opts.keyName}"...`);
-    keyOut = garageExec(opts, ['key', 'create', opts.keyName]).stdout;
+  const service = garageKey(opts, opts.keyName);
+  const reader = garageKey(opts, `${opts.keyName}-public-read`);
+  if (reader.id === service.id) throw new Error('Garage reader must be a separate identity');
+  garageExec(opts, ['key', 'deny', '--create-bucket', reader.id]);
+  // Garage prints bucket IDs for every grant, including grants on buckets which have since been renamed.
+  const grants = reader.info.split(/(?:Authorized buckets:|==== BUCKETS FOR THIS KEY ====)\s*/i)[1];
+  if (grants === undefined) throw new Error('Unable to verify Garage reader permissions');
+  for (const row of grants.trim().split(/\r?\n/).filter(Boolean)) {
+    if (/bucket id|permissions\s+id/i.test(row)) continue;
+    const id = /\b[\da-f]{16,64}\b/i.exec(row)?.[0];
+    if (!id) throw new Error('Unrecognised Garage bucket grant');
+    garageExec(opts, ['bucket', 'deny', '--read', '--write', '--owner', id, '--key', reader.id]);
   }
-
-  const keyIdMatch = /Key ID:\s*(\S+)/i.exec(keyOut);
-  const secretMatch = /Secret key:\s*(\S+)/i.exec(keyOut);
-  if (!keyIdMatch || !secretMatch) {
-    throw new Error(`Could not parse Garage key credentials from output for "${opts.keyName}"`);
-  }
-  const accessKeyId = keyIdMatch[1].trim();
-  const secretAccessKey = secretMatch[1].trim();
-
   for (const bucket of allBuckets) {
-    garageExec(opts, ['bucket', 'allow', '--read', '--write', '--owner', bucket, '--key', accessKeyId]);
+    garageExec(opts, ['bucket', 'allow', '--read', '--write', '--owner', bucket, '--key', service.id]);
   }
   for (const publicBucket of [codeBucket, cdnBucket]) {
+    garageExec(opts, ['bucket', 'allow', '--read', publicBucket, '--key', reader.id]);
     garageExec(opts, ['bucket', 'website', '--allow', publicBucket]);
   }
 
-  let credentialsUpdated = false;
-  if (env.get('S3_ACCESS_KEY_ID') !== accessKeyId || env.get('S3_SECRET_ACCESS_KEY') !== secretAccessKey) {
-    upsertEnvFile(opts.envFile, {
-      S3_ACCESS_KEY_ID: accessKeyId,
-      S3_SECRET_ACCESS_KEY: secretAccessKey,
-    });
-    env.set('S3_ACCESS_KEY_ID', accessKeyId);
-    env.set('S3_SECRET_ACCESS_KEY', secretAccessKey);
-    credentialsUpdated = true;
+  const credentials = {
+    S3_ACCESS_KEY_ID: service.id, S3_SECRET_ACCESS_KEY: service.secret,
+    S3_PUBLIC_READ_ACCESS_KEY_ID: reader.id, S3_PUBLIC_READ_SECRET_ACCESS_KEY: reader.secret,
+  };
+  const credentialsUpdated = Object.entries(credentials).some(([name, value]) => env.get(name) !== value);
+  if (credentialsUpdated) {
+    upsertEnvFile(opts.envFile, credentials);
+    for (const [name, value] of Object.entries(credentials)) env.set(name, value);
     console.log(`bootstrap: saved Garage S3 credentials into ${path.relative(REPO_ROOT, opts.envFile)}`);
   }
 

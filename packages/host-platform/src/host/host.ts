@@ -151,7 +151,7 @@ async function checkPreviewGate(request: Request, url: URL, config: IHostConfig)
   const traded = await tradeViewLink(request, config);
   if (traded) return { previewToken: null, response: traded };
   const previewToken = request.method === 'GET' || request.method === 'HEAD' ? url.searchParams.get('previewToken') : null;
-  if (previewToken !== null && (!(await holdsPreview(request, previewToken, config.sessionSecret)) || !await config.preview?.held())) {
+  if (previewToken !== null && (!(await holdsPreview(request, previewToken, config.sessionSecret, undefined, config.projectId ?? url.hostname)) || !await config.preview?.held())) {
     return { previewToken, response: previewNoticePage(403, '<p>This preview opens by its link.</p><p>Ask whoever sent it for the whole link.</p>') };
   }
   return { previewToken };
@@ -225,7 +225,7 @@ async function serveThroughRunner(
   if (admitted instanceof Response) return admitted;
 
   const knownPalettes = new Set(config.providers.flatMap((p) => (p.source ? [p.source] : [])));
-  const look = await lookOf(request, config.sessionSecret, undefined, knownPalettes);
+  const look = await lookOf(request, config.sessionSecret, undefined, knownPalettes, config.projectId ?? url.hostname);
   if (look.response) {
     traceSession.finish(look.response.status);
     return look.response;

@@ -61,7 +61,7 @@ export interface IPortableSitesConfig {
 /** Portable builder port used by API builds (Cloudflare Builder DO or HttpBuildCoordinator). */
 export interface IPortableApiBuilder {
   readonly version: string;
-  coordinator(name: string, version: string): IBuildCoordinator;
+  coordinator(projectId: string, version: string): IBuildCoordinator;
 }
 
 export interface IPortableApiConfig {

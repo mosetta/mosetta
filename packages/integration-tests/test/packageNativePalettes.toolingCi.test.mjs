@@ -32,10 +32,6 @@ import {
   classifyChanges as classifyMosettaChanges,
   renderComment as renderMosettaComment,
 } from '../../../.github/scripts/prPreview.mjs';
-import {
-  classifyChanges as classifyCloudChanges,
-  renderComment as renderCloudComment,
-} from '../../../../mosetta-cloud/.github/scripts/prPreview.mjs';
 import { applyMigrations } from '../../../deploy/vps/init/entrypoint.mjs';
 import { seedSystemSiteContent } from '../../../deploy/vps/seed.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
@@ -46,6 +42,7 @@ import {
   LEGACY_DOCS_SITE,
   LEGACY_MANIFEST_NAME,
   LEGACY_NS_RE,
+  HAS_CLOUD,
   MOSETTA_CLOUD_ROOT,
   MOSETTA_ROOT,
   buildPaletteViaCli,
@@ -966,7 +963,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       expect(fallbackSerialized).toContain('@mosetta/ui-kit-react@1.0.0/card');
     });
 
-    it('F13-T1.4 PR preview scripts in both repos classify changes and publish without touching legacy manifests', () => {
+    it('F13-T1.4 PR preview scripts in both repos classify changes and publish without touching legacy manifests', async () => {
       const mosettaResult = classifyMosettaChanges([
         'apps/cabinet/package.json',
         'apps/docs/guides/intro.md',
@@ -986,28 +983,31 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       });
       expect(mosettaBody).toContain('<!-- mosetta-draft-preview -->');
 
-      const cloudResult = classifyCloudChanges([
-        'apps/landing/package.json',
-        'apps/assistant/package.json',
-        'packages/cloudflare/src/index.ts',
-      ]);
-      expect(cloudResult.palettes.length).toBe(2);
-      expect(cloudResult.hostAreas).toContain('packages/cloudflare');
-      const cloudResults = new Map(
-        cloudResult.palettes.flatMap((p) => [
-          [`${p.name}:stage-cf`, { status: 'skipped', detail: 'no token' }],
-          [`${p.name}:stage-vps`, { status: 'skipped', detail: 'no token' }],
-        ]),
-      );
-      const cloudBody = renderCloudComment({
-        ...cloudResult,
-        results: cloudResults,
-      });
-      expect(cloudBody).toContain('<!-- mosetta-draft-preview -->');
+      if (HAS_CLOUD) {
+        const { classifyChanges: classifyCloudChanges, renderComment: renderCloudComment } = await import(path.join(MOSETTA_CLOUD_ROOT, '.github/scripts/prPreview.mjs'));
+        const cloudResult = classifyCloudChanges([
+          'apps/landing/package.json',
+          'apps/assistant/package.json',
+          'packages/cloudflare/src/index.ts',
+        ]);
+        expect(cloudResult.palettes.length).toBe(2);
+        expect(cloudResult.hostAreas).toContain('packages/cloudflare');
+        const cloudResults = new Map(
+          cloudResult.palettes.flatMap((p) => [
+            [`${p.name}:stage-cf`, { status: 'skipped', detail: 'no token' }],
+            [`${p.name}:stage-vps`, { status: 'skipped', detail: 'no token' }],
+          ]),
+        );
+        const cloudBody = renderCloudComment({
+          ...cloudResult,
+          results: cloudResults,
+        });
+        expect(cloudBody).toContain('<!-- mosetta-draft-preview -->');
+      }
 
       for (const scriptPath of [
         path.join(MOSETTA_ROOT, '.github', 'scripts', 'prPreview.mjs'),
-        path.join(MOSETTA_CLOUD_ROOT, '.github', 'scripts', 'prPreview.mjs'),
+        ...(HAS_CLOUD ? [path.join(MOSETTA_CLOUD_ROOT, '.github', 'scripts', 'prPreview.mjs')] : []),
       ]) {
         const text = fs.readFileSync(scriptPath, 'utf8');
         expect(LEGACY_MANIFEST_RE.test(text), `${scriptPath}: legacy manifest`).toBe(false);
@@ -1024,7 +1024,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
         path.join(MOSETTA_CLOUD_ROOT, '.github', 'workflows', 'pr-preview.yml'),
       ];
 
-      for (const wfPath of workflowPaths) {
+      for (const wfPath of HAS_CLOUD ? workflowPaths : workflowPaths.slice(0, 2)) {
         const text = fs.readFileSync(wfPath, 'utf8');
         expect(LEGACY_MANIFEST_RE.test(text), `${wfPath}: legacy manifest`).toBe(false);
         expect(LEGACY_NS_RE.test(text), `${wfPath}: legacy ns`).toBe(false);
@@ -1158,7 +1158,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
         path.join(MOSETTA_CLOUD_ROOT, 'tools', 'platform', 'systemProject.mjs'),
       ];
 
-      for (const filePath of files) {
+      for (const filePath of HAS_CLOUD ? files : files.slice(0, 1)) {
         const text = fs.readFileSync(filePath, 'utf8');
         expect(LEGACY_NS_RE.test(text), `${filePath}: legacy ns`).toBe(false);
         expect(LEGACY_MANIFEST_RE.test(text), `${filePath}: legacy manifest`).toBe(false);
@@ -1166,9 +1166,11 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       }
 
       expect(fs.readFileSync(files[0], 'utf8')).toContain('@mosetta/docs');
-      expect(fs.readFileSync(files[1], 'utf8')).toContain('@mosetta/cabinet');
-      expect(fs.readFileSync(files[2], 'utf8')).toContain('@mosetta/landing');
-      expect(fs.readFileSync(files[3], 'utf8')).toContain('@mosetta/editor');
+      if (HAS_CLOUD) {
+        expect(fs.readFileSync(files[1], 'utf8')).toContain('@mosetta/cabinet');
+        expect(fs.readFileSync(files[2], 'utf8')).toContain('@mosetta/landing');
+        expect(fs.readFileSync(files[3], 'utf8')).toContain('@mosetta/editor');
+      }
     });
 
     it('F13-T2.4 prPreview.mjs in both repos runs safely on empty diff without mutating manifests on disk', async () => {
@@ -1184,13 +1186,15 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       expect(res1.status, res1.stderr || res1.stdout).toBe(0);
       expect(fs.readFileSync(mosettaOut, 'utf8')).toBe('');
 
-      const res2 = await runNodeBin(
-        path.join(MOSETTA_CLOUD_ROOT, '.github', 'scripts', 'prPreview.mjs'),
-        [],
-        { cwd: MOSETTA_CLOUD_ROOT, env: { ...process.env, PR_BASE_SHA: '', PREVIEW_BODY_PATH: cloudOut } },
-      );
-      expect(res2.status, res2.stderr || res2.stdout).toBe(0);
-      expect(fs.readFileSync(cloudOut, 'utf8')).toBe('');
+      if (HAS_CLOUD) {
+        const res2 = await runNodeBin(
+          path.join(MOSETTA_CLOUD_ROOT, '.github', 'scripts', 'prPreview.mjs'),
+          [],
+          { cwd: MOSETTA_CLOUD_ROOT, env: { ...process.env, PR_BASE_SHA: '', PREVIEW_BODY_PATH: cloudOut } },
+        );
+        expect(res2.status, res2.stderr || res2.stdout).toBe(0);
+        expect(fs.readFileSync(cloudOut, 'utf8')).toBe('');
+      }
 
       const skippedBody = renderMosettaComment({
         palettes: [{ name: '@mosetta/docs', root: 'apps/docs' }],

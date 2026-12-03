@@ -5,6 +5,7 @@ import {
   CurrentProjectAccessCache,
   IdentityAuthorizationCodes,
   IdentityError,
+  IdentityOAuthClients,
   IdentitySecrets,
 } from '../../identity/src/identity';
 import {
@@ -14,6 +15,10 @@ import {
   createIdentityRuntime,
 } from '../src/auth-service';
 import type { IIdentityRuntime } from '../src/auth-service';
+import { IdentitySignIn } from '../src/http/signIn';
+import type { IIdentitySignInConfig } from '../src/http/signIn';
+import { BROWSER_SESSION_COOKIE } from '@mosetta/server-action/core';
+import { SqlIdentityAccount, SqlIdentityOAuthClients, SqlRegistry } from '@mosetta/tenancy';
 import { d1Like, migrated } from '../../unit-tests/tenancy/sqlite';
 
 describe('SqlBrowserSessionStore stateless SQL CAS controller', () => {
@@ -228,9 +233,9 @@ describe('SqlBrowserSessionStore stateless SQL CAS controller', () => {
     });
 
     const cookie = 'u'.repeat(43);
-    const slot = await BrowserSessionLocator.open(f.store, f.siteOrigin, cookie);
+    const slot = await BrowserSessionLocator.open(f.store, f.issuer, cookie);
     IdentityReplies.value(await slot.install(f.rootTokens));
-    const slotId = await IdentitySecrets.hash(JSON.stringify([f.siteOrigin, cookie]));
+    const slotId = await IdentitySecrets.hash(JSON.stringify([f.issuer, cookie]));
     f.raw.prepare('UPDATE browser_session SET access_expires = 0 WHERE slot_id = ?').run(slotId);
 
     const [first, second] = await Promise.all([slot.access(), slot.access()]);
@@ -243,6 +248,48 @@ describe('SqlBrowserSessionStore stateless SQL CAS controller', () => {
     expect(refreshCalls).toBe(1);
     const row = f.raw.prepare('SELECT status, claim_token, claim_expires_at FROM browser_session WHERE slot_id = ?').get(slotId);
     expect(row).toEqual({ status: 'uncertain', claim_token: null, claim_expires_at: null });
+    const neighbor = await f.runtime.manager.open({ personId: f.person.id, kind: 'session', label: 'Another browser' });
+    const signIn = new IdentitySignIn({ origin: f.issuer, home: f.issuer, sessions: f.store, runtime: f.runtime,
+      provider: {} as IIdentitySignInConfig['provider'], people: f.runtime.people, revokeUpstream: vi.fn() });
+    const result = await signIn.handle(new Request(f.issuer + '/logout', { method: 'POST',
+      headers: { origin: f.issuer, cookie: BROWSER_SESSION_COOKIE + '=' + cookie } }));
+    expect(result?.status).toBe(302);
+    expect(result?.headers.get('set-cookie')).toContain('Max-Age=0');
+    expect(refreshCalls).toBe(1);
+    await expect(f.runtime.identity.read(await f.runtime.verifier.verify(f.rootTokens.accessToken))).rejects.toMatchObject({ code: 'INVALID_PASS' });
+    await expect(f.runtime.identity.read(await f.runtime.verifier.verify(neighbor.accessToken))).resolves.toBeTruthy();
+  });
+
+  it('fetches project names only for grants on the current account page', async () => {
+    const f = await setup({});
+    const registry = new SqlRegistry(f.db);
+    const create = (subdomain: string) => registry.create({ subdomain, owner: { id: f.person.id }, newcomerLimit: 5 });
+    const visible = await create('listed');
+    await create('unrelated');
+    if (!visible.ok) throw new Error('test project creation failed');
+    await f.runtime.manager.open({ personId: f.person.id, kind: 'program', label: 'Limited', grant: {
+      id: 'listed-grant', ceiling: [{ projectId: visible.project.id, permission: 'content.read', scopeId: 'common' }],
+    } });
+    const result = await new SqlIdentityAccount(f.db).list(await f.runtime.verifier.verify(f.rootTokens.accessToken));
+    expect(result.projectNames).toEqual({ [visible.project.id]: 'listed' });
+  });
+
+  it('removes expired unused OAuth registrations and preserves a program that can still refresh', async () => {
+    const f = await setup({});
+    const now = Math.floor(Date.now() / 1000);
+    let clock = now - 31 * 86400;
+    const clients = new IdentityOAuthClients(new SqlIdentityOAuthClients(f.db), () => clock);
+    const registration = { name: 'CLI', redirectUris: [f.issuer + '/device/complete'] };
+    const unused = await clients.register(registration);
+    const active = await clients.register(registration);
+    const tokens = await f.runtime.manager.open({ personId: f.person.id, kind: 'program', clientId: active.id, label: 'CLI', grant: {
+      id: 'live-program', ceiling: [{ projectId: 'test-project', permission: 'content.read', scopeId: 'common' }],
+    } });
+    clock = now;
+    await clients.register(registration);
+    expect(await clients.read(unused.id)).toBeNull();
+    expect((await clients.read(active.id))?.id).toBe(active.id);
+    expect((await f.runtime.programs.refresh(active.id, tokens.refreshToken)).sessionId).toBe(tokens.sessionId);
   });
 
   it('recovers cleanly from a stale/crashed uncertain lease without blocking, double-spending, or allowing zombie commits', async () => {

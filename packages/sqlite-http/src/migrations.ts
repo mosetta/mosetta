@@ -219,42 +219,61 @@ export class SqlMigrationRunner {
   }
 
   async apply(db: ISqlDatabase, migrations: readonly IMigration[]): Promise<string[]> {
-    await db.prepare(
-      `CREATE TABLE IF NOT EXISTS ${this.tableName} (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`,
-    ).run();
-
-    const existing = await db.prepare(`SELECT name FROM ${this.tableName}`).all<{ name: string }>();
-    const done = new Set(existing.results.map((row) => row.name));
-    const applied: string[] = [];
-
-    for (const step of migrations) {
-      if (!step.name || !step.name.trim()) {
-        throw new SqliteMigrationError('Migration name must be a non-empty string', {
-          status: 400,
+    const steps = this.uniqueSteps(migrations);
+    const ledger = `CREATE TABLE IF NOT EXISTS ${this.tableName} (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`;
+    const started = Date.now();
+    let attempt = 0;
+    for (;;) {
+      const known = await this.appliedNames(db);
+      const pending = steps.filter((step) => !known.has(step.name));
+      if (!pending.length && known.size) return [];
+      const statements = [db.prepare(ledger)];
+      const owners: (string | undefined)[] = [undefined];
+      for (const step of pending) {
+        // Claim the name before running its SQL. A concurrent claimant rolls back this entire
+        // batch, then re-reads the committed names before deciding which steps are still needed.
+        statements.push(db.prepare(`INSERT INTO ${this.tableName} (name, applied_at) VALUES (?, ?)`).bind(step.name, this.now()));
+        owners.push(step.name);
+        for (const sql of SqlScriptSplitter.split(step.sql)) {
+          if (/^(?:(?:\s+)|(?:--[^\n]*(?:\n|$))|(?:\/\*[\s\S]*?\*\/))*(?:BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b/i.test(sql)) {
+            throw new SqliteMigrationError('A migration cannot control its enclosing transaction', { migrationName: step.name, status: 400 });
+          }
+          statements.push(db.prepare(sql));
+          owners.push(step.name);
+        }
+      }
+      try {
+        await db.batch(statements);
+        return pending.map((step) => step.name);
+      } catch (caught) {
+        const error = Errors.toError(caught) as Error & { code?: string; statementIndex?: number };
+        if (/BUSY|LOCKED|database (?:table )?is locked/i.test(`${error.code ?? ''} ${error.message}`) && Date.now() - started < 10_000) {
+          await new Promise((resolve) => setTimeout(resolve, Math.min(20 * 2 ** attempt++, 250)));
+          continue;
+        }
+        const committed = await this.appliedNames(db);
+        if (pending.some((step) => committed.has(step.name))) continue;
+        const name = error.statementIndex === undefined ? undefined : owners[error.statementIndex];
+        throw new SqliteMigrationError(`Failed to apply migration${name ? ` "${name}"` : ' list'}: ${error.message}`, {
+          migrationName: name, parentError: error,
         });
       }
-      if (done.has(step.name)) continue;
-      await this.applyStep(db, step);
-      done.add(step.name);
-      applied.push(step.name);
     }
-
-    return applied;
   }
 
-  private async applyStep(db: ISqlDatabase, step: IMigration): Promise<void> {
-    const statements = SqlScriptSplitter.split(step.sql).map((stmt) => db.prepare(stmt));
-    statements.push(
-      db.prepare(`INSERT INTO ${this.tableName} (name, applied_at) VALUES (?, ?)`).bind(step.name, this.now()),
-    );
-    try {
-      await db.batch(statements);
-    } catch (error) {
-      const parentError = Errors.toError(error);
-      throw new SqliteMigrationError(`Failed to apply migration "${step.name}": ${parentError.message}`, {
-        migrationName: step.name,
-        parentError,
-      });
+  private uniqueSteps(migrations: readonly IMigration[]): IMigration[] {
+    const unique = new Map<string, IMigration>();
+    for (const step of migrations) {
+      if (!step.name?.trim()) throw new SqliteMigrationError('Migration name must be a non-empty string', { status: 400 });
+      if (!unique.has(step.name)) unique.set(step.name, step);
     }
+    return [...unique.values()];
+  }
+
+  private async appliedNames(db: ISqlDatabase): Promise<Set<string>> {
+    const table = await db.prepare('SELECT name FROM sqlite_master WHERE type = ? AND name = ?').bind('table', this.tableName).first();
+    if (!table) return new Set();
+    const rows = await db.prepare(`SELECT name FROM ${this.tableName}`).all<{ name: string }>();
+    return new Set(rows.results.map((row) => row.name));
   }
 }

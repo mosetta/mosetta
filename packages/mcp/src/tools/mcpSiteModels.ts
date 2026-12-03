@@ -7,6 +7,8 @@ import type { TContentKind, TToolArgs } from './mcpToolSchemas';
 export interface ISiteReach {
   /** The domain shared sites live under: a site is `<site>.<domain>`. */
   readonly projectsDomain: string;
+  /** Host-supplied public-internet transport, separated from site and managed-store credentials. */
+  readonly publicFetch?: typeof fetch;
   /** The person's sites. */
   sitesOf(user: IUserRef): Promise<readonly IMembership[]>;
   /** A request to a site's host — the platform's own way there. */
@@ -97,10 +99,11 @@ export const PREVIEW_HOURS = 24;
 export function fetchLazySettings(
   url: string,
   cache: Map<string, Promise<Readonly<Record<string, unknown>> | null>>,
+  publicFetch: typeof fetch,
 ): Promise<Readonly<Record<string, unknown>> | null> {
   let pending = cache.get(url);
   if (!pending) {
-    pending = fetch(url, { signal: AbortSignal.timeout(10_000) })
+    pending = publicFetch(url, { signal: AbortSignal.timeout(10_000) })
       .then(async (res) => {
         if (!res.ok) {
           await res.body?.cancel();

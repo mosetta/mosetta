@@ -91,6 +91,8 @@ export interface IContentManifestPublishInput {
   readonly rootsEntry?: IRootsEntry | null;
   readonly generation: string;
   readonly draftId?: string;
+  /** Sequence of the immutable draft data used to produce this publication. */
+  readonly expectedDraftSeq?: number;
   readonly title?: string | null;
   readonly type?: TPrefabType | null;
   readonly endpoint?: 'handler' | 'action' | null;

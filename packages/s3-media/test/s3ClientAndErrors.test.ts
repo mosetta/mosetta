@@ -221,6 +221,9 @@ describe('S3Client / S3ObjectClient transport and error propagation', () => {
     expect(client.objectUrl('bucket', 'a/b c.txt', 'internal')).toBe('http://garage:3900/bucket/a/b%20c.txt');
     expect(client.objectUrl('bucket', 'a/b c.txt', 'presign')).toBe('https://public-s3.example.com/bucket/a/b%20c.txt');
     expect(() => client.objectUrl('', 'k')).toThrow(S3MediaConfigError);
+    expect(() => client.objectUrl('bucket', 'docs//page')).toThrow();
+    expect(() => client.objectUrl('bucket', 'docs/./page', 'presign')).toThrow();
+    expect(client.objectUrl('bucket', 'docs/%2F.json')).toBe('http://garage:3900/bucket/docs/%252F.json');
 
     // Buffer PUT hashes body by default
     const body = new TextEncoder().encode('hello world');

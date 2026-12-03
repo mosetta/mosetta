@@ -200,7 +200,13 @@ export class NodeSqliteDatabase implements ISqlDatabase {
     try {
       const results = NodeSqliteExecutor.runInTransactionSync(
         this.raw,
-        () => owned.map((stmt) => stmt.runSync()),
+        () => owned.map((stmt, statementIndex) => {
+          try {
+            return stmt.runSync();
+          } catch (error) {
+            throw Object.assign(Errors.toError(error), { statementIndex });
+          }
+        }),
       );
       return Promise.resolve(results);
     } catch (error) {

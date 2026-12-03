@@ -140,6 +140,7 @@ cmd_install() {
   info "Downloading Docker Compose release stack and config files..."
   download_file "docker-compose.release.yml" "${MOSETTA_DIR}/docker-compose.yml"
   download_file "docker-compose.cluster.yml" "${MOSETTA_DIR}/docker-compose.cluster.yml"
+  download_file "public-egress.mjs" "${MOSETTA_DIR}/public-egress.mjs"
   download_file "Caddyfile" "${MOSETTA_DIR}/Caddyfile"
   download_file "edge-upstreams.caddy" "${MOSETTA_DIR}/edge-upstreams.caddy"
   download_file "garage.toml" "${MOSETTA_DIR}/garage.toml"
@@ -155,6 +156,8 @@ cmd_install() {
     GARAGE_ADMIN_TOKEN="$(rand_hex 32)"
     S3_ACCESS_KEY_ID="GK$(rand_hex 12)"
     S3_SECRET_ACCESS_KEY="$(rand_hex 32)"
+    S3_PUBLIC_READ_ACCESS_KEY_ID="GK$(rand_hex 12)"
+    S3_PUBLIC_READ_SECRET_ACCESS_KEY="$(rand_hex 32)"
     SECRETS_KEY="$(rand_b64 32)"
     PLATFORM_INTERNAL_SECRET="$(rand_hex 32)"
     IDENTITY_INTERNAL_SECRET="$(rand_hex 32)"
@@ -180,6 +183,8 @@ S3_INTERNAL_ENDPOINT=http://garage:3900
 S3_PUBLIC_ENDPOINT=https://s3.${PLATFORM_DOMAIN}
 S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID}
 S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY}
+S3_PUBLIC_READ_ACCESS_KEY_ID=${S3_PUBLIC_READ_ACCESS_KEY_ID}
+S3_PUBLIC_READ_SECRET_ACCESS_KEY=${S3_PUBLIC_READ_SECRET_ACCESS_KEY}
 S3_REGION=auto
 S3_BUCKET_PROJECTS=mosetta-projects
 S3_BUCKET_CODE=mosetta-code
@@ -281,6 +286,7 @@ cmd_add_worker() {
   info "Then download and start docker-compose.worker.yml:"
   info "  mkdir -p /opt/mosetta-worker && cd /opt/mosetta-worker"
   info "  curl -fsSL ${MOSETTA_RAW_BASE}/docker-compose.worker.yml -o docker-compose.worker.yml"
+  info "  curl -fsSL ${MOSETTA_RAW_BASE}/public-egress.mjs -o public-egress.mjs"
   info "  curl -fsSL ${MOSETTA_RAW_BASE}/Caddyfile.worker -o Caddyfile.worker"
   info "  docker compose -p mosetta-worker -f docker-compose.worker.yml --env-file .env.worker up -d"
   info ""

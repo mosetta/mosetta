@@ -15,6 +15,13 @@ const OWN = new Set(['previewToken', 'path', 'previewGrant']);
 const TOKEN_RE = /^[A-Za-z0-9.-]{3,160}$/;
 const PATH_RE = /^\/[^?#\s]*$/;
 
+/** Resolve a page name only on the origin which authorized the preview. */
+export function previewPageUrl(path: string, origin: URL): URL | null {
+  if (!PATH_RE.test(path) || path.startsWith('//') || path.includes('\\')) return null;
+  const target = new URL(path, origin);
+  return target.origin === origin.origin ? target : null;
+}
+
 /** the workbench's way to a preview: the open address, `extra` going on to the preview (the canvas's editorBridge) */
 export function previewOpenHref(previewToken: string, path: string, extra: Readonly<Record<string, string>> = {}): string {
   const query = new URLSearchParams({ previewToken, path, ...extra });
@@ -35,8 +42,8 @@ export function previewOpenTarget(url: URL): URL | null {
   const previewToken = url.searchParams.get('previewToken');
   const path = url.searchParams.get('path') ?? '/';
   if (previewToken === null && !url.searchParams.has('previewOverride')) return null;
-  if ((previewToken !== null && !TOKEN_RE.test(previewToken)) || !PATH_RE.test(path)) return null;
-  const target = new URL(path, url);
+  const target = previewPageUrl(path, url);
+  if (!target || (previewToken !== null && !TOKEN_RE.test(previewToken))) return null;
   if (previewToken !== null) target.searchParams.set('previewToken', previewToken);
   for (const [name, value] of url.searchParams) if (!OWN.has(name)) target.searchParams.set(name, value);
   return target;

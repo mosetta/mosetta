@@ -2,6 +2,7 @@ import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 import { PREVIEW_GRANT_PARAM, tradeViewLink } from '../src/host/gateKeeper';
 import { asLooked, lookOf, serveDrafts } from '../src/host/previewOverride';
+import { sharePreview } from '../src/host/hostPreviewDoors';
 import type { IHostConfig } from '../src/host/hostConfigTypes';
 import { signViewGrant } from '../src/tokens/tokens';
 
@@ -43,6 +44,26 @@ function makePreview(): NonNullable<IHostConfig['preview']> {
 }
 
 describe('tradeViewLink on editPages (/workbench/*)', () => {
+  it('issues a look only on the selected site and checks its project again when trading the link and using the cookie', async () => {
+    const origin = 'https://site.test';
+    const projectId = 'project-a';
+    const config = { projectId, sessionSecret: SECRET, editPages: [], people: new Map([['owner', [{ projectId, permission: '*', scopeId: '*' }]]]) };
+    const options = { session: { sub: 'owner', login: 'Owner', via: 'test', iat: 0, exp: 1 }, now: NOW };
+    const issue = (path: string) => sharePreview(new Request(origin + '/__mosetta__/preview/share', {
+      method: 'POST', body: JSON.stringify({ previewOverride: '', path }),
+    }), config as unknown as IHostConfig, options);
+    expect((await issue('//another.example/page')).status).toBe(400);
+    const shared = await issue('/page');
+    const link = (await shared.json() as { url: string }).url;
+    expect(new URL(link).origin).toBe(origin);
+    const accepted = await tradeViewLink(new Request(link), config, NOW);
+    expect(accepted?.status).toBe(302);
+    const cookie = accepted!.headers.get('set-cookie')!.split(';')[0];
+    const request = new Request(origin + '/page?previewOverride=', { headers: { cookie } });
+    expect((await lookOf(request, SECRET, NOW, [], projectId)).on).toBe(true);
+    expect((await tradeViewLink(new Request(link), { ...config, projectId: 'project-b' }, NOW))?.status).toBe(403);
+    expect((await lookOf(request, SECRET, NOW, [], 'project-b')).response?.status).toBe(403);
+  });
   it('blocks anonymous and non-editor visitors from trading previewGrant on /workbench/*', async () => {
     const url = await makeGrantUrl('/workbench/telemetry/metrics', 'workbenchTelemetryMetrics.r1');
     const preview = makePreview();

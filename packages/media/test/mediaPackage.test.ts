@@ -62,6 +62,7 @@ function createInMemoryMediaBackend(): IInMemoryMediaStore {
   const backend: IMediaStorageBackend = {
     open: (source, _providers, storedBinding) => {
       const storage: IMediaStorageBinding = {
+        discardExpired: async () => {},
         bindingId: storedBinding.bindingId,
         physicalFingerprint: storedBinding.physicalFingerprint,
         projectId: source.project.id,
@@ -97,6 +98,7 @@ function createInMemoryMediaBackend(): IInMemoryMediaStore {
         },
         publish: async (plan, checkpoint) => {
           await checkpoint();
+          await plan.beforePublicWrite?.();
           const entry = saved.get(plan.asset.savedKey);
           if (!entry) throw new MediaIntegrityError('Saved object missing during publish');
           const next = { bytes: entry.bytes, type: entry.type, version: `pub-v${++versionSeq}` };

@@ -266,7 +266,7 @@ describe('Item #2 — Auto-fetch released IDs in mosetta build', () => {
       Buffer.from(JSON.stringify({ v: 1, kind: 'program', iss: 'https://root.mosetta.org', exp: Math.floor(Date.now() / 1000) + 600 })).toString('base64url')
     }.sig`;
     writeCredential(credentialPath(cfgDir, DEFAULT_CLOUD_CABINET), {
-      version: 1,
+      version: 2,
       installation: DEFAULT_CLOUD_CABINET,
       issuer: 'https://root.mosetta.org',
       clientId: 'cli-1',
@@ -448,7 +448,7 @@ describe('Item #8a — mosetta doctor', () => {
     fs.writeFileSync(path.join(root, 'dist', 'public', 'index.json'), '{"version":1,"palettes":{}}');
 
     writeCredential(credentialPath(cfgDir, DEFAULT_CLOUD_CABINET), {
-      version: 1,
+      version: 2,
       installation: DEFAULT_CLOUD_CABINET,
       issuer: 'https://root.mosetta.org',
       clientId: 'cli-1',
@@ -507,7 +507,7 @@ describe('Item #8a — mosetta doctor', () => {
 
     // Unpinned API origin in saved credential
     writeCredential(credentialPath(cfgDir, DEFAULT_CLOUD_CABINET), {
-      version: 1,
+      version: 2,
       installation: DEFAULT_CLOUD_CABINET,
       issuer: 'https://root.mosetta.org',
       clientId: 'cli-1',
@@ -548,7 +548,7 @@ describe('Item #8a — mosetta doctor', () => {
 
     // Offline mode skips connectivity probe and tests uncertain auth + MOSETTA_TOKEN
     writeCredential(credentialPath(cfgDir, DEFAULT_CLOUD_CABINET), {
-      version: 1,
+      version: 2,
       installation: DEFAULT_CLOUD_CABINET,
       issuer: 'https://root.mosetta.org',
       clientId: 'cli-1',

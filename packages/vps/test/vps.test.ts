@@ -116,6 +116,15 @@ describe('InMemoryRateLimiter', () => {
 });
 
 describe('EdgeRuntimeWorkerLoader', () => {
+  it('admits new keys at capacity without scanning all 10,000 buckets', async () => {
+    const limiter = new InMemoryRateLimiter({ limit: 1, maxKeys: 10_000, pruneInterval: 1, now: () => 10_000 });
+    const fullSweep = vi.spyOn(limiter, 'prune');
+    for (let n = 0; n < 10_100; n++) expect((await limiter.limit({ key: 'key-' + n })).success).toBe(true);
+    expect(limiter.size).toBe(10_000);
+    expect((await limiter.limit({ key: 'key-10099' })).success).toBe(false);
+    expect(fullSweep).not.toHaveBeenCalled();
+  });
+
   it('materializes mosetta_glue.js untouched, wasm wrappers + import map, and applies Supabase tag', async () => {
     const wasmBytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
     const harness = createMemoryEdgeHost(() => ({
@@ -144,6 +153,8 @@ describe('EdgeRuntimeWorkerLoader', () => {
     expect(await res.text()).toBe('ok');
 
     expect(harness.createCalls).toHaveLength(1);
+    expect(harness.createCalls[0].permissions).toEqual({ allow_net: ['public-egress:9123'] });
+    expect(harness.createCalls[0].allowRemoteModules).toBe(false);
     const servicePath = harness.createCalls[0].servicePath;
     expect(servicePath.startsWith('/tmp/test-isolates/')).toBe(true);
     expect(harness.createCalls[0].importMapPath).toBe(`${servicePath}/import_map.json`);
@@ -162,7 +173,7 @@ describe('EdgeRuntimeWorkerLoader', () => {
 
     // Guard module locks globalThis.fetch before glue/user code runs and owns CAP_URL.
     const guardSource = harness.files.get(`${servicePath}/__mosetta_guard.ts`) as string;
-    expect(guardSource).toContain('http://127.0.0.1:9123/__mosetta_vps_cap__');
+    expect(guardSource).toContain('http://public-egress:9123/__mosetta_vps_cap__');
     expect(guardSource).toContain('Object.defineProperty(globalThis, \'fetch\'');
     expect(guardSource).toContain('writable: false');
     expect(guardSource).toContain('configurable: false');
@@ -892,6 +903,8 @@ describe('createVpsMainHandler host routing', () => {
     S3_INTERNAL_ENDPOINT: 'http://garage:3900',
     S3_PUBLIC_ENDPOINT: 'https://s3.mosetta.localhost',
     S3_ACCESS_KEY_ID: 'key',
+    S3_PUBLIC_READ_ACCESS_KEY_ID: 'reader',
+    S3_PUBLIC_READ_SECRET_ACCESS_KEY: 'test-reader-secret',
     S3_SECRET_ACCESS_KEY: 'secret',
     PLATFORM_INTERNAL_SECRET: 'internal-secret',
     IDENTITY_INTERNAL_SECRET: 'internal-secret',
@@ -994,7 +1007,7 @@ describe('createVpsMainHandler host routing', () => {
     expect(upstreamCalls).toHaveLength(1);
     expect(upstreamCalls[0].url).toBe('http://garage:3900/mosetta-code/platform/modules.json');
     expect(upstreamCalls[0].method).toBe('GET');
-    expect(upstreamCalls[0].headers.authorization).toContain('AWS4-HMAC-SHA256');
+    expect(upstreamCalls[0].headers.authorization).toContain('Credential=reader/');
     expect(upstreamCalls[0].headers['if-none-match']).toBe('"etag-1"');
 
     // 2. cdn.* GET -> signed S3 GET to http://garage:3900/mosetta-cdn/...
@@ -1002,7 +1015,7 @@ describe('createVpsMainHandler host routing', () => {
     expect(cdnRes.status).toBe(200);
     expect(upstreamCalls).toHaveLength(2);
     expect(upstreamCalls[1].url).toBe('http://garage:3900/mosetta-cdn/projects/p1/logo.png');
-    expect(upstreamCalls[1].headers.authorization).toContain('AWS4-HMAC-SHA256');
+    expect(upstreamCalls[1].headers.authorization).toContain('Credential=reader/');
 
     // 3. idp.* -> in-process devIdp.fetch (no upstream network call)
     const idpRes = await handler.internalFetch('https://idp.mosetta.localhost/.well-known/openid-configuration');

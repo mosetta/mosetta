@@ -138,3 +138,27 @@ describe('public content capabilities (native manifest)', () => {
     expect(calls).toEqual([]);
   });
 });
+
+it('projects a cold sitemap from one manifest with at most eight blob reads in flight', async () => {
+  const { reader, raw, documents, calls, homeBlob } = fixture();
+  const base = documents['manifest.json'] as Record<string, unknown>;
+  const routes = Array.from({ length: 48 }, (_, index) => ({ pattern: '/page-' + index, name: 'page' + index, rev: 1, blob: homeBlob.key }));
+  routes.push({ pattern: '/{slug}', name: 'dynamic', rev: 1, blob: homeBlob.key });
+  documents['manifest.json'] = { ...base, routes };
+  documents[homeBlob.key] = { ssr: true, meta: { date: '2026-01-02' } };
+  let active = 0;
+  let peak = 0;
+  const original = raw.get.bind(raw);
+  raw.get = async (key) => {
+    if (key !== homeBlob.key) return original(key);
+    peak = Math.max(peak, ++active);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    active--;
+    return original(key);
+  };
+  const page = await (await reader.get('sitemap-pages.json')).json() as { pages: { pattern: string; date: string }[] };
+  expect(page.pages).toHaveLength(48);
+  expect(page.pages[0]).toEqual({ pattern: '/page-0', date: '2026-01-02' });
+  expect(calls.filter((call) => call === 'get manifest.json')).toHaveLength(1);
+  expect(peak).toBe(8);
+});

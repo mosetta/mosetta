@@ -8,12 +8,14 @@ import { isBlobPath, MANIFEST_PATH, manifestVisibleKeys, parseSiteManifest } fro
 import type { ISiteManifest } from './manifest';
 import { CONFIG_PATH, GENERATION_PATH, GONE_PREFIX, goneKey, ICON_PATH, PUBLISHED_PREFIX, publishedKey } from './paths';
 import { parseContentPath } from './policy';
+import { publishedSitemapPages, SITEMAP_PROJECTION_PATH } from './sitemap';
+import type { ISitemapDocument } from './sitemap';
 import { ROOTS_PATH } from './roots';
 
 const missing = () => new Response(null, { status: 404 });
 const ICON_DATA_RE = /^icons\/[A-Za-z0-9_-]{1,128}\.json$/;
 const PUBLIC_LIST_PREFIXES = ['blobs/', 'icons/', 'pages/', 'prefabs/', 'manifest'];
-const VIRTUAL_FILES = new Set([CONFIG_PATH, GENERATION_PATH, ICON_PATH, ROOTS_PATH]);
+const VIRTUAL_FILES = new Set([CONFIG_PATH, GENERATION_PATH, ICON_PATH, ROOTS_PATH, SITEMAP_PROJECTION_PATH]);
 
 function mayBePublicKey(key: string): boolean {
   if (key === MANIFEST_PATH || VIRTUAL_FILES.has(key) || isBlobPath(key) || ICON_DATA_RE.test(key)) return true;
@@ -94,6 +96,17 @@ export class PublishedContentCapability implements IStoreCapability {
   private async readProjected(key: string, etag: string | null): Promise<Response> {
     const manifest = await this.readManifest();
     if (!manifest) return missing();
+    if (key === SITEMAP_PROJECTION_PATH) {
+      const pages = await publishedSitemapPages(manifest.routes, async (route) => {
+        const response = await this.#store.get(route.blob);
+        if (!response.ok) {
+          await response.body?.cancel();
+          return null;
+        }
+        return await response.json() as ISitemapDocument;
+      });
+      return Response.json({ version: 1, generation: manifest.generation, pages });
+    }
     const virtual = this.projectVirtual(manifest, key, etag);
     if (virtual) return virtual;
 

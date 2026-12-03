@@ -1,5 +1,7 @@
 import { EMPTY_SITE_MANIFEST, MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
 import type { ISiteManifest, ISiteManifestRoute } from '@mosetta/content/manifest';
+import { sitemapFor } from './ssr/publishedSitemap';
+import type { IPublishedSitemapPage } from '@mosetta/content/sitemap';
 import { versionPath } from '@mosetta/content/paths';
 import type { ILanguages } from '@mosetta/content/i18n';
 import { projectNamespaceOf, UnitLoaders } from '@mosetta/content/units';
@@ -12,15 +14,7 @@ import { languagesOfConfig } from './internal/httpHelpers';
 import { ByteBudgetCache, LruCache } from './internal/lruCache';
 import type { IBlueprint } from './types';
 
-/**
- * Published pages from the CONTENT STORE.
- *
- * The site's entire public index lives in one atomic `manifest.json`: routes (each pointing at an
- * immutable `blobs/<sha256>.json` or dev `versions/<rev>.json`), gone patterns, live prefabs,
- * roots, config, and icon pointer. A warm request costs one conditional GET of `manifest.json`
- * (`304`); a new manifest drops cached prefabs while keeping immutable document blobs bounded by
- * `DOCS_BUDGET_BYTES`.
- */
+/** Reads published routes and immutable blobs from a single per-request manifest. */
 
 /** how long what was read is kept on the manifest ETag alone */
 const PIN_MAX_MS = 60_000;
@@ -272,6 +266,12 @@ export class PublishedBlueprints {
     if (!read) return null;
     this.cache.docs.set(key, read.doc, read.bytes);
     return read.doc;
+  }
+
+  async sitemapPages(routes: readonly ISiteManifestRoute[]): Promise<readonly IPublishedSitemapPage[]> {
+    return sitemapFor(this.manager.pick('content', 'get'), routes, {
+      generation: this.cache.manifest?.value.generation, page: (route) => this.page(route),
+    });
   }
 
   /** convenience helper: fetch a published route's document via its manifest blob key */

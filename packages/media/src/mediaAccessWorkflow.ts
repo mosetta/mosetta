@@ -5,10 +5,11 @@ import type { FixedCredentialStoreReadAuthority, IResourceReadLease } from '@mos
 import { logTelemetry, safeErrorOf } from '@mosetta/host-platform/platform';
 import { parsePreviewToken } from '@mosetta/server/previewToken';
 import type { IPreviewTarget } from '@mosetta/server/previewToken';
-import type { IResourceMutationIntent, IResourceOwnership } from '@mosetta/tenancy';
+import type { IResourceAuthorityCheck, IResourceMutationIntent, IResourceOwnership } from '@mosetta/tenancy';
 import { MediaAuthError, MediaIntegrityError, MediaRequestError, MediaUnavailableError } from './errors';
 import type { IMediaSharedAsset, MediaPreviewGrants } from './mediaPreviewGrants';
 import { MediaResourceGate } from './mediaResourceGate';
+import { publishMediaCopy, resumeMediaPublication } from './mediaPublicCopy';
 import { MediaValidator } from './mediaValidation';
 import type { IMediaShareInput } from './mediaValidation';
 
@@ -90,33 +91,20 @@ export class MediaAccessWorkflow {
         sha256: asset.sha256,
       });
       const publicUrl = this.#gate.storage.publicUrl(asset.finalKey);
-      const copied = await this.#gate.storage.publish({ asset, source: object, copyDigest }, recheck);
-      MediaValidator.assertStoredBytesMatch(copied, asset);
-      const requestDigest = await MediaResourceGate.digest({
-        action: 'publish-media-copy',
-        copyDigest,
-        finalKey: asset.finalKey,
-        publicVersion: copied.version,
-        sha256: asset.sha256,
+      const url = await publishMediaCopy(this.#gate.storage, this.#gate.assets, {
+        asset, source: object, copyDigest, checkpoint: recheck, authorize: () => this.#gate.assets.sealPublication(latestCheck, {
+          projectId: asset.projectId,
+          resourceId: asset.resourceId,
+          incarnation: asset.incarnation,
+          accessVersion: ownership.accessVersion,
+          savedVersion: asset.savedVersion,
+          sha256: asset.sha256,
+          operationId,
+          copyDigest,
+          publicUrl,
+        }),
       });
-      this.#gate.assertBinding(latestCheck);
-      const committed = await this.#gate.assets.publishDirect(latestCheck, {
-        projectId: asset.projectId,
-        resourceId: asset.resourceId,
-        incarnation: asset.incarnation,
-        accessVersion: ownership.accessVersion,
-        savedVersion: asset.savedVersion,
-        sha256: asset.sha256,
-        operationId,
-        copyDigest,
-        publicUrl,
-        publicVersion: copied.version,
-        requestDigest,
-      });
-      if (!committed.ok) {
-        throw MediaAuthError.forbidden('Media publication commit was rejected');
-      }
-      return { url: committed.publication.publicUrl };
+      return { url };
     } catch (error) {
       logTelemetry('error', 'media.publish.error', {
         projectId: this.#gate.projectId,
@@ -134,10 +122,12 @@ export class MediaAccessWorkflow {
       incarnation: input.incarnation,
     });
     const publication = await this.#gate.assets.publication(asset.projectId, asset.resourceId);
-    if (publication?.state === 'published') {
+    if (publication) {
+      const location = publication.state === 'sealed'
+        ? await resumeMediaPublication(this.#gate.storage, this.#gate.assets, publication) : publication.publicUrl;
       return new Response(null, {
         status: 302,
-        headers: { location: publication.publicUrl, 'cache-control': 'public, max-age=60' },
+        headers: { location, 'cache-control': 'public, max-age=60' },
       });
     }
     // Physical storage is an immutable lifetime project fact. Saved epochs are audit, not an ACL.
@@ -180,19 +170,19 @@ export class MediaAccessWorkflow {
     const intent = await this.#createShareIntent(ownership, input);
     const pageCheck = await this.#gate.authorize(authority, intent, ownership);
     const document = await this.#preview.read(target, ownership);
-    const assets = await this.#collectSharedAssets(document, authority, intent);
+    const { assets, check } = await this.#collectSharedAssets(document, authority, { intent, pageCheck });
     if (assets.length === 0) return { grant: null };
 
-    this.#gate.assertBinding(pageCheck);
+    this.#gate.assertBinding(check);
     const grant = await this.#preview.grants.issueDirect(
-      pageCheck,
+      check,
       {
         pageOwnership: ownership,
         previewToken: input.previewToken,
         expiresAtMs: input.expiresAtMs,
         assets,
       },
-      () => this.#gate.assertBinding(pageCheck),
+      () => this.#gate.assertBinding(check),
     );
     return { grant };
   }
@@ -222,8 +212,9 @@ export class MediaAccessWorkflow {
   async #collectSharedAssets(
     document: unknown,
     authority: ReturnType<MediaResourceGate['requireAuthority']>,
-    intent: IResourceMutationIntent,
-  ): Promise<readonly IMediaSharedAsset[]> {
+    context: { intent: IResourceMutationIntent; pageCheck: IResourceAuthorityCheck },
+  ): Promise<{ assets: IMediaSharedAsset[]; check: IResourceAuthorityCheck }> {
+    const { intent, pageCheck } = context;
     let referenced: ReturnType<typeof mediaReferences>;
     try {
       referenced = mediaReferences(document);
@@ -232,25 +223,22 @@ export class MediaAccessWorkflow {
         parentError: Errors.toError(error),
       });
     }
-    const assets: IMediaSharedAsset[] = [];
-    for (const reference of referenced) {
-      const saved = await this.#gate.loadLiveTarget(reference);
-      const publication = await this.#gate.assets.publication(saved.asset.projectId, saved.asset.resourceId);
-      if (publication?.state === 'published') continue;
-      await this.#gate.authorize(authority, {
-        ...intent,
-        resourceId: saved.ownership.resourceId,
-        incarnation: saved.ownership.incarnation,
-        accessVersion: saved.ownership.accessVersion,
-      }, saved.ownership);
-      assets.push({
-        resourceId: saved.asset.resourceId,
-        incarnation: saved.ownership.incarnation,
-        accessVersion: saved.ownership.accessVersion,
-        version: saved.asset.savedVersion,
-        sha256: saved.asset.sha256,
-      });
-    }
-    return assets;
+    const rows = await this.#gate.assets.previewTargets(this.#gate.projectId, referenced);
+    const challenges = rows.map(({ ownership }) => ({
+      ownership, intent: { ...intent, resourceId: ownership.resourceId, incarnation: ownership.incarnation, accessVersion: ownership.accessVersion },
+    }));
+    const handles = await authority.prepareMany(challenges);
+    let decisionDeadlineMs = pageCheck.decisionDeadlineMs;
+    let sourceDeadlineMs = pageCheck.sourceDeadlineMs;
+    const assets = rows.map(({ ownership, version, sha256 }, i) => {
+      const check = authority.consume(handles[i], challenges[i]);
+      this.#gate.assertBinding(check);
+      if (check.accessRevision !== pageCheck.accessRevision || check.proof.sessionId !== pageCheck.proof.sessionId
+        || check.ceilingDigest !== pageCheck.ceilingDigest) throw MediaAuthError.forbidden('Preview permissions changed');
+      decisionDeadlineMs = Math.min(decisionDeadlineMs, check.decisionDeadlineMs);
+      sourceDeadlineMs = Math.min(sourceDeadlineMs, check.sourceDeadlineMs);
+      return { resourceId: ownership.resourceId, incarnation: ownership.incarnation, accessVersion: ownership.accessVersion, version, sha256 };
+    });
+    return { assets, check: { ...pageCheck, decisionDeadlineMs, sourceDeadlineMs } };
   }
 }

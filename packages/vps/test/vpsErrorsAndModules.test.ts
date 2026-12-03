@@ -258,5 +258,14 @@ describe('resolveVpsConfig, resolveVpsProviders, and VpsInternalLoopback', () =>
 
     const forbidden = await loopback.publicReadFetch(new Request('https://other.example.com/secret'));
     expect(forbidden.status).toBe(403);
+    const publicOrigin = cfg.codeOrigin;
+    for (const key of ['page//main.json', 'page/%zz.json', 'page%2fmain.json']) {
+      expect((await loopback.publicReadFetch(new Request(`${publicOrigin}/${key}`))).status).toBe(400);
+    }
+    expect((await loopback.publicReadFetch(new Request(`${publicOrigin}/page/main.json`))).status).toBe(503);
+    expect(calls).toHaveLength(1);
+    expect(() => resolveVpsConfig({
+      S3_ACCESS_KEY_ID: 'service', S3_PUBLIC_READ_ACCESS_KEY_ID: 'service', S3_PUBLIC_READ_SECRET_ACCESS_KEY: 'fixture',
+    })).toThrow(/separate/);
   });
 });

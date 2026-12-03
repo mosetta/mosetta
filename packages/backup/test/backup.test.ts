@@ -53,6 +53,16 @@ class MockS3Store {
       const matching = [...map.entries()]
         .filter(([k]) => k.startsWith(prefix))
         .sort(([a], [b]) => a.localeCompare(b));
+      if (url.searchParams.get('delimiter') === '/') {
+        const folders = [...new Set(matching.flatMap(([k]) => {
+          const index = k.indexOf('/', prefix.length);
+          return index < 0 ? [] : [k.slice(0, index + 1)];
+        }))];
+        const page = folders.slice(token, token + this.pageSize);
+        const more = token + page.length < folders.length;
+        return Promise.resolve(new Response('<ListBucketResult>' + page.map(folder => `<CommonPrefixes><Prefix>${folder}</Prefix></CommonPrefixes>`).join('')
+          + `<IsTruncated>${more}</IsTruncated><NextContinuationToken>${token + page.length}</NextContinuationToken></ListBucketResult>`));
+      }
       const slice = matching.slice(token, token + this.pageSize);
       const next = token + this.pageSize < matching.length ? String(token + this.pageSize) : '';
       const xml = [
@@ -78,6 +88,14 @@ class MockS3Store {
     }
 
     if (method === 'PUT') {
+      const copySource = new Headers(init?.headers).get('x-amz-copy-source');
+      if (copySource) {
+        const [fromBucket, ...segments] = copySource.slice(1).split('/').map(decodeURIComponent);
+        const source = this.get(fromBucket, segments.join('/'));
+        if (!source) return Promise.resolve(new Response(null, { status: 404 }));
+        this.put(bucket, key, source.bytes, source.contentType);
+        return Promise.resolve(new Response('<CopyObjectResult><ETag>copy</ETag></CopyObjectResult>'));
+      }
       const body = init?.body instanceof ArrayBuffer
         ? new Uint8Array(init.body)
         : init?.body instanceof Uint8Array
@@ -122,7 +140,7 @@ class MockSqldServer {
       const nsMatch = /^\/ns\/([^/]+)\/dump$/.exec(url.pathname);
       const ns = nsMatch ? decodeURIComponent(nsMatch[1]) : 'default';
       const sql = this.dumps.get(ns);
-      if (!sql) return Promise.resolve(new Response('Not found', { status: 404 }));
+      if (!sql) return Promise.resolve(Response.json({ error: `Namespace \`${ns}\` doesn't exist` }, { status: 404 }));
       return Promise.resolve(new Response(sql, { status: 200, headers: { 'content-type': 'text/plain' } }));
     }
 
@@ -470,6 +488,7 @@ describe('@mosetta/backup', () => {
     const onlySnap1Bytes = ENCODER.encode('{"v":"snap1-only"}');
     const snap1And2Bytes = ENCODER.encode('{"v":"snap1-and-2"}');
     const onlySnap2Bytes = new Uint8Array([10, 20, 30, 40, 50]);
+    srcS3Store.buckets.set('mosetta-cdn', new Map());
     srcS3Store.put('mosetta-projects', 'projects/p1/shared.json', ENCODER.encode('{"v":"shared"}'));
     srcS3Store.put('mosetta-projects', 'projects/p1/only-snap1.json', onlySnap1Bytes);
     srcS3Store.put('mosetta-projects', 'projects/p1/snap1-and-2.json', snap1And2Bytes);
@@ -491,14 +510,10 @@ describe('@mosetta/backup', () => {
 
     // Both snap1 and snap2 are retained -> ALL 4 blobs are referenced by at least one retained snapshot.
     const gcWhileBothRetained = await service.pruneOrphanBlobs();
-    expect(gcWhileBothRetained).toMatchObject({
-      snapshotsScanned: 2,
-      blobsScanned: 4,
-      blobsKept: 4,
-      blobsDeleted: 0,
-      bytesReclaimed: 0,
-      deletedKeys: [],
-    });
+    expect(gcWhileBothRetained).toMatchObject({ snapshotsScanned: 2, blobsScanned: 0, blobsDeleted: 0 });
+    const stored = (snapshot: string, bytes: Uint8Array) => backupS3Store.get('offsite-backups', `prod/snapshots/${snapshot}/objects/${sha256Hex(bytes)}`);
+    expect(stored(run1.snapshotId, onlySnap1Bytes)).toBeDefined();
+    expect(stored(run2.snapshotId, snap1And2Bytes)).toBeDefined();
 
     // Snapshot 3: remove snap1-and-2.json and only-snap2.bin, add only-snap3.json; keep 2 snapshots + pruneBlobs.
     srcS3Store.buckets.get('mosetta-projects')!.delete('projects/p1/snap1-and-2.json');
@@ -508,36 +523,57 @@ describe('@mosetta/backup', () => {
     const run3 = await service.backup({ keepSnapshots: 2, pruneBlobs: true });
     expect(run3.prunedSnapshots).toEqual([run1.snapshotId]);
     // snap2 and snap3 are retained; only-snap1.json was referenced ONLY by pruned snap1 -> deleted.
-    expect(run3.prunedBlobs).toEqual({
-      snapshotsScanned: 2,
-      blobsScanned: 5,
-      blobsKept: 4,
-      blobsDeleted: 1,
-      bytesReclaimed: onlySnap1Bytes.byteLength,
-      deletedKeys: ['prod/blobs/mosetta-projects/projects/p1/only-snap1.json'],
-    });
-    expect(backupS3Store.get('offsite-backups', 'prod/blobs/mosetta-projects/projects/p1/only-snap1.json')).toBeUndefined();
-    // Blobs referenced by older retained snapshot (snap2) MUST still exist and verify cleanly.
-    expect(backupS3Store.get('offsite-backups', 'prod/blobs/mosetta-projects/projects/p1/snap1-and-2.json')).toBeDefined();
-    expect(backupS3Store.get('offsite-backups', 'prod/blobs/mosetta-cdn/projects/p1/only-snap2.bin')).toBeDefined();
+    expect(run3.prunedBlobs).toMatchObject({ snapshotsScanned: 2, blobsScanned: 0 });
+    expect(stored(run1.snapshotId, onlySnap1Bytes)).toBeUndefined();
+    expect(stored(run2.snapshotId, snap1And2Bytes)).toBeDefined();
+    expect(stored(run2.snapshotId, onlySnap2Bytes)).toBeDefined();
     expect((await service.verifySnapshot(run2.snapshotId)).ok).toBe(true);
     expect((await service.verifySnapshot(run3.snapshotId)).ok).toBe(true);
 
     // Snapshot 4: keepSnapshots: 1 + pruneBlobs: true -> snap2 & snap3 pruned -> snap1-and-2.json and only-snap2.bin reclaimed.
     const run4 = await service.backup({ keepSnapshots: 1, pruneBlobs: true });
-    expect(run4.prunedBlobs).toEqual({
-      snapshotsScanned: 1,
-      blobsScanned: 4,
-      blobsKept: 2,
-      blobsDeleted: 2,
-      bytesReclaimed: snap1And2Bytes.byteLength + onlySnap2Bytes.byteLength,
-      deletedKeys: [
-        'prod/blobs/mosetta-cdn/projects/p1/only-snap2.bin',
-        'prod/blobs/mosetta-projects/projects/p1/snap1-and-2.json',
-      ],
-    });
+    expect(run4.prunedBlobs).toMatchObject({ snapshotsScanned: 1, blobsScanned: 0 });
+    expect(stored(run2.snapshotId, snap1And2Bytes)).toBeUndefined();
+    expect(stored(run2.snapshotId, onlySnap2Bytes)).toBeUndefined();
     expect((await service.verifySnapshot(run4.snapshotId)).ok).toBe(true);
     expect(pruneOrphanBlobs).toBe(backupRuntime.pruneOrphanBlobs);
+  });
+
+  it('restores independent revisions of a same-length object and rejects same-length corruption', async () => {
+    const source = new MockS3Store();
+    const destination = new MockS3Store();
+    const sql = new MockSqldServer();
+    sql.dumps.set('default', 'CREATE TABLE projects(id TEXT);');
+    let next = 0;
+    const service = new InstanceBackupService({
+      sourceS3: new S3BackupBucketClient({ endpoint: 'http://source', credentials: CREDS, fetch: source.fetch }),
+      sourceBuckets: ['assets'], backupBucket: 'backups',
+      backupS3: new S3BackupBucketClient({ endpoint: 'http://dest', credentials: CREDS, fetch: destination.fetch }),
+      sqld: new SqldDumpClient({ url: 'http://db', fetch: sql.fetch }), idSuffix: () => String(++next),
+    });
+    source.put('assets', 'page', ENCODER.encode('blue'));
+    const first = await service.backup();
+    source.put('assets', 'page', ENCODER.encode('gold'));
+    const second = await service.backup();
+    for (const [run, expected] of [[first, 'blue'], [second, 'gold']] as const) {
+      await service.restoreSnapshot(run.snapshotId, { restoreDatabases: false });
+      expect(DECODER.decode(source.get('assets', 'page')?.bytes)).toBe(expected);
+    }
+    // v1 used one mutable object per source path. An intact version is readable and substitution is reported.
+    const historicalId = 'historical';
+    const old = first.manifest.objects[0];
+    const historical = { ...first.manifest, snapshotId: historicalId, format: 'mosetta-backup-v1', databases: [],
+      objects: [{ bucket: old.bucket, key: old.key, size: old.size, etag: old.etag }] };
+    destination.put('backups', 'snapshots/historical/manifest.json', ENCODER.encode(JSON.stringify(historical)));
+    destination.put('backups', 'blobs/assets/page', ENCODER.encode('blue'));
+    expect(await service.verifySnapshot(historicalId)).toMatchObject({ ok: true, warnings: [expect.stringContaining('ETag')] });
+    destination.put('backups', 'blobs/assets/page', ENCODER.encode('pink'));
+    expect((await service.verifySnapshot(historicalId)).ok).toBe(false);
+    await expect(service.restoreSnapshot(historicalId, { restoreDatabases: false })).rejects.toThrow('Integrity mismatch');
+    destination.put('backups', `snapshots/${first.snapshotId}/objects/${first.manifest.objects[0].sha256}`, ENCODER.encode('pink'));
+    expect((await service.verifySnapshot(first.snapshotId)).ok).toBe(false);
+    await expect(service.restoreSnapshot(first.snapshotId, { restoreDatabases: false })).rejects.toThrow('Integrity mismatch');
+    expect(DECODER.decode(source.get('assets', 'page')?.bytes)).toBe('gold');
   });
 
   it('exposes edge-safe runtime subpath without CLI helpers', () => {
