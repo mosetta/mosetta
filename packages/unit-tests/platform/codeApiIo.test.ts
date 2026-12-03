@@ -1,20 +1,30 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import code from '../../../apps/api/tiles/code/code.server';
+import { sriOf } from '../../build/src/release.mjs';
 import { writeTar } from '../../tar/src/tar.mjs';
 import { PUBLISH_TARGET_HEADER } from '../../server-action/src/core/core';
-import { codeIoFetch } from '../../host-platform/src/authorities';
-import { codeProviderGeneration } from '../../host-platform/src/authorities';
+import { codeIoFetch, codeProviderGeneration, FixedCredentialStoreReadAuthority, MaterializedProjectAuthorization } from '../../host-platform/src/authorities';
+import { catalogueReceiptKey } from '../../host-platform/src/authorities/catalogueReceipt';
 import { reconcileCatalogue } from '../../host-platform/src/authorities/catalogueRecovery';
+import { RegistryProjectAuthorization } from '../../host-platform/src/authorization/projectAuthorization';
+import { handleApiOperatorRoute } from '../../host-platform/src/wiring/apiWiringRoutes';
+import { CurrentIdentity, CurrentProjectAccess } from '../../identity/src/identity';
 import { SqlProjectCataloguePublish } from '../../tenancy/src/projectIo/sqlCataloguePublish';
+import { SqlProjectResourceCatalogues } from '../../tenancy/src/resources/sqlCatalogue';
+import { SqlResourceOwnership } from '../../tenancy/src/resources/sqlOwnership';
+import { SqlResourceReadGuard } from '../../tenancy/src/resources/sqlReadGuard';
 import { projectIoFixture, cleanupProjectIo } from './projectIoFixture';
+import { rpcOf } from './sqlBoundaryFixture';
 import type { IStoreConnector } from '../../stores/src/stores';
 
 afterEach(cleanupProjectIo);
-async function setup() {
+afterEach(() => vi.unstubAllGlobals());
+
+async function setup(target = 'palettes/project') {
   const f = await projectIoFixture();
-  const pair = ['public', 'private'].map((side) => ({ name: 'palettes/project:' + side + '-code', store: side + '-code', intent: 'read-write',
+  const pair = ['public', 'private'].map((side) => ({ name: target + ':' + side + '-code', store: side + '-code', intent: 'read-write',
     connector: { transport: 's3', endpoint: 'https://s3.test/', bucket: 'code', prefix: side + '/', credentials: { accessKeyId: 'fixture', secretAccessKey: 'synthetic' } } } as IStoreConnector));
-  const operation = { ...f.operation, target: { ...f.operation.target, providerGeneration: await codeProviderGeneration(pair) } };
+  const operation = { ...f.operation, target: { ...f.operation.target, name: target, providerGeneration: await codeProviderGeneration(pair) } };
   const handle = await f.engine.open(operation), catalogue = new SqlProjectCataloguePublish(f.sql, operation, f.read, f.now);
   const objects = new Map<string, string>(); const physical: { method: string; path: string; authorization: string | null }[] = [];
   const control = { interruptPrivate: false, interruptTrace: false };
@@ -34,10 +44,10 @@ async function setup() {
   const config = { database: f.sql, target: () => ({ public: pair[0], private: pair[1] }) };
   return { ...f, objects, physical, port, control, config, send, operation };
 }
-async function push(key: string, body = 'asset'): Promise<Request> {
+async function push(key: string, body = 'asset', target = 'palettes/project', publicCatalog: readonly unknown[] = []): Promise<Request> {
   const bytes = new TextEncoder().encode(body), hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((one) => one.toString(16).padStart(2, '0')).join('');
-  return new Request('https://api.test/api/server-action/code/push', { method: 'POST', headers: { [PUBLISH_TARGET_HEADER]: JSON.stringify({ name: 'palettes/project' }) },
-    body: writeTar([{ name: 'release.json', data: new TextEncoder().encode(JSON.stringify({ catalogs: { public: [], private: [] }, files: { public: [{ key, size: bytes.length, sha256: hash }], private: [] }, provenance: {} })) }, { name: 'public/' + key, data: bytes }]) });
+  return new Request('https://api.test/api/server-action/code/push', { method: 'POST', headers: { [PUBLISH_TARGET_HEADER]: JSON.stringify({ name: target }) },
+    body: writeTar([{ name: 'release.json', data: new TextEncoder().encode(JSON.stringify({ catalogs: { public: publicCatalog, private: [] }, files: { public: [{ key, size: bytes.length, sha256: hash }], private: [] }, provenance: { dirty: false } })) }, { name: 'public/' + key, data: bytes }]) });
 }
 describe('actual API code module through private CodeIo and primary SQL', () => {
   it('restores the original immutable release audit record if its write was interrupted after both indexes', async () => {
@@ -76,6 +86,88 @@ describe('actual API code module through private CodeIo and primary SQL', () => 
     expect(puts()).toBe(before + 1);
     expect(f.db.prepare('SELECT state FROM project_io_operations').get()?.state).toBe('completed');
     expect(options.authorize).toHaveBeenCalled();
+  });
+  it('keeps an independent project readable during an interrupted platform publication and recovers through the operator route', async () => {
+    const f = await setup('platform');
+    await f.registry.setProjectLimit(f.person, 2);
+    const created = await f.registry.create({ subdomain: 'independent', owner: f.person, status: 'active' });
+    if (!created.ok) throw new Error('Independent project fixture failed');
+    const projectId = created.project.id;
+    f.db.prepare('UPDATE projects SET ready=1,disabled_distributions=? WHERE id=?').run('["news"]', projectId);
+    const catalogues = new SqlProjectResourceCatalogues(f.sql);
+    const sourceKey = f.initial.catalogue.sourceKey;
+    await catalogues.bindSource(projectId, (await catalogues.source(projectId)).sourceGeneration, sourceKey);
+    const providers = () => f.providers;
+    const materialized = new MaterializedProjectAuthorization(catalogues, f.registry, sourceKey, providers, f.permissions, f.now);
+    await materialized.read(f.person.id, projectId, true);
+    await new SqlResourceOwnership(f.sql).seed([{ projectId, resourceId: 'article', kind: 'pages', lookupKey: 'pages/article',
+      incarnation: 'article-v1', scopeId: 'common', accessVersion: 1 }]);
+    const token = (await f.manager.open({ personId: f.person.id, kind: 'session', label: 'Independent reader' })).accessToken;
+    const current = new CurrentProjectAccess(f.sessions, f.sessions, materialized, f.now);
+    const primary = new SqlResourceReadGuard(f.sql);
+
+    f.control.interruptPrivate = true;
+    const body = 'asset';
+    const descriptor = { id: 'news@1.0.0/asset/component', reference: { type: 'component', namespace: 'news', name: 'asset', version: '1.0.0' },
+      dependencies: [], assets: [], integrity: await sriOf(new TextEncoder().encode(body)) };
+    const pushed = await code.fetch(await push('news@1.0.0/asset/asset.component.js', body, 'platform', [descriptor]), { CODE_IO: f.port });
+    expect(pushed.ok).toBe(false);
+    expect(f.db.prepare('SELECT state FROM project_io_catalogues').get()?.state).toBe('uncertain');
+    expect(f.objects.get('/code/public/index.json')).toContain('"news"');
+    expect(f.objects.has('/code/private/index.json')).toBe(false);
+    const digest = f.db.prepare('SELECT digest FROM project_io_catalogue_plans').get()?.digest;
+    if (typeof digest !== 'string') throw new Error('Missing publication plan');
+    const receipt = f.objects.get('/code/private/' + catalogueReceiptKey(f.operation.id, digest));
+    if (!receipt) throw new Error('Missing publication plan receipt');
+    const plan = JSON.parse(receipt);
+
+    f.advance(1);
+    const article = await primary.lookup(projectId, 'pages', 'pages/article');
+    if (!article) throw new Error('Independent article fixture failed');
+    const reader = await FixedCredentialStoreReadAuthority.bind(projectId, token, f.verifier, current, primary, new CurrentIdentity(f.sessions, f.sessions, f.now));
+    await expect(reader.read(article)).resolves.toBeDefined();
+    await expect(materialized.read(f.person.id, f.projectId, true)).rejects.toMatchObject({ status: 503 });
+
+    const roles = new RegistryProjectAuthorization(f.registry, providers, f.permissions, f.now);
+    const operator = new CurrentProjectAccess(f.sessions, f.sessions, roles, f.now);
+    const target = () => ({ cabinetProjectId: f.projectId, operatorPermission: 'code.release', open: () => rpcOf(f.db) });
+    const codeIo = () => ({ ...f.config, cabinetProjectId: f.projectId, ttlMs: 10_000, verifier: f.verifier, providers, permissions: f.permissions,
+      sources: { bind: vi.fn(), check: vi.fn() } });
+    const reconcile = () => handleApiOperatorRoute(new Request('https://api.test/v1/operator/reconcile', {
+      method: 'POST', headers: { authorization: `Bearer ${f.tokens.accessToken}` }, body: JSON.stringify({ catalogueOperationId: f.operation.id }),
+    }), { target, codeIo, internalSecret: undefined, platformBinding: () => null, createIdentity: (request) => ({
+      caller: async (id, options) => {
+        const proof = await f.verifier.verify(request.headers.get('authorization')!.slice('Bearer '.length));
+        return { proof, current: await operator.read(proof, id, options), person: f.person };
+      },
+      person: vi.fn(), bindInvocation: vi.fn(), sites: vi.fn(), forward: vi.fn(),
+    }) });
+    vi.stubGlobal('fetch', f.send);
+    await expect(reconcile()).rejects.toMatchObject({ status: 503 });
+    f.advance(10_000);
+    f.control.interruptPrivate = false;
+    const privateIndex = '/code/private/index.json';
+    const newer = JSON.stringify({ version: 1, palettes: { news: { latest: '2.0.0', versions: ['2.0.0'] } } });
+    f.objects.set(privateIndex, newer);
+    const puts = () => f.physical.filter((request) => request.method === 'PUT').length;
+    const before = puts();
+    const conflict = await reconcile();
+    expect(conflict?.status).toBe(409);
+    expect(await conflict?.json()).toMatchObject({ state: 'store_changed' });
+    expect(f.objects.get(privateIndex)).toBe(newer);
+    expect(puts()).toBe(before);
+
+    f.objects.delete(privateIndex);
+    const recovered = await reconcile();
+    expect(recovered?.status).toBe(200);
+    expect(await recovered?.json()).toMatchObject({ state: 'completed' });
+    expect((await reconcile())?.status).toBe(200);
+    expect(puts()).toBe(before + 1);
+    expect(f.objects.get('/code/public/index.json')).toBe(plan.public.body);
+    expect(f.objects.get(privateIndex)).toBe(plan.private.body);
+    expect(f.db.prepare('SELECT state FROM project_io_catalogues').get()?.state).toBe('completed');
+    expect(f.db.prepare('SELECT state FROM project_io_operations').get()?.state).toBe('completed');
+    await expect(materialized.read(f.person.id, f.projectId, true)).resolves.toMatchObject({ projectId: f.projectId });
   });
   it('publishes artifacts/catalogues/typed trace normally and completes its one-use ledger', async () => {
     const f = await setup(), response = await code.fetch(await push('project@1.0.0/asset/asset.component.js'), { CODE_IO: f.port });
