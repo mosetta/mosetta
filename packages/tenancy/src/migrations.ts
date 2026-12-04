@@ -45,4 +45,8 @@ export const REGISTRY_MIGRATIONS: readonly IMigration[] = [
 );
 ` },
   { name: '0007_project_retirement_guard', sql: PROJECT_RETIREMENT_GUARD_SQL },
+  { name: '0008_palette_attachment_receipt', sql: `CREATE INDEX project_io_palette_first_attachment
+ON project_io_palette_ensures (project_id, brand, source_key, previous_generation)
+WHERE next_generation = previous_generation + 1;
+` },
 ];

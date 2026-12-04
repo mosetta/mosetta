@@ -62,7 +62,6 @@ const PALETTE_SOURCES_RE = /^\/v1\/palettes\/(.+)\/(sources|check|release|draft|
 const PALETTE_CODE_RE = /^\/v1\/code\/palettes\/(.+)\/([A-Za-z][A-Za-z0-9]{0,63})$/;
 const PALETTE_BUILDS_RE = /^\/v1\/builds\/palettes\/(.+)$/;
 const sharedForgeCache = createDefaultForgeCache();
-
 function decodePaletteBrand(raw: string): string | null {
   try {
     const decoded = decodeURIComponent(raw);
@@ -111,6 +110,7 @@ async function resolveCodePaletteMeta(
       await codePublishPhase('ENSURE_PALETTE', async () => host.ensurePalette?.(target.palette!, options.permission, {
         project: target.project ?? options.requestedProject,
         paletteId: options.requestedPaletteId,
+        ...(options.action === 'draft' ? { draft: true } : {}),
       })),
       target.palette,
     );

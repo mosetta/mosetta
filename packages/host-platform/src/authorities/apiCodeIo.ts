@@ -1,7 +1,7 @@
 import { IdentityError, IdentitySecrets } from '@mosetta/identity';
 import type { IIdentityRequestCaller } from '@mosetta/identity';
 import { PaletteEnsureConflictError, SqlProjectIo, SqlProjectPaletteEnsurer, SqlRegistry, isPlatformReservedPaletteBrand } from '@mosetta/tenancy';
-import type { IProjectIoOperation, IProjectIoTarget, IProjectRecord } from '@mosetta/tenancy';
+import type { IEnsuredProjectPalette, IProjectIoOperation, IProjectIoTarget, IProjectRecord, IResourceCatalogueSource } from '@mosetta/tenancy';
 import type { ICallerFetch } from '@mosetta/server-action/core';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { IApiIdentity } from '../platform/apiAccess';
@@ -145,6 +145,27 @@ export type TApiEnsurePaletteResult
   = | { readonly ok: true; readonly paletteId: string; readonly synced: boolean }
   | { readonly ok: false; readonly code: string; readonly message: string };
 
+async function paletteCapture(
+  config: IApiCodeIoConfig, source: IResourceCatalogueSource, { name, draft }: { readonly name: string; readonly draft: boolean },
+): Promise<IProjectIoTarget | undefined> {
+  const captured = config.captures.get(name);
+  if (!captured) return undefined;
+  if (captured.projectId !== source.project.id || captured.sourceKey !== source.sourceKey
+    || (!draft && captured.sourceGeneration !== source.sourceGeneration)) throw new IdentityError('FORBIDDEN');
+  if (draft) {
+    const pair = config.target(source.project, name);
+    if (!pair || captured.providerGeneration !== await codeProviderGeneration([pair.public, pair.private])) throw new IdentityError('FORBIDDEN');
+  }
+  return captured;
+}
+
+function updatePaletteCapture(config: IApiCodeIoConfig, captured: IProjectIoTarget | undefined, result: IEnsuredProjectPalette): void {
+  if (!captured) return;
+  if ((result.concurrentAttachmentFrom ?? result.previous) !== captured.sourceGeneration
+    || ![result.previous, result.previous + 1].includes(result.next)) throw new IdentityError('FORBIDDEN');
+  config.captures.set(captured.name, Object.freeze({ ...captured, sourceGeneration: result.next }));
+}
+
 /** Record only the generation transition actually performed by the guarded SQL producer. */
 export async function apiEnsurePalette(
   ...args: [
@@ -152,7 +173,7 @@ export async function apiEnsurePalette(
     identity: IApiIdentity,
     brand: string,
     permission: 'code.edit' | 'code.release',
-    options?: { readonly project?: string; readonly paletteId?: string },
+    options?: { readonly project?: string; readonly paletteId?: string; readonly draft?: true },
   ]
 ): Promise<TApiEnsurePaletteResult> {
   const [config, identity, brand, permission, options] = args;
@@ -164,23 +185,18 @@ export async function apiEnsurePalette(
     if (!project || project.status !== 'active' || project.ready !== true) throw new IdentityError('FORBIDDEN');
     const runtime = await rootResourceRuntime(config, project.id, selected.credential);
     const authority = new FixedCredentialProjectAuthority(selected.credential, project.id, permission, config.verifier, runtime.current);
-    const name = `palettes/${brand}`;
-    const captured = config.captures.get(name);
-    if (captured && (captured.projectId !== project.id || captured.sourceKey !== runtime.source.sourceKey || captured.sourceGeneration !== runtime.source.sourceGeneration)) {
-      throw new IdentityError('FORBIDDEN');
-    }
+    const captured = await paletteCapture(config, runtime.source, { name: `palettes/${brand}`, draft: options?.draft === true });
+    const draftCatalogue = options?.draft ? captured : undefined;
     try {
-      const result = await new SqlProjectPaletteEnsurer(config.database, () => authority.read(captured), Date.now).ensure({
+      const result = await new SqlProjectPaletteEnsurer(config.database, () => authority.read(draftCatalogue ? undefined : captured), Date.now).ensure({
         projectId: project.id,
         brand,
         credentialKey: await IdentitySecrets.hash(selected.credential),
         paletteId: options?.paletteId,
         allowPlatformReserved,
+        ...(draftCatalogue ? { draftCatalogue } : {}),
       });
-      if (captured) {
-        if (result.previous !== captured.sourceGeneration || ![result.previous, result.previous + 1].includes(result.next)) throw new IdentityError('FORBIDDEN');
-        config.captures.set(name, Object.freeze({ ...captured, sourceGeneration: result.next }));
-      }
+      updatePaletteCapture(config, captured, result);
       outcome = { ok: true, paletteId: result.paletteId, synced: result.synced };
     } catch (error) {
       if (error instanceof PaletteEnsureConflictError) {

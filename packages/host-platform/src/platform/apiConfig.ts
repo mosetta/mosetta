@@ -69,7 +69,7 @@ export interface IApiHost {
   /** The tile palette `brand` as a target, or null where no project owns or may claim it. */
   paletteTarget?: ((brand: string, project?: string) => Promise<IPublishTarget | null>) | null;
   /** Ensures the palette is created and attached to its project's site before a release goes into it. */
-  ensurePalette?: ((brand: string, permission: 'code.edit' | 'code.release', options?: { readonly project?: string; readonly paletteId?: string }) => Promise<TEnsurePaletteOutcome>) | null;
+  ensurePalette?: ((brand: string, permission: 'code.edit' | 'code.release', options?: { readonly project?: string; readonly paletteId?: string; readonly draft?: true }) => Promise<TEnsurePaletteOutcome>) | null;
   /** Where a palette's sources are kept (its private code store); absent — no sources here. */
   sourcesOf?: ((target: IPublishTarget, operation: TCodeIoOperation) => Promise<ISourceStore & { finish(): Promise<void>; abandon(): Promise<void> }>) | null;
   /** The files a new palette of `brand` starts with; null — none can be made now. */

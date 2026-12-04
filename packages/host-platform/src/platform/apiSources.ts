@@ -131,7 +131,7 @@ async function checkSources(ctx: ISourceActionContext): Promise<Response> {
 
 async function buildPreparedSources(
   ctx: ISourceActionContext,
-  options: { readonly verb: string; readonly permission: 'code.edit' | 'code.release'; readonly passProject: boolean },
+  options: { readonly verb: string; readonly permission: 'code.edit' | 'code.release'; readonly draft: boolean },
 ): Promise<IBuiltSourceBundle | { readonly ok: false; readonly response: Response }> {
   const brand = ctx.target.palette!;
   if (!ctx.host.build) return { ok: false, response: failResponse(501, 'NO_BUILDER', 'this API builds nothing') };
@@ -146,14 +146,17 @@ async function buildPreparedSources(
     headers: { 'content-type': 'application/x-tar' },
     body: forgeRequestOf(builtFiles, prepared.released),
   });
-  const answer = options.passProject
+  const answer = options.draft
     ? await ctx.host.build(ctx.target.name, req, options.permission, ctx.target.project)
     : await ctx.host.build(ctx.target.name, req, options.permission);
   if (!answer.ok) return { ok: false, response: answer };
   const { report, lock, files: artifacts } = forgeAnswerOf(new Uint8Array(await answer.arrayBuffer()));
   if (!report.ok) return { ok: false, response: stopped(report) };
   const caller = await intoTarget(ctx.host, ctx.target, options.permission);
-  const ensured = normalizeEnsureOutcome(await ctx.host.ensurePalette?.(brand, options.permission, { project: ctx.target.project }), brand);
+  const ensured = normalizeEnsureOutcome(await ctx.host.ensurePalette?.(brand, options.permission, {
+    project: ctx.target.project,
+    ...(options.draft ? { draft: true } : {}),
+  }), brand);
   if (!ensured.ok) return { ok: false, response: failResponse(409, ensured.code, ensured.message) };
   return { ok: true, prepared, fullId, version, builtFiles, report, lock, artifacts, caller, paletteId: ensured.paletteId };
 }
@@ -180,7 +183,7 @@ async function settleReleaseSnapshot(
 
 /** Builds and publishes the latest snapshot of a palette's sources as the next release. */
 async function releaseSources(ctx: ISourceActionContext): Promise<Response> {
-  const built = await buildPreparedSources(ctx, { verb: 'release', permission: 'code.release', passProject: false });
+  const built = await buildPreparedSources(ctx, { verb: 'release', permission: 'code.release', draft: false });
   if (!built.ok) return built.response;
   const settled: Record<string, string> = {};
   if (built.builtFiles['package.json'] !== built.prepared.files['package.json']) settled['package.json'] = built.builtFiles['package.json'];
@@ -210,7 +213,7 @@ function draftPushMetadata(asked: Record<string, unknown>, snapshot: number, log
 
 /** Builds the latest snapshot of a palette's sources as a draft without moving source history. */
 async function draftSources(ctx: ISourceActionContext): Promise<Response> {
-  const built = await buildPreparedSources(ctx, { verb: 'build', permission: 'code.edit', passProject: true });
+  const built = await buildPreparedSources(ctx, { verb: 'build', permission: 'code.edit', draft: true });
   if (!built.ok) return built.response;
   const draft = new Request(new URL(`/v1/code/${ctx.target.name}/draft`, ctx.request.url), {
     method: 'POST',
