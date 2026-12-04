@@ -25,6 +25,7 @@
   },
   "dependencies": {
     "@mosetta/browser-forge": "workspace:*",
+    "@mosetta/build": "workspace:*",
     "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",
     "@mosetta/github": "workspace:*",

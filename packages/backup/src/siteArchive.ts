@@ -6,6 +6,7 @@
 // - Blob GC runs ONLY via explicit `--prune-blobs`, never in the background during import/restore.
 import { gzip, writeTar } from '@mosetta/tar';
 import type { ITarEntry } from '@mosetta/tar';
+import type { ISqlDatabase } from '@mosetta/sqlite-http';
 import { assertArchivePath, assertProjectId, verifySiteArchive } from './siteArchiveVerification';
 import { BackupConfigError, BackupIntegrityError } from './errors';
 import { SITE_ARCHIVE_FORMAT, sha256Hex } from './manifest';
@@ -19,7 +20,7 @@ export interface ISitePortabilityConfig {
   readonly s3: S3BackupBucketClient;
   readonly projectsBucket: string;
   readonly cdnBucket: string;
-  readonly sqld: SqldDumpClient;
+  readonly sqld: Pick<SqldDumpClient, 'dumpNamespace' | 'listProjects' | 'restoreNamespace'> & { registryDatabase(): ISqlDatabase };
   readonly sqlContentManifests?: boolean;
   readonly now?: () => Date;
 }
@@ -123,15 +124,17 @@ export class SitePortabilityService {
     options?: { readonly targetProjectId?: string },
   ): Promise<ISiteImportResult> {
     const { byName, manifest, targetProjectId, state } = await verifySiteArchive(archiveBytes, options?.targetProjectId);
-    const db = manifest.format === SITE_ARCHIVE_FORMAT ? this.cfg.sqld.registryDatabase() : null;
-    if (db && state) await state.assertTarget(db, targetProjectId);
-    const objects = db ? await SiteArchiveObjects.open(this.cfg, db, { state, sourceProject: manifest.projectId, targetProject: targetProjectId }) : null;
-    objects?.assertImportedManifest(state, byName.get('content/manifest.json'));
+    const db = this.cfg.sqld.registryDatabase();
+    if (state) await state.assertTarget(db, targetProjectId);
+    const objects = manifest.format === SITE_ARCHIVE_FORMAT
+      ? await SiteArchiveObjects.open(this.cfg, db, { state, sourceProject: manifest.projectId, targetProject: targetProjectId })
+      : SiteArchiveObjects.openLegacy(this.cfg, db, targetProjectId);
+    objects.assertImportedManifest(state, byName.get('content/manifest.json'));
     const app = byName.get('db/app.sql');
-    const appAlreadyRestored = await this.sameTargetApp(targetProjectId, db ? app : undefined);
-    const counts = await this.restoreObjects({ manifest, byName, targetProjectId }, objects);
+    const appAlreadyRestored = await this.sameTargetApp(targetProjectId, app);
+    const counts = await this.restoreObjects({ manifest, byName }, objects);
     if (app && !appAlreadyRestored) await this.cfg.sqld.restoreNamespace(`app-${targetProjectId}`, app);
-    if (state && db && objects) {
+    if (state) {
       await state.restore(db, { project: targetProjectId, media: objects.restoredMedia, source: objects.source });
       await objects.releasePublicFiles(db);
     }
@@ -146,25 +149,16 @@ export class SitePortabilityService {
   }
 
   private async restoreObjects(
-    archive: { manifest: ISiteArchiveManifest; byName: Map<string, Uint8Array>; targetProjectId: string }, objects: SiteArchiveObjects | null,
+    archive: { manifest: ISiteArchiveManifest; byName: Map<string, Uint8Array> }, objects: SiteArchiveObjects,
   ): Promise<{ contentFilesRestored: number; mediaFilesRestored: number }> {
-    const { manifest, byName, targetProjectId } = archive;
+    const { manifest, byName } = archive;
     let contentFilesRestored = 0;
     let mediaFilesRestored = 0;
     for (const rec of manifest.files) {
       const content = rec.path.startsWith('content/');
       if (!content && !rec.path.startsWith('media/')) continue;
       const data = byName.get(rec.path)!;
-      if (objects) await objects.put(rec.path, data, rec.contentType);
-      else if (this.cfg.sqlContentManifests && rec.path === 'content/manifest.json') {
-        await this.cfg.s3.putSiteFile({
-          bucket: this.cfg.projectsBucket, key: `projects/${targetProjectId}/manifest.json`, bytes: data,
-          contentType: rec.contentType, cacheControl: 'no-cache',
-        });
-      } else await this.cfg.s3.putBytes({
-        bucket: content ? this.cfg.projectsBucket : this.cfg.cdnBucket,
-        key: `projects/${targetProjectId}/${rec.path.slice(content ? 8 : 6)}`, bytes: data, contentType: rec.contentType,
-      });
+      await objects.put(rec.path, data, rec.contentType);
       if (content) contentFilesRestored++;
       else mediaFilesRestored++;
     }

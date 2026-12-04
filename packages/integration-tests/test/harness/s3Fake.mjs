@@ -1,5 +1,6 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
+import { RELEASE_STORE_CONTRACT_HEADER, RELEASE_STORE_CONTRACT_KEY, RELEASE_STORE_CONTRACT_VERSION } from '../../../stores/src/releaseContract.mjs';
 
 /**
  * An S3-compatible store FOR TESTS, in memory — what a self-hosted installation keeps its bytes in
@@ -35,9 +36,12 @@ export async function startS3Fake({ port = 0, publicBuckets = [] } = {}) {
       return answer(200, JSON.stringify({ Contents: contents }), { 'content-type': 'application/json' });
     }
     const id = `${bucket}/${key}`;
-    const held = objects.get(id);
     if (req.method === 'GET' || req.method === 'HEAD') {
       if (!signed && !open.has(bucket)) return answer(403, 'AccessDenied');
+      const held = objects.get(id);
+      if (key === RELEASE_STORE_CONTRACT_KEY || key.endsWith('/' + RELEASE_STORE_CONTRACT_KEY)) {
+        res.setHeader(RELEASE_STORE_CONTRACT_HEADER, RELEASE_STORE_CONTRACT_VERSION);
+      }
       if (!held) return answer(404, 'NoSuchKey');
       if (req.headers['if-none-match'] === held.etag) return answer(304, '', { etag: held.etag });
       const headers = { etag: held.etag, 'content-length': String(held.body.length), 'access-control-allow-origin': '*' };
@@ -55,6 +59,7 @@ export async function startS3Fake({ port = 0, publicBuckets = [] } = {}) {
       const chunks = [];
       req.on('data', (c) => chunks.push(c));
       req.on('end', () => {
+        const held = objects.get(id);
         const ifMatch = req.headers['if-match'];
         const ifNoneMatch = req.headers['if-none-match'];
         if (ifNoneMatch === '*' && held) return answer(412, 'PreconditionFailed');

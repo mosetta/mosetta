@@ -42,7 +42,8 @@ def patch(base: str, reference: str) -> str:
         stage_code = old_code.replace(
             '\n\theader Access-Control-Allow-Methods ', '\n\theader Access-Control-Methods '
         )
-        if active_code.group() not in (old_code, stage_code):
+        indexes_only = new_code.replace("|drafts/pool[.]json", "")
+        if active_code.group() not in (old_code, stage_code, indexes_only):
             raise ValueError("The active code site differs from the known stage configuration")
         base = replace_site(base, active_code, new_code)
 
@@ -57,6 +58,21 @@ def patch(base: str, reference: str) -> str:
         raise ValueError("Missing the managed S3 guard")
     if fragment.group() in s3:
         return base
+    before_bindings = re.sub(
+        r"\t# Code mutations go through the publisher.*?\trespond @sql_release_bindings 404\n\n",
+        "",
+        fragment.group(),
+        flags=re.DOTALL,
+    )
+    indexes_only = re.sub(
+        r"\t@sql_private_source_head \{\n.*?\trespond @sql_private_source_head 404\n\n",
+        "",
+        before_bindings.replace("|drafts/pool[.]json", ""),
+        flags=re.DOTALL,
+    )
+    for previous in (indexes_only, before_bindings):
+        if previous in s3:
+            return replace_site(base, active_s3, s3.replace(previous, fragment.group()))
     upstream = "\treverse_proxy garage:3900"
     if "MOSETTA SQL S3 GUARD" in s3 or s3.count(upstream) != 1:
         raise ValueError("The active S3 site has an unexpected guard or upstream")

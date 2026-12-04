@@ -31,6 +31,12 @@ upload() {
   # Build natively on each stage host. Only the pnpm deploy directory reaches its Docker daemon.
   ssh "${ssh_opts[@]}" "$target" "docker build --label org.opencontainers.image.revision=$revision -t mosetta-stage-builder:stage -" < "$archive"
   rsync -azR -e "$rsync_ssh" "${files[@]}" "$target:/opt/mosetta/"
+  if [[ $node == primary ]]; then
+    rsync -az -e "$rsync_ssh" packages/vps/dist/stage-data/seed-release.mjs "$target:/opt/mosetta/deploy/vps/"
+    if [[ $mode == 1 ]]; then
+      rsync -az --delete -e "$rsync_ssh" packages/vps/dist/stage-api/ "$target:/opt/mosetta/packages/vps/dist/stage-api/"
+    fi
+  fi
   # The active stage Caddyfile is chosen by a host-local Compose override.
   if [[ $node == primary && $mode == 1 ]]; then
     rsync -az -e "$rsync_ssh" deploy/vps/Caddyfile "$target:/opt/mosetta/deploy/vps/Caddyfile.stage-reference"
@@ -81,6 +87,8 @@ if [[ $role == cluster ]]; then
     echo 'Stage nodes disagree on the published platform indexes. Retry the cluster deployment with SQL mode enabled.' >&2
     exit 1
   fi
+  # Update the publication API through the new host contract, including when its old tile cannot publish itself.
+  apply primary "$primary" publish-api
   apply primary "$primary" complete
   apply worker "$worker" complete
   printf '%s\n' "$primary_indexes"

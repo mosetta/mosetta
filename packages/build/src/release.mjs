@@ -1,15 +1,17 @@
 // THE RELEASE of a built distribution into a project code store — the rules every publisher runs:
 // the direct `mosetta deploy` against a provider registry, and the platform's API on behalf of a
 // person. Portable (no node): a store is anything with `get(key) → Response` and
-// `put(key, body, meta) → Response` that honours write conditions (`ifMatch`, `ifNoneMatch`).
+// `put(key, body, meta) → Response`. The private release bindings and mutable indexes require
+// atomic write conditions (`ifMatch`, `ifNoneMatch`).
 //
 // Three-tier catalog commit order:
-// 1. Immutable artifacts (<pkg>@<ver>/<tile>/..., new deps/* with If-None-Match: *)
+// 1. Private release bindings, then immutable artifacts (<pkg>@<ver>/<tile>/..., new deps/*)
 // 2. Immutable per-release manifests (<pkg>@<ver>/manifest.json)
 // 3. Live prefabs (prefabs/<pkg>/..., no-cache)
 // 4. Shared deps registry (deps/index.json, CAS If-Match) when new deps were added
 // 5. Atomic store root indexes (public/index.json, then private/index.json, CAS If-Match)
 
+import { verifyReleaseStores } from './releaseStoreContract.mjs';
 import {
   buildSideCatalog,
   DEPS_INDEX_KEY,
@@ -35,8 +37,17 @@ import {
   parseTileArtifactPath,
   parseTileId,
 } from './moduleName.mjs';
+import {
+  bindArtifacts,
+  putAll,
+  ReleaseRefused,
+  releaseArtifactBindingKey,
+  releaseArtifactHash,
+  RELEASE_BINDINGS_PREFIX,
+  RELEASE_SIDES,
+} from './releaseArtifacts.mjs';
 
-export { DEPS_INDEX_KEY, STORE_INDEX_KEY };
+export { DEPS_INDEX_KEY, ReleaseRefused, STORE_INDEX_KEY };
 export const CATALOG_KEY = STORE_INDEX_KEY;
 export const PREFABS_PREFIX = 'prefabs/';
 export const PUBLIC_CACHE_CONTROL = 'public, max-age=31536000, immutable';
@@ -45,7 +56,7 @@ export const CATALOG_CACHE_CONTROL = 'no-cache';
 /** How many times a release starts over when a concurrent push updates `deps/index.json` or `index.json`. */
 const ATTEMPTS = 5;
 const CONCURRENCY = 8;
-const SIDES = ['public', 'private'];
+const SIDES = RELEASE_SIDES;
 
 const CONTENT_TYPES = {
   '.js': 'text/javascript; charset=utf-8',
@@ -222,15 +233,6 @@ export function uploadPhases(publicFiles, privateFiles) {
   ];
 }
 
-/** A release the rules refuse — the message says what to raise; `conflicts` name it. */
-export class ReleaseRefused extends Error {
-  constructor(message, conflicts = []) {
-    super(message);
-    this.name = 'ReleaseRefused';
-    this.conflicts = conflicts;
-  }
-}
-
 async function readStoreIndex(store, label) {
   const res = await store.get(STORE_INDEX_KEY);
   if (res.status === 404) {
@@ -328,6 +330,11 @@ function normalizeBuiltCatalog(entities) {
 }
 
 async function planAgainst(stores, build) {
+  for (const side of SIDES) {
+    if (build.files[side].some((key) => key.startsWith(RELEASE_BINDINGS_PREFIX))) {
+      throw new ReleaseRefused('deploy refused: a build cannot contain release binding files');
+    }
+  }
   const indexes = {};
   const plans = {};
   const depsState = await readDepsIndex(stores.public);
@@ -511,71 +518,69 @@ async function putModuleFile(store, key, body, meta) {
   }
 }
 
-async function putAll(store, keys, write) {
-  let done = 0;
-  const queue = [...keys];
-  const worker = async () => {
-    for (let key = queue.shift(); key !== undefined; key = queue.shift()) {
-      await write(key);
-      done++;
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, keys.length) }, worker));
-  return done;
+async function stageArtifacts({ files, manifestsToWrite, vouched }, read, concurrency) {
+  const artifacts = { public: new Map(), private: new Map() };
+  for (const side of SIDES) {
+    const keys = files[side].filter((key) => side === 'private' || !key.startsWith(PREFABS_PREFIX));
+    await putAll(keys, async (key) => {
+      const body = await read(side, key);
+      const integrity = vouched.get(`${side}/${key}`);
+      if (integrity && integrity !== await sriOf(body)) {
+        throw new ReleaseRefused(`deploy refused: ${key} is not the bytes its tile descriptor vouches for — build again`);
+      }
+      artifacts[side].set(key, body);
+    }, concurrency);
+    for (const [key, manifest] of manifestsToWrite[side]) artifacts[side].set(key, JSON.stringify(manifest));
+  }
+  return artifacts;
 }
 
 /**
  * Release a build into a pair of code stores (`projects/{subdomain}/` in public and private buckets).
  */
-export async function release(stores, build, { label = 'the store', dryRun = false, log = () => undefined } = {}) {
+export async function release(stores, build, { label = 'the store', dryRun = false, log = () => undefined, concurrency = CONCURRENCY } = {}) {
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 64) throw new RangeError('release: concurrency must be an integer from 1 to 64');
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     const planned = await planAgainst(stores, build);
-    const { indexes, depsState, depsChanged, nextDepsIndex, manifestsToWrite, nextIndexes, plans, files, vouched } = planned;
+    const { indexes, depsState, depsChanged, nextDepsIndex, manifestsToWrite, nextIndexes, plans, files } = planned;
     const summary = summaryOf(plans);
     log(`release: new ${summary.fresh.join(', ') || 'nothing'}; ${summary.same} tile(s) as deployed, `
       + `${summary.rebuilt} rebuilt only for a new framework (kept as deployed), ${summary.kept} published package(s) kept as first deployed`);
     const conflicts = [...plans.public.conflicts, ...plans.private.conflicts];
     if (conflicts.length) throw new ReleaseRefused(conflictMessage(conflicts, label), conflicts);
     if (dryRun) return { dryRun: true, ...summary, conflicts: [] };
-
     const read = async (side, key) => {
       const bytes = await build.read(side, key);
       if (bytes === null) throw new Error(`release: ${side} ${key} is part of the release but was not given`);
       return bytes;
     };
+    const artifacts = await stageArtifacts(planned, read, concurrency);
+    if (attempt === 1) await verifyReleaseStores(stores);
+    const existing = await bindArtifacts(stores, artifacts, concurrency);
     const uploaded = {};
-    // 1) Immutable artifacts + per-release <pkg>@<ver>/manifest.json on public, then private.
+    // 1) Once both sides are bound, put files first and then the manifests that reference them.
     for (const side of SIDES) {
       const cacheControl = side === 'public' ? PUBLIC_CACHE_CONTROL : undefined;
-      const artifacts = files[side].filter((key) => side === 'private' || !key.startsWith(PREFABS_PREFIX));
-      let count = await putAll(stores[side], artifacts, async (key) => {
+      const keys = [...artifacts[side].keys()].filter((key) => !existing[side].has(key));
+      const write = async (key) => {
         const meta = { contentType: contentTypeOf(key), ...(cacheControl ? { cacheControl } : {}) };
-        const body = await read(side, key);
-        const integrity = vouched.get(`${side}/${key}`);
-        if (integrity && integrity !== await sriOf(body)) {
-          throw new ReleaseRefused(`deploy refused: ${key} is not the bytes its tile descriptor vouches for — build again`);
-        }
-        if (moduleIdOf(key) !== null) return putModuleFile(stores[side], key, body, meta);
+        const body = artifacts[side].get(key);
+        if (releaseArtifactBindingKey(side, key) !== null) return putModuleFile(stores[side], key, body, meta);
         const res = await stores[side].put(key, body, meta);
         if (!res.ok) throw new Error(`${side}-code: put ${key} failed (${await failure(res)})`);
         await res.arrayBuffer().catch(() => undefined);
-      });
-      const manifestKeys = [...manifestsToWrite[side].keys()];
-      count += await putAll(stores[side], manifestKeys, async (key) => {
-        const body = JSON.stringify(manifestsToWrite[side].get(key));
-        const meta = { contentType: contentTypeOf(key), ...(cacheControl ? { cacheControl } : {}) };
-        await putModuleFile(stores[side], key, body, meta);
-      });
-      uploaded[side] = count;
+      };
+      uploaded[side] = await putAll(keys.filter((key) => !manifestsToWrite[side].has(key)), write, concurrency);
+      uploaded[side] += await putAll(keys.filter((key) => manifestsToWrite[side].has(key)), write, concurrency);
       log(`${side}-code: ${uploaded[side]} object(s) uploaded`);
     }
     // 2) Live prefabs, right before updating deps/index.json and root index.json.
     const prefabs = files.public.filter((key) => key.startsWith(PREFABS_PREFIX));
-    await putAll(stores.public, prefabs, async (key) => {
+    await putAll(prefabs, async (key) => {
       const res = await stores.public.put(key, await read('public', key), { contentType: contentTypeOf(key), cacheControl: CATALOG_CACHE_CONTROL });
       if (!res.ok) throw new Error(`public-code: put ${key} failed (${await failure(res)})`);
       await res.arrayBuffer().catch(() => undefined);
-    });
+    }, concurrency);
     // 3) Shared deps/index.json (CAS If-Match) when new deps were uploaded.
     let overtaken = false;
     if (depsChanged || depsState.etag === null) {
@@ -638,11 +643,7 @@ export async function release(stores, build, { label = 'the store', dryRun = fal
 /** The manifest entry in a push tar. */
 export const RELEASE_MANIFEST = 'release.json';
 
-const hexOf = (digest) => [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
-
-export async function sha256Hex(bytes) {
-  return hexOf(await crypto.subtle.digest('SHA-256', bytes));
-}
+export const sha256Hex = releaseArtifactHash;
 
 /** The subresource integrity of bytes (`sha256-<base64>`). */
 export async function sriOf(bytes) {

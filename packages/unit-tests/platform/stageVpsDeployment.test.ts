@@ -105,7 +105,7 @@ describe('stage VPS SQL ingress rollout', () => {
       'primary.test ingress',
       'primary.test activate', 'worker.test activate',
       'primary.test probe-indexes', 'worker.test probe-indexes',
-      'primary.test complete', 'worker.test complete',
+      'primary.test publish-api', 'primary.test complete', 'worker.test complete',
     ]);
   });
 
@@ -129,6 +129,13 @@ describe('stage VPS SQL ingress rollout', () => {
     expect(result.commands.some(command => command.endsWith(' complete'))).toBe(false);
   });
 
+  it('keeps the rollout incomplete if publishing the system API fails', () => {
+    const result = deploy({ fail: 'primary.test publish-api' });
+    expect(result.status).toBe(17);
+    expect(result.commands.at(-1)).toBe('primary.test publish-api');
+    expect(result.commands.some(command => command.endsWith(' complete'))).toBe(false);
+  });
+
   it('can repeat the cluster barriers after a worker activation failure', () => {
     const failed = deploy({ fail: 'worker.test activate' });
     expect(failed.status).toBe(17);
@@ -146,7 +153,7 @@ describe('stage VPS SQL ingress rollout', () => {
       'primary.test rolling-ready', 'worker.test rolling-ready',
       'primary.test deploy', 'worker.test deploy',
       'primary.test probe-indexes', 'worker.test probe-indexes',
-      'primary.test complete', 'worker.test complete',
+      'primary.test publish-api', 'primary.test complete', 'worker.test complete',
     ]);
   });
 

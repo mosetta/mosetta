@@ -20,6 +20,7 @@ import {
   uploadPhases,
 } from '../../build/src/release.mjs';
 import { nextVersion } from '../../cli/src/version.mjs';
+import { declareAtomicReleaseStore, RELEASE_STORE_CONTRACT_KEY } from '../../stores/src/releaseContract.mjs';
 import {
   DEPS_INDEX_KEY,
   EMPTY_STORE_INDEX,
@@ -154,7 +155,7 @@ describe('a rebuild for a new framework is no new version', () => {
 describe('release', () => {
   const text = (value) => new TextEncoder().encode(value);
 
-  function memoryStore() {
+  function memoryStore({ attested = true } = {}) {
     const objects = new Map();
     const writes = [];
     let generation = 0;
@@ -165,8 +166,8 @@ describe('release', () => {
       beforePut: null,
       async get(key) {
         const object = objects.get(key);
-        if (!object) return new Response('missing', { status: 404 });
-        return new Response(object.body, { headers: { etag: object.etag } });
+        const response = object ? new Response(object.body, { headers: { etag: object.etag } }) : new Response('missing', { status: 404 });
+        return key === RELEASE_STORE_CONTRACT_KEY && attested ? declareAtomicReleaseStore(response) : response;
       },
       async put(key, body, meta = {}) {
         if (store.beforePut) await store.beforePut(key);
@@ -236,6 +237,13 @@ describe('release', () => {
     expect(stores.public.objects.get(STORE_INDEX_KEY).meta.cacheControl).toBe('no-cache');
   });
 
+  it.each(['public', 'private'])('checks both store contracts before any PUT when the %s store is unverified', async (unverified) => {
+    const stores = { public: memoryStore({ attested: unverified !== 'public' }), private: memoryStore({ attested: unverified !== 'private' }) };
+    await expect(release(stores, distribution())).rejects.toThrow(`${unverified} code store does not declare an atomic write contract`);
+    expect(stores.public.writes).toEqual([]);
+    expect(stores.private.writes).toEqual([]);
+  });
+
   it('a distribution of server modules only is new in the private catalog alone — and said so', async () => {
     const stores = { public: memoryStore(), private: memoryStore() };
     const server = entity('data', '1.0.0', 'sha-server', 'server');
@@ -258,6 +266,26 @@ describe('release', () => {
     expect(again.fresh).toEqual([]);
     expect(stores.public.writes.filter((k) => k.startsWith('acme-ui@')), 'no module file again').toEqual([]);
     expect(stores.public.objects.get(STORE_INDEX_KEY).meta.ifMatch, 'written over exactly the copy read').toBe(before);
+  });
+
+  it('resumes the private catalog from the binding after the public catalog was already written', async () => {
+    const stores = { public: memoryStore(), private: memoryStore() };
+    const build = distribution();
+    stores.private.beforePut = async (key) => {
+      if (key === STORE_INDEX_KEY) throw new Error('Private index write interrupted');
+    };
+    await expect(release(stores, build)).rejects.toThrow('Private index write interrupted');
+    expect(tileDescriptorsOf(stores.public).map((e) => e.id)).toEqual([build.ids.button]);
+    expect(stores.private.objects.has(STORE_INDEX_KEY)).toBe(false);
+    stores.private.beforePut = null;
+    stores.public.writes.length = 0;
+    stores.private.writes.length = 0;
+
+    await release(stores, build);
+    expect(tileDescriptorsOf(stores.private).map((e) => e.id)).toEqual([build.ids.server]);
+    for (const store of Object.values(stores)) {
+      expect(store.writes.filter((key) => key.startsWith('acme-ui@') || key.startsWith('releases/bindings/'))).toEqual([]);
+    }
   });
 
   it('two releases at once: the one overtaken plans again, and the catalog names both', async () => {
@@ -309,7 +337,9 @@ describe('release', () => {
       store.get = async (key) => {
         const res = await get(key);
         const etag = res.headers.get('etag');
-        return new Response(res.body, { status: res.status, headers: etag ? { etag: `W/${etag}` } : {} });
+        const headers = new Headers(res.headers);
+        if (etag) headers.set('etag', `W/${etag}`);
+        return new Response(res.body, { status: res.status, headers });
       };
     }
     const result = await release(stores, distribution({ version: '1.0.1', code: 'another button' }));
@@ -346,7 +376,8 @@ describe('push', () => {
       objects,
       async get(key) {
         const o = objects.get(key);
-        return o ? new Response(o.body, { headers: { etag: o.etag } }) : new Response('missing', { status: 404 });
+        const response = o ? new Response(o.body, { headers: { etag: o.etag } }) : new Response('missing', { status: 404 });
+        return key === RELEASE_STORE_CONTRACT_KEY ? declareAtomicReleaseStore(response) : response;
       },
       async put(key, body, meta = {}) {
         const there = objects.get(key);

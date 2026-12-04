@@ -66,6 +66,29 @@ describe('palette sources: snapshots', () => {
     expect(raced.filter((r) => r.ok)).toHaveLength(1);
     expect(raced.find((r) => !r.ok)).toMatchObject({ code: 'BASE_MOVED' });
     expect((await readHead(store))?.snapshot.n).toBe(2);
+    const winner = raced.find((r) => r.ok);
+    expect(await writeSnapshot(store, { base: 2, by: 'test:c' })).toMatchObject({ ok: true });
+    expect(await readSnapshot(store, 2)).toEqual(winner?.snapshot);
+  });
+
+  it.each([false, true])('retries an interrupted archive before moving the head (archive landed: %s)', async (landed) => {
+    const memory = memoryStore();
+    const first = await writeSnapshot(memory, { base: null, by: 'test:a', start: TEMPLATE });
+    if (!first.ok) throw new Error(first.message);
+    memory.objects.delete('sources/snapshots/1.json');
+    const store: ISourceStore = {
+      get: memory.get,
+      async put(key, body, meta) {
+        if (key !== 'sources/snapshots/1.json') return memory.put(key, body, meta);
+        if (landed) await memory.put(key, body, meta);
+        return new Response(null, { status: 503 });
+      },
+    };
+    await expect(writeSnapshot(store, { base: 1, by: 'test:b' })).rejects.toThrow('palette sources');
+    expect(await readSnapshot(memory, 1)).toEqual(first.snapshot);
+    expect((await readHead(memory))?.snapshot.n).toBe(1);
+    expect(await writeSnapshot(memory, { base: 1, by: 'test:b' })).toMatchObject({ ok: true });
+    expect(await readSnapshot(memory, 1)).toEqual(first.snapshot);
   });
 
   it('only a palette\'s text files go in', async () => {
@@ -242,6 +265,11 @@ describe('the API: a palette\'s sources and its release from them', () => {
     const read = await (await call('/v1/palettes/acme/sources', { method: 'GET' })).json() as { snapshot: number; files: Record<string, string> };
     expect(read.snapshot).toBe(1);
     expect(read.files['tiles/card/card.component.tsx']).toBe(CARD);
+    await call('/v1/palettes/acme/sources', { method: 'POST', body: JSON.stringify({ base: 1, remove: ['tiles/card/card.component.tsx'] }) });
+    expect(await (await call('/v1/palettes/acme/sources?snapshot=1')).json()).toEqual(read);
+    expect((await call('/v1/palettes/acme/sources?snapshot=1', {}, eves)).status).toBe(403);
+    expect((await call('/v1/palettes/acme/sources?snapshot=3')).status).toBe(404);
+    expect((await call('/v1/palettes/acme/sources?snapshot=0')).status).toBe(400);
   });
 
   it('a release builds the last snapshot as the next patch, keeps the version and the lock, and pushes into the palette alone', async () => {

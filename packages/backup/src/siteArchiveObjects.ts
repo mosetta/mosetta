@@ -2,6 +2,7 @@ import { encodeKey, safeStoreKey } from '@mosetta/stores';
 import type { ISqlDatabase } from '@mosetta/sqlite-http';
 import { BackupIntegrityError } from './errors';
 import type { ISitePortabilityConfig } from './siteArchive';
+import { SiteArchiveWrites } from './siteArchiveWrites';
 import { SiteRegistryState } from './siteRegistryState';
 import type { IPortableMediaRow, IRestoredMedia, ISiteMediaSource } from './siteRegistryState';
 
@@ -47,7 +48,21 @@ export class SiteArchiveObjects {
 
   readonly restoredMedia = new Map<string, IRestoredMedia>();
 
-  private constructor(private cfg: ISitePortabilityConfig, private project: string, private layout: ILayout) {}
+  private readonly writes: SiteArchiveWrites;
+
+  private readonly project: string;
+
+  private readonly layout: ILayout;
+
+  private constructor(private cfg: ISitePortabilityConfig, db: ISqlDatabase, target: { project: string; layout: ILayout }) {
+    this.writes = new SiteArchiveWrites(db, cfg.s3);
+    this.project = target.project;
+    this.layout = target.layout;
+  }
+
+  static openLegacy(cfg: ISitePortabilityConfig, db: ISqlDatabase, project: string): SiteArchiveObjects {
+    return new SiteArchiveObjects(cfg, db, { project, layout: storageLayout(cfg, project, null) });
+  }
 
   static async open(cfg: ISitePortabilityConfig, db: ISqlDatabase, options: { state: SiteRegistryState | null; sourceProject: string; targetProject: string }): Promise<SiteArchiveObjects> {
     const { state, sourceProject, targetProject } = options;
@@ -61,7 +76,7 @@ export class SiteArchiveObjects {
     if (media.length && !binding?.source_key) throw new BackupIntegrityError('Project requires a bound media store for this archive');
     if (binding) assertMediaEndpoint(binding, cfg.s3.endpoint);
     const layout = storageLayout(cfg, targetProject, project);
-    const result = new SiteArchiveObjects(cfg, targetProject, layout);
+    const result = new SiteArchiveObjects(cfg, db, { project: targetProject, layout });
     if (binding && state) result.mapMedia(state, media, sourceProject);
     return result;
   }
@@ -130,8 +145,10 @@ export class SiteArchiveObjects {
     const plane = this.layout[content ? 'content' : 'media'];
     const target = mapped ?? { bucket: plane.bucket, key: plane.prefix + path.slice(content ? 8 : 6) };
     if (!mapped?.media) {
-      const cacheControl = path === 'content/manifest.json' && this.hasManagedManifest ? 'no-cache' : undefined;
-      await this.cfg.s3.putSiteFile({ bucket: target.bucket, key: target.key, bytes, contentType, cacheControl });
+      const file = { bucket: target.bucket, key: target.key, bytes, contentType };
+      if (path === 'content/manifest.json' && this.hasManagedManifest) {
+        await this.cfg.s3.putSiteFile({ ...file, cacheControl: 'no-cache' });
+      } else await this.writes.put(file);
       return;
     }
     const media = mapped.media;
@@ -141,7 +158,7 @@ export class SiteArchiveObjects {
       record.publicUrl = url;
       this.publicFiles.push({ bucket: target.bucket, key: target.key, bytes, contentType: media.type, url, media });
     } else {
-      record.savedVersion = await this.cfg.s3.putSiteFile({ bucket: target.bucket, key: target.key, bytes, contentType: media.type, cacheControl: 'private, no-store' });
+      record.savedVersion = await this.writes.put({ bucket: target.bucket, key: target.key, bytes, contentType: media.type, cacheControl: 'private, no-store' });
       if (!record.savedVersion) throw new BackupIntegrityError('Target storage returned no version for restored media');
     }
     this.restoredMedia.set(media.resourceId, record);
@@ -155,7 +172,7 @@ export class SiteArchiveObjects {
         .bind(this.project, file.media.resourceId, file.media.incarnation, file.media.sha256, file.media.finalKey)
         .first<{ operation_id: string; copy_digest: string; public_url: string }>();
       if (!approval || approval.public_url !== file.url) throw new BackupIntegrityError('Missing approval for restored public media');
-      const version = await this.cfg.s3.putSiteFile({ ...file, cacheControl: 'public, max-age=31536000, immutable' });
+      const version = await this.writes.put({ ...file, cacheControl: 'public, max-age=31536000, immutable' });
       if (!version) throw new BackupIntegrityError('Target storage returned no version for restored public media');
       await db.batch([
         db.prepare(`UPDATE media_resource_publications SET state='published',public_version=?,request_digest=?

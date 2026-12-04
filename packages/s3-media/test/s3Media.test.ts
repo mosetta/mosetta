@@ -526,13 +526,14 @@ describe('S3MediaStorage', () => {
       'content-type': 'image/png',
       'if-none-match': '*',
       'cache-control': 'private, no-store',
+      'x-amz-checksum-sha256': sha256Base64Node(f.payload),
     });
 
     const signedUrl = new URL(upload.url);
     expect(signedUrl.origin).toBe('https://s3.example.com');
     expect(signedUrl.origin).not.toBe('http://garage:3900');
     expect(signedUrl.pathname).toContain(`/${f.privateBucket}/${f.privatePrefix}${PRIVATE_MEDIA_PREFIX}`);
-    expect(signedUrl.searchParams.get('X-Amz-SignedHeaders')).toBe('cache-control;content-length;content-type;host;if-none-match');
+    expect(signedUrl.searchParams.get('X-Amz-SignedHeaders')).toBe('cache-control;content-length;content-type;host;if-none-match;x-amz-checksum-sha256');
     expect(upload.url).not.toContain(f.credentials.secretAccessKey);
 
     const simulatedBrowserRequest = new Request(upload.url, {
@@ -620,7 +621,7 @@ describe('S3MediaStorage', () => {
     f.server.nextResponseOverride = undefined;
   });
 
-  it('save() copies staging -> saved with If-None-Match: * and handles 412 idempotently', async () => {
+  it('save() copies staging -> saved once and verifies the existing destination on retry', async () => {
     const f = await makeFixture();
     const stagingPhysical = `${f.privatePrefix}${PRIVATE_MEDIA_PREFIX}${f.ticket.stagingKey}`;
     f.server.seed(f.privateBucket, stagingPhysical, f.payload, {
@@ -643,11 +644,11 @@ describe('S3MediaStorage', () => {
     expect(stored?.cacheControl).toBe('private, no-store');
     expect(stored?.bytes).toEqual(f.payload);
 
-    // Retry against existing matching destination -> 412 -> idempotent success
     const retried = await f.storage.save(plan, () => undefined);
     expect(retried.version).toBe(saved.version);
+    expect(f.server.requests.filter(({ method }) => method === 'PUT')).toHaveLength(1);
 
-    // Existing destination with mismatched bytes -> 412 -> S3MediaIntegrityError (IDENTITY_UNAVAILABLE)
+    // Existing bytes from outside the save path must survive a retry.
     const tampered = new Uint8Array(f.payload);
     tampered[tampered.length - 1] ^= 0x55;
     f.server.seed(f.privateBucket, savedPhysical, tampered, {
@@ -657,8 +658,11 @@ describe('S3MediaStorage', () => {
     const caughtTampered = await f.storage.save(plan, () => undefined).catch((e: unknown) => e);
     expect(caughtTampered).toBeInstanceOf(S3MediaIntegrityError);
     expect(caughtTampered).toMatchObject({ code: 'IDENTITY_UNAVAILABLE', status: 503 });
+    expect(f.server.objects.get(`${f.privateBucket}/${savedPhysical}`)?.bytes).toEqual(tampered);
+    expect(f.server.requests.filter(({ method }) => method === 'PUT')).toHaveLength(1);
 
     // Upstream 500 during PUT -> retryable S3MediaUpstreamError
+    f.server.objects.delete(`${f.privateBucket}/${savedPhysical}`);
     f.server.nextResponseOverride = (method) => (method === 'PUT' ? new Response('err', { status: 500 }) : null);
     const caughtPut500 = await f.storage.save(plan, () => undefined).catch((e: unknown) => e);
     expect(caughtPut500).toBeInstanceOf(S3MediaUpstreamError);
@@ -700,7 +704,7 @@ describe('S3MediaStorage', () => {
     expect(caught).toMatchObject({ code: 'FORBIDDEN' });
   });
 
-  it('publish() copies saved -> public bucket with immutable Cache-Control, 412 idempotency, and clean publicUrl()', async () => {
+  it('publish() copies saved -> public bucket once with immutable Cache-Control and a clean publicUrl()', async () => {
     const f = await makeFixture({ region: 'garage' });
     const savedKey = `saved/${encodeURIComponent(f.projectId)}/${f.ticket.resourceId}/${f.ticket.incarnation}/${f.payloadSha}`;
     const savedPhysical = `${f.privatePrefix}${PRIVATE_MEDIA_PREFIX}${savedKey}`;
@@ -744,11 +748,9 @@ describe('S3MediaStorage', () => {
     expect(storedPub?.contentType).toBe('image/png');
     expect(storedPub?.bytes).toEqual(f.payload);
 
-    // Retry publish -> 412 -> matching bytes -> idempotent OK
     const retried = await f.storage.publish(publishPlan, () => undefined);
     expect(retried.version).toBe(published.version);
 
-    // Mismatched bytes at public destination -> 412 -> IDENTITY_UNAVAILABLE
     const wrong = new Uint8Array(f.payload);
     wrong[0] ^= 0x01;
     f.server.seed(f.publicBucket, publicPhysical, wrong, {
@@ -758,6 +760,8 @@ describe('S3MediaStorage', () => {
     await expect(f.storage.publish(publishPlan, () => undefined)).rejects.toMatchObject({
       code: 'IDENTITY_UNAVAILABLE',
     });
+    expect(f.server.objects.get(`${f.publicBucket}/${publicPhysical}`)?.bytes).toEqual(wrong);
+    expect(f.server.requests.filter(({ method }) => method === 'PUT')).toHaveLength(1);
 
     expect(f.storage.publicUrl('media/2026/my file.png')).toBe(
       'https://cdn.example.com/projects/proj-alpha/media/2026/my%20file.png',

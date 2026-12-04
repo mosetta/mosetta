@@ -7,8 +7,9 @@ import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { IApiIdentity } from '../platform/apiAccess';
 import { apiPaletteProject } from '../platform/apiHost';
 import type { IPublishTarget } from '../platform/apiHost';
-import { codeIoPermission, codeProviderGeneration, mutableCodeIo } from './codeIo';
+import { codeIoPermission, codeProviderGeneration } from './codeIo';
 import type { TCodeIoOperation } from './codeIo';
+import { openCodeMutation } from './codeIoMutations';
 import { codeIoFetch } from './codeIoProtocol';
 import { rootCodeIoRuntime } from './codeIoRuntime';
 import type { IRootCodeIoConfig, TCodeIoProps } from './codeIoRuntime';
@@ -128,7 +129,7 @@ export async function apiCodeIoPort(
       ({ check, current } = await authority.resolve(record.target));
       return check;
     });
-    if (mutableCodeIo(operation)) await executor.open(record);
+    await openCodeMutation(operation, pair, { operation: record, executor, send: config.storeFetch ?? fetch });
     const props: TCodeIoProps = {
       credential: selected.credential, expiresAtMs: selected.proof.expiresAt * 1000, operation: record, codeOperation: operation,
       ...(admission ? { mode: 'source', sourceAdmission: admission } : { mode: 'root-route' }),

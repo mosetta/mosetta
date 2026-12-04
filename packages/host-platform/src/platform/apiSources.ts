@@ -4,7 +4,7 @@ import { releasedMetadataOf, resolvePaletteLockFiles } from '../palettes/forgePr
 import type { IForgeProxyOptions } from '../palettes/forgeProxy';
 import { forgeAnswerOf, forgeRequestOf, nextVersion, pushBodyOf, versionOf, withVersion } from '../palettes/paletteRelease';
 import type { IForgeReport } from '../palettes/paletteRelease';
-import { filesOf, readHead, writeSnapshot } from '../palettes/paletteSources';
+import { filesOf, readHead, readSnapshot, writeSnapshot } from '../palettes/paletteSources';
 import type { ISourceStore } from '../palettes/paletteSources';
 import { bodyOf, failResponse, intoTarget, inwardRequest, jsonResponse, normalizeEnsureOutcome, withLook } from './apiAuth';
 import type { ICallerOf } from './apiAuth';
@@ -93,8 +93,16 @@ async function writeSourcesSnapshot(ctx: ISourceActionContext, body: Record<stri
 /** A palette's sources read, or written as a new snapshot. */
 async function serveSources(ctx: ISourceActionContext): Promise<Response> {
   if (ctx.request.method === 'GET') {
-    const head = await readHead(ctx.store, ctx.target.palette);
-    if (head) return jsonResponse(200, { snapshot: head.snapshot.n, base: head.snapshot.base, at: head.snapshot.at, by: head.snapshot.by, files: await filesOf(ctx.store, head.snapshot) });
+    const requested = new URL(ctx.request.url).searchParams.get('snapshot');
+    const n = Number(requested);
+    if (requested !== null && (!/^[1-9]\d*$/.test(requested) || !Number.isSafeInteger(n))) {
+      return failResponse(400, 'BAD_REQUEST', 'snapshot must be a positive revision number');
+    }
+    const snapshot = requested === null
+      ? (await readHead(ctx.store, ctx.target.palette))?.snapshot
+      : await readSnapshot(ctx.store, n, ctx.target.palette);
+    if (snapshot) return jsonResponse(200, { snapshot: snapshot.n, base: snapshot.base, at: snapshot.at, by: snapshot.by, files: await filesOf(ctx.store, snapshot) });
+    if (requested !== null) return failResponse(404, 'NO_SOURCES', `the palette has no source snapshot ${n}`);
     const template = ctx.host.templateOf ? await ctx.host.templateOf(ctx.target.palette!) : null;
     return jsonResponse(200, { snapshot: null, files: template ?? {} });
   }

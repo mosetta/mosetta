@@ -154,6 +154,10 @@ export class S3MediaUploadCoordinator {
   async inspectObject(request: IS3InspectObjectRequest): Promise<IMediaStoredBytes> {
     await request.checkpoint();
     const head = await this.#client.head(request.bucket, request.physicalKey);
+    return this.#inspectHead(request, head);
+  }
+
+  async #inspectHead(request: IS3InspectObjectRequest, head: Response): Promise<IMediaStoredBytes> {
     await Sha256StreamHasher.cancelQuietly(head.body);
     if (!head.ok) {
       throwForMode(request.mode, 'HEAD object inspection failed', { upstreamStatus: head.status });
@@ -176,6 +180,13 @@ export class S3MediaUploadCoordinator {
   async copyObject(request: IS3CopyObjectRequest): Promise<IMediaStoredBytes> {
     const fromKey = S3MediaKeyCodec.privateKey(this.#binding, request.sourceLogicalKey);
     const target = resolveCopyTarget(this.#binding, request.destinationLogicalKey, request.destination);
+    const inspection: IS3InspectObjectRequest = {
+      bucket: target.bucket,
+      physicalKey: target.key,
+      expected: request.source,
+      mode: 'destination',
+      checkpoint: request.checkpoint,
+    };
 
     await request.checkpoint();
     const loaded = await this.#client.get(this.#binding.privateBucket, fromKey, {
@@ -196,10 +207,19 @@ export class S3MediaUploadCoordinator {
     let piped: ReadableStream<Uint8Array> | null = null;
     try {
       piped = (await mediaStreamWithVerifiedType(loaded.body, request.source.type, request.source.size)).pipeThrough(pipe.stream);
+      // Check the existing object before PUT so a weak conditional implementation cannot overwrite it.
+      await request.checkpoint();
+      const head = await this.#client.head(target.bucket, target.key);
+      const existing = head.status === 404 ? null : await this.#inspectHead(inspection, head);
+      if (head.status === 404) await Sha256StreamHasher.cancelQuietly(head.body);
       await request.checkpoint();
       if (request.destination === 'public') {
         if (!request.beforePublicWrite) throw new S3MediaIntegrityError('Missing public release decision');
         await request.beforePublicWrite();
+      }
+      if (existing) {
+        await Sha256StreamHasher.cancelQuietly(piped);
+        return existing;
       }
       const putRes = await this.#client.putObject({
         bucket: target.bucket,
@@ -219,13 +239,7 @@ export class S3MediaUploadCoordinator {
       }
       if (putRes.status === 412) {
         await Sha256StreamHasher.cancelQuietly(piped ?? loaded.body);
-        return await this.inspectObject({
-          bucket: target.bucket,
-          physicalKey: target.key,
-          expected: request.source,
-          mode: 'destination',
-          checkpoint: request.checkpoint,
-        });
+        return await this.inspectObject(inspection);
       }
       throw new S3MediaUpstreamError(`S3 PUT copy destination failed with HTTP ${putRes.status}`, {
         code: 'IDENTITY_UNAVAILABLE',

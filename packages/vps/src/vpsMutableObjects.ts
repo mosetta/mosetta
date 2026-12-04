@@ -3,10 +3,11 @@ import { S3Client } from '@mosetta/s3-media';
 import { mutableObjectResponse, SqlMutableObjects } from '@mosetta/sqlite-http/mutableObjects';
 import type { IMutableObject, TReadLegacyObject } from '@mosetta/sqlite-http/mutableObjects';
 import { safeStoreKey, verifyRequest } from '@mosetta/stores';
+import { declareAtomicReleaseStore, RELEASE_STORE_CONTRACT_KEY } from '@mosetta/stores/release-contract';
 import { SqlContentManifest } from '@mosetta/tenancy';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import { VpsConfigError, VpsStorageError } from './errors';
-import { isCodePointer, isContentPointer } from './mutableObjectKeys.mjs';
+import { isCodePointer, isContentPointer, isPrivateCodePointer, isReleaseBinding } from './mutableObjectKeys.mjs';
 import type { IVpsResolvedConfig } from './vpsTypes';
 
 const JSON_TYPE = 'application/json; charset=utf-8';
@@ -31,7 +32,8 @@ function manifestVersionOf(object: IMutableObject): { revision: number; generati
 }
 
 function isManaged(cfg: IVpsResolvedConfig, bucket: string, key: string): boolean {
-  if (bucket === cfg.codeBucket || bucket === cfg.codePrivateBucket) return isCodePointer(key);
+  if (bucket === cfg.codeBucket) return isCodePointer(key) || isReleaseBinding(key);
+  if (bucket === cfg.codePrivateBucket) return isPrivateCodePointer(key) || isReleaseBinding(key);
   return bucket === cfg.projectsBucket && isContentPointer(key);
 }
 
@@ -117,7 +119,9 @@ export class VpsMutableObjects {
       const object = bucket === this.cfg.projectsBucket
         ? await this.readManifest(bucket, key, legacy)
         : await this.objects.read(bucket, key, legacy);
-      return mutableObjectResponse(object, req);
+      const response = mutableObjectResponse(object, req);
+      const relative = key.split('/').slice(2).join('/');
+      return relative === RELEASE_STORE_CONTRACT_KEY ? declareAtomicReleaseStore(response) : response;
     }
     const written = await this.objects.write(bucket, key, {
       body: req.method === 'PUT' ? new Uint8Array(await req.arrayBuffer()) : null,

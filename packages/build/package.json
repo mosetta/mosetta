@@ -17,6 +17,8 @@
     "./scanner": "./src/scanner.mjs",
     "./archive": "./src/archive.mjs",
     "./release": "./src/release.mjs",
+    "./release-store-contract": "./src/releaseStoreContract.mjs",
+    "./release-artifacts": "./src/releaseArtifacts.mjs",
     "./node": "./src/node.mjs",
     "./docs": "./src/docs.mjs"
   },
@@ -25,6 +27,7 @@
     "@mosetta/runtime": "workspace:*",
     "@mosetta/server": "workspace:*",
     "@mosetta/server-action": "workspace:*",
+    "@mosetta/stores": "workspace:*",
     "@mosetta/tar": "workspace:*",
     "@pnpm/dependency-path": "^1000.0.9",
     "acorn": "^8.19.0",

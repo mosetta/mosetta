@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RootCodeStore, codeIoKeyAllowed, codeProviderGeneration } from '../../host-platform/src/authorities';
+import { openCodeMutation } from '../../host-platform/src/authorities/codeIoMutations';
+import { declareAtomicReleaseStore } from '../../stores/src/releaseContract.mjs';
 import type { IStoreConnector } from '../../stores/src/stores';
 import { cleanupProjectIo, projectIoFixture } from './projectIoFixture';
 
@@ -19,6 +21,38 @@ async function physicalFixture() {
 }
 
 describe('code physical I/O after real S3 async signing', () => {
+  it.each([
+    ['sources.write', false, false],
+    ['release.settle', true, false],
+    ['draft.add', false, false],
+    ['draft.add', true, true],
+  ] as const)('checks the store contract before opening %s (declared: %s, enforced: %s)', async (code, declared, conditional) => {
+    const f = await projectIoFixture();
+    const pair = { public: provider, private: { ...provider, store: 'private-code', name: 'palette:private-code' } as const };
+    const operation = { ...f.operation, target: { ...f.operation.target, providerGeneration: await codeProviderGeneration([pair.public, pair.private]) } };
+    const paths: string[] = [];
+    const objects = new Map<string, string>();
+    const send: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const key = new URL(request.url).pathname;
+      paths.push(key);
+      if (request.method === 'PUT') {
+        if (conditional && request.headers.has('if-match')) return new Response(null, { status: 412 });
+        if (conditional && request.headers.get('if-none-match') === '*' && objects.has(key)) return new Response(null, { status: 412 });
+        objects.set(key, await request.text());
+      }
+      const body = objects.get(key);
+      const response = body === undefined ? new Response(null, { status: 404 }) : new Response(body, { headers: { etag: '"fixture"' } });
+      return declared ? declareAtomicReleaseStore(response) : response;
+    };
+    const opening = openCodeMutation(code, pair, { operation, executor: f.engine, send });
+    if (conditional) await opening;
+    else await expect(opening).rejects.toMatchObject({ status: 503 });
+    expect(paths.length).toBeGreaterThan(0);
+    expect(paths.every((path) => path.endsWith('/releases/bindings/contract/v1.json'))).toBe(true);
+    expect(f.db.prepare('SELECT operation_id FROM project_io_operations').all()).toEqual(conditional ? [{ operation_id: operation.id }] : []);
+  });
+
   it('supports a long phase and refreshes the decision after signing instead of extending a stale hit', async () => {
     const f = await physicalFixture(); const sign = crypto.subtle.sign.bind(crypto.subtle); let delayed = false;
     vi.spyOn(crypto.subtle, 'sign').mockImplementation(async (...args) => {
@@ -26,7 +60,7 @@ describe('code physical I/O after real S3 async signing', () => {
         delayed = true; f.advance(11000);
       } return answer;
     });
-    expect((await f.store.put('project@1.0.0/new/new.component.js', 'code')).status).toBe(200); expect(f.sends()).toBe(1);
+    expect((await f.store.put('prefabs/project/new.json', 'code')).status).toBe(200); expect(f.sends()).toBe(1);
   });
   it('does not send when the actual pass expires during asynchronous signing', async () => {
     const f = await physicalFixture(); const sign = crypto.subtle.sign.bind(crypto.subtle); let delayed = false;
@@ -35,7 +69,7 @@ describe('code physical I/O after real S3 async signing', () => {
         delayed = true; f.advance(600000);
       } return answer;
     });
-    await expect(f.store.put('project@1.0.0/new/new.component.js', 'code')).rejects.toMatchObject({ status: 401 }); expect(f.sends()).toBe(0);
+    await expect(f.store.put('prefabs/project/new.json', 'code')).rejects.toMatchObject({ status: 401 }); expect(f.sends()).toBe(0);
   });
   it('checks current family again after signing and immediately before actual fetch', async () => {
     const f = await physicalFixture(); const sign = crypto.subtle.sign.bind(crypto.subtle); let revoked = false;
@@ -46,17 +80,17 @@ describe('code physical I/O after real S3 async signing', () => {
       }
       return answer;
     });
-    await expect(f.store.put('project@1.0.0/new/new.component.js', 'code')).rejects.toMatchObject({ status: 401 }); expect(f.sends()).toBe(0);
+    await expect(f.store.put('prefabs/project/new.json', 'code')).rejects.toMatchObject({ status: 401 }); expect(f.sends()).toBe(0);
   });
-  it('allows distinct completed artifact steps and preserves uncertainty after one physical failure', async () => {
+  it('allows distinct mutable code-store steps and preserves uncertainty after one physical failure', async () => {
     const f = await physicalFixture();
-    expect((await f.store.put('project@1.0.0/a/a.component.js', 'a')).ok).toBe(true);
-    expect((await f.store.put('project@1.0.0/b/b.component.js', 'b')).ok).toBe(true);
+    expect((await f.store.put('prefabs/project/a.json', 'a')).ok).toBe(true);
+    expect((await f.store.put('prefabs/project/b.json', 'b')).ok).toBe(true);
     expect(f.sends()).toBe(2);
     const failing = new RootCodeStore(provider, 'release.push', { executor: f.engine, operation: f.operation, handle: f.handle, providerGeneration: f.providerGeneration },
       () => Promise.reject(new Error('Lost committed write')));
-    await expect(failing.put('project@1.0.0/c/c.component.js', 'c')).rejects.toMatchObject({ status: 503 });
-    await expect(f.store.put('project@1.0.0/c/c.component.js', 'c')).rejects.toMatchObject({ status: 401 }); expect(f.sends()).toBe(2);
+    await expect(failing.put('prefabs/project/c.json', 'c')).rejects.toMatchObject({ status: 503 });
+    await expect(f.store.put('prefabs/project/c.json', 'c')).rejects.toMatchObject({ status: 401 }); expect(f.sends()).toBe(2);
   });
   it('refuses a changed physical provider generation before any signing or network', async () => {
     const f = await physicalFixture();
@@ -81,5 +115,24 @@ describe('code physical I/O after real S3 async signing', () => {
     expect(codeIoKeyAllowed('release.push', 'PUT', 'deps/index.json', { palette: '@acme/ui' })).toBe(true);
     expect(codeIoKeyAllowed('release.trace', 'PUT', 'releases/receipt.json')).toBe(true);
     expect(codeIoKeyAllowed('release.trace', 'PUT', 'sources/head.json')).toBe(false);
+  });
+
+  it('only admits full draft pool snapshots on the private side', () => {
+    const snapshot = 'drafts/@acme/ui/pool-522a7474-4a56-4ad0-b125-031588a54b7f.json';
+    const other = 'drafts/@acme/other/pool-522a7474-4a56-4ad0-b125-031588a54b7f.json';
+    const options = { palette: '@acme/ui', side: 'private' } as const;
+    expect(codeIoKeyAllowed('draft.list', 'GET', 'drafts/pool.json', { ...options, side: 'public' })).toBe(true);
+    expect(codeIoKeyAllowed('draft.list', 'GET', snapshot, options)).toBe(true);
+    expect(codeIoKeyAllowed('draft.list', 'GET', snapshot, { ...options, side: 'public' })).toBe(false);
+    expect(codeIoKeyAllowed('draft.list', 'PUT', snapshot, options)).toBe(false);
+    expect(codeIoKeyAllowed('draft.add', 'PUT', snapshot, { ...options, side: 'public' })).toBe(false);
+    expect(codeIoKeyAllowed('draft.add', 'PUT', snapshot, { ...options, ifNoneMatch: '*' })).toBe(true);
+    expect(codeIoKeyAllowed('draft.list', 'GET', 'drafts/@acme/ui/pr-1-v1/manifest.json', options)).toBe(false);
+    expect(codeIoKeyAllowed('draft.add', 'PUT', 'drafts/pool.json', { ...options, ifNoneMatch: '*' })).toBe(false);
+    expect(codeIoKeyAllowed('draft.add', 'PUT', 'drafts/pool.json', { ...options, side: 'public' })).toBe(false);
+    expect(codeIoKeyAllowed('draft.add', 'PUT', 'drafts/pool.json', { ...options, side: 'public', ifMatch: '"current"' })).toBe(true);
+    expect(codeIoKeyAllowed('draft.add', 'PUT', 'drafts/@acme/ui/revisions.json', { ...options, ifNoneMatch: '*' })).toBe(true);
+    expect(codeIoKeyAllowed('draft.list', 'GET', other, options)).toBe(false);
+    expect(codeIoKeyAllowed('draft.add', 'DELETE', other, options)).toBe(false);
   });
 });

@@ -13,6 +13,7 @@ import { checkPaletteBuild, planRelease, release, sriOf } from '../../build/src/
 import { codeIoKeyAllowed } from '../../host-platform/src/authorities/codeIo';
 import { enrichDescriptorsWithSettings, readStoreCatalog, readStoreReleasedIds } from '../../host-platform/src/palettes/storeCatalogReader';
 import { providersFor } from '../../host-platform/src/platform/provisioning';
+import { declareAtomicReleaseStore, RELEASE_STORE_CONTRACT_KEY } from '../../stores/src/releaseContract.mjs';
 import { SqlRegistry } from '../../tenancy/src/tenancy';
 import { d1Like, migrated } from '../tenancy/sqlite';
 import type { DatabaseSync } from 'node:sqlite';
@@ -46,8 +47,8 @@ function createMemStore(initial: Record<string, string | Uint8Array> = {}, optio
     },
     get: (key: string) => {
       const hit = objects.get(key);
-      if (!hit) return Promise.resolve(new Response(null, { status: 404 }));
-      return Promise.resolve(new Response(hit.body as BodyInit, { status: 200, headers: { etag: hit.etag } }));
+      const response = hit ? new Response(hit.body as BodyInit, { headers: { etag: hit.etag } }) : new Response(null, { status: 404 });
+      return Promise.resolve(key === RELEASE_STORE_CONTRACT_KEY ? declareAtomicReleaseStore(response) : response);
     },
     put: (key: string, body: string | Uint8Array, opts: { ifNoneMatch?: string; ifMatch?: string } = {}) => {
       const attempt = (putCounts.get(key) ?? 0) + 1;
@@ -337,8 +338,9 @@ describe('project-scoped code store & three-tier catalog invariants', () => {
     expect(isPaletteAllowedKey('@acme/kit-a', 'prefabs/@acme/kit-b/hero.json', 'release')).toBe(false);
 
     // CodeIo key boundary + append-only If-None-Match enforcement
-    expect(codeIoKeyAllowed('release.push', 'PUT', '@acme/kit-a@1.0.0/card/card.component.js', { palette: '@acme/kit-a' })).toBe(true);
-    expect(codeIoKeyAllowed('release.push', 'PUT', '@acme/kit-b@1.0.0/card/card.component.js', { palette: '@acme/kit-a' })).toBe(false);
+    expect(codeIoKeyAllowed('release.push', 'PUT', '@acme/kit-a@1.0.0/card/card.component.js', { palette: '@acme/kit-a' })).toBe(false);
+    expect(codeIoKeyAllowed('release.push', 'PUT', '@acme/kit-a@1.0.0/card/card.component.js', { palette: '@acme/kit-a', ifNoneMatch: '*' })).toBe(true);
+    expect(codeIoKeyAllowed('release.push', 'PUT', '@acme/kit-b@1.0.0/card/card.component.js', { palette: '@acme/kit-a', ifNoneMatch: '*' })).toBe(false);
     expect(codeIoKeyAllowed('release.push', 'PUT', 'deps/react@19.2.0/react@19.2.0.js', { palette: '@acme/kit-a' })).toBe(false);
     expect(codeIoKeyAllowed('release.push', 'PUT', 'deps/react@19.2.0/react@19.2.0.js', { palette: '@acme/kit-a', ifNoneMatch: '*' })).toBe(true);
     expect(codeIoKeyAllowed('release.push', 'PUT', 'deps/index.json', { palette: '@acme/kit-a' })).toBe(true);

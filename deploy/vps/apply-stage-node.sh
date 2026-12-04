@@ -121,7 +121,7 @@ for address in groups[0]:
     reply = json.loads(subprocess.check_output(
         [*exec_caddy, "wget", "-T", "8", "-qO-", f"http://{address}/__mosetta_vps_health__"],
     ))
-    if reply.get("ok") is not True or reply.get("mutableObjectsSql") is not True or not reply.get("nodeId"):
+    if reply.get("ok") is not True or reply.get("codeStoreRevision") != 2 or not reply.get("nodeId"):
         sys.exit(f"Caddy upstream {address} is not ready in SQL mode")
     nodes.add(reply["nodeId"])
 sys.exit(len(nodes) != 2)
@@ -160,7 +160,7 @@ sql_ready() {
     "http://$address/__mosetta_vps_health__" | python3 -c '
 import json, sys
 health = json.load(sys.stdin)
-sys.exit(not (health.get("ok") is True and health.get("mutableObjectsSql") is True))
+sys.exit(not (health.get("ok") is True and health.get("codeStoreRevision") == 2))
 '
 }
 
@@ -265,6 +265,12 @@ case "$phase:$mode" in
     start_services
     ;;
   probe-indexes:1) sql_ready; probe_indexes ;;
+  publish-api:1)
+    require_prepared
+    [[ $role == primary ]]
+    sql_ready
+    "${compose[@]}" -f docker-compose.stage-data.yml run --rm --no-deps -T stage-api-publish
+    ;;
   complete:1)
     [[ -f $opt_in ]]
     require_persisted

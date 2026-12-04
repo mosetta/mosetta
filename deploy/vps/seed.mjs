@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { attestReleaseStoreRead, RELEASE_STORE_CONTRACT_KEY, releaseSeedBundle } from './seed-release.mjs';
 import { withMutableObjects } from './seed-mutable-objects.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -143,7 +144,7 @@ function createS3Client({ endpoint, region, accessKeyId, secretAccessKey, fetchI
   const baseUrl = new URL(endpoint.replace(/\/+$/, ''));
   const basePath = baseUrl.pathname.replace(/\/+$/, '');
 
-  async function request(method, bucket, key, { body = null, contentType = null, cacheControl = null } = {}) {
+  async function request(method, bucket, key, { body = null, contentType = null, cacheControl = null, ifMatch, ifNoneMatch } = {}) {
     const objectPath = encodeS3Path(bucket, key);
     const canonicalUri = `${basePath}${objectPath}`;
     const targetUrl = `${baseUrl.origin}${canonicalUri}`;
@@ -184,14 +185,20 @@ function createS3Client({ endpoint, region, accessKeyId, secretAccessKey, fetchI
       'x-amz-date': amzDate,
       authorization: `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
     };
+    if (ifMatch) headers['if-match'] = ifMatch;
+    if (ifNoneMatch) headers['if-none-match'] = ifNoneMatch;
     if (contentType) headers['content-type'] = contentType;
     if (cacheControl) headers['cache-control'] = cacheControl;
 
-    return fetchImpl(targetUrl, {
+    const response = await fetchImpl(targetUrl, {
       method,
       headers,
       body: payloadBuf,
+      redirect: 'manual',
     });
+    return method === 'GET' && key.endsWith('/' + RELEASE_STORE_CONTRACT_KEY)
+      ? attestReleaseStoreRead(response, targetUrl)
+      : response;
   }
 
   async function headObject(bucket, key) {
@@ -346,66 +353,8 @@ function createHranaClient(opts, env, rawSqldUrl, fetchImpl = fetch) {
 }
 
 // ---------------------------------------------------------------------------
-// File walking, MIME types & parallel worker pool
+// Bounded uploads for content blobs
 // ---------------------------------------------------------------------------
-function contentTypeFor(filePath) {
-  const ext = path.extname(filePath).toLowerCase();
-  switch (ext) {
-    case '.js':
-    case '.mjs':
-      return 'application/javascript; charset=utf-8';
-    case '.json':
-    case '.map':
-      return 'application/json; charset=utf-8';
-    case '.css':
-      return 'text/css; charset=utf-8';
-    case '.html':
-    case '.htm':
-      return 'text/html; charset=utf-8';
-    case '.md':
-      return 'text/markdown; charset=utf-8';
-    case '.svg':
-      return 'image/svg+xml';
-    case '.png':
-      return 'image/png';
-    case '.jpg':
-    case '.jpeg':
-      return 'image/jpeg';
-    case '.webp':
-      return 'image/webp';
-    case '.ico':
-      return 'image/x-icon';
-    case '.woff2':
-      return 'font/woff2';
-    case '.woff':
-      return 'font/woff';
-    case '.wasm':
-      return 'application/wasm';
-    case '.txt':
-      return 'text/plain; charset=utf-8';
-    default:
-      return 'application/octet-stream';
-  }
-}
-
-function listFilesRecursive(rootDir) {
-  if (!fs.existsSync(rootDir)) return [];
-  const results = [];
-  const walk = (dir) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walk(fullPath);
-      } else if (entry.isFile()) {
-        const relPath = path.relative(rootDir, fullPath).split(path.sep).join('/');
-        results.push({ fullPath, relPath });
-      }
-    }
-  };
-  walk(rootDir);
-  return results;
-}
-
 async function runPool(items, concurrency, worker) {
   let cursor = 0;
   const count = Math.min(concurrency, items.length);
@@ -417,32 +366,6 @@ async function runPool(items, concurrency, worker) {
     }
   });
   await Promise.all(workers);
-}
-
-async function uploadDirectory(s3, bucket, prefix, dirPath, concurrency, onlyIfMissing = false) {
-  const files = listFilesRecursive(dirPath);
-  if (files.length === 0) return 0;
-
-  // Upload immutable artifacts & release manifests first, then `deps/index.json`, then `index.json` last.
-  const regular = files.filter((f) => f.relPath !== 'index.json' && f.relPath !== 'deps/index.json');
-  const depsMarkers = files.filter((f) => f.relPath === 'deps/index.json');
-  const indexMarkers = files.filter((f) => f.relPath === 'index.json');
-
-  const putFile = async (file) => {
-    const body = fs.readFileSync(file.fullPath);
-    const key = `${prefix}${file.relPath}`;
-    const isMutable = file.relPath === 'index.json' || file.relPath === 'deps/index.json';
-    await s3.putObject(bucket, key, body, {
-      contentType: contentTypeFor(file.fullPath),
-      cacheControl: isMutable ? 'no-cache' : 'public, max-age=31536000, immutable',
-      onlyIfMissing: isMutable && onlyIfMissing,
-    });
-  };
-
-  await runPool(regular, concurrency, putFile);
-  for (const marker of depsMarkers) await putFile(marker);
-  for (const marker of indexMarkers) await putFile(marker);
-  return files.length;
 }
 
 function readLocalThreeTierCatalog(dir) {
@@ -479,8 +402,8 @@ async function seedCodeBundles({ s3, codeBucket, codePrivateBucket, force, concu
       toBuild.push(target);
       continue;
     }
-    const probe = await s3.headObject(codeBucket, `${target.prefix}index.json`);
-    if (probe.ok) {
+    const probes = await Promise.all([codeBucket, codePrivateBucket].map(bucket => s3.headObject(bucket, `${target.prefix}index.json`)));
+    if (probes.every(probe => probe.ok)) {
       console.log(`seed: code bundle "${target.name}" already present (${codeBucket}/${target.prefix}index.json), skipping`);
     } else {
       toBuild.push(target);
@@ -512,10 +435,7 @@ async function seedCodeBundles({ s3, codeBucket, codePrivateBucket, force, concu
 
       const publicDir = path.join(outDir, 'public');
       const privateDir = path.join(outDir, 'private');
-      const [pubCount, privCount] = await Promise.all([
-        uploadDirectory(s3, codeBucket, target.prefix, publicDir, concurrency),
-        uploadDirectory(s3, codePrivateBucket, target.prefix, privateDir, concurrency),
-      ]);
+      const { public: pubCount, private: privCount } = await releaseSeedBundle(s3, codeBucket, codePrivateBucket, target.prefix, outDir, concurrency);
 
       if (target.name === 'platform') {
         catalogs.platformPublic = readLocalThreeTierCatalog(publicDir);
@@ -1497,13 +1417,15 @@ function systemSeedStores(envRecord, fetchImpl) {
   return { db, s3, projectsBucket, codeBucket, codePrivateBucket };
 }
 
-/** Install the prebuilt catalogues without replacing an already active SQL object. */
+/** Install prebuilt catalogues through the same release and version bindings as the API and CLI. */
 export async function uploadPrebuiltCodeBundles(envRecord, { seedDir, concurrency = 8, fetchImpl = fetch }) {
   const { s3, codeBucket, codePrivateBucket } = systemSeedStores(envRecord, fetchImpl);
   let uploaded = 0;
   for (const target of CODE_TARGETS) {
-    uploaded += await uploadDirectory(s3, codeBucket, target.prefix, path.join(seedDir, target.name, 'public'), concurrency, true);
-    uploaded += await uploadDirectory(s3, codePrivateBucket, target.prefix, path.join(seedDir, target.name, 'private'), concurrency, true);
+    const dir = path.join(seedDir, target.name);
+    if (!fs.existsSync(dir)) continue;
+    const counts = await releaseSeedBundle(s3, codeBucket, codePrivateBucket, target.prefix, dir, concurrency);
+    uploaded += counts.public + counts.private;
   }
   return uploaded;
 }

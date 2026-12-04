@@ -4,8 +4,12 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { signRequest, StoreCapabilityCore } from '../../stores/src/stores';
+import { RELEASE_STORE_CONTRACT_HEADER, RELEASE_STORE_CONTRACT_KEY, RELEASE_STORE_CONTRACT_VERSION } from '../../stores/src/releaseContract.mjs';
 import { REGISTRY_MIGRATIONS, SqlContentManifest } from '../../tenancy/src/tenancy';
 import { createVpsMainHandler } from '../../vps/src/vpsMainWorker';
+import { readSnapshot, writeSnapshot } from '../../host-platform/src/palettes';
+import { DraftPoolManager } from '../../../apps/api/tiles/code/drafts';
+import type { IDraftStore } from '../../../apps/api/tiles/code/drafts';
 import { d1Like } from '../tenancy/sqlite';
 
 const s3 = 'https://garage:3900';
@@ -31,14 +35,18 @@ function fixture() {
   const legacy = new Map<string, { bytes: string; tag: string }>();
   const rawMutations: string[] = [];
   const rawReads: string[] = [];
-  const control: { pauseNextRead?: () => Promise<void> } = {};
-  const fetchImpl: typeof fetch = (input, init) => {
+  const control: { pauseNextRead?: () => Promise<void>; persistLegacyWrites?: boolean } = {};
+  const fetchImpl: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
     if (url.hostname !== 'garage') throw new Error('Unexpected request outside fixture Garage');
     if (!['GET', 'HEAD'].includes(request.method)) {
       rawMutations.push(url.pathname);
-      return Promise.resolve(new Response(null, { headers: { etag: '"unsafe-garage-write"' } }));
+      if (control.persistLegacyWrites) {
+        if (request.method === 'PUT') legacy.set(url.pathname, { bytes: await request.text(), tag: '"unsafe-garage-write"' });
+        if (request.method === 'DELETE') legacy.delete(url.pathname);
+      }
+      return new Response(null, { headers: { etag: '"unsafe-garage-write"' } });
     }
     const object = legacy.get(url.pathname);
     rawReads.push(url.pathname);
@@ -69,11 +77,13 @@ function fixture() {
   return { primary, legacy, node, rawMutations, rawReads, control };
 }
 
-function writer(node: ReturnType<typeof createVpsMainHandler>) {
+function writer(node: ReturnType<typeof createVpsMainHandler>, side: 'public' | 'private' = 'public') {
+  const store = side === 'public' ? 'public-code' : 'private-code';
+  const bucket = side === 'public' ? 'mosetta-code' : 'mosetta-code-private';
   return new StoreCapabilityCore({
     provider: {
-      name: 'public', store: 'public-code', intent: 'read-write',
-      connector: { transport: 's3', endpoint: s3 + '/', bucket: 'mosetta-code', prefix: 'projects/platform/', credentials },
+      name: side, store, intent: 'read-write',
+      connector: { transport: 's3', endpoint: s3 + '/', bucket, prefix: 'projects/platform/', credentials },
     },
     mode: 'read-write',
   }, node.internalFetch);
@@ -90,6 +100,98 @@ async function objectRequest(
 }
 
 describe('VPS mutable object routing', () => {
+  it('declares the signed release contract for both namespaces including a missing SQL object', async () => {
+    const f = fixture();
+    const first = f.node();
+    for (const side of ['public', 'private'] as const) {
+      const store = writer(first, side);
+      const missing = await store.get(RELEASE_STORE_CONTRACT_KEY);
+      expect(missing.status).toBe(404);
+      expect(missing.headers.get(RELEASE_STORE_CONTRACT_HEADER)).toBe(RELEASE_STORE_CONTRACT_VERSION);
+      expect((await store.get('index.json')).headers.has(RELEASE_STORE_CONTRACT_HEADER)).toBe(false);
+      const other = writer(f.node(), side);
+      const race = await Promise.all([store, other].map((caller) => caller.put(RELEASE_STORE_CONTRACT_KEY, 'fixture', { ifNoneMatch: '*' })));
+      expect(race.map((response) => response.status).sort()).toEqual([200, 412]);
+      const present = await other.get(RELEASE_STORE_CONTRACT_KEY);
+      expect(present.status).toBe(200);
+      expect(present.headers.get(RELEASE_STORE_CONTRACT_HEADER)).toBe(RELEASE_STORE_CONTRACT_VERSION);
+      expect(await present.text()).toBe('fixture');
+    }
+    expect(f.rawMutations).toEqual([]);
+  });
+
+  it.each(['@acme/ui', undefined])('keeps the accepted source revision in history across runtimes (%s)', async (brand) => {
+    const f = fixture();
+    f.control.persistLegacyWrites = true;
+    const left = f.node(), right = f.node();
+    const a = writer(left, 'private'), b = writer(right, 'private');
+    const first = await writeSnapshot(a, { base: null, by: 'first' }, brand);
+    expect(first).toMatchObject({ ok: true, snapshot: { n: 1 } });
+    const race = await Promise.all([a, b].map((store, i) => writeSnapshot(store, { base: 1, by: String(i) }, brand)));
+    const winner = race.find((result) => result.ok);
+    expect(race.filter((result) => result.ok)).toHaveLength(1);
+    expect(race.find((result) => !result.ok)).toMatchObject({ code: 'BASE_MOVED', head: 2 });
+    expect(await writeSnapshot(b, { base: 2, by: 'third' }, brand)).toMatchObject({ ok: true });
+    expect(await readSnapshot(writer(f.node(), 'private'), 2, brand)).toEqual(winner?.snapshot);
+    const publicHead = `/projects/platform/sources/${brand ? `${brand}/` : ''}head.json`;
+    expect((await left.internalFetch(code + publicHead)).status).toBe(404);
+    expect(f.rawMutations.some((key) => key.endsWith('/head.json'))).toBe(false);
+  });
+
+  it('serves the accepted draft pool on the public URL when one publisher arrives late', async () => {
+    const f = fixture();
+    f.control.persistLegacyWrites = true;
+    const left = f.node(), right = f.node();
+    const poolPath = '/projects/platform/drafts/pool.json';
+    const legacyPath = '/mosetta-code' + poolPath;
+    f.legacy.set(legacyPath, { bytes: '{"drafts":[]}', tag: '"legacy"' });
+    const leftPublic = writer(left);
+    const writeBegan = Promise.withResolvers<void>();
+    const delayed = Promise.withResolvers<void>();
+    let pause = true;
+    const delayedWriter: IDraftStore = {
+      get: (key) => leftPublic.get(key),
+      list: (key) => leftPublic.list(key),
+      delete: (key) => leftPublic.delete(key),
+      async put(key, body, meta) {
+        if (pause && key === 'drafts/pool.json') {
+          pause = false;
+          writeBegan.resolve();
+          await delayed.promise;
+        }
+        return leftPublic.put(key, body, meta);
+      },
+    };
+    const a = new DraftPoolManager({ public: delayedWriter, private: writer(left, 'private') });
+    const b = new DraftPoolManager({ public: writer(right), private: writer(right, 'private') });
+    const publish = (manager: DraftPoolManager, channel: string) => manager.publish({
+      brand: 'acme',
+      build: {
+        catalogs: { public: [{ reference: { namespace: 'acme', type: 'distribution', version: '1.0.0' } }], private: [] },
+        files: { public: [], private: [] },
+        read: () => Promise.resolve(null),
+      },
+      record: { by: channel, provenance: { channel } },
+      contentTypeOf: () => 'application/json',
+    });
+    const first = publish(a, 'first');
+    await Promise.race([writeBegan.promise, first]);
+    try {
+      await publish(b, 'second');
+      expect(await (await right(new Request(code + poolPath))).json()).toMatchObject({ drafts: [{ id: 'second-v1' }] });
+    } finally {
+      delayed.resolve();
+      await first;
+    }
+    const read = await f.node()(new Request(code + poolPath));
+    const body = await read.json() as { drafts: { id: string; by?: unknown }[] };
+    expect(body.drafts.map((draft) => draft.id).sort()).toEqual(['first-v1', 'second-v1']);
+    expect(body.drafts.some((draft) => draft.by !== undefined)).toBe(false);
+    expect((await b.list('acme')).map((draft) => draft.by).sort()).toEqual(['first', 'second']);
+    expect(f.legacy.get(legacyPath)?.bytes).toBe('{"drafts":[]}');
+    expect(f.rawMutations.some((key) => /\/drafts\/(pool|acme\/revisions)\.json$/.test(key))).toBe(false);
+  });
+
   it('switches catalogue ETags atomically across independent VPS runtimes and serves the public URL', async () => {
     const f = fixture();
     const left = f.node(), right = f.node();

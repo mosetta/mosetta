@@ -8,9 +8,11 @@ import { codeIoFetch, codeProviderGeneration, FixedCredentialStoreReadAuthority,
 import { catalogueReceiptKey } from '../../host-platform/src/authorities/catalogueReceipt';
 import { reconcileCatalogue } from '../../host-platform/src/authorities/catalogueRecovery';
 import { RegistryProjectAuthorization } from '../../host-platform/src/authorization/projectAuthorization';
+import { readStoreCatalog } from '../../host-platform/src/palettes/storeCatalogReader';
 import { handleApiOperatorRoute } from '../../host-platform/src/wiring/apiWiringRoutes';
 import { CurrentIdentity, CurrentProjectAccess, IdentityError } from '../../identity/src/identity';
 import { SqlProjectCataloguePublish } from '../../tenancy/src/projectIo/sqlCataloguePublish';
+import { SqlProjectIo } from '../../tenancy/src/projectIo/sqlProjectIo';
 import { SqlProjectResourceCatalogues } from '../../tenancy/src/resources/sqlCatalogue';
 import { SqlResourceOwnership } from '../../tenancy/src/resources/sqlOwnership';
 import { SqlResourceReadGuard } from '../../tenancy/src/resources/sqlReadGuard';
@@ -37,22 +39,54 @@ async function setup(target = 'palettes/project', withSourcePin = false) {
   const operation = { ...f.operation, sourcePolicy, target: { ...f.operation.target, name: target, providerGeneration: await codeProviderGeneration(pair) } };
   const handle = await f.engine.open(operation), catalogue = new SqlProjectCataloguePublish(f.sql, operation, f.read, f.now);
   const objects = new Map<string, string>(); const physical: { method: string; path: string; authorization: string | null }[] = [];
-  const control = { interruptPrivate: false, interruptTrace: false };
+  const control = {
+    interruptPrivate: false,
+    interruptTrace: false,
+    weakArtifacts: false,
+    afterArtifact: undefined as ((path: string) => Promise<void>) | undefined,
+  };
   const send: typeof fetch = async (input, init) => {
     const request = new Request(input, init), path = new URL(request.url).pathname;
     physical.push({ method: request.method, path, authorization: request.headers.get('authorization') });
-    if (request.method === 'GET') return objects.has(path) ? new Response(objects.get(path), { headers: { etag: '"fixture"' } }) : new Response(null, { status: 404 });
+    if (request.method === 'GET') {
+      const headers = new Headers();
+      if (path.endsWith('/releases/bindings/contract/v1.json')) headers.set('x-mosetta-release-contract', 'atomic-v1');
+      if (!objects.has(path)) return new Response(null, { status: 404, headers });
+      headers.set('etag', '"fixture"');
+      return new Response(objects.get(path), { headers });
+    }
     if (request.method !== 'PUT') throw new Error('Unexpected physical method');
     if (path === '/code/private/index.json' && control.interruptPrivate) return new Response(null, { status: 503 });
     if (/^\/code\/private\/releases\/[^/]+\.json$/.test(path) && control.interruptTrace) return new Response(null, { status: 503 });
-    if (request.headers.get('if-none-match') === '*' && objects.has(path)) return new Response(null, { status: 412 });
-    if (request.headers.has('if-match') && (!objects.has(path) || request.headers.get('if-match') !== '"fixture"')) return new Response(null, { status: 412 });
-    objects.set(path, await request.text()); return new Response(null, { status: 200, headers: { etag: '"fixture"' } });
+    const artifact = decodeURIComponent(path).includes('project@');
+    if (!(control.weakArtifacts && artifact && !path.includes('/releases/bindings/'))) {
+      if (request.headers.get('if-none-match') === '*' && objects.has(path)) return new Response(null, { status: 412 });
+      if (request.headers.has('if-match') && (!objects.has(path) || request.headers.get('if-match') !== '"fixture"')) return new Response(null, { status: 412 });
+    }
+    objects.set(path, await request.text());
+    if (artifact && !path.includes('/releases/bindings/')) await control.afterArtifact?.(decodeURIComponent(path));
+    return new Response(null, { status: 200, headers: { etag: '"fixture"' } });
   };
-  const port = { fetch: (request: Request) => codeIoFetch(request, () => Promise.resolve({ operation: 'release.push', public: pair[0], private: pair[1],
-    physical: { executor: f.engine, operation, handle, catalogue, providerGeneration: operation.target.providerGeneration } }), send) };
+  const codePort = (opened: { operation: typeof operation; handle: object; catalogue: SqlProjectCataloguePublish; executor: SqlProjectIo }, releaseStores = { public: pair[0], private: pair[1] }) => ({
+    fetch: (request: Request) => codeIoFetch(request, () => Promise.resolve({ operation: 'release.push', ...releaseStores,
+      physical: { ...opened, providerGeneration: opened.operation.target.providerGeneration, releaseStores } }), send),
+  });
+  const port = codePort({ operation, handle, catalogue, executor: f.engine });
+  const anotherPort = async (secondPrivate = pair[1]) => {
+    const releaseStores = { public: pair[0], private: secondPrivate };
+    const providerGeneration = await codeProviderGeneration(Object.values(releaseStores));
+    const read = () => f.authority.read();
+    const { catalogue: current } = await read();
+    const next = {
+      ...operation, id: crypto.randomUUID(), nonce: crypto.randomUUID(),
+      target: { ...operation.target, providerGeneration, sourceGeneration: current.sourceGeneration },
+    };
+    const executor = new SqlProjectIo(f.sql, read, f.now);
+    const catalogue = new SqlProjectCataloguePublish(f.sql, next, read, f.now);
+    return codePort({ operation: next, handle: await executor.open(next), catalogue, executor }, releaseStores);
+  };
   const config = { database: f.sql, target: () => ({ public: pair[0], private: pair[1] }), storeFetch: send };
-  return { ...f, objects, physical, port, control, config, send, operation };
+  return { ...f, objects, physical, port, control, config, send, operation, anotherPort, privateStore: pair[1] };
 }
 
 type TCodeIoFixture = Awaited<ReturnType<typeof setup>>;
@@ -87,7 +121,9 @@ async function legacyPublication(withSourcePin = false) {
   const publicIndex = index('public-palette'), privateIndex = index('private-palette');
 
   // Old publishers wrote the pair directly and could disconnect before acknowledging settlement.
-  expect((await session.public.put('public-palette@1.0.0/asset/asset.component.js', 'asset')).status).toBe(200);
+  f.objects.set('/code/public/public-palette%401.0.0/asset/asset.component.js', 'asset');
+  f.db.prepare(`INSERT INTO project_io_steps(operation_id,step_id,nonce,request_digest,state,started_at_ms,result_status)
+    VALUES(?,?,?,?, 'confirmed', ?,200)`).run(f.operation.id, 'legacy-artifact', 'legacy-artifact', await hashOf('asset'), f.now());
   expect((await session.public.put('index.json', publicIndex, { ifNoneMatch: '*' })).status).toBe(200);
   expect((await session.private.put('index.json', privateIndex, { ifNoneMatch: '*' })).status).toBe(200);
   expect(f.db.prepare('SELECT * FROM project_io_catalogue_plans').all()).toEqual([]);
@@ -112,6 +148,133 @@ async function push(key: string, body = 'asset', target = 'palettes/project', pu
   return new Request('https://api.test/api/server-action/code/push', { method: 'POST', headers: { [PUBLISH_TARGET_HEADER]: JSON.stringify({ name: target }) },
     body: writeTar([{ name: 'release.json', data: new TextEncoder().encode(JSON.stringify({ catalogs: { public: publicCatalog, private: [] }, files: { public: [{ key, size: bytes.length, sha256: hash }], private: [] }, provenance: { dirty: false } })) }, { name: 'public/' + key, data: bytes }]) });
 }
+
+const releaseFiles = {
+  component: 'project@1.0.0/asset/asset.component.js',
+  asset: 'project@1.0.0/asset/logo.svg',
+  styles: 'project@1.0.0/asset/asset.styles.css',
+  server: 'project@1.0.0/data/data.server.mjs',
+  sourceMap: 'project@1.0.0/data/data.server.mjs.map',
+  manifest: 'project@1.0.0/manifest.json',
+};
+
+async function pushPalette(server: string, options: { omitServer?: boolean; ancillary?: string } = {}): Promise<Request> {
+  const encoder = new TextEncoder();
+  const publicFiles = {
+    [releaseFiles.component]: 'component',
+    [releaseFiles.asset]: options.ancillary ?? '<svg/>',
+    ...(options.ancillary ? { [releaseFiles.styles]: options.ancillary } : {}),
+  };
+  const privateFiles = {
+    ...(options.omitServer ? {} : { [releaseFiles.server]: server }),
+    ...(options.ancillary ? { [releaseFiles.sourceMap]: options.ancillary } : {}),
+  };
+  const describe = (files: Record<string, string>) => Promise.all(Object.entries(files).map(async ([key, text]) => ({
+    key, sha256: await hashOf(text), size: encoder.encode(text).byteLength,
+  })));
+  const entries = (side: string, files: Record<string, string>) => Object.entries(files).map(([key, text]) => ({
+    name: `${side}/${key}`, data: encoder.encode(text),
+  }));
+  const manifest = {
+    catalogs: {
+      public: [{
+        id: 'project@1.0.0/asset/component', reference: { namespace: 'project', type: 'component', name: 'asset', version: '1.0.0' },
+        dependencies: [], assets: ['logo.svg'], integrity: await sriOf(encoder.encode(publicFiles[releaseFiles.component])),
+      }],
+      private: [{
+        id: 'project@1.0.0/data/server', reference: { namespace: 'project', type: 'server', name: 'data', version: '1.0.0' },
+        dependencies: [], assets: [], integrity: await sriOf(encoder.encode(server)),
+      }],
+    },
+    files: { public: await describe(publicFiles), private: await describe(privateFiles) },
+  };
+  return new Request('https://api.test/api/server-action/code/push', {
+    method: 'POST', headers: { [PUBLISH_TARGET_HEADER]: JSON.stringify({ name: 'palettes/project', palette: 'project' }) },
+    body: writeTar([{ name: 'release.json', data: encoder.encode(JSON.stringify(manifest)) },
+      ...entries('public', publicFiles), ...entries('private', privateFiles)]),
+  });
+}
+
+describe('immutable package release on weak artifact storage', () => {
+  it.each([false, true])('binds both sides before exposure and resumes identical bytes (alternate private store: %s)', async (alternate) => {
+    const f = await setup();
+    f.control.weakArtifacts = true;
+    const reached = Promise.withResolvers<void>();
+    const interrupt = Promise.withResolvers<void>();
+    f.control.afterArtifact = async () => {
+      reached.resolve();
+      await interrupt.promise;
+      throw new Error('Artifact acknowledgement interrupted');
+    };
+    const first = code.fetch(await pushPalette('accepted server'), { CODE_IO: f.port });
+    await Promise.race([reached.promise, first.then(async (response) => {
+      throw new Error(`The first release did not reach artifact storage: ${response.status} ${await response.text()}`);
+    })]);
+    try {
+      const marker = 'releases/bindings/project%401.0.0/manifest.json';
+      const privateBinding = f.objects.get('/code/private/' + marker)!;
+      expect(f.objects.get('/code/public/' + marker)).toBe(await hashOf(privateBinding));
+      expect(Object.keys(JSON.parse(privateBinding).public).sort()).toEqual([releaseFiles.asset, releaseFiles.component, releaseFiles.manifest].sort());
+      expect(Object.keys(JSON.parse(privateBinding).private).sort()).toEqual([releaseFiles.manifest, releaseFiles.server].sort());
+      const connector = f.privateStore.connector;
+      if (connector.transport !== 's3') throw new Error('Missing fixture connector');
+      const competingPort = await f.anotherPort(alternate ? { ...f.privateStore, connector: { ...connector, prefix: 'other-private/' } } : f.privateStore);
+      const conflicting = await code.fetch(await pushPalette('different server'), { CODE_IO: competingPort });
+      expect(conflicting.status).toBe(409);
+      expect([...f.objects.values()]).not.toContain('different server');
+    } finally {
+      interrupt.resolve();
+    }
+    expect((await first).status).toBe(503);
+    f.control.afterArtifact = undefined;
+
+    const incomplete = await code.fetch(await pushPalette('accepted server', { omitServer: true }), { CODE_IO: await f.anotherPort() });
+    expect(incomplete.status).toBe(409);
+    expect(await incomplete.json()).toMatchObject({ refused: expect.stringContaining(releaseFiles.server) });
+
+    const resumed = await code.fetch(await pushPalette('accepted server'), { CODE_IO: await f.anotherPort() });
+    expect(resumed.status).toBe(200);
+    const publicStore = { get: (key: string) => f.send(`https://s3.test/code/public/${key.split('/').map(encodeURIComponent).join('/')}`) };
+    const manifest = await (await publicStore.get(releaseFiles.manifest)).json();
+    expect(await readStoreCatalog(publicStore)).toEqual(manifest.entities);
+    const publicModule = await publicStore.get(releaseFiles.component);
+    expect(await sriOf(new Uint8Array(await publicModule.arrayBuffer()))).toBe(manifest.entities[0].integrity);
+    expect(manifest.entities[0].assets).toEqual(['logo.svg']);
+    expect(await (await publicStore.get(releaseFiles.asset)).text()).toBe('<svg/>');
+    const privateModule = f.objects.get('/code/private/' + releaseFiles.server.replace('@', '%40'));
+    expect(privateModule).toBe('accepted server');
+    const privateManifest = JSON.parse(f.objects.get('/code/private/' + releaseFiles.manifest.replace('@', '%40'))!);
+    expect(privateManifest.entities[0].integrity).toBe(await sriOf(new TextEncoder().encode(privateModule)));
+  });
+
+  it('refuses different legacy bytes across both sides before creating any release artifact', async () => {
+    const f = await setup();
+    f.control.weakArtifacts = true;
+    const legacy = '/code/private/' + releaseFiles.server.replace('@', '%40');
+    f.objects.set(legacy, 'legacy server');
+    const attempted = await code.fetch(await pushPalette('new server'), { CODE_IO: f.port });
+    expect(attempted.status).toBe(409);
+    expect(f.objects.get(legacy)).toBe('legacy server');
+    expect([...f.objects.keys()].some((key) => key.startsWith('/code/public/project%40'))).toBe(false);
+    expect([...f.objects.keys()].some((key) => key.includes('/releases/bindings/project%40'))).toBe(false);
+  });
+
+  it('keeps the original auxiliary files when a published descriptor is planned as already released', async () => {
+    const f = await setup();
+    f.control.weakArtifacts = true;
+    const accepted = await code.fetch(await pushPalette('server', { ancillary: 'original' }), { CODE_IO: f.port });
+    expect(accepted.status).toBe(200);
+    const before = f.physical.length;
+    const repeated = await code.fetch(await pushPalette('server', { ancillary: 'changed' }), { CODE_IO: await f.anotherPort() });
+    expect(repeated.status).toBe(200);
+    expect(await repeated.json()).toMatchObject({ release: { fresh: [], same: 2 } });
+    expect(f.physical.slice(before).some((item) => item.method === 'PUT' && decodeURIComponent(item.path).includes('project@'))).toBe(false);
+    for (const [side, key] of [['public', releaseFiles.asset], ['public', releaseFiles.styles], ['private', releaseFiles.sourceMap]]) {
+      expect(f.objects.get(`/code/${side}/${key.replace('@', '%40')}`)).toBe('original');
+    }
+  });
+});
+
 describe('operator settlement of an old publication with only index witnesses', () => {
   it('settles an expired publication through the operator route without rewriting either index or inventing an audit record', async () => {
     const f = await legacyPublication(true);

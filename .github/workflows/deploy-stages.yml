@@ -82,6 +82,7 @@ jobs:
         if: steps.check_secrets.outputs.ready == 'true'
         run: |
           pnpm run vps:bundle
+          node packages/cli/bin/mosetta.mjs build --root apps/api --out packages/vps/dist/stage-api --standalone --no-showcase
           node packages/telemetry/scripts/bundleIngest.mjs
           pnpm --filter @mosetta/builder deploy --prod "$RUNNER_TEMP/mosetta-stage-builder"
           COPYFILE_DISABLE=1 tar --no-xattrs -czf "$RUNNER_TEMP/mosetta-stage-builder.tgz" -C "$RUNNER_TEMP/mosetta-stage-builder" .

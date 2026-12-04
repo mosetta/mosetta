@@ -4,7 +4,7 @@
 // changes one file stores one file.
 //
 //   sources/head.json            the last snapshot, whole — written over exactly the copy read
-//   sources/snapshots/<n>.json   every snapshot, written once after it became the head
+//   sources/snapshots/<n>.json   previous heads, archived before the head can advance
 //   sources/blobs/<sha256>       the files
 //
 // The head is where a write commits: two writers of one palette learn of each other (412), as two
@@ -64,8 +64,15 @@ export async function readHead(store: ISourceStore, pkg?: string): Promise<{ sna
     await res.body?.cancel();
     return null;
   }
-  if (!res.ok) throw new HostPlatformUnavailableError(`palette sources: reading the head failed (${res.status})`);
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new HostPlatformUnavailableError(`palette sources: reading the head failed (${res.status})`);
+  }
   const etag = (res.headers.get('etag') ?? '').replace(/^W\//, '');
+  if (!etag) {
+    await res.body?.cancel();
+    throw new HostPlatformUnavailableError('palette sources: the head has no ETag');
+  }
   return { snapshot: (await res.json()) as ISnapshot, etag };
 }
 
@@ -74,9 +81,13 @@ export async function readSnapshot(store: ISourceStore, n: number, pkg?: string)
   const head = await readHead(store, pkg);
   if (head?.snapshot.n === n) return head.snapshot;
   const res = await store.get(snapshotKey(n, pkg));
-  if (!res.ok) {
+  if (res.status === 404) {
     await res.body?.cancel();
     return null;
+  }
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new HostPlatformUnavailableError(`palette sources: reading history failed (${res.status})`);
   }
   return (await res.json()) as ISnapshot;
 }
@@ -107,6 +118,10 @@ export interface IWriteInput {
 export type TWriteResult
   = | { readonly ok: true; readonly snapshot: ISnapshot }
   | { readonly ok: false; readonly code: 'BASE_MOVED' | 'BAD_SOURCES'; readonly message: string; readonly head?: number | null };
+
+function baseMoved(head: number | null, base: number | null): TWriteResult {
+  return { ok: false, code: 'BASE_MOVED', message: `the sources are at ${head ?? 'nothing'}, not ${base ?? 'nothing'} — read them again`, head };
+}
 
 interface IStagedSources {
   readonly files: Record<string, string>;
@@ -159,6 +174,32 @@ async function persistBlobs(store: ISourceStore, blobs: ReadonlyMap<string, Uint
   }));
 }
 
+async function archiveHead(store: ISourceStore, snapshot: ISnapshot, pkg?: string): Promise<void> {
+  const key = snapshotKey(snapshot.n, pkg);
+  const body = JSON.stringify(snapshot, null, 2);
+  const kept = await store.put(key, body, { contentType: JSON_TYPE, ifNoneMatch: '*' });
+  await kept.body?.cancel();
+  if (kept.ok) return;
+  if (kept.status === 412) {
+    const stored = await store.get(key);
+    if (stored.ok) {
+      if (JSON.stringify(await stored.json(), null, 2) === body) return;
+    } else await stored.body?.cancel();
+  }
+  throw new HostPlatformUnavailableError(`palette sources: archiving revision ${snapshot.n} failed (${kept.status})`);
+}
+
+async function commitHead(store: ISourceStore, key: string, state: { snapshot: ISnapshot; etag: string | null }): Promise<boolean> {
+  const committed = await store.put(key, JSON.stringify(state.snapshot, null, 2), {
+    contentType: JSON_TYPE,
+    ...(state.etag ? { ifMatch: state.etag } : { ifNoneMatch: '*' }),
+  });
+  await committed.body?.cancel();
+  if (committed.status === 412) return false;
+  if (!committed.ok) throw new HostPlatformUnavailableError(`palette sources: writing the head failed (${committed.status})`);
+  return true;
+}
+
 /**
  * A new snapshot: `base` with `write` and `remove` applied. Refused when `base` is not the head any
  * more (somebody wrote meanwhile — read again), or when the files are not a palette's (a path, a
@@ -167,13 +208,12 @@ async function persistBlobs(store: ISourceStore, blobs: ReadonlyMap<string, Uint
 export async function writeSnapshot(store: ISourceStore, input: IWriteInput, pkg?: string): Promise<TWriteResult> {
   const head = await readHead(store, pkg);
   const headN = head?.snapshot.n ?? null;
-  if (headN !== input.base) {
-    return { ok: false, code: 'BASE_MOVED', message: `the sources are at ${headN ?? 'nothing'}, not ${input.base ?? 'nothing'} — read them again`, head: headN };
-  }
+  if (headN !== input.base) return baseMoved(headN, input.base);
   const staged = await stageSnapshotSources(head, input);
   if (!staged.ok) return { ok: false, code: 'BAD_SOURCES', message: staged.message };
   // the new files lie before the snapshot naming them; one already there is the same bytes
   await persistBlobs(store, staged.staged.blobs);
+  if (head) await archiveHead(store, head.snapshot, pkg);
   const snapshot: ISnapshot = {
     n: (headN ?? 0) + 1,
     base: headN,
@@ -182,15 +222,9 @@ export async function writeSnapshot(store: ISourceStore, input: IWriteInput, pkg
     ...(input.note ? { note: input.note } : {}),
     files: Object.fromEntries(Object.entries(staged.staged.files).sort(([a], [b]) => a.localeCompare(b))),
   };
-  const body = JSON.stringify(snapshot, null, 2);
-  const committed = await store.put(headKey(pkg), body, { contentType: JSON_TYPE, ...(head ? { ifMatch: head.etag } : { ifNoneMatch: '*' }) });
-  await committed.body?.cancel();
-  if (committed.status === 412) {
-    return { ok: false, code: 'BASE_MOVED', message: 'somebody wrote the sources meanwhile — read them again', head: headN };
+  if (!(await commitHead(store, headKey(pkg), { snapshot, etag: head?.etag ?? null }))) {
+    const current = await readHead(store, pkg);
+    return baseMoved(current?.snapshot.n ?? null, input.base);
   }
-  if (!committed.ok) throw new HostPlatformUnavailableError(`palette sources: writing the head failed (${committed.status})`);
-  // the history — written once; the head holds the snapshot should this fail
-  const kept = await store.put(snapshotKey(snapshot.n, pkg), body, { contentType: JSON_TYPE, ifNoneMatch: '*' });
-  await kept.body?.cancel();
   return { ok: true, snapshot };
 }

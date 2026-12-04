@@ -1,5 +1,6 @@
-import { SqlMutableObjects } from '../../packages/sqlite-http/src/mutableObjects.mjs';
-import { isCodePointer, isContentPointer } from '../../packages/vps/src/mutableObjectKeys.mjs';
+import { mutableObjectResponse, SqlMutableObjects } from '../../packages/sqlite-http/src/mutableObjects.mjs';
+import { isCodePointer, isContentPointer, isPrivateCodePointer, isReleaseBinding } from '../../packages/vps/src/mutableObjectKeys.mjs';
+import { declareAtomicReleaseStore, RELEASE_STORE_CONTRACT_KEY } from './seed-release.mjs';
 
 /** Seed uses the same primary object rows as runtime, with the original Garage objects as fallback. */
 export function withMutableObjects(s3, db, roles) {
@@ -18,11 +19,25 @@ export function withMutableObjects(s3, db, roles) {
       };
     },
   });
-  const managed = (bucket, key) => (bucket === codeBucket || bucket === codePrivateBucket) && isCodePointer(key)
+  const managed = (bucket, key) => bucket === codeBucket && (isCodePointer(key) || isReleaseBinding(key))
+    || bucket === codePrivateBucket && (isPrivateCodePointer(key) || isReleaseBinding(key))
     || bucket === projectsBucket && isContentPointer(key);
   const legacy = (bucket, key) => () => s3.request('GET', bucket, key);
   const read = (bucket, key) => objects.read(bucket, key, legacy(bucket, key));
   return {
+    async request(method, bucket, key, options = {}) {
+      if (!managed(bucket, key)) return s3.request(method, bucket, key, options);
+      if (method === 'GET') {
+        const response = mutableObjectResponse(await read(bucket, key), new Request('https://seed.invalid'));
+        const relative = key.split('/').slice(2).join('/');
+        return relative === RELEASE_STORE_CONTRACT_KEY ? declareAtomicReleaseStore(response) : response;
+      }
+      if (method !== 'PUT') throw new Error(`Unsupported seed request method ${method}`);
+      const { body, ifMatch = null, ifNoneMatch = null, contentType = null, cacheControl = null } = options;
+      const bytes = typeof body === 'string' ? new TextEncoder().encode(body) : body;
+      const written = await objects.write(bucket, key, { body: bytes, ifMatch, ifNoneMatch, contentType, cacheControl }, legacy(bucket, key));
+      return written ? new Response(null, { headers: { etag: written.etag } }) : new Response(null, { status: 412 });
+    },
     async headObject(bucket, key) {
       if (!managed(bucket, key)) return s3.headObject(bucket, key);
       const { etag } = await read(bucket, key);

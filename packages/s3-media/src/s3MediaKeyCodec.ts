@@ -60,6 +60,16 @@ export class S3MediaKeyCodec {
     return { offset: start, length: end - start + 1 };
   }
 
+  /** Encodes the expected SHA-256 from the upload ledger as an S3 checksum header. */
+  static formatSha256Header(digest: string): string {
+    if (!/^[0-9a-f]{64}$/.test(digest)) throw new S3MediaRequestError('Invalid SHA-256 digest');
+    let binary = '';
+    for (let i = 0; i < digest.length; i += 2) {
+      binary += String.fromCharCode(Number.parseInt(digest.slice(i, i + 2), 16));
+    }
+    return btoa(binary);
+  }
+
   /** Decodes an S3 base64 `x-amz-checksum-sha256` header into a 64-char lowercase hex string. */
   static parseSha256Header(value: string | null): string | null {
     if (!value) return null;

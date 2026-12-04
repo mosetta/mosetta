@@ -32,6 +32,7 @@ import {
   sriOf,
 } from '../../build/src/release.mjs';
 import { atBuiltVersions, build, serviceOf, workbenchOf } from '../../build/src/build.mjs';
+import { declareAtomicReleaseStore, RELEASE_STORE_CONTRACT_KEY } from '../../stores/src/releaseContract.mjs';
 
 function createMemStore(initial: Record<string, { body: string | Uint8Array; etag?: string }> = {}) {
   const objects = new Map<string, { body: Uint8Array; etag: string }>();
@@ -44,8 +45,8 @@ function createMemStore(initial: Record<string, { body: string | Uint8Array; eta
     objects,
     get: (key: string) => {
       const hit = objects.get(key);
-      if (!hit) return Promise.resolve(new Response(null, { status: 404 }));
-      return Promise.resolve(new Response(hit.body as BodyInit, { status: 200, headers: { etag: hit.etag } }));
+      const response = hit ? new Response(hit.body as BodyInit, { headers: { etag: hit.etag } }) : new Response(null, { status: 404 });
+      return Promise.resolve(key === RELEASE_STORE_CONTRACT_KEY ? declareAtomicReleaseStore(response) : response);
     },
     put: (key: string, body: string | Uint8Array, opts: { ifNoneMatch?: string; ifMatch?: string } = {}) => {
       const existing = objects.get(key);

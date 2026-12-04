@@ -30,3 +30,40 @@ services:
       S3_PUBLIC_READ_ACCESS_KEY_ID: ${S3_PUBLIC_READ_ACCESS_KEY_ID:-}
       S3_PUBLIC_READ_SECRET_ACCESS_KEY: ${S3_PUBLIC_READ_SECRET_ACCESS_KEY:-}
       PLATFORM_INTERNAL_SECRET: ${PLATFORM_INTERNAL_SECRET:-}
+
+  stage-api-publish:
+    image: node:24-alpine
+    user: node
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      - ${STAGE_NETWORK:-mosetta}
+    entrypoint:
+      - node
+      - --input-type=module
+      - -e
+      - |
+        import { access } from 'node:fs/promises';
+        import { uploadPrebuiltCodeBundles } from '/app/deploy/vps/seed.mjs';
+        await access('/seed/api/private/index.json');
+        await uploadPrebuiltCodeBundles(process.env, { seedDir: '/seed' });
+        console.log('[stage-api] system API published');
+    volumes:
+      - ./seed.mjs:/app/deploy/vps/seed.mjs:ro
+      - ./seed-release.mjs:/app/deploy/vps/seed-release.mjs:ro
+      - ./seed-mutable-objects.mjs:/app/deploy/vps/seed-mutable-objects.mjs:ro
+      - ../../packages/vps/src/mutableObjectKeys.mjs:/app/packages/vps/src/mutableObjectKeys.mjs:ro
+      - ../../packages/sqlite-http/src/mutableObjects.mjs:/app/packages/sqlite-http/src/mutableObjects.mjs:ro
+      - ../../packages/vps/dist/stage-api:/seed/api:ro
+    environment:
+      SQLD_PRIMARY_URL: ${SQLD_PRIMARY_URL:-}
+      SQLD_URL: ${SQLD_URL:-}
+      SQLD_AUTH_TOKEN: ${SQLD_AUTH_TOKEN:-}
+      S3_MUTABLE_OBJECTS_SQL: ${S3_MUTABLE_OBJECTS_SQL:?SQL publication must be enabled}
+      S3_INTERNAL_ENDPOINT: ${S3_INTERNAL_ENDPOINT:-http://garage:3900}
+      S3_REGION: ${S3_REGION:-auto}
+      S3_BUCKET_CODE: ${S3_BUCKET_CODE:-mosetta-code}
+      S3_BUCKET_CODE_PRIVATE: ${S3_BUCKET_CODE_PRIVATE:-mosetta-code-private}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}

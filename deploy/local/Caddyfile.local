@@ -34,9 +34,31 @@ s3.mosetta.localhost {
 	@sql_code_objects {
 		expression `"{$S3_MUTABLE_OBJECTS_SQL:0}" == "1"`
 		path /{$S3_BUCKET_CODE:mosetta-code}/projects/* /{$S3_BUCKET_CODE_PRIVATE:mosetta-code-private}/projects/*
-		path_regexp ^/[^/]+/projects/[a-z0-9][a-z0-9-]*/(index[.]json|deps/index[.]json)$
+		path_regexp ^/[^/]+/projects/[a-z0-9][a-z0-9-]*/(index[.]json|deps/index[.]json|drafts/pool[.]json)$
 	}
 	respond @sql_code_objects 404
+
+	@sql_private_source_head {
+		expression `"{$S3_MUTABLE_OBJECTS_SQL:0}" == "1"`
+		path /{$S3_BUCKET_CODE_PRIVATE:mosetta-code-private}/projects/*
+		path_regexp ^/[^/]+/projects/[a-z0-9][a-z0-9-]*/(drafts/(@[a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9._-]*/revisions[.]json|sources/((@[a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9._-]*/)?head[.]json)$
+	}
+	respond @sql_private_source_head 404
+
+	# Code mutations go through the publisher so a direct S3 client cannot bypass version ownership.
+	@sql_raw_code_write {
+		expression `"{$S3_MUTABLE_OBJECTS_SQL:0}" == "1"`
+		method PUT POST PATCH DELETE
+		path /{$S3_BUCKET_CODE:mosetta-code} /{$S3_BUCKET_CODE:mosetta-code}/* /{$S3_BUCKET_CODE_PRIVATE:mosetta-code-private} /{$S3_BUCKET_CODE_PRIVATE:mosetta-code-private}/*
+	}
+	respond @sql_raw_code_write 403
+
+	@sql_release_bindings {
+		expression `"{$S3_MUTABLE_OBJECTS_SQL:0}" == "1"`
+		path /{$S3_BUCKET_CODE:mosetta-code}/projects/* /{$S3_BUCKET_CODE_PRIVATE:mosetta-code-private}/projects/*
+		path_regexp ^/[^/]+/projects/[a-z0-9][a-z0-9-]*/releases/bindings/
+	}
+	respond @sql_release_bindings 404
 
 	@sql_content_manifest {
 		expression `"{$S3_MUTABLE_OBJECTS_SQL:0}" == "1"`
@@ -63,7 +85,7 @@ code.mosetta.localhost {
 	@sql_code_index {
 		expression `"{$S3_MUTABLE_OBJECTS_SQL:0}" == "1"`
 		method GET HEAD
-		path_regexp ^/projects/[a-z0-9][a-z0-9-]*/(index[.]json|deps/index[.]json)$
+		path_regexp ^/projects/[a-z0-9][a-z0-9-]*/(index[.]json|deps/index[.]json|drafts/pool[.]json)$
 	}
 	handle @sql_code_index {
 		header Access-Control-Expose-Headers "ETag"

@@ -215,7 +215,7 @@ export class CodePublishController {
   }
 
   private async drafts(): Promise<Response> {
-    const drafts = this.target.palette ? await DraftPoolManager.listFrom(this.stores.private, this.target.palette) : [];
+    const drafts = this.target.palette ? await new DraftPoolManager(this.stores).list(this.target.palette) : [];
     return json(200, { ok: true, drafts });
   }
 

@@ -2,7 +2,7 @@ import { SqlMutableObjects } from '@mosetta/sqlite-http/mutableObjects';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { REGISTRY_MIGRATIONS } from '../../tenancy/src/migrations';
-import { d1Like } from '../../tenancy/test/sqlite';
+import { d1Like, migrated } from '../../tenancy/test/sqlite';
 import {
   BackupCryptoError,
   BackupEnvelopeCrypto,
@@ -392,34 +392,45 @@ describe('@mosetta/backup', () => {
 
     const dstS3Store = new MockS3Store();
     const dstSqld = new MockSqldServer();
-    const importer = new SitePortabilityService({
-      s3: new S3BackupBucketClient({ endpoint: 'http://new-garage:3900', credentials: CREDS, fetch: dstS3Store.fetch }),
-      projectsBucket: 'mosetta-projects',
-      cdnBucket: 'mosetta-cdn',
-      sqld: new SqldDumpClient({
-        url: 'http://new-sqld:8080',
-        namespaceUrl: 'http://new-caddy:8082',
-        namespaceMode: 'path',
-        adminUrl: 'http://new-sqld:8081',
-        fetch: dstSqld.fetch,
-      }),
+    const dstAppClient = new SqldDumpClient({
+      url: 'http://new-sqld:8080',
+      namespaceUrl: 'http://new-caddy:8082',
+      namespaceMode: 'path',
+      adminUrl: 'http://new-sqld:8081',
+      fetch: dstSqld.fetch,
     });
+    const registry = migrated();
+    try {
+      const importer = new SitePortabilityService({
+        s3: new S3BackupBucketClient({ endpoint: 'http://new-garage:3900', credentials: CREDS, fetch: dstS3Store.fetch }),
+        projectsBucket: 'mosetta-projects',
+        cdnBucket: 'mosetta-cdn',
+        sqld: {
+          registryDatabase: () => d1Like(registry),
+          listProjects: () => dstAppClient.listProjects(),
+          dumpNamespace: (namespace) => dstAppClient.dumpNamespace(namespace),
+          restoreNamespace: (namespace, bytes) => dstAppClient.restoreNamespace(namespace, bytes),
+        },
+      });
 
-    const imported = await importer.importSite(exported.archiveBytes, { targetProjectId: 'p-target' });
-    expect(imported).toMatchObject({
-      targetProjectId: 'p-target',
-      contentFilesRestored: 1,
-      mediaFilesRestored: 1,
-      appDatabaseRestored: true,
-    });
-    expect(DECODER.decode(dstS3Store.get('mosetta-projects', 'projects/p-target/pages/home/page.json')!.bytes)).toBe('{"pattern":"/"}');
-    expect(dstS3Store.get('mosetta-cdn', 'projects/p-target/media/hero.png')?.bytes).toEqual(new Uint8Array([9, 8, 7]));
-    expect(dstSqld.provisioned).toEqual(['app-p-target']);
-    expect(dstSqld.restored.get('app-p-target')).toContain('CREATE TABLE leads');
+      const imported = await importer.importSite(exported.archiveBytes, { targetProjectId: 'p-target' });
+      expect(imported).toMatchObject({
+        targetProjectId: 'p-target',
+        contentFilesRestored: 1,
+        mediaFilesRestored: 1,
+        appDatabaseRestored: true,
+      });
+      expect(DECODER.decode(dstS3Store.get('mosetta-projects', 'projects/p-target/pages/home/page.json')!.bytes)).toBe('{"pattern":"/"}');
+      expect(dstS3Store.get('mosetta-cdn', 'projects/p-target/media/hero.png')?.bytes).toEqual(new Uint8Array([9, 8, 7]));
+      expect(dstSqld.provisioned).toEqual(['app-p-target']);
+      expect(dstSqld.restored.get('app-p-target')).toContain('CREATE TABLE leads');
 
-    // Empty/corrupt tar fails integrity check.
-    await expect(importer.importSite(exported.archiveBytes.slice(0, 10))).rejects.toThrow();
-    expect(BackupIntegrityError).toBeDefined();
+      // Empty/corrupt tar fails integrity check.
+      await expect(importer.importSite(exported.archiveBytes.slice(0, 10))).rejects.toThrow();
+      expect(BackupIntegrityError).toBeDefined();
+    } finally {
+      registry.close();
+    }
   });
 
   it('parses CLI arguments, dotenv files, and prints usage on --help', async () => {

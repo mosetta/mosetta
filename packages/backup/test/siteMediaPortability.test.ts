@@ -65,7 +65,9 @@ describe('portable managed media', () => {
       const adapter = {
         endpoint: 'http://storage.local:3900',
         listAll: (bucket: string, prefix: string) => Promise.resolve([...deployed.keys()].filter((k) => k.startsWith(bucket + '/' + prefix)).map((k) => ({ key: k.slice(bucket.length + 1) }))),
-        getBytes: (bucket: string, key: string) => Promise.resolve(deployed.has(bucket + '/' + key) ? { bytes: deployed.get(bucket + '/' + key), contentType: 'application/octet-stream' } : null),
+        getBytes: (bucket: string, key: string) => Promise.resolve(deployed.has(bucket + '/' + key) ? {
+          bytes: deployed.get(bucket + '/' + key), contentType: 'application/octet-stream', etag: 'target-' + bucket,
+        } : null),
         putSiteFile: ({ bucket, key, bytes: data }: { bucket: string; key: string; bytes: Uint8Array }) => {
           if (bucket === 'public-target' && loseReply) {
             expect(raw.prepare('SELECT state FROM media_resource_publications WHERE project_id=\'target\'').get()?.state).toBe('sealed');

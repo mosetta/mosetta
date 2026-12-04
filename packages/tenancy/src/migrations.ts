@@ -36,4 +36,11 @@ export const REGISTRY_MIGRATIONS: readonly IMigration[] = [
   { name: '0002_media_lifecycle', sql: MEDIA_LIFECYCLE_SQL },
   { name: '0004_identity_lifecycle', sql: IDENTITY_LIFECYCLE_SQL },
   { name: '0005_catalogue_recovery', sql: CATALOGUE_RECOVERY_SQL },
+  { name: '0006_site_import_objects', sql: `CREATE TABLE site_archive_object_digests (
+  bucket TEXT NOT NULL,
+  object_key TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  PRIMARY KEY (bucket, object_key)
+);
+` },
 ];

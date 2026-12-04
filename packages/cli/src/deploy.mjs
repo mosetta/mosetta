@@ -6,8 +6,9 @@
  * by a provider registry, with no platform in between: public code to the CDN store, private code
  * to the private store, and, on request, the content seed (published pages, prefabs, `config.json`,
  * icon) as immutable `blobs/<sha256>.json` + atomic `manifest.json` to the content store. The
- * registry is the same description of the stores the site's Worker gets, so a self-hosted S3
- * deploys the same way as R2. The release rules hold here as on a platform: a deployed version
+ * registry is the same description of the stores the site's Worker gets. Both code stores
+ * must provide the atomic release contract. On a SQL-backed VPS, use `mosetta push` to publish
+ * through the platform. The release rules hold here as on a platform: a deployed version
  * never changes, the catalogs only grow, two deploys at once cannot drop each other's entries.
  * `--target <name>` picks `.mosetta/providers.<name>.json` (a stage beside production);
  * `--content` seeds content without overwriting an existing `manifest.json`, `--force-content`
@@ -19,14 +20,8 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { release, ReleaseRefused } from '@mosetta/build/release';
-import {
-  DEPS_INDEX_KEY,
-  parseDepsIndex,
-  parseReleaseManifest,
-  parseStoreIndex,
-  releaseManifestKeyOf,
-  STORE_INDEX_KEY,
-} from '@mosetta/runtime/catalog';
+import { builtDistribution } from './builtDistribution.mjs';
+export { builtDistribution } from './builtDistribution.mjs';
 import { importServer } from './serverPackage.mjs';
 import { sectionLog } from './log.mjs';
 
@@ -39,68 +34,6 @@ function resolveContentEntry() {
   } catch {
     return path.resolve(CLI_ROOT, '..', 'content', 'src', 'content.ts');
   }
-}
-
-function walk(dir, base = dir, out = []) {
-  if (!fs.existsSync(dir)) return out;
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, entry.name);
-    if (entry.isDirectory()) walk(p, base, out);
-    else if (entry.isFile()) out.push({ file: p, key: path.relative(base, p).split(path.sep).join('/') });
-  }
-  return out;
-}
-
-const LOCAL_ROOT_STATIC_RE = /^(?:pages\.json|spa-config\.json|[^/]+\.html)$/;
-
-function readSideCatalog(sideDir) {
-  const indexPath = path.join(sideDir, STORE_INDEX_KEY);
-  const index = fs.existsSync(indexPath) ? parseStoreIndex(JSON.parse(fs.readFileSync(indexPath, 'utf8'))) : null;
-  if (!index) throw new Error(`deploy: missing or malformed ${indexPath} — run \`mosetta build\` first`);
-  const byId = new Map();
-  for (const [pkg, entry] of Object.entries(index.palettes)) {
-    for (const ver of entry.versions) {
-      const mPath = path.join(sideDir, ...releaseManifestKeyOf(pkg, ver).split('/'));
-      if (!fs.existsSync(mPath)) continue;
-      const manifest = parseReleaseManifest(JSON.parse(fs.readFileSync(mPath, 'utf8')));
-      if (!manifest) continue;
-      for (const entity of manifest.entities) {
-        if (entity?.id && !byId.has(entity.id)) byId.set(entity.id, entity);
-      }
-    }
-  }
-  const depsPath = path.join(sideDir, ...DEPS_INDEX_KEY.split('/'));
-  if (fs.existsSync(depsPath)) {
-    const deps = parseDepsIndex(JSON.parse(fs.readFileSync(depsPath, 'utf8')));
-    for (const [id, entity] of Object.entries(deps?.entries ?? {})) {
-      if (!byId.has(id)) byId.set(id, entity);
-    }
-  }
-  for (const prefab of Object.values(index.prefabs ?? {})) {
-    if (prefab?.id && !byId.has(prefab.id)) {
-      byId.set(prefab.id, { id: prefab.id, reference: prefab.reference, assets: [], dependencies: [] });
-    }
-  }
-  return [...byId.values()];
-}
-
-/** The built distribution as a release reads it: both catalogs, every key, and byte reader. */
-export function builtDistribution(dist, { paletteOnly = false } = {}) {
-  const side = (name) => {
-    const sideDir = path.join(dist, name);
-    const files = walk(sideDir).filter((f) => !(paletteOnly && name === 'public' && LOCAL_ROOT_STATIC_RE.test(f.key)));
-    return { catalog: readSideCatalog(sideDir), keys: files.map((f) => f.key) };
-  };
-  const pub = side('public');
-  const priv = side('private');
-  return {
-    catalogs: { public: pub.catalog, private: priv.catalog },
-    files: { public: pub.keys, private: priv.keys },
-    async read(name, key) {
-      const file = path.join(dist, name, ...key.split('/'));
-      return fs.existsSync(file) ? new Uint8Array(fs.readFileSync(file)) : null;
-    },
-  };
 }
 
 const CONCURRENCY = 8;

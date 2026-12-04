@@ -137,6 +137,8 @@ export class S3MediaStorage implements IMediaStorageBinding {
       'content-type': ticket.type,
       'if-none-match': '*',
       'cache-control': 'private, no-store',
+      // Some S3 implementations ignore conditional PUTs. Sign an enforced body checksum as well.
+      'x-amz-checksum-sha256': S3MediaKeyCodec.formatSha256Header(ticket.sha256),
     };
     const key = S3MediaKeyCodec.privateKey(this.#binding, ticket.stagingKey);
     checkpoint();

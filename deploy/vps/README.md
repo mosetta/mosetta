@@ -97,18 +97,21 @@ On an existing stage cluster, set the GitHub environment variable `STAGE_MUTABLE
 set -e
 stage_build_dir=$(mktemp -d)
 corepack pnpm run vps:bundle
-corepack pnpm --filter @mosetta/builder deploy --prod "$stage_build_dir/context"
+node packages/cli/bin/mosetta.mjs build --root apps/api --out packages/vps/dist/stage-api --standalone --no-showcase
+mkdir "$stage_build_dir/source"
+git archive HEAD | tar -xf - -C "$stage_build_dir/source"
+(cd "$stage_build_dir/source" && corepack pnpm install --frozen-lockfile && corepack pnpm --filter @mosetta/builder deploy --prod "$stage_build_dir/context")
 export STAGE_BUILDER_ARCHIVE="$stage_build_dir/builder.tgz"
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$STAGE_BUILDER_ARCHIVE" -C "$stage_build_dir/context" .
 STAGE_MUTABLE_OBJECTS_SQL=1 VPS_PRIMARY="${STAGE_PRIMARY:?}" VPS_WORKER="${STAGE_WORKER:?}" \
   bash .github/scripts/deployStageVps.sh cluster
 ```
 
-The first switch to SQL mode requires a maintenance window. The cluster command prepares both nodes, stops and removes both edge containers, then records SQL mode in the primary's `.env` and worker's `.env.worker` before either edge starts. Compose can subsequently recreate either node with no deployment shell. On the primary, the command validates the change to the Caddyfile selected by Compose and saves the previous file with the suffix `.pre-sql`. Both nodes must pass SQL readiness and serve the same ETag and body SHA-256 for both platform indexes. Conditional requests must return 304 before either node records completion.
+The first switch to SQL mode or to a new code-store contract requires a maintenance window. The cluster command prepares both nodes, stops and removes both edge containers, then records SQL mode in the primary's `.env` and worker's `.env.worker` before either edge starts. Compose can subsequently recreate either node with no deployment shell. On the primary, the command validates the change to the Caddyfile selected by Compose and saves the previous file with the suffix `.pre-sql`. Both nodes must pass SQL readiness and serve the same ETag and body SHA-256 for both platform indexes. Conditional requests must return 304. Once both nodes serve the new storage contract, the primary publishes the prebuilt private system API through the shared release implementation. A conflict or incomplete publication keeps the rollout incomplete; repeating the same build is safe.
 
 On subsequent releases the cluster command updates the primary first, verifies its SQL readiness, then updates the worker. This path requires both completion records, live SQL readiness on both nodes, and primary Caddy serving the validated ingress configuration with two independently ready SQL upstreams. Caddy stays running during the rolling update. If either node loses SQL readiness or Caddy's active configuration needs repair, the preflight falls back to the maintenance window procedure.
 
-If interrupted, rerun the cluster command with SQL mode enabled and the same tested checkout. A failed rolling step leaves the peer in service, and a retry selects the procedure using fresh checks. To revert an application change after enabling SQL mode, use a previously tested checkout that supports SQL mode and deploy both nodes together. The old Garage objects may be stale once a writer has used SQL.
+If interrupted, rerun the cluster command with SQL mode enabled and the same tested checkout. A failed rolling step leaves the peer in service, and a retry selects the procedure using fresh checks. To revert an application change after enabling SQL mode, use a tested checkout that supports the active code-store contract on both nodes, including its release bindings and draft pointers. The old Garage objects may be stale once a writer has used SQL.
 
 The stage workflow runs `stage-data-prepare primary` before restarting the first edge. It requires the existing registry baseline, the four configured Garage buckets and the primary's `GARAGE_ADMIN_TOKEN`. It applies outstanding registry migrations atomically and provisions the dedicated `mosetta-public-read` key. Both nodes use the existing `PLATFORM_INTERNAL_SECRET` to derive that key or the same explicitly provisioned `S3_PUBLIC_READ_ACCESS_KEY_ID` and `S3_PUBLIC_READ_SECRET_ACCESS_KEY` pair. The worker uses `PRIMARY_HOST` on WireGuard and checks both its local SQL replica and the primary. Each node signs bucket HEAD requests to verify public access and private denial. The workflow preserves operator environment files and system-site data.
 

@@ -13,7 +13,8 @@
     "src"
   ],
   "exports": {
-    ".": "./src/stores.ts"
+    ".": "./src/stores.ts",
+    "./release-contract": "./src/releaseContract.mjs"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

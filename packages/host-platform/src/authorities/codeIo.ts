@@ -1,15 +1,28 @@
-import { DEPS_INDEX_KEY, isPaletteAllowedKey, STORE_INDEX_KEY } from '@mosetta/core/catalog';
+import {
+  type IReleaseArtifactBinding,
+  isReleaseArtifactBindingKey,
+  parseReleaseArtifactBinding,
+  releaseArtifactBindingKey,
+  releaseArtifactHash,
+  RELEASE_SIDES,
+} from '@mosetta/build/release-artifacts';
+import { RELEASE_STORE_CONTRACT_KEY } from '@mosetta/build/release-store-contract';
+import { isPaletteAllowedKey, STORE_INDEX_KEY } from '@mosetta/core/catalog';
 import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import { StoreCapabilityCore, safeStoreKey } from '@mosetta/stores';
 import type { IListedObject, IPutMeta, IStoreCapability, IStoreConnector } from '@mosetta/stores';
 import type { IProjectIoOperation, SqlProjectCataloguePublish, SqlProjectIo } from '@mosetta/tenancy';
 import { persistReceipt } from './catalogueReceipt';
+import { allowedDraftKey } from './codeIoDrafts';
+import { allowedReleaseKey, validateContractWrite } from './codeIoReleaseKeys';
 
 export type TCodeIoOperation = 'sources.read' | 'sources.write' | 'release.plan' | 'release.push' | 'release.trace' | 'release.sources' | 'release.settle' | 'draft.add' | 'draft.list' | 'builder.edit' | 'builder.release';
 
 export interface ICodeIoKeyOptions {
   /** Owning palette brand when operating inside a shared project code store (`projects/{subdomain}/`). */
   readonly palette?: string;
+  readonly side?: 'public' | 'private';
+  readonly ifMatch?: string;
   readonly ifNoneMatch?: string;
 }
 
@@ -26,14 +39,6 @@ interface IKeyCheckInput {
   readonly options?: ICodeIoKeyOptions;
 }
 
-function allowedDraftKey(input: IKeyCheckInput): boolean {
-  const { operation, method, key, options } = input;
-  if (operation === 'draft.list') return method === 'GET' && key === 'drafts/pool.json';
-  if (method === 'GET' && key === STORE_INDEX_KEY) return true;
-  if (!key.startsWith('drafts/') || !['GET', 'PUT', 'DELETE', 'LIST'].includes(method)) return false;
-  return !options?.palette || isPaletteAllowedKey(options.palette, key, 'draft');
-}
-
 function allowedSourcesKey(input: IKeyCheckInput): boolean | null {
   const { operation, method, key, options } = input;
   const isSource = operation === 'release.sources' || operation === 'release.settle' || operation.startsWith('sources.');
@@ -44,13 +49,6 @@ function allowedSourcesKey(input: IKeyCheckInput): boolean | null {
   const palette = options?.palette;
   if (palette && method === 'PUT' && key.startsWith('sources/blobs/') && options.ifNoneMatch !== '*') return false;
   return !palette || isPaletteAllowedKey(palette, key, 'sources');
-}
-
-function allowedReleasePut(key: string, options?: ICodeIoKeyOptions): boolean {
-  const palette = options?.palette;
-  if (!palette) return true;
-  if (!isPaletteAllowedKey(palette, key, 'release')) return false;
-  return !(key.startsWith('deps/') && key !== DEPS_INDEX_KEY && options.ifNoneMatch !== '*');
 }
 
 /** This domain boundary is independent of safeStoreKey and of an S3 provider's broad write mode. */
@@ -64,9 +62,7 @@ export function codeIoKeyAllowed(
   if (sourcesAllowed !== null) return sourcesAllowed;
   if (operation === 'draft.list' || operation === 'draft.add') return allowedDraftKey(input);
   if (operation === 'release.trace') return method === 'PUT' && /^releases\/[A-Za-z0-9_.-]+\.json$/.test(key);
-  if (key.startsWith('sources/') || key.startsWith('drafts/') || key.startsWith('releases/')) return false;
-  if (method === 'GET') return true;
-  return operation === 'release.push' && method === 'PUT' && allowedReleasePut(key, options);
+  return allowedReleaseKey(input);
 }
 
 /** A provider generation describes a destination, never contains or hashes its signing secret. */
@@ -93,6 +89,13 @@ export interface ICodePhysicalContext {
   readonly handle: object | null;
   readonly providerGeneration: string;
   readonly catalogue?: SqlProjectCataloguePublish;
+  readonly releaseStores?: Readonly<Record<'public' | 'private', IStoreConnector>>;
+}
+
+type TPhysicalSend = (checkpoint: () => void) => Promise<{ confirmed: true; status: number; value: Response }>;
+interface ICodeStoreOptions {
+  readonly meta?: IPutMeta;
+  readonly repeatable?: boolean;
 }
 
 /** Trusted Root context only. No credential/provider/checkpoint is part of an application request. */
@@ -107,6 +110,8 @@ export class RootCodeStore implements IStoreCapability {
 
   private readonly palette?: string;
 
+  private readonly side: 'public' | 'private';
+
   constructor(
     ...args: [provider: IStoreConnector, operation: TCodeIoOperation, context: ICodePhysicalContext, send?: typeof fetch]
   ) {
@@ -117,6 +122,7 @@ export class RootCodeStore implements IStoreCapability {
       throw new IdentityError('INVALID_CONFIG');
     }
     this.provider = provider;
+    this.side = provider.store === 'public-code' ? 'public' : 'private';
     this.operation = operation;
     this.context = context;
     this.send = send;
@@ -125,22 +131,30 @@ export class RootCodeStore implements IStoreCapability {
       : undefined;
   }
 
-  private store(method: string, key: string, meta?: IPutMeta): StoreCapabilityCore {
+  private async sendRepeatable(physical: TPhysicalSend): Promise<Response> {
+    // A release binding permits only one byte string. Lost acknowledgements leave it retryable.
+    const { catalogue, executor, operation } = this.context;
+    const lease = catalogue && await catalogue.pending() ? await catalogue.confirm() : await executor.confirm(operation);
+    return (await physical(lease.checkpoint)).value;
+  }
+
+  private store(method: string, key: string, { meta, repeatable }: ICodeStoreOptions = {}): StoreCapabilityCore {
     this.key(method, key, meta);
     const context = this.context;
     const send = this.send;
     return new StoreCapabilityCore({ provider: this.provider, mode: mutableCodeIo(this.operation) ? 'read-write' : 'read' }, async (input, init) => {
-      const digest = await physicalDigest(input, init);
-      const physical = async (checkpoint: () => void) => {
+      const physical: TPhysicalSend = async (checkpoint) => {
         checkpoint();
         const response = await send(input, { ...init, redirect: 'manual' });
         const body = await response.arrayBuffer();
         if (response.status >= 500 || (response.status >= 300 && response.status < 400 && response.status !== 304)) {
           throw new IdentityError('IDENTITY_UNAVAILABLE');
         }
-        return { confirmed: true as const, status: response.status, value: new Response([204, 205, 304].includes(response.status) ? null : body, response) };
+        return { confirmed: true, status: response.status, value: new Response([204, 205, 304].includes(response.status) ? null : body, response) };
       };
+      if (repeatable) return this.sendRepeatable(physical);
       const catalogue = context.catalogue;
+      const digest = await physicalDigest(input, init);
       if (this.operation === 'release.push' && key === STORE_INDEX_KEY && method === 'PUT') {
         if (!catalogue) throw new IdentityError('INVALID_CONFIG');
         await catalogue.begin();
@@ -173,6 +187,8 @@ export class RootCodeStore implements IStoreCapability {
   private key(method: string, key: string, meta?: IPutMeta): void {
     const allowed = codeIoKeyAllowed(this.operation, method, key, {
       ...(this.palette ? { palette: this.palette } : {}),
+      side: this.side,
+      ...(meta?.ifMatch ? { ifMatch: meta.ifMatch } : {}),
       ...(meta?.ifNoneMatch ? { ifNoneMatch: meta.ifNoneMatch } : {}),
     });
     if (!allowed) throw new IdentityError('FORBIDDEN');
@@ -190,8 +206,77 @@ export class RootCodeStore implements IStoreCapability {
     return this.store('LIST', prefix).list(prefix);
   }
 
-  put(key: string, body: string | Uint8Array, meta?: IPutMeta): Promise<Response> {
-    return this.store('PUT', key, meta).put(key, body, meta);
+  private storeFor(side: 'public' | 'private'): RootCodeStore {
+    if (this.side === side) return this;
+    const provider = this.context.releaseStores?.[side];
+    if (!provider) throw new IdentityError('INVALID_CONFIG');
+    return new RootCodeStore(provider, this.operation, this.context, this.send);
+  }
+
+  private async bindingOf(marker: string): Promise<{ binding: IReleaseArtifactBinding; text: string }> {
+    const result = await this.storeFor('private').get(marker);
+    if (!result.ok) {
+      if (result.status === 404) throw new IdentityError('FORBIDDEN');
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+    const text = await result.text();
+    const binding = parseReleaseArtifactBinding(marker, JSON.parse(text));
+    if (!binding) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    return { binding, text };
+  }
+
+  private async validateBinding(key: string, body: string | Uint8Array): Promise<void> {
+    const text = typeof body === 'string' ? body : new TextDecoder().decode(body);
+    if (this.side === 'public') {
+      const held = await this.bindingOf(key);
+      if (!Object.keys(held.binding.public).length || text !== await releaseArtifactHash(held.text)) {
+        throw new IdentityError('FORBIDDEN');
+      }
+      return;
+    }
+    const binding = parseReleaseArtifactBinding(key, JSON.parse(text));
+    if (!binding || RELEASE_SIDES.some((side) => Object.keys(binding[side]).some((file) => !codeIoKeyAllowed('release.push', 'PUT', file, {
+      palette: this.palette, side, ifNoneMatch: '*',
+    })))) throw new IdentityError('INVALID_REQUEST');
+  }
+
+  private async validateArtifact(marker: string, key: string, body: string | Uint8Array): Promise<void> {
+    const held = await this.bindingOf(marker);
+    if (held.binding[this.side][key] !== await releaseArtifactHash(body)) throw new IdentityError('FORBIDDEN');
+    if (!Object.keys(held.binding.public).length) return;
+    const res = await this.storeFor('public').get(marker);
+    if (!res.ok || await res.text() !== await releaseArtifactHash(held.text)) throw new IdentityError('FORBIDDEN');
+  }
+
+  private async validateReleaseWrite(key: string, body: string | Uint8Array, meta?: IPutMeta): Promise<boolean> {
+    if (this.operation !== 'release.push') return false;
+    if (key === RELEASE_STORE_CONTRACT_KEY) {
+      validateContractWrite(body, meta);
+      return true;
+    }
+    const binding = isReleaseArtifactBindingKey(key);
+    const marker = releaseArtifactBindingKey(this.side, key);
+    if (!binding && !marker) return false;
+    if (meta?.ifMatch) throw new IdentityError('INVALID_REQUEST');
+    if (binding) await this.validateBinding(key, body);
+    else if (marker) await this.validateArtifact(marker, key, body);
+    return true;
+  }
+
+  async put(key: string, body: string | Uint8Array, meta?: IPutMeta): Promise<Response> {
+    this.key('PUT', key, meta);
+    const repeatable = await this.validateReleaseWrite(key, body, meta);
+    if (repeatable && releaseArtifactBindingKey(this.side, key) !== null) {
+      // The binding serializes current writers. A legacy object can predate the binding.
+      const current = await this.get(key);
+      if (current.status !== 404) {
+        if (!current.ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
+        await current.body?.cancel();
+        return new Response(null, { status: 412 });
+      }
+      await current.body?.cancel();
+    }
+    return this.store('PUT', key, { meta, repeatable }).put(key, body, meta);
   }
 
   delete(key: string): Promise<Response> {

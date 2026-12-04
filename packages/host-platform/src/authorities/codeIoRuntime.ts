@@ -96,6 +96,7 @@ export async function rootCodeIoRuntime(config: IRootCodeIoConfig, props: TCodeI
       handle: mutableCodeIo(props.codeOperation) ? await executor.resume(props.operation) : null,
       providerGeneration,
       catalogue,
+      releaseStores: target,
     },
   };
 }

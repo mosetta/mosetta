@@ -121,6 +121,7 @@ function createHostDispatcher(deps: IHostDispatcherDeps): (rawRequest: Request) 
           mode: 'vps',
           devIdp: cfg.devIdpEnabled,
           mutableObjectsSql: Boolean(mutableObjects),
+          codeStoreRevision: mutableObjects ? 2 : 0,
           nodeId: cluster.nodeId,
           cluster: {
             natsConfigured: cluster.natsConfigured,

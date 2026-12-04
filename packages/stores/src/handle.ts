@@ -1,6 +1,7 @@
 import { StoreCapabilityNotGrantedError, StoreListError, StoreOpError } from './errors';
 import { parseListing } from './listing';
 import { opsOf, stubOf } from './model';
+import { attestReleaseStoreRead, RELEASE_STORE_CONTRACT_KEY } from './releaseContract.mjs';
 import { encodeKey, presignUrl, signRequest } from './sigv4';
 import type { IStoreCapability } from './capability';
 import type { IListedObject, IPutMeta, IS3Connector, IS3Credentials, IStoreConnector, TStoreOp } from './model';
@@ -37,7 +38,11 @@ export class ConnectorHandle {
     this.require('get');
     const stub = this.capability();
     if (stub) return stub.get(key);
-    return this.send({ method: 'GET', url: this.urlFor(key) });
+    const url = this.urlFor(key);
+    const response = this.send({ method: 'GET', url });
+    return key === RELEASE_STORE_CONTRACT_KEY && this.releaseTransport()
+      ? response.then((value) => attestReleaseStoreRead(value, url))
+      : response;
   }
 
   /** conditional read: a 304 on ETag match is returned as is — revalidation is the consumer's job */
@@ -130,7 +135,14 @@ export class ConnectorHandle {
     const signed = credentials ? await signRequest({ method, url, credentials, body }) : {};
     // bytes travel as a detached ArrayBuffer — a Uint8Array view is not a BodyInit under strict lib typings
     const payload = body instanceof Uint8Array ? body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer : body;
-    return this.fetchImpl(url, { method, body: payload, headers: { ...extraHeaders, ...signed } });
+    return this.fetchImpl(url, {
+      method, body: payload, headers: { ...extraHeaders, ...signed },
+      ...(this.releaseTransport() ? { redirect: 'manual' } : {}),
+    });
+  }
+
+  private releaseTransport(): boolean {
+    return this.provider.connector.transport === 's3' && ['public-code', 'private-code'].includes(this.provider.store);
   }
 
   /** the granted stub, for a capability connector; a capability parsed without its stub is an error */
