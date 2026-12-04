@@ -57,8 +57,9 @@ export async function prepareCataloguePlan(runtime: ICodeIoRuntime, text: string
 async function observe(target: StoreCapabilityCore, desiredHash: string, previous: string | null): Promise<'complete' | 'pending' | 'conflict'> {
   const res = await target.get(STORE_INDEX_KEY);
   if (res.status === 404) return previous === null ? 'pending' : 'conflict';
-  if (!res.ok) throw new IdentityError('IDENTITY_UNAVAILABLE');
-  if (await hash(await res.text()) === desiredHash) return 'complete';
+  if (res.status !== 200) throw new IdentityError('IDENTITY_UNAVAILABLE');
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await res.arrayBuffer()));
+  if (Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('') === desiredHash) return 'complete';
   return previous !== null && res.headers.get('etag') === previous ? 'pending' : 'conflict';
 }
 
@@ -68,12 +69,34 @@ type TStores = Record<TSide, StoreCapabilityCore>;
 const complete = (row: TJournalRow): boolean => row.state === 'completed' && row.operation_state === 'completed';
 const canSettleLedger = (row: TJournalRow): boolean => row.state === 'completed' || !row.digest;
 
+function catalogueResponse(id: string, state: string, status: number): Response {
+  const result = state === 'confirmed_index_pair' ? { state: 'completed', evidence: state } : { state };
+  return Response.json({ catalogueOperationId: id, ...result }, { status, headers: { 'cache-control': 'private, no-store' } });
+}
+
 async function recoveryStores(config: TConfig, row: TJournalRow, send: typeof fetch): Promise<TStores | null> {
   const source = await new SqlProjectResourceCatalogues(config.database).source(row.project_id);
   const target = config.target(source.project, row.target_name);
   if (source.project.ready !== true || source.sourceKey !== row.source_key || source.sourceGeneration !== row.source_generation + 1
     || !target || await codeProviderGeneration([target.public, target.private]) !== row.provider_generation) return null;
   return { public: store(target.public, send), private: store(target.private, send) };
+}
+
+/** Old publishers may confirm both index writes before sending their final acknowledgement. */
+async function closeConfirmedIndexPair(config: TConfig, row: TJournalRow, context: {
+  id: string; journal: SqlCatalogueRecovery; authorize: () => Promise<void>; send: typeof fetch;
+}): Promise<Response> {
+  const { id, journal, authorize, send } = context;
+  const hashes = await journal.confirmedLegacyIndexes(id);
+  if (!hashes) return catalogueResponse(id, 'original_plan_required', 409);
+  const stores = await recoveryStores(config, row, send);
+  if (!stores) return catalogueResponse(id, 'source_changed', 409);
+  const observations = await Promise.all(SIDES.map((side) => observe(stores[side], hashes[side], null)));
+  if (observations.some((state) => state !== 'complete')) return catalogueResponse(id, 'store_changed', 409);
+  await authorize();
+  if (await journal.settleConfirmedLegacyIndexes(id, hashes)) return catalogueResponse(id, 'confirmed_index_pair', 200);
+  const latest = await journal.read(id);
+  return latest && complete(latest) ? catalogueResponse(id, 'completed', 200) : catalogueResponse(id, 'journal_changed', 409);
 }
 
 async function repairIndexPair(stores: TStores, plan: TPlan, options: { hashes: Record<TSide, string>; check: () => Promise<void> }): Promise<boolean> {
@@ -113,7 +136,7 @@ async function repairTraces(stores: TStores, outstanding: { trace_key: string; b
 export async function reconcileCatalogue(config: TConfig, id: string,
   options: { authorize: () => Promise<void>; send?: typeof fetch }): Promise<Response> {
   const { authorize, send = fetch } = options;
-  const json = (state: string, status: number) => Response.json({ catalogueOperationId: id, state }, { status, headers: { 'cache-control': 'private, no-store' } });
+  const json = (state: string, status: number) => catalogueResponse(id, state, status);
   if (!/^[\w-]{1,128}$/.test(id)) throw new IdentityError('INVALID_REQUEST');
   const journal = new SqlCatalogueRecovery(config.database);
   await authorize();
@@ -121,7 +144,8 @@ export async function reconcileCatalogue(config: TConfig, id: string,
   if (!row) return json('not_found', 404);
   if (complete(row)) return json('completed', 200);
   if (canSettleLedger(row) && await journal.finishWithoutWrites(id)) return json('completed', 200);
-  if (!row.digest || !row.public_hash || !row.private_hash) return json('original_plan_required', 409);
+  if (!row.digest) return closeConfirmedIndexPair(config, row, { id, journal, authorize, send });
+  if (!row.public_hash || !row.private_hash) return json('original_plan_required', 409);
   const digest = row.digest;
   const check = async () => {
     await authorize();
