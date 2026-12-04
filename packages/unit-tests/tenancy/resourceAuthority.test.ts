@@ -110,7 +110,11 @@ async function fixture(ttl = 10_000, program = true) {
     await onFetch?.();
     return Response.json({ version: 1, palettes: {} });
   });
-  const source = new MaterializedProjectAuthorization(catalogue, registry, sourceKey, () => providers, permissions);
+  const providerAttachments: string[][] = [];
+  const source = new MaterializedProjectAuthorization(catalogue, registry, sourceKey, (project) => {
+    providerAttachments.push([...(project.palettes ?? [])]);
+    return providers;
+  }, permissions);
   const current = new CurrentProjectAccess(sessions, sessions, source, Date.now, ttl);
   const verifier = new AccessPassVerifier(policy, new AccessKeyRepository(keys.jwks()));
   const root = new FixedCredentialResourceAuthority(tokens.accessToken, verifier, current);
@@ -128,6 +132,7 @@ async function fixture(ttl = 10_000, program = true) {
     current,
     source,
     providers,
+    providerAttachments,
     permissions,
     catalogue,
     sourceKey,
@@ -141,6 +146,37 @@ async function fixture(ttl = 10_000, program = true) {
 }
 
 describe('coherent materialized mutation authority', () => {
+  it('resolves a cold first attachment at its committed generation under the original program ceiling', async () => {
+    const f = await fixture(0);
+    const before = await f.catalogue.source(f.projectId);
+    expect(before.project.palettes).toEqual([]);
+    f.onFetch(async () => {
+      if (f.fetches() === 1) expect(await f.registry.ensureOwnPalette(f.projectId)).not.toBeNull();
+    });
+
+    const proof = await f.verifier.verify(f.tokens.accessToken);
+    const result = await f.current.readForMutation(proof, f.projectId);
+    expect(f.fetches()).toBe(2);
+    expect(f.providerAttachments).toEqual([[], ['project']]);
+    expect(result.catalogue).toMatchObject({ sourceKey: f.sourceKey, sourceGeneration: before.sourceGeneration + 1 });
+    expect(result.current.may).toEqual([{ projectId: f.projectId, permission: 'content.publish', scopeId: 'common' }]);
+    expect((await f.catalogue.source(f.projectId)).project.palettes).toEqual(['project']);
+  });
+
+  it('keeps the existing source key pin when a different source wins during materialization', async () => {
+    const f = await fixture(0);
+    const before = await f.catalogue.source(f.projectId);
+    f.onFetch(async () => {
+      expect(await f.catalogue.bindSource(f.projectId, before.sourceGeneration, 'd'.repeat(64))).toBe(true);
+    });
+
+    const proof = await f.verifier.verify(f.tokens.accessToken);
+    await expect(f.current.readForMutation(proof, f.projectId)).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+    expect(f.fetches()).toBe(1);
+    expect(f.db.prepare('SELECT operations_json FROM project_resource_catalogues WHERE project_id=?').get(f.projectId))
+      .toEqual({ operations_json: null });
+  });
+
   it('preserves the effective program ceiling and source deadline from one fresh snapshot at TTL zero', async () => {
     const f = await fixture(0);
     const proof = await f.verifier.verify(f.tokens.accessToken);

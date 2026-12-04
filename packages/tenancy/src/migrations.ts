@@ -17,6 +17,7 @@ import { SCHEMA_TRIGGERS_PART_2 } from './migrations/schemaTriggersPart2';
 import { MEDIA_LIFECYCLE_SQL } from './migrations/mediaLifecycle';
 import { IDENTITY_LIFECYCLE_SQL } from './migrations/identityLifecycle';
 import { CATALOGUE_RECOVERY_SQL } from './migrations/catalogueRecovery';
+import { PROJECT_RETIREMENT_GUARD_SQL } from './migrations/projectRetirementGuard';
 import type { IMigration } from './migrations/types';
 
 export type { IMigration };
@@ -43,4 +44,5 @@ export const REGISTRY_MIGRATIONS: readonly IMigration[] = [
   PRIMARY KEY (bucket, object_key)
 );
 ` },
+  { name: '0007_project_retirement_guard', sql: PROJECT_RETIREMENT_GUARD_SQL },
 ];

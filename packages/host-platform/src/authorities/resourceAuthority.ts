@@ -2,7 +2,7 @@ import { AccessPolicy, RolePolicy } from '@mosetta/identity/authorization';
 import { CurrentProjectAccess, IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import type { AccessPassVerifier, IAccessProof, IProjectAuthorizationSnapshot, IProjectAuthorizationSource } from '@mosetta/identity';
 import { ResourceReservationAuthority, SqlProjectResourceCatalogues } from '@mosetta/tenancy';
-import type { IProjectRecord, IProjectRegistry, IResourceAuthorityChallenge, IResourceAuthorityCheck, IResourceSourcePolicy } from '@mosetta/tenancy';
+import type { IMaterializedResourceCatalogue, IProjectRecord, IProjectRegistry, IResourceAuthorityChallenge, IResourceAuthorityCheck, IResourceCatalogueSource, IResourceSourcePolicy } from '@mosetta/tenancy';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { ProjectPermissionCatalogues } from '../permissions/projectPermissions';
 
@@ -42,10 +42,7 @@ export class MaterializedProjectAuthorization implements IProjectAuthorizationSo
   async read(personId: string, projectId: string, fresh: boolean): Promise<IProjectAuthorizationSnapshot> {
     if (!fresh) throw new IdentityError('INVALID_REQUEST');
     const started = this.now();
-    const source = await this.catalogues.source(projectId);
-    if (source.sourceKey !== this.sourceKey || source.project.status !== 'active') throw new IdentityError('IDENTITY_UNAVAILABLE');
-    const external = await this.permissions.snapshot(this.providers(source.project), source.project.disabledDistributions, true);
-    const materialized = await this.catalogues.materialize(source, this.sourceKey, external.entries, external.checkedAtMs, external.expiresAtMs ?? Number.MAX_SAFE_INTEGER);
+    const materialized = await this.materialize(await this.catalogues.source(projectId), true);
     const state = await this.roles.roleState(projectId, [personId]);
     if (!state || state.projectId !== projectId) throw new IdentityError('IDENTITY_UNAVAILABLE');
     const policy = new RolePolicy(projectId, state.roles, state.scopeIds, materialized.operations);
@@ -59,6 +56,20 @@ export class MaterializedProjectAuthorization implements IProjectAuthorizationSo
       checkedAtMs: Math.min(started, materialized.checkedAtMs),
       expiresAtMs: materialized.expiresAtMs,
     };
+  }
+
+  private async materialize(source: IResourceCatalogueSource, retryOnChange: boolean): Promise<IMaterializedResourceCatalogue> {
+    if (source.sourceKey !== this.sourceKey || source.project.status !== 'active') throw new IdentityError('IDENTITY_UNAVAILABLE');
+    const external = await this.permissions.snapshot(this.providers(source.project), source.project.disabledDistributions, true);
+    try {
+      return await this.catalogues.materialize(source, this.sourceKey, external.entries, external.checkedAtMs, external.expiresAtMs ?? Number.MAX_SAFE_INTEGER);
+    } catch (error) {
+      if (!retryOnChange || !(error instanceof IdentityError) || error.code !== 'IDENTITY_UNAVAILABLE') throw error;
+      const current = await this.catalogues.source(source.project.id);
+      if (current.sourceKey !== this.sourceKey || current.sourceGeneration <= source.sourceGeneration) throw error;
+      // An attachment can advance the generation during catalog I/O. Rebuild under the original source key.
+      return this.materialize(current, false);
+    }
   }
 }
 

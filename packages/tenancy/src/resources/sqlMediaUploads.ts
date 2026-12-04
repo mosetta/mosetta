@@ -39,28 +39,23 @@ const columns = ['ticket_digest', 'project_id', 'resource_id', 'incarnation', 's
 const keys = ['ticketDigest', 'projectId', 'resourceId', 'incarnation', 'scopeId', 'accessVersion', 'ownerPersonId', 'ownerProofDigest',
   'continuation', 'sourceKey', 'sourceGeneration', 'commandDigest', 'sha256', 'size', 'type', 'stagingKey', 'finalKey', 'issueOperationId', 'publishOperationId', 'expiresAtMs'] as const;
 
-const LIVE_AUTHORITY_WHERE = `(1 = 1 ${RESOURCE_CURRENT_GUARD}) AND (1 = 1 ${RESOURCE_FAMILY_GUARD})`;
-const AUTHORITY_GATE_SQL = `${RESOURCE_AUTHORITY_CTE}INSERT INTO project_io_assert (required)
-SELECT NULL WHERE NOT EXISTS (
-  SELECT 1 FROM input i, clock t
+// Keep the full authority guard in one statement, but prevent SQLite from flattening
+// it into the ticket-specific checks and exceeding workerd's expression depth limit.
+const MEDIA_AUTHORITY_CTE = `${RESOURCE_AUTHORITY_CTE}, media_authority AS MATERIALIZED (
+  SELECT p.id AS project_id FROM input i, clock t
   JOIN projects p ON p.id = ?
   JOIN project_access_versions v ON v.project_id = p.id
   JOIN project_resource_catalogues c ON c.project_id = p.id
   JOIN identity_sessions s ON s.id = json_extract(i.authority, '$.proof.sessionId')
-  WHERE ${LIVE_AUTHORITY_WHERE}
-    AND ? > t.now_ms
-    AND EXISTS (SELECT 1 FROM project_scopes sc WHERE sc.project_id = p.id AND sc.id = ?)
-    AND EXISTS (SELECT 1 FROM project_media_storage_bindings b WHERE b.project_id = p.id)
+  WHERE (1 = 1 ${RESOURCE_CURRENT_GUARD}) AND (1 = 1 ${RESOURCE_FAMILY_GUARD})
 )`;
-const AUTHORITY_LIVE_SQL = `${RESOURCE_AUTHORITY_CTE}SELECT 1 AS ok FROM input i, clock t
-JOIN projects p ON p.id = ?
-JOIN project_access_versions v ON v.project_id = p.id
-JOIN project_resource_catalogues c ON c.project_id = p.id
-JOIN identity_sessions s ON s.id = json_extract(i.authority, '$.proof.sessionId')
-WHERE ${LIVE_AUTHORITY_WHERE}
-  AND ? > t.now_ms
-  AND EXISTS (SELECT 1 FROM project_scopes sc WHERE sc.project_id = p.id AND sc.id = ?)
-  AND EXISTS (SELECT 1 FROM project_media_storage_bindings b WHERE b.project_id = p.id)`;
+const LIVE_UPLOAD_AUTHORITY = `SELECT 1 AS ok FROM media_authority a, clock t
+WHERE ? > t.now_ms
+  AND EXISTS (SELECT 1 FROM project_scopes sc WHERE sc.project_id = a.project_id AND sc.id = ?)
+  AND EXISTS (SELECT 1 FROM project_media_storage_bindings b WHERE b.project_id = a.project_id)`;
+const AUTHORITY_GATE_SQL = `${MEDIA_AUTHORITY_CTE}INSERT INTO project_io_assert (required)
+SELECT NULL WHERE NOT EXISTS (${LIVE_UPLOAD_AUTHORITY})`;
+const AUTHORITY_LIVE_SQL = `${MEDIA_AUTHORITY_CTE}${LIVE_UPLOAD_AUTHORITY}`;
 const ASSERT_CHANGED_SQL = 'INSERT INTO project_io_assert (required) SELECT NULL WHERE changes() <> 1';
 
 function isGuardError(error: unknown): boolean {
