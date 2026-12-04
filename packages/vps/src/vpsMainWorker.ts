@@ -31,6 +31,7 @@ import type {
   TVpsMainHandler,
 } from './vpsEnvConfig';
 import { VpsInternalLoopback } from './vpsInternalLoopback';
+import { VpsMutableObjects } from './vpsMutableObjects';
 import { VpsPlatformAuthorities } from './vpsPlatformAuthorities';
 import { VpsPlatformHost } from './vpsPlatformHost';
 import { resolveVpsProviders } from './vpsProviders';
@@ -77,6 +78,8 @@ interface IHostDispatcherDeps {
   readonly authRouter: VpsAuthRouter;
   readonly apiGateway: VpsApiGateway;
   readonly platformHost: VpsPlatformHost;
+  readonly loopback: VpsInternalLoopback;
+  readonly mutableObjects?: VpsMutableObjects;
 }
 
 function notFoundResponse(): Response {
@@ -106,23 +109,25 @@ function routeHostRequest(deps: IHostDispatcherDeps, request: Request, host: str
 }
 
 function createHostDispatcher(deps: IHostDispatcherDeps): (rawRequest: Request) => Promise<Response> {
-  const { cfg, db, loader, cluster } = deps;
+  const { cfg, db, loader, cluster, loopback, mutableObjects } = deps;
   return async (rawRequest: Request): Promise<Response> => {
     const request = normalizeExternalProto(rawRequest, cfg.scheme);
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === VPS_HEALTH_PATH) {
+      const ready = await mutableObjects?.ready().then(() => true, () => false) ?? true;
       return Response.json(
         {
-          ok: true,
+          ok: ready,
           mode: 'vps',
           devIdp: cfg.devIdpEnabled,
+          mutableObjectsSql: Boolean(mutableObjects),
           nodeId: cluster.nodeId,
           cluster: {
             natsConfigured: cluster.natsConfigured,
             natsConnected: cluster.natsConnected,
           },
         },
-        { status: 200, headers: { 'cache-control': 'no-store' } },
+        { status: ready ? 200 : 503, headers: { 'cache-control': 'no-store' } },
       );
     }
     if (url.pathname === VPS_CAPABILITY_PATH) {
@@ -137,7 +142,7 @@ function createHostDispatcher(deps: IHostDispatcherDeps): (rawRequest: Request) 
     if (url.pathname === VPS_TLS_ASK_PATH) {
       return handleVpsTlsAsk(request, { config: cfg, registryDb: db.registryDb });
     }
-    return routeHostRequest(deps, request, url.hostname.toLowerCase());
+    return loopback.publicCodeIndex(request) ?? routeHostRequest(deps, request, url.hostname.toLowerCase());
   };
 }
 
@@ -191,16 +196,10 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
   const baseFetch = runtime.fetchImpl ?? fetch.bind(globalThis);
   const nowFn = runtime.now ?? Date.now;
   const devIdp = createOptionalDevIdp(cfg, runtime.now);
-  const loopback = new VpsInternalLoopback({ config: cfg, baseFetch, now: nowFn, devIdp });
+  const db = new VpsDatabaseRegistry({ config: cfg, runtime, mediaProfile: providers.mediaProfile, baseFetch, now: nowFn });
+  const mutableObjects = VpsMutableObjects.configured(cfg, db.strongRegistryDb, { fetch: baseFetch, now: nowFn });
+  const loopback = new VpsInternalLoopback({ config: cfg, baseFetch, now: nowFn, devIdp, mutableObjects });
   const loader = createVpsLoader({ env, cfg, runtime, publicReadFetch: loopback.publicReadFetch });
-
-  const db = new VpsDatabaseRegistry({
-    config: cfg,
-    runtime,
-    mediaProfile: providers.mediaProfile,
-    baseFetch,
-    now: nowFn,
-  });
 
   const cluster = new VpsClusterCoordinator({
     env,
@@ -252,6 +251,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
     platformFetcher,
     identityConsumerEnv,
     baseFetch,
+    storeFetch: loopback.fetch,
     getPlatformCtx: () => platformHostRef.platformCtx,
   });
   apiGatewayRef = apiGateway;
@@ -270,7 +270,7 @@ export function createVpsMainHandler(env: IVpsEnv, runtime: IVpsRuntime = {}): T
   });
   platformHostRef = platformHost;
 
-  const handler = createHostDispatcher({ cfg, db, loader, cluster, devIdp, authRouter, apiGateway, platformHost });
+  const handler = createHostDispatcher({ cfg, db, loader, cluster, devIdp, authRouter, apiGateway, platformHost, loopback, mutableObjects });
   loopback.setDispatch(handler);
   const stopMediaMaintenance = db.s3MediaBackend ? scheduleMediaMaintenance(authorities.mediaRuntimeOf) : undefined;
 

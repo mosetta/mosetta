@@ -66,6 +66,7 @@ export interface IPortableApiBuilder {
 
 export interface IPortableApiConfig {
   readonly project: IProjectConfig;
+  readonly storeFetch?: typeof fetch;
   readonly targets: ReadonlyMap<string, IPublishTarget>;
   readonly projectRegistry: IProjectRegistry | null;
   readonly cabinetProjectId: string | null;
@@ -92,6 +93,7 @@ export interface IApiMigrationTarget {
 export interface IApiPorts {
   readonly project: IProjectConfig;
   readonly registryDb: ISqlDatabase | null;
+  readonly storeFetch?: typeof fetch;
   readonly builder?: IPortableApiBuilder | null;
   readonly defaultNpmRegistry?: string;
   readonly allowHttpLocalIssuer?: boolean;
@@ -193,12 +195,14 @@ export function portableApiConfigOf(env: IPortableApiEnv, ports: IApiPorts): IPo
   const projectRegistry = ports.registryDb ? new SqlRegistry(ports.registryDb) : null;
   const template = parsePaletteTemplate(env.PUBLISH_TARGETS);
   const targets = parsePublishTargets(env.PUBLISH_TARGETS);
-  const permissions = (record: IProjectRecord): Promise<readonly IOperationDefinition[]> => projectPermissions.read(
+  const permissionCatalogues = ports.storeFetch ? new ProjectPermissionCatalogues(ports.storeFetch) : projectPermissions;
+  const permissions = (record: IProjectRecord): Promise<readonly IOperationDefinition[]> => permissionCatalogues.read(
     apiAuthorizationProvidersOf(ports.project.providers, env.PUBLISH_TARGETS, env.PLATFORM_CODE, record),
     record.disabledDistributions,
   );
   return {
     project,
+    storeFetch: ports.storeFetch,
     targets,
     projectRegistry,
     cabinetProjectId: (env.CABINET_PROJECT ?? '').trim() || null,
@@ -253,8 +257,9 @@ export function portableApiCodeIoConfigOf(options: {
     database,
     verifier,
     ttlMs,
+    storeFetch: configured.storeFetch,
     providers: (project) => apiAuthorizationProvidersOf(rawProjectProviders, env.PUBLISH_TARGETS, env.PLATFORM_CODE, project),
-    permissions: new ProjectPermissionCatalogues(fetch, Date.now, ttlMs),
+    permissions: new ProjectPermissionCatalogues(configured.storeFetch ?? fetch, Date.now, ttlMs),
     cabinetProjectId: configured.cabinetProjectId,
     operatorPermission: configured.operatorPermission,
     sources,

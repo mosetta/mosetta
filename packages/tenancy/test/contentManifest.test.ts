@@ -99,6 +99,43 @@ async function createFixture() {
 }
 
 describe('SqlContentManifest.seedInitial and buildManifest roundtrip', () => {
+  it('uses a single revision even when a publication commits between database requests', async () => {
+    const f = await createFixture();
+    await f.manifest.seedInitial({ projectId: 'boot', revision: 1, generation: 'previous', gone: ['/old'], entities: [] });
+    let committed = false;
+    const afterRead = <T>(result: Promise<T>): Promise<T> => {
+      if (!committed) {
+        f.db.exec(`BEGIN;
+          UPDATE project_content_heads SET revision=2, generation='next' WHERE project_id='boot';
+          DELETE FROM project_content_gone WHERE project_id='boot';
+          INSERT INTO project_content_gone (project_id, pattern) VALUES ('boot', '/new');
+          COMMIT;`);
+        committed = true;
+      }
+      return result;
+    };
+    const reader = new SqlContentManifest({
+      ...f.sql,
+      prepare(query) {
+        const prepared = f.sql.prepare(query);
+        return {
+          ...prepared,
+          bind(...args) {
+            const bound = prepared.bind(...args);
+            return {
+              ...bound,
+              first: <T>() => afterRead(bound.first<T>()),
+              all: <T>() => afterRead(bound.all<T>()),
+            };
+          },
+        };
+      },
+    });
+
+    expect(await reader.buildManifest('boot')).toMatchObject({ revision: 1, generation: 'previous', gone: ['/old'] });
+    expect(await reader.buildManifest('boot')).toMatchObject({ revision: 2, generation: 'next', gone: ['/new'] });
+  });
+
   it('seeds a ready=0 project atomically and roundtrips through parseSiteManifest', async () => {
     const f = await createFixture();
     const homeBlob = blob({ id: 'root', reference: '@mosetta/ui-kit-react@1.0.0/page', pattern: '/', children: [] });

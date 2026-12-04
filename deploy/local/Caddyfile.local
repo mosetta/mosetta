@@ -31,6 +31,20 @@ s3.mosetta.localhost {
 	header Access-Control-Allow-Origin "*"
 	header Access-Control-Expose-Headers "ETag"
 
+	@sql_code_objects {
+		expression `"{$S3_MUTABLE_OBJECTS_SQL:0}" == "1"`
+		path /{$S3_BUCKET_CODE:mosetta-code}/projects/* /{$S3_BUCKET_CODE_PRIVATE:mosetta-code-private}/projects/*
+		path_regexp ^/[^/]+/projects/[a-z0-9][a-z0-9-]*/(index[.]json|deps/index[.]json)$
+	}
+	respond @sql_code_objects 404
+
+	@sql_content_manifest {
+		expression `"{$S3_MUTABLE_OBJECTS_SQL:0}" == "1"`
+		path /{$S3_BUCKET_PROJECTS:mosetta-projects}/projects/*
+		path_regexp ^/[^/]+/projects/[^/]+/manifest[.]json$
+	}
+	respond @sql_content_manifest 404
+
 	# Preserve the incoming Host header so AWS SigV4 presigned URLs verify cleanly.
 	reverse_proxy garage:3900
 }
@@ -42,23 +56,35 @@ code.mosetta.localhost {
 	handle @options {
 		header Access-Control-Allow-Origin "*"
 		header Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
-		header Access-Control-Allow-Headers "Origin, Content-Type, Accept, Range"
+		header Access-Control-Allow-Headers "Origin, Content-Type, Accept, Range, If-None-Match"
 		respond 204
 	}
 
-	@descriptor path *.json
-	header @descriptor Cache-Control "no-cache"
+	@sql_code_index {
+		expression `"{$S3_MUTABLE_OBJECTS_SQL:0}" == "1"`
+		method GET HEAD
+		path_regexp ^/projects/[a-z0-9][a-z0-9-]*/(index[.]json|deps/index[.]json)$
+	}
+	handle @sql_code_index {
+		header Access-Control-Expose-Headers "ETag"
+		reverse_proxy edge-runtime:9000
+	}
 
-	@artifact not path *.json
-	header @artifact Cache-Control "public, max-age=31536000, immutable"
+	handle {
+		@descriptor path *.json
+		header @descriptor Cache-Control "no-cache"
+
+		@artifact not path *.json
+		header @artifact Cache-Control "public, max-age=31536000, immutable"
+
+		reverse_proxy garage:3902 {
+			header_up Host {$S3_BUCKET_CODE:mosetta-code}.web.garage.internal
+			header_down -Cache-Control
+		}
+	}
 
 	header Access-Control-Allow-Origin "*"
 	header Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
-
-	reverse_proxy garage:3902 {
-		header_up Host {$S3_BUCKET_CODE:mosetta-code}.web.garage.internal
-		header_down -Cache-Control
-	}
 }
 
 cdn.mosetta.localhost {

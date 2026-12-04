@@ -61,7 +61,7 @@ export function createApiReady(
   editorContentFactory?: (platformCode: string) => () => Promise<string | null>,
 ): IPortableApiReady {
   const runner = new FactoryGate(
-    configured.project.loader, configured.project.providerOrigin, undefined,
+    configured.project.loader, configured.project.providerOrigin, configured.storeFetch,
     configured.project.providers, null, '', API_EPOCH_TTL_MS, [],
   );
   let codeIo: IApiCodeIoConfig | null = null;
@@ -74,7 +74,7 @@ export function createApiReady(
     cabinetProjectId: configured.cabinetProjectId,
     operatorPermission: configured.operatorPermission,
     palettes: configured.palettes,
-    modules: new ApiModules(configured.project.providers, configured.namespace),
+    modules: new ApiModules(configured.project.providers, configured.namespace, configured.storeFetch),
     sites: configured.sites,
     editorContent: configured.sites && editorContentFactory ? editorContentFactory(configured.sites.platformCode) : null,
     builder: configured.builder,

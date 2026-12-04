@@ -86,6 +86,23 @@ export class SiteRegistryState {
     this.validateMedia(files, project);
   }
 
+  assertManifestHead(bytes?: Uint8Array): void {
+    const head = this.rows.get('project_content_heads')?.[0];
+    if (!head) return;
+    let manifest: unknown;
+    if (bytes) {
+      try {
+        manifest = JSON.parse(new TextDecoder().decode(bytes));
+      } catch {
+        throw new BackupIntegrityError('Invalid published site manifest');
+      }
+    }
+    if (!manifest || typeof manifest !== 'object' || !('revision' in manifest) || !('generation' in manifest)
+      || manifest.revision !== head.revision || manifest.generation !== head.generation) {
+      invalid('Published site manifest disagrees with the captured editor head');
+    }
+  }
+
   private validateBlobs(files: ReadonlyMap<string, Uint8Array>): void {
     for (const kind of ['project_content_drafts', 'project_content_versions']) {
       for (const row of this.rows.get(kind) ?? []) {

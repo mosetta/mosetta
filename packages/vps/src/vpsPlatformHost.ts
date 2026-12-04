@@ -93,7 +93,7 @@ export class VpsPlatformHost {
           serveInner: (forwarded, contentSource) => this.servePlatform(forwarded, { contentSource }),
           onError: (error) => IdentityHostAccess.failure(error),
         }),
-        codeIo: (req, props) => codeIoFetch(req, () => rootCodeIoRuntime(this.opts.apiGateway.apiCodeIoConfigOf(), props)),
+        codeIo: (req, props) => codeIoFetch(req, () => rootCodeIoRuntime(this.opts.apiGateway.apiCodeIoConfigOf(), props), options.fetchImpl),
         serviceInvocation: (req, props) => serviceInvocationFetch(req, {
           env: this.opts.identityConsumerEnv,
           ctx: this.platformCtx,

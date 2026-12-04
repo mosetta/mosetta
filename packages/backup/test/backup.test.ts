@@ -1,4 +1,8 @@
+import { SqlMutableObjects } from '@mosetta/sqlite-http/mutableObjects';
+import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
+import { REGISTRY_MIGRATIONS } from '../../tenancy/src/migrations';
+import { d1Like } from '../../tenancy/test/sqlite';
 import {
   BackupCryptoError,
   BackupEnvelopeCrypto,
@@ -16,6 +20,8 @@ import {
   sha256Hex,
 } from '../src/index';
 import * as backupRuntime from '../src/runtime';
+import type { ISitePortabilityConfig } from '../src/siteArchive';
+import { SqlSiteArchiveBucket } from '../src/sqlSiteArchiveBucket';
 
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
@@ -574,6 +580,155 @@ describe('@mosetta/backup', () => {
     expect((await service.verifySnapshot(first.snapshotId)).ok).toBe(false);
     await expect(service.restoreSnapshot(first.snapshotId, { restoreDatabases: false })).rejects.toThrow('Integrity mismatch');
     expect(DECODER.decode(source.get('assets', 'page')?.bytes)).toBe('gold');
+  });
+
+  it('restores SQL object revisions and tombstones from independent instance snapshots', async () => {
+    using primary = new DatabaseSync(':memory:');
+    const overlay = new SqlMutableObjects(d1Like(primary));
+    const source = new MockS3Store();
+    const destination = new MockS3Store();
+    const sqld = new MockSqldServer();
+    const bucket = 'projects';
+    const manifest = 'projects/p1/manifest.json';
+    const deleted = 'projects/p2/manifest.json';
+    const code = 'projects/site/index.json';
+    source.put(bucket, manifest, ENCODER.encode('outdated'));
+    source.put(bucket, deleted, ENCODER.encode('removed'));
+    source.buckets.set('code', new Map());
+    const legacy = (kind: string, key: string) => () => source.fetch(`http://source/${kind}/${key}`);
+    const write = (kind: string, key: string, body: string | null) => overlay.write(kind, key, {
+      body: body === null ? null : ENCODER.encode(body), ifMatch: null, ifNoneMatch: null,
+      contentType: 'application/json', cacheControl: 'no-cache',
+    }, legacy(kind, key));
+    let afterDump: (() => Promise<void>) | undefined;
+    const sourceFetch: typeof fetch = async (input, init) => {
+      if (afterDump) {
+        const publish = afterDump;
+        afterDump = undefined;
+        await publish();
+      }
+      return source.fetch(input, init);
+    };
+    let nextSnapshot = 0;
+    const backup = new InstanceBackupService({
+      sourceS3: new S3BackupBucketClient({ endpoint: 'http://source', credentials: CREDS, fetch: sourceFetch }),
+      sourceBuckets: [bucket, 'code'], backupBucket: 'backups',
+      backupS3: new S3BackupBucketClient({ endpoint: 'http://dest', credentials: CREDS, fetch: destination.fetch }),
+      sqld: new SqldDumpClient({ url: 'http://db', fetch: sqld.fetch }), idSuffix: () => String(++nextSnapshot),
+    });
+    const schema = primary.prepare('SELECT sql FROM sqlite_schema WHERE name=\'vps_mutable_objects\'');
+    const rows = () => primary.prepare(`SELECT 'INSERT INTO vps_mutable_objects VALUES (' ||
+      quote(bucket) || ',' || quote(object_key) || ',' || quote(body) || ',' || quote(etag) || ',' ||
+      quote(content_type) || ',' || quote(cache_control) || ');' AS sql FROM vps_mutable_objects ORDER BY bucket,object_key`).all();
+
+    await write(bucket, deleted, null);
+    await write('code', code, 'index');
+    const publish = async (phase: string, immutable: string) => {
+      source.put(bucket, `projects/p1/blobs/${immutable}`, ENCODER.encode(phase));
+      const row = await write(bucket, manifest, `{"blob":"${immutable}"}`);
+      expect(row?.etag).toBeTruthy();
+      const create = schema.get()?.sql;
+      if (typeof create !== 'string') throw new Error('Missing fixture overlay schema');
+      sqld.dumps.set('default', `${create};\n${rows().map(({ sql }) => sql).join('\n')}`);
+      return row!.etag;
+    };
+    const oldEtag = await publish('blue', 'old');
+    let newEtag: string | null = null;
+    afterDump = async () => {
+      newEtag = await publish('gold', 'new');
+    };
+    const before = await backup.backup();
+    const after = await backup.backup();
+    expect(newEtag).toBeTruthy();
+    expect(newEtag).not.toBe(oldEtag);
+
+    for (const [run, phase, immutable, etag] of [[before, 'blue', 'old', oldEtag], [after, 'gold', 'new', newEtag]] as const) {
+      expect((await backup.verifySnapshot(run.snapshotId)).ok).toBe(true);
+      const restored = new MockS3Store();
+      const restoredSqld = new MockSqldServer();
+      const restore = new InstanceBackupService({
+        sourceS3: new S3BackupBucketClient({ endpoint: 'http://restored', credentials: CREDS, fetch: restored.fetch }),
+        sourceBuckets: [bucket, 'code'], backupBucket: 'backups',
+        backupS3: new S3BackupBucketClient({ endpoint: 'http://dest', credentials: CREDS, fetch: destination.fetch }),
+        sqld: new SqldDumpClient({ url: 'http://db', fetch: restoredSqld.fetch }),
+      });
+      await restore.restoreSnapshot(run.snapshotId);
+      using restoredRegistry = new DatabaseSync(':memory:');
+      restoredRegistry.exec(restoredSqld.restored.get('default')!);
+      const logical = new SqlMutableObjects(d1Like(restoredRegistry));
+      const fromRestored = (kind: string, key: string) => () => restored.fetch(`http://restored/${kind}/${key}`);
+      const current = await logical.read(bucket, manifest, fromRestored(bucket, manifest));
+      expect(current.etag).toBe(etag);
+      expect(DECODER.decode(current.body!)).toBe(`{"blob":"${immutable}"}`);
+      expect(DECODER.decode(restored.get(bucket, `projects/p1/blobs/${immutable}`)?.bytes)).toBe(phase);
+      expect((await logical.read(bucket, deleted, fromRestored(bucket, deleted))).body).toBeNull();
+      expect(DECODER.decode(restored.get(bucket, deleted)?.bytes)).toBe('removed');
+      expect(DECODER.decode((await logical.read('code', code, fromRestored('code', code))).body!)).toBe('index');
+    }
+  });
+
+  it('transfers the logical SQL-only manifest, omits tombstoned shadows, and refuses conflicting target bytes', async () => {
+    using registry = new DatabaseSync(':memory:');
+    for (const step of REGISTRY_MIGRATIONS) registry.exec(step.sql);
+    const db = d1Like(registry);
+    const source = new MockS3Store();
+    const store = new SqlSiteArchiveBucket({ endpoint: 'http://source', credentials: CREDS, fetch: source.fetch }, db, 'content');
+    const ids = ['source', 'target', 'busy', 'deleted'];
+    for (const id of ids) {
+      registry.prepare(`INSERT INTO projects(id,subdomain,status,ready,mode,storage_prefix,created_at)
+        VALUES(?,?,'active',1,'shared',?,'2026-01-01')`).run(id, id, `projects/${id}/`);
+    }
+    registry.exec('INSERT INTO project_content_heads(project_id,revision,generation) VALUES (\'source\',1,\'source-1\')');
+    registry.exec(`INSERT INTO project_scopes(project_id,id,title,title_key,created_at)
+      VALUES ('source','common','Common','common','2026-01-01');
+      INSERT INTO resource_ownership VALUES ('source','home','pages','pages/home','inc-home','common',1,'live');
+      INSERT INTO project_content_entities(project_id,resource_id,kind,name,live_rev,next_rev)
+      VALUES ('source','home','pages','home',1,2)`);
+    const page = ENCODER.encode('{"title":"SQL published page"}');
+    const digest = sha256Hex(page);
+    const pageKey = `blobs/${digest}.json`;
+    registry.prepare('INSERT INTO project_content_versions VALUES (\'source\',\'home\',1,\'published\',?,?,\'/\',NULL,10)').run(pageKey, digest);
+    source.put('content', 'projects/source/' + pageKey, page);
+    const sqld = {
+      registryDatabase: () => db,
+      listProjects: () => Promise.resolve(ids.map(id => ({ id, subdomain: id, namespace: id, palettes: [] }))),
+      dumpNamespace: () => Promise.resolve(null),
+    };
+    const service = new SitePortabilityService({
+      s3: store, projectsBucket: 'content', cdnBucket: 'media', sqlContentManifests: true, sqld,
+    } as unknown as ISitePortabilityConfig);
+    const key = (id: string) => `projects/${id}/manifest.json`;
+    const current = ENCODER.encode(JSON.stringify({
+      version: 1, revision: 1, generation: 'source-1', config: {}, icon: null,
+      routes: [{ pattern: '/', name: 'home', rev: 1, blob: pageKey }], gone: [], prefabs: {},
+    }));
+    await store.putSiteFile({ bucket: 'content', key: key('source'), bytes: current, contentType: 'application/json' });
+    expect(source.get('content', key('source'))).toBeUndefined();
+    source.put('content', 'projects/source/extra.json', ENCODER.encode('{}'));
+    const exported = await service.exportSite('source');
+    expect(exported.manifest.files).toContainEqual(expect.objectContaining({ path: 'content/manifest.json', sha256: sha256Hex(current) }));
+    const first = await service.importSite(exported.archiveBytes, { targetProjectId: 'target' });
+    expect(first.editorStateRestored).toBe(true);
+    await expect(service.importSite(exported.archiveBytes, { targetProjectId: 'target' })).resolves.toEqual(first);
+    expect(await store.getBytes('content', key('target'))).toMatchObject({ bytes: current });
+    expect(await store.getBytes('content', 'projects/target/' + pageKey)).toMatchObject({ bytes: page });
+    expect(source.get('content', key('target'))).toBeUndefined();
+
+    const other = ENCODER.encode('different');
+    await store.putSiteFile({ bucket: 'content', key: key('busy'), bytes: other });
+    await expect(service.importSite(exported.archiveBytes, { targetProjectId: 'busy' })).rejects.toThrow('conflicts');
+    expect(await store.getBytes('content', key('busy'))).toMatchObject({ bytes: other });
+    expect(registry.prepare('SELECT revision FROM project_content_heads WHERE project_id=\'busy\'').get()).toBeUndefined();
+
+    source.put('content', key('deleted'), ENCODER.encode('stale'));
+    await new SqlMutableObjects(db).write('content', key('deleted'), {
+      body: null, ifMatch: null, ifNoneMatch: null, cacheControl: null, contentType: null,
+    }, () => source.fetch(`http://source/content/${key('deleted')}`));
+    expect((await service.exportSite('deleted')).manifest.files).toEqual([]);
+    source.put('content', key('source'), ENCODER.encode('raw shadow'));
+    expect((await service.exportSite('source')).manifest.files).toEqual(exported.manifest.files);
+    registry.exec('UPDATE project_content_heads SET revision=2, generation=\'source-2\' WHERE project_id=\'source\'');
+    await expect(service.exportSite('source')).rejects.toThrow('disagrees with the captured editor head');
   });
 
   it('exposes edge-safe runtime subpath without CLI helpers', () => {

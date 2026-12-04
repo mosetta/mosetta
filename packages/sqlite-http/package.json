@@ -12,7 +12,8 @@
     ".": "./src/index.ts",
     "./hrana": "./src/hrana.ts",
     "./node": "./src/nodeSqlite.ts",
-    "./migrations": "./src/migrations.ts"
+    "./migrations": "./src/migrations.ts",
+    "./mutableObjects": "./src/mutableObjects.mjs"
   },
   "devDependencies": {
     "@types/node": "*"

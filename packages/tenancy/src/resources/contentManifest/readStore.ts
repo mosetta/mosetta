@@ -7,6 +7,29 @@ import type { IDraftRow, IEntityJoinedRow, IHeadRow, ILiveManifestRow, IVersionR
 import type { IContentDraftRecord, IContentEntityRecord, IContentHeadRecord, IContentVersionRecord } from './recordTypes';
 import { ContentManifestValidator } from './validators';
 
+type TManifestSnapshotRow
+  = ({ source: 'head' } & Pick<IHeadRow, 'revision' | 'generation' | 'config_json' | 'icon_tag' | 'icon_type'>)
+  | ({ source: 'entry' } & ILiveManifestRow)
+  | { source: 'gone'; pattern: string };
+
+// Each SELECT shares the same SQLite snapshot, including over a network database.
+const MANIFEST_SNAPSHOT = `WITH target(id) AS (VALUES (?))
+SELECT 'head' AS source, revision, generation, config_json, icon_tag, icon_type,
+  NULL AS kind, NULL AS name, NULL AS live_rev, NULL AS type, NULL AS endpoint,
+  NULL AS blob_key, NULL AS pattern, NULL AS roots_entry_json
+FROM project_content_heads WHERE project_id = (SELECT id FROM target)
+UNION ALL
+SELECT 'entry', NULL, NULL, NULL, NULL, NULL,
+  e.kind, e.name, e.live_rev, e.type, e.endpoint, v.blob_key, v.pattern, v.roots_entry_json
+FROM project_content_entities e
+JOIN project_content_versions v ON v.project_id = e.project_id AND v.resource_id = e.resource_id AND v.rev = e.live_rev
+WHERE e.project_id = (SELECT id FROM target) AND e.deleted = 0 AND e.live_rev IS NOT NULL
+UNION ALL
+SELECT 'gone', NULL, NULL, NULL, NULL, NULL,
+  NULL, NULL, NULL, NULL, NULL, NULL, pattern, NULL
+FROM project_content_gone WHERE project_id = (SELECT id FROM target)
+ORDER BY kind, name`;
+
 /** Read-only SQLite assembly for site manifests, heads, entities, drafts, versions, and live routes. */
 export class ContentManifestReadStore {
   constructor(private readonly db: ISqlDatabase) {}
@@ -51,21 +74,11 @@ export class ContentManifestReadStore {
   /** Build the complete public `ISiteManifest` from SQLite alone (zero R2 reads). */
   async buildManifest(projectId: string): Promise<ISiteManifest> {
     if (!AccessPassPolicy.text(projectId, 512)) throw new IdentityError('INVALID_REQUEST');
-    const [head, liveRows, goneRows] = await Promise.all([
-      this.db.prepare('SELECT * FROM project_content_heads WHERE project_id = ?').bind(projectId).first<IHeadRow>(),
-      this.db.prepare(
-        'SELECT e.kind, e.name, e.live_rev, e.type, e.endpoint, v.blob_key, v.pattern, v.roots_entry_json '
-        + 'FROM project_content_entities e '
-        + 'JOIN project_content_versions v ON v.project_id = e.project_id AND v.resource_id = e.resource_id AND v.rev = e.live_rev '
-        + 'WHERE e.project_id = ? AND e.deleted = 0 AND e.live_rev IS NOT NULL '
-        + 'ORDER BY e.kind, e.name',
-      ).bind(projectId).all<ILiveManifestRow>(),
-      this.db.prepare('SELECT pattern FROM project_content_gone WHERE project_id = ? ORDER BY pattern')
-        .bind(projectId)
-        .all<{ pattern: string }>(),
-    ]);
-
-    const { routes, prefabs, pageRoots, prefabRoots } = this.assembleLiveEntries(liveRows.results);
+    const { results } = await this.db.prepare(MANIFEST_SNAPSHOT).bind(projectId).all<TManifestSnapshotRow>();
+    const head = results.find((row) => row.source === 'head');
+    const liveRows = results.filter((row) => row.source === 'entry');
+    const gone = results.filter((row) => row.source === 'gone').map((row) => row.pattern);
+    const { routes, prefabs, pageRoots, prefabRoots } = this.assembleLiveEntries(liveRows);
     const hasRoots = Object.keys(pageRoots).length > 0 || Object.keys(prefabRoots).length > 0;
     const roots = hasRoots ? parseRoots({ pages: pageRoots, prefabs: prefabRoots }) : EMPTY_ROOTS;
 
@@ -76,7 +89,7 @@ export class ContentManifestReadStore {
       config: head ? ContentManifestMappers.parseConfigJson(head.config_json) : {},
       icon: head?.icon_tag && head?.icon_type ? { tag: head.icon_tag, type: head.icon_type } : null,
       routes: sortManifestRoutes(routes),
-      gone: [...new Set(goneRows.results.map((r) => r.pattern).filter((p) => p.startsWith('/')))].sort(),
+      gone: [...new Set(gone.filter((p) => p.startsWith('/')))].sort(),
       prefabs,
       roots,
     };

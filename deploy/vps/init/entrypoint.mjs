@@ -14,7 +14,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { seedSystemSiteContent } from '../seed.mjs';
+import { seedSystemSiteContent, uploadPrebuiltCodeBundles } from '../seed.mjs';
 import { restrictGaragePublicReader } from '../garage-reader.mjs';
 import { legacyGaragePublicReader } from '../../../packages/vps/src/garagePublicReader.mjs';
 
@@ -635,117 +635,18 @@ export async function applyMigrations(env, { migrationsDir = DEFAULT_MIGRATIONS_
 }
 
 // ---------------------------------------------------------------------------
-// Minimal SigV4 S3 uploader for prebuilt system palettes
+// Prebuilt system bundles
 // ---------------------------------------------------------------------------
-const MIME_BY_EXT = {
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.html': 'text/html; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.webp': 'image/webp',
-  '.wasm': 'application/wasm',
-  '.map': 'application/json; charset=utf-8',
-  '.md': 'text/markdown; charset=utf-8',
-};
-
-function signS3Put({ endpoint, bucket, key, bytes, region, accessKeyId, secretAccessKey, contentType }) {
-  const url = new URL(`${endpoint.replace(/\/+$/, '')}/${bucket}/${key.split('/').map(encodeURIComponent).join('/')}`);
-  const now = new Date();
-  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
-  const dateStamp = amzDate.slice(0, 8);
-  const payloadHash = crypto.createHash('sha256').update(bytes).digest('hex');
-  const canonicalHeaders = `host:${url.host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`;
-  const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
-  const canonicalRequest = ['PUT', url.pathname, '', canonicalHeaders, signedHeaders, payloadHash].join('\n');
-  const scope = `${dateStamp}/${region}/s3/aws4_request`;
-  const stringToSign = ['AWS4-HMAC-SHA256', amzDate, scope, crypto.createHash('sha256').update(canonicalRequest).digest('hex')].join('\n');
-  const hmac = (k, d) => crypto.createHmac('sha256', k).update(d).digest();
-  const signingKey = hmac(hmac(hmac(hmac(`AWS4${secretAccessKey}`, dateStamp), region), 's3'), 'aws4_request');
-  const signature = crypto.createHmac('sha256', signingKey).update(stringToSign).digest('hex');
-  return {
-    url: url.toString(),
-    headers: {
-      'content-type': contentType,
-      'x-amz-date': amzDate,
-      'x-amz-content-sha256': payloadHash,
-      authorization: `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
-    },
-  };
-}
-
-function walkFiles(dir, base = dir) {
-  if (!fs.existsSync(dir)) return [];
-  const out = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...walkFiles(full, base));
-    else out.push({ full, rel: path.relative(base, full).split(path.sep).join('/') });
-  }
-  return out;
-}
-
-/**
- * Uploads prebuilt system code bundles (`projects/platform/`, `projects/cabinet/`, `projects/api/`) to S3.
- * @param {Record<string, string | undefined>} env
- * @param {{ seedDir?: string, fetchImpl?: typeof fetch }} [options]
- */
+/** Installs prebuilt system code bundles using the same store as runtime publication. */
 export async function uploadPrebuiltSeeds(env, { seedDir = DEFAULT_SEED_DIR, fetchImpl = fetch } = {}) {
   if (!fs.existsSync(seedDir)) {
     console.info(`[init] No prebuilt seed directory at ${seedDir} — skipping bundle upload`);
     return 0;
   }
-  const endpoint = (env.S3_INTERNAL_ENDPOINT || 'http://garage:3900').replace(/\/+$/, '');
-  const region = env.S3_REGION || 'auto';
-  const accessKeyId = (env.S3_ACCESS_KEY_ID || '').trim();
-  const secretAccessKey = (env.S3_SECRET_ACCESS_KEY || '').trim();
-  const codeBucket = env.S3_BUCKET_CODE || 'mosetta-code';
-  const codePrivateBucket = env.S3_BUCKET_CODE_PRIVATE || 'mosetta-code-private';
-
-  const targets = [
-    { name: 'platform', prefix: 'projects/platform/' },
-    { name: 'cabinet', prefix: 'projects/cabinet/' },
-    { name: 'api', prefix: 'projects/api/' },
-  ];
-
-  const tasks = [];
-  for (const target of targets) {
-    for (const [side, bucket] of [['public', codeBucket], ['private', codePrivateBucket]]) {
-      const files = walkFiles(path.join(seedDir, target.name, side));
-      for (const file of files) {
-        tasks.push({ target, bucket, file });
-      }
-    }
-  }
-
   const concurrency = Math.max(1, Math.min(16, Number(env.INIT_UPLOAD_CONCURRENCY || 8)));
-  let nextIdx = 0;
-  let uploaded = 0;
-  const worker = async () => {
-    while (nextIdx < tasks.length) {
-      const item = tasks[nextIdx++];
-      const bytes = fs.readFileSync(item.file.full);
-      const contentType = MIME_BY_EXT[path.extname(item.file.rel).toLowerCase()] || 'application/octet-stream';
-      const signed = signS3Put({
-        endpoint,
-        bucket: item.bucket,
-        key: `${item.target.prefix}${item.file.rel}`,
-        bytes,
-        region,
-        accessKeyId,
-        secretAccessKey,
-        contentType,
-      });
-      const res = await fetchImpl(signed.url, { method: 'PUT', headers: signed.headers, body: bytes });
-      if (!res.ok) throw new Error(`[init] S3 PUT ${item.bucket}/${item.target.prefix}${item.file.rel} failed (${res.status})`);
-      uploaded += 1;
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, tasks.length)) }, () => worker()));
-  console.info(`[init] Uploaded ${uploaded} prebuilt system bundle file(s)`);
-  return uploaded;
+  const processed = await uploadPrebuiltCodeBundles(env, { seedDir, concurrency, fetchImpl });
+  console.info(`[init] Processed ${processed} prebuilt system bundle file(s)`);
+  return processed;
 }
 
 export async function runInit(env = process.env, options = {}) {

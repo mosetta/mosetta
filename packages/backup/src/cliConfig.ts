@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import { BackupConfigError } from './errors';
 import { InstanceBackupService } from './instanceBackup';
 import { S3BackupBucketClient } from './s3BucketClient';
+import type { IS3BackupEndpointConfig } from './s3BucketClient';
 import { SitePortabilityService } from './siteArchive';
+import { SqlSiteArchiveBucket } from './sqlSiteArchiveBucket';
 import { SqldDumpClient } from './sqldDumpClient';
 
 export interface IParsedCliArgs {
@@ -101,15 +103,19 @@ export function createSqldClientFromEnv(env: Record<string, string | undefined>)
   });
 }
 
-export function createSourceS3FromEnv(env: Record<string, string | undefined>): S3BackupBucketClient {
-  return new S3BackupBucketClient({
+function sourceS3Config(env: Record<string, string | undefined>): IS3BackupEndpointConfig {
+  return {
     endpoint: env.S3_INTERNAL_ENDPOINT?.trim() || 'http://garage:3900',
     region: env.S3_REGION?.trim() || 'auto',
     credentials: {
       accessKeyId: requireEnv(env, 'S3_ACCESS_KEY_ID'),
       secretAccessKey: requireEnv(env, 'S3_SECRET_ACCESS_KEY'),
     },
-  });
+  };
+}
+
+export function createSourceS3FromEnv(env: Record<string, string | undefined>): S3BackupBucketClient {
+  return new S3BackupBucketClient(sourceS3Config(env));
 }
 
 export function createBackupS3FromEnv(env: Record<string, string | undefined>): S3BackupBucketClient {
@@ -149,11 +155,17 @@ export function createInstanceBackupServiceFromEnv(env: Record<string, string | 
 }
 
 export function createSitePortabilityServiceFromEnv(env: Record<string, string | undefined>): SitePortabilityService {
+  const sqld = createSqldClientFromEnv(env);
+  const projectsBucket = env.S3_BUCKET_PROJECTS?.trim() || 'mosetta-projects';
+  const sqlContentManifests = env.S3_MUTABLE_OBJECTS_SQL === '1';
   return new SitePortabilityService({
-    s3: createSourceS3FromEnv(env),
-    projectsBucket: env.S3_BUCKET_PROJECTS?.trim() || 'mosetta-projects',
+    s3: sqlContentManifests
+      ? new SqlSiteArchiveBucket(sourceS3Config(env), sqld.registryDatabase(), projectsBucket)
+      : createSourceS3FromEnv(env),
+    projectsBucket,
     cdnBucket: env.S3_BUCKET_CDN?.trim() || 'mosetta-cdn',
-    sqld: createSqldClientFromEnv(env),
+    sqld,
+    sqlContentManifests,
   });
 }
 

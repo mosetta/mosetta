@@ -3,14 +3,17 @@ import { EMPTY_SHA256_HEX, S3Client, S3SigV4Signer } from '@mosetta/s3-media';
 import { encodeKey, safeStoreKey } from '@mosetta/stores';
 import type { IS3Credentials } from '@mosetta/stores';
 import { legacyGaragePublicReader } from './garagePublicReader.mjs';
+import { isCodePointer } from './mutableObjectKeys.mjs';
 import type { IDevIdp } from './devIdp';
 import type { IVpsResolvedConfig } from './vpsEnvConfig';
+import type { VpsMutableObjects } from './vpsMutableObjects';
 
 export interface IVpsInternalLoopbackOptions {
   readonly config: IVpsResolvedConfig;
   readonly baseFetch: typeof fetch;
   readonly now: () => number;
   readonly devIdp: IDevIdp | null;
+  readonly mutableObjects?: VpsMutableObjects;
 }
 
 // Historical code URLs encode a scoped package name as one path component.
@@ -68,6 +71,8 @@ export class VpsInternalLoopback {
 
   private readonly externalOidcHost: string;
 
+  private readonly mutableObjects?: VpsMutableObjects;
+
   private dispatchInternal: (request: Request) => Promise<Response> = () => Promise.resolve(
     new Response('Service unavailable', { status: 503 }),
   );
@@ -77,6 +82,7 @@ export class VpsInternalLoopback {
     this.baseFetch = options.baseFetch;
     this.now = options.now;
     this.devIdp = options.devIdp;
+    this.mutableObjects = options.mutableObjects;
     let oidcHost = '';
     const oidcIssuer = this.cfg.env.OIDC_ISSUER?.trim();
     if (oidcIssuer) {
@@ -127,6 +133,8 @@ export class VpsInternalLoopback {
       return this.baseFetch(input, init);
     }
 
+    const managed = await this.mutableObjects?.tryFetch(req);
+    if (managed) return managed;
     if (this.cfg.s3InternalVirtualOrigin && url.origin === this.cfg.s3InternalVirtualOrigin) {
       return this.forwardVirtualS3(req, url);
     }
@@ -153,6 +161,23 @@ export class VpsInternalLoopback {
     const res = await this.tryFetchPublicBucket(url, req);
     return res ?? new Response('Forbidden', { status: 403, headers: { 'cache-control': 'no-store' } });
   };
+
+  /** Entry for the public CDN proxy. The authority cannot select a bucket or invoke a write. */
+  readonly publicCodeIndex = (req: Request): Promise<Response> | null => {
+    const key = matchPublicOriginKey(new URL(req.url), this.cfg.codeOrigin, true);
+    if (!key || !isCodePointer(key) || !['GET', 'HEAD'].includes(req.method)) return null;
+    return this.fetchPublicCodeIndex(key, req);
+  };
+
+  private async fetchPublicCodeIndex(key: string, req: Request): Promise<Response> {
+    const managed = this.mutableObjects?.publicIndex(key, req, async () => {
+      const read = new Request(req.url);
+      return (await this.fetchInternalBucketObject(this.cfg.codeBucket, key, read))
+        ?? new Response(null, { status: 503 });
+    });
+    if (managed) return managed;
+    return (await this.fetchInternalBucketObject(this.cfg.codeBucket, key, req)) ?? new Response(null, { status: 503 });
+  }
 
   private isDevIdpRequest(url: URL, host: string): boolean {
     if (!this.devIdp) return false;
@@ -190,6 +215,7 @@ export class VpsInternalLoopback {
     const codeKey = matchPublicOriginKey(url, this.cfg.codeOrigin, true);
     if (codeKey === false) return new Response('Invalid public object key', { status: 400 });
     if (codeKey) {
+      if (isCodePointer(codeKey)) return this.fetchPublicCodeIndex(codeKey, req);
       const res = await this.fetchInternalBucketObject(this.cfg.codeBucket, codeKey, req);
       if (res) return res;
     }

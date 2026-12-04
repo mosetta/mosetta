@@ -42,10 +42,11 @@ export class VpsCabinetHost {
 
   private readonly opts: IVpsCabinetHostOptions;
 
-  private readonly runnerCache = new HostRunnerCache();
+  private readonly runnerCache: HostRunnerCache;
 
   constructor(options: IVpsCabinetHostOptions) {
     this.opts = options;
+    this.runnerCache = new HostRunnerCache(options.baseExports.storeFetch?.());
     this.cabinetCtx = createVpsHostContext(
       createVpsHostExports({
         ...options.baseExports,

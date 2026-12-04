@@ -23,6 +23,8 @@ const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 const JSON_CONTENT_TYPE = 'application/json; charset=utf-8';
 const MANIFEST_SYNC_ATTEMPTS = 3;
 
+type TManifestSyncSource = Pick<SqlContentManifest, 'readHead' | 'buildManifest' | 'markManifestSynced'>;
+
 export interface IUploadedImmutableBlob {
   readonly key: string;
   readonly sha256: string;
@@ -84,12 +86,21 @@ async function readRemoteManifest(store: IStoreCapability): Promise<{
   return { exists: true, etag, manifest: parsed };
 }
 
+function conditionalManifestMeta(exists: boolean, etag: string | null): IPutMeta {
+  if (exists && !etag) throw new IdentityError('IDENTITY_UNAVAILABLE');
+  return {
+    contentType: JSON_CONTENT_TYPE,
+    cacheControl: 'no-cache',
+    ...(etag ? { ifMatch: etag } : { ifNoneMatch: '*' }),
+  };
+}
+
 /**
  * Monotonically sync SQLite's authoritative `ISiteManifest` to R2 `manifest.json` using conditional PUTs.
  * Never overwrites a newer revision already published to R2 by a concurrent writer.
  */
 export async function syncSiteManifest(
-  ...args: [store: IStoreCapability, manifests: SqlContentManifest, projectId: string, targetRevision?: number]
+  ...args: [store: IStoreCapability, manifests: TManifestSyncSource, projectId: string, targetRevision?: number]
 ): Promise<ISiteManifest> {
   const [store, manifests, projectId, targetRevision] = args;
   let useCachedEtag = true;
@@ -105,7 +116,7 @@ export async function syncSiteManifest(
 
     let exists: boolean;
     let etag: string | null;
-    if (useCachedEtag && head?.manifestEtag) {
+    if (useCachedEtag && head?.manifestEtag && head.revision === manifest.revision && head.generation === manifest.generation) {
       exists = true;
       etag = head.manifestEtag;
     } else {
@@ -118,11 +129,7 @@ export async function syncSiteManifest(
       etag = remote.etag;
     }
 
-    const meta: IPutMeta = exists
-      ? (etag ? { contentType: JSON_CONTENT_TYPE, cacheControl: 'no-cache', ifMatch: etag } : { contentType: JSON_CONTENT_TYPE, cacheControl: 'no-cache' })
-      : { contentType: JSON_CONTENT_TYPE, cacheControl: 'no-cache', ifNoneMatch: '*' };
-
-    const putRes = await store.put(MANIFEST_PATH, JSON.stringify(manifest), meta);
+    const putRes = await store.put(MANIFEST_PATH, JSON.stringify(manifest), conditionalManifestMeta(exists, etag));
     const putOk = putRes.ok;
     const putStatus = putRes.status;
     const nextEtag = putRes.headers.get('etag');

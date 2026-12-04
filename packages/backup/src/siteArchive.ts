@@ -20,6 +20,7 @@ export interface ISitePortabilityConfig {
   readonly projectsBucket: string;
   readonly cdnBucket: string;
   readonly sqld: SqldDumpClient;
+  readonly sqlContentManifests?: boolean;
   readonly now?: () => Date;
 }
 
@@ -84,6 +85,7 @@ export class SitePortabilityService {
     };
 
     await objects.exportFiles(pushFile);
+    if (objects.hasManagedManifest) state.assertManifestHead(seen.get('content/manifest.json'));
     const appSql = await this.cfg.sqld.dumpNamespace(`app-${project.id}`);
     if (appSql) {
       pushFile('db/app.sql', appSql);
@@ -124,6 +126,7 @@ export class SitePortabilityService {
     const db = manifest.format === SITE_ARCHIVE_FORMAT ? this.cfg.sqld.registryDatabase() : null;
     if (db && state) await state.assertTarget(db, targetProjectId);
     const objects = db ? await SiteArchiveObjects.open(this.cfg, db, { state, sourceProject: manifest.projectId, targetProject: targetProjectId }) : null;
+    objects?.assertImportedManifest(state, byName.get('content/manifest.json'));
     const app = byName.get('db/app.sql');
     const appAlreadyRestored = await this.sameTargetApp(targetProjectId, db ? app : undefined);
     const counts = await this.restoreObjects({ manifest, byName, targetProjectId }, objects);
@@ -153,7 +156,12 @@ export class SitePortabilityService {
       if (!content && !rec.path.startsWith('media/')) continue;
       const data = byName.get(rec.path)!;
       if (objects) await objects.put(rec.path, data, rec.contentType);
-      else await this.cfg.s3.putBytes({
+      else if (this.cfg.sqlContentManifests && rec.path === 'content/manifest.json') {
+        await this.cfg.s3.putSiteFile({
+          bucket: this.cfg.projectsBucket, key: `projects/${targetProjectId}/manifest.json`, bytes: data,
+          contentType: rec.contentType, cacheControl: 'no-cache',
+        });
+      } else await this.cfg.s3.putBytes({
         bucket: content ? this.cfg.projectsBucket : this.cfg.cdnBucket,
         key: `projects/${targetProjectId}/${rec.path.slice(content ? 8 : 6)}`, bytes: data, contentType: rec.contentType,
       });

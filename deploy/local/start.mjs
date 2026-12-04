@@ -109,6 +109,7 @@ function ensureLocalEnv() {
     'SQLD_ADMIN_URL=http://sqld:8081',
     '',
     'S3_INTERNAL_ENDPOINT=http://garage:3900',
+    'S3_MUTABLE_OBJECTS_SQL=1',
     'S3_PUBLIC_ENDPOINT=https://s3.mosetta.localhost',
     'S3_ACCESS_KEY_ID=',
     'S3_SECRET_ACCESS_KEY=',

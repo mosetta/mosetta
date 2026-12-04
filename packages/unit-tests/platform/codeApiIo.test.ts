@@ -19,7 +19,6 @@ import { rpcOf } from './sqlBoundaryFixture';
 import type { IStoreConnector } from '../../stores/src/stores';
 
 afterEach(cleanupProjectIo);
-afterEach(() => vi.unstubAllGlobals());
 
 async function setup(target = 'palettes/project', withSourcePin = false) {
   const f = await projectIoFixture();
@@ -52,7 +51,7 @@ async function setup(target = 'palettes/project', withSourcePin = false) {
   };
   const port = { fetch: (request: Request) => codeIoFetch(request, () => Promise.resolve({ operation: 'release.push', public: pair[0], private: pair[1],
     physical: { executor: f.engine, operation, handle, catalogue, providerGeneration: operation.target.providerGeneration } }), send) };
-  const config = { database: f.sql, target: () => ({ public: pair[0], private: pair[1] }) };
+  const config = { database: f.sql, target: () => ({ public: pair[0], private: pair[1] }), storeFetch: send };
   return { ...f, objects, physical, port, control, config, send, operation };
 }
 
@@ -99,7 +98,6 @@ async function legacyPublication(withSourcePin = false) {
     { side: 'private', body_hash: await hashOf(privateIndex) },
     { side: 'public', body_hash: await hashOf(publicIndex) },
   ]);
-  vi.stubGlobal('fetch', f.send);
   return f;
 }
 
@@ -280,7 +278,6 @@ describe('actual API code module through private CodeIo and primary SQL', () => 
     await expect(materialized.read(f.person.id, f.projectId, true)).rejects.toMatchObject({ status: 503 });
 
     const reconcile = () => operatorReconcile(f);
-    vi.stubGlobal('fetch', f.send);
     await expect(reconcile()).rejects.toMatchObject({ status: 503 });
     f.advance(10_000);
     f.control.interruptPrivate = false;

@@ -25,6 +25,9 @@ services:
       PROJECTS_DOMAIN: ${PROJECTS_DOMAIN:?Set PROJECTS_DOMAIN in .env}
       S3_BUCKET_CODE: ${S3_BUCKET_CODE:-mosetta-code}
       S3_BUCKET_CDN: ${S3_BUCKET_CDN:-mosetta-cdn}
+      S3_BUCKET_CODE_PRIVATE: ${S3_BUCKET_CODE_PRIVATE:-mosetta-code-private}
+      S3_BUCKET_PROJECTS: ${S3_BUCKET_PROJECTS:-mosetta-projects}
+      S3_MUTABLE_OBJECTS_SQL: ${S3_MUTABLE_OBJECTS_SQL:-1}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./edge-upstreams.caddy:/etc/caddy/edge-upstreams.caddy:ro
@@ -76,6 +79,7 @@ services:
       NATS_AUTH_TOKEN: ${NATS_AUTH_TOKEN:-}
       VPS_NODE_ID: ${VPS_NODE_ID:-vps-primary}
       S3_INTERNAL_ENDPOINT: ${S3_INTERNAL_ENDPOINT:-http://garage:3900}
+      S3_MUTABLE_OBJECTS_SQL: ${S3_MUTABLE_OBJECTS_SQL:-1}
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-https://s3.${PLATFORM_DOMAIN}}
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
@@ -263,6 +267,7 @@ services:
       SQLD_NAMESPACE_MODE: ${SQLD_NAMESPACE_MODE:-path}
       SQLD_ADMIN_URL: ${SQLD_ADMIN_URL:-http://sqld:8081}
       S3_INTERNAL_ENDPOINT: ${S3_INTERNAL_ENDPOINT:-http://garage:3900}
+      S3_MUTABLE_OBJECTS_SQL: ${S3_MUTABLE_OBJECTS_SQL:-1}
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
       S3_REGION: ${S3_REGION:-auto}

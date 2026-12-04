@@ -32,6 +32,7 @@ export interface IVpsEnv {
   readonly S3_PUBLIC_READ_ACCESS_KEY_ID?: string;
   readonly S3_PUBLIC_READ_SECRET_ACCESS_KEY?: string;
   readonly S3_PUBLIC_READ_GARAGE_DERIVE?: string;
+  readonly S3_MUTABLE_OBJECTS_SQL?: string;
   readonly S3_REGION?: string;
   readonly S3_BUCKET_PROJECTS?: string;
   readonly S3_BUCKET_CODE?: string;

@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { withMutableObjects } from './seed-mutable-objects.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
@@ -214,7 +215,7 @@ function createS3Client({ endpoint, region, accessKeyId, secretAccessKey, fetchI
     return { etag: res.headers.get('etag') };
   }
 
-  return { headObject, getObject, putObject };
+  return { request, headObject, getObject, putObject };
 }
 
 // ---------------------------------------------------------------------------
@@ -222,6 +223,7 @@ function createS3Client({ endpoint, region, accessKeyId, secretAccessKey, fetchI
 // ---------------------------------------------------------------------------
 function encodeHranaValue(value) {
   if (value === null || value === undefined) return { type: 'null' };
+  if (value instanceof Uint8Array) return { type: 'blob', base64: Buffer.from(value).toString('base64') };
   if (typeof value === 'boolean') return { type: 'integer', value: value ? '1' : '0' };
   if (typeof value === 'number') {
     return Number.isSafeInteger(value)
@@ -233,6 +235,7 @@ function encodeHranaValue(value) {
 
 function decodeHranaValue(val) {
   if (!val || val.type === 'null') return null;
+  if (val.type === 'blob') return Buffer.from(val.base64, 'base64');
   if (val.type === 'integer' || val.type === 'float') return Number(val.value);
   return val.value ?? null;
 }
@@ -296,22 +299,31 @@ function createHranaClient(opts, env, rawSqldUrl, fetchImpl = fetch) {
     return data;
   }
 
-  async function query(sql, params = []) {
+  async function execute(sql, params, wantRows) {
     const data = await sendPipeline([
       { type: 'execute', stmt: { sql: 'PRAGMA foreign_keys = ON', want_rows: false } },
       {
         type: 'execute',
-        stmt: { sql, args: params.map(encodeHranaValue), want_rows: true },
+        stmt: { sql, args: params.map(encodeHranaValue), want_rows: wantRows },
       },
       { type: 'close' },
     ]);
-    const execResult = data.results[1]?.response?.result;
+    return data.results[1]?.response?.result;
+  }
+
+  async function query(sql, params = []) {
+    const execResult = await execute(sql, params, true);
     const cols = (execResult?.cols ?? []).map((c, idx) => c.name ?? `col_${idx}`);
     return (execResult?.rows ?? []).map((row) => {
       const obj = {};
       for (let i = 0; i < cols.length; i += 1) obj[cols[i]] = decodeHranaValue(row[i]);
       return obj;
     });
+  }
+
+  async function run(sql, params) {
+    const meta = await execute(sql, params, false);
+    return { meta: { changes: Number(meta?.affected_row_count ?? 0) } };
   }
 
   async function batch(statements) {
@@ -330,7 +342,7 @@ function createHranaClient(opts, env, rawSqldUrl, fetchImpl = fetch) {
     ]);
   }
 
-  return { query, batch };
+  return { query, batch, run };
 }
 
 // ---------------------------------------------------------------------------
@@ -350,6 +362,8 @@ function contentTypeFor(filePath) {
     case '.html':
     case '.htm':
       return 'text/html; charset=utf-8';
+    case '.md':
+      return 'text/markdown; charset=utf-8';
     case '.svg':
       return 'image/svg+xml';
     case '.png':
@@ -405,7 +419,7 @@ async function runPool(items, concurrency, worker) {
   await Promise.all(workers);
 }
 
-async function uploadDirectory(s3, bucket, prefix, dirPath, concurrency) {
+async function uploadDirectory(s3, bucket, prefix, dirPath, concurrency, onlyIfMissing = false) {
   const files = listFilesRecursive(dirPath);
   if (files.length === 0) return 0;
 
@@ -421,6 +435,7 @@ async function uploadDirectory(s3, bucket, prefix, dirPath, concurrency) {
     await s3.putObject(bucket, key, body, {
       contentType: contentTypeFor(file.fullPath),
       cacheControl: isMutable ? 'no-cache' : 'public, max-age=31536000, immutable',
+      onlyIfMissing: isMutable && onlyIfMissing,
     });
   };
 
@@ -1373,6 +1388,7 @@ async function main() {
   const localSqldPort = process.env.LOCAL_SQLD_PORT || env.get('LOCAL_SQLD_PORT');
   const sqldUrl = opts.sqldUrl
     || (localSqldPort ? `http://127.0.0.1:${localSqldPort}` : null)
+    || env.get('SQLD_PRIMARY_URL')
     || env.get('SQLD_URL')
     || 'http://sqld:8080';
 
@@ -1381,8 +1397,11 @@ async function main() {
   const codeBucket = env.get('S3_BUCKET_CODE') || 'mosetta-code';
   const codePrivateBucket = env.get('S3_BUCKET_CODE_PRIVATE') || 'mosetta-code-private';
 
-  const s3 = createS3Client({ endpoint: s3Endpoint, region, accessKeyId, secretAccessKey });
   const db = createHranaClient(opts, env, sqldUrl);
+  const s3 = withMutableObjects(createS3Client({ endpoint: s3Endpoint, region, accessKeyId, secretAccessKey }), db, {
+    enabled: (process.env.S3_MUTABLE_OBJECTS_SQL || env.get('S3_MUTABLE_OBJECTS_SQL')) !== '0',
+    codeBucket, codePrivateBucket, projectsBucket,
+  });
 
   // Step A: Code bundles
   const catalogs = await seedCodeBundles({
@@ -1456,6 +1475,39 @@ async function main() {
   console.log('seed: complete');
 }
 
+function systemSeedStores(envRecord, fetchImpl) {
+  const env = new Map(Object.entries(envRecord).filter(([, v]) => typeof v === 'string'));
+  const accessKeyId = (env.get('S3_ACCESS_KEY_ID') || '').trim();
+  const secretAccessKey = (env.get('S3_SECRET_ACCESS_KEY') || '').trim();
+  if (!accessKeyId || !secretAccessKey) {
+    throw new Error('seed: S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY are required');
+  }
+
+  const s3Endpoint = (env.get('S3_INTERNAL_ENDPOINT') || 'http://garage:3900').trim();
+  const sqldUrl = (env.get('SQLD_PRIMARY_URL') || env.get('SQLD_URL') || 'http://sqld:8080').trim();
+  const region = env.get('S3_REGION') || 'auto';
+  const projectsBucket = env.get('S3_BUCKET_PROJECTS') || 'mosetta-projects';
+  const codeBucket = env.get('S3_BUCKET_CODE') || 'mosetta-code';
+  const codePrivateBucket = env.get('S3_BUCKET_CODE_PRIVATE') || 'mosetta-code-private';
+
+  const db = createHranaClient({ sqldUrl }, env, sqldUrl, fetchImpl);
+  const s3 = withMutableObjects(createS3Client({ endpoint: s3Endpoint, region, accessKeyId, secretAccessKey, fetchImpl }), db, {
+    enabled: env.get('S3_MUTABLE_OBJECTS_SQL') === '1', codeBucket, codePrivateBucket, projectsBucket,
+  });
+  return { db, s3, projectsBucket, codeBucket, codePrivateBucket };
+}
+
+/** Install the prebuilt catalogues without replacing an already active SQL object. */
+export async function uploadPrebuiltCodeBundles(envRecord, { seedDir, concurrency = 8, fetchImpl = fetch }) {
+  const { s3, codeBucket, codePrivateBucket } = systemSeedStores(envRecord, fetchImpl);
+  let uploaded = 0;
+  for (const target of CODE_TARGETS) {
+    uploaded += await uploadDirectory(s3, codeBucket, target.prefix, path.join(seedDir, target.name, 'public'), concurrency, true);
+    uploaded += await uploadDirectory(s3, codePrivateBucket, target.prefix, path.join(seedDir, target.name, 'private'), concurrency, true);
+  }
+  return uploaded;
+}
+
 /**
  * Idempotently seeds Step B system site manifests (`cabinet`, `template`, `landing`)
  * using prebuilt three-tier catalogs from `seedDir` (or S3 fallback).
@@ -1472,22 +1524,7 @@ export async function seedSystemSiteContent(
     fetchImpl = fetch,
   } = {},
 ) {
-  const env = new Map(Object.entries(envRecord).filter(([, v]) => typeof v === 'string'));
-  const accessKeyId = (env.get('S3_ACCESS_KEY_ID') || '').trim();
-  const secretAccessKey = (env.get('S3_SECRET_ACCESS_KEY') || '').trim();
-  if (!accessKeyId || !secretAccessKey) {
-    throw new Error('seed: S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY are required');
-  }
-
-  const s3Endpoint = (env.get('S3_INTERNAL_ENDPOINT') || 'http://garage:3900').trim();
-  const sqldUrl = (env.get('SQLD_PRIMARY_URL') || env.get('SQLD_URL') || 'http://sqld:8080').trim();
-  const region = env.get('S3_REGION') || 'auto';
-  const projectsBucket = env.get('S3_BUCKET_PROJECTS') || 'mosetta-projects';
-  const codeBucket = env.get('S3_BUCKET_CODE') || 'mosetta-code';
-  const codePrivateBucket = env.get('S3_BUCKET_CODE_PRIVATE') || 'mosetta-code-private';
-
-  const s3 = createS3Client({ endpoint: s3Endpoint, region, accessKeyId, secretAccessKey, fetchImpl });
-  const db = createHranaClient({ sqldUrl }, env, sqldUrl, fetchImpl);
+  const { db, s3, projectsBucket, codeBucket, codePrivateBucket } = systemSeedStores(envRecord, fetchImpl);
 
   const readLocalCatalog = (relDir) => {
     if (!seedDir) return null;

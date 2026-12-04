@@ -71,7 +71,8 @@ export class SiteArchiveObjects {
       const { bucket, prefix } = this.layout[kind];
       for (const item of await this.cfg.s3.listAll(bucket, prefix)) {
         const relative = item.key.slice(prefix.length);
-        if (!relative || relative.startsWith('__mosetta_media__/')) continue;
+        if (!relative || relative.startsWith('__mosetta_media__/')
+          || (kind === 'content' && relative === 'manifest.json' && this.hasManagedManifest)) continue;
         const path = `${kind}/${relative}`;
         if (this.paths.has(path)) continue;
         const body = await this.cfg.s3.getBytes(bucket, item.key);
@@ -79,7 +80,22 @@ export class SiteArchiveObjects {
         push(path, body.bytes, body.contentType);
       }
     }
+    if (this.hasManagedManifest) {
+      // SQL may supply a manifest that is absent from the raw bucket listing, or hide a legacy shadow.
+      const { bucket, prefix } = this.layout.content;
+      const manifest = await this.cfg.s3.getBytes(bucket, prefix + 'manifest.json');
+      if (manifest) push('content/manifest.json', manifest.bytes, manifest.contentType);
+    }
     await this.exportManaged(push);
+  }
+
+  get hasManagedManifest(): boolean {
+    const { bucket, prefix } = this.layout.content;
+    return this.cfg.sqlContentManifests === true && bucket === this.cfg.projectsBucket && prefix === `projects/${this.project}/`;
+  }
+
+  assertImportedManifest(state: SiteRegistryState | null, manifest: Uint8Array | undefined): void {
+    if (this.hasManagedManifest && manifest) state?.assertManifestHead(manifest);
   }
 
   private mapMedia(state: SiteRegistryState, media: IPortableMediaRow[], sourceProject: string): void {
@@ -114,7 +130,8 @@ export class SiteArchiveObjects {
     const plane = this.layout[content ? 'content' : 'media'];
     const target = mapped ?? { bucket: plane.bucket, key: plane.prefix + path.slice(content ? 8 : 6) };
     if (!mapped?.media) {
-      await this.cfg.s3.putSiteFile({ bucket: target.bucket, key: target.key, bytes, contentType });
+      const cacheControl = path === 'content/manifest.json' && this.hasManagedManifest ? 'no-cache' : undefined;
+      await this.cfg.s3.putSiteFile({ bucket: target.bucket, key: target.key, bytes, contentType, cacheControl });
       return;
     }
     const media = mapped.media;

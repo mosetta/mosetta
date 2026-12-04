@@ -27,6 +27,7 @@ export type TCodeIoProps = ICodeInvocation & (
 export interface IRootCodeIoConfig extends IRootResourceRuntimeConfig {
   readonly cabinetProjectId: string;
   readonly operatorPermission?: string | null;
+  readonly storeFetch?: typeof fetch;
   readonly sources: IRootSourcePolicyPort;
   /** Return null if the actual primary descriptor no longer owns this configured target. */
   target(project: IProjectRecord, name: string): { readonly public: IStoreConnector; readonly private: IStoreConnector } | null;

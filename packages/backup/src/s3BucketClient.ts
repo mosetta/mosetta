@@ -25,6 +25,14 @@ export interface ISnapshotObject {
   readonly etag: string;
 }
 
+export interface IS3SiteFile {
+  readonly bucket: string;
+  readonly key: string;
+  readonly bytes: Uint8Array;
+  readonly contentType?: string;
+  readonly cacheControl?: string;
+}
+
 export function normalizeEtag(etag: string): string {
   return etag.trim().replace(/^W\//, '').replace(/^"+|"+$/g, '').toLowerCase();
 }
@@ -131,7 +139,7 @@ export class S3BackupBucketClient {
   }
 
   async getBytes(bucket: string, key: string, ifMatch?: string): Promise<ISnapshotObject | null> {
-    const res = await this.client.get(bucket, key, ifMatch ? { ifMatch: `"${normalizeEtag(ifMatch)}"` } : undefined);
+    const res = await this.readObject(bucket, key, ifMatch ? `"${normalizeEtag(ifMatch)}"` : undefined);
     if (res.status === 404) return null;
     if (!res.ok) {
       throw new BackupTransportError(`S3 GET ${bucket}/${key} failed with HTTP ${res.status}`, {
@@ -141,6 +149,10 @@ export class S3BackupBucketClient {
     }
     const bytes = new Uint8Array(await res.arrayBuffer());
     return { bytes, contentType: res.headers.get('content-type') ?? undefined, etag: normalizeEtag(res.headers.get('etag') ?? '') };
+  }
+
+  protected readObject(bucket: string, key: string, ifMatch?: string): Promise<Response> {
+    return this.client.get(bucket, key, ifMatch ? { ifMatch } : undefined);
   }
 
   /** A server-side copy keeps a snapshot independently restorable after its predecessor is pruned. */
@@ -186,10 +198,15 @@ export class S3BackupBucketClient {
     });
   }
 
+  protected createSiteFile(file: IS3SiteFile): Promise<Response> {
+    const { bucket, key, bytes, contentType, cacheControl } = file;
+    return this.client.put(bucket, key, bytes, { contentType, cacheControl, ifNoneMatch: '*' });
+  }
+
   /** Immutable site import: retries may reuse an identical object, concurrent writes may never be overwritten. */
-  async putSiteFile(file: { bucket: string; key: string; bytes: Uint8Array; contentType?: string; cacheControl?: string }): Promise<string> {
-    const { bucket, key, bytes, contentType } = file;
-    const res = await this.client.put(bucket, key, bytes, { contentType, cacheControl: file.cacheControl, ifNoneMatch: '*' });
+  async putSiteFile(file: IS3SiteFile): Promise<string> {
+    const { bucket, key, bytes } = file;
+    const res = await this.createSiteFile(file);
     await res.body?.cancel();
     if (res.ok) return normalizeEtag(res.headers.get('etag') ?? '');
     if (res.status !== 412) throw new BackupTransportError(`Site archive object write returned HTTP ${res.status}`, { status: res.status });

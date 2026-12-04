@@ -163,7 +163,8 @@ async function operatorReconcile(request: Request, rawDb: ISqlDatabase,
   if (body && Object.hasOwn(body, 'catalogueOperationId')) {
     if (typeof body.catalogueOperationId !== 'string') throw new IdentityError('INVALID_REQUEST');
     if (!options.codeIo) throw new IdentityError('IDENTITY_UNAVAILABLE');
-    return reconcileCatalogue(options.codeIo(), body.catalogueOperationId, { authorize: options.authorize });
+    const config = options.codeIo();
+    return reconcileCatalogue(config, body.catalogueOperationId, { authorize: options.authorize, send: config.storeFetch });
   }
   const projectId = await readOptionalProjectId(request);
   const abandonedCreations = await new SqlResourceReconciler(rawDb).abandonStaleCreations(projectId ? { projectId } : {});

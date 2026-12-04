@@ -38,6 +38,7 @@ export function createVpsSitePortabilityFor(
     }),
     projectsBucket: config.projectsBucket,
     cdnBucket: config.cdnBucket,
+    sqlContentManifests: env.S3_MUTABLE_OBJECTS_SQL === '1',
     sqld: new SqldDumpClient({
       url: sqldUrl,
       shardRouter: HranaShardRouter.parse(env.SQLD_SHARDS),

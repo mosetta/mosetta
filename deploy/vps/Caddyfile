@@ -3,7 +3,8 @@
 # Routes:
 #   - Platform hosts, `*.{$PROJECTS_DOMAIN}`, and verified custom domains -> edge-runtime:9000
 #   - S3 API (presigned PUTs) -> garage:3900 (original Host preserved for SigV4)
-#   - Public tile palettes (code.*) & media CDN (cdn.*) -> garage:3902 (Garage s3_web)
+#   - Project catalogue indexes (code.*) -> edge-runtime in SQL mode
+#   - Public palette artifacts & media CDN -> garage:3902 (Garage s3_web)
 #   - Internal sqld namespace router (:8082, never published on host ports) -> sqld:8080
 #
 # TLS:
@@ -79,6 +80,23 @@ s3.{$PLATFORM_DOMAIN} {
 	header Access-Control-Allow-Origin "*"
 	header Access-Control-Expose-Headers "ETag"
 
+	# BEGIN MOSETTA SQL S3 GUARD
+	# The metadata lives in SQL in this mode. Do not expose stale Garage shadow objects via S3.
+	@sql_code_objects {
+		expression `"{$S3_MUTABLE_OBJECTS_SQL:0}" == "1"`
+		path /{$S3_BUCKET_CODE:mosetta-code}/projects/* /{$S3_BUCKET_CODE_PRIVATE:mosetta-code-private}/projects/*
+		path_regexp ^/[^/]+/projects/[a-z0-9][a-z0-9-]*/(index[.]json|deps/index[.]json)$
+	}
+	respond @sql_code_objects 404
+
+	@sql_content_manifest {
+		expression `"{$S3_MUTABLE_OBJECTS_SQL:0}" == "1"`
+		path /{$S3_BUCKET_PROJECTS:mosetta-projects}/projects/*
+		path_regexp ^/[^/]+/projects/[^/]+/manifest[.]json$
+	}
+	respond @sql_content_manifest 404
+	# END MOSETTA SQL S3 GUARD
+
 	# Preserve the incoming Host header so AWS SigV4 presigned URLs verify cleanly.
 	reverse_proxy garage:3900
 }
@@ -88,23 +106,45 @@ code.{$PLATFORM_DOMAIN} {
 	handle @options {
 		header Access-Control-Allow-Origin "*"
 		header Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
-		header Access-Control-Allow-Headers "Origin, Content-Type, Accept, Range"
+		header Access-Control-Allow-Headers "Origin, Content-Type, Accept, Range, If-None-Match"
 		respond 204
 	}
 
-	@descriptor path *.json
-	header @descriptor Cache-Control "no-cache"
+	# BEGIN MOSETTA SQL CODE ROUTE
+	# Preserve the code Host, query and conditional headers. The runtime supplies the ETag and cache policy.
+	@sql_code_index {
+		expression `"{$S3_MUTABLE_OBJECTS_SQL:0}" == "1"`
+		method GET HEAD
+		path_regexp ^/projects/[a-z0-9][a-z0-9-]*/(index[.]json|deps/index[.]json)$
+	}
+	handle @sql_code_index {
+		header Access-Control-Expose-Headers "ETag"
+		reverse_proxy {
+			import /etc/caddy/edge-upstreams.caddy
+			lb_policy round_robin
+			health_uri /__mosetta_vps_health__
+			health_interval 5s
+			health_timeout 3s
+			fail_duration 15s
+		}
+	}
+	# END MOSETTA SQL CODE ROUTE
 
-	@artifact not path *.json
-	header @artifact Cache-Control "public, max-age=31536000, immutable"
+	handle {
+		@descriptor path *.json
+		header @descriptor Cache-Control "no-cache"
+
+		@artifact not path *.json
+		header @artifact Cache-Control "public, max-age=31536000, immutable"
+
+		reverse_proxy garage:3902 {
+			header_up Host {$S3_BUCKET_CODE:mosetta-code}.web.garage.internal
+			header_down -Cache-Control
+		}
+	}
 
 	header Access-Control-Allow-Origin "*"
 	header Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
-
-	reverse_proxy garage:3902 {
-		header_up Host {$S3_BUCKET_CODE:mosetta-code}.web.garage.internal
-		header_down -Cache-Control
-	}
 }
 
 cdn.{$PLATFORM_DOMAIN} {

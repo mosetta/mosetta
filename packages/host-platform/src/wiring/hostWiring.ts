@@ -126,13 +126,15 @@ export function portableHostConfigOf(env: IPortableHostEnv, ports: IHostPorts = 
 export class HostRunnerCache {
   private warm: { readonly loader: IHostConfig['loader']; readonly key: string; readonly runner: FactoryGate } | null = null;
 
+  constructor(private readonly storeFetch?: typeof fetch) {}
+
   get(config: Pick<IHostConfig, 'loader' | 'providerOrigin' | 'providers'>, cache: ReturnType<typeof edgeCache> = edgeCache()): FactoryGate {
     const key = JSON.stringify([config.providerOrigin, config.providers]);
     if (!this.warm || this.warm.loader !== config.loader || this.warm.key !== key) {
       this.warm = {
         loader: config.loader,
         key,
-        runner: new FactoryGate(config.loader, config.providerOrigin, undefined, config.providers, cache),
+        runner: new FactoryGate(config.loader, config.providerOrigin, this.storeFetch, config.providers, cache),
       };
     }
     return this.warm.runner;

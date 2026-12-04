@@ -48,6 +48,7 @@ export interface IVpsApiGatewayOptions {
   readonly platformFetcher: IHttpFetcher;
   readonly identityConsumerEnv: IIdentityConsumerEnv;
   readonly baseFetch: typeof fetch;
+  readonly storeFetch?: typeof fetch;
   readonly publicReadFetch?: (request: Request) => Promise<Response>;
   readonly getPlatformCtx: () => IHostContext;
 }
@@ -106,6 +107,7 @@ export class VpsApiGateway {
     return portableApiConfigOf(this.apiEnvOf(), {
       project: this.apiProjectConfigOf(),
       registryDb: db.registryDb,
+      storeFetch: this.opts.storeFetch,
       allowHttpLocalIssuer: cfg.allowInsecure,
       builder: builderUrl
         ? {
@@ -120,7 +122,7 @@ export class VpsApiGateway {
     const { db, identityConsumerEnv } = this.opts;
     return portableApiCodeIoConfigOf({
       env: this.apiEnvOf(),
-      database: db.registryDb,
+      database: db.strongRegistryDb,
       configured: this.apiConfigOf(),
       rawProjectProviders: this.apiProjectConfigOf().providers,
       verifier: identityVerifierOf(identityConsumerEnv),
