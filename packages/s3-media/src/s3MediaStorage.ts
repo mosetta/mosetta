@@ -1,5 +1,5 @@
 import type { IMediaUploadTicket } from '@mosetta/content/media';
-import { expiredUploadKeys } from '@mosetta/media';
+import { expiredUploadKeys, mediaStagingUploadHeaders } from '@mosetta/media';
 import type { TExpiredMediaUpload } from '@mosetta/media';
 import type { IResourceReadLease } from '@mosetta/host-platform/authorities';
 import type {
@@ -16,6 +16,7 @@ import type {
 } from '@mosetta/tenancy';
 import {
   S3MediaIntegrityError,
+  S3MediaRequestError,
   S3MediaTicketError,
   S3MediaUpstreamError,
 } from './errors';
@@ -133,17 +134,13 @@ export class S3MediaStorage implements IMediaStorageBinding {
     if (ticket.expiresAtMs - at < 1000) {
       throw new S3MediaTicketError('Upload ticket has less than 1 second remaining');
     }
-    const headers = {
-      'content-type': ticket.type,
-      'if-none-match': '*',
-      'cache-control': 'private, no-store',
-      // Some S3 implementations ignore conditional PUTs. Sign an enforced body checksum as well.
-      'x-amz-checksum-sha256': S3MediaKeyCodec.formatSha256Header(ticket.sha256),
-    };
+    const uploadHeaders = mediaStagingUploadHeaders(ticket);
+    if (!uploadHeaders) throw new S3MediaRequestError('Invalid SHA-256 digest');
+    const { headers, signedHeaders } = uploadHeaders;
     const key = S3MediaKeyCodec.privateKey(this.#binding, ticket.stagingKey);
     checkpoint();
     const signed = await this.#client.presignPut(this.#binding.privateBucket, key, {
-      headers: { ...headers, 'content-length': String(ticket.size) },
+      headers: signedHeaders,
       expiresSeconds: Math.max(1, Math.floor((ticket.expiresAtMs - at) / 1000)),
       now: new Date(at),
     });

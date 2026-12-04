@@ -158,6 +158,7 @@ describe('MediaBindingConfig & MediaBindingAllocator', () => {
       stagingKey: 'staging/proj-1/res-1/inc-1',
       type: 'image/png',
       size: 128,
+      sha256: '42'.repeat(32),
       expiresAtMs: nowMs + 60_000,
     } as IMediaTicketRecord;
     const checkpoint = vi.fn();
@@ -179,7 +180,10 @@ describe('MediaBindingConfig & MediaBindingAllocator', () => {
       'content-type': 'image/png',
       'if-none-match': '*',
       'cache-control': 'private, no-store',
+      'x-amz-checksum-sha256': btoa('B'.repeat(32)),
     });
+    expect(new URL(signed.url).searchParams.get('X-Amz-SignedHeaders'))
+      .toBe('cache-control;content-length;content-type;host;if-none-match;x-amz-checksum-sha256');
     expect(checkpoint).toHaveBeenCalledTimes(2);
 
     await expect(

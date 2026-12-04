@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { AppError } from '@mosetta/core';
 import { PRIVATE_MEDIA_PREFIX } from '@mosetta/content/media';
 import type { IResourceReadLease } from '@mosetta/host-platform/authorities';
+import { MediaBindingAllocator } from '@mosetta/media';
 import { verifyPresigned } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import { mediaStorageFingerprint } from '@mosetta/tenancy';
@@ -535,6 +536,20 @@ describe('S3MediaStorage', () => {
     expect(signedUrl.pathname).toContain(`/${f.privateBucket}/${f.privatePrefix}${PRIVATE_MEDIA_PREFIX}`);
     expect(signedUrl.searchParams.get('X-Amz-SignedHeaders')).toBe('cache-control;content-length;content-type;host;if-none-match;x-amz-checksum-sha256');
     expect(upload.url).not.toContain(f.credentials.secretAccessKey);
+
+    const managedUpload = await MediaBindingAllocator.presignStagingUpload({
+      target: {
+        endpoint: f.internalEndpoint,
+        publicEndpoint: f.presignEndpoint,
+        bucket: f.privateBucket,
+        privatePrefix: f.privatePrefix,
+        credentials: f.credentials,
+      },
+      ticket: f.ticket,
+      checkpoint: () => undefined,
+      now: () => fixedNow,
+    });
+    expect(managedUpload).toEqual(upload);
 
     const simulatedBrowserRequest = new Request(upload.url, {
       method: 'PUT',

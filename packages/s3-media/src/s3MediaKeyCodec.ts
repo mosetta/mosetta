@@ -1,4 +1,5 @@
 import { PRIVATE_MEDIA_PREFIX } from '@mosetta/content/media';
+import { mediaUploadChecksum } from '@mosetta/media';
 import { safeStoreKey } from '@mosetta/stores';
 import type { IManagedMediaProfile, IProjectMediaStorageBinding } from '@mosetta/tenancy';
 import {
@@ -62,12 +63,9 @@ export class S3MediaKeyCodec {
 
   /** Encodes the expected SHA-256 from the upload ledger as an S3 checksum header. */
   static formatSha256Header(digest: string): string {
-    if (!/^[0-9a-f]{64}$/.test(digest)) throw new S3MediaRequestError('Invalid SHA-256 digest');
-    let binary = '';
-    for (let i = 0; i < digest.length; i += 2) {
-      binary += String.fromCharCode(Number.parseInt(digest.slice(i, i + 2), 16));
-    }
-    return btoa(binary);
+    const checksum = mediaUploadChecksum(digest);
+    if (checksum === null) throw new S3MediaRequestError('Invalid SHA-256 digest');
+    return checksum;
   }
 
   /** Decodes an S3 base64 `x-amz-checksum-sha256` header into a 64-char lowercase hex string. */

@@ -9,9 +9,10 @@ import type {
   IProjectMediaStorageBinding,
   IProjectRecord,
 } from '@mosetta/tenancy';
-import { MediaAuthError } from './errors';
+import { MediaAuthError, MediaRequestError } from './errors';
 import { MediaBindingConfig } from './mediaBindingConfig';
 import type { IMediaBindingsOptions } from './mediaBindingConfig';
+import { mediaStagingUploadHeaders } from './mediaUploadHeaders';
 import type { IMediaStorageBinding } from './storageModel';
 
 export { MediaBindingConfig } from './mediaBindingConfig';
@@ -90,11 +91,9 @@ export class MediaBindingAllocator {
     if (ticket.expiresAtMs - at < 1000) {
       throw MediaAuthError.invalidPass('Media upload ticket has less than 1 second remaining');
     }
-    const headers = {
-      'content-type': ticket.type,
-      'if-none-match': '*',
-      'cache-control': 'private, no-store',
-    };
+    const uploadHeaders = mediaStagingUploadHeaders(ticket);
+    if (!uploadHeaders) throw new MediaRequestError('Invalid SHA-256 digest');
+    const { headers, signedHeaders } = uploadHeaders;
     const key = target.privatePrefix + PRIVATE_MEDIA_PREFIX + safeStoreKey(ticket.stagingKey);
     const signingBase = target.publicEndpoint ? target.publicEndpoint.replace(/\/?$/, '/') : target.endpoint;
     const url = new URL(`${target.bucket}/${key.split('/').map(encodeURIComponent).join('/')}`, signingBase);
@@ -103,7 +102,7 @@ export class MediaBindingAllocator {
       url: url.toString(),
       credentials: target.credentials,
       method: 'PUT',
-      headers: { ...headers, 'content-length': String(ticket.size) },
+      headers: signedHeaders,
       expiresSeconds: Math.max(1, Math.floor((ticket.expiresAtMs - at) / 1000)),
       now: new Date(at),
     });

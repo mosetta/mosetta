@@ -22,4 +22,5 @@ export * from './mediaController';
 export * from './mediaRuntime';
 export * from './streamDigests';
 export * from './mediaBindings';
+export * from './mediaUploadHeaders';
 export * from './mediaAuthority';
