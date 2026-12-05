@@ -3,6 +3,7 @@
 // it says so itself (`mosetta.workbench` in its package.json), whichever way the site connects it.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Errors } from '@mosetta/core';
+import { ProvidedContext } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
 import type { TWorkbenchRole } from '@mosetta/content/workbench';
 import { EditorRequestError } from '../../src/errors';
@@ -27,6 +28,12 @@ export interface IRolePalettesState {
   readonly failed: string | null;
   readonly retry: () => void;
 }
+
+// The shell and Home are separate tile bundles. They share the context object;
+// each shell still provides its own palettes to its own children.
+const ROLE_PALETTES_CONTEXT = Symbol.for('mosetta.workbench.rolePalettesContext');
+const contextHost = globalThis as Record<symbol, ProvidedContext<readonly IRolePalette[]> | undefined>;
+export const RolePalettesContext = (contextHost[ROLE_PALETTES_CONTEXT] ??= new ProvidedContext<readonly IRolePalette[]>('workbenchRolePalettes'));
 
 interface IServicesCacheEntry {
   state: 'loading' | 'ready' | 'failed';

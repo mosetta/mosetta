@@ -38,9 +38,8 @@ export interface IPageDraftListItem extends Omit<IDraftSummary, 'pattern'> {
 }
 
 /**
- * A page as the panel lists it. The entity name stays the storage key; the PATTERNS are read out
- * of the documents (live revision + each draft) because the meta deliberately knows nothing about
- * content — the panel presents routes, so the listing carries them.
+ * A page as the panel lists it. The entity name stays the storage key. The listing includes
+ * the route of the live revision and the working route of each draft.
  */
 export interface IPageListEntry {
   readonly name: string;

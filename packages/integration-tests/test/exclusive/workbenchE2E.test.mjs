@@ -66,6 +66,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   let agentPort = null;
   let session = null;
   let originalFetch = null;
+  let browserFetch = null;
+  let paletteRoleRequests = 0;
+  let paletteRoleResponses = 0;
 
   async function until(what, cond, timeoutMs = 15000) {
     const startedAt = Date.now();
@@ -215,7 +218,15 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
     originalFetch = globalThis.fetch;
     session = await devEditorSession(dev, originalFetch.bind(globalThis));
-    globalThis.fetch = session.fetch;
+    browserFetch = async (input, init) => {
+      const { pathname } = new URL(input instanceof Request ? input.url : input, WORKER_ORIGIN);
+      const paletteRoles = pathname.startsWith('/api/server-action/') && pathname.endsWith('/paletteRoles');
+      if (paletteRoles) paletteRoleRequests += 1;
+      const response = await session.fetch(input, init);
+      if (paletteRoles) paletteRoleResponses += 1;
+      return response;
+    };
+    globalThis.fetch = browserFetch;
 
     // mounted here, past the server: led the way the server leads it (versionAlignment.ts)
     page = asServed(JSON.parse(fs.readFileSync(path.join(distro, 'pages', 'draft.json'), 'utf8')));
@@ -268,7 +279,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
 
   afterAll(async () => {
     // SIGKILL: workerd occasionally survives SIGTERM and its stdio pipes then keep node alive forever
-    if (globalThis.fetch === session?.fetch) globalThis.fetch = originalFetch;
+    if (globalThis.fetch === browserFetch) globalThis.fetch = originalFetch;
     await dev?.shutdown();
     try { fs.rmSync(contentRoot, { recursive: true, force: true }); } catch { /* ignore */ }
   });
@@ -278,6 +289,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(view(), 'Home first').toBe('home');
     expect(q('[data-test-id="workbench-home"]'), 'the project card').toBeTruthy();
     expect(q('[data-test-id="workbench-canvas"]'), 'no canvas until a page is opened').toBeNull();
+    await until('paletteRoles answered on Home', () => paletteRoleResponses > 0);
+    expect(paletteRoleRequests, 'the shell and Home share one paletteRoles request').toBe(1);
     goPages();
     await until('the pages view lists sandbox in the tree', () =>
       q('[data-test-id="workbench-main"] [data-test-id="pages-tree"] [data-page="sandbox"]') !== null);

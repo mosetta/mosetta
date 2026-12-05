@@ -56,10 +56,18 @@ export class ListPagesAction extends ContentAction<IKindInput & { scopeId?: stri
     return builder.object({ kind: s.contentKind.optional(), scopeId: builder.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/).optional() });
   }
 
-  // The listing carries ROUTES: patterns are versioned with the documents. The live one is read
-  // off the publish markers (the route table itself), a draft's comes with its summary — one
-  // listing and the entities side by side, no document opened twice. A prefab has no route.
+  private visible(entry: { meta: IPageListEntry['meta'] }, scopeId: string | undefined): boolean {
+    return (scopeId === undefined || entry.meta.scopeId === scopeId) && this.readable(entry.meta);
+  }
+
   protected async run({ kind = 'pages', scopeId }: IKindInput & { scopeId?: string }): Promise<{ pages: IPageListEntry[] }> {
+    // Managed hosts synthesize this read from the SQL manifest. Standalone and older hosts
+    // return 404 for the virtual key and retain their existing content transport.
+    const projected = await this.transport.read(`_workbench/${kind}.json`) as { pages: IPageListEntry[] } | null;
+    if (projected !== null) {
+      return { pages: projected.pages.filter((entry) => this.visible(entry, scopeId)) };
+    }
+
     const snapshot = new ManagedContentSnapshot(this.transport);
     const content = new ContentRepository(snapshot);
     const [entities, live] = await Promise.all([
@@ -67,7 +75,7 @@ export class ListPagesAction extends ContentAction<IKindInput & { scopeId?: stri
       kind === 'pages' ? content.livePatterns().catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>()),
     ]);
     const pages: IPageListEntry[] = entities
-      .filter((entity) => (scopeId === undefined || entity.meta.scopeId === scopeId) && this.readable(entity.meta))
+      .filter((entity) => this.visible(entity, scopeId))
       .map((entity) => ({
         name: entity.name,
         target: snapshot.target(kind, entity.name),

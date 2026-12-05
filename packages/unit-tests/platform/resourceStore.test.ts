@@ -19,7 +19,7 @@ import { ProjectPermissionCatalogues } from '../../host-platform/src/permissions
 import { FixedCredentialStoreReadAuthority, publicResourceStoreCapability, ResourceStoreCapability, SourcePinnedStoreCapability } from '../../host-platform/src/authorities';
 import { captureResourceRead, resourceReadFetch } from '../../host-platform/src/authorities';
 import type { IResourceStorePrimary, ISourcePinnedStoreAssets } from '../../host-platform/src/authorities';
-import { CapabilityError } from '../../stores/src/stores';
+import { CapabilityError, tileHostOf } from '../../stores/src/stores';
 import type { ICapabilityGrant, IStoreConnector } from '../../stores/src/stores';
 import { sriOf } from '../../server/src/factory/shared';
 import { SITE_PERMISSIONS } from '../../content/src/permissionCatalogue';
@@ -212,6 +212,35 @@ describe('action-private resource store reads', () => {
     expect(f.requests).toEqual([]);
     const published = await cap.list('pages/published/');
     expect(published.map(({ key }) => key)).toEqual(['pages/published/%2Farticle~article~1']);
+  });
+
+  it('serves the Workbench listing from the scoped SQL snapshot without opening draft blobs', async () => {
+    const f = await fixture();
+    const props = await captureResourceRead(f.runtimeConfig, f.projectId, f.program.accessToken);
+    const list = (kind: 'pages' | 'prefabs') => resourceReadFetch(f.runtimeConfig, props, new Request('https://managed-store.internal/get', {
+      method: 'POST',
+      body: JSON.stringify({ providerKey: tileHostOf(f.grant.provider), key: `_workbench/${kind}.json`, etag: null }),
+    }), f.fetchImpl);
+
+    const pages = await list('pages');
+    expect(pages.headers.get('cache-control')).toBe('private, no-store');
+    expect(await pages.json()).toEqual({ pages: [{
+      name: 'article',
+      target: { resourceId: 'resource-😀', incarnation: 'incarnation-common', accessVersion: 1 },
+      meta: expect.objectContaining({ scopeId: 'common', live: 1 }),
+      drafts: [{ id: 'd-000001', seq: 1, createdAt: '', baseRev: 1, pattern: '/article' }],
+      livePattern: '/article',
+    }] });
+    expect(await (await list('prefabs')).json()).toEqual({ pages: [{
+      name: 'card',
+      target: { resourceId: 'prefab-card', incarnation: 'incarnation-card', accessVersion: 1 },
+      meta: expect.objectContaining({ scopeId: 'common', live: 1, type: 'unit' }),
+      drafts: [],
+      livePattern: null,
+    }] });
+    expect(f.requests).toEqual([]);
+    await (await f.mutate('move')).complete();
+    expect(await (await list('pages')).json()).toEqual({ pages: [] });
   });
 
   it('lists multiple resources within the unchanged original window in stable ownership order with zero R2 calls', async () => {

@@ -11,7 +11,8 @@ import '../content/workbenchScale.css';
 import './workbenchHome.css';
 import { WorkbenchAddress } from '../workbench/workbenchAddress';
 import { IProjectInfo, useProjectInfo } from '../workbench/projectInfo';
-import { roleRouteOf, useRolePalettes } from '../workbench/paletteRoles';
+import { RolePalettesContext, roleRouteOf, useRolePalettes } from '../workbench/paletteRoles';
+import type { IRolePalette } from '../workbench/paletteRoles';
 import { ResourcesCard } from './resources';
 import { NotesCard } from './notes';
 import { ProjectIcon } from './projectIcon';
@@ -191,14 +192,13 @@ function HomeFactsAside({ project, base, origin, hasAssistant, listed, prefabCou
 }
 
 /** Home: the project header, live preview card, and at-a-glance facts sidebar. */
-function HomeView({ project, base }: { project: IProjectInfo; base: string }): ReactElement {
+function HomeView({ project, base, palettes }: { project: IProjectInfo; base: string; palettes: readonly IRolePalette[] }): ReactElement {
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
   const addresses = [origin, ...(project.publicOrigin && project.publicOrigin !== origin ? [project.publicOrigin] : [])];
   const pages = useServerAction({ token: listPagesToken, input: { kind: 'pages' } });
   const prefabs = useServerAction({ token: listPagesToken, input: { kind: 'prefabs' } });
   const listed = pages.isSuccess() && pages.serverData.ok ? pages.serverData.pages : null;
   const prefabCount = prefabs.isSuccess() && prefabs.serverData.ok ? prefabs.serverData.pages.length : null;
-  const palettes = useRolePalettes(project);
   return (
     <div className="workbench__home"
          data-test-id="workbench-home">
@@ -236,17 +236,29 @@ function HomeView({ project, base }: { project: IProjectInfo; base: string }): R
   );
 }
 
+function StandaloneHome({ project, base }: { project: IProjectInfo; base: string }): ReactElement {
+  const palettes = useRolePalettes(project);
+  return <HomeView project={project}
+                   base={base}
+                   palettes={palettes} />;
+}
+
 function HomeBlock(): ReactElement | null {
   const route = useRoute();
   const project = useProjectInfo();
+  const palettes = RolePalettesContext.useOptional();
   const preview = useIsPreviewMode();
   if (preview) {
     return <div className="workbench__home workbench__home--bare"
                 data-workbench-preview-stub>Home inside a preview does not load the site</div>;
   }
   if (typeof window === 'undefined') return null; // the facts and the frame are the browser's
+  const base = WorkbenchAddress.basePathOf(route?.pattern ?? null, window.location.pathname);
+  if (palettes === null) return <StandaloneHome project={project}
+                                                base={base} />;
   return <HomeView project={project}
-                   base={WorkbenchAddress.basePathOf(route?.pattern ?? null, window.location.pathname)} />;
+                   base={base}
+                   palettes={palettes} />;
 }
 
 export default markInternalTile(defineComponentSide({

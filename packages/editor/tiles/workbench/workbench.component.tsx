@@ -29,7 +29,7 @@ import type { IProjectInfo } from './projectInfo';
 import { CanvasTools, EDITOR_TOOLS_TOKEN } from '../canvas/canvasTools';
 import { AssistantPanel } from './assistant';
 import type { IAssistantHost } from './assistant';
-import { roleRouteOf, useRolePalettesState } from './paletteRoles';
+import { RolePalettesContext, roleRouteOf, useRolePalettesState } from './paletteRoles';
 import { ONBOARDING_PARAM, WorkbenchOnboarding } from './onboarding';
 import { takeTaskToken } from '../memory/memoryCommon';
 import { useSelectedScope } from './selectedScope';
@@ -247,16 +247,18 @@ function Shell(): ReactElement {
                    onPinned={sidebar.onPinned} />
         )}
         <ProvideDiScope scope={toolsScope}>
-          <ShellMain studio={studio}
-                     placement={placement}
-                     base={base}
-                     project={project}
-                     palettesState={palettesState}
-                     selectedScope={selectedScope}
-                     assistantHost={assistantHost}
-                     assistant={assistant}
-                     domainHref={domainHrefOf(project)}
-                     expandAssistant={expandAssistant}>{children}</ShellMain>
+          <RolePalettesContext.Provide value={palettesState.palettes}>
+            <ShellMain studio={studio}
+                       placement={placement}
+                       base={base}
+                       project={project}
+                       palettesState={palettesState}
+                       selectedScope={selectedScope}
+                       assistantHost={assistantHost}
+                       assistant={assistant}
+                       domainHref={domainHrefOf(project)}
+                       expandAssistant={expandAssistant}>{children}</ShellMain>
+          </RolePalettesContext.Provide>
         </ProvideDiScope>
       </div>
     </TooltipHost>
