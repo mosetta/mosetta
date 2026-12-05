@@ -32,9 +32,11 @@ import {
   withPublicOrigin,
   withSite,
 } from './hostHeaders';
-import { asShared, previewNoticePage, readablePreview } from './hostPreviewDoors';
+import { previewNoticePage, readablePreview } from './hostPreviewDoors';
 import type { TKeepAlive } from './hostPreviewDoors';
 import { secretsThrough } from './hostSecrets';
+import { finishRunnerResponse, runUnmeasured, startHostActionTrace } from './hostActionTelemetry';
+import type { HostActionTrace } from './hostActionTelemetry';
 import { startHostRequestTrace } from './hostTelemetry';
 import { asLooked, lookOf, withLook } from './previewOverride';
 import { withDefaultIcon } from './siteIcon';
@@ -72,17 +74,26 @@ async function resolveDraftAccess(selected: Request, identified: Request, config
   return readablePreview(await boundedHostConfig(config), preview);
 }
 
-function createHostExecution(config: IHostConfig): TRequestExecution {
+function createHostExecution(config: IHostConfig, actionTrace?: HostActionTrace): TRequestExecution {
   return async (selected, target) => {
+    const trace = actionTrace?.forTarget(target);
+    const measure = trace?.measure ?? runUnmeasured;
     try {
-      const special = (await config.personalExecution?.(selected, target)) ?? (await config.platformExecution?.(selected, target));
-      if (special) return special;
-      const gated = await gateActionRequest(selected, config);
+      const special = await measure('admission.special', async () => (
+        (await config.personalExecution?.(selected, target)) ?? (await config.platformExecution?.(selected, target))
+      ));
+      if (special) {
+        if (!(special instanceof Response)) trace?.admit(special.request);
+        return special;
+      }
+      const gated = await measure('admission.gate', () => gateActionRequest(selected, config));
       if (gated instanceof Response) return gated;
-      const identified = config.identity ? await config.identity.inward(gated) : withIdentity(gated, null);
-      const draftAccess = await resolveDraftAccess(gated, identified, config);
+      const identity = config.identity;
+      const identified = identity ? await measure('admission.identity', () => identity.inward(gated)) : withIdentity(gated, null);
+      trace?.admit(identified);
+      const draftAccess = await measure('admission.preview', () => resolveDraftAccess(gated, identified, config));
       const inward = withSite(withDraftAccess(identified, draftAccess), config.siteCode);
-      return config.execution ? await config.execution(inward, target) : { request: inward };
+      return config.execution ? await config.execution(inward, target, trace?.measure) : { request: inward };
     } catch (error) {
       // safe: action execution boundary returns sanitized identity failure JSON
       const failure = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
@@ -217,6 +228,7 @@ async function serveThroughRunner(
   },
 ): Promise<Response> {
   const { request, url, config, runner, ctx, execution, run, waitUntil, keepAlive, previewToken } = input;
+  const actionTrace = startHostActionTrace(request, config);
   const traceSession = await startHostRequestTrace(request, config, {
     enabled: !isEditingSurface(url, config) && !url.pathname.startsWith('/__mosetta__/'),
     waitUntil,
@@ -233,12 +245,12 @@ async function serveThroughRunner(
   const heldPreview = await config.preview?.held() ?? undefined;
   const inward = prepareRunnerInward(admitted, config, { hasPreview: Boolean(heldPreview), lookKey: look.key });
   const dbGrant = config.projectId ? config.databaseGrant?.(config.projectId, ctx) : undefined;
+  const actionExecution = actionTrace ? createHostExecution(config, actionTrace) : execution;
   const runWork = runner.fetch(inward, undefined, hostGrantThrough(ctx, undefined, heldPreview), waitUntil,
-    secretsThrough(ctx, config.projectId), undefined, undefined, dbGrant, execution, traceSession.factoryTelemetry);
+    secretsThrough(ctx, config.projectId), undefined, undefined, dbGrant, actionExecution, traceSession.factoryTelemetry);
   const keepAliveAction = request.method === 'POST' && url.pathname.startsWith('/api/server-action/') && Boolean(config.platformExecution);
   const response = await (keepAliveAction ? keepAlive(runWork) : runWork);
-  const answered = previewToken !== null ? asShared(response) : response;
-  traceSession.finish(answered.status);
+  const answered = finishRunnerResponse(response, traceSession, { actionTrace, waitUntil, shared: previewToken !== null });
   return look.on ? asLooked(request, answered, !isEditingSurface(url, config)) : answered;
 }
 

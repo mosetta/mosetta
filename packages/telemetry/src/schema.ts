@@ -1,6 +1,9 @@
 export {
   HOST_TELEMETRY_EVENTS,
   HOST_TELEMETRY_EVENT_TOKENS,
+  hostWorkbenchActionStart,
+  hostWorkbenchActionPhase,
+  hostWorkbenchActionEnd,
   TelemetrySchemaCatalog,
 } from './schemaCatalog';
 export type {

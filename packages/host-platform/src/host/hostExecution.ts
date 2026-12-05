@@ -13,6 +13,9 @@ import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { TRequestExecution } from '@mosetta/server/factoryGate';
 import { callerOutboundThrough } from './callerOutbound';
 import type { ICallerDestination } from './callerOutbound';
+import { runUnmeasured } from './hostActionTelemetry';
+import type { TActionMeasure } from './hostActionTelemetry';
+import type { IHostConfig } from './hostConfigTypes';
 
 /** The actual event's identity adapter, never an application-provided proof or role list. */
 export interface IHostCallbackIdentity {
@@ -102,6 +105,7 @@ async function resolveExecutionGrants(
     readonly target: Parameters<TRequestExecution>[1];
     readonly hasAllowances: boolean;
     readonly skipStore: boolean;
+    readonly measure: TActionMeasure;
   },
 ): Promise<{
   readonly store: Awaited<ReturnType<typeof hostStoreReadsThrough>> | undefined;
@@ -109,10 +113,12 @@ async function resolveExecutionGrants(
   readonly child: IIdentityDelegatedAccess | null;
 }> {
   if (!input.hasAllowances) return { store: undefined, content: null, child: null };
+  const { measure } = input;
+  const policy = config.contentSourcePolicy;
   const [store, content, child] = await Promise.all([
-    input.skipStore ? Promise.resolve(undefined) : resolveStoreReadGrant(identity, config, { origin: input.origin, ctx: input.ctx }),
-    config.contentSourcePolicy ? config.contentSourcePolicy.bind(input.target, 'content') : Promise.resolve(null),
-    identity.delegate({ via: 'tile:' + input.target.moduleId, projects: [{ projectId: config.projectId! }] }),
+    input.skipStore ? Promise.resolve(undefined) : measure('callback.content-read', () => resolveStoreReadGrant(identity, config, { origin: input.origin, ctx: input.ctx })),
+    policy ? measure('callback.source', () => policy.bind(input.target, 'content')) : Promise.resolve(null),
+    measure('callback.delegate', () => identity.delegate({ via: 'tile:' + input.target.moduleId, projects: [{ projectId: config.projectId! }] })),
   ]);
   return { store, content, child };
 }
@@ -141,11 +147,11 @@ export function hostExecutionOf(
   identity: IHostCallbackIdentity,
   config: IHostExecutionConfig,
   ctx: IHostContext | undefined,
-): TRequestExecution {
-  return async (request, target) => {
+): NonNullable<IHostConfig['execution']> {
+  return async (request, target, measure = runUnmeasured) => {
     if (typeof ctx?.exports?.CallerOutbound !== 'function') return { request, callerOutbound: null };
     if (!config.projectId) throw new IdentityError('INVALID_CONFIG');
-    const caller = await identity.callbackCaller();
+    const caller = await measure('callback.caller', () => identity.callbackCaller());
     if (caller && caller.current.projectId !== config.projectId) throw new IdentityError('INVALID_CONFIG');
     const url = new URL(request.url);
     const editorAction = editorContentActionOf(url.pathname);
@@ -158,6 +164,7 @@ export function hostExecutionOf(
       target,
       hasAllowances: Boolean(caller?.current.may.length),
       skipStore: Boolean(editorAction && MUTATION_ONLY_CONTENT_ACTIONS.has(editorAction)),
+      measure,
     });
     const callback = buildCallbackOutbound(request, config, { origin: url.origin, ctx, content: grants.content, child: grants.child });
     return { request, ...(grants.store ? { store: grants.store } : {}), callerOutbound: callback };

@@ -15,6 +15,7 @@ import type { IHostPreview } from '../bridges/hostPreview';
 import type { IResourceReadAuthorityBinding } from '../bridges/hostResourceStore';
 import type { IRootSourcePolicies } from '../bridges/sourceBindings';
 import type { IRootSourcePolicyPort } from '../bridges/sourcePolicyPort';
+import type { TActionMeasure } from './hostActionTelemetry';
 import type { IHostIdentity } from './hostIdentity';
 import type { TPeople } from './people';
 import type { TPersonalExecution } from './personalExecution';
@@ -83,7 +84,9 @@ export interface IHostConfig {
   /** One inbound event only. Never put this port in a shared host configuration cache. */
   readonly identity?: IHostIdentity;
   /** Private invocation context after routing. Never retain this callback in a warm base config. */
-  readonly execution?: TRequestExecution;
+  readonly execution?: (
+    ...args: [...Parameters<TRequestExecution>, measure?: TActionMeasure]
+  ) => ReturnType<TRequestExecution>;
   /** Trusted source-qualified personal actions are classified after actual routing. Event only. */
   readonly personalExecution?: TPersonalExecution;
   /** Public API/palette routing metadata; it grants no callback authority. */
