@@ -1036,6 +1036,54 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       expect(mosettaDeploy).toMatch(/MOSETTA_CABINET|MOSETTA_TARGET|--cabinet|--target-path/);
     });
 
+    it('flushes system pages only after accepting the packed palette, with a separate operator credential', () => {
+      const workflows = [{ root: MOSETTA_ROOT, expected: 1 }, ...(HAS_CLOUD ? [{ root: MOSETTA_CLOUD_ROOT, expected: 2 }] : [])];
+      for (const { root, expected } of workflows) {
+        const workflow = fs.readFileSync(path.join(root, '.github', 'workflows', 'deploy-stages.yml'), 'utf8');
+        const steps = workflow.split(/^      - /m);
+        const flushes = steps.flatMap((step, index) => step.includes('release.mjs flush --app') ? [index] : []);
+        expect(flushes, root).toHaveLength(expected);
+        for (const index of flushes) {
+          const publish = steps[index - 1];
+          const flush = steps[index];
+          expect(publish, root).toMatch(/ pack --app "\$app"\s*\n.*push --root "\$app" .*--no-build/m);
+          expect(publish, root).not.toContain('|| echo');
+          expect(publish, root).not.toContain('MOSETTA_OPERATOR_TOKEN');
+          expect(flush, root).toMatch(/MOSETTA_OPERATOR_TOKEN: \$\{\{ secrets\.MOSETTA_OPERATOR_TOKEN_STAGE(?:_VPS)? \}\}/);
+          expect(flush, root).not.toContain('MOSETTA_TOKEN:');
+        }
+      }
+    });
+
+    it('packs Workbench with the app frame and the matching platform block versions', async () => {
+      const pack = path.join(MOSETTA_ROOT, 'tools', 'system-pages', 'release.mjs');
+      const editor = readJson(path.join(MOSETTA_ROOT, 'packages', 'editor', 'package.json')).version;
+      const apps = [path.join(MOSETTA_ROOT, 'apps', 'cabinet'), path.join(MOSETTA_ROOT, 'apps', 'docs')];
+      for (const app of apps) {
+        const { name, version } = readJson(path.join(app, 'package.json'));
+        const dist = tracker.makeTempDir('system-palette-pages-');
+        const release = path.join(dist, 'public', `${name}@${version}`);
+        fs.mkdirSync(release, { recursive: true });
+        fs.writeFileSync(path.join(release, 'manifest.json'), JSON.stringify({ pkg: name, release: version }));
+        const packed = await runNodeBin(pack, ['pack', '--app', app, '--dist', dist]);
+        expect(packed.status, packed.stderr).toBe(0);
+        const { entries } = readJson(path.join(release, 'site-pages.json'));
+        const workbench = entries.find((entry) => entry.name === 'workbench');
+        const root = name === '@mosetta/cabinet' ? `${name}@${version}/main` : `@mosetta/editor@${editor}/page`;
+        expect(workbench).toMatchObject({
+          locked: true,
+          document: { reference: root, children: [{ reference: '@mosetta/editor@live/workbench/prefab' }] },
+        });
+        expect(entries.find((entry) => entry.name === 'mcp')).toMatchObject({
+          locked: true,
+          document: { reference: `@mosetta/editor@${editor}/mcp/server`, endpoint: { handler: 'mcp' } },
+        });
+        if (name === '@mosetta/docs') {
+          expect(entries.find((entry) => entry.name === 'mcpReference')?.document.pattern).toBe('/mcp-reference');
+        }
+      }
+    });
+
     it('F13-T1.6 deploy/vps/seed.mjs seeds cabinet, template, and landing using canonical <pkg>@<ver>/<tile> and <pkg>@live/<name>/prefab refs', async () => {
       const seedDir = tracker.makeTempDir('pnp-f13-vps-seed-');
       const cabinetDir = tracker.makeTempDir('pnp-f13-vps-cab-');
@@ -1156,6 +1204,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
         path.join(MOSETTA_CLOUD_ROOT, 'tools', 'cabinet', 'compose.mjs'),
         path.join(MOSETTA_CLOUD_ROOT, 'tools', 'landing', 'compose.mjs'),
         path.join(MOSETTA_CLOUD_ROOT, 'tools', 'platform', 'systemProject.mjs'),
+        path.join(MOSETTA_CLOUD_ROOT, 'apps', 'landing', 'system-pages.mjs'),
       ];
 
       for (const filePath of HAS_CLOUD ? files : files.slice(0, 1)) {
@@ -1168,7 +1217,8 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       expect(fs.readFileSync(files[0], 'utf8')).toContain('@mosetta/docs');
       if (HAS_CLOUD) {
         expect(fs.readFileSync(files[1], 'utf8')).toContain('@mosetta/cabinet');
-        expect(fs.readFileSync(files[2], 'utf8')).toContain('@mosetta/landing');
+        expect(fs.readFileSync(files[2], 'utf8')).toContain('system-pages.mjs');
+        expect(fs.readFileSync(files[4], 'utf8')).toContain('@mosetta/landing');
         expect(fs.readFileSync(files[3], 'utf8')).toContain('@mosetta/editor');
       }
     });

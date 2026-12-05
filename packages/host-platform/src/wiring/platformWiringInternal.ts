@@ -1,4 +1,5 @@
 import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
+import { runSystemPageRequest } from '../authorities/content/systemPageRelease';
 import { SITE_ICON_COMMAND_PATH } from '@mosetta/content/siteIconMutations';
 import { IdentityError } from '@mosetta/identity';
 import type { FactoryGate } from '@mosetta/server/factoryGate';
@@ -254,10 +255,12 @@ export async function handlePlatformInternalRoutes(request: Request, options: II
   }
   const isRebuild = pathname === PLATFORM_INTERNAL_PREFIX + '/content/rebuild-manifests';
   const isMigrate = pathname === PLATFORM_INTERNAL_PREFIX + '/operator/migrate';
-  if ((isRebuild || isMigrate) && request.method === 'POST') {
+  const isSystemPages = pathname === PLATFORM_INTERNAL_PREFIX + '/operator/system-pages';
+  if ((isRebuild || isMigrate || isSystemPages) && request.method === 'POST') {
     const secret = options.internalSecret;
     if (!secret || request.headers.get(INTERNAL_SECRET_HEADER) !== secret) return new Response(null, { status: 403 });
     const { database, providers, secrets: configSecrets } = options.previewReadConfig();
+    if (isSystemPages) return runSystemPageRequest({ request, database, providers, fetch: options.contentFetch() });
     return runOperatorMigrationRequest({
       request,
       isRebuild,

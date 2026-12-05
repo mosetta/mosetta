@@ -5,6 +5,7 @@ import type { IHostContext } from '@mosetta/server/storeCapability';
 import { SqlResourceReconciler } from '@mosetta/tenancy';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import { reconcileCatalogue } from '../authorities/catalogueRecovery';
+import { systemPageCommand } from '../authorities/content/systemPageBundle';
 import type { IRootCodeIoConfig } from '../authorities/codeIoRuntime';
 import { closedTo } from '../host/addressGate';
 import { ProjectConfigError } from '../host/hostConfigTypes';
@@ -154,7 +155,22 @@ async function handleOperatorPlatformMigrations(input: {
 
 function isOperatorPath(pathname: string, method: string): boolean {
   return pathname === '/v1/operator/migrate' && (method === 'POST' || method === 'GET')
-    || pathname === '/v1/operator/reconcile' && method === 'POST';
+    || (pathname === '/v1/operator/reconcile' || pathname === '/v1/operator/system-pages') && method === 'POST';
+}
+
+async function operatorSystemPages(request: Request, options: IApiOperatorOptions): Promise<Response> {
+  const command = systemPageCommand(await request.json().catch(() => null));
+  const binding = options.platformBinding();
+  if (!binding || !options.internalSecret) throw new IdentityError('IDENTITY_UNAVAILABLE');
+  const origin = (options.platformInternalOrigin ?? 'https://platform.internal').replace(/\/+$/, '');
+  const response = await binding.fetch(new Request(origin + '/internal/platform/operator/system-pages', {
+    method: 'POST',
+    headers: { [INTERNAL_SECRET_HEADER]: options.internalSecret, 'content-type': 'application/json' },
+    body: JSON.stringify(command),
+  }));
+  return new Response(response.body, {
+    status: response.status, headers: { ...PRIVATE_NO_STORE.headers, 'content-type': 'application/json' },
+  });
 }
 
 async function operatorReconcile(request: Request, rawDb: ISqlDatabase,
@@ -171,7 +187,7 @@ async function operatorReconcile(request: Request, rawDb: ISqlDatabase,
   return Response.json({ ok: true, abandonedCreations }, PRIVATE_NO_STORE);
 }
 
-/** Handles `/v1/operator/migrate` and `/v1/operator/reconcile` operator endpoints. */
+/** Authenticates portable cabinet operator endpoints against the current permission catalogue. */
 export async function handleApiOperatorRoute(request: Request, options: IApiOperatorOptions): Promise<Response | null> {
   const url = new URL(request.url);
   if (!isOperatorPath(url.pathname, request.method)) return null;
@@ -187,6 +203,7 @@ export async function handleApiOperatorRoute(request: Request, options: IApiOper
     }
   };
   await authorize();
+  if (url.pathname === '/v1/operator/system-pages') return operatorSystemPages(request, options);
   const stub = target.open();
   const rawDb = databaseOf(stub);
   if (url.pathname === '/v1/operator/reconcile') return operatorReconcile(request, rawDb, { codeIo: options.codeIo, authorize });

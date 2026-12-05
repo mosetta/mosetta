@@ -40,7 +40,7 @@ import type { IDatabaseRpc } from '../../server-action/src/server/server';
 import { aesGcmSealer, HOST_HELD_SCOPE, ProjectSecrets, SqlSecrets } from '../../server/src/secrets';
 import { PALETTE_ID_RE, REGISTRY_MIGRATIONS, SqlIdentitySessions, SqlProjectResourceCatalogues, SqlRegistry } from '../../tenancy/src/tenancy';
 import { d1Like, migrated } from '../tenancy/sqlite';
-import { EMPTY_STORE_INDEX, threeTierResponseFor } from '../catalogFixture';
+import { EMPTY_STORE_INDEX, threeTierResponseFor, threeTierStoreFiles } from '../catalogFixture';
 
 const LEGACY_NS = ['', 'ns', ''].join('_');
 const SEAL_KEY = btoa(String.fromCharCode(...Array.from({ length: 32 }, (_, i) => (i * 13 + 5) % 256)));
@@ -177,9 +177,11 @@ async function setupMigrationHarness() {
       connector: { transport: 's3', endpoint: 'https://s3.test/', bucket: 'content', prefix: '{contentPrefix}', credentials: { accessKeyId: 'test', secretAccessKey: 'test' } },
     },
     { name: 'platform-cdn', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/projects/platform/' } },
-    { name: 'palette-cdn', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/projects/{subdomain}/' } },
+    { name: 'palette-cdn', store: 'public-code', intent: 'read', source: 'palette', connector: { transport: 'web', url: 'https://code.test/projects/{subdomain}/' } },
+    { name: 'platform-server', store: 'private-code', intent: 'read', connector: { transport: 'web', url: 'https://server-code.test/projects/platform/' } },
   ];
   const objectStore = new Map<string, { body: string; etag: string }>();
+  const codeStore = new Map<string, string>();
   let etagSeq = 0;
 
   const platformCatalog = [
@@ -196,6 +198,8 @@ async function setupMigrationHarness() {
   const contentFetch: typeof fetch = async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
     const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+    const code = codeStore.get(url);
+    if (method === 'GET' && code !== undefined) return new Response(code, { headers: { 'content-type': 'application/json' } });
     if (url.startsWith('https://code.test/projects/platform/') && method === 'GET') {
       return threeTierResponseFor(url.slice('https://code.test/projects/platform/'.length), platformCatalog);
     }
@@ -239,8 +243,8 @@ async function setupMigrationHarness() {
     return res ?? new Response(null, { status: 404 });
   };
 
-  const callOperatorMigrate = (query: string, token = opSession.accessToken, body?: unknown) => handleApiOperatorRoute(
-    new Request(`https://api.test/v1/operator/migrate${query}`, {
+  const callOperator = (path: string, token = opSession.accessToken, body?: unknown) => handleApiOperatorRoute(
+    new Request(`https://api.test/v1/operator/${path}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify(body ?? {}),
@@ -267,6 +271,7 @@ async function setupMigrationHarness() {
     tenSession,
     secrets,
     objectStore,
+    codeStore,
     contentFetch,
     storeTemplate,
     verifier,
@@ -274,9 +279,90 @@ async function setupMigrationHarness() {
     manager,
     binding,
     policy,
-    callOperatorMigrate,
+    callOperator,
+    callOperatorMigrate: (query: string, token?: string, body?: unknown) => callOperator(`migrate${query}`, token, body),
   };
 }
+
+describe('POST /v1/operator/system-pages', () => {
+  it('validates the live palette before atomically refreshing system pages and preserving drafts', async () => {
+    const f = await setupMigrationHarness();
+    const palette = '@mosetta/cabinet';
+    const version = '0.0.47';
+    expect(await f.registry.ensurePalette(f.cabinetId, palette, undefined, { allowPlatformReserved: true })).toMatchObject({ ok: true });
+
+    const app = 'https://code.test/projects/cabinet/';
+    const platform = 'https://server-code.test/projects/platform/';
+    const module = '@mosetta/editor@0.0.96/mcp/mcp.server.mjs';
+    const entries = [
+      { kind: 'pages', name: 'home', document: { id: 'home', reference: `${palette}@${version}/main/component`, pattern: '/', children: [] } },
+      { kind: 'pages', name: 'workbench', locked: true, document: { id: 'workbench', reference: '@mosetta/editor@0.0.96/page/component', pattern: '/workbench', children: [] } },
+      { kind: 'pages', name: 'mcp', locked: true, document: {
+        id: 'mcp', reference: '@mosetta/editor@0.0.96/mcp/server', pattern: '/mcp',
+        endpoint: { kind: 'handler', handler: 'mcp' }, children: [],
+      } },
+    ];
+    const seedRelease = (release: string, documents: readonly unknown[]) => {
+      for (const [key, body] of threeTierStoreFiles([{ id: `${palette}@${release}/main/component`, integrity: 'sha256-fixture' }])) {
+        f.codeStore.set(app + key, JSON.stringify(body));
+      }
+      f.codeStore.set(app + `${palette}@${release}/main/main.component.js`, 'export default {}');
+      f.codeStore.set(app + `${palette}@${release}/site-pages.json`, JSON.stringify({ format: 1, palette, version: release, entries: documents }));
+    };
+    const plan = (release = version) => f.callOperator('system-pages', undefined, { action: 'plan', site: 'cabinet', version: release });
+    const apply = (digest: string, release = version) => f.callOperator('system-pages', undefined, { action: 'apply', site: 'cabinet', version: release, digest });
+    const entities = () => f.raw.prepare('SELECT name, live_rev, locked, endpoint FROM project_content_entities WHERE project_id = ? ORDER BY name').all(f.cabinetId);
+    seedRelease(version, entries);
+    f.codeStore.set('https://code.test/projects/platform/@mosetta/editor@0.0.96/page/page.component.js', 'export default {}');
+    for (const [key, body] of threeTierStoreFiles([{ id: '@mosetta/editor@0.0.96/mcp/server', offers: { handlers: [{ name: 'mcp' }] } }])) {
+      f.codeStore.set(platform + key, JSON.stringify(body));
+    }
+
+    await expect(f.callOperator('system-pages', f.tenSession.accessToken, { action: 'plan', site: 'cabinet', version })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const missing = await plan();
+    expect(missing?.status).toBe(409);
+    expect(await missing?.json()).toMatchObject({ error: { code: 'MISSING_REFERENCE', message: expect.stringContaining('server artifact') } });
+    expect(f.objectStore.size).toBe(0);
+    expect(entities()).toEqual([]);
+
+    f.codeStore.set(platform + module, 'export default {}');
+    const preview = await plan();
+    expect(preview?.status, await preview?.clone().text()).toBe(200);
+    const first = await preview?.json() as { readonly digest: string };
+    expect((await apply('0'.repeat(64)))?.status).toBe(409);
+    expect(entities()).toEqual([]);
+    expect((await apply(first.digest))?.status).toBe(200);
+    expect(entities()).toEqual([
+      { name: 'home', live_rev: 1, locked: 0, endpoint: null },
+      { name: 'mcp', live_rev: 1, locked: 1, endpoint: 'handler' },
+      { name: 'workbench', live_rev: 1, locked: 1, endpoint: null },
+    ]);
+
+    const home = f.raw.prepare('SELECT resource_id FROM project_content_entities WHERE project_id = ? AND name = ?').get(f.cabinetId, 'home') as { resource_id: string };
+    const blob = contentBlobOf(entries[0].document);
+    f.raw.prepare('INSERT INTO project_content_drafts (project_id, resource_id, draft_id, seq, base_rev, blob_key, blob_sha256, updated_at_ms) VALUES (?, ?, ?, 1, 1, ?, ?, 0)')
+      .run(f.cabinetId, home.resource_id, 'draft-home', blob.key, blob.sha256);
+    const newer = '0.0.48';
+    seedRelease(newer, [{ ...entries[0], document: { ...entries[0].document, reference: `${palette}@${newer}/main/component` } }, ...entries.slice(1)]);
+    expect((await plan())?.status).toBe(409);
+    const next = await (await plan(newer))?.json() as { readonly digest: string };
+    const contender = await Promise.all([apply(next.digest, newer), apply(next.digest, newer)]);
+    expect(contender.map((response) => response?.status).sort()).toEqual([200, 409]);
+    expect(await contender.find((response) => response?.status === 409)?.json()).toMatchObject({ error: { code: 'PROJECT_CHANGED' } });
+    const again = await apply(next.digest, newer);
+    expect(again?.status).toBe(200);
+    expect(await again?.json()).toMatchObject({ changes: expect.arrayContaining([expect.objectContaining({ name: 'home', operation: 'unchanged', revision: 2 })]) });
+    const history = f.raw.prepare('SELECT rev, status FROM project_content_versions WHERE project_id = ? AND resource_id = ? ORDER BY rev')
+      .all(f.cabinetId, home.resource_id);
+    expect(history).toEqual([{ rev: 1, status: 'archived' }, { rev: 2, status: 'published' }]);
+    const draft = f.raw.prepare('SELECT base_rev, blob_sha256 FROM project_content_drafts WHERE project_id = ? AND resource_id = ? AND draft_id = ?')
+      .get(f.cabinetId, home.resource_id, 'draft-home');
+    expect(draft).toEqual({ base_rev: 1, blob_sha256: blob.sha256 });
+    const projected = f.objectStore.get(`projects/${f.cabinetId}/manifest.json`);
+    expect(projected?.body).toContain('/workbench');
+    expect(projected?.body).toContain('/mcp');
+  });
+});
 
 describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and SQLite reserved palette claim', () => {
   it('confirms the primary migration journal when every requested step was already applied', async () => {

@@ -56,6 +56,9 @@ jobs:
           VPS_SSH_KEY: ${{ secrets.VPS_DEPLOY_SSH_KEY }}
           VPS_PRIMARY: ${{ secrets.VPS_PRIMARY_HOST }}
           VPS_WORKER: ${{ secrets.VPS_WORKER_HOST }}
+          MOSETTA_TOKEN: ${{ secrets.MOSETTA_TOKEN_STAGE_VPS }}
+          MOSETTA_OPERATOR_TOKEN: ${{ secrets.MOSETTA_OPERATOR_TOKEN_STAGE_VPS }}
+          STAGE_VPS_DOMAIN: ${{ vars.STAGE_VPS_DOMAIN || 'mosetta.link' }}
         run: |
           if [ -z "$VPS_SSH_KEY" ] || [ -z "$VPS_PRIMARY" ]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
@@ -66,8 +69,19 @@ jobs:
           elif [ -z "$VPS_WORKER" ]; then
             echo '::error::Configure VPS_WORKER_HOST so both stage-vps nodes receive the runtime and builder.'
             exit 1
+          elif [ -n "$MOSETTA_TOKEN" ] && [ -z "$MOSETTA_OPERATOR_TOKEN" ]; then
+            echo '::error::Configure MOSETTA_OPERATOR_TOKEN_STAGE_VPS to publish pages with stage-vps system palettes.'
+            exit 1
+          elif [ -n "$MOSETTA_TOKEN" ] && [ "$STAGE_VPS_DOMAIN" != 'mosetta.link' ]; then
+            echo '::error::The stage-vps system page publisher targets mosetta.link.'
+            exit 1
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
+            if [ -n "$MOSETTA_TOKEN" ]; then
+              echo "palettes=true" >> "$GITHUB_OUTPUT"
+            else
+              echo '### stage-vps system palette and page publish skipped (MOSETTA_TOKEN_STAGE_VPS is not configured)' >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
 
       - if: steps.check_secrets.outputs.ready == 'true'
@@ -116,34 +130,44 @@ jobs:
           STAGE_MUTABLE_OBJECTS_SQL: ${{ vars.STAGE_MUTABLE_OBJECTS_SQL || '0' }}
         run: bash .github/scripts/deployStageVps.sh cluster
 
-      - name: Push mosetta system palettes to stage-vps (if token configured)
-        if: steps.check_secrets.outputs.ready == 'true'
+      - name: Build and push platform, cabinet, and docs palettes to stage-vps
+        if: steps.check_secrets.outputs.palettes == 'true'
+        shell: bash
         env:
           MOSETTA_TOKEN: ${{ secrets.MOSETTA_TOKEN_STAGE_VPS }}
           STAGE_VPS_DOMAIN: ${{ vars.STAGE_VPS_DOMAIN || 'mosetta.link' }}
         run: |
-          if [ -z "$MOSETTA_TOKEN" ]; then
-            echo "MOSETTA_TOKEN_STAGE_VPS not set; skipping palette push to stage-vps."
-            exit 0
-          fi
           export MOSETTA_CABINET="https://platform.${STAGE_VPS_DOMAIN}"
           export MOSETTA_API="https://api.${STAGE_VPS_DOMAIN}"
           export MOSETTA_AUTH_ORIGINS="${MOSETTA_CABINET},${MOSETTA_API}"
           platform_catalog="https://code.${STAGE_VPS_DOMAIN}/projects/platform/index.json"
+          cli=(node packages/cli/bin/mosetta.mjs)
+          pages=(node tools/system-pages/release.mjs)
           catalog_status=$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' "$platform_catalog")
           case "$catalog_status" in
             200) platform_build=(--released "$platform_catalog") ;;
             404) platform_build=(--standalone) ;;
             *) echo "Unable to read the stage platform catalog (HTTP $catalog_status)" >&2; exit 1 ;;
           esac
-          node packages/cli/bin/mosetta.mjs build --root apps/platform "${platform_build[@]}"
-          node packages/cli/bin/mosetta.mjs push --root apps/platform --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path platform --no-build
-          for spec in \
-            "apps/cabinet|palettes/@mosetta/cabinet|cabinet" \
-            "apps/docs|palettes/@mosetta/docs|docs"; do
-            IFS='|' read -r app target_path project <<< "$spec"
-            echo "Pushing $app ($target_path) to stage-vps..."
-            node packages/cli/bin/mosetta.mjs push --root "$app" --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path "$target_path" --project "$project" || echo "::warning::Palette push failed for $app on stage-vps (check if site is provisioned on ${STAGE_VPS_DOMAIN})"
+          "${cli[@]}" build --root apps/platform "${platform_build[@]}"
+          "${cli[@]}" push --root apps/platform --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path platform --no-build
+          for project in cabinet docs; do
+            app="apps/$project"
+            target_path="palettes/@mosetta/$project"
+            "${cli[@]}" build --root "$app" --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path "$target_path" --project "$project"
+            "${pages[@]}" pack --app "$app"
+            "${cli[@]}" push --root "$app" --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path "$target_path" --project "$project" --no-build
+          done
+
+      - name: Flush cabinet and docs pages on stage-vps
+        if: steps.check_secrets.outputs.palettes == 'true'
+        shell: bash
+        env:
+          MOSETTA_OPERATOR_TOKEN: ${{ secrets.MOSETTA_OPERATOR_TOKEN_STAGE_VPS }}
+          STAGE_VPS_DOMAIN: ${{ vars.STAGE_VPS_DOMAIN || 'mosetta.link' }}
+        run: |
+          for project in cabinet docs; do
+            node tools/system-pages/release.mjs flush --app "apps/$project" --api "https://api.${STAGE_VPS_DOMAIN}"
           done
 
       - name: HTTP smoke check stage-vps

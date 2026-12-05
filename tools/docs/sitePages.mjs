@@ -24,7 +24,8 @@ const GUIDE_CARD_META = {
 };
 
 /** a package's address on the site: its name without the scope (`/core`, `/ui-kit-react`) */
-export const routeOf = (pkg) => `/${pkg.name.replace(/^@[^/]+\//, '')}`;
+// The site reserves /mcp for its connector endpoint.
+export const routeOf = (pkg) => pkg.name === '@mosetta/mcp' ? '/mcp-reference' : `/${pkg.name.replace(/^@[^/]+\//, '')}`;
 
 /** its page's name: the route in lowerCamel (`uiKitReact`) */
 export const pageNameOf = (pkg) => routeOf(pkg).slice(1).replace(/[^a-zA-Z0-9]+([a-zA-Z0-9])/g, (m, c) => c.toUpperCase());
