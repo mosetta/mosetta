@@ -150,7 +150,17 @@ jobs:
             *) echo "Unable to read the stage platform catalog (HTTP $catalog_status)" >&2; exit 1 ;;
           esac
           "${cli[@]}" build --root apps/platform "${platform_build[@]}"
-          "${cli[@]}" push --root apps/platform --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path platform --no-build
+          platform_artifacts=$(node --input-type=module - <<'NODE'
+          import { builtDistribution } from './packages/cli/src/builtDistribution.mjs';
+          const { catalogs } = builtDistribution('apps/platform/dist');
+          console.log(catalogs.public.length + catalogs.private.length);
+          NODE
+          )
+          if [[ "$platform_artifacts" -gt 0 ]]; then
+            "${cli[@]}" push --root apps/platform --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path platform --no-build
+          else
+            echo 'Platform artifacts already provided by the stage catalog.'
+          fi
           for project in cabinet docs; do
             app="apps/$project"
             target_path="palettes/@mosetta/$project"
