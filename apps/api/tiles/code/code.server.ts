@@ -35,6 +35,8 @@ interface IActionEnv {
 }
 
 const decoder = new TextDecoder();
+const SYSTEM_PAGE_PALETTES = new Set(['@mosetta/cabinet', '@mosetta/docs', '@mosetta/landing', '@mosetta/assistant']);
+const SYSTEM_PAGE_RELEASE_CONCURRENCY = 32;
 
 const json = (status: number, body: unknown): Response => new Response(JSON.stringify(body), {
   status,
@@ -175,7 +177,10 @@ export class CodePublishController {
       );
     }
     const build = await pushedBuild(manifest, files);
-    const result = await release(this.stores, build, { label: `the "${this.target.name}" target` });
+    // System page bundles may contain many assets. Keep the per-object checks in parallel
+    // within the existing request deadline.
+    const concurrency = SYSTEM_PAGE_PALETTES.has(this.target.palette ?? '') ? SYSTEM_PAGE_RELEASE_CONCURRENCY : undefined;
+    const result = await release(this.stores, build, { label: `the "${this.target.name}" target`, concurrency });
     const at = new Date().toISOString();
     const record = {
       id: `${at.replace(/[:.]/g, '-')}-${randomId()}`,
