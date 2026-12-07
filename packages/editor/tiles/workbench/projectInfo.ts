@@ -7,11 +7,18 @@ import type { THostCapabilities, THostCapability } from '@mosetta/content/host';
 
 export { PROJECT_INFO_PATH };
 
+export interface IProjectAllowanceSummary {
+  readonly projectId: string;
+  readonly permission: string;
+  readonly scopeId: string;
+}
+
 export interface IProjectInfo {
   readonly host: string;
   readonly publicOrigin: string | null;
   readonly pages: readonly { readonly pattern: string; readonly name: string; readonly rev: number }[];
   readonly signedIn: { readonly via: string; readonly login: string } | null;
+  readonly may?: readonly IProjectAllowanceSummary[] | null;
   readonly authOrigin: string | null;
   readonly accountUrl?: string | null;
   readonly platformOrigin: string | null;
@@ -19,6 +26,16 @@ export interface IProjectInfo {
   readonly capabilities: THostCapabilities;
   readonly described: boolean;
   readonly icon: string | null;
+}
+
+function parseAllowances(raw: unknown): readonly IProjectAllowanceSummary[] | null {
+  if (!Array.isArray(raw)) return null;
+  return raw.filter((item): item is IProjectAllowanceSummary => (
+    typeof item === 'object' && item !== null
+    && typeof (item as { projectId?: unknown }).projectId === 'string'
+    && typeof (item as { permission?: unknown }).permission === 'string'
+    && typeof (item as { scopeId?: unknown }).scopeId === 'string'
+  ));
 }
 
 const PROJECT_INFO_SYMBOL = Symbol.for('mosetta.workbench.projectInfo');
@@ -45,6 +62,7 @@ export class ProjectInfoStore {
       publicOrigin: null,
       pages: [],
       signedIn: null,
+      may: null,
       authOrigin: null,
       accountUrl: null,
       platformOrigin: null,
@@ -75,6 +93,7 @@ export class ProjectInfoStore {
           publicOrigin: typeof body.publicOrigin === 'string' ? body.publicOrigin : null,
           pages: Array.isArray(body.pages) ? body.pages : [],
           signedIn: body.signedIn && typeof body.signedIn.login === 'string' ? body.signedIn : null,
+          may: parseAllowances(body.may),
           authOrigin: typeof body.authOrigin === 'string' ? body.authOrigin : null,
           accountUrl: typeof body.accountUrl === 'string' ? body.accountUrl : null,
           platformOrigin: typeof body.platformOrigin === 'string' ? body.platformOrigin : null,

@@ -20,6 +20,7 @@ export const API_SEGMENT = 'api';
 export const SCOPES_SEGMENT = 'scopes';
 export const PEOPLE_SEGMENT = 'people';
 export const ROLES_SEGMENT = 'roles';
+export const SECRETS_SEGMENT = 'secrets';
 export const TELEMETRY_SEGMENT = 'telemetry';
 /** the address segment of the assistant's room: `/workbench/assistant` */
 export const STUDIO_SEGMENT = 'assistant';
@@ -50,6 +51,7 @@ export type TWorkbenchView
   | { readonly view: 'scopes'; readonly scopeId?: string }
   | { readonly view: 'people'; readonly personId?: string }
   | { readonly view: 'roles'; readonly roleId?: string }
+  | { readonly view: 'secrets' }
   | { readonly view: 'telemetry'; readonly sub?: 'events' | 'metrics' | 'catalog' }
   | { readonly view: 'api'; readonly address?: string };
 
@@ -69,7 +71,7 @@ const REVISION_RE = /^r\.([1-9]\d{0,8})$/;
 const REST_TAIL_RE = /\/\{\.\.\.[^}]*\}$/;
 const KNOWN_WORKBENCH_SECTIONS = new Set<string>([
   'pages', 'prefabs', DISTRIBUTIONS_SEGMENT, API_SEGMENT, SCOPES_SEGMENT,
-  PEOPLE_SEGMENT, ROLES_SEGMENT, TELEMETRY_SEGMENT, STUDIO_SEGMENT,
+  PEOPLE_SEGMENT, ROLES_SEGMENT, SECRETS_SEGMENT, TELEMETRY_SEGMENT, STUDIO_SEGMENT,
 ]);
 
 function segmentsOf(pathname: string): string[] {
@@ -94,6 +96,7 @@ const SIMPLE_SECTION_PARSERS: Readonly<Record<string, (page: string | undefined)
   [SCOPES_SEGMENT]: (page) => (page ? { view: 'scopes', scopeId: page } : { view: 'scopes' }),
   [PEOPLE_SEGMENT]: (page) => (page ? { view: 'people', personId: page } : { view: 'people' }),
   [ROLES_SEGMENT]: (page) => (page ? { view: 'roles', roleId: page } : { view: 'roles' }),
+  [SECRETS_SEGMENT]: (page) => (!page ? { view: 'secrets' } : null),
   [TELEMETRY_SEGMENT]: (page) => (!page ? { view: 'telemetry' } : (page === 'events' || page === 'metrics' || page === 'catalog') ? { view: 'telemetry', sub: page } : null),
 };
 
@@ -115,6 +118,7 @@ function sectionPathOf(root: string, view: Exclude<TWorkbenchView, { view: 'home
     case 'scopes': return `${root}/${SCOPES_SEGMENT}${encodedSuffix(view.scopeId)}`;
     case 'people': return `${root}/${PEOPLE_SEGMENT}${encodedSuffix(view.personId)}`;
     case 'roles': return `${root}/${ROLES_SEGMENT}${encodedSuffix(view.roleId)}`;
+    case 'secrets': return `${root}/${SECRETS_SEGMENT}`;
     case 'telemetry': return `${root}/${TELEMETRY_SEGMENT}${view.sub ? `/${view.sub}` : ''}`;
     default: return Errors.assertNever(view);
   }

@@ -147,6 +147,24 @@ export const RolesIcon = (
   </svg>
 );
 
+export const SecretsIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <circle cx="5.5"
+            cy="8"
+            r="2.6"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4" />
+    <path d="M8.1 8h5.4m-1.8 0v2.1m-2-2.1v1.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
+  </svg>
+);
+
 export const FoldIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">

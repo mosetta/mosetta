@@ -1,6 +1,6 @@
 /**
- * @ui-surface cabinet.site — Project settings: secrets, custom domains, and portability
- * @ui-case cabinet.site.secrets-and-domains [browser] — Owner configures sealed secrets, plain settings, and inspects custom domain tab
+ * @ui-surface cabinet.site — Project settings: custom domains, portability, and Workbench secrets handoff
+ * @ui-case cabinet.site.domains-and-portability [browser] — Owner inspects custom domain tab and Workbench secrets handoff in Cabinet
  */
 // A SITE'S SETTINGS in the cabinet — `/sites/<name>/<tab>`: the site on top with its doors (the
 // editor, the site), and what can be set of it, a tab each. The list of sites keeps its cards
@@ -16,10 +16,9 @@ import '@mosetta/ui/platform-theme.css';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/core';
 import { CabinetHelpers, DomainSettings, ICONS, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from '../projects/cabinet';
-import type { IAccount, IDistribution, IProject } from '../projects/cabinet';
+import type { IProject } from '../projects/cabinet';
 import { CustomDomainsSettings } from './domains';
 import { PortabilitySettings } from './portability';
-import { SecretsSettings } from './secrets';
 import { siteIconToken } from './siteCommon';
 import type { IIconAsk } from './siteCommon';
 import '../projects/projects.styles.css';
@@ -31,15 +30,29 @@ interface ITab {
   render(): ReactNode;
 }
 
-// the site's tile palettes are switched where its blocks are seen — the workbench's Tile palettes
-function tabsOf(site: IProject, distributions: readonly IDistribution[]): ITab[] {
+function SecretsMovedNotice({ site }: { site: IProject }) {
+  return (
+    <section className="cab-settings__section"
+             data-test-id="site-secrets-moved">
+      <h2 className="cab-settings__title">Secrets moved to Workbench</h2>
+      <p className="cab-settings__text">
+        Manage project secrets and server settings directly inside this site&apos;s Workbench so permissions, scopes, and palettes stay in one place.
+      </p>
+      <div>
+        <a className="cab-button cab-button--primary"
+           data-test-id="site-secrets-workbench-link"
+           href={`https://${site.host}/workbench/secrets`}>
+          Open Secrets in Workbench
+        </a>
+      </div>
+    </section>
+  );
+}
+
+// the site's tile palettes and secrets are managed inside its workbench
+function tabsOf(site: IProject): ITab[] {
   return [
     ...(site.secrets ? [{
-      id: 'secrets',
-      title: 'Secrets',
-      render: () => <SecretsSettings site={site}
-                                     distributions={distributions} />,
-    }, {
       id: 'export',
       title: 'Export & Import',
       render: () => <PortabilitySettings site={site} />,
@@ -138,9 +151,10 @@ function IconSettings({ site }: { site: IProject }) {
   );
 }
 
-function SiteSettings({ site, account }: { site: IProject; account: IAccount }) {
+function SiteSettings({ site }: { site: IProject }) {
   const asked = useRouteParam('tab');
-  const tabs = tabsOf(site, account.distributions ?? []);
+  const tabs = tabsOf(site);
+  const secretsRedirect = asked === 'secrets';
   // a tab the address names, or the first there is
   const tab = tabs.find((candidate) => candidate.id === asked) ?? tabs[0];
   const live = site.status === 'active';
@@ -192,8 +206,8 @@ function SiteSettings({ site, account }: { site: IProject; account: IAccount }) 
         ))}
       </nav>
       <div className="cab-settings__body"
-           data-tab={tab.id}>
-        {tab.render()}
+           data-tab={secretsRedirect ? 'secrets' : tab.id}>
+        {secretsRedirect ? <SecretsMovedNotice site={site} /> : tab.render()}
       </div>
     </div>
   );
@@ -217,8 +231,7 @@ export default defineComponentSide<Record<string, never>>({
           {load.state === 'signed-out' && <SignIn auth={auth} />}
           {load.state === 'failed' && <p className="cab-problem">The site could not be loaded — {load.message}. Reload the page to try again.</p>}
           {load.state === 'loading' && <div className="cab-card cab-card--ghost cab-settings__ghost" />}
-          {account && site && <SiteSettings site={site}
-                                            account={account} />}
+          {account && site && <SiteSettings site={site} />}
           {account && !site && (
             <p className="cab-quiet">
               {`None of your sites is called ${name ?? '…'} — `}

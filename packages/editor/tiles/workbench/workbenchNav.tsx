@@ -31,6 +31,7 @@ import {
   PrefabsIcon,
   RolesIcon,
   ScopesIcon,
+  SecretsIcon,
   TelemetryIcon,
   UnfoldIcon,
   WorkbenchFlags,
@@ -48,7 +49,7 @@ export interface ISidebarProps {
   readonly onPinned: (pinned: boolean) => void;
 }
 
-type TNavTarget = 'home' | 'distributions' | 'studio' | 'api' | 'scopes' | 'people' | 'roles' | 'telemetry' | TContentKind;
+type TNavTarget = 'home' | 'distributions' | 'studio' | 'api' | 'scopes' | 'people' | 'roles' | 'secrets' | 'telemetry' | TContentKind;
 
 function NavItem({ active, href, icon, children, testId, tooltip }: {
   active: boolean; href: string; icon: ReactNode; children: string; testId: string; tooltip?: string;
@@ -158,6 +159,11 @@ function SidebarNavLinks({ view, project, compact, assistant, pathTo }: {
                testId="workbench-nav-distributions"
                icon={DistributionsIcon}
                tooltip={compact ? 'Tile palettes' : undefined}>Tile palettes</NavItem>
+      <NavItem active={view.view === 'secrets'}
+               href={pathTo('secrets')}
+               testId="workbench-nav-secrets"
+               icon={SecretsIcon}
+               tooltip={compact ? 'Secrets' : undefined}>Secrets</NavItem>
       <SidebarCapabilityLinks view={view}
                               project={project}
                               compact={compact}

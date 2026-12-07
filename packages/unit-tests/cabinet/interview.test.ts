@@ -4,7 +4,6 @@ import { InterviewEngine } from '../../../apps/cabinet/tiles/start/interview';
 import { StartAddress } from '../../../apps/cabinet/tiles/start/startAddress';
 import { CabinetHelpers } from '../../../apps/cabinet/tiles/projects/cabinetModel';
 import { CabinetError } from '../../../apps/cabinet/tiles/projects/cabinetErrors';
-import { SecretsPolicy, SiteSecretsClient } from '../../../apps/cabinet/tiles/site/secretsClient';
 import { AppError } from '@mosetta/core';
 import type { IPick } from '../../../apps/cabinet/tiles/start/interview';
 
@@ -84,26 +83,15 @@ describe('the interview\'s first questions', () => {
     expect(InterviewEngine.wishAnswer(vague, 'scope', 'en')).toBeNull();
   });
 
-  it('exposes InterviewEngine, StartAddress, CabinetHelpers, SiteSecretsClient, and CabinetError (AppError)', async () => {
+  it('exposes InterviewEngine, StartAddress, CabinetHelpers, and CabinetError (AppError)', () => {
     expect(InterviewEngine.fixedQuestion([], 'en')?.id).toBe('language');
     expect(StartAddress.fromInput('https://www.FluencyPal.com/en')).toBe('fluencypal');
-    expect(CabinetHelpers.settingsPath({ subdomain: 'shop' }, 'secrets')).toBe('/sites/shop/secrets');
-    expect(SecretsPolicy.buildScope('shop', 'booking')).toBe('/shop/booking');
-    expect(SecretsPolicy.validateName('bad-name')).toContain('D1_TOKEN');
+    expect(CabinetHelpers.settingsPath({ subdomain: 'shop' }, 'domain')).toBe('/sites/shop/domain');
 
-    const failingFetch = () => Promise.resolve(new Response(JSON.stringify({ error: { code: 'FORBIDDEN', message: 'owner only' } }), { status: 403 }));
-    const client = new SiteSecretsClient('shop', failingFetch);
-    try {
-      await client.list();
-      expect.unreachable('should throw CabinetError');
-    } catch (caught) {
-      expect(caught).toBeInstanceOf(CabinetError);
-      expect(AppError.isAppError<CabinetError>(caught, 'CABINET_ERROR')).toBe(true);
-      if (AppError.isAppError<CabinetError>(caught, 'CABINET_ERROR')) {
-        expect(caught.status).toBe(403);
-        expect(caught.message).toBe('owner only');
-      }
-    }
+    const error = new CabinetError('owner only', { status: 403 });
+    expect(AppError.isAppError<CabinetError>(error, 'CABINET_ERROR')).toBe(true);
+    expect(error.status).toBe(403);
+    expect(error.message).toBe('owner only');
   });
 });
 

@@ -23,11 +23,13 @@ import {
   PEOPLE_SEGMENT,
   ROLES_SEGMENT,
   SCOPES_SEGMENT,
+  SECRETS_SEGMENT,
   WorkbenchAddress,
 } from '../workbench/workbenchAddress';
 import { DistributionsView } from '../content/distributions';
 import { ApiView } from '../content/apiView';
 import { ScopesView } from '../content/scopesView';
+import { SecretsView } from '../content/secretsView';
 import { PeopleView } from '../workbenchHome/peopleView';
 import { RolesView } from '../workbenchHome/rolesView';
 import { useSelectedScope } from '../workbench/selectedScope';
@@ -212,6 +214,7 @@ const SPECIAL_VIEWS: Readonly<Record<string, () => ReactElement>> = {
   [SCOPES_SEGMENT]: () => <ScopesView />,
   [PEOPLE_SEGMENT]: () => <PeopleView />,
   [ROLES_SEGMENT]: () => <RolesView />,
+  [SECRETS_SEGMENT]: () => <SecretsView />,
 };
 
 function resolveAskedSegment(kindParam: string | undefined, route: ReturnType<typeof useRoute>): string | undefined {

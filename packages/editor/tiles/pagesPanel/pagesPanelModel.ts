@@ -8,6 +8,7 @@ import {
   PEOPLE_SEGMENT,
   ROLES_SEGMENT,
   SCOPES_SEGMENT,
+  SECRETS_SEGMENT,
 } from '../workbench/workbenchAddress';
 import type { TWorkbenchView } from '../workbench/workbenchAddress';
 import { PagesSearch } from './pagesSearch';
@@ -130,6 +131,8 @@ export class PagesPanelModel {
         return PEOPLE_SEGMENT;
       case 'roles':
         return ROLES_SEGMENT;
+      case 'secrets':
+        return SECRETS_SEGMENT;
       case 'home':
       case 'studio':
       case 'telemetry':
