@@ -69,6 +69,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   let browserFetch = null;
   let paletteRoleRequests = 0;
   let paletteRoleResponses = 0;
+  let docFetchCount = 0;
+  let docFetchDelayMs = 0;
 
   async function until(what, cond, timeoutMs = 15000) {
     const startedAt = Date.now();
@@ -219,7 +221,13 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     originalFetch = globalThis.fetch;
     session = await devEditorSession(dev, originalFetch.bind(globalThis));
     browserFetch = async (input, init) => {
-      const { pathname } = new URL(input instanceof Request ? input.url : input, WORKER_ORIGIN);
+      const parsed = new URL(input instanceof Request ? input.url : input, WORKER_ORIGIN);
+      const { pathname } = parsed;
+      const isDocFetch = parsed.searchParams.get('__mosetta_doc') === '1';
+      if (isDocFetch) {
+        docFetchCount += 1;
+        if (docFetchDelayMs > 0) await new Promise((r) => setTimeout(r, docFetchDelayMs));
+      }
       const paletteRoles = pathname.startsWith('/api/server-action/') && pathname.endsWith('/paletteRoles');
       if (paletteRoles) paletteRoleRequests += 1;
       const response = await session.fetch(input, init);
@@ -1734,6 +1742,50 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(globalThis.document.documentElement.dataset.theme).toBe('dark');
     expect(toggle()?.getAttribute('aria-pressed')).toBe('false');
     expect(dom.window.localStorage.getItem('mosetta.theme')).toBe('dark');
+  });
+
+  it('@ui:workbench.shell.navigation-loading shows instant progress and >250ms skeleton on slow cross-page move, uses zero-fetch shallow switches between list views, and clears cleanly on Back', async () => {
+    // 1. Start on /draft/pages and verify list-to-list transitions use shallow routing (0 ?__mosetta_doc=1 fetches)
+    goPages();
+    await until('pages view active', () => view() === 'list' && dom.window.location.pathname === '/draft/pages');
+    const beforeShallowDocs = docFetchCount;
+    const t0 = Date.now();
+    click(q('[data-test-id="workbench-nav-prefabs"]'));
+    await until('prefabs view active', () => view() === 'list' && dom.window.location.pathname === '/draft/prefabs');
+    click(q('[data-test-id="workbench-nav-distributions"]'));
+    await until('palettes view active', () => view() === 'distributions' && dom.window.location.pathname === '/draft/palettes');
+    click(q('[data-test-id="workbench-nav-secrets"]'));
+    await until('secrets view active', () => view() === 'secrets' && dom.window.location.pathname === '/draft/secrets');
+    click(q('[data-test-id="workbench-nav-pages"]'));
+    await until('back on pages view', () => view() === 'list' && dom.window.location.pathname === '/draft/pages');
+    const shallowDurationMs = Date.now() - t0;
+    expect(docFetchCount - beforeShallowDocs, 'all 4 list-to-list switches avoid ?__mosetta_doc=1 fetches').toBe(0);
+    expect(shallowDurationMs, '4 shallow switches stay well within latency budget').toBeLessThan(2000);
+
+    // 2. Slow cross-page transition (Pages -> Home with 320ms document delay): instant bar + sidebar pending, skeleton after >250ms
+    docFetchDelayMs = 320;
+    try {
+      const homeLink = q('[data-test-id="workbench-nav-home"]');
+      click(homeLink);
+      await until('progress bar and sidebar pending state appear immediately', () =>
+        q('[data-test-id="workbench-progress-bar"]')?.getAttribute('data-active') === 'true'
+        && q('[data-test-id="workbench-nav-home"]')?.getAttribute('data-pending') === 'true');
+      expect(q('[data-test-id="workbench-nav-skeleton"]'), 'no skeleton flash before 250ms').toBeNull();
+      await until('skeleton appears once transition exceeds 250ms', () => q('[data-test-id="workbench-nav-skeleton"]') !== null);
+      await until('Home arrives and clears indicators', () =>
+        view() === 'home'
+        && q('[data-test-id="workbench-progress-bar"]')?.getAttribute('data-active') === 'false'
+        && q('[data-test-id="workbench-nav-skeleton"]') === null);
+    } finally {
+      docFetchDelayMs = 0;
+    }
+
+    // 3. Browser Back returns to Pages with zero stuck progress indicator
+    dom.window.history.back();
+    await until('Back returns to pages without stuck progress bar', () =>
+      view() === 'list'
+      && dom.window.location.pathname === '/draft/pages'
+      && q('[data-test-id="workbench-progress-bar"]')?.getAttribute('data-active') === 'false');
   });
 
   it('@ui:workbench.shell.preview-realm-stub preview realm: the workbench inside a preview is a stub — no canvases, no iframes', async () => {

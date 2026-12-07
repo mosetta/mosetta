@@ -122,14 +122,22 @@ describe('Workbench Secrets UI with real handleHostSecrets', () => {
     if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
   });
 
+  async function waitIdle() {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const section = document.querySelector('[data-test-id="workbench-secrets"]');
+      if (section && section.getAttribute('aria-busy') === 'false') return;
+      await app.act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+    }
+  }
+
   async function mount() {
     await app.act(async () => {
       root.render(app.createElement(app.SecretsView));
     });
-    await app.act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    await waitIdle();
   }
 
   async function setInput(testId, value) {
@@ -149,9 +157,7 @@ describe('Workbench Secrets UI with real handleHostSecrets', () => {
     await app.act(async () => {
       el.click();
     });
-    await app.act(async () => {
-      await Promise.resolve();
-    });
+    await waitIdle();
   }
 
   it('@ui:workbench.secrets.crud-and-masking creates, masks sealed secrets, rotates, and deletes with 2-step warning confirmation', async () => {

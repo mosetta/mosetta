@@ -23,7 +23,8 @@
     "./styler.css": "./css/styler.css",
     "./composer.css": "./css/composer.css",
     "./platform-theme.css": "./css/platform-theme.css",
-    "./select.css": "./css/select.css"
+    "./select.css": "./css/select.css",
+    "./top-progress-bar.css": "./css/top-progress-bar.css"
   },
   "scripts": {
     "css": "node scripts/buildCss.mjs",

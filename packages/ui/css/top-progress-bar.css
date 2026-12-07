@@ -1,0 +1,61 @@
+/* Scoped indeterminate top progress bar (NovaContour dark & light + prefers-reduced-motion). */
+
+.nc-progress {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 40;
+  height: 3px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  background: transparent;
+  transition: opacity 140ms ease;
+}
+
+.nc-progress--active {
+  opacity: 1;
+}
+
+.nc-progress__bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 38%;
+  border-radius: 0 2px 2px 0;
+  background: var(--nc-accent, #2563eb);
+  transform: translateX(-100%);
+}
+
+.nc-progress--active .nc-progress__bar {
+  animation: nc-progress-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes nc-progress-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+
+  55% {
+    transform: translateX(165%);
+  }
+
+  100% {
+    transform: translateX(280%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nc-progress {
+    transition: none;
+  }
+
+  .nc-progress--active .nc-progress__bar {
+    width: 100%;
+    transform: none;
+    animation: none;
+    opacity: 0.85;
+  }
+}

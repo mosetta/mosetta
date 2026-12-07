@@ -61,6 +61,7 @@ export {
   type TPlatformTheme,
 } from './theme';
 export { ThemeToggle, type IThemeToggleProps } from './components/themeToggle';
+export { TopProgressBar, type ITopProgressBarProps } from './components/topProgressBar';
 export { Select, type ISelectOption, type ISelectProps } from './components/select';
 export {
   SelectModel,

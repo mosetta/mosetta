@@ -38,8 +38,10 @@ import { RolePalettesContext, roleRouteOf, useRolePalettesState } from './palett
 import { ONBOARDING_PARAM, WorkbenchOnboarding } from './onboarding';
 import { takeTaskToken } from '../memory/memoryCommon';
 import { useSelectedScope } from './selectedScope';
-import { ASSISTANT_OPEN_KEY, SIDEBAR_PINNED_KEY, WorkbenchFlags } from './workbenchIcons';
+import { ASSISTANT_OPEN_KEY, WorkbenchFlags } from './workbenchIcons';
 import { Sidebar } from './workbenchNav';
+import { useSidebarLayout, useWorkbenchNavigation, WorkbenchNavOverlays, WorkbenchNavPolicy } from './workbenchNavigation';
+import type { IWorkbenchNavigation } from './workbenchNavigation';
 import { StudioFallback, StudioNav } from './workbenchStudioNav';
 
 function useRecent(): readonly IRecentEntry[] {
@@ -69,29 +71,6 @@ function useToolsScope(): BlockScope {
   });
   useEffect(() => () => di.disposeScope(scope), [di, scope]);
   return scope;
-}
-
-function useSidebarLayout(editor: boolean) {
-  const [pinned, setPinned] = useState(() => WorkbenchFlags.read(SIDEBAR_PINNED_KEY, false));
-  const [compact, setCompact] = useState(() => !pinned && (editor || window.innerWidth <= 640));
-  const [wasEditor, setWasEditor] = useState(editor);
-  if (wasEditor !== editor) {
-    setWasEditor(editor);
-    if (!pinned) setCompact(editor || window.innerWidth <= 640);
-  }
-  useEffect(() => {
-    if (pinned || editor) return undefined;
-    const narrow = window.matchMedia?.('(max-width: 640px)');
-    const update = (event: MediaQueryListEvent): void => setCompact(event.matches);
-    narrow?.addEventListener('change', update);
-    return () => narrow?.removeEventListener('change', update);
-  }, [pinned, editor]);
-  const onPinned = useCallback((next: boolean): void => {
-    setPinned(next);
-    WorkbenchFlags.write(SIDEBAR_PINNED_KEY, next);
-    if (next) setCompact(false);
-  }, []);
-  return { pinned, compact, setCompact, onPinned };
 }
 
 function useAssistantShell({ project, assistantHost, goTo }: {
@@ -151,7 +130,7 @@ function useAssistantShell({ project, assistantHost, goTo }: {
   return { assistantOpen, assistantWorking, setAssistantWorking, closeAssistant, starter, onboarding, dismissOnboarding };
 }
 
-function ShellMain({ studio, placement, base, project, palettesState, selectedScope, assistantHost, assistant, domainHref, expandAssistant, children }: {
+function ShellMain({ studio, placement, base, project, palettesState, selectedScope, assistantHost, assistant, domainHref, expandAssistant, nav, children }: {
   studio: boolean;
   placement: 'bottom' | 'tree' | 'studio';
   base: string;
@@ -162,13 +141,16 @@ function ShellMain({ studio, placement, base, project, palettesState, selectedSc
   assistant: ReturnType<typeof useAssistantShell>;
   domainHref: string | null;
   expandAssistant: () => void;
+  nav: IWorkbenchNavigation;
   children: ReturnType<typeof useChildren>;
 }): ReactElement {
   const showPanel = Boolean(assistantHost && (assistant.assistantOpen || studio || assistant.assistantWorking));
   const onboardingLine = assistant.onboarding ? { ...assistant.onboarding, domainHref, onDismiss: assistant.dismissOnboarding } : null;
   return (
     <main className="workbench__main"
-          data-test-id="workbench-main">
+          data-test-id="workbench-main"
+          aria-busy={nav.pending || undefined}>
+      <WorkbenchNavOverlays nav={nav} />
       {studio ? null : children}
       {assistant.assistantWorking && !studio ? (
         <div className="workbench__frozen"
@@ -197,9 +179,13 @@ function ShellMain({ studio, placement, base, project, palettesState, selectedSc
   );
 }
 
-function domainHrefOf(project: IProjectInfo): string | null {
-  const site = project.host.split('.')[0];
-  return project.platformOrigin && site ? `${project.platformOrigin}/sites/${encodeURIComponent(site)}/domain` : null;
+function shellViewMeta(view: TWorkbenchView, hasAssistant: boolean, assistantOpen: boolean) {
+  const editor = view.view === 'editor';
+  const studio = view.view === 'studio';
+  const placement: 'bottom' | 'tree' | 'studio' = studio ? 'studio' : editor ? 'tree' : 'bottom';
+  const dataAssistant = hasAssistant && (assistantOpen || studio) ? placement : undefined;
+  const dataKind = view.view === 'list' || view.view === 'editor' ? view.kind : undefined;
+  return { editor, studio, placement, dataAssistant, dataKind };
 }
 
 function Shell(): ReactElement {
@@ -211,15 +197,12 @@ function Shell(): ReactElement {
   const base = WorkbenchAddress.basePathOf(route?.pattern ?? null, pathname);
   const search = useSyncExternalStore(subscribeToHistory, readSearch, noSearch);
   const view = WorkbenchAddress.parseWorkbenchPath(pathname, base, new URLSearchParams(route?.search ?? search));
-  const editor = view.view === 'editor';
-  const studio = view.view === 'studio';
-  const router = useDiOptional(ROUTER_TOKEN);
+  const router = useDiOptional(ROUTER_TOKEN) ?? null;
+  const nav = useWorkbenchNavigation({ route, view, router });
   const goTo = useCallback((target: TWorkbenchView): void => {
-    const path = WorkbenchAddress.pathOfView(base, target).pathname;
-    if (router?.active) void router.navigate(path);
-    else window.location.assign(path);
-  }, [base, router]);
-  const sidebar = useSidebarLayout(editor);
+    void nav.navigate(WorkbenchAddress.pathOfView(base, target).pathname, target);
+  }, [base, nav]);
+  const sidebar = useSidebarLayout(view.view === 'editor');
   const recent = useRecent();
   const expandAssistant = useCallback((): void => goTo({ view: 'studio' }), [goTo]);
   const palettesState = useRolePalettesState(project);
@@ -230,10 +213,8 @@ function Shell(): ReactElement {
   const hasAssistant = Boolean(assistantPath);
   const assistant = useAssistantShell({ project, assistantHost, goTo });
   const selectedScope = useSelectedScope();
-  const placement = studio ? 'studio' : editor ? 'tree' : 'bottom';
+  const { studio, placement, dataAssistant, dataKind } = shellViewMeta(view, hasAssistant, assistant.assistantOpen);
   const { theme } = usePlatformTheme('dark');
-  const dataAssistant = hasAssistant && (assistant.assistantOpen || studio) ? placement : undefined;
-  const dataKind = view.view === 'list' || view.view === 'editor' ? view.kind : undefined;
   return (
     <TooltipHost>
       <div className="workbench"
@@ -241,6 +222,7 @@ function Shell(): ReactElement {
            data-theme={theme}
            data-view={view.view}
            data-kind={dataKind}
+           data-pending={nav.pending ? 'true' : undefined}
            data-assistant={dataAssistant}>
         {studio ? null : (
           <Sidebar view={view}
@@ -250,6 +232,7 @@ function Shell(): ReactElement {
                    recent={recent}
                    project={project}
                    assistant={hasAssistant}
+                   nav={nav}
                    onCompact={sidebar.setCompact}
                    onPinned={sidebar.onPinned} />
         )}
@@ -263,8 +246,9 @@ function Shell(): ReactElement {
                        selectedScope={selectedScope}
                        assistantHost={assistantHost}
                        assistant={assistant}
-                       domainHref={domainHrefOf(project)}
-                       expandAssistant={expandAssistant}>{children}</ShellMain>
+                       domainHref={WorkbenchNavPolicy.domainHrefOf(project)}
+                       expandAssistant={expandAssistant}
+                       nav={nav}>{children}</ShellMain>
           </RolePalettesContext.Provide>
         </ProvideDiScope>
       </div>
