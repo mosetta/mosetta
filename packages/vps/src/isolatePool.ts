@@ -16,7 +16,7 @@ export interface IWarmIsolatePoolOptions {
 }
 
 const TRUSTED_CODE_PUBLISH_TIMEOUT_MS = 180_000;
-const TRUSTED_CODE_PUBLISH_ISOLATE_RE = /^sa:@mosetta\/api@[^/]+\/code\/server$/;
+const TRUSTED_CODE_PUBLISH_ISOLATE_RE = /^(?:iso:\|.+:)?sa:@mosetta\/api@[^/+:]+\/code\/server(?:\+|$)/;
 
 /** Only the trusted system code-publish isolate receives an extended wall-clock budget for multi-MB palette uploads over cross-node VPS links. */
 export function isolateTimeoutFor(name: string, defaultTimeoutMs: number): number {
