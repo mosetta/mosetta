@@ -183,8 +183,18 @@ async function operatorReconcile(request: Request, rawDb: ISqlDatabase,
     return reconcileCatalogue(config, body.catalogueOperationId, { authorize: options.authorize, send: config.storeFetch });
   }
   const projectId = await readOptionalProjectId(request);
-  const abandonedCreations = await new SqlResourceReconciler(rawDb).abandonStaleCreations(projectId ? { projectId } : {});
-  return Response.json({ ok: true, abandonedCreations }, PRIVATE_NO_STORE);
+  const reconciler = new SqlResourceReconciler(rawDb);
+  const scope = projectId ? { projectId } : {};
+  const [abandonedCreations, settledServices] = await Promise.all([
+    reconciler.abandonStaleCreations(scope),
+    reconciler.reconcileExpiredServiceAttempts(scope),
+  ]);
+  return Response.json({
+    ok: true,
+    abandonedCreations,
+    settledServiceAttempts: settledServices.technicalAttempts,
+    settledServiceOperations: settledServices.serviceOperations,
+  }, PRIVATE_NO_STORE);
 }
 
 /** Authenticates portable cabinet operator endpoints against the current permission catalogue. */

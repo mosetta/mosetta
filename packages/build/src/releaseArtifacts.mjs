@@ -153,7 +153,7 @@ export async function bindArtifacts(stores, artifacts, concurrency) {
   const keys = [...desired.keys()];
   const dependencies = keys.filter((key) => releaseManifestOfBinding(key) === null);
   const packages = keys.filter((key) => releaseManifestOfBinding(key) !== null);
-  for (const key of [...dependencies, ...packages]) {
+  const reserveBinding = async (key) => {
     const binding = desired.get(key);
     let held = bindings.get(key);
     if (!held) {
@@ -176,7 +176,9 @@ export async function bindArtifacts(stores, artifacts, concurrency) {
       const stored = previous ?? await readBindingText(stores.public, key);
       if (stored !== digest) throw artifactConflict(key);
     }
-  }
+  };
+  await putAll(dependencies, reserveBinding, concurrency);
+  await putAll(packages, reserveBinding, concurrency);
   return existingFiles;
 }
 

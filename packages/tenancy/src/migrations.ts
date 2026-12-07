@@ -18,6 +18,7 @@ import { MEDIA_LIFECYCLE_SQL } from './migrations/mediaLifecycle';
 import { IDENTITY_LIFECYCLE_SQL } from './migrations/identityLifecycle';
 import { CATALOGUE_RECOVERY_SQL } from './migrations/catalogueRecovery';
 import { PROJECT_RETIREMENT_GUARD_SQL } from './migrations/projectRetirementGuard';
+import { SERVICE_TECHNICAL_RECONCILE_SQL } from './migrations/serviceTechnicalReconcile';
 import type { IMigration } from './migrations/types';
 
 export type { IMigration };
@@ -49,4 +50,5 @@ export const REGISTRY_MIGRATIONS: readonly IMigration[] = [
 ON project_io_palette_ensures (project_id, brand, source_key, previous_generation)
 WHERE next_generation = previous_generation + 1;
 ` },
+  { name: '0009_service_technical_reconcile', sql: SERVICE_TECHNICAL_RECONCILE_SQL },
 ];

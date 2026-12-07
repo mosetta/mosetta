@@ -130,6 +130,20 @@ jobs:
           STAGE_MUTABLE_OBJECTS_SQL: ${{ vars.STAGE_MUTABLE_OBJECTS_SQL || '0' }}
         run: bash .github/scripts/deployStageVps.sh cluster
 
+      - name: Reconcile stale stage-vps operations before publishing palettes
+        if: steps.check_secrets.outputs.palettes == 'true'
+        shell: bash
+        env:
+          MOSETTA_OPERATOR_TOKEN: ${{ secrets.MOSETTA_OPERATOR_TOKEN_STAGE_VPS }}
+          STAGE_VPS_DOMAIN: ${{ vars.STAGE_VPS_DOMAIN || 'mosetta.link' }}
+        run: |
+          curl -fsS --connect-timeout 10 --max-time 60 -X POST \
+            -H "Authorization: Bearer ${MOSETTA_OPERATOR_TOKEN}" \
+            -H 'content-type: application/json' \
+            -d '{}' \
+            "https://api.${STAGE_VPS_DOMAIN}/v1/operator/reconcile"
+          echo ""
+
       - name: Build and push platform, cabinet, and docs palettes to stage-vps
         if: steps.check_secrets.outputs.palettes == 'true'
         shell: bash

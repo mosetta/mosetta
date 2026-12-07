@@ -15,6 +15,16 @@ export interface IWarmIsolatePoolOptions {
   readonly workerTimeoutMs: number;
 }
 
+const TRUSTED_CODE_PUBLISH_TIMEOUT_MS = 180_000;
+const TRUSTED_CODE_PUBLISH_ISOLATE_RE = /^sa:@mosetta\/api@[^/]+\/code\/server$/;
+
+/** Only the trusted system code-publish isolate receives an extended wall-clock budget for multi-MB palette uploads over cross-node VPS links. */
+export function isolateTimeoutFor(name: string, defaultTimeoutMs: number): number {
+  return TRUSTED_CODE_PUBLISH_ISOLATE_RE.test(name)
+    ? Math.max(defaultTimeoutMs, TRUSTED_CODE_PUBLISH_TIMEOUT_MS)
+    : defaultTimeoutMs;
+}
+
 /** Wraps a streaming response body so `finish()` fires only once the stream closes, errors, or cancels. */
 export function wrapStreamingResponse(response: Response, finish: () => void): Response {
   if (!response.body) {
@@ -132,7 +142,7 @@ export class WarmIsolatePool {
       allowRemoteModules: false,
       permissions: { allow_net: [this.allowedHost] },
       memoryLimitMb: this.memoryLimitMb,
-      workerTimeoutMs: this.workerTimeoutMs,
+      workerTimeoutMs: isolateTimeoutFor(name, this.workerTimeoutMs),
       noModuleCache: ephemeral,
       forceCreate: ephemeral,
       ...(importMapPath ? { importMapPath } : {}),
@@ -157,7 +167,7 @@ export class WarmIsolatePool {
         allowRemoteModules: false,
         permissions: { allow_net: [this.allowedHost] },
         memoryLimitMb: this.memoryLimitMb,
-        workerTimeoutMs: this.workerTimeoutMs,
+        workerTimeoutMs: isolateTimeoutFor(name, this.workerTimeoutMs),
         noModuleCache: false,
         forceCreate: true,
         ...(previous.importMapPath ? { importMapPath: previous.importMapPath } : {}),

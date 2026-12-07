@@ -54,4 +54,48 @@ export class SqlResourceReconciler {
       throw new IdentityError('IDENTITY_UNAVAILABLE');
     }
   }
+
+  /** Settles expired `uncertain` service handshake attempts and service I/O operations after their proofs have died. */
+  async reconcileExpiredServiceAttempts(options: {
+    readonly projectId?: string;
+    readonly nowMs?: number;
+  } = {}): Promise<{ readonly technicalAttempts: number; readonly serviceOperations: number }> {
+    const useClock = options.nowMs === undefined;
+    const nowExpr = useClock ? RESOURCE_SQL_NOW : '?';
+    const techWhere = ['state = \'uncertain\'', `expires_at_ms <= ${nowExpr}`];
+    const techBindings: unknown[] = useClock ? [] : [options.nowMs];
+    if (options.projectId !== undefined) {
+      techWhere.push('(consumer_project_id = ? OR publisher_project_id = ?)');
+      techBindings.push(options.projectId, options.projectId);
+    }
+    const opWhere = ['target_name = \'services\'', 'state = \'uncertain\'', `credential_end_ms <= ${nowExpr}`];
+    const opBindings: unknown[] = useClock ? [] : [options.nowMs];
+    if (options.projectId !== undefined) {
+      opWhere.push('project_id = ?');
+      opBindings.push(options.projectId);
+    }
+    try {
+      const [techResult, opRows] = await Promise.all([
+        this.db.prepare(
+          `UPDATE service_technical_attempts SET publisher_state = CASE WHEN publisher_state = 'uncertain' THEN 'completed' ELSE publisher_state END, state = 'completed' WHERE ${techWhere.join(' AND ')}`,
+        ).bind(...techBindings).run(),
+        this.db.prepare(`SELECT operation_id FROM project_io_operations WHERE ${opWhere.join(' AND ')} LIMIT 50`)
+          .bind(...opBindings).all<{ operation_id: string }>(),
+      ]);
+      const technicalAttempts = techResult.meta.changes ?? 0;
+      if (!opRows.results.length) return { technicalAttempts, serviceOperations: 0 };
+      const stmts = opRows.results.flatMap(({ operation_id: id }) => [
+        this.db.prepare('UPDATE project_io_steps SET state = \'confirmed\' WHERE operation_id = ? AND state = \'uncertain\'').bind(id),
+        this.db.prepare('UPDATE project_io_operations SET state = \'completed\' WHERE operation_id = ? AND state = \'uncertain\'').bind(id),
+      ]);
+      const results = await this.db.batch(stmts);
+      let serviceOperations = 0;
+      for (let i = 1; i < results.length; i += 2) {
+        if ((results[i].meta.changes ?? 0) > 0) serviceOperations++;
+      }
+      return { technicalAttempts, serviceOperations };
+    } catch {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
 }
