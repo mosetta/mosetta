@@ -14,12 +14,24 @@ export interface IRootResourceRuntimeConfig {
   readonly permissions: Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'>;
 }
 
+export interface IMaterializedSnapshotSlot {
+  current: { readonly key: string; readonly value: IProjectAuthorizationSnapshot } | null;
+}
+
+export interface IResourceSourceSlot {
+  current: { readonly value: Awaited<ReturnType<SqlProjectResourceCatalogues['source']>>; readonly checkedAtMs: number } | null;
+}
+
 export interface IRootResourceRuntimeOptions {
   readonly metadataPermission?: (challenge: IResourceAuthorityChallenge) => { readonly permission: string; readonly scopeId: string };
   /** Root-only fresh source policy checker. Primary SQL repeats its exact seal in the atomic guard. */
   readonly sourcePolicy?: () => Promise<IResourceSourcePolicy>;
-  /** For ready=0 project bootstrap only: materialize the permission catalogue once per creation request while SQL still enforces every live guard. */
+  /** For ready=0 project bootstrap or multi-step scoped mutations: materialize the permission catalogue once per short horizon while SQL still enforces every live guard. */
   readonly reuseMaterializedSnapshot?: boolean;
+  /** Optional invocation-scoped snapshot slot (plain resolved value, never a cross-request Promise). */
+  readonly materializedSnapshotSlot?: IMaterializedSnapshotSlot;
+  /** Optional invocation-scoped source metadata slot (plain resolved value; SQL guards still verify live source state). */
+  readonly sourceSlot?: IResourceSourceSlot;
 }
 
 export interface IRootResourceRuntime {
@@ -32,6 +44,49 @@ export interface IRootResourceRuntime {
   readonly providers: readonly IStoreConnector[];
 }
 
+async function loadResourceSource(
+  catalogues: SqlProjectResourceCatalogues,
+  projectId: string,
+  options: { readonly reuseHorizonMs: number; readonly sourceSlot?: IResourceSourceSlot },
+): Promise<Awaited<ReturnType<SqlProjectResourceCatalogues['source']>>> {
+  const now = Date.now();
+  const held = options.sourceSlot?.current;
+  if (held && held.value.project.id === projectId && options.reuseHorizonMs > 0
+    && now >= held.checkedAtMs && now - held.checkedAtMs < options.reuseHorizonMs) {
+    return held.value;
+  }
+  const source = await catalogues.source(projectId);
+  if (options.sourceSlot) options.sourceSlot.current = { value: source, checkedAtMs: now };
+  return source;
+}
+
+function createReusableProjectSource(
+  materialized: IProjectAuthorizationSource,
+  slot: IMaterializedSnapshotSlot,
+  reuseHorizonMs: number,
+): IProjectAuthorizationSource {
+  return {
+    async read(personId: string, targetProjectId: string, fresh: boolean): Promise<IProjectAuthorizationSnapshot> {
+      const key = `${personId}\0${targetProjectId}`;
+      const now = Date.now();
+      const held = slot.current;
+      if (held && held.key === key && reuseHorizonMs > 0
+        && held.value.expiresAtMs > now && now >= held.value.checkedAtMs && now - held.value.checkedAtMs < reuseHorizonMs) {
+        return {
+          ...held.value,
+          scopeIds: [...held.value.scopeIds],
+          operations: [...held.value.operations],
+          may: held.value.may.map((one) => ({ ...one })),
+          checkedAtMs: Math.min(now, held.value.checkedAtMs),
+        };
+      }
+      const value = await materialized.read(personId, targetProjectId, fresh);
+      slot.current = { key, value };
+      return value;
+    },
+  };
+}
+
 /** Event-local composition only; never cache this result or expose its registry/current/provider ports. */
 export async function rootResourceRuntime(
   ...args: [config: IRootResourceRuntimeConfig, projectId: string, originalPass: string, options?: IRootResourceRuntimeOptions]
@@ -39,33 +94,14 @@ export async function rootResourceRuntime(
   const [config, projectId, originalPass, options = {}] = args;
   await config.verifier.verify(originalPass);
   const catalogues = new SqlProjectResourceCatalogues(config.database);
-  const source = await catalogues.source(projectId);
+  const reuseHorizonMs = Math.min(2_000, Math.floor(config.ttlMs / 4));
+  const source = await loadResourceSource(catalogues, projectId, { reuseHorizonMs, sourceSlot: options.sourceSlot });
   if (source.project.status !== 'active' || !source.sourceKey) throw new IdentityError('IDENTITY_UNAVAILABLE');
   const registry = new SqlRegistry(config.database);
   const sessions = new SqlIdentitySessions(config.database);
   const materialized = new MaterializedProjectAuthorization(catalogues, registry, source.sourceKey, config.providers, config.permissions);
-  let heldSnapshot: { readonly key: string; readonly value: IProjectAuthorizationSnapshot } | null = null;
-  const projects: IProjectAuthorizationSource = options.reuseMaterializedSnapshot
-    ? {
-      async read(personId: string, targetProjectId: string, fresh: boolean): Promise<IProjectAuthorizationSnapshot> {
-        const key = `${personId}\0${targetProjectId}`;
-        const now = Date.now();
-        const reuseHorizonMs = Math.min(2_000, Math.floor(config.ttlMs / 4));
-        if (heldSnapshot && heldSnapshot.key === key && reuseHorizonMs > 0
-          && heldSnapshot.value.expiresAtMs > now && now - heldSnapshot.value.checkedAtMs < reuseHorizonMs) {
-          return {
-            ...heldSnapshot.value,
-            scopeIds: [...heldSnapshot.value.scopeIds],
-            operations: [...heldSnapshot.value.operations],
-            may: heldSnapshot.value.may.map((one) => ({ ...one })),
-            checkedAtMs: Math.min(now, heldSnapshot.value.checkedAtMs),
-          };
-        }
-        const value = await materialized.read(personId, targetProjectId, fresh);
-        heldSnapshot = { key, value };
-        return value;
-      },
-    }
+  const projects = (options.reuseMaterializedSnapshot || options.materializedSnapshotSlot)
+    ? createReusableProjectSource(materialized, options.materializedSnapshotSlot ?? { current: null }, reuseHorizonMs)
     : materialized;
   const current = new CurrentProjectAccess(sessions, sessions, projects, Date.now, config.ttlMs);
   const authority = new FixedCredentialResourceAuthority(originalPass, config.verifier, current, options.metadataPermission, options.sourcePolicy).authority;

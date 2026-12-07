@@ -90,6 +90,8 @@ export interface ICodePhysicalContext {
   readonly providerGeneration: string;
   readonly catalogue?: SqlProjectCataloguePublish;
   readonly releaseStores?: Readonly<Record<'public' | 'private', IStoreConnector>>;
+  /** Invocation-scoped cache of cryptographically verified immutable release bindings. */
+  readonly verifiedBindings?: Map<string, IReleaseArtifactBinding>;
 }
 
 type TPhysicalSend = (checkpoint: () => void) => Promise<{ confirmed: true; status: number; value: Response }>;
@@ -225,47 +227,56 @@ export class RootCodeStore implements IStoreCapability {
     return { binding, text };
   }
 
-  private async validateBinding(key: string, body: string | Uint8Array): Promise<void> {
+  private async validateBinding(key: string, body: string | Uint8Array): Promise<IReleaseArtifactBinding | null> {
     const text = typeof body === 'string' ? body : new TextDecoder().decode(body);
     if (this.side === 'public') {
       const held = await this.bindingOf(key);
       if (!Object.keys(held.binding.public).length || text !== await releaseArtifactHash(held.text)) {
         throw new IdentityError('FORBIDDEN');
       }
-      return;
+      return held.binding;
     }
     const binding = parseReleaseArtifactBinding(key, JSON.parse(text));
     if (!binding || RELEASE_SIDES.some((side) => Object.keys(binding[side]).some((file) => !codeIoKeyAllowed('release.push', 'PUT', file, {
       palette: this.palette, side, ifNoneMatch: '*',
     })))) throw new IdentityError('INVALID_REQUEST');
+    return Object.keys(binding.public).length === 0 ? binding : null;
   }
 
   private async validateArtifact(marker: string, key: string, body: string | Uint8Array): Promise<void> {
+    const bodyHash = await releaseArtifactHash(body);
+    const cached = this.context.verifiedBindings?.get(marker);
+    if (cached) {
+      if (cached[this.side][key] !== bodyHash) throw new IdentityError('FORBIDDEN');
+      return;
+    }
     const held = await this.bindingOf(marker);
-    if (held.binding[this.side][key] !== await releaseArtifactHash(body)) throw new IdentityError('FORBIDDEN');
-    if (!Object.keys(held.binding.public).length) return;
-    const res = await this.storeFor('public').get(marker);
-    if (!res.ok || await res.text() !== await releaseArtifactHash(held.text)) throw new IdentityError('FORBIDDEN');
+    if (held.binding[this.side][key] !== bodyHash) throw new IdentityError('FORBIDDEN');
+    if (Object.keys(held.binding.public).length > 0) {
+      const res = await this.storeFor('public').get(marker);
+      if (!res.ok || await res.text() !== await releaseArtifactHash(held.text)) throw new IdentityError('FORBIDDEN');
+    }
+    this.context.verifiedBindings?.set(marker, held.binding);
   }
 
-  private async validateReleaseWrite(key: string, body: string | Uint8Array, meta?: IPutMeta): Promise<boolean> {
-    if (this.operation !== 'release.push') return false;
+  private async validateReleaseWrite(key: string, body: string | Uint8Array, meta?: IPutMeta): Promise<{ repeatable: boolean; readyBinding?: IReleaseArtifactBinding | null }> {
+    if (this.operation !== 'release.push') return { repeatable: false };
     if (key === RELEASE_STORE_CONTRACT_KEY) {
       validateContractWrite(body, meta);
-      return true;
+      return { repeatable: true };
     }
     const binding = isReleaseArtifactBindingKey(key);
     const marker = releaseArtifactBindingKey(this.side, key);
-    if (!binding && !marker) return false;
+    if (!binding && !marker) return { repeatable: false };
     if (meta?.ifMatch) throw new IdentityError('INVALID_REQUEST');
-    if (binding) await this.validateBinding(key, body);
-    else if (marker) await this.validateArtifact(marker, key, body);
-    return true;
+    if (binding) return { repeatable: true, readyBinding: await this.validateBinding(key, body) };
+    await this.validateArtifact(marker!, key, body);
+    return { repeatable: true };
   }
 
   async put(key: string, body: string | Uint8Array, meta?: IPutMeta): Promise<Response> {
     this.key('PUT', key, meta);
-    const repeatable = await this.validateReleaseWrite(key, body, meta);
+    const { repeatable, readyBinding } = await this.validateReleaseWrite(key, body, meta);
     if (repeatable && releaseArtifactBindingKey(this.side, key) !== null) {
       // The binding serializes current writers. A legacy object can predate the binding.
       const current = await this.get(key);
@@ -276,7 +287,9 @@ export class RootCodeStore implements IStoreCapability {
       }
       await current.body?.cancel();
     }
-    return this.store('PUT', key, { meta, repeatable }).put(key, body, meta);
+    const response = await this.store('PUT', key, { meta, repeatable }).put(key, body, meta);
+    if (readyBinding && response.ok) this.context.verifiedBindings?.set(key, readyBinding);
+    return response;
   }
 
   delete(key: string): Promise<Response> {
