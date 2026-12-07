@@ -1,51 +1,42 @@
-/* The assistant: a column on the right of the workbench, the full height of it. */
-/* The assistant: an island over the workbench, never a column taking its room. */
+/* Fullscreen Assistant at /workbench/assistant (Feed default + Playground split mode). */
 .assistant {
   position: absolute;
-  z-index: 60;
+  inset: 0;
+  z-index: 40;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
   min-height: 0;
-  border: 1px solid var(--wb-border, #e4e4e7);
-  border-radius: 14px;
-  background: #fafafa;
-  box-shadow: 0 12px 36px rgb(24 24 27 / 16%), 0 2px 6px rgb(24 24 27 / 8%);
+  background: var(--nc-bg, #fafafa);
+  color: var(--nc-ink, #18181b);
 }
 
-/* over Home and the lists: at the bottom, in the middle — the page stays in sight above it */
-.assistant--bottom {
-  left: 50%;
-  bottom: 16px;
-  width: min(760px, calc(100% - 32px));
-  max-height: min(62%, 600px);
-  transform: translateX(-50%);
+.assistant__mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--nc-border, #e4e4e7);
+  border-radius: 8px;
+  background: var(--nc-surface-2, #f4f4f5);
 }
 
-/* in the editor: over the tree — the tree's column takes the island's width while it is open (the
-   tree hidden under it), so the canvas beside it stays whole */
-.workbench {
-  --assistant-tree: 360px;
+.assistant__mode-btn {
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nc-muted, #71717a);
+  font: inherit;
+  font-size: 0.88em;
+  font-weight: 550;
+  cursor: pointer;
 }
 
-.assistant--tree {
-  top: 46px;
-  bottom: 10px;
-  left: 8px;
-  width: calc(var(--assistant-tree) - 16px);
-}
-
-.workbench[data-assistant="tree"] .workbench__tree {
-  display: block !important;
-  width: var(--assistant-tree) !important;
-}
-
-.workbench[data-assistant="tree"] .workbench__splitter {
-  display: none;
-}
-
-.assistant--folded .assistant__head {
-  border-bottom: 0;
+.assistant__mode-btn--on {
+  background: var(--nc-surface, #ffffff);
+  color: var(--nc-ink, #18181b);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
 }
 
 .assistant__head {
@@ -640,12 +631,18 @@
   inset: 0;
   z-index: 40;
   display: grid;
-  grid-template-columns: minmax(340px, 36%) minmax(0, 1fr);
-  flex-direction: row;
   border: 0;
   border-radius: 0;
-  background: #f4f4f5;
+  background: var(--nc-bg, #f4f4f5);
   box-shadow: none;
+}
+
+.assistant--feed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.assistant--playground {
+  grid-template-columns: minmax(340px, 36%) minmax(0, 1fr);
 }
 
 .assistant__chat {
@@ -653,8 +650,83 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border-right: 1px solid var(--wb-border, #e4e4e7);
-  background: #fafafa;
+  border-right: 1px solid var(--nc-border, #e4e4e7);
+  background: var(--nc-surface, #fafafa);
+}
+
+.assistant--feed .assistant__chat {
+  border-right: 0;
+}
+
+.assistant--feed .assistant__list,
+.assistant--feed .assistant__composer,
+.assistant--feed .assistant__history {
+  width: min(860px, 100%);
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+
+.assistant__inline-cards {
+  display: grid;
+  gap: 12px;
+  margin: 4px 0 8px;
+}
+
+.assistant__inline-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--nc-border, #e4e4e7);
+  border-radius: 12px;
+  background: var(--nc-surface, #ffffff);
+}
+
+.assistant__inline-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--nc-border, #e4e4e7);
+  background: var(--nc-surface-2, #f4f4f5);
+}
+
+.assistant__inline-title {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.assistant__inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.assistant__inline-frame {
+  position: relative;
+  height: 320px;
+  min-height: 220px;
+  background: var(--nc-bg, #ffffff);
+}
+
+.assistant__error-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.assistant__retry {
+  padding: 4px 10px;
+  border: 1px solid var(--nc-border-strong, #d4d4d8);
+  border-radius: 6px;
+  background: var(--nc-surface, #ffffff);
+  color: var(--nc-ink, #18181b);
+  font: inherit;
+  font-size: 0.9em;
+  cursor: pointer;
 }
 
 .assistant--studio .assistant__list {

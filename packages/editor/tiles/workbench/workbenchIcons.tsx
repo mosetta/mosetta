@@ -212,7 +212,6 @@ export const AssistantIcon = (
 );
 
 export const SIDEBAR_PINNED_KEY = 'mosetta-workbench-sidebar-pinned';
-export const ASSISTANT_OPEN_KEY = 'mosetta-workbench-assistant-open';
 
 /** Reads and persists boolean UI preferences for the workbench shell in localStorage. */
 export class WorkbenchFlags {

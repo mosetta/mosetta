@@ -1,15 +1,16 @@
-// Header, scrollable transcript list, and Composer form for AssistantPanel.
+// Header with Feed/Playground switch, scrollable transcript with inline pinned cards, and Composer form.
+import { Fragment } from 'react';
 import type { ReactElement, ReactNode, RefObject } from 'react';
 import { Composer } from '@mosetta/ui';
 import type { IComposerHandle } from '@mosetta/ui';
 import { AssistantChatPresenter } from './assistantChat';
 import type { IChatState } from './assistantChat';
-import type { IStageOptions } from './assistantStage';
+import { AssistantFeedModel } from './assistantFeedModel';
+import type { TAssistantMode } from './assistantFeedModel';
+import { AssistantFeedStepCards } from './assistantFeedCards';
 import { AssistantItem, AssistantSteps } from './assistantMessages';
 import type { IOnboardingLine } from './assistantMessages';
-
-/** where the island floats: at the bottom over Home and the lists, over the tree in the editor — or the whole room of its own, beside its stage */
-export type TAssistantPlacement = 'bottom' | 'tree' | 'studio';
+import type { IOpenDoc } from './workbenchAddress';
 
 /** where the panel's parts are played: each a palette's action, at this site's own address (paletteRoles.ts) */
 export interface IAssistantHost {
@@ -19,13 +20,9 @@ export interface IAssistantHost {
 }
 
 export interface IAssistantPanelProps {
-  readonly placement: TAssistantPlacement;
   readonly host: IAssistantHost;
-  readonly onClose: () => void;
-  readonly onWorking: (working: boolean) => void;
   readonly starter?: string | null;
   readonly onboarding?: IOnboardingLine | null;
-  readonly onExpand?: () => void;
   readonly nav?: ReactNode;
 }
 
@@ -59,35 +56,35 @@ const StopIcon = (
   </svg>
 );
 
-const ExpandIcon = (
-  <svg viewBox="0 0 16 16"
-       aria-hidden="true">
-    <path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          strokeLinecap="round"
-          strokeLinejoin="round" />
-  </svg>
-);
-
-export function AssistantHeader({ placement, cost, hasItems, conversations, working, history, folded, onStartOver, onToggleHistory, onExpand, onToggleFold, onClose }: {
-  placement: TAssistantPlacement;
-  cost: number;
-  hasItems: boolean;
-  conversations: boolean;
-  working: boolean;
-  history: boolean;
-  folded: boolean;
-  onStartOver: () => void;
-  onToggleHistory: () => void;
-  onExpand?: () => void;
-  onToggleFold: () => void;
-  onClose: () => void;
+export function AssistantHeader({ mode, cost, hasItems, conversations, working, history, onModeChange, onStartOver, onToggleHistory }: {
+  readonly mode: TAssistantMode;
+  readonly cost: number;
+  readonly hasItems: boolean;
+  readonly conversations: boolean;
+  readonly working: boolean;
+  readonly history: boolean;
+  readonly onModeChange: (mode: TAssistantMode) => void;
+  readonly onStartOver: () => void;
+  readonly onToggleHistory: () => void;
 }): ReactElement {
   return (
     <div className="assistant__head">
       <span className="assistant__title">Assistant</span>
+      <div className="assistant__mode-switch"
+           role="group"
+           aria-label="Assistant view mode"
+           data-test-id="assistant-mode-switch">
+        <button type="button"
+                className={`assistant__mode-btn${mode === 'feed' ? ' assistant__mode-btn--on' : ''}`}
+                data-test-id="assistant-mode-feed"
+                aria-pressed={mode === 'feed'}
+                onClick={() => onModeChange('feed')}>Feed</button>
+        <button type="button"
+                className={`assistant__mode-btn${mode === 'playground' ? ' assistant__mode-btn--on' : ''}`}
+                data-test-id="assistant-mode-playground"
+                aria-pressed={mode === 'playground'}
+                onClick={() => onModeChange('playground')}>Playground</button>
+      </div>
       {cost > 0 ? <span className="assistant__cost"
                         data-tooltip="What this conversation has cost">${cost.toFixed(3)}</span> : null}
       <button type="button"
@@ -104,52 +101,61 @@ export function AssistantHeader({ placement, cost, hasItems, conversations, work
                 data-tooltip="Your earlier conversations on this site"
                 onClick={onToggleHistory}>History</button>
       ) : null}
-      {onExpand && placement !== 'studio' ? (
-        <button type="button"
-                className="assistant__head-button assistant__head-button--icon"
-                data-test-id="assistant-expand"
-                aria-label="Open the assistant's room"
-                data-tooltip="Full screen — the work shows beside the chat"
-                onClick={onExpand}>{ExpandIcon}</button>
-      ) : null}
-      {placement === 'bottom' ? (
-        <button type="button"
-                className="assistant__head-button"
-                data-test-id="assistant-fold"
-                aria-label={folded ? 'Show the conversation' : 'Fold to the input'}
-                data-tooltip={folded ? 'Show the conversation' : 'Fold to the input'}
-                onClick={onToggleFold}>{folded ? '▴' : '▾'}</button>
-      ) : null}
-      {placement === 'studio' ? null : (
-        <button type="button"
-                className="assistant__head-button"
-                data-test-id="assistant-close"
-                aria-label="Close the assistant"
-                data-tooltip="Close (⌘J opens it again)"
-                onClick={onClose}>✕</button>
-      )}
     </div>
   );
 }
 
-export function AssistantMessageList({ listRef, chat, live, waiting, onExpand, onPickSuggestion }: {
-  listRef: RefObject<HTMLDivElement | null>;
-  chat: IChatState;
-  live: { readonly text: string; readonly key: string } | null;
-  waiting: IStageOptions | null;
-  onExpand?: () => void;
-  onPickSuggestion: (suggestion: string) => void;
+export function AssistantMessageList({ listRef, mode, chat, working, contentId, live, onOpenDoc, onPickOption, onRetry, onPickSuggestion }: {
+  readonly listRef: RefObject<HTMLDivElement | null>;
+  readonly mode: TAssistantMode;
+  readonly chat: IChatState;
+  readonly working: boolean;
+  readonly contentId: string;
+  readonly live: { readonly text: string; readonly key: string } | null;
+  readonly onOpenDoc: (doc: IOpenDoc) => void;
+  readonly onPickOption: (text: string) => void;
+  readonly onRetry: () => void;
+  readonly onPickSuggestion: (suggestion: string) => void;
 }): ReactElement {
+  const canRetry = !working && AssistantFeedModel.lastUserPrompt(chat) !== null;
   return (
     <div className="assistant__list"
          ref={listRef}>
-      {chat.items.length ? AssistantChatPresenter.segments(chat.items).map((segment) => (segment.kind === 'steps'
-        ? <AssistantSteps key={segment.key}
-                          tools={segment.tools} />
-        : <AssistantItem key={segment.key}
-                         item={segment.item} />)) : (
+      {chat.items.length ? AssistantChatPresenter.segments(chat.items).map((segment) => {
+        if (segment.kind === 'steps') {
+          const card = mode === 'feed' ? AssistantFeedModel.cardOfSegment(segment.tools, chat.items, segment.key) : null;
+          return (
+            <Fragment key={segment.key}>
+              <AssistantSteps tools={segment.tools} />
+              {card ? (
+                <AssistantFeedStepCards card={card}
+                                        contentId={contentId}
+                                        working={working}
+                                        onOpen={onOpenDoc}
+                                        onPick={onPickOption} />
+              ) : null}
+            </Fragment>
+          );
+        }
+        if (segment.item.kind === 'error') {
+          return (
+            <div key={segment.key}
+                 className="assistant__error-row">
+              <AssistantItem item={segment.item} />
+              {canRetry ? (
+                <button type="button"
+                        className="assistant__retry"
+                        data-test-id="assistant-retry"
+                        onClick={onRetry}>Retry</button>
+              ) : null}
+            </div>
+          );
+        }
+        return <AssistantItem key={segment.key}
+                              item={segment.item} />;
+      }) : (
         <div className="assistant__empty">
-          <p>Ask for what you want on the site — the assistant builds it in a draft you can see here, and publishes only when you say so.</p>
+          <p>Ask for what you want on the site — the assistant builds drafts with inline previews you can inspect here and open in the editor whenever you are ready.</p>
           {SUGGESTIONS.map((suggestion) => (
             <button key={suggestion}
                     type="button"
@@ -158,15 +164,6 @@ export function AssistantMessageList({ listRef, chat, live, waiting, onExpand, o
           ))}
         </div>
       )}
-      {waiting && waiting.picked === null && onExpand ? (
-        <div className="assistant__options-call"
-             data-test-id="assistant-options-call">
-          <span>{waiting.question} — {waiting.items.length} options to look at</span>
-          <button type="button"
-                  className="assistant__options-open"
-                  onClick={onExpand}>See the options</button>
-        </div>
-      ) : null}
       {live ? (
         <div key={live.key}
              className="assistant__live"
@@ -181,15 +178,15 @@ export function AssistantMessageList({ listRef, chat, live, waiting, onExpand, o
 }
 
 export function AssistantComposerForm({ composerRef, draft, working, dictating, transcribe, onDraft, onDictating, onSubmit, onStop }: {
-  composerRef: RefObject<IComposerHandle | null>;
-  draft: string;
-  working: boolean;
-  dictating: boolean;
-  transcribe: ((audio: Blob) => Promise<string>) | null;
-  onDraft: (value: string) => void;
-  onDictating: (value: boolean) => void;
-  onSubmit: () => void;
-  onStop: () => void;
+  readonly composerRef: RefObject<IComposerHandle | null>;
+  readonly draft: string;
+  readonly working: boolean;
+  readonly dictating: boolean;
+  readonly transcribe: ((audio: Blob) => Promise<string>) | null;
+  readonly onDraft: (value: string) => void;
+  readonly onDictating: (value: boolean) => void;
+  readonly onSubmit: () => void;
+  readonly onStop: () => void;
 }): ReactElement {
   return (
     <form className="assistant__composer"

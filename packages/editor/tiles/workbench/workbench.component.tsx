@@ -34,11 +34,11 @@ import type { IProjectInfo } from './projectInfo';
 import { CanvasTools, EDITOR_TOOLS_TOKEN } from '../canvas/canvasTools';
 import { AssistantPanel } from './assistant';
 import type { IAssistantHost } from './assistant';
+import { AssistantFeedModel } from './assistantFeedModel';
 import { RolePalettesContext, roleRouteOf, useRolePalettesState } from './paletteRoles';
 import { ONBOARDING_PARAM, WorkbenchOnboarding } from './onboarding';
 import { takeTaskToken } from '../memory/memoryCommon';
 import { useSelectedScope } from './selectedScope';
-import { ASSISTANT_OPEN_KEY, WorkbenchFlags } from './workbenchIcons';
 import { Sidebar } from './workbenchNav';
 import { useSidebarLayout, useWorkbenchNavigation, WorkbenchNavOverlays, WorkbenchNavPolicy } from './workbenchNavigation';
 import type { IWorkbenchNavigation } from './workbenchNavigation';
@@ -73,28 +73,20 @@ function useToolsScope(): BlockScope {
   return scope;
 }
 
-function useAssistantShell({ project, assistantHost, goTo }: {
+function useAssistantOnboarding({ project, assistantHost, goTo }: {
   project: IProjectInfo;
   assistantHost: IAssistantHost | null;
   goTo: (target: TWorkbenchView) => void;
 }) {
-  const [assistantOpen, setAssistantOpen] = useState(() => WorkbenchFlags.read(ASSISTANT_OPEN_KEY, true));
-  const [assistantWorking, setAssistantWorking] = useState(false);
   const [starter, setStarter] = useState<string | null>(null);
   const [onboarding, setOnboarding] = useState(WorkbenchOnboarding.read);
   const takeTask = useServerActionCall(takeTaskToken);
-  const hasAssistant = Boolean(assistantHost);
 
-  const toggleAssistant = useCallback((): void => {
-    setAssistantOpen((open) => {
-      WorkbenchFlags.write(ASSISTANT_OPEN_KEY, !open);
-      return !open;
-    });
+  // Clean up any legacy compact floating drawer preference from earlier versions.
+  useEffect(() => {
+    AssistantFeedModel.clearLegacyDrawerFlag(window.localStorage);
   }, []);
-  const closeAssistant = useCallback((): void => {
-    setAssistantOpen(false);
-    WorkbenchFlags.write(ASSISTANT_OPEN_KEY, false);
-  }, []);
+
   const dismissOnboarding = useCallback((): void => {
     WorkbenchOnboarding.write(null);
     setOnboarding(null);
@@ -108,43 +100,26 @@ function useAssistantShell({ project, assistantHost, goTo }: {
       const line = { from: taken.from };
       WorkbenchOnboarding.write(line);
       setOnboarding(line);
-      setAssistantOpen(true);
-      WorkbenchFlags.write(ASSISTANT_OPEN_KEY, true);
       setStarter(taken.task);
       goTo({ view: 'studio' });
     });
   }, [project.described, project.signedIn, assistantHost, takeTask, goTo]);
 
-  useEffect(() => {
-    if (!hasAssistant) return undefined;
-    const onKey = (e: KeyboardEvent): void => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'j') {
-        e.preventDefault();
-        toggleAssistant();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [hasAssistant, toggleAssistant]);
-
-  return { assistantOpen, assistantWorking, setAssistantWorking, closeAssistant, starter, onboarding, dismissOnboarding };
+  return { starter, onboarding, dismissOnboarding };
 }
 
-function ShellMain({ studio, placement, base, project, palettesState, selectedScope, assistantHost, assistant, domainHref, expandAssistant, nav, children }: {
+function ShellMain({ studio, base, project, palettesState, selectedScope, assistantHost, assistant, domainHref, nav, children }: {
   studio: boolean;
-  placement: 'bottom' | 'tree' | 'studio';
   base: string;
   project: IProjectInfo;
   palettesState: ReturnType<typeof useRolePalettesState>;
   selectedScope: string;
   assistantHost: IAssistantHost | null;
-  assistant: ReturnType<typeof useAssistantShell>;
+  assistant: ReturnType<typeof useAssistantOnboarding>;
   domainHref: string | null;
-  expandAssistant: () => void;
   nav: IWorkbenchNavigation;
   children: ReturnType<typeof useChildren>;
 }): ReactElement {
-  const showPanel = Boolean(assistantHost && (assistant.assistantOpen || studio || assistant.assistantWorking));
   const onboardingLine = assistant.onboarding ? { ...assistant.onboarding, domainHref, onDismiss: assistant.dismissOnboarding } : null;
   return (
     <main className="workbench__main"
@@ -152,21 +127,11 @@ function ShellMain({ studio, placement, base, project, palettesState, selectedSc
           aria-busy={nav.pending || undefined}>
       <WorkbenchNavOverlays nav={nav} />
       {studio ? null : children}
-      {assistant.assistantWorking && !studio ? (
-        <div className="workbench__frozen"
-             data-test-id="workbench-frozen">
-          <span className="workbench__frozen-note">The assistant is working…</span>
-        </div>
-      ) : null}
-      {showPanel && assistantHost ? (
-        <AssistantPanel placement={placement}
-                        host={assistantHost}
-                        onClose={assistant.closeAssistant}
-                        onWorking={assistant.setAssistantWorking}
+      {studio && assistantHost ? (
+        <AssistantPanel host={assistantHost}
                         starter={assistant.starter}
-                        onExpand={expandAssistant}
-                        nav={studio ? <StudioNav base={base}
-                                                 project={project} /> : null}
+                        nav={<StudioNav base={base}
+                                        project={project} />}
                         onboarding={onboardingLine} />
       ) : null}
       {studio && !assistantHost ? (
@@ -177,15 +142,6 @@ function ShellMain({ studio, placement, base, project, palettesState, selectedSc
       ) : null}
     </main>
   );
-}
-
-function shellViewMeta(view: TWorkbenchView, hasAssistant: boolean, assistantOpen: boolean) {
-  const editor = view.view === 'editor';
-  const studio = view.view === 'studio';
-  const placement: 'bottom' | 'tree' | 'studio' = studio ? 'studio' : editor ? 'tree' : 'bottom';
-  const dataAssistant = hasAssistant && (assistantOpen || studio) ? placement : undefined;
-  const dataKind = view.view === 'list' || view.view === 'editor' ? view.kind : undefined;
-  return { editor, studio, placement, dataAssistant, dataKind };
 }
 
 function Shell(): ReactElement {
@@ -204,16 +160,16 @@ function Shell(): ReactElement {
   }, [base, nav]);
   const sidebar = useSidebarLayout(view.view === 'editor');
   const recent = useRecent();
-  const expandAssistant = useCallback((): void => goTo({ view: 'studio' }), [goTo]);
   const palettesState = useRolePalettesState(project);
   const assistantPath = roleRouteOf(palettesState.palettes, 'assistant');
   const transcribeAction = roleRouteOf(palettesState.palettes, 'transcribe');
   const assistantHost = useMemo(() => (assistantPath ? { assistant: assistantPath, conversations: true, transcribeAction } : null),
     [assistantPath, transcribeAction]);
   const hasAssistant = Boolean(assistantPath);
-  const assistant = useAssistantShell({ project, assistantHost, goTo });
+  const assistant = useAssistantOnboarding({ project, assistantHost, goTo });
   const selectedScope = useSelectedScope();
-  const { studio, placement, dataAssistant, dataKind } = shellViewMeta(view, hasAssistant, assistant.assistantOpen);
+  const studio = view.view === 'studio';
+  const dataKind = view.view === 'list' || view.view === 'editor' ? view.kind : undefined;
   const { theme } = usePlatformTheme('dark');
   return (
     <TooltipHost>
@@ -222,8 +178,7 @@ function Shell(): ReactElement {
            data-theme={theme}
            data-view={view.view}
            data-kind={dataKind}
-           data-pending={nav.pending ? 'true' : undefined}
-           data-assistant={dataAssistant}>
+           data-pending={nav.pending ? 'true' : undefined}>
         {studio ? null : (
           <Sidebar view={view}
                    base={base}
@@ -239,7 +194,6 @@ function Shell(): ReactElement {
         <ProvideDiScope scope={toolsScope}>
           <RolePalettesContext.Provide value={palettesState.palettes}>
             <ShellMain studio={studio}
-                       placement={placement}
                        base={base}
                        project={project}
                        palettesState={palettesState}
@@ -247,7 +201,6 @@ function Shell(): ReactElement {
                        assistantHost={assistantHost}
                        assistant={assistant}
                        domainHref={WorkbenchNavPolicy.domainHrefOf(project)}
-                       expandAssistant={expandAssistant}
                        nav={nav}>{children}</ShellMain>
           </RolePalettesContext.Provide>
         </ProvideDiScope>

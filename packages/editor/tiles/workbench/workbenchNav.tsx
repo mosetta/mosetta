@@ -155,7 +155,7 @@ function SidebarCapabilityLinks({ view, project, compact, assistant, pathTo, nav
                  testId="workbench-nav-assistant"
                  icon={AssistantIcon}
                  nav={nav}
-                 tooltip={compact ? 'Assistant — ⌘J opens it over any page' : '⌘J opens it over any page'}>Assistant</NavItem>
+                 tooltip={compact ? 'Assistant' : undefined}>Assistant</NavItem>
       ) : null}
     </>
   );

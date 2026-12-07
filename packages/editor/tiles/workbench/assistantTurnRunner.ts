@@ -1,21 +1,17 @@
 // Tab storage and streaming turn orchestration for the workbench assistant panel.
 import type { DiContainer } from '@mosetta/di';
-import { editingSessionHubOf, ensureEditingSession } from '@mosetta/content';
-import type { TContentKind, EditingSession, ILoadedDraft, IPageDoc } from '@mosetta/content';
 import { Errors } from '@mosetta/core';
 import type { IRouter } from '@mosetta/runtime/client';
 import { ensureServerActionClient, SERVER_DATA_MANAGER } from '@mosetta/server-action/client';
 import { BROWSER_FORGE_TOOLS, WorkbenchForgeBridge } from './browserForgeBridge';
 import { AssistantChatModel } from './assistantChat';
-import type { IChatState, IDraftTouched, TChatEvent } from './assistantChat';
+import type { IChatState, TChatEvent } from './assistantChat';
 import { SCOPE_PARAM, WorkbenchAddress } from './workbenchAddress';
 import type { IOpenDoc } from './workbenchAddress';
-import type { IWorkspaceState, Workspace } from './workspace';
+import type { Workspace } from './workspace';
 
 export { AssistantTabStorage } from './assistantTabStorage';
 
-const HELD_WAIT_MS = 5000;
-const HELD_POLL_MS = 150;
 const MAX_TURN_ROUNDS = 32;
 
 export interface IAssistantRouteRef {
@@ -27,7 +23,6 @@ export interface IAssistantLiveContext {
   readonly workspace: Workspace | null;
   readonly route: IAssistantRouteRef | null;
   readonly router: IRouter | null;
-  readonly placement: 'bottom' | 'tree' | 'studio';
 }
 
 export interface IRunTurnOptions {
@@ -137,28 +132,26 @@ export class AssistantTurnRunner {
     for await (const event of AssistantChatModel.events(res.body)) {
       state = AssistantChatModel.reduce(state, event);
       options.onState(state);
-      const effect = await this.handleEvent(event, options.calls);
+      const effect = this.handleEvent(event, options.calls);
       if (effect.pendingClient) pendingClient = effect.pendingClient;
       if (effect.changed) changed = true;
     }
     return { state, changed, pendingClient };
   }
 
-  private async handleEvent(
+  private handleEvent(
     event: TChatEvent,
     calls: Map<string, { name: string; args: unknown }>,
-  ): Promise<{ readonly changed: boolean; readonly pendingClient: IPendingClientTool | null }> {
+  ): { readonly changed: boolean; readonly pendingClient: IPendingClientTool | null } {
     if (event.type === 'tool') {
       calls.set(event.id, { name: event.name, args: event.args });
-      this.aboutToTouch(event.name, event.args);
       return { changed: false, pendingClient: null };
     }
     if (event.type === 'client_tool') {
       return { changed: false, pendingClient: { id: event.id, name: event.name, args: event.args } };
     }
     if (event.type === 'tool_result' && event.ok && AssistantChatModel.changesContent(event.name)) {
-      const call = calls.get(event.id);
-      await this.follow(call ? AssistantChatModel.draftTouched(call.name, call.args, event.text) : null, event.text);
+      // Never auto-navigate away from /workbench/assistant; the person chooses when to open a card in the editor.
       return { changed: true, pendingClient: null };
     }
     return { changed: false, pendingClient: null };
@@ -183,78 +176,10 @@ export class AssistantTurnRunner {
     };
   }
 
-  private sessionsOn(kind: TContentKind, name: string, draftId: string): EditingSession[] {
-    const hub = editingSessionHubOf(this.di);
-    const tabs: readonly IWorkspaceState['tabs'][number][] = this.liveContext().workspace?.snapshot().tabs ?? [];
-    const sessions: EditingSession[] = hub
-      ? tabs.map((tab) => hub.peek(tab.id)).filter((session): session is EditingSession => session !== null)
-      : [ensureEditingSession(this.di)];
-    return sessions.filter((session) => {
-      const state = session.snapshot();
-      return state.kind === kind && state.pageName === name && state.draftId === draftId;
-    });
-  }
-
-  private async reload(touched: IDraftTouched, select: string | null): Promise<boolean> {
-    const holding = this.sessionsOn(touched.kind, touched.name, touched.draftId);
-    if (!holding.length) return false;
-    const clean = holding.filter((session) => !session.snapshot().dirty);
-    if (!clean.length) return true;
-    const res = await fetch(`/api/server-action/${this.contentId}/loadPageDraft`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ name: touched.name, draftId: touched.draftId, kind: touched.kind }),
-    });
-    const body = (await res.json().catch(() => null)) as { ok?: boolean; draft?: ILoadedDraft<IPageDoc> } | null;
-    if (!body?.ok || !body.draft) return true;
-    for (const session of clean) {
-      session.openPage(touched.name, touched.draftId, body.draft.doc, touched.kind);
-      if (select) session.selectNode(select);
-    }
-    return true;
-  }
-
-  private aboutToTouch(name: string, args: unknown): void {
-    const node = AssistantChatModel.nodeOfCall(name, args);
-    const a = args as { name?: unknown; draftId?: unknown; kind?: unknown };
-    if (!node || typeof a.name !== 'string' || typeof a.draftId !== 'string') return;
-    for (const session of this.sessionsOn(a.kind === 'prefabs' ? 'prefabs' : 'pages', a.name, a.draftId)) session.selectNode(node);
-  }
-
-  private async follow(touched: IDraftTouched | null, result: string): Promise<void> {
-    if (!touched || this.liveContext().placement === 'studio') return;
-    const doc = { kind: touched.kind, page: touched.name, draftId: touched.draftId };
-    if (touched.fresh) {
-      this.openDraft(doc);
-      return;
-    }
-    const select = AssistantChatModel.touchedNodes(result)[0] ?? null;
-    if (await this.reload(touched, select)) return;
-    this.openDraft(doc);
-    void (async () => {
-      for (let waited = 0; waited < HELD_WAIT_MS; waited += HELD_POLL_MS) {
-        await new Promise((resolve) => setTimeout(resolve, HELD_POLL_MS));
-        if (this.sessionsOn(touched.kind, touched.name, touched.draftId).length) {
-          await this.reload(touched, select);
-          return;
-        }
-      }
-    })();
-  }
-
   private contextNow(): Record<string, unknown> {
-    const active = editingSessionHubOf(this.di)?.active.snapshot();
     return {
       path: `${window.location.pathname}${window.location.search}`,
       scopeId: new URLSearchParams(window.location.search).get(SCOPE_PARAM) ?? 'common',
-      ...(active?.pageName ? {
-        selection: {
-          kind: active.kind,
-          page: active.pageName,
-          ...(active.draftId ? { draftId: active.draftId } : {}),
-          ...(active.selectedNodeId ? { node: active.selectedNodeId } : {}),
-        },
-      } : {}),
     };
   }
 }
