@@ -28,6 +28,7 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm docs:check
+      - run: pnpm ui-registry:check
 
   unit:
     name: Unit tests

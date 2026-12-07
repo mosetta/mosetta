@@ -1,3 +1,8 @@
+/**
+ * @ui-surface workbench.distributions — Tile palettes, block docs playground, palette toggle, and services status
+ * @ui-case workbench.distributions.catalog-and-live-blocks — Distributions view lists tile kits as cards and shows live rendered blocks for opened kit
+ * @ui-case workbench.distributions.playground-and-toggle [browser] — Palette block docs playground opens, palette disables and re-enables cleanly, and assistant service status renders
+ */
 // THE DISTRIBUTIONS the project's blocks come from: cards list, opened palette view with
 // specimen wall, and individual block playground view.
 import { useCallback, useMemo } from 'react';

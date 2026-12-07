@@ -1,3 +1,7 @@
+/**
+ * @ui-surface cabinet.github — GitHub integration callback and error view
+ * @ui-case cabinet.github.error-feedback [browser] — Invalid /github callback parameters render clear error feedback
+ */
 // CONNECTING GITHUB — `/github/<step>`, where GitHub's addresses of the platform's app lead (the
 // cabinet's Worker sends /__mosetta__/github/<step> here as it came): the person signed in, the page
 // asks the cabinet's own code (github.server.ts) where to go — to GitHub with a signed state, or back

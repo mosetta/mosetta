@@ -1,3 +1,4 @@
+/** @ui-surface none — structural page root container without own interactive controls */
 import { defineRootComponentSide } from '@mosetta/react';
 import { defaultReactRoot } from '@mosetta/react/start';
 

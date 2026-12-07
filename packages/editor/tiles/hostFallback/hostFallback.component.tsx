@@ -1,3 +1,4 @@
+/** @ui-surface workbench.host-fallback — Error fallback boundary when a studio tile fails to load */
 // What the editor shows in place of anything it HOSTED that failed to render — a block's preview
 // in the palette, a settings form in the settings panel.
 //

@@ -1,3 +1,4 @@
+/** @ui-surface workbench.shell — Workbench navigation shell, tabs, sidebar, and routed studio views */
 // The SHELL of the workbench (routed by pages): a sidebar — the project,
 // Home / Pages / Prefabs, the documents recently opened, the account — and the content beside it.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';

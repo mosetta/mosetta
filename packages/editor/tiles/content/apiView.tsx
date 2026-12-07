@@ -1,3 +1,7 @@
+/**
+ * @ui-surface workbench.api — Project API addresses, MCP connector form, and new address creation
+ * @ui-case workbench.api.mcp-and-new-address [browser] — API tab opens MCP connector form and New address creation screen
+ */
 // THE SITE'S ADDRESSES — its API (`/workbench/api`): routes of the site answered by a palette's
 // handler or action instead of a page. Cards list every address; detail and creation views open on
 // their own pages (`/workbench/api/<name>` and `/workbench/api/new`).

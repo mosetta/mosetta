@@ -1,3 +1,7 @@
+/**
+ * @ui-surface cabinet.start — Guided /start onboarding interview and project launch
+ * @ui-case cabinet.start.interview-and-launch [browser] — User completes /start onboarding interview (EN/RU) and launches a new site
+ */
 // Moving a site in — `/start`: multi-stage onboarding interview, scouted site preview, plan view, and creation.
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ReactElement } from 'react';

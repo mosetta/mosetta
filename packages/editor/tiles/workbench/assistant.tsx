@@ -1,3 +1,8 @@
+/**
+ * @ui-surface workbench.assistant — Floating and routed AI assistant drawer inside Workbench
+ * @ui-case workbench.assistant.drawer-chat-and-history [browser] — Floating assistant drawer folds, answers prompts, opens History, starts New chat, and reopens via shortcut
+ * @ui-case workbench.assistant.onboarding-build [browser] — Live onboarding assistant builds and publishes initial site from /workbench/assistant
+ */
 // The ASSISTANT of the workbench: an island over Home, lists, or the editor — or its own studio
 // room beside the live stage — streaming turns through AssistantTurnRunner.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';

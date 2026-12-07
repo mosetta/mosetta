@@ -1,3 +1,10 @@
+/**
+ * @ui-surface workbench.pages — Pages and prefabs route tree, drafts, revisions, and search
+ * @ui-case workbench.pages.create-and-delete — Create page dialog derives ID from path and delete dialog removes page and all entity files
+ * @ui-case workbench.pages.tree-revisions-and-publish — Pages route tree unfolds revisions, duplicates into draft, and publishes with live list refresh
+ * @ui-case workbench.pages.search-and-discard [browser] — Search filters routes, 2-click armed confirm discards draft, and cloning published revision opens new draft
+ * @ui-case workbench.pages.prefabs-lifecycle [browser] — Create prefab, expose open field, publish v1 and v2, and delete prefab
+ */
 // Pages and prefabs directory panel (tree view and compact picker) + workbench list router.
 import { defineComponentSide, Link, markInternalTile, useComponent, useDi, useRoute, useSettings } from '@mosetta/react';
 import { ensureQueryParams } from '@mosetta/runtime/dom';

@@ -1,3 +1,10 @@
+/**
+ * @ui-case workbench.shell.home-and-routes — Shell mounts on Home and routes to Pages view tree
+ * @ui-case workbench.shell.sidebar-pin — Sidebar folds to icons in editor, unfolds in lists, and a pin keeps it open
+ * @ui-case workbench.shell.tabs-and-history — Multiple draft tabs stay isolated, URL carries open tabs, Back navigates history, closing last tab returns to list
+ * @ui-case workbench.shell.quick-picker — Plus button opens quick page picker; pick opens draft; backdrop and Escape close it
+ * @ui-case workbench.shell.preview-realm-stub — Workbench inside a preview realm renders a stub without nested iframes
+ */
 // Sidebar navigation and recent documents list for WorkbenchShell.
 import type { ReactElement, ReactNode } from 'react';
 import { Link } from '@mosetta/react';

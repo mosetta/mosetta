@@ -1,3 +1,4 @@
+/** @ui-surface none — cabinet error fallback wrapper without standalone user flows */
 import { defineFallbackSide } from '@mosetta/react';
 import { useComponent, useError } from '@mosetta/react';
 

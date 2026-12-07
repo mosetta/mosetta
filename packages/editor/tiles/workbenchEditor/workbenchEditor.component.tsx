@@ -1,3 +1,7 @@
+/**
+ * @ui-surface workbench.editor — Split canvas and tree editor view inside Workbench
+ * @ui-case workbench.editor.tree-resize — Tree column resizes from its drag handle and preserves per-document width in the URL
+ */
 // The EDITOR page of the workbench: a row of tabs in a browser's manner over the
 // tree and the canvas — one page under `/workbench/{kind}/{name}`, whose address names the
 // document in front and every open tab.

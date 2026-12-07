@@ -88,6 +88,11 @@ export class ProjectInfoStore {
     return holder.described;
   }
 
+  /** Pre-seeds an offline null description so embedded sandboxes make zero `/__mosetta__/project` requests. */
+  static setOffline(): void {
+    ProjectInfoStore.holder().described = Promise.resolve(null);
+  }
+
   /** Clears the cached host description promise (primarily for tests). */
   static reset(): void {
     ProjectInfoStore.holder().described = null;

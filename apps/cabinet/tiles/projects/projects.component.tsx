@@ -1,3 +1,7 @@
+/**
+ * @ui-surface cabinet.projects — Projects list, site creation, limit banner, and retirement
+ * @ui-case cabinet.projects.create-limit-and-retire [browser] — Owner creates site, sees project limit banner when at quota, and retires site cleanly
+ */
 import { useEffect } from 'react';
 import type { ReactElement } from 'react';
 import { defineComponentSide, Link } from '@mosetta/react';

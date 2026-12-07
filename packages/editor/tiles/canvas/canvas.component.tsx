@@ -1,3 +1,15 @@
+/**
+ * @ui-surface workbench.canvas — Visual page canvas, inspector overlay, settings popover, and action bar
+ * @ui-case workbench.canvas.preview-sandbox — Canvas mounts isolated preview iframe via previewToken on real path
+ * @ui-case workbench.canvas.inspector-selection — Inspector selects blocks and prefab roots, Ctrl selects branch, click-outside clears, toggle hands page back
+ * @ui-case workbench.canvas.block-picker-insert — Block picker inserts blocks, folds providers, fuzzy-searches, previews defaults, and excludes page roots
+ * @ui-case workbench.canvas.clipboard-and-delete — Copy, cut, and paste blocks or slot children via JSON envelope and delete selected non-root block
+ * @ui-case workbench.canvas.settings-and-autosave — Settings tabs, SSR toggle, and live autosave update preview without iframe rebuild
+ * @ui-case workbench.canvas.undo-redo — Undo and Redo step draft history without hijacking focused form inputs
+ * @ui-case workbench.canvas.conflict-resolution — Foreign save conflict lets user fork local edits or roll back to stored draft
+ * @ui-case workbench.canvas.action-bar-and-preview-links — Action bar restarts preview, toggles fullscreen, publishes to read-only revision, and opens or shares preview links
+ * @ui-case workbench.canvas.kits-and-media [browser] — Kits blocks, custom palettes, media upload publish gate, and translation tool work end-to-end
+ */
 // Smart widget: the PREVIEW — an iframe onto the page's real path + ?previewToken, and the
 // selection/insertion overlay drawn on top of it.
 import { defineComponentSide, markInternalTile, useComponent, useDi, useDiOptional, useIsPreviewMode } from '@mosetta/react';

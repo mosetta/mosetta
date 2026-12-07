@@ -1,3 +1,4 @@
+/** @ui-surface none — invisible postMessage bridge between canvas and preview iframe */
 // The editor's agent inside the preview realm, as a MODULE: the render runtime attaches this node
 // under the page root when the canvas asks for an editable preview (see the agent itself in
 // previewAgent.ts). It renders nothing — everything visible is drawn by the editor's overlay, in

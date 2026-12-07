@@ -3,7 +3,7 @@
 // (the tree, the settings) and its preview shows a placeholder where each stands.
 import { useEffect, useState } from 'react';
 import { namespaceOfReference } from '@mosetta/content/units';
-import { PROJECT_INFO_PATH } from '../workbench/projectInfo';
+import { ProjectInfoStore } from '../workbench/projectInfo';
 
 interface IDisconnection {
   /** the disconnected distributions, by namespace */
@@ -14,26 +14,17 @@ interface IDisconnection {
 
 const NOTHING_OFF: IDisconnection = { disabled: [], platformOrigin: null };
 
-/** the project's description, asked once per page — a change in the cabinet shows on reload */
-let asked: Promise<IDisconnection> | null = null;
-
 /**
  * What the project disconnected, and where that is changed. The project's description says
- * (`/__mosetta__/project`); a host without one disconnects nothing.
+ * (`/__mosetta__/project`); a host without one (or an offline embedded sandbox) disconnects nothing.
  */
 export function useDisconnection(): IDisconnection {
   const [known, setKnown] = useState<IDisconnection>(NOTHING_OFF);
   useEffect(() => {
-    asked ??= fetch(PROJECT_INFO_PATH, { headers: { accept: 'application/json' } })
-      .then(async (res) => (res.ok ? (await res.json()) as { disabledDistributions?: unknown; platformOrigin?: unknown } : null))
-      .then((body) => ({
-        disabled: Array.isArray(body?.disabledDistributions) ? body.disabledDistributions.filter((n): n is string => typeof n === 'string') : [],
-        platformOrigin: typeof body?.platformOrigin === 'string' ? body.platformOrigin : null,
-      }))
-      .catch(() => NOTHING_OFF);
     let alive = true;
-    void asked.then((value) => {
-      if (alive && value.disabled.length) setKnown(value);
+    void ProjectInfoStore.describe().then((info) => {
+      if (!alive || !info?.disabledDistributions.length) return;
+      setKnown({ disabled: info.disabledDistributions, platformOrigin: info.platformOrigin });
     });
     return () => {
       alive = false;

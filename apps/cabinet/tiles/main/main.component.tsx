@@ -1,3 +1,7 @@
+/**
+ * @ui-surface cabinet.shell — Cabinet page layout shell, header, and account actions
+ * @ui-case cabinet.shell.auth-consent-and-keys [browser] — Account consent grants or denies OAuth authorization and mints or revokes project program tokens
+ */
 import { defineRootComponentSide } from '@mosetta/react';
 import { defaultReactRoot } from '@mosetta/react/start';
 

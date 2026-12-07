@@ -1,3 +1,7 @@
+/**
+ * @ui-surface workbench.roles — Custom roles creation, editing, ROLE_IN_USE guard, and deletion
+ * @ui-case workbench.roles.lifecycle-and-in-use-guard [browser] — Owner creates and edits custom role, hits ROLE_IN_USE guard while invited, and deletes role after revoking
+ */
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 import { Link, useRouter } from '@mosetta/react';

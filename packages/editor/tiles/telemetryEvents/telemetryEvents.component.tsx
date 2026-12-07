@@ -1,3 +1,4 @@
+/** @ui-surface workbench.telemetry-events — Telemetry live event stream table */
 import { Errors } from '@mosetta/core';
 import { defineComponentSide, markInternalTile, useSettings } from '@mosetta/react';
 import type { ITelemetryEvent, ITelemetryQueryResult } from '@mosetta/telemetry';

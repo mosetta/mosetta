@@ -1,3 +1,4 @@
+/** @ui-surface workbench.telemetry-catalog — Telemetry event catalog explorer */
 import { Errors } from '@mosetta/core';
 import { defineComponentSide, markInternalTile, useRoute } from '@mosetta/react';
 import { TelemetryTimeRangeParser } from '@mosetta/telemetry/query';

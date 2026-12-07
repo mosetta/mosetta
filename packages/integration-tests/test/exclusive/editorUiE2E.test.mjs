@@ -170,7 +170,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     try { fs.rmSync(contentRoot, { recursive: true, force: true }); } catch { /* ignore */ }
   });
 
-  it('creating a page: the dialog names it as the path is typed; the root is chosen in the editor, from the real catalog', async () => {
+  it('@ui:workbench.pages.create-and-delete creating a page: the dialog names it as the path is typed; the root is chosen in the editor, from the real catalog', async () => {
     const click = (el) => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
     await until('the shell mounted', () => rootEl.querySelector('[data-test-id="workbench"]') !== null);
     click(rootEl.querySelector('[data-test-id="workbench-nav-pages"]'));
@@ -211,7 +211,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     await until('back on the list', () => rootEl.querySelector('[data-test-id="workbench"]').getAttribute('data-view') === 'list');
   });
 
-  it('pagesPanel: two-axis entity rendered from the provider', async () => {
+  it('@ui:workbench.pages.tree-revisions-and-publish pagesPanel: two-axis entity rendered from the provider', async () => {
     await until('pagesPanel shows the seed route', () => rootEl.querySelector('[data-page="seed"]') !== null);
     expect(rootEl.querySelector('[data-page="seed"]').getAttribute('data-pattern'), 'the row wears the ROUTE, not the key')
       .toBe('/seed');
@@ -238,7 +238,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     expect(rootEl.querySelector('[data-page="seed"] [data-draft-id="seed-work1"]'), 'the draft row shows from the listing').toBeTruthy();
   });
 
-  it('publish click: isolate mutation → disk flip → self-refetching list (tag invalidation)', async () => {
+  it('@ui:workbench.pages.tree-revisions-and-publish publish click: isolate mutation → disk flip → self-refetching list (tag invalidation)', async () => {
     // click publish → mutation through the isolate → provider copies the draft into version 2,
     // flips the meta on disk → 'pages' tag invalidated → the visible list refetches ITSELF
     await expandRoute('seed');
@@ -261,7 +261,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     expect(fs.existsSync(path.join(contentRoot, 'pages', 'seed', 'drafts', 'seed-work1.json')), 'the draft became the version').toBe(false);
   });
 
-  it('delete page: the whole-page trash asks in a dialog that shows what goes, then every entity file goes', async () => {
+  it('@ui:workbench.pages.create-and-delete delete page: the whole-page trash asks in a dialog that shows what goes, then every entity file goes', async () => {
     await expandRoute('seed');
     const trash = () => rootEl.querySelector('[data-page="seed"] [data-action="delete-page"]');
     const modal = () => dom.window.document.querySelector('[data-test-id="pages-delete-modal"]');

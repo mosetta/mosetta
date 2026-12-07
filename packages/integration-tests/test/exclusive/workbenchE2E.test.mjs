@@ -284,7 +284,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     try { fs.rmSync(contentRoot, { recursive: true, force: true }); } catch { /* ignore */ }
   });
 
-  it('the shell mounts on Home; the pages view lists the routes as a tree at its own address', async () => {
+  it('@ui:workbench.shell.home-and-routes the shell mounts on Home; the pages view lists the routes as a tree at its own address', async () => {
     await until('the shell mounted', () => q('[data-test-id="workbench"]') !== null);
     expect(view(), 'Home first').toBe('home');
     expect(q('[data-test-id="workbench-home"]'), 'the project card').toBeTruthy();
@@ -298,7 +298,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(dom.window.location.pathname, 'the list has its own address').toBe('/draft/pages');
   });
 
-  it('distributions: the kits as cards, one opened is a wall of its blocks shown live', async () => {
+  it('@ui:workbench.distributions.catalog-and-live-blocks distributions: the kits as cards, one opened is a wall of its blocks shown live', async () => {
     click(q('[data-test-id="workbench-nav-distributions"]'));
     await until('the distributions view, its cards', () => view() === 'distributions' && q('[data-test-id="distribution-card"]') !== null);
     expect(dom.window.location.pathname, 'at its own address').toBe('/draft/palettes');
@@ -355,7 +355,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the pages view again', () => q('[data-test-id="workbench-main"] [data-test-id="pages-tree"] [data-page="sandbox"]') !== null);
   });
 
-  it('pages tree: a click on the row unfolds its versions; the canvas and the new tab are reached by words', async () => {
+  it('@ui:workbench.pages.tree-revisions-and-publish pages tree: a click on the row unfolds its versions; the canvas and the new tab are reached by words', async () => {
     const row = () => q('[data-test-id="pages-tree"] [data-page="sandbox"] [data-action="toggle-versions"]');
     expect(row(), 'in the tree the row toggles, it does not open').toBeTruthy();
     expect(q('[data-page="sandbox"] [data-test-id="pages-expander"]'), 'folded at first').toBeNull();
@@ -384,7 +384,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('a second click folds them back', () => q('[data-page="sandbox"] [data-test-id="pages-expander"]') === null);
   });
 
-  it('duplicate of the published revision: the draft opens in the editor — a tab over the tree and the canvas', async () => {
+  it('@ui:workbench.pages.tree-revisions-and-publish duplicate of the published revision: the draft opens in the editor — a tab over the tree and the canvas', async () => {
     // duplicate on the publish row → createPageDraft (fresh random id) → the workspace opens the
     // returned doc in a fresh tab, the editor comes into view
     await expandRoute('sandbox');
@@ -405,7 +405,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(new dom.window.URLSearchParams(dom.window.location.search).get('draft')).toBe(draftId);
   });
 
-  it('opening an already-open draft brings its tab forward instead of opening a second one', async () => {
+  it('@ui:workbench.shell.tabs-and-history opening an already-open draft brings its tab forward instead of opening a second one', async () => {
     goPages();
     await until('the list is in view', () => view() === 'list');
     await expandRoute('sandbox');
@@ -428,7 +428,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-edited-page="sandbox"]'), 'and the open draft stays open').toBeTruthy();
   });
 
-  it('tree: every slot gets its own titled section — the default one included', () => {
+  it('@ui:workbench.tree.slots-and-reorder tree: every slot gets its own titled section — the default one included', () => {
     const section = q('[data-slot="footer"]');
     expect(section, 'the outline titles the named slot').toBeTruthy();
     expect(section.textContent).toBe('#footer');
@@ -439,7 +439,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       .toBeGreaterThan(pad('[data-node-id="card"]'));
   });
 
-  it('canvas: isolated preview iframe opened through the host onto /sandbox?previewToken=sandbox.<draftId>', async () => {
+  it('@ui:workbench.canvas.preview-sandbox canvas: isolated preview iframe opened through the host onto /sandbox?previewToken=sandbox.<draftId>', async () => {
     // the canvas is an ISOLATED PREVIEW IFRAME on the page's REAL path + previewToken, naming the
     // agent to attach — derived from the canvas's OWN reference, so the preview gets the agent of
     // this very editor build. A preview opens by its key alone: the frame goes through the host,
@@ -453,7 +453,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-canvas="sandbox"] .canvas-view__overlay'), 'selection overlay layer present').toBeTruthy();
   });
 
-  it('a freshly opened document selects its root, and every click in the inspector picks a block', async () => {
+  it('@ui:workbench.canvas.inspector-selection a freshly opened document selects its root, and every click in the inspector picks a block', async () => {
     expect(q('[data-node-id="sandbox"][data-selected]'), 'the root is the selection to start with').toBeTruthy();
     await connectFakePreview([], [
       { id: 'card', reference: CARD, depth: 0, x: 20, y: 20, width: 300, height: 100 },
@@ -505,7 +505,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the root is selected again', () => q('[data-node-id="sandbox"][data-selected]') !== null);
   });
 
-  it('a prefab\'s own block is picked as itself: framed by its own box, seen and never removed from here', async () => {
+  it('@ui:workbench.canvas.inspector-selection a prefab\'s own block is picked as itself: framed by its own box, seen and never removed from here', async () => {
     // the preview expands a prefab node into its blocks, `<prefabNode>/<block>` — the fake plays a
     // card expanded that way (the canvas does not need the prefab's tree to frame one)
     await connectFakePreview([], [
@@ -559,7 +559,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the picker closed', () => picker() === null);
   }
 
-  it('insert: a "+" opens the blocks beside it, and a pick puts the block there', async () => {
+  it('@ui:workbench.canvas.block-picker-insert insert: a "+" opens the blocks beside it, and a pick puts the block there', async () => {
     // offers follow the SELECTION: with the page root selected the preview offers the page's own
     // ends, and the card's place appears only once the card is the selected block
     await connectFakePreview([
@@ -595,7 +595,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the rebuilt frame is waiting for its agent', () => q('[data-overlay-connected]') === null);
   });
 
-  it('block picker: a provider branch folds away, and remembers being folded', async () => {
+  it('@ui:workbench.canvas.block-picker-insert block picker: a provider branch folds away, and remembers being folded', async () => {
     await openPicker();
     // the block inserted last leads the list — the few blocks one reaches for again and again
     expect(inPicker(`[data-branch="recently used"] [data-component="${HEADING}"][data-recent]`), 'the heading just inserted is first').toBeTruthy();
@@ -622,7 +622,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await closePicker();
   });
 
-  it('block picker: the search forgives typos and the other keyboard layout, in one flat list', async () => {
+  it('@ui:workbench.canvas.block-picker-insert block picker: the search forgives typos and the other keyboard layout, in one flat list', async () => {
     await openPicker();
     typeSearch('руфв'); // "head" typed with the Russian layout on
     await until('the other layout found the heading', () => rowNames()[0] === 'heading');
@@ -640,7 +640,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('and the second Escape closes the picker', () => picker() === null);
   });
 
-  it('block picker: holding a component shows it, rendered from its own defaults', async () => {
+  it('@ui:workbench.canvas.block-picker-insert block picker: holding a component shows it, rendered from its own defaults', async () => {
     await openPicker();
     // the bubble lives in a PORTAL on the document body — the popover it belongs to clips its own
     // content, and this has to leave it entirely
@@ -676,7 +676,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await closePicker();
   });
 
-  it('block picker: a page root is not a block, and is not offered as one', async () => {
+  it('@ui:workbench.canvas.block-picker-insert block picker: a page root is not a block, and is not offered as one', async () => {
     await openPicker();
     // the build marks the facet that imported defineRootComponentSide; a root takes the page's
     // tree as a prop and can never be someone's child, so the list leaves it out
@@ -695,7 +695,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await closePicker();
   });
 
-  it('block picker: a preview that cannot be rendered says so', async () => {
+  it('@ui:workbench.canvas.block-picker-insert block picker: a preview that cannot be rendered says so', async () => {
     await openPicker();
     const holder = globalThis[HOLDER];
     const load = holder.loadModule;
@@ -718,7 +718,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 
-  it('a selected block offers a ghost on the pointer\'s side, and its filled slots none of their own', async () => {
+  it('@ui:workbench.canvas.block-picker-insert a selected block offers a ghost on the pointer\'s side, and its filled slots none of their own', async () => {
     click(q('[data-node-id="node-1"]'));
     // node-1 is the card's only block; the card's slot holds it, so the card offers no ghost
     // inside — the place next to node-1 is how its ends are reached
@@ -749,7 +749,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('and back below', () => q('[data-add-point="card:default:1"]') !== null);
   });
 
-  it('action bar: restart builds a fresh frame, full screen covers everything', async () => {
+  it('@ui:workbench.canvas.action-bar-and-preview-links action bar: restart builds a fresh frame, full screen covers everything', async () => {
     expect(q('[data-action="restart"]'), 'the bar is there — and with it the room a top label needs').toBeTruthy();
     expect(q('[data-canvas="sandbox"] iframe[data-frame-build]'), 'the frame says which build it is').toBeTruthy();
 
@@ -776,7 +776,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-test-id="inspector-select-box"]'), 'with what it was drawing').toBeTruthy();
   });
 
-  it('inspector off: the preview is handed back to the page, and nothing offers a place', async () => {
+  it('@ui:workbench.canvas.inspector-selection inspector off: the preview is handed back to the page, and nothing offers a place', async () => {
     await connectFakePreview([]);
     click(q('[data-action="inspect"]'));
     await until('the agent was told to stop taking clicks', () =>
@@ -789,7 +789,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       agentCommands.some((command) => command.t === 'armed' && command.armed === true));
   });
 
-  it('a click cancels the picked place first, and the selection only after it', async () => {
+  it('@ui:workbench.canvas.inspector-selection a click cancels the picked place first, and the selection only after it', async () => {
     click(q('[data-node-id="card"]'));
     await connectFakePreview([
       { ownerId: 'card', slot: 'default', max: 'many', min: 0, filled: 0, x: 40, y: 60, area: { x: 20, y: 40, width: 200, height: 80 } },
@@ -813,7 +813,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 
-  it('a click on nothing in the preview clears the selection', async () => {
+  it('@ui:workbench.canvas.inspector-selection a click on nothing in the preview clears the selection', async () => {
     click(q('[data-node-id="card"]'));
     await until('the card is selected', () => q('[data-node-id="card"][data-selected]') !== null);
     await connectFakePreview([]);
@@ -823,7 +823,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 
-  it('Ctrl turns the pick yellow: branches select whole, and the modes exclude each other', async () => {
+  it('@ui:workbench.canvas.inspector-selection Ctrl turns the pick yellow: branches select whole, and the modes exclude each other', async () => {
     // multi-selection (the substrate of copy/paste): same hover, same click, same tree — in
     // yellow. The modes are exclusive in the SESSION, so canvas and tree agree by construction.
     await connectFakePreview([], [
@@ -907,7 +907,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-multi-selected]'), 'and the yellow mode dissolved back').toBeNull();
   });
 
-  it('copy puts a JSON envelope on the clipboard, paste brings the structure back as one step', async () => {
+  it('@ui:workbench.canvas.clipboard-and-delete copy puts a JSON envelope on the clipboard, paste brings the structure back as one step', async () => {
     // the toolbar goes through navigator.clipboard (stubbed — jsdom has none); the keyboard goes
     // through the NATIVE paste event. What travels is text/plain JSON with a marker — which is
     // exactly why this works between tabs: the OS clipboard is the transport.
@@ -986,7 +986,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('back to the ordinary selection', () => q('[data-node-id="node-1"][data-selected]') !== null);
   });
 
-  it('a slot row can BE the selection: copy takes its children, cut empties it, paste refills it', async () => {
+  it('@ui:workbench.canvas.clipboard-and-delete a slot row can BE the selection: copy takes its children, cut empties it, paste refills it', async () => {
     // an EMPTY declared slot shows too: the preview knows it, the document cannot
     await connectFakePreview([
       { ownerId: 'card', slot: 'extra', max: 'many', min: 0, filled: 0, x: 10, y: 10, area: { x: 10, y: 10, width: 100, height: 40 } },
@@ -1032,7 +1032,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('blue back where the next tests expect it', () => q('[data-node-id="node-1"][data-selected]') !== null);
   });
 
-  it('the move mode: the row\'s move button arms it, a purple tip in a gap lands it', async () => {
+  it('@ui:workbench.tree.slots-and-reorder the move mode: the row\'s move button arms it, a purple tip in a gap lands it', async () => {
     // the mode is its own — isolated from every selection; rows stop being targets, the GAPS
     // between them take over, and clicking the tip commits one 'move' step
     const stableRow = q('[data-node-id="sandbox"]');
@@ -1072,7 +1072,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('blue back where the next tests expect it', () => q('[data-node-id="node-1"][data-selected]') !== null);
   });
 
-  it('the selection carries its own delete — the root does not', async () => {
+  it('@ui:workbench.canvas.clipboard-and-delete the selection carries its own delete — the root does not', async () => {
     const box = (id) => ({ id, reference: TEXT, depth: 1, x: 20, y: 40, width: 200, height: 120 });
     // the geometry of both, so either can be the selected one without another conversation (a save
     // re-keys the frame, and the boxes of the realm that is gone go with it)
@@ -1101,7 +1101,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 
-  it('the page\'s own ends hang off its first and last blocks, and a picked place gets room in the preview', async () => {
+  it('@ui:workbench.canvas.block-picker-insert the page\'s own ends hang off its first and last blocks, and a picked place gets room in the preview', async () => {
     click(q('[data-node-id="sandbox"]'));
     // with nothing selected the page's ends are offered: a tag on the first block's top edge, one
     // hanging from the last
@@ -1141,7 +1141,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     click(q('[data-node-id="node-1"]')); // back to the node the following tests expect
   });
 
-  it('settings form + autosave: typing reaches the preview live, the frame is not rebuilt', async () => {
+  it('@ui:workbench.canvas.settings-and-autosave settings form + autosave: typing reaches the preview live, the frame is not rebuilt', async () => {
     await connectFakePreview([]);
     const buildOf = () => q('[data-canvas="sandbox"] iframe').getAttribute('data-frame-build');
     const build = buildOf();
@@ -1171,7 +1171,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(buildOf(), 'the preview was never rebuilt for any of this').toBe(build);
   });
 
-  it('the tree steps aside from the canvas bar, and the draft keeps saving without it', async () => {
+  it('@ui:workbench.tree.slots-and-reorder the tree steps aside from the canvas bar, and the draft keeps saving without it', async () => {
     // saving is the workbench's, not a panel's: the tree column hidden, typing still reaches the disk
     const toggle = () => frontCanvas().querySelector('[data-test-id="canvas-tree-toggle"]');
     const treeHidden = () => q('[data-test-id="workbench-tree"]').classList.contains('workbench__pane--hidden');
@@ -1195,7 +1195,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the tree is back', () => !treeHidden());
   });
 
-  it('settings ssr toggle: branch opt-out persisted, uncheck cleans the doc', async () => {
+  it('@ui:workbench.canvas.settings-and-autosave settings ssr toggle: branch opt-out persisted, uncheck cleans the doc', async () => {
     // node-level SSR opt-out (SSR epic stage 4): the settings checkbox writes `ssr:false`
     // into the node doc; unchecking removes the field (docs stay noise-free)
     const ssrToggle = q('[data-settings-ssr="node-1"]');
@@ -1206,7 +1206,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('unchecking removes the field', () => savedNode() && !('ssr' in savedNode()));
   });
 
-  it('settings come in tabs: what the block is, how it looks, everything else', async () => {
+  it('@ui:workbench.canvas.settings-and-autosave settings come in tabs: what the block is, how it looks, everything else', async () => {
     await connectFakePreview([]);
     await until('settings form mounted', () => q('[data-settings-form="node-1"] textarea[data-field="text"]') !== null);
     const settings = () => q('[data-test-id="canvas-settings"]');
@@ -1225,7 +1225,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('back on main, for the tests after this one', () => shown() === 'main');
   });
 
-  it('Ctrl+Z steps the draft back, Ctrl+Shift+Z forward — and a form field keeps its own keys', async () => {
+  it('@ui:workbench.canvas.undo-redo Ctrl+Z steps the draft back, Ctrl+Shift+Z forward — and a form field keeps its own keys', async () => {
     // the toolbar mirrors the stacks: steps behind us → undo lit; nothing undone yet → redo gray
     expect(q('[data-action="undo"]').disabled, 'undo is offered — the history holds steps').toBe(false);
     expect(q('[data-action="redo"]').disabled, 'redo is gray — nothing was undone').toBe(true);
@@ -1256,7 +1256,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       savedNode() && !('ssr' in savedNode()) && !('redo' in JSON.parse(fs.readFileSync(draftFile, 'utf8'))));
   });
 
-  it('previewToken: draft served as an isolated real-page shell on its real path', async () => {
+  it('@ui:workbench.canvas.preview-sandbox previewToken: draft served as an isolated real-page shell on its real path', async () => {
     // previewToken on the page's REAL path serves the draft shell (full new plumbing:
     // runner → router isolate → verdict → ssr isolate)
     const previewHtml = await (await fetch(`/sandbox?previewToken=sandbox.${draftId}`)).text();
@@ -1268,7 +1268,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect((await fetch('/sandbox?previewToken=sandbox.draft-nosuch')).status, 'unknown draft → 404').toBe(404);
   });
 
-  it('the modules of the page: a tool of the shell over the canvas — what a reader fetches, weighed; the page\'s rules as draft steps', async () => {
+  it('@ui:workbench.page-modules.inspect-and-rules the modules of the page: a tool of the shell over the canvas — what a reader fetches, weighed; the page\'s rules as draft steps', async () => {
     const canvas = '[data-canvas="sandbox"]';
     const toggle = () => q(`${canvas} [data-test-id="canvas-tool-toggle"][data-tool="workbench-tool-modules"]`);
     expect(toggle(), 'the shell\'s tool hangs a button on the canvas bar').not.toBeNull();
@@ -1327,7 +1327,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('conflict: a foreign save breaks the chain — fork carries my copy into a fresh draft', async () => {
+  it('@ui:workbench.canvas.conflict-resolution conflict: a foreign save breaks the chain — fork carries my copy into a fresh draft', async () => {
     // ANOTHER WRITER: bump the stored chain directly on disk — exactly the state a successful
     // save from a second tab leaves behind
     const foreign = JSON.parse(fs.readFileSync(draftFile, 'utf8'));
@@ -1370,7 +1370,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(JSON.parse(fs.readFileSync(draftFile, 'utf8')).seq, 'the chain continues from the fork').toBe(2);
   });
 
-  it('conflict: roll back surrenders the local edit and adopts the stored draft', async () => {
+  it('@ui:workbench.canvas.conflict-resolution conflict: roll back surrenders the local edit and adopts the stored draft', async () => {
     // the other writer strikes again — this time their content matters: rollback must ADOPT it
     const foreign = JSON.parse(fs.readFileSync(draftFile, 'utf8'));
     foreign.seq += 1;
@@ -1401,7 +1401,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       savedNode()?.settings?.text === 'Hello Distro' && JSON.parse(fs.readFileSync(draftFile, 'utf8')).seq === foreign.seq + 1);
   });
 
-  it('a second draft opens its OWN tab — and the tree follows whichever is in front', async () => {
+  it('@ui:workbench.shell.tabs-and-history a second draft opens its OWN tab — and the tree follows whichever is in front', async () => {
     // the fork left the ORIGINAL draft behind on disk; editing it must not evict the forked
     // draft from its tab — the browser-tab logic gives it a SECOND tab with its own session
     const draftsDir = path.dirname(draftFile);
@@ -1436,7 +1436,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       openParam().includes(`sandbox__${draftId}`) && openParam().includes(`sandbox__${otherId}`));
   });
 
-  it('each canvas keeps its own settings card; a hover only washes the tree; one blue block per workspace', async () => {
+  it('@ui:workbench.shell.tabs-and-history each canvas keeps its own settings card; a hover only washes the tree; one blue block per workspace', async () => {
     // Two tabs, two sessions. The settings card lives in the canvas beside the picked block, so
     // the card of the first draft is the first canvas's and stays its own while the second is
     // in front. The tree follows the canvas in front, and echoes the inspector's hover as a
@@ -1469,7 +1469,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('its blue selection surrendered to the pick in the second', () => q('[data-node-id][data-selected]') === null);
   });
 
-  it('a THIRD draft (another page) gets a third tab — the occupied ones are not touched', async () => {
+  it('@ui:workbench.shell.tabs-and-history a THIRD draft (another page) gets a third tab — the occupied ones are not touched', async () => {
     // the exact shape of the field report: two busy canvases, edit on a draft open nowhere —
     // it must NOT appear in either existing canvas
     expect(tabs().length, 'two busy canvases to start from').toBe(2);
@@ -1497,7 +1497,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('the tree follows the remaining canvas', () => rootEl.innerHTML.includes(shown('sandbox', draftId)));
   });
 
-  it('publish: edited page went live', async () => {
+  it('@ui:workbench.pages.tree-revisions-and-publish publish: edited page went live', async () => {
     // publish the draft → it becomes version 2, live flips on disk, the list refetches itself
     goPages();
     await expandRoute('sandbox');
@@ -1549,7 +1549,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-test-id="tree-remove-button"]'), 'no remove button on any row').toBeNull();
   });
 
-  it('the address names the view and carries the open tabs — readable, and Back walks it', async () => {
+  it('@ui:workbench.shell.tabs-and-history the address names the view and carries the open tabs — readable, and Back walks it', async () => {
     await until('the path names the front tab, the query its version', () =>
       dom.window.location.pathname === '/draft/pages/sandbox'
       && new dom.window.URLSearchParams(dom.window.location.search).get('rev') === '2');
@@ -1564,7 +1564,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('Back returns to the editor', () => view() === 'editor' && dom.window.location.pathname === '/draft/pages/sandbox');
   });
 
-  it('"+" opens the quick picker beside the editor: the compact pages, a pick, the backdrop and Escape close it', async () => {
+  it('@ui:workbench.shell.quick-picker "+" opens the quick picker beside the editor: the compact pages, a pick, the backdrop and Escape close it', async () => {
     click(q('[data-test-id="workbench-tab-new"]'));
     await until('the picker opened with the compact list', () =>
       q('[data-test-id="workbench-picker"] [data-test-id="pages-panel"][data-layout="compact"]') !== null);
@@ -1592,7 +1592,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('one tab remains', () => tabs().length === 1);
   });
 
-  it('the bar ends with the preview on its own: a new-tab link and a link to copy', async () => {
+  it('@ui:workbench.canvas.action-bar-and-preview-links the bar ends with the preview on its own: a new-tab link and a link to copy', async () => {
     const open = frontCanvas().querySelector('[data-test-id="canvas-open-preview"]');
     expect(open, 'the new-tab link').toBeTruthy();
     expect(open.getAttribute('href'), 'the preview opened through the host — no agent').toBe('/__mosetta__/preview/open?previewToken=sandbox.r2&path=%2Fsandbox');
@@ -1606,7 +1606,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('and a notice said so', () => dom.window.document.body.textContent.includes('Preview link copied — it opens for this site\'s editors'));
   });
 
-  it('the tree column resizes from its handle, and the width is this document\'s — kept in the address', async () => {
+  it('@ui:workbench.editor.tree-resize the tree column resizes from its handle, and the width is this document\'s — kept in the address', async () => {
     const aside = () => q('[data-test-id="workbench-tree"]');
     const splitter = () => q('[data-test-id="workbench-splitter"]');
     const param = () => new dom.window.URLSearchParams(dom.window.location.search).get('tree');
@@ -1637,7 +1637,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('one tab remains', () => tabs().length === 1);
   });
 
-  it('the sidebar folds to its icons for the editor, unfolds for the lists, and a pin keeps it open', async () => {
+  it('@ui:workbench.shell.sidebar-pin the sidebar folds to its icons for the editor, unfolds for the lists, and a pin keeps it open', async () => {
     const sidebar = () => q('[data-test-id="workbench-sidebar"]');
     expect(sidebar().hasAttribute('data-compact'), 'the editor in front: folded').toBe(true);
     goPages();
@@ -1664,7 +1664,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     await until('unpinned', () => !sidebar().hasAttribute('data-pinned'));
   });
 
-  it('closing the last tab is not a dead end: the list takes its place, the address forgets the tab', async () => {
+  it('@ui:workbench.shell.tabs-and-history closing the last tab is not a dead end: the list takes its place, the address forgets the tab', async () => {
     // a picker open over the editor leaves with it
     click(q('[data-test-id="workbench-tab-new"]'));
     await until('the picker is open', () => q('[data-test-id="workbench-picker"]') !== null);
@@ -1676,7 +1676,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(dom.window.sessionStorage.getItem('mosetta-workbench-tabs'), 'nothing remembered either').toBeNull();
   });
 
-  it('the bar publishes a draft: the canvas reopens it as the revision it became, read-only', async () => {
+  it('@ui:workbench.canvas.action-bar-and-preview-links the bar publishes a draft: the canvas reopens it as the revision it became, read-only', async () => {
     // the pre-fork draft is still on disk; it opens in a fresh tab with the bar's Publish on it
     goPages();
     await expandRoute('sandbox');
@@ -1716,7 +1716,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     }
   });
 
-  it('preview realm: the workbench inside a preview is a stub — no canvases, no iframes', async () => {
+  it('@ui:workbench.shell.preview-realm-stub preview realm: the workbench inside a preview is a stub — no canvases, no iframes', async () => {
     // PREVIEW REALM (useIsPreviewMode via the shell flag): the WORKBENCH previews ITSELF — the
     // shell refuses to expand (an iframe in an iframe, forever, otherwise)
     dom.window.__mosettaPreview = true;

@@ -1,3 +1,7 @@
+/**
+ * @ui-surface workbench.scopes — Access scopes list, creation, and rename
+ * @ui-case workbench.scopes.create-rename-and-move [browser] — Owner creates and renames a scope and moves pages into it
+ */
 // Scope picker, scopes list view, and scope detail page entry point.
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';

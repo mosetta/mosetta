@@ -1,3 +1,4 @@
+/** @ui-surface workbench.telemetry-kpis — Telemetry KPI summary cards */
 import { Errors } from '@mosetta/core';
 import { defineComponentSide, markInternalTile, useSettings } from '@mosetta/react';
 import { useEffect, useState, type ReactElement } from 'react';

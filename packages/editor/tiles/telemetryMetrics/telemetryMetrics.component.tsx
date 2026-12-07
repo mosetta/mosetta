@@ -1,3 +1,4 @@
+/** @ui-surface workbench.telemetry-metrics — Telemetry time-series metrics view */
 import { Errors } from '@mosetta/core';
 import { defineComponentSide, markInternalTile, useDiOptional, useRoute, useSettings } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';

@@ -1,3 +1,4 @@
+/** @ui-surface workbench.telemetry-query-bar — Telemetry filter and time-range query bar */
 import { defineComponentSide, markInternalTile, useDiOptional, useRoute, useSettings } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';

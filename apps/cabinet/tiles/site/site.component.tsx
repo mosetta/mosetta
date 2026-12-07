@@ -1,3 +1,7 @@
+/**
+ * @ui-surface cabinet.site — Project settings: secrets, custom domains, and portability
+ * @ui-case cabinet.site.secrets-and-domains [browser] — Owner configures sealed secrets, plain settings, and inspects custom domain tab
+ */
 // A SITE'S SETTINGS in the cabinet — `/sites/<name>/<tab>`: the site on top with its doors (the
 // editor, the site), and what can be set of it, a tab each. The list of sites keeps its cards
 // compact and leads here; a new setting is a new tab, not a longer card. Client-rendered like the

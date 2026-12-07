@@ -1,3 +1,7 @@
+/**
+ * @ui-surface workbench.home — Workbench project home, notes, icon, and repository status
+ * @ui-case workbench.home.notes-and-icon [browser] — Owner updates Project Notes and uploads Site Icon on Workbench Home
+ */
 // HOME of the workbench: the project — its name and addresses, the site itself as
 // it is published, and beside it what is worth knowing at a glance. One page under
 // `/workbench/{...rest}`: whatever the sidebar's links name that no other page answers lands here.

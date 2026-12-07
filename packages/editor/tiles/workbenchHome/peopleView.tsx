@@ -1,3 +1,7 @@
+/**
+ * @ui-surface workbench.people — Project members, invitations, role assignments, and member removal
+ * @ui-case workbench.people.invites-rbac-and-removal [browser] — Owner invites member, member enforces scoped RBAC boundaries, and owner changes roles or removes member
+ */
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 import { Link } from '@mosetta/react';

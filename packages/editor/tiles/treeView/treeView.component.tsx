@@ -1,3 +1,7 @@
+/**
+ * @ui-surface workbench.tree — Page blueprint tree panel with slot rows and move reorder
+ * @ui-case workbench.tree.slots-and-reorder — Tree shows titled slot sections, hides or shows beside canvas, and arms move mode to land block in gap
+ */
 // Smart widget: the edited page's node OUTLINE — selection, node removal, and the MOVE mode. The
 // live-preview stays pure in `canvas`; this is the structural view.
 import { defineComponentSide, markInternalTile, useDi, useDiOptional, useIsPreviewMode } from '@mosetta/react';

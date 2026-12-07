@@ -1,3 +1,7 @@
+/**
+ * @ui-surface workbench.page-modules — Page modules weight inspector and page rules drawer
+ * @ui-case workbench.page-modules.inspect-and-rules — Page modules drawer weighs reader bundles and edits page rules as draft steps
+ */
 // THE MODULES OF A PAGE — an editor tool showing what the open document makes a reader's
 // browser fetch, grouped as a tree by package, plus version rules and first/repeat-visit sums.
 import { defineComponentSide, markInternalTile, useDiOptional } from '@mosetta/react';

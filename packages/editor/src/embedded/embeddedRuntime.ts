@@ -34,6 +34,7 @@ import {
 import { ServerDataManager, SSR_ACTION_RECORDER_TOKEN } from '@mosetta/server-action/client';
 import { settingsJsonSchema, type z } from '@mosetta/settings';
 import { PREVIEW_FRAME_HOST_TOKEN } from '../../tiles/canvas/previewFrameHost';
+import { ProjectInfoStore } from '../../tiles/workbench/projectInfo';
 import { ClientPreviewFrameHost } from './clientPreviewHost';
 import { EmbeddedDocuments, InMemoryEditorBackend } from './inMemoryBackend';
 import { LocalTilesHolder } from './localTilesHolder';
@@ -228,6 +229,7 @@ export class EmbeddedEditorRuntime {
     readonly previewHost: ClientPreviewFrameHost;
     readonly canvasRef: string;
   }): DiContainer {
+    ProjectInfoStore.setOffline();
     const di = new DiContainer();
     const editorRootDoc: IBlueprint = {
       id: 'embedded-editor-root',

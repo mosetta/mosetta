@@ -1,3 +1,4 @@
+/** @ui-surface editor.embedded — Standalone in-browser embedded visual editor for sandboxes and landing */
 // Embedded live Mosetta editor: mounts the real TreeView + Canvas (with real selection overlay,
 // SettingsPopover, InsertPopover, Undo/Redo, and PublishModal) over a client-only
 // InMemoryEditorBackend and ClientPreviewFrameHost. Zero network calls, instant edits, and
