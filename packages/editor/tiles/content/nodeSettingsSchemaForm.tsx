@@ -2,6 +2,8 @@
 import type { ReactElement } from 'react';
 import { EditingSession } from '@mosetta/content';
 import { Errors } from '@mosetta/core';
+import { Select } from '@mosetta/ui';
+import '@mosetta/ui/select.css';
 import { COLOR_SWATCHES, SchemaFieldsModel } from './nodeSettingsSchemaModel';
 import type { ISchemaField } from './nodeSettingsSchemaModel';
 
@@ -45,17 +47,15 @@ function EnumSchemaField({ field, raw, readOnly, onChange }: IFieldEditorProps):
           })}
         </div>
       ) : (
-        <select name={field.key}
-                data-test-id={`settings-field-${field.key}`}
+        <Select name={field.key}
+                testId={`settings-field-${field.key}`}
+                dataField={field.key}
+                ariaLabel={field.label}
                 disabled={readOnly}
+                searchable={opts.length > 6}
                 value={val}
-                style={{ padding: '6px 8px', border: '1px solid var(--ed-border, #d4d4d8)', borderRadius: '4px', font: 'inherit', color: 'var(--ed-ink, #18181b)', background: 'var(--ed-surface, #ffffff)' }}
-                onChange={(e) => onChange(e.target.value)}>
-          {opts.map((opt) => (
-            <option key={opt}
-                    value={opt}>{opt}</option>
-          ))}
-        </select>
+                options={opts.map((opt) => ({ value: opt, label: opt }))}
+                onChange={onChange} />
       )}
     </div>
   );

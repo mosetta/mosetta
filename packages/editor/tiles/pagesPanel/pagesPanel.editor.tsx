@@ -1,4 +1,6 @@
 import { defineEditorSide, useSettingsDraft } from '@mosetta/react';
+import { Select } from '@mosetta/ui';
+import '@mosetta/ui/select.css';
 import type { TContentKind } from '@mosetta/content';
 
 export default defineEditorSide({
@@ -11,12 +13,14 @@ export default defineEditorSide({
       <label>
         Lists
         {' '}
-        <select data-field="kind"
+        <Select dataField="kind"
+                ariaLabel="Lists"
                 value={draft.kind ?? 'pages'}
-                onChange={(e) => update({ kind: e.target.value as TContentKind })}>
-          <option value="pages">the pages</option>
-          <option value="prefabs">the prefabs</option>
-        </select>
+                options={[
+                  { value: 'pages', label: 'the pages' },
+                  { value: 'prefabs', label: 'the prefabs' },
+                ]}
+                onChange={(next) => update({ kind: next as TContentKind })} />
       </label>
     );
   },

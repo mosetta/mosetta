@@ -4,6 +4,8 @@ import { useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import type { EditingSession, IEditingState } from '@mosetta/content';
 import { parseBlueprintRef } from '@mosetta/runtime/naming';
+import { Select } from '@mosetta/ui';
+import '@mosetta/ui/select.css';
 import type { IPlacedVersion } from '../content/catalogVersions';
 import type { IPaletteDraft } from '../content/contentCommon';
 import { draftLabel } from '../content/drafts';
@@ -68,28 +70,26 @@ function VersionHead({ placed, drafts, draft, onDraft }: {
       </span>
     );
   }
+  const options = [
+    { value: RELEASED, label: named },
+    ...drafts.map((d) => ({ value: d.id, label: draftLabel(d), group: 'Drafts — not released' })),
+    ...(draft !== null && !drafts.some((d) => d.id === draft)
+      ? [{ value: draft, label: `draft ${draft} — no longer kept`, group: 'Drafts — not released' }]
+      : []),
+  ];
   return (
     <span className="canvas-view__settings-version canvas-view__settings-version--menu"
           data-test-id="canvas-settings-version"
           data-newer={placed.newer ?? undefined}
           data-draft={draft ?? undefined}>
-      <select className={`canvas-view__settings-version-menu${draft === null ? '' : ' canvas-view__settings-version-menu--draft'}`}
-              data-test-id="canvas-settings-version-menu"
-              aria-label="Version of this block"
-              data-tooltip="The version this page names, or a draft of it: a draft shows in this page's previews only, and the page publishes once the draft is released"
+      <Select className={`canvas-view__settings-version-menu${draft === null ? '' : ' canvas-view__settings-version-menu--draft'}`}
+              testId="canvas-settings-version-menu"
+              ariaLabel="Version of this block"
+              tooltip="The version this page names, or a draft of it: a draft shows in this page's previews only, and the page publishes once the draft is released"
+              searchable={options.length > 5}
               value={draft === null ? RELEASED : draft}
-              onChange={(e) => onDraft(e.target.value === RELEASED ? null : e.target.value)}>
-        <option value={RELEASED}>{named}</option>
-        <optgroup label="Drafts — not released">
-          {drafts.map((d) => (
-            <option key={d.id}
-                    value={d.id}>{draftLabel(d)}</option>
-          ))}
-          {draft !== null && !drafts.some((d) => d.id === draft)
-            ? <option value={draft}>{`draft ${draft} — no longer kept`}</option>
-            : null}
-        </optgroup>
-      </select>
+              options={options}
+              onChange={(next) => onDraft(next === RELEASED ? null : next)} />
       {newer}
     </span>
   );

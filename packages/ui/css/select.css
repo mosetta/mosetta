@@ -1,0 +1,153 @@
+/* Shared NovaContour Select trigger and portal listbox styles (dark & light token-driven). */
+
+.nc-select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--nc-border-strong, var(--dui-input, #d4d4d8));
+  border-radius: 7px;
+  background: var(--nc-surface-2, var(--dui-background, #ffffff));
+  color: var(--nc-ink, var(--dui-foreground, #18181b));
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.nc-select:hover:not(:disabled) {
+  border-color: var(--nc-accent, var(--dui-ring, #2563eb));
+}
+
+.nc-select:focus-visible {
+  outline: 2px solid var(--nc-accent, var(--dui-ring, #2563eb));
+  outline-offset: 2px;
+}
+
+.nc-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.nc-select--invalid {
+  border-color: var(--nc-danger, var(--dui-destructive, #dc2626));
+}
+
+.nc-select__value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nc-select__value--placeholder {
+  color: var(--nc-muted, var(--dui-muted-foreground, #71717a));
+}
+
+.nc-select__chevron {
+  flex: none;
+  color: var(--nc-muted, var(--dui-muted-foreground, #71717a));
+  transition: transform 140ms ease;
+}
+
+.nc-select[aria-expanded='true'] .nc-select__chevron {
+  transform: rotate(180deg);
+}
+
+.nc-select__menu {
+  position: fixed;
+  z-index: 10050;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--nc-border-strong, var(--dui-border, #d4d4d8));
+  border-radius: 9px;
+  background: var(--nc-surface, var(--dui-card, #ffffff));
+  color: var(--nc-ink, var(--dui-card-foreground, #18181b));
+  box-shadow: var(--nc-shadow, 0 10px 28px rgba(15, 23, 42, 0.16));
+  overflow: hidden;
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 13px;
+}
+
+.nc-select__search-wrap {
+  padding: 6px;
+  border-bottom: 1px solid var(--nc-border, var(--dui-border, #e4e4e7));
+}
+
+.nc-select__search {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--nc-border-strong, var(--dui-input, #d4d4d8));
+  border-radius: 6px;
+  background: var(--nc-surface-2, var(--dui-background, #ffffff));
+  color: var(--nc-ink, var(--dui-foreground, #18181b));
+  font: inherit;
+}
+
+.nc-select__search:focus {
+  outline: 2px solid var(--nc-accent, var(--dui-ring, #2563eb));
+  outline-offset: -1px;
+}
+
+.nc-select__list {
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.nc-select__option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.nc-select__option--active,
+.nc-select__option:hover:not(.nc-select__option--disabled) {
+  background: var(--nc-surface-hover, var(--dui-accent, #f4f4f5));
+}
+
+.nc-select__option--selected {
+  color: var(--nc-accent, var(--dui-primary, #2563eb));
+  font-weight: 600;
+}
+
+.nc-select__option--disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.nc-select__option-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nc-select__option-desc {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--nc-muted, var(--dui-muted-foreground, #71717a));
+}
+
+.nc-select__empty {
+  padding: 10px 8px;
+  text-align: center;
+  color: var(--nc-muted, var(--dui-muted-foreground, #71717a));
+}
+
+.nc-select__group {
+  padding: 6px 8px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--nc-muted, var(--dui-muted-foreground, #71717a));
+}

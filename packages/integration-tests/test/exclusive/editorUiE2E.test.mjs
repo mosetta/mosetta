@@ -170,7 +170,7 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     try { fs.rmSync(contentRoot, { recursive: true, force: true }); } catch { /* ignore */ }
   });
 
-  it('@ui:workbench.pages.create-and-delete creating a page: the dialog names it as the path is typed; the root is chosen in the editor, from the real catalog', async () => {
+  it('@ui:workbench.pages.create-and-delete @ui:workbench.canvas.unified-select creating a page: the dialog names it as the path is typed; the root is chosen in the editor, from the real catalog', async () => {
     const click = (el) => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
     await until('the shell mounted', () => rootEl.querySelector('[data-test-id="workbench"]') !== null);
     click(rootEl.querySelector('[data-test-id="workbench-nav-pages"]'));
@@ -196,17 +196,19 @@ describe('editor UI e2e (browser → useServerAction → workerd → provider �
     const pageSettings = () => rootEl.querySelector('[data-test-id="workbench-canvas"][data-front] [data-test-id="canvas-page-settings"]');
     await until('the canvas bar is up', () => pageSettings() !== null);
     click(pageSettings());
-    await until('the page settings list the catalog\'s roots', () =>
-      rootEl.querySelector(`[data-test-id="settings-root-select"] option[value="${editorId('component', 'page')}"]`) !== null);
+    await until('the page settings root select is mounted', () =>
+      rootEl.querySelector('[data-test-id="settings-root-select"]') !== null);
     const select = rootEl.querySelector('[data-test-id="settings-root-select"]');
-    const roots = [...select.querySelectorAll('option')].map((el) => el.value);
+    expect(select.getAttribute('data-value'), 'the app\'s own root is the default').toBe('@fixture/editorapp@0.0.1/main/component');
+    click(select);
+    await until('the page settings list the catalog\'s roots', () =>
+      globalThis.document.querySelector(`[data-select-menu] [role="option"][data-value="${editorId('component', 'page')}"]`) !== null);
+    const roots = [...globalThis.document.querySelectorAll('[data-select-menu] [role="option"]')].map((el) => el.getAttribute('data-value'));
     expect(roots.includes('@fixture/editorapp@0.0.1/main/component'), 'the app\'s own root, stamped by the build').toBe(true);
     expect(roots.includes(editorId('component', 'page')), 'and the editor\'s generic page root').toBe(true);
-    expect(select.value, 'the app\'s own root is the default').toBe('@fixture/editorapp@0.0.1/main/component');
     // and it can be swapped — the children stay, the step is undoable
-    Object.getOwnPropertyDescriptor(dom.window.HTMLSelectElement.prototype, 'value').set.call(select, editorId('component', 'page'));
-    select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
-    await until('the draft\'s root changed', () => rootEl.querySelector('[data-test-id="settings-root-select"]')?.value === editorId('component', 'page'));
+    click(globalThis.document.querySelector(`[data-select-menu] [role="option"][data-value="${editorId('component', 'page')}"]`));
+    await until('the draft\'s root changed', () => rootEl.querySelector('[data-test-id="settings-root-select"]')?.getAttribute('data-value') === editorId('component', 'page'));
     click(rootEl.querySelector('[data-test-id="workbench-nav-pages"]'));
     await until('back on the list', () => rootEl.querySelector('[data-test-id="workbench"]').getAttribute('data-view') === 'list');
   });

@@ -1,6 +1,8 @@
 // Version-pinning rules editor section inside the PageModules tool.
 import type { IEditingState } from '@mosetta/content';
 import { FormEvent, ReactElement, useMemo, useState } from 'react';
+import { Select } from '@mosetta/ui';
+import '@mosetta/ui/select.css';
 import type { ICanvasToolContext } from '../canvas/canvasTools';
 import { BUILT_IN_RULES, ServedPageRules } from './servedPage';
 import type { ICatalogItem, IVersionRule } from './servedPage';
@@ -62,28 +64,26 @@ function RuleAddForm({ specifiers, catalog, onAdd }: {
                   value={name} />
         ))}
       </datalist>
-      <select className="page-modules__input"
-              data-test-id="page-modules-rule-mode"
+      <Select className="page-modules__input"
+              testId="page-modules-rule-mode"
               value={wildcard ? 'highest' : mode}
               disabled={wildcard}
-              aria-label="Which version"
-              onChange={(event) => setMode(event.target.value === 'exact' ? 'exact' : 'highest')}>
-        <option value="highest">one copy, the newest asked</option>
-        <option value="exact">one copy, exactly</option>
-      </select>
+              ariaLabel="Which version"
+              options={[
+                { value: 'highest', label: 'one copy, the newest asked' },
+                { value: 'exact', label: 'one copy, exactly' },
+              ]}
+              onChange={(next) => setMode(next === 'exact' ? 'exact' : 'highest')} />
       {mode === 'exact' && !wildcard ? (
-        <select className="page-modules__input"
-                data-test-id="page-modules-rule-version"
+        <Select className="page-modules__input"
+                testId="page-modules-rule-version"
                 value={version || versions[0] || ''}
-                aria-label="Version"
-                onChange={(event) => setVersion(event.target.value)}>
-          {versions.length
-            ? versions.map((v) => (
-              <option key={v}
-                      value={v}>{v}</option>
-            ))
-            : <option value="">no versions known</option>}
-        </select>
+                ariaLabel="Version"
+                searchable={versions.length > 5}
+                options={versions.length
+                  ? versions.map((v) => ({ value: v, label: v }))
+                  : [{ value: '', label: 'no versions known' }]}
+                onChange={setVersion} />
       ) : null}
       <button type="submit"
               className="page-modules__button"

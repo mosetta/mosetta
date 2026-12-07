@@ -22,7 +22,8 @@
     "./inline-field.css": "./css/inline-field.css",
     "./styler.css": "./css/styler.css",
     "./composer.css": "./css/composer.css",
-    "./platform-theme.css": "./css/platform-theme.css"
+    "./platform-theme.css": "./css/platform-theme.css",
+    "./select.css": "./css/select.css"
   },
   "scripts": {
     "css": "node scripts/buildCss.mjs",
@@ -31,11 +32,13 @@
   "dependencies": {
     "@mosetta/core": "workspace:*",
     "@mosetta/di": "workspace:*",
-    "react": "*"
+    "react": "*",
+    "react-dom": "*"
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4.3.5",
     "@types/react": "*",
+    "@types/react-dom": "*",
     "tailwindcss": "^4",
     "typescript": "*"
   },

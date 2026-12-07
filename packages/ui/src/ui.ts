@@ -61,6 +61,13 @@ export {
   type TPlatformTheme,
 } from './theme';
 export { ThemeToggle, type IThemeToggleProps } from './components/themeToggle';
+export { Select, type ISelectOption, type ISelectProps } from './components/select';
+export {
+  SelectModel,
+  type ISelectMenuPosition,
+  type ISelectRect,
+  type ISelectViewport,
+} from './selectModel';
 export {
   Dictation,
   SpeechDictationController,

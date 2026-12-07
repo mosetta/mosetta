@@ -45,7 +45,7 @@ describe('scope screens with the project registry', () => {
         export { DiContainer } from '${source}/di/src/di.ts';
       `, resolveDir: here, loader: 'tsx' }, bundle: true, write: false, format: 'esm', platform: 'node', target: 'es2022',
       loader: { '.css': 'empty' }, tsconfigRaw: { compilerOptions: { jsx: 'react-jsx', experimentalDecorators: true } },
-      alias: { react: path.join(modules, 'react'), 'react-dom': path.join(modules, 'react-dom'), scheduler: path.join(modules, 'scheduler'), '@mosetta/ui': path.join(source, 'ui/src/components/composer.tsx'), '@mosetta/ui/composer.css': path.join(source, 'ui/css/composer.css') },
+      alias: { react: path.join(modules, 'react'), 'react-dom': path.join(modules, 'react-dom'), scheduler: path.join(modules, 'scheduler'), '@mosetta/ui': path.join(source, 'ui/src/ui.ts'), '@mosetta/ui/composer.css': path.join(source, 'ui/css/composer.css'), '@mosetta/ui/select.css': path.join(source, 'ui/css/select.css') },
       plugins: [{ name: 'navigation-port', setup(build) {
         build.onResolve({ filter: /^@mosetta\/react$/ }, () => ({ path: 'navigation', namespace: 'test' }));
         build.onLoad({ filter: /.*/, namespace: 'test' }, () => ({ contents: `
@@ -228,9 +228,9 @@ describe('scope screens with the project registry', () => {
     expect(document.querySelector('[data-test-id="scope-title"]').disabled).toBe(true);
     expect(document.querySelector('[data-test-id="scope-save"]')).toBeNull();
     await render(app.ScopePicker);
-    const select = document.querySelector('select');
-    expect(select.value).toBe('missing');
-    expect(select.selectedOptions[0].textContent).toBe('Unavailable scope');
+    const select = document.querySelector('[data-select-trigger]');
+    expect(select.getAttribute('data-value')).toBe('missing');
+    expect(select.textContent).toBe('Unavailable scope');
     expect(posts).toHaveLength(0);
     expect(moves).toHaveLength(0);
   });

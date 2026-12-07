@@ -1,6 +1,8 @@
 // Sub-panels of the role editor page: details, capabilities, effective preview, and deletion.
 import type { ReactElement } from 'react';
 import { Link } from '@mosetta/react';
+import { Select } from '@mosetta/ui';
+import '@mosetta/ui/select.css';
 import type { IPermissionScope } from '@mosetta/server-action/access';
 import type { IPermissionShown, ISitePeople, ISiteRole } from './peopleModel';
 
@@ -93,30 +95,26 @@ export function RoleCapabilitiesPanel({ list, allowances, permission, scopeId, d
           <div className="wb-access__fields">
             <label className="wb-access__field">
               Operation
-              <select className="wb-input"
-                      aria-label="Operation"
+              <Select className="wb-input"
+                      ariaLabel="Operation"
+                      searchable
                       value={permission}
                       disabled={disabled}
-                      onChange={(event) => onPermission(event.target.value)}>
-                {list.permissions.map((one) => (
-                  <option key={one.name}
-                          value={one.name}>{one.title}</option>
-                ))}
-              </select>
+                      options={list.permissions.map((one) => ({ value: one.name, label: one.title }))}
+                      onChange={onPermission} />
             </label>
             <label className="wb-access__field">
               Scope
-              <select className="wb-input"
-                      aria-label="Capability scope"
+              <Select className="wb-input"
+                      ariaLabel="Capability scope"
+                      searchable
                       value={scopeId}
                       disabled={disabled || definition?.target === 'project'}
-                      onChange={(event) => onScope(event.target.value)}>
-                {list.scopes.map((one) => (
-                  <option key={one.id}
-                          value={one.id}>{one.title}</option>
-                ))}
-                <option value="*">{definition?.target === 'project' ? 'Entire project' : 'All current and future scopes'}</option>
-              </select>
+                      options={[
+                        ...list.scopes.map((one) => ({ value: one.id, label: one.title })),
+                        { value: '*', label: definition?.target === 'project' ? 'Entire project' : 'All current and future scopes' },
+                      ]}
+                      onChange={onScope} />
             </label>
             {definition?.about ? <p className="wb-access__note">{definition.about}</p> : null}
           </div>

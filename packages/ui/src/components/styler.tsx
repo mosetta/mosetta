@@ -3,6 +3,7 @@ import type { ReactElement } from 'react';
 import { STYLE_PROPERTIES } from '@mosetta/core';
 import type { IStyleProperty, IStyleVariable, TStyles, TStyleState } from '@mosetta/core';
 import { ClassNames } from '../cn';
+import { Select } from './select';
 import { StylerModel } from '../stylerModel';
 
 // The form half of the STYLER (the runtime half is `useStyler` in @mosetta/react): a block's
@@ -46,20 +47,17 @@ interface IVariableSelectProps {
 function VariableSelect({ property, suitable, variable, onChange }: IVariableSelectProps): ReactElement | null {
   if (!suitable.length) return null;
   return (
-    <select className={variable ? FIELD_CLASS : NARROW_SELECT_CLASS}
-            aria-label={`${property.label} from the theme`}
-            data-style-variable={property.name}
-            data-tooltip="Take it from the theme: it changes with the theme"
+    <Select className={variable ? FIELD_CLASS : NARROW_SELECT_CLASS}
+            ariaLabel={`${property.label} from the theme`}
+            dataAttrs={{ 'data-style-variable': property.name }}
+            tooltip="Take it from the theme: it changes with the theme"
+            searchable={suitable.length > 6}
             value={variable ? variable.name : ''}
-            onChange={(e) => onChange(e.target.value ? `var(${e.target.value})` : (variable?.value ?? ''))}>
-      <option value="">{variable ? 'a value of its own' : '◐'}</option>
-      {suitable.map((v) => (
-        <option key={v.name}
-                value={v.name}>
-          {v.label}{v.value ? ` · ${v.value}` : ''}
-        </option>
-      ))}
-    </select>
+            options={[
+              { value: '', label: variable ? 'a value of its own' : '◐' },
+              ...suitable.map((v) => ({ value: v.name, label: `${v.label}${v.value ? ` · ${v.value}` : ''}` })),
+            ]}
+            onChange={(next) => onChange(next ? `var(${next})` : (variable?.value ?? ''))} />
   );
 }
 
@@ -73,18 +71,15 @@ interface IPropertyInputProps {
 function PropertyInput({ property, value, onChange, variables }: IPropertyInputProps): ReactElement {
   if (property.input === 'choice') {
     return (
-      <select className={FIELD_CLASS}
+      <Select className={FIELD_CLASS}
               value={value}
-              data-style-field={property.name}
-              onChange={(e) => onChange(e.target.value)}>
-        <option value="">—</option>
-        {(property.choices ?? []).map((choice) => (
-          <option key={choice}
-                  value={choice}>
-            {choice}
-          </option>
-        ))}
-      </select>
+              ariaLabel={property.label}
+              dataAttrs={{ 'data-style-field': property.name }}
+              options={[
+                { value: '', label: '—' },
+                ...(property.choices ?? []).map((choice) => ({ value: choice, label: choice })),
+              ]}
+              onChange={onChange} />
     );
   }
   const suitable = StylerModel.suitableVariables(property, variables);
@@ -213,26 +208,18 @@ export function StylerForm({ parts, value, onChange, variables = NO_VARIABLES }:
                           }} />
         );
       })}
-      <select className="dui:h-8 dui:w-full dui:rounded-md dui:border dui:border-dashed dui:border-input dui:bg-transparent dui:px-2 dui:text-sm dui:text-muted-foreground"
+      <Select className="dui:h-8 dui:w-full dui:rounded-md dui:border dui:border-dashed dui:border-input dui:bg-transparent dui:px-2 dui:text-sm dui:text-muted-foreground"
               value=""
-              data-styler-add
-              aria-label="Add a style"
-              onChange={(e) => {
-                if (e.target.value) write({ ...declarations, [e.target.value]: '' });
-              }}>
-        <option value="">{setNames.length ? 'Add another style…' : 'Add a style…'}</option>
-        {groups.map((group) => (
-          <optgroup key={group}
-                    label={StylerModel.GROUP_LABELS[group]}>
-            {remaining.filter((p) => p.group === group).map((p) => (
-              <option key={p.name}
-                      value={p.name}>
-                {p.label}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
+              placeholder={setNames.length ? 'Add another style…' : 'Add a style…'}
+              dataAttrs={{ 'data-styler-add': '' }}
+              ariaLabel="Add a style"
+              searchable
+              options={groups.flatMap((group) => remaining
+                .filter((p) => p.group === group)
+                .map((p) => ({ value: p.name, label: p.label, group: StylerModel.GROUP_LABELS[group] })))}
+              onChange={(next) => {
+                if (next) write({ ...declarations, [next]: '' });
+              }} />
     </div>
   );
 }

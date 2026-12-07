@@ -5,8 +5,8 @@
   "description": "mosetta monorepo: open protocol for granular micro-frontends",
   "license": "MIT",
   "scripts": {
-    "lint": "oxlint --type-aware -c .oxlintrc.json . && node tools/lint/checkPackages.mjs && node tools/lint/checkQualityBudget.mjs",
-    "lint:fix": "oxlint --type-aware --fix -c .oxlintrc.json . && node tools/lint/checkPackages.mjs && node tools/lint/checkQualityBudget.mjs",
+    "lint": "oxlint --type-aware -c .oxlintrc.json . && node tools/lint/checkPackages.mjs && node tools/lint/checkQualityBudget.mjs && node tools/lint/checkNoNativeSelect.mjs",
+    "lint:fix": "oxlint --type-aware --fix -c .oxlintrc.json . && node tools/lint/checkPackages.mjs && node tools/lint/checkQualityBudget.mjs && node tools/lint/checkNoNativeSelect.mjs",
     "typecheck": "pnpm -r run typecheck",
     "test:unit": "vitest run --config vitest.unit.config.mjs --project unit",
     "test:coverage": "vitest run --config vitest.unit.config.mjs --project unit --coverage",

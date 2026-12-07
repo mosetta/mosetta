@@ -9,6 +9,8 @@ import { Errors } from '@mosetta/core';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { Link, useDi, useRoute, useRouter } from '@mosetta/react';
 import { windowEvents } from '@mosetta/runtime/dom';
+import { Select } from '@mosetta/ui';
+import '@mosetta/ui/select.css';
 import { useHostDescription } from '../workbench/projectInfo';
 import { useSelectedScope } from '../workbench/selectedScope';
 import { NEW_ITEM, WorkbenchAddress } from '../workbench/workbenchAddress';
@@ -75,25 +77,25 @@ export function ScopePicker(): ReactElement | null {
          role="status">Scopes unavailable</p>
     ) : null;
   }
+  const options = [
+    ...(!data.scopes.some((scope) => scope.id === selected) ? [{ value: selected, label: 'Unavailable scope' }] : []),
+    ...data.scopes.map((scope) => ({ value: scope.id, label: scope.title })),
+  ];
   return (
     <label className="workbench__scope"
            data-test-id="workbench-scope-picker">
       <span>Scope</span>
-      <select className="wb-input"
+      <Select className="wb-input"
+              ariaLabel="Selected resource scope"
+              searchable
               value={selected}
-              aria-label="Selected resource scope"
-              onChange={(event) => {
-                const href = WorkbenchAddress.scopeHref(`${window.location.pathname}${window.location.search}`, event.target.value);
+              options={options}
+              onChange={(nextScope) => {
+                const href = WorkbenchAddress.scopeHref(`${window.location.pathname}${window.location.search}`, nextScope);
                 void router.navigate(href).then((moved) => {
                   if (!moved) window.location.assign(href);
                 });
-              }}>
-        {!data.scopes.some((scope) => scope.id === selected) ? <option value={selected}>Unavailable scope</option> : null}
-        {data.scopes.map((scope) => (
-          <option key={scope.id}
-                  value={scope.id}>{scope.title}</option>
-        ))}
-      </select>
+              }} />
     </label>
   );
 }

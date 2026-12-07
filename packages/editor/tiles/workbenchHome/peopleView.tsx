@@ -5,6 +5,8 @@
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 import { Link } from '@mosetta/react';
+import { Select } from '@mosetta/ui';
+import '@mosetta/ui/select.css';
 import { InvitationsView } from './invitationsView';
 import { SitePeopleModel } from './peopleModel';
 import type { ISitePeople, ISitePerson, ISiteRole, TPeopleChange } from './peopleModel';
@@ -115,17 +117,16 @@ function AssignRoleSection({ assignable, selected, disabled, onSelect, onAssign 
               }}>
           <label className="wb-access__field">
             Role
-            <select className="wb-input"
+            <Select className="wb-input"
                     value={selected}
                     disabled={disabled}
-                    aria-label="Role to assign"
-                    onChange={(event) => onSelect(event.target.value)}>
-              <option value="">Choose a role</option>
-              {assignable.map((role) => (
-                <option key={role.id}
-                        value={role.id}>{role.title}</option>
-              ))}
-            </select>
+                    ariaLabel="Role to assign"
+                    searchable={assignable.length > 5}
+                    options={[
+                      { value: '', label: 'Choose a role' },
+                      ...assignable.map((role) => ({ value: role.id, label: role.title })),
+                    ]}
+                    onChange={onSelect} />
           </label>
           <button type="submit"
                   className="wb-button wb-button--main"

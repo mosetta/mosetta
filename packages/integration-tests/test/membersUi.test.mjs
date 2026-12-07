@@ -101,11 +101,23 @@ describe('people and role pages with current project authority', () => {
 
   async function render(Component, props = {}) { await app.act(async () => root.render(app.createElement(Component, props))); }
   async function fill(label, value) {
+    const input = document.querySelector(`[aria-label="${label}"]`);
+    if (input?.getAttribute('role') === 'combobox') {
+      await app.act(async () => {
+        input.click();
+      });
+      await app.act(async () => {
+        const option = [...document.querySelectorAll('[data-select-menu] [role="option"]')]
+          .find((el) => el.getAttribute('data-value') === value);
+        expect(option, `${label} option ${value}`).toBeTruthy();
+        option.click();
+      });
+      return;
+    }
     await app.act(async () => {
-      const input = document.querySelector(`[aria-label="${label}"]`);
-      const prototype = input.tagName === 'SELECT' ? dom.window.HTMLSelectElement.prototype : dom.window.HTMLInputElement.prototype;
+      const prototype = dom.window.HTMLInputElement.prototype;
       Object.getOwnPropertyDescriptor(prototype, 'value').set.call(input, value);
-      input.dispatchEvent(new dom.window.Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+      input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
   }
   async function click(text) {

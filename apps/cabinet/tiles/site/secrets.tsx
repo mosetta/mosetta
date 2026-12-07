@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FormEvent, ReactElement } from 'react';
 import { Errors } from '@mosetta/core';
+import { Select } from '@mosetta/ui';
+import '@mosetta/ui/select.css';
 import type { IDistribution, IProject } from '../projects/cabinet';
 import { SecretsPolicy, SiteSecretsClient } from './secretsClient';
 import type { ISaveSecretInput, ISiteSecret, TSecretsList } from './secretsClient';
@@ -51,15 +53,17 @@ function ScopeFields({ own, namespaces, namespace, moduleName, busy, onNamespace
     <div className="cab-secrets__row">
       <label className="cab-secrets__field">
         <span>Given to</span>
-        <select className="cab-secrets__input"
-                data-test-id="site-secret-scope"
+        <Select className="cab-secrets__input"
+                testId="site-secret-scope"
+                ariaLabel="Given to"
+                searchable
                 value={namespace}
                 disabled={busy}
-                onChange={(e) => onNamespace(e.target.value)}>
-          {namespaces.map((n) => <option key={n}
-                                         value={n}>{n === own ? `this site's code (${own})` : n}</option>)}
-          <option value="/">every tile palette — the platform&apos;s too</option>
-        </select>
+                options={[
+                  ...namespaces.map((n) => ({ value: n, label: n === own ? `this site's code (${own})` : n })),
+                  { value: '/', label: 'every tile palette — the platform\'s too' },
+                ]}
+                onChange={onNamespace} />
       </label>
       {namespace !== '/' ? (
         <label className="cab-secrets__field">

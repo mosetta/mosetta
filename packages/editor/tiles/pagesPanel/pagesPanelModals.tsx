@@ -2,6 +2,8 @@
 import { ReactElement, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { tileScopeClass, useComponent, useDi } from '@mosetta/react';
+import { Select } from '@mosetta/ui';
+import '@mosetta/ui/select.css';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { ENTITY_NAME_RE } from '@mosetta/content';
 import { ensureScopesRepository } from '../content/scopesRepository';
@@ -115,6 +117,10 @@ function useScopesList(path: string | null): { scopes: IScopesShown | null; prob
   return { scopes, problem };
 }
 
+function scopeOptionsOf(scopes: IScopesShown | null): { readonly value: string; readonly label: string }[] {
+  return (scopes?.scopes ?? []).map((scope) => ({ value: scope.id, label: scope.title }));
+}
+
 export function MoveResourceModal({ host, noun, name, scopeId, moving, error, onCancel, onConfirm }: {
   readonly host: Document;
   readonly noun: string;
@@ -150,16 +156,14 @@ export function MoveResourceModal({ host, noun, name, scopeId, moving, error, on
           <div className="pages-panel__modal-title">Move or rename this {noun}</div>
           <label>
             Destination scope
-            <select className="pages-panel__modal-input"
-                    data-test-id="pages-move-scope"
+            <Select className="pages-panel__modal-input"
+                    testId="pages-move-scope"
+                    ariaLabel="Destination scope"
+                    searchable
                     value={destination}
                     disabled={moving || !scopes}
-                    onChange={(event) => setDestination(event.target.value)}>
-              {scopes?.scopes.map((scope) => (
-                <option key={scope.id}
-                        value={scope.id}>{scope.title}</option>
-              ))}
-            </select>
+                    options={scopeOptionsOf(scopes)}
+                    onChange={setDestination} />
           </label>
           <label>
             Name

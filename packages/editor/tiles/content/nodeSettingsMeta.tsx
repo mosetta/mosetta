@@ -6,6 +6,8 @@ import type { IPageMeta } from '@mosetta/content';
 import { parseLanguages } from '@mosetta/content/i18n';
 import { Errors } from '@mosetta/core';
 import { useServerAction, useServerActionCall } from '@mosetta/react/server-action';
+import { Select } from '@mosetta/ui';
+import '@mosetta/ui/select.css';
 import { EditorRequestError } from '../../src/errors';
 import { INSPECTOR_TAB_ATTRIBUTE } from '../canvas/settingsTabs';
 import type { TSettingsTab } from '../canvas/settingsTabs';
@@ -115,17 +117,19 @@ export function PageMetaForm({ session, meta }: { session: EditingSession; meta:
       <div className="settings__target">Page</div>
       {languages.length > 1 ? (
         <div className="settings__lang">
-          <select className="settings__lang-select"
-                  aria-label="Language of the page's words"
-                  data-test-id="settings-meta-lang"
+          <Select className="settings__lang-select"
+                  ariaLabel="Language of the page's words"
+                  testId="settings-meta-lang"
+                  searchable
                   value={lang ?? ''}
-                  onChange={(e) => setPicked(e.target.value || null)}>
-            <option value="">{`${defaultLanguage} · original`}</option>
-            {languages.filter((l) => l !== defaultLanguage).map((l) => (
-              <option key={l}
-                      value={l}>{`${l}${meta.i18n?.[l] ? '' : ' · not translated'}`}</option>
-            ))}
-          </select>
+                  options={[
+                    { value: '', label: `${defaultLanguage} · original` },
+                    ...languages.filter((l) => l !== defaultLanguage).map((l) => ({
+                      value: l,
+                      label: `${l}${meta.i18n?.[l] ? '' : ' · not translated'}`,
+                    })),
+                  ]}
+                  onChange={(next) => setPicked(next || null)} />
         </div>
       ) : null}
       <MetaFieldInput fieldKey="title"

@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import type { ICatalogEntry, IDistributionEntry } from '@mosetta/content';
 import { useComponent } from '@mosetta/react';
+import { Select } from '@mosetta/ui';
+import '@mosetta/ui/select.css';
 import { PaletteOffers } from './apiView';
 import type { TLatestOf } from './blockVariants';
 import { usePreviewPlan } from './componentPreview';
@@ -184,27 +186,18 @@ function DistributionVersionControl({ shown, deployed, drafts, draft, onSelectVe
   readonly onSelectVersion: (value: string) => void;
 }): ReactElement {
   if (deployed.length <= 1 && !drafts.length) return <span>{shown.version}</span>;
+  const options = [
+    ...drafts.map((d) => ({ value: `${DRAFT_VERSION_PREFIX}${d.id}`, label: draftLabel(d), group: 'Drafts — not released' })),
+    ...deployed.map((version, i) => ({ value: version, label: i === 0 ? `${version} · latest` : version, group: 'Released' })),
+  ];
   return (
-    <select className="distributions__version"
-            data-test-id="distribution-version"
-            aria-label={`The version of ${shown.title} to show`}
+    <Select className="distributions__version"
+            testId="distribution-version"
+            ariaLabel={`The version of ${shown.title} to show`}
+            searchable={options.length > 5}
             value={draft ? `${DRAFT_VERSION_PREFIX}${draft.id}` : shown.version}
-            onChange={(e) => onSelectVersion(e.target.value)}>
-      {drafts.length ? (
-        <optgroup label="Drafts — not released">
-          {drafts.map((d) => (
-            <option key={d.id}
-                    value={`${DRAFT_VERSION_PREFIX}${d.id}`}>{draftLabel(d)}</option>
-          ))}
-        </optgroup>
-      ) : null}
-      <optgroup label="Released">
-        {deployed.map((version, i) => (
-          <option key={version}
-                  value={version}>{i === 0 ? `${version} · latest` : version}</option>
-        ))}
-      </optgroup>
-    </select>
+            options={options}
+            onChange={onSelectVersion} />
   );
 }
 

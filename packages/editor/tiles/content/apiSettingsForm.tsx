@@ -5,8 +5,9 @@ import type { ICatalogEntry } from '@mosetta/content';
 import { DiContainer } from '@mosetta/di';
 import { SETTINGS_DRAFT_TOKEN, useComponent } from '@mosetta/react';
 import type { ISettingsDraftContract } from '@mosetta/react';
-import { Composer } from '@mosetta/ui';
+import { Composer, Select } from '@mosetta/ui';
 import '@mosetta/ui/composer.css';
+import '@mosetta/ui/select.css';
 import type { ICatalogCtx, IOffered, TAddressSettings } from './apiClient';
 import { editorFacetRef, formRootOf } from './formRoot';
 import { hostedPage, hostFallbackOf } from './mountedTree';
@@ -128,16 +129,16 @@ function SchemaPropertyField({ fieldKey, property, current, disabled, onSet }: {
     return (
       <label className="api-view__field">
         <span className="api-view__label">{label}</span>
-        <select className="api-view__input"
+        <Select className="api-view__input"
+                ariaLabel={label}
                 disabled={disabled}
+                searchable={property.enum.length > 6}
                 value={typeof current === 'string' ? current : ''}
-                onChange={(e) => onSet(fieldKey, e.target.value || undefined)}>
-          <option value="">—</option>
-          {property.enum.map((option) => (
-            <option key={String(option)}
-                    value={String(option)}>{String(option)}</option>
-          ))}
-        </select>
+                options={[
+                  { value: '', label: '—' },
+                  ...property.enum.map((option) => ({ value: String(option), label: String(option) })),
+                ]}
+                onChange={(next) => onSet(fieldKey, next || undefined)} />
       </label>
     );
   }

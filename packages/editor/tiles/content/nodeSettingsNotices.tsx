@@ -1,3 +1,6 @@
+/**
+ * @ui-case workbench.canvas.unified-select — Settings and Workbench dropdowns use unified Select with keyboard navigation, search, and Escape focus restore
+ */
 // Auxiliary settings banners, toggles, and specialized views for roots, prefab parts,
 // disconnected palettes, auto-binding providers, and tile version upgrades.
 import { useState, useSyncExternalStore } from 'react';
@@ -8,6 +11,8 @@ import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { useDi, useDiOptional } from '@mosetta/react';
 import { formatBlueprintRef } from '@mosetta/runtime/naming';
 import { TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
+import { Select } from '@mosetta/ui';
+import '@mosetta/ui/select.css';
 import { upgradeChanges, useUpgrades } from './blockUpgrades';
 import type { IOutdatedNode } from './blockUpgrades';
 import { noticesOf } from './editingNotices';
@@ -229,17 +234,13 @@ export function RootSettingsView({ session, state, node, components, self, upgra
       <SettingsSection tab={state.kind === 'prefabs' ? 'main' : 'other'}>
         <label className="settings__root">
           <span className="settings__root-label">{state.kind === 'prefabs' ? 'Frame' : 'Root component'}</span>
-          <select className="settings__root-select"
-                  data-test-id="settings-root-select"
+          <Select className="settings__root-select"
+                  testId="settings-root-select"
+                  ariaLabel={state.kind === 'prefabs' ? 'Frame' : 'Root component'}
+                  searchable={roots.length > 5}
                   value={node.reference}
-                  onChange={(e) => session.setRootReference(e.target.value)}>
-            {roots.map((root) => (
-              <option key={root.id}
-                      value={root.id}>
-                {root.label}
-              </option>
-            ))}
-          </select>
+                  options={roots.map((root) => ({ value: root.id, label: root.label }))}
+                  onChange={(next) => session.setRootReference(next)} />
           <span className="settings__root-hint">
             {state.kind === 'prefabs'
               ? 'What the prefab previews inside here; on a page, only its blocks are placed'

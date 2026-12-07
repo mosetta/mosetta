@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import type { ICatalogEntry, IDistributionEntry } from '@mosetta/content';
 import type { IBlueprintNode } from '@mosetta/core';
+import { Select } from '@mosetta/ui';
+import '@mosetta/ui/select.css';
 import type { IPathMatch } from '../pagesPanel/pagesSearch';
 import { BlockPickerModel, PREFABS_BRANCH, RECENT_BRANCH } from './blockPickerModel';
 import type { IPickItem } from './blockPickerModel';
@@ -87,19 +89,17 @@ function BranchVersion({ namespace, versions, chosen, onChoose }: {
     return <span className="block-picker__branch-id">{`${namespace}@${chosen ?? versions[0] ?? ''}`}</span>;
   }
   return (
-    <select className="block-picker__version"
-            data-test-id="palette-branch-version"
-            aria-label={`The version of ${namespace} to insert`}
-            value={chosen}
-            onClick={(e) => e.stopPropagation()}
-            onChange={(e) => onChoose(e.target.value)}>
-      {versions.map((version, i) => (
-        <option key={version}
-                value={version}>
-          {i === 0 ? `${version} · latest` : version}
-        </option>
-      ))}
-    </select>
+    <Select className="block-picker__version"
+            testId="palette-branch-version"
+            ariaLabel={`The version of ${namespace} to insert`}
+            searchable={versions.length > 5}
+            stopPropagation
+            value={chosen ?? versions[0] ?? ''}
+            options={versions.map((version, i) => ({
+              value: version,
+              label: i === 0 ? `${version} · latest` : version,
+            }))}
+            onChange={onChoose} />
   );
 }
 
