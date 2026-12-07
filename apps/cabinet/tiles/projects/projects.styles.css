@@ -2,17 +2,17 @@
    (the only saturated colours on the page). Bricolage Grotesque names things, the system face
    explains them, IBM Plex Mono carries addresses. */
 .cab {
-  --cab-canvas: #eef1f7;
-  --cab-surface: #ffffff;
-  --cab-ink: #1b1f33;
-  --cab-muted: #5b6179;
-  --cab-line: #dde2ee;
-  --cab-bare: #e3e7f1;
-  --cab-accent: #2f5bea;
-  --cab-accent-ink: #ffffff;
-  --cab-pending: #9a6400;
-  --cab-pending-soft: #fdf1d6;
-  --cab-danger: #c2382b;
+  --cab-canvas: var(--nc-bg, #eef1f7);
+  --cab-surface: var(--nc-surface, #ffffff);
+  --cab-ink: var(--nc-ink, #1b1f33);
+  --cab-muted: var(--nc-muted, #5b6179);
+  --cab-line: var(--nc-border, #dde2ee);
+  --cab-bare: var(--nc-surface-2, #e3e7f1);
+  --cab-accent: var(--nc-accent, #2f5bea);
+  --cab-accent-ink: var(--nc-accent-ink, #ffffff);
+  --cab-pending: var(--nc-warning, #9a6400);
+  --cab-pending-soft: var(--nc-warning-soft, #fdf1d6);
+  --cab-danger: var(--nc-danger, #c2382b);
   --cab-display: 'Bricolage Grotesque', ui-sans-serif, system-ui, sans-serif;
   --cab-body: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --cab-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -23,6 +23,27 @@
   color: var(--cab-ink);
   font: 15px/1.55 var(--cab-body);
   -webkit-font-smoothing: antialiased;
+}
+
+.cab-bar__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cab[data-theme='dark'] input,
+.cab[data-theme='dark'] textarea,
+.cab[data-theme='dark'] select {
+  background: var(--nc-surface-2);
+  color: var(--nc-ink);
+  border-color: var(--nc-border-strong);
+}
+
+.cab[data-theme='dark'] .cab-who__panel {
+  background: var(--nc-surface);
+  border-color: var(--nc-border-strong);
+  box-shadow: var(--nc-shadow);
 }
 
 .cab *,

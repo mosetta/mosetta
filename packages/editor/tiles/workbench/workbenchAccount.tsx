@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Errors } from '@mosetta/core';
-import { Mosaic } from '@mosetta/ui';
+import { Mosaic, ThemeToggle, usePlatformTheme } from '@mosetta/ui';
 import { EditorRequestError } from '../../src/errors';
 import type { IProjectInfo } from './projectInfo';
 
@@ -35,6 +35,7 @@ export function SidebarAccount({ project, compact }: { project: IProjectInfo; co
       setSigningOut(false);
     }
   };
+  const { theme, toggleTheme } = usePlatformTheme('dark');
   const signOut = Boolean(project.signedIn && project.authOrigin);
   const accountLogin = project.signedIn?.login ?? (project.described ? 'Not signed in' : 'Local workbench');
   const accountFace = (
@@ -46,37 +47,43 @@ export function SidebarAccount({ project, compact }: { project: IProjectInfo; co
     </>
   );
   return (
-    <div className="workbench__account"
-         data-test-id="workbench-account">
-      {project.signedIn && (project.accountUrl || signOut) ? (
-        <details className="workbench__account-menu"
-                 ref={accountMenu}
-                 onBlur={(event) => {
-                   if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-                 }}
-                 onKeyDown={(event) => {
-                   if (event.key !== 'Escape' || !event.currentTarget.open) return;
-                   event.stopPropagation();
-                   event.currentTarget.open = false;
-                   event.currentTarget.querySelector('summary')?.focus();
-                 }}>
-          <summary className="workbench__account-face workbench__account-trigger"
-                   aria-label={`Account: ${accountLogin}`}>{accountFace}</summary>
-          <div className="workbench__account-panel">
-            {project.accountUrl ? <a className="workbench__account-action"
-                                     href={project.accountUrl}>Sessions and keys</a> : null}
-            {signOut ? <button type="button"
-                               className="workbench__account-action"
-                               aria-disabled={signingOut}
-                               onClick={() => void signOutHere()}>{signingOut ? 'Signing out…' : 'Sign out'}</button> : null}
-            {signOutError ? <p className="workbench__account-error"
-                               role="alert">{signOutError}</p> : null}
-          </div>
-        </details>
-      ) : (
-        <div className="workbench__account-face"
-             data-tooltip={compact ? accountLogin : undefined}>{accountFace}</div>
-      )}
+    <div className="workbench__sidebar-footer">
+      <div className="workbench__account"
+           data-test-id="workbench-account">
+        {project.signedIn && (project.accountUrl || signOut) ? (
+          <details className="workbench__account-menu"
+                   ref={accountMenu}
+                   onBlur={(event) => {
+                     if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+                   }}
+                   onKeyDown={(event) => {
+                     if (event.key !== 'Escape' || !event.currentTarget.open) return;
+                     event.stopPropagation();
+                     event.currentTarget.open = false;
+                     event.currentTarget.querySelector('summary')?.focus();
+                   }}>
+            <summary className="workbench__account-face workbench__account-trigger"
+                     aria-label={`Account: ${accountLogin}`}>{accountFace}</summary>
+            <div className="workbench__account-panel">
+              {project.accountUrl ? <a className="workbench__account-action"
+                                       href={project.accountUrl}>Sessions and keys</a> : null}
+              {signOut ? <button type="button"
+                                 className="workbench__account-action"
+                                 aria-disabled={signingOut}
+                                 onClick={() => void signOutHere()}>{signingOut ? 'Signing out…' : 'Sign out'}</button> : null}
+              {signOutError ? <p className="workbench__account-error"
+                                 role="alert">{signOutError}</p> : null}
+            </div>
+          </details>
+        ) : (
+          <div className="workbench__account-face"
+               data-tooltip={compact ? accountLogin : undefined}>{accountFace}</div>
+        )}
+      </div>
+      <ThemeToggle theme={theme}
+                   onToggle={toggleTheme}
+                   className="workbench__theme-toggle"
+                   testId="workbench-theme-toggle" />
     </div>
   );
 }

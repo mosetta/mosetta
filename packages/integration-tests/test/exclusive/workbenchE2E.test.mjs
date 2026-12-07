@@ -1716,6 +1716,26 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     }
   });
 
+  it('@ui:workbench.shell.theme-toggle NovaContour theme defaults to dark, toggles to light and back, and persists without touching preview content', async () => {
+    const shell = () => rootEl.querySelector('[data-test-id="workbench"]');
+    const toggle = () => rootEl.querySelector('[data-test-id="workbench-theme-toggle"]');
+    expect(shell()?.getAttribute('data-theme'), 'default theme is dark').toBe('dark');
+    expect(toggle(), 'sidebar theme toggle button exists').toBeTruthy();
+    expect(toggle()?.getAttribute('aria-pressed')).toBe('false');
+
+    click(toggle());
+    await until('theme switches to light', () => shell()?.getAttribute('data-theme') === 'light');
+    expect(globalThis.document.documentElement.dataset.theme).toBe('light');
+    expect(toggle()?.getAttribute('aria-pressed')).toBe('true');
+    expect(dom.window.localStorage.getItem('mosetta.theme')).toBe('light');
+
+    click(toggle());
+    await until('theme switches back to dark', () => shell()?.getAttribute('data-theme') === 'dark');
+    expect(globalThis.document.documentElement.dataset.theme).toBe('dark');
+    expect(toggle()?.getAttribute('aria-pressed')).toBe('false');
+    expect(dom.window.localStorage.getItem('mosetta.theme')).toBe('dark');
+  });
+
   it('@ui:workbench.shell.preview-realm-stub preview realm: the workbench inside a preview is a stub — no canvases, no iframes', async () => {
     // PREVIEW REALM (useIsPreviewMode via the shell flag): the WORKBENCH previews ITSELF — the
     // shell refuses to expand (an iframe in an iframe, forever, otherwise)

@@ -1,6 +1,7 @@
 // Top navigation bar, grouped sticky sidebar, and Prev/Next footer for `@mosetta/docs/docsShell`.
 import type { ReactElement } from 'react';
 import { Link } from '@mosetta/react';
+import { ThemeToggle } from '@mosetta/ui';
 import type { INavGroup, IPageLink } from './docsShellCommon';
 
 const TOP_LINKS = [
@@ -64,13 +65,10 @@ export function DocsTopBar(props: ITopBarProps): ReactElement {
             <span>Search docs…</span>
             <kbd className="docs-topbar__kbd">⌘K</kbd>
           </button>
-          <button type="button"
-                  className="docs-topbar__icon-btn"
-                  aria-label="Switch color theme"
-                  title="Switch dark / light theme"
-                  onClick={props.onToggleTheme}>
-            {props.theme === 'dark' ? '☀' : '☾'}
-          </button>
+          <ThemeToggle theme={props.theme}
+                       onToggle={props.onToggleTheme}
+                       className="docs-topbar__icon-btn"
+                       testId="docs-theme-toggle" />
           <a href={props.githubUrl}
              target="_blank"
              rel="noreferrer"

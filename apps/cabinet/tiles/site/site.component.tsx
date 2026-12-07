@@ -12,6 +12,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { defineComponentSide, Link, useRouteParam } from '@mosetta/react';
+import '@mosetta/ui/platform-theme.css';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/core';
 import { CabinetHelpers, DomainSettings, ICONS, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from '../projects/cabinet';
@@ -200,12 +201,14 @@ function SiteSettings({ site, account }: { site: IProject; account: IAccount }) 
 
 export default defineComponentSide<Record<string, never>>({
   Component() {
-    const { load, auth, accountUrl } = useAccount();
+    const { load, auth, accountUrl, theme } = useAccount();
     const name = useRouteParam('name');
     const account = load.state === 'ready' ? load.account : null;
     const site = account?.projects.find((candidate) => candidate.subdomain === name) ?? null;
     return (
-      <div className="cab">
+      <div className="cab"
+           data-test-id="cabinet-shell"
+           data-theme={theme}>
         <TopBar account={account}
                 auth={auth}
                 accountUrl={accountUrl} />

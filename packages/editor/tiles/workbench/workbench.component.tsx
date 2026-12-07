@@ -7,6 +7,7 @@ import {
   defineComponentSide,
   markInternalTile,
   ProvideDiScope,
+  useAddToHead,
   useChildEntries,
   useChildren,
   useDi,
@@ -18,9 +19,12 @@ import {
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { useServerActionCall } from '@mosetta/react/server-action';
 import { BlockScope, DI_CONTAINER_TOKEN } from '@mosetta/di';
+import { PlatformTheme, usePlatformTheme } from '@mosetta/ui';
+import '@mosetta/ui/platform-theme.css';
 import { TooltipHost } from '../content/tooltips';
 import '../content/workbenchScale.css';
 import './workbench.css';
+import './workbenchTheme.css';
 import { WorkbenchAddress } from './workbenchAddress';
 import type { TWorkbenchView } from './workbenchAddress';
 import { RecentDocumentsStore } from './recent';
@@ -227,12 +231,14 @@ function Shell(): ReactElement {
   const assistant = useAssistantShell({ project, assistantHost, goTo });
   const selectedScope = useSelectedScope();
   const placement = studio ? 'studio' : editor ? 'tree' : 'bottom';
+  const { theme } = usePlatformTheme('dark');
   const dataAssistant = hasAssistant && (assistant.assistantOpen || studio) ? placement : undefined;
   const dataKind = view.view === 'list' || view.view === 'editor' ? view.kind : undefined;
   return (
     <TooltipHost>
       <div className="workbench"
            data-test-id="workbench"
+           data-theme={theme}
            data-view={view.view}
            data-kind={dataKind}
            data-assistant={dataAssistant}>
@@ -280,6 +286,7 @@ function PreviewShell(): ReactElement {
 }
 
 function WorkbenchBlock(): ReactElement | null {
+  useAddToHead()('nc-theme-boot', 'script', {}, PlatformTheme.bootstrapScript());
   if (useIsPreviewMode()) return <PreviewShell />;
   if (typeof window === 'undefined') return null; // nothing to show a server: the shell is the browser's
   return <Shell />;

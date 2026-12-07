@@ -1,0 +1,115 @@
+/* NovaContour shared dark & light semantic theme tokens for first-party Mosetta UI surfaces.
+ * Scoped strictly to [data-theme='dark'] / [data-theme='light'] — never pollutes global user page markup. */
+
+[data-theme='dark'] {
+  --nc-bg: #0b0d13;
+  --nc-surface: #12151f;
+  --nc-surface-2: #171b26;
+  --nc-surface-hover: #1e2331;
+  --nc-border: rgba(242, 237, 228, 0.14);
+  --nc-border-strong: rgba(242, 237, 228, 0.24);
+  --nc-ink: #f2ede4;
+  --nc-muted: #a9a296;
+  --nc-subtle: #787268;
+  --nc-accent: #d8b47c;
+  --nc-accent-ink: #0b0d13;
+  --nc-accent-soft: rgba(216, 180, 124, 0.14);
+  --nc-info: #60a5fa;
+  --nc-info-soft: rgba(96, 165, 250, 0.14);
+  --nc-success: #34d399;
+  --nc-success-soft: rgba(52, 211, 153, 0.14);
+  --nc-warning: #fbbf24;
+  --nc-warning-soft: rgba(251, 191, 36, 0.16);
+  --nc-danger: #f87171;
+  --nc-danger-soft: rgba(248, 113, 113, 0.16);
+  --nc-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+
+  --dui-background: var(--nc-bg);
+  --dui-foreground: var(--nc-ink);
+  --dui-card: var(--nc-surface);
+  --dui-card-foreground: var(--nc-ink);
+  --dui-primary: var(--nc-accent);
+  --dui-primary-foreground: var(--nc-accent-ink);
+  --dui-secondary: var(--nc-surface-2);
+  --dui-secondary-foreground: var(--nc-ink);
+  --dui-muted: var(--nc-surface-2);
+  --dui-muted-foreground: var(--nc-muted);
+  --dui-accent: var(--nc-surface-hover);
+  --dui-accent-foreground: var(--nc-ink);
+  --dui-destructive: var(--nc-danger);
+  --dui-destructive-foreground: #0b0d13;
+  --dui-border: var(--nc-border);
+  --dui-input: var(--nc-border-strong);
+  --dui-ring: var(--nc-accent);
+  color-scheme: dark;
+}
+
+[data-theme='light'] {
+  --nc-bg: #f6f7fa;
+  --nc-surface: #ffffff;
+  --nc-surface-2: #eef1f6;
+  --nc-surface-hover: #e5e9f2;
+  --nc-border: #dde2ee;
+  --nc-border-strong: #c5cde0;
+  --nc-ink: #181a24;
+  --nc-muted: #555b70;
+  --nc-subtle: #7a8196;
+  --nc-accent: #2f5bea;
+  --nc-accent-ink: #ffffff;
+  --nc-accent-soft: rgba(47, 91, 234, 0.1);
+  --nc-info: #2563eb;
+  --nc-info-soft: rgba(37, 99, 235, 0.1);
+  --nc-success: #047857;
+  --nc-success-soft: rgba(4, 120, 87, 0.1);
+  --nc-warning: #9a6400;
+  --nc-warning-soft: #fdf1d6;
+  --nc-danger: #c2382b;
+  --nc-danger-soft: rgba(194, 56, 43, 0.1);
+  --nc-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
+
+  --dui-background: var(--nc-bg);
+  --dui-foreground: var(--nc-ink);
+  --dui-card: var(--nc-surface);
+  --dui-card-foreground: var(--nc-ink);
+  --dui-primary: var(--nc-accent);
+  --dui-primary-foreground: var(--nc-accent-ink);
+  --dui-secondary: var(--nc-surface-2);
+  --dui-secondary-foreground: var(--nc-ink);
+  --dui-muted: var(--nc-surface-2);
+  --dui-muted-foreground: var(--nc-muted);
+  --dui-accent: var(--nc-surface-hover);
+  --dui-accent-foreground: var(--nc-ink);
+  --dui-destructive: var(--nc-danger);
+  --dui-destructive-foreground: #ffffff;
+  --dui-border: var(--nc-border);
+  --dui-input: var(--nc-border-strong);
+  --dui-ring: var(--nc-accent);
+  color-scheme: light;
+}
+
+.nc-theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--nc-border, rgba(128, 128, 128, 0.25));
+  border-radius: 8px;
+  background: var(--nc-surface, transparent);
+  color: var(--nc-muted, currentColor);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.nc-theme-toggle:hover {
+  background: var(--nc-surface-hover, rgba(128, 128, 128, 0.12));
+  border-color: var(--nc-border-strong, currentColor);
+  color: var(--nc-ink, currentColor);
+}
+
+.nc-theme-toggle:focus-visible {
+  outline: 2px solid var(--nc-accent, #2563eb);
+  outline-offset: 2px;
+}

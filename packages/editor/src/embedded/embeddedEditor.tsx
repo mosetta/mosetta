@@ -9,6 +9,8 @@ import type { IBlueprintNode } from '@mosetta/core';
 import type { IPageDoc } from '@mosetta/content';
 import { BlueprintRoot, ProvideDiScope, useDiOptional } from '@mosetta/react';
 import { TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
+import { usePlatformTheme } from '@mosetta/ui';
+import '@mosetta/ui/platform-theme.css';
 import { TooltipHost } from '../../tiles/content/tooltips';
 import {
   EmbeddedEditorRuntime,
@@ -136,9 +138,11 @@ export function EmbeddedEditor({
   onPublish,
   onReset,
   height = 760,
-  theme = 'dark',
+  theme,
   hideHeader = false,
 }: IEmbeddedEditorProps): ReactElement {
+  const { theme: platformTheme } = usePlatformTheme('dark');
+  const resolvedTheme = theme ?? platformTheme;
   const outerHolder = useDiOptional(TILES_HOLDER_TOKEN);
   const [liveRev, setLiveRev] = useState(1);
   const [mobilePane, setMobilePane] = useState<'canvas' | 'tree'>('canvas');
@@ -180,7 +184,7 @@ export function EmbeddedEditor({
     runtime.dispose();
   }, [runtime]);
 
-  useEmbeddedThemeEffect(theme);
+  useEmbeddedThemeEffect(resolvedTheme);
 
   const treeNode: IBlueprintNode = useMemo(() => ({ id: 'embedded-tree', reference: editorRefs.tree, children: [] }), [editorRefs.tree]);
   const canvasNode: IBlueprintNode = useMemo(() => ({ id: 'embedded-canvas', reference: editorRefs.canvas, children: [] }), [editorRefs.canvas]);
@@ -192,9 +196,10 @@ export function EmbeddedEditor({
   }
 
   return (
-    <div className={`mosetta-embedded-editor mosetta-embedded-editor--${theme}`}
+    <div className={`mosetta-embedded-editor mosetta-embedded-editor--${resolvedTheme}`}
          data-test-id="embedded-editor"
-         data-embedded-theme={theme}
+         data-theme={resolvedTheme}
+         data-embedded-theme={resolvedTheme}
          style={{ height: typeof height === 'number' ? `${height}px` : height }}>
       {!hideHeader ? (
         <EmbeddedEditorHeader liveRev={liveRev}

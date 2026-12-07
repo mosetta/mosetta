@@ -7,6 +7,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ReactElement } from 'react';
 import { defineComponentSide, Link } from '@mosetta/react';
 import '@mosetta/ui/composer.css';
+import '@mosetta/ui/platform-theme.css';
 import { SignIn, TopBar, useAccount } from '../projects/cabinet';
 import type { IAccount } from '../projects/cabinet';
 import { InterviewEngine } from './interview';
@@ -157,7 +158,7 @@ function Interview({ account, lang, onLang }: {
 
 export default defineComponentSide<Record<string, never>>({
   Component() {
-    const { load, auth, accountUrl } = useAccount();
+    const { load, auth, accountUrl, theme } = useAccount();
     const account = load.state === 'ready' ? load.account : null;
     const browser = useSyncExternalStore(noChange, () => InterviewEngine.guessLang(), () => 'en' as const);
     const [picked, setPicked] = useState<TLang | null>(null);
@@ -168,7 +169,9 @@ export default defineComponentSide<Record<string, never>>({
       window.location.assign(`${auth}/start?return=${encodeURIComponent(window.location.href)}`);
     }, [load.state, auth]);
     return (
-      <div className="cab">
+      <div className="cab"
+           data-test-id="cabinet-shell"
+           data-theme={theme}>
         <TopBar account={account}
                 auth={auth}
                 accountUrl={accountUrl} />

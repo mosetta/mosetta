@@ -8,17 +8,17 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { defineComponentSide, useAddToHead, useChildren, useSettings, useStyler } from '@mosetta/react';
+import { PlatformTheme, usePlatformTheme } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
+import '@mosetta/ui/platform-theme.css';
 import './docsShell.styles.css';
 import { DOCS_SHELL_DEFAULTS, DocsPageScrollbar, DocsShellCodec } from './docsShellCommon';
 import type { IDocsShellSettings, INavGroup, ISearchEntry, ITocItem, TDocsTheme } from './docsShellCommon';
 import { DocsPageFooter, DocsSidebar, DocsTopBar } from './docsShellNav';
 import { DocsSearchModal, DocsToc } from './docsShellAside';
 
-const THEME_STORAGE_KEY = 'mosetta-docs-theme';
-
-function useThemeSwitch(initial: TDocsTheme): readonly [TDocsTheme, (next: TDocsTheme) => void, boolean] {
-  const [theme, setTheme] = useState<TDocsTheme>(initial);
+function useThemeSwitch(): readonly [TDocsTheme, () => void, boolean] {
+  const { theme, toggleTheme } = usePlatformTheme('dark');
   const [switching, setSwitching] = useState(false);
 
   useEffect(() => {
@@ -33,12 +33,12 @@ function useThemeSwitch(initial: TDocsTheme): readonly [TDocsTheme, (next: TDocs
     };
   }, [switching]);
 
-  const change = useCallback((next: TDocsTheme): void => {
+  const toggle = useCallback((): void => {
     setSwitching(true);
-    setTheme(next);
-  }, []);
+    toggleTheme();
+  }, [toggleTheme]);
 
-  return [theme, change, switching] as const;
+  return [theme, toggle, switching] as const;
 }
 
 export default defineComponentSide<IDocsShellSettings>({
@@ -48,18 +48,9 @@ export default defineComponentSide<IDocsShellSettings>({
     const children = useChildren({ max: 'many' });
     const addToHead = useAddToHead();
 
-    const [theme, changeTheme, switching] = useThemeSwitch('dark');
+    const [theme, toggleTheme, switching] = useThemeSwitch();
     const [searchOpen, setSearchOpen] = useState(false);
     const [mobileOpen, setMobileOpen] = useState(false);
-
-    useEffect(() => {
-      try {
-        const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-        if (stored === 'light' || stored === 'dark') changeTheme(stored);
-      } catch {
-        // safe: localStorage may be restricted in sandboxed browsers
-      }
-    }, [changeTheme]);
 
     useEffect(() => {
       const onKey = (event: KeyboardEvent): void => {
@@ -72,16 +63,6 @@ export default defineComponentSide<IDocsShellSettings>({
       return () => window.removeEventListener('keydown', onKey);
     }, []);
 
-    const toggleTheme = (): void => {
-      const next = theme === 'dark' ? 'light' : 'dark';
-      changeTheme(next);
-      try {
-        window.localStorage.setItem(THEME_STORAGE_KEY, next);
-      } catch {
-        // safe: persistence is best-effort
-      }
-    };
-
     const groups = useMemo(() => DocsShellCodec.parseArray<INavGroup>(s.sidebarJson), [s.sidebarJson]);
     const toc = useMemo(() => DocsShellCodec.parseArray<ITocItem>(s.tocJson), [s.tocJson]);
     const searchEntries = useMemo(() => DocsShellCodec.parseArray<ISearchEntry>(s.searchJson), [s.searchJson]);
@@ -90,11 +71,13 @@ export default defineComponentSide<IDocsShellSettings>({
     const isHome = s.layoutMode === 'home';
     const githubUrl = s.githubUrl || DOCS_SHELL_DEFAULTS.githubUrl;
 
+    addToHead('nc-theme-boot', 'script', {}, PlatformTheme.bootstrapScript());
     addToHead('docs-shell:page-scrollbar', 'style', { 'data-docs-scrollbar': '' }, DocsPageScrollbar.css(theme));
 
     return (
       <div {...styler.part('root')}
            className={`dui-root docs-shell${switching ? ' docs-shell--switching' : ''}`}
+           data-theme={theme}
            data-docs-theme={theme}>
         <DocsTopBar theme={theme}
                     githubUrl={githubUrl}

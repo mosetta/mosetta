@@ -52,6 +52,16 @@ export { editorForm, FormLabel } from './components/form';
 export { Mosaic, MosaicPattern, type IMosaicProps } from './components/mosaic';
 export { Composer, COMPOSER_LABELS, type IComposerHandle, type IComposerLabels, type IComposerProps } from './components/composer';
 export {
+  PlatformTheme,
+  usePlatformTheme,
+  PLATFORM_THEME_COOKIE,
+  PLATFORM_THEME_STORAGE_KEY,
+  PLATFORM_THEME_DEFAULT,
+  type IPlatformThemeState,
+  type TPlatformTheme,
+} from './theme';
+export { ThemeToggle, type IThemeToggleProps } from './components/themeToggle';
+export {
   Dictation,
   SpeechDictationController,
   RecordedDictationController,

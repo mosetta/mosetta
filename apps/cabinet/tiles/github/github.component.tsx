@@ -9,6 +9,7 @@
 // shows that it is talking to GitHub, or why it could not.
 import { useEffect, useState } from 'react';
 import { defineComponentSide, Link, useRouteParam } from '@mosetta/react';
+import '@mosetta/ui/platform-theme.css';
 import { ServerActionCallError, useServerActionCall } from '@mosetta/react/server-action';
 import { SignIn, TopBar, useAccount } from '../projects/cabinet';
 import { githubDoneToken, githubGoToken } from './githubCommon';
@@ -56,11 +57,13 @@ function Step({ step }: { step: string }) {
 
 export default defineComponentSide<Record<string, never>>({
   Component() {
-    const { load, auth, accountUrl } = useAccount();
+    const { load, auth, accountUrl, theme } = useAccount();
     const step = useRouteParam('step') ?? '';
     const account = load.state === 'ready' ? load.account : null;
     return (
-      <div className="cab">
+      <div className="cab"
+           data-test-id="cabinet-shell"
+           data-theme={theme}>
         <TopBar account={account}
                 auth={auth}
                 accountUrl={accountUrl} />

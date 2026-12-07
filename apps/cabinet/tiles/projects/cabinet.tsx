@@ -3,7 +3,8 @@ import type { ReactElement } from 'react';
 import { Errors } from '@mosetta/core';
 import { useAddToHead } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
-import { Mosaic } from '@mosetta/ui';
+import { Mosaic, PlatformTheme, ThemeToggle, usePlatformTheme } from '@mosetta/ui';
+import type { TPlatformTheme } from '@mosetta/ui';
 import { CabinetError } from './cabinetErrors';
 import { CabinetHelpers, PROBLEMS, STATUS_LABEL } from './cabinetModel';
 import type { IAccount, IDistribution, IProject, TLoad } from './cabinetModel';
@@ -52,9 +53,11 @@ export const ICONS = {
   copy: icon('M5.5 5.5v-2h7v7h-2M3.5 5.5h7v7h-7Z'),
 };
 
-export function useAccount(): { load: TLoad; auth: string | null | undefined; accountUrl: string | null } {
+export function useAccount(): { load: TLoad; auth: string | null | undefined; accountUrl: string | null; theme: TPlatformTheme } {
   const addToHead = useAddToHead();
   addToHead('cab-fonts', 'link', { rel: 'stylesheet', href: FONTS });
+  addToHead('nc-theme-boot', 'script', {}, PlatformTheme.bootstrapScript());
+  const { theme } = usePlatformTheme('dark');
   const [auth, setAuth] = useState<string | null | undefined>(undefined);
   const [accountUrl, setAccountUrl] = useState<string | null>(null);
   useEffect(() => {
@@ -86,7 +89,7 @@ export function useAccount(): { load: TLoad; auth: string | null | undefined; ac
   useEffect(() => {
     if (login !== undefined) CabinetHelpers.setSignedInHint(login);
   }, [login]);
-  return { load, auth, accountUrl };
+  return { load, auth, accountUrl, theme };
 }
 
 export function TopBar({ account, auth, accountUrl }: {
@@ -94,6 +97,7 @@ export function TopBar({ account, auth, accountUrl }: {
   auth: string | null | undefined;
   accountUrl?: string | null;
 }): ReactElement {
+  const { theme, toggleTheme } = usePlatformTheme('dark');
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const accountMenu = useRef<HTMLDetailsElement>(null);
@@ -135,40 +139,45 @@ export function TopBar({ account, auth, accountUrl }: {
                 size={22} />
         <span className="cab-brand__name">mosetta</span>
       </a>
-      {account && auth ? (
-        <details className="cab-who"
-                 ref={accountMenu}
-                 onBlur={(event) => {
-                   if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-                 }}
-                 onKeyDown={(event) => {
-                   if (event.key !== 'Escape' || !event.currentTarget.open) return;
-                   event.stopPropagation();
-                   event.currentTarget.open = false;
-                   event.currentTarget.querySelector('summary')?.focus();
-                 }}>
-          <summary className="cab-who__trigger"
-                   aria-label={`Account: ${account.login}`}>
-            <Mosaic seed={account.login.toLowerCase()}
-                    size={24}
-                    className="cab-who__tile" />
-            <span className="cab-who__login">{account.login}</span>
-          </summary>
-          <div className="cab-who__panel">
-            {accountUrl ? <a className="cab-who__action"
-                             data-test-id="cab-account-link"
-                             href={accountUrl}>Sessions and keys</a> : null}
-            <button type="button"
-                    className="cab-who__action"
-                    aria-disabled={signingOut}
-                    onClick={() => void signOutHere()}>{signingOut ? 'Signing out…' : 'Sign out'}</button>
-            {signOutError ? <p className="cab-who__error"
-                               role="alert">{signOutError}</p> : null}
-          </div>
-        </details>
-      ) : accountUrl ? <a className="cab-who__trigger cab-who__trigger--link"
-                          data-test-id="cab-account-link"
-                          href={accountUrl}>Sessions and keys</a> : null}
+      <div className="cab-bar__actions">
+        <ThemeToggle theme={theme}
+                     onToggle={toggleTheme}
+                     testId="cabinet-theme-toggle" />
+        {account && auth ? (
+          <details className="cab-who"
+                   ref={accountMenu}
+                   onBlur={(event) => {
+                     if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+                   }}
+                   onKeyDown={(event) => {
+                     if (event.key !== 'Escape' || !event.currentTarget.open) return;
+                     event.stopPropagation();
+                     event.currentTarget.open = false;
+                     event.currentTarget.querySelector('summary')?.focus();
+                   }}>
+            <summary className="cab-who__trigger"
+                     aria-label={`Account: ${account.login}`}>
+              <Mosaic seed={account.login.toLowerCase()}
+                      size={24}
+                      className="cab-who__tile" />
+              <span className="cab-who__login">{account.login}</span>
+            </summary>
+            <div className="cab-who__panel">
+              {accountUrl ? <a className="cab-who__action"
+                               data-test-id="cab-account-link"
+                               href={accountUrl}>Sessions and keys</a> : null}
+              <button type="button"
+                      className="cab-who__action"
+                      aria-disabled={signingOut}
+                      onClick={() => void signOutHere()}>{signingOut ? 'Signing out…' : 'Sign out'}</button>
+              {signOutError ? <p className="cab-who__error"
+                                 role="alert">{signOutError}</p> : null}
+            </div>
+          </details>
+        ) : accountUrl ? <a className="cab-who__trigger cab-who__trigger--link"
+                            data-test-id="cab-account-link"
+                            href={accountUrl}>Sessions and keys</a> : null}
+      </div>
     </header>
   );
 }

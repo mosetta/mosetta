@@ -1,0 +1,233 @@
+/* NovaContour dark & light theme styling for Workbench shell, panels, tools, and portals. */
+
+.workbench {
+  --wb-border: var(--nc-border, #e4e4e7);
+  --wb-frame: var(--nc-surface-2, #e8e8ea);
+  --wb-ink: var(--nc-ink, #18181b);
+  --wb-muted: var(--nc-muted, #71717a);
+  --wb-blue: var(--nc-accent, #2563eb);
+  background: var(--nc-bg, #ffffff);
+  color: var(--wb-ink);
+}
+
+.workbench__sidebar {
+  background: var(--nc-surface, #fafafa);
+  border-right-color: var(--wb-border);
+}
+
+.workbench__sidebar-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--wb-border);
+}
+
+.workbench__sidebar--compact .workbench__sidebar-footer {
+  flex-direction: column;
+}
+
+.workbench__sidebar-footer .workbench__account {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.workbench__theme-toggle {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+/* Dark NovaContour overrides for Workbench surfaces and nested tile panels */
+.workbench[data-theme='dark'] {
+  --ed-ink: var(--nc-ink);
+  --ed-muted: var(--nc-muted);
+  --ed-subtle: var(--nc-subtle);
+  --ed-surface: var(--nc-surface);
+  --ed-surface-alt: var(--nc-surface-2);
+  --ed-border: var(--nc-border);
+  --ed-active-bg: var(--nc-accent);
+  --ed-active-ink: var(--nc-accent-ink);
+  background: var(--nc-bg);
+  color: var(--nc-ink);
+}
+
+.workbench[data-theme='dark'] .workbench__sidebar {
+  background: var(--nc-surface);
+  border-right-color: var(--nc-border);
+}
+
+.workbench[data-theme='dark'] .workbench__main,
+.workbench[data-theme='dark'] .workbench__stage,
+.workbench[data-theme='dark'] .workbench__content {
+  background: var(--nc-bg);
+  color: var(--nc-ink);
+}
+
+.workbench[data-theme='dark'] .workbench__tabs,
+.workbench[data-theme='dark'] .workbench__bar {
+  background: var(--nc-surface);
+  border-color: var(--nc-border);
+}
+
+.workbench[data-theme='dark'] .workbench__tab {
+  color: var(--nc-muted);
+  background: transparent;
+}
+
+.workbench[data-theme='dark'] .workbench__tab--active {
+  background: var(--nc-bg);
+  color: var(--nc-ink);
+  border-color: var(--nc-border);
+}
+
+.workbench[data-theme='dark'] .workbench__nav-item,
+.workbench[data-theme='dark'] .workbench__project,
+.workbench[data-theme='dark'] .workbench__back,
+.workbench[data-theme='dark'] .workbench__recent-item {
+  color: var(--nc-muted);
+}
+
+.workbench[data-theme='dark'] .workbench__project {
+  color: var(--nc-ink);
+}
+
+.workbench[data-theme='dark'] .workbench__nav-item:hover,
+.workbench[data-theme='dark'] .workbench__project:hover,
+.workbench[data-theme='dark'] .workbench__back:hover,
+.workbench[data-theme='dark'] .workbench__recent-item:hover,
+.workbench[data-theme='dark'] .workbench__sidebar-button:hover {
+  background: var(--nc-surface-hover);
+  color: var(--nc-ink);
+}
+
+.workbench[data-theme='dark'] .workbench__nav-item--active {
+  background: var(--nc-surface-2);
+  color: var(--nc-ink);
+}
+
+.workbench[data-theme='dark'] .workbench__account-panel,
+.workbench[data-theme='dark'] .workbench__quick-picker {
+  background: var(--nc-surface);
+  border-color: var(--nc-border-strong);
+  color: var(--nc-ink);
+  box-shadow: var(--nc-shadow);
+}
+
+.workbench[data-theme='dark'] .workbench__account-action:hover {
+  background: var(--nc-surface-hover);
+}
+
+/* Panels: Pages, Tree, Canvas chrome, Home, Access, Distributions, API, Scopes, Assistant, Telemetry */
+.workbench[data-theme='dark'] .pages-panel,
+.workbench[data-theme='dark'] .tree-view,
+.workbench[data-theme='dark'] .canvas-view,
+.workbench[data-theme='dark'] .wb-home,
+.workbench[data-theme='dark'] .wb-access,
+.workbench[data-theme='dark'] .wb-dist,
+.workbench[data-theme='dark'] .wb-api,
+.workbench[data-theme='dark'] .wb-scopes,
+.workbench[data-theme='dark'] .assistant,
+.workbench[data-theme='dark'] .page-modules {
+  background: var(--nc-bg);
+  color: var(--nc-ink);
+  border-color: var(--nc-border);
+}
+
+.workbench[data-theme='dark'] .canvas-bar,
+.workbench[data-theme='dark'] .tree-view,
+.workbench[data-theme='dark'] .assistant {
+  background: var(--nc-surface);
+  border-color: var(--nc-border);
+}
+
+.workbench[data-theme='dark'] .pages-panel input,
+.workbench[data-theme='dark'] .pages-panel select,
+.workbench[data-theme='dark'] .wb-home input,
+.workbench[data-theme='dark'] .wb-home textarea,
+.workbench[data-theme='dark'] .wb-access input,
+.workbench[data-theme='dark'] .wb-access select,
+.workbench[data-theme='dark'] .wb-scopes input,
+.workbench[data-theme='dark'] .wb-api input,
+.workbench[data-theme='dark'] .wb-api select,
+.workbench[data-theme='dark'] .assistant textarea,
+.workbench[data-theme='dark'] .workbench__sidebar select {
+  background: var(--nc-surface-2);
+  color: var(--nc-ink);
+  border-color: var(--nc-border-strong);
+}
+
+.workbench[data-theme='dark'] .wb-card,
+.workbench[data-theme='dark'] .wb-access__card,
+.workbench[data-theme='dark'] .wb-dist__card,
+.workbench[data-theme='dark'] .wb-api__card,
+.workbench[data-theme='dark'] .pages-route,
+.workbench[data-theme='dark'] .assistant__msg--assistant {
+  background: var(--nc-surface);
+  border-color: var(--nc-border);
+  color: var(--nc-ink);
+}
+
+.workbench[data-theme='dark'] .wb-button,
+.workbench[data-theme='dark'] .canvas-bar__button,
+.workbench[data-theme='dark'] .pages-panel__button {
+  background: var(--nc-surface-2);
+  border-color: var(--nc-border-strong);
+  color: var(--nc-ink);
+}
+
+.workbench[data-theme='dark'] .wb-button:hover,
+.workbench[data-theme='dark'] .canvas-bar__button:hover,
+.workbench[data-theme='dark'] .pages-panel__button:hover {
+  background: var(--nc-surface-hover);
+}
+
+.workbench[data-theme='dark'] .wb-button--primary,
+.workbench[data-theme='dark'] .canvas-bar__publish {
+  background: var(--nc-accent);
+  border-color: var(--nc-accent);
+  color: var(--nc-accent-ink);
+}
+
+.workbench[data-theme='dark'] .wb-problem,
+.workbench[data-theme='dark'] .assistant__error {
+  background: var(--nc-danger-soft);
+  border-color: var(--nc-danger);
+  color: var(--nc-danger);
+}
+
+/* Portals mounted on document.body (modals, settings popover, block picker, tooltips) */
+[data-theme='dark'] .settings,
+[data-theme='dark'] .block-picker,
+[data-theme='dark'] .wb-modal__dialog,
+[data-theme='dark'] .pages-modal__dialog,
+[data-theme='dark'] .publish-modal__dialog {
+  background: var(--nc-surface);
+  color: var(--nc-ink);
+  border-color: var(--nc-border-strong);
+  box-shadow: var(--nc-shadow);
+}
+
+[data-theme='dark'] .settings input,
+[data-theme='dark'] .settings textarea,
+[data-theme='dark'] .settings select,
+[data-theme='dark'] .block-picker input,
+[data-theme='dark'] .wb-modal__dialog input,
+[data-theme='dark'] .pages-modal__dialog input,
+[data-theme='dark'] .pages-modal__dialog select,
+[data-theme='dark'] .publish-modal__dialog input {
+  background: var(--nc-surface-2);
+  color: var(--nc-ink);
+  border-color: var(--nc-border-strong);
+}
+
+[data-theme='dark'] .wb-tooltip {
+  background: var(--nc-surface-2);
+  color: var(--nc-ink);
+  border: 1px solid var(--nc-border-strong);
+}

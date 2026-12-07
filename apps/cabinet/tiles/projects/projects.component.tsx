@@ -5,6 +5,7 @@
 import { useEffect } from 'react';
 import type { ReactElement } from 'react';
 import { defineComponentSide, Link } from '@mosetta/react';
+import '@mosetta/ui/platform-theme.css';
 import { SignIn, TopBar, useAccount } from './cabinet';
 import type { IAccount } from './cabinet';
 import { LoadingSites, NewSiteCard, SiteCard } from './projectsCards';
@@ -51,14 +52,16 @@ function ProjectsBody({ account, loading }: { account: IAccount | null; loading:
 
 export default defineComponentSide<Record<string, never>>({
   Component() {
-    const { load, auth, accountUrl } = useAccount();
+    const { load, auth, accountUrl, theme } = useAccount();
     const account = load.state === 'ready' ? load.account : null;
     useEffect(() => {
       if (new URLSearchParams(window.location.search).has('onboarding')) window.location.replace('/start');
     }, []);
 
     return (
-      <div className="cab">
+      <div className="cab"
+           data-test-id="cabinet-shell"
+           data-theme={theme}>
         <TopBar account={account}
                 auth={auth}
                 accountUrl={accountUrl} />

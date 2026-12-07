@@ -21,7 +21,8 @@
     "./inline.css": "./css/inline.css",
     "./inline-field.css": "./css/inline-field.css",
     "./styler.css": "./css/styler.css",
-    "./composer.css": "./css/composer.css"
+    "./composer.css": "./css/composer.css",
+    "./platform-theme.css": "./css/platform-theme.css"
   },
   "scripts": {
     "css": "node scripts/buildCss.mjs",
