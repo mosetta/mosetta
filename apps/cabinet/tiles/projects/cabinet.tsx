@@ -51,6 +51,7 @@ export const ICONS = {
   remove: icon('M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 9h6.6l.7-9M6.7 7v4.5M9.3 7v4.5'),
   key: icon('M8.4 7.6L2.5 13.5M4.5 11.5L6 13M6.2 9.8l1.5 1.5M13.5 5.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z'),
   copy: icon('M5.5 5.5v-2h7v7h-2M3.5 5.5h7v7h-7Z'),
+  signOut: icon('M6 3H3.5A1.5 1.5 0 0 0 2 4.5v7A1.5 1.5 0 0 0 3.5 13H6M10.5 11.5L14 8l-3.5-3.5M14 8H6'),
 };
 
 export function useAccount(): { load: TLoad; auth: string | null | undefined; accountUrl: string | null; theme: TPlatformTheme } {
@@ -92,25 +93,84 @@ export function useAccount(): { load: TLoad; auth: string | null | undefined; ac
   return { load, auth, accountUrl, theme };
 }
 
-export function TopBar({ account, auth, accountUrl }: {
+function AuthenticatedHeaderControls({
+  account,
+  auth,
+  accountUrl,
+  signingOut,
+  signOutError,
+  onSignOut,
+}: {
+  readonly account: IAccount;
+  readonly auth: string | null | undefined;
+  readonly accountUrl?: string | null;
+  readonly signingOut: boolean;
+  readonly signOutError: string | null;
+  readonly onSignOut: () => void;
+}): ReactElement {
+  return (
+    <div className="cab-who-wrap">
+      <div className="cab-who"
+           data-test-id="cab-account-controls">
+        <span className="cab-who__identity"
+              data-test-id="cab-account-identity"
+              aria-label={`Account: ${account.login}`}
+              data-tooltip={account.login}>
+          <Mosaic seed={account.login.toLowerCase()}
+                  size={24}
+                  className="cab-who__tile" />
+          <span className="cab-who__login">{account.login}</span>
+        </span>
+        {accountUrl ? (
+          <a className="cab-who__link"
+             data-test-id="cab-account-link"
+             href={accountUrl}
+             aria-label="Sessions and keys"
+             title="Sessions and keys"
+             data-tooltip="Sessions and keys">
+            {ICONS.key}
+            <span className="cab-who__label">Sessions and keys</span>
+          </a>
+        ) : null}
+        {auth ? (
+          <button type="button"
+                  className="cab-who__signout"
+                  data-test-id="cab-sign-out"
+                  data-pending={signingOut || undefined}
+                  disabled={signingOut}
+                  aria-busy={signingOut || undefined}
+                  aria-label={signingOut ? 'Signing out…' : 'Sign out'}
+                  title={signingOut ? 'Signing out…' : 'Sign out'}
+                  data-tooltip={signingOut ? 'Signing out…' : 'Sign out'}
+                  onClick={onSignOut}>
+            {ICONS.signOut}
+          </button>
+        ) : null}
+      </div>
+      {signOutError ? (
+        <p className="cab-who__error"
+           data-test-id="cab-sign-out-error"
+           role="alert">{signOutError}</p>
+      ) : null}
+    </div>
+  );
+}
+
+export function TopBar({ account, auth, accountUrl, status }: {
   account: IAccount | null;
   auth: string | null | undefined;
   accountUrl?: string | null;
+  status?: TLoad['state'];
 }): ReactElement {
   const { theme, toggleTheme } = usePlatformTheme('dark');
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
-  const accountMenu = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    const closeOutside = (event: PointerEvent): void => {
-      const menu = accountMenu.current;
-      if (menu?.open && !event.composedPath().includes(menu)) menu.open = false;
-    };
-    document.addEventListener('pointerdown', closeOutside);
-    return () => document.removeEventListener('pointerdown', closeOutside);
-  }, []);
+  const signingOutRef = useRef(false);
+  const resolvedStatus: TLoad['state'] = account ? 'ready' : (status ?? 'signed-out');
+
   const signOutHere = async (): Promise<void> => {
-    if (signingOut) return;
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
     setSigningOut(true);
     setSignOutError(null);
     try {
@@ -119,7 +179,7 @@ export function TopBar({ account, auth, accountUrl }: {
         credentials: 'same-origin',
         redirect: 'follow',
       });
-      const landed = new URL(reply.url);
+      const landed = new URL(reply.url, window.location.origin);
       if (!reply.ok || landed.origin !== window.location.origin || landed.pathname !== '/__mosetta__/identity/signed-out') {
         throw new CabinetError('Sign out did not finish. Please try again.', { status: reply.status });
       }
@@ -128,11 +188,13 @@ export function TopBar({ account, auth, accountUrl }: {
     } catch (caught) {
       setSignOutError(Errors.toError(caught).message || 'Sign out did not finish. Please try again.');
     } finally {
+      signingOutRef.current = false;
       setSigningOut(false);
     }
   };
   return (
-    <header className="cab-bar">
+    <header className="cab-bar"
+            data-auth-state={resolvedStatus}>
       <a className="cab-brand"
          href="/">
         <Mosaic seed="mosetta"
@@ -143,40 +205,21 @@ export function TopBar({ account, auth, accountUrl }: {
         <ThemeToggle theme={theme}
                      onToggle={toggleTheme}
                      testId="cabinet-theme-toggle" />
-        {account && auth ? (
-          <details className="cab-who"
-                   ref={accountMenu}
-                   onBlur={(event) => {
-                     if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-                   }}
-                   onKeyDown={(event) => {
-                     if (event.key !== 'Escape' || !event.currentTarget.open) return;
-                     event.stopPropagation();
-                     event.currentTarget.open = false;
-                     event.currentTarget.querySelector('summary')?.focus();
-                   }}>
-            <summary className="cab-who__trigger"
-                     aria-label={`Account: ${account.login}`}>
-              <Mosaic seed={account.login.toLowerCase()}
-                      size={24}
-                      className="cab-who__tile" />
-              <span className="cab-who__login">{account.login}</span>
-            </summary>
-            <div className="cab-who__panel">
-              {accountUrl ? <a className="cab-who__action"
-                               data-test-id="cab-account-link"
-                               href={accountUrl}>Sessions and keys</a> : null}
-              <button type="button"
-                      className="cab-who__action"
-                      aria-disabled={signingOut}
-                      onClick={() => void signOutHere()}>{signingOut ? 'Signing out…' : 'Sign out'}</button>
-              {signOutError ? <p className="cab-who__error"
-                                 role="alert">{signOutError}</p> : null}
-            </div>
-          </details>
-        ) : accountUrl ? <a className="cab-who__trigger cab-who__trigger--link"
-                            data-test-id="cab-account-link"
-                            href={accountUrl}>Sessions and keys</a> : null}
+        {resolvedStatus === 'loading' ? (
+          <div className="cab-who cab-who--skeleton"
+               data-test-id="cab-account-skeleton"
+               aria-hidden="true">
+            <span className="cab-who__sk-avatar" />
+            <span className="cab-who__sk-line" />
+          </div>
+        ) : resolvedStatus === 'ready' && account ? (
+          <AuthenticatedHeaderControls account={account}
+                                       auth={auth}
+                                       accountUrl={accountUrl}
+                                       signingOut={signingOut}
+                                       signOutError={signOutError}
+                                       onSignOut={() => void signOutHere()} />
+        ) : null}
       </div>
     </header>
   );

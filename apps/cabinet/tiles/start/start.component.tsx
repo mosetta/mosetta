@@ -174,7 +174,8 @@ export default defineComponentSide<Record<string, never>>({
            data-theme={theme}>
         <TopBar account={account}
                 auth={auth}
-                accountUrl={accountUrl} />
+                accountUrl={accountUrl}
+                status={load.state} />
         <main className="cab-main start">
           <div className="start-head"
                lang={lang}>

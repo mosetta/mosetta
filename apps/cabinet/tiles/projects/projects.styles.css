@@ -28,8 +28,10 @@
 .cab-bar__actions {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  justify-content: flex-end;
+  gap: 8px;
   min-width: 0;
+  min-height: 40px;
 }
 
 .cab[data-theme='dark'] input,
@@ -38,12 +40,6 @@
   background: var(--nc-surface-2);
   color: var(--nc-ink);
   border-color: var(--nc-border-strong);
-}
-
-.cab[data-theme='dark'] .cab-who__panel {
-  background: var(--nc-surface);
-  border-color: var(--nc-border-strong);
-  box-shadow: var(--nc-shadow);
 }
 
 .cab *,
@@ -85,46 +81,63 @@
   letter-spacing: -0.02em;
 }
 
-.cab-who {
-  position: relative;
+.cab-who-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
   min-width: 0;
 }
 
-.cab-who__trigger {
+.cab-who {
   display: inline-flex;
   align-items: center;
-  max-width: 100%;
+  flex-wrap: nowrap;
+  gap: 8px;
   min-height: 40px;
-  gap: 10px;
-  padding: 7px 11px;
+  min-width: 0;
+}
+
+.cab-who--skeleton {
+  padding: 0 10px;
   border: 1px solid var(--cab-line);
   border-radius: 10px;
   background: var(--cab-surface);
-  list-style: none;
-  text-decoration: none;
+}
+
+.cab-who__sk-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--cab-bare);
+  animation: cab-pulse 1.4s ease-in-out infinite;
+}
+
+.cab-who__sk-line {
+  width: 76px;
+  height: 12px;
+  border-radius: 6px;
+  background: var(--cab-bare);
+  animation: cab-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes cab-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 0.95; }
+}
+
+.cab-who__identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  max-width: 220px;
+  padding: 4px 10px;
+  border: 1px solid var(--cab-line);
+  border-radius: 9px;
+  background: var(--cab-surface);
   font-size: 14px;
   font-weight: 600;
-  cursor: pointer;
-}
-
-.cab-who__trigger::-webkit-details-marker {
-  display: none;
-}
-
-.cab-who__trigger:hover,
-.cab-who[open] .cab-who__trigger {
-  border-color: var(--cab-muted);
-}
-
-.cab-who__trigger:not(.cab-who__trigger--link)::after {
-  content: '';
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin: -3px 2px 0 3px;
-  border: solid var(--cab-muted);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
 }
 
 .cab-who__tile {
@@ -138,48 +151,49 @@
   white-space: nowrap;
 }
 
-.cab-who__panel {
-  position: absolute;
-  z-index: 5;
-  inset: calc(100% + 7px) 0 auto auto;
-  display: grid;
-  width: 208px;
-  padding: 5px;
-  border: 1px solid var(--cab-line);
-  border-radius: 12px;
-  background: var(--cab-surface);
-  box-shadow: 0 8px 24px rgb(27 31 51 / 10%);
-}
-
-.cab-who__action {
-  display: block;
+.cab-who__link,
+.cab-who__signout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-height: 36px;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
+  padding: 6px 10px;
+  border: 1px solid var(--cab-line);
+  border-radius: 9px;
+  background: var(--cab-surface);
+  color: var(--cab-ink);
   font: inherit;
-  font-size: 14px;
-  color: inherit;
-  text-align: left;
+  font-size: 13.5px;
+  font-weight: 500;
   text-decoration: none;
+  white-space: nowrap;
   cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
 
-.cab-who__action:hover:not([aria-disabled='true']) {
-  background: var(--cab-canvas);
-}
-
-.cab-who__action[aria-disabled='true'] {
+.cab-who__signout {
+  width: 36px;
+  padding: 0;
   color: var(--cab-muted);
+}
+
+.cab-who__link:hover,
+.cab-who__signout:hover:not(:disabled) {
+  border-color: var(--cab-muted);
+  color: var(--cab-ink);
+}
+
+.cab-who__signout[data-pending='true'],
+.cab-who__signout:disabled {
+  opacity: 0.55;
   cursor: wait;
 }
 
 .cab-who__error {
   margin: 0;
-  padding: 5px 10px;
   color: var(--cab-danger);
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
 /* ---- the page ---- */
@@ -573,8 +587,16 @@
     grid-template-columns: 1fr;
   }
 
-  .cab-who__login {
+  .cab-who__login,
+  .cab-who__label {
     display: none;
+  }
+
+  .cab-who__identity,
+  .cab-who__link {
+    width: 36px;
+    padding: 0;
+    justify-content: center;
   }
 
   .cab-signin {

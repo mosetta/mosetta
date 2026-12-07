@@ -211,7 +211,8 @@ export default defineComponentSide<Record<string, never>>({
            data-theme={theme}>
         <TopBar account={account}
                 auth={auth}
-                accountUrl={accountUrl} />
+                accountUrl={accountUrl}
+                status={load.state} />
         <main className="cab-main">
           {load.state === 'signed-out' && <SignIn auth={auth} />}
           {load.state === 'failed' && <p className="cab-problem">The site could not be loaded — {load.message}. Reload the page to try again.</p>}
