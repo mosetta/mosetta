@@ -144,11 +144,11 @@ jobs:
             "https://api.${STAGE_VPS_DOMAIN}/v1/operator/reconcile"
           echo ""
 
-      - name: Build and push platform, cabinet, and docs palettes to stage-vps
+      - name: Build and push platform palette to stage-vps
         if: steps.check_secrets.outputs.palettes == 'true'
         shell: bash
         env:
-          MOSETTA_TOKEN: ${{ secrets.MOSETTA_TOKEN_STAGE_VPS }}
+          MOSETTA_TOKEN: ${{ secrets.MOSETTA_OPERATOR_TOKEN_STAGE_VPS }}
           STAGE_VPS_DOMAIN: ${{ vars.STAGE_VPS_DOMAIN || 'mosetta.link' }}
         run: |
           export MOSETTA_CABINET="https://platform.${STAGE_VPS_DOMAIN}"
@@ -156,7 +156,6 @@ jobs:
           export MOSETTA_AUTH_ORIGINS="${MOSETTA_CABINET},${MOSETTA_API}"
           platform_catalog="https://code.${STAGE_VPS_DOMAIN}/projects/platform/index.json"
           cli=(node packages/cli/bin/mosetta.mjs)
-          pages=(node tools/system-pages/release.mjs)
           catalog_status=$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' "$platform_catalog")
           case "$catalog_status" in
             200) platform_build=(--released "$platform_catalog") ;;
@@ -175,6 +174,19 @@ jobs:
           else
             echo 'Platform artifacts already provided by the stage catalog.'
           fi
+
+      - name: Build and push cabinet and docs palettes to stage-vps
+        if: steps.check_secrets.outputs.palettes == 'true'
+        shell: bash
+        env:
+          MOSETTA_TOKEN: ${{ secrets.MOSETTA_TOKEN_STAGE_VPS }}
+          STAGE_VPS_DOMAIN: ${{ vars.STAGE_VPS_DOMAIN || 'mosetta.link' }}
+        run: |
+          export MOSETTA_CABINET="https://platform.${STAGE_VPS_DOMAIN}"
+          export MOSETTA_API="https://api.${STAGE_VPS_DOMAIN}"
+          export MOSETTA_AUTH_ORIGINS="${MOSETTA_CABINET},${MOSETTA_API}"
+          cli=(node packages/cli/bin/mosetta.mjs)
+          pages=(node tools/system-pages/release.mjs)
           for project in cabinet docs; do
             app="apps/$project"
             target_path="palettes/@mosetta/$project"
