@@ -37,13 +37,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-tests
-      - run: pnpm test:unit --reporter=default --reporter=json --outputFile=reports/unit.json
+      - run: pnpm test:coverage --reporter=default --reporter=json --outputFile=reports/unit.json
+      - run: pnpm coverage:check
       - name: Unit report
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: unit-report
           path: reports/unit.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Unit coverage summary
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-coverage
+          path: coverage/coverage-summary.json
           if-no-files-found: error
           retention-days: 14
 

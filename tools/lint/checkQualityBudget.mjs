@@ -10,7 +10,10 @@ import path from 'node:path';
 
 const root = process.cwd();
 const baselinePath = path.join(root, 'tools/lint/quality-baseline.json');
+const coverageBaselinePath = path.join(root, 'tools/lint/coverage-baseline.json');
 const writeBaseline = process.argv.includes('--write-baseline');
+const checkCoverageIdx = process.argv.indexOf('--check-coverage');
+const writeCoverageBaseline = process.argv.includes('--write-coverage-baseline');
 const MAX_PROD_FILE_LINES = 300;
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', '.wrangler', 'build', 'test', 'tests']);
@@ -87,6 +90,109 @@ function measureRepo() {
   }
 
   return { maxFileLines: MAX_PROD_FILE_LINES, packages, filesOverLimit };
+}
+
+function discoverMeasuredPackages() {
+  const base = path.join(root, 'packages');
+  if (!fs.existsSync(base)) return [];
+  const out = [];
+  for (const pkg of fs.readdirSync(base).sort()) {
+    if (SKIP_PACKAGES.has(pkg)) continue;
+    const srcDir = path.join(base, pkg, 'src');
+    if (!fs.existsSync(srcDir) || !fs.statSync(srcDir).isDirectory()) continue;
+    if (walk(srcDir).length > 0) out.push(`packages/${pkg}`);
+  }
+  return out;
+}
+
+function measureCoverage(summaryPath) {
+  if (!fs.existsSync(summaryPath)) {
+    console.error(`coverage-ratchet: missing ${summaryPath}. Run pnpm run test:coverage first.`);
+    process.exit(1);
+  }
+  const summary = JSON.parse(fs.readFileSync(summaryPath, 'utf8'));
+  const byPkg = new Map();
+  for (const key of discoverMeasuredPackages()) {
+    byPkg.set(key, { covered: 0, total: 0, files: 0 });
+  }
+  for (const [file, metrics] of Object.entries(summary)) {
+    if (file === 'total') continue;
+    const rel = path.relative(root, file).split(path.sep).join('/');
+    const match = rel.match(/^(packages\/[^/]+)\//);
+    if (!match) continue;
+    const key = match[1];
+    if (!byPkg.has(key)) byPkg.set(key, { covered: 0, total: 0, files: 0 });
+    const entry = byPkg.get(key);
+    entry.files += 1;
+    entry.covered += metrics.lines?.covered ?? 0;
+    entry.total += metrics.lines?.total ?? 0;
+  }
+  const packages = {};
+  for (const key of [...byPkg.keys()].sort()) {
+    const e = byPkg.get(key);
+    const pct = e.total > 0 ? Number(((e.covered / e.total) * 100).toFixed(2)) : 0;
+    packages[key] = { lines: pct, covered: e.covered, total: e.total, files: e.files };
+  }
+  const totalLines = summary.total?.lines?.pct ?? 0;
+  return { totalLines, packages };
+}
+
+function floorHalf(pct) {
+  return Math.floor(pct * 2) / 2;
+}
+
+if (checkCoverageIdx !== -1 || writeCoverageBaseline) {
+  const argPath = checkCoverageIdx !== -1 && process.argv[checkCoverageIdx + 1] && !process.argv[checkCoverageIdx + 1].startsWith('--')
+    ? process.argv[checkCoverageIdx + 1]
+    : 'coverage/coverage-summary.json';
+  const summaryPath = path.resolve(root, argPath);
+  const measured = measureCoverage(summaryPath);
+
+  if (writeCoverageBaseline) {
+    const baselineOut = {
+      total: { minLines: floorHalf(measured.totalLines) },
+      packages: Object.fromEntries(
+        Object.entries(measured.packages).map(([k, v]) => [k, { minLines: floorHalf(v.lines) }]),
+      ),
+    };
+    fs.writeFileSync(coverageBaselinePath, `${JSON.stringify(baselineOut, null, 2)}\n`, 'utf8');
+    console.log(`coverage-ratchet: wrote baseline (total >= ${baselineOut.total.minLines}%, ${Object.keys(baselineOut.packages).length} packages).`);
+    process.exit(0);
+  }
+
+  if (!fs.existsSync(coverageBaselinePath)) {
+    console.error('coverage-ratchet: missing tools/lint/coverage-baseline.json. Run with --write-coverage-baseline to initialize.');
+    process.exit(1);
+  }
+
+  const covBaseline = JSON.parse(fs.readFileSync(coverageBaselinePath, 'utf8'));
+  const covViolations = [];
+
+  if (measured.totalLines < covBaseline.total.minLines) {
+    covViolations.push(`total: lines ${measured.totalLines}% dropped below ratchet floor ${covBaseline.total.minLines}%`);
+  }
+
+  for (const [pkg, data] of Object.entries(measured.packages)) {
+    const floor = covBaseline.packages?.[pkg];
+    if (!floor) {
+      covViolations.push(`${pkg}: missing from tools/lint/coverage-baseline.json (100% of packages must be tracked; run --write-coverage-baseline)`);
+      continue;
+    }
+    if (data.files === 0) {
+      covViolations.push(`${pkg}: 0 files reported in coverage-summary.json`);
+      continue;
+    }
+    if (data.lines < floor.minLines) {
+      covViolations.push(`${pkg}: lines ${data.lines}% (${data.covered}/${data.total}) dropped below ratchet floor ${floor.minLines}%`);
+    }
+  }
+
+  if (covViolations.length > 0) {
+    console.error('Coverage ratchet failed:\n' + covViolations.map((v) => `  - ${v}`).join('\n'));
+    process.exit(1);
+  }
+  console.log(`coverage-ratchet: OK (total ${measured.totalLines}% >= ${covBaseline.total.minLines}%, ${Object.keys(measured.packages).length} packages).`);
+  process.exit(0);
 }
 
 const current = measureRepo();

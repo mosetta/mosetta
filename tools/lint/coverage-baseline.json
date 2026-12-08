@@ -1,0 +1,106 @@
+{
+  "total": {
+    "minLines": 83.5
+  },
+  "packages": {
+    "packages/auth-service": {
+      "minLines": 79.5
+    },
+    "packages/backup": {
+      "minLines": 94.5
+    },
+    "packages/browser-forge": {
+      "minLines": 87.5
+    },
+    "packages/cluster-nats": {
+      "minLines": 90
+    },
+    "packages/content": {
+      "minLines": 93
+    },
+    "packages/core": {
+      "minLines": 96
+    },
+    "packages/dev-runtime": {
+      "minLines": 67
+    },
+    "packages/di": {
+      "minLines": 91.5
+    },
+    "packages/editor": {
+      "minLines": 79.5
+    },
+    "packages/github": {
+      "minLines": 98.5
+    },
+    "packages/host-platform": {
+      "minLines": 68.5
+    },
+    "packages/identity": {
+      "minLines": 96
+    },
+    "packages/mcp": {
+      "minLines": 97
+    },
+    "packages/media": {
+      "minLines": 87.5
+    },
+    "packages/models": {
+      "minLines": 99.5
+    },
+    "packages/react": {
+      "minLines": 83
+    },
+    "packages/router": {
+      "minLines": 100
+    },
+    "packages/runtime": {
+      "minLines": 97.5
+    },
+    "packages/s3-media": {
+      "minLines": 93.5
+    },
+    "packages/scaffold": {
+      "minLines": 98
+    },
+    "packages/server": {
+      "minLines": 85.5
+    },
+    "packages/server-action": {
+      "minLines": 84.5
+    },
+    "packages/services": {
+      "minLines": 84
+    },
+    "packages/settings": {
+      "minLines": 91.5
+    },
+    "packages/sqlite-http": {
+      "minLines": 94
+    },
+    "packages/stores": {
+      "minLines": 99
+    },
+    "packages/telemetry": {
+      "minLines": 90.5
+    },
+    "packages/tenancy": {
+      "minLines": 91
+    },
+    "packages/testing": {
+      "minLines": 85.5
+    },
+    "packages/ui": {
+      "minLines": 84.5
+    },
+    "packages/vps": {
+      "minLines": 83
+    },
+    "packages/web-scout": {
+      "minLines": 99
+    },
+    "packages/workerd": {
+      "minLines": 80.5
+    }
+  }
+}
