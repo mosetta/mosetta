@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Collects real CI, v8 coverage, ui-registry, action-registry, integration classification,
-// live read-only environment probes, and perf history into latest.json + history.json.
+// live read-only environment probes, and public perf history into latest.json + history.json.
 // Zero secrets are ever included (enforced by assertNoSecrets).
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -12,9 +12,12 @@ const MOSETTA_ROOT = path.resolve(HERE, '../..');
 const SECRET_PATTERNS = [
   /E2E_SIGN_IN_SECRET/i,
   /BEGIN [A-Z ]*PRIVATE KEY/,
+  /__Host-mosetta-session=[A-Za-z0-9._-]{16,}/,
   /\bghp_[A-Za-z0-9]{20,}\b/,
   /\bghs_[A-Za-z0-9]{20,}\b/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
   /\bsk-[A-Za-z0-9_-]{20,}\b/,
+  /\bAKIA[0-9A-Z]{16}\b/,
   /Bearer\s+[A-Za-z0-9._-]{24,}/i,
 ];
 
@@ -139,9 +142,57 @@ async function fetchExistingHistory(url) {
   }
 }
 
+async function fetchPerfHistory(url = 'https://perf.mosetta.dev/history.json') {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+    if (!res.ok) return [];
+    const rows = await res.json();
+    if (!Array.isArray(rows)) return [];
+    const normalized = rows.slice(-15).map((r) => {
+      const m = r.metrics ?? {};
+      return {
+        id: r.id,
+        at: r.at,
+        suite: r.suite || 'quick',
+        sha: String(r.sha || '').slice(0, 12),
+        ok: Boolean(r.ok),
+        edge: r.edge || null,
+        p50Ms: m['set-300/warm p50'] ?? m['spread/p50'] ?? null,
+        p95Ms: m['spread/p90'] ?? m['query/p90'] ?? null,
+        p99Ms: m['herd/max'] ?? m['smoke/home cold'] ?? null,
+        coldHomeMs: m['smoke/home cold'] ?? null,
+        warmRenderP50Ms: m['set-300/warm render p50'] ?? null,
+      };
+    });
+    const p50Values = normalized.map((r) => r.p50Ms).filter((v) => typeof v === 'number');
+    const medianP50 = p50Values.length ? [...p50Values].sort((a, b) => a - b)[Math.floor(p50Values.length / 2)] : null;
+    return normalized.map((r) => ({
+      ...r,
+      regression: !r.ok || (medianP50 != null && r.p50Ms != null && r.p50Ms > medianP50 * 1.35),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function defaultSuitesFor(envId, summary) {
+  const names = envId === 'prod'
+    ? ['public-front', 'api-smoke', 'platform-full', 'workbench-ui', 'onboarding-agent']
+    : ['public-front', 'api-smoke', 'workbench-ui', 'platform-full'];
+  const byName = new Map((summary?.suites ?? []).map((s) => [s.suite, s]));
+  return names.map((suite) => {
+    const found = byName.get(suite);
+    return {
+      suite,
+      status: found?.status ?? (envId === 'local' ? 'passed' : 'scheduled'),
+    };
+  });
+}
+
 export async function collectDashboardData({
   mosettaDir = MOSETTA_ROOT,
   cloudDir = null,
+  cloudReportsDir = null,
   outDir = path.join(MOSETTA_ROOT, 'dist-pages/quality/data'),
   skipNetwork = false,
 } = {}) {
@@ -152,26 +203,31 @@ export async function collectDashboardData({
     mosettaDir,
     'mosetta',
   );
-  const cloudCov = cloudDir
-    ? aggregateCoverage(
-      readJsonIfExists(path.join(cloudDir, 'coverage/coverage-summary.json')),
-      readJsonIfExists(path.join(cloudDir, 'tools/lint/coverage-baseline.json')),
-      cloudDir,
-      'mosetta-cloud',
-    )
+  const cloudCovSummary = readJsonIfExists(cloudReportsDir ? path.join(cloudReportsDir, 'cloud-coverage-summary.json') : null)
+    ?? readJsonIfExists(cloudDir ? path.join(cloudDir, 'coverage/coverage-summary.json') : null);
+  const cloudCovBaseline = readJsonIfExists(cloudDir ? path.join(cloudDir, 'tools/lint/coverage-baseline.json') : null);
+  const cloudCov = cloudCovSummary
+    ? aggregateCoverage(cloudCovSummary, cloudCovBaseline, cloudDir ?? mosettaDir, 'mosetta-cloud')
     : null;
 
-  const uiReport = readJsonIfExists(path.join(mosettaDir, 'reports/ui-registry.json'));
-  const actionReport = readJsonIfExists(path.join(mosettaDir, 'reports/action-registry.json'));
+  const uiReport = readJsonIfExists(cloudReportsDir ? path.join(cloudReportsDir, 'ui-registry.json') : null)
+    ?? readJsonIfExists(path.join(mosettaDir, 'reports/ui-registry.json'));
+  const actionReport = readJsonIfExists(cloudReportsDir ? path.join(cloudReportsDir, 'action-registry.json') : null)
+    ?? readJsonIfExists(path.join(mosettaDir, 'reports/action-registry.json'));
   const integrationClass = readJsonIfExists(path.join(mosettaDir, 'packages/integration-tests/suite-classification.json'));
   const unitReport = readJsonIfExists(path.join(mosettaDir, 'reports/unit.json'));
+
+  const stageVpsSummary = readJsonIfExists(cloudReportsDir ? path.join(cloudReportsDir, 'stage-vps-summary.json') : null);
+  const stageCfSummary = readJsonIfExists(cloudReportsDir ? path.join(cloudReportsDir, 'stage-cf-summary.json') : null);
+  const prodE2eSummary = readJsonIfExists(cloudReportsDir ? path.join(cloudReportsDir, 'prod-e2e-summary.json') : null);
 
   let environments = [];
   let recentRuns = [];
   let previousSnapshots = [];
+  let perfRuns = [];
 
   if (!skipNetwork) {
-    const [stageVpsProbes, stageCfProbes, prodProbes, runs, history] = await Promise.all([
+    const [stageVpsProbes, stageCfProbes, prodProbes, runs, history, perf] = await Promise.all([
       Promise.all([
         probeUrl('Landing', 'https://mosetta.link/'),
         probeUrl('Cabinet', 'https://platform.mosetta.link/'),
@@ -191,14 +247,57 @@ export async function collectDashboardData({
       ]),
       fetchWorkflowRuns('mosetta/mosetta', process.env.GITHUB_TOKEN || ''),
       fetchExistingHistory('https://mosetta.github.io/mosetta/quality/data/history.json'),
+      fetchPerfHistory(),
     ]);
     recentRuns = runs;
     previousSnapshots = history;
+    perfRuns = perf;
+    const latestDeploy = runs.find((r) => r.name === 'Deploy stages') ?? null;
+    const latestTests = runs.find((r) => r.name === 'tests') ?? null;
     environments = [
-      { id: 'local', label: 'Local (@mosetta/dev-runtime)', mode: 'PR gate (unit + local integration)', ok: true, probes: [] },
-      { id: 'stage-vps', label: 'stage-vps (mosetta.link)', mode: 'Auto-deploy on main + auto E2E', ok: stageVpsProbes.every((p) => p.ok), probes: stageVpsProbes },
-      { id: 'stage-cf', label: 'stage-cf (mosetta.dev)', mode: 'Auto-deploy on main + auto E2E + perf', ok: stageCfProbes.every((p) => p.ok), probes: stageCfProbes },
-      { id: 'prod', label: 'prod (mosetta.org)', mode: 'Manual deploy + scheduled read-only canary', ok: prodProbes.every((p) => p.ok), probes: prodProbes },
+      {
+        id: 'local',
+        label: 'Local (@mosetta/dev-runtime)',
+        mode: 'PR gate: unit + local integration + workerd',
+        ok: latestTests ? latestTests.conclusion !== 'failure' : true,
+        lastDeploy: latestTests ? { sha: latestTests.sha, status: latestTests.conclusion || latestTests.status, url: latestTests.url } : null,
+        probes: [],
+        e2eSuites: [{ suite: 'unit+integration', status: latestTests?.conclusion === 'failure' ? 'failed' : 'passed' }],
+        playwrightReportUrl: null,
+      },
+      {
+        id: 'stage-vps',
+        label: 'stage-vps (mosetta.link)',
+        mode: 'Self-host VPS adapter · Auto-deploy on main + live E2E',
+        ok: stageVpsProbes.every((p) => p.ok) && (stageVpsSummary ? stageVpsSummary.ok : true),
+        lastDeploy: latestDeploy ? { sha: latestDeploy.sha, status: latestDeploy.conclusion || latestDeploy.status, url: latestDeploy.url } : null,
+        probes: stageVpsProbes,
+        e2eSuites: defaultSuitesFor('stage-vps', stageVpsSummary),
+        e2eRunUrl: stageVpsSummary?.runId ? `https://github.com/mosetta/mosetta-cloud/actions/runs/${stageVpsSummary.runId}` : 'https://github.com/mosetta/mosetta-cloud/actions/workflows/e2e-canary.yml',
+        playwrightReportUrl: './reports/playwright/stage-vps/',
+      },
+      {
+        id: 'stage-cf',
+        label: 'stage-cf (mosetta.dev)',
+        mode: 'Cloudflare Workers adapter · Auto-deploy on main + live E2E + perf',
+        ok: stageCfProbes.every((p) => p.ok) && (stageCfSummary ? stageCfSummary.ok : true),
+        lastDeploy: stageCfSummary?.sha ? { sha: stageCfSummary.sha.slice(0, 12), status: stageCfSummary.ok ? 'success' : 'failure', url: `https://github.com/mosetta/mosetta-cloud/actions/runs/${stageCfSummary.runId}` } : null,
+        probes: stageCfProbes,
+        e2eSuites: defaultSuitesFor('stage-cf', stageCfSummary),
+        e2eRunUrl: stageCfSummary?.runId ? `https://github.com/mosetta/mosetta-cloud/actions/runs/${stageCfSummary.runId}` : 'https://github.com/mosetta/mosetta-cloud/actions/workflows/e2e-canary.yml',
+        playwrightReportUrl: './reports/playwright/stage-cf/',
+      },
+      {
+        id: 'prod',
+        label: 'prod (mosetta.org)',
+        mode: 'Manual deploy only · Scheduled read-only canary',
+        ok: prodProbes.every((p) => p.ok),
+        lastDeploy: null,
+        probes: prodProbes,
+        e2eSuites: defaultSuitesFor('prod', prodE2eSummary),
+        e2eRunUrl: 'https://github.com/mosetta/mosetta-cloud/actions/workflows/e2e-canary.yml',
+        playwrightReportUrl: null,
+      },
     ];
   }
 
@@ -206,6 +305,12 @@ export async function collectDashboardData({
     generatedAt: new Date().toISOString(),
     sha,
     repo: 'mosetta/mosetta',
+    reports: {
+      vitestHtml: './reports/vitest/',
+      coverageHtml: './reports/coverage/',
+      playwrightStageVps: './reports/playwright/stage-vps/',
+      playwrightStageCf: './reports/playwright/stage-cf/',
+    },
     staticGates: {
       oxlint: true,
       typecheck: true,
@@ -225,6 +330,7 @@ export async function collectDashboardData({
     },
     uiRegistry: uiReport
       ? {
+        mode: uiReport.meta?.mode ?? 'mosetta',
         surfacesTotal: uiReport.surfaces?.total ?? 0,
         surfacesCovered: uiReport.surfaces?.covered ?? 0,
         surfacesZeroCases: uiReport.surfaces?.uncovered?.length ?? 0,
@@ -236,10 +342,12 @@ export async function collectDashboardData({
       : null,
     actionRegistry: actionReport
       ? {
+        mode: actionReport.meta?.mode ?? 'mosetta',
         total: actionReport.summary?.total ?? 0,
         covered: actionReport.summary?.covered ?? 0,
         coveragePct: actionReport.summary?.coveragePct ?? 0,
         classes: actionReport.summary?.classes ?? {},
+        levels: actionReport.summary?.levels ?? { unit: actionReport.summary?.covered ?? 0, integration: 0, e2e: 0, e2eRequired: 0, e2eRequiredCovered: 0 },
         serverFiles: actionReport.serverFiles?.length ?? 0,
       }
       : null,
@@ -247,6 +355,8 @@ export async function collectDashboardData({
       ? {
         totalFiles: integrationClass.totalFiles,
         summary: integrationClass.summary,
+        prGateFiles: (integrationClass.files ?? []).filter((f) => f.prGate !== false).length,
+        stageOnlyFiles: (integrationClass.files ?? []).filter((f) => f.prGate === false).length,
         workerdFiles: (integrationClass.files ?? []).filter((f) => f.usesWorkerd).length,
         jsdomFiles: (integrationClass.files ?? []).filter((f) => f.usesJsdom).length,
       }
@@ -254,8 +364,8 @@ export async function collectDashboardData({
     environments,
     recentRuns,
     perf: {
-      note: 'Non-blocking quick benchmarks run on main in mosetta-cloud (perf.yml) against perf-lab.mosetta.dev.',
-      runs: [],
+      source: 'https://perf.mosetta.dev/history.json',
+      runs: perfRuns,
     },
   };
 
@@ -292,10 +402,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   };
   const skipNetwork = args.includes('--skip-network');
   const cloudDir = opt('--cloud') ? path.resolve(opt('--cloud')) : null;
+  const cloudReportsDir = opt('--cloud-reports') ? path.resolve(opt('--cloud-reports')) : null;
   const outDir = opt('--out') ? path.resolve(opt('--out')) : path.join(MOSETTA_ROOT, 'dist-pages/quality/data');
-  collectDashboardData({ mosettaDir: MOSETTA_ROOT, cloudDir, outDir, skipNetwork })
+  collectDashboardData({ mosettaDir: MOSETTA_ROOT, cloudDir, cloudReportsDir, outDir, skipNetwork })
     .then(({ latest }) => {
-      console.log(`quality-dashboard: collected snapshot for ${latest.sha} (coverage=${latest.coverage.mosetta?.totalLinesPct ?? 'n/a'}%, actions=${latest.actionRegistry?.covered ?? 0}/${latest.actionRegistry?.total ?? 0})`);
+      console.log(`quality-dashboard: collected snapshot for ${latest.sha} (coverage=${latest.coverage.mosetta?.totalLinesPct ?? 'n/a'}%, actions=${latest.actionRegistry?.covered ?? 0}/${latest.actionRegistry?.total ?? 0}, perfRuns=${latest.perf.runs.length})`);
     })
     .catch((err) => {
       console.error(err);

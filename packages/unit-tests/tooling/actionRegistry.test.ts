@@ -129,4 +129,41 @@ describe('tools/action-registry', () => {
     expect(scan.serverFiles).toHaveLength(1);
     expect(scan.serverFiles[0]?.ignored).toBe(true);
   });
+
+  it('tracks unit/integration/e2e levels and fails with MISSING_E2E_ACTION_REF when [e2e] action lacks e2e-canary ref', () => {
+    const mosettaRoot = makeFixture({
+      'apps/cabinet/tiles/demo/demo.server.ts': `
+        /** @action-case cabinet.demo.live [auth,validation,happy,error,e2e] — Live E2E action */
+        @DiServerAction(liveToken, { description: 'Live' })
+        class LiveAction {}
+        /** @action-case cabinet.demo.missing [auth,validation,happy,error,e2e] — Missing E2E ref */
+        @DiServerAction(missingToken, { description: 'Missing' })
+        class MissingAction {}
+      `,
+      'packages/unit-tests/demo/demo.test.ts': `
+        it('${REF}cabinet.demo.live ${REF}cabinet.demo.missing unit contracts', () => {});
+      `,
+      'packages/integration-tests/test/demo.test.mjs': `
+        it('${REF}cabinet.demo.live integration check', () => {});
+      `,
+    });
+    const cloudRoot = makeFixture({
+      'tools/e2e-canary/scripts/apiSmoke.mjs': `
+        // ${REF}cabinet.demo.live exercised against live stage
+      `,
+    });
+
+    const scan = scanActionWorkspace({ mosettaDir: mosettaRoot, cloudDir: cloudRoot });
+    expect(scan.ok).toBe(false);
+    expect(scan.errors).toEqual([
+      expect.objectContaining({ code: 'MISSING_E2E_ACTION_REF' }),
+    ]);
+    expect(scan.actions.levels).toEqual({
+      unit: 2,
+      integration: 1,
+      e2e: 1,
+      e2eRequired: 2,
+      e2eRequiredCovered: 1,
+    });
+  });
 });

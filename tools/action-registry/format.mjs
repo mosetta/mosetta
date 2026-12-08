@@ -18,6 +18,7 @@ export function buildActionReport(scan, meta = {}) {
         ? Number(((scan.actions.covered / scan.actions.total) * 100).toFixed(2))
         : 100,
       classes: scan.actions.classes,
+      levels: scan.actions.levels,
     },
     actions: scan.actions.items.map((a) => ({
       id: a.id,
@@ -26,6 +27,7 @@ export function buildActionReport(scan, meta = {}) {
       line: a.line,
       description: a.description,
       classes: a.classes,
+      requiresE2e: a.classes.includes('e2e'),
       testCount: a.refs.length,
       testKinds: [...new Set(a.refs.map((r) => r.kind))].sort(),
       tests: a.refs.map((r) => `${r.file}:${r.line}`),
@@ -42,6 +44,7 @@ export function formatActionMarkdown(report) {
     `- **Mode:** \`${report.meta.mode ?? 'mosetta'}\``,
     `- **SHA:** \`${report.meta.sha ?? 'unknown'}\``,
     `- **Declared actions covered:** **${s.covered}/${s.total}** (${s.coveragePct}%)`,
+    `- **Coverage by level:** \`unit\`: ${s.levels.unit}/${s.total}, \`integration\`: ${s.levels.integration}/${s.total}, \`e2e\`: ${s.levels.e2e}/${s.total} (\`[e2e]\` required: ${s.levels.e2eRequiredCovered}/${s.levels.e2eRequired})`,
     `- **Decorated declarations:** ${report.declarationsCount} across ${report.serverFiles.length} \`*.server.ts\` entrypoints`,
     `- **Scenario classes:** ${REQUIRED_CLASSES.map((c) => `\`${c}\`: ${s.classes[c]}/${s.total}`).join(', ')}`,
     '',

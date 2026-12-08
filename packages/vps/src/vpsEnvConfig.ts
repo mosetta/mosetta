@@ -129,11 +129,14 @@ function s3ProviderEndpointOf(internalEndpoint: string): string {
 function resolveRootProjectTemplate(
   raw: string | IRootProjectTemplateData | undefined,
   devIdpEnabled: boolean,
+  newcomerLimitEnv?: string,
 ): IRootProjectTemplateData {
   if (raw && typeof raw === 'object') return raw;
   if (typeof raw === 'string' && raw.trim()) {
     return JSON.parse(raw) as IRootProjectTemplateData;
   }
+  const parsedLimit = newcomerLimitEnv?.trim() ? Number(newcomerLimitEnv.trim()) : Number.NaN;
+  const newcomerLimit = Number.isSafeInteger(parsedLimit) && parsedLimit >= 0 ? parsedLimit : (devIdpEnabled ? 10 : 1);
   return {
     templateSubdomain: 'template',
     templateEntities: [
@@ -150,7 +153,7 @@ function resolveRootProjectTemplate(
     ],
     configurationId: 'mosetta-template-v1',
     storageBucket: null,
-    newcomerLimit: devIdpEnabled ? 10 : 1,
+    newcomerLimit,
   };
 }
 
@@ -288,6 +291,6 @@ export function resolveVpsConfig(env: IVpsEnv): IVpsResolvedConfig {
     ...domains,
     ...s3,
     internalSecret: optStr(env.IDENTITY_INTERNAL_SECRET) ?? optStr(env.PLATFORM_INTERNAL_SECRET),
-    templateData: resolveRootProjectTemplate(env.ROOT_PROJECT_TEMPLATE, domains.devIdpEnabled),
+    templateData: resolveRootProjectTemplate(env.ROOT_PROJECT_TEMPLATE, domains.devIdpEnabled, env.NEWCOMER_PROJECT_LIMIT),
   };
 }

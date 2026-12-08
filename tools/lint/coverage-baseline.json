@@ -1,10 +1,10 @@
 {
   "total": {
-    "minLines": 83.5
+    "minLines": 88
   },
   "packages": {
     "packages/auth-service": {
-      "minLines": 79.5
+      "minLines": 94.5
     },
     "packages/backup": {
       "minLines": 94.5
@@ -12,29 +12,38 @@
     "packages/browser-forge": {
       "minLines": 87.5
     },
+    "packages/build": {
+      "minLines": 89
+    },
+    "packages/cli": {
+      "minLines": 69
+    },
     "packages/cluster-nats": {
       "minLines": 90
     },
     "packages/content": {
-      "minLines": 93
+      "minLines": 94.5
     },
     "packages/core": {
       "minLines": 96
     },
+    "packages/create-mosetta": {
+      "minLines": 82
+    },
     "packages/dev-runtime": {
-      "minLines": 67
+      "minLines": 88.5
     },
     "packages/di": {
       "minLines": 91.5
     },
     "packages/editor": {
-      "minLines": 79.5
+      "minLines": 90.5
     },
     "packages/github": {
       "minLines": 98.5
     },
     "packages/host-platform": {
-      "minLines": 68.5
+      "minLines": 86.5
     },
     "packages/identity": {
       "minLines": 96
@@ -67,7 +76,7 @@
       "minLines": 85.5
     },
     "packages/server-action": {
-      "minLines": 84.5
+      "minLines": 87
     },
     "packages/services": {
       "minLines": 84
@@ -80,6 +89,9 @@
     },
     "packages/stores": {
       "minLines": 99
+    },
+    "packages/tar": {
+      "minLines": 91.5
     },
     "packages/telemetry": {
       "minLines": 90.5

@@ -152,7 +152,7 @@ class PlanAction extends ServerAction<IPlanAskInput, { plan: IPlan | null }> {
   }
 }
 
-/** @action-case cabinet.start.move-in [auth,validation,happy,error] — Create a new site pre-seeded with onboarding interview output */
+/** @action-case cabinet.start.move-in [auth,validation,happy,error,e2e] — Create a new site pre-seeded with onboarding interview output */
 @DiServerAction(moveInToken, { description: 'A new site of the signed-in person with what the interview gathered: its notes, the task for its workbench, its icon' })
 class MoveInAction extends ServerAction<{ requestId: string; subdomain: string; onboarding: Record<string, unknown> }, TMoveIn> {
   constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {

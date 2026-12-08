@@ -41,7 +41,7 @@ type TPublishInput = TDraftInput & { target: IContentMutationTarget; title?: str
 type TNameInput = { name: string } & IKindInput;
 
 /** Creates a new page or prefab along with its initial working draft. */
-/** @action-case editor.content.create-page [auth,validation,happy,error] — Create a new page or prefab with its initial draft */
+/** @action-case editor.content.create-page [auth,validation,happy,error,e2e] — Create a new page or prefab with its initial draft */
 @DiServerAction(createPageToken)
 export class CreatePageAction extends ContentMutationAction<
   TPageInput & { scopeId: string },
@@ -76,7 +76,7 @@ export class CreatePageAction extends ContentMutationAction<
 }
 
 /** Saves an existing page or prefab draft and reports non-blocking reference or endpoint warnings. */
-/** @action-case editor.content.save-page-draft [auth,validation,happy,error] — Save a page or prefab draft and collect warnings */
+/** @action-case editor.content.save-page-draft [auth,validation,happy,error,e2e] — Save a page or prefab draft and collect warnings */
 @DiServerAction(savePageDraftToken)
 export class SavePageDraftAction extends ContentMutationAction<TSaveInput, { warnings: string[] }> {
   constructor(
@@ -150,7 +150,7 @@ export class ForkPageDraftAction extends ContentMutationAction<TPageInput & { ta
 }
 
 /** Publishes a page or prefab draft as the new live revision. */
-/** @action-case editor.content.publish-page [auth,validation,happy,error] — Publish a page or prefab draft as the live revision */
+/** @action-case editor.content.publish-page [auth,validation,happy,error,e2e] — Publish a page or prefab draft as the live revision */
 @DiServerAction(publishPageToken)
 export class PublishPageAction extends ContentMutationAction<TPublishInput, { live: number }> {
   constructor(@DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
@@ -173,7 +173,7 @@ export class PublishPageAction extends ContentMutationAction<TPublishInput, { li
 }
 
 /** Discards an unpublished page or prefab draft. */
-/** @action-case editor.content.discard-page-draft [auth,validation,happy,error] — Discard an unpublished page or prefab draft */
+/** @action-case editor.content.discard-page-draft [auth,validation,happy,error,e2e] — Discard an unpublished page or prefab draft */
 @DiServerAction(discardPageDraftToken)
 export class DiscardPageDraftAction extends ContentMutationAction<TDraftInput & { target: IContentMutationTarget }, {}> {
   constructor(@DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
@@ -195,7 +195,7 @@ export class DiscardPageDraftAction extends ContentMutationAction<TDraftInput & 
 }
 
 /** Deletes a managed page or prefab and all of its history. */
-/** @action-case editor.content.delete-page [auth,validation,happy,error] — Delete a managed page or prefab and its history */
+/** @action-case editor.content.delete-page [auth,validation,happy,error,e2e] — Delete a managed page or prefab and its history */
 @DiServerAction(deletePageToken)
 export class DeletePageAction extends ContentMutationAction<TNameInput & { target: IContentMutationTarget }, {}> {
   constructor(@DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {

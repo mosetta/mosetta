@@ -3,6 +3,13 @@
 //   catalog → createPage → saveDraft (soft warnings) → publish (strict) → immutability → createDraft →
 //   re-publish/archive → pattern-conflict rejection → discard → delete → prefab cycle (the same
 //   actions with kind: 'prefabs').
+// Covered actions:
+//   @action:editor.content.list-components @action:editor.content.list-pages
+//   @action:editor.content.load-page @action:editor.content.load-page-draft
+//   @action:editor.content.create-page @action:editor.content.create-page-draft
+//   @action:editor.content.save-page-draft @action:editor.content.publish-page
+//   @action:editor.content.discard-page-draft @action:editor.content.delete-page
+//   @action:editor.content.published-prefabs @action:editor.content.prefab-trees
 // Root = the editorapp fixture (the editor is its devLibrary), contentRoot = temp dir (empty content store).
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import assert from 'node:assert';

@@ -43,7 +43,7 @@ type TLoadInput = { name: string; rev?: number } & IKindInput;
 type TDraftInput = { name: string; draftId: string } & IKindInput;
 
 /** Lists readable pages or prefabs along with live and draft route patterns. */
-/** @action-case editor.content.list-pages [auth,validation,happy,error] — List readable pages or prefabs with live and draft routes */
+/** @action-case editor.content.list-pages [auth,validation,happy,error,e2e] — List readable pages or prefabs with live and draft routes */
 @DiServerAction(listPagesToken)
 export class ListPagesAction extends ContentAction<IKindInput & { scopeId?: string }, { pages: IPageListEntry[] }> {
   constructor(
@@ -89,7 +89,7 @@ export class ListPagesAction extends ContentAction<IKindInput & { scopeId?: stri
 }
 
 /** Loads a published revision of a page or prefab into its edited form. */
-/** @action-case editor.content.load-page [auth,validation,happy,error] — Load a published page or prefab revision into edited form */
+/** @action-case editor.content.load-page [auth,validation,happy,error,e2e] — Load a published page or prefab revision into edited form */
 @DiServerAction(loadPageToken)
 export class LoadPageAction extends ContentAction<TLoadInput, { page: ILoadedContent<IPageDoc>; target: IContentMutationTarget }> {
   constructor(
@@ -138,7 +138,7 @@ export class LoadPageDraftAction extends ContentAction<TDraftInput, { draft: ILo
 }
 
 /** Lists published project prefabs available for reuse across pages. */
-/** @action-case editor.content.published-prefabs [auth,validation,happy,error] — List published project prefabs available for reuse */
+/** @action-case editor.content.published-prefabs [auth,validation,happy,error,e2e] — List published project prefabs available for reuse */
 @DiServerAction(publishedPrefabsToken)
 export class PublishedPrefabsAction extends ContentAction<{}, { namespace: string | null; prefabs: readonly { name: string; rev: number }[] }> {
   constructor(
@@ -221,7 +221,7 @@ export class RefreshLiveSiteAction extends ContentAction<{}, { refreshed: boolea
 }
 
 /** Lists catalog components, distributions, and library prefabs for the editor palette. */
-/** @action-case editor.content.list-components [auth,validation,happy,error] — List catalog components, distributions, and library prefabs */
+/** @action-case editor.content.list-components [auth,validation,happy,error,e2e] — List catalog components, distributions, and library prefabs */
 @DiServerAction(listComponentsToken)
 export class ListComponentsAction extends ContentAction<{ types?: string[] }, { components: ICatalogEntry[]; distributions: IDistributionEntry[]; prefabs: ILibraryPrefabEntry[] }> {
   constructor(
@@ -246,7 +246,7 @@ export class ListComponentsAction extends ContentAction<{ types?: string[] }, { 
 }
 
 /** Lists catalog palettes that declare workbench roles. */
-/** @action-case editor.content.palette-roles [auth,validation,happy,error] — List catalog palettes declaring workbench roles */
+/** @action-case editor.content.palette-roles [auth,validation,happy,error,e2e] — List catalog palettes declaring workbench roles */
 @DiServerAction(paletteRolesToken)
 export class PaletteRolesAction extends ContentAction<{}, { palettes: IPaletteRoles[] }> {
   constructor(

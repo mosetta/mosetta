@@ -73,11 +73,19 @@ function collectTestFiles(mosettaDir, cloudDir) {
   if (cloudDir && fs.existsSync(cloudDir)) {
     addFrom('mosetta-cloud', cloudDir, 'packages/unit-tests', 'unit');
     addFrom('mosetta-cloud', cloudDir, 'tools/e2e-canary/tests', 'e2e');
+    const scriptsDir = path.join(cloudDir, 'tools/e2e-canary/scripts');
+    for (const full of walk(scriptsDir, (_, name) => name.endsWith('.mjs') && !name.endsWith('.test.mjs'))) {
+      const rel = `mosetta-cloud/${path.relative(cloudDir, full).split(path.sep).join('/')}`;
+      files.push({ repo: 'mosetta-cloud', full, rel, kind: 'e2e' });
+    }
   }
   return files.sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
-export function scanActionWorkspace({ mosettaDir, cloudDir = null }) {
+/**
+ * @param {{ mosettaDir: string, cloudDir?: string | null, requireE2eCoverage?: boolean }} opts
+ */
+export function scanActionWorkspace({ mosettaDir, cloudDir = null, requireE2eCoverage = Boolean(cloudDir && fs.existsSync(cloudDir)) }) {
   const errors = [];
   const sourceFiles = collectSourceFiles(mosettaDir, cloudDir);
   const testFiles = collectTestFiles(mosettaDir, cloudDir);
@@ -192,6 +200,14 @@ export function scanActionWorkspace({ mosettaDir, cloudDir = null }) {
         message: `@action-case "${action.id}" has no bound @action:${action.id} test`,
       });
     }
+    if (requireE2eCoverage && action.classes.includes('e2e') && !action.refs.some((r) => r.kind === 'e2e')) {
+      errors.push({
+        code: 'MISSING_E2E_ACTION_REF',
+        file: action.file,
+        line: action.line,
+        message: `@action-case "${action.id}" is marked [e2e] and requires at least one @action:${action.id} reference in e2e-canary (tests/*.spec.mjs or scripts/*.mjs)`,
+      });
+    }
   }
 
   const actions = [...actionsById.values()].sort((a, b) => a.id.localeCompare(b.id));
@@ -202,6 +218,14 @@ export function scanActionWorkspace({ mosettaDir, cloudDir = null }) {
       actions.filter((a) => a.classes.includes(cls) && a.refs.length > 0).length,
     ]),
   );
+  const e2eRequiredItems = actions.filter((a) => a.classes.includes('e2e'));
+  const levels = {
+    unit: actions.filter((a) => a.refs.some((r) => r.kind === 'unit')).length,
+    integration: actions.filter((a) => a.refs.some((r) => r.kind === 'integration')).length,
+    e2e: actions.filter((a) => a.refs.some((r) => r.kind === 'e2e')).length,
+    e2eRequired: e2eRequiredItems.length,
+    e2eRequiredCovered: e2eRequiredItems.filter((a) => a.refs.some((r) => r.kind === 'e2e')).length,
+  };
 
   return {
     ok: errors.length === 0,
@@ -213,6 +237,7 @@ export function scanActionWorkspace({ mosettaDir, cloudDir = null }) {
       covered,
       uncovered: actions.filter((a) => a.refs.length === 0).map((a) => a.id),
       classes: classCounts,
+      levels,
       items: actions,
     },
   };

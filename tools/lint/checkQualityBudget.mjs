@@ -25,14 +25,15 @@ const ALLOWED_BARE_ERROR_CLASS_FILES = new Set([
   'packages/core/src/errors/appError.ts',
 ]);
 
-function walk(dir, out = []) {
+function walk(dir, out = [], includeMjs = false) {
   if (!fs.existsSync(dir)) return out;
+  const extRe = includeMjs ? /\.(ts|tsx|mjs)$/ : /\.(ts|tsx)$/;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (SKIP_DIRS.has(entry.name)) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      walk(full, out);
-    } else if (/\.(ts|tsx)$/.test(entry.name) && !entry.name.endsWith('.d.ts') && !entry.name.endsWith('.test.ts') && !entry.name.endsWith('.test.tsx')) {
+      walk(full, out, includeMjs);
+    } else if (extRe.test(entry.name) && !entry.name.endsWith('.d.ts') && !entry.name.endsWith('.test.ts') && !entry.name.endsWith('.test.tsx') && !entry.name.endsWith('.test.mjs')) {
       out.push(full);
     }
   }
@@ -100,7 +101,7 @@ function discoverMeasuredPackages() {
     if (SKIP_PACKAGES.has(pkg)) continue;
     const srcDir = path.join(base, pkg, 'src');
     if (!fs.existsSync(srcDir) || !fs.statSync(srcDir).isDirectory()) continue;
-    if (walk(srcDir).length > 0) out.push(`packages/${pkg}`);
+    if (walk(srcDir, [], true).length > 0) out.push(`packages/${pkg}`);
   }
   return out;
 }

@@ -88,8 +88,9 @@ function main() {
   } else {
     const s = report.summary;
     const classesStr = REQUIRED_CLASSES.map((c) => `${c}: ${s.classes[c]}/${s.total}`).join(', ');
+    const levelsStr = `unit: ${s.levels.unit}/${s.total}, integration: ${s.levels.integration}/${s.total}, e2e: ${s.levels.e2e}/${s.total}`;
     process.stdout.write(
-      `action-registry (${args.mode}): actions ${s.covered}/${s.total} (${s.coveragePct}%), ${classesStr}\n`,
+      `action-registry (${args.mode}): actions ${s.covered}/${s.total} (${s.coveragePct}%), ${levelsStr}, ${classesStr}\n`,
     );
   }
 

@@ -9,9 +9,9 @@ export default {
     maxWorkers: Math.min(6, availableParallelism()),
     coverage: {
       provider: 'v8',
-      reporter: ['text', 'json-summary'],
+      reporter: ['text', 'json-summary', 'html'],
       reportsDirectory: 'coverage',
-      include: ['packages/*/src/**/*.{ts,tsx}'],
+      include: ['packages/*/src/**/*.{ts,tsx,mjs}'],
       exclude: [
         '**/*.d.ts',
         '**/test/**',

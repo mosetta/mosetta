@@ -31,12 +31,16 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-tests
-      - name: Generate fresh coverage, UI registry, and Action registry JSON reports
+      - name: Generate fresh coverage, Vitest HTML, UI registry, and Action registry reports
         run: |
-          mkdir -p reports
+          mkdir -p reports dist-pages/quality/reports/vitest dist-pages/quality/reports/coverage
           pnpm test:coverage --maxWorkers=2 --reporter=default --reporter=json --outputFile=reports/unit.json || true
+          node tools/quality-dashboard/vitestHtml.mjs --in reports/unit.json --out dist-pages/quality/reports/vitest
+          if [ -d coverage ]; then
+            cp -R coverage/. dist-pages/quality/reports/coverage/
+          fi
           node tools/ui-registry/cli.mjs report --mode mosetta --json-out reports/ui-registry.json --no-fail >/dev/null
           node tools/action-registry/cli.mjs report --mode mosetta --json-out reports/action-registry.json --no-fail >/dev/null
       - name: Collect live metrics and build static Quality Dashboard

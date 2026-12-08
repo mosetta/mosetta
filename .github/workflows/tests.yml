@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-tests
       - run: pnpm lint
       - run: pnpm typecheck
@@ -44,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-tests
       - run: pnpm test:coverage --reporter=default --reporter=json --outputFile=reports/unit.json
       - run: pnpm coverage:check
@@ -74,7 +74,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-tests
       - name: Run this shard
         run: pnpm test:integration --no-file-parallelism --shard=${{ matrix.shard }}/4 --reporter=default --reporter=json --outputFile=reports/integration-${{ matrix.shard }}.json
@@ -93,7 +93,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-tests
       - run: pnpm test:integration:exclusive --reporter=default --reporter=json --outputFile=reports/exclusive.json
       - name: Exclusive report

@@ -25,7 +25,7 @@ const prefabToken = ContentToolsSupport.token<TPrefabArgs, unknown>('toolCreateP
 const deleteResourceToken = ContentToolsSupport.token<TTargetTool, TToolArgs>('toolDeleteResource');
 const moveResourceToken = ContentToolsSupport.token<TMoveTool, TToolArgs>('toolMoveResource');
 
-/** @action-case editor.tools.resources.create-page [auth,validation,happy,error] — Create a new page draft via MCP resource tool */
+/** @action-case editor.tools.resources.create-page [auth,validation,happy,error,e2e] — Create a new page draft via MCP resource tool */
 @DiServerAction(createPageToken, {
   description: 'A new page of the site, as its first draft — nothing goes live until publish_page. It starts as the site\'s pages do: from its page preset (the prefab pagePreset — the theme and whatever every page has), the blocks you give in its outlet; a site without one, in the frame of its home page. Give the page\'s own blocks only.',
   tool: { name: 'create_page' },
@@ -69,7 +69,7 @@ class ToolCreatePage extends ContentMutationAction<TCreatePageArgs, TToolArgs> {
   }
 }
 
-/** @action-case editor.tools.resources.prefab [auth,validation,happy,error] — Create a new prefab draft with optional open fields */
+/** @action-case editor.tools.resources.prefab [auth,validation,happy,error,e2e] — Create a new prefab draft with optional open fields */
 @DiServerAction(prefabToken, {
   description: 'A new prefab of the site — blocks kept in one place and placed on many pages (a header, a footer, a contact card, a call to action) — as its first draft. It is placed once published (publish_page, kind "prefabs"). A placement shows the prefab as it is now: changing the prefab changes every page that places it. Its OPEN FIELDS are what each placement sets for itself (a title, a link, a picture): a block of the prefab by the id you gave it and one of its settings. An `outlet` block in it makes it a frame: a placement\'s own blocks go there. A prefab holds no other prefab.',
   tool: { name: 'create_prefab' },

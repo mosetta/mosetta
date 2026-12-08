@@ -158,7 +158,7 @@ export class CodePublishController {
     }));
   }
 
-  /** @action-case api.code.plan [auth,validation,happy,error] — Plan a code release from a build manifest and report needed files */
+  /** @action-case api.code.plan [auth,validation,happy,error,e2e] — Plan a code release from a build manifest and report needed files */
   private async plan(request: Request): Promise<Response> {
     const manifest = CodePublishController.checkedManifest(await request.json(), true);
     if (this.target.palette) checkPaletteBuild(manifest.catalogs, this.target.palette, manifest.files);
@@ -166,7 +166,7 @@ export class CodePublishController {
     return json(200, { ok: true, target: this.target.name, ...planned });
   }
 
-  /** @action-case api.code.push [auth,validation,happy,error] — Publish a tar build bundle as a recorded code release */
+  /** @action-case api.code.push [auth,validation,happy,error,e2e] — Publish a tar build bundle as a recorded code release */
   private async push(request: Request): Promise<Response> {
     const { manifest: raw, files } = CodePublishController.unpackTar(new Uint8Array(await request.arrayBuffer()));
     const manifest = CodePublishController.checkedManifest(raw, true);

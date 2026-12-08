@@ -1,4 +1,8 @@
 // The public MCP tools must carry the managed target to the real editor actions, not a fake action fixture.
+// Covered actions:
+//   @action:editor.mcp.endpoint @action:editor.tools.read.list @action:editor.tools.read.read
+//   @action:editor.tools.write.create-draft @action:editor.tools.write.edit
+//   @action:editor.tools.write.publish @action:editor.tools.write.discard @action:editor.tools.write.save
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import fs from 'node:fs';
 import os from 'node:os';

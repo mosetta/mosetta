@@ -71,7 +71,7 @@ class ToolCreateDraft extends ContentMutationAction<TCreateDraftArgs, TToolArgs>
   }
 }
 
-/** @action-case editor.tools.write.edit [auth,validation,happy,error] — Apply ordered edit operations to a draft with seq check */
+/** @action-case editor.tools.write.edit [auth,validation,happy,error,e2e] — Apply ordered edit operations to a draft with seq check */
 @DiServerAction(editToken, { description: EDIT_WORDS, tool: { name: 'edit_draft' } })
 class ToolEditDraft extends ContentMutationAction<TEditArgs, TToolArgs> {
   constructor(
@@ -106,7 +106,7 @@ class ToolEditDraft extends ContentMutationAction<TEditArgs, TToolArgs> {
   }
 }
 
-/** @action-case editor.tools.write.publish [auth,validation,happy,error] — Publish a draft as the live page via MCP tool */
+/** @action-case editor.tools.write.publish [auth,validation,happy,error,e2e] — Publish a draft as the live page via MCP tool */
 @DiServerAction(publishToken, {
   description: 'Makes a draft the live page: the site\'s visitors see it at once. Only when the person asked for it. The draft is gone afterwards.',
   tool: { name: 'publish_page' },
@@ -125,7 +125,7 @@ class ToolPublishPage extends ContentMutationAction<TPublishArgs, TToolArgs> {
   }
 }
 
-/** @action-case editor.tools.write.discard [auth,validation,happy,error] — Discard an unpublished draft via MCP tool */
+/** @action-case editor.tools.write.discard [auth,validation,happy,error,e2e] — Discard an unpublished draft via MCP tool */
 @DiServerAction(discardToken, { description: 'Throws a draft away. The live page stays as it is.', tool: { name: 'discard_draft' } })
 class ToolDiscardDraft extends ContentMutationAction<TDiscardArgs, TToolArgs> {
   constructor(@DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {

@@ -10,6 +10,7 @@
 <br />
 
 [![CI](https://github.com/mosetta/mosetta/actions/workflows/tests.yml/badge.svg)](https://github.com/mosetta/mosetta/actions/workflows/tests.yml)
+[![Quality Dashboard](https://img.shields.io/badge/quality-dashboard-10b981)](https://mosetta.github.io/mosetta/quality/)
 [![npm create-mosetta](https://img.shields.io/npm/v/create-mosetta?label=create-mosetta&color=4f46e5)](https://www.npmjs.com/package/create-mosetta)
 [![Release](https://img.shields.io/github/v/release/mosetta/mosetta?color=0d9488)](https://github.com/mosetta/mosetta/releases)
 [![GHCR](https://img.shields.io/badge/ghcr.io-5%20multi--arch%20images-7c3aed)](https://github.com/orgs/mosetta/packages)
@@ -23,6 +24,7 @@
   <a href="#why-a-mosaic-beats-a-monolith"><strong>Why Mosaic</strong></a> ·
   <a href="#self-hosting--deployment"><strong>Self-Hosting</strong></a> ·
   <a href="apps/docs/guides/why-mosetta.md"><strong>Docs</strong></a> ·
+  <a href="https://mosetta.github.io/mosetta/quality/"><strong>Quality Dashboard</strong></a> ·
   <a href="examples/merch-shop/README.md"><strong>Live Storefront Demo</strong></a>
 </p>
 

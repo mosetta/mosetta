@@ -62,6 +62,7 @@ export interface IVpsEnv {
   readonly OIDC_IDENTITY_ADAPTER?: 'none' | 'workos';
   readonly WORKOS_API_KEY?: string;
   readonly DEV_IDP_ENABLED?: string;
+  readonly NEWCOMER_PROJECT_LIMIT?: string;
   readonly DEV_IDP_ORIGIN?: string;
   readonly DEV_IDP_PRIVATE_JWK?: string;
   readonly BUILDER_URL?: string;

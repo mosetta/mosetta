@@ -1,3 +1,4 @@
+// Covered actions: @action:api.code.plan @action:api.code.push @action:api.code.draft @action:api.code.drafts
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
