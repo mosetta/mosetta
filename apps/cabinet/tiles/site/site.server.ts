@@ -6,6 +6,7 @@ import { SiteIconService } from './siteIconLogic';
 import { SiteIconPort } from './siteIconStore';
 import type { ISiteIconPlatform } from './siteIconStore';
 
+/** @action-case cabinet.site.icon [auth,validation,happy,error] — Update or remove a site icon via Root authority */
 @DiServerAction(siteIconToken, { description: 'Sets a project icon through its private Root authority' })
 class SiteIconAction extends ServerAction<IIconAsk, TSiteIcon> {
   constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {

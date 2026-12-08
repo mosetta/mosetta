@@ -15,6 +15,7 @@ const portOf = (port: IPlatformOperations | null): IPlatformOperations => {
 const answersSchema = (builder: ICreateSchema['builder']) => builder.array(builder.object({ question: builder.string().max(2000), answer: builder.string().max(4000) }).passthrough()).max(40);
 const factsSchema = (builder: ICreateSchema['builder']) => builder.custom<IFacts | null>((value) => value === null || typeof value === 'object' && !Array.isArray(value), 'Facts must be an object or null');
 
+/** @action-case cabinet.start.scout [auth,validation,happy,error] — Inspect a site URL to extract title, pages, fonts, and palette facts */
 @DiServerAction(scoutToken, { description: 'What a site tells of itself: its title, pages, platform, fonts and colours' })
 class ScoutAction extends ServerAction<{ url: string }, IFacts> {
   constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {
@@ -34,6 +35,7 @@ class ScoutAction extends ServerAction<{ url: string }, IFacts> {
   }
 }
 
+/** @action-case cabinet.start.look [auth,validation,happy,error] — Capture a first-screen preview image of a site URL */
 @DiServerAction(lookToken, { description: 'The first screen of a site, small — a picture to show the person' })
 class LookAction extends ServerAction<{ url: string }, { picture: string }> {
   constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {
@@ -53,6 +55,7 @@ class LookAction extends ServerAction<{ url: string }, { picture: string }> {
   }
 }
 
+/** @action-case cabinet.start.transcribe [auth,validation,happy,error] — Transcribe base64 audio recording and detect spoken language */
 @DiServerAction(transcribeToken, { description: 'The person\'s words said aloud, written out — the language found by the model' })
 class TranscribeAction extends ServerAction<{ audio: string }, { text: string; language: string | null }> {
   constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {
@@ -73,6 +76,7 @@ class TranscribeAction extends ServerAction<{ audio: string }, { text: string; l
   }
 }
 
+/** @action-case cabinet.start.next-question [auth,validation,happy,error] — Generate the next onboarding interview question or finish */
 @DiServerAction(nextQuestionToken, { description: 'The interview\'s next question, asked of the model — or done' })
 class NextQuestionAction extends ServerAction<IInterviewAsk, TNext> {
   constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {
@@ -98,6 +102,7 @@ class NextQuestionAction extends ServerAction<IInterviewAsk, TNext> {
   }
 }
 
+/** @action-case cabinet.start.understand [auth,validation,happy,error] — Parse initial user wish for language, target site, and kind */
 @DiServerAction(understandToken, { description: 'What the person\'s wish already says: their language, their site, what kind' })
 class UnderstandAction extends ServerAction<{ wish: string }, IWishRead> {
   constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {
@@ -117,6 +122,7 @@ class UnderstandAction extends ServerAction<{ wish: string }, IWishRead> {
   }
 }
 
+/** @action-case cabinet.start.plan [auth,validation,happy,error] — Draft or revise the first-version site plan from interview inputs */
 @DiServerAction(planToken, { description: 'The plan of the first version — what is built now and what waits — drawn by the model' })
 class PlanAction extends ServerAction<IPlanAskInput, { plan: IPlan | null }> {
   constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {
@@ -146,6 +152,7 @@ class PlanAction extends ServerAction<IPlanAskInput, { plan: IPlan | null }> {
   }
 }
 
+/** @action-case cabinet.start.move-in [auth,validation,happy,error] — Create a new site pre-seeded with onboarding interview output */
 @DiServerAction(moveInToken, { description: 'A new site of the signed-in person with what the interview gathered: its notes, the task for its workbench, its icon' })
 class MoveInAction extends ServerAction<{ requestId: string; subdomain: string; onboarding: Record<string, unknown> }, TMoveIn> {
   constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {

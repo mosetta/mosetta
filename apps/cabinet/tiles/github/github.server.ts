@@ -9,6 +9,7 @@ const portOf = (port: IPlatformOperations | null): IPlatformOperations => {
   return port;
 };
 
+/** @action-case cabinet.github.status [auth,validation,happy,error] — Read GitHub app configuration and user installation count */
 @DiServerAction(githubStatusToken, { description: 'Whether the platform has a GitHub app, and how many of its installations are the signed-in person\'s' })
 class GithubStatusAction extends ServerAction<{}, IGithubStatus> {
   constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {
@@ -28,6 +29,7 @@ class GithubStatusAction extends ServerAction<{}, IGithubStatus> {
   }
 }
 
+/** @action-case cabinet.github.repositories [auth,validation,happy,error] — List repositories readable through user GitHub installations */
 @DiServerAction(githubRepositoriesToken, { description: 'The repositories the signed-in person\'s installations let the platform\'s GitHub app read' })
 class GithubRepositoriesAction extends ServerAction<{}, { repositories: IRepository[] }> {
   constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {
@@ -47,6 +49,7 @@ class GithubRepositoriesAction extends ServerAction<{}, { repositories: IReposit
   }
 }
 
+/** @action-case cabinet.github.go [auth,validation,happy,error] — Build GitHub OAuth authorize or installation redirect URL */
 @DiServerAction(githubGoToken, { description: 'Where the signed-in person goes at GitHub next: its authorize page, or its install page' })
 class GithubGoAction extends ServerAction<IGithubGo, TGithubTo> {
   constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {
@@ -70,6 +73,7 @@ class GithubGoAction extends ServerAction<IGithubGo, TGithubTo> {
   }
 }
 
+/** @action-case cabinet.github.done [auth,validation,happy,error] — Complete GitHub OAuth or installation callback and return target */
 @DiServerAction(githubDoneToken, { description: 'Back from GitHub: the signed-in person\'s installations kept, and where they go back to' })
 class GithubDoneAction extends ServerAction<IGithubDone, TGithubTo> {
   constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {

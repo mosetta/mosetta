@@ -16,6 +16,7 @@ const settingsSchema = (z: typeof Z) => z.object({
   tools: z.array(z.string()).optional().describe('The tools served, by id; none — every tool the site\'s palettes offer'),
 });
 
+/** @action-case editor.mcp.endpoint [auth,validation,happy,error] — Serve MCP JSON-RPC requests for site actions, palettes, and rules */
 @DiServerEndpoint('mcp', {
   title: 'Connector for assistants (MCP)',
   description: 'Claude and other assistants connect here and use the tools of the site\'s palettes as the person who signed in',

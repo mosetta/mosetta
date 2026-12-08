@@ -41,6 +41,7 @@ type TPublishInput = TDraftInput & { target: IContentMutationTarget; title?: str
 type TNameInput = { name: string } & IKindInput;
 
 /** Creates a new page or prefab along with its initial working draft. */
+/** @action-case editor.content.create-page [auth,validation,happy,error] — Create a new page or prefab with its initial draft */
 @DiServerAction(createPageToken)
 export class CreatePageAction extends ContentMutationAction<
   TPageInput & { scopeId: string },
@@ -75,6 +76,7 @@ export class CreatePageAction extends ContentMutationAction<
 }
 
 /** Saves an existing page or prefab draft and reports non-blocking reference or endpoint warnings. */
+/** @action-case editor.content.save-page-draft [auth,validation,happy,error] — Save a page or prefab draft and collect warnings */
 @DiServerAction(savePageDraftToken)
 export class SavePageDraftAction extends ContentMutationAction<TSaveInput, { warnings: string[] }> {
   constructor(
@@ -104,6 +106,7 @@ export class SavePageDraftAction extends ContentMutationAction<TSaveInput, { war
 }
 
 /** Creates a new draft forked from the live or specified published revision. */
+/** @action-case editor.content.create-page-draft [auth,validation,happy,error] — Create a draft forked from a published revision */
 @DiServerAction(createPageDraftToken)
 export class CreatePageDraftAction extends ContentMutationAction<TCreateDraftInput, { draftId: string; target: IContentMutationTarget }> {
   constructor(@DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
@@ -125,6 +128,7 @@ export class CreatePageDraftAction extends ContentMutationAction<TCreateDraftInp
 }
 
 /** Forks a local working document into a fresh draft identity during conflict resolution. */
+/** @action-case editor.content.fork-page-draft [auth,validation,happy,error] — Fork a working document into a fresh draft */
 @DiServerAction(forkPageDraftToken)
 export class ForkPageDraftAction extends ContentMutationAction<TPageInput & { target: IContentMutationTarget }, { draftId: string; target: IContentMutationTarget }> {
   constructor(@DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
@@ -146,6 +150,7 @@ export class ForkPageDraftAction extends ContentMutationAction<TPageInput & { ta
 }
 
 /** Publishes a page or prefab draft as the new live revision. */
+/** @action-case editor.content.publish-page [auth,validation,happy,error] — Publish a page or prefab draft as the live revision */
 @DiServerAction(publishPageToken)
 export class PublishPageAction extends ContentMutationAction<TPublishInput, { live: number }> {
   constructor(@DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
@@ -168,6 +173,7 @@ export class PublishPageAction extends ContentMutationAction<TPublishInput, { li
 }
 
 /** Discards an unpublished page or prefab draft. */
+/** @action-case editor.content.discard-page-draft [auth,validation,happy,error] — Discard an unpublished page or prefab draft */
 @DiServerAction(discardPageDraftToken)
 export class DiscardPageDraftAction extends ContentMutationAction<TDraftInput & { target: IContentMutationTarget }, {}> {
   constructor(@DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
@@ -189,6 +195,7 @@ export class DiscardPageDraftAction extends ContentMutationAction<TDraftInput & 
 }
 
 /** Deletes a managed page or prefab and all of its history. */
+/** @action-case editor.content.delete-page [auth,validation,happy,error] — Delete a managed page or prefab and its history */
 @DiServerAction(deletePageToken)
 export class DeletePageAction extends ContentMutationAction<TNameInput & { target: IContentMutationTarget }, {}> {
   constructor(@DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
@@ -209,6 +216,7 @@ export class DeletePageAction extends ContentMutationAction<TNameInput & { targe
 }
 
 /** Moves a managed page or prefab to another scope and optionally renames it. */
+/** @action-case editor.content.move-page [auth,validation,happy,error] — Move a managed page or prefab to another scope */
 @DiServerAction(movePageToken)
 export class MovePageAction extends ContentMutationAction<
   TNameInput & { target: IContentMutationTarget; scopeId: string; newName?: string },

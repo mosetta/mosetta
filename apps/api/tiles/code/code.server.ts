@@ -158,6 +158,7 @@ export class CodePublishController {
     }));
   }
 
+  /** @action-case api.code.plan [auth,validation,happy,error] — Plan a code release from a build manifest and report needed files */
   private async plan(request: Request): Promise<Response> {
     const manifest = CodePublishController.checkedManifest(await request.json(), true);
     if (this.target.palette) checkPaletteBuild(manifest.catalogs, this.target.palette, manifest.files);
@@ -165,6 +166,7 @@ export class CodePublishController {
     return json(200, { ok: true, target: this.target.name, ...planned });
   }
 
+  /** @action-case api.code.push [auth,validation,happy,error] — Publish a tar build bundle as a recorded code release */
   private async push(request: Request): Promise<Response> {
     const { manifest: raw, files } = CodePublishController.unpackTar(new Uint8Array(await request.arrayBuffer()));
     const manifest = CodePublishController.checkedManifest(raw, true);
@@ -197,6 +199,7 @@ export class CodePublishController {
     return json(200, { ok: true, release: record, traced: traced.ok });
   }
 
+  /** @action-case api.code.draft [auth,validation,happy,error] — Publish a tile palette tar build into the draft pool */
   private async draft(request: Request): Promise<Response> {
     if (!this.target.palette) {
       return refused(`draft refused: "${this.target.name}" is no tile palette — a draft goes into a palette`);
@@ -219,6 +222,7 @@ export class CodePublishController {
     return json(200, { ok: true, ...made });
   }
 
+  /** @action-case api.code.drafts [auth,validation,happy,error] — List drafts kept for a tile palette newest first */
   private async drafts(): Promise<Response> {
     const drafts = this.target.palette ? await new DraftPoolManager(this.stores).list(this.target.palette) : [];
     return json(200, { ok: true, drafts });

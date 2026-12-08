@@ -30,6 +30,7 @@ const finalizeMediaToken = ContentToolsSupport.token<{ ticket: string }, TToolAr
 const publishMediaToken = ContentToolsSupport.token<TPublishMedia, TToolArgs>('toolPublishMedia');
 const copyToken = ContentToolsSupport.token<TCopyArgs, unknown>('toolUploadMediaFromUrl');
 
+/** @action-case editor.tools.media.share [auth,validation,happy,error] — Mint a read-only preview link for a draft or published revision */
 @DiServerAction(shareToken, {
   description: 'A link that shows a draft (or a published revision) to whoever opens it — read only, no sign-in, no account — until it expires: a day unless asked, a week at most. For showing work to somebody who does not edit the site. With `override`, the link shows some blocks taken from a draft build of the site\'s palette — on every page of the site the person opens from it.',
   tool: { name: 'share_preview' },
@@ -75,6 +76,7 @@ class ToolSharePreview extends ContentAction<TShareArgs, TToolArgs> {
   }
 }
 
+/** @action-case editor.tools.media.place [auth,validation,happy,error] — Request a short-lived staged media upload slot */
 @DiServerAction(placeToken, {
   description: 'A short-lived PUT to private staging for one image or video (png, jpeg, gif, webp, avif up to 20 MB; mp4, webm up to 100 MB; no SVG). PUT the bytes with exactly the headers given, before expiresAtMs. This only fills private staging; call complete_media after PUT to save a private reference; publish_media is a separate operation.',
   tool: { name: 'media_upload_url' },
@@ -108,6 +110,7 @@ class ToolMediaUploadUrl extends ContentAction<TPlaceArgs, TToolArgs> {
   }
 }
 
+/** @action-case editor.tools.media.finalize [auth,validation,happy,error] — Finalize staged media upload into a private reference */
 @DiServerAction(finalizeMediaToken, {
   description: 'Saves staged bytes after a fresh content.edit check by the original uploader; returns a private resource reference.',
   tool: { name: 'complete_media' },
@@ -133,6 +136,7 @@ class ToolFinalizeMedia extends ServerAction<{ ticket: string }, TToolArgs> {
   }
 }
 
+/** @action-case editor.tools.media.publish [auth,validation,happy,error] — Publish saved media in its persisted scope */
 @DiServerAction(publishMediaToken, {
   description: 'Publishes immutable saved media with content.publish in its actual saved scope; content.read is not required.',
   tool: { name: 'publish_media' },
@@ -157,6 +161,7 @@ class ToolPublishMedia extends ServerAction<TPublishMedia, TToolArgs> {
   }
 }
 
+/** @action-case editor.tools.media.copy [auth,validation,happy,error] — Copy a public image URL into the site media store */
 @DiServerAction(copyToken, {
   description: 'Copies an image from a public address into the site\'s media store (png, jpeg, gif, webp, avif up to 20 MB) and gives its public address for a block\'s settings.',
   tool: { name: 'upload_media_from_url' },
@@ -223,6 +228,7 @@ class ToolUploadMediaFromUrl extends ContentAction<TCopyArgs, TToolArgs> {
   }
 }
 
+/** @action-case editor.tools.media.set-site-icon [auth,validation,happy,error] — Set or remove the site icon in the common scope */
 @DiServerAction(setSiteIconToken, {
   description: 'Sets the site\'s icon — the project\'s face in the workbench and the icon every page shows in the browser\'s tab (a page may name its own in its meta). '
     + 'Give an SVG you draw (viewBox 0 0 64 64, a few bold shapes that read at 16 px, at most three colours, shapes only) or the https address of a picture '

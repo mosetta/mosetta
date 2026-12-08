@@ -13,7 +13,7 @@
     "coverage:check": "node tools/lint/checkQualityBudget.mjs --check-coverage coverage/coverage-summary.json",
     "test:integration": "vitest run --project integration",
     "test:integration:exclusive": "vitest run --project integration-exclusive --no-file-parallelism",
-    "check": "pnpm run lint && pnpm run typecheck && pnpm run test:coverage && pnpm run coverage:check && pnpm run docs:check && pnpm run ui-registry:check",
+    "check": "pnpm run lint && pnpm run typecheck && pnpm run test:coverage && pnpm run coverage:check && pnpm run docs:check && pnpm run ui-registry:check && pnpm run action-registry:check",
     "test": "pnpm run check && pnpm run test:integration && pnpm run test:integration:exclusive",
     "release:version": "changeset version && pnpm install --lockfile-only",
     "release:publish": "pnpm -r publish",
@@ -28,7 +28,9 @@
     "docs:check": "node tools/docs/docs.mjs check",
     "docs:site": "node tools/docs/docs.mjs site",
     "ui-registry:check": "node tools/ui-registry/cli.mjs check --mode mosetta",
-    "ui-registry:report": "node tools/ui-registry/cli.mjs report --mode mosetta"
+    "ui-registry:report": "node tools/ui-registry/cli.mjs report --mode mosetta",
+    "action-registry:check": "node tools/action-registry/cli.mjs check --mode mosetta",
+    "action-registry:report": "node tools/action-registry/cli.mjs report --mode mosetta"
   },
   "pnpm": {
     "overrides": {

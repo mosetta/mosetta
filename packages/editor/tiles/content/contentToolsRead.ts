@@ -32,6 +32,7 @@ const blocksToken = ContentToolsSupport.token<{}, unknown>('toolListBlocks');
 const describeToken = ContentToolsSupport.token<{ reference: string }, unknown>('toolDescribeBlock');
 const publishedPrefabsToolToken = ContentToolsSupport.token<{ names?: string[] }, TToolArgs>('toolPublishedPrefabs');
 
+/** @action-case editor.tools.read.scopes [auth,validation,happy,error] — List project resource scopes via the host capabilities door */
 @DiServerAction(scopesToken, {
   description: 'The site\'s resource scopes and stable IDs. Choose a target explicitly when creating a page or prefab. Existing resources keep their saved scope.',
   tool: { name: 'list_scopes' },
@@ -71,6 +72,7 @@ class ToolListScopes extends ServerAction<{}, TToolArgs> {
   }
 }
 
+/** @action-case editor.tools.read.list [auth,validation,happy,error] — List readable pages or prefabs for MCP tools */
 @DiServerAction(listToken, {
   description: 'The site\'s pages (or prefabs): each with its route, whether it is live, and its drafts with the seq the next edit names. An address of the site (its API) is marked as one.',
   tool: { name: 'list_pages' },
@@ -115,6 +117,7 @@ class ToolListPages extends ContentAction<TListArgs, { pages: unknown[] }> {
   }
 }
 
+/** @action-case editor.tools.read.read [auth,validation,happy,error] — Read a page or prefab as outline, nodes, or full document */
 @DiServerAction(readToken, {
   description: 'A page as it is live (or at a published revision), or one of its drafts. format "outline" (default): a block a line — its id, what it is, its settings in short, every translation reference with its words; "nodes": every block as data {id, block, reference, parent, slot?, depth}; "full": the whole document (small pages only). A draft comes with the seq the next edit names.',
   tool: { name: 'read_page' },
@@ -148,6 +151,7 @@ class ToolReadPage extends ContentAction<TReadArgs, TToolArgs> {
   }
 }
 
+/** @action-case editor.tools.read.node [auth,validation,happy,error] — Read a single block branch and resolved translation refs */
 @DiServerAction(nodeToken, {
   description: 'One block of a page whole — its settings and everything under it, as stored — with each translation reference in its settings resolved to its words.',
   tool: { name: 'read_node' },
@@ -180,6 +184,7 @@ class ToolReadNode extends ContentAction<TNodeArgs, TToolArgs> {
   }
 }
 
+/** @action-case editor.tools.read.blocks [auth,validation,happy,error] — List latest catalog blocks, roots, and library prefabs */
 @DiServerAction(blocksToken, {
   description: 'What a page of the site can be built of: its blocks (by the reference a node names, with a line on each — describe_block gives a block\'s settings), the prefabs of its libraries, and the page roots. The latest version of each.',
   tool: { name: 'list_blocks' },
@@ -222,6 +227,7 @@ class ToolListBlocks extends ContentAction<{}, TToolArgs> {
   }
 }
 
+/** @action-case editor.tools.read.describe [auth,validation,happy,error] — Describe a block's settings schema from the catalog */
 @DiServerAction(describeToken, {
   description: 'What a block keeps in its settings, as JSON Schema: every setting with what it does and the values it takes. Read it before writing a block\'s settings.',
   tool: { name: 'describe_block' },
@@ -255,6 +261,7 @@ class ToolDescribeBlock extends ContentAction<{ reference: string }, TToolArgs> 
   }
 }
 
+/** @action-case editor.tools.read.published-prefabs [auth,validation,happy,error] — List or fetch published project prefabs for reuse */
 @DiServerAction(publishedPrefabsToolToken, {
   tool: { name: 'published_prefabs' },
   readOnly: true,

@@ -44,6 +44,7 @@ abstract class ProjectMemoryAction<TInput, TOutput> extends ServerAction<TInput,
   }
 }
 
+/** @action-case editor.memory.project.read-notes [auth,validation,happy,error] — Read project notes in their saved scope */
 @DiServerAction(readNotesToken, { description: 'Reads the notes in their saved scope, with an opaque target for later edits', tool: { name: 'read_notes' }, readOnly: true })
 class ReadNotesAction extends ProjectMemoryAction<{}, { notes: IManagedProjectNotes | null }> {
   constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
@@ -63,6 +64,7 @@ class ReadNotesAction extends ProjectMemoryAction<{}, { notes: IManagedProjectNo
   }
 }
 
+/** @action-case editor.memory.project.create-notes [auth,validation,happy,error] — Create project notes in an explicit scope */
 @DiServerAction(createNotesToken, { description: 'Creates the project notes in an explicitly selected scope', tool: { name: 'create_notes' } })
 class CreateNotesAction extends ProjectMemoryAction<{ scopeId: string; text: string }, TProjectMemoryResult> {
   constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
@@ -80,6 +82,7 @@ class CreateNotesAction extends ProjectMemoryAction<{ scopeId: string; text: str
 
 type TWriteProjectNotes = { target: IProjectMemoryTarget | null; scopeId?: string; text: string; rev: number; byAssistant?: boolean };
 
+/** @action-case editor.memory.project.write-notes [auth,validation,happy,error] — Create or replace project notes with revision check */
 @DiServerAction(writeNotesToken, { description: 'Replaces the notes at the revision read; a conflict requires reload' })
 class WriteNotesAction extends ProjectMemoryAction<TWriteProjectNotes, TProjectMemoryResult> {
   constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
@@ -106,6 +109,7 @@ class WriteNotesAction extends ProjectMemoryAction<TWriteProjectNotes, TProjectM
   }
 }
 
+/** @action-case editor.memory.project.edit-notes [auth,validation,happy,error] — Edit project notes via substring, append, or replacement */
 @DiServerAction(editNotesToken, { description: 'Edits notes at their saved target. Exact substring edits require read; append and full replacement require edit. Replies contain no existing text or length.', tool: { name: 'edit_notes' } })
 class ToolEditNotesAction extends ProjectMemoryAction<IProjectNotesEdit, TProjectMemoryResult> {
   constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
@@ -127,6 +131,7 @@ class ToolEditNotesAction extends ProjectMemoryAction<IProjectNotesEdit, TProjec
   }
 }
 
+/** @action-case editor.memory.project.list-resources [auth,validation,happy,error] — List linked project resources visible to caller */
 @DiServerAction(listResourcesToken, { description: 'Lists linked resources visible in their saved scopes', tool: { name: 'list_resources' }, readOnly: true })
 class ListResourcesAction extends ProjectMemoryAction<{}, { resources: readonly IProjectResource[] }> {
   constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
@@ -146,6 +151,7 @@ class ListResourcesAction extends ProjectMemoryAction<{}, { resources: readonly 
   }
 }
 
+/** @action-case editor.memory.project.link-resource [auth,validation,happy,error] — Link a repository or web resource in an explicit scope */
 @DiServerAction(linkResourceToken, { description: 'Links a checked repository or web address in an explicit scope' })
 class LinkResourceAction extends ProjectMemoryAction<{ scopeId: string; link: TResourceLink }, TProjectMemoryResult> {
   constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
@@ -161,6 +167,7 @@ class LinkResourceAction extends ProjectMemoryAction<{ scopeId: string; link: TR
   }
 }
 
+/** @action-case editor.memory.project.unlink-resource [auth,validation,happy,error] — Unlink a saved project resource by target */
 @DiServerAction(unlinkResourceToken, { description: 'Unlinks a saved resource with content.delete in its saved scope; authorship grants no access' })
 class UnlinkResourceAction extends ProjectMemoryAction<{ target: IProjectMemoryTarget }, TProjectMemoryResult> {
   constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
@@ -176,6 +183,7 @@ class UnlinkResourceAction extends ProjectMemoryAction<{ target: IProjectMemoryT
   }
 }
 
+/** @action-case editor.memory.project.read-journal [auth,validation,happy,error] — Read visible project journal entries newest first */
 @DiServerAction(readJournalToken, { description: 'Reads visible journal entries, newest first, filtering saved scopes before the limit', tool: { name: 'read_journal' }, readOnly: true })
 class ReadJournalAction extends ProjectMemoryAction<{ limit?: number }, { entries: readonly IProjectJournalEntry[] }> {
   constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
@@ -197,6 +205,7 @@ class ReadJournalAction extends ProjectMemoryAction<{ limit?: number }, { entrie
 
 type TAddProjectJournal = { scopeId: string; source: 'assistant' | 'editor'; action: string; summary: string };
 
+/** @action-case editor.memory.project.add-journal [auth,validation,happy,error] — Append a project journal entry in an explicit scope */
 @DiServerAction(addJournalToken, { description: 'Appends a journal entry in an explicitly selected scope' })
 class AddJournalAction extends ProjectMemoryAction<TAddProjectJournal, TProjectMemoryResult> {
   constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {

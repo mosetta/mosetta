@@ -43,6 +43,7 @@ type TLoadInput = { name: string; rev?: number } & IKindInput;
 type TDraftInput = { name: string; draftId: string } & IKindInput;
 
 /** Lists readable pages or prefabs along with live and draft route patterns. */
+/** @action-case editor.content.list-pages [auth,validation,happy,error] — List readable pages or prefabs with live and draft routes */
 @DiServerAction(listPagesToken)
 export class ListPagesAction extends ContentAction<IKindInput & { scopeId?: string }, { pages: IPageListEntry[] }> {
   constructor(
@@ -88,6 +89,7 @@ export class ListPagesAction extends ContentAction<IKindInput & { scopeId?: stri
 }
 
 /** Loads a published revision of a page or prefab into its edited form. */
+/** @action-case editor.content.load-page [auth,validation,happy,error] — Load a published page or prefab revision into edited form */
 @DiServerAction(loadPageToken)
 export class LoadPageAction extends ContentAction<TLoadInput, { page: ILoadedContent<IPageDoc>; target: IContentMutationTarget }> {
   constructor(
@@ -109,6 +111,7 @@ export class LoadPageAction extends ContentAction<TLoadInput, { page: ILoadedCon
 }
 
 /** Loads a single draft of a page or prefab into its edited form. */
+/** @action-case editor.content.load-page-draft [auth,validation,happy,error] — Load a single page or prefab draft into edited form */
 @DiServerAction(loadPageDraftToken)
 export class LoadPageDraftAction extends ContentAction<TDraftInput, { draft: ILoadedDraft<IPageDoc>; target: IContentMutationTarget }> {
   constructor(
@@ -135,6 +138,7 @@ export class LoadPageDraftAction extends ContentAction<TDraftInput, { draft: ILo
 }
 
 /** Lists published project prefabs available for reuse across pages. */
+/** @action-case editor.content.published-prefabs [auth,validation,happy,error] — List published project prefabs available for reuse */
 @DiServerAction(publishedPrefabsToken)
 export class PublishedPrefabsAction extends ContentAction<{}, { namespace: string | null; prefabs: readonly { name: string; rev: number }[] }> {
   constructor(
@@ -154,6 +158,7 @@ export class PublishedPrefabsAction extends ContentAction<{}, { namespace: strin
 }
 
 /** Loads published prefab trees for palette previews, read-only outlines, and open fields. */
+/** @action-case editor.content.prefab-trees [auth,validation,happy,error] — Load published prefab trees for previews and open fields */
 @DiServerAction(prefabTreesToken)
 export class PrefabTreesAction extends ContentAction<{ names: string[] }, { prefabs: IPrefabTree[] }> {
   constructor(
@@ -174,6 +179,7 @@ export class PrefabTreesAction extends ContentAction<{ names: string[] }, { pref
 }
 
 /** Reads the project's content configuration (config.json) for project-wide tiles. */
+/** @action-case editor.content.project-config [auth,validation,happy,error] — Read project content configuration for project-wide tiles */
 @DiServerAction(projectConfigToken)
 export class ProjectConfigAction extends ContentAction<{}, { config: Record<string, unknown> }> {
   constructor(
@@ -194,6 +200,7 @@ export class ProjectConfigAction extends ContentAction<{}, { config: Record<stri
 }
 
 /** Forces readers to reload live site content after out-of-band store edits. */
+/** @action-case editor.content.refresh-live-site [auth,validation,happy,error] — Refresh live site content after out-of-band edits */
 @DiServerAction(refreshLiveSiteToken)
 export class RefreshLiveSiteAction extends ContentAction<{}, { refreshed: boolean }> {
   protected override readonly projectWide = true;
@@ -214,6 +221,7 @@ export class RefreshLiveSiteAction extends ContentAction<{}, { refreshed: boolea
 }
 
 /** Lists catalog components, distributions, and library prefabs for the editor palette. */
+/** @action-case editor.content.list-components [auth,validation,happy,error] — List catalog components, distributions, and library prefabs */
 @DiServerAction(listComponentsToken)
 export class ListComponentsAction extends ContentAction<{ types?: string[] }, { components: ICatalogEntry[]; distributions: IDistributionEntry[]; prefabs: ILibraryPrefabEntry[] }> {
   constructor(
@@ -238,6 +246,7 @@ export class ListComponentsAction extends ContentAction<{ types?: string[] }, { 
 }
 
 /** Lists catalog palettes that declare workbench roles. */
+/** @action-case editor.content.palette-roles [auth,validation,happy,error] — List catalog palettes declaring workbench roles */
 @DiServerAction(paletteRolesToken)
 export class PaletteRolesAction extends ContentAction<{}, { palettes: IPaletteRoles[] }> {
   constructor(
@@ -257,6 +266,7 @@ export class PaletteRolesAction extends ContentAction<{}, { palettes: IPaletteRo
 }
 
 /** Lists draft builds published by the site's tile palettes. */
+/** @action-case editor.content.palette-drafts [auth,validation,happy,error] — List draft builds published by tile palettes */
 @DiServerAction(paletteDraftsToken)
 export class PaletteDraftsAction extends ContentAction<{}, { palettes: IPaletteDrafts[] }> {
   constructor(

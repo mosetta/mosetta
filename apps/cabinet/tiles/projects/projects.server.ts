@@ -14,6 +14,7 @@ const problem = (error: unknown): { readonly ok: false; readonly code: string; r
   };
 };
 
+/** @action-case cabinet.projects.my-account [auth,validation,happy,error] — Load signed-in person sites, quota, and available distributions */
 @DiServerAction(myAccountToken, { description: 'The signed-in person’s sites and project quota' })
 class MyAccountAction extends ServerAction<{}, TMyAccount> {
   constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {
@@ -43,6 +44,7 @@ class MyAccountAction extends ServerAction<{}, TMyAccount> {
   }
 }
 
+/** @action-case cabinet.projects.create-site [auth,validation,happy,error] — Provision a new site with idempotent requestId and subdomain */
 @DiServerAction(createSiteToken, { description: 'Create a site with a stable creation attempt' })
 class CreateSiteAction extends ServerAction<{ requestId: string; subdomain: string }, TCreateSite> {
   constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {
@@ -67,6 +69,7 @@ class CreateSiteAction extends ServerAction<{ requestId: string; subdomain: stri
   }
 }
 
+/** @action-case cabinet.projects.remove-site [auth,validation,happy,error] — Remove an owned site after confirming its address */
 @DiServerAction(removeSiteToken, { description: 'Remove a site after confirming its address' })
 class RemoveSiteAction extends ServerAction<{ id: string; confirm: string }, TRemoveSite> {
   constructor(@DiInject(PLATFORM_TOKEN) private readonly platform: IPlatformOperations | null) {

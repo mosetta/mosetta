@@ -29,6 +29,15 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm docs:check
       - run: pnpm ui-registry:check
+      - run: pnpm action-registry:check --json-out reports/action-registry.json
+      - name: Action registry report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: action-registry-report
+          path: reports/action-registry.json
+          if-no-files-found: ignore
+          retention-days: 14
 
   unit:
     name: Unit tests
