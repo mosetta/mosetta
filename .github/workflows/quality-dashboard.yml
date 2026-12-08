@@ -1,0 +1,53 @@
+name: Quality Dashboard
+
+on:
+  workflow_run:
+    workflows: [tests, Deploy stages]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: pages-quality-dashboard
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build-and-deploy:
+    name: Build & deploy Quality Dashboard (/quality/)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-tests
+      - name: Generate fresh coverage, UI registry, and Action registry JSON reports
+        run: |
+          mkdir -p reports
+          pnpm test:coverage --reporter=default --reporter=json --outputFile=reports/unit.json
+          pnpm coverage:check
+          node tools/ui-registry/cli.mjs report --mode mosetta --json-out reports/ui-registry.json >/dev/null
+          node tools/action-registry/cli.mjs report --mode mosetta --json-out reports/action-registry.json >/dev/null
+      - name: Collect live metrics and build static Quality Dashboard
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node tools/quality-dashboard/collect.mjs --out dist-pages/quality/data
+          node tools/quality-dashboard/build.mjs --out dist-pages
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-pages
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
