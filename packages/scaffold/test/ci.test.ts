@@ -36,6 +36,7 @@ describe('@mosetta/scaffold CI templates and package-native manifests', () => {
     expect(workflow).toContain('--title "$PR_TITLE"');
     expect(workflow).toContain('--source github-pr');
     expect(workflow).toContain('<!-- mosetta-draft-preview -->');
+    expect(workflow).toContain('pnpm exec vitest run');
     expect(workflow).toContain('mosetta push --check --no-build');
     expect(workflow).toContain('mosetta push --no-build');
     expect(workflow).toContain('secrets.MOSETTA_TOKEN');
@@ -56,6 +57,7 @@ describe('@mosetta/scaffold CI templates and package-native manifests', () => {
     expect(freshContent).toContain('npm ci');
     expect(freshContent).toContain('--channel "mr-$' + '{CI_MERGE_REQUEST_IID}"');
     expect(freshContent).toContain('--source gitlab-mr');
+    expect(freshContent).toContain('npx vitest run');
     expect(freshContent).toContain('mosetta push --check --no-build');
     expect(freshContent).toContain('$CI_COMMIT_BRANCH == "production"');
 

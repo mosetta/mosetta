@@ -3,6 +3,7 @@ import { BlogPostHeaderTile } from './blogPostHeaderTile';
 import { BlogPostListTile } from './blogPostListTile';
 import { ProjectBaseTemplates } from './projectBaseTemplates';
 import type { IProjectTemplateContext } from './projectBaseTemplates';
+import { ProjectTestTemplates } from './projectTestTemplates';
 
 /** Populates the `blog` project template (masthead, SQLite-backed post list/detail tile, index and post pages). */
 export class BlogProjectTemplate {
@@ -14,6 +15,7 @@ export class BlogProjectTemplate {
     files.set('pages/home/versions/1.json', BlogProjectTemplate.renderHomePage(packageName, version));
     files.set('pages/post/page.json', ProjectBaseTemplates.pageMetaJson());
     files.set('pages/post/versions/1.json', BlogProjectTemplate.renderPostPage(packageName, version));
+    ProjectTestTemplates.populateBlogTests(files);
   }
 
   private static renderHomePage(packageName: string, version: string): string {

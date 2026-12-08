@@ -158,6 +158,8 @@ ${installSteps}
     steps:
       - uses: actions/checkout@v4
 ${installSteps}
+      - name: Run tests
+        run: ${execPrefix} vitest run
       - name: Build palette
         run: ${execPrefix} mosetta build
       - name: Check palette version against platform
@@ -172,6 +174,8 @@ ${installSteps}
     steps:
       - uses: actions/checkout@v4
 ${installSteps}
+      - name: Run tests
+        run: ${execPrefix} vitest run
       - name: Build palette
         run: ${execPrefix} mosetta build
       - name: Release palette
@@ -229,6 +233,7 @@ ${installSteps}
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
+    - ${execPrefix} vitest run
     - ${execPrefix} mosetta build
     - ${execPrefix} mosetta push --check --no-build
 
@@ -238,6 +243,7 @@ mosetta:release:
   rules:
     - if: '$CI_COMMIT_BRANCH == "${branch}" && $CI_PIPELINE_SOURCE == "push"'
   script:
+    - ${execPrefix} vitest run
     - ${execPrefix} mosetta build
     - ${execPrefix} mosetta push --no-build
 `;

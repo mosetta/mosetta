@@ -1,6 +1,7 @@
 import { ScaffoldNames } from '../validation';
 import { ProjectBaseTemplates } from './projectBaseTemplates';
 import type { IProjectTemplateContext } from './projectBaseTemplates';
+import { ProjectTestTemplates } from './projectTestTemplates';
 import { StarterCounterTile } from './starterCounterTile';
 import { StarterHeroTile } from './starterHeroTile';
 
@@ -12,6 +13,7 @@ export class StarterProjectTemplate {
     StarterCounterTile.populate(files);
     files.set('pages/home/page.json', ProjectBaseTemplates.pageMetaJson());
     files.set('pages/home/versions/1.json', StarterProjectTemplate.renderHomePage(packageName, version));
+    ProjectTestTemplates.populateStarterTests(files);
   }
 
   private static renderHomePage(packageName: string, version: string): string {

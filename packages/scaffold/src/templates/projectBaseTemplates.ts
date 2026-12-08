@@ -1,5 +1,6 @@
 import { ScaffoldNames } from '../validation';
 import { ProjectDocsTemplates } from './projectDocsTemplates';
+import { ProjectTestTemplates } from './projectTestTemplates';
 
 export type TProjectTemplate = 'starter' | 'blank' | 'blog';
 
@@ -82,6 +83,7 @@ export class ProjectBaseTemplates {
   static populate(files: Map<string, string>, context: IProjectBaseContext): void {
     files.set('package.json', ProjectBaseTemplates.renderPackageJson(context.name, context.version, context.template));
     files.set('tsconfig.json', ProjectBaseTemplates.renderTsconfigJson());
+    files.set('vitest.config.ts', ProjectTestTemplates.renderVitestConfig());
     files.set('config.json', ProjectBaseTemplates.renderConfigJson(context.name));
     files.set('.gitignore', ProjectBaseTemplates.renderGitignore());
     files.set('README.md', ProjectDocsTemplates.renderReadmeMd(context.name, context.template));
@@ -104,6 +106,7 @@ export class ProjectBaseTemplates {
       scripts: {
         dev: 'mosetta dev',
         build: 'mosetta build',
+        test: 'vitest run',
         push: 'mosetta push',
         'push:draft': 'mosetta push --draft',
         typecheck: 'tsc --noEmit',
@@ -118,9 +121,11 @@ export class ProjectBaseTemplates {
       devDependencies: {
         '@mosetta/cli': 'latest',
         '@mosetta/editor': 'latest',
+        '@mosetta/testing': 'latest',
         '@types/react': '^19.0.0',
         '@types/react-dom': '^19.0.0',
         typescript: '^5.7.0',
+        vitest: '^3.2.0',
       },
       pnpm: {
         onlyBuiltDependencies: ['esbuild'],
@@ -146,7 +151,7 @@ export class ProjectBaseTemplates {
         emitDecoratorMetadata: true,
         lib: ['DOM', 'DOM.Iterable', 'ESNext'],
       },
-      include: ['tiles/**/*.ts', 'tiles/**/*.tsx'],
+      include: ['tiles/**/*.ts', 'tiles/**/*.tsx', 'tests/**/*.ts', 'tests/**/*.tsx'],
     }, null, 2)}\n`;
   }
 

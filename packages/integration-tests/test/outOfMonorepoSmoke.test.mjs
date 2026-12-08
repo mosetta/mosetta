@@ -35,6 +35,7 @@ const CLOSURE_ROOTS = [
   '@mosetta/settings',
   '@mosetta/server-action',
   '@mosetta/editor',
+  '@mosetta/testing',
 ];
 
 const tempDirs = [];
@@ -297,13 +298,21 @@ describe('out-of-monorepo npm tarball smoke test (P0.2)', () => {
 
     const appMosettaBin = path.join(appDir, 'node_modules', '.bin', 'mosetta');
 
-    // 3. Run full production build (including TypeScript typecheck!)
+    // 3. Run full production build (including TypeScript typecheck!) and generated Vitest suite
     await runCmd(appMosettaBin, ['build'], {
       cwd: appDir,
       env: pnpmEnv,
       timeout: 120_000,
     });
     expect(fs.existsSync(path.join(appDir, 'dist', 'public', 'index.json'))).toBe(true);
+
+    const appVitestBin = path.join(appDir, 'node_modules', '.bin', 'vitest');
+    const testRun = await runCmd(appVitestBin, ['run'], {
+      cwd: appDir,
+      env: pnpmEnv,
+      timeout: 120_000,
+    });
+    expect(testRun.stdout).toContain('2 passed');
 
     // 3b. Verify symlinked --root resolves non-hoisted .pnpm dependencies cleanly (Advisory 5)
     const symlinkRoot = path.join(workDir, 'my-app-symlink');

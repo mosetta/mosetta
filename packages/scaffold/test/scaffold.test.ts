@@ -291,14 +291,25 @@ describe('@mosetta/scaffold ProjectScaffold', () => {
     expect(pkg.mosetta).toEqual({ title: '@acme/web' });
     expect(pkg.scripts.dev).toBe('mosetta dev');
     expect(pkg.scripts.build).toBe('mosetta build');
+    expect(pkg.scripts.test).toBe('vitest run');
     expect(pkg.scripts.push).toBe('mosetta push');
     expect(pkg.scripts['push:draft']).toBe('mosetta push --draft');
     expect(pkg.devDependencies['@mosetta/editor']).toBeDefined();
+    expect(pkg.devDependencies['@mosetta/testing']).toBeDefined();
+    expect(pkg.devDependencies.vitest).toBeDefined();
+
+    expect(files.get('vitest.config.ts')).toContain('vitest/config');
+    const testFiles = [...files.keys()].filter((p) => p.startsWith('tests/') && p.endsWith('.test.ts'));
+    expect(testFiles.length).toBeGreaterThanOrEqual(1);
+    for (const testFile of testFiles) {
+      expect(files.get(testFile)).toContain('@mosetta/testing');
+    }
 
     const tsconfig = JSON.parse(files.get('tsconfig.json')!);
     expect(tsconfig.compilerOptions.experimentalDecorators).toBe(true);
     expect(tsconfig.compilerOptions.jsx).toBe('react-jsx');
     expect(tsconfig.compilerOptions.strict).toBe(true);
+    expect(tsconfig.include).toContain('tests/**/*.ts');
 
     const configJson = JSON.parse(files.get('config.json')!);
     expect(configJson).toEqual({ namespace: '@acme/web' });
