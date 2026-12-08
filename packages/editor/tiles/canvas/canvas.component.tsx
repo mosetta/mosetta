@@ -20,6 +20,7 @@ import { previewOpenHref } from '@mosetta/content/preview';
 import { useServerAction } from '@mosetta/react/server-action';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { DOCK_TAB_TOKEN } from '@mosetta/ui';
+import '@mosetta/ui/platform-theme.css';
 import '../content/workbenchScale.css';
 import './canvas.css';
 import { paletteDraftsToken } from '../content/contentCommon';

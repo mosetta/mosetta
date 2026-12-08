@@ -6,7 +6,6 @@ on:
     paths:
       - '.changeset/*.md'
       - '!.changeset/README.md'
-      - 'packages/*/package.json'
   workflow_dispatch:
     inputs:
       channel:
@@ -80,42 +79,8 @@ jobs:
             : [];
           if (changesets.length > 0) {
             setOut('true', 'latest', `pending changesets: ${changesets.join(', ')}`);
-            process.exit(0);
-          }
-
-          const before = process.env.EVENT_BEFORE || '';
-          const after = process.env.GITHUB_SHA || 'HEAD';
-          if (!before || /^0+$/.test(before)) {
-            setOut('true', 'latest', 'push without before SHA');
-            process.exit(0);
-          }
-
-          const changed = execFileSync('git', ['diff', '--name-only', before, after, '--', 'packages/*/package.json'], { encoding: 'utf8' })
-            .split('\n')
-            .map((s) => s.trim())
-            .filter(Boolean);
-
-          const bumped = [];
-          for (const file of changed) {
-            if (!fs.existsSync(file)) continue;
-            const nextPkg = JSON.parse(fs.readFileSync(file, 'utf8'));
-            if (nextPkg.private) continue;
-            let prevVersion = null;
-            try {
-              const prevRaw = execFileSync('git', ['show', `${before}:${file}`], { encoding: 'utf8' });
-              prevVersion = JSON.parse(prevRaw).version ?? null;
-            } catch {
-              // Newly added public package.
-            }
-            if (nextPkg.version && nextPkg.version !== prevVersion) {
-              bumped.push(`${nextPkg.name}@${nextPkg.version}`);
-            }
-          }
-
-          if (bumped.length > 0) {
-            setOut('true', 'latest', `version bumped: ${bumped.join(', ')}`);
           } else {
-            setOut('false', 'none', 'no pending changesets and no public package version bump');
+            setOut('false', 'none', 'no pending changesets (use workflow_dispatch to publish version bumps to npm)');
           }
           JS
 

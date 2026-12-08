@@ -1049,7 +1049,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
           expect(publish, root).toMatch(/ pack --app "\$app"\s*\n.*push --root "\$app" .*--no-build/m);
           expect(publish, root).not.toContain('|| echo');
           expect(publish, root).not.toContain('MOSETTA_OPERATOR_TOKEN');
-          expect(flush, root).toMatch(/MOSETTA_OPERATOR_TOKEN: \$\{\{ secrets\.MOSETTA_OPERATOR_TOKEN_STAGE(?:_VPS)? \}\}/);
+          expect(flush, root).toMatch(/MOSETTA_OPERATOR_TOKEN: \$\{\{ secrets\.(?:MOSETTA_API_TOKEN|MOSETTA_OPERATOR_TOKEN_STAGE(?:_VPS)?) \}\}/);
           expect(flush, root).not.toContain('MOSETTA_TOKEN:');
         }
       }

@@ -39,7 +39,7 @@ import { ClientPreviewFrameHost } from './clientPreviewHost';
 import { EmbeddedDocuments, InMemoryEditorBackend } from './inMemoryBackend';
 import { LocalTilesHolder } from './localTilesHolder';
 
-const DEFAULT_EDITOR_VERSION = '0.0.97';
+const DEFAULT_EDITOR_VERSION = '0.0.99';
 const EDITOR_VERSION_RE = /@mosetta\/editor@([0-9]+(?:\.[0-9]+)*(?:-[0-9A-Za-z.-]+)?)(?:\/([A-Za-z0-9_.-]+))?/g;
 
 export interface IEmbeddedPaletteInfo {

@@ -10,7 +10,9 @@ import type { IPageDoc } from '@mosetta/content';
 import { BlueprintRoot, ProvideDiScope, useDiOptional } from '@mosetta/react';
 import { TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import { usePlatformTheme } from '@mosetta/ui';
-import '@mosetta/ui/platform-theme.css';
+// `@mosetta/editor/embedded` is a JS library entrypoint (built via buildDependency, not a tile),
+// so it must never import `.css` files directly; its mounted `treeView` and `canvas` tiles load
+// `@mosetta/ui/platform-theme.css` through the tile CSS pipeline.
 import { TooltipHost } from '../../tiles/content/tooltips';
 import {
   EmbeddedEditorRuntime,
