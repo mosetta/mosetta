@@ -103,7 +103,7 @@ export class OpenAiTranscriber implements ITranscriber {
     this.baseUrl = ProviderHttp.trimTrailingSlash(options.baseUrl ?? DEFAULT_OPENAI_BASE_URL);
     this.apiKey = options.apiKey;
     this.model = options.model ?? DEFAULT_OPENAI_TRANSCRIPTION_MODEL;
-    this.fetchImpl = options.fetchImpl ?? ((...args) => fetch(...args));
+    this.fetchImpl = options.fetchImpl ?? fetch.bind(globalThis);
   }
 
   async transcribe(audio: ArrayBuffer): Promise<ITranscript> {

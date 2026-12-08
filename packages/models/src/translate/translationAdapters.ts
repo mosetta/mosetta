@@ -66,7 +66,7 @@ export class OpenAiCompatibleTranslator implements ITranslator {
     this.baseUrl = ProviderHttp.trimTrailingSlash(options.baseUrl ?? DEFAULT_OPENAI_BASE_URL);
     this.apiKey = options.apiKey;
     this.model = options.model ?? DEFAULT_OPENAI_TRANSLATION_MODEL;
-    this.fetchImpl = options.fetchImpl ?? ((...args) => fetch(...args));
+    this.fetchImpl = options.fetchImpl ?? fetch.bind(globalThis);
   }
 
   async translate(...args: TTranslateArgs): Promise<readonly string[]> {
@@ -114,7 +114,7 @@ export class AnthropicTranslator implements ITranslator {
     this.baseUrl = ProviderHttp.trimTrailingSlash(options.baseUrl ?? DEFAULT_ANTHROPIC_BASE_URL);
     this.apiKey = options.apiKey;
     this.model = options.model ?? DEFAULT_ANTHROPIC_TRANSLATION_MODEL;
-    this.fetchImpl = options.fetchImpl ?? ((...args) => fetch(...args));
+    this.fetchImpl = options.fetchImpl ?? fetch.bind(globalThis);
   }
 
   async translate(...args: TTranslateArgs): Promise<readonly string[]> {
