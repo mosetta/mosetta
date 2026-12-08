@@ -1,4 +1,7 @@
-/** @ui-surface workbench.telemetry-kpis — Telemetry KPI summary cards */
+/**
+ * @ui-surface workbench.telemetry-kpis — Telemetry KPI summary cards
+ * @ui-case workbench.telemetry-kpis.summary-and-error-state — Telemetry KPI cards display traces, visitors, events, and highlighted error count, and show fetch errors
+ */
 import { Errors } from '@mosetta/core';
 import { defineComponentSide, markInternalTile, useSettings } from '@mosetta/react';
 import { useEffect, useState, type ReactElement } from 'react';

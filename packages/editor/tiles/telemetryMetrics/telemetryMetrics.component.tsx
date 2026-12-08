@@ -1,4 +1,7 @@
-/** @ui-surface workbench.telemetry-metrics — Telemetry time-series metrics view */
+/**
+ * @ui-surface workbench.telemetry-metrics — Telemetry time-series metrics view
+ * @ui-case workbench.telemetry-metrics.presets-and-visualizations — Metrics view switches query presets, renders scalar, timeseries, and table bar aggregations with drill-down, and surfaces errors
+ */
 import { Errors } from '@mosetta/core';
 import { defineComponentSide, markInternalTile, useDiOptional, useRoute, useSettings } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';

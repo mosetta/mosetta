@@ -1,4 +1,7 @@
-/** @ui-surface workbench.telemetry-query-bar — Telemetry filter and time-range query bar */
+/**
+ * @ui-surface workbench.telemetry-query-bar — Telemetry filter and time-range query bar
+ * @ui-case workbench.telemetry-query-bar.query-and-recents — Query bar displays unavailable notice without telemetry capability, validates and submits queries, applies time-range chips, pins period, and manages recents modal
+ */
 import { defineComponentSide, markInternalTile, useDiOptional, useRoute, useSettings } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';

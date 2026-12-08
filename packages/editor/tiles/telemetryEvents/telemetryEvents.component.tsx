@@ -1,4 +1,7 @@
-/** @ui-surface workbench.telemetry-events — Telemetry live event stream table */
+/**
+ * @ui-surface workbench.telemetry-events — Telemetry live event stream table
+ * @ui-case workbench.telemetry-events.table-and-live-tail — Events view loads rows, expands row details, appends field filter to query, toggles live tail SSE stream, and surfaces errors
+ */
 import { Errors } from '@mosetta/core';
 import { defineComponentSide, markInternalTile, useSettings } from '@mosetta/react';
 import type { ITelemetryEvent, ITelemetryQueryResult } from '@mosetta/telemetry';

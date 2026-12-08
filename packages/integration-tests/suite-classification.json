@@ -1,0 +1,983 @@
+{
+  "generatedAt": "2026-12-08T16:19:14.898Z",
+  "totalFiles": 97,
+  "summary": {
+    "local-build": 28,
+    "local-runtime": 33,
+    "local-server": 24,
+    "stage-parity-candidate": 12,
+    "exclusive": 7
+  },
+  "files": [
+    {
+      "file": "test/assistantFeedUi.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "Pure jsdom UI test for AssistantPanel Feed/Playground mode; stays in PR-gate."
+    },
+    {
+      "file": "test/bootE2E.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 6,
+      "prGate": true,
+      "stageParityNote": "Pure jsdom SSG boot-through-entries chain; stays in PR-gate."
+    },
+    {
+      "file": "test/browserField.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 7,
+      "prGate": true,
+      "stageParityNote": "Pure build resolver test for legacy package.json#browser field; stays in PR-gate."
+    },
+    {
+      "file": "test/buildActionE2E.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 5,
+      "prGate": true,
+      "stageParityNote": "Server build action executing via Node runner; stays in PR-gate."
+    },
+    {
+      "file": "test/buildArchive.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 5,
+      "prGate": true,
+      "stageParityNote": "Portable binary tar build archive contract; stays in PR-gate."
+    },
+    {
+      "file": "test/buildConfig.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 2,
+      "prGate": true,
+      "stageParityNote": "mosetta.build.mjs esbuild plugin/hook extensibility; stays in PR-gate."
+    },
+    {
+      "file": "test/buildReleased.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 2,
+      "prGate": true,
+      "stageParityNote": "Incremental build against pre-released catalog versions; stays in PR-gate."
+    },
+    {
+      "file": "test/cabinetHeaderUi.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "Pure jsdom Cabinet TopBar auth-state UI verification; stays in PR-gate."
+    },
+    {
+      "file": "test/clientNavigationE2E.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 4,
+      "prGate": true,
+      "stageParityNote": "jsdom client-side navigation against dev server; stays in PR-gate."
+    },
+    {
+      "file": "test/contentEndpoints.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 11,
+      "prGate": true,
+      "stageParityNote": "Typed content commands and closed raw storage endpoints on dev worker; stays in PR-gate."
+    },
+    {
+      "file": "test/contentModel.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 10,
+      "prGate": true,
+      "stageParityNote": "@mosetta/content zod schemas and revision state machine; stays in PR-gate."
+    },
+    {
+      "file": "test/cssMinify.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 4,
+      "prGate": true,
+      "stageParityNote": "Prod CSS minification post-pass; stays in PR-gate."
+    },
+    {
+      "file": "test/cssShared.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 2,
+      "prGate": true,
+      "stageParityNote": "Shared CSS catalog entities emitted by build; stays in PR-gate."
+    },
+    {
+      "file": "test/deployOrder.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 27,
+      "prGate": true,
+      "stageParityNote": "CLI deploy upload ordering, release plan, and atomic release store; stays in PR-gate."
+    },
+    {
+      "file": "test/devDependencyPolicy.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "Prod closure devDependencies isolation policy; stays in PR-gate."
+    },
+    {
+      "file": "test/devProjectMemoryNative.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 5,
+      "prGate": true,
+      "stageParityNote": "Native local dev-runtime project metadata and persistent actor; stays in PR-gate."
+    },
+    {
+      "file": "test/devSiteIconE2E.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "Typed site icon via local dev-runtime, SITE, and persistent domain fences; stays in PR-gate."
+    },
+    {
+      "file": "test/developerOnboardingE2E.test.mjs",
+      "exclusive": false,
+      "category": "stage-parity-candidate",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 5,
+      "prGate": true,
+      "stageParityNote": "Keep in PR-gate as fast hermetic CLI/MCP/Cabinet onboarding guard; track stage-parity counterpart for live Cloud/MCP/Cabinet flows (PM-0032)."
+    },
+    {
+      "file": "test/disposableBuilder.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 2,
+      "prGate": true,
+      "stageParityNote": "Builder broker container args and job packing; stays in PR-gate."
+    },
+    {
+      "file": "test/disposableBuilderOci.test.mjs",
+      "exclusive": false,
+      "category": "stage-parity-candidate",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 1,
+      "prGate": false,
+      "stageParityNote": "Docker/OCI disposable builder test gated on MOSETTA_TEST_BUILDER_IMAGE (skipped in default PR-gate); run in stage/OCI verification lane."
+    },
+    {
+      "file": "test/distributionCatalog.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 7,
+      "prGate": true,
+      "stageParityNote": "Distribution catalog metadata emitted by build; stays in PR-gate."
+    },
+    {
+      "file": "test/editorContentE2E.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 11,
+      "prGate": true,
+      "stageParityNote": "@mosetta/editor content server module revision lifecycle against dev provider; stays in PR-gate."
+    },
+    {
+      "file": "test/engineHook.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "mosetta.engine.mjs esbuild escape hatch; stays in PR-gate."
+    },
+    {
+      "file": "test/exclusive/buildCache.test.mjs",
+      "exclusive": true,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 7,
+      "prGate": true,
+      "stageParityNote": "Exclusive on-disk fixture test for incremental dev build cache; stays in PR-gate."
+    },
+    {
+      "file": "test/exclusive/devReload.test.mjs",
+      "exclusive": true,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 5,
+      "prGate": true,
+      "stageParityNote": "Exclusive on-disk fixture test for dev reload vs silent content edit policy; stays in PR-gate."
+    },
+    {
+      "file": "test/exclusive/devSinglePort.test.mjs",
+      "exclusive": true,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 11,
+      "prGate": true,
+      "stageParityNote": "Exclusive single-port dev server contract (static, render, SigV4 ACL, lockfile, SSE); stays in PR-gate."
+    },
+    {
+      "file": "test/exclusive/dockArrange.test.mjs",
+      "exclusive": true,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 6,
+      "prGate": true,
+      "stageParityNote": "Exclusive jsdom dockview layout arrange algorithm; stays in PR-gate."
+    },
+    {
+      "file": "test/exclusive/editorUiE2E.test.mjs",
+      "exclusive": true,
+      "category": "stage-parity-candidate",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 4,
+      "prGate": true,
+      "stageParityNote": "Keep in PR-gate as hermetic UI-to-server editor loop guard; overlaps with PM-0032/e2e-canary live editor publish flow."
+    },
+    {
+      "file": "test/exclusive/workbenchE2E.test.mjs",
+      "exclusive": true,
+      "category": "stage-parity-candidate",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 49,
+      "prGate": true,
+      "stageParityNote": "Keep in PR-gate as hermetic 52-case workbench guard; overlaps with PM-0032/e2e-canary live workbench editing flow."
+    },
+    {
+      "file": "test/exclusive/workbenchReload.test.mjs",
+      "exclusive": true,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "Exclusive jsdom workbench reload persistence of open draft canvases; stays in PR-gate."
+    },
+    {
+      "file": "test/executorContract.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 4,
+      "prGate": true,
+      "stageParityNote": "jsdom FetchServerActionExecutor error trichotomy contract; stays in PR-gate."
+    },
+    {
+      "file": "test/factoryGate.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 35,
+      "prGate": true,
+      "stageParityNote": "FactoryGate request routing and isolate dispatch contract; stays in PR-gate."
+    },
+    {
+      "file": "test/factoryGateDescriptor.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 5,
+      "prGate": true,
+      "stageParityNote": "FactoryGate private tile host descriptor and SRI integrity; stays in PR-gate."
+    },
+    {
+      "file": "test/factoryGateOverride.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 8,
+      "prGate": true,
+      "stageParityNote": "FactoryGate draft block overrides per host request; stays in PR-gate."
+    },
+    {
+      "file": "test/factoryGateTileHosts.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 5,
+      "prGate": true,
+      "stageParityNote": "FactoryGate multi-source tile host composition; stays in PR-gate."
+    },
+    {
+      "file": "test/factoryLoaderAndDynamicImport.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 5,
+      "prGate": true,
+      "stageParityNote": "esbuild passive factory toolchain, dynamic import(), native SRI, and WASM parity; stays in PR-gate."
+    },
+    {
+      "file": "test/forgeSources.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 4,
+      "prGate": true,
+      "stageParityNote": "Palette build from sources in apps/builder/sources.mjs; stays in PR-gate."
+    },
+    {
+      "file": "test/hookClient.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 2,
+      "prGate": true,
+      "stageParityNote": "jsdom useServerAction behavior matrix under React; stays in PR-gate."
+    },
+    {
+      "file": "test/hookPreact.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 2,
+      "prGate": true,
+      "stageParityNote": "jsdom useServerAction behavior matrix under Preact; stays in PR-gate."
+    },
+    {
+      "file": "test/identityPassE2E.test.mjs",
+      "exclusive": false,
+      "category": "stage-parity-candidate",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 2,
+      "prGate": true,
+      "stageParityNote": "Keep in PR-gate as fast hermetic Web Crypto / JWKS cross-isolate guard; track alongside stage auth parity."
+    },
+    {
+      "file": "test/isolateRequestGrants.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": true,
+      "usesJsdom": false,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "Real workerd worker-loader request capability grants; stays in PR-gate."
+    },
+    {
+      "file": "test/isolateSiblings.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": true,
+      "usesJsdom": false,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "Real workerd worker-loader sibling module import pin; stays in PR-gate."
+    },
+    {
+      "file": "test/layoutE2E.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "jsdom @mosetta/ui-kit-react dock module E2E; stays in PR-gate."
+    },
+    {
+      "file": "test/mcpManagedContentE2E.test.mjs",
+      "exclusive": false,
+      "category": "stage-parity-candidate",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "Keep in PR-gate as fast hermetic MCP managed-content guard; overlaps with PM-0032 stage MCP canary."
+    },
+    {
+      "file": "test/membersUi.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 7,
+      "prGate": true,
+      "stageParityNote": "jsdom people and role screens with project authority; stays in PR-gate."
+    },
+    {
+      "file": "test/memoryAppE2E.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 5,
+      "prGate": true,
+      "stageParityNote": "Pure in-RAM build + dev-runtime E2E (0 disk, 0 ports, 0 workerd); stays in PR-gate."
+    },
+    {
+      "file": "test/monolithPortParity.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "Private monolith port-resolution parity vs esbuild resolver; stays in PR-gate."
+    },
+    {
+      "file": "test/multiversion.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 2,
+      "prGate": true,
+      "stageParityNote": "Multiversion react@18 + react@19 collapse via factory module loader; stays in PR-gate."
+    },
+    {
+      "file": "test/namingParity.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 2,
+      "prGate": true,
+      "stageParityNote": "Canonical naming encoder parity between @mosetta/core and @mosetta/cli; stays in PR-gate."
+    },
+    {
+      "file": "test/navigationLoadingUi.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "jsdom Workbench navigation loading/race/error/prefetch UI; stays in PR-gate."
+    },
+    {
+      "file": "test/npmLockScan.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "package-lock.json v2/v3 scanner dialect; stays in PR-gate."
+    },
+    {
+      "file": "test/oidcE2E.test.mjs",
+      "exclusive": false,
+      "category": "stage-parity-candidate",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 5,
+      "prGate": true,
+      "stageParityNote": "Keep in PR-gate as fast hermetic OIDC/PKCE/RS256/session guard; track as stage-parity counterpart to live stage OIDC auth."
+    },
+    {
+      "file": "test/outOfMonorepoSmoke.test.mjs",
+      "exclusive": false,
+      "category": "stage-parity-candidate",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "Keep in PR-gate as packed npm tarball smoke guard; overlaps with release/stage packaging smoke."
+    },
+    {
+      "file": "test/packageNativePalettes.cliPublish.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 15,
+      "prGate": true,
+      "stageParityNote": "CLI publish config (.mosetta/publish.json), login/link/push/doctor/S3 deploy; stays in PR-gate."
+    },
+    {
+      "file": "test/packageNativePalettes.invariants.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 30,
+      "prGate": true,
+      "stageParityNote": "Package manifest invariants, @mosetta/docs rename, and checkPackages rules; stays in PR-gate."
+    },
+    {
+      "file": "test/packageNativePalettes.manifest.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 21,
+      "prGate": true,
+      "stageParityNote": "package.json#exports and package.json#mosetta discovery contract; stays in PR-gate."
+    },
+    {
+      "file": "test/packageNativePalettes.namingRuntime.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 33,
+      "prGate": true,
+      "stageParityNote": "Canonical naming parser/serializer and runtime loader in jsdom; stays in PR-gate."
+    },
+    {
+      "file": "test/packageNativePalettes.pairwiseAndScenarios.test.mjs",
+      "exclusive": false,
+      "category": "stage-parity-candidate",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 23,
+      "prGate": true,
+      "stageParityNote": "Keep in PR-gate as hermetic Tier 3/4 package-native lifecycle matrix; track alongside stage palette publish parity."
+    },
+    {
+      "file": "test/packageNativePalettes.serverHostApi.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 45,
+      "prGate": true,
+      "stageParityNote": "Server SSR closure, version alignment, routes, boundaries, and secrets; stays in PR-gate."
+    },
+    {
+      "file": "test/packageNativePalettes.toolingCi.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 26,
+      "prGate": true,
+      "stageParityNote": "dev-runtime serving, scaffold, create-mosetta, and lock/typecheck tooling; stays in PR-gate."
+    },
+    {
+      "file": "test/pageDocument.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "Page document JSON envelope contract for client navigation; stays in PR-gate."
+    },
+    {
+      "file": "test/previewBridge.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 15,
+      "prGate": true,
+      "stageParityNote": "jsdom editor-preview MessageChannel bridge protocol; stays in PR-gate."
+    },
+    {
+      "file": "test/privateCatalog.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "Private catalog descriptors emitted for server/ssr entities; stays in PR-gate."
+    },
+    {
+      "file": "test/projectRetirementWorkerd.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": true,
+      "usesJsdom": false,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "Real workerd native SQLite registry upgrade and authorized project retirement; stays in PR-gate."
+    },
+    {
+      "file": "test/publicEgress.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 2,
+      "prGate": true,
+      "stageParityNote": "VPS public Internet connector SSRF/egress policy contract; stays in PR-gate."
+    },
+    {
+      "file": "test/publicEgressOci.test.mjs",
+      "exclusive": false,
+      "category": "stage-parity-candidate",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 1,
+      "prGate": false,
+      "stageParityNote": "Docker Compose + Supabase Edge Runtime Deno egress allowlist test gated on MOSETTA_TEST_EDGE_IMAGE (skipped in default PR-gate); run in stage-vps/OCI verification lane."
+    },
+    {
+      "file": "test/publicKeysCacheNative.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": true,
+      "usesJsdom": false,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "Real workerd concurrent cold public key cache across entrypoint events; stays in PR-gate."
+    },
+    {
+      "file": "test/publishedPages.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 6,
+      "prGate": true,
+      "stageParityNote": "Published pages listing against live dev content provider; stays in PR-gate."
+    },
+    {
+      "file": "test/render.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 2,
+      "prGate": true,
+      "stageParityNote": "Thin render worker fetch handler against static provider; stays in PR-gate."
+    },
+    {
+      "file": "test/renderHeadless.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "jsdom headless render script-facet mount path; stays in PR-gate."
+    },
+    {
+      "file": "test/renderLazy.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 2,
+      "prGate": true,
+      "stageParityNote": "jsdom lazy dynamic module loading with Suspense; stays in PR-gate."
+    },
+    {
+      "file": "test/renderResilience.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 2,
+      "prGate": true,
+      "stageParityNote": "jsdom broken module fault-isolation; stays in PR-gate."
+    },
+    {
+      "file": "test/requestCaps.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": true,
+      "usesJsdom": false,
+      "testCount": 2,
+      "prGate": true,
+      "stageParityNote": "Real workerd request-bound SITE_TOKEN in cached native action isolate; stays in PR-gate."
+    },
+    {
+      "file": "test/resolveParity.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "probeFile resolver parity against Node module resolution; stays in PR-gate."
+    },
+    {
+      "file": "test/saFramework.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "@mosetta/server-action/server DI/decorator/Zod bundling; stays in PR-gate."
+    },
+    {
+      "file": "test/scopesUi.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 6,
+      "prGate": true,
+      "stageParityNote": "jsdom scope screens and Composer against real auth/controller/storage; stays in PR-gate."
+    },
+    {
+      "file": "test/secretsUi.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 2,
+      "prGate": true,
+      "stageParityNote": "jsdom Workbench SecretsView against real handleHostSecrets and AES-GCM; stays in PR-gate."
+    },
+    {
+      "file": "test/selectUi.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 2,
+      "prGate": true,
+      "stageParityNote": "jsdom @mosetta/ui Select keyboard/typeahead/portal behavior; stays in PR-gate."
+    },
+    {
+      "file": "test/serverActionE2E.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 8,
+      "prGate": true,
+      "stageParityNote": "Server action E2E through Node worker runner (@mosetta/dev-runtime); stays in PR-gate."
+    },
+    {
+      "file": "test/serverActionWrite.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 6,
+      "prGate": true,
+      "stageParityNote": "Editor write path crossing callback into typed local Root actor; stays in PR-gate."
+    },
+    {
+      "file": "test/serverBuild.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "Server-action private monolith build output; stays in PR-gate."
+    },
+    {
+      "file": "test/serviceBridgeNative.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": true,
+      "usesJsdom": false,
+      "testCount": 4,
+      "prGate": true,
+      "stageParityNote": "Real workerd physical private service invocation and callbacks via ctx.exports; stays in PR-gate."
+    },
+    {
+      "file": "test/servicesE2E.test.mjs",
+      "exclusive": false,
+      "category": "stage-parity-candidate",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 8,
+      "prGate": true,
+      "stageParityNote": "Keep in PR-gate as fast hermetic multi-site service federation guard; track stage-parity counterpart for cross-site services."
+    },
+    {
+      "file": "test/siteIsolate.test.mjs",
+      "exclusive": false,
+      "category": "local-server",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 9,
+      "prGate": true,
+      "stageParityNote": "Site isolate E2E through dev server (live page render and published revisions); stays in PR-gate."
+    },
+    {
+      "file": "test/ssrE2E.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "SSR E2E through Node worker runner and FactoryGate; stays in PR-gate."
+    },
+    {
+      "file": "test/ssrHead.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 4,
+      "prGate": true,
+      "stageParityNote": "SSR HeadChannel stabilized-zero counter on React and Preact; stays in PR-gate."
+    },
+    {
+      "file": "test/ssrHydrate.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "jsdom SSR hydration with ssr:false holes; stays in PR-gate."
+    },
+    {
+      "file": "test/ssrRender.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 6,
+      "prGate": true,
+      "stageParityNote": "Real server render into #root with CLI-built SSR grain; stays in PR-gate."
+    },
+    {
+      "file": "test/ssrShell.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 9,
+      "prGate": true,
+      "stageParityNote": "defineSsrSide HTML shell rendering; stays in PR-gate."
+    },
+    {
+      "file": "test/staticBuild.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 6,
+      "prGate": true,
+      "stageParityNote": "SSG static publish distributive layout; stays in PR-gate."
+    },
+    {
+      "file": "test/treeLoading.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 6,
+      "prGate": true,
+      "stageParityNote": "Runtime start() tree loading over multiple code sources; stays in PR-gate."
+    },
+    {
+      "file": "test/treeRender.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 2,
+      "prGate": true,
+      "stageParityNote": "jsdom live tree update re-render cost measurement; stays in PR-gate."
+    },
+    {
+      "file": "test/typecheckGate.test.mjs",
+      "exclusive": false,
+      "category": "local-build",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 3,
+      "prGate": true,
+      "stageParityNote": "CLI mosetta build TypeScript typecheck gate; stays in PR-gate."
+    },
+    {
+      "file": "test/uiKitE2E.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 4,
+      "prGate": true,
+      "stageParityNote": "jsdom @mosetta/ui-kit-react distributive E2E; stays in PR-gate."
+    },
+    {
+      "file": "test/uiLibrary.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": true,
+      "testCount": 4,
+      "prGate": true,
+      "stageParityNote": "jsdom @mosetta/ui library contract; stays in PR-gate."
+    },
+    {
+      "file": "test/verifyClosure.test.mjs",
+      "exclusive": false,
+      "category": "local-runtime",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 1,
+      "prGate": true,
+      "stageParityNote": "Dependency closure loading via @mosetta/runtime/loader; stays in PR-gate."
+    },
+    {
+      "file": "test/vpsHost.test.mjs",
+      "exclusive": false,
+      "category": "stage-parity-candidate",
+      "usesWorkerd": false,
+      "usesJsdom": false,
+      "testCount": 12,
+      "prGate": true,
+      "stageParityNote": "Keep in PR-gate as fast hermetic standalone VPS host guard; directly pairs with stage-vps (mosetta.link) parity in PM-0032/e2e-canary."
+    }
+  ]
+}

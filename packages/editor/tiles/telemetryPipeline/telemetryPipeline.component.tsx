@@ -1,4 +1,7 @@
-/** @ui-surface workbench.telemetry-pipeline — Telemetry ingestion pipeline status view */
+/**
+ * @ui-surface workbench.telemetry-pipeline — Telemetry ingestion pipeline status view
+ * @ui-case workbench.telemetry-pipeline.stages-and-drilldown — Pipeline view renders empty state, displays stage nodes when traces exist, navigates to filtered events on node click, and surfaces errors
+ */
 import { Errors } from '@mosetta/core';
 import { defineComponentSide, markInternalTile, useDiOptional, useRoute, useSettings } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';

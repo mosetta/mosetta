@@ -181,7 +181,7 @@ export class VpsPlatformAuthorities {
       cabinetProjectId: db.currentCabinetProjectIdSync(),
       hasSourcePolicyConfig: Boolean((cfg.env.ROOT_SOURCE_MODE?.trim() || 'origin') === 'origin'),
       policies: () => personalPlatformRuntimeOf(this.personalConfigOf())?.policies(),
-      platform: () => this.platformConfigOf(),
+      platform: () => this.platformConfigOf({ freshRegistry: true }),
       verifier: () => identityVerifierOf(identityConsumerEnv),
       ttlMs: () => identityConsumerConfigOf(identityConsumerEnv).ttlMs,
       contentFetch: () => fetchImpl,

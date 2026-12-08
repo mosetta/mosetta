@@ -259,6 +259,7 @@ export function collectWorkspaceTargets({ mosettaDir, cloudDir = null }) {
   for (const dir of [
     path.join(mosettaDir, 'packages/integration-tests/test'),
     path.join(mosettaDir, 'packages/unit-tests'),
+    path.join(mosettaDir, 'packages/editor/test'),
   ]) {
     for (const file of walkFiles(dir, isTestFile)) {
       testFiles.push({ file, kind: 'jsdom' });

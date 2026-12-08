@@ -1,4 +1,7 @@
-/** @ui-surface workbench.telemetry-catalog — Telemetry event catalog explorer */
+/**
+ * @ui-surface workbench.telemetry-catalog — Telemetry event catalog explorer
+ * @ui-case workbench.telemetry-catalog.browse-and-filter — Event schema catalog loads palette and host event groups, filters by search text, and surfaces fetch errors
+ */
 import { Errors } from '@mosetta/core';
 import { defineComponentSide, markInternalTile, useRoute } from '@mosetta/react';
 import { TelemetryTimeRangeParser } from '@mosetta/telemetry/query';
