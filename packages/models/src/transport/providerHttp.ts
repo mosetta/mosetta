@@ -69,7 +69,7 @@ export class WorkersAiRestClient implements IAiBinding {
   constructor(rest: ICloudflareAiRest) {
     this.accountId = rest.accountId;
     this.token = rest.token;
-    this.fetchImpl = rest.fetchImpl ?? fetch;
+    this.fetchImpl = rest.fetchImpl ?? ((...args) => fetch(...args));
   }
 
   async run(model: string, input: unknown): Promise<unknown> {
