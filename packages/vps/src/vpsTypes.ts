@@ -51,6 +51,8 @@ export interface IVpsEnv {
   readonly AUTHORIZATION_TTL_MS?: string;
   readonly INVITATION_TTL_SECONDS?: string;
   readonly LONG_SESSION_SUBJECTS?: string;
+  readonly E2E_SIGN_IN_SECRET?: string;
+  readonly E2E_SIGN_IN_ALLOWLIST?: string;
   readonly PREVIEW_SIGNING_KEY?: string;
   readonly COOKIE_SIGNING_KEY?: string;
   readonly OIDC_ISSUER?: string;

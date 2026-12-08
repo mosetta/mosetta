@@ -12,6 +12,13 @@ import { signedOutPage, signInFailedPage } from '../ui/identityPage';
 import { AuthHttpProtocol } from './httpProtocol';
 import type { IIdentityRuntime } from './runtime';
 
+export interface IE2eSignInConfig {
+  readonly secret: string;
+  readonly allowlist: ReadonlySet<string>;
+  readonly audience: string;
+  readonly issuer: string;
+}
+
 export interface IIdentitySignInConfig {
   readonly origin: string;
   readonly home: string;
@@ -22,10 +29,41 @@ export interface IIdentitySignInConfig {
   readonly revokeUpstream?: (personId: string) => Promise<void>;
   /** Operator-configured OIDC subjects or person IDs that receive 365-day browser sessions (e.g. E2E canary accounts). */
   readonly longSessionSubjects?: ReadonlySet<string>;
+  /** Stage-only E2E sign-in seam (fail-closed: disabled without secret or when audience === 'mosetta:prod'). */
+  readonly e2eSignIn?: IE2eSignInConfig;
 }
 
 const attemptCookie = (state: string): string => IDENTITY_COOKIE_PREFIX + 'oidc-' + state;
-const SIGN_IN_PATHS = new Set(['/start', '/callback/oidc', '/logout', '/signed-out']);
+const SIGN_IN_PATHS = new Set(['/start', '/callback/oidc', '/logout', '/signed-out', '/e2e/sign-in']);
+const E2E_SESSION_TTL_SECONDS = 3600;
+const E2E_SECRET_MIN_LEN = 32;
+const textEncoder = new TextEncoder();
+
+function constantTimeEqual(a: string, b: string): boolean {
+  const ab = textEncoder.encode(a);
+  const bb = textEncoder.encode(b);
+  const len = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < len; i += 1) {
+    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+/** Builds fail-closed stage-only E2E sign-in config (undefined on prod or missing secret). */
+export function resolveE2eSignInConfig(input: {
+  readonly secret: string | undefined;
+  readonly allowlist: string | undefined;
+  readonly audience: string;
+  readonly issuer: string;
+}): IE2eSignInConfig | undefined {
+  const trimmed = input.secret?.trim() ?? '';
+  if (trimmed.length < E2E_SECRET_MIN_LEN || input.audience === 'mosetta:prod') return undefined;
+  const allowlist = new Set(
+    (input.allowlist ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean).slice(0, 64),
+  );
+  return { secret: trimmed, allowlist, audience: input.audience, issuer: input.issuer };
+}
 
 /** Interactive root sign-in. OIDC credentials stay between the provider and the trusted host. */
 export class IdentitySignIn {
@@ -113,6 +151,32 @@ export class IdentitySignIn {
     return IdentitySignIn.redirect(authorize.href, [cookie]);
   }
 
+  private async completeSignIn(
+    personId: string,
+    options: { readonly label: string; readonly ttlSeconds?: number; readonly onInstall?: () => void },
+  ): Promise<{ readonly cookie: string; readonly expiresAt: number }> {
+    const tokens = await this.config.runtime.manager.open({
+      personId,
+      kind: 'session',
+      label: options.label,
+      ...(options.ttlSeconds !== undefined ? { ttlSeconds: options.ttlSeconds } : {}),
+    });
+    const identifier = IdentitySecrets.random();
+    options.onInstall?.();
+    try {
+      const slot = await BrowserSessionLocator.open(this.config.sessions, this.config.origin, identifier);
+      IdentityReplies.value(await slot.install(tokens));
+    } catch (error) {
+      await this.config.runtime.manager.revoke(tokens.sessionId, personId).catch(() => undefined);
+      throw error;
+    }
+    const maxAge = Math.max(0, tokens.sessionExpiresAt - Math.floor(Date.now() / 1000));
+    return {
+      cookie: AuthCookies.header(BROWSER_SESSION_COOKIE, identifier, { maxAge }),
+      expiresAt: tokens.sessionExpiresAt,
+    };
+  }
+
   private async finish(request: Request, url: URL): Promise<Response> {
     let phase = 'state';
     const state = url.searchParams.get('state');
@@ -130,24 +194,15 @@ export class IdentitySignIn {
         this.config.longSessionSubjects?.has(person.id)
         || this.config.longSessionSubjects?.has(signed.identity.subject),
       );
-      const tokens = await this.config.runtime.manager.open({
-        personId: person.id,
-        kind: 'session',
+      const completed = await this.completeSignIn(person.id, {
         label: 'Browser',
         ...(longSession ? { ttlSeconds: 365 * 86400 } : {}),
+        onInstall: () => {
+          phase = 'browser_install';
+        },
       });
-      const identifier = IdentitySecrets.random();
-      phase = 'browser_install';
-      try {
-        const slot = await BrowserSessionLocator.open(this.config.sessions, this.config.origin, identifier);
-        IdentityReplies.value(await slot.install(tokens));
-      } catch (error) {
-        await this.config.runtime.manager.revoke(tokens.sessionId, person.id).catch(() => undefined);
-        throw error;
-      }
-      const maxAge = Math.max(0, tokens.sessionExpiresAt - Math.floor(Date.now() / 1000));
       return IdentitySignIn.redirect(this.returnTo(signed.returnTo), [
-        AuthCookies.header(BROWSER_SESSION_COOKIE, identifier, { maxAge }),
+        completed.cookie,
         AuthCookies.header(attemptCookie(state), '', { maxAge: 0 }),
       ]);
     } catch (error) {
@@ -160,6 +215,43 @@ export class IdentitySignIn {
       });
       throw error;
     }
+  }
+
+  private static e2eError(status: number, code: string): Response {
+    return Response.json({ error: { code } }, { status, headers: { 'cache-control': 'no-store' } });
+  }
+
+  private static async parseE2eBody(request: Request): Promise<{ email: string; subject: string; login: string } | null> {
+    let raw: { email?: unknown; name?: unknown; subject?: unknown };
+    try {
+      raw = (await request.json()) as { email?: unknown; name?: unknown; subject?: unknown };
+    } catch {
+      // safe: malformed JSON body is rejected with HTTP 400 INVALID_REQUEST
+      return null;
+    }
+    const email = typeof raw.email === 'string' ? raw.email.trim().toLowerCase() : '';
+    const subject = typeof raw.subject === 'string' && raw.subject.trim() ? raw.subject.trim() : `e2e:${email}`;
+    const login = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : email;
+    return { email, subject, login };
+  }
+
+  private async e2eSignIn(request: Request): Promise<Response> {
+    const e2e = this.config.e2eSignIn;
+    if (!e2e || e2e.secret.length < E2E_SECRET_MIN_LEN || e2e.audience === 'mosetta:prod') {
+      return new Response(null, { status: 404 });
+    }
+    if (request.method !== 'POST') return AuthHttpProtocol.methodNotAllowed('POST');
+    const match = /^Bearer[ \t]+(\S+)$/i.exec(request.headers.get('authorization') ?? '');
+    if (!match || !constantTimeEqual(match[1], e2e.secret)) return IdentitySignIn.e2eError(403, 'FORBIDDEN');
+    const parsed = await IdentitySignIn.parseE2eBody(request);
+    if (!parsed) return IdentitySignIn.e2eError(400, 'INVALID_REQUEST');
+    if (!parsed.email || !e2e.allowlist.has(parsed.email)) return IdentitySignIn.e2eError(403, 'FORBIDDEN');
+    const person = await this.config.runtime.people.signIn({ issuer: e2e.issuer, subject: parsed.subject, login: parsed.login });
+    const completed = await this.completeSignIn(person.id, { label: 'Browser (E2E)', ttlSeconds: E2E_SESSION_TTL_SECONDS });
+    return Response.json(
+      { ok: true, personId: person.id, email: parsed.email, expiresAt: completed.expiresAt },
+      { status: 200, headers: { 'cache-control': 'no-store', 'set-cookie': completed.cookie } },
+    );
   }
 
   private async logout(request: Request): Promise<Response> {
@@ -188,6 +280,7 @@ export class IdentitySignIn {
     const url = new URL(request.url);
     if (!SIGN_IN_PATHS.has(url.pathname)) return null;
     if (url.origin !== this.config.origin) return new Response(null, { status: 404 });
+    if (url.pathname === '/e2e/sign-in') return this.e2eSignIn(request);
     const method = url.pathname === '/logout' ? 'POST' : 'GET';
     if (request.method !== method) return AuthHttpProtocol.methodNotAllowed(method);
     try {

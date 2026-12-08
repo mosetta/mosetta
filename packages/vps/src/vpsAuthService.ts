@@ -55,6 +55,8 @@ function buildAuthEnv(
     WORKOS_API_KEY: env.WORKOS_API_KEY,
     CABINET_ORIGIN: optStr(cfg.cabinetOrigin),
     LONG_SESSION_SUBJECTS: env.LONG_SESSION_SUBJECTS,
+    E2E_SIGN_IN_SECRET: env.E2E_SIGN_IN_SECRET,
+    E2E_SIGN_IN_ALLOWLIST: env.E2E_SIGN_IN_ALLOWLIST,
   };
 }
 
@@ -132,6 +134,8 @@ export class VpsAuthRouter {
       sessions,
       fetchImpl: this.fetchImpl,
       longSessionSubjects: this.authEnv.LONG_SESSION_SUBJECTS,
+      e2eSignInSecret: this.authEnv.E2E_SIGN_IN_SECRET,
+      e2eSignInAllowlist: this.authEnv.E2E_SIGN_IN_ALLOWLIST,
     });
   }
 }

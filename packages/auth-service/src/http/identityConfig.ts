@@ -41,6 +41,10 @@ export interface IPortableIdentityEnv {
   readonly CABINET_ORIGIN?: string;
   /** Optional comma-separated OIDC subjects or person IDs granted 365-day browser sessions (e.g. canary accounts). */
   readonly LONG_SESSION_SUBJECTS?: string;
+  /** Stage-only 256-bit secret enabling POST /e2e/sign-in (never set in prod). */
+  readonly E2E_SIGN_IN_SECRET?: string;
+  /** Comma-separated allowlist of test emails permitted on POST /e2e/sign-in. */
+  readonly E2E_SIGN_IN_ALLOWLIST?: string;
 }
 
 export interface IIdentitySignInConfigInput {
@@ -143,6 +147,8 @@ export class IdentityConfigBuilder {
       cabinetOrigin: env.CABINET_ORIGIN,
       sessions,
       longSessionSubjects: env.LONG_SESSION_SUBJECTS,
+      e2eSignInSecret: env.E2E_SIGN_IN_SECRET,
+      e2eSignInAllowlist: env.E2E_SIGN_IN_ALLOWLIST,
     });
   }
 }
