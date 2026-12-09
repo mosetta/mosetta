@@ -179,9 +179,11 @@ export class CodePublishController {
       );
     }
     const build = await pushedBuild(manifest, files);
-    // System page bundles may contain many assets. Keep the per-object checks in parallel
+    // Platform and system page bundles may contain many assets. Keep the per-object checks in parallel
     // within the existing request deadline.
-    const concurrency = SYSTEM_PAGE_PALETTES.has(this.target.palette ?? '') ? SYSTEM_PAGE_RELEASE_CONCURRENCY : undefined;
+    const concurrency = this.target.name === 'platform' || SYSTEM_PAGE_PALETTES.has(this.target.palette ?? '')
+      ? SYSTEM_PAGE_RELEASE_CONCURRENCY
+      : undefined;
     const result = await release(this.stores, build, { label: `the "${this.target.name}" target`, concurrency });
     const at = new Date().toISOString();
     const record = {
