@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { useIsPreviewMode } from '@mosetta/react';
 import { useServerActionCall } from '@mosetta/react/server-action';
 import type { IAccount } from '../projects/cabinet';
 import { InterviewEngine, NO_GITHUB, useInterviewSteps } from './interview';
@@ -54,19 +55,21 @@ export interface IInterviewFlow {
   build(event: FormEvent): Promise<void>;
 }
 
-function useInterviewState(): IInterviewStateBag {
-  const [came, setCame] = useState<ICame>(() => ({
-    wish: cameWith('wish').trim().slice(0, 2000),
-    preset: InterviewEngine.presetOf(cameWith('preset')),
-  }));
+function useInterviewState(preview: boolean): IInterviewStateBag {
+  const [came, setCame] = useState<ICame>(() => (preview
+    ? { wish: '', preset: null }
+    : {
+      wish: cameWith('wish').trim().slice(0, 2000),
+      preset: InterviewEngine.presetOf(cameWith('preset')),
+    }));
   const [given, setGiven] = useState<readonly IGivenPick[]>([]);
   const [modelQuestion, setModelQuestion] = useState<IQuestion | null>(null);
   const [modelDone, setModelDone] = useState(false);
   const [stage, setStage] = useState<TInterviewStage>('questions');
   const [facts, setFacts] = useState<TAsyncLoad<IFacts>>({ state: 'idle' });
   const [picture, setPicture] = useState<TAsyncLoad<string>>({ state: 'idle' });
-  const [about, setAbout] = useState(() => cameWith('wish').trim().slice(0, 2000));
-  const [wishRead, setWishRead] = useState<IWishRead | null | undefined>(() => (cameWith('wish').trim() ? undefined : null));
+  const [about, setAbout] = useState(() => (preview ? '' : cameWith('wish').trim().slice(0, 2000)));
+  const [wishRead, setWishRead] = useState<IWishRead | null | undefined>(() => (preview || !cameWith('wish').trim() ? null : undefined));
   const [plan, setPlan] = useState<TAsyncLoad<IPlan>>({ state: 'idle' });
   const [correcting, setCorrecting] = useState(false);
   const [subdomain, setSubdomain] = useState('');
@@ -112,9 +115,10 @@ export function useInterviewFlow(options: {
   readonly onLang: (lang: TLang | null) => void;
 }): IInterviewFlow {
   const { account, lang, onLang } = options;
+  const preview = useIsPreviewMode();
   const api = useInterviewSteps();
   const moveIn = useServerActionCall(moveInToken);
-  const s = useInterviewState();
+  const s = useInterviewState(preview);
   const view = deriveInterviewView(s, lang);
   const controller = new InterviewFlowController(s, {
     account,
@@ -131,18 +135,19 @@ export function useInterviewFlow(options: {
   });
 
   useEffect(() => onLang(view.language?.lang ?? null), [view.language?.lang]);
-  useWishUnderstanding(s.came.wish, s.wishRead, { understand: api.understand, onResolved: s.setWishRead });
+  useWishUnderstanding(s.came.wish, s.wishRead, { disabled: preview, understand: api.understand, onResolved: s.setWishRead });
   useGithubReturnHydration({
+    disabled: preview,
     githubStatus: api.githubStatus,
     onGithub: s.setGithub,
     onRestore: (saved, connected) => controller.hydrateSaved(saved, connected),
   });
   useEffect(() => {
-    if (s.github.installations > 0 && s.repositories === null) controller.readRepositories();
-  }, [s.github.installations]);
+    if (!preview && s.github.installations > 0 && s.repositories === null) controller.readRepositories();
+  }, [preview, s.github.installations]);
 
   const thinking = useModelQuestionLoop({
-    active: s.stage === 'questions' && !view.repositoryStep && !view.fixed && !s.modelQuestion && !s.modelDone,
+    active: !preview && s.stage === 'questions' && !view.repositoryStep && !view.fixed && !s.modelQuestion && !s.modelDone,
     givenLength: s.given.length,
     factsRef: s.factsRef,
     ask: async () => api.nextQuestion({
@@ -160,16 +165,16 @@ export function useInterviewFlow(options: {
     if (s.stage === 'questions' && !view.current && !view.repositoryStep && s.modelDone) s.setStage('words');
   }, [s.stage, view.current, view.repositoryStep, s.modelDone]);
   useEffect(() => {
-    if (s.stage === 'plan' && s.plan.state === 'idle') void controller.draw(null);
-  }, [s.stage, s.plan.state]);
+    if (!preview && s.stage === 'plan' && s.plan.state === 'idle') void controller.draw(null);
+  }, [preview, s.stage, s.plan.state]);
   useEffect(() => {
-    if (!view.fixed || view.readingWish || s.answeredFor.current.has(view.fixed.id)) return;
+    if (preview || !view.fixed || view.readingWish || s.answeredFor.current.has(view.fixed.id)) return;
     const pre = (s.came.preset ? InterviewEngine.presetAnswer(s.came.preset, view.fixed.id, lang) : null)
       ?? (s.wishRead ? InterviewEngine.wishAnswer(s.wishRead, view.fixed.id, lang) : null);
     if (!pre) return;
     s.answeredFor.current.add(view.fixed.id);
     controller.answer(view.fixed, pre.value, pre.option);
-  }, [view.fixed?.id, s.came.preset, s.wishRead]);
+  }, [preview, view.fixed?.id, s.came.preset, s.wishRead]);
 
   return {
     stage: s.stage, steps: view.steps, givenCount: s.given.length, readingWish: view.readingWish,
@@ -183,12 +188,18 @@ export function useInterviewFlow(options: {
       s.setSubdomain(value);
     },
     answer: (q, value, option) => controller.answer(q, value, option),
-    connectGithub: (q) => controller.connectGithub(q),
+    connectGithub: (q) => {
+      if (!preview) controller.connectGithub(q);
+    },
     pickRepository: (picked, value) => controller.pickRepository(picked, value),
-    readRepositories: () => controller.readRepositories(),
-    leaveForGithub: (to, pending, picking) => controller.leaveForGithub(to, pending, picking),
-    draw: (change) => controller.draw(change),
+    readRepositories: () => {
+      if (!preview) controller.readRepositories();
+    },
+    leaveForGithub: (to, pending, picking) => {
+      if (!preview) controller.leaveForGithub(to, pending, picking);
+    },
+    draw: (change) => (preview ? Promise.resolve() : controller.draw(change)),
     back: () => controller.back(),
-    build: (event) => controller.build(event),
+    build: (event) => (preview ? Promise.resolve() : controller.build(event)),
   };
 }

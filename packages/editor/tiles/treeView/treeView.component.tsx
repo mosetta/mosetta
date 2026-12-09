@@ -64,16 +64,41 @@ function useTreeFoldAndFollow(
   return { foldedHere, toggleFold };
 }
 
-function TreeView(): ReactElement {
+const PREVIEW_TREE_ROWS = [
+  { id: 'root', label: 'page', depth: 0, selected: false },
+  { id: 'hero', label: 'section · Hero', depth: 1, selected: true },
+  { id: 'heading', label: 'heading', depth: 2, selected: false },
+  { id: 'text', label: 'text', depth: 2, selected: false },
+] as const;
+
+function TreeViewPreview(): ReactElement {
+  return (
+    <div className="tree-view"
+         data-test-id="tree"
+         data-tree-preview>
+      <div className="tree-view__header">
+        <span>home · r3</span>
+      </div>
+      {PREVIEW_TREE_ROWS.map((row) => (
+        <div key={row.id}
+             className={`tree-view__node${row.selected ? ' tree-view__node--selected' : ''}`}
+             style={{ paddingLeft: `${8 + row.depth * 14}px` }}>
+          <span className="tree-view__label">{row.label}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TreeViewLive(): ReactElement {
   const { session, state } = useEditingSession();
   const notices = noticesOf(useDi(DI_CONTAINER_TOKEN));
   const ctrlHeld = useCtrlHeld();
   const off = useDisabledDistributions();
-  const isLive = !useIsPreviewMode();
-  const { outdated } = useUpgrades(state.doc, isLive);
+  const { outdated } = useUpgrades(state.doc, true);
   const upgrades = useMemo(() => new Map(outdated.map((node) => [node.nodeId, node.upgrade])), [outdated]);
   const dockTab = useDiOptional(DOCK_TAB_TOKEN);
-  const project = useProjectPrefabs(isLive);
+  const project = useProjectPrefabs(true);
 
   useEffect(() => {
     const named = state.kind === 'prefabs' ? `prefab ${state.pageName}` : state.pageName;
@@ -140,6 +165,11 @@ function TreeView(): ReactElement {
       </div>
     </TooltipHost>
   );
+}
+
+function TreeView(): ReactElement {
+  if (useIsPreviewMode()) return <TreeViewPreview />;
+  return <TreeViewLive />;
 }
 
 export default markInternalTile(defineComponentSide({

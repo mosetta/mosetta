@@ -65,6 +65,7 @@ describe('Workbench Secrets UI with real handleHostSecrets', () => {
               export const useDi = () => null;
               export const useDiOptional = () => globalThis.__SECRETS_TEST_CATALOG__ ? {} : null;
               export const useNodeOptional = () => null;
+              export const useIsPreviewMode = () => false;
             `,
             loader: 'js',
             resolveDir: here,

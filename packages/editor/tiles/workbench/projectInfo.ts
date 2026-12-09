@@ -2,6 +2,7 @@
 // /__mosetta__/project (its host, the origin the public sees it under, its published routes, who
 // is signed in) and itself (`capabilities`).
 import { useEffect, useState } from 'react';
+import { useIsPreviewMode } from '@mosetta/react';
 import { hostCapabilitiesOf, PROJECT_INFO_PATH } from '@mosetta/content/host';
 import type { THostCapabilities, THostCapability } from '@mosetta/content/host';
 
@@ -118,10 +119,42 @@ export class ProjectInfoStore {
   }
 }
 
+/** Static preview metadata returned when rendering editor tiles in preview mode without host fetches. */
+export const PREVIEW_PROJECT_INFO: IProjectInfo = {
+  host: 'preview.mosetta.dev',
+  publicOrigin: 'https://preview.mosetta.dev',
+  pages: [
+    { pattern: '/', name: 'home', rev: 3 },
+    { pattern: '/pricing', name: 'pricing', rev: 2 },
+    { pattern: '/docs/{...slug}', name: 'docs', rev: 1 },
+  ],
+  signedIn: { login: 'preview@mosetta.dev', via: 'preview' },
+  may: [
+    { projectId: 'preview-project', permission: 'pages:write', scopeId: 'common' },
+    { projectId: 'preview-project', permission: 'telemetry:read', scopeId: 'common' },
+  ],
+  authOrigin: null,
+  accountUrl: null,
+  platformOrigin: null,
+  disabledDistributions: [],
+  capabilities: {
+    media: '/__mosetta__/media',
+    palettes: '/__mosetta__/palettes',
+    secrets: '/__mosetta__/secrets',
+    scopes: '/__mosetta__/scopes',
+    members: '/__mosetta__/members',
+    telemetry: '/__mosetta__/telemetry',
+  },
+  described: true,
+  icon: null,
+};
+
 /** the description, asked once; until it arrives — and where there is none — the address bar's */
 export function useProjectInfo(): IProjectInfo {
-  const [info, setInfo] = useState<IProjectInfo>(ProjectInfoStore.fromLocation);
+  const preview = useIsPreviewMode();
+  const [info, setInfo] = useState<IProjectInfo>(() => (preview ? PREVIEW_PROJECT_INFO : ProjectInfoStore.fromLocation()));
   useEffect(() => {
+    if (preview) return undefined;
     let alive = true;
     void ProjectInfoStore.describe().then((found) => {
       if (alive && found) setInfo(found);
@@ -132,14 +165,16 @@ export function useProjectInfo(): IProjectInfo {
       alive = false;
       window.removeEventListener(PROJECT_ICON_EVENT, changed);
     };
-  }, []);
-  return info;
+  }, [preview]);
+  return preview ? PREVIEW_PROJECT_INFO : info;
 }
 
 /** where the host answers for one of its capabilities: null — it keeps none (or has not said yet) */
 export function useHostCapability(name: THostCapability): string | null {
-  const [path, setPath] = useState<string | null>(null);
+  const preview = useIsPreviewMode();
+  const [path, setPath] = useState<string | null>(() => (preview ? (PREVIEW_PROJECT_INFO.capabilities[name] ?? null) : null));
   useEffect(() => {
+    if (preview) return undefined;
     let alive = true;
     void ProjectInfoStore.describe().then((found) => {
       if (alive) setPath(found?.capabilities[name] ?? null);
@@ -147,14 +182,18 @@ export function useHostCapability(name: THostCapability): string | null {
     return () => {
       alive = false;
     };
-  }, [name]);
-  return path;
+  }, [name, preview]);
+  return preview ? (PREVIEW_PROJECT_INFO.capabilities[name] ?? null) : path;
 }
 
 /** the host's description once it answered — `known` false until then; `info` null where there is none (a dev server) */
 export function useHostDescription(): { readonly info: IProjectInfo | null; readonly known: boolean } {
-  const [state, setState] = useState<{ info: IProjectInfo | null; known: boolean }>({ info: null, known: false });
+  const preview = useIsPreviewMode();
+  const [state, setState] = useState<{ info: IProjectInfo | null; known: boolean }>(() => (
+    preview ? { info: PREVIEW_PROJECT_INFO, known: true } : { info: null, known: false }
+  ));
   useEffect(() => {
+    if (preview) return undefined;
     let alive = true;
     void ProjectInfoStore.describe().then((found) => {
       if (alive) setState({ info: found, known: true });
@@ -162,6 +201,6 @@ export function useHostDescription(): { readonly info: IProjectInfo | null; read
     return () => {
       alive = false;
     };
-  }, []);
-  return state;
+  }, [preview]);
+  return preview ? { info: PREVIEW_PROJECT_INFO, known: true } : state;
 }

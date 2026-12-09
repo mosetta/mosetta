@@ -6,7 +6,7 @@
  * @ui-case workbench.pages.prefabs-lifecycle [browser] — Create prefab, expose open field, publish v1 and v2, and delete prefab
  */
 // Pages and prefabs directory panel (tree view and compact picker) + workbench list router.
-import { defineComponentSide, Link, markInternalTile, useComponent, useDi, useRoute, useSettings } from '@mosetta/react';
+import { defineComponentSide, Link, markInternalTile, useComponent, useDi, useIsPreviewMode, useRoute, useSettings } from '@mosetta/react';
 import { ensureQueryParams } from '@mosetta/runtime/dom';
 import { useServerAction } from '@mosetta/react/server-action';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
@@ -46,6 +46,7 @@ import type { IEntityWords, IPagesPanelSettings, IPanelBusy } from './pagesPanel
 import { useDocOpener } from './pagesPanelOpener';
 import { CreateModal } from './pagesPanelCreateModal';
 import { EntityListBody, PanelToolbar } from './pagesPanelList';
+import { PagesPanelPreview } from './pagesPanelPreview';
 
 export { PAGES_SEARCH_PARAM };
 
@@ -247,9 +248,17 @@ function NoSuchList({ asked }: { readonly asked: string }): ReactElement {
 }
 
 function PagesPanel(): ReactElement | null {
+  const preview = useIsPreviewMode();
   const { kind: ownKind, compact = false, kindParam } = useSettings<IPagesPanelSettings>();
   const route = useRoute();
   const asked = resolveAskedSegment(kindParam, route);
+  if (preview) {
+    const previewKind: TContentKind = ownKind ?? (asked ? WorkbenchAddress.kindOfSegment(asked) ?? 'pages' : 'pages');
+    return (
+      <PagesPanelPreview words={previewKind === 'prefabs' ? PREFAB_WORDS : PAGE_WORDS}
+                         compact={compact} />
+    );
+  }
   if (!ownKind && asked && SPECIAL_VIEWS[asked]) return SPECIAL_VIEWS[asked]();
   const kind: TContentKind | null = ownKind ?? (asked === undefined ? 'pages' : WorkbenchAddress.kindOfSegment(asked));
   if (kind === null) return <NoSuchList asked={asked ?? ''} />;

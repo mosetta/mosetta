@@ -20,3 +20,16 @@
   border-radius: 8px;
   object-fit: cover;
 }
+
+.blog-slider__preview-slide {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 180px;
+  padding: 0 16px;
+  border: 1px dashed var(--theme-border, var(--nc-border-strong, var(--dui-border)));
+  border-radius: 8px;
+  background: var(--theme-muted, var(--nc-surface-2, var(--dui-muted)));
+  color: var(--theme-muted-text, var(--nc-muted, var(--dui-muted-foreground)));
+  font: 13px/1.4 ui-sans-serif, system-ui, sans-serif;
+}

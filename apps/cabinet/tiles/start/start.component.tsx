@@ -5,7 +5,7 @@
 // Moving a site in — `/start`: multi-stage onboarding interview, scouted site preview, plan view, and creation.
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ReactElement } from 'react';
-import { defineComponentSide, Link } from '@mosetta/react';
+import { defineComponentSide, Link, useIsPreviewMode } from '@mosetta/react';
 import '@mosetta/ui/composer.css';
 import '@mosetta/ui/platform-theme.css';
 import { SignIn, TopBar, useAccount } from '../projects/cabinet';
@@ -158,6 +158,7 @@ function Interview({ account, lang, onLang }: {
 
 export default defineComponentSide<Record<string, never>>({
   Component() {
+    const preview = useIsPreviewMode();
     const { load, auth, accountUrl, theme } = useAccount();
     const account = load.state === 'ready' ? load.account : null;
     const browser = useSyncExternalStore(noChange, () => InterviewEngine.guessLang(), () => 'en' as const);
@@ -165,9 +166,10 @@ export default defineComponentSide<Record<string, never>>({
     const lang = picked ?? browser;
     const text = TEXT[lang];
     useEffect(() => {
+      if (preview) return;
       if (load.state !== 'signed-out' || !auth || !(cameWith('wish') || cameWith('preset'))) return;
       window.location.assign(`${auth}/start?return=${encodeURIComponent(window.location.href)}`);
-    }, [load.state, auth]);
+    }, [preview, load.state, auth]);
     return (
       <div className="cab"
            data-test-id="cabinet-shell"

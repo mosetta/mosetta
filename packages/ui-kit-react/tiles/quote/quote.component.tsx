@@ -26,8 +26,7 @@
 
 // A quotation: a container whose child blocks (usually Text) are the quoted words, with an
 // optional attribution line.
-import { defineComponentSide, useStyler } from '@mosetta/react';
-import { useChildren, useSettings } from '@mosetta/react';
+import { defineComponentSide, useChildren, useIsPreviewMode, useSettings, useStyler } from '@mosetta/react';
 import { Blockquote } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';
@@ -38,9 +37,11 @@ export default defineComponentSide<IQuoteSettings>({
     const styler = useStyler();
     const { cite } = useSettings<IQuoteSettings>();
     const children = useChildren({ max: 'many' });
+    const preview = useIsPreviewMode();
+    const empty = !children || (Array.isArray(children) && children.length === 0);
     return <Blockquote {...styler.part('root')}
                        className="dui-root"
-                       cite={cite || undefined}>{children}</Blockquote>;
+                       cite={cite || undefined}>{preview && empty ? <p>Quoted text goes here.</p> : children}</Blockquote>;
   },
   // may be linked to a provider (i18n) instead of holding the text itself
   bindable: { cite: 'text' },

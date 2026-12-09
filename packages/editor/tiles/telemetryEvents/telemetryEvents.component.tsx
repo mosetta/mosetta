@@ -3,12 +3,13 @@
  * @ui-case workbench.telemetry-events.table-and-live-tail — Events view loads rows, expands row details, appends field filter to query, toggles live tail SSE stream, and surfaces errors
  */
 import { Errors } from '@mosetta/core';
-import { defineComponentSide, markInternalTile, useSettings } from '@mosetta/react';
+import { defineComponentSide, markInternalTile, useIsPreviewMode, useSettings } from '@mosetta/react';
 import type { ITelemetryEvent, ITelemetryQueryResult } from '@mosetta/telemetry';
 import { TelemetryTimeRangeParser } from '@mosetta/telemetry/query';
 import { type Dispatch, type SetStateAction, useEffect, useRef, useState, type ReactElement } from 'react';
 import { useHostCapability } from '../workbench/projectInfo';
 import { TelemetryClient } from '../../src/telemetry/telemetryClient';
+import { PREVIEW_TELEMETRY_EVENTS } from '../../src/telemetry/telemetryPreviewData';
 import {
   telemetryStateStore,
   type TTelemetryWindow,
@@ -64,19 +65,22 @@ function useLiveTailSubscription(options: {
 }
 
 function TelemetryEvents(): ReactElement | null {
+  const preview = useIsPreviewMode();
   const settings = useSettings<ITelemetryEventsSettings>();
   const endpoint = useHostCapability('telemetry');
   const { q, rev, isFixed } = useTelemetryQueryState({ query: settings.query, window: settings.window });
   const limit = settings.limit && settings.limit > 0 ? Math.min(500, settings.limit) : 150;
 
-  const [result, setResult] = useState<ITelemetryQueryResult>({ events: [], total: 0, hasMore: false });
+  const [result, setResult] = useState<ITelemetryQueryResult>(() => (
+    preview ? PREVIEW_TELEMETRY_EVENTS : { events: [], total: 0, hasMore: false }
+  ));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [live, setLive] = useState(false);
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
 
   useEffect(() => {
-    if (!endpoint) return undefined;
+    if (preview || !endpoint) return undefined;
     const ctrl = new AbortController();
     const done = telemetryStateStore.beginFetch();
     const client = new TelemetryClient(endpoint);
@@ -101,14 +105,15 @@ function TelemetryEvents(): ReactElement | null {
       ctrl.abort();
       done();
     };
-  }, [endpoint, q, rev, limit]);
+  }, [preview, endpoint, q, rev, limit]);
 
-  useLiveTailSubscription({ live, endpoint, query: q, setResult });
+  useLiveTailSubscription({ live: preview ? false : live, endpoint: preview ? null : endpoint, query: q, setResult });
 
-  if (!endpoint) return null;
+  if (!preview && !endpoint) return null;
 
+  const effectiveResult = preview ? PREVIEW_TELEMETRY_EVENTS : result;
   const addFilter = (field: string, value: string): void => {
-    if (isFixed || !value) return;
+    if (preview || isFixed || !value) return;
     telemetryStateStore.writeUrlState({ q: TelemetryTimeRangeParser.appendQueryFilter(q, field, value) });
   };
 
@@ -118,7 +123,7 @@ function TelemetryEvents(): ReactElement | null {
       {error ? <div className="tel-error">{error}</div> : null}
       <div className="tel-card__head">
         <span className="tel-card__meta">
-          {loading ? 'Loading events…' : `Showing ${result.events.length} of ${result.total} events`}
+          {!preview && loading ? 'Loading events…' : `Showing ${effectiveResult.events.length} of ${effectiveResult.total} events`}
         </span>
         {settings.showLiveTail !== false ? (
           <button type="button"
@@ -130,7 +135,7 @@ function TelemetryEvents(): ReactElement | null {
         ) : null}
       </div>
       <div className="tel-table-wrap">
-        <TelemetryEventsTable events={result.events}
+        <TelemetryEventsTable events={effectiveResult.events}
                               expandedIndex={expandedIndex}
                               onToggleExpand={setExpandedIndex}
                               onAddFilter={addFilter} />

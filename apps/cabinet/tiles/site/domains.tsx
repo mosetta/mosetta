@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FormEvent, ReactElement } from 'react';
 import { Errors } from '@mosetta/core';
+import { useIsPreviewMode } from '@mosetta/react';
 import type { IProject } from '../projects/cabinet';
 import { SiteDomainsClient } from './domainsClient';
 import type { IProjectDomainItem, IProjectDomainsSnapshot, TDomainsLoadState } from './domainsClient';
@@ -106,15 +107,36 @@ function AddDomainForm({ busy, onAdd }: { busy: boolean; onAdd: (domain: string)
   );
 }
 
+function previewDomainsSnapshot(site: IProject): IProjectDomainsSnapshot {
+  return {
+    cnameTarget: site.host,
+    owner: true,
+    domains: [
+      {
+        id: 'preview-domain-1',
+        domain: `${site.subdomain}.example.com`,
+        status: 'verified',
+        verificationToken: 'mosetta-verify-preview',
+        verifiedAt: '2026-01-15T12:00:00Z',
+        createdAt: '2026-01-15T11:55:00Z',
+      },
+    ],
+  };
+}
+
 /** Cabinet settings section for attaching, verifying, and removing custom hostnames on a site. */
 export function CustomDomainsSettings({ site }: { readonly site: IProject }): ReactElement {
+  const preview = useIsPreviewMode();
   const client = useMemo(() => new SiteDomainsClient(site.subdomain), [site.subdomain]);
-  const [load, setLoad] = useState<TDomainsLoadState>({ state: 'loading' });
+  const [load, setLoad] = useState<TDomainsLoadState>(() => (
+    preview ? { state: 'ready', data: previewDomainsSnapshot(site) } : { state: 'loading' }
+  ));
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [notices, setNotices] = useState<Readonly<Record<string, string>>>({});
 
   useEffect(() => {
+    if (preview) return undefined;
     let live = true;
     client.list().then(
       (data) => live && setLoad({ state: 'ready', data }),
@@ -123,9 +145,10 @@ export function CustomDomainsSettings({ site }: { readonly site: IProject }): Re
     return () => {
       live = false;
     };
-  }, [client]);
+  }, [client, preview]);
 
   const runUpdate = useCallback(async (action: () => Promise<IProjectDomainsSnapshot>): Promise<boolean> => {
+    if (preview) return false;
     setBusy(true);
     setProblem(null);
     try {
@@ -138,9 +161,10 @@ export function CustomDomainsSettings({ site }: { readonly site: IProject }): Re
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [preview]);
 
   const verifyDomain = useCallback(async (id: string): Promise<void> => {
+    if (preview) return;
     setBusy(true);
     setProblem(null);
     try {
@@ -155,7 +179,7 @@ export function CustomDomainsSettings({ site }: { readonly site: IProject }): Re
     } finally {
       setBusy(false);
     }
-  }, [client]);
+  }, [client, preview]);
 
   const ready = load.state === 'ready' ? load.data : null;
   return (

@@ -1,14 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Errors } from '@mosetta/core';
-import { useAddToHead } from '@mosetta/react';
+import { useAddToHead, useIsPreviewMode } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
+import { EServerActionStart } from '@mosetta/server-action/core';
 import { Mosaic, PlatformTheme, ThemeToggle, usePlatformTheme } from '@mosetta/ui';
 import type { TPlatformTheme } from '@mosetta/ui';
 import { CabinetError } from './cabinetErrors';
-import { CabinetHelpers, PROBLEMS, STATUS_LABEL } from './cabinetModel';
+import {
+  CabinetHelpers,
+  PREVIEW_ACCOUNT,
+  PREVIEW_ACCOUNT_URL,
+  PREVIEW_AUTH_ORIGIN,
+  PROBLEMS,
+  STATUS_LABEL,
+} from './cabinetModel';
 import type { IAccount, IDistribution, IProject, TLoad } from './cabinetModel';
 import { myAccountToken } from './projectsCommon';
+import type { TMyAccount } from './projectsCommon';
 
 export { CabinetError, CabinetHelpers, PROBLEMS, STATUS_LABEL };
 export type { IAccount, IDistribution, IProject, TLoad };
@@ -54,7 +63,21 @@ export const ICONS = {
   signOut: icon('M6 3H3.5A1.5 1.5 0 0 0 2 4.5v7A1.5 1.5 0 0 0 3.5 13H6M10.5 11.5L14 8l-3.5-3.5M14 8H6'),
 };
 
+function resolveAccountLoad(read: ReturnType<typeof useServerAction<{}, TMyAccount>>): TLoad {
+  if (read.isSuccess()) {
+    if (read.serverData.ok) return { state: 'ready', account: read.serverData.account };
+    if (read.serverData.code === 'SIGN_IN_REQUIRED') return { state: 'signed-out' };
+    return { state: 'failed', message: read.serverData.message };
+  }
+  if (read.isError()) {
+    if (read.serverError.code === 'INVALID_PASS') return { state: 'signed-out' };
+    return { state: 'failed', message: read.serverError.message ?? read.serverError.code };
+  }
+  return { state: 'loading' };
+}
+
 export function useAccount(): { load: TLoad; auth: string | null | undefined; accountUrl: string | null; theme: TPlatformTheme } {
+  const preview = useIsPreviewMode();
   const addToHead = useAddToHead();
   addToHead('cab-fonts', 'link', { rel: 'stylesheet', href: FONTS });
   addToHead('nc-theme-boot', 'script', {}, PlatformTheme.bootstrapScript());
@@ -62,6 +85,7 @@ export function useAccount(): { load: TLoad; auth: string | null | undefined; ac
   const [auth, setAuth] = useState<string | null | undefined>(undefined);
   const [accountUrl, setAccountUrl] = useState<string | null>(null);
   useEffect(() => {
+    if (preview) return undefined;
     let alive = true;
     fetch(PROJECT).then(async (res) => {
       const described = res.ok ? (await res.json()) as { authOrigin?: unknown; accountUrl?: unknown } : null;
@@ -73,23 +97,18 @@ export function useAccount(): { load: TLoad; auth: string | null | undefined; ac
     return () => {
       alive = false;
     };
-  }, []);
-  const read = useServerAction({ token: myAccountToken, input: {} });
-  const load: TLoad = read.isSuccess()
-    ? read.serverData.ok
-      ? { state: 'ready', account: read.serverData.account }
-      : read.serverData.code === 'SIGN_IN_REQUIRED'
-        ? { state: 'signed-out' }
-        : { state: 'failed', message: read.serverData.message }
-    : read.isError()
-      ? read.serverError.code === 'INVALID_PASS'
-        ? { state: 'signed-out' }
-        : { state: 'failed', message: read.serverError.message ?? read.serverError.code }
-      : { state: 'loading' };
+  }, [preview]);
+  const read = useServerAction({
+    token: myAccountToken,
+    input: {},
+    start: preview ? EServerActionStart.START_MANUAL : undefined,
+  });
+  const load: TLoad = preview ? { state: 'ready', account: PREVIEW_ACCOUNT } : resolveAccountLoad(read);
   const login = load.state === 'ready' ? load.account.login : load.state === 'signed-out' ? null : undefined;
   useEffect(() => {
-    if (login !== undefined) CabinetHelpers.setSignedInHint(login);
-  }, [login]);
+    if (!preview && login !== undefined) CabinetHelpers.setSignedInHint(login);
+  }, [preview, login]);
+  if (preview) return { load, auth: PREVIEW_AUTH_ORIGIN, accountUrl: PREVIEW_ACCOUNT_URL, theme };
   return { load, auth, accountUrl, theme };
 }
 
@@ -162,6 +181,7 @@ export function TopBar({ account, auth, accountUrl, status }: {
   accountUrl?: string | null;
   status?: TLoad['state'];
 }): ReactElement {
+  const preview = useIsPreviewMode();
   const { theme, toggleTheme } = usePlatformTheme('dark');
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
@@ -169,7 +189,7 @@ export function TopBar({ account, auth, accountUrl, status }: {
   const resolvedStatus: TLoad['state'] = account ? 'ready' : (status ?? 'signed-out');
 
   const signOutHere = async (): Promise<void> => {
-    if (signingOutRef.current) return;
+    if (preview || signingOutRef.current) return;
     signingOutRef.current = true;
     setSigningOut(true);
     setSignOutError(null);

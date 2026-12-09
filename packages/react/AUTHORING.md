@@ -66,6 +66,13 @@ export default defineComponentSide<IGreetingSettings>({
 - **Rendering on the server**: pages are rendered on the server first. Do not touch `window`,
   `document` or `localStorage` while rendering or at the top of a module — only in effects and event
   handlers.
+- **Preview mode contract**: every UI tile must render a clean, non-empty preview when
+  `useIsPreviewMode()` is `true` (both in the palette picker and immediately after dropping onto a
+  canvas with default settings and no children). Do not call `fetch()` or trigger backend mutations
+  in preview mode; `useServerAction`, `useServerActionCall`, and `useServerActionStream` block
+  execution by default in preview mode unless explicitly opted in with `allowInPreview: true` for
+  a safe read-only query. Substitute realistic local sample data or a clean empty-slot placeholder
+  when `useIsPreviewMode()` is `true`.
 
 ## The settings schema
 

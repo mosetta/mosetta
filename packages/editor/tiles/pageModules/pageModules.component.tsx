@@ -4,7 +4,7 @@
  */
 // THE MODULES OF A PAGE — an editor tool showing what the open document makes a reader's
 // browser fetch, grouped as a tree by package, plus version rules and first/repeat-visit sums.
-import { defineComponentSide, markInternalTile, useDiOptional } from '@mosetta/react';
+import { defineComponentSide, markInternalTile, useDiOptional, useIsPreviewMode } from '@mosetta/react';
 import { ReactElement, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { CANVAS_TOOL_TOKEN } from '../canvas/canvasTools';
 import type { ICanvasToolContext } from '../canvas/canvasTools';
@@ -201,8 +201,20 @@ function Panel({ tool }: { readonly tool: ICanvasToolContext }): ReactElement {
   );
 }
 
+function PageModulesPreview(): ReactElement {
+  return (
+    <div className="page-modules page-modules--bare"
+         data-test-id="page-modules"
+         data-page-modules-preview>
+      Tiles of this page: 2 packages · 4 tiles · 38.4 kB first visit
+    </div>
+  );
+}
+
 function PageModules(): ReactElement {
+  const preview = useIsPreviewMode();
   const tool = useDiOptional(CANVAS_TOOL_TOKEN);
+  if (preview) return <PageModulesPreview />;
   if (!tool) {
     return <div className="page-modules page-modules--bare">The tiles of a page show over its canvas: open them from the canvas’s bar.</div>;
   }

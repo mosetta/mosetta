@@ -151,9 +151,9 @@ function useCanvasBootstrap(session: EditingSession, preview: boolean) {
   return { notices, project, paletteDrafts };
 }
 
-function Canvas(): ReactElement {
+function CanvasLive(): ReactElement {
   const { session, state, markInteractive, markHovered, markLeft } = useCanvasEditingSession();
-  const preview = useIsPreviewMode();
+  const preview = false;
   const { notices, project, paletteDrafts } = useCanvasBootstrap(session, preview);
   const dockTabId = useCanvasDockTabTitle(state);
 
@@ -194,10 +194,6 @@ function Canvas(): ReactElement {
     session, state, link, preview, inspecting, ctrlHeld, pointerAtEnd, sideRef, pop, prefabTreeOf: project.treeOf,
   });
 
-  if (preview) {
-    return <div className="canvas-view canvas-view__empty"
-                data-canvas-preview-stub>A preview inside a preview does not expand</div>;
-  }
   if (!state.doc) {
     return <div className="canvas-view canvas-view__empty"
                 data-canvas-empty>The preview of the opened page will appear here</div>;
@@ -242,6 +238,14 @@ function Canvas(): ReactElement {
                     onRestart={() => setRestarts((count) => count + 1)}
                     onFullscreen={setFullscreen} />
   );
+}
+
+function Canvas(): ReactElement {
+  if (useIsPreviewMode()) {
+    return <div className="canvas-view canvas-view__empty"
+                data-canvas-preview-stub>A preview inside a preview does not expand</div>;
+  }
+  return <CanvasLive />;
 }
 
 export default markInternalTile(defineComponentSide<ICanvasSettings>({

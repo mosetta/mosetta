@@ -17,19 +17,35 @@
 
 // A slider is a container: its child blocks (images, usually) sit in a horizontal strip that
 // snaps from one to the next. No script, no library — scroll-snap does the sliding.
-import { defineComponentSide } from '@mosetta/react';
-import { useChildren, useSettings } from '@mosetta/react';
+import { defineComponentSide, useChildren, useIsPreviewMode, useSettings } from '@mosetta/react';
 import { ISliderSettings } from './sliderCommon';
 import './slider.styles.css';
+
+const PREVIEW_SLIDES = ['Slide 1', 'Slide 2', 'Slide 3'] as const;
+
+function SliderPreviewPlaceholder() {
+  return (
+    <>
+      {PREVIEW_SLIDES.map((label) => (
+        <div key={label}
+             className="blog-slider__preview-slide">
+          {label}
+        </div>
+      ))}
+    </>
+  );
+}
 
 export default defineComponentSide<ISliderSettings>({
   Component() {
     const { height } = useSettings<ISliderSettings>();
     const children = useChildren({ max: 'many' });
+    const preview = useIsPreviewMode();
+    const empty = !children || (Array.isArray(children) && children.length === 0);
     return (
       <div className="blog-slider"
            style={{ height: `${height}px` }}>
-        {children}
+        {preview && empty ? <SliderPreviewPlaceholder /> : children}
       </div>
     );
   },

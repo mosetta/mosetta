@@ -2,6 +2,7 @@
 // and the blocks a page already holds stay in it — the site leaves them out, the editor marks them
 // (the tree, the settings) and its preview shows a placeholder where each stands.
 import { useEffect, useState } from 'react';
+import { useIsPreviewMode } from '@mosetta/react';
 import { namespaceOfReference } from '@mosetta/content/units';
 import { ProjectInfoStore } from '../workbench/projectInfo';
 
@@ -19,8 +20,10 @@ const NOTHING_OFF: IDisconnection = { disabled: [], platformOrigin: null };
  * (`/__mosetta__/project`); a host without one (or an offline embedded sandbox) disconnects nothing.
  */
 export function useDisconnection(): IDisconnection {
+  const preview = useIsPreviewMode();
   const [known, setKnown] = useState<IDisconnection>(NOTHING_OFF);
   useEffect(() => {
+    if (preview) return undefined;
     let alive = true;
     void ProjectInfoStore.describe().then((info) => {
       if (!alive || !info?.disabledDistributions.length) return;
@@ -29,8 +32,8 @@ export function useDisconnection(): IDisconnection {
     return () => {
       alive = false;
     };
-  }, []);
-  return known;
+  }, [preview]);
+  return preview ? NOTHING_OFF : known;
 }
 
 /** the project's disconnected distributions, by namespace */

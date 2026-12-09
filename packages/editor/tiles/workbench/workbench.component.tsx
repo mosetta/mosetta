@@ -19,7 +19,7 @@ import {
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { useServerActionCall } from '@mosetta/react/server-action';
 import { BlockScope, DI_CONTAINER_TOKEN } from '@mosetta/di';
-import { PlatformTheme, usePlatformTheme } from '@mosetta/ui';
+import { Mosaic, PlatformTheme, usePlatformTheme } from '@mosetta/ui';
 import '@mosetta/ui/platform-theme.css';
 import { TooltipHost } from '../content/tooltips';
 import '../content/workbenchScale.css';
@@ -42,6 +42,7 @@ import { useSelectedScope } from './selectedScope';
 import { Sidebar } from './workbenchNav';
 import { useSidebarLayout, useWorkbenchNavigation, WorkbenchNavOverlays, WorkbenchNavPolicy } from './workbenchNavigation';
 import type { IWorkbenchNavigation } from './workbenchNavigation';
+import { ApiIcon, DistributionsIcon, HomeIcon, PagesIcon, PrefabsIcon, TelemetryIcon } from './workbenchIcons';
 import { StudioFallback, StudioNav } from './workbenchStudioNav';
 
 function useRecent(): readonly IRecentEntry[] {
@@ -209,14 +210,49 @@ function Shell(): ReactElement {
   );
 }
 
+const PREVIEW_NAV_ITEMS = [
+  { id: 'home', label: 'Home', icon: HomeIcon, active: true },
+  { id: 'pages', label: 'Pages', icon: PagesIcon, active: false },
+  { id: 'prefabs', label: 'Prefabs', icon: PrefabsIcon, active: false },
+  { id: 'api', label: 'API', icon: ApiIcon, active: false },
+  { id: 'distributions', label: 'Tile palettes', icon: DistributionsIcon, active: false },
+  { id: 'telemetry', label: 'Telemetry', icon: TelemetryIcon, active: false },
+] as const;
+
 function PreviewShell(): ReactElement {
+  const childEntries = useChildEntries();
   const children = useChildren({ max: 'many' });
   return (
     <div className="workbench workbench--preview"
+         data-test-id="workbench"
          data-workbench-preview-stub>
+      <aside className="workbench__sidebar"
+             data-test-id="workbench-sidebar">
+        <div className="workbench__sidebar-head">
+          <div className="workbench__project">
+            <Mosaic seed="preview"
+                    size={24} />
+            <span className="workbench__project-name">preview.mosetta.dev</span>
+          </div>
+        </div>
+        <div className="workbench__nav">
+          {PREVIEW_NAV_ITEMS.map((item) => (
+            <div key={item.id}
+                 className={`workbench__nav-item${item.active ? ' workbench__nav-item--active' : ''}`}>
+              <span className="workbench__nav-icon">{item.icon}</span>
+              <span className="workbench__nav-label">{item.label}</span>
+            </div>
+          ))}
+        </div>
+      </aside>
       <main className="workbench__main"
             data-test-id="workbench-main">
-        {children}
+        {childEntries.length > 0 ? children : (
+          <div className="workbench__preview-summary">
+            <h2 className="workbench__preview-title">Workbench</h2>
+            <p className="workbench__preview-meta">preview.mosetta.dev · 3 published pages · 2 prefabs</p>
+          </div>
+        )}
       </main>
     </div>
   );

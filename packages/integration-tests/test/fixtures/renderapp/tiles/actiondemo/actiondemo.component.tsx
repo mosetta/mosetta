@@ -15,7 +15,7 @@ const show = (d: ServerData<{ answer: string }, { q: string }>) => d.isLoading()
 
 export default defineComponentSide<{}>({
   Component() {
-    const server = useServerAction({ token, input: { q: 'ssr' }, start: EServerActionStart.START_FROM_SERVER });
+    const server = useServerAction({ token, input: { q: 'ssr' }, start: EServerActionStart.START_FROM_SERVER, allowInPreview: true });
     const client = useServerAction({ token, input: { q: 'client' } }); // default START_FROM_CLIENT
     return (
       <div className="actiondemo-box">

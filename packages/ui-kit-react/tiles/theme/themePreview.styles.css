@@ -1,0 +1,62 @@
+.ui-theme-specimen {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 280px;
+  padding: 12px 14px;
+  border: 1px solid var(--theme-border, var(--nc-border, var(--dui-border)));
+  border-radius: var(--theme-radius, 8px);
+  background: var(--theme-background, var(--nc-surface, var(--dui-card)));
+  color: var(--theme-text, var(--nc-ink, var(--dui-foreground)));
+  font: 12px/1.45 ui-sans-serif, system-ui, sans-serif;
+}
+
+.ui-theme-specimen__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ui-theme-specimen__title {
+  font-weight: 600;
+}
+
+.ui-theme-specimen__meta {
+  color: var(--theme-muted-text, var(--nc-muted, var(--dui-muted-foreground)));
+  font-size: 11px;
+}
+
+.ui-theme-specimen__swatches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ui-theme-specimen__swatch {
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--theme-border, var(--nc-border, var(--dui-border)));
+  border-radius: 4px;
+}
+
+.ui-theme-specimen__swatch--bg {
+  background: var(--theme-background, var(--nc-surface, var(--dui-card)));
+}
+
+.ui-theme-specimen__swatch--primary {
+  background: var(--theme-primary, var(--nc-accent, var(--dui-primary)));
+}
+
+.ui-theme-specimen__swatch--accent {
+  background: var(--theme-accent, var(--nc-accent-soft, var(--dui-accent)));
+}
+
+.ui-theme-specimen__swatch--muted {
+  background: var(--theme-muted, var(--nc-surface-2, var(--dui-muted)));
+}
+
+.ui-theme-specimen__desc {
+  margin: 0;
+  color: var(--theme-muted-text, var(--nc-muted, var(--dui-muted-foreground)));
+}

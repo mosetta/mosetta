@@ -43,6 +43,7 @@ describe('people and role pages with current project authority', () => {
           export const useDi = () => globalThis.__memberDi;
           export const useRoute = () => ({ search: window.location.search, path: window.location.pathname, pattern: globalThis.__memberPattern ?? null });
           export const useRouter = () => ({ navigate: async (href) => { globalThis.__memberMoves.push(href); return true; } });
+          export const useIsPreviewMode = () => false;
         `, loader: 'js', resolveDir: here }));
       } }],
     });

@@ -3,7 +3,7 @@
  * @ui-case workbench.telemetry-metrics.presets-and-visualizations — Metrics view switches query presets, renders scalar, timeseries, and table bar aggregations with drill-down, and surfaces errors
  */
 import { Errors } from '@mosetta/core';
-import { defineComponentSide, markInternalTile, useDiOptional, useRoute, useSettings } from '@mosetta/react';
+import { defineComponentSide, markInternalTile, useDiOptional, useIsPreviewMode, useRoute, useSettings } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import type { IAggregateResult } from '@mosetta/telemetry';
 import { TelemetryTimeRangeParser } from '@mosetta/telemetry/query';
@@ -12,6 +12,7 @@ import { useHostCapability } from '../workbench/projectInfo';
 import { useSelectedScope } from '../workbench/selectedScope';
 import { WorkbenchAddress } from '../workbench/workbenchAddress';
 import { TelemetryClient } from '../../src/telemetry/telemetryClient';
+import { PREVIEW_TELEMETRY_METRICS } from '../../src/telemetry/telemetryPreviewData';
 import {
   TelemetryStateStore,
   telemetryStateStore,
@@ -89,6 +90,7 @@ function formatMetricsMeta(loading: boolean, result: IAggregateResult | null): s
 }
 
 function TelemetryMetrics(): ReactElement | null {
+  const preview = useIsPreviewMode();
   const settings = useSettings<ITelemetryMetricsSettings>();
   const endpoint = useHostCapability('telemetry');
   const route = useRoute();
@@ -97,12 +99,12 @@ function TelemetryMetrics(): ReactElement | null {
   const { q, rev, isFixed } = useTelemetryQueryState({ query: settings.query, window: settings.window });
 
   const effectiveQuery = q.trim() || DEFAULT_METRICS_QUERY;
-  const [result, setResult] = useState<IAggregateResult | null>(null);
+  const [result, setResult] = useState<IAggregateResult | null>(() => (preview ? PREVIEW_TELEMETRY_METRICS : null));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!endpoint) return undefined;
+    if (preview || !endpoint) return undefined;
     const ctrl = new AbortController();
     const done = telemetryStateStore.beginFetch();
     const client = new TelemetryClient(endpoint);
@@ -126,12 +128,13 @@ function TelemetryMetrics(): ReactElement | null {
       ctrl.abort();
       done();
     };
-  }, [endpoint, effectiveQuery, rev]);
+  }, [preview, endpoint, effectiveQuery, rev]);
 
-  if (!endpoint) return null;
+  if (!preview && !endpoint) return null;
 
+  const displayedResult = preview ? PREVIEW_TELEMETRY_METRICS : result;
   const drillDownGroup = (colKey: string, val: string): void => {
-    if (!val) return;
+    if (preview || !val) return;
     const pathname = route?.path ?? (typeof window !== 'undefined' ? window.location.pathname : '/workbench/telemetry/metrics');
     const base = WorkbenchAddress.basePathOf(route?.pattern ?? null, pathname);
     const filterOnly = effectiveQuery.split('|')[0].trim();
@@ -149,7 +152,9 @@ function TelemetryMetrics(): ReactElement | null {
             <button key={preset.label}
                     type="button"
                     className={`tel-btn${effectiveQuery === preset.query ? ' tel-btn--active' : ''}`}
-                    onClick={() => telemetryStateStore.writeUrlState({ q: preset.query })}>
+                    onClick={() => {
+                      if (!preview) telemetryStateStore.writeUrlState({ q: preset.query });
+                    }}>
               {preset.label}
             </button>
           ))}
@@ -161,11 +166,11 @@ function TelemetryMetrics(): ReactElement | null {
       <div className="tel-card">
         <div className="tel-card__head">
           <h2 className="tel-card__title">{settings.title || effectiveQuery}</h2>
-          <span className="tel-card__meta">{formatMetricsMeta(loading, result)}</span>
+          <span className="tel-card__meta">{formatMetricsMeta(!preview && loading, displayedResult)}</span>
         </div>
 
-        <MetricsResultBody result={result}
-                           loading={loading}
+        <MetricsResultBody result={displayedResult}
+                           loading={!preview && loading}
                            onDrillDown={drillDownGroup} />
       </div>
     </div>

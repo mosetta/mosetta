@@ -63,6 +63,41 @@ export const STATUS_LABEL: Record<IProject['status'], string> = {
   deleting: 'Removed',
 };
 
+export const PREVIEW_AUTH_ORIGIN = 'https://auth.mosetta.app';
+export const PREVIEW_ACCOUNT_URL = 'https://auth.mosetta.app/account';
+
+export const PREVIEW_ACCOUNT: IAccount = {
+  id: 'preview-account',
+  login: 'alex',
+  limit: 5,
+  owned: 2,
+  projectsDomain: 'mosetta.app',
+  projects: [
+    {
+      id: 'preview-site-1',
+      subdomain: 'studio',
+      host: 'studio.mosetta.app',
+      status: 'active',
+      mode: 'shared',
+      roles: ['owner'],
+      publicOrigin: 'https://studio.example.com',
+      removable: true,
+      secrets: true,
+    },
+    {
+      id: 'preview-site-2',
+      subdomain: 'journal',
+      host: 'journal.mosetta.app',
+      status: 'active',
+      mode: 'shared',
+      roles: ['owner'],
+      publicOrigin: null,
+      removable: true,
+      secrets: true,
+    },
+  ],
+};
+
 /** Pure helpers for cabinet routes, problem copy, session-hint cookie, and domain rewrite rules. */
 export class CabinetHelpers {
   static settingsPath(site: Pick<IProject, 'subdomain'>, tab?: string): string {

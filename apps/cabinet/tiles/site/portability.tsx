@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { ChangeEvent, ReactElement } from 'react';
+import { useIsPreviewMode } from '@mosetta/react';
 import type { IProject } from '../projects/cabinet';
 import { SitePortabilityClient } from './portabilityClient';
 import type { ISiteImportResultJson } from './portabilityClient';
@@ -17,6 +18,7 @@ function triggerDownload(blob: Blob, filename: string): void {
 
 /** Cabinet settings tab for exporting and importing a portable `.tar.gz` site archive. */
 export function PortabilitySettings({ site }: { readonly site: IProject }): ReactElement {
+  const preview = useIsPreviewMode();
   const client = useMemo(() => new SitePortabilityClient(site.subdomain), [site.subdomain]);
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -24,6 +26,7 @@ export function PortabilitySettings({ site }: { readonly site: IProject }): Reac
   const [imported, setImported] = useState<ISiteImportResultJson | null>(null);
 
   const onExport = async (): Promise<void> => {
+    if (preview) return;
     setExporting(true);
     setError(null);
     const result = await client.exportArchive();
@@ -36,6 +39,7 @@ export function PortabilitySettings({ site }: { readonly site: IProject }): Reac
   };
 
   const onFileSelected = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    if (preview) return;
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;

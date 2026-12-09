@@ -96,10 +96,14 @@ export class InterviewFlowHelpers {
 export function useWishUnderstanding(
   wish: string,
   wishRead: IWishRead | null | undefined,
-  options: { readonly understand: IInterviewSteps['understand']; readonly onResolved: (read: IWishRead | null) => void },
+  options: {
+    readonly disabled?: boolean;
+    readonly understand: IInterviewSteps['understand'];
+    readonly onResolved: (read: IWishRead | null) => void;
+  },
 ): void {
   useEffect(() => {
-    if (wishRead !== undefined || !wish) return undefined;
+    if (options.disabled || wishRead !== undefined || !wish) return undefined;
     let alive = true;
     const late = setTimeout(() => alive && options.onResolved(null), 9000);
     void options.understand(wish)
@@ -110,22 +114,24 @@ export function useWishUnderstanding(
       alive = false;
       clearTimeout(late);
     };
-  }, [wish]);
+  }, [wish, options.disabled]);
 }
 
 export function useGithubReturnHydration(options: {
+  readonly disabled?: boolean;
   readonly githubStatus: IInterviewSteps['githubStatus'];
   readonly onGithub: (status: IGithubStatus) => void;
   readonly onRestore: (saved: ISavedInterview, connected: boolean) => void;
 }): void {
   useEffect(() => {
+    if (options.disabled) return;
     void options.githubStatus().then(options.onGithub);
     const returned = new URLSearchParams(window.location.search).get('github');
     if (!returned) return;
     window.history.replaceState(window.history.state, '', window.location.pathname);
     const saved = InterviewSessionStorage.take<ISavedInterview>();
     if (saved) options.onRestore(saved, returned === 'connected');
-  }, []);
+  }, [options.disabled]);
 }
 
 export function useModelQuestionLoop(options: {

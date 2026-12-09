@@ -3,10 +3,11 @@
  * @ui-case workbench.telemetry-kpis.summary-and-error-state — Telemetry KPI cards display traces, visitors, events, and highlighted error count, and show fetch errors
  */
 import { Errors } from '@mosetta/core';
-import { defineComponentSide, markInternalTile, useSettings } from '@mosetta/react';
+import { defineComponentSide, markInternalTile, useIsPreviewMode, useSettings } from '@mosetta/react';
 import { useEffect, useState, type ReactElement } from 'react';
 import { useHostCapability } from '../workbench/projectInfo';
 import { TelemetryClient } from '../../src/telemetry/telemetryClient';
+import { PREVIEW_TELEMETRY_KPIS } from '../../src/telemetry/telemetryPreviewData';
 import {
   telemetryStateStore,
   type TTelemetryWindow,
@@ -23,14 +24,15 @@ interface ITelemetryKpisSettings {
 const EMPTY_KPI = { rootTraces: 0, rootVisitors: 0, totalEvents: 0, totalErrors: 0 };
 
 function TelemetryKpis(): ReactElement | null {
+  const preview = useIsPreviewMode();
   const settings = useSettings<ITelemetryKpisSettings>();
   const endpoint = useHostCapability('telemetry');
   const { q, rev } = useTelemetryQueryState({ query: settings.query, window: settings.window });
-  const [counts, setCounts] = useState(EMPTY_KPI);
+  const [counts, setCounts] = useState(() => (preview ? { ...PREVIEW_TELEMETRY_KPIS } : EMPTY_KPI));
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!endpoint) return undefined;
+    if (preview || !endpoint) return undefined;
     const ctrl = new AbortController();
     const done = telemetryStateStore.beginFetch();
     const client = new TelemetryClient(endpoint);
@@ -57,9 +59,11 @@ function TelemetryKpis(): ReactElement | null {
       ctrl.abort();
       done();
     };
-  }, [endpoint, q, rev]);
+  }, [preview, endpoint, q, rev]);
 
-  if (!endpoint) return null;
+  if (!preview && !endpoint) return null;
+
+  const displayed = preview ? PREVIEW_TELEMETRY_KPIS : counts;
 
   return (
     <div className="tel-block"
@@ -68,20 +72,20 @@ function TelemetryKpis(): ReactElement | null {
       <div className="tel-kpis">
         <div className="tel-kpi">
           <div className="tel-kpi__label">Traces</div>
-          <div className="tel-kpi__value">{counts.rootTraces}</div>
+          <div className="tel-kpi__value">{displayed.rootTraces}</div>
         </div>
         <div className="tel-kpi">
           <div className="tel-kpi__label">Visitors</div>
-          <div className="tel-kpi__value">{counts.rootVisitors}</div>
+          <div className="tel-kpi__value">{displayed.rootVisitors}</div>
         </div>
         <div className="tel-kpi">
           <div className="tel-kpi__label">Events</div>
-          <div className="tel-kpi__value">{counts.totalEvents}</div>
+          <div className="tel-kpi__value">{displayed.totalEvents}</div>
         </div>
         <div className="tel-kpi">
           <div className="tel-kpi__label">Errors</div>
-          <div className={`tel-kpi__value${counts.totalErrors > 0 ? ' tel-kpi__value--error' : ''}`}>
-            {counts.totalErrors}
+          <div className={`tel-kpi__value${displayed.totalErrors > 0 ? ' tel-kpi__value--error' : ''}`}>
+            {displayed.totalErrors}
           </div>
         </div>
       </div>

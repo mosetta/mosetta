@@ -29,10 +29,33 @@
 
 .workbench--preview {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   height: auto;
-  min-height: 100vh;
+  min-height: 220px;
   overflow: visible;
+}
+
+.workbench__preview-summary {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: 20px 24px;
+  background: var(--nc-bg);
+}
+
+.workbench__preview-title {
+  margin: 0;
+  font-size: var(--mosetta-wb-font-lg, 16px);
+  font-weight: 600;
+  color: var(--wb-ink);
+}
+
+.workbench__preview-meta {
+  margin: 0;
+  font-size: var(--mosetta-wb-font-sm);
+  color: var(--wb-muted);
 }
 
 /* a pane kept mounted but out of sight: a canvas behind another tab, the editor behind Home */

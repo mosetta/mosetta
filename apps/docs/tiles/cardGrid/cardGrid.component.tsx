@@ -7,13 +7,35 @@
 
 import { useMemo } from 'react';
 import type { CSSProperties } from 'react';
-import { defineComponentSide, Link, useSettings, useStyler } from '@mosetta/react';
+import { defineComponentSide, Link, useIsPreviewMode, useSettings, useStyler } from '@mosetta/react';
 import { Inline } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/inline.css';
 import './cardGrid.styles.css';
 import { CARD_GRID_DEFAULTS, CardGridCodec } from './cardGridCommon';
-import type { ICardGridSettings } from './cardGridCommon';
+import type { ICardGridSettings, ICardItem } from './cardGridCommon';
+
+const PREVIEW_CARDS: readonly ICardItem[] = [
+  {
+    title: 'Getting started',
+    href: '#preview-getting-started',
+    icon: 'rocket',
+    description: 'Install the CLI and run your first local project.',
+    badge: 'Guide',
+  },
+  {
+    title: 'Architecture',
+    href: '#preview-architecture',
+    icon: 'layers',
+    description: 'Explore tiles, prefabs, and runtime contracts.',
+  },
+  {
+    title: 'API reference',
+    href: '#preview-api',
+    icon: 'code',
+    description: 'Browse hooks, server actions, and settings.',
+  },
+];
 
 const ICON_GLYPHS: Readonly<Record<string, string>> = {
   rocket: '⚡',
@@ -33,7 +55,9 @@ export default defineComponentSide<ICardGridSettings>({
   Component() {
     const styler = useStyler();
     const s = useSettings<ICardGridSettings>();
-    const items = useMemo(() => CardGridCodec.parse(s.itemsJson), [s.itemsJson]);
+    const preview = useIsPreviewMode();
+    const parsedItems = useMemo(() => CardGridCodec.parse(s.itemsJson), [s.itemsJson]);
+    const items = parsedItems.length > 0 ? parsedItems : (preview ? PREVIEW_CARDS : []);
     const cols = Number.isFinite(s.columns) ? Math.max(1, Math.min(4, s.columns)) : 3;
     if (!items.length) return null;
 

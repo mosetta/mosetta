@@ -14,7 +14,7 @@ import {
 } from '@mosetta/server-action/client';
 import type { ServerDataManager } from '@mosetta/server-action/client';
 import { useComponent, useDi, useDiOptional, useNodeOptional } from '@mosetta/react';
-import { ReactBindingError } from '../errors';
+import { ReactBindingError, ServerActionCallError } from '../errors';
 
 const RESOLVED = Promise.resolve();
 
@@ -61,6 +61,20 @@ export function createServerStubHandle<TIn, TOut>(isManual: boolean): IServerDat
       });
     })
     : new LoadingServerData<TOut, TIn>(RESOLVED);
+  return { subscribe: () => () => {}, snapshot: () => snapshot };
+}
+
+/**
+ * Create a safe preview-mode stub handle that prevents server actions from firing against
+ * live backends inside palette or canvas previews unless explicitly opted in via `allowInPreview`.
+ */
+export function createPreviewBlockedHandle<TIn, TOut>(actionName: string): IServerDataHandle<TOut, TIn> {
+  const snapshot: ServerData<TOut, TIn> = new IdleServerData<TOut, TIn>(() => {
+    throw new ServerActionCallError(
+      'PREVIEW_BLOCKED',
+      `Server action "${actionName}" is blocked in preview mode. Provide local preview data via useIsPreviewMode() or pass allowInPreview: true for safe read-only queries.`,
+    );
+  });
   return { subscribe: () => () => {}, snapshot: () => snapshot };
 }
 

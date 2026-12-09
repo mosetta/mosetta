@@ -1,0 +1,21 @@
+.fw-updater-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 280px;
+  padding: 10px 12px;
+  border: 1px dashed var(--theme-border, var(--nc-border-strong, var(--dui-border)));
+  border-radius: 8px;
+  background: var(--theme-muted, var(--nc-surface, var(--dui-card)));
+  color: var(--theme-text, var(--nc-ink, var(--dui-foreground)));
+  font: 12px/1.45 ui-sans-serif, system-ui, sans-serif;
+}
+
+.fw-updater-preview__title {
+  font-weight: 600;
+}
+
+.fw-updater-preview__desc {
+  margin: 0;
+  color: var(--theme-muted-text, var(--nc-muted, var(--dui-muted-foreground)));
+}

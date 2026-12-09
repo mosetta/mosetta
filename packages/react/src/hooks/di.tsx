@@ -20,6 +20,11 @@ export function ProvideDiScope({ scope, children }: { scope: Scope; children?: R
   return <DiScopeContext.Provide value={scope}>{children}</DiScopeContext.Provide>;
 }
 
+/** Returns the active DI container, or null when rendered standalone outside `<ProvideDi>`. */
+export function useDiContainerOptional(): DiContainer | null {
+  return DiContext.useOptional() ?? null;
+}
+
 /** the scope this place of the tree resolves from; outside any provider — the global root */
 export function useDiScope(): Scope {
   return DiScopeContext.useOptional() ?? GlobalScope.singleton();

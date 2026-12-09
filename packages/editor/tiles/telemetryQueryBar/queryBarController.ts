@@ -8,6 +8,7 @@ import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, us
 import { QueryAutocompleteEngine, type ITelemetrySuggestion } from '../../src/telemetry/telemetryAutocomplete';
 import { TelemetryClient } from '../../src/telemetry/telemetryClient';
 import { TelemetryFormat } from '../../src/telemetry/telemetryFormat';
+import { PREVIEW_TELEMETRY_CATALOG } from '../../src/telemetry/telemetryPreviewData';
 import type { IRecentTelemetryQuery, RecentQueriesStore } from '../../src/telemetry/telemetryRecents';
 import { TelemetryStateStore, telemetryStateStore, type TTelemetrySection } from '../../src/telemetry/telemetryState';
 import { resolveQueryBarKeyAction, type IQueryBarFormActions } from './queryBarForm';
@@ -100,10 +101,10 @@ export class QueryBarController {
   }
 }
 
-export function useTelemetryCatalogSchema(endpoint: string | null): IProjectTelemetryCatalog | null {
-  const [catalog, setCatalog] = useState<IProjectTelemetryCatalog | null>(null);
+export function useTelemetryCatalogSchema(endpoint: string | null, preview = false): IProjectTelemetryCatalog | null {
+  const [catalog, setCatalog] = useState<IProjectTelemetryCatalog | null>(() => (preview ? PREVIEW_TELEMETRY_CATALOG : null));
   useEffect(() => {
-    if (!endpoint) return undefined;
+    if (preview || !endpoint) return undefined;
     const ctrl = new AbortController();
     const client = new TelemetryClient(endpoint);
     client.fetchSchema(ctrl.signal)
@@ -114,8 +115,8 @@ export function useTelemetryCatalogSchema(endpoint: string | null): IProjectTele
         // fallback: autocomplete works with built-in system fields when schema endpoint is unavailable.
       });
     return () => ctrl.abort();
-  }, [endpoint]);
-  return catalog;
+  }, [endpoint, preview]);
+  return preview ? PREVIEW_TELEMETRY_CATALOG : catalog;
 }
 
 export function useCopiedFlag(): { readonly copied: boolean; readonly triggerCopy: (url: string) => void } {
@@ -175,6 +176,7 @@ export function useQueryBarSuggestions(options: {
 }
 
 export interface ICreateQueryBarActionsOptions {
+  readonly preview?: boolean;
   readonly endpoint: string;
   readonly activeTab: TTelemetrySection;
   readonly pathname: string;
@@ -208,8 +210,9 @@ export function createQueryBarActions(opts: ICreateQueryBarActionsOptions): {
   const runQuery = (nextQuery: string): void => {
     const check = TelemetryQueryParser.parse(nextQuery);
     if (!check.ok) return;
-    const hasPipe = Boolean(check.query.aggregate);
     opts.setFocused(false);
+    if (opts.preview) return;
+    const hasPipe = Boolean(check.query.aggregate);
     if (nextQuery.trim()) {
       opts.setRecents(opts.recentsStore.record(nextQuery));
       QueryBarController.emitQueryRun({ client, activeTab: opts.activeTab, pathname: opts.pathname, query: nextQuery, hasPipe });
@@ -266,7 +269,7 @@ export function createQueryBarActions(opts: ICreateQueryBarActionsOptions): {
     onPinPeriod: (): void => applyAndRun(QueryBarController.pinPeriodQuery(opts.draft, opts.periodInfo, opts.executedAtMs)),
     onClear: (): void => {
       opts.setDraft('');
-      telemetryStateStore.writeUrlState({ q: '' });
+      if (!opts.preview) telemetryStateStore.writeUrlState({ q: '' });
     },
     onShare: (): void => {
       if (typeof window === 'undefined') return;

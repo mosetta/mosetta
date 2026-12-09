@@ -37,21 +37,32 @@
 // Columns node: its children side by side, each column as wide as the template says (`1fr 1fr`,
 // `2fr 1fr`) — and, on a narrow screen, one under another. A hero of words and a picture, a
 // footer of link groups.
-import { defineComponentSide, useChildren, useSettings, useStyler } from '@mosetta/react';
+import { defineComponentSide, useChildren, useIsPreviewMode, useSettings, useStyler } from '@mosetta/react';
 import { cleanLength, cleanTemplate, IColumnsSettings } from './columnsCommon';
 import './columns.styles.css';
+
+function ColumnsPreviewPlaceholder() {
+  return (
+    <>
+      <div className="ui-columns__placeholder">Column 1</div>
+      <div className="ui-columns__placeholder">Column 2</div>
+    </>
+  );
+}
 
 export default defineComponentSide<IColumnsSettings>({
   Component() {
     const styler = useStyler();
     const { template, gap, align, stackOnMobile } = useSettings<IColumnsSettings>();
     const children = useChildren({ max: 'many' });
+    const preview = useIsPreviewMode();
+    const empty = !children || (Array.isArray(children) && children.length === 0);
     return (
       <div {...styler.part('root')}
            className="ui-columns"
            data-stack-on-mobile={stackOnMobile !== false ? '' : undefined}
            style={{ gridTemplateColumns: cleanTemplate(template ?? ''), gap: cleanLength(gap ?? ''), alignItems: align ?? 'start' }}>
-        {children}
+        {preview && empty ? <ColumnsPreviewPlaceholder /> : children}
       </div>
     );
   },

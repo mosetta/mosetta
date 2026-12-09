@@ -88,6 +88,29 @@ import {
 } from '@mosetta/core';
 import { IThemeSettings } from './themeCommon';
 import './theme.styles.css';
+import './themePreview.styles.css';
+
+function ThemeSpecimen({ settings }: { readonly settings: IThemeSettings }) {
+  const active = settings.themes.find((t) => t.id === settings.defaultTheme) ?? settings.themes[0];
+  const themeCount = settings.themes.length;
+  const varCount = settings.variables.length;
+  return (
+    <div className="ui-theme-specimen">
+      <div className="ui-theme-specimen__header">
+        <span className="ui-theme-specimen__title">{`Theme · ${active?.label ?? 'Default'}`}</span>
+        <span className="ui-theme-specimen__meta">{`${themeCount} ${themeCount === 1 ? 'theme' : 'themes'} · ${varCount} tokens`}</span>
+      </div>
+      <div className="ui-theme-specimen__swatches"
+           aria-hidden="true">
+        <span className="ui-theme-specimen__swatch ui-theme-specimen__swatch--bg" />
+        <span className="ui-theme-specimen__swatch ui-theme-specimen__swatch--primary" />
+        <span className="ui-theme-specimen__swatch ui-theme-specimen__swatch--accent" />
+        <span className="ui-theme-specimen__swatch ui-theme-specimen__swatch--muted" />
+      </div>
+      <p className="ui-theme-specimen__desc">Provides colours, fonts and corner radius to nested blocks.</p>
+    </div>
+  );
+}
 
 const NO_SUBSCRIPTION = () => () => {};
 const EMPTY: Readonly<Record<string, unknown>> = Object.freeze({});
@@ -140,11 +163,12 @@ export default defineComponentSide<IThemeSettings>({
     const previewed = (viewsSnapshot[`theme:${settings.storageKey}`] as { id?: unknown } | null | undefined)?.id;
     useEffect(() => control.preview(typeof previewed === 'string' ? previewed : null), [control, previewed]);
 
+    const empty = !children || (Array.isArray(children) && children.length === 0);
     return (
       <div ref={element}
            className="ui-theme"
            {...{ [THEME_ATTRIBUTE]: id }}>
-        <ProvideDiScope scope={scope}>{children}</ProvideDiScope>
+        <ProvideDiScope scope={scope}>{inEditor && empty ? <ThemeSpecimen settings={settings} /> : children}</ProvideDiScope>
       </div>
     );
   },

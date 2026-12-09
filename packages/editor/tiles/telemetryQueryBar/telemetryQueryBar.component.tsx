@@ -2,7 +2,7 @@
  * @ui-surface workbench.telemetry-query-bar — Telemetry filter and time-range query bar
  * @ui-case workbench.telemetry-query-bar.query-and-recents — Query bar displays unavailable notice without telemetry capability, validates and submits queries, applies time-range chips, pins period, and manages recents modal
  */
-import { defineComponentSide, markInternalTile, useDiOptional, useRoute, useSettings } from '@mosetta/react';
+import { defineComponentSide, markInternalTile, useDiOptional, useIsPreviewMode, useRoute, useSettings } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useHostCapability } from '../workbench/projectInfo';
@@ -49,6 +49,7 @@ function TelemetryUnavailableNotice(): ReactElement {
 }
 
 function TelemetryQueryBar(): ReactElement {
+  const preview = useIsPreviewMode();
   const settings = useSettings<ITelemetryQueryBarSettings>();
   const endpoint = useHostCapability('telemetry');
   const route = useRoute();
@@ -57,13 +58,13 @@ function TelemetryQueryBar(): ReactElement {
   const { q, executedAtMs } = useTelemetryQueryState();
   const isLoading = useTelemetryLoading();
   const recentsStore = useMemo(() => new RecentQueriesStore(), []);
-  const catalog = useTelemetryCatalogSchema(endpoint);
+  const catalog = useTelemetryCatalogSchema(endpoint, preview);
   const { copied, triggerCopy } = useCopiedFlag();
 
   const [draft, setDraft] = useState(q);
   const [focused, setFocused] = useState(false);
   const [recentsOpen, setRecentsOpen] = useState(false);
-  const [recents, setRecents] = useState<IRecentTelemetryQuery[]>(() => recentsStore.load());
+  const [recents, setRecents] = useState<IRecentTelemetryQuery[]>(() => (preview ? [] : recentsStore.load()));
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -75,14 +76,14 @@ function TelemetryQueryBar(): ReactElement {
   const period = useMemo(() => QueryBarController.formatPeriod(q, executedAtMs), [q, executedAtMs]);
   const closeRecents = useCallback(() => setRecentsOpen(false), []);
 
-  if (!endpoint) return <TelemetryUnavailableNotice />;
+  if (!preview && !endpoint) return <TelemetryUnavailableNotice />;
 
   const pathname = route?.path ?? (typeof window !== 'undefined' ? window.location.pathname : '/workbench/telemetry');
   const base = WorkbenchAddress.basePathOf(route?.pattern ?? null, pathname);
   const activeTab = QueryBarController.resolveActiveTab(settings.activeTab, pathname);
 
   const { formActions, applyAndRun } = createQueryBarActions({
-    endpoint, activeTab, pathname, base, scopeId, router, draft, q, executedAtMs,
+    preview, endpoint: endpoint ?? '/__mosetta__/telemetry', activeTab, pathname, base, scopeId, router, draft, q, executedAtMs,
     isParsedOk: parsedDraft.ok, periodInfo: period.info, focused, activeIdx, suggestions,
     recentsStore, inputRef, setDraft, setFocused, setActiveIdx, setRecents, setRecentsOpen, triggerCopy,
   });

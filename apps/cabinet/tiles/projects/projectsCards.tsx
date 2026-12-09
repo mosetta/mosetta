@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactElement } from 'react';
-import { Link } from '@mosetta/react';
+import { Link, useIsPreviewMode } from '@mosetta/react';
 import { useServerAction, useServerActionCall } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/core';
 import { CabinetHelpers, ICONS, SiteFace, STATUS_LABEL } from './cabinet';
@@ -20,6 +20,7 @@ export function LoadingSites(): ReactElement {
 }
 
 export function RemoveSiteDialog({ site, onClose }: { site: IProject; onClose: () => void }): ReactElement {
+  const preview = useIsPreviewMode();
   const [typed, setTyped] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const named = typed.trim().toLowerCase() === site.subdomain;
@@ -43,7 +44,7 @@ export function RemoveSiteDialog({ site, onClose }: { site: IProject; onClose: (
   }, [remove, onClose]);
   const submit = (event: FormEvent): void => {
     event.preventDefault();
-    if (!named || busy) return;
+    if (preview || !named || busy) return;
     setProblem(null);
     remove.start?.({ id: site.id, confirm: typed.trim() });
   };
@@ -166,6 +167,7 @@ export function SiteCard({ site }: { site: IProject }): ReactElement {
 }
 
 export function NewSiteCard({ account }: { account: IAccount }): ReactElement | null {
+  const preview = useIsPreviewMode();
   const [subdomain, setSubdomain] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const left = account.limit - account.owned;
@@ -174,7 +176,7 @@ export function NewSiteCard({ account }: { account: IAccount }): ReactElement | 
   const [busy, setBusy] = useState(false);
   const submit = useCallback(async (event: FormEvent) => {
     event.preventDefault();
-    if (submitting.current) return;
+    if (preview || submitting.current) return;
     submitting.current = true;
     setBusy(true);
     setProblem(null);
@@ -194,7 +196,7 @@ export function NewSiteCard({ account }: { account: IAccount }): ReactElement | 
       submitting.current = false;
       setBusy(false);
     }
-  }, [account.id, subdomain, create]);
+  }, [preview, account.id, subdomain, create]);
 
   if (left <= 0) return null;
   return (

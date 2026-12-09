@@ -132,11 +132,10 @@ class BumpAction extends ServerAction<{ readonly key: string; readonly step: num
 const counterServer = defineServerSide({ services: [ReadAction, BumpAction] });
 
 describe('@mosetta/testing renderTile', () => {
-  it('renders settings, children, route params, preview mode, rerender, and mocked ServerActions', async () => {
+  it('renders settings, children, route params, rerender, and mocked ServerActions', async () => {
     let total = 5;
     const view = await renderTile(counterTile, {
       settings: { label: 'Clicks' },
-      previewMode: true,
       route: { pattern: '/items/{slug}', params: { slug: 'demo' }, query: {} },
       children: [{ tile: childBadgeTile, settings: { badge: 'New' } }],
       actions: {
@@ -152,7 +151,7 @@ describe('@mosetta/testing renderTile', () => {
       expect(view.query('.label')?.textContent).toBe('Clicks');
       expect(view.query('.value')?.textContent).toBe('5');
       expect(view.query('.child-badge')?.textContent).toBe('New');
-      expect(view.query('section')?.getAttribute('data-preview')).toBe('yes');
+      expect(view.query('section')?.getAttribute('data-preview')).toBe('no');
       expect(view.query('section')?.getAttribute('data-slug')).toBe('demo');
 
       await view.click('button');
@@ -164,6 +163,14 @@ describe('@mosetta/testing renderTile', () => {
     } finally {
       await view.unmount();
     }
+
+    await using preview = await renderTile(counterTile, {
+      settings: { label: 'Preview Clicks' },
+      previewMode: true,
+      actions: { read: () => ({ count: 99 }) },
+    });
+    expect(preview.query('section')?.getAttribute('data-preview')).toBe('yes');
+    expect(preview.actionCalls).toHaveLength(0);
   });
 
   it('surfaces controlled ServerAction error results in the component', async () => {

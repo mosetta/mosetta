@@ -54,6 +54,7 @@ describe('scope screens with the project registry', () => {
           export const useDi = () => globalThis.__scopeDi;
           export const useRoute = () => ({ search: window.location.search, path: window.location.pathname, pattern: globalThis.__scopePattern ?? null });
           export const useRouter = () => ({ navigate: async (href) => { globalThis.__scopeMoves.push(href); return true; } });
+          export const useIsPreviewMode = () => false;
         `, loader: 'js', resolveDir: here }));
       } }],
     });

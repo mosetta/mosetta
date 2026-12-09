@@ -11,7 +11,7 @@
 // site's owner's (a dedicated site has its own code and keys); the own-domain rules are anyone's to read.
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { defineComponentSide, Link, useRouteParam } from '@mosetta/react';
+import { defineComponentSide, Link, useIsPreviewMode, useRouteParam } from '@mosetta/react';
 import '@mosetta/ui/platform-theme.css';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/core';
@@ -76,6 +76,7 @@ function tabsOf(site: IProject): ITab[] {
  * or none.
  */
 function IconSettings({ site }: { site: IProject }) {
+  const preview = useIsPreviewMode();
   const [work, setWork] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
@@ -97,6 +98,7 @@ function IconSettings({ site }: { site: IProject }) {
     }
   }, [setIcon, work]);
   const run = (words: string, ask: Omit<IIconAsk, 'id'>) => {
+    if (preview) return;
     setWork(words);
     setFailure(null);
     setIcon.start?.({ id: site.id, ...ask });
@@ -215,10 +217,12 @@ function SiteSettings({ site }: { site: IProject }) {
 
 export default defineComponentSide<Record<string, never>>({
   Component() {
+    const preview = useIsPreviewMode();
     const { load, auth, accountUrl, theme } = useAccount();
     const name = useRouteParam('name');
     const account = load.state === 'ready' ? load.account : null;
-    const site = account?.projects.find((candidate) => candidate.subdomain === name) ?? null;
+    const site = account?.projects.find((candidate) => candidate.subdomain === name)
+      ?? (preview ? (account?.projects[0] ?? null) : null);
     return (
       <div className="cab"
            data-test-id="cabinet-shell"

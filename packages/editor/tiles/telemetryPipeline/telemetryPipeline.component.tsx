@@ -3,7 +3,7 @@
  * @ui-case workbench.telemetry-pipeline.stages-and-drilldown — Pipeline view renders empty state, displays stage nodes when traces exist, navigates to filtered events on node click, and surfaces errors
  */
 import { Errors } from '@mosetta/core';
-import { defineComponentSide, markInternalTile, useDiOptional, useRoute, useSettings } from '@mosetta/react';
+import { defineComponentSide, markInternalTile, useDiOptional, useIsPreviewMode, useRoute, useSettings } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import type { IPipelineResult } from '@mosetta/telemetry';
 import { TelemetryTimeRangeParser } from '@mosetta/telemetry/query';
@@ -12,6 +12,7 @@ import { useHostCapability } from '../workbench/projectInfo';
 import { useSelectedScope } from '../workbench/selectedScope';
 import { WorkbenchAddress } from '../workbench/workbenchAddress';
 import { TelemetryClient } from '../../src/telemetry/telemetryClient';
+import { PREVIEW_TELEMETRY_PIPELINE } from '../../src/telemetry/telemetryPreviewData';
 import {
   TelemetryStateStore,
   telemetryStateStore,
@@ -40,6 +41,7 @@ const EMPTY_PIPELINE: IPipelineResult = {
 };
 
 function TelemetryPipeline(): ReactElement | null {
+  const preview = useIsPreviewMode();
   const settings = useSettings<ITelemetryPipelineSettings>();
   const endpoint = useHostCapability('telemetry');
   const route = useRoute();
@@ -47,12 +49,12 @@ function TelemetryPipeline(): ReactElement | null {
   const scopeId = useSelectedScope();
   const { q, rev } = useTelemetryQueryState({ query: settings.query, window: settings.window });
 
-  const [pipeline, setPipeline] = useState<IPipelineResult>(EMPTY_PIPELINE);
+  const [pipeline, setPipeline] = useState<IPipelineResult>(() => (preview ? PREVIEW_TELEMETRY_PIPELINE : EMPTY_PIPELINE));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!endpoint) return undefined;
+    if (preview || !endpoint) return undefined;
     const ctrl = new AbortController();
     const done = telemetryStateStore.beginFetch();
     const client = new TelemetryClient(endpoint);
@@ -76,13 +78,15 @@ function TelemetryPipeline(): ReactElement | null {
       ctrl.abort();
       done();
     };
-  }, [endpoint, q, rev]);
+  }, [preview, endpoint, q, rev]);
 
-  const layout = useMemo(() => PipelineGraphLayout.compute(pipeline), [pipeline]);
+  const effectivePipeline = preview ? PREVIEW_TELEMETRY_PIPELINE : pipeline;
+  const layout = useMemo(() => PipelineGraphLayout.compute(effectivePipeline), [effectivePipeline]);
 
-  if (!endpoint) return null;
+  if (!preview && !endpoint) return null;
 
   const openEventsForNode = (eventName: string): void => {
+    if (preview) return;
     const pathname = route?.path ?? (typeof window !== 'undefined' ? window.location.pathname : '/workbench/telemetry');
     const base = WorkbenchAddress.basePathOf(route?.pattern ?? null, pathname);
     const nextQ = TelemetryTimeRangeParser.appendQueryFilter(q, 'event', eventName);
@@ -98,10 +102,10 @@ function TelemetryPipeline(): ReactElement | null {
         {settings.title ? (
           <div className="tel-card__head">
             <h2 className="tel-card__title">{settings.title}</h2>
-            <span className="tel-card__meta">{loading ? 'Loading…' : `${pipeline.rootTraces} traces`}</span>
+            <span className="tel-card__meta">{!preview && loading ? 'Loading…' : `${effectivePipeline.rootTraces} traces`}</span>
           </div>
         ) : null}
-        {pipeline.nodes.length === 0 ? (
+        {effectivePipeline.nodes.length === 0 ? (
           <div className="tel-empty">
             {loading ? 'Loading pipeline…' : 'No traced events yet for the current query. Visit a page of your site to populate the route pipeline.'}
           </div>

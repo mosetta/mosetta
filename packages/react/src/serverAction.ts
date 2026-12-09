@@ -64,13 +64,18 @@
  * error. A manual action cannot be started during a server render — the server ships it idle and
  * the browser takes over. `tags` and `invalidates` merge with the token's: a mutation that
  * invalidates a tag refreshes every cached query that carries it.
+ *
+ * Inside editor preview (`useIsPreviewMode() === true`), `useServerAction`, `useServerActionCall`,
+ * and `useServerActionStream` are blocked by default (`PREVIEW_BLOCKED`) so preview tiles never
+ * trigger unintended backend calls or mutations. Branch on `useIsPreviewMode()` to show local
+ * sample data, or pass `allowInPreview: true` only for explicitly safe read-only preview queries.
  */
 
 // DUAL-RUNTIME CONTRACT: this file must run under React (browser) AND preact/compat (SSR).
 // Only cross-safe primitives: useSyncExternalStore + basic hooks. No `use()`, no conditional
 // hooks, no module-level shared state. Opt-in suspense throws the waiter promise.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { useDi } from '@mosetta/react';
+import { useDi, useIsPreviewMode } from '@mosetta/react';
 import {
   EServerActionStart,
   EXECUTION_ENV_TOKEN,
@@ -87,6 +92,7 @@ import {
 import { ServerActionCallError } from './errors';
 import {
   buildActionQueryKey,
+  createPreviewBlockedHandle,
   createServerStubHandle,
   mergeActionTags,
   useServerActionBinding,
@@ -105,6 +111,8 @@ export interface IUseServerActionOptions<TIn extends {}, TOut> {
   /** merged with token.tags / token.invalidates */
   readonly tags?: readonly string[];
   readonly invalidates?: readonly string[];
+  /** explicitly opt in a safe read-only query to run inside preview mode (default: false) */
+  readonly allowInPreview?: boolean;
 }
 
 export function useServerAction<TIn extends {}, TOut>(
@@ -115,6 +123,7 @@ export function useServerAction<TIn extends {}, TOut>(
   const origin = originNow();
   const env = useDi(EXECUTION_ENV_TOKEN);
   const recorder = useDi(SSR_ACTION_RECORDER_TOKEN);
+  const previewBlocked = useIsPreviewMode() && !options.allowInPreview;
 
   // start + env are captured once — the mode is fixed for the hook's lifetime
   const [mode] = useState(() => {
@@ -124,11 +133,13 @@ export function useServerAction<TIn extends {}, TOut>(
     return {
       isManual,
       isServer,
-      serverExecutes: isServer && start === EServerActionStart.START_FROM_SERVER && recorder !== null,
+      previewBlocked,
+      serverExecutes: !previewBlocked && isServer && start === EServerActionStart.START_FROM_SERVER && recorder !== null,
     };
   });
 
   const [localHandle] = useState<IServerDataHandle<TOut, TIn> | null>(() => {
+    if (mode.previewBlocked) return createPreviewBlockedHandle<TIn, TOut>(token.actionName);
     if (mode.isServer && !mode.serverExecutes) return createServerStubHandle<TIn, TOut>(mode.isManual);
     if (mode.isManual) {
       return manager.createManual<TIn, TOut>({
@@ -187,12 +198,19 @@ export function useServerAction<TIn extends {}, TOut>(
  */
 export function useServerActionCall<TIn extends {}, TOut>(
   token: ServerActionToken<TIn, TOut>,
-  options: { readonly invalidates?: readonly string[] } = {},
+  options: { readonly invalidates?: readonly string[]; readonly allowInPreview?: boolean } = {},
 ): (input: TIn) => Promise<TOut> {
   const { manager, fullId, originNow } = useServerActionBinding(token.serverModuleName);
+  const previewBlocked = useIsPreviewMode() && !options.allowInPreview;
   const invalidatesKey = mergeActionTags(token.invalidates, options.invalidates).join('\n');
 
   return useCallback(async (input: TIn): Promise<TOut> => {
+    if (previewBlocked) {
+      throw new ServerActionCallError(
+        'PREVIEW_BLOCKED',
+        `Server action "${token.actionName}" is blocked in preview mode. Provide local preview data via useIsPreviewMode() or pass allowInPreview: true for safe read-only queries.`,
+      );
+    }
     const origin = originNow();
     const result = await manager.call<TOut>({
       fullId,
@@ -204,7 +222,7 @@ export function useServerActionCall<TIn extends {}, TOut>(
     });
     if (result.error) throw new ServerActionCallError(result.error.code, result.error.message, result.error.issues);
     return result.output as TOut;
-  }, [manager, fullId, token, invalidatesKey, originNow]);
+  }, [manager, fullId, token, invalidatesKey, originNow, previewBlocked]);
 }
 
 /** a streaming action as a block holds it */
@@ -223,13 +241,23 @@ export interface IServerActionStreamRun<TIn, TEvent> {
  */
 export function useServerActionStream<TIn extends {}, TEvent>(
   token: ServerActionStreamToken<TIn, TEvent>,
+  options: { readonly allowInPreview?: boolean } = {},
 ): IServerActionStreamRun<TIn, TEvent> {
   const { manager, fullId, originNow } = useServerActionBinding(token.serverModuleName);
+  const previewBlocked = useIsPreviewMode() && !options.allowInPreview;
   const [running, setRunning] = useState(false);
   const current = useRef<AbortController | null>(null);
   useEffect(() => () => current.current?.abort(), []);
 
   const start = useCallback(async (input: TIn, onEvent: (event: TEvent) => void): Promise<IServerActionStreamEnd> => {
+    if (previewBlocked) {
+      return {
+        error: {
+          code: 'PREVIEW_BLOCKED',
+          message: `Streaming action "${token.actionName}" is blocked in preview mode.`,
+        },
+      };
+    }
     current.current?.abort();
     const mine = new AbortController();
     current.current = mine;
@@ -248,7 +276,7 @@ export function useServerActionStream<TIn extends {}, TEvent>(
       }
       if (token.invalidates?.length) manager.invalidate(token.invalidates);
     }
-  }, [fullId, token, originNow, manager]);
+  }, [fullId, token, originNow, manager, previewBlocked]);
 
   const stop = useCallback(() => current.current?.abort(), []);
   return { start, stop, running };

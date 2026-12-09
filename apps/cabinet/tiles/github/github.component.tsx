@@ -8,7 +8,7 @@
 // from it to the interview or a site's workbench — and goes there at once. Nothing to press: it only
 // shows that it is talking to GitHub, or why it could not.
 import { useEffect, useState } from 'react';
-import { defineComponentSide, Link, useRouteParam } from '@mosetta/react';
+import { defineComponentSide, Link, useIsPreviewMode, useRouteParam } from '@mosetta/react';
 import '@mosetta/ui/platform-theme.css';
 import { ServerActionCallError, useServerActionCall } from '@mosetta/react/server-action';
 import { SignIn, TopBar, useAccount } from '../projects/cabinet';
@@ -19,11 +19,12 @@ import '../site/site.styles.css';
 
 const GOING = new Set(['connect', 'add', 'setup']);
 
-function Step({ step }: { step: string }) {
+function Step({ step, preview }: { step: string; preview: boolean }) {
   const go = useServerActionCall(githubGoToken);
   const done = useServerActionCall(githubDoneToken);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
+    if (preview) return;
     const query = new URLSearchParams(window.location.search);
     const asked: Promise<TGithubTo> | null = step === 'callback'
       ? done({ code: query.get('code'), state: query.get('state'), setupAction: query.get('setup_action') })
@@ -38,7 +39,21 @@ function Step({ step }: { step: string }) {
       (answer) => (answer.ok ? window.location.replace(answer.to) : setProblem(answer.message)),
       (e: unknown) => setProblem(e instanceof ServerActionCallError ? e.message : String((e as Error)?.message ?? e)),
     );
-  }, [step, go, done]);
+  }, [preview, step, go, done]);
+  if (preview) {
+    return (
+      <section className="cab-settings__section"
+               data-test-id="cab-github"
+               data-state="preview">
+        <h1 className="cab-settings__title">Connect GitHub</h1>
+        <p className="cab-settings__text">
+          Authorize your GitHub account to import repositories and keep your site in sync.
+          {' '}
+          <Link href="/start">Back to moving your site</Link>
+        </p>
+      </section>
+    );
+  }
   return (
     <section className="cab-settings__section"
              data-test-id="cab-github"
@@ -57,6 +72,7 @@ function Step({ step }: { step: string }) {
 
 export default defineComponentSide<Record<string, never>>({
   Component() {
+    const preview = useIsPreviewMode();
     const { load, auth, accountUrl, theme } = useAccount();
     const step = useRouteParam('step') ?? '';
     const account = load.state === 'ready' ? load.account : null;
@@ -71,7 +87,8 @@ export default defineComponentSide<Record<string, never>>({
         <main className="cab-main">
           {load.state === 'signed-out' && <SignIn auth={auth} />}
           {load.state === 'failed' && <p className="cab-problem">Your account could not be read — {load.message}. Reload the page to try again.</p>}
-          {account ? <Step step={step} /> : null}
+          {account ? <Step step={step}
+                           preview={preview} /> : null}
         </main>
       </div>
     );

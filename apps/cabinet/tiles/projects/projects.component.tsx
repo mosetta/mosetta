@@ -4,7 +4,7 @@
  */
 import { useEffect } from 'react';
 import type { ReactElement } from 'react';
-import { defineComponentSide, Link } from '@mosetta/react';
+import { defineComponentSide, Link, useIsPreviewMode } from '@mosetta/react';
 import '@mosetta/ui/platform-theme.css';
 import { SignIn, TopBar, useAccount } from './cabinet';
 import type { IAccount } from './cabinet';
@@ -52,11 +52,13 @@ function ProjectsBody({ account, loading }: { account: IAccount | null; loading:
 
 export default defineComponentSide<Record<string, never>>({
   Component() {
+    const preview = useIsPreviewMode();
     const { load, auth, accountUrl, theme } = useAccount();
     const account = load.state === 'ready' ? load.account : null;
     useEffect(() => {
+      if (preview) return;
       if (new URLSearchParams(window.location.search).has('onboarding')) window.location.replace('/start');
-    }, []);
+    }, [preview]);
 
     return (
       <div className="cab"
