@@ -39,6 +39,7 @@ export interface IRootCodeIoConfig extends IRootResourceRuntimeConfig {
 
 interface ICodeIoInvocationCache {
   verifiedProof: IAccessProof | null;
+  verifyingProof: Promise<IAccessProof> | null;
   verifiedSourcePolicy: ({ readonly slot: 'platform' } & IRootSourceAdmission['seal']) | null;
   providerGeneration: { readonly key: string; readonly value: string } | null;
   readonly permissions: Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'>;
@@ -47,23 +48,95 @@ interface ICodeIoInvocationCache {
   readonly verifiedBindings: Map<string, IReleaseArtifactBinding>;
 }
 
+interface IOperationCacheEntry {
+  readonly credential: string;
+  readonly expiresAtMs: number;
+  readonly sourceAdmissionJson: string;
+  readonly originalProofJson: string;
+  readonly cacheExpiresAtMs: number;
+  readonly cache: ICodeIoInvocationCache;
+}
+
 const SOURCE_DISALLOWED_OPS = new Set<TCodeIoOperation>(['release.sources', 'release.settle', 'builder.edit', 'builder.release']);
+const OPERATION_CACHE_TTL_MS = 60_000;
+const MAX_OPERATION_CACHES = 64;
 const invocationCaches = new WeakMap<TCodeIoProps, ICodeIoInvocationCache>();
+const operationCaches = new Map<string, IOperationCacheEntry>();
+
+function newInvocationCache(config: IRootCodeIoConfig): ICodeIoInvocationCache {
+  return {
+    verifiedProof: null,
+    verifyingProof: null,
+    verifiedSourcePolicy: null,
+    providerGeneration: null,
+    permissions: requestScopedPermissions(config.permissions),
+    materializedSnapshot: { current: null },
+    sourceSlot: { current: null },
+    verifiedBindings: new Map(),
+  };
+}
+
+function operationCacheKeyOf(props: TCodeIoProps): string | null {
+  const op = props?.operation;
+  if (!op || typeof op.id !== 'string' || !op.id || typeof props.codeOperation !== 'string') return null;
+  return `${op.id}:${props.codeOperation}:${props.mode}:${op.target?.projectId ?? ''}:${op.target?.name ?? ''}:${op.credentialKey ?? ''}`;
+}
+
+function matchesOperationCache(
+  held: IOperationCacheEntry | undefined,
+  props: TCodeIoProps,
+  check: { readonly now: number; readonly sourceAdmissionJson: string; readonly originalProofJson: string },
+): held is IOperationCacheEntry {
+  return Boolean(
+    held
+    && held.cacheExpiresAtMs > check.now
+    && held.credential === props.credential
+    && held.expiresAtMs === props.expiresAtMs
+    && held.sourceAdmissionJson === check.sourceAdmissionJson
+    && held.originalProofJson === check.originalProofJson,
+  );
+}
+
+function pruneOperationCaches(now: number): void {
+  for (const [key, entry] of operationCaches) {
+    if (entry.cacheExpiresAtMs <= now || operationCaches.size >= MAX_OPERATION_CACHES) {
+      operationCaches.delete(key);
+    }
+    if (operationCaches.size < MAX_OPERATION_CACHES) break;
+  }
+}
 
 function invocationCacheOf(config: IRootCodeIoConfig, props: TCodeIoProps): ICodeIoInvocationCache {
-  let cache = invocationCaches.get(props);
-  if (!cache) {
-    cache = {
-      verifiedProof: null,
-      verifiedSourcePolicy: null,
-      providerGeneration: null,
-      permissions: requestScopedPermissions(config.permissions),
-      materializedSnapshot: { current: null },
-      sourceSlot: { current: null },
-      verifiedBindings: new Map(),
-    };
+  const byRef = invocationCaches.get(props);
+  if (byRef) return byRef;
+
+  const opKey = operationCacheKeyOf(props);
+  if (!opKey) {
+    const cache = newInvocationCache(config);
     invocationCaches.set(props, cache);
+    return cache;
   }
+
+  const now = Date.now();
+  const sourceAdmissionJson = props.mode === 'source' ? JSON.stringify(props.sourceAdmission ?? null) : '';
+  const originalProofJson = JSON.stringify(props.operation?.originalProof ?? null);
+  const held = operationCaches.get(opKey);
+  if (matchesOperationCache(held, props, { now, sourceAdmissionJson, originalProofJson })) {
+    invocationCaches.set(props, held.cache);
+    return held.cache;
+  }
+  if (held) operationCaches.delete(opKey);
+  pruneOperationCaches(now);
+  const cache = newInvocationCache(config);
+  operationCaches.set(opKey, {
+    credential: props.credential,
+    expiresAtMs: props.expiresAtMs,
+    sourceAdmissionJson,
+    originalProofJson,
+    cacheExpiresAtMs: Math.min(props.expiresAtMs, now + OPERATION_CACHE_TTL_MS),
+    cache,
+  });
+  invocationCaches.set(props, cache);
   return cache;
 }
 
@@ -78,13 +151,22 @@ async function verifyCodeIoCredential(config: IRootCodeIoConfig, props: TCodeIoP
     }
     return cache.verifiedProof;
   }
-  const proof = await config.verifier.verify(props.credential);
-  if (props.expiresAtMs !== proof.expiresAt * 1000 || proof.expiresAt * 1000 <= Date.now()
-    || JSON.stringify(proof) !== JSON.stringify(props.operation.originalProof)
-    || codeIoPermission(props.codeOperation) !== props.operation.permission) throw new IdentityError('INVALID_PASS');
-  if (await IdentitySecrets.hash(props.credential) !== props.operation.credentialKey) throw new IdentityError('INVALID_PASS');
-  cache.verifiedProof = proof;
-  return proof;
+  if (cache.verifyingProof) {
+    return cache.verifyingProof;
+  }
+  const verifying = (async (): Promise<IAccessProof> => {
+    const proof = await config.verifier.verify(props.credential);
+    if (props.expiresAtMs !== proof.expiresAt * 1000 || proof.expiresAt * 1000 <= Date.now()
+      || JSON.stringify(proof) !== JSON.stringify(props.operation.originalProof)
+      || codeIoPermission(props.codeOperation) !== props.operation.permission) throw new IdentityError('INVALID_PASS');
+    if (await IdentitySecrets.hash(props.credential) !== props.operation.credentialKey) throw new IdentityError('INVALID_PASS');
+    cache.verifiedProof = proof;
+    return proof;
+  })().finally(() => {
+    if (cache.verifyingProof === verifying) cache.verifyingProof = null;
+  });
+  cache.verifyingProof = verifying;
+  return verifying;
 }
 
 function cachedVerifierFor(verifier: AccessPassVerifier, credential: string, proof: IAccessProof): AccessPassVerifier {

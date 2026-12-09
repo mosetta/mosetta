@@ -25,6 +25,12 @@ const REQUEST_CATALOGUE_REUSE_MS = 2_000;
  */
 export function requestScopedPermissions(permissions: Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'>): Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'> {
   const kept = new Map<string, IPermissionCatalogueSnapshot>();
+  const inFlight = new Map<string, Promise<IPermissionCatalogueSnapshot>>();
+  const cloneSnapshot = (snapshot: IPermissionCatalogueSnapshot): IPermissionCatalogueSnapshot => ({
+    entries: snapshot.entries.map((entry) => ({ ...entry })),
+    checkedAtMs: snapshot.checkedAtMs,
+    expiresAtMs: snapshot.expiresAtMs,
+  });
   return {
     read: (providers, disabled = []) => permissions.read(providers, disabled),
     async snapshot(providers, disabled = [], fresh = false) {
@@ -36,11 +42,20 @@ export function requestScopedPermissions(permissions: Pick<ProjectPermissionCata
         ? (held.expiresAtMs === null ? held.checkedAtMs + REQUEST_CATALOGUE_REUSE_MS : Math.min(held.expiresAtMs, held.checkedAtMs + REQUEST_CATALOGUE_REUSE_MS))
         : 0;
       if (held && now >= held.checkedAtMs && now < reuseUntil) {
-        return { entries: held.entries.map((entry) => ({ ...entry })), checkedAtMs: held.checkedAtMs, expiresAtMs: held.expiresAtMs };
+        return cloneSnapshot(held);
       }
-      const loaded = await permissions.snapshot(providers, disabled, fresh);
-      kept.set(key, { entries: loaded.entries.map((entry) => ({ ...entry })), checkedAtMs: loaded.checkedAtMs, expiresAtMs: loaded.expiresAtMs });
-      return loaded;
+      const pending = inFlight.get(key);
+      if (pending) return cloneSnapshot(await pending);
+      const loading = Promise.resolve(permissions.snapshot(providers, disabled, fresh))
+        .then((loaded) => {
+          kept.set(key, cloneSnapshot(loaded));
+          return loaded;
+        })
+        .finally(() => {
+          if (inFlight.get(key) === loading) inFlight.delete(key);
+        });
+      inFlight.set(key, loading);
+      return cloneSnapshot(await loading);
     },
   };
 }

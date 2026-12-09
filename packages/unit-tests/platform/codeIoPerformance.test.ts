@@ -157,7 +157,7 @@ async function buildCabinetLikeTar(tileCount = 12, depCount = 14): Promise<{ req
   return { request, totalFiles };
 }
 
-async function setupRuntimeHarness(options: { onBeforePut?: (putCount: number) => void } = {}) {
+async function setupRuntimeHarness(options: { onBeforePut?: (putCount: number) => void; cloneProps?: boolean } = {}) {
   const f = await projectIoFixture(10_000, 'program', 'code.release');
   const counts: IProfileCounts = {
     codeIoCalls: 0,
@@ -252,7 +252,8 @@ async function setupRuntimeHarness(options: { onBeforePut?: (putCount: number) =
       counts.codeIoCalls++;
       return codeIoFetch(request, () => {
         counts.runtimeCalls++;
-        return rootCodeIoRuntime(makeConfig(), props);
+        const callProps = options.cloneProps ? (JSON.parse(JSON.stringify(props)) as TCodeIoProps) : props;
+        return rootCodeIoRuntime(makeConfig(), callProps);
       }, send);
     },
   };
@@ -266,6 +267,17 @@ describe('CodeIo release push invocation reuse and live revocation safety', () =
     const res = await code.fetch(request, { CODE_IO: port });
     expect(res.status).toBe(200);
     // Previously: 726 catalog fetches, 732 SQL writes, 1610 JWT verifies, 555 S3 GETs.
+    expect(counts.permissionCatalogFetches).toBeLessThanOrEqual(2);
+    expect(counts.sqlWrites).toBeLessThanOrEqual(15);
+    expect(counts.verifyCalls).toBe(1);
+    expect(counts.s3Gets).toBeLessThan(420);
+  });
+
+  it('reuses invocation caches across JSON-cloned CodeIo RPC props (VPS exportsBridge / CF Worker RPC)', async () => {
+    const { counts, port } = await setupRuntimeHarness({ cloneProps: true });
+    const { request } = await buildCabinetLikeTar(12, 14);
+    const res = await code.fetch(request, { CODE_IO: port });
+    expect(res.status).toBe(200);
     expect(counts.permissionCatalogFetches).toBeLessThanOrEqual(2);
     expect(counts.sqlWrites).toBeLessThanOrEqual(15);
     expect(counts.verifyCalls).toBe(1);
