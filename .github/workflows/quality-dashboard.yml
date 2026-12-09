@@ -1,6 +1,12 @@
-name: Quality Dashboard
+name: GitHub Pages (Quality Dashboard & @mosetta/di)
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/di/**'
+      - 'tools/di-site/**'
+      - '.github/workflows/quality-dashboard.yml'
   workflow_run:
     workflows: [tests, Deploy stages]
     types: [completed]
@@ -24,7 +30,7 @@ env:
 
 jobs:
   build-and-deploy:
-    name: Build & deploy Quality Dashboard (/quality/)
+    name: Build & deploy GitHub Pages (/quality/ + /di/)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
@@ -49,6 +55,12 @@ jobs:
         run: |
           node tools/quality-dashboard/collect.mjs --out dist-pages/quality/data
           node tools/quality-dashboard/build.mjs --out dist-pages
+      - name: Build standalone @mosetta/di docs & benchmark showcase (/di/)
+        run: |
+          node tools/di-site/bench.mjs --out tools/di-site/benchmark-results.json
+          node tools/di-site/build.mjs --out dist-pages/di
+          test -f dist-pages/quality/index.html
+          test -f dist-pages/di/index.html
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload Pages artifact

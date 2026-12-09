@@ -81,6 +81,22 @@ function walk(dir) {
           }
         }
       }
+      if (rel === 'packages/di/package.json') {
+        const depKeys = Object.keys(pkg.dependencies ?? {});
+        if (depKeys.length > 0) {
+          errors.push(`${rel}: standalone @mosetta/di must have 0 runtime dependencies (found ${depKeys.join(', ')})`);
+        }
+        if (pkg.type !== 'module') {
+          errors.push(`${rel}: standalone @mosetta/di must declare "type": "module"`);
+        }
+        const pubDot = pkg.publishConfig?.exports?.['.'];
+        if (!pubDot || pubDot.import !== './dist/di.mjs' || pubDot.types !== './dist/di.d.ts') {
+          errors.push(`${rel}: standalone @mosetta/di must declare publishConfig.exports['.'] with "./dist/di.mjs" and "./dist/di.d.ts"`);
+        }
+        if (!Array.isArray(pkg.files) || !pkg.files.includes('dist')) {
+          errors.push(`${rel}: standalone @mosetta/di must include "dist" in "files"`);
+        }
+      }
       const isVpsAllowed = rel === 'packages/vps/package.json'
         || rel === 'packages/unit-tests/package.json'
         || rel === 'packages/integration-tests/package.json';

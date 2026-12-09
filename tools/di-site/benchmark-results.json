@@ -1,0 +1,113 @@
+{
+  "generatedAt": "2026-12-09T13:01:54.801Z",
+  "nodeVersion": "v24.21.0",
+  "platform": "darwin/arm64",
+  "bundle": {
+    "rawBytes": 59713,
+    "minifiedBytes": 30421,
+    "gzipBytes": 8033,
+    "runtimeDependencies": 0
+  },
+  "scopeDepthScaling": [
+    {
+      "depth": 1,
+      "scopeIdLength": 73,
+      "createUs": 17.33
+    },
+    {
+      "depth": 5,
+      "scopeIdLength": 221,
+      "createUs": 1.25
+    },
+    {
+      "depth": 10,
+      "scopeIdLength": 406,
+      "createUs": 2.67
+    },
+    {
+      "depth": 17,
+      "scopeIdLength": 665,
+      "createUs": 1.08
+    },
+    {
+      "depth": 20,
+      "scopeIdLength": 776,
+      "createUs": 0.67
+    },
+    {
+      "depth": 30,
+      "scopeIdLength": 1146,
+      "createUs": 0.63
+    },
+    {
+      "depth": 50,
+      "scopeIdLength": 1886,
+      "createUs": 0.71
+    }
+  ],
+  "benchmarks": [
+    {
+      "label": "inScopeOf(GlobalScope) @ depth 10",
+      "iterations": 100000,
+      "elapsedMs": 1.4,
+      "usPerOp": 0.014,
+      "opsPerSec": 71258924
+    },
+    {
+      "label": "getByToken(global singleton)",
+      "iterations": 200000,
+      "elapsedMs": 10.83,
+      "usPerOp": 0.054,
+      "opsPerSec": 18462463
+    },
+    {
+      "label": "getByToken(scoped class @ depth 10)",
+      "iterations": 100000,
+      "elapsedMs": 20.2,
+      "usPerOp": 0.202,
+      "opsPerSec": 4949546
+    },
+    {
+      "label": "getByToken(scoped value @ depth 10)",
+      "iterations": 100000,
+      "elapsedMs": 8.16,
+      "usPerOp": 0.082,
+      "opsPerSec": 12253525
+    },
+    {
+      "label": "getByToken(cached factory @ depth 10)",
+      "iterations": 100000,
+      "elapsedMs": 9.75,
+      "usPerOp": 0.098,
+      "opsPerSec": 10254482
+    },
+    {
+      "label": "tryGetByToken(absent token @ depth 10)",
+      "iterations": 100000,
+      "elapsedMs": 2.78,
+      "usPerOp": 0.028,
+      "opsPerSec": 35946448
+    },
+    {
+      "label": "getManyByToken(3 items)",
+      "iterations": 50000,
+      "elapsedMs": 3.39,
+      "usPerOp": 0.068,
+      "opsPerSec": 14739480
+    },
+    {
+      "label": "disposeScope (200 of 1,000 sibling scopes)",
+      "iterations": 200,
+      "elapsedMs": 0.27,
+      "usPerOp": 1.335,
+      "opsPerSec": 748828
+    },
+    {
+      "label": "validate() 20-service DAG (0 instantiations)",
+      "iterations": 5000,
+      "elapsedMs": 35.94,
+      "usPerOp": 7.187,
+      "opsPerSec": 139138
+    }
+  ]
+}
