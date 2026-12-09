@@ -1,8 +1,8 @@
 // The settings draft belongs to the workbench: whichever canvas registered it first, it reads and
 // writes the node picked last — in whichever canvas. (A duplicate opens a second canvas; the
 // draft used to stay bound to the first one.)
-import { describe, expect, it } from 'vitest';
-import { DiContainer } from '../../di/src/di';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createTestDi, useTestDiCleanup } from '../../testing/src/testing';
 import { ensureEditingSession, editingSessionHubOf } from '../../content/src/editing';
 import type { IPageDoc } from '../../content/src/model';
 import { ensureSettingsDraft } from '../tiles/content/settingsDraft';
@@ -15,8 +15,11 @@ const page = (text: string): IPageDoc => ({
 });
 
 describe('ensureSettingsDraft', () => {
+  useTestDiCleanup(afterEach);
+
   it('follows the selection across canvases, not the canvas that registered it', () => {
-    const di = new DiContainer();
+    const testDi = createTestDi();
+    const { di } = testDi;
     ensureEditingSession(di);
     const hub = editingSessionHubOf(di)!;
     const first = hub.sessionFor('canvas-1');
@@ -25,7 +28,7 @@ describe('ensureSettingsDraft', () => {
     second.openPage('home', 'd2', page('second'));
     // the first canvas asks first — as the first popover on screen does
     ensureSettingsDraft(di, first);
-    const draft = di.getByToken(SETTINGS_DRAFT_TOKEN);
+    const draft = testDi.get(SETTINGS_DRAFT_TOKEN);
 
     second.selectNode('note');
     expect(draft.snapshot()).toEqual({ text: 'second', tone: 'muted' });

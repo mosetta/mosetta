@@ -29,6 +29,18 @@
  */
 
 /**
+ * @topic Testing DI graphs and overrides
+ *
+ * `createTestDi(options)` builds an isolated `DiContainer` (optionally cloned from a base
+ * container via `from` without sharing mutable instances), registers scopes and services, applies
+ * typed single/multi overrides (`overrideValue`, `overrideFactory`, `overrideMultiValues`,
+ * `overrideMultiFactory`) stamped with `source: 'test-override'`, and disposes cleanly via
+ * `dispose()`, `using`, or `useTestDiCleanup(afterEach)`. Use `assertDiGraphValid(container)` to
+ * statically verify missing tokens, cycles, and scope mismatches without creating instances.
+ * `renderTile` also accepts `diOverrides` to stub DI services consumed by `useDi` / `useDiOptional`.
+ */
+
+/**
  * @example Testing a tile and its SQLite-backed ServerAction with Vitest
  *
  * ```ts
@@ -113,3 +125,25 @@ export type {
   ITestChildTile,
   IWaitForOptions,
 } from './renderTile';
+
+export {
+  applyDiOverrides,
+  assertDiGraphValid,
+  createTestDi,
+  disposeTrackedTestDis,
+  overrideFactory,
+  overrideMultiFactory,
+  overrideMultiValues,
+  overrideValue,
+  useTestDiCleanup,
+} from './diFixtures';
+export type {
+  IMultiFactoryOverride,
+  IMultiValuesOverride,
+  ISingleFactoryOverride,
+  ISingleValueOverride,
+  ITestDiHandle,
+  ITestDiOptions,
+  TAfterEachRegistrar,
+  TDiOverride,
+} from './diFixtures';

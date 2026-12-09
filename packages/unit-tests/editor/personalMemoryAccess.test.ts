@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { personalMemoryAccess } from '../../editor/tiles/memory/personalAccess';
 import { ProjectAccess } from '../../server-action/src/access/access';
 import { pageCallerWord } from '../../server/src/siteComposition';
-import { DiContainer } from '../../di/src/di';
+import { createTestDi, overrideValue, useTestDiCleanup } from '../../testing/src/testing';
 import { DevContentTransport } from '../../content/src/transport';
 import type { IPersonalMemory, IPersonalConversation } from '../../server-action/src/core/personalMemory';
 import { CALLER_TOKEN, PERSONAL_MEMORY_TOKEN } from '../../server-action/src/core/core';
@@ -15,11 +15,14 @@ type TInput = Record<string, unknown>;
 
 /** Run the real action schema, authorization and memory logic; storage stays in this unit fixture. */
 function memoryActions(caller: ICaller | null, request: Request, ports: ReturnType<typeof memoryPorts>) {
-  const di = new DiContainer();
-  di.registerServices(...memory.services.filter((service) => service !== DevContentTransport));
-  di.registerValueOfToken(PERSONAL_MEMORY_TOKEN, ports.forPerson(typeof caller?.id === 'string' ? caller.id : ''));
-  di.registerValueOfToken(CALLER_TOKEN, caller);
-  const action = (name: string) => di.getByToken(__createSyntheticServerActionToken<TInput, TInput>(name));
+  const testDi = createTestDi({
+    services: memory.services.filter((service) => service !== DevContentTransport),
+    overrides: [
+      overrideValue(PERSONAL_MEMORY_TOKEN, ports.forPerson(typeof caller?.id === 'string' ? caller.id : '')),
+      overrideValue(CALLER_TOKEN, caller),
+    ],
+  });
+  const action = (name: string) => testDi.get(__createSyntheticServerActionToken<TInput, TInput>(name));
   const call = async (name: string, input: TInput) => {
     const selected = action(name);
     const parsed = selected.createSchema({ builder: z }).parse(input);
@@ -57,6 +60,7 @@ function memoryPorts() {
 }
 
 describe('personal memory authorization', () => {
+  useTestDiCleanup(afterEach);
   const request = ProjectAccess.withContext(new Request('https://site.test'), { projectId: 'project', scopeIds: ['common', 'blog'] });
   const person = { id: 'u_00000000000000000000000000000001', via: 'oidc', login: 'Alice', kind: 'session', may: [] };
 

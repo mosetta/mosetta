@@ -34,6 +34,8 @@ import {
 import type { IServerSide } from '@mosetta/server-action/server';
 import { NOOP_TELEMETRY } from '@mosetta/telemetry';
 import type { ActionTestEnv } from './actionEnv';
+import { applyDiOverrides } from './diFixtures';
+import type { TDiOverride } from './diFixtures';
 import { DomTestHost } from './domHost';
 import {
   flushMicrotasks,
@@ -67,6 +69,7 @@ export interface IRenderTileOptions<TSettings> {
   readonly nodeId?: string;
   readonly url?: string;
   readonly di?: (container: DiContainer) => void;
+  readonly diOverrides?: readonly TDiOverride[];
 }
 
 export interface IRenderedTile<TSettings> {
@@ -130,6 +133,7 @@ function buildTestContainer(options: {
   readonly executor: MockServerActionExecutor;
   readonly previewType: TPreviewType | null;
   readonly configureDi?: (container: DiContainer) => void;
+  readonly diOverrides?: readonly TDiOverride[];
 }): { readonly di: DiContainer; readonly pageManager: DefaultPageManager } {
   const di = new DiContainer();
   const pageManager = new DefaultPageManager(options.blueprint);
@@ -147,6 +151,9 @@ function buildTestContainer(options: {
   di.registerValueOfToken(SSR_ACTION_RECORDER_TOKEN, null);
   di.registerValueOfToken(SERVER_ACTION_EXECUTOR_TOKEN, options.executor);
   di.registerServices(ServerDataManager);
+  if (options.diOverrides && options.diOverrides.length > 0) {
+    applyDiOverrides(di, options.diOverrides);
+  }
   options.configureDi?.(di);
   return { di, pageManager };
 }
@@ -171,6 +178,7 @@ function createRenderedHandle<TSettings>(params: IHandleParams): IRenderedTile<T
     act(() => {
       params.root.unmount();
     });
+    params.di.dispose();
     params.executor.dispose();
     params.host.dispose();
     await Promise.resolve();
@@ -258,6 +266,7 @@ export async function renderTile<TSettings = Record<string, unknown>>(
     executor,
     previewType: resolvePreviewMode(options.previewMode),
     configureDi: options.di,
+    diOverrides: options.diOverrides,
   });
 
   const root = createRoot(host.container);
@@ -268,6 +277,7 @@ export async function renderTile<TSettings = Record<string, unknown>>(
     await flushMicrotasks();
   } catch (caught) {
     root.unmount();
+    di.dispose();
     executor.dispose();
     host.dispose();
     throw Errors.toError(caught);

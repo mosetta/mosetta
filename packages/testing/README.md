@@ -4,7 +4,8 @@ Lightweight testing utilities for Mosetta React tiles and `ServerAction` modules
 
 ## Features
 
-- **`renderTile(tile, options)`**: Mounts a `defineComponentSide` tile inside a real `BlueprintRoot` and DI container with custom settings, nested child tiles, route parameters, preview mode, and controlled `useServerAction` responses (or a live `ServerAction` module).
+- **`renderTile(tile, options)`**: Mounts a `defineComponentSide` tile inside a real `BlueprintRoot` and DI container with custom settings, nested child tiles, route parameters, preview mode, typed `diOverrides`, and controlled `useServerAction` responses (or a live `ServerAction` module).
+- **`createTestDi(options)` & `assertDiGraphValid(container)`**: Builds isolated DI test containers (or clones registrations from a base container without sharing mutable instances) with typed `overrideValue` / `overrideFactory` / `overrideMultiValues` / `overrideMultiFactory`, automatic disposal via `useTestDiCleanup(afterEach)` or `Symbol.dispose`, and static dependency-graph validation without instantiation.
 - **`createActionTestEnv(serverSide, options)` / `invokeAction(...)`**: Executes real `ServerAction` modules through the full Zod `createSchema()`, `authorize()`, `SECRETS_TOKEN`, `BLOCK_TOKEN`, `CALLER_TOKEN`, and `DATABASE_TOKEN` pipeline.
 - **`SqliteMemoryDatabase` / `createMemoryDatabase()`**: Isolated per-test in-memory SQLite database powered by Node.js 22+ `node:sqlite`, supporting SQL migrations, `RETURNING`, foreign keys, and transactional `batch()`.
 
@@ -45,6 +46,36 @@ describe('counter', () => {
     } finally {
       env.dispose();
     }
+  });
+});
+```
+
+## DI Fixtures & Static Graph Validation
+
+```ts
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  assertDiGraphValid,
+  createTestDi,
+  overrideFactory,
+  overrideValue,
+  useTestDiCleanup,
+} from '@mosetta/testing';
+import { API_URL_TOKEN, ApiClient, CLIENT_TOKEN } from '../src/client';
+
+describe('ApiClient DI graph', () => {
+  useTestDiCleanup(afterEach);
+
+  it('overrides tokens cleanly and validates the graph without instantiating services', () => {
+    const testDi = createTestDi({
+      services: [ApiClient],
+      overrides: [
+        overrideValue(API_URL_TOKEN, 'https://mock.local'),
+      ],
+    });
+
+    assertDiGraphValid(testDi.di);
+    expect(testDi.get(CLIENT_TOKEN).apiUrl).toBe('https://mock.local');
   });
 });
 ```

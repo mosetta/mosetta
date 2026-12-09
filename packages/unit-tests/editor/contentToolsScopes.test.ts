@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { threeTierResponseFor } from '../catalogFixture';
-import { DiContainer } from '../../di/src/di';
+import { createTestDi, overrideValue, useTestDiCleanup } from '../../testing/src/testing';
 import { ContentRepository, CONTENT_REPOSITORY_TOKEN } from '../../content/src/repository';
 import { CONTENT_MUTATIONS_TOKEN, HostContentMutations } from '../../content/src/content';
 import { scopeContentFixture } from './contentToolsScopesFixture';
@@ -20,6 +20,7 @@ import { CATALOG_TOKEN, CatalogService } from '../../editor/tiles/content/conten
 const ROOT = 'shop@1.0.0/page';
 type TArgs = Record<string, unknown>;
 
+useTestDiCleanup(afterEach);
 afterEach(() => vi.unstubAllGlobals());
 
 function memoryContent() {
@@ -44,17 +45,20 @@ function actions(caller: ICaller, request: Request, site?: ISiteOfCall, backend?
   const callback = backend?.site(request, site) ?? site ?? HostContextCodec.siteOfRequest(request);
   const catalog = new CatalogService([]);
   vi.spyOn(catalog, 'entries').mockResolvedValue([{ id: ROOT, reference: { namespace: 'shop', type: 'component', name: 'page', version: '1.0.0' }, isRoot: true, hasEditor: false }]);
-  const di = new DiContainer();
-  di.registerServices(...CONTENT_TOOLS);
-  di.registerValueOfToken(CONTENT_REPOSITORY_TOKEN, content);
-  di.registerValueOfToken(CONTENT_TRANSPORT_TOKEN, transport);
-  di.registerValueOfToken(CATALOG_TOKEN, catalog);
-  di.registerValueOfToken(REQUEST_TOKEN, request);
-  di.registerValueOfToken(CALLER_TOKEN, caller);
-  di.registerValueOfToken(DATABASE_TOKEN, {} as never);
-  di.registerValueOfToken(SITE_TOKEN, callback);
-  if (backend) di.registerValueOfToken(CONTENT_MUTATIONS_TOKEN, new HostContentMutations(callback));
-  const action = (name: string) => di.getByToken(__createSyntheticServerActionToken<TArgs, TArgs>(name));
+  const testDi = createTestDi({
+    services: CONTENT_TOOLS,
+    overrides: [
+      overrideValue(CONTENT_REPOSITORY_TOKEN, content),
+      overrideValue(CONTENT_TRANSPORT_TOKEN, transport),
+      overrideValue(CATALOG_TOKEN, catalog),
+      overrideValue(REQUEST_TOKEN, request),
+      overrideValue(CALLER_TOKEN, caller),
+      overrideValue(DATABASE_TOKEN, {} as never),
+      overrideValue(SITE_TOKEN, callback),
+      ...(backend ? [overrideValue(CONTENT_MUTATIONS_TOKEN, new HostContentMutations(callback))] : []),
+    ],
+  });
+  const action = (name: string) => testDi.get(__createSyntheticServerActionToken<TArgs, TArgs>(name));
   const call = async (name: string, input: TArgs) => {
     const found = action(name);
     const parsed = found.createSchema({ builder: z }).parse(input);
@@ -213,18 +217,21 @@ describe('the embedded assistant\'s scope contract', () => {
       new Request('https://site.test/api/server-action/content/toolListBlocks'),
       { projectId: 'p1', scopeIds: ['common'] },
     );
-    const di = new DiContainer();
-    di.registerServices(...CONTENT_TOOLS, CatalogService);
-    di.registerValueOfToken(TILE_HOSTS_TOKEN, [{ key: 'acme', palettes: ['@acme/ui'], publicBase: 'https://cdn.test/projects/acme/' }]);
-    di.registerValueOfToken(CONTENT_REPOSITORY_TOKEN, content);
-    di.registerValueOfToken(CONTENT_TRANSPORT_TOKEN, transport);
-    di.registerValueOfToken(REQUEST_TOKEN, request);
-    di.registerValueOfToken(CALLER_TOKEN, { id: 'editor-1', may: [{ projectId: 'p1', permission: 'content.read', scopeId: 'common' }] });
-    di.registerValueOfToken(DATABASE_TOKEN, {} as never);
-    di.registerValueOfToken(SITE_TOKEN, HostContextCodec.siteOfRequest(request));
+    const testDi = createTestDi({
+      services: [...CONTENT_TOOLS, CatalogService],
+      overrides: [
+        overrideValue(TILE_HOSTS_TOKEN, [{ key: 'acme', palettes: ['@acme/ui'], publicBase: 'https://cdn.test/projects/acme/' }]),
+        overrideValue(CONTENT_REPOSITORY_TOKEN, content),
+        overrideValue(CONTENT_TRANSPORT_TOKEN, transport),
+        overrideValue(REQUEST_TOKEN, request),
+        overrideValue(CALLER_TOKEN, { id: 'editor-1', may: [{ projectId: 'p1', permission: 'content.read', scopeId: 'common' }] }),
+        overrideValue(DATABASE_TOKEN, {} as never),
+        overrideValue(SITE_TOKEN, HostContextCodec.siteOfRequest(request)),
+      ],
+    });
 
     const invoke = async (name: string, input: TArgs) => {
-      const found = di.getByToken(__createSyntheticServerActionToken<TArgs, TArgs>(name));
+      const found = testDi.get(__createSyntheticServerActionToken<TArgs, TArgs>(name));
       const parsed = found.createSchema({ builder: z }).parse(input);
       expect(await found.authorize({ caller: { id: 'editor-1', may: [{ projectId: 'p1', permission: 'content.read', scopeId: 'common' }] }, request, input: parsed, block: null })).toBe(true);
       return found.action({ input: parsed, block: null });

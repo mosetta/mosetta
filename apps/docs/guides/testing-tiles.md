@@ -61,6 +61,7 @@ describe('counter tile', () => {
 - `route`: `{ pattern, params, query }` read by `useRoute()` and `useRouteParam(name)`.
 - `previewMode`: `true`, `'fullApp'`, or `'palette'` read by `useIsPreviewMode()`.
 - `actions`: mock handlers keyed by `actionName`, returning data or `{ error: { code, message } }` to verify error UI.
+- `diOverrides`: typed DI token overrides (`overrideValue`, `overrideFactory`, `overrideMultiValues`) for tiles consuming services via `useDi` or `useDiOptional`.
 - `serverSide`: pass a real `defineServerSide(...)` module or `ActionTestEnv` to test the tile end-to-end against real server actions and in-memory SQLite.
 
 ## Testing ServerActions with SQLite (`createActionTestEnv`)
@@ -107,6 +108,52 @@ Every call to `env.invoke(...)` runs your real `createSchema()` and `authorize()
 - **Secrets (`SECRETS_TOKEN`)**: seed `{ secrets: { API_KEY: 'test-key' } }` or update mid-test with `env.setSecret('API_KEY', 'next')`.
 - **Block settings (`BLOCK_TOKEN`)**: pass `{ block: { settings: { maxItems: 5 } } }`.
 - **Direct SQL inspection**: query or seed the underlying SQLite instance with `env.db.prepare(...)`.
+
+## Testing DI Graphs and Service Overrides (`createTestDi`)
+
+For service-heavy applications built on `@mosetta/di`, use `createTestDi` to construct an isolated container (or clone registrations from your application container without sharing singleton instances), declaratively override tokens with full TypeScript checking, auto-dispose every `IDisposable` after each test, and verify graph integrity statically with `assertDiGraphValid`:
+
+```ts
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  assertDiGraphValid,
+  createTestDi,
+  overrideFactory,
+  overrideValue,
+  renderTile,
+  useTestDiCleanup,
+} from '@mosetta/testing';
+import { CLOCK_TOKEN, GREETING_TOKEN, GreeterService, GREETER_TOKEN } from '../src/greeter';
+import bannerTile from '../tiles/banner/banner.component';
+
+describe('greeter DI graph', () => {
+  useTestDiCleanup(afterEach);
+
+  it('validates the full DI graph without instantiating services', () => {
+    const testDi = createTestDi({
+      services: [GreeterService],
+      overrides: [
+        overrideValue(GREETING_TOKEN, 'Welcome'),
+        overrideFactory(CLOCK_TOKEN, () => () => 1700000000000),
+      ],
+    });
+
+    assertDiGraphValid(testDi.di);
+    expect(testDi.get(GREETER_TOKEN).format('Alice')).toBe('Welcome, Alice');
+  });
+
+  it('overrides DI tokens directly inside renderTile', async () => {
+    const view = await renderTile(bannerTile, {
+      diOverrides: [overrideValue(GREETING_TOKEN, 'Preview greeting')],
+    });
+    try {
+      expect(view.text()).toContain('Preview greeting');
+    } finally {
+      await view.unmount();
+    }
+  });
+});
+```
 
 ## Running Tests in CI
 
