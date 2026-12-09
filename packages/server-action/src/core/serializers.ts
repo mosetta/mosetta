@@ -166,9 +166,9 @@ export abstract class ServerActionExecutor {
   ): Promise<IServerActionResult<TOutput>>;
 }
 
-export const CLIENT_SERIALIZER_TOKEN = new SingleDiToken<ClientSerializer>('CLIENT_SERIALIZER_TOKEN');
+export const CLIENT_SERIALIZER_TOKEN = new SingleDiToken<ClientSerializer>('@mosetta/server-action/client-serializer');
 
-export const SERVER_ACTION_EXECUTOR_TOKEN = new SingleDiToken<ServerActionExecutor>('SERVER_ACTION_EXECUTOR_TOKEN');
+export const SERVER_ACTION_EXECUTOR_TOKEN = new SingleDiToken<ServerActionExecutor>('@mosetta/server-action/executor');
 
 // ---- route: /api/server-action/<server-module-full-id>/<actionName> ----
 export function serverActionRoute(fullId: string, actionName: string): string {

@@ -62,7 +62,7 @@ import { SingleDiToken } from '@mosetta/di';
 // ---- execution environment ----
 export type TExecutionEnv = 'browser' | 'server';
 export type { TExecutionEnv as ExecutionEnv };
-export const EXECUTION_ENV_TOKEN = new SingleDiToken<TExecutionEnv>('EXECUTION_ENV_TOKEN');
+export const EXECUTION_ENV_TOKEN = new SingleDiToken<TExecutionEnv>('@mosetta/server-action/execution-env');
 
 // ---- module description contract ----
 /** a permission operation declared by an action or endpoint for its palette's catalogue */

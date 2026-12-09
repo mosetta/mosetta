@@ -13,7 +13,7 @@ import { ReactBindingError } from '../errors';
 // the form reads it through the door. Tokens are string-keyed, so a form built against another
 // copy of the packages — or another binding entirely — resolves the same name. What follows is
 // this binding's reader; another binding writes its own.
-export const SETTINGS_DRAFT_TOKEN = new SingleDiToken<ISettingsDraftContract>('SETTINGS_DRAFT_TOKEN');
+export const SETTINGS_DRAFT_TOKEN = new SingleDiToken<ISettingsDraftContract>('@mosetta/react/settings-draft');
 
 /** how one setting stands against references (see useSettingsBinding) */
 export interface IFieldBinding {

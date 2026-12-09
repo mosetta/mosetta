@@ -27,7 +27,7 @@ describe('server-action framework bundling', () => {
     expect(/^\s*import\s/m.test(code), 'monolith is self-contained (DI + zod + core bundled in)').toBe(false);
     expect(/export/.test(code) && code.includes('module'), 'monolith exports `module`').toBe(true);
     // the framework machinery (DI container + decorator) is actually bundled, not left as bare externals
-    expect(code.includes('_server_action'), 'synthetic DI token (DiServerAction) bundled in').toBe(true);
+    expect(code.includes('@mosetta/server-action/action/'), 'synthetic DI token (DiServerAction) bundled in').toBe(true);
     expect(code.includes('__decorateClass') || code.includes('__decorate'), 'decorator machinery bundled in').toBe(true);
     expect(code.includes('createSchema'), 'action schema defined').toBe(true);
     // The WHOLE execution aspect (DI walk + zod validation + serialization) lives in

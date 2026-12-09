@@ -224,7 +224,7 @@ export class SettingsPanels {
   }
 }
 
-const SETTINGS_PANELS_TOKEN = new SingleDiToken<SettingsPanels>('EDITOR_SETTINGS_PANELS_TOKEN');
+const SETTINGS_PANELS_TOKEN = new SingleDiToken<SettingsPanels>('@mosetta/editor/settings-panels');
 
 export function ensureSettingsPanels(di: DiContainer): SettingsPanels {
   if (!di.hasByToken(SETTINGS_PANELS_TOKEN)) di.registerValueOfToken(SETTINGS_PANELS_TOKEN, new SettingsPanels());

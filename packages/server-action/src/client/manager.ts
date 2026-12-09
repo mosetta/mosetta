@@ -73,7 +73,7 @@ interface IQueryEntry {
   run(): void;
 }
 
-export const SERVER_DATA_MANAGER = new SingleDiToken<ServerDataManager>('SERVER_DATA_MANAGER');
+export const SERVER_DATA_MANAGER = new SingleDiToken<ServerDataManager>('@mosetta/server-action/data-manager');
 
 @DiService(SERVER_DATA_MANAGER)
 export class ServerDataManager {

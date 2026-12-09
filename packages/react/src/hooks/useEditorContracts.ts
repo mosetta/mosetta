@@ -103,7 +103,7 @@ export interface IEditorViewsContract {
   set(name: string, view: unknown): void;
 }
 
-export const EDITOR_VIEWS_TOKEN = new SingleDiToken<IEditorViewsContract>('EDITOR_VIEWS_TOKEN');
+export const EDITOR_VIEWS_TOKEN = new SingleDiToken<IEditorViewsContract>('@mosetta/react/editor-views');
 
 const NO_VIEWS: Readonly<Record<string, unknown>> = Object.freeze({});
 const NO_SUBSCRIPTION = () => () => {};
@@ -128,7 +128,7 @@ export interface IProjectConfigContract {
   subscribe(listener: () => void): () => void;
 }
 
-export const EDITOR_PROJECT_CONFIG_TOKEN = new SingleDiToken<IProjectConfigContract>('EDITOR_PROJECT_CONFIG_TOKEN');
+export const EDITOR_PROJECT_CONFIG_TOKEN = new SingleDiToken<IProjectConfigContract>('@mosetta/react/editor-project-config');
 
 export function useProjectConfig(): Readonly<Record<string, unknown>> | null {
   const parent = useDi(PARENT_DI_TOKEN);
@@ -147,7 +147,7 @@ export interface IThemeVariablesContract {
   subscribe(listener: () => void): () => void;
 }
 
-export const EDITOR_THEME_VARIABLES_TOKEN = new SingleDiToken<IThemeVariablesContract>('EDITOR_THEME_VARIABLES_TOKEN');
+export const EDITOR_THEME_VARIABLES_TOKEN = new SingleDiToken<IThemeVariablesContract>('@mosetta/react/editor-theme-variables');
 
 const NO_VARIABLES: readonly IStyleVariable[] = Object.freeze([]);
 

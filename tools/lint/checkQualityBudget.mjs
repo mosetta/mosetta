@@ -23,6 +23,7 @@ const ALLOWED_RAW_ERROR_FILES = new Set([
 ]);
 const ALLOWED_BARE_ERROR_CLASS_FILES = new Set([
   'packages/core/src/errors/appError.ts',
+  'packages/di/src/diErrorBase.ts',
 ]);
 
 function walk(dir, out = [], includeMjs = false) {

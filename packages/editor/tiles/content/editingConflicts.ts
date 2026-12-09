@@ -211,7 +211,7 @@ export class EditingConflicts {
   }
 }
 
-export const EDITING_CONFLICTS_TOKEN = new SingleDiToken<EditingConflicts>('EDITING_CONFLICTS_TOKEN');
+export const EDITING_CONFLICTS_TOKEN = new SingleDiToken<EditingConflicts>('@mosetta/editor/editing-conflicts');
 
 /**
  * Armed the way the autosave is (whichever widget touches the session first), and only in the

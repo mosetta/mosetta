@@ -19,7 +19,7 @@ export const ACTION_CACHE_ELEMENT_ID = 'mosettaActionCache';
 export type TActionCacheEntry = { output?: unknown; error?: IServerActionError };
 
 // null in the browser and in channel-less server renders (the v1 Loading-stub degenerate)
-export const SSR_ACTION_RECORDER_TOKEN = new SingleDiToken<SsrActionRecorder | null>('SSR_ACTION_RECORDER_TOKEN');
+export const SSR_ACTION_RECORDER_TOKEN = new SingleDiToken<SsrActionRecorder | null>('@mosetta/server-action/ssr-recorder');
 
 // The browser half of the cache (stage 4): parse the script the server shipped and park every
 // result as a hydration seed — the first client render then shows the SAME data the server

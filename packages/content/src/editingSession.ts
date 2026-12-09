@@ -275,4 +275,4 @@ export class EditingSession {
   }
 }
 
-export const EDITING_SESSION_TOKEN = new SingleDiToken<EditingSession>('EDITING_SESSION_TOKEN');
+export const EDITING_SESSION_TOKEN = new SingleDiToken<EditingSession>('@mosetta/content/editing-session');

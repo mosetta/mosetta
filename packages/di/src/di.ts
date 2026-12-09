@@ -1,19 +1,21 @@
 /**
  * @doc Scoped dependency injection
  *
- * Portable, zero-dependency DI container designed for multi-block UI trees and serverless isolates.
- * Tokens are strongly typed via `SingleDiToken<T>` (one winning implementation per scope chain)
- * and `MultiDiToken<T>` (all matching implementations collected across the scope chain).
+ * Portable, zero-dependency DI container designed for multi-block UI trees, Node services, and
+ * serverless isolates. Tokens use strict package-scoped names (`<packageName>/<tokenPath>`) via
+ * `SingleDiToken<T>` (one winning implementation per scope chain) and `MultiDiToken<T>` (all
+ * matching implementations collected across visible scopes).
  *
- * Constructor injection uses plain class metadata (`@DiInject`, `@DiService`) without
- * `reflect-metadata`, keeping bundle output deterministic across esbuild, browsers, and V8
- * isolates.
+ * Supports both decorator-free lazy factories (`registerFactory`, `registerValueOfToken`) and
+ * plain class metadata decorators (`@DiService`, `@DiMultiService`, `@DiScope`, `@DiInject`,
+ * `@DiMultiInject`) without `reflect-metadata`, keeping bundle output deterministic across
+ * esbuild, browsers, Node, Deno, Bun, and V8 isolates.
  *
  * Lookup walks the parent chain from the caller's `BlockScope` up to `GlobalScope`: the nearest
- * scope registration wins, while sibling `BlockScope` branches remain isolated from each other.
- * Consumers subscribe reactively to registration changes via `onTokenImplementationChange(token,
- * scope, callback)`. Calling `clone()` creates a child-ready container that shares global
- * singletons while isolating multi-token and scoped entries.
+ * scope registration wins, while sibling `BlockScope` branches remain isolated. Consumers
+ * subscribe reactively to registration changes via `onTokenImplementationChange(token, scope, cb)`,
+ * resolve optional dependencies cleanly via `tryGetByToken()`, inspect registrations with
+ * `inspect()`, and statically validate the dependency graph without instantiation via `validate()`.
  */
 export * from './scope';
 export * from './decorators';

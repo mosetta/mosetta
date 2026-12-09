@@ -24,7 +24,7 @@ export abstract class PageManager {
   abstract subscribe(listener: () => void): () => void;
 }
 
-export const PAGE_MANAGER_TOKEN = new SingleDiToken<PageManager>('PAGE_MANAGER_TOKEN');
+export const PAGE_MANAGER_TOKEN = new SingleDiToken<PageManager>('@mosetta/runtime/page-manager');
 
 @DiService(PAGE_MANAGER_TOKEN)
 export class DefaultPageManager extends PageManager {

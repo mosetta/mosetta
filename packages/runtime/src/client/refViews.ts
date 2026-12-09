@@ -11,7 +11,7 @@ export interface IRefViews {
   set(views: Readonly<Record<string, unknown>>): void;
 }
 
-export const REF_VIEWS_TOKEN = new SingleDiToken<IRefViews>('REF_VIEWS_TOKEN');
+export const REF_VIEWS_TOKEN = new SingleDiToken<IRefViews>('@mosetta/runtime/ref-views');
 
 export class MemoryRefViews implements IRefViews {
   private views: Readonly<Record<string, unknown>> = Object.freeze({});

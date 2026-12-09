@@ -64,7 +64,7 @@ export class PrefabTrees {
   };
 }
 
-const PREFAB_TREES_TOKEN = new SingleDiToken<PrefabTrees>('PREFAB_TREES_TOKEN');
+const PREFAB_TREES_TOKEN = new SingleDiToken<PrefabTrees>('@mosetta/editor/prefab-trees');
 
 /** one per workbench, brought into being on first use */
 export function ensurePrefabTrees(di: DiContainer): PrefabTrees {

@@ -365,7 +365,7 @@ describe('createAppContainer', () => {
     expect(parentDi.getByToken(TELEMETRY_TOKEN)).toBe(NOOP_TELEMETRY);
     expect(parentDi.getByToken(PREVIEW_TYPE_TOKEN)).toBeNull();
 
-    const customToken = new SingleDiToken<PreviewSvc>('custom-preview-svc');
+    const customToken = new SingleDiToken<PreviewSvc>('@mosetta/runtime/custom-preview-svc');
     @DiService(customToken)
     class PreviewSvc {
       readonly tag = 'preview-service';

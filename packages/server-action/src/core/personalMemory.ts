@@ -16,7 +16,7 @@ export interface IPersonalMemory {
   removeConversation(id: string): Promise<readonly IPersonalConversationHead[]>;
   takeTask(): Promise<IPersonalWaitingTask | null>;
 }
-export const PERSONAL_MEMORY_TOKEN = new SingleDiToken<IPersonalMemory>('PERSONAL_MEMORY_TOKEN');
+export const PERSONAL_MEMORY_TOKEN = new SingleDiToken<IPersonalMemory>('@mosetta/server-action/personal-memory');
 
 const ALLOWED_STATUSES = new Set([400, 401, 403, 409, 413, 503]);
 

@@ -12,4 +12,4 @@ export interface IPreviewFrameHost {
   ): () => void;
 }
 
-export const PREVIEW_FRAME_HOST_TOKEN = new SingleDiToken<IPreviewFrameHost>('PREVIEW_FRAME_HOST');
+export const PREVIEW_FRAME_HOST_TOKEN = new SingleDiToken<IPreviewFrameHost>('@mosetta/editor/preview-frame-host');

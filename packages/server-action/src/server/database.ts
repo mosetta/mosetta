@@ -115,7 +115,7 @@ export interface IDatabase {
   migrate(migrations: readonly IMigration[]): Promise<{ applied: string[] }>;
 }
 
-export const DATABASE_TOKEN = new SingleDiToken<IDatabase>('DATABASE_TOKEN');
+export const DATABASE_TOKEN = new SingleDiToken<IDatabase>('@mosetta/server-action/database');
 
 const NO_DATABASE = 'no database here: the host runs this module without one';
 

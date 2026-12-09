@@ -11,7 +11,7 @@ export interface IContentPublishedPrefab { readonly name: string; readonly rev: 
 export interface IContentReuseInput { readonly names?: readonly string[] }
 export interface IContentReuseResult { readonly ok: true; readonly namespace: string | null; readonly prefabs: readonly IContentPublishedPrefab[] }
 export interface IContentReusePort { publishedPrefabs(input: IContentReuseInput): Promise<IContentReuseResult> }
-export const CONTENT_REUSE_TOKEN = new SingleDiToken<IContentReusePort>('CONTENT_REUSE_TOKEN');
+export const CONTENT_REUSE_TOKEN = new SingleDiToken<IContentReusePort>('@mosetta/content/reuse');
 
 export function requireContentReuseInput(value: unknown): IContentReuseInput {
   const input = value as IContentReuseInput | null;

@@ -10,7 +10,7 @@ import { DI_CONTAINER_TOKEN, DiContainer, DiInject, DiService, SingleDiToken } f
 import { TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import { MountedTree } from './mountedTree';
 
-export const TREE_MOUNTER_TOKEN = new SingleDiToken<TreeMounter>('TREE_MOUNTER_TOKEN');
+export const TREE_MOUNTER_TOKEN = new SingleDiToken<TreeMounter>('@mosetta/editor/tree-mounter');
 
 @DiService(TREE_MOUNTER_TOKEN)
 export class TreeMounter {

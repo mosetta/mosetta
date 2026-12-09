@@ -31,7 +31,7 @@ export interface ISsrRenderChannel extends IHeadWriter {
   readonly requestOrigin?: string;
 }
 
-export const HEAD_WRITER_TOKEN = new SingleDiToken<IHeadWriter>('HEAD_WRITER_TOKEN');
+export const HEAD_WRITER_TOKEN = new SingleDiToken<IHeadWriter>('@mosetta/runtime/head-writer');
 
 // the server HeadTags render stamps the SAME key attribute on its tags, so a client re-write
 // REPLACES the server-rendered tag instead of duplicating it

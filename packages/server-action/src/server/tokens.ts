@@ -5,10 +5,10 @@ import type { ICallerFetch, ISiteOfCall } from '../core/core';
 import { ServerActionInvariantError } from '../errors';
 
 // The isolate's provider origin — low-level, NON-secret context.
-export const PROVIDER_ORIGIN_TOKEN = new SingleDiToken<string>('PROVIDER_ORIGIN_TOKEN');
+export const PROVIDER_ORIGIN_TOKEN = new SingleDiToken<string>('@mosetta/server-action/provider-origin');
 
 // The isolate's providers: the host's registry as an isolate may see it.
-export const PROVIDERS_TOKEN = new SingleDiToken<readonly IStoreConnector[]>('PROVIDERS_TOKEN');
+export const PROVIDERS_TOKEN = new SingleDiToken<readonly IStoreConnector[]>('@mosetta/server-action/providers');
 
 /** a tile host of the site, as an action may know it: its key, public base, and optional palette filter */
 export interface ITileHostBase {
@@ -17,7 +17,7 @@ export interface ITileHostBase {
   readonly palettes?: readonly string[];
 }
 
-export const TILE_HOSTS_TOKEN = new SingleDiToken<readonly ITileHostBase[]>('TILE_HOSTS_TOKEN');
+export const TILE_HOSTS_TOKEN = new SingleDiToken<readonly ITileHostBase[]>('@mosetta/server-action/tile-hosts');
 
 /** the host's list of tile hosts, or the primary alone at `origin` — malformed entries are dropped */
 export function tileHostBasesOf(value: unknown, origin: string | undefined): ITileHostBase[] {
@@ -38,14 +38,14 @@ export interface ISecrets {
   get(name: string): Promise<string | null>;
 }
 
-export const SECRETS_TOKEN = new SingleDiToken<ISecrets>('SECRETS_TOKEN');
+export const SECRETS_TOKEN = new SingleDiToken<ISecrets>('@mosetta/server-action/secrets');
 
-export const REQUEST_TOKEN = new SingleDiToken<Request>('REQUEST_TOKEN');
+export const REQUEST_TOKEN = new SingleDiToken<Request>('@mosetta/server-action/request');
 
-export const SITE_TOKEN = new SingleDiToken<ISiteOfCall>('SITE_TOKEN');
+export const SITE_TOKEN = new SingleDiToken<ISiteOfCall>('@mosetta/server-action/site');
 
 /** The host's telemetry capability for this request (falls back to NOOP_TELEMETRY). */
-export const TELEMETRY_TOKEN = new SingleDiToken<ITelemetry>('TELEMETRY_TOKEN');
+export const TELEMETRY_TOKEN = new SingleDiToken<ITelemetry>('@mosetta/server-action/telemetry');
 
 /** Optional RPC sink provided by a host to forward action telemetry events out of the isolate. */
 export interface ITelemetryRpc {

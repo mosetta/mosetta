@@ -14,7 +14,7 @@ export interface IEditorTools {
   list(): readonly IToolNode[];
 }
 
-export const EDITOR_TOOLS_TOKEN = new SingleDiToken<IEditorTools>('MOSETTA_EDITOR_TOOLS');
+export const EDITOR_TOOLS_TOKEN = new SingleDiToken<IEditorTools>('@mosetta/editor/editor-tools');
 
 export interface ICanvasToolContext {
   readonly session: EditingSession;
@@ -25,7 +25,7 @@ export interface ICanvasToolContext {
   close(): void;
 }
 
-export const CANVAS_TOOL_TOKEN = new SingleDiToken<ICanvasToolContext>('MOSETTA_CANVAS_TOOL');
+export const CANVAS_TOOL_TOKEN = new SingleDiToken<ICanvasToolContext>('@mosetta/editor/canvas-tool');
 export const TOOLS_SLOT = 'tools';
 
 /** Filters and labels workbench tool nodes declared in the shell's `tools` slot. */

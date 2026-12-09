@@ -312,6 +312,12 @@
       }
     },
     {
+      "files": ["packages/di/src/diErrorBase.ts"],
+      "rules": {
+        "mosetta/app-error-subclass": "off"
+      }
+    },
+    {
       "files": ["packages/unit-tests/**/*.ts", "packages/*/test/**/*.ts"],
       "rules": {
         "max-nested-callbacks": ["error", 4],

@@ -1,61 +1,71 @@
-import { AppError } from '@mosetta/core';
-import { TConstructable } from './constructable';
-import {
-  DiCircularDependencyError,
-  DiOutOfScopeError,
-  DiScopeNotRegisteredError,
-  DiTokenNotFoundError,
-} from './errors';
-import { DiInstanceStore, IDisposable } from './instanceStore';
-import { DiServiceRegistry, getConstructorOf, isPseudoClassValue } from './registry';
-import { homeScopeFor, isImplementationInScope, resolveConstructorDeps, scopeChainOf } from './resolver';
+import type { TConstructable } from './constructable';
+import { DiContainerResolver, findScopedEntry } from './containerResolver';
+import { DiValidationError } from './errors';
+import { inspectContainer } from './inspector';
+import type { IDiContainerSnapshot } from './inspector';
+import { DiInstanceStore } from './instanceStore';
+import type { IDisposable } from './instanceStore';
+import { DiServiceRegistry } from './registry';
+import { createFactoryEntry, createValueEntry, normalizeRegisterTarget } from './registryTypes';
+import type { IRegisterTokenOptions, TDiFactory } from './registryTypes';
 import { GlobalScope, Scope } from './scope';
-import { MultiDiToken, SingleDiToken, TAnyDiToken } from './tokens';
+import { DiScopeTree } from './scopeTree';
+import { SingleDiToken } from './tokens';
+import type { MultiDiToken, TAnyDiToken } from './tokens';
+import { validateContainer } from './validator';
+import type { IDiValidationResult } from './validator';
 
 export type { IDisposable } from './instanceStore';
+export type {
+  IDiContainerSnapshot,
+  IDiDependencyEdge,
+  IDiTokenRegistrationSnapshot,
+  TDiRegistrationKind,
+  TDiTokenCardinality,
+} from './inspector';
+export type {
+  IDiValidationIssue,
+  IDiValidationResult,
+  TDiValidationIssueKind,
+} from './validator';
+export type { IRegisterTokenOptions, TDiFactory } from './registryTypes';
 
 export interface IWithDi {
   readonly di: DiContainer;
 }
 
-export const DI_CONTAINER_TOKEN = new SingleDiToken<DiContainer>('DI_CONTAINER_TOKEN');
+export const DI_CONTAINER_TOKEN = new SingleDiToken<DiContainer>('@mosetta/di/container');
 
-export const DI_CURRENT_SCOPE_TOKEN = new SingleDiToken<Scope>('DI_CURRENT_SCOPE_TOKEN');
+export const DI_CURRENT_SCOPE_TOKEN = new SingleDiToken<Scope>('@mosetta/di/current-scope');
 
-/** Scoped dependency-injection container coordinating registrations, scopes, and cached instances. */
+/** Scoped dependency-injection container coordinating registrations, scopes, inspection, and cached instances. */
 export class DiContainer implements IDisposable {
   private readonly registry = new DiServiceRegistry();
 
   private readonly instances = new DiInstanceStore();
 
-  private readonly scopes = new Set<string>();
+  private readonly scopeTree = new DiScopeTree();
+
+  private readonly resolver: DiContainerResolver;
 
   constructor() {
+    this.resolver = new DiContainerResolver(this, this.registry, this.instances);
     this.registerScope(GlobalScope.singleton());
   }
 
   registerScope<T extends Scope>(scope: T): void {
-    this.scopes.add(scope.scopeId);
+    this.scopeTree.register(scope);
   }
 
   disposeScope(scope: Scope): void {
-    this.scopes.delete(scope.scopeId);
+    const disposedIds = this.scopeTree.removeSubtree(scope);
 
-    for (const otherScope of [...this.scopes]) {
-      if (otherScope.includes(scope.scopeId)) {
-        this.scopes.delete(otherScope);
-      }
-    }
-
-    this.instances.disposeByScope(scope.scopeId);
-    this.registry.disposeScopeRegistrations(scope.scopeId);
+    this.instances.disposeByScopes(disposedIds);
+    this.registry.disposeScopeRegistrations(disposedIds);
   }
 
-  getByToken<T>(
-    token: SingleDiToken<T>,
-    scope: Scope = GlobalScope.singleton(),
-  ): T {
-    this.validateScopeRegistered(scope);
+  getByToken<T>(token: SingleDiToken<T>, scope: Scope = GlobalScope.singleton()): T {
+    this.scopeTree.assertRegistered(scope);
 
     if (DI_CONTAINER_TOKEN.isMe(token)) {
       return this as unknown as T;
@@ -65,56 +75,44 @@ export class DiContainer implements IDisposable {
       return scope as unknown as T;
     }
 
-    try {
-      return this.getSingleTokenImplementation(token, scope) as T;
-    } catch (error) {
-      if (AppError.isAppError<DiCircularDependencyError>(error, 'DI_CIRCULAR_DEPENDENCY')) {
-        error.addTokenToPath(token);
-      }
-
-      throw error;
-    }
-  }
-
-  getManyByToken<T>(
-    token: MultiDiToken<T>,
-    scope: Scope = GlobalScope.singleton(),
-  ): T[] {
-    this.validateScopeRegistered(scope);
-
-    try {
-      return this.getManyTokenImplementation(token, scope) as T[];
-    } catch (error) {
-      if (AppError.isAppError<DiCircularDependencyError>(error, 'DI_CIRCULAR_DEPENDENCY')) {
-        error.addTokenToPath(token);
-      }
-
-      throw error;
-    }
-  }
-
-  // registration-presence check WITHOUT instantiation (lazy slice wiring asks
-  // "already ensured?" — getByToken would construct services as a side effect)
-  hasByToken<T>(token: SingleDiToken<T>, scope: Scope = GlobalScope.singleton()): boolean {
-    const byScope = this.registry.getScopedImplementations(token.singleTokenName);
-
-    if (byScope?.size) {
-      for (const link of scopeChainOf(scope)) {
-        if (byScope.has(link.scopeId)) {
-          return true;
-        }
-      }
-    }
-
-    return this.registry.hasSingleImplementation(token.singleTokenName);
+    return this.resolver.resolveSingleRequired(token, scope) as T;
   }
 
   /**
-   * Reactivity: the callback fires whenever a registration that can affect resolving `token`
-   * FROM `scope` appears or disappears — a register on the scope's chain, an unregister, a
-   * scope disposal taking registrations along. No payload: the subscriber re-resolves and
-   * decides what changed. Returns the unsubscribe.
+   * Resolves `token` from `scope`, returning `undefined` when no registration is visible from
+   * `scope` instead of throwing `DiTokenNotFoundError`. Errors thrown by constructors, factories,
+   * or circular dependencies are still propagated.
    */
+  tryGetByToken<T>(token: SingleDiToken<T>, scope: Scope = GlobalScope.singleton()): T | undefined {
+    this.scopeTree.assertRegistered(scope);
+
+    if (DI_CONTAINER_TOKEN.isMe(token)) {
+      return this as unknown as T;
+    }
+
+    if (DI_CURRENT_SCOPE_TOKEN.isMe(token)) {
+      return scope as unknown as T;
+    }
+
+    return this.resolver.tryResolveSingle(token, scope) as T | undefined;
+  }
+
+  getManyByToken<T>(token: MultiDiToken<T>, scope: Scope = GlobalScope.singleton()): T[] {
+    this.scopeTree.assertRegistered(scope);
+
+    return this.resolver.resolveMany(token, scope) as T[];
+  }
+
+  hasByToken<T>(token: SingleDiToken<T>, scope: Scope = GlobalScope.singleton()): boolean {
+    const byScope = this.registry.getScopedSingles(token.singleTokenName);
+
+    if (byScope?.size && findScopedEntry(byScope, scope)) {
+      return true;
+    }
+
+    return this.registry.hasSingleClass(token.singleTokenName);
+  }
+
   onTokenImplementationChange(token: TAnyDiToken, scope: Scope, callback: () => void): () => void {
     return this.registry.onTokenImplementationChange(token, scope, callback);
   }
@@ -127,128 +125,146 @@ export class DiContainer implements IDisposable {
     this.registry.unregisterServices(services);
   }
 
-  /**
-   * A value registration is bound to the scope INSTANCE: it resolves for that scope and its
-   * descendants (the parent chain), and for nobody else — two sibling scopes may each hold their
-   * own value under the same token. The default scope is the global root, which every chain ends
-   * at, so a default registration is visible everywhere — the pre-scoping behaviour.
-   */
   registerValueOfToken<T>(
     diToken: SingleDiToken<T>,
     value: T,
-    scope: Scope = GlobalScope.singleton(),
+    scopeOrOptions?: Scope | IRegisterTokenOptions,
   ): void {
-    this.validateScopeRegistered(scope);
-    this.registry.registerScopedValue(diToken, value, scope);
+    const target = normalizeRegisterTarget(scopeOrOptions);
+    this.scopeTree.assertRegistered(target.scope);
+    this.registry.registerScopedEntry(diToken.singleTokenName, createValueEntry(value, target));
   }
 
   registerValueOfMultiToken<T>(
     multiDiToken: MultiDiToken<T>,
     value: T,
-    scope: Scope = GlobalScope.singleton(),
+    scopeOrOptions?: Scope | IRegisterTokenOptions,
   ): void {
-    this.validateScopeRegistered(scope);
-    this.registry.registerMultiValue(multiDiToken, value, scope);
+    const target = normalizeRegisterTarget(scopeOrOptions);
+    this.scopeTree.assertRegistered(target.scope);
+    this.registry.registerMultiScopedEntry(multiDiToken.multiTokenName, createValueEntry(value, target));
+  }
+
+  /** Registers a lazy factory cached per scope instance, supporting `IDisposable` and provenance. */
+  registerFactory<T>(
+    diToken: SingleDiToken<T>,
+    factory: TDiFactory<T>,
+    scopeOrOptions?: Scope | IRegisterTokenOptions,
+  ): void {
+    const target = normalizeRegisterTarget(scopeOrOptions);
+    this.scopeTree.assertRegistered(target.scope);
+    this.registry.registerScopedEntry(diToken.singleTokenName, createFactoryEntry(factory, target));
+  }
+
+  /** Registers a lazy multi-token factory cached per scope instance, supporting `IDisposable`. */
+  registerMultiFactory<T>(
+    multiDiToken: MultiDiToken<T>,
+    factory: TDiFactory<T>,
+    scopeOrOptions?: Scope | IRegisterTokenOptions,
+  ): void {
+    const target = normalizeRegisterTarget(scopeOrOptions);
+    this.scopeTree.assertRegistered(target.scope);
+    this.registry.registerMultiScopedEntry(multiDiToken.multiTokenName, createFactoryEntry(factory, target));
+  }
+
+  /** Replaces an existing single-token registration with a value and evicts stale cached instances. */
+  replaceValueOfToken<T>(
+    diToken: SingleDiToken<T>,
+    value: T,
+    scopeOrOptions?: Scope | IRegisterTokenOptions,
+  ): void {
+    const target = normalizeRegisterTarget(scopeOrOptions);
+    this.scopeTree.assertRegistered(target.scope);
+    this.evictForReplacement(diToken.singleTokenName, target.scope);
+    this.registry.replaceScopedEntry(diToken.singleTokenName, createValueEntry(value, target));
+  }
+
+  /** Replaces an existing single-token registration with a lazy factory and evicts stale instances. */
+  replaceFactory<T>(
+    diToken: SingleDiToken<T>,
+    factory: TDiFactory<T>,
+    scopeOrOptions?: Scope | IRegisterTokenOptions,
+  ): void {
+    const target = normalizeRegisterTarget(scopeOrOptions);
+    this.scopeTree.assertRegistered(target.scope);
+    this.evictForReplacement(diToken.singleTokenName, target.scope);
+    this.registry.replaceScopedEntry(diToken.singleTokenName, createFactoryEntry(factory, target));
+  }
+
+  /** Removes registrations and evicts cached instances for `token` (in `scope` or globally). */
+  clearToken(token: TAnyDiToken, scope?: Scope): void {
+    if (scope) {
+      this.scopeTree.assertRegistered(scope);
+      this.evictForReplacement(token.tokenName, scope);
+    } else {
+      this.instances.evictToken(token.tokenName);
+    }
+
+    this.registry.clearToken(token, scope);
+  }
+
+  /** Returns a read-only snapshot of registered tokens, scopes, provenance, and dependencies. */
+  inspect(scope?: Scope): IDiContainerSnapshot {
+    if (scope) {
+      this.scopeTree.assertRegistered(scope);
+    }
+
+    return inspectContainer({
+      registry: this.registry,
+      instances: this.instances,
+      scopeCount: this.scopeTree.size,
+      scope,
+    });
+  }
+
+  /** Statically validates the dependency graph without instantiating any services or factories. */
+  validate(scope?: Scope): IDiValidationResult {
+    if (scope) {
+      this.scopeTree.assertRegistered(scope);
+    }
+
+    return validateContainer(this.registry, scope);
+  }
+
+  /** Runs `validate(scope)` and throws `DiValidationError` when any graph issue is found. */
+  assertValid(scope?: Scope): void {
+    const result = this.validate(scope);
+
+    if (!result.valid) {
+      throw new DiValidationError(result.issues);
+    }
   }
 
   dispose(): void {
     this.instances.disposeAll();
     this.registry.clear();
-    this.scopes.clear();
+    this.scopeTree.clear();
   }
 
+  /** Clones registrations, scopes, and existing cached instances into a new container. */
   clone(): DiContainer {
-    const newContainer = new DiContainer();
-
+    const newContainer = this.cloneRegistrations();
     this.instances.cloneInto(newContainer.instances);
-    this.registry.cloneInto(newContainer.registry);
-
-    for (const scope of this.scopes) {
-      newContainer.scopes.add(scope);
-    }
 
     return newContainer;
   }
 
-  private validateScopeRegistered(scope: Scope): void {
-    if (!this.scopes.has(scope.scopeId)) {
-      throw new DiScopeNotRegisteredError(scope);
-    }
+  /** Clones registrations and scopes into a fresh container with an empty instance cache. */
+  cloneRegistrations(): DiContainer {
+    const newContainer = new DiContainer();
+    this.registry.cloneInto(newContainer.registry);
+    this.scopeTree.cloneInto(newContainer.scopeTree);
+
+    return newContainer;
   }
 
-  private getSingleTokenImplementation(
-    token: SingleDiToken<unknown>,
-    scope: Scope,
-  ): unknown {
-    // scoped registrations first: the nearest link of the chain wins (a child shadows its parent)
-    const byScope = this.registry.getScopedImplementations(token.singleTokenName);
+  private evictForReplacement(tokenName: string, scope: Scope): void {
+    if (scope.scopeId === GlobalScope.singleton().scopeId) {
+      this.instances.evictToken(tokenName);
 
-    if (byScope?.size) {
-      for (const link of scopeChainOf(scope)) {
-        const entry = byScope.get(link.scopeId);
-
-        if (entry) {
-          return this.instantiateAt(token.singleTokenName, entry.implementation, link);
-        }
-      }
-
-      if (!this.registry.hasSingleImplementation(token.singleTokenName)) {
-        // registered, but on nobody's chain from here — out of scope, not "unknown token"
-        const [first] = byScope.values();
-
-        throw new DiOutOfScopeError(scope, getConstructorOf(first.scope));
-      }
+      return;
     }
 
-    const implementation = this.registry.getSingleImplementation(token.singleTokenName);
-
-    if (!implementation) {
-      throw new DiTokenNotFoundError(token, scope);
-    }
-
-    // the instance lives at the outermost chain link satisfying the declared scope: a
-    // globally-declared service stays ONE instance no matter which registered scope asks
-    const home = homeScopeFor(token, scope, implementation);
-
-    return this.instantiateAt(token.singleTokenName, implementation, home);
-  }
-
-  private getManyTokenImplementation(
-    token: MultiDiToken<unknown>,
-    scope: Scope,
-  ): unknown[] {
-    const resolved: unknown[] = [];
-    const implementations = this.registry.getMultiImplementations(token.multiTokenName);
-
-    for (const implementation of implementations) {
-      if (!isImplementationInScope(scope, implementation)) {
-        continue;
-      }
-
-      resolved.push(this.instantiateAt(token.multiTokenName, implementation, scope));
-    }
-
-    return resolved;
-  }
-
-  private instantiateAt(tokenName: string, implementation: TConstructable, scope: Scope): unknown {
-    const id = this.instances.getInstanceId(tokenName, scope, implementation);
-
-    this.instances.assertNotInProgress(implementation, scope);
-
-    if (this.instances.has(id)) {
-      return this.instances.get(id);
-    }
-
-    const instance = this.instances.runTracked(implementation, () => {
-      const depsInstances = resolveConstructorDeps(this, implementation, scope);
-      const created = new implementation(...depsInstances);
-
-      return isPseudoClassValue(created) ? created.__diPseudoClassValue : created;
-    });
-
-    this.instances.set(id, instance);
-
-    return instance;
+    this.instances.evictToken(tokenName, this.scopeTree.collectSubtree(scope.scopeId));
   }
 }

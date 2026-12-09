@@ -228,7 +228,7 @@ export class EditingSessionHub {
   };
 }
 
-export const EDITING_SESSION_HUB_TOKEN = new SingleDiToken<EditingSessionHub>('EDITING_SESSION_HUB_TOKEN');
+export const EDITING_SESSION_HUB_TOKEN = new SingleDiToken<EditingSessionHub>('@mosetta/content/editing-session-hub');
 
 /** Lazily register the session hub on first use in a DI container. */
 export function ensureEditingSession(di: DiContainer): EditingSession {

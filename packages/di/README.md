@@ -1,711 +1,187 @@
 # @mosetta/di
 
-## 1.Introduction
+Zero-dependency, TypeScript-first dependency injection container built for hierarchical UI trees, Node services, browsers, and serverless V8 isolates.
 
-`@mosetta/di` is a small but strict dependency injection container for TypeScript:
+## Highlights
 
-### 1.1. Key characteristics
+- **0 runtime dependencies** — pure ESM + `.d.ts` bundle with no `reflect-metadata` required.
+- **Decorator-free or decorator-powered** — register lazy factories (`registerFactory`) and values (`registerValueOfToken`) without `experimentalDecorators`, or use `@DiService` / `@DiInject` when you prefer class decorators.
+- **Package-scoped token naming (`<packageName>/<tokenPath>`)** — prevents silent cross-package collisions and makes ownership explicit in logs and diagnostics.
+- **Hierarchical cross-realm scopes** — `GlobalScope`, `BlockScope`, and custom `Scope` subclasses resolve along the scope instance parent chain and match scope classes by cached `scopeName` chains (no `instanceof`), working safely across iframes, isolates, and duplicate bundles.
+- **O(D) scope IDs & O(disposed) teardown** — `disposeScope()` tears down only the disposed subtree and calls `dispose()` on every `IDisposable` instance in it.
+- **Reactive subscriptions** — `onTokenImplementationChange(token, scope, cb)` notifies consumers when a visible registration appears, changes, or is disposed.
+- **Static graph inspection & validation** — `inspect()` and `validate()` / `assertValid()` catch missing dependencies, cycles, and scope violations **without instantiating any service**.
+- **Rich error diagnostics** — full cycle chains (`A -> B -> C -> A`), resolution stacks on missing/out-of-scope errors, and registration `source` provenance.
 
-* Class-based services  
-* Strongly typed tokens  
-* Hierarchical scopes  
-* Single and multi services
-* Explicit lifecycle and disposal  
-* Container cloning for sandboxing
-
-### 1.2. Main building blocks
-
-* `SingleDiToken<T>` – identifies one implementation of a service type `T`  
-* `MultiDiToken<T>` – identifies zero or more implementations of type `T`  
-* `Scope` / `GlobalScope` – describe lifetime and visibility  
-* `DiContainer` – central registry and resolver  
-* `@DiService(TOKEN)` - marks class service as implementation of `TOKEN`
-* `@DiMultiService(TOKEN)` - marks class service as one of implementation of `TOKEN`
-
-## 2.Installation
-
-2.1. Package installation
+## Installation
 
 ```bash
 npm install @mosetta/di
 # or
-yarn add @mosetta/di
+pnpm add @mosetta/di
 ```
 
-### 2.2. TypeScript configuration
+Works out of the box in Node 22+, Deno, Bun, Vite, esbuild, and modern browsers.
 
-Enable decorators
+## Quickstart (Decorator-Free)
 
-```json
-{
-  "compilerOptions": {
-    "experimentalDecorators": true
-  }
-}
-```
-
-## 3.Core concepts
-
-### 3.1. Tokens
-
-* `SingleDiToken<T>` identifies a single implementation of type `T`.
+No `reflect-metadata` and no `experimentalDecorators` required:
 
 ```ts
-import { SingleDiToken } from '@mosetta/di';
+import {
+  BlockScope,
+  DiContainer,
+  GlobalScope,
+  MultiDiToken,
+  SingleDiToken,
+} from '@mosetta/di';
 
-export const USER_SERVICE_TOKEN = new SingleDiToken<UserService>('USER_SERVICE');
-```
-
-*  `MultiDiToken<T>` identifies a collection (`T[]`) of implementations.
-
-```ts
-import { MultiDiToken } from '@mosetta/di';
-
-export const USER_VALIDATORS_TOKEN = new MultiDiToken<UserValidator>('USER_VALIDATORS');
-```
-
-* Typing services via `tokenType`
-
-  For better type inference you can use `typeof TOKEN.tokenType`:
-
-```ts
-const TOKEN = new SingleDiToken<{ value: number }>('VALUE_TOKEN');
-
-@DiService(TOKEN)
-class ValueService {
-  value = 1;
+interface ILogger {
+  info(message: string): void;
 }
 
-class Consumer {
-  constructor(
-    @DiInject(TOKEN)
-    private readonly service: typeof TOKEN.tokenType,
-  ) {
-    console.log(this.service.value);
-  }
-}
-```
-
-  For `MultiDiToken`:
-
-```ts
-const MULTI_TOKEN = new MultiDiToken<{ name: string }>('HANDLERS');
-
-class Consumer {
-constructor(
-  @DiMultiInject(MULTI_TOKEN)
-  private readonly handlers: typeof MULTI_TOKEN.tokenType,
-) {
-  console.log(this.handlers[0].name);
-}
-}
-```
-
-### 3.2. Scopes
-
-* Base class `Scope`
-
-  All scopes extend `GlobalScope`. It enforces an abstract getter `scopeName`:
-
-```ts
-import { GlobalScope } from '@mosetta/di';
-
-abstract class RequestScope extends GlobalScope {
-  get scopeName() {
-    return 'request';
-  }
-}
-```
-
-* Requirement to implement `scopeName`
-
-  Every concrete subclass in the chain must define `scopeName`.  
-  Omitting it in a derived class will throw `DiInvalidScopeError` at runtime when constructing the scope instance.
-
-* Scope hierarchy and `fullScopeName`
-
-  `Scope` builds a full name based on prototype inheritance:
-
-```ts
-class AppScope extends GlobalScope {
-  get scopeName() {
-    return 'app';
-  }
+interface IUserRepo {
+  findById(id: string): string;
 }
 
-class RequestScope extends AppScope {
-  get scopeName() {
-    return 'request';
-  }
-}
+const LOGGER_TOKEN = new SingleDiToken<ILogger>('@acme/app/logger');
+const USER_REPO_TOKEN = new SingleDiToken<IUserRepo>('@acme/app/user-repo');
+const PLUGINS_TOKEN = new MultiDiToken<string>('@acme/app/plugins');
 
-const scope = new RequestScope(GlobalScope.singleton());
-console.log(scope.fullScopeName); // "globalScope->app->request"
-```
-
-* Visibility: `inScopeOf`
-
-  `scope.inScopeOf(SomeScopeClass)` checks whether the current scope is `SomeScopeClass` or a descendant (by prototype chain, not `instanceof`):
-
-```ts
-scope.inScopeOf(AppScope);       // true for RequestScope
-scope.inScopeOf(RequestScope);   // true for RequestScope
-scope.inScopeOf(GlobalScope);    // true, RequestScope extends AppScope extends GlobalScope
-```
-
-* GlobalScope
-
-  `GlobalScope` is the root scope. `DiContainer` registers `GlobalScope.singleton()` automatically on construction.
-
-### 3.3. DiContainer
-
-* Responsibilities
-    * Register scopes
-    * Register class implementations and values
-    * Resolve single and multi services
-    * Manage lifetimes per scope
-    * Detect circular dependencies
-    * Dispose scopes and the whole container
-    * Clone itself as a sandbox with shared instances
-
-## 4. Decorators
-
-### 4.1.`@DiService`
-
-Marks a class as implementation of a `SingleDiToken<T>`.
-
-Usage
-
-```ts
-const USER_SERVICE_TOKEN = new SingleDiToken<UserService>('USER_SERVICE');
-
-@DiService(USER_SERVICE_TOKEN)
-class UserService {
-  // ...
-}
-```
-
-Scope default
-
-If no explicit `@DiScope` is applied, `@DiService` assigns `GlobalScope` as the service scope.
-
-## 4.2. `@DiMultiService`
-
-Marks a class as one of possibly many implementations of a `MultiDiToken<T>`.
-
-Usage
-
-```ts
-const USER_VALIDATORS_TOKEN = new MultiDiToken<UserValidator>('USER_VALIDATORS');
-
-@DiMultiService(USER_VALIDATORS_TOKEN)
-class EmailValidator implements UserValidator {
-  // ...
-}
-
-@DiMultiService(USER_VALIDATORS_TOKEN)
-class PasswordValidator implements UserValidator {
-  // ...
-}
-```
-
-Scope default
-
-If no explicit `@DiScope` is applied, `@DiMultiService` assigns `GlobalScope` as the scope.
-
-### 4.3. Multiple tokens on one class
-
-One class implementing multiple single tokens
-
-You can combine several `@DiService` calls:
-
-```ts
-const TOKEN_A = new SingleDiToken<ServiceA>('TOKEN_A');
-const TOKEN_B = new SingleDiToken<ServiceB>('TOKEN_B');
-
-@DiService(TOKEN_A)
-@DiService(TOKEN_B)
-class SharedService implements ServiceA, ServiceB {
-  // ...
-}
-```
-
-One class implementing both single and multi tokens
-
-```ts
-const SINGLE = new SingleDiToken<Shared>('SINGLE_SHARED');
-const MULTI = new MultiDiToken<Shared>('MULTI_SHARED');
-
-@DiService(SINGLE)
-@DiMultiService(MULTI)
-class Shared {
-  // ...
-}
-```
-
-One class implementing multiple multi tokens
-
-```ts
-const HANDLERS_A = new MultiDiToken<Handler>('HANDLERS_A');
-const HANDLERS_B = new MultiDiToken<Handler>('HANDLERS_B');
-
-@DiMultiService(HANDLERS_A)
-@DiMultiService(HANDLERS_B)
-class LoggingHandler implements Handler {
-  // ...
-}
-```
-
-### 4.4. `@DiScope`
-
-Overrides the scope type for a class marked by `@DiService` or `@DiMultiService`.
-
-Usage
-
-```ts
-class RequestScope extends BaseTestScope {
-  get scopeName() {
-    return 'request';
-  }
-}
-
-const TOKEN = new SingleDiToken<MyService>('MY_SERVICE');
-
-@DiService(TOKEN)
-@DiScope(RequestScope)
-class MyService {
-  // available only within RequestScope and its descendants
-}
-```
-
-Scope visibility rules
-  * A service scoped to `ParentScope`:
-  * visible in instances of `ParentScope`
-  * visible in instances whose `fullScopeName` starts with or contains `ParentScope` as a segment
-  * not visible in unrelated scopes (throws `DiOutOfScopeError`)
-
-### 4.5. `@DiInject`
-
-Marks a constructor parameter for injection of a single service via `SingleDiToken`.
-
-Usage
-
-```ts
-const REPO_TOKEN = new SingleDiToken<UserRepository>('USER_REPOSITORY');
-
-@DiService(REPO_TOKEN)
-class UserRepository {}
-
-const SERVICE_TOKEN = new SingleDiToken<UserService>('USER_SERVICE');
-
-@DiService(SERVICE_TOKEN)
-class UserService {
-constructor(
-  @DiInject(REPO_TOKEN)
-  private readonly repo: typeof REPO_TOKEN.tokenType,
-) {}
-}
-```
-
-### 4.6. `@DiMultiInject`
-
-Marks a constructor parameter for injection of multiple implementations via `MultiDiToken`.
-
-Usage
-
-```ts
-const VALIDATORS_TOKEN = new MultiDiToken<UserValidator>('USER_VALIDATORS');
-
-@DiMultiService(VALIDATORS_TOKEN)
-class EmailValidator implements UserValidator {}
-
-@DiMultiService(VALIDATORS_TOKEN)
-class PasswordValidator implements UserValidator {}
-
-const SERVICE_TOKEN = new SingleDiToken<UserService>('USER_SERVICE');
-
-@DiService(SERVICE_TOKEN)
-class UserService {
-constructor(
-  @DiMultiInject(VALIDATORS_TOKEN)
-  private readonly validators: typeof VALIDATORS_TOKEN.tokenType,
-) {}
-}
-```
-
-### 4.7. Special tokens
-
-`DI_CONTAINER_TOKEN` - Injects the current `DiContainer` into a service:
-
-```ts
-@DiService(SERVICE_TOKEN)
-class NeedsContainer {
-constructor(
-  @DiInject(DI_CONTAINER_TOKEN)
-  private readonly di: typeof DI_CONTAINER_TOKEN.tokenType,
-) {}
-}
-```
-
-`DI_CURRENT_SCOPE_TOKEN` - Injects the scope instance from which the current resolution was requested:
-
-```ts
-@DiService(SERVICE_TOKEN)
-@DiScope(BaseTestScope)
-class NeedsScope {
-constructor(
-  @DiInject(DI_CURRENT_SCOPE_TOKEN)
-  private readonly scope: typeof DI_CURRENT_SCOPE_TOKEN.tokenType,
-) {}
-}
-```
-
-## 5. Registering services and values
-
-### 5.1. `DiContainer.registerServices(...services)`
-
-Registers class implementations that were decorated with `@DiService` and/or `@DiMultiService`.
-
-Usage
-
-```ts
 const container = new DiContainer();
 
-container.registerServices(
-    UserService,
-    EmailValidator,
-    PasswordValidator,
+// Register a value with optional provenance source
+container.registerValueOfToken(
+  LOGGER_TOKEN,
+  { info: (msg) => console.log(msg) },
+  { source: 'app-bootstrap' },
 );
+
+// Register a lazy factory (instantiated once per scope, supports IDisposable)
+container.registerFactory(
+  USER_REPO_TOKEN,
+  (di) => {
+    const logger = di.getByToken(LOGGER_TOKEN);
+    return {
+      findById(id: string) {
+        logger.info(`Lookup ${id}`);
+        return `user:${id}`;
+      },
+    };
+  },
+  { source: 'user-repo-factory' },
+);
+
+container.registerValueOfMultiToken(PLUGINS_TOKEN, 'audit');
+container.registerValueOfMultiToken(PLUGINS_TOKEN, 'metrics');
+
+const repo = container.getByToken(USER_REPO_TOKEN);
+repo.findById('42'); // "user:42"
+
+// Optional lookup without try/catch
+const missing = container.tryGetByToken(new SingleDiToken<string>('@acme/app/optional'));
+// missing === undefined
+
+// Scoped override in a BlockScope branch
+const panelScope = new BlockScope(GlobalScope.singleton());
+container.registerScope(panelScope);
+container.registerValueOfToken(LOGGER_TOKEN, { info: () => {} }, panelScope);
+
+// Tear down the branch (disposes only panelScope & its descendants)
+container.disposeScope(panelScope);
 ```
 
-Error conditions
-  * Class has no tokens set by decorators  
-    Throws `DiInvalidServiceError`.
-  * Another implementation already registered for the same `SingleDiToken`  
-    Throws `DiMultipleImplementationOfSingleTokenError`.
-  * Same implementation registered twice for the same `MultiDiToken`  
-    Throws `DiMultiTokenImplementationAlreadyRegisteredError`.
+## Class Decorators (Optional)
 
-### 5.2. `DiContainer.registerValueOfToken(token, value, scope?)`
-
-Registers a fixed value as implementation of a `SingleDiToken<T>`.
+If you use TypeScript legacy decorators (`"experimentalDecorators": true`), `@mosetta/di` stores metadata directly on the constructor — still with **zero `reflect-metadata`**:
 
 ```ts
-const VALUE_TOKEN = new SingleDiToken<number>('VALUE_TOKEN');
+import {
+  DiContainer,
+  DiInject,
+  DiMultiInject,
+  DiMultiService,
+  DiScope,
+  DiService,
+  GlobalScope,
+  MultiDiToken,
+  SingleDiToken,
+} from '@mosetta/di';
 
-container.registerValueOfToken(VALUE_TOKEN, 42);
+const CONFIG_TOKEN = new SingleDiToken<{ apiUrl: string }>('@acme/sdk/config');
+const VALIDATORS_TOKEN = new MultiDiToken<(value: string) => boolean>('@acme/sdk/validators');
+const CLIENT_TOKEN = new SingleDiToken<ApiClient>('@acme/sdk/client');
 
-const v = container.getByToken(VALUE_TOKEN); // 42
-```
+@DiService(CLIENT_TOKEN)
+@DiScope(GlobalScope)
+class ApiClient {
+  constructor(
+    @DiInject(CONFIG_TOKEN) readonly config: { apiUrl: string },
+    @DiMultiInject(VALIDATORS_TOKEN) readonly validators: Array<(value: string) => boolean>,
+  ) {}
+}
 
-Scoping of values
-
-```ts
-const scope = new RequestScope(GlobalScope.singleton());
-container.registerScope(scope);
-
-container.registerValueOfToken(VALUE_TOKEN, 10, scope);
-```
-
-Therefore:
-  * value is available in `RequestScope` and its descendants
-  * resolving in unrelated scopes throws `DiOutOfScopeError`
-
-### 5.3. `DiContainer.registerValueOfMultiToken(token, value, scope?)`
-
-Registers a fixed value as one of the implementations of a `MultiDiToken<T>`.
-
-```ts
-const TAGS_TOKEN = new MultiDiToken<string>('TAGS');
-
-container.registerValueOfMultiToken(TAGS_TOKEN, 'a');
-container.registerValueOfMultiToken(TAGS_TOKEN, 'b');
-
-const tags = container.getManyByToken(TAGS_TOKEN); // ['a', 'b']
-```
-
-Scope behavior
-
-For single value:
-  * each value is bound to a specific scope type via `@DiScope`
-  * `getManyByToken` returns only values whose scope is visible from the current scope
-
-### 5.4. `DiContainer.unregisterServices(...services)`
-
-Detaches implementations from tokens. After this:
-  * no new instances for these tokens can be resolved
-  * already created instances remain alive and are not disposed here
-
-Usage
-
-```ts
-container.unregisterServices(UserService, EmailValidator);
-```
-
-Error condition  
-  * Class without tokens again leads to `DiInvalidServiceError`.
-
-### 5.5. Scope registration
-
-`DiContainer.registerScope(scope)`
-
-Before using a custom `Scope` instance for resolution or value registration, you must register it:
-
-```ts
-const scope = new RequestScope(GlobalScope.singleton());
-container.registerScope(scope);
-```
-
-Otherwise, `DiScopeNotRegisteredError` will be thrown.
-
-## 6. Resolving services
-
-### 6.1. `getByToken`
-
-* Signature
-
-```ts
-class DiContainer {
-  getByToken<T>(
-    token: SingleDiToken<T>,
-    scope: Scope = GlobalScope.singleton(),
-  ): T {
+@DiMultiService(VALIDATORS_TOKEN)
+class NonEmptyValidator {
+  validate(value: string): boolean {
+    return value.length > 0;
   }
 }
+
+const container = new DiContainer();
+container.registerValueOfToken(CONFIG_TOKEN, { apiUrl: 'https://api.example.com' });
+container.registerServices(ApiClient, NonEmptyValidator);
+
+// Validate the graph statically before creating any instances
+container.assertValid();
+
+const client = container.getByToken(CLIENT_TOKEN);
 ```
 
-* Behavior
-    * Validates that `scope` is registered
-    * Special-cases `DI_CONTAINER_TOKEN` and `DI_CURRENT_SCOPE_TOKEN`
-    * Looks up implementation by token name
-    * Checks for circular dependency for this implementation
-    * If an instance for `(scope, token, implementation)` exists, returns it
-    * Validates that current scope is in scope of the requested scope (`inScopeOf`)
-    * Resolves dependencies (recursively) and constructs a new instance
-    * Caches the instance for this scope and token
+## Token Naming Convention
 
-* Error conditions
-    * Scope is not registered `DiScopeNotRegisteredError`.
-    * Token not registered `DiTokenNotFoundError`.
-    * Service not visible from this scope `DiOutOfScopeError`.
-    * Circular dependency `DiCircularDependencyError`.
-    * Implementation is not marked with any scope (in practice only for invalid manual uses) `DiGetByTokenFatalError`.
+Every `SingleDiToken` and `MultiDiToken` enforces `<packageName>/<tokenPath>` at construction time:
 
-### 6.2. `getManyByToken`
+- Scoped npm package: `@scope/package/path` (for example, `@mosetta/di/container`, `@acme/auth/session-store`)
+- Unscoped npm package: `package/path` (for example, `my-lib/http-client`)
+- Invalid flat or malformed names throw `DiInvalidTokenNameError`.
 
-6.2.1. Signature
+Built-in tokens:
 
-```ts
-class DiContainer {
-  getManyByToken<T>(
-    token: MultiDiToken<T>,
-    scope: Scope = GlobalScope.singleton(),
-  ): T[] {
-  }
-}
-```
+- `DI_CONTAINER_TOKEN` (`@mosetta/di/container`) — resolves to the active `DiContainer`.
+- `DI_CURRENT_SCOPE_TOKEN` (`@mosetta/di/current-scope`) — resolves to the active `Scope`.
 
-Behavior
+## Scopes & Reactivity
 
-* Validates that `scope` is registered
-* Iterates over all implementations registered for this `MultiDiToken`
-* For each implementation:
-    * validates its scope via `validateScope`
-    * skips if out of scope
-    * checks for circular dependency
-    * returns cached instance or creates a new one and caches it
+- `GlobalScope.singleton()` is registered by default on every container.
+- `BlockScope` extends `GlobalScope` and chains instances (`new BlockScope(parentScope)`): a child scope sees registrations along its ancestor chain, shadows parent registrations with its own, and stays isolated from sibling branches.
+- Custom scopes extend `GlobalScope` (or `Scope`) and define `get scopeName(): string`.
+- `scope.inScopeOf(ScopeClass)` compares cached `scopeName` sets rather than `instanceof`, keeping resolution safe across realms and separate bundles.
+- `container.onTokenImplementationChange(token, scope, callback)` returns an unsubscribe function and cleans up empty listener buckets automatically.
 
-Result
+## Inspection, Static Validation & Overrides
 
-* returns an array of instances visible from this scope
-* if no implementations are available or visible, returns an empty array
+- `container.inspect(scope?)` returns `{ scopeCount, tokens }` with each token's package, path, cardinality (`single` | `multi`), kind (`class` | `value` | `factory`), scope, provenance `source`, declared dependencies, and `instantiated` flag — without instantiating anything.
+- `container.validate(scope?)` checks all registered class services for `missing-dependency`, `circular-dependency`, and `out-of-scope` issues without instantiating any service. `container.assertValid(scope?)` throws `DiValidationError` on failure.
+- `container.replaceValueOfToken(token, value, scopeOrOptions?)`, `container.replaceFactory(token, factory, scopeOrOptions?)`, `container.clearToken(token, scope?)`, and `container.cloneRegistrations()` provide clean seams for scoped overrides and isolated test containers.
 
-Error condition
+## Error Reference
 
-* Circular dependency throws `DiCircularDependencyError`.
+All errors extend `DiError` with a cross-realm `appErrorType` tag (`DiError.isDiError(err, 'DI_*')`):
 
-### 6.3. Dependency resolution
+| Class | `appErrorType` | Meaning |
+|---|---|---|
+| `DiInvalidTokenNameError` | `DI_INVALID_TOKEN_NAME` | Token name does not match `<packageName>/<tokenPath>`. |
+| `DiTokenNotFoundError` | `DI_TOKEN_NOT_FOUND` | Single token is not registered (includes resolution stack). |
+| `DiOutOfScopeError` | `DI_OUT_OF_SCOPE` | Registration exists only outside the active scope chain (includes resolution stack & hint). |
+| `DiCircularDependencyError` | `DI_CIRCULAR_DEPENDENCY` | Dependency cycle detected (message contains full `A -> B -> C -> A` chain). |
+| `DiMultipleImplementationOfSingleTokenError` | `DI_DUPLICATED_TOKEN_IMPLEMENTATION` | Second registration for a `SingleDiToken` (shows existing & incoming `source`). |
+| `DiMultiTokenImplementationAlreadyRegisteredError` | `DI_MULTI_TOKEN_IMPLEMENTATION_ALREADY_REGISTERED` | Same class registered twice for a `MultiDiToken`. |
+| `DiScopeNotRegisteredError` | `DI_SCOPE_NOT_REGISTERED` | Resolution or value registration against an unregistered scope. |
+| `DiInvalidServiceError` | `DI_INVALID_SERVICE` | Class passed to `registerServices` lacks `@DiService` / `@DiMultiService`. |
+| `DiInvalidScopeError` | `DI_INVALID_SCOPE` | Scope subclass does not define its own `get scopeName()`. |
+| `DiValidationError` | `DI_VALIDATION_FAILED` | Thrown by `assertValid()` when `validate()` reports issues. |
 
-* Constructor dependencies
+## Built for Mosetta
 
-  Dependencies are resolved based on metadata set by `@DiInject` and `@DiMultiInject`.
-
-* Valid dependency types
-    * `SingleDiToken`
-    * `MultiDiToken`
-    * `undefined` (no decorator used on parameter)
-
-  Any other type leads to `DiUnknownTokenTypeError`.
-
-### 6.4. Circular dependency detection
-
-* Principle
-
-  Circular detection works at implementation level (constructor), not at token level. It tracks which constructors are currently being instantiated:
-
-    * starts instantiation of implementation A
-    * if during dependency resolution A is requested again (directly or via a chain), `DiCircularDependencyError` is thrown
-
-* Typical cases
-    * Direct self-dependency
-
-```ts
-  const TOKEN = new SingleDiToken<unknown>('SELF');
-
-  @DiService(TOKEN)
-  class A {
-    constructor(@DiInject(TOKEN) self: unknown) {}
-  }
-```
-
-* Indirect dependency `A -> B -> A`
-* Single and multi mixing, including when one class is bound to several tokens
-
-## 7. Lifecycle and disposal
-
-### 7.1. `IDisposable`
-
-* Interface
-
-```ts
-  export interface IDisposable {
-    dispose(): unknown;
-  }
-```
-
-  If a resolved instance has a `dispose` method (checked structurally), it participates in disposal.
-
-### 7.2. `disposeScope`
-
-* Behavior
-
-```ts
-  container.disposeScope(scope);
-```
-
-* Unregisters the given scope and all scopes whose `scopeId` contains its id (descendants)
-* Finds all instance ids in `serviceInstances` bound to these scopes
-* Calls `dispose()` on those instances that implement it
-* Removes them from the cache
-
-### 7.3. `dispose` (container-level)
-
-* Behavior
-
-```ts
-  container.dispose();
-```
-
-* Calls `dispose()` on all existing cached instances that support it
-* Clears all internal maps and sets:
-    * `serviceInstances`
-    * `singleServiceImplementations`
-    * `multiServiceImplementations`
-    * `scopes`
-    * `inProgress`
-* After disposal, any resolution attempt will fail due to missing scopes or implementations
-
-## 8. Cloning containers
-
-### 8.1. `clone`
-
-* Behavior
-
-```ts
-  const clone = container.clone();
-```
-
-* Registers a fresh internal `GlobalScope` for the new container (constructor behavior)
-* Copies service instances map (shallow)
-* Copies single service implementations map (shallow)
-* Copies multi service implementations map, cloning each `Set<TConstructable>` so they are independent between containers
-* Copies all registered scope ids
-
-* Consequences
-    * Single and value instances are shared between original and clone (same object references)
-    * Multi implementations sets are independent; registering or unregistering multi services in clone does not affect the original
-    * `DI_CONTAINER_TOKEN` always injects the specific container instance (`clone` vs original), not shared
-
-### 8.2. Use case: sandboxing
-
-* Pattern
-
-    * Use a base container as a registry of tokens and common instances
-    * Clone it to create sandbox containers with the same services but independent multi registrations and scope lifecycle
-
-## 9. Error types (overview)
-
-### 9.1. `DiInvalidScopeError`
-
-Scope class does not correctly implement `scopeName` (or a subclass forgets to reimplement it when required).
-
-### 9.2. `DiScopeNotRegisteredError`
-
-Resolution or value registration attempted with a `Scope` instance that was not previously registered via `registerScope`.
-
-### 9.3. `DiTokenNotFoundError`
-
-No implementation (value or service) registered for the given token.
-
-### 9.4. `DiOutOfScopeError`
-
-Requested token is implemented in a scope that is not visible from the current scope (`inScopeOf` returns false).
-
-### 9.5. `DiInvalidServiceError`
-
-Class passed to `registerServices` has no tokens attached via `@DiService` or `@DiMultiService`.
-
-### 9.6. `DiMultipleImplementationOfSingleTokenError`
-
-Second attempt to register a different implementation for the same `SingleDiToken`.
-
-### 9.7. `DiMultiTokenImplementationAlreadyRegisteredError`
-
-Same implementation class registered more than once for the same `MultiDiToken`.
-
-### 9.8. `DiUnknownTokenTypeError`
-
-Constructor dependency is neither `SingleDiToken` nor `MultiDiToken` nor `undefined`.
-
-### 9.9. `DiCircularDependencyError`
-
-Circular dependency detected while instantiating a service implementation.
-
-### 9.10. `DiGetByTokenFatalError`
-
-Fallback error for unexpected internal states (e.g. missing scope metadata where it should exist).
-
-## 10. Possible extensions and patterns
-
-### 10.1. Optional dependencies
-
-* Pattern
-
-    * Currently all dependencies are required; missing token leads to `DiTokenNotFoundError`
-    * Optional semantics can be built on top:
-        * Introduce nullable wrapper types
-        * Custom `OptionalSingleDiToken` with separate resolution helper that swallows `DiTokenNotFoundError`
-
-### 10.2. Async services
-
-* Pattern
-
-    * Library currently resolves dependencies synchronously
-    * Async setup can be built using:
-        * Initializer services that prepare async state and register values
-        * Wrapper services that expose promises
-
-### 10.3. Modules
-
-* Pattern
-
-    * Group services by feature modules:
-        * Each module exposes a function that accepts `DiContainer` and registers all its tokens and scopes
-        * Useful with cloning to create per-module sandboxes
-
-### 10.4. Scope lifecycle hooks
-
-* Pattern
-    * On top of `disposeScope`, you can introduce custom initialization and teardown:
-        * Register a special multi token like `SCOPE_INIT_HANDLERS`
-        * Inject it where needed and call when scope is created or disposed
+`@mosetta/di` powers the [Mosetta](https://mosetta.org) micro-frontend runtime and editor workbench, where independently built tiles share a single reactive DI graph across nested `BlockScope` trees and isolate boundaries. It is published as a standalone zero-dependency library under the MIT license.

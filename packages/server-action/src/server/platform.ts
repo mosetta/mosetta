@@ -78,7 +78,7 @@ export interface IPlatformOperations {
   githubGo(input: IPlatformGithubGo): Promise<TPlatformGithubTo>;
   githubDone(input: IPlatformGithubDone): Promise<TPlatformGithubTo>;
 }
-export const PLATFORM_TOKEN = new SingleDiToken<IPlatformOperations | null>('PLATFORM_TOKEN');
+export const PLATFORM_TOKEN = new SingleDiToken<IPlatformOperations | null>('@mosetta/server-action/platform');
 
 export class PlatformControlError extends ServerActionError {
   readonly code: string;

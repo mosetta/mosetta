@@ -501,11 +501,7 @@ importers:
         specifier: workspace:*
         version: link:../telemetry
 
-  packages/di:
-    dependencies:
-      '@mosetta/core':
-        specifier: workspace:*
-        version: link:../core
+  packages/di: {}
 
   packages/editor:
     dependencies:

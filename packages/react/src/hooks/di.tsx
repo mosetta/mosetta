@@ -58,7 +58,7 @@ export function useDiOptional<T>(token: SingleDiToken<T>, scope?: Scope): T | nu
     [di, token, from],
   );
   const read = useCallback(
-    () => (di.hasByToken(token, from) ? di.getByToken(token, from) : null),
+    () => di.tryGetByToken(token, from) ?? null,
     [di, token, from],
   );
   return useSyncExternalStore(subscribe, read, read);

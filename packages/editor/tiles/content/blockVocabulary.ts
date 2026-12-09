@@ -63,7 +63,7 @@ interface IVocabularyHolder {
   current: IBlockVocabulary | null;
 }
 
-export const BLOCK_VOCABULARY_TOKEN = new SingleDiToken<IVocabularyHolder>('BLOCK_VOCABULARY_TOKEN');
+export const BLOCK_VOCABULARY_TOKEN = new SingleDiToken<IVocabularyHolder>('@mosetta/editor/block-vocabulary');
 
 /** a palette calls this whenever its catalog is in: from then on a text paste knows its blocks */
 export function publishVocabulary(di: DiContainer, entries: readonly ICatalogEntry[]): void {

@@ -28,7 +28,7 @@ export interface IContentTransport {
   keys(prefix: string): Promise<string[]>;
 }
 
-export const CONTENT_TRANSPORT_TOKEN = new SingleDiToken<IContentTransport>('CONTENT_TRANSPORT_TOKEN');
+export const CONTENT_TRANSPORT_TOKEN = new SingleDiToken<IContentTransport>('@mosetta/content/transport');
 
 // Thrown on non-ok transport responses; `status` lets the repository map the provider's state-machine
 // enforcement (409 = immutable revision) to a domain error.

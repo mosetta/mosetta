@@ -20,7 +20,7 @@ import { loadGroupedDraftPools, loadHostThreeTierCatalog } from './contentCatalo
 import type { TManifestCache } from './contentCatalogLoaders';
 import type { IPaletteDrafts, IPaletteRoles } from './contentCommon';
 
-export const CATALOG_TOKEN = new SingleDiToken<CatalogService>('EDITOR_CATALOG_TOKEN');
+export const CATALOG_TOKEN = new SingleDiToken<CatalogService>('@mosetta/editor/catalog');
 
 const facetKey = (d: IModuleDescriptor): string => `${d.reference.namespace}/${d.reference.name}/${d.reference.version}`;
 const withSlash = (base: string): string => (base.endsWith('/') ? base : `${base}/`);

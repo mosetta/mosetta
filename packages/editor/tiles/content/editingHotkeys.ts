@@ -49,7 +49,7 @@ export class EditingHotkeys {
   };
 }
 
-export const EDITING_HOTKEYS_TOKEN = new SingleDiToken<EditingHotkeys>('EDITING_HOTKEYS_TOKEN');
+export const EDITING_HOTKEYS_TOKEN = new SingleDiToken<EditingHotkeys>('@mosetta/editor/editing-hotkeys');
 
 export function ensureEditingHotkeys(di: DiContainer, session: EditingSession): void {
   if (typeof window === 'undefined') return; // ssr render has no keys to listen for

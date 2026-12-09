@@ -15,4 +15,4 @@ export interface IContentMutationPort {
   move(input: { readonly target: IContentMutationTarget; readonly scopeId: string; readonly name?: string }): Promise<TContentMutationResult<{ target: IContentMutationTarget }>>;
 }
 /** A typed invocation binding only. It never grants a raw content transport or a registry. */
-export const CONTENT_MUTATIONS_TOKEN = new SingleDiToken<IContentMutationPort>('CONTENT_MUTATIONS_TOKEN');
+export const CONTENT_MUTATIONS_TOKEN = new SingleDiToken<IContentMutationPort>('@mosetta/content/mutations');

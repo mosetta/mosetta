@@ -56,7 +56,7 @@ export interface IThemeControl {
   select(id: string | null): void;
 }
 
-export const THEME_TOKEN = new SingleDiToken<IThemeControl>('THEME_TOKEN');
+export const THEME_TOKEN = new SingleDiToken<IThemeControl>('@mosetta/react/theme');
 
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 

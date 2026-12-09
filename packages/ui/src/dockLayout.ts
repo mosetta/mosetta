@@ -98,7 +98,7 @@ export abstract class DockLayout {
   abstract onDidChange(listener: () => void): () => void;
 }
 
-export const DOCK_LAYOUT_TOKEN = new SingleDiToken<DockLayout>('DOCK_LAYOUT_TOKEN');
+export const DOCK_LAYOUT_TOKEN = new SingleDiToken<DockLayout>('@mosetta/ui/dock-layout');
 
 /**
  * The CURRENT TAB, scoped to a panel's content: the dock provides one per panel, so a module
@@ -123,7 +123,7 @@ export abstract class DockTab {
   front?(): boolean;
 }
 
-export const DOCK_TAB_TOKEN = new SingleDiToken<DockTab>('DOCK_TAB_TOKEN');
+export const DOCK_TAB_TOKEN = new SingleDiToken<DockTab>('@mosetta/ui/dock-tab');
 
 /**
  * The TAB ROW a header-slotted control renders in (one instance per group): lets a "new tab"
@@ -136,4 +136,4 @@ export abstract class DockTabRow {
   abstract openEmpty(): void;
 }
 
-export const DOCK_TAB_ROW_TOKEN = new SingleDiToken<DockTabRow>('DOCK_TAB_ROW_TOKEN');
+export const DOCK_TAB_ROW_TOKEN = new SingleDiToken<DockTabRow>('@mosetta/ui/dock-tab-row');

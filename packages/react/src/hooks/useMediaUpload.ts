@@ -22,7 +22,7 @@ export interface IMediaUpload {
   publish?(reference: string): Promise<string>;
 }
 
-export const MEDIA_UPLOAD_TOKEN = new SingleDiToken<IMediaUpload>('MEDIA_UPLOAD_TOKEN');
+export const MEDIA_UPLOAD_TOKEN = new SingleDiToken<IMediaUpload>('@mosetta/react/media-upload');
 
 /** the host's uploader, or null when the form is shown by a host that has none */
 export function useMediaUpload(): IMediaUpload | null {

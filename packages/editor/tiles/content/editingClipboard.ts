@@ -185,7 +185,7 @@ export class EditingClipboard {
   }
 }
 
-export const EDITING_CLIPBOARD_TOKEN = new SingleDiToken<EditingClipboard>('EDITING_CLIPBOARD_TOKEN');
+export const EDITING_CLIPBOARD_TOKEN = new SingleDiToken<EditingClipboard>('@mosetta/editor/editing-clipboard');
 
 export function ensureEditingClipboard(di: DiContainer, session: EditingSession): void {
   if (typeof window === 'undefined') return; // ssr render has no clipboard to listen for

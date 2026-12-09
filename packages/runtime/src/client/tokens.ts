@@ -18,7 +18,7 @@ export interface ITilesHolder {
   prepare?(tree: object): Promise<void>;
 }
 
-export const TILES_HOLDER_TOKEN = new SingleDiToken<ITilesHolder>('TILES_HOLDER_TOKEN');
+export const TILES_HOLDER_TOKEN = new SingleDiToken<ITilesHolder>('@mosetta/runtime/tiles-holder');
 
 /**
  * The HOST application's own container, when this application was MOUNTED by one
@@ -29,12 +29,12 @@ export const TILES_HOLDER_TOKEN = new SingleDiToken<ITilesHolder>('TILES_HOLDER_
  * canvas iframe). So editor-time code gets the parent environment whole, and what a host means
  * to EXPOSE it registers in its own container under a named token (the settings draft).
  */
-export const PARENT_DI_TOKEN = new SingleDiToken<DiContainer | null>('PARENT_DI_TOKEN');
+export const PARENT_DI_TOKEN = new SingleDiToken<DiContainer | null>('@mosetta/runtime/parent-di');
 
 // The per-request ssr render channel AS DATA: createAppContainer always registers it
 // (null in the browser) so lazily-wired slices (useServerAction) can flip their server wiring
 // without the ROOT knowing about any optional feature. Zero feature code lives behind this token.
-export const SSR_RENDER_CHANNEL_TOKEN = new SingleDiToken<ISsrRenderChannel | null>('SSR_RENDER_CHANNEL_TOKEN');
+export const SSR_RENDER_CHANNEL_TOKEN = new SingleDiToken<ISsrRenderChannel | null>('@mosetta/runtime/ssr-render-channel');
 
 /** a whole preview realm — the canvas iframe, marked by its shell before bootstrap */
 export const FULL_APP_PREVIEW = 'fullApp';
@@ -68,8 +68,8 @@ export interface IMountPreview {
  * specimen), the realm mark `__mosettaPreview` covers the whole preview iframe, and everything
  * else is an ordinary live application (null).
  */
-export const PREVIEW_TYPE_TOKEN = new SingleDiToken<TPreviewType | null>('PREVIEW_TYPE_TOKEN');
+export const PREVIEW_TYPE_TOKEN = new SingleDiToken<TPreviewType | null>('@mosetta/runtime/preview-type');
 
 /** Unified telemetry handle for component/script tiles (NOOP_TELEMETRY when the host disables telemetry). */
-export const TELEMETRY_TOKEN = new SingleDiToken<ITelemetry>('TELEMETRY_TOKEN');
+export const TELEMETRY_TOKEN = new SingleDiToken<ITelemetry>('@mosetta/runtime/telemetry');
 export type { ITelemetry };

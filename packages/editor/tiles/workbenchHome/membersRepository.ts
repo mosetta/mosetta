@@ -92,7 +92,7 @@ export class MembersRepository {
   }
 }
 
-export const MEMBERS_REPOSITORY_TOKEN = new SingleDiToken<MembersRepository>('MEMBERS_REPOSITORY_TOKEN');
+export const MEMBERS_REPOSITORY_TOKEN = new SingleDiToken<MembersRepository>('@mosetta/editor/members-repository');
 
 export function ensureMembersRepository(di: DiContainer): MembersRepository {
   if (!di.hasByToken(MEMBERS_REPOSITORY_TOKEN)) di.registerValueOfToken(MEMBERS_REPOSITORY_TOKEN, new MembersRepository());

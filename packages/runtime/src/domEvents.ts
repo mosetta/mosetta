@@ -103,7 +103,7 @@ export function queryParamsOf(host?: Window & typeof globalThis): QueryParams | 
   return target ? new LocationQueryParams(target) : null;
 }
 
-export const QUERY_PARAMS_TOKEN = new SingleDiToken<QueryParams>('QUERY_PARAMS_TOKEN');
+export const QUERY_PARAMS_TOKEN = new SingleDiToken<QueryParams>('@mosetta/runtime/query-params');
 
 /**
  * The DI face: registered lazily by whoever asks first (the same pattern as the editing session),

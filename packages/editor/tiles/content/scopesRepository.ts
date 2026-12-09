@@ -71,7 +71,7 @@ export class ScopesRepository {
   }
 }
 
-export const SCOPES_REPOSITORY_TOKEN = new SingleDiToken<ScopesRepository>('SCOPES_REPOSITORY_TOKEN');
+export const SCOPES_REPOSITORY_TOKEN = new SingleDiToken<ScopesRepository>('@mosetta/editor/scopes-repository');
 export function ensureScopesRepository(di: DiContainer): ScopesRepository {
   if (!di.hasByToken(SCOPES_REPOSITORY_TOKEN)) di.registerValueOfToken(SCOPES_REPOSITORY_TOKEN, new ScopesRepository());
   return di.getByToken(SCOPES_REPOSITORY_TOKEN);

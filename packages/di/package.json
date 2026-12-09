@@ -2,25 +2,43 @@
   "name": "@mosetta/di",
   "version": "0.0.45",
   "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
   "repository": {
     "type": "git",
     "url": "git+https://github.com/mosetta/mosetta.git",
     "directory": "packages/di"
   },
-  "description": "Dependency injection system",
+  "description": "Zero-dependency, TypeScript-first scoped dependency injection container with cross-realm BlockScope, reactivity, and static graph validation.",
+  "keywords": [
+    "di",
+    "dependency-injection",
+    "ioc",
+    "typescript",
+    "scoped",
+    "zero-dependencies",
+    "esm",
+    "mosetta"
+  ],
   "exports": {
     ".": "./src/di.ts"
   },
-  "dependencies": {
-    "@mosetta/core": "workspace:*"
-  },
   "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/di.d.ts",
+        "import": "./dist/di.mjs"
+      }
+    }
   },
   "files": [
+    "dist",
     "src",
     "README.md",
     "docs.md"

@@ -93,7 +93,7 @@ describe('@mosetta/di', () => {
       const container = new DiContainer();
       const globalScope = GlobalScope.singleton();
 
-      const TOKEN = new SingleDiToken<unknown>('GLOBAL_TEST_TOKEN');
+      const TOKEN = new SingleDiToken<unknown>('@mosetta/di/global-test-token');
 
       @DiService(TOKEN)
       class GlobalService {
@@ -109,13 +109,13 @@ describe('@mosetta/di', () => {
       const container = new DiContainer();
       const unregisteredScope = new BaseTestScope();
 
-      const TOKEN = new SingleDiToken<unknown>('UNREGISTERED_SCOPE_TOKEN');
+      const TOKEN = new SingleDiToken<unknown>('@mosetta/di/unregistered-scope-token');
 
       expect(() => container.getByToken(TOKEN, unregisteredScope)).toThrow(
         DiScopeNotRegisteredError,
       );
 
-      const multiToken = new MultiDiToken<unknown>('UNREGISTERED_SCOPE_MULTI');
+      const multiToken = new MultiDiToken<unknown>('@mosetta/di/unregistered-scope-multi');
 
       expect(() => container.getManyByToken(multiToken, unregisteredScope)).toThrow(
         DiScopeNotRegisteredError,
@@ -127,7 +127,7 @@ describe('@mosetta/di', () => {
       const customScope = new BaseTestScope();
       container.registerScope(customScope);
 
-      const TOKEN = new SingleDiToken<{ value: number }>('CUSTOM_SCOPE_TOKEN');
+      const TOKEN = new SingleDiToken<{ value: number }>('@mosetta/di/custom-scope-token');
 
       @DiService(TOKEN)
       @DiScope(BaseTestScope)
@@ -150,7 +150,7 @@ describe('@mosetta/di', () => {
       container.registerScope(parentScope);
       container.registerScope(childScope);
 
-      const TOKEN = new SingleDiToken<{ disposed: boolean }>('DISPOSABLE_SCOPED_TOKEN');
+      const TOKEN = new SingleDiToken<{ disposed: boolean }>('@mosetta/di/disposable-scoped-token');
 
       class DisposableService {
         disposed = false;
@@ -182,7 +182,7 @@ describe('@mosetta/di', () => {
   describe('DiContainer service registration', () => {
     it('registers and resolves a single service via @DiService', () => {
       const container = new DiContainer();
-      const TOKEN = new SingleDiToken<{ id: number }>('SINGLE_SERVICE_TOKEN');
+      const TOKEN = new SingleDiToken<{ id: number }>('@mosetta/di/single-service-token');
 
       @DiService(TOKEN)
       class MyService {
@@ -198,7 +198,7 @@ describe('@mosetta/di', () => {
 
     it('registers and resolves multiple implementations via @DiMultiService', () => {
       const container = new DiContainer();
-      const TOKEN = new MultiDiToken<{ name: string }>('MULTI_SERVICE_TOKEN');
+      const TOKEN = new MultiDiToken<{ name: string }>('@mosetta/di/multi-service-token');
 
       @DiMultiService(TOKEN)
       class Impl1 {
@@ -232,7 +232,7 @@ describe('@mosetta/di', () => {
 
     it('throws DiMultipleImplementationOfSingleTokenError for second implementation of the same SingleDiToken', () => {
       const container = new DiContainer();
-      const TOKEN = new SingleDiToken<unknown>('DUPLICATE_SINGLE_TOKEN');
+      const TOKEN = new SingleDiToken<unknown>('@mosetta/di/duplicate-single-token');
 
       @DiService(TOKEN)
       class Service1 {}
@@ -249,7 +249,7 @@ describe('@mosetta/di', () => {
 
     it('throws DiMultiTokenImplementationAlreadyRegisteredError for duplicate multi implementation', () => {
       const container = new DiContainer();
-      const TOKEN = new MultiDiToken<unknown>('DUPLICATE_MULTI_TOKEN');
+      const TOKEN = new MultiDiToken<unknown>('@mosetta/di/duplicate-multi-token');
 
       @DiMultiService(TOKEN)
       class MultiImpl {}
@@ -263,7 +263,7 @@ describe('@mosetta/di', () => {
 
     it('unregisterServices detaches implementations so that new resolutions fail, but existing instances remain', () => {
       const container = new DiContainer();
-      const TOKEN = new SingleDiToken<{ value: number }>('UNREGISTER_TEST_TOKEN');
+      const TOKEN = new SingleDiToken<{ value: number }>('@mosetta/di/unregister-test-token');
 
       @DiService(TOKEN)
       class CounterService {
@@ -285,7 +285,7 @@ describe('@mosetta/di', () => {
   describe('DiContainer single service resolution', () => {
     it('a globally-declared service is ONE instance no matter which registered scope asks', () => {
       const container = new DiContainer();
-      const TOKEN = new SingleDiToken<{ value: number }>('CACHED_SINGLE_TOKEN');
+      const TOKEN = new SingleDiToken<{ value: number }>('@mosetta/di/cached-single-token');
 
       @DiService(TOKEN)
       class MyService {
@@ -311,7 +311,7 @@ describe('@mosetta/di', () => {
 
     it('a scope-declared service homes its instance at the matching chain link', () => {
       const container = new DiContainer();
-      const TOKEN = new SingleDiToken<{ value: number }>('HOMED_SINGLE_TOKEN');
+      const TOKEN = new SingleDiToken<{ value: number }>('@mosetta/di/homed-single-token');
 
       @DiService(TOKEN)
       @DiScope(BaseTestScope)
@@ -346,7 +346,7 @@ describe('@mosetta/di', () => {
       container.registerScope(parentScope);
       container.registerScope(childScope);
 
-      const TOKEN = new SingleDiToken<unknown>('PARENT_SCOPED_TOKEN');
+      const TOKEN = new SingleDiToken<unknown>('@mosetta/di/parent-scoped-token');
 
       @DiService(TOKEN)
       @DiScope(BaseTestScope)
@@ -368,7 +368,7 @@ describe('@mosetta/di', () => {
       container.registerScope(scopeA);
       container.registerScope(scopeB);
 
-      const TOKEN = new SingleDiToken<unknown>('OUT_OF_SCOPE_TOKEN');
+      const TOKEN = new SingleDiToken<unknown>('@mosetta/di/out-of-scope-token');
 
       @DiService(TOKEN)
       @DiScope(BaseTestScope)
@@ -381,14 +381,14 @@ describe('@mosetta/di', () => {
 
     it('throws DiTokenNotFoundError for unregistered single token', () => {
       const container = new DiContainer();
-      const TOKEN = new SingleDiToken<unknown>('NOT_REGISTERED_SINGLE_TOKEN');
+      const TOKEN = new SingleDiToken<unknown>('@mosetta/di/not-registered-single-token');
 
       expect(() => container.getByToken(TOKEN)).toThrow(DiTokenNotFoundError);
     });
 
     it('injects DI_CONTAINER_TOKEN into constructor parameter', () => {
       const container = new DiContainer();
-      const TOKEN = new SingleDiToken<unknown>('CONTAINER_INJECT_TOKEN');
+      const TOKEN = new SingleDiToken<unknown>('@mosetta/di/container-inject-token');
 
       @DiService(TOKEN)
       class NeedsContainer {
@@ -405,7 +405,7 @@ describe('@mosetta/di', () => {
 
     it('injects DI_CURRENT_SCOPE_TOKEN into constructor parameter', () => {
       const container = new DiContainer();
-      const TOKEN = new SingleDiToken<unknown>('SCOPE_INJECT_TOKEN');
+      const TOKEN = new SingleDiToken<unknown>('@mosetta/di/scope-inject-token');
       const customScope = new BaseTestScope();
       container.registerScope(customScope);
 
@@ -425,7 +425,7 @@ describe('@mosetta/di', () => {
 
     it('detects circular dependency for direct self-dependency', () => {
       const container = new DiContainer();
-      const TOKEN = new SingleDiToken<unknown>('DIRECT_CYCLE_TOKEN');
+      const TOKEN = new SingleDiToken<unknown>('@mosetta/di/direct-cycle-token');
 
       @DiService(TOKEN)
       class A {
@@ -439,8 +439,8 @@ describe('@mosetta/di', () => {
 
     it('detects circular dependency for indirect cycle', () => {
       const container = new DiContainer();
-      const TOKEN_A = new SingleDiToken<unknown>('INDIRECT_A');
-      const TOKEN_B = new SingleDiToken<unknown>('INDIRECT_B');
+      const TOKEN_A = new SingleDiToken<unknown>('@mosetta/di/indirect-a');
+      const TOKEN_B = new SingleDiToken<unknown>('@mosetta/di/indirect-b');
 
       @DiService(TOKEN_A)
       class A {
@@ -461,7 +461,7 @@ describe('@mosetta/di', () => {
   describe('DiContainer multi service resolution', () => {
     it('resolves all multi service implementations', () => {
       const container = new DiContainer();
-      const TOKEN = new MultiDiToken<{ name: string }>('BASIC_MULTI_TOKEN');
+      const TOKEN = new MultiDiToken<{ name: string }>('@mosetta/di/basic-multi-token');
 
       @DiMultiService(TOKEN)
       class Impl1 {
@@ -483,7 +483,7 @@ describe('@mosetta/di', () => {
 
     it('caches multi service instances per scope', () => {
       const container = new DiContainer();
-      const TOKEN = new MultiDiToken<{ id: number }>('CACHED_MULTI_TOKEN');
+      const TOKEN = new MultiDiToken<{ id: number }>('@mosetta/di/cached-multi-token');
 
       @DiMultiService(TOKEN)
       class Impl {
@@ -511,7 +511,7 @@ describe('@mosetta/di', () => {
       container.registerScope(parentScope);
       container.registerScope(childScope);
 
-      const TOKEN = new MultiDiToken<{ name: string }>('SCOPED_MULTI_TOKEN');
+      const TOKEN = new MultiDiToken<{ name: string }>('@mosetta/di/scoped-multi-token');
 
       @DiMultiService(TOKEN)
       @DiScope(BaseTestScope)
@@ -538,7 +538,7 @@ describe('@mosetta/di', () => {
 
     it('returns empty array when no multi implementations are available', () => {
       const container = new DiContainer();
-      const TOKEN = new MultiDiToken<unknown>('EMPTY_MULTI_TOKEN');
+      const TOKEN = new MultiDiToken<unknown>('@mosetta/di/empty-multi-token');
 
       const result = container.getManyByToken(TOKEN);
       expect(result).toEqual([]);
@@ -546,8 +546,8 @@ describe('@mosetta/di', () => {
 
     it('detects circular dependency involving multi dependency (single -> multi -> single)', () => {
       const container = new DiContainer();
-      const CONSUMER_TOKEN = new SingleDiToken<unknown>('MULTI_CONSUMER');
-      const MULTI_TOKEN = new MultiDiToken<unknown>('CYCLE_MULTI');
+      const CONSUMER_TOKEN = new SingleDiToken<unknown>('@mosetta/di/multi-consumer');
+      const MULTI_TOKEN = new MultiDiToken<unknown>('@mosetta/di/cycle-multi');
 
       @DiService(CONSUMER_TOKEN)
       class Consumer {
@@ -574,9 +574,9 @@ describe('@mosetta/di', () => {
   describe('DiContainer circular dependency variations', () => {
     it('detects circular dependency in long chain A -> B -> C -> A', () => {
       const container = new DiContainer();
-      const TOKEN_A = new SingleDiToken<unknown>('LONG_A');
-      const TOKEN_B = new SingleDiToken<unknown>('LONG_B');
-      const TOKEN_C = new SingleDiToken<unknown>('LONG_C');
+      const TOKEN_A = new SingleDiToken<unknown>('@mosetta/di/long-a');
+      const TOKEN_B = new SingleDiToken<unknown>('@mosetta/di/long-b');
+      const TOKEN_C = new SingleDiToken<unknown>('@mosetta/di/long-c');
 
       @DiService(TOKEN_A)
       class A {
@@ -602,9 +602,9 @@ describe('@mosetta/di', () => {
 
     it('detects circular dependency through single and multi tokens sharing same implementation', () => {
       const container = new DiContainer();
-      const TOKEN_1 = new SingleDiToken<unknown>('CYCLE_T1');
-      const TOKEN_2 = new SingleDiToken<unknown>('CYCLE_T2');
-      const MULTI = new MultiDiToken<unknown>('CYCLE_M');
+      const TOKEN_1 = new SingleDiToken<unknown>('@mosetta/di/cycle-t1');
+      const TOKEN_2 = new SingleDiToken<unknown>('@mosetta/di/cycle-t2');
+      const MULTI = new MultiDiToken<unknown>('@mosetta/di/cycle-m');
 
       class SingleImpl {
         constructor(
@@ -633,8 +633,8 @@ describe('@mosetta/di', () => {
 
     it('detects circular dependency when implementation is both single and multi for the same class', () => {
       const container = new DiContainer();
-      const SINGLE = new SingleDiToken<unknown>('SELF_SINGLE_MULTI');
-      const MULTI = new MultiDiToken<unknown>('SELF_MULTI');
+      const SINGLE = new SingleDiToken<unknown>('@mosetta/di/self-single-multi');
+      const MULTI = new MultiDiToken<unknown>('@mosetta/di/self-multi');
 
       class Impl {
         constructor(
@@ -656,7 +656,7 @@ describe('@mosetta/di', () => {
   describe('DiContainer value registration', () => {
     it('registerValueOfToken returns the registered value for single token', () => {
       const container = new DiContainer();
-      const TOKEN = new SingleDiToken<number>('VALUE_SINGLE_TOKEN');
+      const TOKEN = new SingleDiToken<number>('@mosetta/di/value-single-token');
 
       container.registerValueOfToken(TOKEN, 42);
 
@@ -671,7 +671,7 @@ describe('@mosetta/di', () => {
       container.registerScope(parentScope);
       container.registerScope(childScope);
 
-      const TOKEN = new SingleDiToken<number>('SCOPED_VALUE_SINGLE');
+      const TOKEN = new SingleDiToken<number>('@mosetta/di/scoped-value-single');
 
       container.registerValueOfToken(TOKEN, 10, parentScope);
 
@@ -691,7 +691,7 @@ describe('@mosetta/di', () => {
 
     it('registerValueOfMultiToken returns all registered values', () => {
       const container = new DiContainer();
-      const TOKEN = new MultiDiToken<string>('VALUE_MULTI_TOKEN');
+      const TOKEN = new MultiDiToken<string>('@mosetta/di/value-multi-token');
 
       container.registerValueOfMultiToken(TOKEN, 'a');
       container.registerValueOfMultiToken(TOKEN, 'b');
@@ -707,7 +707,7 @@ describe('@mosetta/di', () => {
       container.registerScope(parentScope);
       container.registerScope(childScope);
 
-      const TOKEN = new MultiDiToken<string>('SCOPED_VALUE_MULTI');
+      const TOKEN = new MultiDiToken<string>('@mosetta/di/scoped-value-multi');
 
       container.registerValueOfMultiToken(TOKEN, 'parent', parentScope);
       container.registerValueOfMultiToken(TOKEN, 'child', childScope);
@@ -723,8 +723,8 @@ describe('@mosetta/di', () => {
       const container = new DiContainer();
       const unregisteredScope = new BaseTestScope();
 
-      const SINGLE = new SingleDiToken<number>('UNREGISTERED_SCOPE_SINGLE_VALUE');
-      const MULTI = new MultiDiToken<number>('UNREGISTERED_SCOPE_MULTI_VALUE');
+      const SINGLE = new SingleDiToken<number>('@mosetta/di/unregistered-scope-single-value');
+      const MULTI = new MultiDiToken<number>('@mosetta/di/unregistered-scope-multi-value');
 
       expect(() => container.registerValueOfToken(SINGLE, 1, unregisteredScope),
       ).toThrow(DiScopeNotRegisteredError);
@@ -745,7 +745,7 @@ describe('@mosetta/di', () => {
       container.registerScope(siblingScope.parentScope!);
       container.registerScope(siblingScope);
 
-      const TOKEN = new SingleDiToken<string>('CHAIN_VALUE_TOKEN');
+      const TOKEN = new SingleDiToken<string>('@mosetta/di/chain-value-token');
       container.registerValueOfToken(TOKEN, 'mine', parentScope);
 
       expect(container.getByToken(TOKEN, childScope)).toBe('mine');
@@ -762,7 +762,7 @@ describe('@mosetta/di', () => {
       container.registerScope(parentScope);
       container.registerScope(childScope);
 
-      const TOKEN = new SingleDiToken<string>('SHADOWED_VALUE_TOKEN');
+      const TOKEN = new SingleDiToken<string>('@mosetta/di/shadowed-value-token');
       container.registerValueOfToken(TOKEN, 'outer', parentScope);
       container.registerValueOfToken(TOKEN, 'inner', childScope);
 
@@ -775,7 +775,7 @@ describe('@mosetta/di', () => {
       const orphanScope = new BaseTestScope(); // constructed WITHOUT a parent link
       container.registerScope(orphanScope);
 
-      const TOKEN = new SingleDiToken<number>('GLOBAL_CHAIN_TOKEN');
+      const TOKEN = new SingleDiToken<number>('@mosetta/di/global-chain-token');
       container.registerValueOfToken(TOKEN, 7);
 
       expect(container.getByToken(TOKEN, orphanScope)).toBe(7);
@@ -787,7 +787,7 @@ describe('@mosetta/di', () => {
       const scope = new BaseTestScope();
       container.registerScope(scope);
 
-      const TOKEN = new SingleDiToken<string>('DISPOSED_VALUE_TOKEN');
+      const TOKEN = new SingleDiToken<string>('@mosetta/di/disposed-value-token');
       container.registerValueOfToken(TOKEN, 'temporary', scope);
       expect(container.hasByToken(TOKEN, scope)).toBe(true);
 
@@ -805,7 +805,7 @@ describe('@mosetta/di', () => {
       container.registerScope(parentScope);
       container.registerScope(childScope);
 
-      const TOKEN = new SingleDiToken<string>('REACTIVE_TOKEN');
+      const TOKEN = new SingleDiToken<string>('@mosetta/di/reactive-token');
       let fired = 0;
       const stop = container.onTokenImplementationChange(TOKEN, childScope, () => {
         fired += 1;
@@ -826,7 +826,7 @@ describe('@mosetta/di', () => {
       container.registerScope(listenerScope);
       container.registerScope(foreignScope);
 
-      const TOKEN = new SingleDiToken<string>('FOREIGN_REACTIVE_TOKEN');
+      const TOKEN = new SingleDiToken<string>('@mosetta/di/foreign-reactive-token');
       let fired = 0;
       container.onTokenImplementationChange(TOKEN, listenerScope, () => {
         fired += 1;
@@ -836,7 +836,7 @@ describe('@mosetta/di', () => {
       expect(fired).toBe(0);
 
       // …while the global root sits on every chain
-      const GLOBAL_TOKEN = new SingleDiToken<string>('GLOBAL_REACTIVE_TOKEN');
+      const GLOBAL_TOKEN = new SingleDiToken<string>('@mosetta/di/global-reactive-token');
       container.onTokenImplementationChange(GLOBAL_TOKEN, listenerScope, () => {
         fired += 1;
       });
@@ -851,7 +851,7 @@ describe('@mosetta/di', () => {
       container.registerScope(parentScope);
       container.registerScope(childScope);
 
-      const TOKEN = new SingleDiToken<string>('DISPOSAL_REACTIVE_TOKEN');
+      const TOKEN = new SingleDiToken<string>('@mosetta/di/disposal-reactive-token');
       container.registerValueOfToken(TOKEN, 'here', parentScope);
 
       let fired = 0;
@@ -868,7 +868,7 @@ describe('@mosetta/di', () => {
   describe('DiContainer dispose and clone', () => {
     it('dispose calls dispose on all disposable instances and clears internal state', () => {
       const container = new DiContainer();
-      const TOKEN = new SingleDiToken<{ disposed: boolean }>('DISPOSE_ALL_TOKEN');
+      const TOKEN = new SingleDiToken<{ disposed: boolean }>('@mosetta/di/dispose-all-token');
 
       class DisposableService {
         disposed = false;
@@ -890,8 +890,8 @@ describe('@mosetta/di', () => {
 
     it('clone shares instances but has independent multi implementations sets', () => {
       const container = new DiContainer();
-      const SINGLE = new SingleDiToken<{ id: number }>('CLONE_SINGLE');
-      const MULTI = new MultiDiToken<{ name: string }>('CLONE_MULTI');
+      const SINGLE = new SingleDiToken<{ id: number }>('@mosetta/di/clone-single');
+      const MULTI = new MultiDiToken<{ name: string }>('@mosetta/di/clone-multi');
 
       @DiService(SINGLE)
       class SingleService {

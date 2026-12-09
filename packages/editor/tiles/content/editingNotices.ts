@@ -91,7 +91,7 @@ export class EditingNotices {
   }
 }
 
-export const EDITING_NOTICES_TOKEN = new SingleDiToken<EditingNotices>('EDITING_NOTICES_TOKEN');
+export const EDITING_NOTICES_TOKEN = new SingleDiToken<EditingNotices>('@mosetta/editor/editing-notices');
 
 /**
  * The workbench's notices, or null where they must stay silent: server renders, and preview

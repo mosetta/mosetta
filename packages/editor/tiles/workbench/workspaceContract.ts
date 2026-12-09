@@ -55,4 +55,4 @@ export abstract class Workspace {
   abstract locate(address: IEditorAddress): void;
 }
 
-export const WORKSPACE_TOKEN = new SingleDiToken<Workspace>('WORKSPACE_TOKEN');
+export const WORKSPACE_TOKEN = new SingleDiToken<Workspace>('@mosetta/editor/workspace');

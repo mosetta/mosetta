@@ -69,7 +69,7 @@ export interface ICaller {
   readonly [claim: string]: unknown;
 }
 
-export const CALLER_TOKEN = new SingleDiToken<ICaller | null>('CALLER_TOKEN');
+export const CALLER_TOKEN = new SingleDiToken<ICaller | null>('@mosetta/server-action/caller');
 
 /** the block an action was called from, as the host read it from the page */
 export interface IBlock {
@@ -85,7 +85,7 @@ export interface IBlock {
   readonly draft: boolean;
 }
 
-export const BLOCK_TOKEN = new SingleDiToken<IBlock | null>('BLOCK_TOKEN');
+export const BLOCK_TOKEN = new SingleDiToken<IBlock | null>('@mosetta/server-action/block');
 
 export interface ISiteWord {
   readonly origin: string;

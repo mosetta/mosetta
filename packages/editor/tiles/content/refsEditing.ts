@@ -279,7 +279,7 @@ export class RefsEditing {
   }
 }
 
-const REFS_EDITING_TOKEN = new SingleDiToken<RefsEditing>('EDITOR_REFS_EDITING_TOKEN');
+const REFS_EDITING_TOKEN = new SingleDiToken<RefsEditing>('@mosetta/editor/refs-editing');
 
 /** the workbench's one reference editor — the modules it loaded are shared by every host */
 export function ensureRefsEditing(di: DiContainer): RefsEditing {

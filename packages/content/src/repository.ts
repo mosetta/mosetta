@@ -50,7 +50,7 @@ export class ContentError extends ContentBaseError {
   }
 }
 
-export const CONTENT_REPOSITORY_TOKEN = new SingleDiToken<ContentRepository>('CONTENT_REPOSITORY_TOKEN');
+export const CONTENT_REPOSITORY_TOKEN = new SingleDiToken<ContentRepository>('@mosetta/content/repository');
 
 @DiService(CONTENT_REPOSITORY_TOKEN)
 export class ContentRepository {

@@ -63,7 +63,7 @@ export abstract class ServerStreamAction<TIn, TEvent> {
 export function __createSyntheticServerActionToken<TIn extends {}, TOut>(
   serverActionName: string,
 ): SingleDiToken<ServerAction<TIn, TOut>> {
-  return new SingleDiToken<ServerAction<TIn, TOut>>(`${serverActionName}_server_action`);
+  return new SingleDiToken<ServerAction<TIn, TOut>>(`@mosetta/server-action/action/${serverActionName}`);
 }
 
 export interface IServerActionAbout {
@@ -135,7 +135,7 @@ export abstract class ServerEndpoint {
 
 /** the synthetic DI token a handler is found by */
 export function __createSyntheticServerEndpointToken(name: string): SingleDiToken<ServerEndpoint> {
-  return new SingleDiToken<ServerEndpoint>(`${name}_server_endpoint`);
+  return new SingleDiToken<ServerEndpoint>(`@mosetta/server-action/endpoint/${name}`);
 }
 
 /** a handler of this module, by the name its addresses point at */

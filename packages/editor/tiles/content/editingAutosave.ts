@@ -102,7 +102,7 @@ export class EditingAutosave {
   };
 }
 
-export const EDITING_AUTOSAVE_TOKEN = new SingleDiToken<EditingAutosave>('EDITING_AUTOSAVE_TOKEN');
+export const EDITING_AUTOSAVE_TOKEN = new SingleDiToken<EditingAutosave>('@mosetta/editor/editing-autosave');
 
 /**
  * Bring the autosave into being on first use, the way the session itself is brought into being:

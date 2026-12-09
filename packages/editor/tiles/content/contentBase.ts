@@ -171,7 +171,7 @@ export abstract class ContentAction<TIn extends {}, TOut extends {}> extends Ser
 
 // ---- going live ----
 
-export const PUBLISHER_TOKEN = new SingleDiToken<Publisher>('EDITOR_PUBLISHER_TOKEN');
+export const PUBLISHER_TOKEN = new SingleDiToken<Publisher>('@mosetta/editor/publisher');
 
 export interface IPublishInput {
   readonly name: string;

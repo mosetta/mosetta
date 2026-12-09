@@ -41,7 +41,7 @@ export interface IRouter {
   attach(): () => void;
 }
 
-export const ROUTER_TOKEN = new SingleDiToken<IRouter>('ROUTER_TOKEN');
+export const ROUTER_TOKEN = new SingleDiToken<IRouter>('@mosetta/runtime/router');
 
 export interface IRouterState {
   readonly mosetta: { readonly seq: number; readonly pattern?: string };
