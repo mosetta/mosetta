@@ -1,1 +1,85 @@
-{"id": "home", "reference": "@mosetta/editor@0.0.96/page", "pattern": "/", "fallback": "@mosetta/editor@0.0.96/hostFallback", "ssr": true, "settings": {"versions": {"shared": {"react": {"singleton": true}, "react-dom": {"singleton": true}, "scheduler": {"singleton": true}, "@mosetta/di": {"singleton": true}, "@mosetta/runtime": {"singleton": true}}}}, "children": [{"id": "site", "reference": "playground@live/theme/prefab", "children": [{"id": "home-title", "reference": "@mosetta/ui-kit-react@0.0.9/heading", "children": [], "settings": {"text": "Playground", "level": 1}}, {"id": "home-note", "reference": "@mosetta/ui-kit-react@0.0.9/text", "children": [], "settings": {"text": "A sandbox on the platform's kits: edit it in the workbench at /workbench.", "tone": "muted", "size": "default"}}]}]}
+{
+  "id": "home",
+  "reference": "@mosetta/editor@0.0.96/page",
+  "pattern": "/",
+  "fallback": "@mosetta/editor@0.0.96/hostFallback",
+  "ssr": true,
+  "meta": {
+    "title": "Mosetta Playground — Local Sandbox for Editable Tiles & Blueprints",
+    "description": "Local Mosetta sandbox preloaded with UI, Blog, and I18N kits, sample pages, prefabs, and visual Workbench editing."
+  },
+  "settings": {
+    "versions": {
+      "shared": {
+        "react": { "singleton": true },
+        "react-dom": { "singleton": true },
+        "scheduler": { "singleton": true },
+        "@mosetta/di": { "singleton": true },
+        "@mosetta/runtime": { "singleton": true }
+      }
+    }
+  },
+  "children": [
+    {
+      "id": "site",
+      "reference": "playground@live/theme/prefab",
+      "children": [
+        {
+          "id": "playground-hero",
+          "reference": "@mosetta/ui-kit-react@0.0.9/section",
+          "settings": {},
+          "children": [
+            {
+              "id": "playground-stack",
+              "reference": "@mosetta/ui-kit-react@0.0.9/stack",
+              "settings": { "direction": "vertical", "gap": "md" },
+              "children": [
+                {
+                  "id": "home-title",
+                  "reference": "@mosetta/ui-kit-react@0.0.9/heading",
+                  "children": [],
+                  "settings": { "text": "Mosetta Playground", "level": 1 }
+                },
+                {
+                  "id": "home-note",
+                  "reference": "@mosetta/ui-kit-react@0.0.9/text",
+                  "children": [],
+                  "settings": {
+                    "text": "Interactive local sandbox wired with Mosetta UI, Blog, and I18N tile kits. Open the visual Workbench to edit blocks live, test drafts and prefabs, or inspect telemetry.",
+                    "tone": "muted",
+                    "size": "lg"
+                  }
+                },
+                {
+                  "id": "playground-actions",
+                  "reference": "@mosetta/ui-kit-react@0.0.9/stack",
+                  "settings": { "direction": "horizontal", "gap": "md", "align": "center" },
+                  "children": [
+                    {
+                      "id": "playground-cta-workbench",
+                      "reference": "@mosetta/ui-kit-react@0.0.9/button",
+                      "children": [],
+                      "settings": { "text": "Open Workbench", "href": "/workbench", "variant": "default", "size": "lg" }
+                    },
+                    {
+                      "id": "playground-cta-blog",
+                      "reference": "@mosetta/ui-kit-react@0.0.9/button",
+                      "children": [],
+                      "settings": { "text": "Browse Sample Blog", "href": "/blog", "variant": "outline", "size": "lg" }
+                    },
+                    {
+                      "id": "playground-cta-palettes",
+                      "reference": "@mosetta/ui-kit-react@0.0.9/button",
+                      "children": [],
+                      "settings": { "text": "Inspect Tile Palettes", "href": "/workbench/palettes", "variant": "outline", "size": "lg" }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

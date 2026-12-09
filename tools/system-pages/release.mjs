@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseBlueprintRef, formatBlueprintRef } from '../../packages/core/src/naming.mjs';
+import { findHomepagePlaceholderViolations } from '../lint/checkServiceHomepages.mjs';
 
 const apps = new Set(['cabinet', 'docs', 'landing', 'assistant']);
 const versionRe = /^\d+\.\d+\.\d+$/;
@@ -84,6 +85,13 @@ async function pack(app, dist, palette, version) {
   }
   const routes = entries.filter((entry) => entry.kind === 'pages').map((entry) => entry.document.pattern);
   if (!routes.includes('/') || new Set(routes).size !== routes.length) throw new Error('Expected unique system routes and a home page');
+  const homeEntry = entries.find((entry) => entry.kind === 'pages' && entry.document.pattern === '/');
+  if (homeEntry) {
+    const placeholderViolations = findHomepagePlaceholderViolations(JSON.stringify(homeEntry.document), `${palette}/home`);
+    if (placeholderViolations.length > 0) {
+      throw new Error(placeholderViolations.map((v) => v.message).join('; '));
+    }
+  }
   if (files.size) {
     const assets = path.join(directory, 'site-assets');
     await mkdir(assets, { recursive: true });
