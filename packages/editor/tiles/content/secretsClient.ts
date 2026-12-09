@@ -19,6 +19,21 @@ export interface ISaveSecretInput {
   readonly secret: boolean;
 }
 
+export interface IScopeSecretGroup {
+  readonly key: string;
+  readonly label: string;
+  readonly scopePath: string;
+  readonly items: readonly IProjectSecret[];
+}
+
+export interface ICatalogTileLike {
+  readonly reference: {
+    readonly namespace: string;
+    readonly name: string;
+  };
+  readonly internal?: boolean;
+}
+
 export type TSecretsState
   = | { readonly state: 'loading' }
     | { readonly state: 'forbidden'; readonly message: string }
@@ -39,21 +54,37 @@ export class SecretsRequestError extends AppError {
 }
 
 const NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
-const MODULE_RE = /^[a-z][A-Za-z0-9]{0,63}$/;
+const MODULE_RE = /^[a-z][A-Za-z0-9_-]{0,63}$/;
 
-/** Formatting, validation, and permission discovery helpers for Workbench secrets. */
+/** Formatting, grouping, filtering, validation, and permission discovery helpers for Workbench secrets. */
 export class SecretsPolicy {
-  static scopeWords(scope: string, own: string): string {
-    if (scope === '/') return 'every tile palette';
-    if (scope === `/${own}`) return 'this site\'s code';
-    const [, namespace, module] = scope.split('/');
-    return module ? `${namespace} · ${module}` : (namespace || scope);
-  }
-
   static parseScope(scope: string, fallbackNamespace: string): { readonly namespace: string; readonly moduleName: string } {
     if (scope === '/') return { namespace: '/', moduleName: '' };
-    const [, namespace, moduleName = ''] = scope.split('/');
-    return { namespace: namespace || fallbackNamespace, moduleName };
+    const parts = scope.split('/').filter(Boolean);
+    if (parts[0]?.startsWith('@') && parts.length >= 2) {
+      return { namespace: `${parts[0]}/${parts[1]}`, moduleName: parts[2] ?? '' };
+    }
+    return { namespace: parts[0] || fallbackNamespace, moduleName: parts[1] ?? '' };
+  }
+
+  static scopeWords(scope: string, own: string): string {
+    if (scope === '/') return 'every tile palette';
+    const { namespace, moduleName } = SecretsPolicy.parseScope(scope, own);
+    if (namespace === own) {
+      return moduleName ? `this site's code · ${moduleName}` : 'this site\'s code';
+    }
+    return moduleName ? `${namespace} · ${moduleName}` : (namespace || scope);
+  }
+
+  static scopeGroupKey(scope: string): string {
+    if (scope === '/') return '/';
+    const { namespace } = SecretsPolicy.parseScope(scope, '');
+    return namespace ? `/${namespace}` : '/';
+  }
+
+  static scopeTileLabel(scope: string): string {
+    const { moduleName } = SecretsPolicy.parseScope(scope, '');
+    return moduleName || 'All tiles';
   }
 
   static formatDay(iso: string): string {
@@ -106,6 +137,71 @@ export class SecretsPolicy {
       add(namespace);
     }
     return out;
+  }
+
+  static collectTilesByNamespace(entries: readonly ICatalogTileLike[]): Record<string, readonly string[]> {
+    const map = new Map<string, Set<string>>();
+    for (const entry of entries) {
+      if (entry.internal) continue;
+      const ns = entry.reference.namespace;
+      const name = entry.reference.name;
+      if (!ns || !name) continue;
+      let set = map.get(ns);
+      if (!set) {
+        set = new Set<string>();
+        map.set(ns, set);
+      }
+      set.add(name);
+    }
+    const result: Record<string, readonly string[]> = {};
+    for (const [ns, set] of map.entries()) {
+      result[ns] = [...set].sort((a, b) => a.localeCompare(b));
+    }
+    return result;
+  }
+
+  static groupByScope(secrets: readonly IProjectSecret[], own: string): readonly IScopeSecretGroup[] {
+    const buckets = new Map<string, IProjectSecret[]>();
+    for (const item of secrets) {
+      const key = SecretsPolicy.scopeGroupKey(item.scope);
+      const list = buckets.get(key) ?? [];
+      list.push(item);
+      buckets.set(key, list);
+    }
+    const ownKey = own ? `/${own}` : '';
+    const sortedKeys = [...buckets.keys()].sort((a, b) => {
+      if (a === ownKey) return -1;
+      if (b === ownKey) return 1;
+      if (a === '/') return 1;
+      if (b === '/') return -1;
+      return a.localeCompare(b);
+    });
+    return sortedKeys.map((key) => {
+      const items = (buckets.get(key) ?? []).slice().sort((a, b) => (
+        a.name.localeCompare(b.name) || a.scope.localeCompare(b.scope)
+      ));
+      return {
+        key,
+        scopePath: key,
+        label: SecretsPolicy.scopeWords(key, own),
+        items,
+      };
+    });
+  }
+
+  static filterSecrets(secrets: readonly IProjectSecret[], query: string, own: string): readonly IProjectSecret[] {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return secrets;
+    return secrets.filter((entry) => {
+      const haystack = [
+        entry.name,
+        entry.scope,
+        SecretsPolicy.scopeWords(entry.scope, own),
+        entry.secret ? 'sealed' : (entry.value ?? ''),
+        entry.updatedBy ?? '',
+      ].join(' ').toLowerCase();
+      return haystack.includes(needle);
+    }).sort((a, b) => a.name.localeCompare(b.name) || a.scope.localeCompare(b.scope));
   }
 }
 

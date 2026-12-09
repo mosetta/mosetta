@@ -30,7 +30,7 @@ describe('PM-0015 Workbench Secrets policy, routing, and client', () => {
     expect(SecretsPolicy.parseScope('/', 'fallback')).toEqual({ namespace: '/', moduleName: '' });
     expect(SecretsPolicy.scopeWords('/', 'shop')).toBe('every tile palette');
     expect(SecretsPolicy.scopeWords('/shop', 'shop')).toBe('this site\'s code');
-    expect(SecretsPolicy.scopeWords('/@mosetta/blog/posts', 'shop')).toBe('@mosetta · blog');
+    expect(SecretsPolicy.scopeWords('/@mosetta/blog/posts', 'shop')).toBe('@mosetta/blog · posts');
     expect(SecretsPolicy.validateName('D1_TOKEN')).toBeNull();
     expect(SecretsPolicy.validateName('bad-name')).toContain('D1_TOKEN');
     expect(SecretsPolicy.validateModule('booking')).toBeNull();

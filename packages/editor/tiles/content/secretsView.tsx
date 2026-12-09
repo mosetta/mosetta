@@ -1,6 +1,7 @@
 /**
  * @ui-surface workbench.secrets — Project secrets and server settings management in Workbench
  * @ui-case workbench.secrets.crud-and-masking — Owner creates, rotates, and removes secrets with sealed masking and confirmation warning
+ * @ui-case workbench.secrets.grouping-search-and-tile-select — Create form sits at top with tile Select per scope; secrets render in expanded scope groups by default and switch to a flat aligned table on search
  * @ui-case workbench.secrets.permission-and-unavailable — Users without secrets.manage see read-only stub and hosts without root key show 501 unavailable state
  */
 // Workbench Secrets screen (`/workbench/secrets`): portable Layer 3 UI over `/__mosetta__/secrets`.
@@ -15,20 +16,30 @@ import { WorkbenchFlags } from '../workbench/workbenchIcons';
 import { listComponentsToken } from './contentCommon';
 import { SecretsPolicy, WORKBENCH_SECRETS_PATH, WorkbenchSecretsClient } from './secretsClient';
 import type { IProjectSecret, TSecretsState } from './secretsClient';
-import { SecretForm, SecretsList } from './secretsForm';
+import { SecretForm } from './secretsForm';
 import type { IRotateTarget } from './secretsForm';
+import { SecretsList } from './secretsList';
 import '../workbenchHome/workbenchAccess.css';
 import './workbenchPage.css';
 import './secretsView.css';
 
-function CatalogNamespacesLoader({ onNamespaces }: { readonly onNamespaces: (namespaces: readonly string[]) => void }): null {
-  const catalog = useServerAction({ token: listComponentsToken, input: {} });
+interface ICatalogMeta {
+  readonly namespaces: readonly string[];
+  readonly tilesByNamespace: Readonly<Record<string, readonly string[]>>;
+}
+
+function CatalogMetaLoader({ onCatalog }: { readonly onCatalog: (meta: ICatalogMeta) => void }): null {
+  const catalog = useServerAction({ token: listComponentsToken, input: { types: ['component', 'server'] } });
   const ok = catalog.isSuccess() && catalog.serverData.ok;
   const distributions = ok ? catalog.serverData.distributions ?? [] : [];
+  const components = ok ? catalog.serverData.components ?? [] : [];
   useEffect(() => {
     if (!ok) return;
-    onNamespaces(distributions.filter((d) => !d.internal).map((d) => d.namespace));
-  }, [ok, distributions, onNamespaces]);
+    onCatalog({
+      namespaces: distributions.filter((d) => !d.internal).map((d) => d.namespace),
+      tilesByNamespace: SecretsPolicy.collectTilesByNamespace(components),
+    });
+  }, [ok, distributions, components, onCatalog]);
   return null;
 }
 
@@ -115,13 +126,23 @@ function SecretsHeader({ count }: { readonly count: number | null }): ReactEleme
   );
 }
 
-function SecretsContent({ state, own, namespaces, busy, rotating, problem, onRetry, onRotate, onCancelRotate, onRemove, onSave }: {
-  readonly state: TSecretsState; readonly own: string; readonly namespaces: readonly string[]; readonly busy: boolean;
-  readonly rotating: IRotateTarget | null; readonly problem: string | null; readonly onRetry: () => void;
-  readonly onRotate: (target: IRotateTarget) => void; readonly onCancelRotate: () => void;
+interface ISecretsContentProps {
+  readonly state: TSecretsState;
+  readonly own: string;
+  readonly namespaces: readonly string[];
+  readonly tilesByNamespace: Readonly<Record<string, readonly string[]>>;
+  readonly busy: boolean;
+  readonly rotating: IRotateTarget | null;
+  readonly problem: string | null;
+  readonly onRetry: () => void;
+  readonly onRotate: (target: IRotateTarget) => void;
+  readonly onCancelRotate: () => void;
   readonly onRemove: (scope: string, name: string) => Promise<boolean>;
   readonly onSave: (input: { readonly scope: string; readonly name: string; readonly value: string; readonly secret: boolean }) => Promise<boolean>;
-}): ReactElement {
+}
+
+function SecretsContent(props: ISecretsContentProps): ReactElement {
+  const { state, own, namespaces, tilesByNamespace, busy, rotating, problem, onRetry, onRotate, onCancelRotate, onRemove, onSave } = props;
   if (state.state === 'loading') {
     return <p className="wb-note"
               data-test-id="wb-secrets-loading"
@@ -145,13 +166,9 @@ function SecretsContent({ state, own, namespaces, busy, rotating, problem, onRet
   return (
     <div className="wb-secrets__body"
          data-test-id="site-secrets">
-      <SecretsList secrets={state.secrets}
-                   own={own}
-                   busy={busy}
-                   onRotate={onRotate}
-                   onRemove={onRemove} />
       <SecretForm own={own}
                   namespaces={namespaces}
+                  tilesByNamespace={tilesByNamespace}
                   busy={busy}
                   rotating={rotating}
                   onCancelRotate={onCancelRotate}
@@ -159,6 +176,11 @@ function SecretsContent({ state, own, namespaces, busy, rotating, problem, onRet
       {problem ? <p className="wb-problem"
                     data-test-id="wb-secrets-problem"
                     role="alert">{problem}</p> : null}
+      <SecretsList secrets={state.secrets}
+                   own={own}
+                   busy={busy}
+                   onRotate={onRotate}
+                   onRemove={onRemove} />
     </div>
   );
 }
@@ -171,7 +193,7 @@ export function SecretsView(): ReactElement {
   const client = useMemo(() => new WorkbenchSecretsClient(secretsUrl), [secretsUrl]);
   const [revision, setRevision] = useState(0);
   const [state, setState] = useSecretsState({ known, info, client, revision });
-  const [catalogNamespaces, setCatalogNamespaces] = useState<readonly string[]>([]);
+  const [catalogMeta, setCatalogMeta] = useState<ICatalogMeta>({ namespaces: [], tilesByNamespace: {} });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [rotating, setRotating] = useState<IRotateTarget | null>(null);
@@ -195,19 +217,20 @@ export function SecretsView(): ReactElement {
 
   const currentSecrets = state.state === 'ready' ? state.secrets : [];
   const namespaces = useMemo(
-    () => SecretsPolicy.collectNamespaces(own, catalogNamespaces, currentSecrets),
-    [own, catalogNamespaces, currentSecrets],
+    () => SecretsPolicy.collectNamespaces(own, catalogMeta.namespaces, currentSecrets),
+    [own, catalogMeta.namespaces, currentSecrets],
   );
 
   return (
     <section className="wb-page wb-access wb-secrets"
              data-test-id="workbench-secrets"
              aria-busy={busy || state.state === 'loading'}>
-      {hasServerData ? <CatalogNamespacesLoader onNamespaces={setCatalogNamespaces} /> : null}
+      {hasServerData ? <CatalogMetaLoader onCatalog={setCatalogMeta} /> : null}
       <SecretsHeader count={state.state === 'ready' ? state.secrets.length : null} />
       <SecretsContent state={state}
                       own={own}
                       namespaces={namespaces}
+                      tilesByNamespace={catalogMeta.tilesByNamespace}
                       busy={busy}
                       rotating={rotating}
                       problem={problem}

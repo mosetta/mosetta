@@ -63,8 +63,20 @@ describe('Workbench Secrets UI with real handleHostSecrets', () => {
             contents: `
               export const useComponent = () => null;
               export const useDi = () => null;
-              export const useDiOptional = () => null;
+              export const useDiOptional = () => globalThis.__SECRETS_TEST_CATALOG__ ? {} : null;
               export const useNodeOptional = () => null;
+            `,
+            loader: 'js',
+            resolveDir: here,
+          }));
+          build.onResolve({ filter: /^@mosetta\/react\/server-action$/ }, () => ({ path: 'sa-port', namespace: 'test-sa' }));
+          build.onLoad({ filter: /.*/, namespace: 'test-sa' }, () => ({
+            contents: `
+              export const useServerAction = () => {
+                const data = globalThis.__SECRETS_TEST_CATALOG__;
+                if (!data) return { isSuccess: () => false, serverData: null };
+                return { isSuccess: () => true, serverData: { ok: true, ...data } };
+              };
             `,
             loader: 'js',
             resolveDir: here,
@@ -218,6 +230,112 @@ describe('Workbench Secrets UI with real handleHostSecrets', () => {
     await click('site-secret-remove', plainRow);
     await click('site-secret-remove-confirm', plainRow);
     expect(document.querySelector('li[data-test-id="site-secret"][data-name="PUBLIC_REGION"]')).toBeNull();
+  });
+
+  it('@ui:workbench.secrets.grouping-search-and-tile-select renders create form on top with tile Select, expanded scope groups by default, and flat table on search', async () => {
+    globalThis.__SECRETS_TEST_CATALOG__ = {
+      distributions: [
+        { namespace: 'shop', internal: false },
+        { namespace: '@mosetta/blog-kit', internal: false },
+        { namespace: '@mosetta/editor', internal: true },
+      ],
+      components: [
+        { reference: { namespace: 'shop', name: 'checkout', type: 'server', version: '0.0.1' }, internal: false },
+        { reference: { namespace: 'shop', name: 'booking', type: 'component', version: '0.0.1' }, internal: false },
+        { reference: { namespace: '@mosetta/blog-kit', name: 'articleList', type: 'component', version: '0.0.1' }, internal: false },
+        { reference: { namespace: '@mosetta/editor', name: 'canvas', type: 'component', version: '0.0.1' }, internal: true },
+      ],
+    };
+
+    try {
+      await mount();
+
+      // Only-this-tile control is a @mosetta/ui Select (button), never freehand input or native select.
+      const tileSelectBtn = document.querySelector('button[data-test-id="site-secret-module"]');
+      expect(tileSelectBtn).toBeTruthy();
+      expect(document.querySelector('input[data-test-id="site-secret-module"]')).toBeNull();
+      expect(document.querySelector('select')).toBeNull();
+
+      // Open tile Select for default scope (`shop`) -> lists only published tiles for `shop`.
+      await click('site-secret-module');
+      const shopTileValues = [...document.querySelectorAll('[data-select-menu] [role="option"]')]
+        .map((el) => el.getAttribute('data-value'));
+      expect(shopTileValues).toEqual(['', 'booking', 'checkout']);
+
+      // Select `booking` tile and save a secret under `/shop/booking`.
+      const bookingOpt = document.querySelector('[data-select-menu] [role="option"][data-value="booking"]');
+      await app.act(async () => { bookingOpt.click(); });
+      await setInput('site-secret-name', 'BOOKING_API_KEY');
+      await setInput('site-secret-value', 'bk_secret_123');
+      await click('site-secret-save');
+
+      // Switch Scope to `@mosetta/blog-kit` -> tile Select updates strictly to `@mosetta/blog-kit` tiles.
+      await click('site-secret-scope');
+      const blogScopeOpt = document.querySelector('[data-select-menu] [role="option"][data-value="@mosetta/blog-kit"]');
+      expect(blogScopeOpt).toBeTruthy();
+      await app.act(async () => { blogScopeOpt.click(); });
+
+      await click('site-secret-module');
+      const blogTileValues = [...document.querySelectorAll('[data-select-menu] [role="option"]')]
+        .map((el) => el.getAttribute('data-value'));
+      expect(blogTileValues).toEqual(['', 'articleList']);
+      const articleOpt = document.querySelector('[data-select-menu] [role="option"][data-value="articleList"]');
+      await app.act(async () => { articleOpt.click(); });
+      await setInput('site-secret-name', 'BLOG_FEED_TOKEN');
+      await setInput('site-secret-value', 'feed_tok_456');
+      await click('site-secret-save');
+
+      // Also save a global `/` setting.
+      await click('site-secret-scope');
+      const globalOpt = document.querySelector('[data-select-menu] [role="option"][data-value="/"]');
+      await app.act(async () => { globalOpt.click(); });
+      await setInput('site-secret-name', 'GLOBAL_MODE');
+      await setInput('site-secret-value', 'staging');
+      const sealedBox = document.querySelector('[data-test-id="site-secret-sealed"]');
+      await app.act(async () => { sealedBox.click(); });
+      await click('site-secret-save');
+
+      // Form sits ABOVE the secrets list in DOM order.
+      const formEl = document.querySelector('[data-test-id="site-secret-form"]');
+      const groupsEl = document.querySelector('[data-test-id="site-secrets-groups"]');
+      expect(formEl).toBeTruthy();
+      expect(groupsEl).toBeTruthy();
+      expect(formEl.compareDocumentPosition(groupsEl) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+      // Default view (empty search): 3 expanded groups (`/shop`, `/@mosetta/blog-kit`, `/`).
+      const groupSections = [...document.querySelectorAll('[data-test-id="site-secrets-group"]')];
+      expect(groupSections.map((g) => g.getAttribute('data-scope-group'))).toEqual([
+        '/shop',
+        '/@mosetta/blog-kit',
+        '/',
+      ]);
+      for (const section of groupSections) {
+        expect(section.querySelector('[data-test-id="site-secrets-group-toggle"]')?.getAttribute('aria-expanded')).toBe('true');
+      }
+
+      // Collapse first group and verify its secret hides, then expand again.
+      const firstToggle = groupSections[0].querySelector('[data-test-id="site-secrets-group-toggle"]');
+      await app.act(async () => { firstToggle.click(); });
+      expect(firstToggle.getAttribute('aria-expanded')).toBe('false');
+      expect(groupSections[0].querySelector('li[data-test-id="site-secret"]')).toBeNull();
+      await app.act(async () => { firstToggle.click(); });
+      expect(groupSections[0].querySelector('li[data-test-id="site-secret"][data-name="BOOKING_API_KEY"]')).toBeTruthy();
+
+      // Active search switches to single flat aligned table.
+      await setInput('site-secrets-search', 'BLOG_FEED');
+      expect(document.querySelector('[data-test-id="site-secrets-groups"]')).toBeNull();
+      const flat = document.querySelector('[data-test-id="site-secrets-flat"]');
+      expect(flat).toBeTruthy();
+      const flatRows = [...flat.querySelectorAll('li[data-test-id="site-secret"]')];
+      expect(flatRows.map((r) => r.getAttribute('data-name'))).toEqual(['BLOG_FEED_TOKEN']);
+
+      // Clearing search returns to grouped view.
+      await click('site-secrets-search-clear');
+      expect(document.querySelector('[data-test-id="site-secrets-groups"]')).toBeTruthy();
+      expect(document.querySelector('[data-test-id="site-secrets-flat"]')).toBeNull();
+    } finally {
+      delete globalThis.__SECRETS_TEST_CATALOG__;
+    }
   });
 
   it('@ui:workbench.secrets.permission-and-unavailable shows read-only stub without secrets.manage, handles 403/501, and retries transient errors', async () => {
