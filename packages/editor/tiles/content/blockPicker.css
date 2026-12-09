@@ -23,17 +23,19 @@
   height: calc(var(--mosetta-wb-icon-box) + 4px);
   margin: 0;
   padding: 0 8px;
-  border: 1px solid #d4d4d8;
+  border: 1px solid var(--nc-border-strong);
   border-radius: 6px;
   outline: none;
-  background: #ffffff;
-  color: #27272a;
+  background: var(--nc-surface-2);
+  color: var(--nc-ink);
   font: inherit;
   font-size: var(--mosetta-wb-font-sm);
 }
 
 .block-picker__search:focus {
-  border-color: #2563eb;
+  outline: none;
+  border-color: var(--nc-focus-outline);
+  box-shadow: var(--nc-focus-shadow);
 }
 
 .block-picker__list,
@@ -58,7 +60,7 @@
 }
 
 .block-picker__branch-head:hover {
-  background: #f4f4f5;
+  background: var(--nc-surface-hover);
 }
 
 .block-picker__branch-title {
@@ -70,11 +72,16 @@
   padding: 3px 10px;
   border: 0;
   background: none;
-  color: #3f3f46;
+  color: var(--nc-muted);
   font: inherit;
   font-weight: 600;
   text-align: left;
   cursor: pointer;
+}
+
+.block-picker__branch-title:focus-visible {
+  outline: 2px solid var(--nc-focus-outline);
+  outline-offset: 2px;
 }
 
 
@@ -86,7 +93,7 @@
   height: calc(var(--mosetta-wb-icon-sm) - 2px);
   align-items: center;
   justify-content: center;
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   transform: rotate(90deg);
   transition: transform 120ms ease;
 }
@@ -118,7 +125,7 @@
 /* the active row — under the pointer, or walked to with the arrows; Enter inserts it. The green
    of the place waiting in the preview: the row answers in that place's colour */
 .block-picker__item--active {
-  background: rgb(16 185 129 / 22%);
+  background: var(--nc-inspector-child-soft);
 }
 
 /* nowhere to insert (a docked palette with no place picked): the rows only show */
@@ -127,7 +134,7 @@
 }
 
 .block-picker__item--inert.block-picker__item--active {
-  background: #f4f4f5;
+  background: var(--nc-surface-hover);
 }
 
 /* a row's picture — the block's icon, before its name: found by shape and colour first */
@@ -147,8 +154,8 @@
 }
 
 .block-picker__icon--initial {
-  background: #e4e4e7;
-  color: #52525b;
+  background: var(--nc-surface-2);
+  color: var(--nc-muted);
   font-size: 10px;
   font-weight: 700;
 }
@@ -164,7 +171,7 @@
 
 .block-picker__branch-id {
   flex: none;
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   font-size: var(--mosetta-wb-font-2xs);
   font-weight: 400;
 }
@@ -173,19 +180,25 @@
   flex: none;
   max-width: 120px;
   padding: 0 2px;
-  border: 1px solid #e4e4e7;
+  border: 1px solid var(--nc-border);
   border-radius: 4px;
-  background: #ffffff;
-  color: #52525b;
+  background: var(--nc-surface-2);
+  color: var(--nc-muted);
   font: inherit;
   font-size: var(--mosetta-wb-font-2xs);
+}
+
+.block-picker__version:focus {
+  outline: none;
+  border-color: var(--nc-focus-outline);
+  box-shadow: var(--nc-focus-shadow);
 }
 
 .block-picker__name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: #18181b;
+  color: var(--nc-ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -193,23 +206,23 @@
 .block-picker__name mark {
   padding: 0;
   border-radius: 2px;
-  color: inherit;
-  background: #fde68a;
+  color: var(--nc-warning);
+  background: var(--nc-warning-soft);
 }
 
 /* flat, a row says which provider it comes from — the branch it would have folded under */
 .block-picker__branch-tag {
   flex: none;
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   font-size: var(--mosetta-wb-font-2xs);
 }
 
 .block-picker__note {
   padding: 6px 10px;
-  color: #a1a1aa;
+  color: var(--nc-subtle);
 }
 
 .block-picker__error {
   padding: 6px 10px;
-  color: #b00;
+  color: var(--nc-danger);
 }

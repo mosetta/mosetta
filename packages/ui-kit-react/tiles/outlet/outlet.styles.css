@@ -9,8 +9,8 @@
   align-items: center;
   justify-content: center;
   min-height: 48px;
-  border: 1px dashed #a1a1aa;
+  border: 1px dashed var(--theme-border, var(--nc-border-strong, var(--dui-border)));
   border-radius: 6px;
-  color: #71717a;
+  color: var(--theme-muted-text, var(--nc-muted, var(--dui-muted-foreground)));
   font: 12px/1.4 ui-sans-serif, system-ui, sans-serif;
 }

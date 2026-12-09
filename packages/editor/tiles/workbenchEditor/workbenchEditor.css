@@ -40,8 +40,8 @@
   max-height: calc(100% - 16px);
   border: 1px solid var(--wb-border);
   border-radius: 10px;
-  background: #ffffff;
-  box-shadow: 0 12px 32px rgb(0 0 0 / 14%), 0 2px 6px rgb(0 0 0 / 8%);
+  background: var(--nc-surface);
+  box-shadow: var(--nc-shadow);
   overflow: hidden;
 }
 
@@ -67,6 +67,11 @@
   color: var(--wb-ink);
 }
 
+.workbench__picker-choice:focus-visible {
+  outline: 2px solid var(--nc-focus-outline);
+  outline-offset: 2px;
+}
+
 .workbench__picker-choice--on {
   color: var(--wb-ink);
   font-weight: 600;
@@ -89,7 +94,7 @@
 }
 
 .workbench__tab-new--on {
-  background: #d4d4d8;
+  background: var(--nc-surface-strong);
   color: var(--wb-ink);
 }
 
@@ -99,7 +104,7 @@
   max-width: calc(100% - 320px); /* the canvas keeps at least this much */
   min-height: 0;
   overflow-y: auto;
-  background: #ffffff;
+  background: var(--nc-surface);
 }
 
 /* the handle between the tree and the canvas: a hairline that thickens and turns blue under the
@@ -206,10 +211,9 @@
   height: 32px;
   padding: 0 8px 0 12px;
   border-radius: var(--wb-tab-radius) var(--wb-tab-radius) 0 0;
-  color: #52525b;
+  color: var(--nc-muted);
   cursor: pointer;
   user-select: none;
-  outline: none;
 }
 
 /* a hairline between tabs at rest, none beside the front one */
@@ -220,7 +224,7 @@
   bottom: 8px;
   left: -1px;
   width: 1px;
-  background: #c9c9cf;
+  background: var(--nc-border-strong);
 }
 
 .workbench__tab--front + .workbench__tab::after,
@@ -229,19 +233,20 @@
 }
 
 .workbench__tab:hover {
-  background: #f1f1f3;
+  background: var(--nc-surface-hover);
   color: var(--wb-ink);
 }
 
 .workbench__tab:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--wb-blue);
+  outline: 2px solid var(--nc-focus-outline);
+  outline-offset: 2px;
 }
 
-/* the front tab: the content's own white, and the two curves that make it one with the row below —
-   a square at each foot, painted with a circle of the frame's colour cut out of the tab's white */
+/* the front tab: the content's own background, and the two curves that make it one with the row below —
+   a square at each foot, painted with a circle of the frame's colour cut out of the tab's background */
 .workbench__tab--front,
 .workbench__tab--front:hover {
-  background: #ffffff;
+  background: var(--nc-bg);
   color: var(--wb-ink);
 }
 
@@ -252,7 +257,7 @@
   bottom: 0;
   width: var(--wb-tab-radius);
   height: var(--wb-tab-radius);
-  background: radial-gradient(circle at 0 0, transparent calc(var(--wb-tab-radius) - 0.5px), #ffffff var(--wb-tab-radius));
+  background: radial-gradient(circle at 0 0, transparent calc(var(--wb-tab-radius) - 0.5px), var(--nc-bg) var(--wb-tab-radius));
   pointer-events: none;
 }
 
@@ -265,14 +270,14 @@
   left: 100%;
   width: var(--wb-tab-radius);
   height: var(--wb-tab-radius);
-  background: radial-gradient(circle at 100% 0, transparent calc(var(--wb-tab-radius) - 0.5px), #ffffff var(--wb-tab-radius));
+  background: radial-gradient(circle at 100% 0, transparent calc(var(--wb-tab-radius) - 0.5px), var(--nc-bg) var(--wb-tab-radius));
   pointer-events: none;
 }
 
 .workbench__tab-kind {
   display: flex;
   flex: none;
-  color: #a1a1aa;
+  color: var(--nc-subtle);
 }
 
 .workbench__tab--front .workbench__tab-kind {
@@ -322,7 +327,7 @@
   border: 0;
   border-radius: 50%;
   background: none;
-  color: #71717a;
+  color: var(--wb-muted);
   cursor: pointer;
   opacity: 0;
 }
@@ -334,8 +339,14 @@
 }
 
 .workbench__tab-close:hover {
-  background: #d4d4d8;
+  background: var(--nc-surface-strong);
   color: var(--wb-ink);
+}
+
+.workbench__tab-close:focus-visible,
+.workbench__tab-new:focus-visible {
+  outline: 2px solid var(--nc-focus-outline);
+  outline-offset: 2px;
 }
 
 .workbench__tab-close svg {
@@ -355,12 +366,12 @@
   border: 0;
   border-radius: 50%;
   background: none;
-  color: #52525b;
+  color: var(--wb-muted);
   cursor: pointer;
 }
 
 .workbench__tab-new:hover {
-  background: #d4d4d8;
+  background: var(--nc-surface-strong);
   color: var(--wb-ink);
 }
 

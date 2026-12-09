@@ -9,9 +9,9 @@
 
 .ui-image-placeholder {
   padding: 24px;
-  border: 1px dashed #d4d4d8;
+  border: 1px dashed var(--theme-border, var(--nc-border, var(--dui-border)));
   border-radius: 12px;
-  color: #71717a;
+  color: var(--theme-muted-text, var(--nc-muted, var(--dui-muted-foreground)));
   font-size: 13px;
   text-align: center;
 }

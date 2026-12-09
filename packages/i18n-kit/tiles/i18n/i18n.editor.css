@@ -12,20 +12,20 @@
   position: relative;
   min-height: 52px;
   box-sizing: border-box;
-  border: 1px solid #e4e4e7;
+  border: 1px solid var(--nc-border, var(--dui-border));
   border-radius: 6px;
-  background: #ffffff;
+  background: var(--nc-surface, var(--dui-card));
 }
 
 .i18n-cell:hover {
-  border-color: #a1a1aa;
+  border-color: var(--nc-border-strong, var(--dui-input));
 }
 
-/* the language the editor shows: the selection's blue */
+/* the language the editor shows: the selection's accent */
 .i18n-cell--picked {
-  border-color: #2563eb;
-  box-shadow: inset 0 0 0 1px #2563eb;
-  background: #eff6ff;
+  border-color: var(--nc-info, var(--dui-primary));
+  box-shadow: inset 0 0 0 1px var(--nc-info, var(--dui-primary));
+  background: var(--nc-info-soft, var(--nc-accent-soft));
 }
 
 /* the whole cell is the pick; the state sits in it, over the pick */
@@ -38,10 +38,15 @@
   padding: 6px 8px;
   border: 0;
   background: transparent;
-  color: #18181b;
+  color: var(--nc-ink, var(--dui-foreground));
   font: 600 13px/18px ui-sans-serif, system-ui, sans-serif;
   text-align: left;
   cursor: pointer;
+}
+
+.i18n-cell__pick:focus-visible {
+  outline: 2px solid var(--nc-focus-outline, var(--dui-ring));
+  outline-offset: -2px;
 }
 
 .i18n-cell__pick:disabled {
@@ -70,15 +75,15 @@
 }
 
 .i18n-cell__state--done {
-  color: #16a34a;
+  color: var(--nc-success);
 }
 
 .i18n-cell__state--original {
-  color: #2563eb;
+  color: var(--nc-info, var(--dui-primary));
 }
 
 .i18n-cell__state--busy {
-  color: #71717a;
+  color: var(--nc-muted, var(--dui-muted-foreground));
 }
 
 /* a triangle is a button of its own: what is missing, translated with one click */
@@ -88,14 +93,14 @@
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #d97706;
+  color: var(--nc-warning);
   font-weight: 600;
   cursor: pointer;
   pointer-events: auto;
 }
 
 .i18n-cell__state--missing:hover:not(:disabled) {
-  background: #fef3c7;
+  background: var(--nc-warning-soft);
 }
 
 .i18n-cell__state--missing:disabled {
@@ -116,33 +121,33 @@
   align-items: center;
   gap: 4px;
   padding: 2px 8px 2px 6px;
-  border: 1px solid #fcd34d;
+  border: 1px solid var(--nc-warning-border);
   border-radius: 999px;
-  background: #fffbeb;
-  color: #b45309;
+  background: var(--nc-warning-soft);
+  color: var(--nc-warning);
   font: 600 12px/18px ui-sans-serif, system-ui, sans-serif;
   cursor: pointer;
 }
 
 .i18n-untranslated__chip:hover,
 .i18n-untranslated__chip[aria-expanded="true"] {
-  border-color: #d97706;
-  background: #fef3c7;
+  border-color: var(--nc-warning);
+  background: color-mix(in srgb, var(--nc-warning) 22%, transparent);
 }
 
 .i18n-untranslated__chip svg {
   width: 13px;
   height: 13px;
-  color: #d97706;
+  color: var(--nc-warning);
 }
 
 .i18n-untranslated__card {
   position: relative;
   margin: 8px 0 0;
-  border: 1px solid #e4e4e7;
+  border: 1px solid var(--nc-border, var(--dui-border));
   border-radius: 6px;
-  background: #ffffff;
-  box-shadow: 0 4px 12px rgb(0 0 0 / 8%);
+  background: var(--nc-surface, var(--dui-card));
+  box-shadow: var(--nc-shadow-sm);
 }
 
 .i18n-untranslated__list {
@@ -161,9 +166,9 @@
   left: 16px;
   width: 8px;
   height: 8px;
-  border-top: 1px solid #e4e4e7;
-  border-left: 1px solid #e4e4e7;
-  background: #ffffff;
+  border-top: 1px solid var(--nc-border, var(--dui-border));
+  border-left: 1px solid var(--nc-border, var(--dui-border));
+  background: var(--nc-surface, var(--dui-card));
   transform: rotate(45deg);
 }
 
@@ -179,12 +184,12 @@
 }
 
 .i18n-untranslated__item:hover {
-  background: #f4f4f5;
+  background: var(--nc-surface-hover, var(--dui-accent));
 }
 
 .i18n-untranslated__role {
   grid-column: 1;
-  color: #71717a;
+  color: var(--nc-muted, var(--dui-muted-foreground));
   font-size: 11px;
   overflow: hidden;
   white-space: nowrap;
@@ -193,7 +198,7 @@
 
 .i18n-untranslated__text {
   grid-column: 1;
-  color: #18181b;
+  color: var(--nc-ink, var(--dui-foreground));
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

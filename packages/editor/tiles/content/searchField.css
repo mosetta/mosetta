@@ -22,7 +22,7 @@
   left: 9px;
   display: flex;
   transform: translateY(-50%);
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   pointer-events: none;
 }
 

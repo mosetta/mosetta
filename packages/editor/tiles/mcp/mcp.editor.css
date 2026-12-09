@@ -4,7 +4,7 @@
   flex-direction: column;
   gap: 14px;
   font-family: ui-sans-serif, system-ui, sans-serif;
-  color: #18181b;
+  color: var(--nc-ink);
 }
 
 .mcp-form__field {
@@ -18,7 +18,7 @@
 
 .mcp-form__label {
   padding: 0;
-  color: #3f3f46;
+  color: var(--nc-ink);
   font-size: 0.9em;
   font-weight: 550;
 }
@@ -28,14 +28,18 @@
   width: 100%;
   max-width: 520px;
   padding: 8px 10px;
-  border: 1px solid #d4d4d8;
+  border: 1px solid var(--nc-border-strong);
   border-radius: 8px;
+  background: var(--nc-surface);
+  color: var(--nc-ink);
   font: inherit;
 }
 
+.mcp-form__input:focus,
 .mcp-form__input:focus-visible {
-  outline: 2px solid #2563eb;
-  outline-offset: 1px;
+  outline: none;
+  border-color: var(--nc-focus-outline);
+  box-shadow: var(--nc-focus-shadow);
 }
 
 .mcp-form__choice {
@@ -54,7 +58,7 @@
 }
 
 .mcp-form__palette {
-  color: #71717a;
+  color: var(--nc-subtle);
   font-size: 0.85em;
 }
 
@@ -74,7 +78,7 @@
 
 .mcp-form__tool-about {
   overflow: hidden;
-  color: #52525b;
+  color: var(--nc-muted);
   font-size: 0.9em;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -83,26 +87,32 @@
 .mcp-form__badge {
   padding: 1px 7px;
   border-radius: 999px;
-  background: #f4f4f5;
-  color: #52525b;
+  background: var(--nc-surface-2);
+  color: var(--nc-muted);
   font-size: 0.8em;
 }
 
 .mcp-form__hint {
-  color: #71717a;
+  color: var(--nc-subtle);
   font-size: 0.9em;
 }
 
 .mcp-form__connect {
   padding: 10px 14px;
   border-radius: 10px;
-  background: #fafafa;
+  background: var(--nc-surface-2);
   line-height: 1.55;
 }
 
 .mcp-form__connect summary {
   cursor: pointer;
   font-weight: 550;
+}
+
+.mcp-form__connect summary:focus-visible {
+  outline: 2px solid var(--nc-focus-outline);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .mcp-form__connect ol {

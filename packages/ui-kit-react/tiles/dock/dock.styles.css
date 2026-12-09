@@ -13,7 +13,7 @@
      palette's preview stage) a percentage width resolves to the content's — which is zero */
   min-width: 420px;
   overflow: hidden;
-  background: #f4f4f5;
+  background: var(--theme-muted, var(--nc-surface-2, var(--dui-muted)));
   font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 

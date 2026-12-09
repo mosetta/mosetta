@@ -1,17 +1,25 @@
 /* NovaContour dark & light theme styling for Workbench shell, panels, tools, and portals. */
 
 .workbench {
-  --wb-border: var(--nc-border, #e4e4e7);
-  --wb-frame: var(--nc-surface-2, #e8e8ea);
-  --wb-ink: var(--nc-ink, #18181b);
-  --wb-muted: var(--nc-muted, #71717a);
-  --wb-blue: var(--nc-accent, #2563eb);
-  background: var(--nc-bg, #ffffff);
+  --wb-border: var(--nc-border);
+  --wb-frame: var(--nc-surface-2);
+  --wb-ink: var(--nc-ink);
+  --wb-muted: var(--nc-muted);
+  --wb-blue: var(--nc-accent);
+  --ed-ink: var(--nc-ink);
+  --ed-muted: var(--nc-muted);
+  --ed-subtle: var(--nc-subtle);
+  --ed-surface: var(--nc-surface);
+  --ed-surface-alt: var(--nc-surface-2);
+  --ed-border: var(--nc-border);
+  --ed-active-bg: var(--nc-accent);
+  --ed-active-ink: var(--nc-accent-ink);
+  background: var(--nc-bg);
   color: var(--wb-ink);
 }
 
 .workbench__sidebar {
-  background: var(--nc-surface, #fafafa);
+  background: var(--nc-surface);
   border-right-color: var(--wb-border);
 }
 

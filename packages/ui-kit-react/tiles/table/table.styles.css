@@ -13,7 +13,7 @@
 .ui-table__head,
 .ui-table__cell {
   padding: 8px 12px;
-  border-bottom: 1px solid var(--theme-border, #e4e4e7);
+  border-bottom: 1px solid var(--theme-border, var(--nc-border, var(--dui-border)));
   text-align: left;
   vertical-align: top;
 }
@@ -28,8 +28,17 @@
   width: 100%;
   min-height: 120px;
   padding: 8px;
-  border: 1px solid #e4e4e7;
+  border: 1px solid var(--nc-border, var(--dui-border));
   border-radius: 6px;
+  background: var(--nc-surface, var(--dui-card));
+  color: var(--nc-ink, var(--dui-foreground));
   font: 12px/1.5 ui-monospace, monospace;
   resize: vertical;
+}
+
+.ui-table-editor__text:focus,
+.ui-table-editor__text:focus-visible {
+  outline: none;
+  border-color: var(--nc-focus-outline, var(--dui-ring));
+  box-shadow: var(--nc-focus-shadow);
 }

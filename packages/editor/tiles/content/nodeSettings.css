@@ -3,12 +3,12 @@
 }
 
 .settings__hint {
-  color: #71717a;
+  color: var(--nc-muted);
   padding: 12px;
 }
 
 .settings__target {
-  color: #71717a;
+  color: var(--nc-muted);
   font-size: var(--mosetta-wb-font-xs);
   padding: 4px 0;
 }
@@ -18,7 +18,7 @@
   align-items: center;
   gap: 6px;
   padding: 6px 0;
-  color: #3f3f46;
+  color: var(--nc-ink);
   cursor: pointer;
 }
 
@@ -33,23 +33,23 @@
 .settings__root-label {
   font-size: var(--mosetta-wb-font-xs);
   font-weight: 500;
-  color: #71717a;
+  color: var(--nc-muted);
 }
 
 .settings__root-select {
   height: var(--mosetta-wb-icon-box);
   padding: 0 6px;
-  border: 1px solid #d4d4d8;
+  border: 1px solid var(--nc-border-strong);
   border-radius: 5px;
   font: inherit;
   font-size: var(--mosetta-wb-font-sm);
-  color: #27272a;
-  background: #fff;
+  color: var(--nc-ink);
+  background: var(--nc-surface-2);
 }
 
 .settings__root-hint {
   font-size: var(--mosetta-wb-font-2xs);
-  color: #a1a1aa;
+  color: var(--nc-subtle);
 }
 
 .settings__meta {
@@ -74,15 +74,16 @@
 
 .settings__meta-label {
   font-size: var(--mosetta-wb-font-xs);
-  color: #71717a;
+  color: var(--nc-muted);
 }
 
 .settings__meta-input {
   font: inherit;
   padding: 4px 8px;
-  border: 1px solid #e4e4e7;
+  border: 1px solid var(--nc-border-strong);
   border-radius: 6px;
-  background: transparent;
+  background: var(--nc-surface-2);
+  color: var(--nc-ink);
 }
 
 .settings__lang {
@@ -91,30 +92,44 @@
   flex-wrap: wrap;
   gap: 6px;
   padding: 6px 0;
-  border-bottom: 1px solid #e4e4e7;
+  border-bottom: 1px solid var(--nc-border);
 }
 
 .settings__lang-select {
   font: inherit;
   padding: 2px 6px;
-  border: 1px solid #e4e4e7;
+  border: 1px solid var(--nc-border-strong);
   border-radius: 6px;
-  background: transparent;
+  background: var(--nc-surface-2);
+  color: var(--nc-ink);
+}
+
+.settings__root-select:focus,
+.settings__meta-input:focus,
+.settings__lang-select:focus {
+  outline: none;
+  border-color: var(--nc-focus-outline);
+  box-shadow: var(--nc-focus-shadow);
 }
 
 .settings__lang-missing {
   font-size: var(--mosetta-wb-font-xs);
-  color: #71717a;
+  color: var(--nc-muted);
 }
 
 .settings__lang-translate {
   font: inherit;
   font-size: var(--mosetta-wb-font-sm);
   padding: 2px 8px;
-  border: 1px solid #e4e4e7;
+  border: 1px solid var(--nc-border-strong);
   border-radius: 6px;
-  background: #fafafa;
+  background: var(--nc-surface-2);
+  color: var(--nc-ink);
   cursor: pointer;
+}
+
+.settings__lang-translate:hover:not(:disabled) {
+  background: var(--nc-surface-hover);
 }
 
 .settings__lang-translate:disabled {
@@ -124,7 +139,7 @@
 
 .settings__lang-error {
   font-size: var(--mosetta-wb-font-xs);
-  color: #dc2626;
+  color: var(--nc-danger);
 }
 
 /* The form area with its reference gutter: the pickers sit to the right of the fields the form
@@ -145,10 +160,10 @@
   width: var(--mosetta-wb-icon-box);
   height: var(--mosetta-wb-icon-box);
   padding: 0;
-  border: 1px solid #d4d4d8;
+  border: 1px solid var(--nc-border-strong);
   border-radius: 50%;
-  background: #ffffff;
-  color: #71717a;
+  background: var(--nc-surface);
+  color: var(--nc-muted);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -164,25 +179,25 @@
 }
 
 .settings__ref:hover {
-  border-color: #a1a1aa;
-  color: #3f3f46;
+  border-color: var(--nc-border-strong);
+  color: var(--nc-ink);
 }
 
 .settings__ref--bound {
-  border-color: #2563eb;
-  background: #eff6ff;
-  color: #2563eb;
+  border-color: var(--nc-accent);
+  background: var(--nc-accent-soft);
+  color: var(--nc-accent);
 }
 
 /* What does not fit (settingsIssues.tsx): a plaque above the form on every tab, and the field it
-   is about in red — over a bound field's blue, since a wrong value matters more */
+   is about in red — over a bound field's accent, since a wrong value matters more */
 .settings__issues {
   margin: 8px 12px;
   padding: 8px 10px;
-  border: 1px solid #fecaca;
+  border: 1px solid var(--nc-danger-border);
   border-radius: 8px;
-  background: #fef2f2;
-  color: #991b1b;
+  background: var(--nc-danger-soft);
+  color: var(--nc-danger);
   font-size: var(--mosetta-wb-font-xs);
 }
 
@@ -206,16 +221,16 @@
 .settings__issue-remove {
   flex: none;
   padding: 0 6px;
-  border: 1px solid #fca5a5;
+  border: 1px solid var(--nc-danger-border);
   border-radius: 6px;
-  background: #ffffff;
-  color: #991b1b;
+  background: var(--nc-surface);
+  color: var(--nc-danger);
   font: inherit;
   cursor: pointer;
 }
 
 .settings__issue-remove:hover {
-  border-color: #dc2626;
+  border-color: var(--nc-danger);
 }
 
 .settings__issue {
@@ -241,25 +256,25 @@
 
 .settings__issues-note {
   margin-top: 4px;
-  color: #b91c1c;
+  color: var(--nc-danger);
   opacity: 0.8;
 }
 
 .settings__form [data-mosetta-invalid],
 .settings__form [data-mosetta-invalid][data-mosetta-bound] {
-  border-color: #dc2626 !important;
-  box-shadow: 0 0 0 1px #dc2626 !important;
+  border-color: var(--nc-danger) !important;
+  box-shadow: 0 0 0 1px var(--nc-danger) !important;
 }
 
 /* a bound field wears the editor's colour on its own border — its own shape and radius, whatever
    the form drew (FieldRefs marks it); two pixels, so it reads at a glance */
 .settings__form [data-mosetta-bound] {
-  border-color: #2563eb !important;
-  box-shadow: 0 0 0 1px #2563eb !important;
+  border-color: var(--nc-accent) !important;
+  box-shadow: 0 0 0 1px var(--nc-accent) !important;
 }
 
 .settings__form [data-mosetta-bound]:focus-visible {
-  box-shadow: 0 0 0 2px #2563eb !important;
+  box-shadow: var(--nc-focus-shadow) !important;
 }
 
 .settings__picker {
@@ -269,10 +284,10 @@
   z-index: 5;
   max-height: 420px;
   overflow: auto;
-  border: 1px solid #d4d4d8;
+  border: 1px solid var(--nc-border-strong);
   border-radius: 8px;
-  background: #ffffff;
-  box-shadow: 0 8px 24px #0000001f;
+  background: var(--nc-surface);
+  box-shadow: var(--nc-shadow);
   font: var(--mosetta-wb-font-sm)/1.4 ui-sans-serif, system-ui, sans-serif;
 }
 
@@ -287,21 +302,28 @@
   width: 100%;
   padding: 6px 8px;
   border: 0;
-  border-bottom: 1px solid #e4e4e7;
+  border-bottom: 1px solid var(--nc-border);
+  background: var(--nc-surface-2);
+  color: var(--nc-ink);
   font: inherit;
   outline: none;
 }
 
+.settings__picker-search:focus {
+  outline: none;
+  border-bottom-color: var(--nc-focus-outline);
+}
+
 .settings__picker-group {
   padding: 6px 8px 2px;
-  color: #52525b;
+  color: var(--nc-muted);
   display: flex;
   gap: 6px;
   align-items: baseline;
 }
 
 .settings__picker-where {
-  color: #a1a1aa;
+  color: var(--nc-subtle);
 }
 
 .settings__picker-row {
@@ -319,27 +341,27 @@
 }
 
 .settings__picker-row:hover {
-  background: #f4f4f5;
+  background: var(--nc-surface-hover);
 }
 
 .settings__picker-row--current {
-  background: #eff6ff;
-  box-shadow: inset 2px 0 0 #2563eb;
+  background: var(--nc-accent-soft);
+  box-shadow: inset 2px 0 0 var(--nc-accent);
 }
 
 /* what names the value — its key, and who reads it when the key does not say */
 .settings__picker-key {
   font-size: var(--mosetta-wb-font-xs);
-  color: #71717a;
+  color: var(--nc-muted);
 }
 
 .settings__picker-row--current .settings__picker-key {
-  color: #1d4ed8;
+  color: var(--nc-accent);
 }
 
 /* the value itself, whole: the author recognizes a text by reading it */
 .settings__picker-value {
-  color: #18181b;
+  color: var(--nc-ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -350,21 +372,21 @@
   width: 100%;
   padding: 6px 8px;
   border: 0;
-  border-top: 1px solid #e4e4e7;
+  border-top: 1px solid var(--nc-border);
   background: transparent;
   font: inherit;
-  color: #52525b;
+  color: var(--nc-muted);
   text-align: left;
   cursor: pointer;
 }
 
 .settings__picker-action:hover {
-  background: #f4f4f5;
+  background: var(--nc-surface-hover);
 }
 
 .settings__picker-empty {
   padding: 6px 8px;
-  color: #a1a1aa;
+  color: var(--nc-subtle);
 }
 
 /* the settings of a node, as one fieldset: disabled on a published revision (read-only) */
@@ -392,14 +414,14 @@
   gap: 8px;
   margin: 2px 0 8px;
   padding: 8px 10px;
-  border: 1px solid #c7d2fe;
+  border: 1px solid var(--nc-purple-border);
   border-radius: 6px;
-  background: #eef2ff;
+  background: var(--nc-purple-soft);
 }
 
 .settings__part-text {
   margin: 0;
-  color: #3730a3;
+  color: var(--nc-ink);
   font-size: var(--mosetta-wb-font-sm);
 }
 
@@ -412,37 +434,37 @@
 .settings__part-action {
   height: var(--mosetta-wb-icon-box);
   padding: 0 10px;
-  border: 1px solid #c7d2fe;
+  border: 1px solid var(--nc-purple-border);
   border-radius: 5px;
-  background: #ffffff;
-  color: #3730a3;
+  background: var(--nc-surface);
+  color: var(--nc-purple);
   font: inherit;
   font-size: var(--mosetta-wb-font-sm);
   cursor: pointer;
 }
 
 .settings__part-action:hover {
-  border-color: #818cf8;
+  border-color: var(--nc-purple);
 }
 
 .settings__part-action--main {
-  border-color: #4f46e5;
-  background: #4f46e5;
-  color: #ffffff;
+  border-color: var(--nc-purple);
+  background: var(--nc-purple);
+  color: var(--nc-accent-ink);
 }
 
 .settings__part-action--main:hover {
-  background: #4338ca;
+  opacity: 0.9;
 }
 
-/* a block with a NEWER VERSION: the same plaque, in blue (blockUpgrades.ts) */
+/* a block with a NEWER VERSION: the same plaque, in info tone (blockUpgrades.ts) */
 .settings__part--up {
-  border-color: #bfdbfe;
-  background: #eff6ff;
+  border-color: var(--nc-info-border);
+  background: var(--nc-info-soft);
 }
 
 .settings__part--up .settings__part-text {
-  color: #1e40af;
+  color: var(--nc-info);
 }
 
 /* a link among the plaque's actions reads like its buttons */
@@ -455,31 +477,31 @@ a.settings__part-action {
 
 /* A block of a DISCONNECTED distribution: the same plaque, in a warning's colours (disconnected.ts) */
 .settings__part--off {
-  border-color: #fcd34d;
-  background: #fffbeb;
+  border-color: var(--nc-warning-border);
+  background: var(--nc-warning-soft);
 }
 
 .settings__part--off .settings__part-text {
-  color: #92400e;
+  color: var(--nc-warning);
 }
 
 .settings__part--off .settings__part-action {
-  border-color: #fcd34d;
-  color: #92400e;
+  border-color: var(--nc-warning-border);
+  color: var(--nc-warning);
 }
 
 .settings__part--off .settings__part-action:hover {
-  border-color: #f59e0b;
+  border-color: var(--nc-warning);
 }
 
 .settings__part--off .settings__part-action--main {
-  border-color: #b45309;
-  background: #b45309;
-  color: #ffffff;
+  border-color: var(--nc-warning);
+  background: var(--nc-warning);
+  color: var(--nc-warning-ink);
 }
 
 .settings__part--off .settings__part-action--main:hover {
-  background: #92400e;
+  opacity: 0.9;
 }
 
 /* the page's own icon: what it looks like, and the way to make it every page's */
@@ -499,15 +521,32 @@ a.settings__part-action {
 
 .settings__meta-icon-every {
   padding: 2px 8px;
-  border: 1px solid var(--wb-border, #e4e4e7);
+  border: 1px solid var(--nc-border-strong);
   border-radius: 6px;
   font: inherit;
   font-size: 12px;
-  background: #fff;
+  background: var(--nc-surface-2);
+  color: var(--nc-ink);
   cursor: pointer;
+}
+
+.settings__meta-icon-every:hover:not(:disabled) {
+  background: var(--nc-surface-hover);
 }
 
 .settings__meta-icon-every:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+.settings__lang-translate:focus-visible,
+.settings__ref:focus-visible,
+.settings__issue-remove:focus-visible,
+.settings__issue:focus-visible,
+.settings__picker-row:focus-visible,
+.settings__picker-action:focus-visible,
+.settings__part-action:focus-visible,
+.settings__meta-icon-every:focus-visible {
+  outline: 2px solid var(--nc-focus-outline);
+  outline-offset: 2px;
 }

@@ -1,19 +1,19 @@
 .docs-callout {
-  --docs-callout-accent: #6366f1;
-  --docs-callout-bg: rgba(99, 102, 241, 0.08);
+  --docs-callout-accent: var(--nc-info);
+  --docs-callout-bg: var(--nc-info-soft);
   margin: 18px 0;
   padding: 15px 18px;
-  border: 1px solid var(--docs-border, rgba(255, 255, 255, 0.1));
+  border: 1px solid var(--docs-border, var(--nc-border));
   border-left: 3px solid var(--docs-callout-accent);
   border-radius: 10px;
   background: var(--docs-callout-bg);
-  color: var(--docs-fg, var(--theme-text, #f8fafc));
+  color: var(--docs-fg, var(--theme-text, var(--nc-ink)));
 }
 
-.docs-callout--why { --docs-callout-accent: #6366f1; --docs-callout-bg: rgba(99, 102, 241, 0.09); }
-.docs-callout--tip { --docs-callout-accent: #14b8a6; --docs-callout-bg: rgba(20, 184, 166, 0.09); }
-.docs-callout--note { --docs-callout-accent: #a855f7; --docs-callout-bg: rgba(168, 85, 247, 0.09); }
-.docs-callout--warning { --docs-callout-accent: #f59e0b; --docs-callout-bg: rgba(245, 158, 11, 0.1); }
+.docs-callout--why { --docs-callout-accent: var(--nc-info); --docs-callout-bg: var(--nc-info-soft); }
+.docs-callout--tip { --docs-callout-accent: var(--nc-success); --docs-callout-bg: var(--nc-success-soft); }
+.docs-callout--note { --docs-callout-accent: var(--nc-purple); --docs-callout-bg: var(--nc-purple-soft); }
+.docs-callout--warning { --docs-callout-accent: var(--nc-warning); --docs-callout-bg: var(--nc-warning-soft); }
 
 .docs-callout__head {
   display: flex;
@@ -38,7 +38,7 @@
 
 .docs-callout__text {
   margin: 6px 0 0;
-  color: var(--docs-muted, var(--theme-muted-text, #a1a1aa));
+  color: var(--docs-muted, var(--theme-muted-text, var(--nc-muted)));
   font-size: 0.9rem;
   line-height: 1.65;
 }

@@ -24,7 +24,7 @@
   top: 30px;
   bottom: 0;
   width: 1px;
-  background: var(--docs-border, rgba(255, 255, 255, 0.12));
+  background: var(--docs-border, var(--nc-border));
 }
 
 .docs-steps__item:last-child::before {
@@ -37,9 +37,9 @@
   width: 28px;
   height: 28px;
   border-radius: 999px;
-  border: 1px solid var(--docs-border, rgba(255, 255, 255, 0.16));
-  background: var(--docs-surface-2, #141824);
-  color: var(--docs-accent, #818cf8);
+  border: 1px solid var(--docs-border, var(--nc-border));
+  background: var(--docs-surface-2, var(--nc-surface-2));
+  color: var(--docs-accent, var(--nc-accent));
   font: 700 0.78rem/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   display: inline-flex;
   align-items: center;
@@ -58,12 +58,12 @@
   font-size: 1rem;
   font-weight: 650;
   line-height: 1.4;
-  color: var(--docs-fg, #f8fafc);
+  color: var(--docs-fg, var(--nc-ink));
 }
 
 .docs-steps__body {
   margin: 6px 0 0;
   font-size: 0.92rem;
   line-height: 1.65;
-  color: var(--docs-muted, #a1a1aa);
+  color: var(--docs-muted, var(--nc-muted));
 }

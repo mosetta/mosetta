@@ -9,9 +9,9 @@
 }
 
 .workbench__nav-item--pending {
-  background: var(--nc-surface-hover, #ececf0);
-  color: var(--nc-ink, #18181b);
-  outline: 1px solid var(--nc-accent, #2563eb);
+  background: var(--nc-surface-hover);
+  color: var(--nc-ink);
+  outline: 1px solid var(--nc-accent);
   outline-offset: -1px;
 }
 
@@ -23,7 +23,7 @@
   align-items: flex-start;
   justify-content: flex-start;
   padding: 28px;
-  background: color-mix(in srgb, var(--nc-bg, #ffffff) 72%, transparent);
+  background: color-mix(in srgb, var(--nc-bg) 72%, transparent);
   backdrop-filter: blur(2px);
 }
 
@@ -32,10 +32,10 @@
   gap: 12px;
   width: min(560px, 100%);
   padding: 20px 22px;
-  border: 1px solid var(--nc-border, #e4e4e7);
+  border: 1px solid var(--nc-border);
   border-radius: 12px;
-  background: var(--nc-surface, #ffffff);
-  box-shadow: var(--nc-shadow, 0 8px 24px rgb(0 0 0 / 8%));
+  background: var(--nc-surface);
+  box-shadow: var(--nc-shadow);
 }
 
 .workbench__nav-skeleton-line {
@@ -44,9 +44,9 @@
   border-radius: 6px;
   background: linear-gradient(
     90deg,
-    var(--nc-surface-2, #f4f4f5) 25%,
-    var(--nc-border, #e4e4e7) 50%,
-    var(--nc-surface-2, #f4f4f5) 75%
+    var(--nc-surface-2) 25%,
+    var(--nc-border) 50%,
+    var(--nc-surface-2) 75%
   );
   background-size: 200% 100%;
   animation: wb-skeleton-pulse 1.3s ease-in-out infinite;
@@ -66,7 +66,7 @@
 }
 
 .workbench__nav-skeleton-label {
-  color: var(--nc-muted, #71717a);
+  color: var(--nc-muted);
   font-size: 13px;
 }
 
@@ -83,11 +83,11 @@
   gap: 12px 16px;
   max-width: 680px;
   padding: 12px 16px;
-  border: 1px solid var(--nc-danger, #b91c1c);
+  border: 1px solid var(--nc-danger-border);
   border-radius: 10px;
-  background: var(--nc-danger-soft, #fef2f2);
-  color: var(--nc-danger, #991b1b);
-  box-shadow: var(--nc-shadow, 0 8px 24px rgb(0 0 0 / 12%));
+  background: var(--nc-danger-soft);
+  color: var(--nc-danger);
+  box-shadow: var(--nc-shadow);
 }
 
 .workbench__nav-error-text {
@@ -105,20 +105,25 @@
 
 .workbench__nav-error-btn {
   padding: 6px 12px;
-  border: 1px solid var(--nc-border-strong, #d4d4d8);
+  border: 1px solid var(--nc-border-strong);
   border-radius: 8px;
-  background: var(--nc-surface, #ffffff);
-  color: var(--nc-ink, #18181b);
+  background: var(--nc-surface);
+  color: var(--nc-ink);
   font: inherit;
   font-size: 13px;
   font-weight: 550;
   cursor: pointer;
 }
 
+.workbench__nav-error-btn:focus-visible {
+  outline: 2px solid var(--nc-focus-outline);
+  outline-offset: 2px;
+}
+
 .workbench__nav-error-btn--primary {
-  border-color: var(--nc-accent, #2563eb);
-  background: var(--nc-accent, #2563eb);
-  color: var(--nc-accent-ink, #ffffff);
+  border-color: var(--nc-accent);
+  background: var(--nc-accent);
+  color: var(--nc-accent-ink);
 }
 
 @keyframes wb-skeleton-pulse {

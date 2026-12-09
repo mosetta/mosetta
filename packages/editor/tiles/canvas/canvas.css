@@ -10,7 +10,7 @@
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: #ffffff;
+  background: var(--nc-bg);
 }
 
 /* Actions above the frame — and the room the topmost label needs: an outline's tag hangs above
@@ -24,8 +24,8 @@
   gap: 2px;
   height: var(--canvas-bar);
   padding: 4px 6px;
-  border-bottom: 1px solid #e4e4e7;
-  background: #fafafa;
+  border-bottom: 1px solid var(--nc-border);
+  background: var(--nc-surface);
 }
 
 .canvas-view__action {
@@ -39,7 +39,7 @@
   border: 0;
   border-radius: 4px;
   background: none;
-  color: #52525b;
+  color: var(--nc-muted);
   cursor: pointer;
 }
 
@@ -49,7 +49,8 @@
 }
 
 .canvas-view__action:hover {
-  background: #e4e4e7;
+  background: var(--nc-surface-hover);
+  color: var(--nc-ink);
 }
 
 /* the bar's links (the preview in a new tab) dress as its buttons */
@@ -63,38 +64,38 @@ a.canvas-view__action {
   width: 1px;
   height: calc(var(--mosetta-wb-icon-box) - 8px);
   margin: 0 4px;
-  background: #d4d4d8;
+  background: var(--nc-border-strong);
 }
 
 .canvas-view__action--play {
-  color: #16a34a;
+  color: var(--nc-success);
 }
 
 .canvas-view__action--picker {
-  color: #2563eb;
+  color: var(--nc-info);
 }
 
 /* the canvas tools are unfolded */
 .canvas-view__action--on {
-  background: #e4e4e7;
-  color: #18181b;
+  background: var(--nc-surface-strong);
+  color: var(--nc-ink);
 }
 
 /* the inspector is off — the one state of this bar worth shouting about */
 .canvas-view__action--off {
-  color: #dc2626;
+  color: var(--nc-danger);
 }
 
 /* an inspected published revision: the badge says why nothing on this canvas can be edited */
 .canvas-view__readonly {
   margin-left: 6px;
   padding: 1px 7px;
-  border: 1px solid #d4d4d8;
+  border: 1px solid var(--nc-border-strong);
   border-radius: 9px;
   font-size: var(--mosetta-wb-font-xs);
   line-height: 16px;
-  color: #52525b;
-  background: #f4f4f5;
+  color: var(--nc-muted);
+  background: var(--nc-surface-2);
   white-space: nowrap;
 }
 
@@ -104,15 +105,15 @@ a.canvas-view__action {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  border-color: #bbf7d0;
-  color: #166534;
-  background: #f0fdf4;
+  border-color: var(--nc-success-border);
+  color: var(--nc-success);
+  background: var(--nc-success-soft);
 }
 
 .canvas-view__readonly--saving {
-  border-color: #fde68a;
-  color: #92400e;
-  background: #fffbeb;
+  border-color: var(--nc-warning-border);
+  color: var(--nc-warning);
+  background: var(--nc-warning-soft);
 }
 
 .canvas-view__save-dot {
@@ -120,11 +121,11 @@ a.canvas-view__action {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #22c55e;
+  background: var(--nc-success);
 }
 
 .canvas-view__readonly--saving .canvas-view__save-dot {
-  background: #f59e0b;
+  background: var(--nc-warning);
   animation: canvas-view-pulse 1s ease-in-out infinite alternate;
 }
 
@@ -139,20 +140,20 @@ a.canvas-view__action {
 .canvas-view__updates {
   margin-left: 6px;
   padding: 2px 10px;
-  border: 1px solid #bfdbfe;
+  border: 1px solid var(--nc-info-border);
   border-radius: 9px;
   font: inherit;
   font-size: var(--mosetta-wb-font-xs);
   font-weight: 600;
   line-height: 16px;
-  color: #1d4ed8;
-  background: #eff6ff;
+  color: var(--nc-info);
+  background: var(--nc-info-soft);
   white-space: nowrap;
   cursor: pointer;
 }
 
 .canvas-view__updates:hover {
-  border-color: #93c5fd;
+  border-color: var(--nc-info);
 }
 
 .canvas-view__new-draft {
@@ -161,25 +162,25 @@ a.canvas-view__action {
   gap: 5px;
   margin-left: 6px;
   padding: 2px 10px 2px 8px;
-  border: 1px solid #2563eb;
+  border: 1px solid var(--nc-accent);
   border-radius: 9px;
   font: inherit;
   font-size: var(--mosetta-wb-font-xs);
   font-weight: 600;
   line-height: 16px;
-  color: #2563eb;
-  background: #ffffff;
+  color: var(--nc-accent);
+  background: var(--nc-surface);
   white-space: nowrap;
   cursor: pointer;
 }
 
 .canvas-view__new-draft:hover:not(:disabled) {
-  background: #eff6ff;
+  background: var(--nc-accent-soft);
 }
 
 .canvas-view__new-draft:disabled {
-  border-color: #d4d4d8;
-  color: #a1a1aa;
+  border-color: var(--nc-border-strong);
+  color: var(--nc-subtle);
   cursor: default;
 }
 
@@ -197,27 +198,27 @@ a.canvas-view__action {
   gap: 5px;
   margin-left: 6px;
   padding: 2px 10px 2px 8px;
-  border: 1px solid #2563eb;
+  border: 1px solid var(--nc-accent);
   border-radius: 9px;
   font: inherit;
   font-size: var(--mosetta-wb-font-xs);
   font-weight: 600;
   line-height: 16px;
-  color: #ffffff;
-  background: #2563eb;
+  color: var(--nc-accent-ink);
+  background: var(--nc-accent);
   white-space: nowrap;
   cursor: pointer;
 }
 
 .canvas-view__publish:hover {
-  border-color: #1d4ed8;
-  background: #1d4ed8;
+  border-color: var(--nc-accent-hover);
+  background: var(--nc-accent-hover);
 }
 
 .canvas-view__publish:disabled {
-  border-color: #d4d4d8;
-  color: #a1a1aa;
-  background: #f4f4f5;
+  border-color: var(--nc-border-strong);
+  color: var(--nc-subtle);
+  background: var(--nc-surface-2);
   cursor: default;
 }
 
@@ -228,11 +229,11 @@ a.canvas-view__action {
 }
 
 .canvas-view__action--history {
-  color: #2563eb;
+  color: var(--nc-accent);
 }
 
 .canvas-view__action--history:disabled {
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   cursor: default;
 }
 
@@ -249,7 +250,7 @@ a.canvas-view__action {
   flex: 1;
   min-height: 0;
   padding-bottom: var(--canvas-foot);
-  background: #fafafa;
+  background: var(--nc-bg);
 }
 
 /* The page over everything else. Fixed rather than moved into another container on purpose:
@@ -261,7 +262,7 @@ a.canvas-view__action {
   inset: 0;
   z-index: 2147483000;
   padding-bottom: 0;
-  background: #ffffff;
+  background: var(--nc-surface);
 }
 
 .canvas-view__close {
@@ -277,8 +278,8 @@ a.canvas-view__action {
   padding: 0;
   border: 0;
   border-radius: 4px;
-  background: #dc2626;
-  color: #ffffff;
+  background: var(--nc-inspector-remove);
+  color: var(--nc-danger-ink);
   cursor: pointer;
 }
 
@@ -295,7 +296,7 @@ a.canvas-view__action {
 }
 
 .canvas-view__empty {
-  color: #71717a;
+  color: var(--nc-subtle);
   font: var(--mosetta-wb-font)/1.5 ui-sans-serif, system-ui, sans-serif;
   padding: 12px;
 }
@@ -340,33 +341,33 @@ a.canvas-view__action {
 }
 
 .canvas-view__outline--hover {
-  outline: 1px dashed #60a5fa;
+  outline: 1px dashed var(--nc-inspector-select);
   outline-offset: -1px;
-  background: rgb(96 165 250 / 6%);
+  background: color-mix(in srgb, var(--nc-inspector-select) 8%, transparent);
 }
 
 .canvas-view__outline--select {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--nc-inspector-select);
   outline-offset: -2px;
 }
 
 /* The PICK (Ctrl) mode wears YELLOW — the semantic colour of picking parts of the tree for
    copy/paste. Same shapes as the blue pair: the mode changes the colour, never the language. */
 .canvas-view__outline--hover-pick {
-  outline: 1px dashed #facc15;
+  outline: 1px dashed var(--nc-inspector-pick);
   outline-offset: -1px;
-  background: rgb(250 204 21 / 8%);
+  background: color-mix(in srgb, var(--nc-inspector-pick) 10%, transparent);
 }
 
 .canvas-view__outline--pick {
-  outline: 2px solid #eab308;
+  outline: 2px solid var(--nc-inspector-pick);
   outline-offset: -2px;
 }
 
 /* everything a pick covers is PICKED, so it wears the same yellow — thinner, so the branch root
    (what was actually clicked) still reads at a glance */
 .canvas-view__outline--pick-covered {
-  outline: 1px solid #eab308;
+  outline: 1px solid var(--nc-inspector-pick);
   outline-offset: -1px;
 }
 
@@ -384,8 +385,8 @@ a.canvas-view__action {
   gap: 4px;
   padding: 1px 6px;
   border: 0;
-  background: #059669;
-  color: #ffffff;
+  background: var(--nc-inspector-child);
+  color: var(--nc-success-ink);
   font: var(--mosetta-wb-font-xs)/16px ui-sans-serif, system-ui, sans-serif;
   white-space: nowrap;
   cursor: pointer;
@@ -393,7 +394,7 @@ a.canvas-view__action {
 }
 
 .canvas-view__ghost:hover {
-  background: #047857;
+  background: color-mix(in srgb, var(--nc-inspector-child) 82%, var(--nc-ink));
 }
 
 .canvas-view__ghost-plus {
@@ -453,9 +454,9 @@ a.canvas-view__action {
   left: 0;
   z-index: 2;
   box-sizing: border-box;
-  border: 2px dashed #7c3aed;
+  border: 2px dashed var(--nc-purple);
   border-radius: 4px;
-  background: rgb(124 58 237 / 10%);
+  background: color-mix(in srgb, var(--nc-purple) 12%, transparent);
 }
 
 .canvas-view__slot-area {
@@ -469,8 +470,8 @@ a.canvas-view__action {
 /* the map of where things can go — shown only while nothing in particular is being pointed at */
 .canvas-view__slot-area--resting {
   z-index: 0;
-  border: 1px dashed #6ee7b7;
-  background: rgb(5 150 105 / 5%);
+  border: 1px dashed color-mix(in srgb, var(--nc-inspector-child) 65%, transparent);
+  background: color-mix(in srgb, var(--nc-inspector-child) 6%, transparent);
 }
 
 /* The MARCHING BORDER: the one signal that a place is waiting for a block. The same border is
@@ -478,12 +479,12 @@ a.canvas-view__action {
    two halves of one answer look like one thing. Painted as four gradients rather than a dashed
    border because a border's dashes cannot be moved: it is the travel that catches the eye. */
 .canvas-view__slot-area--target {
-  background-color: rgb(16 185 129 / 10%);
+  background-color: var(--nc-inspector-child-soft);
   background-image:
-    repeating-linear-gradient(90deg, #10b981 0 3px, transparent 3px 6px),
-    repeating-linear-gradient(90deg, #10b981 0 3px, transparent 3px 6px),
-    repeating-linear-gradient(0deg, #10b981 0 3px, transparent 3px 6px),
-    repeating-linear-gradient(0deg, #10b981 0 3px, transparent 3px 6px);
+    repeating-linear-gradient(90deg, var(--nc-inspector-child) 0 3px, transparent 3px 6px),
+    repeating-linear-gradient(90deg, var(--nc-inspector-child) 0 3px, transparent 3px 6px),
+    repeating-linear-gradient(0deg, var(--nc-inspector-child) 0 3px, transparent 3px 6px),
+    repeating-linear-gradient(0deg, var(--nc-inspector-child) 0 3px, transparent 3px 6px);
   background-repeat: repeat-x, repeat-x, repeat-y, repeat-y;
   background-position: 0 0, 0 100%, 0 0, 100% 0;
   background-size: 6px 1px, 6px 1px, 1px 6px, 1px 6px;
@@ -513,8 +514,8 @@ a.canvas-view__action {
   left: -2px;
   padding: 1px 6px;
   border-radius: 3px 3px 0 0;
-  background: #2563eb;
-  color: #ffffff;
+  background: var(--nc-inspector-select);
+  color: var(--nc-info-ink);
   font: var(--mosetta-wb-font-xs)/16px ui-sans-serif, system-ui, sans-serif;
   white-space: nowrap;
 }
@@ -522,7 +523,7 @@ a.canvas-view__action {
 /* the name inside the chip (no room for it on its own over the frame): a shade apart from the
    size and the buttons it leads */
 .canvas-view__corner .canvas-view__tag--name {
-  background: #1d4ed8;
+  background: color-mix(in srgb, var(--nc-inspector-select) 82%, var(--nc-ink));
 }
 
 /* the size of the selected block, in the corner opposite its name */
@@ -575,8 +576,8 @@ a.canvas-view__action {
   justify-content: center;
   padding: 0;
   border: 0;
-  background: #dc2626;
-  color: #ffffff;
+  background: var(--nc-inspector-remove);
+  color: var(--nc-danger-ink);
   cursor: pointer;
   pointer-events: auto;
 }
@@ -606,29 +607,32 @@ a.canvas-view__action {
 }
 
 .canvas-view__tag-action:hover {
-  background: #b91c1c;
+  background: var(--nc-inspector-remove-hover);
 }
 
 /* a place wears the same two corners as a block, in the colour of the frame around it */
 .canvas-view__tag--slot {
-  background: #10b981;
+  background: var(--nc-inspector-child);
+  color: var(--nc-success-ink);
 }
 
 .canvas-view__tag--landing {
-  background: #7c3aed;
+  background: var(--nc-purple);
+  color: var(--nc-accent-ink);
 }
 
 /* the block's settings, folded behind the chip: blue like the chip, pressed while they are out */
 .canvas-view__tag-action--settings {
-  background: #2563eb;
+  background: var(--nc-inspector-select);
+  color: var(--nc-info-ink);
 }
 
 .canvas-view__tag-action--settings:hover {
-  background: #1d4ed8;
+  background: color-mix(in srgb, var(--nc-inspector-select) 82%, var(--nc-ink));
 }
 
 .canvas-view__tag-action--on {
-  background: #1e3a8a;
+  background: color-mix(in srgb, var(--nc-inspector-select) 68%, var(--nc-ink));
 }
 
 /* the settings asked for and their form still loading: the button turns while the card waits,
@@ -644,8 +648,8 @@ a.canvas-view__action {
   width: 8px;
   height: 8px;
   margin: auto;
-  border: 1.5px solid rgb(255 255 255 / 35%);
-  border-top-color: #ffffff;
+  border: 1.5px solid color-mix(in srgb, var(--nc-info-ink) 35%, transparent);
+  border-top-color: var(--nc-info-ink);
   border-radius: 50%;
   animation: canvas-view-spin 0.7s linear infinite;
 }
@@ -669,7 +673,7 @@ a.canvas-view__action {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  background: #fff;
+  background: var(--nc-surface);
 }
 
 .canvas-view__tool > * {
@@ -697,25 +701,25 @@ a.canvas-view__action {
 
 .canvas-view__chrome-item {
   padding: 2px 6px;
-  border: 1px solid #e4e4e7;
+  border: 1px solid var(--nc-border);
   border-radius: 6px;
-  background: #ffffffee;
-  box-shadow: 0 1px 2px #0000000f;
+  background: color-mix(in srgb, var(--nc-surface) 94%, transparent);
+  box-shadow: var(--nc-shadow-sm);
   font: var(--mosetta-wb-font-sm)/1.4 ui-sans-serif, system-ui, sans-serif;
 }
 
 .canvas-view__chrome-button {
   padding: 4px 10px;
-  color: #3f3f46;
+  color: var(--nc-ink);
   cursor: pointer;
 }
 
 .canvas-view__chrome-button:hover {
-  border-color: #a1a1aa;
+  border-color: var(--nc-border-strong);
 }
 
 .canvas-view__chrome-empty {
-  color: #71717a;
+  color: var(--nc-subtle);
 }
 
 /* The selected block's settings, beside the block (see popoverPlacement.ts) — or, expanded, the
@@ -728,11 +732,12 @@ a.canvas-view__action {
   flex-direction: column;
   /* the selection's own frame: square, blue, 2px — lapping over the block's, the two share the
      line where they meet */
-  border: 2px solid #2563eb;
+  border: 2px solid var(--nc-inspector-select);
   border-radius: 0;
-  background: #ffffff;
+  background: var(--nc-surface);
+  color: var(--nc-ink);
   /* a shadow that falls away from the block, never across the seam */
-  box-shadow: 0 14px 28px -10px #00000040;
+  box-shadow: var(--nc-shadow);
   pointer-events: auto;
   overflow: hidden;
 }
@@ -769,13 +774,13 @@ a.canvas-view__action {
   height: 16px;
   padding: 3px;
   box-sizing: border-box;
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   touch-action: none;
 }
 
 .canvas-view__settings-grip:hover,
 .canvas-view__settings--resizing .canvas-view__settings-grip {
-  color: #52525b;
+  color: var(--nc-ink);
 }
 
 .canvas-view__settings-grip svg {
@@ -825,19 +830,19 @@ a.canvas-view__action {
   align-items: center;
   gap: 6px;
   padding: 6px 8px 6px 12px;
-  border-bottom: 1px solid #f4f4f5;
+  border-bottom: 1px solid var(--nc-border);
   font: var(--mosetta-wb-font-sm)/1.4 ui-sans-serif, system-ui, sans-serif;
 }
 
 .canvas-view__settings-name {
   font-weight: 600;
-  color: #18181b;
+  color: var(--nc-ink);
 }
 
 .canvas-view__settings-id {
   min-width: 0;
   overflow: hidden;
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -849,7 +854,7 @@ a.canvas-view__action {
   gap: 6px;
   min-width: 0;
   overflow: hidden;
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   font-size: var(--mosetta-wb-font-xs);
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -879,16 +884,22 @@ a.canvas-view__action {
   cursor: pointer;
 }
 
-.canvas-view__settings-version-menu:hover,
+.canvas-view__settings-version-menu:hover {
+  border-color: var(--nc-border-strong);
+}
+
+.canvas-view__settings-version-menu:focus,
 .canvas-view__settings-version-menu:focus-visible {
-  border-color: #d4d4d8;
+  outline: none;
+  border-color: var(--nc-focus-outline);
+  box-shadow: var(--nc-focus-shadow);
 }
 
 /* a draft's block: in the colours a draft wears in Distributions */
 .canvas-view__settings-version-menu--draft {
-  border-color: #ef9f27;
-  background: #faeeda;
-  color: #633806;
+  border-color: var(--nc-warning-border);
+  background: var(--nc-warning-soft);
+  color: var(--nc-warning);
 }
 
 /* a newer version deployed: the tree's mark, in the head */
@@ -896,8 +907,8 @@ a.canvas-view__action {
   flex: none;
   padding: 0 5px;
   border-radius: 3px;
-  background: #dbeafe;
-  color: #1d4ed8;
+  background: var(--nc-info-soft);
+  color: var(--nc-info);
 }
 
 .canvas-view__settings-action {
@@ -907,7 +918,7 @@ a.canvas-view__action {
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #52525b;
+  color: var(--nc-muted);
   font-size: calc(var(--mosetta-wb-icon) - 1px);
   line-height: var(--mosetta-wb-icon-box);
   cursor: pointer;
@@ -918,7 +929,7 @@ a.canvas-view__action {
 }
 
 .canvas-view__settings-action:hover {
-  background: #f4f4f5;
+  background: var(--nc-surface-hover);
 }
 
 .canvas-view__settings-body {
@@ -933,7 +944,7 @@ a.canvas-view__action {
   display: flex;
   gap: 2px;
   padding: 0 8px;
-  border-bottom: 1px solid #f4f4f5;
+  border-bottom: 1px solid var(--nc-border);
 }
 
 .canvas-view__settings-tab {
@@ -942,19 +953,31 @@ a.canvas-view__action {
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
-  color: #71717a;
+  color: var(--nc-subtle);
   font: var(--mosetta-wb-font-sm)/1.4 ui-sans-serif, system-ui, sans-serif;
   cursor: pointer;
 }
 
 .canvas-view__settings-tab:hover {
-  color: #18181b;
+  color: var(--nc-ink);
 }
 
 .canvas-view__settings-tab--on {
-  border-bottom-color: #2563eb;
-  color: #18181b;
+  border-bottom-color: var(--nc-accent);
+  color: var(--nc-ink);
   font-weight: 600;
+}
+
+.canvas-view__action:focus-visible,
+.canvas-view__updates:focus-visible,
+.canvas-view__new-draft:focus-visible,
+.canvas-view__publish:focus-visible,
+.canvas-view__close:focus-visible,
+.canvas-view__chrome-button:focus-visible,
+.canvas-view__settings-action:focus-visible,
+.canvas-view__settings-tab:focus-visible {
+  outline: 2px solid var(--nc-focus-outline);
+  outline-offset: 1px;
 }
 
 /* One tab at a time: the sections named for the others step aside — on Other, everything the

@@ -14,16 +14,16 @@
      the beak that stands outside it. The width/height styles are the CONTENT's; the padding and
      the border ride on top of them (content-box), so the frame never eats into what was measured. */
   box-sizing: content-box;
-  border: 1px solid #e4e4e7;
+  border: 1px solid var(--nc-border);
   border-radius: 8px;
-  background: #ffffff;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  background: var(--nc-surface);
+  box-shadow: var(--nc-shadow);
   pointer-events: none;
 
   /* the panel's own font and size are the EDITOR's; a block previewed inside them would inherit
      a look it will never have on a page. This is as close to "no inherited styles" as the
      bubble can honestly get. */
-  color: #18181b;
+  color: var(--nc-ink);
   font: 16px/1.5 ui-sans-serif, system-ui, sans-serif;
 }
 
@@ -33,17 +33,17 @@
   left: -5px;
   width: 8px;
   height: 8px;
-  border-bottom: 1px solid #e4e4e7;
-  border-left: 1px solid #e4e4e7;
-  background: #ffffff;
+  border-bottom: 1px solid var(--nc-border);
+  border-left: 1px solid var(--nc-border);
+  background: var(--nc-surface);
   transform: rotate(45deg);
 }
 
 .palette-preview--flipped .palette-preview__beak {
   right: -5px;
   left: auto;
-  border-top: 1px solid #e4e4e7;
-  border-right: 1px solid #e4e4e7;
+  border-top: 1px solid var(--nc-border);
+  border-right: 1px solid var(--nc-border);
   border-bottom: 0;
   border-left: 0;
 }
@@ -76,7 +76,7 @@
   justify-content: center;
   inset: 0;
   border-radius: 8px;
-  background: #ffffff;
-  color: #a1a1aa;
+  background: var(--nc-surface);
+  color: var(--nc-subtle);
   font-size: var(--mosetta-wb-font);
 }

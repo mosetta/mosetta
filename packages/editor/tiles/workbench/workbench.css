@@ -1,11 +1,11 @@
 /* The shell: a sidebar column and the content beside it, both the full height of the page. */
 .workbench {
   --wb-sidebar: 232px;
-  --wb-border: #e4e4e7;
-  --wb-frame: #e8e8ea;
-  --wb-ink: #18181b;
-  --wb-muted: #71717a;
-  --wb-blue: #2563eb;
+  --wb-border: var(--nc-border);
+  --wb-frame: var(--nc-surface-2);
+  --wb-ink: var(--nc-ink);
+  --wb-muted: var(--nc-muted);
+  --wb-blue: var(--nc-accent);
   --wb-tab-radius: 9px;
 
   box-sizing: border-box;
@@ -17,7 +17,7 @@
   overflow: hidden;
   font: var(--mosetta-wb-font)/1.45 ui-sans-serif, system-ui, sans-serif;
   color: var(--wb-ink);
-  background: #ffffff;
+  background: var(--nc-bg);
 }
 
 .workbench--bare {
@@ -50,7 +50,7 @@
   min-height: 0;
   padding: 10px 10px 12px;
   border-right: 1px solid var(--wb-border);
-  background: #fafafa;
+  background: var(--nc-surface);
 }
 
 .workbench__sidebar-head {
@@ -72,12 +72,12 @@
   border: 0;
   border-radius: 6px;
   background: none;
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   cursor: pointer;
 }
 
 .workbench__sidebar-button:hover {
-  background: #e4e4e7;
+  background: var(--nc-surface-hover);
   color: var(--wb-ink);
 }
 
@@ -108,7 +108,7 @@
 }
 
 .workbench__project:hover {
-  background: #efeff1;
+  background: var(--nc-surface-hover);
 }
 
 .workbench__project-name {
@@ -134,7 +134,7 @@
 }
 
 .workbench__back:hover {
-  background: #efeff1;
+  background: var(--nc-surface-hover);
   color: var(--wb-ink);
 }
 
@@ -229,20 +229,20 @@
   border-radius: 7px;
   background: none;
   font: inherit;
-  color: #3f3f46;
+  color: var(--wb-muted);
   text-align: left;
   cursor: pointer;
 }
 
 .workbench__nav-item:hover,
 .workbench__recent-item:hover {
-  background: #efeff1;
+  background: var(--nc-surface-hover);
   color: var(--wb-ink);
 }
 
 .workbench__nav-item--active,
 .workbench__nav-item--active:hover {
-  background: #e4e4e7;
+  background: var(--nc-surface-2);
   color: var(--wb-ink);
   font-weight: 600;
 }
@@ -330,7 +330,7 @@
 
 .workbench__account-trigger:hover,
 .workbench__account-menu[open] .workbench__account-trigger {
-  background: #efeff1;
+  background: var(--nc-surface-hover);
 }
 
 .workbench__account-trigger::after {
@@ -366,8 +366,8 @@
   padding: 5px;
   border: 1px solid var(--wb-border);
   border-radius: var(--wb-tab-radius);
-  background: #fff;
-  box-shadow: 0 8px 20px rgb(24 24 27 / 10%);
+  background: var(--nc-surface);
+  box-shadow: var(--nc-shadow);
 }
 
 .workbench__account-action {
@@ -387,7 +387,7 @@
 }
 
 .workbench__account-action:hover:not([aria-disabled='true']) {
-  background: #efeff1;
+  background: var(--nc-surface-hover);
 }
 
 .workbench__account-action[aria-disabled='true'] {
@@ -395,17 +395,22 @@
   cursor: wait;
 }
 
+.workbench__sidebar-button:focus-visible,
+.workbench__project:focus-visible,
+.workbench__back:focus-visible,
 .workbench__nav-item:focus-visible,
+.workbench__recent-item:focus-visible,
 .workbench__account-trigger:focus-visible,
-.workbench__account-action:focus-visible {
-  outline: 2px solid var(--wb-blue);
-  outline-offset: -2px;
+.workbench__account-action:focus-visible,
+.workbench__button:focus-visible {
+  outline: 2px solid var(--nc-focus-outline);
+  outline-offset: 2px;
 }
 
 .workbench__account-error {
   margin: 0;
   padding: 5px 9px;
-  color: #b42318;
+  color: var(--nc-danger);
   font-size: var(--mosetta-wb-font-sm);
 }
 
@@ -445,31 +450,31 @@
   align-items: center;
   gap: 6px;
   padding: 6px 12px;
-  border: 1px solid var(--wb-blue);
+  border: 1px solid var(--nc-accent);
   border-radius: 7px;
-  background: var(--wb-blue);
+  background: var(--nc-accent);
   font: inherit;
   font-size: var(--mosetta-wb-font-sm);
   font-weight: 500;
-  color: #ffffff;
+  color: var(--nc-accent-ink);
   text-decoration: none;
   cursor: pointer;
 }
 
 .workbench__button:hover {
-  background: #1d4ed8;
-  border-color: #1d4ed8;
+  background: var(--nc-accent-hover);
+  border-color: var(--nc-accent-hover);
 }
 
 .workbench__button--ghost {
-  border-color: #d4d4d8;
-  background: #ffffff;
+  border-color: var(--nc-border-strong);
+  background: var(--nc-surface-2);
   color: var(--wb-ink);
 }
 
 .workbench__button--ghost:hover {
-  background: #f4f4f5;
-  border-color: #d4d4d8;
+  background: var(--nc-surface-hover);
+  border-color: var(--nc-border-strong);
 }
 
 /* the sidebar's ways are links now (they move in place): they dress as the buttons they replaced */
@@ -493,7 +498,7 @@
   display: grid;
   gap: 6px;
   margin: 8px 12px 12px;
-  color: #71717a;
+  color: var(--wb-muted);
   font-size: 12px;
 }
 
@@ -506,7 +511,7 @@
   appearance: none;
   -webkit-appearance: none;
   padding-right: 30px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%2352525b' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%238a8f9e' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 10px center;
   background-size: 14px 14px;
@@ -517,7 +522,7 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  background: #ffffff;
+  background: var(--nc-bg);
 }
 
 .workbench__studio-status {

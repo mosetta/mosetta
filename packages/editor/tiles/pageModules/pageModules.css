@@ -8,13 +8,13 @@
   height: 100%;
   min-height: 0;
   font: var(--mosetta-wb-font, 14px)/1.45 ui-sans-serif, system-ui, sans-serif;
-  color: #27272a;
-  background: #fff;
+  color: var(--nc-ink);
+  background: var(--nc-surface);
 }
 
 .page-modules--bare {
   padding: 16px;
-  color: #71717a;
+  color: var(--nc-subtle);
 }
 
 .page-modules__head {
@@ -22,19 +22,19 @@
   align-items: center;
   gap: 8px;
   padding: 6px 8px 6px 12px;
-  border-bottom: 1px solid #e4e4e7;
+  border-bottom: 1px solid var(--nc-border);
 }
 
 .page-modules__title {
   font-weight: 600;
-  color: #18181b;
+  color: var(--nc-ink);
 }
 
 .page-modules__status {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   font-size: var(--mosetta-wb-font-sm, 13px);
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -47,13 +47,13 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #52525b;
+  color: var(--nc-muted);
   font-size: 15px;
   cursor: pointer;
 }
 
 .page-modules__action:hover {
-  background: #f4f4f5;
+  background: var(--nc-surface-hover);
 }
 
 .page-modules__body {
@@ -68,7 +68,7 @@
 }
 
 .page-modules__section {
-  border-bottom: 1px solid #e4e4e7;
+  border-bottom: 1px solid var(--nc-border);
 }
 
 /* ---- the tree ---- */
@@ -77,7 +77,7 @@
   display: flex;
   gap: 8px;
   padding: 6px 12px 4px 34px;
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   font-size: var(--mosetta-wb-font-xs, 12px);
 }
 
@@ -98,7 +98,7 @@
 
 .page-modules__column:hover,
 .page-modules__column--on {
-  color: #18181b;
+  color: var(--nc-ink);
 }
 
 .page-modules__line {
@@ -109,7 +109,7 @@
   gap: 8px;
   min-height: 30px;
   padding: 0 12px 0 calc(8px + var(--depth) * 20px);
-  border-top: 1px solid #f4f4f5;
+  border-top: 1px solid color-mix(in srgb, var(--nc-border) 60%, transparent);
   cursor: default;
 }
 
@@ -118,13 +118,14 @@
 }
 
 .page-modules__line:hover {
-  background-color: #fafafa;
+  background-color: var(--nc-surface-hover);
 }
 
 /* the share of the first visit the row weighs, drawn behind it — green for a crumb, red for a third
    of the page (the hue comes with the row) */
 .page-modules__line--bar {
-  background-image: linear-gradient(90deg, hsl(var(--hue, 120) 70% 46% / 16%) var(--share, 0%), transparent var(--share, 0%));
+  --pm-bar-tone: color-mix(in srgb, var(--nc-success) calc(var(--hue, 120) / 120 * 100%), var(--nc-danger));
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--pm-bar-tone) 16%, transparent) var(--share, 0%), transparent var(--share, 0%));
   background-repeat: no-repeat;
 }
 
@@ -139,7 +140,7 @@
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #71717a;
+  color: var(--nc-subtle);
   cursor: pointer;
 }
 
@@ -154,7 +155,7 @@
 }
 
 .page-modules__opener:hover {
-  background: #e4e4e7;
+  background: var(--nc-surface-strong);
 }
 
 .page-modules__opener--none {
@@ -165,7 +166,7 @@
   flex: none;
   max-width: 55%;
   overflow: hidden;
-  color: #18181b;
+  color: var(--nc-ink);
   font-weight: 500;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -180,42 +181,42 @@
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   font-size: var(--mosetta-wb-font-sm, 13px);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .page-modules__node--quiet > .page-modules__line .page-modules__name {
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   text-decoration: line-through;
 }
 
 .page-modules__version {
   font: var(--mosetta-wb-font-sm, 13px)/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: #52525b;
+  color: var(--nc-muted);
 }
 
 .page-modules__version s {
-  color: #a1a1aa;
+  color: var(--nc-subtle);
 }
 
 .page-modules__version--crossed {
-  color: #1d4ed8;
+  color: var(--nc-info);
 }
 
 .page-modules__version--lower {
-  color: #b91c1c;
+  color: var(--nc-danger);
 }
 
 .page-modules__version--absent {
-  color: #a1a1aa;
+  color: var(--nc-subtle);
 }
 
 .page-modules__weight {
   display: inline-flex;
   flex: none;
-  color: #3f3f46;
+  color: var(--nc-muted);
   font: var(--mosetta-wb-font-xs, 12px)/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: nowrap;
 }
@@ -232,11 +233,11 @@
 
 .page-modules__gzip {
   width: var(--pm-gzip);
-  color: #a1a1aa;
+  color: var(--nc-subtle);
 }
 
 .page-modules__weight--quiet .page-modules__bytes {
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   text-decoration: line-through;
 }
 
@@ -251,47 +252,47 @@
   align-items: baseline;
   gap: 10px;
   padding: 5px 12px 5px 34px;
-  border-top: 1px solid #f4f4f5;
+  border-top: 1px solid color-mix(in srgb, var(--nc-border) 60%, transparent);
 }
 
 .page-modules__key {
   padding: 0 6px;
   border-radius: 4px;
-  background: #f4f4f5;
+  background: var(--nc-surface-2);
   font: var(--mosetta-wb-font-xs, 12px)/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .page-modules__rule-text {
   flex: 1;
   min-width: 0;
-  color: #52525b;
+  color: var(--nc-muted);
 }
 
 .page-modules__tag {
   padding: 0 6px;
   border-radius: 4px;
-  background: #dbeafe;
-  color: #1d4ed8;
+  background: var(--nc-info-soft);
+  color: var(--nc-info);
   font-size: var(--mosetta-wb-font-xs, 12px);
 }
 
 .page-modules__tag--quiet {
-  background: #f4f4f5;
-  color: #71717a;
+  background: var(--nc-surface-2);
+  color: var(--nc-subtle);
 }
 
 .page-modules__link {
   padding: 0;
   border: 0;
   background: none;
-  color: #71717a;
+  color: var(--nc-subtle);
   font: inherit;
   font-size: var(--mosetta-wb-font-sm, 13px);
   cursor: pointer;
 }
 
 .page-modules__link:hover {
-  color: #b91c1c;
+  color: var(--nc-danger);
 }
 
 .page-modules__add {
@@ -305,12 +306,19 @@
 .page-modules__input {
   height: calc(var(--mosetta-wb-icon-box, 24px) + 4px);
   padding: 0 8px;
-  border: 1px solid #d4d4d8;
+  border: 1px solid var(--nc-border-strong);
   border-radius: 6px;
   font: inherit;
   font-size: var(--mosetta-wb-font-sm, 13px);
-  color: #27272a;
-  background: #fff;
+  color: var(--nc-ink);
+  background: var(--nc-surface);
+}
+
+.page-modules__input:focus,
+.page-modules__input:focus-visible {
+  outline: none;
+  border-color: var(--nc-focus-outline);
+  box-shadow: var(--nc-focus-shadow);
 }
 
 input.page-modules__input {
@@ -320,23 +328,32 @@ input.page-modules__input {
 .page-modules__button {
   height: calc(var(--mosetta-wb-icon-box, 24px) + 4px);
   padding: 0 12px;
-  border: 1px solid #d4d4d8;
+  border: 1px solid var(--nc-border-strong);
   border-radius: 6px;
   font: inherit;
   font-size: var(--mosetta-wb-font-sm, 13px);
-  color: #27272a;
-  background: #fff;
+  color: var(--nc-ink);
+  background: var(--nc-surface);
   cursor: pointer;
 }
 
 .page-modules__button:hover {
-  background: #f4f4f5;
+  background: var(--nc-surface-hover);
+}
+
+.page-modules__action:focus-visible,
+.page-modules__column:focus-visible,
+.page-modules__opener:focus-visible,
+.page-modules__link:focus-visible,
+.page-modules__button:focus-visible {
+  outline: 2px solid var(--nc-focus-outline);
+  outline-offset: 1px;
 }
 
 .page-modules__error {
   margin: 0;
   padding: 6px 12px;
-  color: #b91c1c;
+  color: var(--nc-danger);
   font-size: var(--mosetta-wb-font-sm, 13px);
 }
 
@@ -347,7 +364,7 @@ input.page-modules__input {
 
 .page-modules__note {
   margin: 6px 12px 0 34px;
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   font-size: var(--mosetta-wb-font-sm, 13px);
 }
 
@@ -356,8 +373,8 @@ input.page-modules__input {
 .page-modules__sum {
   max-height: 45%;
   overflow-y: auto;
-  border-top: 1px solid #d4d4d8;
-  background: #fafafa;
+  border-top: 1px solid var(--nc-border-strong);
+  background: var(--nc-surface-2);
 }
 
 .page-modules__sum > .page-modules__node:first-child > .page-modules__line {
@@ -366,18 +383,18 @@ input.page-modules__input {
 
 [data-test-id="page-modules-visit"] > .page-modules__line .page-modules__name,
 [data-test-id="page-modules-visit"] > .page-modules__line .page-modules__bytes {
-  color: #18181b;
+  color: var(--nc-ink);
   font-weight: 600;
 }
 
 /* the total under the list: what the rows above weigh together */
 [data-test-id="page-modules-total-row"] > .page-modules__line {
-  border-top: 1px solid #d4d4d8;
+  border-top: 1px solid var(--nc-border-strong);
 }
 
 [data-test-id="page-modules-total-row"] > .page-modules__line .page-modules__name,
 [data-test-id="page-modules-total-row"] > .page-modules__line .page-modules__bytes,
 [data-test-id="page-modules-packages"] > .page-modules__line .page-modules__name {
-  color: #18181b;
+  color: var(--nc-ink);
   font-weight: 600;
 }

@@ -1,25 +1,25 @@
 /* The composer — written by hand, not generated (scripts/buildCss.mjs leaves it be). A place sets
    its palette through the custom properties on any ancestor (--dui-composer-bg, -border, -focus,
-   -ink, -muted, -accent, -accent-ink, -danger, -radius); the defaults are the workbench's. */
+   -ink, -muted, -accent, -accent-ink, -danger, -radius); the defaults derive from NovaContour / @mosetta/ui. */
 .dui-composer {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--dui-composer-border, #e4e4e7);
+  border: 1px solid var(--dui-composer-border, var(--nc-border-strong, var(--dui-border)));
   border-radius: var(--dui-composer-radius, 12px);
-  background: var(--dui-composer-bg, #ffffff);
-  color: var(--dui-composer-ink, #18181b);
+  background: var(--dui-composer-bg, var(--nc-surface-2, var(--dui-background)));
+  color: var(--dui-composer-ink, var(--nc-ink, var(--dui-foreground)));
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .dui-composer:focus-within {
-  border-color: var(--dui-composer-focus, #2563eb);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dui-composer-focus, #2563eb) 16%, transparent);
+  border-color: var(--dui-composer-focus, var(--nc-focus-outline, var(--dui-ring)));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dui-composer-focus, var(--nc-focus-outline, var(--dui-ring))) 18%, transparent);
 }
 
 .dui-composer--listening {
-  border-color: var(--dui-composer-danger, #dc2626);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dui-composer-danger, #dc2626) 14%, transparent);
+  border-color: var(--dui-composer-danger, var(--nc-danger, var(--dui-destructive)));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dui-composer-danger, var(--nc-danger, var(--dui-destructive))) 16%, transparent);
 }
 
 .dui-composer__field {
@@ -30,12 +30,18 @@
   padding: 10px 12px 4px;
   overflow-y: auto;
   border: 0;
-  outline: 0;
+  outline: none;
   background: transparent;
   color: inherit;
   font: inherit;
   line-height: 1.45;
   resize: none;
+}
+
+.dui-composer__field:focus,
+.dui-composer__field:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 /* compact: one row — the field, its buttons at its end, a line growing up to a few */
@@ -69,7 +75,7 @@
 }
 
 .dui-composer__field::placeholder {
-  color: var(--dui-composer-muted, #71717a);
+  color: var(--dui-composer-muted, var(--nc-muted, var(--dui-muted-foreground)));
 }
 
 .dui-composer__field:disabled {
@@ -92,17 +98,17 @@
 }
 
 .dui-composer__clock {
-  color: var(--dui-composer-danger, #dc2626);
+  color: var(--dui-composer-danger, var(--nc-danger, var(--dui-destructive)));
   font-size: 0.85em;
   font-variant-numeric: tabular-nums;
 }
 
 .dui-composer__lang {
   padding: 2px 6px;
-  border: 1px solid var(--dui-composer-border, #e4e4e7);
+  border: 1px solid var(--dui-composer-border, var(--nc-border-strong, var(--dui-border)));
   border-radius: 6px;
   background: transparent;
-  color: var(--dui-composer-muted, #71717a);
+  color: var(--dui-composer-muted, var(--nc-muted, var(--dui-muted-foreground)));
   font: inherit;
   font-size: 0.78em;
   cursor: pointer;
@@ -119,7 +125,7 @@
   border: 1px solid transparent;
   border-radius: 999px;
   background: transparent;
-  color: var(--dui-composer-muted, #71717a);
+  color: var(--dui-composer-muted, var(--nc-muted, var(--dui-muted-foreground)));
   font: inherit;
   font-size: 0.9em;
   cursor: pointer;
@@ -131,20 +137,20 @@
 }
 
 .dui-composer__mic:hover:not(:disabled) {
-  border-color: var(--dui-composer-border, #e4e4e7);
-  color: var(--dui-composer-ink, #18181b);
+  border-color: var(--dui-composer-border, var(--nc-border-strong, var(--dui-border)));
+  color: var(--dui-composer-ink, var(--nc-ink, var(--dui-foreground)));
 }
 
 .dui-composer--roomy .dui-composer__mic {
   padding: 0 12px;
-  border-color: var(--dui-composer-border, #e4e4e7);
+  border-color: var(--dui-composer-border, var(--nc-border-strong, var(--dui-border)));
 }
 
 .dui-composer__mic--on,
 .dui-composer__mic--on:hover:not(:disabled) {
-  border-color: var(--dui-composer-danger, #dc2626);
-  background: var(--dui-composer-danger, #dc2626);
-  color: #ffffff;
+  border-color: var(--dui-composer-danger, var(--nc-danger, var(--dui-destructive)));
+  background: var(--dui-composer-danger, var(--nc-danger, var(--dui-destructive)));
+  color: var(--dui-composer-danger-ink, var(--nc-danger-ink, var(--dui-destructive-foreground)));
   animation: dui-composer-pulse 1.4s ease-in-out infinite;
 }
 
@@ -155,15 +161,15 @@
 .dui-composer__spinner {
   width: 12px;
   height: 12px;
-  border: 2px solid var(--dui-composer-border, #e4e4e7);
-  border-top-color: var(--dui-composer-accent, #2563eb);
+  border: 2px solid var(--dui-composer-border, var(--nc-border-strong, var(--dui-border)));
+  border-top-color: var(--dui-composer-accent, var(--nc-accent, var(--dui-primary)));
   border-radius: 50%;
   animation: dui-composer-spin 0.8s linear infinite;
 }
 
 .dui-composer__problem {
   margin: 0 12px 10px;
-  color: var(--dui-composer-danger, #dc2626);
+  color: var(--dui-composer-danger, var(--nc-danger, var(--dui-destructive)));
   font-size: 0.86em;
 }
 
@@ -175,7 +181,7 @@
 
 @keyframes dui-composer-pulse {
   50% {
-    box-shadow: 0 0 0 5px color-mix(in srgb, var(--dui-composer-danger, #dc2626) 18%, transparent);
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--dui-composer-danger, var(--nc-danger, var(--dui-destructive))) 18%, transparent);
   }
 }
 

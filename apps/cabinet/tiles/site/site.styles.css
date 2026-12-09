@@ -95,7 +95,7 @@
   padding: 12px;
   border: 1px solid var(--cab-line);
   border-radius: 10px;
-  background: #f7f8fc;
+  background: var(--nc-code-bg);
   color: var(--cab-ink);
   font: 12px/1.45 var(--cab-mono);
   resize: vertical;
@@ -115,7 +115,7 @@
   gap: 4px 14px;
   margin-top: 6px;
   font-size: 13px;
-  color: var(--cab-muted, #6b6b73);
+  color: var(--cab-muted);
 }
 
 .cab-icon-settings--frozen {
@@ -136,7 +136,7 @@
 
 .cab-link-button:hover,
 .cab-link-button:focus-visible {
-  color: var(--cab-ink, #111);
+  color: var(--cab-ink);
 }
 
 .cab-icon-settings__address {
@@ -149,12 +149,19 @@
   flex: 1;
   min-width: 0;
   padding: 6px 8px;
-  border: 1px solid var(--cab-line, #e4e4e7);
+  border: 1px solid var(--cab-line);
   border-radius: 8px;
   font: inherit;
 }
 
+.cab-icon-settings__address input:focus,
+.cab-icon-settings__address input:focus-visible {
+  outline: none;
+  border-color: var(--nc-focus-outline);
+  box-shadow: var(--nc-focus-shadow);
+}
+
 .cab-icon-settings__failure {
   flex-basis: 100%;
-  color: #b91c1c;
+  color: var(--cab-danger);
 }

@@ -10,7 +10,7 @@
    line. Controls are one height (32px; 28px in the list) so the rows line up. */
 .ui-theme-editor {
   font-size: 13px;
-  color: #18181b;
+  color: var(--nc-ink, var(--dui-foreground));
 }
 
 .ui-theme-editor__input {
@@ -19,18 +19,20 @@
   min-width: 0;
   height: 32px;
   padding: 0 8px;
-  border: 1px solid #e4e4e7;
+  border: 1px solid var(--nc-border, var(--dui-border));
   border-radius: 6px;
-  background: #ffffff;
+  background: var(--nc-surface, var(--dui-card));
   color: inherit;
   font: inherit;
 }
 
 .ui-theme-editor__input:focus,
-.ui-theme-editor__label:focus {
-  border-color: #a1a1aa;
-  outline: 2px solid rgb(37 99 235 / 18%);
-  outline-offset: 0;
+.ui-theme-editor__input:focus-visible,
+.ui-theme-editor__label:focus,
+.ui-theme-editor__label:focus-visible {
+  outline: none;
+  border-color: var(--nc-focus-outline, var(--dui-ring));
+  box-shadow: var(--nc-focus-shadow);
 }
 
 .ui-theme-editor__input:disabled,
@@ -48,18 +50,18 @@
   width: 32px;
   height: 32px;
   padding: 0;
-  border: 1px solid #e4e4e7;
+  border: 1px solid var(--nc-border, var(--dui-border));
   border-radius: 6px;
-  background: #ffffff;
-  color: #71717a;
+  background: var(--nc-surface, var(--dui-card));
+  color: var(--nc-muted, var(--dui-muted-foreground));
   font: 16px/1 ui-sans-serif, system-ui, sans-serif;
   cursor: pointer;
 }
 
 .ui-theme-editor__icon-button:hover:not(:disabled) {
-  border-color: #fca5a5;
-  background: #fef2f2;
-  color: #dc2626;
+  border-color: var(--nc-danger-border, var(--dui-destructive));
+  background: var(--nc-danger-soft);
+  color: var(--nc-danger, var(--dui-destructive));
 }
 
 .ui-theme-editor__tabs {
@@ -74,7 +76,7 @@
   gap: 4px;
   height: 28px;
   padding: 0 10px;
-  border: 1px solid #e4e4e7;
+  border: 1px solid var(--nc-border, var(--dui-border));
   border-radius: 6px;
   background: transparent;
   color: inherit;
@@ -83,25 +85,25 @@
 }
 
 .ui-theme-editor__tab:hover {
-  border-color: #a1a1aa;
+  border-color: var(--nc-border-strong, var(--dui-input));
 }
 
 .ui-theme-editor__tab[aria-selected='true'] {
-  border-color: #18181b;
-  background: #18181b;
-  color: #fafafa;
+  border-color: var(--nc-accent, var(--dui-primary));
+  background: var(--nc-accent, var(--dui-primary));
+  color: var(--nc-accent-ink, var(--dui-primary-foreground));
 }
 
 /* the default theme's star on its tab */
 .ui-theme-editor__default-mark {
-  color: #f59e0b;
+  color: var(--nc-warning);
   font-size: 10px;
 }
 
 /* adding: a dashed outline — a place for one more, not one of them */
 .ui-theme-editor__tab--add {
   border-style: dashed;
-  color: #52525b;
+  color: var(--nc-muted, var(--dui-muted-foreground));
 }
 
 .ui-theme-editor__theme {
@@ -116,7 +118,7 @@
   align-items: flex-start;
   gap: 8px;
   padding: 3px 0;
-  color: #3f3f46;
+  color: var(--nc-ink, var(--dui-foreground));
   line-height: 18px;
   cursor: pointer;
 }
@@ -152,7 +154,7 @@
   align-items: center;
   column-gap: 6px;
   padding: 6px 0;
-  border-bottom: 1px solid #f4f4f5;
+  border-bottom: 1px solid var(--nc-border, var(--dui-border));
 }
 
 .ui-theme-editor__swatch,
@@ -161,13 +163,13 @@
   box-sizing: border-box;
   width: 28px;
   height: 28px;
-  border: 1px solid #e4e4e7;
+  border: 1px solid var(--nc-border, var(--dui-border));
   border-radius: 6px;
 }
 
 .ui-theme-editor__swatch {
   padding: 2px;
-  background: #ffffff;
+  background: var(--nc-surface, var(--dui-card));
   cursor: pointer;
 }
 
@@ -190,7 +192,7 @@
   align-items: center;
   justify-content: center;
   border-style: dashed;
-  color: #71717a;
+  color: var(--nc-muted, var(--dui-muted-foreground));
   font: 600 11px/1 ui-sans-serif, system-ui, sans-serif;
 }
 
@@ -211,7 +213,7 @@
 }
 
 .ui-theme-editor__label:hover {
-  border-color: #e4e4e7;
+  border-color: var(--nc-border, var(--dui-border));
 }
 
 .ui-theme-editor__value {
@@ -227,7 +229,7 @@
   height: 24px;
   border-color: transparent;
   background: transparent;
-  color: #a1a1aa;
+  color: var(--nc-muted, var(--dui-muted-foreground));
   font-size: 15px;
 }
 
@@ -235,7 +237,7 @@
   grid-area: key;
   overflow: hidden;
   padding-left: 7px;
-  color: #a1a1aa;
+  color: var(--nc-subtle, var(--dui-muted-foreground));
   font: 11px/16px ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -245,8 +247,8 @@
   margin-left: 6px;
   padding: 0 4px;
   border-radius: 3px;
-  background: #f4f4f5;
-  color: #71717a;
+  background: var(--nc-surface-2, var(--dui-muted));
+  color: var(--nc-muted, var(--dui-muted-foreground));
   font: 10px/14px ui-sans-serif, system-ui, sans-serif;
 }
 
@@ -273,7 +275,7 @@
 .ui-theme-editor__hint {
   display: block;
   margin-top: 4px;
-  color: #71717a;
+  color: var(--nc-muted, var(--dui-muted-foreground));
   font-size: 12px;
   line-height: 1.4;
 }

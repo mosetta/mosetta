@@ -25,7 +25,7 @@ import type { ILandingPlace } from './previewBridgeCommon';
  */
 function BridgeAbout() {
   return (
-    <div style={{ padding: '4px 2px', maxWidth: '260px', color: '#71717a', fontSize: '13px', lineHeight: 1.5 }}>
+    <div style={{ padding: '4px 2px', maxWidth: '260px', color: 'var(--nc-muted)', fontSize: '13px', lineHeight: 1.5 }}>
       Service module: the editor’s agent inside the live page preview. It connects the page realm
       to the workbench overlay — geometry, selection, live tree updates — and draws nothing itself.
     </div>
@@ -89,14 +89,14 @@ function StandIn({ reference }: { reference: string }) {
            boxSizing: 'border-box',
            minHeight: '64px',
            padding: '12px 16px',
-           border: '1px dashed #a1a1aa',
+           border: '1px dashed var(--nc-border-strong, currentColor)',
            borderRadius: '6px',
-           background: 'repeating-linear-gradient(135deg, #fafafa 0 8px, #f4f4f5 8px 16px)',
-           color: '#52525b',
+           background: 'repeating-linear-gradient(135deg, var(--nc-surface, transparent) 0 8px, var(--nc-surface-2, color-mix(in srgb, currentColor 6%, transparent)) 8px 16px)',
+           color: 'var(--nc-muted)',
            font: '13px/1.45 ui-sans-serif, system-ui, sans-serif',
            justifyContent: 'center',
          }}>
-      <strong style={{ color: '#27272a', fontWeight: 600 }}>{name}</strong>
+      <strong style={{ color: 'var(--nc-ink)', fontWeight: 600 }}>{name}</strong>
       <span>Its tile palette is disconnected from this project — the site does not show this block.</span>
     </div>
   );

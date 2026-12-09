@@ -25,7 +25,7 @@
   left: 0;
   width: 38%;
   border-radius: 0 2px 2px 0;
-  background: var(--nc-accent, #2563eb);
+  background: var(--nc-accent, var(--dui-primary));
   transform: translateX(-100%);
 }
 

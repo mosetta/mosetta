@@ -10,7 +10,7 @@
 }
 
 .tree-view__empty {
-  color: #71717a;
+  color: var(--nc-subtle);
   padding: 12px;
 }
 
@@ -19,12 +19,12 @@
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  border-bottom: 1px solid #e4e4e7;
+  border-bottom: 1px solid var(--nc-border);
   font-weight: 600;
 }
 
 .tree-view__dirty {
-  color: #dc2626;
+  color: var(--nc-danger);
 }
 
 .tree-view__save {
@@ -45,49 +45,49 @@
    Guarded on the stateful rows: :hover outweighs a single state class by specificity, and a
    selected/picked row must not flicker lighter under the pointer */
 .tree-view__node:hover {
-  background: #f4f4f5;
+  background: var(--nc-surface-hover);
 }
 
 /* the inspector's hover, echoed: pointing at a block in ANY canvas washes its row a pale blue —
    quieter than the selection, gone the moment the pointer moves on */
 .tree-view__node--hovered {
-  background: #eff6ff;
+  background: var(--nc-inspector-select-soft);
 }
 
 .tree-view__node--selected,
 .tree-view__node--selected:hover {
-  background: #e4e4e7;
+  background: var(--nc-surface-strong);
 }
 
 /* The Ctrl (multi) mode wears YELLOW, here as in the canvas — the whole picked branch lights up.
    No radius: adjacent picked rows must read as ONE band, not an accordion of pills */
 .tree-view__node--multi,
 .tree-view__node--multi:hover {
-  background: #fef08a;
+  background: color-mix(in srgb, var(--nc-inspector-pick) 32%, transparent);
   border-radius: 0;
 }
 
 /* Ctrl held: pointing at a row promises the yellow pick, the way ctrl-hover does in the canvas */
 .tree-view--ctrl .tree-view__node:hover {
-  background: #fef9c3;
+  background: var(--nc-inspector-pick-soft);
 }
 
 .tree-view--ctrl .tree-view__node--multi:hover {
-  background: #fde047;
+  background: color-mix(in srgb, var(--nc-inspector-pick) 45%, transparent);
 }
 
 .tree-view--ctrl .tree-view__slot:hover {
-  background: #fef9c3;
+  background: var(--nc-inspector-pick-soft);
 }
 
 .tree-view--ctrl .tree-view__slot--multi:hover {
-  background: #fde047;
+  background: color-mix(in srgb, var(--nc-inspector-pick) 45%, transparent);
 }
 
 /* a block of a DISCONNECTED distribution: still in the page, left out by the site — its name
    struck through, a small amber "off" beside it (disconnected.ts) */
 .tree-view__node--off .tree-view__label {
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   text-decoration: line-through;
 }
 
@@ -95,8 +95,8 @@
   flex: none;
   padding: 0 5px;
   border-radius: 3px;
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--nc-warning-soft);
+  color: var(--nc-warning);
   font-size: var(--mosetta-wb-font-xs);
   line-height: 16px;
 }
@@ -106,8 +106,8 @@
   flex: none;
   padding: 0 5px;
   border-radius: 3px;
-  background: #dbeafe;
-  color: #1d4ed8;
+  background: var(--nc-info-soft);
+  color: var(--nc-info);
   font-size: var(--mosetta-wb-font-xs);
   line-height: 16px;
 }
@@ -115,7 +115,7 @@
 /* a slot's section title (the default one included) — the children under it live in that slot.
    Not a node, but a DOOR and a selectable one: plain click selects it, Ctrl passes to children */
 .tree-view__slot {
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   font-size: var(--mosetta-wb-font-xs);
   padding: 2px 8px;
   letter-spacing: 0.02em;
@@ -124,20 +124,20 @@
 }
 
 .tree-view__slot:hover {
-  background: #f4f4f5;
+  background: var(--nc-surface-hover);
 }
 
 .tree-view__slot--multi,
 .tree-view__slot--multi:hover {
-  background: #fef08a;
+  background: color-mix(in srgb, var(--nc-inspector-pick) 32%, transparent);
   border-radius: 0;
 }
 
 /* the slot IS the selection — same gray the selected node row wears */
 .tree-view__slot--selected,
 .tree-view__slot--selected:hover {
-  background: #e4e4e7;
-  color: #3f3f46;
+  background: var(--nc-surface-strong);
+  color: var(--nc-ink);
 }
 
 
@@ -154,7 +154,7 @@
   border: 0;
   border-radius: 3px;
   background: none;
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   cursor: pointer;
 }
 
@@ -170,8 +170,8 @@
 }
 
 .tree-view__fold:hover {
-  color: #27272a;
-  background: #e4e4e7;
+  color: var(--nc-ink);
+  background: var(--nc-surface-strong);
 }
 
 .tree-view__fold--none {
@@ -200,9 +200,10 @@
   display: flex;
   align-items: center;
   border: 0;
+  border-radius: 3px;
   background: none;
   cursor: pointer;
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   padding: 1px;
 }
 
@@ -213,11 +214,11 @@
 
 /* purple is the MOVE colour, everywhere the mode shows */
 .tree-view__move:hover {
-  color: #8b5cf6;
+  color: var(--nc-purple);
 }
 
 .tree-view__remove:hover {
-  color: #dc2626;
+  color: var(--nc-danger);
 }
 
 /* The MOVE mode: rows stop being targets — the GAPS between them take over. A zone is flat in
@@ -236,7 +237,7 @@
 /* the travelling branch wears the mode's colour */
 .tree-view__node--moving,
 .tree-view--move .tree-view__node--moving:hover {
-  background: #ede9fe;
+  background: var(--nc-purple-soft);
 }
 
 .tree-view__move-zone {
@@ -260,7 +261,7 @@
   height: 2px;
   margin-top: -1px;
   border-radius: 1px;
-  background: #8b5cf6;
+  background: var(--nc-purple);
 }
 
 .tree-view__move-tip {
@@ -270,8 +271,8 @@
   margin-right: 12px;
   padding: 1px 6px;
   border-radius: 3px;
-  background: #8b5cf6;
-  color: #ffffff;
+  background: var(--nc-purple);
+  color: var(--nc-accent-ink);
   font-size: calc(var(--mosetta-wb-font-2xs) - 1px);
   line-height: 12px;
   cursor: pointer;
@@ -283,21 +284,31 @@
 
 /* …and the tip itself answers the pointer: a shade deeper right before the click */
 .tree-view__move-tip:hover {
-  background: #7c3aed;
+  background: color-mix(in srgb, var(--nc-purple) 84%, var(--nc-ink));
 }
 
 .tree-view__error {
-  color: #dc2626;
+  color: var(--nc-danger);
   padding: 4px 8px;
 }
 
 /* a PREFAB's own blocks under its node: seen, not changed — quieter than the page's; a click on
    one selects it to be seen, read-only (prefabParts.ts) */
 .tree-view__node--prefab {
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   font-style: italic;
 }
 
 .tree-view__node--prefab.tree-view__node--selected {
-  color: #52525b;
+  color: var(--nc-muted);
+}
+
+.tree-view__save:focus-visible,
+.tree-view__fold:focus-visible,
+.tree-view__move:focus-visible,
+.tree-view__remove:focus-visible,
+.tree-view__node:focus-visible,
+.tree-view__slot:focus-visible {
+  outline: 2px solid var(--nc-focus-outline);
+  outline-offset: -2px;
 }

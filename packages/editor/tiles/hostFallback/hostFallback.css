@@ -6,7 +6,7 @@
   align-items: center;
   justify-content: center;
   padding: 16px;
-  color: #a1a1aa;
+  color: var(--nc-subtle);
   font: var(--mosetta-wb-font)/1.4 ui-sans-serif, system-ui, sans-serif;
   text-align: center;
 }

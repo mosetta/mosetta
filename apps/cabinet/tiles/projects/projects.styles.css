@@ -2,17 +2,17 @@
    (the only saturated colours on the page). Bricolage Grotesque names things, the system face
    explains them, IBM Plex Mono carries addresses. */
 .cab {
-  --cab-canvas: var(--nc-bg, #eef1f7);
-  --cab-surface: var(--nc-surface, #ffffff);
-  --cab-ink: var(--nc-ink, #1b1f33);
-  --cab-muted: var(--nc-muted, #5b6179);
-  --cab-line: var(--nc-border, #dde2ee);
-  --cab-bare: var(--nc-surface-2, #e3e7f1);
-  --cab-accent: var(--nc-accent, #2f5bea);
-  --cab-accent-ink: var(--nc-accent-ink, #ffffff);
-  --cab-pending: var(--nc-warning, #9a6400);
-  --cab-pending-soft: var(--nc-warning-soft, #fdf1d6);
-  --cab-danger: var(--nc-danger, #c2382b);
+  --cab-canvas: var(--nc-bg);
+  --cab-surface: var(--nc-surface);
+  --cab-ink: var(--nc-ink);
+  --cab-muted: var(--nc-muted);
+  --cab-line: var(--nc-border);
+  --cab-bare: var(--nc-surface-2);
+  --cab-accent: var(--nc-accent);
+  --cab-accent-ink: var(--nc-accent-ink);
+  --cab-pending: var(--nc-warning);
+  --cab-pending-soft: var(--nc-warning-soft);
+  --cab-danger: var(--nc-danger);
   --cab-display: 'Bricolage Grotesque', ui-sans-serif, system-ui, sans-serif;
   --cab-body: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --cab-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -52,8 +52,8 @@
   color: inherit;
 }
 
-.cab :focus-visible {
-  outline: 2px solid var(--cab-accent);
+:where(.cab) :focus-visible {
+  outline: 2px solid var(--nc-focus-outline);
   outline-offset: 2px;
 }
 
@@ -266,7 +266,7 @@
 }
 
 .cab-button:hover {
-  border-color: #c3cadb;
+  border-color: var(--nc-border-strong);
 }
 
 .cab-button--primary {
@@ -276,8 +276,8 @@
 }
 
 .cab-button--primary:hover {
-  border-color: #2449c9;
-  background: #2449c9;
+  border-color: var(--nc-accent-hover);
+  background: var(--nc-accent-hover);
 }
 
 /* an icon in a button, before its words */
@@ -295,12 +295,12 @@
 .cab-button--danger {
   border-color: var(--cab-danger);
   background: var(--cab-danger);
-  color: #fff !important;
+  color: var(--nc-danger-ink) !important;
 }
 
 .cab-button--danger:hover {
-  border-color: #a12b20;
-  background: #a12b20;
+  border-color: var(--nc-danger-hover);
+  background: var(--nc-danger-hover);
 }
 
 .cab-button:disabled {
@@ -313,7 +313,7 @@
 /* a site to come: the first card of the grid, dashed — the place a new one goes */
 .cab-card.cab-new {
   justify-content: space-between;
-  border: 1.5px dashed #c3cadb;
+  border: 1.5px dashed var(--nc-border-strong);
   background: transparent;
 }
 
@@ -351,8 +351,8 @@
 }
 
 .cab-new__address:focus-within {
-  border-color: var(--cab-accent);
-  box-shadow: 0 0 0 3px rgb(47 91 234 / 15%);
+  border-color: var(--nc-focus-outline);
+  box-shadow: var(--nc-focus-shadow);
 }
 
 .cab-new__input {
@@ -365,6 +365,12 @@
   color: var(--cab-ink);
   font: inherit;
   outline: none;
+}
+
+.cab .cab-new__input:focus,
+.cab .cab-new__input:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 .cab-new__domain {
@@ -404,13 +410,13 @@
 }
 
 .cab-card:hover {
-  border-color: #c9d0e0;
-  box-shadow: 0 6px 20px rgb(27 31 51 / 6%);
+  border-color: var(--nc-border-strong);
+  box-shadow: var(--nc-shadow-sm);
 }
 
 .cab-card--ghost {
   min-height: 176px;
-  background: linear-gradient(100deg, var(--cab-surface) 30%, #f5f7fb 50%, var(--cab-surface) 70%) 0 0 / 300% 100%;
+  background: linear-gradient(100deg, var(--cab-surface) 30%, var(--nc-surface-hover) 50%, var(--cab-surface) 70%) 0 0 / 300% 100%;
   animation: cab-shimmer 1.4s linear infinite;
 }
 
@@ -516,7 +522,7 @@
 }
 
 .cab-icon-button--danger:hover {
-  background: #fdecea;
+  background: var(--nc-danger-soft);
   color: var(--cab-danger) !important;
 }
 
@@ -623,7 +629,7 @@
   align-items: flex-start;
   justify-content: center;
   padding: 14vh 16px 16px;
-  background: rgb(27 31 51 / 38%);
+  background: var(--nc-backdrop);
 }
 
 .cab-modal__card {
@@ -634,7 +640,7 @@
   padding: 22px;
   border-radius: var(--cab-radius);
   background: var(--cab-surface);
-  box-shadow: 0 18px 48px rgb(27 31 51 / 25%);
+  box-shadow: var(--nc-shadow-lg);
 }
 
 .cab-modal__title {
@@ -664,9 +670,11 @@
   font: 14px/1 var(--cab-mono);
 }
 
-.cab-modal__input:focus {
-  border-color: var(--cab-accent);
+.cab-modal__input:focus,
+.cab-modal__input:focus-visible {
   outline: none;
+  border-color: var(--nc-focus-outline);
+  box-shadow: var(--nc-focus-shadow);
 }
 
 .cab-modal__problem {

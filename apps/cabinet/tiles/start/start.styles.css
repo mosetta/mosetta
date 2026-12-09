@@ -71,7 +71,7 @@
 }
 
 .iv-progress__dot--done {
-  background: #9db2f4;
+  background: var(--nc-accent-border);
 }
 
 .iv-progress__dot--now {
@@ -116,8 +116,9 @@
   height: 46px;
   margin-top: 20px;
   padding: 0 20px;
-  background: #1b1f33;
-  border-color: #1b1f33;
+  background: var(--nc-ink);
+  border-color: var(--nc-ink);
+  color: var(--nc-bg) !important;
 }
 
 .iv-connect svg {
@@ -145,12 +146,12 @@
 
 .iv-option:hover {
   border-color: var(--cab-accent);
-  background: #f4f6fe;
+  background: var(--nc-accent-soft);
 }
 
 .iv-option--on {
   border-color: var(--cab-accent);
-  background: #e8edfd;
+  background: color-mix(in srgb, var(--nc-accent) 18%, var(--nc-surface));
   box-shadow: inset 0 0 0 1px var(--cab-accent);
 }
 
@@ -174,9 +175,11 @@
   outline: none;
 }
 
-.iv-own__field:focus {
-  border-color: var(--cab-accent);
-  box-shadow: 0 0 0 3px rgb(47 91 234 / 15%);
+.iv-own__field:focus,
+.iv-own__field:focus-visible {
+  outline: none;
+  border-color: var(--nc-focus-outline);
+  box-shadow: var(--nc-focus-shadow);
 }
 
 .iv-own .cab-button {
@@ -301,7 +304,7 @@
 }
 
 .iv-found__ghost--busy {
-  background: linear-gradient(100deg, var(--cab-canvas) 30%, #f7f8fc 50%, var(--cab-canvas) 70%);
+  background: linear-gradient(100deg, var(--cab-canvas) 30%, var(--nc-surface-hover) 50%, var(--cab-canvas) 70%);
   background-size: 300% 100%;
   animation: iv-shimmer 1.4s ease-in-out infinite;
 }
@@ -353,7 +356,7 @@
 .iv-found__swatch {
   width: 18px;
   height: 18px;
-  border: 1px solid rgb(27 31 51 / 15%);
+  border: 1px solid var(--nc-border);
   border-radius: 5px;
 }
 
