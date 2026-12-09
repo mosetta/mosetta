@@ -24,7 +24,7 @@ const REQUEST_CATALOGUE_REUSE_MS = 2_000;
  * HTTP subrequests on every step, while live source generation, roles, scopes, and sessions still check.
  */
 export function requestScopedPermissions(permissions: Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'>): Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'> {
-  const kept = new Map<string, IPermissionCatalogueSnapshot>();
+  const kept = new Map<string, { readonly snapshot: IPermissionCatalogueSnapshot; readonly cachedAtMs: number }>();
   const inFlight = new Map<string, Promise<IPermissionCatalogueSnapshot>>();
   const cloneSnapshot = (snapshot: IPermissionCatalogueSnapshot): IPermissionCatalogueSnapshot => ({
     entries: snapshot.entries.map((entry) => ({ ...entry })),
@@ -38,17 +38,17 @@ export function requestScopedPermissions(permissions: Pick<ProjectPermissionCata
       const key = JSON.stringify([sources, [...new Set(disabled)].sort()]);
       const now = Date.now();
       const held = kept.get(key);
-      const reuseUntil = held
-        ? (held.expiresAtMs === null ? held.checkedAtMs + REQUEST_CATALOGUE_REUSE_MS : Math.min(held.expiresAtMs, held.checkedAtMs + REQUEST_CATALOGUE_REUSE_MS))
-        : 0;
-      if (held && now >= held.checkedAtMs && now < reuseUntil) {
-        return cloneSnapshot(held);
+      const ttlMs = held?.snapshot.expiresAtMs === null || held?.snapshot.expiresAtMs === undefined
+        ? REQUEST_CATALOGUE_REUSE_MS
+        : Math.max(0, Math.min(REQUEST_CATALOGUE_REUSE_MS, held.snapshot.expiresAtMs - held.snapshot.checkedAtMs));
+      if (held && now >= held.cachedAtMs && now < held.cachedAtMs + ttlMs) {
+        return cloneSnapshot(held.snapshot);
       }
       const pending = inFlight.get(key);
       if (pending) return cloneSnapshot(await pending);
       const loading = Promise.resolve(permissions.snapshot(providers, disabled, fresh))
         .then((loaded) => {
-          kept.set(key, cloneSnapshot(loaded));
+          kept.set(key, { snapshot: cloneSnapshot(loaded), cachedAtMs: Date.now() });
           return loaded;
         })
         .finally(() => {
