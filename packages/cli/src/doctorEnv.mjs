@@ -286,15 +286,25 @@ async function checkMigrations(fetchImpl, urls, token) {
       };
     }
     const body = await res.json();
-    const count = Array.isArray(body?.recordedMigrations) ? body.recordedMigrations.length : 0;
-    return count > 0
-      ? { id: 'migrations', status: 'pass', message: `${count} recorded registry migration(s) verified` }
-      : {
+    const recordedCount = Array.isArray(body?.recordedMigrations) ? body.recordedMigrations.length : 0;
+    if (recordedCount > 0) {
+      return { id: 'migrations', status: 'pass', message: `${recordedCount} recorded registry migration(s) verified` };
+    }
+    if (body?.ok === true && (Array.isArray(body?.ioOps) || Array.isArray(body?.creations))) {
+      const pendingOps = (Array.isArray(body.ioOps) ? body.ioOps.length : 0)
+        + (Array.isArray(body.creations) ? body.creations.length : 0);
+      return {
         id: 'migrations',
-        status: 'fail',
-        message: 'no recorded registry migrations reported',
-        hint: 'Run POST /v1/operator/migrate against this environment.',
+        status: 'pass',
+        message: `primary registry schema healthy (${pendingOps} pending operation(s))`,
       };
+    }
+    return {
+      id: 'migrations',
+      status: 'fail',
+      message: 'unexpected response from GET /v1/operator/migrate',
+      hint: 'Run POST /v1/operator/migrate against this environment.',
+    };
   } catch (err) {
     return {
       id: 'migrations',
@@ -353,7 +363,7 @@ export async function runEnvDoctor(envUrl, options = {}) {
   let token = options.token?.trim() || env.MOSETTA_TOKEN?.trim() || null;
   if (!token && !options.skipStoredToken) {
     try {
-      const saved = await tokenFor(installationOf({ cabinet: urls.platform }), { dir: options.dir, env });
+      const saved = await tokenFor(installationOf(urls.platform), { dir: options.dir, env });
       token = saved?.token ?? null;
     } catch {
       // safe: anonymous doctor run continues without stored credentials

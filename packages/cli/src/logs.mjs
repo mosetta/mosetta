@@ -91,15 +91,29 @@ export function resolveLogsSiteOrigin(root, options = {}) {
   return `https://${subdomain}.${domain}`;
 }
 
-async function resolveAuthToken(root, options) {
+function deriveCabinetFromSite(siteOrigin) {
+  const parsed = new URL(siteOrigin);
+  const parts = parsed.hostname.split('.');
+  if (parts.length < 3) return null;
+  const rootDomain = parts.slice(1).join('.');
+  const platformDomain = rootDomain === 'mosetta.app' ? 'mosetta.org' : rootDomain;
+  return `${parsed.protocol}//platform.${platformDomain}${parsed.port ? `:${parsed.port}` : ''}`;
+}
+
+async function resolveAuthToken(root, options, siteOrigin) {
   if (options.token?.trim()) return options.token.trim();
-  const envToken = (options.env ?? process.env).MOSETTA_TOKEN?.trim();
+  const env = options.env ?? process.env;
+  const envToken = env.MOSETTA_TOKEN?.trim();
   if (envToken) return envToken;
-  const pubTarget = publishTargetOf(root, options.target ?? 'default');
-  const cabinet = options.cabinet?.trim() || pubTarget?.cabinet;
+  let pubCabinet = null;
+  try {
+    pubCabinet = publishTargetOf(root, options.target ?? 'default', { cabinet: options.cabinet }, env)?.cabinet ?? null;
+  } catch {
+    // safe: allow direct --site / --cabinet usage outside a linked project
+  }
+  const cabinet = options.cabinet?.trim() || env.MOSETTA_CABINET?.trim() || pubCabinet || (siteOrigin ? deriveCabinetFromSite(siteOrigin) : null);
   if (!cabinet) return null;
-  const installation = installationOf({ cabinet });
-  const stored = await tokenFor(installation, { dir: options.dir, env: options.env ?? process.env });
+  const stored = await tokenFor(installationOf(cabinet), { dir: options.dir, env });
   return stored?.token ?? null;
 }
 
@@ -181,7 +195,7 @@ export function logsLinesOf(result, options = {}) {
 export async function runLogs(root, options = {}) {
   const fetchImpl = options.fetchImpl ?? fetch;
   const siteOrigin = resolveLogsSiteOrigin(root, options);
-  const token = await resolveAuthToken(root, options);
+  const token = await resolveAuthToken(root, options, siteOrigin);
   const url = buildTelemetryUrl(siteOrigin, options);
   const headers = { accept: options.tail ? 'text/event-stream' : 'application/json' };
   if (token) headers.authorization = `Bearer ${token}`;
