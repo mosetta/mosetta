@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/blog-kit",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "license": "MIT",
   "description": "@mosetta/blog-kit tile palette: the blocks a blog needs beyond the UI kit — an article list fed by the server, a slider of images, an external script tag for the site's analytics.",
   "repository": {
