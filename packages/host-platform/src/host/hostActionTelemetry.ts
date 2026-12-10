@@ -1,7 +1,7 @@
 import { parseTileId } from '@mosetta/core/naming';
 import { HostContextCodec, IDENTITY_HEADER } from '@mosetta/server-action/core';
 import type { IExecutionTarget } from '@mosetta/server/factoryGate';
-import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry';
+import { RequestTrace, TRACE_ID_HEADER, TraceIdGenerator } from '@mosetta/telemetry';
 import {
   hostWorkbenchActionEnd,
   hostWorkbenchActionPhase,
@@ -121,7 +121,8 @@ export function finishRunnerResponse(
   const measured = options.actionTrace?.finish(response, options.waitUntil) ?? response;
   const answered = options.shared ? asShared(measured) : measured;
   traceSession.finish(answered.status);
-  const traceId = traceSession.trace?.traceId;
+  const traceId = traceSession.trace?.traceId
+    ?? (answered.status >= 400 ? TraceIdGenerator.newTraceId() : undefined);
   if (!traceId || answered.headers.has(TRACE_ID_HEADER)) return answered;
   const headers = new Headers(answered.headers);
   headers.set(TRACE_ID_HEADER, traceId);

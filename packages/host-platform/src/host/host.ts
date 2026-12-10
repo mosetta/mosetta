@@ -37,7 +37,7 @@ import type { TKeepAlive } from './hostPreviewDoors';
 import { secretsThrough } from './hostSecrets';
 import { finishRunnerResponse, runUnmeasured, startHostActionTrace } from './hostActionTelemetry';
 import type { HostActionTrace } from './hostActionTelemetry';
-import { startHostRequestTrace } from './hostTelemetry';
+import { isExternalServerAction, startHostRequestTrace } from './hostTelemetry';
 import { asLooked, lookOf, withLook } from './previewOverride';
 import { withDefaultIcon } from './siteIcon';
 
@@ -229,8 +229,10 @@ async function serveThroughRunner(
 ): Promise<Response> {
   const { request, url, config, runner, ctx, execution, run, waitUntil, keepAlive, previewToken } = input;
   const actionTrace = startHostActionTrace(request, config);
+  const isExternalAction = isExternalServerAction(url.pathname);
   const traceSession = await startHostRequestTrace(request, config, {
-    enabled: !isEditingSurface(url, config) && !url.pathname.startsWith('/__mosetta__/'),
+    enabled: (isExternalAction || !isEditingSurface(url, config)) && !url.pathname.startsWith('/__mosetta__/'),
+    isAction: isExternalAction,
     waitUntil,
   });
   const admitted = await admitThroughGate(request, config, { run, traceSession });

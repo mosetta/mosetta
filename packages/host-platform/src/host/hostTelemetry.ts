@@ -152,24 +152,40 @@ const NOOP_TRACE_SESSION: IHostRequestTraceSession = {
   finish: () => undefined,
 };
 
+/** True for non-editor, non-cabinet user ServerAction routes that should emit project telemetry. */
+export function isExternalServerAction(pathname: string): boolean {
+  if (!pathname.startsWith('/api/server-action/')) return false;
+  return !pathname.startsWith('/api/server-action/@mosetta/editor@')
+    && !pathname.startsWith('/api/server-action/@mosetta/editor/')
+    && !pathname.startsWith('/api/server-action/@mosetta/cabinet@')
+    && !pathname.startsWith('/api/server-action/@mosetta/cabinet/');
+}
+
 /** Initialize per-request edge telemetry tracing for public host traffic (no-op when disabled). */
 export async function startHostRequestTrace(
   request: Request,
   config: IHostConfig,
-  options: { readonly enabled: boolean; readonly waitUntil?: (work: Promise<unknown>) => void },
+  options: { readonly enabled: boolean; readonly isAction?: boolean; readonly waitUntil?: (work: Promise<unknown>) => void },
 ): Promise<IHostRequestTraceSession> {
-  const telemetryHost = options.enabled ? config.telemetry : null;
-  if (!telemetryHost) return NOOP_TRACE_SESSION;
-
+  if (!options.enabled) return NOOP_TRACE_SESSION;
   const url = new URL(request.url);
   const projectId = config.projectId ?? HOST_PROJECT;
   const trace = new RequestTrace({
     projectId,
     traceId: request.headers.get(TRACE_ID_HEADER) || undefined,
     host: url.host,
-    path: url.pathname + url.search,
-    stage: 'edge',
+    path: options.isAction ? url.pathname : (url.pathname + url.search),
+    stage: options.isAction ? 'action' : 'edge',
   });
+  const telemetryHost = config.telemetry;
+  if (!telemetryHost) {
+    // Correlation-only session: stamps X-Mosetta-Trace-Id and error JSON traceId without requiring a sink.
+    return {
+      trace,
+      factoryTelemetry: { trace, projectId },
+      finish: () => undefined,
+    };
+  }
   const ip = config.clientIp?.(request) ?? '';
   const ua = request.headers.get('user-agent') ?? '';
   if (telemetryHost.tokenSecret) {
@@ -192,7 +208,7 @@ export async function startHostRequestTrace(
       const flushed = telemetryHost.sink.flush?.();
       if (flushed) options.waitUntil?.(flushed.catch(() => undefined));
     },
-    ...(telemetryHost.tokenSecret ? {
+    ...(!options.isAction && telemetryHost.tokenSecret ? {
       clientConfigFor: async ({ route, pageId }) => {
         const ingestUrl = telemetryHost.browserIngestUrl || TELEMETRY_BEACON_PATH;
         const ingestToken = await TelemetryTokenService.signIngestToken({
