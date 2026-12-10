@@ -221,4 +221,33 @@ describe('StylesheetInjector', () => {
       { rel: 'stylesheet', href: 'https://host.example/@acme/app@1.0.0/forms/card/card.styles.css' },
     ]);
   });
+
+  it('keeps discovered secondary-host base in sourceBaseOf and artifactUrl after ensureDescriptorBeforeLoad caches a descriptor without provider', async () => {
+    const tileId = '@mosetta/docs@0.0.16/docsShell/component';
+    const platformBase = 'https://code.mosetta.dev/projects/platform/';
+    const docsBase = 'https://code.mosetta.dev/projects/docs/';
+    const fetched: string[] = [];
+
+    const index = new TileCatalogIndex({
+      base: platformBase,
+      realmCatalog: {},
+      sources: { docs: docsBase },
+      placed: {},
+      fetchImpl: (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        fetched.push(url);
+        if (url === `${docsBase}@mosetta/docs@0.0.16/docsShell/docsShell.component.json`) {
+          return Promise.resolve(new Response(JSON.stringify({ id: tileId, integrity: 'sha256-abc1234567890abcdef' }), { status: 200 }));
+        }
+        return Promise.resolve(new Response('Not found', { status: 404 }));
+      },
+    });
+
+    await index.ensureDescriptorBeforeLoad(tileId, `${platformBase}@mosetta/editor@0.0.105/canvas/canvas.component.js`);
+
+    expect(fetched).toEqual([`${docsBase}@mosetta/docs@0.0.16/docsShell/docsShell.component.json`]);
+    expect(index.sourceBaseOf(tileId, platformBase)).toBe(docsBase);
+    expect(index.artifactUrl(tileId, 'docsShell.component.js', platformBase))
+      .toContain(`${docsBase}@mosetta/docs@0.0.16/docsShell/docsShell.component.js?v=`);
+  });
 });

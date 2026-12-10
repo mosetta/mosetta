@@ -173,8 +173,10 @@ export class TileCatalogIndex {
   }
 
   sourceBaseOf(id: string, providerBase: string): string {
+    const found = this.foundAt.get(id) ?? this.foundAt.get(canonicalCatalogId(id));
+    if (found) return found;
     const entry = this.entryOf(id);
-    if (!entry) return this.foundAt.get(id) ?? this.foundAt.get(canonicalCatalogId(id)) ?? providerBase;
+    if (!entry) return providerBase;
     return (entry.provider ? this.sources[entry.provider] : this.base) || providerBase;
   }
 
