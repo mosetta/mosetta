@@ -156,24 +156,34 @@ jobs:
           export MOSETTA_AUTH_ORIGINS="${MOSETTA_CABINET},${MOSETTA_API}"
           platform_catalog="https://code.${STAGE_VPS_DOMAIN}/projects/platform/index.json"
           cli=(node packages/cli/bin/mosetta.mjs)
-          catalog_status=$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' "$platform_catalog")
-          case "$catalog_status" in
-            200) platform_build=(--released "$platform_catalog") ;;
-            404) platform_build=(--standalone) ;;
-            *) echo "Unable to read the stage platform catalog (HTTP $catalog_status)" >&2; exit 1 ;;
-          esac
-          "${cli[@]}" build --root apps/platform "${platform_build[@]}"
-          platform_artifacts=$(node --input-type=module - <<'NODE'
+          # Push each platform palette sequentially so a coordinated multi-package
+          # release stays well under the edge-runtime isolate CPU budget instead of
+          # uploading 500+ files in a single monolithic request.
+          for root in packages/framework packages/blog-kit packages/i18n-kit packages/ui-kit-react packages/editor apps/platform; do
+            catalog_status=$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' "$platform_catalog")
+            case "$catalog_status" in
+              200) platform_build=(--released "$platform_catalog") ;;
+              404) platform_build=(--standalone) ;;
+              *) echo "Unable to read the stage platform catalog (HTTP $catalog_status)" >&2; exit 1 ;;
+            esac
+            extra_flags=()
+            if [[ "$root" == packages/* ]]; then
+              extra_flags=(--no-showcase)
+            fi
+            "${cli[@]}" build --root "$root" "${platform_build[@]}" "${extra_flags[@]}"
+            platform_artifacts=$(DIST_DIR="$root/dist" node --input-type=module <<'NODE'
           import { builtDistribution } from './packages/cli/src/builtDistribution.mjs';
-          const { catalogs } = builtDistribution('apps/platform/dist');
+          const { catalogs } = builtDistribution(process.env.DIST_DIR);
           console.log(catalogs.public.length + catalogs.private.length);
           NODE
-          )
-          if [[ "$platform_artifacts" -gt 0 ]]; then
-            "${cli[@]}" push --root apps/platform --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path platform --no-build
-          else
-            echo 'Platform artifacts already provided by the stage catalog.'
-          fi
+            )
+            if [[ "$platform_artifacts" -gt 0 ]]; then
+              echo "Pushing $root ($platform_artifacts entries) to stage-vps platform..."
+              "${cli[@]}" push --root "$root" --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path platform --no-build
+            else
+              echo "$root artifacts already provided by the stage catalog."
+            fi
+          done
 
       - name: Build and push cabinet and docs palettes to stage-vps
         if: steps.check_secrets.outputs.palettes == 'true'
