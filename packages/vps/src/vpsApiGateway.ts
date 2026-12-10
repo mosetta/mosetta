@@ -94,7 +94,7 @@ export class VpsApiGateway {
 
   apiProjectConfigOf(): ReturnType<typeof portableProjectConfigOf> {
     return portableProjectConfigOf(this.apiEnvOf(), {
-      registryDb: this.opts.db.registryDb,
+      registryDb: this.opts.db.strongRegistryDb,
       databaseGrant: vpsDatabaseGrant,
       clientIp: caddyClientIp,
     });
@@ -106,7 +106,7 @@ export class VpsApiGateway {
     const builderVersion = cfg.env.BUILDER_VERSION?.trim() || '0.0.14';
     return portableApiConfigOf(this.apiEnvOf(), {
       project: this.apiProjectConfigOf(),
-      registryDb: db.registryDb,
+      registryDb: db.strongRegistryDb,
       storeFetch: this.opts.storeFetch,
       allowHttpLocalIssuer: cfg.allowInsecure,
       builder: builderUrl

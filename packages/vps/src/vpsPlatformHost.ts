@@ -249,7 +249,7 @@ export class VpsPlatformHost {
   private serviceHostRuntimeOf(): IServiceHostRuntime {
     const { config: cfg, db, authorities } = this.opts;
     return createPlatformServiceHostRuntime({
-      platform: authorities.platformConfigOf(),
+      platform: authorities.platformConfigOf({ freshRegistry: true }),
       internalSecret: cfg.internalSecret,
       sourcePolicies: platformSourcePoliciesOf(authorities.platformEnvOf()),
       contentSourcePolicy: authorities.contentSourcePolicyOf,
