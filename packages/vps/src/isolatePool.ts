@@ -195,7 +195,11 @@ export class WarmIsolatePool {
     const worker = await this.host.createUserWorker({
       servicePath: dir,
       allowRemoteModules: false,
-      permissions: { allow_net: [this.allowedHost] },
+      // Explicitly pass an empty isolated env table alongside `allow_env: []` so host env vars are
+      // never exposed while `process.env.*` reads return `undefined` instead of crashing in
+      // supabase/edge-runtime's `ext:deno_node/_process/process.ts` (`Deno.errors.NotCapable` is undefined).
+      envVars: [],
+      permissions: { allow_net: [this.allowedHost], allow_env: [] },
       memoryLimitMb: this.memoryLimitMb,
       ...isolateLimitsFor(name, this.workerTimeoutMs),
       noModuleCache: ephemeral,
@@ -228,7 +232,8 @@ export class WarmIsolatePool {
         const worker = await this.host.createUserWorker({
           servicePath: previous.dir,
           allowRemoteModules: false,
-          permissions: { allow_net: [this.allowedHost] },
+          envVars: [],
+          permissions: { allow_net: [this.allowedHost], allow_env: [] },
           memoryLimitMb: this.memoryLimitMb,
           ...isolateLimitsFor(name, this.workerTimeoutMs),
           noModuleCache: false,

@@ -7,7 +7,12 @@ import { WarmIsolatePool, isolateLimitsFor, isolateTimeoutFor } from '../src/iso
 
 function stubHost(onWrite?: (filePath: string) => Promise<void> | void) {
   const dirs: string[] = [];
-  const createCalls: { servicePath: string; forceCreate?: boolean }[] = [];
+  const createCalls: {
+    servicePath: string;
+    forceCreate?: boolean;
+    envVars?: readonly (readonly [string, string])[];
+    permissions?: { readonly allow_net: readonly string[]; readonly allow_env?: readonly string[] };
+  }[] = [];
   const host: IEdgeRuntimeHost = {
     mkdir: vi.fn((dir) => {
       dirs.push(dir);
@@ -17,7 +22,12 @@ function stubHost(onWrite?: (filePath: string) => Promise<void> | void) {
     rm: vi.fn(() => Promise.resolve()),
     applySupabaseTag: vi.fn(),
     createUserWorker: vi.fn((opts) => {
-      createCalls.push({ servicePath: opts.servicePath, forceCreate: opts.forceCreate });
+      createCalls.push({
+        servicePath: opts.servicePath,
+        forceCreate: opts.forceCreate,
+        envVars: opts.envVars,
+        permissions: opts.permissions,
+      });
       return Promise.resolve({ fetch: vi.fn(() => Promise.resolve(new Response('ok'))) });
     }),
   };
@@ -104,6 +114,11 @@ describe('VPS isolate wall-clock and CPU limit policy (PM-0023)', () => {
     expect(refreshed).not.toBe(first);
     expect(createCalls).toHaveLength(2);
     expect(createCalls[1]?.forceCreate).toBe(true);
+    // Both cold spawn and warm respawn isolate host env with `envVars: []` + `allow_env: []`.
+    expect(createCalls[0]?.envVars).toEqual([]);
+    expect(createCalls[0]?.permissions).toEqual({ allow_net: ['public-egress:9001'], allow_env: [] });
+    expect(createCalls[1]?.envVars).toEqual([]);
+    expect(createCalls[1]?.permissions).toEqual({ allow_net: ['public-egress:9001'], allow_env: [] });
 
     // Concurrent ephemeral spawns use unique directories so teardown never clobbers a sibling.
     const [eph1, eph2] = await Promise.all([

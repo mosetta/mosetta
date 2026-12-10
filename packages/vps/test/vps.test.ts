@@ -153,7 +153,8 @@ describe('EdgeRuntimeWorkerLoader', () => {
     expect(await res.text()).toBe('ok');
 
     expect(harness.createCalls).toHaveLength(1);
-    expect(harness.createCalls[0].permissions).toEqual({ allow_net: ['public-egress:9123'] });
+    expect(harness.createCalls[0].permissions).toEqual({ allow_net: ['public-egress:9123'], allow_env: [] });
+    expect(harness.createCalls[0].envVars).toEqual([]);
     expect(harness.createCalls[0].allowRemoteModules).toBe(false);
     const servicePath = harness.createCalls[0].servicePath;
     expect(servicePath.startsWith('/tmp/test-isolates/')).toBe(true);

@@ -32,7 +32,10 @@ export interface IEdgeRuntimeCreateOptions {
   readonly cpuTimeHardLimitMs?: number;
   readonly noModuleCache?: boolean;
   readonly allowRemoteModules?: boolean;
-  readonly permissions?: { readonly allow_net: readonly string[] };
+  readonly permissions?: {
+    readonly allow_net: readonly string[];
+    readonly allow_env?: readonly string[];
+  };
   readonly importMapPath?: string;
   readonly envVars?: readonly (readonly [string, string])[];
   readonly forceCreate?: boolean;
