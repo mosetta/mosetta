@@ -13,12 +13,14 @@ export interface IWarmIsolatePoolOptions {
   readonly maxWarmIsolates: number;
   readonly memoryLimitMb: number;
   readonly workerTimeoutMs: number;
+  readonly now?: () => number;
 }
 
 const TRUSTED_CODE_PUBLISH_TIMEOUT_MS = 300_000;
 const TRUSTED_CODE_PUBLISH_CPU_SOFT_LIMIT_MS = 15_000;
 const TRUSTED_CODE_PUBLISH_CPU_HARD_LIMIT_MS = 30_000;
 const TRUSTED_CODE_PUBLISH_ISOLATE_RE = /^(?:iso:\|.+:)?sa:@mosetta\/api@[^/+:]+\/code\/server(?:\+|$)/;
+const WARM_REFRESH_MARGIN_MS = 10_000;
 
 export interface IIsolateExecutionLimits {
   readonly workerTimeoutMs: number;
@@ -110,7 +112,11 @@ export class WarmIsolatePool {
 
   private readonly workerTimeoutMs: number;
 
+  private readonly now: () => number;
+
   private readonly warm = new Map<string, IWarmIsolate>();
+
+  private readonly inflight = new Map<string, Promise<IWarmIsolate>>();
 
   constructor(options: IWarmIsolatePoolOptions) {
     this.host = options.host;
@@ -120,6 +126,7 @@ export class WarmIsolatePool {
     this.maxWarmIsolates = options.maxWarmIsolates;
     this.memoryLimitMb = options.memoryLimitMb;
     this.workerTimeoutMs = options.workerTimeoutMs;
+    this.now = options.now ?? Date.now;
   }
 
   get size(): number {
@@ -127,7 +134,8 @@ export class WarmIsolatePool {
   }
 
   has(name: string): boolean {
-    return this.warm.has(name);
+    const existing = this.warm.get(name);
+    return existing !== undefined && !this.isNearExpiry(name, existing);
   }
 
   delete(name: string): void {
@@ -138,22 +146,51 @@ export class WarmIsolatePool {
     return [...this.warm.keys()];
   }
 
+  private isNearExpiry(name: string, isolate: IWarmIsolate): boolean {
+    if (isolate.createdAt === undefined) return false;
+    const budget = isolateLimitsFor(name, this.workerTimeoutMs).workerTimeoutMs;
+    if (budget <= WARM_REFRESH_MARGIN_MS * 2) return false;
+    return this.now() - isolate.createdAt >= budget - WARM_REFRESH_MARGIN_MS;
+  }
+
   async getOrCreate(
     name: string,
     factory: () => IWorkerCode | Promise<IWorkerCode>,
     ephemeral: boolean,
   ): Promise<IWarmIsolate> {
-    if (!ephemeral) {
-      const existing = this.warm.get(name);
-      if (existing) {
+    if (ephemeral) {
+      return this.spawn(name, factory, true);
+    }
+    const existing = this.warm.get(name);
+    if (existing) {
+      if (!this.isNearExpiry(name, existing)) {
         this.warm.delete(name);
         this.warm.set(name, existing);
         return existing;
       }
+      // Proactively recycle warm isolates approaching their wall-clock lifetime before supervisor retirement.
+      return this.respawn(existing, name, factory);
     }
+    const pending = this.inflight.get(name);
+    if (pending) return pending;
 
+    const creating = this.spawn(name, factory, false).finally(() => {
+      if (this.inflight.get(name) === creating) this.inflight.delete(name);
+    });
+    this.inflight.set(name, creating);
+    return creating;
+  }
+
+  private async spawn(
+    name: string,
+    factory: () => IWorkerCode | Promise<IWorkerCode>,
+    ephemeral: boolean,
+  ): Promise<IWarmIsolate> {
     const code = await factory();
-    const dir = `${this.isolatesDir}/${await hashName(name)}`;
+    const baseHash = await hashName(name);
+    const dir = ephemeral
+      ? `${this.isolatesDir}/${baseHash}-${crypto.randomUUID()}`
+      : `${this.isolatesDir}/${baseHash}`;
     const importMapPath = await this.materializer.materialize(dir, code);
     const worker = await this.host.createUserWorker({
       servicePath: dir,
@@ -166,7 +203,7 @@ export class WarmIsolatePool {
       ...(importMapPath ? { importMapPath } : {}),
     });
 
-    const entry: IWarmIsolate = { key: name, dir, importMapPath, worker };
+    const entry: IWarmIsolate = { key: name, dir, importMapPath, worker, createdAt: this.now() };
     if (!ephemeral) {
       this.warm.set(name, entry);
       this.evictExcess();
@@ -179,29 +216,43 @@ export class WarmIsolatePool {
     name: string,
     factory: () => IWorkerCode | Promise<IWorkerCode>,
   ): Promise<IWarmIsolate> {
-    try {
-      const worker = await this.host.createUserWorker({
-        servicePath: previous.dir,
-        allowRemoteModules: false,
-        permissions: { allow_net: [this.allowedHost] },
-        memoryLimitMb: this.memoryLimitMb,
-        ...isolateLimitsFor(name, this.workerTimeoutMs),
-        noModuleCache: false,
-        forceCreate: true,
-        ...(previous.importMapPath ? { importMapPath: previous.importMapPath } : {}),
-      });
-      const respawned: IWarmIsolate = {
-        key: name,
-        dir: previous.dir,
-        importMapPath: previous.importMapPath,
-        worker,
-      };
-      this.warm.set(name, respawned);
-      return respawned;
-    } catch {
-      // fallback: re-materialize isolate directory if quick respawn fails
-      return this.getOrCreate(name, factory, false);
+    const current = this.warm.get(name);
+    if (current && current !== previous && !this.isNearExpiry(name, current)) {
+      return current;
     }
+    const pending = this.inflight.get(name);
+    if (pending) return pending;
+
+    const respawning = (async (): Promise<IWarmIsolate> => {
+      try {
+        const worker = await this.host.createUserWorker({
+          servicePath: previous.dir,
+          allowRemoteModules: false,
+          permissions: { allow_net: [this.allowedHost] },
+          memoryLimitMb: this.memoryLimitMb,
+          ...isolateLimitsFor(name, this.workerTimeoutMs),
+          noModuleCache: false,
+          forceCreate: true,
+          ...(previous.importMapPath ? { importMapPath: previous.importMapPath } : {}),
+        });
+        const respawned: IWarmIsolate = {
+          key: name,
+          dir: previous.dir,
+          importMapPath: previous.importMapPath,
+          worker,
+          createdAt: this.now(),
+        };
+        this.warm.set(name, respawned);
+        return respawned;
+      } catch {
+        // fallback: re-materialize isolate directory if quick respawn fails
+        return this.spawn(name, factory, false);
+      }
+    })().finally(() => {
+      if (this.inflight.get(name) === respawning) this.inflight.delete(name);
+    });
+    this.inflight.set(name, respawning);
+    return respawning;
   }
 
   removeDir(dir: string): Promise<void> {

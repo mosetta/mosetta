@@ -52,12 +52,7 @@ export {
   denoEdgeRuntimeHost,
   isBlockedInternalUrl,
 };
-export type {
-  IEdgeRuntimeCreateOptions,
-  IEdgeRuntimeHost,
-  IEdgeRuntimeLoaderOptions,
-  IEdgeRuntimeWorker,
-};
+export type { IEdgeRuntimeCreateOptions, IEdgeRuntimeHost, IEdgeRuntimeLoaderOptions, IEdgeRuntimeWorker };
 
 const rootRequestStorage = new AsyncLocalStorage<Request>();
 
@@ -132,6 +127,7 @@ export class EdgeRuntimeWorkerLoader implements IWorkerLoader {
       maxWarmIsolates: Math.max(1, options.maxWarmIsolates ?? DEFAULT_MAX_WARM),
       memoryLimitMb: options.memoryLimitMb ?? DEFAULT_MEMORY_LIMIT_MB,
       workerTimeoutMs: options.workerTimeoutMs ?? DEFAULT_WORKER_TIMEOUT_MS,
+      now,
     });
   }
 
@@ -269,10 +265,9 @@ export class EdgeRuntimeWorkerLoader implements IWorkerLoader {
       const response = await run.isolate.worker.fetch(run.buildInnerReq());
       return { response, finalIsolate: run.isolate };
     } catch (error) {
-      if (run.wasWarm && isStaleWorkerError(error)) {
-        return this.retryAfterRespawn(input, run);
-      }
-      if (!input.ephemeral && isStaleWorkerError(error)) this.pool.delete(input.name);
+      const canReplay = run.wasWarm || input.origReq.method === 'GET' || input.origReq.method === 'HEAD';
+      if (!input.ephemeral && canReplay && isStaleWorkerError(error)) return this.retryAfterRespawn(input, run);
+      if (!input.ephemeral && (isStaleWorkerError(error) || isSupervisorKillError(error))) this.pool.delete(input.name);
       run.release();
       if (isSupervisorKillError(error)) this.breaker.recordKill(input.siteKey);
       if (input.ephemeral) await this.pool.removeDir(run.isolate.dir);

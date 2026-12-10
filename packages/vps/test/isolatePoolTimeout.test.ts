@@ -1,5 +1,28 @@
-import { describe, expect, it } from 'vitest';
-import { isolateLimitsFor, isolateTimeoutFor } from '../src/isolatePool';
+import { describe, expect, it, vi } from 'vitest';
+import type { IWorkerCode } from '@mosetta/server/types';
+import { isStaleWorkerError, isSupervisorKillError } from '../src/edgeRuntimeTypes';
+import type { IEdgeRuntimeHost } from '../src/edgeRuntimeTypes';
+import { IsolateMaterializer } from '../src/isolateMaterializer';
+import { WarmIsolatePool, isolateLimitsFor, isolateTimeoutFor } from '../src/isolatePool';
+
+function stubHost(onWrite?: (filePath: string) => Promise<void> | void) {
+  const dirs: string[] = [];
+  const createCalls: { servicePath: string; forceCreate?: boolean }[] = [];
+  const host: IEdgeRuntimeHost = {
+    mkdir: vi.fn((dir) => {
+      dirs.push(dir);
+      return Promise.resolve();
+    }),
+    writeFile: vi.fn((filePath) => Promise.resolve(onWrite?.(filePath))),
+    rm: vi.fn(() => Promise.resolve()),
+    applySupabaseTag: vi.fn(),
+    createUserWorker: vi.fn((opts) => {
+      createCalls.push({ servicePath: opts.servicePath, forceCreate: opts.forceCreate });
+      return Promise.resolve({ fetch: vi.fn(() => Promise.resolve(new Response('ok'))) });
+    }),
+  };
+  return { host, dirs, createCalls };
+}
 
 describe('VPS isolate wall-clock and CPU limit policy (PM-0023)', () => {
   it('extends wall-clock and CPU limits exclusively for the trusted system code-publish isolate', () => {
@@ -21,5 +44,72 @@ describe('VPS isolate wall-clock and CPU limit policy (PM-0023)', () => {
     expect(isolateLimitsFor('sa:@mosetta/api@0.0.23/other/server', 60_000)).toEqual({ workerTimeoutMs: 60_000 });
     expect(isolateLimitsFor('sa:@mosetta/cabinet@0.0.48/projects/server', 60_000)).toEqual({ workerTimeoutMs: 60_000 });
     expect(isolateLimitsFor('once:1234', 60_000)).toEqual({ workerTimeoutMs: 60_000 });
+  });
+
+  it('classifies retired and pre-send supervisor cancellations as stale worker errors, preserving mid-request kill detection', () => {
+    const retired = new Error('user worker failed to respond: request cannot be handled because the worker has already retired');
+    expect(isStaleWorkerError(retired)).toBe(true);
+    expect(isSupervisorKillError(retired)).toBe(false);
+
+    const preSend = new Error('failed to send request to user worker: request has been cancelled by supervisor');
+    expect(isStaleWorkerError(preSend)).toBe(true);
+    expect(isSupervisorKillError(preSend)).toBe(false);
+
+    const midRequest = new Error('user worker failed to respond: request has been cancelled by supervisor');
+    expect(isSupervisorKillError(midRequest)).toBe(true);
+    expect(isStaleWorkerError(midRequest)).toBe(false);
+  });
+
+  it('coalesces concurrent cold getOrCreate calls, refreshes warm isolates before wall-clock expiry, and isolates ephemeral dirs', async () => {
+    let clock = 100_000;
+    const { host, createCalls } = stubHost(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    const materializer = new IsolateMaterializer({
+      host,
+      capPort: 9001,
+      publicReadOrigins: [],
+      publicReadToken: 'tok',
+    });
+    const pool = new WarmIsolatePool({
+      host,
+      capPort: 9001,
+      materializer,
+      isolatesDir: '/tmp/iso',
+      maxWarmIsolates: 8,
+      memoryLimitMb: 128,
+      workerTimeoutMs: 60_000,
+      now: () => clock,
+    });
+    const code: IWorkerCode = { mainModule: 'index.js', modules: { 'index.js': 'export default {}', 'module.js': 'export const x = 1;' } };
+    const factory = vi.fn(() => code);
+
+    // Two concurrent cold requests must materialize and spawn only once.
+    const [first, second] = await Promise.all([
+      pool.getOrCreate('site:concurrent', factory, false),
+      pool.getOrCreate('site:concurrent', factory, false),
+    ]);
+    expect(first).toBe(second);
+    expect(factory).toHaveBeenCalledTimes(1);
+    expect(createCalls).toHaveLength(1);
+
+    // Within lifetime, returns warm isolate without respawning.
+    clock += 40_000;
+    expect(await pool.getOrCreate('site:concurrent', factory, false)).toBe(first);
+    expect(createCalls).toHaveLength(1);
+
+    // Approaching 60s wall-clock lifetime (50s elapsed), proactively respawns with forceCreate: true.
+    clock += 10_000;
+    const refreshed = await pool.getOrCreate('site:concurrent', factory, false);
+    expect(refreshed).not.toBe(first);
+    expect(createCalls).toHaveLength(2);
+    expect(createCalls[1]?.forceCreate).toBe(true);
+
+    // Concurrent ephemeral spawns use unique directories so teardown never clobbers a sibling.
+    const [eph1, eph2] = await Promise.all([
+      pool.getOrCreate('same-name', factory, true),
+      pool.getOrCreate('same-name', factory, true),
+    ]);
+    expect(eph1.dir).not.toBe(eph2.dir);
   });
 });

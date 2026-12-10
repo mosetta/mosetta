@@ -97,6 +97,7 @@ export interface IWarmIsolate {
   readonly dir: string;
   readonly importMapPath?: string;
   readonly worker: IEdgeRuntimeWorker;
+  readonly createdAt?: number;
 }
 
 export interface ISecretsBinding {
@@ -118,7 +119,8 @@ interface IEdgeRuntimeGlobal {
 }
 
 const SUPERVISOR_KILL_RE = /\b546\b|cancelled by supervisor|worker.*killed|cpu.*limit|memory.*limit/i;
-const STALE_WORKER_RE = /user worker not available|worker.*terminated|channel closed|broken pipe/i;
+const STALE_WORKER_RE = /user worker not available|worker.*terminated|already retired|failed to send request to user worker:.*cancelled by supervisor|channel closed|broken pipe/i;
+const PRE_SEND_CANCEL_RE = /failed to send request to user worker:.*cancelled by supervisor/i;
 
 const FETCH_CAPABILITY_NAMES = new Set([
   'CALLER_OUTBOUND',
@@ -169,7 +171,9 @@ export function extractSiteKey(isolateName: string): string {
 }
 
 export function isSupervisorKillError(error: unknown): boolean {
-  return SUPERVISOR_KILL_RE.test(Errors.toError(error).message);
+  const message = Errors.toError(error).message;
+  if (PRE_SEND_CANCEL_RE.test(message)) return false;
+  return SUPERVISOR_KILL_RE.test(message);
 }
 
 export function isStaleWorkerError(error: unknown): boolean {
