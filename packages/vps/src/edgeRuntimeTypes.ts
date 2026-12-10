@@ -80,7 +80,7 @@ export interface IEdgeRuntimeLoaderOptions {
   readonly publicReadFetch?: (request: Request) => Promise<Response>;
 }
 
-export type TCapabilityKind = 'store' | 'secrets' | 'database' | 'fetch';
+export type TCapabilityKind = 'store' | 'secrets' | 'database' | 'fetch' | 'telemetry';
 
 export interface ICapabilityDescriptor {
   readonly name: string;
@@ -102,6 +102,10 @@ export interface IWarmIsolate {
 
 export interface ISecretsBinding {
   get(name: string): Promise<string | null>;
+}
+
+export interface ITelemetryBinding {
+  emit(events: readonly unknown[]): Promise<void> | void;
 }
 
 interface IDenoGlobal {
@@ -140,6 +144,9 @@ export function classifyCapability(name: string, value: unknown): TCapabilityKin
   }
   if (name === 'DATABASE' && typeof candidate.query === 'function' && typeof candidate.batch === 'function') {
     return 'database';
+  }
+  if (name === 'TELEMETRY' && typeof candidate.emit === 'function') {
+    return 'telemetry';
   }
   if (FETCH_CAPABILITY_NAMES.has(name) && typeof candidate.fetch === 'function') {
     return 'fetch';

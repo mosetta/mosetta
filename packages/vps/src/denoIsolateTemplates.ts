@@ -116,6 +116,24 @@ function renderStoreProxySnippet(): string {
       return assertNotCapError(res);
     },
   };
+}
+
+function makeTelemetryProxy(token, binding) {
+  return {
+    async emit(events) {
+      const res = await capFetch({
+        method: 'POST',
+        headers: {
+          ${JSON.stringify(VPS_CAP_TOKEN_HEADER)}: token,
+          ${JSON.stringify(VPS_CAP_BINDING_HEADER)}: binding,
+          ${JSON.stringify(VPS_CAP_OP_HEADER)}: 'emit',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ events }),
+      });
+      await assertNotCapError(res);
+    },
+  };
 }`;
 }
 
@@ -181,6 +199,24 @@ function makeFetchProxy(token, binding) {
       return assertNotCapError(res);
     },
   };
+}
+
+function makeTelemetryProxy(token, binding) {
+  return {
+    async emit(events) {
+      const res = await capFetch({
+        method: 'POST',
+        headers: {
+          ${JSON.stringify(VPS_CAP_TOKEN_HEADER)}: token,
+          ${JSON.stringify(VPS_CAP_BINDING_HEADER)}: binding,
+          ${JSON.stringify(VPS_CAP_OP_HEADER)}: 'emit',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ events }),
+      });
+      await assertNotCapError(res);
+    },
+  };
 }`;
 }
 
@@ -192,6 +228,7 @@ function renderServeSnippet(): string {
     else if (cap.kind === 'secrets') bindings[cap.name] = makeSecretsProxy(token, cap.name);
     else if (cap.kind === 'database') bindings[cap.name] = makeDatabaseProxy(token, cap.name);
     else if (cap.kind === 'fetch') bindings[cap.name] = makeFetchProxy(token, cap.name);
+    else if (cap.kind === 'telemetry') bindings[cap.name] = makeTelemetryProxy(token, cap.name);
   }
   return bindings;
 }

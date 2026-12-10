@@ -160,7 +160,8 @@ function emitSsrDegradedTelemetry(options: {
   readonly caught: unknown;
 }): void {
   const { env, request, page, caught } = options;
-  if (!env?.TELEMETRY) return;
+  const telemetry = env?.TELEMETRY;
+  if (typeof telemetry?.emit !== 'function') return;
   const url = new URL(request.url);
   const ref = parseBlueprintRef(typeof page.reference === 'string' ? page.reference : '');
   const trace = new RequestTrace({
@@ -173,7 +174,7 @@ function emitSsrDegradedTelemetry(options: {
     tile: { brand: ref?.pkg, name: ref?.tile, version: ref?.version, side: 'ssr' },
   });
   trace.error('ssr.error', 'ssr', caught, { degraded: true });
-  void Promise.resolve(env.TELEMETRY.emit(trace.toEvents())).catch(() => {
+  void Promise.resolve().then(() => telemetry.emit(trace.toEvents())).catch(() => {
     console.warn('[mosetta ssr] failed to deliver ssr.error telemetry event');
   });
 }

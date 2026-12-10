@@ -124,7 +124,7 @@ export class ServerRequestScope {
   }
 
   private static createTrace(request: Request, env: IServerActionIsolateEnv | undefined): RequestTrace | null {
-    if (!env?.TELEMETRY) return null;
+    if (typeof env?.TELEMETRY?.emit !== 'function') return null;
     const incomingTraceId = request.headers.get(TRACE_ID_HEADER) ?? '';
     const url = new URL(request.url);
     const prefix = '/api/server-action/';
@@ -192,10 +192,11 @@ export class ServerSideRunner {
   }
 
   private flushTrace(trace: RequestTrace | null, env: IServerActionIsolateEnv | undefined, ctx: IIsolateContext | undefined): void {
-    if (!trace || !env?.TELEMETRY) return;
+    const telemetry = env?.TELEMETRY;
+    if (!trace || typeof telemetry?.emit !== 'function') return;
     const events = trace.toEvents();
     if (events.length === 0) return;
-    const work = Promise.resolve(env.TELEMETRY.emit(events)).catch(() => {
+    const work = Promise.resolve().then(() => telemetry.emit(events)).catch(() => {
       console.warn('[mosetta server-action] telemetry delivery failed');
     });
     if (ctx?.waitUntil) ctx.waitUntil(work);

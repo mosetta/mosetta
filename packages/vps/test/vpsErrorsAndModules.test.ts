@@ -1,6 +1,8 @@
 import { AppError, ErrorGate } from '@mosetta/core';
 import { describe, expect, it } from 'vitest';
 import { CapabilityBridge } from '../src/capabilityBridge';
+import { renderDenoEntrySource } from '../src/denoIsolateTemplates';
+import { buildCapabilityManifest } from '../src/edgeRuntimeTypes';
 import { validateModuleFilename } from '../src/isolateMaterializer';
 import {
   VPS_CAPABILITY_PATH,
@@ -157,6 +159,90 @@ describe('Isolate materializer validation and CapabilityBridge error paths', () 
     expect(missingUrlFetch.status).toBe(400);
 
     release();
+    bridge.dispose();
+  });
+
+  it('bridges TELEMETRY emit capability across isolates and drains waitUntil emits after release', async () => {
+    const received: unknown[][] = [];
+    const bridge = new CapabilityBridge({
+      maxCapabilityLifetimeMs: 10_000,
+      now: () => 1_000,
+      publicReadOrigins: [],
+    });
+    const bindings = {
+      SECRETS: { get: () => Promise.resolve('top-secret') },
+      TELEMETRY: {
+        emit: (events: readonly unknown[]) => {
+          received.push([...events]);
+        },
+      },
+    };
+    const manifest = buildCapabilityManifest(bindings);
+    expect(manifest.caps).toEqual([
+      { name: 'SECRETS', kind: 'secrets' },
+      { name: 'TELEMETRY', kind: 'telemetry' },
+    ]);
+    expect(manifest.data).toEqual({});
+
+    const release = bridge.register('tok-tel', bindings, manifest);
+    const activeRes = await bridge.handleRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
+      method: 'POST',
+      headers: {
+        [VPS_CAP_TOKEN_HEADER]: 'tok-tel',
+        [VPS_CAP_BINDING_HEADER]: 'TELEMETRY',
+        [VPS_CAP_OP_HEADER]: 'emit',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ events: [{ name: 'action.ok' }] }),
+    }));
+    expect(activeRes.status).toBe(200);
+    expect(received).toEqual([[{ name: 'action.ok' }]]);
+
+    // Release immediately revokes privileged bindings while permitting one waitUntil telemetry flush.
+    release();
+    expect(bridge.activeCount).toBe(0);
+
+    const revokedSecrets = await bridge.handleRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
+      method: 'POST',
+      headers: {
+        [VPS_CAP_TOKEN_HEADER]: 'tok-tel',
+        [VPS_CAP_BINDING_HEADER]: 'SECRETS',
+        [VPS_CAP_OP_HEADER]: 'get',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'X' }),
+    }));
+    expect(revokedSecrets.status).toBe(403);
+
+    const drainedRes = await bridge.handleRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
+      method: 'POST',
+      headers: {
+        [VPS_CAP_TOKEN_HEADER]: 'tok-tel',
+        [VPS_CAP_BINDING_HEADER]: 'TELEMETRY',
+        [VPS_CAP_OP_HEADER]: 'emit',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ events: [{ name: 'action.error' }] }),
+    }));
+    expect(drainedRes.status).toBe(200);
+    expect(received).toEqual([[{ name: 'action.ok' }], [{ name: 'action.error' }]]);
+
+    // Drain slot is one-shot; a second post-release emit is rejected.
+    const secondDrained = await bridge.handleRequest(new Request(`http://127.0.0.1:9000${VPS_CAPABILITY_PATH}`, {
+      method: 'POST',
+      headers: {
+        [VPS_CAP_TOKEN_HEADER]: 'tok-tel',
+        [VPS_CAP_BINDING_HEADER]: 'TELEMETRY',
+        [VPS_CAP_OP_HEADER]: 'emit',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ events: [{ name: 'late' }] }),
+    }));
+    expect(secondDrained.status).toBe(403);
+
+    const entrySource = renderDenoEntrySource({});
+    expect(entrySource).toContain('function makeTelemetryProxy');
+    expect(entrySource).toContain('cap.kind === \'telemetry\'');
     bridge.dispose();
   });
 });
