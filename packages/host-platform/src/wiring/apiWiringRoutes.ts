@@ -9,6 +9,7 @@ import { systemPageCommand } from '../authorities/content/systemPageBundle';
 import type { IRootCodeIoConfig } from '../authorities/codeIoRuntime';
 import { closedTo } from '../host/addressGate';
 import { ProjectConfigError } from '../host/hostConfigTypes';
+import { handleApiInternalSymbolicate } from './apiSymbolicate';
 import { INTERNAL_SECRET_HEADER, InternalSecretGuard, stripInternalHeaders } from '../internal/internalAuth';
 import { apiIdentityFailure } from '../platform/apiAccess';
 import type { IApiIdentity } from '../platform/apiAccess';
@@ -249,6 +250,24 @@ function resolveApiReady(readyOf: () => IPortableApiReady): IPortableApiReady | 
   }
 }
 
+async function handleApiPreAuthRoute(clean: Request, options: IApiGatewayOptions): Promise<Response | null> {
+  const discovery = options.identityDiscovery(clean);
+  if (discovery) return discovery;
+  if (new URL(clean.url).pathname === '/v1/internal/symbolicate') {
+    const ready = resolveApiReady(options.readyOf);
+    if (ready instanceof Response) return ready;
+    return handleApiInternalSymbolicate(clean, ready.codeIo(), options.env.SYMBOLICATE_SECRET);
+  }
+  return handleApiOperatorRoute(clean, {
+    target: options.migrationTarget,
+    createIdentity: options.createIdentity,
+    internalSecret: apiInternalSecretOf(options.env),
+    platformBinding: () => options.readyOf().sites?.platform ?? null,
+    codeIo: () => options.readyOf().codeIo(),
+    platformInternalOrigin: options.env.PLATFORM_ORIGIN?.trim() || 'https://platform.internal',
+  });
+}
+
 /** Portable top-level API gateway handler (internal secret bypass, IP allow-list, discovery, operator routes, MCP, serveApi). */
 export async function serveApiGateway(request: Request, options: IApiGatewayOptions): Promise<Response> {
   const internal = new InternalSecretGuard(apiInternalSecretOf(options.env)).matches(request);
@@ -258,17 +277,8 @@ export async function serveApiGateway(request: Request, options: IApiGatewayOpti
     if (closed) return closed;
   }
   try {
-    const discovery = options.identityDiscovery(clean);
-    if (discovery) return discovery;
-    const operator = await handleApiOperatorRoute(clean, {
-      target: options.migrationTarget,
-      createIdentity: options.createIdentity,
-      internalSecret: apiInternalSecretOf(options.env),
-      platformBinding: () => options.readyOf().sites?.platform ?? null,
-      codeIo: () => options.readyOf().codeIo(),
-      platformInternalOrigin: options.env.PLATFORM_ORIGIN?.trim() || 'https://platform.internal',
-    });
-    if (operator) return operator;
+    const preAuth = await handleApiPreAuthRoute(clean, options);
+    if (preAuth) return preAuth;
     const ready = resolveApiReady(options.readyOf);
     if (ready instanceof Response) return ready;
     const identity = options.createIdentity(clean, ready.sites?.projectsDomain);

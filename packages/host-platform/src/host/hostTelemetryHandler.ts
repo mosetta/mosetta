@@ -4,6 +4,7 @@ import type { ITelemetryAttrFilter, ITelemetryEvent, TTelemetryKind, TTelemetryL
 import { TelemetryQueryError } from '@mosetta/telemetry/query';
 import type { ITelemetryReader } from '@mosetta/telemetry/remote';
 import { TelemetrySchemaValidator } from '@mosetta/telemetry/schema';
+import { symbolicateEventsOnRead } from './hostSymbolication';
 import { syncProjectTelemetrySchema, TELEMETRY_PATH } from './hostTelemetry';
 import type { ITelemetrySchemaOptions } from './hostTelemetry';
 
@@ -156,7 +157,18 @@ async function dispatchTelemetryRead(
     return json(200, await syncProjectTelemetrySchema(projectId, reader, schemaOptions));
   }
   if (sub === '/query' || sub === '' || sub === '/') {
-    return json(200, await reader.query(buildQueryInput(projectId, params)));
+    const result = await reader.query(buildQueryInput(projectId, params));
+    const wantSymbolicate = params.get('symbolicate') !== '0';
+    if (!wantSymbolicate || result.events.length === 0) return json(200, result);
+    const events = await symbolicateEventsOnRead({
+      events: result.events,
+      projectId,
+      providers: schemaOptions.providers,
+      fetchImpl: schemaOptions.fetchImpl,
+      canReadCode: Boolean(schemaOptions.canReadCode),
+      reader,
+    });
+    return json(200, { ...result, events });
   }
   if (sub === '/pipeline') {
     return json(200, await reader.pipeline(buildPipelineInput(projectId, params)));

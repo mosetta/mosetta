@@ -44,6 +44,7 @@ import { NoopProviderIdentities, VerifiedOidcPeople } from '../oidc/verifiedPeop
 import type { IVerifiedProviderIdentities } from '../oidc/verifiedPeople';
 import { WorkosUserIdentities } from '../oidc/workosIdentities';
 import { resolveE2eSignInConfig, type IIdentitySignInConfig } from './signIn';
+import { parseLongSessionSubjects, parseOidcSignInAllowlist } from './signInPolicy';
 
 // Only sampled identifiers/timestamps are shared; callbacks and SQL transports are event-local.
 const activitySamples = new IdentityActivitySamples();
@@ -90,6 +91,8 @@ export interface IAuthSignInOptions {
   readonly fetchImpl?: typeof fetch;
   /** Optional comma-separated OIDC subjects or person IDs granted 365-day browser sessions. */
   readonly longSessionSubjects?: string;
+  /** Optional comma-separated lowercase email allowlist for OIDC sign-in. */
+  readonly oidcSignInAllowlist?: string;
   readonly e2eSignInSecret?: string;
   readonly e2eSignInAllowlist?: string;
 }
@@ -247,12 +250,6 @@ function createUpstreamRevoker(
   };
 }
 
-function parseLongSessionSubjects(raw: string | undefined): ReadonlySet<string> | undefined {
-  if (!raw) return undefined;
-  const subjects = new Set(raw.split(',').map((entry) => entry.trim()).filter(Boolean).slice(0, 32));
-  return subjects.size > 0 ? subjects : undefined;
-}
-
 /** Resolves the configured OIDC sign-in port; standard OIDC is default, WorkOS bridge is strictly opt-in. */
 export function createSignInConfig(
   config: IAuthRuntimeConfig,
@@ -278,6 +275,7 @@ export function createSignInConfig(
     const verified = resolveVerifiedIdentities(options);
     const revokeUpstream = createUpstreamRevoker(config.db, options.issuer, verified);
     const longSessionSubjects = parseLongSessionSubjects(options.longSessionSubjects);
+    const oidcSignInAllowlist = parseOidcSignInAllowlist(options.oidcSignInAllowlist);
     const e2eSignIn = resolveE2eSignInConfig({ secret: options.e2eSignInSecret, allowlist: options.e2eSignInAllowlist, audience: config.policy.audience, issuer: options.issuer });
     return {
       origin,
@@ -288,6 +286,7 @@ export function createSignInConfig(
       people: new VerifiedOidcPeople(verified, runtime.bootstrap, runtime.people),
       ...(revokeUpstream ? { revokeUpstream } : {}),
       ...(longSessionSubjects ? { longSessionSubjects } : {}),
+      ...(oidcSignInAllowlist ? { oidcSignInAllowlist } : {}),
       ...(e2eSignIn ? { e2eSignIn } : {}),
     };
   } catch (error) {

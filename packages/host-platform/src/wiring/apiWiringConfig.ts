@@ -47,6 +47,8 @@ export interface IPortableApiEnv extends IPortableProjectEnv {
   readonly BUILDER_VERSION?: string;
   readonly NPM_REGISTRY?: string;
   readonly OPERATOR_PERMISSION?: string;
+  /** Shared secret protecting internal POST /v1/internal/symbolicate calls from telemetry-ingest. */
+  readonly SYMBOLICATE_SECRET?: string;
 }
 
 /** Portable sites reach config used by API & MCP tools. */

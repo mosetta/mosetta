@@ -20,6 +20,7 @@ import {
 } from './login.mjs';
 import { originOf } from './oauthClient.mjs';
 import { credentialPath, readCredential } from './oauthCredentials.mjs';
+import { runEnvDoctor } from './doctorEnv.mjs';
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const HOST_URL_RE = /(?:https?:\/\/(?:[a-z0-9-]+\.)?|\b)mosetta\.(?:org|dev|link)\b/i;
@@ -94,17 +95,21 @@ function gitignoreIgnoresMosetta(content) {
   });
 }
 
-/** Parse CLI arguments for `mosetta doctor [--target <name>] [--offline] [--json]`. */
+/** Parse CLI arguments for `mosetta doctor [--env <url>] [--target <name>] [--offline] [--json]`. */
 export function parseDoctorArgs(args) {
   let target = 'default';
   let offline = false;
   let json = false;
+  let envUrl;
   for (let i = 1; i < args.length; i += 1) {
     const word = args[i];
     if (word === '--offline') {
       offline = true;
     } else if (word === '--json') {
       json = true;
+    } else if (word === '--env') {
+      envUrl = args[i + 1];
+      i += 1;
     } else if (word === '--target') {
       target = args[i + 1] ?? 'default';
       i += 1;
@@ -112,7 +117,7 @@ export function parseDoctorArgs(args) {
       i += 1;
     }
   }
-  return { target, offline, json };
+  return { target, offline, json, envUrl };
 }
 
 function checkNodeVersion(nodeVersion) {
@@ -331,6 +336,7 @@ async function probeWellKnown(origin, fetchImpl) {
  * Run all diagnostic checks for a Mosetta project at `root`.
  */
 export async function runDoctor(root, {
+  envUrl,
   target = 'default',
   offline = false,
   fetchImpl = fetch,
@@ -338,7 +344,12 @@ export async function runDoctor(root, {
   dir = configDir(env),
   now = () => Date.now(),
   nodeVersion = process.versions.node,
+  token,
+  skipStoredToken,
 } = {}) {
+  if (envUrl) {
+    return await runEnvDoctor(envUrl, { fetchImpl, env, dir, token, skipStoredToken });
+  }
   const checks = [];
 
   // 1. node
@@ -631,6 +642,9 @@ export function doctorLinesOf(report) {
   const passed = report.checks.filter((c) => c.status === 'pass').length;
   const warned = report.checks.filter((c) => c.status === 'warn').length;
   const failed = report.checks.filter((c) => c.status === 'fail').length;
+  if (report.readiness) {
+    lines.push(`Verdict: ${report.readiness.toUpperCase()} (${report.env})`);
+  }
   lines.push(`Summary: ${passed} passed, ${warned} warning(s), ${failed} failed`);
   return lines;
 }

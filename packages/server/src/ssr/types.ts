@@ -1,4 +1,5 @@
 import type { ILanguages } from '@mosetta/content/i18n';
+import type { ITelemetryEvent } from '@mosetta/telemetry';
 import type { TOverrides } from '../previewOverride';
 import type { fullGraphOf, IBrowserBoot, TTileDescriptors } from '../scriptEntries';
 import type { IHeadTag } from '../seo';
@@ -56,6 +57,7 @@ export interface ISiteLineEnv {
   readonly LOOK?: string;
   readonly COMPOSED?: readonly string[];
   readonly SITE_ENGINE?: string;
+  readonly TELEMETRY?: { emit(events: readonly ITelemetryEvent[]): Promise<void> | void } | null;
 }
 
 export interface IRootRenderer {

@@ -12,6 +12,7 @@ export interface IBoundaryErrorPayload {
   readonly code: string;
   readonly message: string;
   readonly retryable: boolean;
+  readonly traceId?: string;
   readonly details?: Readonly<Record<string, unknown>>;
 }
 
@@ -34,6 +35,7 @@ export interface IErrorGateOptions {
 
 export interface IJsonErrorResponseOptions extends IErrorGateOptions {
   readonly headers?: Readonly<Record<string, string>>;
+  readonly traceId?: string;
 }
 
 const DEFAULT_FALLBACK_MESSAGE = 'Internal error';
@@ -106,6 +108,9 @@ export class ErrorGate {
       error: normalized.payload.code,
       message: normalized.payload.message,
     };
+    if (options?.traceId) {
+      body.traceId = options.traceId;
+    }
     if (normalized.payload.retryable) {
       body.retryable = true;
     }
@@ -117,6 +122,7 @@ export class ErrorGate {
       status: normalized.payload.status,
       headers: {
         'content-type': 'application/json; charset=utf-8',
+        ...(options?.traceId ? { 'x-mosetta-trace-id': options.traceId } : {}),
         ...options?.headers,
       },
     });

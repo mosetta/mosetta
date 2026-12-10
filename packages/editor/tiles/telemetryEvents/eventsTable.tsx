@@ -1,6 +1,7 @@
 import type { ITelemetryEvent } from '@mosetta/telemetry';
 import { Fragment, type ReactElement } from 'react';
 import { TelemetryFormat } from '../../src/telemetry/telemetryFormat';
+import { TelemetryEventDetail } from './eventDetail';
 
 export interface ITelemetryEventsTableProps {
   readonly events: readonly ITelemetryEvent[];
@@ -119,7 +120,7 @@ function TelemetryEventRow({
         <tr>
           <td colSpan={9}
               className="tel-detail">
-            {JSON.stringify(event, null, 2)}
+            <TelemetryEventDetail event={event} />
           </td>
         </tr>
       ) : null}

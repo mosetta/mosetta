@@ -6,16 +6,20 @@ import { TelemetryQueryEvaluator } from './queryEvaluator';
 import { TelemetryQueryParser } from './queryParser';
 import { TelemetryTimeRangeParser } from './queryTimeRange';
 import type { IParsedTelemetryQuery } from './queryTypes';
+import { computeStackHash } from './symbolicateTypes';
 import type {
   IAggregateQuery,
   IAggregateResult,
   IPipelineQuery,
   IPipelineResult,
+  ISymbolicatedStack,
+  ISymbolicatedStackRecord,
   ITelemetryAttrFilter,
   ITelemetryEvent,
   ITelemetryQuery,
   ITelemetryQueryResult,
   ITelemetryStore,
+  IUnsymbolicatedStack,
   TTelemetryListener,
 } from './types';
 
@@ -82,6 +86,8 @@ export class MemoryTelemetryStore implements ITelemetryStore {
 
   private readonly events: ITelemetryEvent[] = [];
 
+  private readonly symbolicated = new Map<string, ISymbolicatedStack>();
+
   private readonly listeners = new Map<string, Set<TTelemetryListener>>();
 
   constructor(maxEvents = 20_000) {
@@ -135,12 +141,80 @@ export class MemoryTelemetryStore implements ITelemetryStore {
       if (matchesQueryEvent(this.events[i], q, ctx)) matched.push(this.events[i]);
     }
 
-    const slice = matched.slice(offset, offset + limit);
+    const slice = matched.slice(offset, offset + limit).map((ev) => {
+      const stack = typeof ev.attrs.stack === 'string' && ev.attrs.stack ? ev.attrs.stack : '';
+      if (!stack) return ev;
+      const hash = ev.stackHash ?? computeStackHash({
+        tileBrand: ev.tileBrand,
+        tileName: ev.tileName,
+        tileVersion: ev.tileVersion,
+        tileSide: ev.tileSide,
+        rawStack: stack,
+      });
+      const sym = this.symbolicated.get(`${ev.projectId}:${hash}`);
+      return { ...ev, stackHash: hash, ...(sym ? { symbolicated: sym } : {}) };
+    });
     return Promise.resolve({
       events: slice,
       total: matched.length,
       hasMore: offset + slice.length < matched.length,
     });
+  }
+
+  writeSymbolicatedStacks(records: readonly ISymbolicatedStackRecord[]): Promise<void> {
+    const now = new Date().toISOString();
+    for (const rec of records) {
+      this.symbolicated.set(`${rec.projectId}:${rec.stackHash}`, {
+        stackHash: rec.stackHash,
+        resolvedStack: rec.resolvedStack,
+        topFile: rec.topFile,
+        topLine: rec.topLine,
+        topCol: rec.topCol,
+        topFunction: rec.topFunction,
+        status: rec.status,
+        symbolicatedAt: rec.symbolicatedAt ?? now,
+      });
+    }
+    return Promise.resolve();
+  }
+
+  getSymbolicatedStacks(projectId: string, stackHashes: readonly string[]): Promise<ReadonlyMap<string, ISymbolicatedStack>> {
+    const out = new Map<string, ISymbolicatedStack>();
+    for (const hash of stackHashes) {
+      const sym = this.symbolicated.get(`${projectId}:${hash}`);
+      if (sym) out.set(hash, sym);
+    }
+    return Promise.resolve(out);
+  }
+
+  listUnsymbolicatedStacks(limit: number): Promise<readonly IUnsymbolicatedStack[]> {
+    const seen = new Set<string>();
+    const out: IUnsymbolicatedStack[] = [];
+    for (let i = this.events.length - 1; i >= 0 && out.length < limit; i -= 1) {
+      const ev = this.events[i];
+      const rawStack = typeof ev.attrs.stack === 'string' ? ev.attrs.stack : '';
+      if (!rawStack || !ev.projectId) continue;
+      const stackHash = ev.stackHash ?? computeStackHash({
+        tileBrand: ev.tileBrand,
+        tileName: ev.tileName,
+        tileVersion: ev.tileVersion,
+        tileSide: ev.tileSide,
+        rawStack,
+      });
+      const key = `${ev.projectId}:${stackHash}`;
+      if (seen.has(key) || this.symbolicated.has(key)) continue;
+      seen.add(key);
+      out.push({
+        projectId: ev.projectId,
+        stackHash,
+        tileBrand: ev.tileBrand,
+        tileName: ev.tileName,
+        tileVersion: ev.tileVersion,
+        tileSide: ev.tileSide,
+        rawStack,
+      });
+    }
+    return Promise.resolve(out);
   }
 
   pipeline(q: IPipelineQuery): Promise<IPipelineResult> {

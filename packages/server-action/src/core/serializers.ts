@@ -29,6 +29,8 @@ export interface IServerActionError {
   readonly status?: number;
   readonly message?: string;
   readonly issues?: unknown[];
+  /** End-to-end distributed trace identifier for looking up this error in project telemetry. */
+  readonly traceId?: string;
 }
 
 export interface IServerActionResult<TOutput = unknown> {

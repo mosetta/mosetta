@@ -10,6 +10,8 @@ export { TelemetryIngestBuffer } from './ingestBuffer';
 export type { ITelemetryIngestBufferOptions } from './ingestBuffer';
 export { TelemetryIngestController } from './ingestController';
 export type { ITelemetryIngestOptions, ITelemetryIngestStats } from './ingestController';
+export { SYMBOLICATE_SECRET_HEADER, TelemetrySymbolicationWorker } from './ingestSymbolicator';
+export type { ISymbolicationWorkerOptions } from './ingestSymbolicator';
 export { TelemetryTailStream } from './ingestTail';
 export type { ITailStreamOptions } from './ingestTail';
 export { TelemetryIngestParser } from './ingestValidation';

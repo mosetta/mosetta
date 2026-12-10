@@ -18,6 +18,7 @@ export {
 export type { IVpsErrorMetadata, IVpsErrorOptions, TVpsAppErrorType } from './errors';
 export { DEV_IDP_PERSONAS, DevIdpService, createDevIdp } from './devIdp';
 export type { IDevIdp, IDevIdpConfig, IDevIdpPersona } from './devIdp';
+export { VpsBootstrapOwner } from './vpsBootstrapOwner';
 export {
   EdgeRuntimeWorkerLoader,
   VPS_CAPABILITY_PATH,

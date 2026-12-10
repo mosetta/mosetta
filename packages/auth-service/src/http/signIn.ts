@@ -11,13 +11,11 @@ import { IdentityReplies } from '../transport/transport';
 import { signedOutPage, signInFailedPage } from '../ui/identityPage';
 import { AuthHttpProtocol } from './httpProtocol';
 import type { IIdentityRuntime } from './runtime';
+import { constantTimeEqual, E2E_SECRET_MIN_LEN, resolveE2eSignInConfig } from './signInPolicy';
+import type { IE2eSignInConfig } from './signInPolicy';
 
-export interface IE2eSignInConfig {
-  readonly secret: string;
-  readonly allowlist: ReadonlySet<string>;
-  readonly audience: string;
-  readonly issuer: string;
-}
+export { resolveE2eSignInConfig };
+export type { IE2eSignInConfig };
 
 export interface IIdentitySignInConfig {
   readonly origin: string;
@@ -29,6 +27,8 @@ export interface IIdentitySignInConfig {
   readonly revokeUpstream?: (personId: string) => Promise<void>;
   /** Operator-configured OIDC subjects or person IDs that receive 365-day browser sessions (e.g. E2E canary accounts). */
   readonly longSessionSubjects?: ReadonlySet<string>;
+  /** Optional lowercase email allowlist enforced on OIDC callback (inactive when undefined). */
+  readonly oidcSignInAllowlist?: ReadonlySet<string>;
   /** Stage-only E2E sign-in seam (fail-closed: disabled without secret or when audience === 'mosetta:prod'). */
   readonly e2eSignIn?: IE2eSignInConfig;
 }
@@ -36,34 +36,6 @@ export interface IIdentitySignInConfig {
 const attemptCookie = (state: string): string => IDENTITY_COOKIE_PREFIX + 'oidc-' + state;
 const SIGN_IN_PATHS = new Set(['/start', '/callback/oidc', '/logout', '/signed-out', '/e2e/sign-in']);
 const E2E_SESSION_TTL_SECONDS = 3600;
-const E2E_SECRET_MIN_LEN = 32;
-const textEncoder = new TextEncoder();
-
-function constantTimeEqual(a: string, b: string): boolean {
-  const ab = textEncoder.encode(a);
-  const bb = textEncoder.encode(b);
-  const len = Math.max(ab.length, bb.length);
-  let diff = ab.length ^ bb.length;
-  for (let i = 0; i < len; i += 1) {
-    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
-  }
-  return diff === 0;
-}
-
-/** Builds fail-closed stage-only E2E sign-in config (undefined on prod or missing secret). */
-export function resolveE2eSignInConfig(input: {
-  readonly secret: string | undefined;
-  readonly allowlist: string | undefined;
-  readonly audience: string;
-  readonly issuer: string;
-}): IE2eSignInConfig | undefined {
-  const trimmed = input.secret?.trim() ?? '';
-  if (trimmed.length < E2E_SECRET_MIN_LEN || input.audience === 'mosetta:prod') return undefined;
-  const allowlist = new Set(
-    (input.allowlist ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean).slice(0, 64),
-  );
-  return { secret: trimmed, allowlist, audience: input.audience, issuer: input.issuer };
-}
 
 /** Interactive root sign-in. OIDC credentials stay between the provider and the trusted host. */
 export class IdentitySignIn {
@@ -187,6 +159,26 @@ export class IdentitySignIn {
       browserToken = AuthCookies.value(request, attemptCookie(state));
       phase = 'provider';
       const signed = await this.config.provider.finish(url.searchParams, browserToken ?? '');
+      if (this.config.oidcSignInAllowlist) {
+        phase = 'allowlist';
+        const email = signed.identity.email?.trim().toLowerCase();
+        if (!email || !this.config.oidcSignInAllowlist.has(email)) {
+          console.warn('Sign-in callback rejected', {
+            phase,
+            code: 'FORBIDDEN',
+            stateValid,
+            attemptCookiePresent: browserToken !== null,
+            attemptCookieValid: AuthHttpProtocol.isOpaqueToken(browserToken),
+          });
+          const denied = signInFailedPage(
+            '/start',
+            'Sign-in on this environment is restricted to invited users.',
+            403,
+          );
+          denied.headers.append('set-cookie', AuthCookies.header(attemptCookie(state), '', { maxAge: 0 }));
+          return denied;
+        }
+      }
       phase = 'people';
       const person = await this.config.people.signIn(signed.identity);
       phase = 'session';

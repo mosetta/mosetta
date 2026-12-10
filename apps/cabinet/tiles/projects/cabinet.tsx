@@ -71,7 +71,11 @@ function resolveAccountLoad(read: ReturnType<typeof useServerAction<{}, TMyAccou
   }
   if (read.isError()) {
     if (read.serverError.code === 'INVALID_PASS') return { state: 'signed-out' };
-    return { state: 'failed', message: read.serverError.message ?? read.serverError.code };
+    return {
+      state: 'failed',
+      message: read.serverError.message ?? read.serverError.code,
+      ...(read.serverError.traceId ? { traceId: read.serverError.traceId } : {}),
+    };
   }
   return { state: 'loading' };
 }

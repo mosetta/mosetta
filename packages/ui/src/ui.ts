@@ -65,6 +65,13 @@ export {
 } from './theme';
 export { ThemeToggle, type IThemeToggleProps } from './components/themeToggle';
 export { TopProgressBar, type ITopProgressBarProps } from './components/topProgressBar';
+export {
+  ErrorNotice,
+  TraceIdChip,
+  extractTraceId,
+  type IErrorNoticeProps,
+  type ITraceIdChipProps,
+} from './components/errorNotice';
 export { Select, type IMultiSelectProps, type ISelectBaseProps, type ISelectOption, type ISelectProps, type TSelectProps } from './components/select';
 export { Modal, ConfirmDialog, type IModalProps, type IConfirmDialogProps } from './components/dialog';
 export {

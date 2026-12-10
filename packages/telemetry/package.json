@@ -22,7 +22,8 @@
     "./ingest-node": "./src/ingestNode.ts",
     "./remote": "./src/remoteSink.ts",
     "./query": "./src/query.ts",
-    "./schema": "./src/schema.ts"
+    "./schema": "./src/schema.ts",
+    "./symbolicate": "./src/symbolicate.ts"
   },
   "devDependencies": {
     "@types/node": "*"
@@ -31,6 +32,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@jridgewell/trace-mapping": "^0.3.31",
     "@mosetta/core": "workspace:*"
   },
   "publishConfig": {

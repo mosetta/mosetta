@@ -10,6 +10,7 @@ import { contentPull, contentPush, contentSummaryLines, parseContentArgs } from 
 import { releasedIdsOf, resolveAutoReleased, staticBuild } from '../src/staticBuild.mjs';
 import { deploy } from '../src/deploy.mjs';
 import { doctorLinesOf, parseDoctorArgs, runDoctor } from '../src/doctor.mjs';
+import { logsLinesOf, parseLogsArgs, runLogs } from '../src/logs.mjs';
 import { raiseVersion } from '../src/version.mjs';
 import { forget, linkPublishTarget, login, loginTargetOf, publishTargetOf, tokenFor } from '../src/login.mjs';
 import { apiOfCabinet, bridgeMcp } from '../src/mcp.mjs';
@@ -439,6 +440,27 @@ switch (cmd) {
     }
     break;
   }
+  case 'logs': {
+    try {
+      const parsed = parseLogsArgs(args);
+      if (parsed.help) {
+        sectionLog('logs')('usage: mosetta logs [--site <url|subdomain>] [--trace <id>] [--level <level>] [--stage <stage>] [--q <expr>] [--limit <n>] [--tail] [--aggregate] [--raw] [--json]');
+        break;
+      }
+      const result = await runLogs(root, parsed);
+      if (!parsed.tail) {
+        if (parsed.json) {
+          console.log(JSON.stringify(result, null, 2));
+        } else {
+          for (const line of logsLinesOf(result, { raw: parsed.raw })) sectionLog('logs')(line);
+        }
+      }
+    } catch (e) {
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
+    break;
+  }
   case 'version':
     // a deployed version never changes: a change ships under a new one — `mosetta version patch
     // --package @mosetta/ui-kit-react` raises it in the distribution's package.json
@@ -487,8 +509,10 @@ switch (cmd) {
       '      Bridge the platform MCP server over stdio.',
       '  secret <put|list|remove> [NAME] [--local] [--site <name>] [--tile <name> | --scope <path>] [--setting]',
       '      Manage site or local dev secrets and settings (value read from stdin).',
-      '  doctor [--root <dir>] [--target <name>] [--offline] [--json]',
-      '      Check project config, auth, connectivity, secrets, and build readiness.',
+      '  doctor [--env <url>] [--root <dir>] [--target <name>] [--offline] [--json]',
+      '      Check project config/build readiness or read-only environment readiness with --env <url>.',
+      '  logs [--site <url|subdomain>] [--trace <id>] [--level <level>] [--stage <stage>] [--q <expr>] [--limit <n>] [--tail] [--aggregate] [--raw] [--json]',
+      '      Query, aggregate, or tail project telemetry logs with symbolicated error stacks.',
       '  version <patch|minor|major> [--package <name>]',
       '      Bump the distribution version before a new release.',
     ].join('\n'));

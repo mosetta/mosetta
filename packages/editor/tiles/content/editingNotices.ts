@@ -45,6 +45,10 @@ const STYLE = `
 .mosetta-notice--shown { opacity: 1; transform: translateY(0); }
 .mosetta-notice__icon { display: flex; }
 .mosetta-notice__icon svg { width: 14px; height: 14px; display: block; }
+.mosetta-notice__trace { pointer-events: auto; margin-left: 4px; padding: 2px 6px; border-radius: 4px;
+  border: 1px solid rgba(255 255 255 / 24%); background: rgba(255 255 255 / 10%); color: inherit;
+  font: 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer; }
+.mosetta-notice__trace:hover { background: rgba(255 255 255 / 18%); }
 `;
 
 /** "Copied 2 blocks" and its kin — the counts every clipboard notice speaks in */
@@ -55,7 +59,7 @@ export function blocksLabel(verb: string, count: number): string {
 export class EditingNotices {
   private container: HTMLElement | null = null;
 
-  show(kind: TNoticeKind, text: string): void {
+  show(kind: TNoticeKind, text: string, traceId?: string): void {
     const toast = document.createElement('div');
     toast.className = 'mosetta-notice';
     toast.setAttribute('data-test-id', 'notice');
@@ -67,6 +71,21 @@ export class EditingNotices {
     const label = document.createElement('span');
     label.textContent = text;
     toast.append(icon, label);
+    const cleanTraceId = traceId?.trim();
+    if (cleanTraceId) {
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'mosetta-notice__trace';
+      copyBtn.setAttribute('data-test-id', 'notice-trace-copy');
+      copyBtn.setAttribute('data-trace-id', cleanTraceId);
+      copyBtn.textContent = `Copy ID (${cleanTraceId.slice(0, 8)})`;
+      copyBtn.addEventListener('click', () => {
+        void navigator.clipboard?.writeText(cleanTraceId).then(() => {
+          copyBtn.textContent = 'Copied';
+        }).catch(() => undefined);
+      });
+      toast.append(copyBtn);
+    }
     this.host().appendChild(toast);
     // the shown class lands a frame later, so the slide-in transition has a state to start from.
     // The WINDOW's rAF, not the bare global: this service runs wherever the workbench realm is
@@ -75,7 +94,7 @@ export class EditingNotices {
     setTimeout(() => {
       toast.classList.remove('mosetta-notice--shown');
       setTimeout(() => toast.remove(), 300);
-    }, NOTICE_MS);
+    }, cleanTraceId ? NOTICE_MS * 2.5 : NOTICE_MS);
   }
 
   private host(): HTMLElement {

@@ -121,5 +121,9 @@ export function finishRunnerResponse(
   const measured = options.actionTrace?.finish(response, options.waitUntil) ?? response;
   const answered = options.shared ? asShared(measured) : measured;
   traceSession.finish(answered.status);
-  return answered;
+  const traceId = traceSession.trace?.traceId;
+  if (!traceId || answered.headers.has(TRACE_ID_HEADER)) return answered;
+  const headers = new Headers(answered.headers);
+  headers.set(TRACE_ID_HEADER, traceId);
+  return new Response(answered.body, { status: answered.status, statusText: answered.statusText, headers });
 }

@@ -12,7 +12,7 @@ import { FactoryContentStores } from './factory/contentStores';
 import { runAndCacheAnswer } from './factory/gateAnswer';
 import { chooseLineFor } from './factory/gateRouting';
 import type { IGateDeps, ILineChosen, ISiteAsked } from './factory/gateRouting';
-import { applyGateTelemetry, serveFavicon } from './factory/gateTelemetry';
+import { applyGateTelemetry, createTelemetryGrant, serveFavicon } from './factory/gateTelemetry';
 import type { IFactoryTelemetry } from './factory/gateTelemetry';
 import { LineRunner } from './factory/lineRunner';
 import type { IRequestExecution, TRequestExecution } from './factory/requestExecution';
@@ -153,6 +153,7 @@ export class FactoryGate {
       store: grant ?? defaultStoreGrant,
       secrets: secrets ?? null,
       database: database ?? null,
+      telemetry: createTelemetryGrant(telemetry),
       actions: actionGrants ?? this.actionGrants,
       actionsKey: actionGrants ? actionGrants.map((g) => g.name).sort().join(',') : null,
       outbound: outbound ?? null,

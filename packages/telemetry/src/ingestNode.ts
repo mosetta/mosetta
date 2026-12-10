@@ -172,6 +172,10 @@ export class TelemetryNodeIngestServer {
       flushIntervalMs: envPositiveInt(env.TELEMETRY_FLUSH_INTERVAL_MS, 1500),
       flushBatchSize: envPositiveInt(env.TELEMETRY_FLUSH_BATCH_SIZE, 500),
       maxBufferSize: envPositiveInt(env.TELEMETRY_MAX_BUFFER_SIZE, 20_000),
+      symbolicateEndpointUrl: env.SYMBOLICATE_ENDPOINT_URL?.trim() || undefined,
+      symbolicateSecret: env.SYMBOLICATE_SECRET?.trim() || undefined,
+      symbolicateIntervalMs: envPositiveInt(env.SYMBOLICATE_INTERVAL_MS, 60_000),
+      symbolicateBatchThreshold: envPositiveInt(env.SYMBOLICATE_BATCH_THRESHOLD, 20),
     });
 
     const shutdown = (): void => {

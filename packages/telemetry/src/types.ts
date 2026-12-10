@@ -1,4 +1,20 @@
 import type { TelemetryEventToken, TTelemetryFieldsDef, TTelemetryPayloadOf } from './schema';
+import type {
+  ISymbolicatedStack,
+  ISymbolicatedStackRecord,
+  IUnsymbolicatedStack,
+} from './symbolicateTypes';
+
+export type {
+  ISourceContextLine,
+  ISymbolicateRequestItem,
+  ISymbolicateResponseItem,
+  ISymbolicatedFrame,
+  ISymbolicatedStack,
+  ISymbolicatedStackRecord,
+  IUnsymbolicatedStack,
+  TSymbolicationStatus,
+} from './symbolicateTypes';
 
 export type TTelemetryKind = 'event' | 'log' | 'metric' | 'error';
 
@@ -57,6 +73,8 @@ export interface ITelemetryEvent {
   readonly errorFingerprint: string;
   readonly message: string;
   readonly attrs: TTelemetryAttrs;
+  readonly stackHash?: string;
+  readonly symbolicated?: ISymbolicatedStack;
 }
 
 export interface ITelemetryEventInput {
@@ -208,6 +226,9 @@ export interface ITelemetryStore {
   query(query: ITelemetryQuery): Promise<ITelemetryQueryResult>;
   pipeline(query: IPipelineQuery): Promise<IPipelineResult>;
   aggregate(query: IAggregateQuery): Promise<IAggregateResult>;
+  writeSymbolicatedStacks?(records: readonly ISymbolicatedStackRecord[]): Promise<void>;
+  getSymbolicatedStacks?(projectId: string, stackHashes: readonly string[]): Promise<ReadonlyMap<string, ISymbolicatedStack>>;
+  listUnsymbolicatedStacks?(limit: number): Promise<readonly IUnsymbolicatedStack[]>;
   subscribe?(projectId: string, listener: TTelemetryListener): () => void;
   close?(): Promise<void>;
 }

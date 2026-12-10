@@ -4,7 +4,8 @@ import type { IBlock } from '@mosetta/server-action/core';
 import { siteIconTagOf } from '@mosetta/content/siteIcon';
 import type { ISiteIconPointer } from '@mosetta/content/siteIcon';
 import type { StoreConnectors } from '@mosetta/stores';
-import type { IClientTelemetryConfig, RequestTrace } from '@mosetta/telemetry';
+import { TelemetrySanitizer, TRACE_ID_HEADER } from '@mosetta/telemetry';
+import type { IClientTelemetryConfig, ITelemetryEvent, RequestTrace } from '@mosetta/telemetry';
 import { safeScriptJson } from '../internal/httpHelpers';
 import { iconAddressOf, SITE_ICON_HEADER } from '../seo';
 import { ACTION_ROUTE_PREFIX } from '../siteComposition';
@@ -13,7 +14,48 @@ import type { SiteKnowledge } from './siteKnowledge';
 
 export interface IFactoryTelemetry {
   readonly trace: RequestTrace;
+  readonly projectId?: string;
+  readonly emitEvents?: (events: readonly ITelemetryEvent[]) => Promise<void> | void;
   readonly clientConfigFor?: (matched: { readonly route: string; readonly pageId: string }) => Promise<IClientTelemetryConfig | null>;
+}
+
+/** Builds a project-isolated TELEMETRY RPC grant for server-action and SSR isolates. */
+export function createTelemetryGrant(
+  telemetry: IFactoryTelemetry | undefined,
+): ((tile: { readonly brand?: string; readonly name?: string; readonly version?: string; readonly side?: string }) => { emit(events: readonly ITelemetryEvent[]): Promise<void> | void } | null) | null {
+  if (!telemetry?.emitEvents) return null;
+  const projectId = telemetry.projectId || telemetry.trace.currentContext.projectId || '';
+  const traceId = telemetry.trace.traceId;
+  const emitEvents = telemetry.emitEvents;
+  return (tile) => ({
+    emit: (events: readonly ITelemetryEvent[]): Promise<void> | void => {
+      const list: readonly ITelemetryEvent[] = Array.isArray(events) ? events : [];
+      if (list.length === 0) return undefined;
+      const sanitized: ITelemetryEvent[] = [];
+      for (const raw of list.slice(0, 64)) {
+        const normalized = TelemetrySanitizer.normalizeEvent(
+          {
+            ...raw,
+            // Enforce host-owned projectId and traceId so an isolate can never write to another project.
+            projectId,
+            traceId: raw.traceId || traceId,
+            tileBrand: raw.tileBrand || tile.brand,
+            tileName: raw.tileName || tile.name,
+            tileVersion: raw.tileVersion || tile.version,
+            tileSide: raw.tileSide || tile.side,
+          },
+          {
+            projectId,
+            traceId,
+            tile: { brand: tile.brand, name: tile.name, version: tile.version, side: tile.side },
+          },
+        );
+        if (normalized) sanitized.push(normalized);
+      }
+      if (sanitized.length === 0) return undefined;
+      return emitEvents(sanitized);
+    },
+  });
 }
 
 /** Appends the client telemetry configuration `<script>` tag to a streamed HTML response. */
@@ -62,9 +104,43 @@ function traceLevelFor(status: number, degraded = false): 'error' | 'warn' | 'in
   return status >= 400 ? 'warn' : 'info';
 }
 
+function attachTraceId(response: Response, traceId: string | undefined): Response {
+  if (!traceId || response.headers.has(TRACE_ID_HEADER)) return response;
+  const headers = new Headers(response.headers);
+  headers.set(TRACE_ID_HEADER, traceId);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+async function attachErrorJsonTraceId(response: Response, traceId: string | undefined): Promise<Response> {
+  if (!traceId || response.status < 400) return attachTraceId(response, traceId);
+  const contentType = response.headers.get('content-type') ?? '';
+  if (!contentType.includes('application/json')) return attachTraceId(response, traceId);
+  const raw = await response.text();
+  let nextBody = raw;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      if (parsed.error && typeof parsed.error === 'object' && !Array.isArray(parsed.error)) {
+        const inner = parsed.error as Record<string, unknown>;
+        if (!inner.traceId) parsed.error = { ...inner, traceId };
+      } else if (!parsed.traceId) {
+        parsed.traceId = traceId;
+      }
+      nextBody = JSON.stringify(parsed);
+    }
+  } catch {
+    // safe: non-JSON error body is passed through untouched with only the trace header attached
+  }
+  const headers = new Headers(response.headers);
+  headers.set(TRACE_ID_HEADER, traceId);
+  headers.delete('content-length');
+  return new Response(nextBody, { status: response.status, statusText: response.statusText, headers });
+}
+
 /** Records trace steps and optionally injects client telemetry config into a 200 HTML response. */
 export async function applyGateTelemetry(request: Request, rawAnswer: Response, telemetry: IFactoryTelemetry | undefined): Promise<Response> {
-  if (!telemetry) return rawAnswer;
+  const traceId = telemetry?.trace.traceId || request.headers.get(TRACE_ID_HEADER)?.trim() || undefined;
+  if (!telemetry) return attachErrorJsonTraceId(rawAnswer, traceId);
   const { matchedRoute, matchedPage } = recordMatchedRoute(telemetry, rawAnswer);
   const pathname = new URL(request.url).pathname;
   if (pathname.startsWith(ACTION_ROUTE_PREFIX)) {
@@ -73,17 +149,19 @@ export async function applyGateTelemetry(request: Request, rawAnswer: Response, 
       level: traceLevelFor(rawAnswer.status),
       attrs: { actionPath: pathname },
     });
-    return rawAnswer;
+    return attachErrorJsonTraceId(rawAnswer, traceId);
   }
-  if (!rawAnswer.headers.get('content-type')?.includes('text/html')) return rawAnswer;
+  if (!rawAnswer.headers.get('content-type')?.includes('text/html')) {
+    return attachErrorJsonTraceId(rawAnswer, traceId);
+  }
   const degraded = rawAnswer.headers.has(DEGRADED_HEADER);
   telemetry.trace.step(degraded ? 'ssr.degraded' : 'ssr.render', 'ssr', {
     statusCode: rawAnswer.status,
     level: traceLevelFor(rawAnswer.status, degraded),
   });
-  if (rawAnswer.status !== 200 || !telemetry.clientConfigFor) return rawAnswer;
+  if (rawAnswer.status !== 200 || !telemetry.clientConfigFor) return attachTraceId(rawAnswer, traceId);
   const clientConfig = await telemetry.clientConfigFor({ route: matchedRoute, pageId: matchedPage }).catch(() => null);
-  return clientConfig ? appendTelemetryScript(rawAnswer, clientConfig) : rawAnswer;
+  return attachTraceId(clientConfig ? appendTelemetryScript(rawAnswer, clientConfig) : rawAnswer, traceId);
 }
 
 /** Answers `/favicon.ico` from the site's own icon, the host's default icon header, or 404. */

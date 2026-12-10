@@ -376,10 +376,13 @@ describe('factory/gateTelemetry', () => {
     );
     expect(tAction.stepSpy).toHaveBeenCalledWith('action.call', 'action', expect.objectContaining({ statusCode: 500, level: 'error' }));
 
-    // Non-HTML response
+    // Non-HTML response stamps x-mosetta-trace-id without altering the body
     const tJson = makeTelemetry();
     const jsonRes = new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
-    expect(await applyGateTelemetry(req, jsonRes, tJson.telemetry)).toBe(jsonRes);
+    const jsonOut = await applyGateTelemetry(req, jsonRes, tJson.telemetry);
+    expect(jsonOut.status).toBe(200);
+    expect(jsonOut.headers.get('x-mosetta-trace-id')).toBe('tr-1');
+    expect(await jsonOut.text()).toBe('{}');
 
     // HTML 200 with matched route/page & clientConfigFor -> injects script
     const tHtml = makeTelemetry(() => Promise.resolve({ ingestUrl: 'https://tel.test', traceId: 'tr-1' } as never));
@@ -404,7 +407,9 @@ describe('factory/gateTelemetry', () => {
       headers: { 'content-type': 'text/html', [DEGRADED_HEADER]: '1' },
     });
     const degOut = await applyGateTelemetry(req, degRes, tDeg.telemetry);
-    expect(degOut).toBe(degRes);
+    expect(degOut.status).toBe(200);
+    expect(degOut.headers.get('x-mosetta-trace-id')).toBe('tr-1');
+    expect(await degOut.text()).toBe('<p>shell</p>');
     expect(tDeg.stepSpy).toHaveBeenCalledWith('ssr.degraded', 'ssr', { statusCode: 200, level: 'warn' });
   });
 

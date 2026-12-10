@@ -25,6 +25,7 @@
     "./platform-theme.css": "./css/platform-theme.css",
     "./select.css": "./css/select.css",
     "./dialog.css": "./css/dialog.css",
+    "./error-notice.css": "./css/error-notice.css",
     "./top-progress-bar.css": "./css/top-progress-bar.css"
   },
   "scripts": {

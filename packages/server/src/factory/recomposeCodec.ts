@@ -19,6 +19,7 @@ import {
   isLiveSite,
   isSiteIsolate,
   secretsEnv,
+  telemetryEnv,
   toBase64,
 } from './shared';
 import type { IGrants, StoreResolver, TStoreView } from './shared';
@@ -148,6 +149,7 @@ export function buildInvocationBindings(options: {
     ...grantedEnv({ iso, registry, grant: (grant) => grants.store(grant, request, view, assets), actionGrants: grants.actions }),
     ...secretsEnv(iso, grants.secrets),
     ...databaseEnv(iso, grants.database),
+    ...telemetryEnv(iso, grants.telemetry),
     [CALLER_OUTBOUND_BINDING]: view === 'action' ? grants.callerOutbound : null,
     [PERSONAL_MEMORY_BINDING]: view === 'action' ? grants.personal ?? null : null,
     [PLATFORM_BINDING]: view === 'action' ? grants.platform ?? null : null,

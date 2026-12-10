@@ -34,7 +34,7 @@ export interface IAccount {
 export type TLoad
   = | { state: 'loading' }
     | { state: 'signed-out' }
-    | { state: 'failed'; message: string }
+    | { state: 'failed'; message: string; traceId?: string }
     | { state: 'ready'; account: IAccount };
 
 export const PROBLEMS: Record<string, string> = {

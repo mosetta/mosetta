@@ -17,6 +17,7 @@ import { IdentityError } from '@mosetta/identity';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import { caddyClientIp } from './clientIp';
 import type { IDevIdp } from './devIdp';
+import { VpsBootstrapOwner } from './vpsBootstrapOwner';
 import { optStr, strOr } from './vpsEnvConfig';
 import type { IVpsResolvedConfig } from './vpsEnvConfig';
 
@@ -52,6 +53,7 @@ function buildAuthEnv(
     OIDC_CLIENT_SECRET: optStr(env.OIDC_CLIENT_SECRET) ?? (devIdp ? 'mosetta-local-secret' : undefined),
     OIDC_CLIENT_AUTH: env.OIDC_CLIENT_AUTH,
     OIDC_IDENTITY_ADAPTER: env.OIDC_IDENTITY_ADAPTER ?? 'none',
+    OIDC_SIGN_IN_ALLOWLIST: env.OIDC_SIGN_IN_ALLOWLIST,
     WORKOS_API_KEY: env.WORKOS_API_KEY,
     CABINET_ORIGIN: optStr(cfg.cabinetOrigin),
     LONG_SESSION_SUBJECTS: env.LONG_SESSION_SUBJECTS,
@@ -84,6 +86,13 @@ export class VpsAuthRouter {
     if (!pathname.startsWith('/internal/')) {
       const closed = closedTo(request, identityAddressListOf(this.authEnv), caddyClientIp);
       if (closed) return closed;
+    }
+    if (pathname === VpsBootstrapOwner.PATH) {
+      const bootstrapResponse = await VpsBootstrapOwner.handle(request, {
+        db: this.registryDb,
+        defaultIssuer: this.authEnv.OIDC_ISSUER,
+      });
+      if (bootstrapResponse) return bootstrapResponse;
     }
     try {
       const config = identityConfigOf(this.authEnv, this.registryDb);
@@ -134,6 +143,7 @@ export class VpsAuthRouter {
       sessions,
       fetchImpl: this.fetchImpl,
       longSessionSubjects: this.authEnv.LONG_SESSION_SUBJECTS,
+      oidcSignInAllowlist: this.authEnv.OIDC_SIGN_IN_ALLOWLIST,
       e2eSignInSecret: this.authEnv.E2E_SIGN_IN_SECRET,
       e2eSignInAllowlist: this.authEnv.E2E_SIGN_IN_ALLOWLIST,
     });

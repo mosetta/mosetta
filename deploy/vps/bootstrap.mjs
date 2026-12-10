@@ -939,9 +939,43 @@ async function ensureSystemProjects(opts, db, env) {
 
   await ensureOriginSourcePolicy(db);
   await ensureDevOwnerUser(db, env, [cabinetId, templateId, landingId], now);
+  await ensureFirstOwnerBootstrapToken(opts, db, env, now);
 
   console.log(`bootstrap: system projects ready (cabinet=${cabinetId}, template=${templateId}, landing=${landingId})`);
   return { envUpdated };
+}
+
+async function ensureFirstOwnerBootstrapToken(opts, db, env, now) {
+  const devIdpEnabled = (process.env.DEV_IDP_ENABLED || env.get('DEV_IDP_ENABLED') || '0').trim() === '1';
+  if (devIdpEnabled) return;
+
+  await db.batch([{
+    sql: `CREATE TABLE IF NOT EXISTS _mosetta_vps_bootstrap (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      token_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      consumed_at TEXT,
+      consumed_user_id TEXT
+    )`,
+    params: [],
+  }]);
+  const users = await db.query('SELECT COUNT(*) AS cnt FROM users');
+  if (Number(users[0]?.cnt ?? 0) > 0) return;
+  const existing = await db.query('SELECT id, consumed_at FROM _mosetta_vps_bootstrap WHERE id = 1');
+  if (existing.length > 0) return;
+
+  const token = crypto.randomBytes(32).toString('hex');
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  await db.batch([{
+    sql: 'INSERT OR IGNORE INTO _mosetta_vps_bootstrap (id, token_hash, created_at) VALUES (1, ?, ?)',
+    params: [tokenHash, now],
+  }]);
+  const tokenFile = path.join(path.dirname(opts.envFile), '.bootstrap-token');
+  fs.writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 });
+  fs.chmodSync(tokenFile, 0o600);
+  const domain = env.get('PLATFORM_DOMAIN') || 'mosetta.localhost';
+  console.log(`bootstrap: one-time first-owner bootstrap token saved to ${tokenFile} (mode 0600)`);
+  console.log(`bootstrap: claim first owner once via POST https://auth.${domain}/bootstrap/owner (token burns after first use)`);
 }
 
 // ---------------------------------------------------------------------------

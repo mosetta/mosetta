@@ -50,10 +50,13 @@ export class FetchServerActionExecutor extends ServerActionExecutor {
       if (signal?.aborted) throw caught;
       // fallback: unparseable non-2xx body is surfaced via the raw snippet below
     }
-    return error ?? {
+    const headerTraceId = response.headers.get(TRACE_ID_HEADER)?.trim() || undefined;
+    const base: IServerActionError = error ?? {
       code: `SERVER_ACTION_HTTP_${response.status}`,
       message: raw.trim().slice(0, 300) || response.statusText,
     };
+    const traceId = base.traceId ?? headerTraceId;
+    return traceId ? { ...base, traceId } : base;
   }
 
   executeServerAction = async <TOutput>(

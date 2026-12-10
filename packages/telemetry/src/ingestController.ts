@@ -2,6 +2,7 @@ import { Errors } from '@mosetta/core';
 import { TelemetryIngestAuth } from './ingestAuth';
 import type { ITelemetryIngestStats } from './ingestBuffer';
 import { TelemetryIngestBuffer } from './ingestBuffer';
+import { filterSymbolicatedRecords, TelemetrySymbolicationWorker } from './ingestSymbolicator';
 import { TelemetryTailStream } from './ingestTail';
 import { TelemetryIngestParser } from './ingestValidation';
 import { TelemetrySanitizer } from './sanitize';
@@ -39,6 +40,13 @@ export interface ITelemetryIngestOptions {
   readonly filterBots?: boolean;
   /** Allowed CORS origin for cross-origin browser beacons (default '*'). */
   readonly corsOrigin?: string;
+  /** Optional internal API conversion endpoint URL for background stack symbolication. */
+  readonly symbolicateEndpointUrl?: string;
+  /** Optional shared secret for authenticating background symbolication calls (never S3/R2 creds). */
+  readonly symbolicateSecret?: string;
+  readonly symbolicateIntervalMs?: number;
+  readonly symbolicateBatchThreshold?: number;
+  readonly fetchImpl?: typeof fetch;
 }
 
 /**
@@ -57,6 +65,8 @@ export class TelemetryIngestController {
 
   private readonly corsOrigin: string;
 
+  private readonly symbolicator: TelemetrySymbolicationWorker | null;
+
   constructor(options: ITelemetryIngestOptions) {
     this.store = options.store;
     this.secret = options.secret;
@@ -72,6 +82,13 @@ export class TelemetryIngestController {
       flushBatchSize: Math.max(1, options.flushBatchSize ?? 500),
       maxBufferSize: Math.max(1, options.maxBufferSize ?? 20_000),
     });
+    const hasSymbolicator = Boolean(options.symbolicateEndpointUrl?.trim() && options.symbolicateSecret?.trim());
+    this.symbolicator = hasSymbolicator
+      ? new TelemetrySymbolicationWorker({
+        store: options.store, endpointUrl: options.symbolicateEndpointUrl!, secret: options.symbolicateSecret!,
+        intervalMs: options.symbolicateIntervalMs, batchThreshold: options.symbolicateBatchThreshold, fetchImpl: options.fetchImpl,
+      })
+      : null;
   }
 
   get stats(): ITelemetryIngestStats {
@@ -115,15 +132,10 @@ export class TelemetryIngestController {
   }
 
   private async handlePostRoute(request: Request, pathname: string): Promise<Response> {
-    if (pathname === '/v1/e' || pathname === '/__mosetta__/t') {
-      return await this.handleBrowserIngest(request);
-    }
-    if (pathname === '/v1/server') {
-      return await this.handleServerIngest(request);
-    }
-    if (pathname === '/v1/schema') {
-      return await this.handleSchemaSync(request);
-    }
+    if (pathname === '/v1/e' || pathname === '/__mosetta__/t') return await this.handleBrowserIngest(request);
+    if (pathname === '/v1/server') return await this.handleServerIngest(request);
+    if (pathname === '/v1/schema') return await this.handleSchemaSync(request);
+    if (pathname === '/v1/symbolicated') return await this.handleSymbolicatedWrite(request);
     return TelemetryIngestParser.jsonResponse(404, { error: 'NOT_FOUND' });
   }
 
@@ -190,6 +202,7 @@ export class TelemetryIngestController {
     const visitorHash = claims.visitorHash
       || await TelemetryTokenService.dailyVisitorHash({ secret: this.secret, projectId: claims.projectId, ip, userAgent: ua });
     const normalized = this.normalizeBrowserEvents(parsed.events.slice(0, MAX_BROWSER_EVENTS_PER_BATCH), claims, visitorHash);
+    this.symbolicator?.observeEvents(normalized);
     return TelemetryIngestParser.jsonResponse(202, this.buffer.enqueue(normalized), this.corsOrigin);
   }
 
@@ -259,10 +272,25 @@ export class TelemetryIngestController {
       const ev = TelemetrySanitizer.normalizeEvent(item as ITelemetryBatchRequest['events'][number], {}, now);
       if (ev && ev.projectId) normalized.push(this.buffer.applyProjectSchema(ev));
     }
+    this.symbolicator?.observeEvents(normalized);
     return TelemetryIngestParser.jsonResponse(202, this.buffer.enqueue(normalized));
   }
 
+  private async handleSymbolicatedWrite(request: Request): Promise<Response> {
+    if (!this.auth.isServerAuthorized(request)) return TelemetryIngestParser.jsonResponse(401, { error: 'UNAUTHORIZED' });
+    if (!this.store.writeSymbolicatedStacks) return TelemetryIngestParser.jsonResponse(501, { error: 'SYMBOLICATION_UNSUPPORTED' });
+    try {
+      const body = await TelemetryIngestParser.readJsonBody<{ readonly records?: unknown }>(request, MAX_SCHEMA_BODY_BYTES);
+      const records = filterSymbolicatedRecords(body.records);
+      if (records.length > 0) await this.store.writeSymbolicatedStacks(records);
+      return TelemetryIngestParser.jsonResponse(200, { ok: true, written: records.length });
+    } catch (err) {
+      return TelemetryIngestParser.errorResponse(Errors.toError(err));
+    }
+  }
+
   async close(): Promise<void> {
+    this.symbolicator?.close();
     await this.buffer.close();
   }
 }

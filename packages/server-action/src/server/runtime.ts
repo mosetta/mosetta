@@ -1,4 +1,5 @@
 import { Errors } from '@mosetta/core';
+import { parseTileId } from '@mosetta/core/naming';
 import { DiContainer } from '@mosetta/di';
 import { parseStoreConnectors } from '@mosetta/stores';
 import { NOOP_TELEMETRY, RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry';
@@ -62,16 +63,31 @@ interface IRefusalOptions {
   readonly name: string;
 }
 
-function jsonResponse(body: unknown, status: number): Response {
+function jsonResponse(body: unknown, status: number, traceId?: string): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8' },
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      ...(traceId ? { [TRACE_ID_HEADER]: traceId } : {}),
+    },
   });
 }
 
-function refusalResponse({ caller, kind, nameKey, name }: IRefusalOptions): Response {
+function errorJsonResponse(error: Record<string, unknown>, status: number, traceId?: string): Response {
+  const payload = traceId ? { ...error, traceId } : error;
+  return jsonResponse({ error: payload }, status, traceId);
+}
+
+function refusalResponse({ caller, kind, nameKey, name, traceId }: IRefusalOptions & { readonly traceId?: string }): Response {
   const code = caller ? `${kind}_FORBIDDEN` : `${kind}_UNAUTHORIZED`;
-  return jsonResponse({ error: { code, [nameKey]: name } }, caller ? 403 : 401);
+  return errorJsonResponse({ code, [nameKey]: name }, caller ? 403 : 401, traceId);
+}
+
+function withTraceHeader(response: Response, traceId: string | undefined): Response {
+  if (!traceId || response.headers.has(TRACE_ID_HEADER)) return response;
+  const headers = new Headers(response.headers);
+  headers.set(TRACE_ID_HEADER, traceId);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
 /** Builds a fresh request-scoped DI container from the isolate's services and host bindings. */
@@ -111,12 +127,22 @@ export class ServerRequestScope {
     if (!env?.TELEMETRY) return null;
     const incomingTraceId = request.headers.get(TRACE_ID_HEADER) ?? '';
     const url = new URL(request.url);
+    const prefix = '/api/server-action/';
+    let tileMeta: { brand?: string; name?: string; version?: string; side: string } = { side: 'server' };
+    if (url.pathname.startsWith(prefix)) {
+      const rest = url.pathname.slice(prefix.length);
+      const lastSlash = rest.lastIndexOf('/');
+      const parsed = lastSlash > 0 ? parseTileId(rest.slice(0, lastSlash)) : null;
+      if (parsed) {
+        tileMeta = { brand: parsed.pkg, name: parsed.tile, version: parsed.version, side: 'server' };
+      }
+    }
     return new RequestTrace({
       traceId: incomingTraceId || undefined,
       stage: 'action',
       host: url.host,
       path: url.pathname,
-      tile: { side: 'server' },
+      tile: tileMeta,
     });
   }
 }
@@ -127,49 +153,73 @@ export class ServerSideRunner {
 
   async fetch(request: Request, env?: IServerActionIsolateEnv, ctx?: IIsolateContext): Promise<Response> {
     let activeTrace: RequestTrace | null = null;
+    const incomingTraceId = request.headers.get(TRACE_ID_HEADER)?.trim() || undefined;
     try {
       if (request.headers.get(DESCRIBE_HEADER) === '1') {
-        return jsonResponse(ServiceDescriber.describe(this.services), 200);
+        return jsonResponse(ServiceDescriber.describe(this.services), 200, incomingTraceId);
       }
       const endpoint = HostContextCodec.parseEndpoint(request.headers.get(ENDPOINT_HEADER));
-      if (endpoint) return await this.serveEndpoint(request, env, endpoint);
-
+      if (endpoint) {
+        return withTraceHeader(await this.serveEndpoint({ request, env, endpoint, traceId: incomingTraceId }), incomingTraceId);
+      }
       const actionName = new URL(request.url).pathname.split('/').filter(Boolean).pop() ?? '';
       const scope = ServerRequestScope.create(this.services, request, env);
       activeTrace = scope.trace;
-      return await this.serveAction({ actionName, request, scope, ctx });
+      const traceId = activeTrace?.traceId || incomingTraceId;
+      return withTraceHeader(await this.serveAction({ actionName, request, scope, ctx, traceId }), traceId);
     } catch (caught) {
-      activeTrace?.error('action.error', 'action', caught);
-      if (caught instanceof PersonalMemoryError || caught instanceof CallerFetchError) {
-        return jsonResponse({ error: { code: caught.code, message: caught.message } }, caught.status);
-      }
-      return jsonResponse({ error: { code: 'SERVER_ACTION_FAILED', message: Errors.toError(caught).message } }, 500);
+      // fallback: convert caught isolate error into structured JSON wire response with traceId
+      return this.handleFetchError({ request, activeTrace, incomingTraceId, caught });
     } finally {
       this.flushTrace(activeTrace, env, ctx);
     }
+  }
+
+  private handleFetchError(options: {
+    readonly request: Request;
+    readonly activeTrace: RequestTrace | null;
+    readonly incomingTraceId?: string;
+    readonly caught: unknown;
+  }): Response {
+    const { request, activeTrace, incomingTraceId, caught } = options;
+    const actionName = new URL(request.url).pathname.split('/').filter(Boolean).pop() ?? '';
+    activeTrace?.error('action.error', 'action', caught, actionName ? { actionName } : undefined);
+    const traceId = activeTrace?.traceId || incomingTraceId;
+    if (caught instanceof PersonalMemoryError || caught instanceof CallerFetchError) {
+      return errorJsonResponse({ code: caught.code, message: caught.message }, caught.status, traceId);
+    }
+    return errorJsonResponse({ code: 'SERVER_ACTION_FAILED', message: Errors.toError(caught).message }, 500, traceId);
   }
 
   private flushTrace(trace: RequestTrace | null, env: IServerActionIsolateEnv | undefined, ctx: IIsolateContext | undefined): void {
     if (!trace || !env?.TELEMETRY) return;
     const events = trace.toEvents();
     if (events.length === 0) return;
-    const work = Promise.resolve(env.TELEMETRY.emit(events)).catch(() => undefined);
+    const work = Promise.resolve(env.TELEMETRY.emit(events)).catch(() => {
+      console.warn('[mosetta server-action] telemetry delivery failed');
+    });
     if (ctx?.waitUntil) ctx.waitUntil(work);
   }
 
-  private async serveEndpoint(request: Request, env: IServerActionIsolateEnv | undefined, endpoint: IEndpointCall): Promise<Response> {
+  private async serveEndpoint(options: {
+    readonly request: Request;
+    readonly env: IServerActionIsolateEnv | undefined;
+    readonly endpoint: IEndpointCall;
+    readonly traceId?: string;
+  }): Promise<Response> {
+    const { request, env, endpoint, traceId } = options;
     const { di, caller } = ServerRequestScope.create(this.services, request, env);
     let handler: ServerEndpoint;
     try {
       handler = di.getByToken(__createSyntheticServerEndpointToken(endpoint.handler));
     } catch {
       // fallback: unknown endpoint token returns 404 wire refusal
-      return jsonResponse({ error: { code: 'SERVER_ENDPOINT_NOT_FOUND', handler: endpoint.handler } }, 404);
+      return errorJsonResponse({ code: 'SERVER_ENDPOINT_NOT_FOUND', handler: endpoint.handler }, 404, traceId);
     }
     const call: IServerEndpointCall = { request, caller, endpoint };
     const authorization = await handler.authorize(call);
     if (authorization instanceof Response) return authorization;
-    if (!authorization) return refusalResponse({ caller, kind: 'SERVER_ENDPOINT', nameKey: 'handler', name: endpoint.handler });
+    if (!authorization) return refusalResponse({ caller, kind: 'SERVER_ENDPOINT', nameKey: 'handler', name: endpoint.handler, traceId });
     return handler.handle(call);
   }
 
@@ -178,14 +228,15 @@ export class ServerSideRunner {
     readonly request: Request;
     readonly scope: IRequestScope;
     readonly ctx: IIsolateContext | undefined;
+    readonly traceId?: string;
   }): Promise<Response> {
-    const { actionName, request, scope, ctx } = options;
+    const { actionName, request, scope, ctx, traceId } = options;
     let found: TAnyAction | TAnyStreamAction;
     try {
       found = scope.di.getByToken(__createSyntheticServerActionToken(actionName));
     } catch {
       // fallback: unknown action token returns 404 wire refusal
-      return jsonResponse({ error: { code: 'SERVER_ACTION_NOT_FOUND', actionName } }, 404);
+      return errorJsonResponse({ code: 'SERVER_ACTION_NOT_FOUND', actionName }, 404, traceId);
     }
     const serializer: ServerSerializer = found instanceof ServerStreamAction
       ? new JsonServerSerializer()
@@ -193,12 +244,12 @@ export class ServerSideRunner {
     const input = await serializer.parse(request);
     const validation = found.createSchema({ builder: z }).safeParse(input);
     if (!validation.success) {
-      return jsonResponse({ error: { code: 'SERVER_ACTION_VALIDATION', issues: validation.error.issues } }, 400);
+      return errorJsonResponse({ code: 'SERVER_ACTION_VALIDATION', issues: validation.error.issues }, 400, traceId);
     }
     const validInput = validation.data as unknown;
     const authorization = await found.authorize({ input: validInput, caller: scope.caller, request, block: scope.block });
     if (authorization instanceof Response) return authorization;
-    if (!authorization) return refusalResponse({ caller: scope.caller, kind: 'SERVER_ACTION', nameKey: 'actionName', name: actionName });
+    if (!authorization) return refusalResponse({ caller: scope.caller, kind: 'SERVER_ACTION', nameKey: 'actionName', name: actionName, traceId });
 
     if (found instanceof ServerStreamAction) {
       return ServerActionStreamResponder.respond({ action: found, request, input: validInput, block: scope.block, ctx });

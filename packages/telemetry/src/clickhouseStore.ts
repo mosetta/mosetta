@@ -4,6 +4,8 @@ import type {
   IClickHousePipelineStageRow,
   IClickHousePipelineSummaryRow,
   IClickHouseRow,
+  IClickHouseSymbolicatedRow,
+  IClickHouseUnsymbolicatedRow,
 } from './clickhouseMapper';
 import { ClickHouseSqlBuilder } from './clickhouseSql';
 import { TelemetryQueryError, TelemetryStorageError } from './errors';
@@ -14,10 +16,13 @@ import type {
   IAggregateResult,
   IPipelineQuery,
   IPipelineResult,
+  ISymbolicatedStack,
+  ISymbolicatedStackRecord,
   ITelemetryEvent,
   ITelemetryQuery,
   ITelemetryQueryResult,
   ITelemetryStore,
+  IUnsymbolicatedStack,
 } from './types';
 
 export interface IClickHouseConfig {
@@ -177,11 +182,63 @@ export class ClickHouseTelemetryStore implements ITelemetryStore {
     ]);
 
     const total = Number(counts[0]?.c ?? rows.length);
+    const events = rows.map((row) => ClickHouseRowMapper.fromRow(row));
+    const stackHashes = [...new Set(
+      events
+        .filter((ev) => typeof ev.attrs.stack === 'string' && ev.attrs.stack.length > 0 && ev.stackHash)
+        .map((ev) => ev.stackHash!),
+    )];
+    const symbolicatedByHash = q.projectId && stackHashes.length > 0
+      ? await this.getSymbolicatedStacks(q.projectId, stackHashes).catch(() => new Map<string, ISymbolicatedStack>())
+      : new Map<string, ISymbolicatedStack>();
     return {
-      events: rows.map((row) => ClickHouseRowMapper.fromRow(row)),
+      events: symbolicatedByHash.size > 0
+        ? events.map((ev) => {
+          const sym = ev.stackHash ? symbolicatedByHash.get(ev.stackHash) : undefined;
+          return sym ? { ...ev, symbolicated: sym } : ev;
+        })
+        : events,
       total,
       hasMore: offset + rows.length < total,
     };
+  }
+
+  async writeSymbolicatedStacks(records: readonly ISymbolicatedStackRecord[]): Promise<void> {
+    if (records.length === 0) return;
+    await this.migrate();
+    const ndjson = records.map((rec) => JSON.stringify(ClickHouseRowMapper.symbolicatedToRow(rec))).join('\n');
+    await this.execText({
+      sql: 'INSERT INTO telemetry_symbolicated_stacks FORMAT JSONEachRow',
+      body: ndjson,
+      extraHeaders: { 'Content-Type': 'application/x-ndjson' },
+    });
+  }
+
+  async getSymbolicatedStacks(
+    projectId: string,
+    stackHashes: readonly string[],
+  ): Promise<ReadonlyMap<string, ISymbolicatedStack>> {
+    const out = new Map<string, ISymbolicatedStack>();
+    const valid = stackHashes.filter((h) => /^\d+$/.test(h)).slice(0, 200);
+    if (!projectId || valid.length === 0) return out;
+    await this.migrate();
+    const rows = await this.queryJson<IClickHouseSymbolicatedRow>(
+      ClickHouseSqlBuilder.selectSymbolicatedSql(),
+      { project_id: projectId, hashes: `[${valid.join(',')}]` },
+    );
+    for (const row of rows) {
+      const sym = ClickHouseRowMapper.symbolicatedFromRow(row);
+      out.set(sym.stackHash, sym);
+    }
+    return out;
+  }
+
+  async listUnsymbolicatedStacks(limit: number): Promise<readonly IUnsymbolicatedStack[]> {
+    await this.migrate();
+    const rows = await this.queryJson<IClickHouseUnsymbolicatedRow>(
+      ClickHouseSqlBuilder.selectUnsymbolicatedSql(limit),
+    );
+    return rows.map((row) => ClickHouseRowMapper.unsymbolicatedFromRow(row));
   }
 
   async pipeline(q: IPipelineQuery): Promise<IPipelineResult> {

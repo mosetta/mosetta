@@ -44,7 +44,11 @@ export class EditorValidationError extends EditorError {
 
 /** Raised when an editor HTTP or server-action call returns an error status or invalid payload. */
 export class EditorRequestError extends EditorError {
-  constructor(message: string, status = 502, parentError?: Error) {
+  readonly traceId?: string;
+
+  constructor(message: string, status = 502, options?: Error | { readonly parentError?: Error; readonly traceId?: string }) {
+    const parentError = options instanceof Error ? options : options?.parentError;
+    const traceId = options instanceof Error ? undefined : options?.traceId;
     super({
       appErrorType: 'EDITOR_REQUEST_ERROR',
       message,
@@ -52,7 +56,9 @@ export class EditorRequestError extends EditorError {
       exposure: 'public',
       retryable: status >= 500 || status === 429,
       parentError,
+      ...(traceId ? { details: { traceId } } : {}),
     });
+    this.traceId = traceId;
   }
 }
 

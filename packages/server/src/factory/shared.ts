@@ -5,9 +5,10 @@ import { versionedUrl } from '@mosetta/runtime/resolver';
 import type { ICallerFetch } from '@mosetta/server-action/core';
 import { actionGrantIndexOf, effectiveMode, PRIMARY_TILE_HOST, StoreConnectors, registryIndexOf } from '@mosetta/stores';
 import type { ICapabilityGrant, IStoreConnector, TCapabilityGrant } from '@mosetta/stores';
+import type { ITelemetryEvent } from '@mosetta/telemetry';
 import { jsonErrorResponse, readCapped, sriOf, textResponse, toBase64, withSlash } from '../internal/httpHelpers';
 import type { IMaterializedStoreAsset } from '../storeBoundary';
-import { isLiveSite, modeOfIsolate } from './boundaryHeaders';
+import { engineOf, isLiveSite, isSiteIsolate, modeOfIsolate } from './boundaryHeaders';
 
 export { DISABLED_DISTRIBUTIONS_HEADER } from '../siteComposition';
 export {
@@ -150,6 +151,14 @@ export type TSecretsGrant = (module: { readonly namespace: string; readonly name
 /** The host's grant of the project's database to a server action's isolate. */
 export type TDatabaseGrant = () => unknown;
 
+/** The host's project-isolated telemetry grant for server-action and SSR isolates. */
+export type TTelemetryGrant = (tile: {
+  readonly brand?: string;
+  readonly name?: string;
+  readonly version?: string;
+  readonly side?: string;
+}) => { emit(events: readonly ITelemetryEvent[]): Promise<void> | void } | null;
+
 /** A store's view follows the trusted isolate kind, independently of its configured write mode. */
 export type TStoreView = 'action' | 'public' | 'preview';
 
@@ -162,6 +171,7 @@ export interface IGrants {
   readonly store: TRequestStoreGrant;
   readonly secrets: TSecretsGrant | null;
   readonly database: TDatabaseGrant | null;
+  readonly telemetry?: TTelemetryGrant | null;
   readonly actions: readonly IStoreConnector[];
   readonly actionsKey: string | null;
   readonly outbound: unknown;
@@ -183,4 +193,24 @@ export function secretsEnv(iso: ILineInstruction, secrets: TSecretsGrant | null)
 /** The database capability of a server action's isolate — none for any other isolate. */
 export function databaseEnv(iso: ILineInstruction, database: TDatabaseGrant | null): Record<string, unknown> {
   return database && iso.cacheId.startsWith('sa:') ? { DATABASE: database() } : {};
+}
+
+/** Project-scoped telemetry capability for external ServerAction and SSR site isolates. */
+export function telemetryEnv(iso: ILineInstruction, telemetry: TTelemetryGrant | null | undefined): Record<string, unknown> {
+  if (!telemetry) return {};
+  if (iso.cacheId.startsWith('sa:')) {
+    const parsed = parseTileId(iso.cacheId.slice('sa:'.length));
+    const binding = telemetry(parsed
+      ? { brand: parsed.pkg, name: parsed.tile, version: parsed.version, side: 'server' }
+      : { side: 'server' });
+    return binding ? { TELEMETRY: binding } : {};
+  }
+  if (isSiteIsolate(iso)) {
+    const parsed = parseTileId(engineOf(iso.cacheId));
+    const binding = telemetry(parsed
+      ? { brand: parsed.pkg, name: parsed.tile, version: parsed.version, side: 'ssr' }
+      : { side: 'ssr' });
+    return binding ? { TELEMETRY: binding } : {};
+  }
+  return {};
 }

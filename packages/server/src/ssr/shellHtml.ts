@@ -10,6 +10,8 @@ import type { IPageMeta } from '@mosetta/content/articleLists';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
 import type { IRouteMatch } from '@mosetta/core';
 import { DEGRADED_HEADER } from '@mosetta/router/core';
+import { parseBlueprintRef } from '@mosetta/runtime/naming';
+import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry';
 import { SsrTimeoutError } from '../errors';
 import { MATCHED_PAGE_HEADER, MATCHED_ROUTE_HEADER } from '../factory/shared';
 import { safeScriptJson } from '../internal/httpHelpers';
@@ -142,11 +144,38 @@ export async function renderShellDocument(binding: ISsrBinding, request: Request
     if (options.degraded || channel.forced) headers.set(DEGRADED_HEADER, '1');
     if (options.matchedRoute) headers.set(MATCHED_ROUTE_HEADER, options.matchedRoute);
     if (options.matchedPage) headers.set(MATCHED_PAGE_HEADER, options.matchedPage);
+    const traceId = request.headers.get(TRACE_ID_HEADER)?.trim();
+    if (traceId) headers.set(TRACE_ID_HEADER, traceId);
     return new Response(html, { headers });
   } finally {
     clearTimeout(hardTimer!);
     produce.catch(() => undefined);
   }
+}
+
+function emitSsrDegradedTelemetry(options: {
+  readonly env: ISiteLineEnv | undefined;
+  readonly request: Request;
+  readonly page: IBlueprint;
+  readonly caught: unknown;
+}): void {
+  const { env, request, page, caught } = options;
+  if (!env?.TELEMETRY) return;
+  const url = new URL(request.url);
+  const ref = parseBlueprintRef(typeof page.reference === 'string' ? page.reference : '');
+  const trace = new RequestTrace({
+    traceId: request.headers.get(TRACE_ID_HEADER)?.trim() || undefined,
+    stage: 'ssr',
+    host: url.host,
+    route: typeof page.pattern === 'string' ? page.pattern : url.pathname,
+    pageId: typeof page.name === 'string' ? page.name : '',
+    path: url.pathname,
+    tile: { brand: ref?.pkg, name: ref?.tile, version: ref?.version, side: 'ssr' },
+  });
+  trace.error('ssr.error', 'ssr', caught, { degraded: true });
+  void Promise.resolve(env.TELEMETRY.emit(trace.toEvents())).catch(() => {
+    console.warn('[mosetta ssr] failed to deliver ssr.error telemetry event');
+  });
 }
 
 /** Renders a live page (HTML or JSON document mode), degrading to an empty shell on SSR errors. */
@@ -204,6 +233,7 @@ export async function renderLiveDocument(options: {
   } catch (caught) {
     // fallback: SSR is an optimization — linking or rendering failures degrade to the client shell
     console.error('[mosetta ssr] server render failed — degrading to the shell:', caught);
+    emitSsrDegradedTelemetry({ env, request, page, caught });
     return renderShellDocument(binding, request, { ...shellOf(false), degraded: true });
   }
 }

@@ -7,6 +7,7 @@ import type {
   IAggregateResult,
   IPipelineQuery,
   IPipelineResult,
+  ISymbolicatedStackRecord,
   ITelemetryEvent,
   ITelemetryQuery,
   ITelemetryQueryResult,
@@ -131,6 +132,7 @@ export interface ITelemetryReader {
   aggregate(q: IAggregateQuery): Promise<IAggregateResult>;
   tail?(projectId: string, signal?: AbortSignal, q?: string): Promise<Response>;
   syncSchema?(projectId: string, events: readonly ITelemetryEventSchema[], schemaHash: string): Promise<void>;
+  putSymbolicated?(records: readonly ISymbolicatedStackRecord[]): Promise<void>;
 }
 
 const STRING_QUERY_FIELDS: ReadonlyArray<keyof ITelemetryQuery> = [
@@ -252,6 +254,22 @@ export class HttpTelemetryReader implements ITelemetryReader {
       });
     } catch {
       // safe: best-effort sync; ingest falls back to standard sanitization if unreachable
+    }
+  }
+
+  async putSymbolicated(records: readonly ISymbolicatedStackRecord[]): Promise<void> {
+    if (records.length === 0) return;
+    try {
+      await this.fetchImpl(`${this.baseUrl}/v1/symbolicated`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          [INGEST_SECRET_HEADER]: this.secret,
+        },
+        body: JSON.stringify({ records }),
+      });
+    } catch {
+      // safe: best-effort write-through cache; failed insert never breaks query response
     }
   }
 }

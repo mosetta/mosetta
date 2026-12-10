@@ -133,8 +133,12 @@ export function tryHostEditorDoor<C extends IHostConfig>(
     return editorsOnly(request, config, (session) => handleHostSecrets(request, session, config.secrets, config.projectId, mayHere(config, session.sub, 'secrets.manage')));
   }
   if (pathname === TELEMETRY_PATH || pathname.startsWith(`${TELEMETRY_PATH}/`)) {
-    return editorsOnly(request, config, () => handleHostTelemetry(request, config.projectId ?? HOST_PROJECT, config.telemetry?.reader, {
-      providers: config.providers, disabledDistributions: config.disabledDistributions, fetchImpl: config.siteFetch ?? undefined, sink: config.telemetry?.sink,
+    return editorsOnly(request, config, (session) => handleHostTelemetry(request, config.projectId ?? HOST_PROJECT, config.telemetry?.reader, {
+      providers: config.providers,
+      disabledDistributions: config.disabledDistributions,
+      fetchImpl: config.siteFetch ?? undefined,
+      sink: config.telemetry?.sink,
+      canReadCode: mayHere(config, session.sub, 'code.edit') || mayHere(config, session.sub, 'code.release'),
     }));
   }
   return null;

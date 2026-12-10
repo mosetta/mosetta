@@ -284,7 +284,7 @@ describe('@mosetta/telemetry/memory & pipeline', () => {
 
 describe('@mosetta/telemetry/clickhouse', () => {
   it('generates migrations, ships batches, and uses parameterized attrs_str/attrs_num SQL', async () => {
-    expect(ClickHouseSqlBuilder.migrations().length).toBe(3);
+    expect(ClickHouseSqlBuilder.migrations().length).toBe(5);
     expect(ClickHouseSqlBuilder.migrations({ retentionDays: 7, rollupRetentionDays: 30 })[0]).toContain('INTERVAL 7 DAY');
     const calls: Array<{ url: string; body: unknown; headers: Record<string, string> }> = [];
     const store = new ClickHouseTelemetryStore({

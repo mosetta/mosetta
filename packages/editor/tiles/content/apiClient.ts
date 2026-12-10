@@ -157,9 +157,25 @@ export class ApiContentClient {
 
   async listOffers(): Promise<readonly IOfferingModule[]> {
     const res = await this.fetchImpl('/api/server-action/', { headers: { accept: 'application/json' }, credentials: 'same-origin' });
-    if (!res.ok) throw new EditorRequestError(`the site answered ${res.status}`, res.status);
+    const traceId = res.headers.get('x-mosetta-trace-id')?.trim() || undefined;
+    if (!res.ok) throw new EditorRequestError(`the site answered ${res.status}`, res.status, { traceId });
     const body = await res.json() as { modules?: IOfferingModule[] };
     return body.modules ?? [];
+  }
+
+  private parseActionError(
+    status: number,
+    headerTrace: string | undefined,
+    body: { ok?: boolean; message?: string; issues?: string[]; traceId?: string; error?: { code?: string; message?: string; traceId?: string } } | null,
+  ): EditorRequestError {
+    const traceId = body?.error?.traceId ?? body?.traceId ?? headerTrace;
+    if (!body) return new EditorRequestError(`the site answered ${status}`, status, { traceId });
+    if (body.ok === false) {
+      const msg = body.issues?.length ? body.issues.join('; ') : (body.message ?? 'refused');
+      return new EditorRequestError(msg, 400, { traceId });
+    }
+    const msg = body.error?.message ?? body.error?.code ?? `the site answered ${status}`;
+    return new EditorRequestError(msg, status, { traceId });
   }
 
   async callAction<T>(module: string, action: string, input: unknown): Promise<{ ok: true } & T> {
@@ -170,13 +186,11 @@ export class ApiContentClient {
       credentials: 'same-origin',
     });
     const body = await res.json().catch(() => null) as (
-      { ok?: boolean; message?: string; issues?: string[]; error?: { code?: string; message?: string } } & T
+      { ok?: boolean; message?: string; issues?: string[]; traceId?: string; error?: { code?: string; message?: string; traceId?: string } } & T
     ) | null;
-    if (!res.ok || !body) {
-      throw new EditorRequestError(body?.error?.message ?? body?.error?.code ?? `the site answered ${res.status}`, res.status);
-    }
-    if (body.ok === false) {
-      throw new EditorRequestError(body.issues?.length ? body.issues.join('; ') : body.message ?? 'refused', 400);
+    const headerTrace = res.headers.get('x-mosetta-trace-id')?.trim() || undefined;
+    if (!res.ok || !body || body.ok === false) {
+      throw this.parseActionError(res.status, headerTrace, body);
     }
     return body as { ok: true } & T;
   }

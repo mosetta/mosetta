@@ -3,7 +3,11 @@ import type {
   IPipelineEdge,
   IPipelineResult,
   IPipelineStageNode,
+  ISymbolicatedStack,
+  ISymbolicatedStackRecord,
   ITelemetryEvent,
+  IUnsymbolicatedStack,
+  TSymbolicationStatus,
   TTelemetryAttrs,
   TTelemetryKind,
   TTelemetryLevel,
@@ -36,6 +40,28 @@ export interface IClickHouseRow {
   readonly message: string;
   readonly attrs_str?: Record<string, string>;
   readonly attrs_num?: Record<string, number | string>;
+  readonly stack_hash?: string | number;
+}
+
+export interface IClickHouseSymbolicatedRow {
+  readonly stack_hash: string | number;
+  readonly resolved_stack: string;
+  readonly top_file: string;
+  readonly top_line: number | string;
+  readonly top_col: number | string;
+  readonly top_function: string;
+  readonly status: string;
+  readonly symbolicated_at: string;
+}
+
+export interface IClickHouseUnsymbolicatedRow {
+  readonly project_id: string;
+  readonly stack_hash: string | number;
+  readonly tile_brand: string;
+  readonly tile_name: string;
+  readonly tile_version: string;
+  readonly tile_side: string;
+  readonly raw_stack: string;
 }
 
 export interface IClickHousePipelineSummaryRow {
@@ -161,6 +187,53 @@ export class ClickHouseRowMapper {
       errorFingerprint: row.error_fingerprint,
       message: row.message,
       attrs: decodeRowAttrs(row),
+      ...(row.stack_hash !== undefined && String(row.stack_hash) !== '' && String(row.stack_hash) !== '0'
+        ? { stackHash: String(row.stack_hash) }
+        : {}),
+    };
+  }
+
+  static symbolicatedToRow(rec: ISymbolicatedStackRecord): Record<string, unknown> {
+    const ts = (rec.symbolicatedAt ?? new Date().toISOString()).replace('T', ' ').replace('Z', '');
+    return {
+      project_id: rec.projectId,
+      stack_hash: rec.stackHash,
+      tile_brand: rec.tileBrand,
+      tile_name: rec.tileName,
+      tile_version: rec.tileVersion,
+      tile_side: rec.tileSide,
+      resolved_stack: rec.resolvedStack,
+      top_file: rec.topFile,
+      top_line: Math.max(0, Math.trunc(rec.topLine)),
+      top_col: Math.max(0, Math.trunc(rec.topCol)),
+      top_function: rec.topFunction,
+      status: rec.status,
+      symbolicated_at: ts,
+    };
+  }
+
+  static symbolicatedFromRow(row: IClickHouseSymbolicatedRow): ISymbolicatedStack {
+    return {
+      stackHash: String(row.stack_hash),
+      resolvedStack: row.resolved_stack ?? '',
+      topFile: row.top_file ?? '',
+      topLine: Number(row.top_line ?? 0),
+      topCol: Number(row.top_col ?? 0),
+      topFunction: row.top_function ?? '',
+      status: (row.status || 'missing_map') as TSymbolicationStatus,
+      symbolicatedAt: normalizeRowTimestamp(row.symbolicated_at ?? new Date().toISOString()),
+    };
+  }
+
+  static unsymbolicatedFromRow(row: IClickHouseUnsymbolicatedRow): IUnsymbolicatedStack {
+    return {
+      projectId: row.project_id,
+      stackHash: String(row.stack_hash),
+      tileBrand: row.tile_brand ?? '',
+      tileName: row.tile_name ?? '',
+      tileVersion: row.tile_version ?? '',
+      tileSide: row.tile_side ?? '',
+      rawStack: row.raw_stack ?? '',
     };
   }
 

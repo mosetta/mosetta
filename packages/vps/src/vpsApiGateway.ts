@@ -78,6 +78,7 @@ export class VpsApiGateway {
       CABINET_PROJECT: db.currentCabinetProjectIdSync(),
       CABINET_ORIGIN: optStr(cfg.cabinetOrigin),
       OPERATOR_PERMISSION: optStr(env.OPERATOR_PERMISSION),
+      SYMBOLICATE_SECRET: optStr(env.SYMBOLICATE_SECRET),
       BUILDER_VERSION: strOr(env.BUILDER_VERSION, '0.0.14'),
       NPM_REGISTRY: optStr(env.NPM_REGISTRY),
       ROOT_SOURCE_MODE: strOr(env.ROOT_SOURCE_MODE, 'origin'),

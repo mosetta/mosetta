@@ -1,3 +1,5 @@
+import { buildClickHouseMigrations } from './clickhouseMigrations';
+import type { IClickHouseMigrationsOptions } from './clickhouseMigrations';
 import { TelemetryQueryError } from './errors';
 import { TelemetryQueryCompiler } from './queryCompiler';
 import { TelemetryQueryParser } from './queryParser';
@@ -6,14 +8,7 @@ import type { IClickHouseSqlFragment, IParsedTelemetryQuery } from './queryTypes
 import { TelemetrySanitizer } from './sanitize';
 import type { ITelemetryAttrFilter } from './types';
 
-export interface IClickHouseMigrationsOptions {
-  readonly retentionDays?: number;
-  readonly rollupRetentionDays?: number;
-  /** Optional ClickHouse cluster name for `ON CLUSTER <name>` DDL in multi-node setups. */
-  readonly cluster?: string;
-  /** When `true`, creates `ReplicatedMergeTree` / `ReplicatedAggregatingMergeTree` tables (requires ClickHouse Keeper). */
-  readonly replicated?: boolean;
-}
+export type { IClickHouseMigrationsOptions } from './clickhouseMigrations';
 
 export interface IClickHouseWhereInput {
   readonly projectId: string;
@@ -86,90 +81,7 @@ function resolveParsedFilter(q: IClickHouseWhereInput, preParsed?: IParsedTeleme
 /** Generates ClickHouse DDL migrations and parameterized SQL clauses for telemetry queries. */
 export class ClickHouseSqlBuilder {
   static migrations(options: IClickHouseMigrationsOptions = {}): readonly string[] {
-    const rawDays = Math.max(1, Math.trunc(options.retentionDays ?? 14));
-    const rollupDays = Math.max(7, Math.trunc(options.rollupRetentionDays ?? 90));
-    const clusterName = options.cluster?.trim() || '';
-    if (clusterName && !/^[a-zA-Z0-9_]+$/.test(clusterName)) {
-      throw new TelemetryQueryError(`Invalid ClickHouse cluster name: ${JSON.stringify(clusterName)}`, 0);
-    }
-    const onCluster = clusterName ? ` ON CLUSTER ${clusterName}` : '';
-    const eventsEngine = options.replicated
-      ? 'ReplicatedMergeTree(\'/clickhouse/tables/{shard}/telemetry_events\', \'{replica}\')'
-      : 'MergeTree';
-    const rollupsEngine = options.replicated
-      ? 'ReplicatedAggregatingMergeTree(\'/clickhouse/tables/{shard}/telemetry_stage_rollups\', \'{replica}\')'
-      : 'AggregatingMergeTree';
-    return [
-      `CREATE TABLE IF NOT EXISTS telemetry_events${onCluster} (
-      ts                DateTime64(3, 'UTC'),
-      project_id        LowCardinality(String),
-      trace_id          String,
-      span_id           String,
-      parent_span_id    String,
-      visitor_hash      String,
-      kind              LowCardinality(String),
-      level             LowCardinality(String),
-      name              LowCardinality(String),
-      stage             LowCardinality(String),
-      host              LowCardinality(String),
-      route             LowCardinality(String),
-      page_id           LowCardinality(String),
-      path              String,
-      tile_brand        LowCardinality(String),
-      tile_name         LowCardinality(String),
-      tile_version      LowCardinality(String),
-      tile_side         LowCardinality(String),
-      node_id           String,
-      status_code       UInt16,
-      duration_ms       Float32,
-      error_fingerprint String,
-      message           String,
-      attrs_str         Map(LowCardinality(String), String),
-      attrs_num         Map(LowCardinality(String), Float64),
-      INDEX idx_trace     trace_id          TYPE bloom_filter(0.01) GRANULARITY 4,
-      INDEX idx_err       error_fingerprint TYPE bloom_filter(0.01) GRANULARITY 4,
-      INDEX idx_msg       message           TYPE tokenbf_v1(10240, 3, 0) GRANULARITY 4,
-      INDEX idx_attr_keys mapKeys(attrs_str)   TYPE bloom_filter(0.01) GRANULARITY 4,
-      INDEX idx_attr_vals mapValues(attrs_str) TYPE bloom_filter(0.01) GRANULARITY 4
-    )
-    ENGINE = ${eventsEngine}
-    PARTITION BY toYYYYMMDD(ts)
-    ORDER BY (project_id, name, route, ts, trace_id)
-    TTL toDateTime(ts) + INTERVAL ${rawDays} DAY DELETE`,
-
-      `CREATE TABLE IF NOT EXISTS telemetry_stage_rollups${onCluster} (
-      bucket       DateTime('UTC'),
-      project_id   LowCardinality(String),
-      route        LowCardinality(String),
-      name         LowCardinality(String),
-      stage        LowCardinality(String),
-      traces       AggregateFunction(uniq, String),
-      visitors     AggregateFunction(uniq, String),
-      events       AggregateFunction(count),
-      errors       AggregateFunction(sum, UInt64),
-      durations    AggregateFunction(quantilesTDigest(0.5, 0.95), Float32)
-    )
-    ENGINE = ${rollupsEngine}
-    PARTITION BY toYYYYMM(bucket)
-    ORDER BY (project_id, route, bucket, name, stage)
-    TTL bucket + INTERVAL ${rollupDays} DAY DELETE`,
-
-      `CREATE MATERIALIZED VIEW IF NOT EXISTS telemetry_stage_rollups_mv${onCluster}
-    TO telemetry_stage_rollups AS
-    SELECT
-      toStartOfMinute(ts) AS bucket,
-      project_id,
-      route,
-      name,
-      stage,
-      uniqState(trace_id) AS traces,
-      uniqState(visitor_hash) AS visitors,
-      countState() AS events,
-      sumState(toUInt64(kind = 'error' OR level = 'error' OR status_code >= 500)) AS errors,
-      quantilesTDigestState(0.5, 0.95)(duration_ms) AS durations
-    FROM telemetry_events
-    GROUP BY bucket, project_id, route, name, stage`,
-    ];
+    return buildClickHouseMigrations(options);
   }
 
   static buildWhereClause(
@@ -217,11 +129,35 @@ export class ClickHouseSqlBuilder {
   }
 
   static selectEventsSql(whereSql: string, limit: number, offset: number): string {
-    return `SELECT ts, project_id, trace_id, span_id, parent_span_id, visitor_hash, kind, level, name, stage, host, route, page_id, path, tile_brand, tile_name, tile_version, tile_side, node_id, status_code, duration_ms, error_fingerprint, message, attrs_str, attrs_num
+    return `SELECT ts, project_id, trace_id, span_id, parent_span_id, visitor_hash, kind, level, name, stage, host, route, page_id, path, tile_brand, tile_name, tile_version, tile_side, node_id, status_code, duration_ms, error_fingerprint, message, attrs_str, attrs_num, toString(stack_hash) AS stack_hash
          FROM telemetry_events
          ${whereSql}
          ORDER BY ts DESC
          LIMIT ${limit} OFFSET ${offset}`;
+  }
+
+  static selectSymbolicatedSql(): string {
+    return `SELECT toString(stack_hash) AS stack_hash, resolved_stack, top_file, top_line, top_col, top_function, status, symbolicated_at
+         FROM telemetry_symbolicated_stacks FINAL
+         WHERE project_id = {project_id:String} AND stack_hash IN ({hashes:Array(UInt64)})`;
+  }
+
+  static selectUnsymbolicatedSql(limit: number): string {
+    const safeLimit = Math.max(1, Math.min(200, Math.trunc(limit)));
+    return `SELECT
+           e.project_id AS project_id,
+           toString(e.stack_hash) AS stack_hash,
+           any(e.tile_brand) AS tile_brand,
+           any(e.tile_name) AS tile_name,
+           any(e.tile_version) AS tile_version,
+           any(e.tile_side) AS tile_side,
+           any(e.attrs_str['stack']) AS raw_stack
+         FROM telemetry_events AS e
+         LEFT ANTI JOIN (SELECT project_id, stack_hash FROM telemetry_symbolicated_stacks FINAL) AS s
+           ON e.project_id = s.project_id AND e.stack_hash = s.stack_hash
+         WHERE e.attrs_str['stack'] != ''
+         GROUP BY e.project_id, e.stack_hash
+         LIMIT ${safeLimit}`;
   }
 
   static pipelineQueries(whereSql: string): IClickHousePipelineQueries {

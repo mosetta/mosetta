@@ -28,6 +28,7 @@ export interface ITelemetrySchemaOptions {
   readonly disabledDistributions?: readonly string[];
   readonly fetchImpl?: typeof fetch;
   readonly sink?: ITelemetrySink | null;
+  readonly canReadCode?: boolean;
 }
 
 export interface IHostRequestTraceSession {
@@ -184,6 +185,13 @@ export async function startHostRequestTrace(
 
   const factoryTelemetry: IFactoryTelemetry = {
     trace,
+    projectId,
+    emitEvents: (events) => {
+      if (!events.length) return;
+      telemetryHost.sink.emit(events);
+      const flushed = telemetryHost.sink.flush?.();
+      if (flushed) options.waitUntil?.(flushed.catch(() => undefined));
+    },
     ...(telemetryHost.tokenSecret ? {
       clientConfigFor: async ({ route, pageId }) => {
         const ingestUrl = telemetryHost.browserIngestUrl || TELEMETRY_BEACON_PATH;

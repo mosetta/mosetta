@@ -60,6 +60,7 @@ export interface IVpsEnv {
   readonly OIDC_CLIENT_SECRET?: string;
   readonly OIDC_CLIENT_AUTH?: 'client_secret_post' | 'client_secret_basic';
   readonly OIDC_IDENTITY_ADAPTER?: 'none' | 'workos';
+  readonly OIDC_SIGN_IN_ALLOWLIST?: string;
   readonly WORKOS_API_KEY?: string;
   readonly DEV_IDP_ENABLED?: string;
   readonly NEWCOMER_PROJECT_LIMIT?: string;
@@ -90,6 +91,7 @@ export interface IVpsEnv {
   readonly TELEMETRY_INGEST_URL?: string;
   readonly TELEMETRY_INGEST_SECRET?: string;
   readonly TELEMETRY_BROWSER_INGEST_URL?: string;
+  readonly SYMBOLICATE_SECRET?: string;
   readonly CLOUDFLARE_API_TOKEN?: string;
   readonly CLOUDFLARE_ACCOUNT_ID?: string;
   readonly PUBLIC_SCHEME?: 'http' | 'https';

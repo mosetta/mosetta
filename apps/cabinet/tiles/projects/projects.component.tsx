@@ -5,6 +5,8 @@
 import { useEffect } from 'react';
 import type { ReactElement } from 'react';
 import { defineComponentSide, Link, useIsPreviewMode } from '@mosetta/react';
+import { ErrorNotice } from '@mosetta/ui';
+import '@mosetta/ui/error-notice.css';
 import '@mosetta/ui/platform-theme.css';
 import { SignIn, TopBar, useAccount } from './cabinet';
 import type { IAccount } from './cabinet';
@@ -70,7 +72,12 @@ export default defineComponentSide<Record<string, never>>({
                 status={load.state} />
         <main className="cab-main">
           {load.state === 'signed-out' && <SignIn auth={auth} />}
-          {load.state === 'failed' && <p className="cab-problem">Your sites could not be loaded — {load.message}. Reload the page to try again.</p>}
+          {load.state === 'failed' && (
+            <ErrorNotice className="cab-problem"
+                         testId="cab-load-error"
+                         message={`Your sites could not be loaded — ${load.message}. Reload the page to try again.`}
+                         traceId={load.traceId} />
+          )}
           {(load.state === 'loading' || account) && <ProjectsBody account={account}
                                                                   loading={load.state === 'loading'} />}
         </main>
