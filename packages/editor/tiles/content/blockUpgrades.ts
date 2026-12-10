@@ -12,7 +12,7 @@ import { listComponentsToken } from './contentCommon';
 import { catalogVersions } from './catalogVersions';
 import type { ICatalogVersions, IUpgrade } from './catalogVersions';
 import { disconnectedOf, useDisabledDistributions } from './disconnected';
-import { editorFacetRef } from './formRoot';
+import { editorFacetRef, findCatalogEntry } from './formRoot';
 import { loadModule } from './mountedTree';
 
 /** a node of the document whose block has a newer version */
@@ -130,7 +130,7 @@ export async function upgradeChanges(
   components: readonly ICatalogEntry[],
 ): Promise<{ nodeId: string; reference: string; settings: Record<string, unknown> }[]> {
   return Promise.all(nodes.map(async (node) => {
-    const entry = components.find((c) => c.id === node.upgrade.to);
+    const entry = findCatalogEntry(components, node.upgrade.to);
     return {
       nodeId: node.nodeId,
       reference: node.upgrade.to,

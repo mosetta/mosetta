@@ -211,7 +211,7 @@ export const paletteRolesToken = new ServerActionToken<
 >({ actionName: 'paletteRoles', serverModuleName: 'content', tags: ['catalog'] });
 
 export const listComponentsToken = new ServerActionToken<
-  { types?: string[] },
+  { types?: string[]; refs?: string[] },
   TContentActionResult<{ components: ICatalogEntry[]; distributions?: IDistributionEntry[]; prefabs?: ILibraryPrefabEntry[] }>
 >({ actionName: 'listComponents', serverModuleName: 'content', tags: ['catalog'] });
 

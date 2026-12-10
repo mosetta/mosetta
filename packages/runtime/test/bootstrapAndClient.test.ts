@@ -621,4 +621,89 @@ describe('bootstrap (installLoaderFromPage, bootPageLoader, start)', () => {
 
     expect(await start()).toBeNull();
   });
+
+  it('loads dynamically discovered non-platform tiles and skips .css.json fetches in real start() bootstrap', async () => {
+    const platformBase = 'https://code.mosetta.link/projects/platform/';
+    const docsBase = 'https://code.mosetta.link/projects/docs/';
+    const rootRef = '@mosetta/editor@0.0.107/page/component';
+    const cardRef = '@mosetta/docs@0.0.20/cardGrid';
+    const cardId = '@mosetta/docs@0.0.20/cardGrid/component';
+    const baseCss = 'deps/@mosetta/ui@0.0.48/css/base.css';
+    const fetchedUrls: string[] = [];
+    const scriptSrcs: string[] = [];
+
+    const doc = createFakeDom();
+    const origAppend = doc.head.appendChild.bind(doc.head);
+    doc.head.appendChild = (child: IFakeElement) => {
+      const res = origAppend(child);
+      if (child.tagName === 'SCRIPT' && child.src) {
+        scriptSrcs.push(child.src);
+        if (child.src.startsWith(docsBase)) {
+          const reg = (globalThis as Record<string, Record<string, unknown>>)[FACTORY_REGISTRY_GLOBAL] ?? {};
+          reg[cardId] = [
+            (_r: unknown, exp: Record<string, unknown>) => {
+              exp.__esModule = true;
+              exp.default = { Component: () => 'cardGrid' };
+            },
+            [],
+          ];
+          (globalThis as Record<string, unknown>)[FACTORY_REGISTRY_GLOBAL] = reg;
+          queueMicrotask(() => {
+            for (const fn of child.listeners.get('load') ?? []) fn();
+          });
+        } else {
+          queueMicrotask(() => {
+            for (const fn of child.listeners.get('error') ?? []) fn();
+          });
+        }
+      }
+      return res;
+    };
+
+    const pageEl = createFakeElement('script');
+    pageEl.textContent = JSON.stringify({
+      reference: rootRef,
+      hostBase: platformBase,
+      providers: { docs: docsBase },
+      catalog: { [rootRef]: { id: rootRef } },
+    });
+    const rootEl = createFakeElement('div');
+    doc.setElement('pageContent', pageEl);
+    doc.setElement('root', rootEl);
+    vi.stubGlobal('document', doc);
+    vi.stubGlobal('location', { href: 'https://docs.mosetta.link/workbench/pages/home' });
+    vi.stubGlobal('fetch', (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      fetchedUrls.push(url);
+      if (url === `${docsBase}@mosetta/docs@0.0.20/cardGrid/cardGrid.component.json`) {
+        return Promise.resolve(new Response(JSON.stringify({
+          id: cardId,
+          integrity: 'sha256-9LjERVP5ui7jNUnsyUCzN29z5LaRAtz4wcKZTrctJco=',
+          assets: ['cardGrid.styles.css'],
+          dependencies: [baseCss],
+        }), { status: 200 }));
+      }
+      return Promise.resolve(new Response('Not found', { status: 404 }));
+    });
+    (globalThis as Record<string, unknown>)[FACTORY_REGISTRY_GLOBAL] = {
+      [rootRef]: [
+        (_r: unknown, exp: Record<string, unknown>) => {
+          exp.__esModule = true;
+          exp.default = { mount: () => undefined };
+        },
+        [],
+      ],
+    };
+
+    const boot = await start();
+    expect(boot).not.toBeNull();
+    const loaded = await boot!.holder.loadModule(cardRef);
+    expect(loaded.error).toBeUndefined();
+    expect(loaded.module).toBeDefined();
+    expect(fetchedUrls).toEqual([`${docsBase}@mosetta/docs@0.0.20/cardGrid/cardGrid.component.json`]);
+    expect(fetchedUrls.some((u) => u.endsWith('.css.json'))).toBe(false);
+    expect(scriptSrcs).toEqual([
+      `${docsBase}@mosetta/docs@0.0.20/cardGrid/cardGrid.component.js?v=9LjERVP5ui7jNUns`,
+    ]);
+  });
 });

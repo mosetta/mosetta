@@ -14,9 +14,14 @@ import './nodeSettings.css';
 import { useHostDescription } from '../workbench/projectInfo';
 import { useUpgrades } from './blockUpgrades';
 import { listComponentsToken } from './contentCommon';
-import { disconnectedOf, useDisconnection } from './disconnected';
-import { editorFacetRef, formRootOf } from './formRoot';
-import { useLazyComponentSettings } from './lazyComponentSettings';
+import { useDisconnection } from './disconnected';
+import { editorFacetRef, findCatalogEntry, formRootOf } from './formRoot';
+import {
+  resolveSelectedTarget,
+  selectedReferenceOf,
+  useLazyComponentSettings,
+  useSelectedRefCatalog,
+} from './lazyComponentSettings';
 import { ensureMediaUpload } from './mediaUpload';
 import { hostedPage, hostFallbackOf } from './mountedTree';
 import { SelectedBlockSettings, SsrToggle } from './nodeSettingsHosted';
@@ -29,7 +34,7 @@ import {
   UpgradeLine,
 } from './nodeSettingsNotices';
 import { PrefabInstanceForm } from './prefabFields';
-import { isPartId, prefabPartOf } from './prefabParts';
+import { isPartId } from './prefabParts';
 import { useFeedProjectConfig } from './projectConfig';
 import { useFeedPrefabTrees, useProjectPrefabs } from './projectPrefabs';
 import { ensureRefsEditing } from './refsEditing';
@@ -42,6 +47,8 @@ function useNodeSettingsContext(session: EditingSession, state: IEditingState): 
   readonly distributions: readonly { readonly namespace: string; readonly title: string }[];
   readonly project: ReturnType<typeof useProjectPrefabs>;
   readonly hostKnown: boolean;
+  readonly catalogLoading: boolean;
+  readonly catalogError: boolean;
   readonly self: ReturnType<typeof useComponent>['reference'];
 } {
   const di = useDi(DI_CONTAINER_TOKEN);
@@ -56,13 +63,19 @@ function useNodeSettingsContext(session: EditingSession, state: IEditingState): 
   const project = useProjectPrefabs();
   useFeedPrefabTrees(di, project);
   const ok = catalog.isSuccess() && catalog.serverData.ok;
-  const components = ok ? catalog.serverData.components : [];
+  const catalogSettled = catalog.isSuccess() || catalog.isError();
+  const baseComponents = ok ? catalog.serverData.components : [];
+  const selectedRef = selectedReferenceOf(state, project.treeOf);
+  const refLookup = useSelectedRefCatalog({ components: baseComponents, catalogSettled, selectedRef });
+  const components = refLookup.components;
   if (components.length) ensureRefsEditing(di).registerBases(components);
   return {
     components,
     distributions: ok ? catalog.serverData.distributions ?? [] : [],
     project,
     hostKnown: host.known,
+    catalogLoading: !catalogSettled || refLookup.loading,
+    catalogError: catalog.isError() || (catalog.isSuccess() && !catalog.serverData.ok) || refLookup.failed,
     self,
   };
 }
@@ -80,7 +93,7 @@ function useMountedFormSpec(options: {
     [components, reference, self.namespace, self.version],
   );
   const rootBase = useMemo(
-    () => (rootReference ? components.find((c) => c.id === rootReference)?.base : undefined),
+    () => findCatalogEntry(components, rootReference ?? undefined)?.base,
     [components, rootReference],
   );
   return useMemo(() => (hosted && reference && rootReference && selectedNodeId
@@ -180,41 +193,11 @@ function SelectedNodeSettings({ session, state, node, ctx, spec, entry, schemaOf
                              <AutoBindToggle session={session}
                                              node={node} />
                            )}
-                           anchorDraft={anchorDraft} />
+                           anchorDraft={anchorDraft}
+                           catalogLoading={ctx.catalogLoading}
+                           catalogError={ctx.catalogError}
+                           hostKnown={ctx.hostKnown} />
   );
-}
-
-const isHostedTarget = (hostKnown: boolean, entry: ICatalogEntry | undefined, eligible: boolean): boolean => hostKnown && Boolean(entry?.hasEditor) && eligible;
-
-function resolveSelectedTarget(options: {
-  readonly state: IEditingState;
-  readonly components: readonly ICatalogEntry[];
-  readonly treeOf: ReturnType<typeof useProjectPrefabs>['treeOf'];
-  readonly disabled: readonly string[];
-  readonly hostKnown: boolean;
-}): {
-  readonly node: ReturnType<typeof PageTreeOps.findNode>;
-  readonly part: ReturnType<typeof prefabPartOf>;
-  readonly entry: ICatalogEntry | undefined;
-  readonly reference: string | undefined;
-  readonly offNamespace: string | null;
-  readonly hosted: boolean;
-} {
-  const { state, components, treeOf, disabled, hostKnown } = options;
-  if (!state.doc || !state.selectedNodeId) {
-    return { node: null, part: null, entry: undefined, reference: undefined, offNamespace: null, hosted: false };
-  }
-  const node = PageTreeOps.findNode(state.doc, state.selectedNodeId);
-  const part = !node && isPartId(state.selectedNodeId) ? prefabPartOf(state.doc, state.selectedNodeId, treeOf) : null;
-  const shown = node ?? part?.node ?? null;
-  if (!shown) {
-    return { node, part, entry: undefined, reference: undefined, offNamespace: null, hosted: false };
-  }
-  const entry = components.find((c) => c.id === shown.reference);
-  const isNonRoot = node !== null && node.id !== state.doc.id;
-  const offNamespace = isNonRoot ? disconnectedOf(node.reference, disabled) : null;
-  const hosted = isHostedTarget(hostKnown, entry, !offNamespace && (part !== null || isNonRoot));
-  return { node, part, entry, reference: shown.reference, offNamespace, hosted };
 }
 
 function NodeSettingsBody({ session, state }: { session: EditingSession; state: IEditingState }): ReactElement {
@@ -246,7 +229,10 @@ function NodeSettingsBody({ session, state }: { session: EditingSession; state: 
                               part={target.part}
                               entry={target.entry}
                               spec={spec}
-                              anchorDraft={state.draftId ?? undefined} />
+                              anchorDraft={state.draftId ?? undefined}
+                              catalogLoading={ctx.catalogLoading}
+                              catalogError={ctx.catalogError}
+                              hostKnown={ctx.hostKnown} />
     );
   }
   if (!state.doc || !target.node) {

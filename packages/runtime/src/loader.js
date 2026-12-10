@@ -188,7 +188,9 @@ export function createModuleLoader({
       : null;
     if (parsedTile) {
       const id = formatTileId(parsedTile);
-      const root = (baseOf && (baseOf(id) ?? baseOf(idOrUrl))) || base;
+      const root = (baseOf && (baseOf(id) ?? baseOf(idOrUrl)))
+        || (parentUrl ? extractModuleMatch(parentUrl)?.root : null)
+        || base;
       const integrity = explicitIntegrity
         || (integrityOf ? (integrityOf(id) ?? integrityOf(idOrUrl)) : undefined);
       const rel = tileArtifactPath(parsedTile) ?? `${id}.js`;

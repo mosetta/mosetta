@@ -52,7 +52,7 @@ function useFormArrived(host: RefObject<HTMLElement | null>): boolean {
 }
 
 /** the block's own form, mounted, with the editor's reference pickers beside its fields */
-export function HostedForm({ session, state, node, spec, header, readOnly = false, issues = [] }: {
+export function HostedForm({ session, state, node, spec, header, readOnly = false, issues = [], hostKnown = true }: {
   session: EditingSession;
   state: IEditingState;
   node: IRefTreeNode;
@@ -62,14 +62,18 @@ export function HostedForm({ session, state, node, spec, header, readOnly = fals
   readOnly?: boolean;
   /** what the node's settings hold that its block does not take */
   issues?: readonly INodeSettingsIssue[];
+  /** whether the host description has settled (null spec after hostKnown means mount cannot proceed) */
+  hostKnown?: boolean;
 }): ReactElement {
   const { ref, failed } = useMountedTree(spec);
   const arrived = useFormArrived(ref);
   const area = useRef<HTMLDivElement>(null);
+  const unavailable = failed || (spec === null && hostKnown);
   // the gutter for the reference circles is kept only where a field can have one — known from the
   // block's declaration, before the circles are measured in (no shift when they appear)
   const refs = ensureRefsEditing(useDi(DI_CONTAINER_TOKEN));
-  const bindable = useSyncExternalStore(refs.subscribe, () => !readOnly && refs.bindable(node.reference).length > 0);
+  const readBindable = (): boolean => !readOnly && refs.bindable(node.reference).length > 0;
+  const bindable = useSyncExternalStore(refs.subscribe, readBindable, readBindable);
   return (
     <>
       {header}
@@ -77,7 +81,7 @@ export function HostedForm({ session, state, node, spec, header, readOnly = fals
       <SettingsIssues issues={issues}
                       container={area}
                       onRemove={readOnly ? undefined : (path) => session.updateNodesSettings([{ nodeId: node.id, patch: removalPatch(node.settings ?? {}, path) }])} />
-      {failed && (
+      {unavailable && (
         <SettingsSection tab="main">
           <div className="settings__hint"
                data-host-failed>Could not render this form</div>
@@ -86,7 +90,7 @@ export function HostedForm({ session, state, node, spec, header, readOnly = fals
       <div className="settings__form"
            ref={area}
            data-bindable={bindable || undefined}
-           data-form-loading={arrived || failed ? undefined : ''}>
+           data-form-loading={arrived || unavailable ? undefined : ''}>
         {/* the element the form's own application lives in — nothing of ours goes inside it; the
             pickers are its siblings, in the gutter to the right. */}
         <div ref={ref}
@@ -122,8 +126,43 @@ export function SsrToggle({ session, node, isRoot }: { session: EditingSession; 
   );
 }
 
+function MissingCatalogEntryView({ reference, anchorDraft, catalogLoading, catalogError, upgradeLine, ssrToggle, openFields }: {
+  readonly reference: string;
+  readonly anchorDraft: string | undefined;
+  readonly catalogLoading: boolean;
+  readonly catalogError: boolean;
+  readonly upgradeLine: ReactElement | null;
+  readonly ssrToggle: ReactElement;
+  readonly openFields: ReactElement | null;
+}): ReactElement {
+  if (catalogLoading) {
+    return (
+      <div className="settings settings__hint"
+           data-form-loading="">Loading the blocks…</div>
+    );
+  }
+  return (
+    <div className="settings"
+         data-test-id="settings"
+         data-settings-failed={reference}
+         data-settings-draft={anchorDraft}>
+      {upgradeLine}
+      {ssrToggle}
+      <SettingsSection tab="main">
+        <div className="settings__hint"
+             data-host-failed>
+          {catalogError
+            ? 'Could not load the tile catalog for this block'
+            : `Settings are unavailable — block ${reference} was not found in the tile catalog`}
+        </div>
+      </SettingsSection>
+      {openFields}
+    </div>
+  );
+}
+
 /** Renders either a block's custom mounted editor form or its generated JSON Schema fallback form. */
-export function SelectedBlockSettings({ session, state, node, entry, spec, issues, schema, upgradeLine, ssrToggle, autoBind, anchorDraft }: {
+export function SelectedBlockSettings({ session, state, node, entry, spec, issues, schema, upgradeLine, ssrToggle, autoBind, anchorDraft, catalogLoading = false, catalogError = false, hostKnown = true }: {
   session: EditingSession;
   state: IEditingState;
   node: IBlueprintNodeDoc;
@@ -135,6 +174,9 @@ export function SelectedBlockSettings({ session, state, node, entry, spec, issue
   ssrToggle: ReactElement;
   autoBind: ReactElement;
   anchorDraft: string | undefined;
+  catalogLoading?: boolean;
+  catalogError?: boolean;
+  hostKnown?: boolean;
 }): ReactElement {
   const noForm = useRef<HTMLDivElement>(null);
   const openFields = state.kind === 'prefabs' && state.doc
@@ -148,8 +190,13 @@ export function SelectedBlockSettings({ session, state, node, entry, spec, issue
     : null;
   if (!entry) {
     return (
-      <div className="settings settings__hint"
-           data-form-loading="">Loading the blocks…</div>
+      <MissingCatalogEntryView reference={node.reference}
+                               anchorDraft={anchorDraft}
+                               catalogLoading={catalogLoading}
+                               catalogError={catalogError}
+                               upgradeLine={upgradeLine}
+                               ssrToggle={ssrToggle}
+                               openFields={openFields} />
     );
   }
   if (!entry.hasEditor) {
@@ -177,11 +224,13 @@ export function SelectedBlockSettings({ session, state, node, entry, spec, issue
          data-test-id="settings"
          data-settings-form={node.id}
          data-settings-draft={anchorDraft}>
-      <HostedForm session={session}
+      <HostedForm key={`${node.id}:${node.reference}`}
+                  session={session}
                   state={state}
                   node={node}
                   spec={spec}
                   issues={issues}
+                  hostKnown={hostKnown}
                   header={(
                     <>
                       {upgradeLine}

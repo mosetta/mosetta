@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { addSources, collectTreeRefs, TileCatalogIndex, withSlash } from '../src/bootstrapCatalog';
+import { addSources, canonicalCatalogId, collectTreeRefs, lookupCatalogEntry, TileCatalogIndex, withSlash } from '../src/bootstrapCatalog';
 import type { ITileDescriptor } from '../src/bootstrapCatalog';
 import { StylesheetInjector } from '../src/bootstrapStyles';
+import { createModuleLoader } from '../src/loader.js';
 
 describe('bootstrapCatalog helpers', () => {
   it('normalizes trailing slashes and resolves provider source bases', () => {
@@ -249,5 +250,112 @@ describe('StylesheetInjector', () => {
     expect(index.sourceBaseOf(tileId, platformBase)).toBe(docsBase);
     expect(index.artifactUrl(tileId, 'docsShell.component.js', platformBase))
       .toContain(`${docsBase}@mosetta/docs@0.0.16/docsShell/docsShell.component.js?v=`);
+  });
+
+  it('never fetches .json descriptors for CSS dependencies while keeping realm-catalog CSS entries', async () => {
+    const tileId = '@mosetta/docs@0.0.20/cardGrid/component';
+    const baseCss = 'deps/@mosetta/ui@0.0.48/css/base.css';
+    const themeCss = 'deps/@mosetta/ui@0.0.48/css/platform-theme.css';
+    const docsBase = 'https://code.mosetta.link/projects/docs/';
+    const platformBase = 'https://code.mosetta.link/projects/platform/';
+    const fetched: string[] = [];
+
+    const index = new TileCatalogIndex({
+      base: platformBase,
+      realmCatalog: {
+        [baseCss]: { id: baseCss, assets: ['base.css'], integrity: 'sha256-base1234' },
+      },
+      sources: { docs: docsBase },
+      placed: {},
+      fetchImpl: (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        fetched.push(url);
+        if (url === `${docsBase}@mosetta/docs@0.0.20/cardGrid/cardGrid.component.json`) {
+          return Promise.resolve(new Response(JSON.stringify({
+            id: tileId,
+            dependencies: [baseCss, themeCss],
+            assets: ['cardGrid.styles.css'],
+          }), { status: 200 }));
+        }
+        return Promise.resolve(new Response('Not found', { status: 404 }));
+      },
+    });
+
+    const closure = await index.closureOf(tileId, platformBase);
+    await index.ensureDescriptorBeforeLoad(themeCss, `${docsBase}@mosetta/docs@0.0.20/cardGrid/cardGrid.component.js`);
+
+    expect(fetched).toEqual([`${docsBase}@mosetta/docs@0.0.20/cardGrid/cardGrid.component.json`]);
+    expect(fetched.some((url) => url.endsWith('.css.json'))).toBe(false);
+    expect(closure.get(baseCss)?.entity?.assets).toEqual(['base.css']);
+    expect(closure.get(themeCss)?.entity).toEqual({
+      id: themeCss,
+      assets: ['platform-theme.css'],
+      dependencies: [],
+    });
+  });
+
+  it('loads dynamically discovered secondary-host tile scripts from the discovered host without probing projects/platform', async () => {
+    const tileId = '@mosetta/docs@0.0.20/cardGrid/component';
+    const platformBase = 'https://code.mosetta.link/projects/platform/';
+    const docsBase = 'https://code.mosetta.link/projects/docs/';
+    const realmCatalog: Record<string, ITileDescriptor> = {};
+    const sources: Record<string, string> = { docs: docsBase };
+    const placed: Record<string, string> = {};
+    const fetchedDescriptors: string[] = [];
+    const loadedScripts: string[] = [];
+    const registry: Record<string, [unknown, string[]]> = {};
+
+    const index = new TileCatalogIndex({
+      base: platformBase,
+      realmCatalog,
+      sources,
+      placed,
+      fetchImpl: (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        fetchedDescriptors.push(url);
+        if (url === `${docsBase}@mosetta/docs@0.0.20/cardGrid/cardGrid.component.json`) {
+          return Promise.resolve(new Response(JSON.stringify({
+            id: tileId,
+            integrity: 'sha256-9LjERVP5ui7jNUnsyUCzN29z5LaRAtz4wcKZTrctJco=',
+            dependencies: [],
+          }), { status: 200 }));
+        }
+        return Promise.resolve(new Response('Not found', { status: 404 }));
+      },
+    });
+
+    const baseOf = (id: string): string | undefined => {
+      const entry = lookupCatalogEntry(realmCatalog, id);
+      if (entry?.provider) return sources[entry.provider];
+      const discovered = placed[id] ?? placed[canonicalCatalogId(id)];
+      if (discovered) return discovered;
+      return entry ? platformBase : undefined;
+    };
+
+    const loader = createModuleLoader({
+      base: platformBase,
+      baseOf,
+      integrityOf: (id: string) => lookupCatalogEntry(realmCatalog, id)?.integrity,
+      registry,
+      beforeLoad: (id: string, parentUrl?: string) => index.ensureDescriptorBeforeLoad(id, parentUrl),
+      loadScript: (url: string) => {
+        loadedScripts.push(url);
+        registry[tileId] = [
+          (_req: unknown, exp: Record<string, unknown>) => {
+            exp.default = { ok: true };
+          },
+          [],
+        ];
+        return Promise.resolve();
+      },
+    });
+
+    await loader.import(`${docsBase}@mosetta/docs@0.0.20/cardGrid/cardGrid.component.js`);
+
+    expect(fetchedDescriptors).toEqual([`${docsBase}@mosetta/docs@0.0.20/cardGrid/cardGrid.component.json`]);
+    expect(loadedScripts).toEqual([
+      `${docsBase}@mosetta/docs@0.0.20/cardGrid/cardGrid.component.js?v=9LjERVP5ui7jNUns`,
+    ]);
+    expect(loadedScripts.some((url) => url.startsWith(platformBase))).toBe(false);
   });
 });

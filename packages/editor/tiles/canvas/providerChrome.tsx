@@ -17,7 +17,7 @@ import { parseBlueprintRef } from '@mosetta/runtime/naming';
 import { listComponentsToken } from '../content/contentCommon';
 import { hostedPage, hostFallbackOf } from '../content/mountedTree';
 import { useMountedTree } from '../content/useMountedTree';
-import { editorFacetRef, formRootOf } from '../content/formRoot';
+import { editorFacetRef, findCatalogEntry, formRootOf } from '../content/formRoot';
 import { ensureRefsEditing } from '../content/refsEditing';
 import { ChromeNodeSelector } from './chromeNodes';
 import type { IChromeNode } from './chromeNodes';
@@ -173,7 +173,7 @@ export function useChromeNodes(doc: IBlueprintNodeDoc | null): { chromes: readon
     ? ChromeNodeSelector.select(
       nodesWithPrefabs(doc, (reference) => project.treeOf(reference)?.doc ?? null),
       (reference) => refs.declarations(reference),
-      (reference) => components.find((c) => c.id === reference)?.hasEditor === true,
+      (reference) => findCatalogEntry(components, reference)?.hasEditor === true,
     )
     : [];
   return { chromes, rootOf: (node) => formRootOf(components, node.reference, self) };

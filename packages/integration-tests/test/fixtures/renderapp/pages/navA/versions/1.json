@@ -38,7 +38,7 @@
     },
     {
       "id": "nav-link",
-      "reference": "@mosetta/ui-kit-react@0.0.9/link",
+      "reference": "@mosetta/ui-kit-react@0.0.10/link",
       "children": [],
       "settings": {
         "text": "Go to B",

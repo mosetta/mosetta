@@ -29,8 +29,15 @@ export class StylesheetInjector {
   injectOnce(href: string): Promise<void> {
     const ours = this.injected.get(href);
     if (ours) return ours;
+    const bare = href.split('?', 1)[0];
+    const depIdx = bare.indexOf('/deps/');
+    const depSuffix = depIdx >= 0 ? bare.slice(depIdx) : null;
     for (const existing of this.doc.querySelectorAll('link[rel="stylesheet"]')) {
-      if ((existing as HTMLLinkElement).href === href) return Promise.resolve();
+      const existingHref = (existing as HTMLLinkElement).href;
+      const existingBare = existingHref.split('?', 1)[0];
+      if (existingHref === href || existingBare === bare || (depSuffix !== null && existingBare.endsWith(depSuffix))) {
+        return Promise.resolve();
+      }
     }
     const link = this.doc.createElement('link');
     link.rel = 'stylesheet';

@@ -3,6 +3,7 @@ import type { ReactElement } from 'react';
 import type { EditingSession, IEditingState, IPageDoc } from '@mosetta/content';
 import type { IPaletteDrafts } from '../content/contentCommon';
 import type { EditingNotices } from '../content/editingNotices';
+import { findCatalogEntry } from '../content/formRoot';
 import { TooltipHost } from '../content/tooltips';
 import type { IChromeNode } from './chromeNodes';
 import { CanvasTools } from './canvasTools';
@@ -139,7 +140,7 @@ function CanvasActionBar({ props }: { readonly props: ICanvasViewportProps }): R
                tools={toolCtrl.tools.map((node) => ({
                  id: node.id,
                  label: CanvasTools.labelOf(node),
-                 iconUrl: up.upgrades.components.find((c) => c.id === node.reference)?.iconUrl,
+                 iconUrl: findCatalogEntry(up.upgrades.components, node.reference)?.iconUrl,
                }))}
                openTool={toolCtrl.openToolNode?.id ?? null}
                onTool={toolCtrl.toggleTool}

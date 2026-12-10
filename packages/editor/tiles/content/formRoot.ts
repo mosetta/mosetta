@@ -9,6 +9,20 @@ import { formatBlueprintRef, formatTileId, parseBlueprintRef } from '@mosetta/ru
 
 const namespaceOf = (reference: string) => parseBlueprintRef(reference)?.pkg ?? '';
 
+export function canonicalTileRef(reference: string): string {
+  const parsed = parseBlueprintRef(reference);
+  return parsed ? formatTileId(parsed) : reference;
+}
+
+export function findCatalogEntry(
+  components: readonly ICatalogEntry[],
+  reference: string | undefined,
+): ICatalogEntry | undefined {
+  if (!reference) return undefined;
+  const canonical = canonicalTileRef(reference);
+  return components.find((c) => c.id === reference || canonicalTileRef(c.id) === canonical);
+}
+
 export function editorFacetRef(reference: string): string {
   const parsed = parseBlueprintRef(reference);
   return parsed ? formatTileId({ ...parsed, facet: 'editor' }) : reference;

@@ -25,7 +25,7 @@
 	header {
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
-		Permissions-Policy "interest-cohort=()"
+		Permissions-Policy "camera=(), geolocation=()"
 		-Server
 	}
 

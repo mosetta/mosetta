@@ -162,13 +162,16 @@ export function DisconnectedNotice({ session, nodeId, title, readOnly, platformO
 }
 
 /** Renders the settings panel for a prefab's internal block selected on a page. */
-export function PrefabPartSettingsView({ session, state, part, entry, spec, anchorDraft }: {
+export function PrefabPartSettingsView({ session, state, part, entry, spec, anchorDraft, catalogLoading = false, catalogError = false, hostKnown = true }: {
   session: EditingSession;
   state: IEditingState;
   part: IPrefabPart;
   entry: ICatalogEntry | undefined;
   spec: Parameters<typeof useMountedTree>[0];
   anchorDraft: string | undefined;
+  catalogLoading?: boolean;
+  catalogError?: boolean;
+  hostKnown?: boolean;
 }): ReactElement {
   return (
     <div className="settings"
@@ -189,15 +192,26 @@ export function PrefabPartSettingsView({ session, state, part, entry, spec, anch
       <fieldset className="settings__fieldset"
                 disabled
                 data-read-only>
-        {!entry ? (
+        {!entry && catalogLoading ? (
           <div className="settings__hint"
                data-form-loading="">Loading the blocks…</div>
+        ) : !entry ? (
+          <SettingsSection tab="main">
+            <div className="settings__hint"
+                 data-host-failed>
+              {catalogError
+                ? 'Could not load the tile catalog for this block'
+                : `Settings are unavailable — block ${part.node.reference} was not found in the tile catalog`}
+            </div>
+          </SettingsSection>
         ) : entry.hasEditor ? (
-          <HostedForm session={session}
+          <HostedForm key={`${part.node.id}:${part.node.reference}`}
+                      session={session}
                       state={state}
                       node={part.node}
                       spec={spec}
                       header={null}
+                      hostKnown={hostKnown}
                       readOnly />
         ) : (
           <SettingsSection tab="main">

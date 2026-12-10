@@ -252,6 +252,11 @@ export class TileCatalogIndex {
   }
 
   private async discoverEntity(id: string, providerBase: string): Promise<ITileDescriptor | null> {
+    if (id.endsWith('.css')) {
+      const slash = id.lastIndexOf('/');
+      const asset = slash >= 0 ? id.slice(slash + 1) : id;
+      return isDepId(id) ? { id, assets: [asset], dependencies: [] } : null;
+    }
     const hint = providerBase === this.base ? this.sourceHintFor(id) : undefined;
     const candidates = new Set([this.foundAt.get(id), hint, providerBase, ...Object.values(this.sources), this.base].filter((v): v is string => Boolean(v)));
     for (const at of candidates) {
@@ -267,6 +272,7 @@ export class TileCatalogIndex {
   }
 
   private async descriptorAt(id: string, at: string): Promise<ITileDescriptor | null> {
+    if (id.endsWith('.css')) return null;
     try {
       const rel = entityArtifactPath(id, 'json') ?? `${id}.json`;
       const response = await this.fetchImpl(new URL(rel, at).href);

@@ -105,8 +105,10 @@ export function installLoaderFromPage(): IPageBootContext {
 
   const baseOf = (id: string): string | undefined => {
     const entry = lookupCatalogEntry(catalog, id);
-    if (!entry) return placed[id] ?? placed[canonicalCatalogId(id)];
-    return entry.provider ? sources[entry.provider] : base;
+    if (entry?.provider) return sources[entry.provider];
+    const discovered = placed[id] ?? placed[canonicalCatalogId(id)];
+    if (discovered) return discovered;
+    return entry ? base : undefined;
   };
 
   const moduleLoader = createModuleLoader({
