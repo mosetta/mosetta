@@ -159,18 +159,14 @@ jobs:
           # Push each platform palette sequentially so a coordinated multi-package
           # release stays well under the edge-runtime isolate CPU budget instead of
           # uploading 500+ files in a single monolithic request.
-          for root in packages/framework packages/blog-kit packages/i18n-kit packages/ui-kit-react packages/editor apps/platform; do
+          for root in packages/framework packages/blog-kit packages/i18n-kit packages/ui-kit-react packages/editor; do
             catalog_status=$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' "$platform_catalog")
             case "$catalog_status" in
               200) platform_build=(--released "$platform_catalog") ;;
               404) platform_build=(--standalone) ;;
               *) echo "Unable to read the stage platform catalog (HTTP $catalog_status)" >&2; exit 1 ;;
             esac
-            extra_flags=()
-            if [[ "$root" == packages/* ]]; then
-              extra_flags=(--no-showcase)
-            fi
-            "${cli[@]}" build --root "$root" "${platform_build[@]}" "${extra_flags[@]}"
+            "${cli[@]}" build --root "$root" "${platform_build[@]}" --no-showcase
             platform_artifacts=$(DIST_DIR="$root/dist" node --input-type=module <<'NODE'
           import { builtDistribution } from './packages/cli/src/builtDistribution.mjs';
           const { catalogs } = builtDistribution(process.env.DIST_DIR);
@@ -184,6 +180,11 @@ jobs:
               echo "$root artifacts already provided by the stage catalog."
             fi
           done
+          # Final pass over apps/platform (without --released) publishes library prefab
+          # entries (@mosetta/editor@live/workbench/prefab, @mosetta/framework@live/updater/prefab)
+          # into projects/platform/index.json while planRelease skips all already-uploaded modules.
+          "${cli[@]}" build --root apps/platform
+          "${cli[@]}" push --root apps/platform --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path platform --no-build
 
       - name: Build and push cabinet and docs palettes to stage-vps
         if: steps.check_secrets.outputs.palettes == 'true'
