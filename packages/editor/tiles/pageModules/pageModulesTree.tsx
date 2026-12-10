@@ -115,7 +115,7 @@ export function TreeRow({ depth, open, onToggle, name, meta, weight, weightTestI
 
 function VersionOf({ edge }: { readonly edge: IDependencyEdge }): ReactElement {
   if (edge.given === null) {
-    return <span className="page-modules__version page-modules__version--absent">{`${edge.asked} · not fetched up front`}</span>;
+    return <span className="page-modules__version page-modules__version--absent">{`${edge.asked}\u00A0· not fetched up front`}</span>;
   }
   if (!edge.crossed) return <span className="page-modules__version">{edge.asked}</span>;
   return (
@@ -124,7 +124,7 @@ function VersionOf({ edge }: { readonly edge: IDependencyEdge }): ReactElement {
             ? `Asks for ${edge.asked}; the page gives it an older ${edge.given} — a rule pins it lower`
             : `Asks for ${edge.asked}; the page runs ${edge.given} — one copy for the whole page`}>
       <s>{edge.asked}</s>
-      {` → ${edge.given}`}
+      {`\u00A0→ ${edge.given}`}
     </span>
   );
 }
@@ -215,7 +215,7 @@ export function GroupNode({ group, depth, tree }: {
              open={open}
              onToggle={() => tree.toggle(group.key)}
              name={group.name}
-             meta={`${group.version} · ${group.modules.length} ${noun}${group.modules.length === 1 ? '' : 's'}`}
+             meta={`${group.version}\u00A0· ${group.modules.length} ${noun}${group.modules.length === 1 ? '' : 's'}`}
              weight={weight}
              share={tree.shareOf(weight)}
              testId="page-modules-group"

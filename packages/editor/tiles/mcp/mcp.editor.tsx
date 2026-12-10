@@ -100,7 +100,7 @@ function ConnectHint({ url }: { url: string }): ReactElement {
              data-test-id="mcp-form-connect">
       <summary>How to connect an assistant</summary>
       <ol>
-        <li><b>Claude</b> (claude.ai or the app): Settings → Connectors → Add custom connector, paste <code>{url}</code>. Claude opens this site to sign in; allow it.</li>
+        <li><b>Claude</b> (claude.ai or the app): Settings&nbsp;→ Connectors&nbsp;→ Add custom connector, paste <code>{url}</code>. Claude opens this site to sign in; allow it.</li>
         <li><b>Claude Code</b>: <code>{`claude mcp add --transport http ${name} ${url}`}</code>, then <code>/mcp</code> to sign in.</li>
         <li>Any other MCP client: the address speaks MCP over HTTP and signs in with OAuth.</li>
       </ol>

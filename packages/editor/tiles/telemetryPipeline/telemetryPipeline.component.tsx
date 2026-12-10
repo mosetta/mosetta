@@ -21,6 +21,7 @@ import {
 } from '../../src/telemetry/telemetryState';
 import { PipelineGraphLayout } from './pipelineLayout';
 import { PipelineStagesSvg } from './pipelineStages';
+import { WorkbenchSkeleton } from '../content/workbenchSkeleton';
 import '../content/workbenchScale.css';
 import '../../src/telemetry/telemetryShared.css';
 
@@ -102,13 +103,19 @@ function TelemetryPipeline(): ReactElement | null {
         {settings.title ? (
           <div className="tel-card__head">
             <h2 className="tel-card__title">{settings.title}</h2>
-            <span className="tel-card__meta">{!preview && loading ? 'Loading…' : `${effectivePipeline.rootTraces} traces`}</span>
+            <span className="tel-card__meta">{!preview && loading ? '' : `${effectivePipeline.rootTraces} traces`}</span>
           </div>
         ) : null}
         {effectivePipeline.nodes.length === 0 ? (
-          <div className="tel-empty">
-            {loading ? 'Loading pipeline…' : 'No traced events yet for the current query. Visit a page of your site to populate the route pipeline.'}
-          </div>
+          loading ? (
+            <WorkbenchSkeleton variant="telemetry"
+                               label="Loading pipeline"
+                               rows={3} />
+          ) : (
+            <div className="tel-empty">
+              No traced events yet for the current query. Visit a page of your site to populate the route pipeline.
+            </div>
+          )
         ) : (
           <PipelineStagesSvg layout={layout}
                              onSelectNode={openEventsForNode} />

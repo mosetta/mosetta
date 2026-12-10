@@ -14,7 +14,7 @@ export interface IKindSummary {
 }
 
 const COLUMNS = [
-  ['name', 'package · version', ''],
+  ['name', 'package\u00A0· version', ''],
   ['size', 'size', ' page-modules__bytes'],
   ['gzip', 'gzip', ' page-modules__gzip'],
 ] as const;
@@ -32,7 +32,7 @@ export function PanelHeader({ dirty, busy, measured, unread, onRefresh, onClose 
     : busy
       ? 'reading the page…'
       : measured
-        ? `as a reader gets it · ${measured.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${unread ? ` · ${unread} file(s) could not be read` : ''}`
+        ? `as a reader gets it\u00A0· ${measured.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${unread ? `\u00A0· ${unread} file(s) could not be read` : ''}`
         : '';
   return (
     <header className="page-modules__head">

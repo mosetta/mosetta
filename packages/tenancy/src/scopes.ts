@@ -8,6 +8,7 @@ export interface IProjectScope {
   readonly description: string;
   readonly revision: number;
   readonly createdAt: string;
+  readonly resourceCount?: number;
 }
 
 export interface IScopeFields {
@@ -18,6 +19,9 @@ export interface IScopeFields {
 export type TScopeWriteResult = { readonly ok: true; readonly scope: IProjectScope }
   | { readonly ok: false; readonly code: 'NO_PROJECT' | 'INVALID_SCOPE' | 'TITLE_TAKEN' | 'NOT_FOUND' | 'CONFLICT' };
 
+export type TScopeDeleteResult = { readonly ok: true; readonly scopeId: string }
+  | { readonly ok: false; readonly code: 'NO_PROJECT' | 'NOT_FOUND' | 'PROTECTED_SCOPE' | 'SCOPE_IN_USE' | 'CONFLICT' };
+
 /** Scope storage. Authorization and checks against resource/role references belong to the caller. */
 export interface IProjectScopesRegistry {
   scopes(projectId: string): Promise<IProjectScope[]>;
@@ -25,6 +29,8 @@ export interface IProjectScopesRegistry {
   createScope(projectId: string, fields: IScopeFields, accessRevision?: number): Promise<TScopeWriteResult>;
   /** replace display fields at this revision; an omitted description clears it */
   updateScope(projectId: string, scopeId: string, revision: number, fields: IScopeFields, accessRevision?: number): Promise<TScopeWriteResult>;
+  /** delete an empty non-default scope at this revision */
+  deleteScope?(projectId: string, scopeId: string, revision: number, accessRevision?: number): Promise<TScopeDeleteResult>;
 }
 
 /** Normalization shared by the SQL and memory adapters. */

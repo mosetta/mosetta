@@ -3,6 +3,8 @@ import type { FormEvent, ReactElement } from 'react';
 import { Link, useIsPreviewMode } from '@mosetta/react';
 import { useServerAction, useServerActionCall } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/core';
+import { Modal } from '@mosetta/ui';
+import '@mosetta/ui/dialog.css';
 import { CabinetHelpers, ICONS, SiteFace, STATUS_LABEL } from './cabinet';
 import type { IAccount, IProject } from './cabinet';
 import { CreationAttemptStore } from './creationAttempt';
@@ -27,13 +29,6 @@ export function RemoveSiteDialog({ site, onClose }: { site: IProject; onClose: (
   const remove = useServerAction({ token: removeSiteToken, start: EServerActionStart.START_MANUAL });
   const busy = remove.isLoading();
   useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !busy) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [busy, onClose]);
-  useEffect(() => {
     if (remove.isSuccess()) {
       const said = remove.serverData;
       if (said.ok) onClose();
@@ -42,33 +37,46 @@ export function RemoveSiteDialog({ site, onClose }: { site: IProject; onClose: (
       setProblem(CabinetHelpers.problemMessage(remove.serverError.code, remove.serverError.message, 'The site was not removed'));
     }
   }, [remove, onClose]);
-  const submit = (event: FormEvent): void => {
-    event.preventDefault();
+  const submit = (event?: FormEvent): void => {
+    event?.preventDefault();
     if (preview || !named || busy) return;
     setProblem(null);
     remove.start?.({ id: site.id, confirm: typed.trim() });
   };
   return (
-    <div className="cab-modal"
-         role="presentation"
-         onMouseDown={(event) => {
-           if (event.target === event.currentTarget && !busy) onClose();
-         }}>
-      <form className="cab-modal__card"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="cab-remove-title"
-            data-test-id="site-remove-dialog"
+    <Modal open
+           size="sm"
+           role="alertdialog"
+           testId="site-remove-dialog"
+           title={`Remove ${site.subdomain}?`}
+           description={(
+             <>
+               <span className="cab-mono">{site.host}</span>
+               {' '}
+               stops serving and frees a site slot. Its files and history are kept, and this address stays reserved.
+               {' '}
+               This cannot be undone.
+             </>
+           )}
+           closeDisabled={busy}
+           onClose={onClose}
+           footer={(
+             <>
+               <button type="button"
+                       className="nc-dialog__btn"
+                       disabled={busy}
+                       onClick={onClose}>Cancel</button>
+               <button type="button"
+                       className="nc-dialog__btn nc-dialog__btn--danger"
+                       data-test-id="site-remove-confirm"
+                       disabled={!named || busy}
+                       onClick={() => submit()}>
+                 {busy ? 'Removing…' : 'Remove the site'}
+               </button>
+             </>
+           )}>
+      <form className="cab-modal__form"
             onSubmit={submit}>
-        <h2 id="cab-remove-title"
-            className="cab-modal__title">{`Remove ${site.subdomain}?`}</h2>
-        <p className="cab-modal__text">
-          <span className="cab-mono">{site.host}</span>
-          {' '}
-          stops serving and frees a site slot. Its files and history are kept, and this address stays reserved.
-          {' '}
-          This cannot be undone.
-        </p>
         <label className="cab-modal__label"
                htmlFor="cab-remove-name">
           Type
@@ -86,22 +94,10 @@ export function RemoveSiteDialog({ site, onClose }: { site: IProject; onClose: (
                spellCheck={false}
                autoFocus
                onChange={(event) => setTyped(event.target.value)} />
-        {problem ? <p className="cab-modal__problem"
+        {problem ? <p className="nc-dialog__error"
                       role="alert">{problem}</p> : null}
-        <div className="cab-modal__actions">
-          <button type="button"
-                  className="cab-button"
-                  disabled={busy}
-                  onClick={onClose}>Cancel</button>
-          <button type="submit"
-                  className="cab-button cab-button--danger"
-                  data-test-id="site-remove-confirm"
-                  disabled={!named || busy}>
-            {busy ? 'Removing…' : 'Remove the site'}
-          </button>
-        </div>
       </form>
-    </div>
+    </Modal>
   );
 }
 

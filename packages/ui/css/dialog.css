@@ -1,0 +1,157 @@
+/* Shared NovaContour Modal and ConfirmDialog styles (dark & light token-driven, zero hardcoded colors). */
+
+.nc-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10020;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: var(--nc-backdrop, var(--dui-border));
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+.nc-dialog {
+  width: min(460px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px 24px;
+  border: 1px solid var(--nc-border-strong, var(--dui-border));
+  border-radius: 12px;
+  background: var(--nc-surface, var(--dui-card));
+  color: var(--nc-ink, var(--dui-card-foreground));
+  box-shadow: var(--nc-shadow-lg, var(--nc-shadow));
+}
+
+.nc-dialog--sm {
+  width: min(410px, 100%);
+}
+
+.nc-dialog__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.nc-dialog__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--nc-ink, var(--dui-foreground));
+}
+
+.nc-dialog__close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: -4px -6px 0 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--nc-muted, var(--dui-muted-foreground));
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.nc-dialog__close:hover {
+  background: var(--nc-surface-hover, var(--dui-accent));
+  color: var(--nc-ink, var(--dui-foreground));
+}
+
+.nc-dialog__desc {
+  margin: -6px 0 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--nc-muted, var(--dui-muted-foreground));
+}
+
+.nc-dialog__body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.nc-dialog__error {
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--nc-danger-border, var(--dui-destructive));
+  border-radius: 8px;
+  background: var(--nc-danger-soft, transparent);
+  color: var(--nc-danger, var(--dui-destructive));
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.nc-dialog__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.nc-dialog__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 14px;
+  border: 1px solid var(--nc-border-strong, var(--dui-input));
+  border-radius: 8px;
+  background: var(--nc-surface-2, var(--dui-secondary));
+  color: var(--nc-ink, var(--dui-secondary-foreground));
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.nc-dialog__btn:hover:not(:disabled) {
+  background: var(--nc-surface-hover, var(--dui-accent));
+  border-color: var(--nc-border-strong, var(--dui-input));
+}
+
+.nc-dialog__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.nc-dialog__btn--primary {
+  border-color: var(--nc-accent, var(--dui-primary));
+  background: var(--nc-accent, var(--dui-primary));
+  color: var(--nc-accent-ink, var(--dui-primary-foreground));
+}
+
+.nc-dialog__btn--primary:hover:not(:disabled) {
+  border-color: var(--nc-accent-hover, var(--dui-primary));
+  background: var(--nc-accent-hover, var(--dui-primary));
+}
+
+.nc-dialog__btn--danger {
+  border-color: var(--nc-danger-border, var(--dui-destructive));
+  background: var(--nc-danger-soft, transparent);
+  color: var(--nc-danger, var(--dui-destructive));
+}
+
+.nc-dialog__btn--danger:hover:not(:disabled) {
+  border-color: var(--nc-danger, var(--dui-destructive));
+  background: var(--nc-danger, var(--dui-destructive));
+  color: var(--nc-danger-ink, var(--dui-destructive-foreground));
+}

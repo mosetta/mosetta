@@ -7,19 +7,30 @@ import type { ReactElement } from 'react';
 import { Link, useRouter } from '@mosetta/react';
 import { RolePolicy } from '@mosetta/server-action/access';
 import type { IPermissionScope } from '@mosetta/server-action/access';
+import { ConfirmDialog } from '@mosetta/ui';
+import '@mosetta/ui/dialog.css';
+import { WorkbenchSkeleton } from '../content/workbenchSkeleton';
 import { NEW_ITEM } from '../workbench/workbenchAddress';
 import { SitePeopleModel } from './peopleModel';
 import type { ISitePeople, ISiteRole } from './peopleModel';
 import { useMembers, useMembersAddress } from './membersState';
 import type { IMembersState } from './membersState';
 import { MemberChangeProblem, useMemberChange } from './memberChanges';
-import { RoleCapabilitiesPanel, RoleDeleteDanger, RoleDetailsPanel, RoleEffectivePanel } from './roleEditorParts';
+import { RoleCapabilitiesPanel, RoleDetailsPanel, RoleEffectivePanel, RolesTable } from './roleEditorParts';
 import '../content/workbenchPage.css';
 import './workbenchAccess.css';
 
 export function RolesView(): ReactElement {
-  const { data, problem } = useMembers();
+  const { data, problem, change, reload } = useMembers();
   const href = useMembersAddress();
+  const mutation = useMemberChange(change);
+  const [confirmRole, setConfirmRole] = useState<ISiteRole | null>(null);
+  const removeRole = async (): Promise<void> => {
+    if (!data || !confirmRole || mutation.busy) return;
+    const next = await mutation.send(data.revision, { do: 'delete', roleId: confirmRole.id });
+    setConfirmRole(null);
+    if (next) await reload();
+  };
   return <section className="wb-page wb-access"
                   data-test-id="workbench-roles">
     <header className="wb-page__header"><div><h1 className="wb-page__heading">Roles</h1>
@@ -28,20 +39,28 @@ export function RolesView(): ReactElement {
                           href={href('roles', NEW_ITEM)}>Create role</Link> : null}</header>
     {problem ? <p className="wb-problem"
                   role="alert">{problem}</p> : null}
-    {!data && !problem ? <p className="wb-note"
-                            role="status">Loading roles…</p> : null}
-    {data?.roles.length ? <ul className="wb-cards">{data.roles.map((role) => <li className="wb-card"
-                                                                                 key={role.id}
-                                                                                 data-test-id="role-card">
-      <div className="wb-card__top">
-        <Link className="wb-card__title"
-              href={href('roles', role.id)}>{role.title}</Link>
-        {role.protected ? <span className="wb-pill">System role</span> : null}
-      </div>
-      <p className="wb-card__lead">{SitePeopleModel.roleSummary({ role, scopes: data.scopes, roles: data.roles, permissions: data.permissions })}</p>
-      <div className="wb-card__foot"><Link className="wb-button"
-                                           href={href('roles', role.id)}>{data.manage && !role.protected ? 'Settings' : 'Details'}</Link></div>
-    </li>)}</ul> : data ? <div className="wb-empty"><p>No roles to show.</p></div> : null}
+    {data ? <MemberChangeProblem mutation={mutation}
+                                 list={data}
+                                 reload={() => reload().then(() => undefined)} /> : null}
+    {!data && !problem ? <WorkbenchSkeleton variant="table"
+                                            label="Loading roles" /> : null}
+    {data?.roles.length ? (
+      <RolesTable data={data}
+                  href={href}
+                  busy={mutation.busy}
+                  onAskDelete={setConfirmRole} />
+    ) : data ? <div className="wb-empty"><p>No roles to show.</p></div> : null}
+    <ConfirmDialog open={Boolean(confirmRole)}
+                   title={confirmRole ? `Delete ${confirmRole.title}?` : 'Delete role?'}
+                   description="Remove its assignments, inclusions and active invitations first."
+                   confirmLabel="Delete role"
+                   tone="danger"
+                   busy={mutation.busy}
+                   testId="role-delete-dialog"
+                   onConfirm={() => void removeRole()}
+                   onCancel={() => {
+                     if (!mutation.busy) setConfirmRole(null);
+                   }} />
   </section>;
 }
 
@@ -51,10 +70,30 @@ function roleIntroOf(creating: boolean, permitted: boolean, isProtected: boolean
   return permitted ? 'Changes apply to everyone who holds this role.' : 'You can view this role’s definition.';
 }
 
+function includedRoleIdsOf(rootId: string, roles: readonly ISiteRole[]): Set<string> {
+  const byId = new Map(roles.map((role) => [role.id, role]));
+  const visited = new Set<string>();
+  const stack = [rootId];
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (visited.has(id)) continue;
+    visited.add(id);
+    for (const included of byId.get(id)?.includes ?? []) stack.push(included);
+  }
+  return visited;
+}
+
 function evaluateRolePolicy(list: ISitePeople, current: ISiteRole): { invalid: boolean; effective: readonly IPermissionScope[] } {
-  const roles = [...list.roles.filter((role) => role.id !== current.id), current];
+  const roles = [...list.roles.filter((role) => role.id !== current.id), current].map((role) => ({
+    ...role,
+    allowances: SitePeopleModel.normalizeAllowances(role.allowances, list.permissions),
+  }));
+  const relevant = includedRoleIdsOf(current.id, roles);
   const policy = new RolePolicy(list.projectId, roles, list.scopes.map((one) => one.id), list.permissions);
-  return { invalid: policy.issues().length > 0, effective: policy.expand([{ roleId: current.id }]) };
+  return {
+    invalid: policy.issues().some((issue) => relevant.has(issue.roleId)),
+    effective: policy.expand([{ roleId: current.id }]),
+  };
 }
 
 function deriveRoleState(options: {
@@ -90,7 +129,7 @@ function useRoleEditorController({ initial, roleId, change, reload }: {
   const original = list.roles.find((role) => role.id === roleId);
   const [id] = useState(() => (creating ? `r_${crypto.randomUUID()}` : roleId));
   const [title, setTitle] = useState(original?.title ?? '');
-  const [allowances, setAllowances] = useState<readonly IPermissionScope[]>(original?.allowances ?? []);
+  const [allowances, setAllowances] = useState<readonly IPermissionScope[]>(() => SitePeopleModel.normalizeAllowances(original?.allowances ?? [], list.permissions));
   const [includes, setIncludes] = useState<readonly string[]>(original?.includes ?? []);
   const [permission, setPermission] = useState(list.permissions[0]?.name ?? '');
   const [scope, setScope] = useState('common');
@@ -106,7 +145,7 @@ function useRoleEditorController({ initial, roleId, change, reload }: {
     setList(next);
     const role = next.roles.find((one) => one.id === roleId);
     setTitle(role?.title ?? '');
-    setAllowances(role?.allowances ?? []);
+    setAllowances(SitePeopleModel.normalizeAllowances(role?.allowances ?? [], next.permissions));
     setIncludes(role?.includes ?? []);
     setDeleting(false);
   };
@@ -124,6 +163,7 @@ function useRoleEditorController({ initial, roleId, change, reload }: {
   const remove = async (): Promise<void> => {
     if (derived.disabled || !original || !deleting) return;
     const next = await mutation.send(list.revision, { do: 'delete', roleId });
+    setDeleting(false);
     if (next) {
       setList(next);
       setRemoved(true);
@@ -140,9 +180,8 @@ function useRoleEditorController({ initial, roleId, change, reload }: {
     setAllowances(allowances.filter((_one, at) => at !== index));
   };
   return {
-    list, creating, original, title, setTitle, allowances, includes,
-    permission, setPermission, setScope, deleting, setDeleting, removed, mutation, href,
-    ...derived, refresh, save, remove, toggleInclude, addAllowance, removeAllowance,
+    list, creating, original, title, setTitle, allowances, includes, permission, setPermission, setScope,
+    deleting, setDeleting, removed, mutation, href, ...derived, refresh, save, remove, toggleInclude, addAllowance, removeAllowance,
   };
 }
 
@@ -181,22 +220,32 @@ function RoleEditorBody({ s }: { s: ReturnType<typeof useRoleEditorController> }
                             creating={s.creating}
                             hasTitle={Boolean(s.current.title)} />
         {s.permitted ? (
-          <div className="wb-actions">
-            <button type="submit"
-                    className="wb-button wb-button--main"
-                    disabled={s.disabled || s.invalid}>{s.mutation.busy ? 'Working…' : 'Save role'}</button>
+          <div className="wb-form-footer">
+            {!s.creating ? (
+              <button type="button"
+                      className="wb-button wb-button--danger-muted"
+                      disabled={s.disabled}
+                      onClick={() => s.setDeleting(true)}>Delete role</button>
+            ) : <span />}
+            <div className="wb-form-footer__primary">
+              <button type="submit"
+                      className="wb-button wb-button--main"
+                      disabled={s.disabled || s.invalid}>{s.mutation.busy ? 'Working…' : 'Save role'}</button>
+            </div>
           </div>
         ) : null}
       </form>
-      {!s.creating && s.permitted ? (
-        <RoleDeleteDanger title={s.original?.title}
-                          deleting={s.deleting}
-                          disabled={s.disabled}
-                          busy={s.mutation.busy}
-                          onAsk={() => s.setDeleting(true)}
-                          onCancel={() => s.setDeleting(false)}
-                          onDelete={() => void s.remove()} />
-      ) : null}
+      <ConfirmDialog open={s.deleting}
+                     title={`Delete ${s.original?.title ?? 'role'}?`}
+                     description="Remove its assignments, inclusions and active invitations first."
+                     confirmLabel="Delete role"
+                     tone="danger"
+                     busy={s.mutation.busy}
+                     testId="role-delete-dialog"
+                     onConfirm={() => void s.remove()}
+                     onCancel={() => {
+                       if (!s.mutation.busy) s.setDeleting(false);
+                     }} />
     </>
   );
 }
@@ -219,7 +268,7 @@ function RoleEditor(props: {
           <h1 className="wb-page__heading">{heading}</h1>
           <p className="wb-page__intro">{roleIntroOf(s.creating, s.permitted, Boolean(s.original?.protected))}</p>
         </div>
-        {s.original?.protected ? <span className="wb-pill">System role</span> : null}
+        {s.original?.protected ? <span className="wb-pill">System</span> : null}
       </header>
       <MemberChangeProblem mutation={s.mutation}
                            list={s.list}
@@ -231,8 +280,17 @@ function RoleEditor(props: {
 
 export function RolePage({ id }: { id: string }): ReactElement {
   const state = useMembers();
-  if (!state.data) return <section className="wb-page wb-access"><p className={state.problem ? 'wb-problem' : 'wb-note'}
-                                                                    role={state.problem ? 'alert' : 'status'}>{state.problem ?? 'Loading role…'}</p></section>;
+  if (!state.data) {
+    return (
+      <section className="wb-page wb-page--narrow wb-access">
+        {state.problem
+          ? <p className="wb-problem"
+               role="alert">{state.problem}</p>
+          : <WorkbenchSkeleton variant="form"
+                               label="Loading role" />}
+      </section>
+    );
+  }
   return <RoleEditor key={id}
                      initial={state.data}
                      roleId={id}

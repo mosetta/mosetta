@@ -3,33 +3,10 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactElement, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { SelectModel } from '../selectModel';
-import type { ISelectOption } from '../selectModel';
+import type { ISelectOption, TSelectProps } from '../selectModel';
 import { SelectMenu, SelectTrigger, useSelectPosition } from './selectMenu';
 
-export type { ISelectOption } from '../selectModel';
-
-export interface ISelectProps {
-  readonly options: readonly ISelectOption[];
-  readonly value: string;
-  readonly onChange: (value: string) => void;
-  readonly id?: string;
-  readonly name?: string;
-  readonly placeholder?: string;
-  readonly emptyLabel?: string;
-  readonly searchable?: boolean;
-  readonly searchPlaceholder?: string;
-  readonly disabled?: boolean;
-  readonly invalid?: boolean;
-  readonly className?: string;
-  readonly menuClassName?: string;
-  readonly ariaLabel?: string;
-  readonly ariaLabelledBy?: string;
-  readonly testId?: string;
-  readonly dataField?: string;
-  readonly tooltip?: string;
-  readonly stopPropagation?: boolean;
-  readonly dataAttrs?: Readonly<Record<string, string | boolean | undefined>>;
-}
+export type { IMultiSelectProps, ISelectBaseProps, ISelectOption, ISelectProps, TSelectProps } from '../selectModel';
 
 const TYPEAHEAD_RESET_MS = 550;
 const OPEN_KEYS = new Set(['Enter', ' ', 'ArrowDown', 'ArrowUp']);
@@ -60,6 +37,7 @@ function useOutsideClose(
 interface ISelectKeyHandlers {
   readonly open: boolean;
   readonly disabled: boolean;
+  readonly multiple: boolean;
   readonly searchable: boolean;
   readonly value: string;
   readonly activeIndex: number;
@@ -68,7 +46,7 @@ interface ISelectKeyHandlers {
   readonly openMenu: () => void;
   readonly closeMenu: (restoreFocus: boolean) => void;
   readonly commitOption: (opt: ISelectOption) => void;
-  readonly onChange: (value: string) => void;
+  readonly onSelectSingle: (value: string) => void;
 }
 
 function useSelectKeyboard(ctx: ISelectKeyHandlers): {
@@ -119,7 +97,7 @@ function useSelectKeyboard(ctx: ISelectKeyHandlers): {
       return;
     }
     const opt = ctx.visibleOptions[found];
-    if (opt && !opt.disabled && opt.value !== ctx.value) ctx.onChange(opt.value);
+    if (!ctx.multiple && opt && !opt.disabled && opt.value !== ctx.value) ctx.onSelectSingle(opt.value);
   }, [ctx]);
 
   const onTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
@@ -155,8 +133,36 @@ function renderInPortal(menuEl: ReactElement | null): ReactElement | null {
   return menuEl;
 }
 
-export function Select(props: ISelectProps): ReactElement {
-  const { options, value, onChange, searchable = false, disabled = false, invalid = false } = props;
+function SelectHiddenInputs({ name, multiple, singleValue, multiValues }: {
+  readonly name: string | undefined;
+  readonly multiple: boolean;
+  readonly singleValue: string;
+  readonly multiValues: readonly string[];
+}): ReactElement | null {
+  if (!name) return null;
+  if (!multiple) {
+    return <input type="hidden"
+                  name={name}
+                  value={singleValue} />;
+  }
+  return (
+    <>
+      {multiValues.map((val) => (
+        <input key={val}
+               type="hidden"
+               name={name}
+               value={val} />
+      ))}
+    </>
+  );
+}
+
+function useSelectState(props: TSelectProps) {
+  const { options, searchable = false, disabled = false } = props;
+  const isMultiple = props.multiple === true;
+  const singleValue = isMultiple ? '' : props.value;
+  const multiValues: readonly string[] = isMultiple ? props.value : [];
+  const selectedSet = useMemo(() => new Set(multiValues), [multiValues]);
   const listboxId = useId();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -164,74 +170,92 @@ export function Select(props: ISelectProps): ReactElement {
   const [open, setOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(-1);
-
-  const visibleOptions = useMemo(
-    () => (searchable ? SelectModel.filterOptions(options, searchQuery) : options),
-    [options, searchable, searchQuery],
+  const visibleOptions = useMemo(() => (searchable ? SelectModel.filterOptions(options, searchQuery) : options), [options, searchable, searchQuery]);
+  const selectedOption = useMemo(() => (isMultiple ? null : options.find((opt) => opt.value === singleValue) ?? null), [isMultiple, options, singleValue]);
+  const selectedOptions = useMemo(
+    () => (isMultiple ? multiValues.map((val) => options.find((opt) => opt.value === val) ?? { value: val, label: val }) : []),
+    [isMultiple, multiValues, options],
   );
-  const selectedOption = useMemo(() => options.find((opt) => opt.value === value) ?? null, [options, value]);
   const position = useSelectPosition(open, triggerRef);
-
   const closeMenu = useCallback((restoreFocus: boolean): void => {
     setOpen(false);
     setSearchQuery('');
     if (restoreFocus) triggerRef.current?.focus();
   }, []);
-
   const openMenu = useCallback((): void => {
     if (disabled) return;
-    const selectedIdx = options.findIndex((opt) => opt.value === value && !opt.disabled);
-    setActiveIndex(selectedIdx >= 0 ? selectedIdx : SelectModel.firstEnabledIndex(options));
+    const idx = isMultiple
+      ? options.findIndex((opt) => selectedSet.has(opt.value) && !opt.disabled)
+      : options.findIndex((opt) => opt.value === singleValue && !opt.disabled);
+    setActiveIndex(idx >= 0 ? idx : SelectModel.firstEnabledIndex(options));
     setOpen(true);
-  }, [disabled, options, value]);
-
+  }, [disabled, isMultiple, options, selectedSet, singleValue]);
+  const onSelectSingle = useCallback((next: string): void => {
+    if (!props.multiple) props.onChange(next);
+  }, [props]);
   const commitOption = useCallback((opt: ISelectOption): void => {
     if (opt.disabled) return;
-    if (opt.value !== value) onChange(opt.value);
+    if (props.multiple) {
+      props.onChange(SelectModel.toggleValue(props.value, opt.value));
+      return;
+    }
+    if (opt.value !== props.value) props.onChange(opt.value);
     closeMenu(true);
-  }, [closeMenu, onChange, value]);
-
+  }, [closeMenu, props]);
+  const removeChip = useCallback((val: string): void => {
+    if (props.multiple) props.onChange(SelectModel.removeValue(props.value, val));
+  }, [props]);
   useEffect(() => {
     if (open && searchable) searchRef.current?.focus();
   }, [open, searchable]);
   const closeWithoutFocus = useCallback(() => closeMenu(false), [closeMenu]);
   useOutsideClose(open, [triggerRef, menuRef], closeWithoutFocus);
-
-  const { onTriggerKeyDown, onSearchKeyDown } = useSelectKeyboard({
-    open, disabled, searchable, value, activeIndex, visibleOptions, setActiveIndex, openMenu, closeMenu, commitOption, onChange,
+  const keyboard = useSelectKeyboard({
+    open, disabled, multiple: isMultiple, searchable, value: singleValue, activeIndex, visibleOptions, setActiveIndex, openMenu, closeMenu, commitOption, onSelectSingle,
   });
-
   const onSearchChange = (next: string): void => {
     setSearchQuery(next);
     setActiveIndex(SelectModel.firstEnabledIndex(SelectModel.filterOptions(options, next)));
   };
-  const activeDescendant = activeDescendantOf({ open, listboxId, activeIndex, count: visibleOptions.length });
-  const menuEl = open ? <SelectMenu listboxId={listboxId}
-                                    options={visibleOptions}
-                                    value={value}
-                                    activeIndex={activeIndex}
-                                    searchable={searchable}
-                                    searchQuery={searchQuery}
-                                    searchPlaceholder={props.searchPlaceholder ?? 'Filter options…'}
-                                    emptyLabel={props.emptyLabel ?? 'No matching options'}
-                                    position={position}
-                                    menuClassName={props.menuClassName}
-                                    menuRef={menuRef}
-                                    searchRef={searchRef}
-                                    onSearchChange={onSearchChange}
-                                    onSearchKeyDown={onSearchKeyDown}
-                                    onHoverIndex={setActiveIndex}
-                                    onSelectOption={commitOption} /> : null;
+  return {
+    isMultiple, singleValue, multiValues, selectedSet, listboxId, triggerRef, menuRef, searchRef,
+    open, searchQuery, activeIndex, setActiveIndex, visibleOptions, selectedOption, selectedOptions,
+    position, closeMenu, openMenu, commitOption, removeChip, onSearchChange, ...keyboard,
+  };
+}
 
+export function Select(props: TSelectProps): ReactElement {
+  const { searchable = false, disabled = false, invalid = false } = props;
+  const s = useSelectState(props);
+  const activeDescendant = activeDescendantOf({ open: s.open, listboxId: s.listboxId, activeIndex: s.activeIndex, count: s.visibleOptions.length });
+  const menuEl = s.open ? <SelectMenu listboxId={s.listboxId}
+                                      options={s.visibleOptions}
+                                      value={s.singleValue}
+                                      multiple={s.isMultiple}
+                                      selectedValues={s.selectedSet}
+                                      activeIndex={s.activeIndex}
+                                      searchable={searchable}
+                                      searchQuery={s.searchQuery}
+                                      searchPlaceholder={props.searchPlaceholder ?? 'Filter options…'}
+                                      emptyLabel={props.emptyLabel ?? 'No matching options'}
+                                      position={s.position}
+                                      menuClassName={props.menuClassName}
+                                      menuRef={s.menuRef}
+                                      searchRef={s.searchRef}
+                                      onSearchChange={s.onSearchChange}
+                                      onSearchKeyDown={s.onSearchKeyDown}
+                                      onHoverIndex={s.setActiveIndex}
+                                      onSelectOption={s.commitOption} /> : null;
   return (
     <>
-      {props.name ? <input type="hidden"
-                           name={props.name}
-                           value={value} /> : null}
-      <SelectTrigger triggerRef={triggerRef}
+      <SelectHiddenInputs name={props.name}
+                          multiple={s.isMultiple}
+                          singleValue={s.singleValue}
+                          multiValues={s.multiValues} />
+      <SelectTrigger triggerRef={s.triggerRef}
                      id={props.id}
-                     open={open}
-                     listboxId={listboxId}
+                     open={s.open}
+                     listboxId={s.listboxId}
                      activeDescendant={activeDescendant}
                      ariaLabel={props.ariaLabel}
                      ariaLabelledBy={props.ariaLabelledBy}
@@ -239,15 +263,18 @@ export function Select(props: ISelectProps): ReactElement {
                      invalid={invalid}
                      testId={props.testId}
                      dataField={props.dataField}
-                     value={value}
+                     value={s.isMultiple ? s.multiValues.join(',') : s.singleValue}
+                     multiple={s.isMultiple}
+                     selectedOptions={s.selectedOptions}
+                     onRemoveValue={s.removeChip}
                      tooltip={props.tooltip}
                      className={props.className}
                      stopPropagation={props.stopPropagation}
                      dataAttrs={props.dataAttrs}
-                     displayLabel={selectedOption ? selectedOption.label : (props.placeholder ?? 'Select…')}
-                     isPlaceholder={!selectedOption}
-                     onClick={() => (open ? closeMenu(false) : openMenu())}
-                     onKeyDown={onTriggerKeyDown} />
+                     displayLabel={s.selectedOption ? s.selectedOption.label : (props.placeholder ?? 'Select…')}
+                     isPlaceholder={s.isMultiple ? s.selectedOptions.length === 0 : !s.selectedOption}
+                     onClick={() => (s.open ? s.closeMenu(false) : s.openMenu())}
+                     onKeyDown={s.onTriggerKeyDown} />
       {renderInPortal(menuEl)}
     </>
   );

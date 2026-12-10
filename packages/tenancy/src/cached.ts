@@ -15,7 +15,7 @@ import { ScopeFields } from './scopes';
 import type { IOperationDefinition } from '@mosetta/server-action/access';
 import type { IProjectRoleState, IRoleActor, TRoleChange } from './roleChanges';
 import type { TRoleMutationResult } from './roleRegistry';
-import type { IProjectScope, IScopeFields, TScopeWriteResult } from './scopes';
+import type { IProjectScope, IScopeFields, TScopeDeleteResult, TScopeWriteResult } from './scopes';
 
 export interface ICacheOptions {
   readonly ttlMs?: number;
@@ -253,6 +253,17 @@ export class CachedRegistry implements IProjectRegistry {
   ): Promise<TScopeWriteResult> {
     const [projectId, scopeId, revision, fields, accessRevision] = args;
     const result = await this.inner.updateScope(projectId, scopeId, revision, fields, accessRevision);
+    this.scopeLists.delete(projectId);
+    return result;
+  }
+
+  async deleteScope(
+    ...args: [projectId: string, scopeId: string, revision: number, accessRevision?: number]
+  ): Promise<TScopeDeleteResult> {
+    const [projectId, scopeId, revision, accessRevision] = args;
+    const result = this.inner.deleteScope
+      ? await this.inner.deleteScope(projectId, scopeId, revision, accessRevision)
+      : { ok: false as const, code: 'NOT_FOUND' as const };
     this.scopeLists.delete(projectId);
     return result;
   }

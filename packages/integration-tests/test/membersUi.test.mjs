@@ -170,7 +170,7 @@ describe('people and role pages with current project authority', () => {
     await change({ do: 'define', role: { projectId: project, id: 'lead', title: 'Lead', includes: ['publisher'], allowances: [] } });
     await render(app.RolePage, { id: 'publisher' });
     const preview = () => [...document.querySelectorAll('h2')].find((heading) => heading.textContent === 'Resulting capabilities').parentElement;
-    expect([...preview().querySelectorAll('li')].map((item) => item.textContent).sort()).toEqual(['Publish content · Blog', 'Read content · Common']);
+    expect([...preview().querySelectorAll('li')].map((item) => item.textContent).sort()).toEqual(['Publish content\u00A0·\u00A0Blog', 'Read content\u00A0·\u00A0Common']);
     const include = async (title) => app.act(async () => [...document.querySelectorAll('fieldset label')]
       .find((label) => label.textContent === title).querySelector('input').click());
     await include('Lead');
@@ -180,10 +180,10 @@ describe('people and role pages with current project authority', () => {
     expect(posts).toHaveLength(0);
     expect((await registry.roles(project)).find((role) => role.id === 'publisher').includes).toEqual(['reviewer']);
     await include('Lead');
-    expect(preview().textContent).toContain('Read content · Common');
+    expect(preview().textContent).toContain('Read content\u00A0·\u00A0Common');
     expect(document.querySelector('button[type="submit"]').disabled).toBe(false);
     await include('Reviewer');
-    expect([...preview().querySelectorAll('li')].map((item) => item.textContent)).toEqual(['Publish content · Blog']);
+    expect([...preview().querySelectorAll('li')].map((item) => item.textContent)).toEqual(['Publish content\u00A0·\u00A0Blog']);
     await submit();
     expect(posts).toHaveLength(1);
     expect((await registry.roles(project)).find((role) => role.id === 'publisher').includes).toEqual([]);

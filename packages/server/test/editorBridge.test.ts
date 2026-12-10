@@ -8,14 +8,16 @@ import {
 } from '../src/editorBridge';
 
 const BRIDGE = '@mosetta/editor@0.0.1/previewBridge/component';
+const BRIDGE_REF = '@mosetta/editor@0.0.1/previewBridge';
 const CARD = 'shop@1.0.0/card/component';
 const CATALOG = { [BRIDGE]: {}, [CARD]: {} };
 
 const ask = (query: string, catalog: Record<string, unknown> = CATALOG) => requestedEditorBridge(new URL(`https://app.test/${query}`), catalog);
 
 describe('which agent a preview request may ask for', () => {
-  it('the entity it names, when the provider offers it as a component', () => {
+  it('the entity it names, when the provider offers it as a component (full tileId or blueprint ref)', () => {
     expect(ask(`?previewToken=home.3&editorBridge=${BRIDGE}`)).toBe(BRIDGE);
+    expect(ask(`?previewToken=home.3&editorBridge=${BRIDGE_REF}`)).toBe(BRIDGE);
   });
 
   it('nothing when nothing is asked for — the URL shared with observers', () => {

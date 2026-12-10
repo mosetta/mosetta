@@ -185,15 +185,45 @@
   color: var(--nc-ink, var(--dui-foreground));
 }
 
+.nc-theme-toggle:focus,
 .nc-theme-toggle:focus-visible {
-  outline: 2px solid var(--nc-focus-outline, var(--dui-ring));
-  outline-offset: 2px;
+  outline: none;
+  border-color: var(--nc-accent, var(--dui-ring));
+  background: var(--nc-surface-hover, var(--dui-accent));
+  color: var(--nc-ink, var(--dui-foreground));
 }
 
-/* Shared focus-ring helpers for composite input shells (single rounded ring, no inner outline). */
+/* Standard horizontal form footer: muted danger action on the left, primary save action on the right. */
+.nc-form-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.nc-form-footer__primary {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Suppress jarring browser outline boxes on platform UI controls; inputs/textareas highlight via border & surface. */
+[data-theme] :where(a, button, summary, [role='button'], [role='tab'], [role='menuitem'], [role='option'], [tabindex]):focus,
+[data-theme] :where(a, button, summary, [role='button'], [role='tab'], [role='menuitem'], [role='option'], [tabindex]):focus-visible {
+  outline: none;
+}
+
+[data-theme] :where(input, textarea):focus,
+[data-theme] :where(input, textarea):focus-visible {
+  outline: none;
+  border-color: var(--nc-accent, var(--dui-ring));
+}
+
+/* Shared focus-ring helpers for composite input shells (border highlight only, no outline boxes). */
 .nc-focus-shell:focus-within {
-  border-color: var(--nc-focus-outline, var(--dui-ring));
-  box-shadow: var(--nc-focus-shadow);
+  border-color: var(--nc-accent, var(--dui-ring));
 }
 
 .nc-focus-shell :where(input, textarea, select):focus,

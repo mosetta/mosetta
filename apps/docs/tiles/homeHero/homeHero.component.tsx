@@ -19,6 +19,8 @@ export default defineComponentSide<IHomeHeroSettings>({
     const [copied, setCopied] = useState(false);
 
     const command = s.command || HOME_HERO_DEFAULTS.command;
+    const primaryLabel = (s.primaryLabel || HOME_HERO_DEFAULTS.primaryLabel).trim();
+    const primaryHasArrow = /[→↗]$/.test(primaryLabel);
     const copyCommand = (): void => {
       void navigator.clipboard?.writeText(command).then(
         () => {
@@ -46,8 +48,8 @@ export default defineComponentSide<IHomeHeroSettings>({
             <div className="docs-hero__actions">
               <Link href={s.primaryHref || HOME_HERO_DEFAULTS.primaryHref}
                     className="docs-hero__btn docs-hero__btn--primary">
-                <span>{s.primaryLabel || HOME_HERO_DEFAULTS.primaryLabel}</span>
-                <span aria-hidden="true">→</span>
+                <span>{primaryLabel}</span>
+                {!primaryHasArrow ? <span aria-hidden="true">→</span> : null}
               </Link>
               <Link href={s.secondaryHref || HOME_HERO_DEFAULTS.secondaryHref}
                     className="docs-hero__btn docs-hero__btn--secondary">

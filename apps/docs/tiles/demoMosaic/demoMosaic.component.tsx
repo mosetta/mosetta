@@ -32,13 +32,13 @@ export default defineComponentSide<IDemoMosaicSettings>({
           <button type="button"
                   className="docs-demo-mosaic__toggle"
                   onClick={toggleVersion}>
-            Switch Billing tile → v{billingVersion === '1.0.0' ? '2.1.0' : '1.0.0'}
+            Switch Billing tile&nbsp;→ v{billingVersion === '1.0.0' ? '2.1.0' : '1.0.0'}
           </button>
         </div>
 
         <div className="docs-demo-mosaic__grid">
           <div className="docs-demo-mosaic__tile docs-demo-mosaic__tile--a">
-            <span className="docs-demo-mosaic__origin">Host A · {hostA}</span>
+            <span className="docs-demo-mosaic__origin">Host A&nbsp;· {hostA}</span>
             <div className="docs-demo-mosaic__name">
               <span>acme-ui / heroBanner</span>
               <span className="docs-demo-mosaic__ver">v1.4.0</span>
@@ -52,7 +52,7 @@ export default defineComponentSide<IDemoMosaicSettings>({
           </div>
 
           <div className="docs-demo-mosaic__tile docs-demo-mosaic__tile--b">
-            <span className="docs-demo-mosaic__origin">Host B · {hostB}</span>
+            <span className="docs-demo-mosaic__origin">Host B&nbsp;· {hostB}</span>
             <div className="docs-demo-mosaic__name">
               <span>billing / pricingTable</span>
               <span className="docs-demo-mosaic__ver">v{billingVersion}</span>

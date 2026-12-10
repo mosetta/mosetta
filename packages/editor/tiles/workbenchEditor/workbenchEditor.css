@@ -68,8 +68,7 @@
 }
 
 .workbench__picker-choice:focus-visible {
-  outline: 2px solid var(--nc-focus-outline);
-  outline-offset: 2px;
+  outline: none;
 }
 
 .workbench__picker-choice--on {
@@ -189,8 +188,9 @@
   align-items: flex-end;
   flex: none;
   gap: 0;
-  height: 38px;
-  padding: 6px 8px 0;
+  height: 40px;
+  padding: 6px 10px 0;
+  border-bottom: 1px solid var(--nc-border);
   background: var(--wb-frame);
   overflow-x: auto;
   overflow-y: hidden;
@@ -207,71 +207,55 @@
   align-items: center;
   gap: 6px;
   flex: 0 1 220px;
-  min-width: 96px;
-  height: 32px;
+  min-width: 100px;
+  height: 33px;
   padding: 0 8px 0 12px;
+  border: 1px solid transparent;
+  border-bottom: 0;
   border-radius: var(--wb-tab-radius) var(--wb-tab-radius) 0 0;
   color: var(--nc-muted);
   cursor: pointer;
   user-select: none;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
 }
 
-/* a hairline between tabs at rest, none beside the front one */
+/* a hairline between inactive tabs at rest, none beside the active tab */
 .workbench__tab + .workbench__tab::after {
   content: '';
   position: absolute;
-  top: 8px;
-  bottom: 8px;
+  top: 7px;
+  bottom: 7px;
   left: -1px;
   width: 1px;
   background: var(--nc-border-strong);
 }
 
 .workbench__tab--front + .workbench__tab::after,
-.workbench__tab + .workbench__tab--front::after {
+.workbench__tab + .workbench__tab--front::after,
+.workbench__tab:hover + .workbench__tab::after,
+.workbench__tab + .workbench__tab:hover::after {
   display: none;
 }
 
 .workbench__tab:hover {
   background: var(--nc-surface-hover);
+  border-color: var(--nc-border);
   color: var(--wb-ink);
 }
 
 .workbench__tab:focus-visible {
-  outline: 2px solid var(--nc-focus-outline);
-  outline-offset: 2px;
+  outline: none;
 }
 
-/* the front tab: the content's own background, and the two curves that make it one with the row below —
-   a square at each foot, painted with a circle of the frame's colour cut out of the tab's background */
+/* active tab: distinct border and bg seamlessly joined to the content below */
 .workbench__tab--front,
 .workbench__tab--front:hover {
+  z-index: 1;
+  height: 34px;
+  margin-bottom: -1px;
+  border-color: var(--nc-border-strong);
   background: var(--nc-bg);
   color: var(--wb-ink);
-}
-
-.workbench__tab--front::before {
-  content: '';
-  position: absolute;
-  right: 100%;
-  bottom: 0;
-  width: var(--wb-tab-radius);
-  height: var(--wb-tab-radius);
-  background: radial-gradient(circle at 0 0, transparent calc(var(--wb-tab-radius) - 0.5px), var(--nc-bg) var(--wb-tab-radius));
-  pointer-events: none;
-}
-
-/* the right curve: the tab's own ::after is taken by the hairline, so the close button (static,
-   positioned against the tab) lends its ::before — `left: 100%` is the TAB's right edge */
-.workbench__tab--front > .workbench__tab-close::before {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 100%;
-  width: var(--wb-tab-radius);
-  height: var(--wb-tab-radius);
-  background: radial-gradient(circle at 100% 0, transparent calc(var(--wb-tab-radius) - 0.5px), var(--nc-bg) var(--wb-tab-radius));
-  pointer-events: none;
 }
 
 .workbench__tab-kind {
@@ -321,15 +305,16 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: 4px;
   background: none;
   color: var(--wb-muted);
   cursor: pointer;
   opacity: 0;
+  transition: background-color 100ms ease, color 100ms ease, opacity 100ms ease;
 }
 
 .workbench__tab:hover .workbench__tab-close,
@@ -345,13 +330,12 @@
 
 .workbench__tab-close:focus-visible,
 .workbench__tab-new:focus-visible {
-  outline: 2px solid var(--nc-focus-outline);
-  outline-offset: 2px;
+  outline: none;
 }
 
 .workbench__tab-close svg {
-  width: 10px;
-  height: 10px;
+  width: 11px;
+  height: 11px;
 }
 
 .workbench__tab-new {
@@ -361,17 +345,20 @@
   flex: none;
   width: 28px;
   height: 28px;
-  margin: 0 0 2px 6px;
+  margin: 0 0 3px 8px;
   padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: none;
-  color: var(--wb-muted);
+  border: 1px solid var(--nc-border-strong);
+  border-radius: 6px;
+  background: var(--nc-surface);
+  color: var(--wb-ink);
   cursor: pointer;
+  transition: background-color 100ms ease, border-color 100ms ease, color 100ms ease;
 }
 
-.workbench__tab-new:hover {
-  background: var(--nc-surface-strong);
+.workbench__tab-new:hover,
+.workbench__tab-new--on {
+  border-color: var(--nc-accent-border);
+  background: var(--nc-surface-hover);
   color: var(--wb-ink);
 }
 

@@ -72,7 +72,7 @@ export function PipelineStagesSvg({ layout, onSelectNode }: IPipelineStagesSvgPr
                   y={y + 56}
                   fontSize="10"
                   fill={hasErrors ? '#b91c1c' : '#64748b'}>
-              {hasErrors ? `${node.errors} errors · p95 ${node.p95Ms}ms` : `p50 ${node.p50Ms}ms · p95 ${node.p95Ms}ms`}
+              {hasErrors ? `${node.errors} errors\u00A0· p95 ${node.p95Ms}ms` : `p50 ${node.p50Ms}ms\u00A0· p95 ${node.p95Ms}ms`}
             </text>
           </g>
         );

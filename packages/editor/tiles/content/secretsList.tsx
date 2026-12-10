@@ -1,6 +1,8 @@
 // Searchable, scope-grouped and flat aligned table list for Workbench Secrets.
 import { useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
+import { ConfirmDialog } from '@mosetta/ui';
+import '@mosetta/ui/dialog.css';
 import { SecretsPolicy } from './secretsClient';
 import type { IProjectSecret, IScopeSecretGroup } from './secretsClient';
 import type { IRotateTarget } from './secretsForm';
@@ -41,9 +43,9 @@ function SecretRow(props: ISecretRowProps): ReactElement {
             : <code data-test-id="site-secret-plain-value">{entry.value ?? ''}</code>}
         </span>
         <span className="wb-secrets__cell wb-secrets__when"
-              title={entry.updatedBy ? `${entry.updatedAt} · ${entry.updatedBy}` : entry.updatedAt}>
+              title={entry.updatedBy ? `${entry.updatedAt}\u00A0· ${entry.updatedBy}` : entry.updatedAt}>
           {SecretsPolicy.formatDay(entry.updatedAt)}
-          {entry.updatedBy ? ` · ${entry.updatedBy}` : ''}
+          {entry.updatedBy ? `\u00A0· ${entry.updatedBy}` : ''}
         </span>
         <div className="wb-secrets__cell wb-secrets__item-actions">
           <button type="button"
@@ -62,31 +64,17 @@ function SecretRow(props: ISecretRowProps): ReactElement {
           </button>
         </div>
       </div>
-      {confirming ? (
-        <div className="wb-secrets__confirm"
-             data-test-id="site-secret-confirm-remove"
-             role="alert">
-          <p className="wb-secrets__confirm-text">
-            {`Removing ${entry.name} immediately revokes it from server code in ${scopeLabel} (${entry.scope}). Server actions reading it will fail until it is set again.`}
-          </p>
-          <div className="wb-actions">
-            <button type="button"
-                    className="wb-button wb-button--danger"
-                    data-test-id="site-secret-remove-confirm"
-                    disabled={busy}
-                    onClick={onConfirmRemove}>
-              Confirm remove
-            </button>
-            <button type="button"
-                    className="wb-button"
-                    data-test-id="site-secret-remove-cancel"
-                    disabled={busy}
-                    onClick={onCancelRemove}>
-              Cancel
-            </button>
-          </div>
-        </div>
-      ) : null}
+      <ConfirmDialog open={confirming}
+                     title={`Remove ${entry.name}?`}
+                     description={`Removing ${entry.name} immediately revokes it from server code in ${scopeLabel} (${entry.scope}). Server actions reading it will fail until it is set again.`}
+                     confirmLabel="Remove secret"
+                     tone="danger"
+                     busy={busy}
+                     testId="site-secret-confirm-remove"
+                     confirmTestId="site-secret-remove-confirm"
+                     cancelTestId="site-secret-remove-cancel"
+                     onConfirm={onConfirmRemove}
+                     onCancel={onCancelRemove} />
     </li>
   );
 }

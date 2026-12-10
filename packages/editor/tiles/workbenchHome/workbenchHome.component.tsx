@@ -5,7 +5,6 @@
 // HOME of the workbench: the project — its name and addresses, the site itself as
 // it is published, and beside it what is worth knowing at a glance. One page under
 // `/workbench/{...rest}`: whatever the sidebar's links name that no other page answers lands here.
-import { useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import { defineComponentSide, Link, markInternalTile, useIsPreviewMode, useRoute } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
@@ -17,11 +16,12 @@ import { WorkbenchAddress } from '../workbench/workbenchAddress';
 import { IProjectInfo, useProjectInfo } from '../workbench/projectInfo';
 import { RolePalettesContext, roleRouteOf, useRolePalettes } from '../workbench/paletteRoles';
 import type { IRolePalette } from '../workbench/paletteRoles';
+import { HomePreviewCard } from './homePreviewCard';
+import { useMembers } from './membersState';
 import { ResourcesCard } from './resources';
 import { NotesCard } from './notes';
 import { ProjectIcon } from './projectIcon';
 import { JournalCard } from './journal';
-import { PeopleCard } from './people';
 
 const OutIcon = (
   <svg viewBox="0 0 16 16"
@@ -37,119 +37,81 @@ const OutIcon = (
 const projectNameOf = (host: string): string => host.split(':')[0].split('.')[0] || host;
 const bareAddressOf = (address: string): string => address.replace(/^https?:\/\//, '');
 
-/** the screen the Home preview shows the site on: a common desktop, 16:10 */
-const DESKTOP_WIDTH = 1440;
-const DESKTOP_HEIGHT = 900;
-
-function HomePreviewCard({ base }: { base: string }): ReactElement {
-  const [frameLoaded, setFrameLoaded] = useState(false);
-  const [previewBox, setPreviewBox] = useState<HTMLDivElement | null>(null);
-  const [previewSize, setPreviewSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
-  useEffect(() => {
-    if (!previewBox) return undefined;
-    const measure = (): void => setPreviewSize({ width: previewBox.clientWidth, height: previewBox.clientHeight });
-    measure();
-    const Observer = previewBox.ownerDocument.defaultView?.ResizeObserver;
-    if (!Observer) return undefined;
-    const observer = new Observer(measure);
-    observer.observe(previewBox);
-    return () => observer.disconnect();
-  }, [previewBox]);
-  const previewScale = previewSize.width ? Math.min(previewSize.width / DESKTOP_WIDTH, previewSize.height / DESKTOP_HEIGHT) : 1;
-  return (
-    <section className="workbench__home-card">
-      <div className="workbench__home-card-head">
-        <span className="workbench__home-card-title">The home page, as published</span>
-        <span className="workbench__home-card-actions">
-          <a className="workbench__button workbench__button--ghost"
-             href="/"
-             target="_blank"
-             rel="noreferrer">
-            Open the site
-          </a>
-          <Link className="workbench__button"
-                href={`${base}/pages`}>
-            Edit the pages
-          </Link>
-        </span>
-      </div>
-      {/* the live site, as a reader gets it: the editor's own window keeps nothing of it */}
-      <div ref={setPreviewBox}
-           className={`workbench__home-preview${frameLoaded ? '' : ' workbench__home-preview--loading'}`}
-           data-test-id="workbench-home-preview"
-           data-loaded={frameLoaded || undefined}
-           data-preview-scale={previewScale.toFixed(3)}>
-        <iframe className="workbench__home-frame"
-                title="The site's home page"
-                src="/"
-                loading="lazy"
-                style={{ width: `${DESKTOP_WIDTH}px`, height: `${DESKTOP_HEIGHT}px`, transform: `scale(${previewScale})` }}
-                onLoad={() => setFrameLoaded(true)} />
-        {frameLoaded ? null : (
-          <div className="workbench__home-veil"
-               aria-label="Loading the home page">
-            <span className="workbench__spinner" />
-          </div>
-        )}
-      </div>
-    </section>
-  );
-}
-
-function HomeRoutesCard({ live, base }: { live: readonly IPageListEntry[]; base: string }): ReactElement | null {
-  if (!live.length) return null;
+function HomeRoutesCard({ live, base }: { live: readonly IPageListEntry[]; base: string }): ReactElement {
   return (
     <div className="workbench__home-fact workbench__home-routes">
-      <span className="workbench__home-fact-label">live routes</span>
-      <ul className="workbench__home-route-list">
-        {live.slice(0, 10).map((page) => (
-          <li key={page.name}>
-            <Link className="workbench__home-route"
-                  data-test-id="workbench-home-route"
-                  data-page={page.name}
-                  data-tooltip={`Open ${page.livePattern ?? page.name} in the editor`}
-                  href={`${base}/pages/${encodeURIComponent(page.name)}`}>
-              <span className="workbench__home-route-path">{page.livePattern ?? page.name}</span>
-              <span className="workbench__home-route-rev">r{page.meta.live}</span>
-            </Link>
-          </li>
-        ))}
-        {live.length > 10 ? (
-          <li className="workbench__home-route-more">…and {live.length - 10} more — see the pages</li>
-        ) : null}
-      </ul>
+      <div className="workbench__home-routes-head">
+        <span className="workbench__home-fact-label">Live routes</span>
+        <Link className="workbench__home-routes-all"
+              href={`${base}/pages`}>
+          {`See all ${live.length} ${live.length === 1 ? 'page' : 'pages'}`}
+        </Link>
+      </div>
+      {live.length ? (
+        <ul className="workbench__home-route-list">
+          {live.map((page) => (
+            <li key={page.name}>
+              <Link className="workbench__home-route"
+                    data-test-id="workbench-home-route"
+                    data-page={page.name}
+                    data-tooltip={`Open ${page.livePattern ?? page.name} in the editor`}
+                    href={`${base}/pages/${encodeURIComponent(page.name)}`}>
+                <span className="workbench__home-route-path">{page.livePattern ?? page.name}</span>
+                <span className="workbench__home-route-rev">r{page.meta.live}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="workbench__home-routes-empty">No published pages yet.</p>
+      )}
     </div>
   );
 }
 
-function HomeStatsRow({ base, listed, liveCount, drafts, prefabCount }: {
+function PeopleStatTile({ base }: { readonly base: string }): ReactElement {
+  const { data } = useMembers();
+  const count = data ? data.people.length : null;
+  const rolesText = data ? `${data.roles.length}\u00A0${data.roles.length === 1 ? 'role' : 'roles'}` : 'roles';
+  return (
+    <Link className="workbench__home-fact workbench__home-fact--button"
+          data-test-id="workbench-home-people"
+          href={`${base}/people`}>
+      <span className="workbench__home-fact-value">{count ?? '…'}</span>
+      <span className="workbench__home-fact-label">{`People & ${rolesText}`}</span>
+    </Link>
+  );
+}
+
+function HomeStatsRow({ base, listed, liveCount, drafts, prefabCount, showPeople }: {
   base: string;
   listed: boolean;
   liveCount: number;
   drafts: number;
   prefabCount: number | null;
+  showPeople: boolean;
 }): ReactElement {
-  const draftSummary = listed && drafts ? ` · ${drafts} ${drafts === 1 ? 'draft' : 'drafts'} in progress` : '';
+  const draftSummary = listed && drafts ? `\u00A0· ${drafts}\u00A0${drafts === 1 ? 'draft' : 'drafts'}` : '';
   return (
-    <div className="workbench__home-fact-row">
+    <div className={`workbench__home-fact-row${showPeople ? ' workbench__home-fact-row--three' : ''}`}>
       <Link className="workbench__home-fact workbench__home-fact--button"
             href={`${base}/pages`}>
         <span className="workbench__home-fact-value">{listed ? liveCount : '…'}</span>
-        <span className="workbench__home-fact-label">published {liveCount === 1 ? 'page' : 'pages'}{draftSummary}</span>
+        <span className="workbench__home-fact-label">Published {liveCount === 1 ? 'page' : 'pages'}{draftSummary}</span>
       </Link>
       <Link className="workbench__home-fact workbench__home-fact--button"
             href={`${base}/prefabs`}>
         <span className="workbench__home-fact-value">{prefabCount ?? '…'}</span>
-        <span className="workbench__home-fact-label">{prefabCount === 1 ? 'prefab' : 'prefabs'}</span>
+        <span className="workbench__home-fact-label">{prefabCount === 1 ? 'Prefab' : 'Prefabs'}</span>
       </Link>
+      {showPeople ? <PeopleStatTile base={base} /> : null}
     </div>
   );
 }
 
-function HomeFactsAside({ project, base, origin, hasAssistant, listed, prefabCount }: {
+function HomeFactsAside({ project, base, hasAssistant, listed, prefabCount }: {
   project: IProjectInfo;
   base: string;
-  origin: string;
   hasAssistant: boolean;
   listed: readonly IPageListEntry[] | null;
   prefabCount: number | null;
@@ -176,26 +138,15 @@ function HomeFactsAside({ project, base, origin, hasAssistant, listed, prefabCou
                     listed={Boolean(listed)}
                     liveCount={live.length}
                     drafts={drafts}
-                    prefabCount={prefabCount} />
-      <div className="workbench__home-fact">
-        <span className="workbench__home-fact-value workbench__home-fact-value--address">
-          {project.publicOrigin ? bareAddressOf(project.publicOrigin) : bareAddressOf(origin)}
-        </span>
-        <span className="workbench__home-fact-label">
-          {project.publicOrigin ? 'the public address — readers get the pages there' : 'the address readers get the pages at'}
-        </span>
-      </div>
+                    prefabCount={prefabCount}
+                    showPeople={Boolean(project.signedIn && project.capabilities.members)} />
       <HomeRoutesCard live={live}
                       base={base} />
-      {project.signedIn ? <NotesCard /> : null}
-      {project.signedIn ? <ResourcesCard repositories={project.capabilities.repositories ?? null} /> : null}
-      {project.signedIn && project.capabilities.members ? <PeopleCard /> : null}
-      {project.signedIn ? <JournalCard /> : null}
     </aside>
   );
 }
 
-/** Home: the project header, live preview card, and at-a-glance facts sidebar. */
+/** Home: the project header, balanced 2-row Bento grid (preview + live facts, then About + Linked). */
 function HomeView({ project, base, palettes }: { project: IProjectInfo; base: string; palettes: readonly IRolePalette[] }): ReactElement {
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
   const addresses = [origin, ...(project.publicOrigin && project.publicOrigin !== origin ? [project.publicOrigin] : [])];
@@ -211,7 +162,7 @@ function HomeView({ project, base, palettes }: { project: IProjectInfo; base: st
                      icon={project.icon}
                      editable={Boolean(project.signedIn)}
                      draw={project.signedIn ? roleRouteOf(palettes, 'icon') : null} />
-        <div>
+        <div className="workbench__home-title-wrap">
           <h1 className="workbench__home-name">{projectNameOf(project.host)}</h1>
           <div className="workbench__home-addresses">
             {addresses.map((address) => (
@@ -227,15 +178,25 @@ function HomeView({ project, base, palettes }: { project: IProjectInfo; base: st
           </div>
         </div>
       </header>
-      <div className="workbench__home-body">
-        <HomePreviewCard base={base} />
+      <div className="workbench__home-body"
+           data-test-id="workbench-home-row1">
+        <HomePreviewCard origin={origin}
+                         publicOrigin={project.publicOrigin}
+                         host={project.host} />
         <HomeFactsAside project={project}
                         base={base}
-                        origin={origin}
                         hasAssistant={Boolean(roleRouteOf(palettes, 'assistant'))}
                         listed={listed}
                         prefabCount={prefabCount} />
       </div>
+      {project.signedIn ? (
+        <div className="workbench__home-secondary"
+             data-test-id="workbench-home-row2">
+          <NotesCard />
+          <ResourcesCard repositories={project.capabilities.repositories ?? null} />
+        </div>
+      ) : null}
+      {project.signedIn ? <JournalCard /> : null}
     </div>
   );
 }

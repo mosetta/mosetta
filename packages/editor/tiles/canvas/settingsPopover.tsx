@@ -187,7 +187,7 @@ export function SettingsPopover(props: ISettingsPopoverProps): ReactElement {
       </div>
       <div className={`canvas-view__settings-grip canvas-view__settings-grip--${corner.vertical}-${corner.horizontal}`}
            data-test-id="canvas-settings-grip"
-           data-tooltip="Drag to resize the settings — the size is remembered · double-click for the default"
+           data-tooltip={'Drag to resize the settings — the size is remembered\u00A0· double-click for the default'}
            aria-hidden="true"
            onPointerDown={grab}
            onPointerMove={follow}

@@ -107,7 +107,7 @@ export function UpgradeLine({ session, node, readOnly }: { session: EditingSessi
          data-from={fromVersion}
          data-to={toVersion}>
       <p className="settings__part-text">
-        {`${name} ${fromVersion} → ${toVersion}`}
+        {`${name} ${fromVersion}\u00A0→ ${toVersion}`}
       </p>
       {readOnly ? null : (
         <div className="settings__part-actions">

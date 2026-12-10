@@ -145,7 +145,7 @@ export function PlaygroundSettings({ name, form, hasEditor, failed, changed, onR
            data-test-id="block-settings">
       <div className="block-page__settings-head">
         <span className="block-page__settings-name">{name}</span>
-        <span className="block-page__settings-note">Playground · nothing is saved</span>
+        <span className="block-page__settings-note">Playground&nbsp;· nothing is saved</span>
       </div>
       {tabs.length > 1 ? (
         <div className="block-page__tabs"

@@ -20,7 +20,7 @@
 //
 // A plain preview URL — the one shared with observers — names no agent and renders exactly what
 // publishing would.
-import { parseTileId } from '@mosetta/runtime/naming';
+import { formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
 import type { IBlueprint } from './types';
 
 /**
@@ -30,14 +30,16 @@ import type { IBlueprint } from './types';
 export const EDITOR_BRIDGE_NODE_ID = '__mosettaEditorBridge';
 
 /**
- * The agent this request asks for, or null. Anything the provider's catalog does not offer as a
- * component is ignored — including the plain case of no request at all.
+ * The agent this request asks for, or null. Accepts both a blueprint ref (`<pkg>@<ver>/<tile>`)
+ * and a full component tile id (`<pkg>@<ver>/<tile>/component`); anything the provider's catalog
+ * does not offer as a component facet is ignored — including the plain case of no request at all.
  */
 export function requestedEditorBridge(url: URL, catalog: Readonly<Record<string, unknown>>): string | null {
   const requested = url.searchParams.get('editorBridge');
-  const parsed = requested ? parseTileId(requested) : null;
+  const parsed = requested ? parseBlueprintRef(requested) : null;
   if (!parsed || parsed.facet !== 'component' || parsed.version === 'live') return null;
-  return requested! in catalog ? requested : null;
+  const canonical = formatTileId({ ...parsed, facet: 'component' });
+  return canonical in catalog ? canonical : null;
 }
 
 /**

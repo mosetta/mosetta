@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { SelectModel } from '../../ui/src/selectModel';
 import { findNativeSelectViolations } from '../../../tools/lint/checkNoNativeSelect.mjs';
+import { findOutlineViolations } from '../../../tools/lint/checkNoOutline.mjs';
+import { findTypographyViolations } from '../../../tools/lint/checkTypography.mjs';
 
 const SAMPLE_OPTIONS = [
   { value: 'en', label: 'English', description: 'Default language' },
@@ -68,5 +70,27 @@ describe('tools/lint/checkNoNativeSelect', () => {
       'packages/editor/tiles/sample.tsx',
     );
     expect(custom).toHaveLength(0);
+  });
+});
+
+describe('SelectModel multi-select helpers and outline/typography lints', () => {
+  it('toggles and removes multi-select values cleanly', () => {
+    expect(SelectModel.toggleValue(['a'], 'b')).toEqual(['a', 'b']);
+    expect(SelectModel.toggleValue(['a', 'b'], 'a')).toEqual(['b']);
+    expect(SelectModel.removeValue(['a', 'b', 'c'], 'b')).toEqual(['a', 'c']);
+  });
+
+  it('flags non-none CSS outline declarations and allows outline: none / 0', () => {
+    const bad = findOutlineViolations('.btn:focus-visible {\n  outline: 2px solid var(--nc-focus-outline);\n}\n', 'sample.css');
+    expect(bad).toHaveLength(1);
+    const good = findOutlineViolations('.btn:focus-visible {\n  outline: none;\n  border-color: var(--nc-accent);\n}\n', 'sample.css');
+    expect(good).toHaveLength(0);
+  });
+
+  it('flags breakable spaces before arrows and middle dots in JSX', () => {
+    const bad = findTypographyViolations('const el = <a href="/">Repository ↗</a>;\nconst b = <span>1 block · foo</span>;\n', 'sample.tsx');
+    expect(bad).toHaveLength(2);
+    const good = findTypographyViolations('const el = <a href="/">Repository&nbsp;↗</a>;\nconst b = <span>{\'1\\u00A0block\\u00A0·\\u00A0foo\'}</span>;\n', 'sample.tsx');
+    expect(good).toHaveLength(0);
   });
 });

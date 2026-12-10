@@ -55,7 +55,7 @@ function VariableSelect({ property, suitable, variable, onChange }: IVariableSel
             value={variable ? variable.name : ''}
             options={[
               { value: '', label: variable ? 'a value of its own' : '◐' },
-              ...suitable.map((v) => ({ value: v.name, label: `${v.label}${v.value ? ` · ${v.value}` : ''}` })),
+              ...suitable.map((v) => ({ value: v.name, label: `${v.label}${v.value ? `\u00A0· ${v.value}` : ''}` })),
             ]}
             onChange={(next) => onChange(next ? `var(${next})` : (variable?.value ?? ''))} />
   );

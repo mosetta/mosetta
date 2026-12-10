@@ -44,9 +44,10 @@
   cursor: pointer;
 }
 
+.i18n-cell__pick:focus,
 .i18n-cell__pick:focus-visible {
-  outline: 2px solid var(--nc-focus-outline, var(--dui-ring));
-  outline-offset: -2px;
+  outline: none;
+  background: var(--nc-surface-hover, var(--dui-accent));
 }
 
 .i18n-cell__pick:disabled {

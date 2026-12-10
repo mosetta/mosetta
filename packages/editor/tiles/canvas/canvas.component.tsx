@@ -50,9 +50,9 @@ function useCanvasDockTabTitle(state: IEditingState): string | null {
   const dockTab = useDiOptional(DOCK_TAB_TOKEN);
   useEffect(() => {
     if (!dockTab) return;
-    const revSuffix = state.revision != null ? ` · r${state.revision}` : '';
+    const revSuffix = state.revision != null ? `\u00A0· r${state.revision}` : '';
     const named = state.kind === 'prefabs' ? `prefab ${state.pageName}` : state.pageName;
-    dockTab.rename(state.pageName ? `Canvas · ${named}${revSuffix}` : 'Canvas');
+    dockTab.rename(state.pageName ? `Canvas\u00A0· ${named}${revSuffix}` : 'Canvas');
     dockTab.setMeta({ editingPage: state.pageName, editingDraftId: state.draftId, editingRevision: state.revision });
   }, [dockTab, state.kind, state.pageName, state.draftId, state.revision]);
   return dockTab?.id ?? null;

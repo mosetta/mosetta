@@ -1,7 +1,8 @@
+import { COMMON_SCOPE } from '@mosetta/server-action/access';
 import { folded, limitOf, userIdOf } from '../model';
 import type { IIdentity, IProjectRecord, IUserRecord, IUserRef } from '../model';
 import { ScopeFields } from '../scopes';
-import type { IProjectScope, IScopeFields, TScopeWriteResult } from '../scopes';
+import type { IProjectScope, IScopeFields, TScopeDeleteResult, TScopeWriteResult } from '../scopes';
 import type { IProjectRoleState } from '../roleChanges';
 import { TenancyStorageError } from '../errors';
 import { SqlHelpers } from './database';
@@ -25,18 +26,28 @@ export interface ISqlUpdateScopeInput {
   readonly accessRevision?: number;
 }
 
+export interface ISqlDeleteScopeInput {
+  readonly projectId: string;
+  readonly scopeId: string;
+  readonly revision: number;
+  readonly accessRevision?: number;
+}
+
+const SCOPE_SELECT_COLUMNS = 'project_id, id, title, description, revision, created_at, '
+  + '(SELECT COUNT(*) FROM resource_ownership ro WHERE ro.project_id = project_scopes.project_id AND ro.scope_id = project_scopes.id AND ro.state = \'live\') AS resource_count';
+
 /** SQL storage for project scopes and registry user/identity records. */
 export class SqlUserAndScopeStore {
   constructor(private readonly ports: ISqlUserAndScopePorts) {}
 
   async scopes(projectId: string): Promise<IProjectScope[]> {
-    const { results } = await this.ports.db.prepare('SELECT project_id, id, title, description, revision, created_at FROM project_scopes WHERE project_id = ?')
+    const { results } = await this.ports.db.prepare(`SELECT ${SCOPE_SELECT_COLUMNS} FROM project_scopes WHERE project_id = ?`)
       .bind(projectId).all<IScopeRow>();
     return ScopeFields.sorted(results.map(SqlRegistryMappers.scopeOf));
   }
 
   async scope(projectId: string, scopeId: string): Promise<IProjectScope | null> {
-    const row = await this.ports.db.prepare('SELECT project_id, id, title, description, revision, created_at FROM project_scopes WHERE project_id = ? AND id = ?')
+    const row = await this.ports.db.prepare(`SELECT ${SCOPE_SELECT_COLUMNS} FROM project_scopes WHERE project_id = ? AND id = ?`)
       .bind(projectId, scopeId).first<IScopeRow>();
     return row ? SqlRegistryMappers.scopeOf(row) : null;
   }
@@ -54,7 +65,7 @@ export class SqlUserAndScopeStore {
       projectId, id, normalized.title, normalized.key, normalized.description, this.ports.now(), projectId,
       accessRevision ?? null, projectId, accessRevision ?? null,
     ).first<IScopeRow>();
-    if (row) return { ok: true, scope: SqlRegistryMappers.scopeOf(row) };
+    if (row) return { ok: true, scope: SqlRegistryMappers.scopeOf({ ...row, resource_count: 0 }) };
     if (!await this.ports.byId(projectId)) return { ok: false, code: 'NO_PROJECT' };
     if (accessRevision !== undefined && (await this.ports.roleState(projectId))?.revision !== accessRevision) return { ok: false, code: 'CONFLICT' };
     return { ok: false, code: await this.scope(projectId, id) ? 'CONFLICT' : 'TITLE_TAKEN' };
@@ -75,12 +86,39 @@ export class SqlUserAndScopeStore {
         normalized.title, normalized.key, normalized.description, projectId, scopeId, revision,
         accessRevision ?? null, projectId, accessRevision ?? null,
       ).first<IScopeRow>();
-      if (row) return { ok: true, scope: SqlRegistryMappers.scopeOf(row) };
+      if (row) {
+        const countRow = await this.ports.db.prepare(
+          'SELECT COUNT(*) AS count FROM resource_ownership WHERE project_id = ? AND scope_id = ? AND state = \'live\'',
+        ).bind(projectId, scopeId).first<{ count: number }>();
+        return { ok: true, scope: SqlRegistryMappers.scopeOf({ ...row, resource_count: Number(countRow?.count ?? 0) }) };
+      }
     } catch (error) {
       if (SqlHelpers.isUniqueViolation(error)) return { ok: false, code: 'TITLE_TAKEN' };
       throw error;
     }
     return { ok: false, code: await this.scope(projectId, scopeId) ? 'CONFLICT' : 'NOT_FOUND' };
+  }
+
+  async deleteScope(input: ISqlDeleteScopeInput): Promise<TScopeDeleteResult> {
+    const { projectId, scopeId, revision, accessRevision } = input;
+    if (scopeId === COMMON_SCOPE) return { ok: false, code: 'PROTECTED_SCOPE' };
+    if (!Number.isSafeInteger(revision) || revision < 1) return { ok: false, code: 'CONFLICT' };
+    const deleted = await this.ports.db.prepare(
+      'DELETE FROM project_scopes WHERE project_id = ? AND id = ? AND id <> ? AND revision = ? '
+      + 'AND (? IS NULL OR EXISTS (SELECT 1 FROM project_access_versions WHERE project_id = ? AND revision = ?)) '
+      + 'AND NOT EXISTS (SELECT 1 FROM resource_ownership ro WHERE ro.project_id = project_scopes.project_id AND ro.scope_id = project_scopes.id AND ro.state = \'live\') '
+      + 'AND NOT EXISTS (SELECT 1 FROM project_roles r, json_each(r.allowances) a WHERE r.project_id = project_scopes.project_id AND json_extract(a.value, \'$.scopeId\') = project_scopes.id) '
+      + 'RETURNING id',
+    ).bind(
+      projectId, scopeId, COMMON_SCOPE, revision,
+      accessRevision ?? null, projectId, accessRevision ?? null,
+    ).first<{ id: string }>();
+    if (deleted) return { ok: true, scopeId: deleted.id };
+    const existing = await this.scope(projectId, scopeId);
+    if (!existing) return { ok: false, code: await this.ports.byId(projectId) ? 'NOT_FOUND' : 'NO_PROJECT' };
+    if (existing.revision !== revision) return { ok: false, code: 'CONFLICT' };
+    if (accessRevision !== undefined && (await this.ports.roleState(projectId))?.revision !== accessRevision) return { ok: false, code: 'CONFLICT' };
+    return { ok: false, code: 'SCOPE_IN_USE' };
   }
 
   async signIn(identity: IIdentity): Promise<IUserRecord> {

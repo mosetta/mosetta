@@ -341,34 +341,29 @@ a.canvas-view__action {
 }
 
 .canvas-view__outline--hover {
-  outline: 1px dashed var(--nc-inspector-select);
-  outline-offset: -1px;
+  border: 1px dashed var(--nc-inspector-select);
   background: color-mix(in srgb, var(--nc-inspector-select) 8%, transparent);
 }
 
 .canvas-view__outline--select {
-  outline: 2px solid var(--nc-inspector-select);
-  outline-offset: -2px;
+  border: 2px solid var(--nc-inspector-select);
 }
 
 /* The PICK (Ctrl) mode wears YELLOW — the semantic colour of picking parts of the tree for
    copy/paste. Same shapes as the blue pair: the mode changes the colour, never the language. */
 .canvas-view__outline--hover-pick {
-  outline: 1px dashed var(--nc-inspector-pick);
-  outline-offset: -1px;
+  border: 1px dashed var(--nc-inspector-pick);
   background: color-mix(in srgb, var(--nc-inspector-pick) 10%, transparent);
 }
 
 .canvas-view__outline--pick {
-  outline: 2px solid var(--nc-inspector-pick);
-  outline-offset: -2px;
+  border: 2px solid var(--nc-inspector-pick);
 }
 
 /* everything a pick covers is PICKED, so it wears the same yellow — thinner, so the branch root
    (what was actually clicked) still reads at a glance */
 .canvas-view__outline--pick-covered {
-  outline: 1px solid var(--nc-inspector-pick);
-  outline-offset: -1px;
+  border: 1px solid var(--nc-inspector-pick);
 }
 
 /* GHOSTS — the places a block may go, as green tabs cut from the same sheet as the selection's
@@ -976,8 +971,7 @@ a.canvas-view__action {
 .canvas-view__chrome-button:focus-visible,
 .canvas-view__settings-action:focus-visible,
 .canvas-view__settings-tab:focus-visible {
-  outline: 2px solid var(--nc-focus-outline);
-  outline-offset: 1px;
+  outline: none;
 }
 
 /* One tab at a time: the sections named for the others step aside — on Other, everything the

@@ -25,7 +25,15 @@ interface IScopeFieldsProps {
 }
 
 function ScopeFields(props: IScopeFieldsProps): ReactElement {
-  const { own, namespaces, namespace, moduleName, tileOptions, busy, onNamespace, onModule } = props;
+  const { namespaces, namespace, moduleName, tileOptions, busy, onNamespace, onModule } = props;
+  const paletteOptions: ISelectOption[] = namespaces
+    .filter((n) => n !== '/' && n !== '@host')
+    .map((n) => ({ value: n, label: n, group: 'Connected palettes' }));
+  const scopeOptions: ISelectOption[] = [
+    ...paletteOptions,
+    { value: '/', label: 'All palettes', group: 'Shared' },
+    { value: '@host', label: 'Platform host (@host)', group: 'System' },
+  ];
   return (
     <div className="wb-secrets__scope-stack">
       <div className="wb-secrets__field">
@@ -36,13 +44,12 @@ function ScopeFields(props: IScopeFieldsProps): ReactElement {
                 searchable
                 value={namespace}
                 disabled={busy}
-                options={[
-                  ...namespaces.map((n) => ({ value: n, label: n === own ? `this site's code (${own})` : n })),
-                  { value: '/', label: 'every tile palette — the platform\'s too' },
-                ]}
+                options={scopeOptions}
                 onChange={onNamespace} />
+        <span className="wb-secrets__hint"
+              data-test-id="site-secret-scope-hint">{SecretsPolicy.scopeHint(namespace, moduleName)}</span>
       </div>
-      {namespace !== '/' ? (
+      {namespace !== '/' && namespace !== '@host' ? (
         <div className="wb-secrets__field">
           <span>Only this tile (optional)</span>
           <Select className="wb-input"
@@ -156,9 +163,16 @@ export function SecretForm(props: ISecretFormProps): ReactElement {
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
   const [secret, setSecret] = useState(true);
-  const [namespace, setNamespace] = useState(own);
+  const defaultNs = useMemo(() => SecretsPolicy.defaultNamespace(own, namespaces), [own, namespaces]);
+  const [namespace, setNamespace] = useState(defaultNs);
   const [moduleName, setModuleName] = useState('');
   const valueRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!rotating && namespace && namespace !== '/' && namespace !== '@host' && !namespaces.includes(namespace)) {
+      setNamespace(defaultNs);
+    }
+  }, [rotating, namespace, namespaces, defaultNs]);
 
   useEffect(() => {
     if (!rotating) return;
@@ -224,14 +238,16 @@ export function SecretForm(props: ISecretFormProps): ReactElement {
                onChange={(e) => setSecret(e.target.checked)} />
         A secret — sealed on the server, never shown again
       </label>
-      <div className="wb-actions">
-        <button className="wb-button wb-button--main"
-                type="submit"
-                data-test-id="site-secret-save"
-                disabled={!canSave}>
-          {busy ? 'Saving…' : rotating ? 'Save rotated value' : 'Save'}
-        </button>
-        <span className="wb-secrets__hint">{nameIssue ?? moduleIssue ?? `Given to ${SecretsPolicy.scopeWords(scope, own)} · ${scope}`}</span>
+      <div className="wb-form-footer">
+        <span className="wb-secrets__hint">{nameIssue ?? moduleIssue ?? `Target: ${scope}`}</span>
+        <div className="wb-form-footer__primary">
+          <button className="wb-button wb-button--main"
+                  type="submit"
+                  data-test-id="site-secret-save"
+                  disabled={!canSave}>
+            {busy ? 'Saving…' : rotating ? 'Save rotated value' : 'Save'}
+          </button>
+        </div>
       </div>
     </form>
   );

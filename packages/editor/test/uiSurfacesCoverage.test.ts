@@ -233,7 +233,7 @@ describe('UI surfaces coverage (jsdom)', () => {
     expect(editorEl?.dataset.theme).toBe('light');
     expect(editorEl?.style.height).toBe('640px');
     expect(container.textContent).toContain('mosetta workbench');
-    expect(container.textContent).toContain('home · live rev 1 · live sandbox');
+    expect(container.textContent).toContain('home\u00A0· live rev 1\u00A0· live sandbox');
     expect(container.querySelector('[data-test-id="stub-tree"]')?.textContent).toBe('Tree Pane');
     expect(container.querySelector('[data-test-id="stub-canvas"]')?.textContent).toBe('Canvas Pane');
 
@@ -351,7 +351,7 @@ describe('UI surfaces coverage (jsdom)', () => {
     await flushMicrotasks();
 
     expect(harness.container.querySelector('[data-test-id="telemetry-catalog"]')).not.toBeNull();
-    expect(harness.container.textContent).toContain('2 total events · 1 from connected palettes · schema #h9f2a');
+    expect(harness.container.textContent).toContain('2 total events\u00A0· 1 from connected palettes\u00A0· schema #h9f2a');
     expect(harness.container.querySelector('[data-test-id="telemetry-catalog-palettes"]')?.textContent).toContain('checkout.started');
     expect(harness.container.querySelector('[data-test-id="telemetry-catalog-host"]')?.textContent).toContain('request.end');
 
@@ -574,7 +574,7 @@ describe('UI surfaces coverage (jsdom)', () => {
     await flushMicrotasks();
 
     expect(harness.container.querySelector('[data-test-id="telemetry-metrics-bars"]')).not.toBeNull();
-    expect(harness.container.textContent).toContain('120 matched events · 2 rows');
+    expect(harness.container.textContent).toContain('120 matched events\u00A0· 2 rows');
 
     // Drill down by clicking a bar row
     const barButton = harness.container.querySelector<HTMLElement>('[data-test-id="telemetry-metrics-bars"] button, [data-test-id="telemetry-metrics-bars"] .tel-bar-row');

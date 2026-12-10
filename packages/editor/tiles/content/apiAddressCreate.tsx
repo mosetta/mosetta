@@ -46,7 +46,7 @@ function HandlerKindPicker({ shown, chosenKey, busy, onSelect }: {
                    onChange={() => onSelect(o)} />
             <span className="api-view__kind-name">{o.title}</span>
             <span className="api-view__kind-about">{o.description || 'It says nothing of itself'}</span>
-            <span className="api-view__kind-palette">{`${parts.palette} · ${o.kind} ${parts.name}.${o.name}`}</span>
+            <span className="api-view__kind-palette">{`${parts.palette}\u00A0· ${o.kind} ${parts.name}.${o.name}`}</span>
           </label>
         );
       })}

@@ -5,26 +5,8 @@
 import { unitOf } from '@mosetta/content/units';
 import { SingleDiToken } from '@mosetta/di';
 import type { DiContainer } from '@mosetta/di';
-import {
-  bindableFields,
-  canBind,
-  isRefValue,
-  parseRef,
-  RefTreeResolver,
-  refValue,
-  resolveRefs,
-  TILES_HOLDER_TOKEN,
-} from '@mosetta/runtime/client';
-import type {
-  IBindableField,
-  IFoundProvider,
-  IRefEntry,
-  IRefProviderDeclaration,
-  IRefTreeNode,
-  IRefValue,
-  ITilesHolder,
-  TBindableDeclaration,
-} from '@mosetta/runtime/client';
+import { bindableFields, canBind, isRefValue, parseRef, RefTreeResolver, refValue, resolveRefs, TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
+import type { IBindableField, IFoundProvider, IRefEntry, IRefProviderDeclaration, IRefTreeNode, IRefValue, ITilesHolder, TBindableDeclaration } from '@mosetta/runtime/client';
 import { localNodeId, refContextOf, RefsScopePlanner } from './refsEditingScope';
 import type { ISettingsPatch, TRefViews } from './refsEditingScope';
 
@@ -66,6 +48,8 @@ export class RefsEditing {
 
   private readonly listeners = new Set<() => void>();
 
+  private readonly bases = new Map<string, string>();
+
   private readonly scope: RefsScopePlanner;
 
   constructor(private readonly holder: ITilesHolder | null) {
@@ -73,6 +57,16 @@ export class RefsEditing {
       provides: (reference) => this.provides(reference),
       bindableFields: (reference) => this.bindableFields(reference),
     });
+  }
+
+  /** Registers catalog provider bases so secondary-host tiles resolve without probing the primary host. */
+  registerBases(entries: readonly { readonly id: string; readonly base?: string }[]): void {
+    for (const entry of entries) {
+      if (!entry.base) continue;
+      this.bases.set(entry.id, entry.base);
+      const ref = entry.id.endsWith('/component') ? entry.id.slice(0, -'/component'.length) : entry.id;
+      this.bases.set(ref, entry.base);
+    }
   }
 
   /** told when a module this realm was loading arrived — whatever was resolved may now differ */
@@ -100,7 +94,7 @@ export class RefsEditing {
     if (loaded?.error) return null;
     if (this.holder.loadModule && !this.pending.has(reference)) {
       this.pending.add(reference);
-      void this.holder.loadModule(reference)
+      void this.holder.loadModule(reference, this.bases.get(reference))
         .then((module) => {
           if (module?.error) this.failed.add(reference);
         }, () => {
@@ -137,7 +131,7 @@ export class RefsEditing {
     }
     await Promise.all([...references].map(async (reference) => {
       if (this.declarations(reference) || !this.holder?.loadModule) return;
-      await this.holder.loadModule(reference).catch(() => undefined);
+      await this.holder.loadModule(reference, this.bases.get(reference)).catch(() => undefined);
     }));
   }
 

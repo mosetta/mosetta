@@ -24,7 +24,7 @@ export default defineComponentSide<IDemoCounterSettings>({
 
     const apply = (diff: number, label: string): void => {
       setDelta((prev) => prev + diff);
-      setHistory((prev) => [...prev.slice(-3), `${label} → ${current + diff}`]);
+      setHistory((prev) => [...prev.slice(-3), `${label}\u00A0→ ${current + diff}`]);
     };
 
     const reset = (): void => {
@@ -63,7 +63,7 @@ export default defineComponentSide<IDemoCounterSettings>({
           </div>
         </div>
         <p className="docs-demo-counter__log">
-          {history.length > 0 ? `Recent state transitions: ${history.join(' · ')}` : 'Click + or − to mutate local tile state without affecting neighboring tiles.'}
+          {history.length > 0 ? `Recent state transitions: ${history.join('\u00A0· ')}` : 'Click + or − to mutate local tile state without affecting neighboring tiles.'}
         </p>
       </div>
     );

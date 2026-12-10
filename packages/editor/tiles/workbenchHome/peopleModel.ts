@@ -77,12 +77,40 @@ export class SitePeopleModel {
     return roles.find((role) => role.id === held.roleId)?.title ?? held.roleId;
   }
 
+  static resolveOperation(permission: string, permissions: readonly IPermissionShown[]): IPermissionShown | undefined {
+    const exact = permissions.find((one) => one.name === permission);
+    if (exact) return exact;
+    if (permission.startsWith('@') || permission.includes('/')) return undefined;
+    const mosettaScoped = permissions.find((one) => one.name === `@mosetta/${permission}`);
+    if (mosettaScoped) return mosettaScoped;
+    const suffixMatches = permissions.filter((one) => one.name.startsWith('@') && one.name.endsWith(`/${permission}`));
+    return suffixMatches.length === 1 ? suffixMatches[0] : undefined;
+  }
+
+  static normalizeAllowances(
+    allowances: readonly { readonly permission: string; readonly scopeId: string }[],
+    permissions: readonly IPermissionShown[],
+  ): { readonly permission: string; readonly scopeId: string }[] {
+    const seen = new Set<string>();
+    const out: { readonly permission: string; readonly scopeId: string }[] = [];
+    for (const one of allowances) {
+      const resolved = one.permission === '*' ? undefined : SitePeopleModel.resolveOperation(one.permission, permissions);
+      const permission = resolved?.name ?? one.permission;
+      const scopeId = resolved?.target === 'project' ? '*' : one.scopeId;
+      const key = `${permission}\0${scopeId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ permission, scopeId });
+    }
+    return out;
+  }
+
   static roleSummary(options: IRoleSummaryOptions): string {
     const { role, scopes, roles, permissions } = options;
     if (role.protected) return 'Full access to the project and all of its scopes.';
     const included = role.includes.map((id) => `Includes ${roles.find((one) => one.id === id)?.title ?? id}`);
     const own = role.allowances.map(({ permission, scopeId }) => {
-      const operation = permissions.find((one) => one.name === permission);
+      const operation = SitePeopleModel.resolveOperation(permission, permissions);
       const scope = operation?.target === 'project'
         ? 'entire project'
         : scopeId === '*' ? 'all scopes' : scopes.find((one) => one.id === scopeId)?.title ?? scopeId;

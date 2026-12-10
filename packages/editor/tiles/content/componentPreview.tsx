@@ -133,10 +133,12 @@ async function loadDeclaredPreview(
     }
     : spec;
   const rootReference = declared.reference ?? target.libraryRoot ?? previewRootOf(self);
+  const rootBase = rootReference === target.libraryRoot ? target.base : undefined;
   return {
     status: 'ready',
     spec: {
       rootReference,
+      ...(rootBase ? { rootBase } : {}),
       tree: hostedPage(rootReference, declared.children, hostFallbackOf(self)),
       preview: previewMountFor(loaded, loaded?.previewServices),
     },

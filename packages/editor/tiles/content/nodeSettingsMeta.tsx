@@ -123,10 +123,10 @@ export function PageMetaForm({ session, meta }: { session: EditingSession; meta:
                   searchable
                   value={lang ?? ''}
                   options={[
-                    { value: '', label: `${defaultLanguage} · original` },
+                    { value: '', label: `${defaultLanguage}\u00A0· original` },
                     ...languages.filter((l) => l !== defaultLanguage).map((l) => ({
                       value: l,
-                      label: `${l}${meta.i18n?.[l] ? '' : ' · not translated'}`,
+                      label: `${l}${meta.i18n?.[l] ? '' : '\u00A0· not translated'}`,
                     })),
                   ]}
                   onChange={(next) => setPicked(next || null)} />

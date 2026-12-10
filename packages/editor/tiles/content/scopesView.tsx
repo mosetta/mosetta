@@ -9,8 +9,9 @@ import { Errors } from '@mosetta/core';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { Link, useDi, useRoute, useRouter } from '@mosetta/react';
 import { windowEvents } from '@mosetta/runtime/dom';
-import { Select } from '@mosetta/ui';
+import { ConfirmDialog, Select } from '@mosetta/ui';
 import '@mosetta/ui/select.css';
+import '@mosetta/ui/dialog.css';
 import { useHostDescription } from '../workbench/projectInfo';
 import { useSelectedScope } from '../workbench/selectedScope';
 import { NEW_ITEM, WorkbenchAddress } from '../workbench/workbenchAddress';
@@ -18,8 +19,19 @@ import '../workbenchHome/workbenchAccess.css';
 import { SCOPES_CHANGED, ScopePageView } from './scopesPage';
 import type { IScopesHookState } from './scopesPage';
 import { ensureScopesRepository } from './scopesRepository';
-import type { IScopesShown } from './scopesRepository';
+import type { IScopeShown, IScopesShown } from './scopesRepository';
+import { SettingsGearIcon, TrashIcon } from './workbenchIcons';
+import { WorkbenchSkeleton } from './workbenchSkeleton';
 import './workbenchPage.css';
+
+function deleteDisabledReason(scope: IScopeShown): string | null {
+  if (scope.id === 'common') return 'The default Common scope cannot be deleted.';
+  if (!scope.manage) return 'You do not have permission to delete this scope.';
+  if (scope.resourceCount > 0) {
+    return `Cannot delete: ${scope.resourceCount}\u00A0${scope.resourceCount === 1 ? 'resource is' : 'resources are'} still in this scope.`;
+  }
+  return null;
+}
 
 function useScopes(): IScopesHookState {
   const { info, known } = useHostDescription();
@@ -100,11 +112,96 @@ export function ScopePicker(): ReactElement | null {
   );
 }
 
-/** Scope definitions are cards; creating and editing one opens its own page. */
+function ScopesTable({ scopes, base, selected, onAskDelete }: {
+  scopes: readonly IScopeShown[];
+  base: string;
+  selected: string;
+  onAskDelete: (scope: IScopeShown) => void;
+}): ReactElement {
+  return (
+    <div className="wb-table-wrap">
+      <table className="wb-data-table"
+             data-test-id="scopes-table">
+        <thead>
+          <tr>
+            <th style={{ width: '32%' }}>Scope</th>
+            <th>Description</th>
+            <th className="wb-data-table__col-actions">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {scopes.map((scope) => {
+            const blocked = deleteDisabledReason(scope);
+            const settingsHref = WorkbenchAddress.scopeHref(scopesHref(base, scope.id), selected);
+            return (
+              <tr key={scope.id}
+                  data-test-id="scope-row"
+                  data-scope-id={scope.id}>
+                <td>
+                  <div className="wb-table__primary">
+                    <Link className="wb-table__title"
+                          href={settingsHref}>{scope.title}</Link>
+                    {scope.id === 'common' ? <span className="wb-pill">Default</span> : null}
+                  </div>
+                </td>
+                <td>
+                  <span className="wb-table__ellipsis"
+                        title={scope.description || undefined}>{scope.description || '—'}</span>
+                </td>
+                <td className="wb-data-table__col-actions">
+                  <div className="wb-row-actions">
+                    <Link className="wb-icon-btn"
+                          href={settingsHref}
+                          aria-label={`${scope.manage ? 'Settings' : 'Details'} for ${scope.title}`}
+                          title={scope.manage ? 'Settings' : 'Details'}
+                          data-test-id="scope-settings">
+                      <SettingsGearIcon />
+                    </Link>
+                    <button type="button"
+                            className="wb-icon-btn wb-icon-btn--danger"
+                            aria-label={`Delete ${scope.title}`}
+                            title={blocked ?? `Delete ${scope.title}`}
+                            disabled={Boolean(blocked)}
+                            data-test-id="scope-delete"
+                            onClick={() => onAskDelete(scope)}>
+                      <TrashIcon />
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Scope definitions as a compact aligned table; creating and editing opens a dedicated page. */
 export function ScopesView(): ReactElement {
   const base = useScopeBase();
-  const { data, problem, reload } = useScopes();
+  const { path, data, repository, problem, reload } = useScopes();
   const selected = useSelectedScope();
+  const [confirmTarget, setConfirmTarget] = useState<IScopeShown | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const confirmDelete = async (): Promise<void> => {
+    if (!confirmTarget || !path || !data || deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await repository.remove(path, data.revision, { scopeId: confirmTarget.id, scopeRevision: confirmTarget.revision });
+      setConfirmTarget(null);
+      await reload();
+      windowEvents.emit(SCOPES_CHANGED, undefined);
+    } catch (caught: unknown) {
+      setDeleteError(Errors.toError(caught).message);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <section className="wb-page wb-access"
              data-test-id="workbench-scopes">
@@ -129,32 +226,33 @@ export function ScopesView(): ReactElement {
         </div>
       ) : null}
       {!data && !problem ? (
-        <p className="wb-note"
-           role="status">Loading scopes…</p>
+        <WorkbenchSkeleton variant="table"
+                           label="Loading scopes" />
       ) : null}
       {data?.scopes.length ? (
-        <ul className="wb-cards">
-          {data.scopes.map((scope) => (
-            <li className="wb-card"
-                key={scope.id}
-                data-test-id="scope-card"
-                data-scope-id={scope.id}>
-              <div className="wb-card__top">
-                <Link className="wb-card__title"
-                      href={WorkbenchAddress.scopeHref(scopesHref(base, scope.id), selected)}>{scope.title}</Link>
-                {scope.id === 'common' ? <span className="wb-pill">Default</span> : null}
-              </div>
-              {scope.description ? <p className="wb-card__lead">{scope.description}</p> : null}
-              <div className="wb-card__foot">
-                <Link className="wb-button"
-                      href={WorkbenchAddress.scopeHref(WorkbenchAddress.pathOfView(base, { view: 'list', kind: 'pages' }).pathname, scope.id)}>Open resources</Link>
-                <Link className="wb-button"
-                      href={WorkbenchAddress.scopeHref(scopesHref(base, scope.id), selected)}>{scope.manage ? 'Settings' : 'Details'}</Link>
-              </div>
-            </li>
-          ))}
-        </ul>
+        <ScopesTable scopes={data.scopes}
+                     base={base}
+                     selected={selected}
+                     onAskDelete={(scope) => {
+                       setDeleteError(null);
+                       setConfirmTarget(scope);
+                     }} />
       ) : data ? <div className="wb-empty"><p>No scopes available.</p></div> : null}
+      <ConfirmDialog open={Boolean(confirmTarget)}
+                     title={confirmTarget ? `Delete ${confirmTarget.title}?` : 'Delete scope?'}
+                     description="This empty scope will be removed permanently. Roles referencing this scope must be updated first."
+                     confirmLabel="Delete scope"
+                     tone="danger"
+                     busy={deleting}
+                     error={deleteError}
+                     testId="scope-delete-dialog"
+                     onConfirm={() => void confirmDelete()}
+                     onCancel={() => {
+                       if (!deleting) {
+                         setConfirmTarget(null);
+                         setDeleteError(null);
+                       }
+                     }} />
     </section>
   );
 }

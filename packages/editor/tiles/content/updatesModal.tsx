@@ -24,7 +24,7 @@ function UpdatesGroupSection({ group, selected, busy, onToggle }: {
              data-test-id="updates-group"
              data-namespace={group.namespace}>
       <div className="updates-modal__group-title">
-        {`${group.title} ${group.fromVersions.join(', ')} → ${group.toVersion}`}
+        {`${group.title} ${group.fromVersions.join(', ')}\u00A0→ ${group.toVersion}`}
       </div>
       {group.changes.length ? (
         <details className="updates-modal__changes">

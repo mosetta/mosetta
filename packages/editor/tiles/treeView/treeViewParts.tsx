@@ -78,7 +78,7 @@ export function TreeSlotRow({ ownerId, slotName, kids, base, state, session }: {
   return (
     <div className={rowClass}
          data-test-id="tree-slot-row"
-         data-tooltip="Select this slot — a paste lands inside it · Ctrl+click picks every block in it"
+         data-tooltip={'Select this slot — a paste lands inside it\u00A0· Ctrl+click picks every block in it'}
          data-slot={slotName}
          data-slot-of={ownerId}
          data-selected={isSelected || undefined}

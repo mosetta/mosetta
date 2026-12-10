@@ -119,7 +119,7 @@ export function MetricBars({ result, primaryMetric, groupCols, onDrillDown }: IM
     <div className="tel-bars"
          data-test-id="telemetry-metrics-bars">
       {result.rows.slice(0, 15).map((row, idx) => {
-        const label = groupCols.map((g) => String(row[g.key] || '(empty)')).join(' · ');
+        const label = groupCols.map((g) => String(row[g.key] || '(empty)')).join('\u00A0· ');
         const val = Number(row[primaryMetric.key] ?? 0);
         const pct = Math.max(1, (val / maxVal) * 100);
         return (

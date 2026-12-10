@@ -32,6 +32,7 @@ import { PrefabInstanceForm } from './prefabFields';
 import { isPartId, prefabPartOf } from './prefabParts';
 import { useFeedProjectConfig } from './projectConfig';
 import { useFeedPrefabTrees, useProjectPrefabs } from './projectPrefabs';
+import { ensureRefsEditing } from './refsEditing';
 import { ensureEditorViews, ensureSettingsDraft } from './settingsDraft';
 import { useFeedThemeVariables } from './themeVariables';
 import type { useMountedTree } from './useMountedTree';
@@ -55,8 +56,10 @@ function useNodeSettingsContext(session: EditingSession, state: IEditingState): 
   const project = useProjectPrefabs();
   useFeedPrefabTrees(di, project);
   const ok = catalog.isSuccess() && catalog.serverData.ok;
+  const components = ok ? catalog.serverData.components : [];
+  if (components.length) ensureRefsEditing(di).registerBases(components);
   return {
-    components: ok ? catalog.serverData.components : [],
+    components,
     distributions: ok ? catalog.serverData.distributions ?? [] : [],
     project,
     hostKnown: host.known,
@@ -76,9 +79,14 @@ function useMountedFormSpec(options: {
     () => (reference ? formRootOf(components, reference, self) : null),
     [components, reference, self.namespace, self.version],
   );
+  const rootBase = useMemo(
+    () => (rootReference ? components.find((c) => c.id === rootReference)?.base : undefined),
+    [components, rootReference],
+  );
   return useMemo(() => (hosted && reference && rootReference && selectedNodeId
     ? {
       rootReference,
+      ...(rootBase ? { rootBase } : {}),
       tree: hostedPage(rootReference, [{
         id: `settings-form-${selectedNodeId}`,
         reference: editorFacetRef(reference),
@@ -86,7 +94,7 @@ function useMountedFormSpec(options: {
         children: [],
       }], hostFallbackOf(self)),
     }
-    : null), [hosted, selectedNodeId, reference, rootReference, self.namespace, self.version]);
+    : null), [hosted, selectedNodeId, reference, rootReference, rootBase, self.namespace, self.version]);
 }
 
 function SelectedNodeSettings({ session, state, node, ctx, spec, entry, schemaOf, issues, outdatedNode, offNamespace, platformOrigin }: {

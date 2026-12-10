@@ -14,6 +14,7 @@ import { TelemetryClient } from '../../src/telemetry/telemetryClient';
 import { PREVIEW_TELEMETRY_CATALOG } from '../../src/telemetry/telemetryPreviewData';
 import { telemetryStateStore, useTelemetryQueryState } from '../../src/telemetry/telemetryState';
 import { CatalogEventCard, TelemetryCatalogHelper, type IFilteredCatalogGroup } from './catalogEventCard';
+import { WorkbenchSkeleton } from '../content/workbenchSkeleton';
 import '../content/workbenchScale.css';
 import '../../src/telemetry/telemetryShared.css';
 
@@ -99,11 +100,11 @@ function HostGroupsSection({
 }
 
 function formatCatalogSummary(catalog: IProjectTelemetryCatalog | null, loading: boolean): string {
-  if (loading && !catalog) return 'Loading declared schemas…';
+  if (loading && !catalog) return '';
   const totalPaletteEvents = (catalog?.groups ?? [])
     .filter((g) => g.source === 'palette')
     .reduce((sum, g) => sum + g.events.length, 0);
-  return `${catalog?.events.length ?? 0} total events · ${totalPaletteEvents} from connected palettes · schema #${catalog?.schemaHash ?? '—'}`;
+  return `${catalog?.events.length ?? 0} total events\u00A0· ${totalPaletteEvents} from connected palettes\u00A0· schema #${catalog?.schemaHash ?? '—'}`;
 }
 
 function TelemetryCatalog(): ReactElement | null {
@@ -179,16 +180,24 @@ function TelemetryCatalog(): ReactElement | null {
                  onChange={(e) => setSearch(e.target.value)} />
         </div>
 
-        <PaletteGroupsSection groups={paletteGroups}
-                              needle={needle}
-                              base={base}
-                              scopeId={scopeId}
-                              withActiveTime={withActiveTime} />
+        {!preview && loading && !effectiveCatalog ? (
+          <WorkbenchSkeleton variant="telemetry"
+                             label="Loading declared schemas"
+                             rows={4} />
+        ) : (
+          <>
+            <PaletteGroupsSection groups={paletteGroups}
+                                  needle={needle}
+                                  base={base}
+                                  scopeId={scopeId}
+                                  withActiveTime={withActiveTime} />
 
-        <HostGroupsSection groups={hostGroups}
-                           base={base}
-                           scopeId={scopeId}
-                           withActiveTime={withActiveTime} />
+            <HostGroupsSection groups={hostGroups}
+                               base={base}
+                               scopeId={scopeId}
+                               withActiveTime={withActiveTime} />
+          </>
+        )}
       </div>
     </div>
   );

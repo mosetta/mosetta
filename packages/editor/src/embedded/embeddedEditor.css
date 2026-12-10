@@ -101,8 +101,7 @@
 }
 
 .mosetta-embedded-editor :focus-visible {
-  outline: 2px solid var(--nc-focus-outline);
-  outline-offset: 1px;
+  outline: none;
 }
 
 .mosetta-embedded-editor :where(input, textarea, select):focus,
@@ -176,8 +175,7 @@
 }
 
 .mosetta-embedded-editor.mosetta-embedded-editor--dark[data-embedded-theme="dark"] :focus-visible {
-  outline: 2px solid var(--nc-focus-outline);
-  outline-offset: 1px;
+  outline: none;
 }
 
 .mosetta-embedded-editor.mosetta-embedded-editor--dark[data-embedded-theme="dark"] :where(input, textarea, select):focus,
@@ -735,8 +733,7 @@
 }
 
 [data-mosetta-embedded-theme="dark"][data-mosetta-embedded-theme] .publish-modal__button:focus-visible {
-  outline: 2px solid var(--nc-focus-outline);
-  outline-offset: 2px;
+  outline: none;
 }
 
 [data-mosetta-embedded-theme="dark"][data-mosetta-embedded-theme] .publish-modal__button--primary {

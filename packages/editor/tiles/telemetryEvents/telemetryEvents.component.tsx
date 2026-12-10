@@ -16,6 +16,7 @@ import {
   useTelemetryQueryState,
 } from '../../src/telemetry/telemetryState';
 import { TelemetryEventsTable } from './eventsTable';
+import { WorkbenchSkeleton } from '../content/workbenchSkeleton';
 import '../content/workbenchScale.css';
 import '../../src/telemetry/telemetryShared.css';
 
@@ -62,6 +63,28 @@ function useLiveTailSubscription(options: {
       eventSourceRef.current = null;
     };
   }, [live, endpoint, query, setResult]);
+}
+
+function TelemetryEventsBody({ initialLoading, effectiveResult, expandedIndex, onToggleExpand, onAddFilter }: {
+  readonly initialLoading: boolean;
+  readonly effectiveResult: ITelemetryQueryResult;
+  readonly expandedIndex: number | null;
+  readonly onToggleExpand: (idx: number | null) => void;
+  readonly onAddFilter: (field: string, value: string) => void;
+}): ReactElement {
+  if (initialLoading) {
+    return <WorkbenchSkeleton variant="telemetry"
+                              label="Loading events"
+                              rows={5} />;
+  }
+  return (
+    <div className="tel-table-wrap">
+      <TelemetryEventsTable events={effectiveResult.events}
+                            expandedIndex={expandedIndex}
+                            onToggleExpand={onToggleExpand}
+                            onAddFilter={onAddFilter} />
+    </div>
+  );
 }
 
 function TelemetryEvents(): ReactElement | null {
@@ -112,6 +135,7 @@ function TelemetryEvents(): ReactElement | null {
   if (!preview && !endpoint) return null;
 
   const effectiveResult = preview ? PREVIEW_TELEMETRY_EVENTS : result;
+  const initialLoading = !preview && loading && effectiveResult.events.length === 0;
   const addFilter = (field: string, value: string): void => {
     if (preview || isFixed || !value) return;
     telemetryStateStore.writeUrlState({ q: TelemetryTimeRangeParser.appendQueryFilter(q, field, value) });
@@ -123,7 +147,7 @@ function TelemetryEvents(): ReactElement | null {
       {error ? <div className="tel-error">{error}</div> : null}
       <div className="tel-card__head">
         <span className="tel-card__meta">
-          {!preview && loading ? 'Loading events…' : `Showing ${effectiveResult.events.length} of ${effectiveResult.total} events`}
+          {initialLoading ? '' : `Showing ${effectiveResult.events.length} of ${effectiveResult.total} events`}
         </span>
         {settings.showLiveTail !== false ? (
           <button type="button"
@@ -134,12 +158,11 @@ function TelemetryEvents(): ReactElement | null {
           </button>
         ) : null}
       </div>
-      <div className="tel-table-wrap">
-        <TelemetryEventsTable events={effectiveResult.events}
-                              expandedIndex={expandedIndex}
-                              onToggleExpand={setExpandedIndex}
-                              onAddFilter={addFilter} />
-      </div>
+      <TelemetryEventsBody initialLoading={initialLoading}
+                           effectiveResult={effectiveResult}
+                           expandedIndex={expandedIndex}
+                           onToggleExpand={setExpandedIndex}
+                           onAddFilter={addFilter} />
     </div>
   );
 }

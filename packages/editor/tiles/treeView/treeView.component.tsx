@@ -66,7 +66,7 @@ function useTreeFoldAndFollow(
 
 const PREVIEW_TREE_ROWS = [
   { id: 'root', label: 'page', depth: 0, selected: false },
-  { id: 'hero', label: 'section · Hero', depth: 1, selected: true },
+  { id: 'hero', label: 'section\u00A0· Hero', depth: 1, selected: true },
   { id: 'heading', label: 'heading', depth: 2, selected: false },
   { id: 'text', label: 'text', depth: 2, selected: false },
 ] as const;
@@ -77,7 +77,7 @@ function TreeViewPreview(): ReactElement {
          data-test-id="tree"
          data-tree-preview>
       <div className="tree-view__header">
-        <span>home · r3</span>
+        <span>home&nbsp;· r3</span>
       </div>
       {PREVIEW_TREE_ROWS.map((row) => (
         <div key={row.id}
@@ -102,7 +102,7 @@ function TreeViewLive(): ReactElement {
 
   useEffect(() => {
     const named = state.kind === 'prefabs' ? `prefab ${state.pageName}` : state.pageName;
-    dockTab?.rename(state.pageName ? `Tree · ${named}` : 'Tree');
+    dockTab?.rename(state.pageName ? `Tree\u00A0· ${named}` : 'Tree');
   }, [dockTab, state.kind, state.pageName]);
 
   const rootRef = useRef<HTMLDivElement>(null);
@@ -137,7 +137,7 @@ function TreeViewLive(): ReactElement {
         <div className="tree-view__header">
           <span data-edited-page={state.pageName}
                 data-edited-kind={state.kind}>
-            {state.kind === 'prefabs' ? 'prefab ' : ''}{state.pageName} · {headerDetail}
+            {state.kind === 'prefabs' ? 'prefab ' : ''}{state.pageName}&nbsp;· {headerDetail}
           </span>
           {state.dirty && (
             <span className="tree-view__dirty"

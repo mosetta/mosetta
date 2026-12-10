@@ -68,9 +68,10 @@
   color: var(--docs-fg, var(--nc-ink));
 }
 
+.docs-code__copy:focus,
 .docs-code__copy:focus-visible {
-  outline: 2px solid var(--nc-focus-outline, var(--docs-accent));
-  outline-offset: 2px;
+  outline: none;
+  border-color: var(--docs-accent, var(--nc-accent));
 }
 
 .docs-code__copy--copied,

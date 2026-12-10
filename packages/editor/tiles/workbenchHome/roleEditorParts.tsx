@@ -1,18 +1,20 @@
-// Sub-panels of the role editor page: details, capabilities, effective preview, and deletion.
+// Sub-panels of the role editor page: details, capabilities, and effective preview.
 import type { ReactElement } from 'react';
 import { Link } from '@mosetta/react';
 import { Select } from '@mosetta/ui';
 import '@mosetta/ui/select.css';
 import type { IPermissionScope } from '@mosetta/server-action/access';
+import { SettingsGearIcon, TrashIcon } from '../content/workbenchIcons';
+import { SitePeopleModel } from './peopleModel';
 import type { IPermissionShown, ISitePeople, ISiteRole } from './peopleModel';
 
 export function capabilityLabelOf(list: ISitePeople, one: IPermissionScope): string {
-  const operation = list.permissions.find((item) => item.name === one.permission);
+  const operation = SitePeopleModel.resolveOperation(one.permission, list.permissions);
   const opTitle = one.permission === '*' ? 'Everything' : operation?.title ?? 'Unavailable operation';
   const scopeTitle = operation?.target === 'project'
     ? 'Entire project'
     : one.scopeId === '*' ? 'All current and future scopes' : list.scopes.find((item) => item.id === one.scopeId)?.title ?? 'Unavailable scope';
-  return `${opTitle} · ${scopeTitle}`;
+  return `${opTitle}\u00A0·\u00A0${scopeTitle}`;
 }
 
 export function RoleDetailsPanel({ title, includes, includeOptions, list, permitted, disabled, href, onTitle, onToggleInclude }: {
@@ -176,38 +178,70 @@ export function RoleEffectivePanel({ list, effective, invalid, creating, hasTitl
   );
 }
 
-export function RoleDeleteDanger({ title, deleting, disabled, busy, onAsk, onCancel, onDelete }: {
-  title: string | undefined;
-  deleting: boolean;
-  disabled: boolean;
+export function RolesTable({ data, href, busy, onAskDelete }: {
+  data: ISitePeople;
+  href: (section: 'people' | 'roles', id?: string) => string;
   busy: boolean;
-  onAsk: () => void;
-  onCancel: () => void;
-  onDelete: () => void;
+  onAskDelete: (role: ISiteRole) => void;
 }): ReactElement {
   return (
-    <div className="wb-access__danger">
-      {deleting ? (
-        <div className="wb-panel wb-access__danger-panel">
-          <h2 className="wb-panel__title">Delete {title}?</h2>
-          <p className="wb-access__note">Remove its assignments, inclusions and active invitations first.</p>
-          <div className="wb-actions">
-            <button type="button"
-                    className="wb-button wb-button--danger"
-                    disabled={disabled}
-                    onClick={onDelete}>Delete role</button>
-            <button type="button"
-                    className="wb-button"
-                    disabled={busy}
-                    onClick={onCancel}>Cancel</button>
-          </div>
-        </div>
-      ) : (
-        <button type="button"
-                className="wb-button wb-access__danger-link"
-                disabled={disabled}
-                onClick={onAsk}>Delete role</button>
-      )}
+    <div className="wb-table-wrap">
+      <table className="wb-data-table"
+             aria-label="Project roles"
+             data-test-id="roles-table">
+        <thead>
+          <tr>
+            <th style={{ width: '28%' }}>Role</th>
+            <th>Access</th>
+            <th className="wb-data-table__col-actions">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.roles.map((role) => {
+            const summary = SitePeopleModel.roleSummary({ role, scopes: data.scopes, roles: data.roles, permissions: data.permissions });
+            const actionLabel = data.manage && !role.protected ? 'Settings' : 'Details';
+            return (
+              <tr key={role.id}
+                  data-test-id="role-row"
+                  data-role-id={role.id}>
+                <td>
+                  <div className="wb-table__primary">
+                    <Link className="wb-table__title"
+                          href={href('roles', role.id)}>{role.title}</Link>
+                    {role.protected ? <span className="wb-pill">System</span> : null}
+                  </div>
+                </td>
+                <td>
+                  <span className="wb-table__ellipsis"
+                        title={summary}>{summary}</span>
+                </td>
+                <td className="wb-data-table__col-actions">
+                  <div className="wb-row-actions">
+                    <Link className="wb-icon-btn"
+                          href={href('roles', role.id)}
+                          aria-label={`${actionLabel} for ${role.title}`}
+                          title={actionLabel}
+                          data-test-id="role-settings">
+                      <SettingsGearIcon />
+                    </Link>
+                    {data.manage && !role.protected ? (
+                      <button type="button"
+                              className="wb-icon-btn wb-icon-btn--danger"
+                              aria-label={`Delete ${role.title}`}
+                              title={`Delete ${role.title}`}
+                              disabled={busy}
+                              data-test-id="role-delete"
+                              onClick={() => onAskDelete(role)}>
+                        <TrashIcon />
+                      </button>
+                    ) : null}
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }

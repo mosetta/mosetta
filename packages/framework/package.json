@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/framework",
-  "version": "0.0.45",
+  "version": "0.0.46",
   "license": "MIT",
   "description": "@mosetta/framework tile palette: the framework itself as a block. The updater draws nothing — placed on a page, it brings the framework of its version, and every block there runs on it.",
   "repository": {
@@ -19,6 +19,7 @@
     "title": "Framework",
     "description": "The framework every block runs on, as a block: the updater brings its version of it to the page it stands on.",
     "icon": "./assets/icon.svg",
+    "cover": "./assets/cover.svg",
     "base": true
   },
   "dependencies": {

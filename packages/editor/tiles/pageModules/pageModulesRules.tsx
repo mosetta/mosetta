@@ -121,7 +121,7 @@ export function PageModulesRules({ tool, state, catalog, specifiers, tree }: {
                open={tree.isOpen('rules')}
                onToggle={() => tree.toggle('rules')}
                name="Rules"
-               meta={`which version of a package the page runs · built in${count ? ` + ${count} of this page` : ''}`}>
+               meta={`which version of a package the page runs\u00A0· built in${count ? ` + ${count} of this page` : ''}`}>
         <div className="page-modules__rules">
           {Object.entries(BUILT_IN_RULES).map(([name, rule]) => (
             <div key={name}

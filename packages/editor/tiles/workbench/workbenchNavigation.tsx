@@ -1,15 +1,14 @@
 // Workbench navigation feedback, shallow list fast-path, race protection, hover prefetch, and error recovery.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { ReactElement } from 'react';
 import { DOCUMENT_QUERY_PARAM, Errors } from '@mosetta/core';
 import type { IRouteMatch } from '@mosetta/core';
 import type { IRouter } from '@mosetta/runtime/client';
-import { TopProgressBar } from '@mosetta/ui';
-import '@mosetta/ui/top-progress-bar.css';
 import type { IProjectInfo } from './projectInfo';
 import type { TWorkbenchView } from './workbenchAddress';
 import { SIDEBAR_PINNED_KEY, WorkbenchFlags } from './workbenchIcons';
 import './workbenchNavigation.css';
+
+export { WorkbenchNavOverlays } from './workbenchNavOverlays';
 
 /** Delay before showing the main-pane skeleton so quick transitions never flash. */
 export const SLOW_NAVIGATION_MS = 250;
@@ -145,6 +144,44 @@ function warmCrossPageRoute(href: string, key: string, warmed: Set<string>): voi
   }
 }
 
+interface IBrowserNavigationEvent {
+  readonly destination?: { readonly url?: string };
+}
+
+interface IBrowserNavigationApi {
+  readonly transition?: unknown;
+  addEventListener?(type: string, listener: (event: IBrowserNavigationEvent) => void): void;
+  removeEventListener?(type: string, listener: (event: IBrowserNavigationEvent) => void): void;
+}
+
+function browserNavigationApi(): IBrowserNavigationApi | null {
+  if (typeof window === 'undefined') return null;
+  const nav = (window as unknown as { navigation?: IBrowserNavigationApi }).navigation;
+  return nav && typeof nav.addEventListener === 'function' ? nav : null;
+}
+
+function useBrowserNavigationPending(): { readonly pending: boolean; readonly href: string | null } {
+  const [state, setState] = useState<{ readonly pending: boolean; readonly href: string | null }>({ pending: false, href: null });
+  useEffect(() => {
+    const api = browserNavigationApi();
+    if (!api) return undefined;
+    const onNavigate = (event: IBrowserNavigationEvent): void => {
+      const url = event.destination?.url;
+      setState({ pending: true, href: typeof url === 'string' ? url : null });
+    };
+    const onDone = (): void => setState({ pending: false, href: null });
+    api.addEventListener?.('navigate', onNavigate);
+    api.addEventListener?.('navigatesuccess', onDone);
+    api.addEventListener?.('navigateerror', onDone);
+    return () => {
+      api.removeEventListener?.('navigate', onNavigate);
+      api.removeEventListener?.('navigatesuccess', onDone);
+      api.removeEventListener?.('navigateerror', onDone);
+    };
+  }, []);
+  return state;
+}
+
 export function useWorkbenchNavigation(options: {
   readonly route: IRouteMatch | null;
   readonly view: TWorkbenchView;
@@ -155,13 +192,15 @@ export function useWorkbenchNavigation(options: {
   const subscribeRouter = useCallback((listener: () => void) => (router ? router.subscribe(listener) : noSubscription()), [router]);
   const readRouterPending = useCallback(() => (router ? router.snapshot().pending : false), [router]);
   const routerPending = useSyncExternalStore(subscribeRouter, readRouterPending, neverPending);
+  const browserNav = useBrowserNavigationPending();
 
   const [pendingHref, setPendingHref] = useState<string | null>(null);
   const [slow, setSlow] = useState(false);
   const [error, setError] = useState<INavigationError | null>(null);
   const genRef = useRef(0);
   const warmedRef = useRef<Set<string>>(new Set());
-  const pending = routerPending || pendingHref !== null;
+  const effectivePendingHref = pendingHref ?? (browserNav.pending ? browserNav.href : null);
+  const pending = routerPending || browserNav.pending || pendingHref !== null;
 
   useEffect(() => {
     if (!pending) {
@@ -232,53 +271,5 @@ export function useWorkbenchNavigation(options: {
 
   const dismissError = useCallback((): void => setError(null), []);
 
-  return { pending, slow, pendingHref, error, navigate, prefetch, retry, goBack, dismissError };
-}
-
-export function WorkbenchNavOverlays({ nav }: { readonly nav: IWorkbenchNavigation }): ReactElement {
-  return (
-    <>
-      <TopProgressBar active={nav.pending}
-                      testId="workbench-progress-bar"
-                      label="Loading workbench section" />
-      {nav.slow ? (
-        <div className="workbench__nav-skeleton"
-             data-test-id="workbench-nav-skeleton"
-             role="status"
-             aria-busy="true"
-             aria-label="Loading section">
-          <div className="workbench__nav-skeleton-card">
-            <span className="workbench__nav-skeleton-line workbench__nav-skeleton-line--title" />
-            <span className="workbench__nav-skeleton-line workbench__nav-skeleton-line--body" />
-            <span className="workbench__nav-skeleton-line workbench__nav-skeleton-line--short" />
-            <span className="workbench__nav-skeleton-label">Loading section…</span>
-          </div>
-        </div>
-      ) : null}
-      {nav.error ? (
-        <div className="workbench__nav-error"
-             data-test-id="workbench-nav-error"
-             role="alert">
-          <div className="workbench__nav-error-text">
-            <strong>Could not open section</strong>
-            <span>{nav.error.message}</span>
-          </div>
-          <div className="workbench__nav-error-actions">
-            <button type="button"
-                    className="workbench__nav-error-btn workbench__nav-error-btn--primary"
-                    data-test-id="workbench-nav-retry"
-                    onClick={nav.retry}>
-              Retry
-            </button>
-            <button type="button"
-                    className="workbench__nav-error-btn"
-                    data-test-id="workbench-nav-back"
-                    onClick={nav.goBack}>
-              Go back
-            </button>
-          </div>
-        </div>
-      ) : null}
-    </>
-  );
+  return { pending, slow, pendingHref: effectivePendingHref, error, navigate, prefetch, retry, goBack, dismissError };
 }

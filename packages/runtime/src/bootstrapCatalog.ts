@@ -2,51 +2,20 @@ import { depCdnPath, entityArtifactPath, formatTileId, isDepId, parseBlueprintRe
 import { extractModuleMatch, versionedUrl } from './resolver.js';
 import type { IModuleLoader } from './loader.js';
 
-export interface IPageNode {
-  reference?: string;
-  lazy?: boolean;
-  children?: IPageNode[];
-}
-
+export interface IPageNode { reference?: string; lazy?: boolean; children?: IPageNode[]; }
 export interface ITileDescriptor {
-  id?: string;
-  assets?: string[];
-  dependencies?: string[];
-  /** lazy dependencies from dynamic `import()` — loaded on demand via `__meta.import()` */
-  lazyDependencies?: string[];
-  /** SRI of the entity's main artifact — also its content address (versionedUrl) */
-  integrity?: string;
-  /** the key of the code source it lives with; absent — the host */
-  provider?: string;
+  id?: string; assets?: string[]; dependencies?: string[];
+  lazyDependencies?: string[]; integrity?: string; provider?: string;
 }
-
 export interface IMosaicEnvelope extends IPageNode {
-  fallback?: string;
-  /** the page's code sources other than the host: key → public base (stamped by the shell) */
-  providers?: Record<string, string>;
-  settings?: { versions?: unknown };
-  hostBase?: string;
-  catalog?: Record<string, ITileDescriptor>;
-  telemetry?: {
-    readonly ingestUrl: string;
-    readonly ingestToken: string;
-    readonly traceId: string;
-    readonly projectId?: string;
-    readonly route?: string;
-    readonly pageId?: string;
-  };
+  fallback?: string; providers?: Record<string, string>; settings?: { versions?: unknown };
+  hostBase?: string; catalog?: Record<string, ITileDescriptor>;
+  telemetry?: { readonly ingestUrl: string; readonly ingestToken: string; readonly traceId: string; readonly projectId?: string; readonly route?: string; readonly pageId?: string; };
 }
-
-export interface ILoadedTile {
-  reference: string;
-  module?: { Component?: unknown } & Record<string, unknown>;
-  error?: Error;
-}
-
+export interface ILoadedTile { reference: string; module?: { Component?: unknown } & Record<string, unknown>; error?: Error; }
 export interface ITilesHolder {
   getModule(ref: string): ILoadedTile | undefined;
   loadModule(ref: string, providerBase?: string): Promise<ILoadedTile>;
-  /** Prepare the realm for another page's tree (catalog slice, awaited CSS, eager modules). */
   prepare(tree: IMosaicEnvelope): Promise<void>;
 }
 
@@ -153,6 +122,8 @@ export class TileCatalogIndex {
 
   private readonly foundAt = new Map<string, string>();
 
+  private readonly pkgBases = new Map<string, string>();
+
   private readonly fetched = new Map<string, Promise<ITileDescriptor | null>>();
 
   private readonly byDepCdn = new Map<string, ITileDescriptor>();
@@ -167,6 +138,7 @@ export class TileCatalogIndex {
     for (const [id, entry] of Object.entries(options.realmCatalog)) {
       const cdn = depCdnPath(id);
       if (cdn) this.byDepCdn.set(cdn, entry);
+      if (entry.provider && this.sources[entry.provider]) this.recordPackageBase(id, this.sources[entry.provider]);
     }
   }
 
@@ -177,6 +149,7 @@ export class TileCatalogIndex {
       this.catalog.set(id, entry);
       const cdn = depCdnPath(id);
       if (cdn) this.byDepCdn.set(cdn, entry);
+      if (entry.provider && this.sources[entry.provider]) this.recordPackageBase(id, this.sources[entry.provider]);
     }
   }
 
@@ -262,13 +235,28 @@ export class TileCatalogIndex {
     if (entity.integrity && !this.realmCatalog[key]) this.realmCatalog[key] = entity;
   }
 
+  private recordPackageBase(id: string, at: string): void {
+    const pkg = parseBlueprintRef(id)?.pkg;
+    if (pkg) this.pkgBases.set(pkg, at);
+  }
+
+  private sourceHintFor(id: string): string | undefined {
+    const pkg = parseBlueprintRef(id)?.pkg;
+    if (!pkg) return undefined;
+    const known = this.pkgBases.get(pkg) ?? this.sources[pkg];
+    if (known) return known;
+    const slash = pkg.lastIndexOf('/');
+    return slash >= 0 ? this.sources[pkg.slice(slash + 1)] : undefined;
+  }
+
   private async discoverEntity(id: string, providerBase: string): Promise<ITileDescriptor | null> {
-    const candidates = new Set([this.foundAt.get(id) ?? providerBase, ...Object.values(this.sources), this.base]);
+    const hint = providerBase === this.base ? this.sourceHintFor(id) : undefined;
+    const candidates = new Set([this.foundAt.get(id), hint, providerBase, ...Object.values(this.sources), this.base].filter((v): v is string => Boolean(v)));
     for (const at of candidates) {
       const entity = await this.descriptorAt(id, at);
       if (entity) {
         this.foundAt.set(id, at);
-        // the resolver reads the code from where the descriptor lies, too
+        this.recordPackageBase(id, at);
         this.placed[id] = at;
         return entity;
       }

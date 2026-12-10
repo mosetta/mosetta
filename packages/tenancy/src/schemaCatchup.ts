@@ -28,7 +28,7 @@ interface ICatchupPlan {
 }
 
 const SCHEMA_QUERY_SQL = `SELECT type, name, sql FROM sqlite_schema
-WHERE (type = 'table' AND name IN ('projects', 'tile_palettes', 'project_io_palette_ensures', 'identity_sessions', 'project_external_tile_hosts', 'project_domains'))
+WHERE (type = 'table' AND name IN ('projects', 'project_roles', 'tile_palettes', 'project_io_palette_ensures', 'identity_sessions', 'project_external_tile_hosts', 'project_domains'))
    OR (type = 'index' AND name IN ('tile_palettes_id', 'project_external_tile_hosts_by_project', 'project_domains_by_project'))
    OR (type = 'trigger' AND name IN ('project_io_palette_ensure', 'project_subdomain_immutable'))`;
 
@@ -167,9 +167,70 @@ function collectProjectTablesCatchup(plan: ICatchupPlan): void {
   }
 }
 
+const LEGACY_ROLE_OPERATIONS: Readonly<Record<string, string>> = {
+  'assistant.use': '@mosetta/assistant.use',
+  'cabinet.operate': '@mosetta/cabinet.operate',
+};
+
+interface ILegacyRoleRow {
+  readonly project_id: string;
+  readonly id: string;
+  readonly allowances: string;
+}
+
+function rewriteLegacyRoleAllowances(raw: string): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
+    // safe: malformed JSON is left untouched rather than corrupting role rows
+    return null;
+  }
+  if (!Array.isArray(parsed)) return null;
+  let changed = false;
+  const seen = new Set<string>();
+  const next: unknown[] = [];
+  for (const item of parsed) {
+    if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const rec = item as { permission?: unknown; scopeId?: unknown };
+      const mapped = typeof rec.permission === 'string' ? LEGACY_ROLE_OPERATIONS[rec.permission] : undefined;
+      const permission = mapped ?? rec.permission;
+      if (mapped) changed = true;
+      if (typeof permission === 'string' && typeof rec.scopeId === 'string') {
+        const key = `${permission}\0${rec.scopeId}`;
+        if (seen.has(key)) {
+          changed = true;
+          continue;
+        }
+        seen.add(key);
+      }
+      next.push(mapped ? { ...rec, permission } : item);
+      continue;
+    }
+    next.push(item);
+  }
+  return changed ? JSON.stringify(next) : null;
+}
+
+async function collectLegacyRoleOperationsCatchup(plan: ICatchupPlan): Promise<void> {
+  const { db, snapshot, statements, repaired } = plan;
+  if (!snapshot.tables.has('project_roles')) return;
+  const { results } = await db.prepare(
+    'SELECT project_id, id, allowances FROM project_roles WHERE allowances LIKE \'%"assistant.use"%\' OR allowances LIKE \'%"cabinet.operate"%\'',
+  ).all<ILegacyRoleRow>();
+  let touched = false;
+  for (const row of results) {
+    const rewritten = rewriteLegacyRoleAllowances(row.allowances);
+    if (!rewritten) continue;
+    statements.push(db.prepare('UPDATE project_roles SET allowances = ? WHERE project_id = ? AND id = ?').bind(rewritten, row.project_id, row.id));
+    touched = true;
+  }
+  if (touched) repaired.push('0050_project_roles_legacy_operations');
+}
+
 /**
  * Idempotently repairs pre-squash (`0001..0044`) registry databases that already record `0001_init`
- * in `_mosetta_migrations` by applying any missing `0045..0048` schema objects atomically.
+ * in `_mosetta_migrations` by applying any missing `0045..0050` schema objects atomically.
  */
 export async function reconcileRegistrySchema(db: ISqlDatabase): Promise<string[]> {
   const snapshot = await readSchemaSnapshot(db);
@@ -179,6 +240,7 @@ export async function reconcileRegistrySchema(db: ISqlDatabase): Promise<string[
   await collectPaletteEnsureCatchup(plan);
   await collectSessionsCatchup(plan);
   collectProjectTablesCatchup(plan);
+  await collectLegacyRoleOperationsCatchup(plan);
   if (plan.statements.length > 0) {
     await db.batch(plan.statements);
   }

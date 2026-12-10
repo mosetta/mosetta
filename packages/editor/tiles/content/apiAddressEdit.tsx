@@ -159,7 +159,7 @@ export function Address({ listed, offers, catalog, onChanged, onDeleted }: IAddr
       <div className="api-view__head">
         <h2 className="api-view__title">{listed.route}</h2>
         <span className="api-view__badge api-view__badge--handler">{info.called}</span>
-        <span className="api-view__status">{listed.live ? `Live · revision ${listed.live}` : 'Not published'}</span>
+        <span className="api-view__status">{listed.live ? `Live\u00A0· revision ${listed.live}` : 'Not published'}</span>
       </div>
       {url ? <CopyField value={url}
                         testId="api-address-url" /> : null}

@@ -54,6 +54,7 @@ describe('Workbench Secrets UI with real handleHostSecrets', () => {
         scheduler: path.join(modules, 'scheduler'),
         '@mosetta/ui': path.join(source, 'ui/src/ui.ts'),
         '@mosetta/ui/select.css': path.join(source, 'ui/css/select.css'),
+        '@mosetta/ui/dialog.css': path.join(source, 'ui/css/dialog.css'),
       },
       plugins: [{
         name: 'react-port',
@@ -220,16 +221,16 @@ describe('Workbench Secrets UI with real handleHostSecrets', () => {
     const decrypted = await secretsStore.resolve('proj-shop', 'shop', 'booking', 'STRIPE_KEY');
     expect(decrypted).toBe('sk_live_rotated_777');
 
-    // 4. 2-step removal confirmation with warning; cancel keeps row, confirm deletes it
+    // 4. 2-step removal confirmation via ConfirmDialog; cancel keeps row, confirm deletes it
     await click('site-secret-remove', plainRow);
-    const confirmBox = plainRow.querySelector('[data-test-id="site-secret-confirm-remove"]');
+    const confirmBox = document.querySelector('[data-test-id="site-secret-confirm-remove"]');
     expect(confirmBox?.textContent).toContain('PUBLIC_REGION');
     expect(confirmBox?.textContent).toContain('immediately revokes');
-    await click('site-secret-remove-cancel', plainRow);
+    await click('site-secret-remove-cancel');
     expect(document.querySelector('li[data-test-id="site-secret"][data-name="PUBLIC_REGION"]')).toBeTruthy();
 
     await click('site-secret-remove', plainRow);
-    await click('site-secret-remove-confirm', plainRow);
+    await click('site-secret-remove-confirm');
     expect(document.querySelector('li[data-test-id="site-secret"][data-name="PUBLIC_REGION"]')).toBeNull();
   });
 

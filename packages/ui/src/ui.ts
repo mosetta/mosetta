@@ -56,13 +56,17 @@ export {
   usePlatformTheme,
   PLATFORM_THEME_COOKIE,
   PLATFORM_THEME_STORAGE_KEY,
+  SITE_THEME_STORAGE_KEY,
   PLATFORM_THEME_DEFAULT,
+  type IPlatformThemeOptions,
   type IPlatformThemeState,
   type TPlatformTheme,
+  type TPlatformThemeScope,
 } from './theme';
 export { ThemeToggle, type IThemeToggleProps } from './components/themeToggle';
 export { TopProgressBar, type ITopProgressBarProps } from './components/topProgressBar';
-export { Select, type ISelectOption, type ISelectProps } from './components/select';
+export { Select, type IMultiSelectProps, type ISelectBaseProps, type ISelectOption, type ISelectProps, type TSelectProps } from './components/select';
+export { Modal, ConfirmDialog, type IModalProps, type IConfirmDialogProps } from './components/dialog';
 export {
   SelectModel,
   type ISelectMenuPosition,

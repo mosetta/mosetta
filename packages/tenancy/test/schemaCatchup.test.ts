@@ -145,6 +145,29 @@ describe('reconcileRegistrySchema (0045..0048 pre-squash catchup)', () => {
     expect(await reconcileRegistrySchema(d1Like(db))).toEqual([]);
   });
 
+  it('rewrites legacy assistant.use and cabinet.operate role allowances to scoped names idempotently', async () => {
+    const db = migrated();
+    databases.push(db);
+    db.prepare('INSERT INTO projects (id, subdomain, status, mode, storage_bucket, storage_prefix, created_at, namespace) VALUES (\'proj_docs\', \'docs\', \'active\', \'shared\', NULL, \'projects/proj_docs/\', \'2026-12-01T00:00:00Z\', \'@mosetta/docs\')').run();
+    db.prepare('INSERT INTO project_roles (project_id, id, title, allowances, includes) VALUES (?, ?, ?, ?, ?)')
+      .run('proj_docs', 'editor', 'Editor', JSON.stringify([
+        { permission: 'content.edit', scopeId: 'common' },
+        { permission: 'assistant.use', scopeId: 'common' },
+        { permission: '@mosetta/assistant.use', scopeId: 'common' },
+        { permission: 'cabinet.operate', scopeId: '*' },
+      ]), '[]');
+
+    const repaired = await reconcileRegistrySchema(d1Like(db));
+    expect(repaired).toEqual(['0050_project_roles_legacy_operations']);
+    const row = db.prepare('SELECT allowances FROM project_roles WHERE project_id = \'proj_docs\' AND id = \'editor\'').get() as { allowances: string };
+    expect(JSON.parse(row.allowances)).toEqual([
+      { permission: 'content.edit', scopeId: 'common' },
+      { permission: '@mosetta/assistant.use', scopeId: 'common' },
+      { permission: '@mosetta/cabinet.operate', scopeId: '*' },
+    ]);
+    expect(await reconcileRegistrySchema(d1Like(db))).toEqual([]);
+  });
+
   it('returns [] on a fresh 0001_init database and on an empty database', async () => {
     const freshDb = migrated();
     databases.push(freshDb);

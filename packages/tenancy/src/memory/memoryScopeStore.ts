@@ -1,5 +1,6 @@
+import { COMMON_SCOPE } from '@mosetta/server-action/access';
 import { ScopeFields } from '../scopes';
-import type { IProjectScope, IScopeFields, TScopeWriteResult } from '../scopes';
+import type { IProjectScope, IScopeFields, TScopeDeleteResult, TScopeWriteResult } from '../scopes';
 
 export interface IMemoryScopeStorePorts {
   readonly now: () => string;
@@ -93,5 +94,21 @@ export class MemoryScopeStore {
     scopes!.set(scopeId, scope);
     this.ports.roleRevisions.set(projectId, this.ports.roleRevisions.get(projectId)! + 1);
     return { ok: true, scope: { ...scope } };
+  }
+
+  deleteScope(input: { readonly projectId: string; readonly scopeId: string; readonly revision: number; readonly accessRevision?: number }): TScopeDeleteResult {
+    const { projectId, scopeId, revision, accessRevision } = input;
+    if (scopeId === COMMON_SCOPE) return { ok: false, code: 'PROTECTED_SCOPE' };
+    if (!Number.isSafeInteger(revision) || revision < 1) return { ok: false, code: 'CONFLICT' };
+    const scopes = this.scopeLists.get(projectId);
+    if (!scopes) return { ok: false, code: 'NO_PROJECT' };
+    const existing = scopes.get(scopeId);
+    if (!existing) return { ok: false, code: 'NOT_FOUND' };
+    if (accessRevision !== undefined && this.ports.roleRevisions.get(projectId) !== accessRevision) return { ok: false, code: 'CONFLICT' };
+    if (existing.revision !== revision) return { ok: false, code: 'CONFLICT' };
+    if ((existing.resourceCount ?? 0) > 0) return { ok: false, code: 'SCOPE_IN_USE' };
+    scopes.delete(scopeId);
+    this.ports.roleRevisions.set(projectId, this.ports.roleRevisions.get(projectId)! + 1);
+    return { ok: true, scopeId };
   }
 }

@@ -5,8 +5,11 @@
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 import { Link } from '@mosetta/react';
-import { Select } from '@mosetta/ui';
+import { ConfirmDialog, Select } from '@mosetta/ui';
 import '@mosetta/ui/select.css';
+import '@mosetta/ui/dialog.css';
+import { SettingsGearIcon } from '../content/workbenchIcons';
+import { WorkbenchSkeleton } from '../content/workbenchSkeleton';
 import { InvitationsView } from './invitationsView';
 import { SitePeopleModel } from './peopleModel';
 import type { ISitePeople, ISitePerson, ISiteRole, TPeopleChange } from './peopleModel';
@@ -30,29 +33,65 @@ export function PeopleView(): ReactElement {
       <p className="wb-page__intro">See who has access to this project and which roles they hold.</p></div></header>
     {problem ? <p className="wb-problem"
                   role="alert">{problem}</p> : null}
-    {!data && !problem ? <p className="wb-note"
-                            role="status">Loading people…</p> : null}
+    {!data && !problem ? <WorkbenchSkeleton variant="table"
+                                            label="Loading people" /> : null}
     {data ? <>
-      {data.people.length ? <ul className="wb-access__rows"
-                                aria-label="Project members">{data.people.map((person) => (
-          <li className="wb-access__row wb-access__row--person"
-              key={person.id}
-              data-test-id="person-card">
-            <div className="wb-access__identity">
-              <PersonAvatar login={person.login} />
-              <Link className="wb-card__title"
-                    href={href('people', person.id)}>{person.login}</Link>
-            </div>
-            {person.grants.length ? <ul className="wb-access__roles"
-                                        aria-label="Assigned roles">{person.grants.map((held) => <li key={held.roleId}>
-                <Link className="wb-chip wb-chip--role"
-                      href={href('roles', held.roleId)}>{SitePeopleModel.heldRoleLabel(held, data.roles)}</Link>
-              </li>)}</ul>
-              : <span className="wb-access__note">No roles assigned</span>}
-            <Link className="wb-button"
-                  href={href('people', person.id)}>{data.assign ? 'Manage roles' : 'View roles'}</Link>
-          </li>
-        ))}</ul> : <div className="wb-empty"><p>No project members to show.</p></div>}
+      {data.people.length ? (
+        <div className="wb-table-wrap">
+          <table className="wb-data-table"
+                 aria-label="Project members"
+                 data-test-id="people-table">
+            <thead>
+              <tr>
+                <th style={{ width: '32%' }}>Member</th>
+                <th>Roles</th>
+                <th className="wb-data-table__col-actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.people.map((person) => {
+                const actionLabel = data.assign ? 'Manage roles' : 'View roles';
+                return (
+                  <tr key={person.id}
+                      data-test-id="person-row">
+                    <td>
+                      <div className="wb-access__identity">
+                        <PersonAvatar login={person.login} />
+                        <Link className="wb-table__title"
+                              href={href('people', person.id)}>{person.login}</Link>
+                      </div>
+                    </td>
+                    <td>
+                      {person.grants.length ? (
+                        <ul className="wb-access__roles"
+                            aria-label="Assigned roles">
+                          {person.grants.map((held) => (
+                            <li key={held.roleId}>
+                              <Link className="wb-chip wb-chip--role"
+                                    href={href('roles', held.roleId)}>{SitePeopleModel.heldRoleLabel(held, data.roles)}</Link>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : <span className="wb-access__note">No roles assigned</span>}
+                    </td>
+                    <td className="wb-data-table__col-actions">
+                      <div className="wb-row-actions">
+                        <Link className="wb-icon-btn"
+                              href={href('people', person.id)}
+                              aria-label={`${actionLabel} for ${person.login}`}
+                              title={actionLabel}
+                              data-test-id="person-manage">
+                          <SettingsGearIcon />
+                        </Link>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : <div className="wb-empty"><p>No project members to show.</p></div>}
       <InvitationsView people={data}
                        reloadPeople={reload} />
     </> : null}
@@ -86,7 +125,7 @@ function AssignedRolesSection({ list, person, disabled, href, onRevoke }: {
                 </div>
                 {list.assign ? (
                   <button type="button"
-                          className="wb-button wb-access__danger-link"
+                          className="wb-button wb-button--danger-muted"
                           disabled={disabled}
                           onClick={() => onRevoke(held.roleId)}>Revoke role</button>
                 ) : null}
@@ -137,42 +176,6 @@ function AssignRoleSection({ assignable, selected, disabled, onSelect, onAssign 
   );
 }
 
-function RemovePersonSection({ login, removing, busy, disabled, onAsk, onCancel, onConfirm }: {
-  login: string;
-  removing: boolean;
-  busy: boolean;
-  disabled: boolean;
-  onAsk: () => void;
-  onCancel: () => void;
-  onConfirm: () => void;
-}): ReactElement {
-  return (
-    <div className="wb-access__danger">
-      {removing ? (
-        <div className="wb-panel wb-access__danger-panel">
-          <h2 className="wb-panel__title">Remove from project</h2>
-          <p className="wb-access__note">Remove all project roles from {login}?</p>
-          <div className="wb-actions">
-            <button type="button"
-                    className="wb-button wb-button--danger"
-                    disabled={disabled}
-                    onClick={onConfirm}>Remove person</button>
-            <button type="button"
-                    className="wb-button"
-                    disabled={busy}
-                    onClick={onCancel}>Cancel</button>
-          </div>
-        </div>
-      ) : (
-        <button type="button"
-                className="wb-button wb-access__danger-link"
-                disabled={disabled}
-                onClick={onAsk}>Remove from project</button>
-      )}
-    </div>
-  );
-}
-
 function PersonRoles({ initial, personId, change, reload }: {
   initial: ISitePeople; personId: string; change: IMembersState['change']; reload: IMembersState['reload'];
 }): ReactElement {
@@ -192,10 +195,10 @@ function PersonRoles({ initial, personId, change, reload }: {
   const assignable = list.roles.filter((role) => !person?.grants.some((held) => held.roleId === role.id));
   const apply = async (command: TPeopleChange): Promise<void> => {
     const next = await mutation.send(list.revision, command);
+    setRemoving(false);
     if (next) {
       setList(next);
       setSelected('');
-      setRemoving(false);
     }
   };
   return (
@@ -232,14 +235,24 @@ function PersonRoles({ initial, personId, change, reload }: {
                                onAssign={() => void apply({ do: 'assign', userId: personId, roleId: selected })} />
           ) : <p className="wb-note">You can view these role assignments.</p>}
           {list.assign ? (
-            <RemovePersonSection login={person.login}
-                                 removing={removing}
-                                 busy={mutation.busy}
-                                 disabled={disabled}
-                                 onAsk={() => setRemoving(true)}
-                                 onCancel={() => setRemoving(false)}
-                                 onConfirm={() => void apply({ do: 'remove-member', userId: personId })} />
+            <div className="wb-form-footer">
+              <button type="button"
+                      className="wb-button wb-button--danger-muted"
+                      disabled={disabled}
+                      onClick={() => setRemoving(true)}>Remove from project</button>
+            </div>
           ) : null}
+          <ConfirmDialog open={removing}
+                         title={`Remove ${person.login} from project?`}
+                         description={`Remove all project roles from ${person.login}? They will immediately lose access to this project.`}
+                         confirmLabel="Remove person"
+                         tone="danger"
+                         busy={mutation.busy}
+                         testId="person-remove-dialog"
+                         onConfirm={() => void apply({ do: 'remove-member', userId: personId })}
+                         onCancel={() => {
+                           if (!mutation.busy) setRemoving(false);
+                         }} />
         </>
       )}
     </section>
@@ -248,10 +261,17 @@ function PersonRoles({ initial, personId, change, reload }: {
 
 export function PersonPage({ id }: { id: string }): ReactElement {
   const state = useMembers();
-  if (!state.data) return <section className="wb-page wb-access">
-    <p className={state.problem ? 'wb-problem' : 'wb-note'}
-       role={state.problem ? 'alert' : 'status'}>{state.problem ?? 'Loading person…'}</p>
-  </section>;
+  if (!state.data) {
+    return (
+      <section className="wb-page wb-page--narrow wb-access">
+        {state.problem
+          ? <p className="wb-problem"
+               role="alert">{state.problem}</p>
+          : <WorkbenchSkeleton variant="form"
+                               label="Loading person" />}
+      </section>
+    );
+  }
   return <PersonRoles key={id}
                       initial={state.data}
                       personId={id}

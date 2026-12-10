@@ -163,8 +163,7 @@ describe('tree loading over several code sources', () => {
     const asked = await boot.holder.loadModule(PLACED, HOST);
     expect(asked.error, 'not at the host it was asked of — found at shop').toBeUndefined();
     expect(importedUrls.filter((u) => u.includes(PLACED_JS))).toEqual([`${SHOP}${PLACED_JS}`]);
-    expect(fetchedUrls.filter((u) => String(u).includes(PLACED_JSON)), 'the host first, then shop').toEqual([
-      `${HOST}${PLACED_JSON}`,
+    expect(fetchedUrls.filter((u) => String(u).includes(PLACED_JSON)), 'resolved directly from known shop provider without host 404').toEqual([
       `${SHOP}${PLACED_JSON}`,
     ]);
     expect(boot.holder.getModule(PLACED)?.module, 'handed over').toBeTruthy();

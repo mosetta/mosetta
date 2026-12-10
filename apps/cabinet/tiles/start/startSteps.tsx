@@ -219,7 +219,7 @@ export function RepositoryPicker({ id, repositories, address, lang, text, instal
                             e.preventDefault();
                             onAdd();
                           }}>{text.addOnGithub}</a> : null}
-            {' · '}
+            {'\u00A0· '}
             <button type="button"
                     className="iv-more__refresh"
                     onClick={onRefresh}>{text.refreshList}</button>

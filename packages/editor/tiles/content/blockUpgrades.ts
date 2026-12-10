@@ -106,10 +106,16 @@ interface IDefaultsFacet {
  * The settings a block takes at its new version: its new defaults, under what the page had set —
  * moved through the new version's own `upgrade` when it declares one.
  */
-export async function upgradedSettings(holder: ITilesHolder, node: IOutdatedNode, hasEditor: boolean): Promise<Record<string, unknown>> {
+export async function upgradedSettings(
+  holder: ITilesHolder,
+  node: IOutdatedNode,
+  options: boolean | { readonly hasEditor: boolean; readonly base?: string },
+): Promise<Record<string, unknown>> {
+  const hasEditor = typeof options === 'boolean' ? options : options.hasEditor;
+  const base = typeof options === 'boolean' ? undefined : options.base;
   const [component, editor] = await Promise.all([
-    loadModule(holder, node.upgrade.to),
-    hasEditor ? loadModule(holder, editorFacetRef(node.upgrade.to)) : Promise.resolve(undefined),
+    loadModule(holder, node.upgrade.to, base),
+    hasEditor ? loadModule(holder, editorFacetRef(node.upgrade.to), base) : Promise.resolve(undefined),
   ]);
   const defaults = (component?.module as IDefaultsFacet | undefined)?.defaultSettings?.() ?? {};
   const upgrade = (editor?.module as IUpgradingFacet | undefined)?.upgrade;
@@ -123,11 +129,14 @@ export async function upgradeChanges(
   nodes: readonly IOutdatedNode[],
   components: readonly ICatalogEntry[],
 ): Promise<{ nodeId: string; reference: string; settings: Record<string, unknown> }[]> {
-  return Promise.all(nodes.map(async (node) => ({
-    nodeId: node.nodeId,
-    reference: node.upgrade.to,
-    settings: await upgradedSettings(holder, node, components.find((c) => c.id === node.upgrade.to)?.hasEditor ?? false),
-  })));
+  return Promise.all(nodes.map(async (node) => {
+    const entry = components.find((c) => c.id === node.upgrade.to);
+    return {
+      nodeId: node.nodeId,
+      reference: node.upgrade.to,
+      settings: await upgradedSettings(holder, node, { hasEditor: entry?.hasEditor ?? false, base: entry?.base }),
+    };
+  }));
 }
 
 const NO_COMPONENTS: readonly ICatalogEntry[] = [];

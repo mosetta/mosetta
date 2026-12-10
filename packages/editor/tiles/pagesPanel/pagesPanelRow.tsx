@@ -4,7 +4,7 @@ import type { IPageDraftListItem } from '../content/contentCommon';
 import { PagesPanelModel } from './pagesPanelModel';
 import type { IEntityWords, IPanelBusy, IRouteVm } from './pagesPanelModel';
 import type { IDocOpener } from './pagesPanelOpener';
-import { ChevronIcon, VersionsIcon } from './pagesPanelIcons';
+import { ChevronIcon } from './pagesPanelIcons';
 import { Lit } from './pagesPanelPrimitives';
 import { RouteExpander } from './pagesPanelRevisions';
 import { useRouteRowActions } from './pagesPanelRowActions';
@@ -40,36 +40,21 @@ function rowTooltipOf(options: {
   return `Show the versions of ${pattern}`;
 }
 
-function RouteToggleButton({ tree, expanded, noun, onToggle }: {
+function RouteToggleButton({ tree, expanded, noun, pushRight, onToggle }: {
   readonly tree: boolean;
   readonly expanded: boolean;
   readonly noun: string;
+  readonly pushRight?: boolean;
   readonly onToggle: () => void;
 }): ReactElement {
   const tooltip = expanded
     ? `Hide the versions of this ${noun}`
     : `Show every version of this ${noun} — its revisions and drafts`;
-  if (tree) {
-    return (
-      <button type="button"
-              className="pages-panel__chevron"
-              data-action="toggle"
-              data-folded={expanded ? undefined : true}
-              aria-expanded={expanded}
-              aria-label={expanded ? 'Hide the versions' : 'Show the versions'}
-              data-tooltip={tooltip}
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggle();
-              }}>
-        {ChevronIcon}
-      </button>
-    );
-  }
   return (
     <button type="button"
-            className={`pages-panel__versions${expanded ? ' pages-panel__versions--open' : ''}`}
+            className={`pages-panel__chevron${!tree ? ' pages-panel__chevron--end' : ''}${pushRight ? ' pages-panel__chevron--push' : ''}`}
             data-action="toggle"
+            data-folded={expanded ? undefined : true}
             aria-expanded={expanded}
             aria-label={expanded ? 'Hide versions' : 'Show versions'}
             data-tooltip={tooltip}
@@ -77,7 +62,7 @@ function RouteToggleButton({ tree, expanded, noun, onToggle }: {
               e.stopPropagation();
               onToggle();
             }}>
-      {VersionsIcon}
+      {ChevronIcon}
     </button>
   );
 }
@@ -141,7 +126,7 @@ function RouteRowLine(options: {
       )}
       {!locked && (
         <button type="button"
-                className="pages-panel__versions"
+                className={tree ? 'pages-panel__route-button' : 'pages-panel__move-btn'}
                 data-test-id="pages-route-move"
                 aria-label={`Move or rename this ${words.noun}`}
                 disabled={busy}
@@ -153,6 +138,7 @@ function RouteRowLine(options: {
       {!tree && <RouteToggleButton tree={false}
                                    expanded={expanded}
                                    noun={words.noun}
+                                   pushRight={locked}
                                    onToggle={onToggle} />}
     </div>
   );

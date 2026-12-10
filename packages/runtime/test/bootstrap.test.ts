@@ -140,6 +140,33 @@ describe('TileCatalogIndex', () => {
     );
     expect(requested[5]).toBe('https://primary.test/deps/helper6@1.0.0/helper6@1.0.0.json');
   });
+
+  it('resolves non-platform site palettes directly from their source base without probing projects/platform first', async () => {
+    const requested: string[] = [];
+    const fetchImpl = ((input: string | URL | Request): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      requested.push(url);
+      if (url.startsWith('https://code.mosetta.dev/projects/docs/')) {
+        return Promise.resolve(new Response(JSON.stringify({ id: '@mosetta/docs@0.0.10/cli/component', assets: [] }), { status: 200 }));
+      }
+      return Promise.resolve(new Response('Not found', { status: 404 }));
+    }) as typeof fetch;
+
+    const index = new TileCatalogIndex({
+      base: 'https://code.mosetta.dev/projects/platform/',
+      realmCatalog: {},
+      sources: {
+        platform: 'https://code.mosetta.dev/projects/platform/',
+        docs: 'https://code.mosetta.dev/projects/docs/',
+      },
+      placed: {},
+      fetchImpl,
+    });
+
+    const entity = await index.entityOf('@mosetta/docs@0.0.10/cli', 'https://code.mosetta.dev/projects/platform/');
+    expect(entity?.id).toBe('@mosetta/docs@0.0.10/cli/component');
+    expect(requested).toEqual(['https://code.mosetta.dev/projects/docs/@mosetta/docs@0.0.10/cli/cli.component.json']);
+  });
 });
 
 describe('StylesheetInjector', () => {

@@ -59,7 +59,7 @@ function SourceLink({ href }: { href: string }): ReactElement {
        target="_blank"
        rel="noreferrer"
        data-test-id="distribution-source"
-       onClick={(e) => e.stopPropagation()}>Repository ↗</a>
+       onClick={(e) => e.stopPropagation()}>Repository&nbsp;↗</a>
   );
 }
 
@@ -103,7 +103,11 @@ export function DistributionCard({ distribution, blocks, drafts, off, servedBy, 
         </span>
         {distribution.description ? <span className="distributions__description">{distribution.description}</span> : null}
         <span className="distributions__meta">
-          <span>{`${blocks} ${blocks === 1 ? 'block' : 'blocks'} · ${distribution.namespace}@${distribution.version}${drafts ? ` · ${drafts} ${drafts === 1 ? 'draft' : 'drafts'}` : ''}`}</span>
+          <span className="distributions__meta-info">
+            <span className="distributions__meta-token">{`${blocks}\u00A0${blocks === 1 ? 'block' : 'blocks'}`}</span>
+            <span className="distributions__meta-token">{`\u00A0·\u00A0${distribution.namespace}@${distribution.version}`}</span>
+            {drafts ? <span className="distributions__meta-token">{`\u00A0·\u00A0${drafts}\u00A0${drafts === 1 ? 'draft' : 'drafts'}`}</span> : null}
+          </span>
           {distribution.source ? <SourceLink href={distribution.source} /> : null}
         </span>
       </span>
@@ -120,7 +124,9 @@ function SpecimenCard({ component, libraryRoot, latest, onOpen }: {
   const self = useComponent().reference;
   const cardRef = useRef<HTMLDivElement>(null);
   const seen = useSeen(cardRef);
-  const [target] = useState(() => ({ reference: component.id, hasEditor: component.hasEditor, libraryRoot, latest, anchor: { top: 0, left: 0, right: 0 } }));
+  const [target] = useState(() => ({
+    reference: component.id, hasEditor: component.hasEditor, base: component.base, libraryRoot, latest, anchor: { top: 0, left: 0, right: 0 },
+  }));
   const plan = usePreviewPlan(seen ? target : null, self);
   const { stage, failed, scale, height } = useScaledStage(cardRef, plan.status === 'ready' ? plan.spec : null);
   const none = plan.status === 'none' || plan.status === 'failed' || (plan.status === 'ready' && failed);
@@ -188,7 +194,7 @@ function DistributionVersionControl({ shown, deployed, drafts, draft, onSelectVe
   if (deployed.length <= 1 && !drafts.length) return <span>{shown.version}</span>;
   const options = [
     ...drafts.map((d) => ({ value: `${DRAFT_VERSION_PREFIX}${d.id}`, label: draftLabel(d), group: 'Drafts — not released' })),
-    ...deployed.map((version, i) => ({ value: version, label: i === 0 ? `${version} · latest` : version, group: 'Released' })),
+    ...deployed.map((version, i) => ({ value: version, label: i === 0 ? `${version}\u00A0· latest` : version, group: 'Released' })),
   ];
   return (
     <Select className="distributions__version"
@@ -226,7 +232,7 @@ export function DistributionDetailView(props: IDistributionDetailProps): ReactEl
             <h1 className="distributions__heading">{shown.title}</h1>
             {shown.description ? <p className="distributions__lead">{shown.description}</p> : null}
             <p className="distributions__meta">
-              <span>{`${blocks.length} ${blocks.length === 1 ? 'block' : 'blocks'} · ${shown.namespace}`}</span>
+              <span>{`${blocks.length} ${blocks.length === 1 ? 'block' : 'blocks'}\u00A0· ${shown.namespace}`}</span>
               <DistributionVersionControl shown={shown}
                                           deployed={deployed}
                                           drafts={drafts}

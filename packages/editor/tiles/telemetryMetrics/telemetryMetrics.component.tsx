@@ -86,7 +86,7 @@ function MetricsResultBody({ result, loading, onDrillDown }: IMetricsResultBodyP
 
 function formatMetricsMeta(loading: boolean, result: IAggregateResult | null): string {
   if (loading) return 'Running…';
-  return result ? `${result.totalEvents} matched events · ${result.rows.length} rows` : '';
+  return result ? `${result.totalEvents} matched events\u00A0· ${result.rows.length} rows` : '';
 }
 
 function TelemetryMetrics(): ReactElement | null {

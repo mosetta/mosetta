@@ -13,6 +13,7 @@ import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import type { TContentKind } from '@mosetta/content';
 import '../content/workbenchScale.css';
+import { WorkbenchSkeleton } from '../content/workbenchSkeleton';
 import './pagesPanel.css';
 import { listPagesToken } from '../content/contentCommon';
 import type { IPageListEntry } from '../content/contentCommon';
@@ -117,7 +118,14 @@ function renderListingGuard(
   },
   listed: string,
 ): ReactElement | null | undefined {
-  if (pages.isLoading()) return <div className="pages-panel pages-panel__loading">Loading {listed}…</div>;
+  if (pages.isLoading()) {
+    return (
+      <div className="pages-panel pages-panel__loading">
+        <WorkbenchSkeleton variant="pages"
+                           label={`Loading ${listed}`} />
+      </div>
+    );
+  }
   if (pages.isError()) return <div className="pages-panel pages-panel__error">{listed} failed: {pages.serverError?.code}</div>;
   if (!pages.isSuccess()) return null;
   if (!pages.serverData?.ok) return <div className="pages-panel pages-panel__error">{listed} failed: {pages.serverData?.code}</div>;
@@ -240,7 +248,7 @@ function NoSuchList({ asked }: { readonly asked: string }): ReactElement {
       <p>There is no list called “{asked}” — the workbench has pages, prefabs, the API and tile palettes.</p>
       <p>
         <Link href={`${base}/pages`}>The pages</Link>
-        {' · '}
+        {'\u00A0· '}
         <Link href={`${base}/prefabs`}>The prefabs</Link>
       </p>
     </div>

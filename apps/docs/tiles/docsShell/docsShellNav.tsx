@@ -135,7 +135,7 @@ export function DocsPageFooter({ prev, next }: { readonly prev: IPageLink | null
       {next ? (
         <Link href={next.href}
               className="docs-pager__card docs-pager__card--next">
-          <span className="docs-pager__dir">Next →</span>
+          <span className="docs-pager__dir">Next&nbsp;→</span>
           <span className="docs-pager__title">{next.title}</span>
         </Link>
       ) : <div />}

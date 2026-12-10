@@ -31,7 +31,7 @@ function formatTileLabel(event: ITelemetryEvent): string {
 
 function formatDurationAndStatus(event: ITelemetryEvent): string {
   const dur = event.durationMs ? `${event.durationMs}ms` : '—';
-  const status = event.statusCode ? ` · ${event.statusCode}` : '';
+  const status = event.statusCode ? `\u00A0· ${event.statusCode}` : '';
   return `${dur}${status}`;
 }
 

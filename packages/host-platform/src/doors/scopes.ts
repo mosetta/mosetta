@@ -26,10 +26,12 @@ function isSameOriginScopeMutation(request: Request): boolean {
 function scopeFailureResponse(code: string): Response {
   const status = code === 'NOT_ALLOWED' ? 403
     : ['NO_PROJECT', 'NOT_FOUND'].includes(code) ? 404
-      : ['CONFLICT', 'TITLE_TAKEN'].includes(code) ? 409 : 400;
+      : ['CONFLICT', 'TITLE_TAKEN', 'PROTECTED_SCOPE', 'SCOPE_IN_USE'].includes(code) ? 409 : 400;
   const message = code === 'CONFLICT' ? 'Scopes or access changed. Reload before saving again.'
     : code === 'TITLE_TAKEN' ? 'Another scope already uses this title.'
-      : code === 'NOT_ALLOWED' ? 'This change requires scope creation or management access.' : 'The scope change could not be applied.';
+      : code === 'PROTECTED_SCOPE' ? 'The default Common scope cannot be deleted.'
+        : code === 'SCOPE_IN_USE' ? 'Remove or move all resources and role rules referencing this scope before deleting it.'
+          : code === 'NOT_ALLOWED' ? 'This change requires scope creation or management access.' : 'The scope change could not be applied.';
   return failure(status, code, message);
 }
 
@@ -51,7 +53,8 @@ async function handleScopeMutation(request: Request, here: IScopesHere, actor: I
     return failure(400, 'INVALID_CHANGE', 'Reload the scope form before making a change.');
   }
   const result = await here.change(input.revision as number, actor, input.change as TScopeChange, await here.permissions());
-  return result.ok ? json(200, { scope: result.scope }) : scopeFailureResponse(result.code);
+  if (!result.ok) return scopeFailureResponse(result.code);
+  return 'scopeId' in result ? json(200, { deletedScopeId: result.scopeId }) : json(200, { scope: result.scope });
 }
 
 async function handleScopeList(here: IScopesHere, actor: IRoleActor): Promise<Response> {
@@ -68,7 +71,11 @@ async function handleScopeList(here: IScopesHere, actor: IRoleActor): Promise<Re
     projectId: state.projectId,
     revision: state.revision,
     create: access.can({ may }, 'scopes.create', '*'),
-    scopes: scopes.map((scope) => ({ ...scope, manage: access.can({ may }, 'scopes.manage', scope.id) })),
+    scopes: scopes.map((scope) => ({
+      ...scope,
+      resourceCount: scope.resourceCount ?? 0,
+      manage: access.can({ may }, 'scopes.manage', scope.id),
+    })),
   });
 }
 

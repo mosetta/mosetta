@@ -1,5 +1,40 @@
 // Pure state, filtering, typeahead, and viewport positioning model for @mosetta/ui Select.
 
+export interface ISelectBaseProps {
+  readonly options: readonly ISelectOption[];
+  readonly id?: string;
+  readonly name?: string;
+  readonly placeholder?: string;
+  readonly emptyLabel?: string;
+  readonly searchable?: boolean;
+  readonly searchPlaceholder?: string;
+  readonly disabled?: boolean;
+  readonly invalid?: boolean;
+  readonly className?: string;
+  readonly menuClassName?: string;
+  readonly ariaLabel?: string;
+  readonly ariaLabelledBy?: string;
+  readonly testId?: string;
+  readonly dataField?: string;
+  readonly tooltip?: string;
+  readonly stopPropagation?: boolean;
+  readonly dataAttrs?: Readonly<Record<string, string | boolean | undefined>>;
+}
+
+export interface ISelectProps extends ISelectBaseProps {
+  readonly multiple?: false;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+}
+
+export interface IMultiSelectProps extends ISelectBaseProps {
+  readonly multiple: true;
+  readonly value: readonly string[];
+  readonly onChange: (value: string[]) => void;
+}
+
+export type TSelectProps = ISelectProps | IMultiSelectProps;
+
 export interface ISelectOption {
   readonly value: string;
   readonly label: string;
@@ -35,6 +70,14 @@ const MIN_MENU_WIDTH = 160;
 const MIN_USABLE_HEIGHT = 120;
 
 export class SelectModel {
+  static toggleValue(values: readonly string[], value: string): string[] {
+    return values.includes(value) ? values.filter((one) => one !== value) : [...values, value];
+  }
+
+  static removeValue(values: readonly string[], value: string): string[] {
+    return values.filter((one) => one !== value);
+  }
+
   static filterOptions(options: readonly ISelectOption[], query: string): readonly ISelectOption[] {
     const clean = query.trim().toLowerCase();
     if (!clean) return options;

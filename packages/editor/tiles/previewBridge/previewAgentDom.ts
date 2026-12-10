@@ -2,10 +2,16 @@
 // Kept separate from PreviewAgent's transport and event-loop lifecycle.
 import { NODE_ID_ATTRIBUTE, NODE_REF_ATTRIBUTE, previewSlots, SLOT_ATTRIBUTE, slotKey } from '@mosetta/react';
 import type { IBlueprint, IBlueprintNode } from '@mosetta/core';
+import { formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
 import { isOutletReference, UnitExpander, unitOwnerOf } from '@mosetta/content/units';
 import type { IBlueprintNodeDoc } from '@mosetta/content/units';
 import { STAND_IN_ATTRIBUTE } from './previewBridgeCommon';
 import type { INodeBox, ISlotBox } from './previewBridgeCommon';
+
+function canonicalTileRef(reference: string): string {
+  const parsed = parseBlueprintRef(reference);
+  return parsed ? formatTileId(parsed) : reference;
+}
 
 export const NODE_SELECTOR = `[${NODE_ID_ATTRIBUTE}]`;
 
@@ -181,8 +187,9 @@ export class PreviewDomInspector {
    */
   static withAgentNode(current: IBlueprint, next: IBlueprint, agentReference: string): IBlueprint {
     const arriving = new Set((next.children ?? []).map((child) => child.id));
+    const expected = canonicalTileRef(agentReference);
     const mine = (current.children ?? []).filter(
-      (child) => child.reference === agentReference && !arriving.has(child.id),
+      (child) => (child.reference === agentReference || canonicalTileRef(child.reference) === expected) && !arriving.has(child.id),
     );
     const children: IBlueprintNode[] = mine.length ? [...(next.children ?? []), ...mine] : (next.children ?? []);
     const merged = { ...current, ...next, children } as unknown as IBlueprintNodeDoc;

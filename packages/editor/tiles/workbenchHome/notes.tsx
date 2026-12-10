@@ -144,7 +144,7 @@ export function NotesCard(): ReactElement | null {
          aria-busy={state.saving || undefined}>
       <div className="workbench__home-notes-head">
         <span className="workbench__home-fact-label">
-          about this project — every conversation with the assistant starts with it{state.saving ? ' · saving…' : ''}
+          about this project — every conversation with the assistant starts with it{state.saving ? '\u00A0· saving…' : ''}
         </span>
         {editing ? null : (
           <button type="button"

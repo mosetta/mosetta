@@ -29,11 +29,16 @@ export function QuickPicker({ workspace, kind, own }: { workspace: Workspace; ki
     const doc = el.ownerDocument;
     const onPointerDown = (e: PointerEvent): void => {
       const target = e.target as Element | null;
-      if (target && (el.contains(target) || target.closest('[data-test-id="workbench-tab-new"]'))) return;
+      if (target && (
+        el.contains(target)
+        || target.closest('[data-test-id="workbench-tab-new"], [data-nc-dialog], [data-select-menu], .pages-panel__modal-overlay')
+      )) return;
       workspace.closePicker();
     };
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') workspace.closePicker();
+      if (e.key !== 'Escape') return;
+      if (doc.querySelector('[data-nc-dialog], [data-select-menu], .pages-panel__modal-overlay')) return;
+      workspace.closePicker();
     };
     doc.addEventListener('pointerdown', onPointerDown, true);
     doc.addEventListener('keydown', onKeyDown);

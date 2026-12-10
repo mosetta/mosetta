@@ -67,13 +67,29 @@ export class SecretsPolicy {
     return { namespace: parts[0] || fallbackNamespace, moduleName: parts[1] ?? '' };
   }
 
-  static scopeWords(scope: string, own: string): string {
-    if (scope === '/') return 'every tile palette';
-    const { namespace, moduleName } = SecretsPolicy.parseScope(scope, own);
-    if (namespace === own) {
-      return moduleName ? `this site's code · ${moduleName}` : 'this site\'s code';
+  static scopeWords(scope: string, _own?: string): string {
+    if (scope === '/') return 'All palettes';
+    const { namespace, moduleName } = SecretsPolicy.parseScope(scope, '');
+    if (namespace === '@host') return 'Platform host (@host)';
+    return moduleName ? `${namespace}\u00A0· ${moduleName}` : (namespace || scope);
+  }
+
+  static scopeHint(namespace: string, moduleName = ''): string {
+    if (namespace === '/') return 'Readable by all tile palettes connected to this site.';
+    if (namespace === '@host') return 'Readable only by the Mosetta platform host runtime.';
+    const trimmed = moduleName.trim();
+    return trimmed
+      ? `Readable only by the ${trimmed} tile in ${namespace}.`
+      : `Readable by all server tiles in ${namespace}.`;
+  }
+
+  static defaultNamespace(own: string, namespaces: readonly string[]): string {
+    if (own && namespaces.includes(own)) return own;
+    if (own && !own.startsWith('@')) {
+      const scoped = namespaces.find((ns) => ns === `@mosetta/${own}` || ns.endsWith(`/${own}`));
+      if (scoped) return scoped;
     }
-    return moduleName ? `${namespace} · ${moduleName}` : (namespace || scope);
+    return namespaces[0] ?? '/';
   }
 
   static scopeGroupKey(scope: string): string {
@@ -126,11 +142,12 @@ export class SecretsPolicy {
     const seen = new Set<string>();
     const out: string[] = [];
     const add = (ns: string): void => {
-      if (!ns || ns === '/' || seen.has(ns)) return;
+      if (!ns || ns === '/' || ns === '@host' || seen.has(ns)) return;
       seen.add(ns);
       out.push(ns);
     };
-    add(own);
+    const hasScopedOwn = Boolean(own && !own.startsWith('@') && catalog.some((ns) => ns === `@mosetta/${own}` || ns.endsWith(`/${own}`)));
+    if (own && !hasScopedOwn) add(own);
     for (const ns of catalog) add(ns);
     for (const secret of secrets) {
       const { namespace } = SecretsPolicy.parseScope(secret.scope, '');

@@ -25,7 +25,7 @@ function shortLink(href: string): string {
   try {
     const url = new URL(href);
     const shown = `${url.host}${url.pathname === '/' ? '' : url.pathname}`;
-    return `${shown.length > 48 ? `${shown.slice(0, 47)}…` : shown}${url.search ? ' ↗' : ''}`;
+    return `${shown.length > 48 ? `${shown.slice(0, 47)}…` : shown}${url.search ? '\u00A0↗' : ''}`;
   } catch {
     // fallback: malformed URL displays verbatim
     return href;
@@ -95,7 +95,7 @@ export function AssistantSteps({ tools }: { tools: readonly TToolItem[] }): Reac
           <span className="assistant__tool-mark">{ToolMark[status]}</span>
           <span className="assistant__tool-summary">
             {AssistantChatPresenter.stepsSummary(tools)}
-            {failed ? <span className="assistant__steps-failed">{` · ${failed} failed`}</span> : null}
+            {failed ? <span className="assistant__steps-failed">{`\u00A0· ${failed} failed`}</span> : null}
           </span>
         </summary>
         <div className="assistant__steps-list">

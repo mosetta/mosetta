@@ -97,7 +97,7 @@ function BranchVersion({ namespace, versions, chosen, onChoose }: {
             value={chosen ?? versions[0] ?? ''}
             options={versions.map((version, i) => ({
               value: version,
-              label: i === 0 ? `${version} · latest` : version,
+              label: i === 0 ? `${version}\u00A0· latest` : version,
             }))}
             onChange={onChoose} />
   );

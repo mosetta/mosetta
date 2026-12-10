@@ -44,7 +44,7 @@ export function JournalCard(): ReactElement | null {
               data-test-id="workbench-home-journal-entry">
             <span className="workbench__home-journal-summary">{entry.summary}</span>
             <span className="workbench__home-journal-meta">
-              {`${entry.source === 'assistant' ? `the assistant for ${entry.by.login}` : entry.by.login} · ${agoOf(entry.at)}`}
+              {`${entry.source === 'assistant' ? `the assistant for ${entry.by.login}` : entry.by.login}\u00A0· ${agoOf(entry.at)}`}
             </span>
           </li>
         ))}

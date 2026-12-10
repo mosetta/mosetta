@@ -23,6 +23,8 @@ export const hostFallbackOf = (editor: { namespace: string; version: string }): 
 export interface IMountSpec {
   /** the root module that will mount this tree — its binding is what actually renders */
   readonly rootReference: string;
+  /** optional tile host base URL for the root module when it lives on a secondary provider */
+  readonly rootBase?: string;
   readonly tree: IBlueprintNode;
   /** the specimen declaration for the mounted application's container (IMountOptions.preview) */
   readonly preview?: IMountPreview;
@@ -79,7 +81,7 @@ export class MountedTree {
   private async loadRootModule(spec: IMountSpec): Promise<IRootComponentSide | undefined> {
     const fallback = fallbackOf(spec.tree);
     const [root] = await Promise.all([
-      loadModule(this.holder, spec.rootReference),
+      loadModule(this.holder, spec.rootReference, spec.rootBase),
       fallback ? loadModule(this.holder, fallback) : undefined,
     ]);
     return root?.module as IRootComponentSide | undefined;

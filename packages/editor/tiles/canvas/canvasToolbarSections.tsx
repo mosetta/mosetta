@@ -67,7 +67,7 @@ export function ToolbarStatusAndPublish({ version, newDraft, updates, publish }:
                 data-count={updates.count}
                 data-tooltip="Some blocks of this page have newer versions — see what changed and update them"
                 onClick={updates.onOpen}>
-          {`↑ Updates · ${updates.count}`}
+          {`↑ Updates\u00A0· ${updates.count}`}
         </button>
       ) : null}
       {publish ? (

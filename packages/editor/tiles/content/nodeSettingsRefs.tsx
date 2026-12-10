@@ -124,7 +124,7 @@ function RefProviderGroup({ option, current, needle, onPick, onCreate }: {
                   onClick={() => onPick(option.name, entry.key)}>
             <span className="settings__picker-key">
               {entry.label}
-              {readers.length ? <span className="settings__picker-where">{` · ${readers.join(', ')}`}</span> : null}
+              {readers.length ? <span className="settings__picker-where">{`\u00A0· ${readers.join(', ')}`}</span> : null}
             </span>
             <span className="settings__picker-value">{textOf(entry.value)}</span>
           </button>
@@ -212,7 +212,7 @@ function RefPicker({ top, field, current, options, shown, onPick, onCreate, onUn
                   className="settings__picker-action"
                   data-ref-unbind
                   onClick={onUnbind}>
-            None · keep “{textOf(shown)}” as text
+            None&nbsp;· keep “{textOf(shown)}” as text
           </button>
         </>
       ) : null}
@@ -263,7 +263,7 @@ export function FieldRefs({ container, session, state, node }: {
                     className={`settings__ref${bound ? ' settings__ref--bound' : ''}`}
                     style={{ top: box.top + box.height / 2, left: box.left + box.width + 6 }}
                     data-tooltip={bound
-                      ? `The value comes from ${bound.name} · ${bound.key} — click to pick another or unlink it`
+                      ? `The value comes from ${bound.name}\u00A0· ${bound.key} — click to pick another or unlink it`
                       : 'Take the value from another block — click to pick one'}
                     aria-label={bound ? `${box.field}: from ${bound.name}` : `${box.field}: pick a value`}
                     data-test-id="settings-ref"

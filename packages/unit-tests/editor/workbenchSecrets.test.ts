@@ -28,9 +28,15 @@ describe('PM-0015 Workbench Secrets policy, routing, and client', () => {
     expect(SecretsPolicy.buildScope('/', 'booking')).toBe('/');
     expect(SecretsPolicy.parseScope('/shop/booking', 'fallback')).toEqual({ namespace: 'shop', moduleName: 'booking' });
     expect(SecretsPolicy.parseScope('/', 'fallback')).toEqual({ namespace: '/', moduleName: '' });
-    expect(SecretsPolicy.scopeWords('/', 'shop')).toBe('every tile palette');
-    expect(SecretsPolicy.scopeWords('/shop', 'shop')).toBe('this site\'s code');
-    expect(SecretsPolicy.scopeWords('/@mosetta/blog/posts', 'shop')).toBe('@mosetta/blog · posts');
+    expect(SecretsPolicy.scopeWords('/', 'shop')).toBe('All palettes');
+    expect(SecretsPolicy.scopeWords('/@host', 'shop')).toBe('Platform host (@host)');
+    expect(SecretsPolicy.scopeWords('/shop', 'shop')).toBe('shop');
+    expect(SecretsPolicy.scopeWords('/@mosetta/blog/posts', 'shop')).toBe('@mosetta/blog\u00A0· posts');
+    expect(SecretsPolicy.scopeHint('/')).toContain('all tile palettes');
+    expect(SecretsPolicy.scopeHint('@host')).toContain('platform host');
+    expect(SecretsPolicy.scopeHint('@mosetta/docs', 'cli')).toContain('cli');
+    expect(SecretsPolicy.collectNamespaces('docs', ['@mosetta/docs', '@mosetta/assistant'], [])).toEqual(['@mosetta/docs', '@mosetta/assistant']);
+    expect(SecretsPolicy.defaultNamespace('docs', ['@mosetta/docs', '@mosetta/assistant'])).toBe('@mosetta/docs');
     expect(SecretsPolicy.validateName('D1_TOKEN')).toBeNull();
     expect(SecretsPolicy.validateName('bad-name')).toContain('D1_TOKEN');
     expect(SecretsPolicy.validateModule('booking')).toBeNull();

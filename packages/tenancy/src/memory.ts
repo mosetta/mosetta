@@ -14,7 +14,7 @@ import { ProjectRoleChanges } from './roleChanges';
 import type { IProjectRoleState, IRoleActor, TRoleChange } from './roleChanges';
 import { ProjectRoleRegistry } from './roleRegistry';
 import type { TRoleMutationResult } from './roleRegistry';
-import type { IProjectScope, IScopeFields, TScopeWriteResult } from './scopes';
+import type { IProjectScope, IScopeFields, TScopeDeleteResult, TScopeWriteResult } from './scopes';
 import { MemoryPaletteStore } from './memory/memoryPaletteStore';
 import { MemoryScopeStore } from './memory/memoryScopeStore';
 import { MemoryUserStore } from './memory/memoryUserStore';
@@ -177,11 +177,14 @@ export class MemoryRegistry implements IProjectRegistry {
     return Promise.resolve(this.scopeStore.createScope(projectId, fields, accessRevision));
   }
 
-  updateScope(
-    ...args: [projectId: string, scopeId: string, revision: number, fields: IScopeFields, accessRevision?: number]
-  ): Promise<TScopeWriteResult> {
+  updateScope(...args: [projectId: string, scopeId: string, revision: number, fields: IScopeFields, accessRevision?: number]): Promise<TScopeWriteResult> {
     const [projectId, scopeId, revision, fields, accessRevision] = args;
     return Promise.resolve(this.scopeStore.updateScope({ projectId, scopeId, revision, fields, accessRevision }));
+  }
+
+  deleteScope(...args: [projectId: string, scopeId: string, revision: number, accessRevision?: number]): Promise<TScopeDeleteResult> {
+    const [projectId, scopeId, revision, accessRevision] = args;
+    return Promise.resolve(this.scopeStore.deleteScope({ projectId, scopeId, revision, accessRevision }));
   }
 
   ensurePalette(

@@ -60,7 +60,7 @@ export type {
 } from './projectDomains';
 export type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 export { ScopeFields } from './scopes';
-export type { IProjectScope, IScopeFields, TScopeWriteResult, IProjectScopesRegistry } from './scopes';
+export type { IProjectScope, IScopeFields, TScopeDeleteResult, TScopeWriteResult, IProjectScopesRegistry } from './scopes';
 export { ProjectScopeRegistry } from './scopeRegistry';
 export type { TScopeChange, TScopeMutationResult } from './scopeRegistry';
 export { MemoryRegistry } from './memory';

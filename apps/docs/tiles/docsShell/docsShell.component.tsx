@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { defineComponentSide, useAddToHead, useChildren, useSettings, useStyler } from '@mosetta/react';
+import { defineComponentSide, useAddToHead, useChildren, useIsPreviewMode, useSettings, useStyler } from '@mosetta/react';
 import { PlatformTheme, usePlatformTheme } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/platform-theme.css';
@@ -17,8 +17,10 @@ import type { IDocsShellSettings, INavGroup, ISearchEntry, ITocItem, TDocsTheme 
 import { DocsPageFooter, DocsSidebar, DocsTopBar } from './docsShellNav';
 import { DocsSearchModal, DocsToc } from './docsShellAside';
 
-function useThemeSwitch(): readonly [TDocsTheme, () => void, boolean] {
-  const { theme, toggleTheme } = usePlatformTheme('dark');
+const DOCS_THEME_OPTIONS = { defaultTheme: 'dark', scope: 'site', storageKey: 'mosetta.site.docs.theme' } as const;
+
+function useThemeSwitch(isolated: boolean): readonly [TDocsTheme, () => void, boolean] {
+  const { theme, toggleTheme } = usePlatformTheme({ ...DOCS_THEME_OPTIONS, isolated: isolated || undefined });
   const [switching, setSwitching] = useState(false);
 
   useEffect(() => {
@@ -47,8 +49,9 @@ export default defineComponentSide<IDocsShellSettings>({
     const s = useSettings<IDocsShellSettings>();
     const children = useChildren({ max: 'many' });
     const addToHead = useAddToHead();
+    const isPreview = useIsPreviewMode();
 
-    const [theme, toggleTheme, switching] = useThemeSwitch();
+    const [theme, toggleTheme, switching] = useThemeSwitch(isPreview);
     const [searchOpen, setSearchOpen] = useState(false);
     const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -71,7 +74,9 @@ export default defineComponentSide<IDocsShellSettings>({
     const isHome = s.layoutMode === 'home';
     const githubUrl = s.githubUrl || DOCS_SHELL_DEFAULTS.githubUrl;
 
-    addToHead('nc-theme-boot', 'script', {}, PlatformTheme.bootstrapScript());
+    if (!isPreview) {
+      addToHead('nc-theme-boot', 'script', {}, PlatformTheme.bootstrapScript(DOCS_THEME_OPTIONS));
+    }
     addToHead('docs-shell:page-scrollbar', 'style', { 'data-docs-scrollbar': '' }, DocsPageScrollbar.css(theme));
 
     return (

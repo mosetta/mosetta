@@ -35,6 +35,7 @@ import { ExternalTileHostsSection } from './externalTileHosts';
 import type { IPaletteServers } from './paletteServer';
 import { usePalettesSwitch } from './palettesSwitch';
 import { TooltipHost } from './tooltips';
+import { WorkbenchSkeleton } from './workbenchSkeleton';
 
 export { BLOCK_PARAM, DISTRIBUTION_PARAM, VERSION_PARAM };
 
@@ -100,7 +101,8 @@ function Distributions(): ReactElement {
   const libraryRootOf = (d: IDistributionEntry): string | undefined => components.find((c) => c.isRoot
     && c.reference.namespace === d.namespace && c.reference.version === d.version)?.id;
 
-  if (catalog.isLoading()) return <div className="distributions distributions--note">Loading the tile palettes…</div>;
+  if (catalog.isLoading()) return <WorkbenchSkeleton variant="cards"
+                                                     label="Loading tile palettes" />;
   if (catalog.isError() || !ok) return <div className="distributions distributions--note">Could not read the tile palettes</div>;
   const { card, draft, shown, block } = resolveOpenedDistribution({ opened, distributions, components, versions, draftsOf });
   const atVersion = (version: string): string | null => (card && compareVersions(version, card.version) !== 0 ? version : null);

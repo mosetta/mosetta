@@ -250,7 +250,7 @@ function PreviewShell(): ReactElement {
         {childEntries.length > 0 ? children : (
           <div className="workbench__preview-summary">
             <h2 className="workbench__preview-title">Workbench</h2>
-            <p className="workbench__preview-meta">preview.mosetta.dev · 3 published pages · 2 prefabs</p>
+            <p className="workbench__preview-meta">preview.mosetta.dev&nbsp;· 3 published pages&nbsp;· 2 prefabs</p>
           </div>
         )}
       </main>

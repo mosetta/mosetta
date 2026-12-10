@@ -21,6 +21,46 @@ type TWork = 'drawing' | 'uploading' | 'removing' | null;
 
 const WORDS: Record<NonNullable<TWork>, string> = { drawing: 'Drawing a new icon…', uploading: 'Uploading…', removing: 'Removing…' };
 
+const SparklesIcon = (
+  <svg viewBox="0 0 16 16"
+       width={13}
+       height={13}
+       aria-hidden="true">
+    <path d="M8 1.75L9.4 6.1L13.75 7.5L9.4 8.9L8 13.25L6.6 8.9L2.25 7.5L6.6 6.1Z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.35"
+          strokeLinejoin="round" />
+  </svg>
+);
+
+const UploadIcon = (
+  <svg viewBox="0 0 16 16"
+       width={13}
+       height={13}
+       aria-hidden="true">
+    <path d="M8 10.5V2.75M5 5.5L8 2.5l3 3M3 10.75v1.75a1 1 0 001 1h8a1 1 0 001-1v-1.75"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.35"
+          strokeLinecap="round"
+          strokeLinejoin="round" />
+  </svg>
+);
+
+const RemoveIcon = (
+  <svg viewBox="0 0 16 16"
+       width={13}
+       height={13}
+       aria-hidden="true">
+    <path d="M4.5 4.5l7 7M11.5 4.5l-7 7"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round" />
+  </svg>
+);
+
 function ProjectIconActions({ work, icon, draw, onDraw, onUpload, onRemove }: {
   work: TWork;
   icon: string | null;
@@ -31,21 +71,28 @@ function ProjectIconActions({ work, icon, draw, onDraw, onUpload, onRemove }: {
 }): ReactElement {
   return (
     <span className="workbench__home-icon-actions">
-      {work ? <span className="workbench__home-fact-label">{WORDS[work]}</span> : (
+      {work ? <span className="workbench__home-icon-busy"
+                    role="status"
+                    aria-label={WORDS[work]}
+                    data-tooltip={WORDS[work]}><span className="workbench__spinner workbench__spinner--sm" /></span> : (
         <>
           {draw ? (
             <button type="button"
-                    className="workbench__home-notes-edit"
+                    className="workbench__home-icon-btn"
+                    aria-label={icon ? 'Draw a new icon' : 'Draw an icon'}
                     data-test-id="workbench-home-icon-draw"
-                    data-tooltip="A model draws an icon from the site's name and notes — the tab of every page shows it"
+                    data-tooltip="Draw an icon with AI from the site's name and notes"
                     onClick={() => onDraw(draw)}>
-              {icon ? 'Draw a new icon' : 'Draw an icon'}
+              {SparklesIcon}
             </button>
           ) : null}
-          <label className="workbench__home-notes-edit workbench__home-icon-upload">
-            Upload
+          <label className="workbench__home-icon-btn workbench__home-icon-upload"
+                 aria-label="Upload site icon"
+                 data-tooltip="Upload an icon image (PNG, SVG, WebP, ICO)">
+            {UploadIcon}
             <input type="file"
                    accept={ICON_TYPES}
+                   aria-label="Upload site icon"
                    data-test-id="workbench-home-icon-upload"
                    onChange={(e) => {
                      onUpload(e.target.files?.[0]);
@@ -54,10 +101,12 @@ function ProjectIconActions({ work, icon, draw, onDraw, onUpload, onRemove }: {
           </label>
           {icon ? (
             <button type="button"
-                    className="workbench__home-notes-edit"
+                    className="workbench__home-icon-btn workbench__home-icon-btn--danger"
+                    aria-label="Remove site icon"
                     data-test-id="workbench-home-icon-remove"
+                    data-tooltip="Reset to default mosaic icon"
                     onClick={onRemove}>
-              Remove
+              {RemoveIcon}
             </button>
           ) : null}
         </>

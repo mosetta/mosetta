@@ -1,9 +1,9 @@
 // Delete-page and move/rename confirmation modals for PagesPanel.
-import { ReactElement, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { ReactElement, useEffect, useState } from 'react';
 import { tileScopeClass, useComponent, useDi } from '@mosetta/react';
-import { Select } from '@mosetta/ui';
+import { ConfirmDialog, Modal, Select } from '@mosetta/ui';
 import '@mosetta/ui/select.css';
+import '@mosetta/ui/dialog.css';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { ENTITY_NAME_RE } from '@mosetta/content';
 import { ensureScopesRepository } from '../content/scopesRepository';
@@ -23,77 +23,51 @@ export function DeletePageModal({ host, noun, route, deleting, error, onCancel, 
 }): ReactElement {
   const { revisions, drafts } = PagesPanelModel.versionsOf(route.entity);
   const self = useComponent().reference;
-  const confirmRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => confirmRef.current?.focus(), []);
-  return createPortal(
-    <div className={tileScopeClass(self)}
-         style={{ display: 'contents' }}>
-      <div className="pages-panel__modal-overlay"
-           data-test-id="pages-delete-modal"
-           onClick={() => {
-             if (!deleting) onCancel();
-           }}
-           onKeyDown={(e) => {
-             if (e.key === 'Escape' && !deleting) onCancel();
-           }}>
-        <div className="pages-panel__modal pages-panel__delete"
-             role="alertdialog"
-             aria-label={`Delete this ${noun}`}
-             onClick={(e) => e.stopPropagation()}>
-          <div className="pages-panel__delete-title">Delete this {noun}?</div>
-          <div className="pages-panel__delete-text">
-            Do you really want to delete this {noun}? It goes with every version below, and this
-            cannot be undone.
-            {noun === 'prefab' ? ' Pages that show it keep their own blocks and lose its.' : ''}
+  const desc = `Do you really want to delete this ${noun}? It goes with every version below, and this cannot be undone.`
+    + (noun === 'prefab' ? ' Pages that show it keep their own blocks and lose its.' : '');
+  return (
+    <ConfirmDialog open
+                   portalHost={host}
+                   scopeClassName={tileScopeClass(self)}
+                   testId="pages-delete-modal"
+                   confirmTestId="pages-delete-confirm"
+                   cancelTestId="pages-delete-cancel"
+                   title={`Delete this ${noun}?`}
+                   description={desc}
+                   confirmLabel={`Delete ${noun}`}
+                   busyLabel="Deleting…"
+                   tone="danger"
+                   busy={deleting}
+                   error={error}
+                   onConfirm={onConfirm}
+                   onCancel={onCancel}>
+      <div className="pages-panel__delete-page"
+           data-test-id="pages-delete-summary">
+        <div className="pages-panel__delete-path">{route.pattern}</div>
+        {revisions.length > 0 ? (
+          <div className="pages-panel__delete-versions">
+            {revisions.map(({ rev, status }) => (
+              <span key={rev}
+                    className={`pages-panel__tag pages-panel__tag--${status}`}
+                    data-rev={rev}>
+                r{rev}&nbsp;· {status}
+              </span>
+            ))}
           </div>
-          <div className="pages-panel__delete-page"
-               data-test-id="pages-delete-summary">
-            <div className="pages-panel__delete-path">{route.pattern}</div>
-            {revisions.length > 0 ? (
-              <div className="pages-panel__delete-versions">
-                {revisions.map(({ rev, status }) => (
-                  <span key={rev}
-                        className={`pages-panel__tag pages-panel__tag--${status}`}
-                        data-rev={rev}>
-                    r{rev} · {status}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-            {drafts.length > 0 ? (
-              <div className="pages-panel__delete-versions">
-                {drafts.map((draft) => (
-                  <span key={draft.id}
-                        className="pages-panel__tag pages-panel__tag--draft"
-                        data-draft-id={draft.id}>
-                    {PagesPanelModel.draftLabel(draft)}
-                  </span>
-                ))}
-              </div>
-            ) : null}
+        ) : null}
+        {drafts.length > 0 ? (
+          <div className="pages-panel__delete-versions">
+            {drafts.map((draft) => (
+              <span key={draft.id}
+                    className="pages-panel__tag pages-panel__tag--draft"
+                    data-draft-id={draft.id}>
+                {PagesPanelModel.draftLabel(draft)}
+              </span>
+            ))}
           </div>
-          {error ? <div className="pages-panel__error">{error}</div> : null}
-          <div className="pages-panel__delete-buttons">
-            <button type="button"
-                    className="pages-panel__button"
-                    data-test-id="pages-delete-cancel"
-                    disabled={deleting}
-                    onClick={onCancel}>
-              Cancel
-            </button>
-            <button ref={confirmRef}
-                    type="button"
-                    className="pages-panel__button pages-panel__button--danger"
-                    data-test-id="pages-delete-confirm"
-                    disabled={deleting}
-                    onClick={onConfirm}>
-              {deleting ? 'Deleting…' : `Delete ${noun}`}
-            </button>
-          </div>
-        </div>
+        ) : null}
       </div>
-    </div>,
-    host.body,
+    </ConfirmDialog>
   );
 }
 
@@ -141,51 +115,51 @@ export function MoveResourceModal({ host, noun, name, scopeId, moving, error, on
     && ENTITY_NAME_RE.test(newName)
     && (destination !== scopeId || newName !== name);
   const alertText = problem ?? error ?? (!path ? 'This host does not offer scope definitions.' : null);
-  return createPortal(
-    <div className={tileScopeClass(self)}
-         style={{ display: 'contents' }}>
-      <div className="pages-panel__modal-overlay"
-           data-test-id="pages-move-modal"
-           onClick={() => {
-             if (!moving) onCancel();
-           }}>
-        <div className="pages-panel__modal"
-             role="dialog"
-             aria-label={`Move or rename this ${noun}`}
-             onClick={(event) => event.stopPropagation()}>
-          <div className="pages-panel__modal-title">Move or rename this {noun}</div>
-          <label>
-            Destination scope
-            <Select className="pages-panel__modal-input"
-                    testId="pages-move-scope"
-                    ariaLabel="Destination scope"
-                    searchable
-                    value={destination}
-                    disabled={moving || !scopes}
-                    options={scopeOptionsOf(scopes)}
-                    onChange={setDestination} />
-          </label>
-          <label>
-            Name
-            <input className="pages-panel__modal-input"
-                   data-test-id="pages-move-name"
-                   value={newName}
-                   disabled={moving}
-                   onChange={(event) => setNewName(event.target.value)} />
-          </label>
-          {alertText ? <p role="alert">{alertText}</p> : null}
-          <div className="pages-panel__delete-buttons">
-            <button type="button"
-                    disabled={moving}
-                    onClick={onCancel}>Cancel</button>
-            <button type="button"
-                    data-test-id="pages-move-confirm"
-                    disabled={moving || !valid}
-                    onClick={() => onConfirm(destination, newName)}>{moving ? 'Moving…' : 'Move'}</button>
-          </div>
-        </div>
+  return (
+    <Modal open
+           portalHost={host}
+           scopeClassName={tileScopeClass(self)}
+           testId="pages-move-modal"
+           size="sm"
+           title={`Move or rename this ${noun}`}
+           closeDisabled={moving}
+           onClose={onCancel}
+           footer={(
+             <>
+               <button type="button"
+                       className="nc-dialog__btn"
+                       disabled={moving}
+                       onClick={onCancel}>Cancel</button>
+               <button type="button"
+                       className="nc-dialog__btn nc-dialog__btn--primary"
+                       data-test-id="pages-move-confirm"
+                       disabled={moving || !valid}
+                       onClick={() => onConfirm(destination, newName)}>{moving ? 'Moving…' : 'Move'}</button>
+             </>
+           )}>
+      <div className="pages-panel__move-fields">
+        <label className="pages-panel__move-field">
+          <span className="pages-panel__move-label">Destination scope</span>
+          <Select className="pages-panel__modal-input"
+                  testId="pages-move-scope"
+                  ariaLabel="Destination scope"
+                  searchable
+                  value={destination}
+                  disabled={moving || !scopes}
+                  options={scopeOptionsOf(scopes)}
+                  onChange={setDestination} />
+        </label>
+        <label className="pages-panel__move-field">
+          <span className="pages-panel__move-label">Name</span>
+          <input className="pages-panel__modal-input"
+                 data-test-id="pages-move-name"
+                 value={newName}
+                 disabled={moving}
+                 onChange={(event) => setNewName(event.target.value)} />
+        </label>
+        {alertText ? <p className="nc-dialog__error"
+                        role="alert">{alertText}</p> : null}
       </div>
-    </div>,
-    host.body,
+    </Modal>
   );
 }

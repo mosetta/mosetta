@@ -20,6 +20,7 @@ import { SecretForm } from './secretsForm';
 import type { IRotateTarget } from './secretsForm';
 import { SecretsList } from './secretsList';
 import '../workbenchHome/workbenchAccess.css';
+import { WorkbenchSkeleton } from './workbenchSkeleton';
 import './workbenchPage.css';
 import './secretsView.css';
 
@@ -116,7 +117,7 @@ function SecretsHeader({ count }: { readonly count: number | null }): ReactEleme
   return (
     <header className="wb-page__header">
       <div>
-        <h1 className="wb-page__heading">{count !== null ? `Secrets · ${count}` : 'Secrets'}</h1>
+        <h1 className="wb-page__heading">{count !== null ? `Secrets\u00A0· ${count}` : 'Secrets'}</h1>
         <p className="wb-page__intro">
           Values the site&apos;s server code asks for by name — a database token, an API key, or a plain setting.
           Sealed secrets are encrypted on the server and never shown again; rotate them by saving a new value under the same name.
@@ -144,9 +145,9 @@ interface ISecretsContentProps {
 function SecretsContent(props: ISecretsContentProps): ReactElement {
   const { state, own, namespaces, tilesByNamespace, busy, rotating, problem, onRetry, onRotate, onCancelRotate, onRemove, onSave } = props;
   if (state.state === 'loading') {
-    return <p className="wb-note"
-              data-test-id="wb-secrets-loading"
-              role="status">Loading secrets…</p>;
+    return <WorkbenchSkeleton variant="table"
+                              label="Loading secrets"
+                              testId="wb-secrets-loading" />;
   }
   if (state.state === 'forbidden') return <SecretsReadOnlyStub message={state.message} />;
   if (state.state === 'unavailable') return <SecretsUnavailableStub message={state.message} />;

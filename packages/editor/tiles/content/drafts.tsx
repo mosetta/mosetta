@@ -22,7 +22,7 @@ export const draftSourceBadge = (draft: IPaletteDraft): string => (draft.source 
 /** how a draft reads in a version menu: its source badge, channel, revision, version and summary */
 export const draftLabel = (draft: IPaletteDraft): string => {
   const badge = draftSourceBadge(draft);
-  const head = `${badge ? `${badge} · ` : ''}${draft.channel || draft.id} v${draft.revision} (${draft.version})`;
+  const head = `${badge ? `${badge}\u00A0· ` : ''}${draft.channel || draft.id} v${draft.revision} (${draft.version})`;
   const summary = draft.title || draft.note;
   return summary ? `${head} — ${summary}` : head;
 };
@@ -53,7 +53,7 @@ export function DraftVersion({ palette, draft }: { palette: string; draft: IPale
   const externalUrl = safeHref(draft.url);
   const metaParts = [
     badge || null,
-    `${draft.channel || draft.id} · v${draft.revision}`,
+    `${draft.channel || draft.id}\u00A0· v${draft.revision}`,
     draft.branch ? `branch ${draft.branch}` : null,
     draft.actor ? `by ${draft.actor}` : null,
     ago(draft.at) || null,
@@ -67,14 +67,14 @@ export function DraftVersion({ palette, draft }: { palette: string; draft: IPale
       <p className="distributions__draft-lead">
         {draft.title || draft.note ? <strong>{draft.title || draft.note}</strong> : null}
         {draft.title || draft.note ? ' — ' : null}
-        {metaParts.join(' · ')}
+        {metaParts.join('\u00A0· ')}
         {externalUrl ? (
           <>
-            {' · '}
+            {'\u00A0· '}
             <a href={externalUrl}
                target="_blank"
                rel="noreferrer"
-               data-test-id="draft-source-link">Open source ↗</a>
+               data-test-id="draft-source-link">Open source&nbsp;↗</a>
           </>
         ) : null}
         {'. Not released: pick it in a block\'s version menu on a page draft, or preview the whole site in a new tab.'}
@@ -84,7 +84,7 @@ export function DraftVersion({ palette, draft }: { palette: string; draft: IPale
          data-tooltip="Open the site in a new tab with every block of this draft — its corner menu changes which drafts the tab shows"
          href={lookOpenHref('/', `${palette}:${draft.id}`)}
          target="_blank"
-         rel="noreferrer">Look at the site with this draft ↗</a>
+         rel="noreferrer">Look at the site with this draft&nbsp;↗</a>
       <ul className="distributions__draft-blocks">
         {draft.blocks.map((block) => (
           <li key={block}
@@ -96,7 +96,7 @@ export function DraftVersion({ palette, draft }: { palette: string; draft: IPale
                data-tooltip={`Open the site in a new tab with only ${block} from this draft`}
                href={lookOpenHref('/', `${palette}.${block}:${draft.id}`)}
                target="_blank"
-               rel="noreferrer">Look ↗</a>
+               rel="noreferrer">Look&nbsp;↗</a>
           </li>
         ))}
       </ul>

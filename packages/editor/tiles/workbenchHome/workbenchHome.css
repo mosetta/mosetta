@@ -55,17 +55,29 @@
   height: var(--mosetta-wb-icon-sm);
 }
 
-/* the body: the site's window on the left, the facts on the right — half and half on a wide
-   screen, stacked where there is no room for two */
+/* Row 1 of Bento: site preview window on the left, live facts + scrolling routes on the right — equal height */
 .workbench__home-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
   gap: 20px;
-  align-items: start;
+  align-items: stretch;
+}
+
+.workbench__home-secondary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: stretch;
+}
+
+.workbench__home-secondary > * {
+  height: 100%;
+  box-sizing: border-box;
 }
 
 @media (max-width: 1100px) {
-  .workbench__home-body {
+  .workbench__home-body,
+  .workbench__home-secondary {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -80,34 +92,183 @@
   overflow: hidden;
 }
 
-.workbench__home-card-head {
+/* macOS Chrome window chrome */
+.workbench__home-chrome-titlebar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  padding: 10px 14px;
+  gap: 10px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--wb-border);
   background: var(--nc-surface-2);
 }
 
-.workbench__home-card-title {
-  font-weight: 600;
+.workbench__home-chrome-lights {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
 }
 
-.workbench__home-card-actions {
-  display: flex;
-  gap: 8px;
+.workbench__home-chrome-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  opacity: 0.82;
+}
+
+.workbench__home-chrome-dot--close { background: var(--nc-danger); }
+.workbench__home-chrome-dot--min { background: var(--nc-warning); }
+.workbench__home-chrome-dot--max { background: var(--nc-success); }
+
+.workbench__home-chrome-tab {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 10px;
+  border: 1px solid var(--wb-border);
+  border-radius: 6px;
+  background: var(--nc-surface);
+  font-size: var(--mosetta-wb-font-xs);
+  font-weight: 500;
+  color: var(--nc-ink);
+}
+
+.workbench__home-device-toggle {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--wb-border);
+  border-radius: 7px;
+  background: var(--nc-surface);
 }
 
-/* the site at 16:10 of its half, never taller than the screen allows */
+.workbench__home-device-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--wb-muted);
+  cursor: pointer;
+  outline: none;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.workbench__home-device-btn:hover {
+  color: var(--nc-ink);
+  background: var(--nc-surface-hover);
+}
+
+.workbench__home-device-btn--active {
+  background: var(--nc-accent-soft);
+  color: var(--nc-accent);
+}
+
+.workbench__home-chrome-toolbar {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--wb-border);
+  background: var(--nc-surface);
+}
+
+.workbench__home-chrome-address {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 6px 0 11px;
+  border: 1px solid var(--wb-border);
+  border-radius: 999px;
+  background: var(--nc-surface-2);
+}
+
+.workbench__home-chrome-url {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--mosetta-wb-font-xs);
+  color: var(--wb-muted);
+}
+
+.workbench__home-chrome-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  color: var(--wb-muted);
+  text-decoration: none;
+  flex: none;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.workbench__home-chrome-open:hover {
+  background: var(--nc-surface-hover);
+  color: var(--nc-ink);
+}
+
+/* the site at 16:10 of its half, stretching with Row 1 */
 .workbench__home-preview {
   position: relative;
+  flex: 1 1 auto;
   aspect-ratio: 16 / 10;
-  min-height: 280px;
-  max-height: 72vh;
+  min-height: 360px;
+  max-height: 620px;
   background: var(--nc-surface-2);
   overflow: hidden;
+}
+
+.workbench__home-preview--mobile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--nc-bg);
+}
+
+/* iPhone chassis strictly via theme tokens */
+.workbench__home-iphone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 8px 8px;
+  border: 2px solid var(--nc-border-strong);
+  border-radius: 28px;
+  background: var(--nc-surface);
+  box-shadow: var(--nc-shadow);
+}
+
+.workbench__home-iphone-notch {
+  width: 64px;
+  height: 11px;
+  border-radius: 999px;
+  background: var(--nc-surface-strong);
+}
+
+.workbench__home-iphone-screen {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid var(--nc-border);
+  background: var(--nc-surface);
+}
+
+.workbench__home-iphone-bar {
+  width: 72px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--nc-border-strong);
 }
 
 /* the frame is laid out at a desktop's size and scaled down from its top-left corner into the
@@ -147,22 +308,34 @@
   animation: workbench-spin 0.8s linear infinite;
 }
 
+.workbench__spinner--sm {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+}
+
 @keyframes workbench-spin {
   to { transform: rotate(360deg); }
 }
 
-/* the facts: cards in a column — the counts side by side, the address, the live routes */
+/* Right column of Row 1: exact same height as the preview card; Live routes absorbs remaining space with scroll */
 .workbench__home-facts {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+  min-height: 0;
 }
 
 .workbench__home-fact-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  flex: none;
+}
+
+.workbench__home-fact-row--three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .workbench__home-fact {
@@ -192,8 +365,7 @@
 .workbench__home-address:focus-visible,
 .workbench__home-resource-action:focus-visible,
 .workbench__home-notes-edit:focus-visible {
-  outline: 2px solid var(--nc-focus-outline);
-  outline-offset: 2px;
+  outline: none;
 }
 
 .workbench__home-fact-value {
@@ -215,13 +387,47 @@
   color: var(--wb-muted);
 }
 
+.workbench__home-routes {
+  flex: 1 1 0;
+  min-height: 160px;
+  overflow: hidden;
+}
+
+.workbench__home-routes-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+}
+
+.workbench__home-routes-all {
+  font-size: var(--mosetta-wb-font-xs);
+  color: var(--nc-accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.workbench__home-routes-all:hover {
+  text-decoration: underline;
+}
+
+.workbench__home-routes-empty {
+  margin: 8px 0 0;
+  font-size: var(--mosetta-wb-font-sm);
+  color: var(--wb-muted);
+}
+
 .workbench__home-route-list {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  margin: 6px 0 0;
-  padding: 0;
+  flex: 1 1 0;
+  min-height: 0;
+  margin: 8px 0 0;
+  padding: 0 4px 0 0;
   list-style: none;
+  overflow-y: auto;
 }
 
 .workbench__home-route {
@@ -437,8 +643,7 @@ a.workbench__button {
 
 .workbench__home-notes-input:focus {
   outline: none;
-  border-color: var(--nc-focus-outline);
-  box-shadow: var(--nc-focus-shadow);
+  border-color: var(--nc-accent);
 }
 
 .workbench__home-notes-actions {
@@ -505,8 +710,7 @@ a.workbench__button {
 
 .workbench__home-picker-find:focus {
   outline: none;
-  border-color: var(--nc-focus-outline);
-  box-shadow: var(--nc-focus-shadow);
+  border-color: var(--nc-accent);
 }
 
 .workbench__home-picker-list {
@@ -558,12 +762,12 @@ a.workbench__button {
   align-self: flex-end;
 }
 
-/* the project's icon: its face, and what to do with it */
+/* the project's icon: 48x48 square with compact icon buttons stacked flush to its right (exact 48px height) */
 .workbench__home-icon {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
+  flex: none;
 }
 
 .workbench__home-icon--frozen {
@@ -576,17 +780,52 @@ a.workbench__button {
   height: 48px;
   border-radius: 10px;
   object-fit: contain;
+  flex: none;
 }
 
 .workbench__home-icon-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(2, 22px);
+  gap: 4px;
+  height: 48px;
+  align-content: center;
 }
 
-.workbench__home-icon-actions .workbench__home-notes-edit {
-  margin-left: 0;
+.workbench__home-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--wb-border);
+  border-radius: 6px;
+  background: var(--nc-surface);
+  color: var(--wb-muted);
+  cursor: pointer;
+  outline: none;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.workbench__home-icon-btn:hover {
+  background: var(--nc-surface-hover);
+  border-color: var(--nc-border-strong);
+  color: var(--nc-ink);
+}
+
+.workbench__home-icon-btn--danger:hover {
+  background: var(--nc-danger-soft);
+  border-color: var(--nc-danger-border);
+  color: var(--nc-danger);
+}
+
+.workbench__home-icon-busy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 48px;
 }
 
 .workbench__home-icon-upload {
@@ -598,11 +837,6 @@ a.workbench__button {
   width: 1px;
   height: 1px;
   opacity: 0;
-}
-
-.workbench__home-icon-upload:focus-within {
-  color: inherit;
-  text-decoration: underline;
 }
 
 /* what changed lately: a line each, the newest first */
@@ -649,8 +883,7 @@ a.workbench__button {
 }
 
 .workbench__home-studio:focus-visible {
-  outline: 2px solid var(--nc-focus-outline);
-  outline-offset: 2px;
+  outline: none;
 }
 
 .workbench__home-studio-mark {
@@ -786,8 +1019,7 @@ a.workbench__button {
 
 .workbench__home-people-input:focus {
   outline: none;
-  border-color: var(--nc-focus-outline);
-  box-shadow: var(--nc-focus-shadow);
+  border-color: var(--nc-accent);
 }
 
 .workbench__home-people-form--role .workbench__home-people-input {

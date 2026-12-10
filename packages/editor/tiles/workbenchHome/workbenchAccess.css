@@ -191,8 +191,7 @@
 .wb-access__roles a.wb-chip:focus-visible,
 .wb-access__url:focus-visible,
 .wb-access__option:has(:focus-visible) {
-  outline: 2px solid var(--nc-focus-outline);
-  outline-offset: 2px;
+  outline: none;
 }
 
 .wb-access__note {
@@ -303,6 +302,30 @@
 .wb-access__inline-form .wb-button {
   align-self: end;
   min-height: 36px;
+}
+
+.wb-access__invite-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px 12px;
+}
+
+.wb-access__invite-select {
+  flex: 1 1 260px;
+  max-width: 520px;
+}
+
+.wb-access__invite-form .wb-button {
+  align-self: end;
+  min-height: 36px;
+  white-space: nowrap;
+}
+
+.wb-access__notice .wb-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .wb-access__form {

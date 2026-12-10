@@ -17,6 +17,7 @@ export interface IScopeRow {
   description: string;
   revision: number;
   created_at: string;
+  resource_count?: number | null;
 }
 
 export interface IProjectRow {
@@ -77,6 +78,7 @@ export class SqlRegistryMappers {
       description: row.description,
       revision: row.revision,
       createdAt: row.created_at,
+      ...(row.resource_count !== undefined && row.resource_count !== null ? { resourceCount: Number(row.resource_count) } : {}),
     };
   }
 

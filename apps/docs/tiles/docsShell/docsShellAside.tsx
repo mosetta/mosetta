@@ -78,7 +78,7 @@ export function DocsToc({ items, markdownSource, githubUrl }: ITocProps): ReactE
              target="_blank"
              rel="noreferrer"
              className="docs-toc__ext">
-            View on GitHub ↗
+            View on GitHub&nbsp;↗
           </a>
         </div>
       </div>

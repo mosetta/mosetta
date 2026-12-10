@@ -169,7 +169,7 @@ export function ResourcesCard({ repositories }: { repositories: string | null })
          data-frozen={working || undefined}
          aria-busy={working || undefined}>
       <span className="workbench__home-fact-label">
-        linked to this project — the assistant reads them{working ? ' · working…' : ''}
+        linked to this project — the assistant reads them{working ? '\u00A0· working…' : ''}
       </span>
       {resources.length ? (
         <ul className="workbench__home-resource-list">

@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Errors } from '@mosetta/core';
+import { ConfirmDialog, Select } from '@mosetta/ui';
+import '@mosetta/ui/select.css';
+import '@mosetta/ui/dialog.css';
+import { CopyIcon, TrashIcon } from '../content/workbenchIcons';
+import { WorkbenchSkeleton } from '../content/workbenchSkeleton';
 import { useHostDescription } from '../workbench/projectInfo';
 import { InvitationsRepository } from './invitationsRepository';
 import type { ICreatedInvitation, IInvitationList, IInvitationShown } from './invitationsRepository';
@@ -19,115 +24,151 @@ function InvitationExpiry({ expiresAtMs }: { expiresAtMs: number }): ReactElemen
 }
 
 function InvitationCreatedNotice({ made, onDismiss }: { made: ICreatedInvitation; onDismiss: () => void }): ReactElement {
+  const [copied, setCopied] = useState(false);
+  const copyLink = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(made.url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // fallback: clipboard API unavailable
+    }
+  };
   return (
     <div className="wb-access__notice"
          data-test-id="invitation-created">
-      <strong role="status">Invitation created. Copy the link before dismissing it.</strong>
+      <strong role="status">Invitation created. Copy the one-time link before dismissing it.</strong>
       <a className="wb-access__url"
          href={made.url}
          rel="noreferrer"
          referrerPolicy="no-referrer">{made.url}</a>
       <p className="wb-access__note">Expires <InvitationExpiry expiresAtMs={made.expiresAtMs} /></p>
-      <button type="button"
-              className="wb-button"
-              onClick={onDismiss}>Dismiss link</button>
+      <div className="wb-actions">
+        <button type="button"
+                className="wb-button wb-button--main"
+                data-test-id="invitation-copy"
+                onClick={() => void copyLink()}><CopyIcon /> {copied ? 'Copied' : 'Copy link'}</button>
+        <button type="button"
+                className="wb-button"
+                onClick={onDismiss}>Dismiss link</button>
+      </div>
     </div>
   );
 }
 
-function InvitationForm({ people, selected, disabled, onToggle, onSubmit }: {
-  people: ISitePeople;
-  selected: readonly string[];
-  disabled: boolean;
-  onToggle: (roleId: string, checked: boolean) => void;
-  onSubmit: () => void;
+function InvitationForm({ people, selected, disabled, onChange, onSubmit }: {
+  people: ISitePeople; selected: readonly string[]; disabled: boolean;
+  onChange: (roleIds: string[]) => void; onSubmit: () => void;
 }): ReactElement {
   return (
-    <form className="wb-access__form"
+    <form className="wb-access__invite-form"
           onSubmit={(event) => {
             event.preventDefault();
-            onSubmit();
+            if (selected.length) onSubmit();
           }}>
-      <fieldset className="wb-access__group"
-                disabled={disabled}>
-        <legend>Roles to offer</legend>
-        <div className="wb-access__choices">
-          {people.roles.map((role) => (
-            <label className="wb-access__option"
-                   key={role.id}>
-              <input type="checkbox"
-                     value={role.id}
-                     checked={selected.includes(role.id)}
-                     onChange={(event) => onToggle(role.id, event.target.checked)} />
-              {role.title}
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      <div className="wb-actions">
-        <button type="submit"
-                className="wb-button wb-button--main"
-                disabled={disabled || !selected.length}>Create invitation</button>
-      </div>
+      <label className="wb-access__field wb-access__invite-select">
+        Roles to offer
+        <Select multiple
+                searchable
+                className="wb-input"
+                ariaLabel="Roles to offer"
+                placeholder="Choose one or more roles…"
+                searchPlaceholder="Search roles…"
+                value={selected}
+                disabled={disabled}
+                options={people.roles.map((role) => ({ value: role.id, label: role.title }))}
+                onChange={onChange} />
+      </label>
+      <button type="submit"
+              className="wb-button wb-button--main"
+              disabled={disabled || !selected.length}>Create invitation</button>
     </form>
   );
 }
 
-function InvitationRows({ list, people, disabled, onRevoke }: {
-  list: IInvitationList;
-  people: ISitePeople;
-  disabled: boolean;
-  onRevoke: (invitationId: string) => void;
+function InvitationRows({ list, people, disabled, onAskRevoke }: {
+  list: IInvitationList; people: ISitePeople; disabled: boolean; onAskRevoke: (invite: IInvitationShown) => void;
 }): ReactElement {
   if (!list.invitations.length) return <p className="wb-access__note">No invitations yet.</p>;
   return (
-    <ul className="wb-access__rows"
-        aria-label="Project invitations">
-      {list.invitations.map((invite) => (
-        <li className="wb-access__row"
-            key={invite.id}>
-          <div className="wb-access__row-body">
-            <span className={`wb-pill ${invitationStatus[invite.state].className}`}>{invitationStatus[invite.state].title}</span>
-            <ul className="wb-access__roles"
-                aria-label="Roles offered">
-              {invite.roleIds.map((id) => (
-                <li className="wb-chip wb-chip--role"
-                    key={id}>{people.roles.find((role) => role.id === id)?.title ?? id}</li>
-              ))}
-            </ul>
-            {invite.state === 'pending' ? <p className="wb-access__note">Expires <InvitationExpiry expiresAtMs={invite.expiresAtMs} /></p> : null}
-          </div>
-          {invite.state === 'pending' ? (
-            <button type="button"
-                    className="wb-button wb-access__danger-link"
-                    disabled={disabled}
-                    onClick={() => onRevoke(invite.id)}>Revoke invitation</button>
-          ) : null}
-        </li>
-      ))}
-    </ul>
+    <div className="wb-table-wrap">
+      <table className="wb-data-table"
+             aria-label="Project invitations"
+             data-test-id="invitations-table">
+        <thead>
+          <tr>
+            <th style={{ width: '16%' }}>Status</th>
+            <th>Roles</th>
+            <th style={{ width: '24%' }}>Expires</th>
+            <th className="wb-data-table__col-actions">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.invitations.map((invite) => (
+            <tr key={invite.id}
+                data-test-id="invitation-row"
+                data-state={invite.state}>
+              <td>
+                <span className={`wb-pill ${invitationStatus[invite.state].className}`}>{invitationStatus[invite.state].title}</span>
+              </td>
+              <td>
+                <ul className="wb-access__roles"
+                    aria-label="Roles offered">
+                  {invite.roleIds.map((id) => (
+                    <li className="wb-chip wb-chip--role"
+                        key={id}>{people.roles.find((role) => role.id === id)?.title ?? id}</li>
+                  ))}
+                </ul>
+              </td>
+              <td>
+                {invite.state === 'pending'
+                  ? <InvitationExpiry expiresAtMs={invite.expiresAtMs} />
+                  : <span className="wb-access__note">—</span>}
+              </td>
+              <td className="wb-data-table__col-actions">
+                <div className="wb-row-actions">
+                  {invite.state === 'pending' ? (
+                    <button type="button"
+                            className="wb-icon-btn wb-icon-btn--danger"
+                            aria-label="Revoke invitation"
+                            title="Revoke invitation"
+                            disabled={disabled}
+                            data-test-id="invitation-revoke"
+                            onClick={() => onAskRevoke(invite)}>
+                      <TrashIcon />
+                    </button>
+                  ) : null}
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
 function useInvitationsController({ path, people, reloadPeople }: {
-  path: string | undefined;
-  people: ISitePeople;
-  reloadPeople(): Promise<ISitePeople | null>;
+  path: string | undefined; people: ISitePeople; reloadPeople(): Promise<ISitePeople | null>;
 }) {
   const repository = useRef(new InvitationsRepository()).current;
   const [list, setList] = useState<IInvitationList | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [made, setMade] = useState<ICreatedInvitation | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<IInvitationShown | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [stale, setStale] = useState(false);
   useEffect(() => {
     let active = true;
-    if (path && people.assign) void repository.list(path).then((next) => {
-      if (active) setList(next);
-    }, () => {
-      if (active) setProblem('Invitations could not be loaded.');
-    });
+    if (path && people.assign) void repository.list(path).then(
+      (next) => {
+        if (active) setList(next);
+      },
+      () => {
+        if (active) setProblem('Invitations could not be loaded.');
+      },
+    );
     return () => {
       active = false;
     };
@@ -142,6 +183,7 @@ function useInvitationsController({ path, people, reloadPeople }: {
       const current = await reloadPeople();
       setList(next);
       setSelected([]);
+      setRevokeTarget(null);
       setStale(!current || current.revision !== next.revision);
       setProblem(null);
     } catch (error) {
@@ -157,22 +199,21 @@ function useInvitationsController({ path, people, reloadPeople }: {
     try {
       await send();
       setSelected([]);
+      setRevokeTarget(null);
       setStale(true);
     } catch (error) {
       setProblem(Errors.toError(error).message || 'The invitation request did not finish.');
+      setRevokeTarget(null);
       setStale(true);
     } finally {
       setBusy(false);
     }
   };
-  return { repository, list, selected, setSelected, made, setMade, problem, busy, stale, mismatch, locked, reload, change };
+  return { repository, list, selected, setSelected, made, setMade, revokeTarget, setRevokeTarget, problem, busy, stale, mismatch, locked, reload, change };
 }
 
 function InvitationNotice({ problem, needsReload, busy, onReload }: {
-  problem: string | null;
-  needsReload: boolean;
-  busy: boolean;
-  onReload: () => void;
+  problem: string | null; needsReload: boolean; busy: boolean; onReload: () => void;
 }): ReactElement | null {
   if (!needsReload && !problem) return null;
   return (
@@ -222,23 +263,37 @@ export function InvitationsView({ people, reloadPeople }: { people: ISitePeople;
                             busy={state.busy}
                             onReload={() => void state.reload()} />
           {state.list ? (
-            <InvitationForm people={people}
-                            selected={state.selected}
-                            disabled={state.locked}
-                            onToggle={(roleId, checked) => state.setSelected(checked ? [...state.selected, roleId] : state.selected.filter((id) => id !== roleId))}
-                            onSubmit={() => void state.change(async () => state.setMade(await state.repository.create(path, people.revision, state.selected)))} />
-          ) : null}
-          {state.list ? (
-            <InvitationRows list={state.list}
-                            people={people}
-                            disabled={state.locked}
-                            onRevoke={(inviteId) => void state.change(() => state.repository.revoke(path, people.revision, inviteId))} />
+            <>
+              <InvitationForm people={people}
+                              selected={state.selected}
+                              disabled={state.locked}
+                              onChange={state.setSelected}
+                              onSubmit={() => void state.change(async () => state.setMade(await state.repository.create(path, people.revision, state.selected)))} />
+              <InvitationRows list={state.list}
+                              people={people}
+                              disabled={state.locked}
+                              onAskRevoke={state.setRevokeTarget} />
+            </>
           ) : null}
         </>
       ) : (
-        <p className="wb-access__note"
-           role="status">Loading invitations…</p>
+        <WorkbenchSkeleton variant="table"
+                           rows={3}
+                           label="Loading invitations" />
       )}
+      <ConfirmDialog open={Boolean(state.revokeTarget)}
+                     title="Revoke invitation?"
+                     description="Anyone holding this one-time link will no longer be able to accept it."
+                     confirmLabel="Revoke invitation"
+                     tone="danger"
+                     busy={state.busy}
+                     testId="invitation-revoke-dialog"
+                     onConfirm={() => {
+                       if (state.revokeTarget) void state.change(() => state.repository.revoke(path, people.revision, state.revokeTarget!.id));
+                     }}
+                     onCancel={() => {
+                       if (!state.busy) state.setRevokeTarget(null);
+                     }} />
     </section>
   );
 }

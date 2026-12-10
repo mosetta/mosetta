@@ -45,7 +45,7 @@ describe('scope screens with the project registry', () => {
         export { DiContainer } from '${source}/di/src/di.ts';
       `, resolveDir: here, loader: 'tsx' }, bundle: true, write: false, format: 'esm', platform: 'node', target: 'es2022',
       loader: { '.css': 'empty' }, tsconfigRaw: { compilerOptions: { jsx: 'react-jsx', experimentalDecorators: true } },
-      alias: { react: path.join(modules, 'react'), 'react-dom': path.join(modules, 'react-dom'), scheduler: path.join(modules, 'scheduler'), '@mosetta/ui': path.join(source, 'ui/src/ui.ts'), '@mosetta/ui/composer.css': path.join(source, 'ui/css/composer.css'), '@mosetta/ui/select.css': path.join(source, 'ui/css/select.css') },
+      alias: { react: path.join(modules, 'react'), 'react-dom': path.join(modules, 'react-dom'), scheduler: path.join(modules, 'scheduler'), '@mosetta/ui': path.join(source, 'ui/src/ui.ts'), '@mosetta/ui/composer.css': path.join(source, 'ui/css/composer.css'), '@mosetta/ui/select.css': path.join(source, 'ui/css/select.css'), '@mosetta/ui/dialog.css': path.join(source, 'ui/css/dialog.css') },
       plugins: [{ name: 'navigation-port', setup(build) {
         build.onResolve({ filter: /^@mosetta\/react$/ }, () => ({ path: 'navigation', namespace: 'test' }));
         build.onLoad({ filter: /.*/, namespace: 'test' }, () => ({ contents: `
@@ -125,14 +125,22 @@ describe('scope screens with the project registry', () => {
     await app.act(async () => document.querySelector('form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })));
   }
 
-  it('lists scope cards and opens resources with explicit selection', async () => {
+  it('lists scope table rows, disables delete on common, and deletes empty scopes via ConfirmDialog', async () => {
     await registry.createScope(project, { title: 'Blog', description: 'News and posts' });
     await render(app.ScopesView);
-    expect(document.querySelectorAll('[data-test-id="scope-card"]')).toHaveLength(2);
-    const blog = [...document.querySelectorAll('[data-test-id="scope-card"]')].find((card) => card.textContent.includes('Blog'));
+    expect(document.querySelectorAll('[data-test-id="scope-row"]')).toHaveLength(2);
+    const commonRow = document.querySelector('[data-test-id="scope-row"][data-scope-id="common"]');
+    expect(commonRow.querySelector('[data-test-id="scope-delete"]').disabled).toBe(true);
+    const blog = [...document.querySelectorAll('[data-test-id="scope-row"]')].find((row) => row.textContent.includes('Blog'));
     expect(blog.textContent).toContain('News and posts');
-    expect(blog.querySelector('a.wb-button').getAttribute('href')).toBe(`/workbench/pages?scope=${blog.dataset.scopeId}`);
+    expect(blog.querySelector('[data-test-id="scope-settings"]').getAttribute('href')).toBe(`/workbench/scopes/${blog.dataset.scopeId}`);
     expect(document.querySelector('[data-test-id="scope-create"]').getAttribute('href')).toBe('/workbench/scopes/new');
+    const delBtn = blog.querySelector('[data-test-id="scope-delete"]');
+    expect(delBtn.disabled).toBe(false);
+    await app.act(async () => delBtn.click());
+    expect(document.querySelector('[data-test-id="scope-delete-dialog"]')).not.toBeNull();
+    await app.act(async () => document.querySelector('[data-test-id="scope-delete-dialog-confirm"]').click());
+    expect((await registry.scopes(project)).map((s) => s.id)).toEqual(['common']);
   });
 
   it('keeps scope links under a custom workbench base', async () => {
@@ -140,7 +148,7 @@ describe('scope screens with the project registry', () => {
     globalThis.__scopePattern = '/manage/editor/{kind}';
     await render(app.ScopesView);
     expect(document.querySelector('[data-test-id="scope-create"]').getAttribute('href')).toBe('/manage/editor/scopes/new');
-    expect(document.querySelector('[data-test-id="scope-card"] a.wb-button').getAttribute('href')).toBe('/manage/editor/pages');
+    expect(document.querySelector('[data-test-id="scope-row"] [data-test-id="scope-settings"]').getAttribute('href')).toBe('/manage/editor/scopes/common');
     dom.window.history.replaceState({}, '', '/manage/editor/scopes/common');
     globalThis.__scopePattern = '/manage/editor/{kind}/{name}';
     await render(app.ScopePage, { id: 'common' });

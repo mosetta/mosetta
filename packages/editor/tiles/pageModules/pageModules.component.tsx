@@ -105,7 +105,7 @@ function PanelTreeSection({ order, onOrder, data, tree }: {
                open={tree.isOpen('packages')}
                onToggle={() => tree.toggle('packages')}
                name="Packages"
-               meta={`${data.groups.length} package${data.groups.length === 1 ? '' : 's'} · ${data.modules?.byId.size ?? 0} tiles`}
+               meta={`${data.groups.length} package${data.groups.length === 1 ? '' : 's'}\u00A0· ${data.modules?.byId.size ?? 0} tiles`}
                weight={data.packagesWeight}
                weightTestId="page-modules-packages-weight"
                share={tree.shareOf(data.packagesWeight)}
@@ -125,7 +125,7 @@ function PanelTreeSection({ order, onOrder, data, tree }: {
                      files={group.files}
                      counted={used}
                      tree={tree}
-                     meta={`${group.meta}${group.meta ? ' · ' : ''}${used.length === group.files.length ? group.files.length : `${used.length} of ${group.files.length} used`}`} />
+                     meta={`${group.meta}${group.meta ? '\u00A0· ' : ''}${used.length === group.files.length ? group.files.length : `${used.length} of ${group.files.length} used`}`} />
         );
       })}
       <TreeRow depth={0}
@@ -206,7 +206,7 @@ function PageModulesPreview(): ReactElement {
     <div className="page-modules page-modules--bare"
          data-test-id="page-modules"
          data-page-modules-preview>
-      Tiles of this page: 2 packages · 4 tiles · 38.4 kB first visit
+      Tiles of this page: 2 packages&nbsp;· 4 tiles&nbsp;· 38.4 kB first visit
     </div>
   );
 }

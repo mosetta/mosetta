@@ -15,8 +15,8 @@ function DnsInstructions({ item, cnameTarget }: { item: IProjectDomainItem; cnam
   return (
     <div style={DNS_BOX_STYLE}
          data-test-id="site-domain-dns">
-      <div><strong>1. Ownership verification:</strong> <code className="cab-mono">TXT</code> <code className="cab-mono">{`_mosetta.${item.domain}`}</code>{' → '}<code className="cab-mono">{item.verificationToken}</code></div>
-      <div><strong>2. Routing:</strong> <code className="cab-mono">CNAME</code> <code className="cab-mono">{item.domain}</code>{' → '}<code className="cab-mono">{cnameTarget}</code> <span className="cab-secrets__hint">(or ALIAS / ANAME / A record for apex domains)</span></div>
+      <div><strong>1. Ownership verification:</strong> <code className="cab-mono">TXT</code> <code className="cab-mono">{`_mosetta.${item.domain}`}</code>{'\u00A0→ '}<code className="cab-mono">{item.verificationToken}</code></div>
+      <div><strong>2. Routing:</strong> <code className="cab-mono">CNAME</code> <code className="cab-mono">{item.domain}</code>{'\u00A0→ '}<code className="cab-mono">{cnameTarget}</code> <span className="cab-secrets__hint">(or ALIAS / ANAME / A record for apex domains)</span></div>
     </div>
   );
 }
@@ -186,7 +186,7 @@ export function CustomDomainsSettings({ site }: { readonly site: IProject }): Re
     <section className="cab-settings__section cab-secrets"
              data-test-id="site-custom-domains"
              aria-busy={busy || load.state === 'loading'}>
-      <h2 className="cab-settings__title">{ready ? `Custom domains · ${ready.domains.length}` : 'Custom domains'}</h2>
+      <h2 className="cab-settings__title">{ready ? `Custom domains\u00A0· ${ready.domains.length}` : 'Custom domains'}</h2>
       <p className="cab-settings__text">Connect your own hostname directly to this site. Add the two DNS records at your provider, then run Verify DNS.</p>
       {load.state === 'failed' ? <p className="cab-secrets__problem"
                                     role="alert">{`Custom domains could not be loaded — ${load.message}`}</p> : null}

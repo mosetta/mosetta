@@ -80,8 +80,7 @@
 }
 
 .block-picker__branch-title:focus-visible {
-  outline: 2px solid var(--nc-focus-outline);
-  outline-offset: 2px;
+  outline: none;
 }
 
 

@@ -24,7 +24,7 @@ import type { IProjectRoleState, IRoleActor, TRoleChange } from './roleChanges';
 import { ProjectRoleRegistry } from './roleRegistry';
 import type { TRoleMutationResult } from './roleRegistry';
 import { SqlProjectRoleStore, OWNED_PROJECT_COUNT } from './sqlRoles';
-import type { IProjectScope, IScopeFields, TScopeWriteResult } from './scopes';
+import type { IProjectScope, IScopeFields, TScopeDeleteResult, TScopeWriteResult } from './scopes';
 import { SqlHelpers } from './sql/database';
 import type { ISqlDatabase, ISqlStatement } from './sql/database';
 import { PALETTE_ORDER, PROJECT_COLUMNS, PROJECT_WITH_PALETTES, SqlRegistryMappers } from './sql/mappers';
@@ -244,6 +244,13 @@ export class SqlRegistry implements IProjectRegistry {
   ): Promise<TScopeWriteResult> {
     const [projectId, scopeId, revision, fields, accessRevision] = args;
     return this.userAndScopeStore.updateScope({ projectId, scopeId, revision, fields, accessRevision });
+  }
+
+  deleteScope(
+    ...args: [projectId: string, scopeId: string, revision: number, accessRevision?: number]
+  ): Promise<TScopeDeleteResult> {
+    const [projectId, scopeId, revision, accessRevision] = args;
+    return this.userAndScopeStore.deleteScope({ projectId, scopeId, revision, accessRevision });
   }
 
   async roles(projectId: string): Promise<IProjectRole[]> {
