@@ -115,6 +115,7 @@ async function handleOperatorPlatformMigrations(input: {
     readonly migrateContent: boolean;
     readonly migrateGrants: boolean;
     readonly migratePalettes: boolean;
+    readonly migrateInternal: boolean;
     readonly projectSubdomain?: string;
   };
 }): Promise<Response> {
@@ -144,6 +145,7 @@ async function handleOperatorPlatformMigrations(input: {
       migrateContent: flags.migrateContent,
       migrateGrants: flags.migrateGrants,
       migratePalettes: flags.migratePalettes,
+      migrateInternal: flags.migrateInternal,
     }),
   }));
   const result = await delegated.json().catch(() => ({ ok: false, status: delegated.status })) as Record<string, unknown> | null;
@@ -219,29 +221,19 @@ export async function handleApiOperatorRoute(request: Request, options: IApiOper
   if (url.pathname === '/v1/operator/reconcile') return operatorReconcile(request, rawDb, { codeIo: options.codeIo, authorize });
   if (request.method === 'GET') return handleOperatorInspect(rawDb);
   const applied = await applyRegistrySchema(stub);
-  const rebuildManifests = url.searchParams.get('rebuildManifests') === '1';
-  const migrateScopes = url.searchParams.get('migrateScopes') === '1';
-  const migrateContent = url.searchParams.get('migrateContent') === '1';
-  const migrateGrants = url.searchParams.get('migrateGrants') === '1';
-  const migratePalettes = url.searchParams.get('migratePalettes') === '1';
-  if (migrateScopes || migrateContent || migrateGrants || migratePalettes) {
-    return handleOperatorPlatformMigrations({
-      request,
-      applied,
-      options,
-      flags: {
-        rebuildManifests,
-        migrateScopes,
-        migrateContent,
-        migrateGrants,
-        migratePalettes,
-        projectSubdomain: url.searchParams.get('project')?.trim() || undefined,
-      },
-    });
+  const flags = {
+    rebuildManifests: url.searchParams.get('rebuildManifests') === '1',
+    migrateScopes: url.searchParams.get('migrateScopes') === '1',
+    migrateContent: url.searchParams.get('migrateContent') === '1',
+    migrateGrants: url.searchParams.get('migrateGrants') === '1',
+    migratePalettes: url.searchParams.get('migratePalettes') === '1',
+    migrateInternal: url.searchParams.get('migrateInternal') === '1',
+    projectSubdomain: url.searchParams.get('project')?.trim() || undefined,
+  };
+  if (flags.migrateScopes || flags.migrateContent || flags.migrateGrants || flags.migratePalettes || flags.migrateInternal) {
+    return handleOperatorPlatformMigrations({ request, applied, options, flags });
   }
-  if (rebuildManifests) {
-    return handleOperatorManifestRebuild(request, applied, options);
-  }
+  if (flags.rebuildManifests) return handleOperatorManifestRebuild(request, applied, options);
   const recorded = await rawDb.prepare('SELECT name FROM _mosetta_migrations ORDER BY name').all<{ name: string }>();
   return Response.json({ ok: true, applied, recordedMigrations: recorded.results.map((row) => row.name) }, PRIVATE_NO_STORE);
 }

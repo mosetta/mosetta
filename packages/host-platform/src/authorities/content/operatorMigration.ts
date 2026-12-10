@@ -1,6 +1,7 @@
 import { rootsEntryOf } from '@mosetta/content/roots';
 import { IdentityError } from '@mosetta/identity';
 import type { ProjectSecrets } from '@mosetta/server/secrets';
+import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import { StoreCapabilityCore } from '@mosetta/stores';
 import type { IStoreCapability, IStoreConnector } from '@mosetta/stores';
 import { SqlContentManifest } from '@mosetta/tenancy';
@@ -9,11 +10,13 @@ import { migrateOperatorGrants } from '../../platform/registryDatabase';
 import type { IMigrateGrantsResult, IMigratedGrantRecord } from '../../platform/registryDatabase';
 import { rebuildProjectManifests } from './manifestRebuild';
 import { putImmutableBlob, syncSiteManifest } from './manifestSync';
+import { migrateOperatorInternalDatabases } from './operatorInternalMigration';
+import type { IMigrateInternalResult, IMigratedInternalProject } from './operatorInternalMigration';
 import { loadLatestCatalogVersions, migrateOperatorPalettes, rewriteLegacyDoc } from './operatorLegacyRewriter';
 import type { IMigratePalettesResult, IMigratedAttachmentRecord, IMigratedPaletteRecord } from './operatorLegacyRewriter';
 
-export { migrateOperatorGrants, migrateOperatorPalettes };
-export type { IMigrateGrantsResult, IMigratePalettesResult, IMigratedAttachmentRecord, IMigratedGrantRecord, IMigratedPaletteRecord };
+export { migrateOperatorGrants, migrateOperatorInternalDatabases, migrateOperatorPalettes };
+export type { IMigrateGrantsResult, IMigrateInternalResult, IMigratePalettesResult, IMigratedAttachmentRecord, IMigratedGrantRecord, IMigratedInternalProject, IMigratedPaletteRecord };
 
 const SYSTEM_SECRET_SUBDOMAINS = ['cabinet', 'assistant', 'docs', 'landing'] as const;
 const SYSTEM_CONTENT_SUBDOMAINS = ['cabinet', 'template', 'docs', 'landing', 'assistant'] as const;
@@ -248,6 +251,19 @@ const mergeMigrated = (
   return grants?.migrated ?? scopes?.migrated;
 };
 
+const checkMigrationPrereqs = (
+  flags: { readonly wantScopes: boolean; readonly wantInternal: boolean },
+  input: { readonly secrets: ProjectSecrets | null; readonly internalDatabase?: unknown; readonly internalMigrations?: readonly unknown[] },
+): Response | null => {
+  if (flags.wantScopes && !input.secrets) {
+    return Response.json({ ok: false, error: { code: 'NO_SECRETS', message: 'Host secrets store is not configured' } }, { status: 503 });
+  }
+  if (flags.wantInternal && (!input.internalDatabase || !input.internalMigrations?.length)) {
+    return Response.json({ ok: false, error: { code: 'NO_INTERNAL_DATABASE', message: 'Host internal database migrations are not configured' } }, { status: 503 });
+  }
+  return null;
+};
+
 /** Dispatches `/internal/platform/content/rebuild-manifests` and `/internal/platform/operator/migrate`. */
 export async function runOperatorMigrationRequest(input: {
   readonly request: Request;
@@ -256,6 +272,8 @@ export async function runOperatorMigrationRequest(input: {
   readonly providers: (project: IProjectRecord) => readonly IStoreConnector[];
   readonly contentFetch: typeof fetch;
   readonly secrets: ProjectSecrets | null;
+  readonly internalDatabase?: (projectId: string) => IDatabaseRpc | null;
+  readonly internalMigrations?: Parameters<IDatabaseRpc['migrate']>[0];
 }): Promise<Response> {
   const raw = await input.request.json().catch(() => null) as Record<string, unknown> | null;
   const search = new URL(input.request.url).searchParams;
@@ -266,20 +284,15 @@ export async function runOperatorMigrationRequest(input: {
     return Response.json({ ok: true, ...(await rebuildProjectManifests({ database: input.database, projectId, openStore })) }, { headers: { 'cache-control': 'private, no-store' } });
   }
   const wantScopes = wantFlag(raw, search, 'migrateScopes');
-  if (wantScopes && !input.secrets) {
-    return Response.json({ ok: false, error: { code: 'NO_SECRETS', message: 'Host secrets store is not configured' } }, { status: 503 });
-  }
+  const wantInternal = wantFlag(raw, search, 'migrateInternal');
+  const blocked = checkMigrationPrereqs({ wantScopes, wantInternal }, input);
+  if (blocked) return blocked;
   const scopes = wantScopes ? await migrateOperatorScopes({ database: input.database, secrets: input.secrets!, projectSubdomain }) : null;
   const content = wantFlag(raw, search, 'migrateContent') ? await migrateOperatorContent({ database: input.database, providers: input.providers, openStore, contentFetch: input.contentFetch, projectId, projectSubdomain }) : null;
   const grants = wantFlag(raw, search, 'migrateGrants') ? await migrateOperatorGrants({ database: input.database, projectId }) : null;
   const palettes = wantFlag(raw, search, 'migratePalettes') ? await migrateOperatorPalettes({ database: input.database }) : null;
+  const internalDatabases = wantInternal ? await migrateOperatorInternalDatabases({ database: input.database, openInternal: input.internalDatabase!, migrations: input.internalMigrations!, projectId, projectSubdomain }) : null;
   const manifests = wantFlag(raw, search, 'rebuildManifests') ? await rebuildProjectManifests({ database: input.database, projectId, openStore }) : null;
   const migrated = mergeMigrated(scopes, grants);
-  return Response.json({
-    ok: true,
-    ...(migrated ? { migrated } : {}),
-    ...content,
-    ...palettes,
-    ...(manifests ? { manifests } : {}),
-  }, { headers: { 'cache-control': 'private, no-store' } });
+  return Response.json({ ok: true, ...(migrated ? { migrated } : {}), ...content, ...palettes, ...(internalDatabases ? { internalDatabases } : {}), ...(manifests ? { manifests } : {}) }, { headers: { 'cache-control': 'private, no-store' } });
 }

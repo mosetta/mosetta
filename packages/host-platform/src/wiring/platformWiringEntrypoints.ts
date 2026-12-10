@@ -1,5 +1,6 @@
 import { IdentityError } from '@mosetta/identity';
 import { withBoundedBrowserCaching } from '@mosetta/server/browserCaching';
+import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import type { PlatformInternalHttp } from '../authorities/platformInternalHttp';
 import { previewFetch } from '../authorities/previewAuthority';
 import type { IRootPreviewReadConfig } from '../authorities/previewAuthority';
@@ -32,6 +33,8 @@ export async function servePlatformRequest(
     readonly previewReadConfig: () => IRootPreviewReadConfig;
     readonly contentFetch: () => typeof fetch;
     readonly internalHttp: () => PlatformInternalHttp;
+    readonly internalDatabase?: (projectId: string) => IDatabaseRpc | null;
+    readonly internalMigrations?: Parameters<IDatabaseRpc['migrate']>[0];
     readonly serveProject: (request: Request, admitPreview?: (projectId: string) => Promise<boolean>) => Promise<Response>;
     readonly onError?: (error: unknown) => Response;
   },

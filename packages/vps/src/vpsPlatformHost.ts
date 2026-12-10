@@ -31,6 +31,8 @@ import { IdentityError } from '@mosetta/identity';
 import { HostMediaBridge, MediaAuthorityServer } from '@mosetta/media';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import {
+  SERVICE_IO_INTERNAL_MIGRATIONS,
+  SERVICE_TECHNICAL_INTERNAL_MIGRATIONS,
   createPlatformServiceHostRuntime,
   serviceCallbackFetch,
   serviceInvocationFetch,
@@ -93,7 +95,7 @@ export class VpsPlatformHost {
           serveInner: (forwarded, contentSource) => this.servePlatform(forwarded, { contentSource }),
           onError: (error) => IdentityHostAccess.failure(error),
         }),
-        codeIo: (req, props) => codeIoFetch(req, () => rootCodeIoRuntime(this.opts.apiGateway.apiCodeIoConfigOf(), props), options.fetchImpl),
+        codeIo: (req, props) => codeIoFetch(req, (opts) => rootCodeIoRuntime(this.opts.apiGateway.apiCodeIoConfigOf(), props, opts), options.fetchImpl),
         serviceInvocation: (req, props) => serviceInvocationFetch(req, {
           env: this.opts.identityConsumerEnv,
           ctx: this.platformCtx,
@@ -136,6 +138,8 @@ export class VpsPlatformHost {
       previewReadConfig: authorities.previewReadConfigOf,
       contentFetch: () => fetchImpl,
       internalHttp: authorities.platformInternalHttp,
+      internalDatabase: db.openInternalDatabase,
+      internalMigrations: [...SERVICE_IO_INTERNAL_MIGRATIONS, ...SERVICE_TECHNICAL_INTERNAL_MIGRATIONS],
       serveProject: (req, admitPreview) => this.servePlatform(req, { admitPreview }),
       onError: (error) => IdentityHostAccess.failure(error),
     });

@@ -243,8 +243,16 @@ async function loadCodeIoResourceState(
 }
 
 /** Recreate from each native event's env; neither the runtime nor RPCs enter a warm config. */
-export async function rootCodeIoRuntime(config: IRootCodeIoConfig, props: TCodeIoProps): Promise<ICodeIoRuntime> {
+export async function rootCodeIoRuntime(
+  config: IRootCodeIoConfig,
+  props: TCodeIoProps,
+  options?: { readonly fresh?: boolean },
+): Promise<ICodeIoRuntime> {
   const cache = invocationCacheOf(config, props);
+  if (options?.fresh) {
+    cache.materializedSnapshot.current = null;
+    cache.sourceSlot.current = null;
+  }
   const proof = await verifyCodeIoCredential(config, props, cache);
   const verifier = cachedVerifierFor(config.verifier, props.credential, proof);
   const selected = props.operation.target;

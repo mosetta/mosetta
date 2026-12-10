@@ -13,7 +13,7 @@ export interface ICodeIoRuntime {
 }
 
 /** Constructed from native props/current env after body preparation, never application JSON. */
-export type TCodeIoRuntime = () => Promise<ICodeIoRuntime>;
+export type TCodeIoRuntime = (options?: { readonly fresh?: boolean }) => Promise<ICodeIoRuntime>;
 
 type TCodeIoAction = 'get' | 'conditional' | 'list' | 'put' | 'delete' | 'trace' | 'finish' | 'build' | 'abandon' | 'indexes';
 
@@ -97,13 +97,17 @@ async function executeStoreAction(
   }
 }
 
+const runtimeOptionsFor = (action: TCodeIoAction): { readonly fresh?: boolean } | undefined => (
+  action === 'indexes' ? { fresh: true } : undefined
+);
+
 /** The concrete WorkerEntrypoint exposes only fetch and delegates to this event-local function. */
 export async function codeIoFetch(request: Request, runtimeOf: TCodeIoRuntime, send: typeof fetch = fetch): Promise<Response> {
   try {
     const { action, side, key } = parseCodeIoRequest(request);
     const meta = metaOf(request);
     const bytes = ['put', 'trace'].includes(action) ? new Uint8Array(await request.arrayBuffer()) : null;
-    const runtime = await runtimeOf();
+    const runtime = await runtimeOf(runtimeOptionsFor(action));
     if (action === 'indexes') {
       if (key !== '' || side !== 'private') throw new IdentityError('FORBIDDEN');
       await prepareCataloguePlan(runtime, await request.text(), send);

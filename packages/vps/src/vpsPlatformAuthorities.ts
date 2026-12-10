@@ -151,6 +151,7 @@ export class VpsPlatformAuthorities {
       sourcePolicy: this.contentSourcePolicyOf(),
       contentFetch: fetchImpl,
       internalDatabase: db.openInternalDatabase,
+      assertPublishedMedia: (database, projectId, document) => new MediaPublicationGuard(database).assertPublished(projectId, document),
     };
   }
 

@@ -92,11 +92,12 @@ export interface IPortablePlatformAuthorityContext {
   readonly sourcePolicy?: IRootSourcePolicyPort;
   readonly contentFetch: typeof fetch;
   readonly internalDatabase: (projectId: string) => IDatabaseRpc | null;
+  readonly assertPublishedMedia?: (database: ISqlDatabase, projectId: string, document: unknown) => Promise<void>;
 }
 
 export function portablePlatformContentFor(
   projectId: string,
-  ctx: Pick<IPortablePlatformAuthorityContext, 'database' | 'platform' | 'verifier' | 'ttlMs' | 'sourcePolicy' | 'contentFetch'>,
+  ctx: Pick<IPortablePlatformAuthorityContext, 'database' | 'platform' | 'verifier' | 'ttlMs' | 'sourcePolicy' | 'contentFetch' | 'assertPublishedMedia'>,
   source?: IRootSourceAdmission,
 ): ReturnType<typeof rootContentController> {
   return rootContentController(projectId, {
@@ -108,6 +109,7 @@ export function portablePlatformContentFor(
     schemas: createContentSchemas(serverSchemaBuilder),
     sourcePolicy: ctx.sourcePolicy,
     fetch: ctx.contentFetch,
+    ...(ctx.assertPublishedMedia ? { assertPublishedMedia: ctx.assertPublishedMedia } : {}),
   }, source);
 }
 

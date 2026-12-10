@@ -3,6 +3,7 @@ import { runSystemPageRequest } from '../authorities/content/systemPageRelease';
 import { SITE_ICON_COMMAND_PATH } from '@mosetta/content/siteIconMutations';
 import { IdentityError } from '@mosetta/identity';
 import type { FactoryGate } from '@mosetta/server/factoryGate';
+import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import type { ProjectSecrets } from '@mosetta/server/secrets';
 import { runOperatorMigrationRequest } from '../authorities/content/operatorMigration';
 import type { personalPlatformRuntimeOf } from '../authorities/personal/personalPlatform';
@@ -244,6 +245,8 @@ interface IInternalRouteOptions {
   readonly contentFetch: () => typeof fetch;
   readonly internalHttp: () => PlatformInternalHttp;
   readonly secrets?: () => ProjectSecrets | null;
+  readonly internalDatabase?: (projectId: string) => IDatabaseRpc | null;
+  readonly internalMigrations?: Parameters<IDatabaseRpc['migrate']>[0];
 }
 
 /** Handles `/internal/authorization/*`, `/internal/platform/content/rebuild-manifests`, `/internal/platform/operator/migrate`, and `/internal/platform/*`. */
@@ -268,6 +271,8 @@ export async function handlePlatformInternalRoutes(request: Request, options: II
       providers,
       contentFetch: options.contentFetch(),
       secrets: options.secrets?.() ?? configSecrets ?? null,
+      internalDatabase: options.internalDatabase,
+      internalMigrations: options.internalMigrations,
     });
   }
   if (pathname.startsWith(PLATFORM_INTERNAL_PREFIX + '/')) {

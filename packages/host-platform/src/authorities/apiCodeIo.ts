@@ -78,7 +78,7 @@ function sourcePolicyOf(config: IApiCodeIoConfig, admission?: IRootSourceAdmissi
 
 function openCodeIoFetcher(config: IApiCodeIoConfig, props: TCodeIoProps, options: { readonly ctx?: IHostContext; readonly admission?: IRootSourceAdmission }): ICallerFetch {
   if (!options.admission) {
-    return { fetch: (request: Request) => codeIoFetch(request, () => rootCodeIoRuntime(config, props), config.storeFetch) };
+    return { fetch: (request: Request) => codeIoFetch(request, (runtimeOpts) => rootCodeIoRuntime(config, props, runtimeOpts), config.storeFetch) };
   }
   const create = options.ctx?.exports?.CodeIo;
   if (typeof create !== 'function') throw new IdentityError('INVALID_CONFIG');
