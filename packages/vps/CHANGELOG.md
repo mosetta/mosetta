@@ -1,5 +1,28 @@
 # @mosetta/vps
 
+## 0.0.10
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/core@0.0.52
+  - @mosetta/auth-service@0.0.12
+  - @mosetta/host-platform@0.0.12
+  - @mosetta/backup@0.0.3
+  - @mosetta/cluster-nats@0.0.3
+  - @mosetta/content@0.0.52
+  - @mosetta/identity@0.0.52
+  - @mosetta/mcp@0.0.11
+  - @mosetta/media@0.0.11
+  - @mosetta/router@0.0.52
+  - @mosetta/s3-media@0.0.10
+  - @mosetta/server@0.0.52
+  - @mosetta/server-action@0.0.52
+  - @mosetta/services@0.0.11
+  - @mosetta/sqlite-http@0.0.3
+  - @mosetta/stores@0.0.52
+  - @mosetta/tenancy@0.0.52
+
 ## 0.0.9
 
 ### Patch Changes

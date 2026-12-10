@@ -1,5 +1,18 @@
 # @mosetta/s3-media
 
+## 0.0.10
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/core@0.0.52
+  - @mosetta/host-platform@0.0.12
+  - @mosetta/content@0.0.52
+  - @mosetta/media@0.0.11
+  - @mosetta/server@0.0.52
+  - @mosetta/stores@0.0.52
+  - @mosetta/tenancy@0.0.52
+
 ## 0.0.9
 
 ### Patch Changes

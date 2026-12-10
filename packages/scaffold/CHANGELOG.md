@@ -1,5 +1,12 @@
 # @mosetta/scaffold
 
+## 0.0.7
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/core@0.0.52
+
 ## 0.0.5
 
 ### Patch Changes

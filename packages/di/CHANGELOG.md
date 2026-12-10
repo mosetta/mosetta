@@ -1,5 +1,7 @@
 # @mosetta/di
 
+## 0.0.52
+
 ## 0.0.45
 
 ### Patch Changes

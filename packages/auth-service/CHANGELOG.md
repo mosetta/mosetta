@@ -1,5 +1,18 @@
 # @mosetta/auth-service
 
+## 0.0.12
+
+### Patch Changes
+
+- Stage auth allowlist, end-to-end traceId propagation, hybrid source map stack symbolication, external ServerAction and SSR diagnostics with `mosetta logs`, and read-only `mosetta doctor --env`.
+- Updated dependencies
+  - @mosetta/core@0.0.52
+  - @mosetta/host-platform@0.0.12
+  - @mosetta/identity@0.0.52
+  - @mosetta/server@0.0.52
+  - @mosetta/server-action@0.0.52
+  - @mosetta/tenancy@0.0.52
+
 ## 0.0.10
 
 ### Patch Changes

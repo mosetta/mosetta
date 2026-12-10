@@ -1,5 +1,13 @@
 # @mosetta/telemetry
 
+## 0.0.6
+
+### Patch Changes
+
+- Stage auth allowlist, end-to-end traceId propagation, hybrid source map stack symbolication, external ServerAction and SSR diagnostics with `mosetta logs`, and read-only `mosetta doctor --env`.
+- Updated dependencies
+  - @mosetta/core@0.0.52
+
 ## 0.0.3
 
 ### Patch Changes
