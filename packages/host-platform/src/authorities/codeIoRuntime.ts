@@ -42,6 +42,7 @@ interface ICodeIoInvocationCache {
   verifyingProof: Promise<IAccessProof> | null;
   verifiedSourcePolicy: ({ readonly slot: 'platform' } & IRootSourceAdmission['seal']) | null;
   providerGeneration: { readonly key: string; readonly value: string } | null;
+  loadingRuntime: Promise<Awaited<ReturnType<typeof rootResourceRuntime>>> | null;
   readonly permissions: Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'>;
   readonly materializedSnapshot: IMaterializedSnapshotSlot;
   readonly sourceSlot: IResourceSourceSlot;
@@ -69,6 +70,7 @@ function newInvocationCache(config: IRootCodeIoConfig): ICodeIoInvocationCache {
     verifyingProof: null,
     verifiedSourcePolicy: null,
     providerGeneration: null,
+    loadingRuntime: null,
     permissions: requestScopedPermissions(config.permissions),
     materializedSnapshot: { current: null },
     sourceSlot: { current: null },
@@ -227,16 +229,25 @@ async function loadCodeIoResourceState(
   if (pending) {
     cache.materializedSnapshot.current = null;
     cache.sourceSlot.current = null;
+    cache.loadingRuntime = null;
   }
   const scopedConfig: IRootCodeIoConfig = { ...config, verifier, permissions: cache.permissions };
-  const runtime = pending
-    ? { source: await new SqlProjectResourceCatalogues(config.database).source(selected.projectId), current: null }
-    : await rootResourceRuntime(scopedConfig, selected.projectId, props.credential, {
+  const loadFresh = (): Promise<Awaited<ReturnType<typeof rootResourceRuntime>>> => {
+    if (cache.loadingRuntime) return cache.loadingRuntime;
+    const loading = rootResourceRuntime(scopedConfig, selected.projectId, props.credential, {
       ...(sourcePolicy ? { sourcePolicy } : {}),
       reuseMaterializedSnapshot: true,
       materializedSnapshotSlot: cache.materializedSnapshot,
       sourceSlot: cache.sourceSlot,
+    }).finally(() => {
+      if (cache.loadingRuntime === loading) cache.loadingRuntime = null;
     });
+    cache.loadingRuntime = loading;
+    return loading;
+  };
+  const runtime = pending
+    ? { source: await new SqlProjectResourceCatalogues(config.database).source(selected.projectId), current: null }
+    : await loadFresh();
   if (runtime.source.project.ready !== true || runtime.source.sourceKey !== selected.sourceKey
     || runtime.source.sourceGeneration !== selected.sourceGeneration + (pending ? 1 : 0)) throw new IdentityError('FORBIDDEN');
   return runtime;
@@ -252,6 +263,7 @@ export async function rootCodeIoRuntime(
   if (options?.fresh) {
     cache.materializedSnapshot.current = null;
     cache.sourceSlot.current = null;
+    cache.loadingRuntime = null;
   }
   const proof = await verifyCodeIoCredential(config, props, cache);
   const verifier = cachedVerifierFor(config.verifier, props.credential, proof);
