@@ -8,15 +8,15 @@ export function upgradePinnedTileRef(
   text: string,
   latestVersions: ReadonlyMap<string, string>,
 ): { readonly value: string; readonly changed: boolean } {
-  const isBlueprint = parseBlueprintRef(text);
-  const parsed = isBlueprint ?? parseTileId(text);
+  const explicitTile = parseTileId(text);
+  const parsed = explicitTile ?? parseBlueprintRef(text);
   if (!parsed || parsed.version === 'live') return { value: text, changed: false };
   const latest = latestVersions.get(`${parsed.pkg}/${parsed.tile}/${parsed.facet}`)
     ?? (parsed.facet === 'component' ? latestVersions.get(`${parsed.pkg}/${parsed.tile}`) : undefined);
   if (!latest || compareVersions(latest, parsed.version) <= 0) return { value: text, changed: false };
-  const value = isBlueprint
-    ? formatBlueprintRef({ pkg: parsed.pkg, version: latest, tile: parsed.tile })
-    : formatTileId({ pkg: parsed.pkg, version: latest, tile: parsed.tile, facet: parsed.facet });
+  const value = explicitTile
+    ? formatTileId({ pkg: parsed.pkg, version: latest, tile: parsed.tile, facet: parsed.facet })
+    : formatBlueprintRef({ pkg: parsed.pkg, version: latest, tile: parsed.tile });
   return { value, changed: value !== text };
 }
 
