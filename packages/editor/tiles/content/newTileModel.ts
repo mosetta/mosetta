@@ -1,5 +1,6 @@
 // Domain model and dev-server client for scaffolding new tiles in the local workbench.
 import { useEffect, useState } from 'react';
+import { useHostDescription, type IProjectInfo } from '../workbench/projectInfo';
 
 export const DEV_INFO_PATH = '/__mosetta__/dev/info';
 export const TILE_NAME_RE = /^[a-z][A-Za-z0-9]*$/;
@@ -59,6 +60,11 @@ const pickPrimaryFile = (files: readonly string[]): string | null => files.find(
 
 /** Pure validation, preset, file-plan, and response-parsing rules for the New Tile dialog. */
 export class NewTileModel {
+  /** Local dev-server tile scaffolding is only advertised when signed in via the local dev runtime. */
+  static supportsDevTileCreator(info: Pick<IProjectInfo, 'signedIn'> | null): boolean {
+    return info?.signedIn?.via === 'local';
+  }
+
   static presetDraftOf(preset: TTilePreset, currentName: string): INewTileDraft {
     switch (preset) {
       case 'ui':
@@ -190,8 +196,14 @@ export class DevTileCreatorClient {
 export const devTileCreatorClient = new DevTileCreatorClient();
 
 export function useDevTileCreator(): IDevTileCreator | null {
+  const { info, known } = useHostDescription();
+  const supported = known && NewTileModel.supportsDevTileCreator(info);
   const [creator, setCreator] = useState<IDevTileCreator | null>(null);
   useEffect(() => {
+    if (!supported) {
+      setCreator(null);
+      return;
+    }
     let alive = true;
     void devTileCreatorClient.discover().then((found) => {
       if (alive) setCreator(found);
@@ -199,6 +211,6 @@ export function useDevTileCreator(): IDevTileCreator | null {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [supported]);
   return creator;
 }

@@ -109,6 +109,13 @@ describe('NewTileModel and DevTileCreatorClient', () => {
       },
     });
   });
+
+  it('only probes local dev tile scaffolding for local-dev sessions', () => {
+    expect(NewTileModel.supportsDevTileCreator({ signedIn: { via: 'local', login: 'Developer' } })).toBe(true);
+    expect(NewTileModel.supportsDevTileCreator({ signedIn: { via: 'password', login: 'owner@example.com' } })).toBe(false);
+    expect(NewTileModel.supportsDevTileCreator({ signedIn: null })).toBe(false);
+    expect(NewTileModel.supportsDevTileCreator(null)).toBe(false);
+  });
 });
 
 describe('BlockPickerModel and ContentToolsSupport', () => {
