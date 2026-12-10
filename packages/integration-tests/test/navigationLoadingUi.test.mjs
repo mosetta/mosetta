@@ -59,6 +59,7 @@ describe('Workbench navigation loading, race cancellation, shallow fast-path, an
         'react-dom': path.join(modules, 'react-dom'),
         scheduler: path.join(modules, 'scheduler'),
         '@mosetta/ui': path.join(source, 'ui/src/ui.ts'),
+        '@mosetta/ui/error-notice.css': path.join(source, 'ui/css/error-notice.css'),
         '@mosetta/ui/top-progress-bar.css': path.join(source, 'ui/css/top-progress-bar.css'),
       },
     });

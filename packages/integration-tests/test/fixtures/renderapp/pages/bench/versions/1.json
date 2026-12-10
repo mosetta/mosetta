@@ -27,7 +27,7 @@
   "children": [
     {
       "id": "bench-dock",
-      "reference": "@mosetta/ui-kit-react@0.0.11/dock",
+      "reference": "@mosetta/ui-kit-react@0.0.12/dock",
       "settings": {
         "storageKey": "bench",
         "panels": [
@@ -54,7 +54,7 @@
       "children": [
         {
           "id": "explorer-title",
-          "reference": "@mosetta/ui-kit-react@0.0.11/heading",
+          "reference": "@mosetta/ui-kit-react@0.0.12/heading",
           "settings": {
             "text": "Page tree",
             "level": 4
@@ -63,7 +63,7 @@
         },
         {
           "id": "canvas-text",
-          "reference": "@mosetta/ui-kit-react@0.0.11/text",
+          "reference": "@mosetta/ui-kit-react@0.0.12/text",
           "settings": {
             "text": "live-preview will appear here",
             "tone": "muted",
@@ -73,7 +73,7 @@
         },
         {
           "id": "inspector-card",
-          "reference": "@mosetta/ui-kit-react@0.0.11/card",
+          "reference": "@mosetta/ui-kit-react@0.0.12/card",
           "settings": {
             "title": "Node settings",
             "description": "forms will arrive later"
