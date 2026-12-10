@@ -35,17 +35,24 @@ export const DEFAULT_VARIANT = 'Default';
 /** a block at any version → the newest version of it the catalog offers; undefined — the catalog has none of it */
 export type TLatestOf = (reference: string) => string | undefined;
 
+const stripComponentFacet = (ref: string): string => (ref.endsWith('/component') ? ref.slice(0, -'/component'.length) : ref);
+
 /** the newest version of every block among some catalog ids */
 export function latestIn(ids: Iterable<string>): TLatestOf {
   const newest = new Map<string, string>();
   for (const id of ids) {
     const version = versionOfReference(id);
     if (!version) continue;
-    const key = withVersion(id, '0');
+    const normalized = stripComponentFacet(id);
+    const key = withVersion(normalized, '0');
     const held = newest.get(key);
-    if (!held || compareVersions(version, versionOfReference(held) ?? '0') > 0) newest.set(key, id);
+    if (!held || compareVersions(version, versionOfReference(held) ?? '0') > 0) newest.set(key, normalized);
   }
-  return (reference) => newest.get(withVersion(reference, '0'));
+  return (reference) => {
+    const hit = newest.get(withVersion(stripComponentFacet(reference), '0'));
+    if (!hit) return undefined;
+    return reference.endsWith('/component') ? `${hit}/component` : hit;
+  };
 }
 
 /**

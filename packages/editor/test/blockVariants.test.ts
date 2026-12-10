@@ -118,5 +118,16 @@ describe('a facet at its own version', () => {
     expect(shown.children[0].children[0].reference, 'the newest image the catalog has').toBe('@mosetta/ui-kit-react@0.0.10/image');
     expect(shown.children[0].reference, 'its own distribution\'s still at the facet\'s version').toBe('@mosetta/blog-kit@0.2.0/slider');
     expect(latest('@mosetta/ui-kit-react@0.0.1/video'), 'none of it in the catalog: the version written stays').toBeUndefined();
+
+    // real catalog entries carry the explicit `/component` facet suffix while editor preview trees
+    // use shorthand blueprint references (`@pkg@ver/tile`) — both must match and preserve format
+    const fromCatalogIds = latestIn([
+      '@mosetta/ui-kit-react@0.0.4/image/component',
+      '@mosetta/ui-kit-react@0.0.11/image/component',
+    ]);
+    const servedFromCatalog = atOwnVersion(facet, '@mosetta/blog-kit@0.2.0/slider', fromCatalogIds);
+    const shownFromCatalog = servedFromCatalog.preview as { children: { reference: string; children: { reference: string }[] }[] };
+    expect(shownFromCatalog.children[0].children[0].reference).toBe('@mosetta/ui-kit-react@0.0.11/image');
+    expect(fromCatalogIds('@mosetta/ui-kit-react@0.0.1/image/component')).toBe('@mosetta/ui-kit-react@0.0.11/image/component');
   });
 });
