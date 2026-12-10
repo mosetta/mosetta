@@ -28,6 +28,8 @@ export interface IEdgeRuntimeCreateOptions {
   readonly servicePath: string;
   readonly memoryLimitMb?: number;
   readonly workerTimeoutMs?: number;
+  readonly cpuTimeSoftLimitMs?: number;
+  readonly cpuTimeHardLimitMs?: number;
   readonly noModuleCache?: boolean;
   readonly allowRemoteModules?: boolean;
   readonly permissions?: { readonly allow_net: readonly string[] };

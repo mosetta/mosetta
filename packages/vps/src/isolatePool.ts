@@ -15,14 +15,32 @@ export interface IWarmIsolatePoolOptions {
   readonly workerTimeoutMs: number;
 }
 
-const TRUSTED_CODE_PUBLISH_TIMEOUT_MS = 180_000;
+const TRUSTED_CODE_PUBLISH_TIMEOUT_MS = 300_000;
+const TRUSTED_CODE_PUBLISH_CPU_SOFT_LIMIT_MS = 15_000;
+const TRUSTED_CODE_PUBLISH_CPU_HARD_LIMIT_MS = 30_000;
 const TRUSTED_CODE_PUBLISH_ISOLATE_RE = /^(?:iso:\|.+:)?sa:@mosetta\/api@[^/+:]+\/code\/server(?:\+|$)/;
+
+export interface IIsolateExecutionLimits {
+  readonly workerTimeoutMs: number;
+  readonly cpuTimeSoftLimitMs?: number;
+  readonly cpuTimeHardLimitMs?: number;
+}
+
+/** Only the trusted system code-publish isolate receives an extended wall-clock and CPU budget for large multi-file palette uploads over cross-node VPS links. */
+export function isolateLimitsFor(name: string, defaultTimeoutMs: number): IIsolateExecutionLimits {
+  if (!TRUSTED_CODE_PUBLISH_ISOLATE_RE.test(name)) {
+    return { workerTimeoutMs: defaultTimeoutMs };
+  }
+  return {
+    workerTimeoutMs: Math.max(defaultTimeoutMs, TRUSTED_CODE_PUBLISH_TIMEOUT_MS),
+    cpuTimeSoftLimitMs: TRUSTED_CODE_PUBLISH_CPU_SOFT_LIMIT_MS,
+    cpuTimeHardLimitMs: TRUSTED_CODE_PUBLISH_CPU_HARD_LIMIT_MS,
+  };
+}
 
 /** Only the trusted system code-publish isolate receives an extended wall-clock budget for multi-MB palette uploads over cross-node VPS links. */
 export function isolateTimeoutFor(name: string, defaultTimeoutMs: number): number {
-  return TRUSTED_CODE_PUBLISH_ISOLATE_RE.test(name)
-    ? Math.max(defaultTimeoutMs, TRUSTED_CODE_PUBLISH_TIMEOUT_MS)
-    : defaultTimeoutMs;
+  return isolateLimitsFor(name, defaultTimeoutMs).workerTimeoutMs;
 }
 
 /** Wraps a streaming response body so `finish()` fires only once the stream closes, errors, or cancels. */
@@ -142,7 +160,7 @@ export class WarmIsolatePool {
       allowRemoteModules: false,
       permissions: { allow_net: [this.allowedHost] },
       memoryLimitMb: this.memoryLimitMb,
-      workerTimeoutMs: isolateTimeoutFor(name, this.workerTimeoutMs),
+      ...isolateLimitsFor(name, this.workerTimeoutMs),
       noModuleCache: ephemeral,
       forceCreate: ephemeral,
       ...(importMapPath ? { importMapPath } : {}),
@@ -167,7 +185,7 @@ export class WarmIsolatePool {
         allowRemoteModules: false,
         permissions: { allow_net: [this.allowedHost] },
         memoryLimitMb: this.memoryLimitMb,
-        workerTimeoutMs: isolateTimeoutFor(name, this.workerTimeoutMs),
+        ...isolateLimitsFor(name, this.workerTimeoutMs),
         noModuleCache: false,
         forceCreate: true,
         ...(previous.importMapPath ? { importMapPath: previous.importMapPath } : {}),
