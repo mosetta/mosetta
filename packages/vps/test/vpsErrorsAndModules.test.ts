@@ -241,7 +241,7 @@ describe('Isolate materializer validation and CapabilityBridge error paths', () 
     expect(secondDrained.status).toBe(403);
 
     const entrySource = renderDenoEntrySource({});
-    expect(entrySource).toContain('function makeTelemetryProxy');
+    expect(entrySource.match(/function makeTelemetryProxy/g)).toHaveLength(1);
     expect(entrySource).toContain('cap.kind === \'telemetry\'');
     bridge.dispose();
   });

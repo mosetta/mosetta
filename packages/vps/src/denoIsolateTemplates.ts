@@ -116,24 +116,6 @@ function renderStoreProxySnippet(): string {
       return assertNotCapError(res);
     },
   };
-}
-
-function makeTelemetryProxy(token, binding) {
-  return {
-    async emit(events) {
-      const res = await capFetch({
-        method: 'POST',
-        headers: {
-          ${JSON.stringify(VPS_CAP_TOKEN_HEADER)}: token,
-          ${JSON.stringify(VPS_CAP_BINDING_HEADER)}: binding,
-          ${JSON.stringify(VPS_CAP_OP_HEADER)}: 'emit',
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({ events }),
-      });
-      await assertNotCapError(res);
-    },
-  };
 }`;
 }
 
