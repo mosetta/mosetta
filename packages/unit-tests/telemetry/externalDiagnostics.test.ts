@@ -218,6 +218,14 @@ describe('PM-0004 external ServerAction & SSR diagnostics and mosetta logs', () 
     const rawLines = logsLinesOf(res, { raw: true }).join('\n');
     expect(rawLines).toContain('min.js:1:42');
 
+    // Also exercise unauthenticated 401 path and cabinet auto-derivation from --site URL
+    await expect(runLogs(process.cwd(), {
+      site: 'https://docs.mosetta.link',
+      dir: '/nonexistent-dir-for-test',
+      env: {},
+      fetchImpl: () => Promise.resolve(Response.json({ error: { code: 'UNAUTHORIZED' } }, { status: 401 })),
+    })).rejects.toThrow(/401|sign in/i);
+
     // Honest failure on 503 telemetry unavailable
     await expect(runLogs(process.cwd(), {
       ...parsed,

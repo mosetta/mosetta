@@ -48,7 +48,7 @@ describe('PM-0036 mosetta doctor --env and VPS one-time bootstrap owner token', 
         return Promise.resolve(new Response(null, { status: 204, headers: { 'access-control-allow-origin': '*' } }));
       }
       if (url === 'https://api.mosetta.dev/v1/operator/migrate') {
-        return Promise.resolve(Response.json({ ok: true, recordedMigrations: ['0001_init.sql'] }));
+        return Promise.resolve(Response.json({ ok: true, ioOps: [], creations: [] }));
       }
       if (url === 'https://docs.mosetta.dev/__mosetta__/project') {
         return Promise.resolve(Response.json({ capabilities: { telemetry: '/__mosetta__/telemetry' } }));
