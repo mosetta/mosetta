@@ -1,5 +1,24 @@
+import { compareVersions } from '@mosetta/content/versions';
+import { formatBlueprintRef, formatTileId, parseBlueprintRef, parseTileId } from '@mosetta/core/naming';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import type { ISqlDatabase } from '@mosetta/tenancy';
+
+/** Upgrades an outdated pinned tile/blueprint ref (e.g. `@mosetta/ui-kit-react@0.0.9/dock`) to the latest catalog version. */
+export function upgradePinnedTileRef(
+  text: string,
+  latestVersions: ReadonlyMap<string, string>,
+): { readonly value: string; readonly changed: boolean } {
+  const isBlueprint = parseBlueprintRef(text);
+  const parsed = isBlueprint ?? parseTileId(text);
+  if (!parsed || parsed.version === 'live') return { value: text, changed: false };
+  const latest = latestVersions.get(`${parsed.pkg}/${parsed.tile}/${parsed.facet}`)
+    ?? (parsed.facet === 'component' ? latestVersions.get(`${parsed.pkg}/${parsed.tile}`) : undefined);
+  if (!latest || compareVersions(latest, parsed.version) <= 0) return { value: text, changed: false };
+  const value = isBlueprint
+    ? formatBlueprintRef({ pkg: parsed.pkg, version: latest, tile: parsed.tile })
+    : formatTileId({ pkg: parsed.pkg, version: latest, tile: parsed.tile, facet: parsed.facet });
+  return { value, changed: value !== text };
+}
 
 export interface IMigratedInternalProject {
   readonly id: string;

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import { codeIoFetch } from '../src/authorities/codeIoProtocol';
+import { upgradePinnedTileRef } from '../src/authorities/content/operatorInternalMigration';
 import { migrateOperatorInternalDatabases, runOperatorMigrationRequest } from '../src/authorities/content/operatorMigration';
 
 function fakeRegistryDb(rows: readonly { readonly id: string; readonly subdomain: string }[]): ISqlDatabase {
@@ -106,5 +107,32 @@ describe('codeIoFetch fresh runtime on catalogue indexes', () => {
     }), runtimeOf);
 
     expect(seen).toEqual([{ fresh: true }, undefined]);
+  });
+});
+
+describe('upgradePinnedTileRef', () => {
+  const latest = new Map([
+    ['@mosetta/ui-kit-react/dock', '0.0.11'],
+    ['@mosetta/ui-kit-react/dock/component', '0.0.11'],
+    ['@mosetta/editor/page', '0.0.109'],
+  ]);
+
+  it('upgrades outdated pinned blueprint and tile refs and stays idempotent on latest/live refs', () => {
+    expect(upgradePinnedTileRef('@mosetta/ui-kit-react@0.0.9/dock', latest)).toEqual({
+      value: '@mosetta/ui-kit-react@0.0.11/dock',
+      changed: true,
+    });
+    expect(upgradePinnedTileRef('@mosetta/ui-kit-react@0.0.9/dock/component', latest)).toEqual({
+      value: '@mosetta/ui-kit-react@0.0.11/dock/component',
+      changed: true,
+    });
+    expect(upgradePinnedTileRef('@mosetta/ui-kit-react@0.0.11/dock', latest)).toEqual({
+      value: '@mosetta/ui-kit-react@0.0.11/dock',
+      changed: false,
+    });
+    expect(upgradePinnedTileRef('@mosetta/editor@live/workbench/prefab', latest)).toEqual({
+      value: '@mosetta/editor@live/workbench/prefab',
+      changed: false,
+    });
   });
 });

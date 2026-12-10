@@ -6,6 +6,7 @@ import type { IStoreConnector } from '@mosetta/stores';
 import { PALETTE_ID_RE, paletteIdOf } from '@mosetta/tenancy';
 import type { IProjectRecord, ISqlDatabase, ISqlStatement } from '@mosetta/tenancy';
 import { readStoreCatalog } from '../../palettes/storeCatalogReader';
+import { upgradePinnedTileRef } from './operatorInternalMigration';
 
 const SYSTEM_PALETTES = ['@mosetta/cabinet', '@mosetta/docs', '@mosetta/landing', '@mosetta/assistant'] as const;
 const SYSTEM_PALETTE_OWNERS: Readonly<Record<string, string>> = {
@@ -106,7 +107,7 @@ function rewriteLegacyString(
   projectNamespace: string,
   latestVersions: ReadonlyMap<string, string>,
 ): { readonly value: string; readonly changed: boolean } {
-  if (!text.includes(LEGACY_NS_MARKER)) return { value: text, changed: false };
+  if (!text.includes(LEGACY_NS_MARKER)) return upgradePinnedTileRef(text, latestVersions);
   let changed = false;
   const value = text.replace(LEGACY_TOKEN_RE, (...groups: string[]) => {
     const [full, legacyBrand, facet, tile, ver] = groups;
