@@ -12,7 +12,7 @@ import { FixedCredentialStoreReadAuthority, available, readBoundedResponseBody }
 import type { IResourceReadLease, IResourceStorePrimary } from './resourceReadAuthority';
 import { SourcePinnedStoreCapability, publicResourceStoreCapability } from './resourcePinnedStore';
 import type { ISourcePinnedStoreAsset, ISourcePinnedStoreAssets } from './resourcePinnedStore';
-import { readWorkbenchList } from './resourceWorkbenchList';
+import { readWorkbenchAll, readWorkbenchList } from './resourceWorkbenchList';
 
 export { FixedCredentialStoreReadAuthority, SourcePinnedStoreCapability, publicResourceStoreCapability };
 export type { IResourceReadLease, IResourceStorePrimary, ISourcePinnedStoreAsset, ISourcePinnedStoreAssets };
@@ -29,7 +29,7 @@ export interface IScopedListedObject extends IListedObject {
 
 const ICON_DATA_RE = /^icons\/([A-Za-z0-9_-]{1,128})\.json$/;
 // Virtual files in the invocation-bound content capability, never fetched from object storage.
-const WORKBENCH_LIST_RE = /^_workbench\/(pages|prefabs)\.json$/;
+const WORKBENCH_LIST_RE = /^_workbench\/(pages|prefabs|all)\.json$/;
 const PROJECT_STATIC_KEYS = new Set<string>([CONFIG_PATH, ICON_PATH, ROOTS_PATH, MANIFEST_PATH]);
 const missing = (): Response => new Response(null, { status: 404 });
 const targetOf = ({ resourceId, incarnation, accessVersion }: IResourceOwnership): IResourceStoreTarget => ({ resourceId, incarnation, accessVersion });
@@ -159,7 +159,11 @@ export class ResourceStoreCapability implements IStoreCapability {
   private async getThrough(key: string, etag?: string | null): Promise<Response> {
     safeStoreKey(key);
     const listing = WORKBENCH_LIST_RE.exec(key);
-    if (listing) return readWorkbenchList(this.#manifests, this.#authority, listing[1] as TContentKind);
+    if (listing) {
+      return listing[1] === 'all'
+        ? readWorkbenchAll(this.#manifests, this.#authority)
+        : readWorkbenchList(this.#manifests, this.#authority, listing[1] as TContentKind);
+    }
     const projectFile = await this.getProjectFile(key, etag);
     if (projectFile !== null) return projectFile;
     const target = readable(key);

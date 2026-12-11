@@ -113,33 +113,32 @@ export class ContentManifestReadStore {
     };
   }
 
-  async listEntities(projectId: string, kind: TContentKind): Promise<readonly IContentEntityRecord[]> {
-    if (!AccessPassPolicy.text(projectId, 512) || !ContentManifestValidator.isKind(kind)) {
-      throw new IdentityError('INVALID_REQUEST');
-    }
+  private async loadEntities(projectId: string, kind?: TContentKind): Promise<readonly IContentEntityRecord[]> {
+    const kindSql = kind ? ' AND e.kind = ?' : '';
+    const args = kind ? [projectId, kind] : [projectId];
     const [entityRows, versionRows, draftRows] = await Promise.all([
       this.db.prepare(
         'SELECT r.*, e.kind AS entity_kind, e.name AS entity_name, e.live_rev, e.next_rev, e.locked, '
         + 'e.type AS entity_type, e.endpoint AS entity_endpoint, e.names_json, e.deleted '
         + 'FROM project_content_entities e '
         + 'JOIN resource_ownership r ON r.project_id = e.project_id AND r.resource_id = e.resource_id '
-        + 'WHERE e.project_id = ? AND e.kind = ? AND e.deleted = 0 AND r.state = \'live\' '
-        + 'ORDER BY e.name',
-      ).bind(projectId, kind).all<IEntityJoinedRow>(),
+        + `WHERE e.project_id = ?${kindSql} AND e.deleted = 0 AND r.state = 'live' `
+        + 'ORDER BY e.kind, e.name',
+      ).bind(...args).all<IEntityJoinedRow>(),
       this.db.prepare(
         'SELECT v.resource_id, v.rev, v.status, v.blob_key, v.blob_sha256, v.pattern, v.roots_entry_json, v.created_at_ms '
         + 'FROM project_content_versions v '
         + 'JOIN project_content_entities e ON e.project_id = v.project_id AND e.resource_id = v.resource_id '
-        + 'WHERE e.project_id = ? AND e.kind = ? AND e.deleted = 0 '
+        + `WHERE e.project_id = ?${kindSql} AND e.deleted = 0 `
         + 'ORDER BY v.resource_id, v.rev',
-      ).bind(projectId, kind).all<IVersionRow>(),
+      ).bind(...args).all<IVersionRow>(),
       this.db.prepare(
         'SELECT d.resource_id, d.draft_id, d.seq, d.base_rev, d.blob_key, d.blob_sha256, d.created_at, d.title, d.pattern, d.updated_at_ms '
         + 'FROM project_content_drafts d '
         + 'JOIN project_content_entities e ON e.project_id = d.project_id AND e.resource_id = d.resource_id '
-        + 'WHERE e.project_id = ? AND e.kind = ? AND e.deleted = 0 '
+        + `WHERE e.project_id = ?${kindSql} AND e.deleted = 0 `
         + 'ORDER BY d.resource_id, d.updated_at_ms DESC, d.draft_id',
-      ).bind(projectId, kind).all<IDraftRow>(),
+      ).bind(...args).all<IDraftRow>(),
     ]);
 
     const versionsByResource = new Map<string, IContentVersionRecord[]>();
@@ -160,6 +159,20 @@ export class ContentManifestReadStore {
       versionsByResource.get(row.resource_id) ?? [],
       draftsByResource.get(row.resource_id) ?? [],
     ));
+  }
+
+  async listEntities(projectId: string, kind: TContentKind): Promise<readonly IContentEntityRecord[]> {
+    if (!AccessPassPolicy.text(projectId, 512) || !ContentManifestValidator.isKind(kind)) {
+      throw new IdentityError('INVALID_REQUEST');
+    }
+    return this.loadEntities(projectId, kind);
+  }
+
+  async listAllEntities(projectId: string): Promise<readonly IContentEntityRecord[]> {
+    if (!AccessPassPolicy.text(projectId, 512)) {
+      throw new IdentityError('INVALID_REQUEST');
+    }
+    return this.loadEntities(projectId);
   }
 
   async readEntity(projectId: string, kind: TContentKind, name: string): Promise<IContentEntityRecord | null> {

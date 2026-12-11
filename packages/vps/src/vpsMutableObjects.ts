@@ -134,19 +134,65 @@ export class VpsMutableObjects {
     return new Response(null, written.etag ? { status: 200, headers: { etag: written.etag } } : { status: 204 });
   }
 
-  /** Finishes a SQL-accepted publication whose publisher disconnected before syncing its object. */
-  private async readManifest(bucket: string, key: string, legacy: TReadLegacyObject): Promise<IMutableObject> {
-    const project = await this.db.prepare(`SELECT p.id FROM projects p JOIN project_content_heads h ON h.project_id=p.id
-      WHERE p.id=? AND p.storage_prefix=? AND COALESCE(p.storage_bucket,?)=? AND p.ready=1 AND p.status='active'`)
-      .bind(key.split('/')[1], key.slice(0, -'manifest.json'.length), this.cfg.projectsBucket, bucket).first<{ id: string }>();
-    let current = await this.objects.read(bucket, key, legacy);
-    if (!project) return current;
+  /** Single-query fast path for reading a synced manifest + project head on one SQLite round-trip. */
+  private async readManifestFast(bucket: string, key: string): Promise<{
+    readonly object: IMutableObject | null;
+    readonly projectId: string | null;
+    readonly head: { readonly revision: number; readonly generation: string } | null;
+  }> {
+    await this.objects.ready();
+    const row = await this.db.prepare(
+      `SELECT o.body, o.etag, o.content_type AS contentType, o.cache_control AS cacheControl,
+              p.id AS projectId, h.revision AS headRevision, h.generation AS headGeneration
+       FROM (SELECT 1) AS _one
+       LEFT JOIN vps_mutable_objects o ON o.bucket = ? AND o.object_key = ?
+       LEFT JOIN projects p ON p.id = ? AND p.storage_prefix = ? AND COALESCE(p.storage_bucket, ?) = ? AND p.ready = 1 AND p.status = 'active'
+       LEFT JOIN project_content_heads h ON h.project_id = p.id`,
+    ).bind(bucket, key, key.split('/')[1], key.slice(0, -'manifest.json'.length), this.cfg.projectsBucket, bucket).first<{
+      body: Uint8Array | ArrayBuffer | null;
+      etag: string | null;
+      contentType: string | null;
+      cacheControl: string | null;
+      projectId: string | null;
+      headRevision: number | null;
+      headGeneration: string | null;
+    }>();
+    if (!row) return { object: null, projectId: null, head: null };
+    const body: Uint8Array<ArrayBuffer> | null = row.body instanceof Uint8Array
+      ? new Uint8Array(row.body)
+      : row.body
+        ? new Uint8Array(row.body)
+        : null;
+    const object = row.etag !== null || body !== null
+      ? { body, etag: row.etag, contentType: row.contentType, cacheControl: row.cacheControl }
+      : null;
+    const head = row.projectId && row.headRevision !== null && row.headGeneration !== null
+      ? { revision: row.headRevision, generation: row.headGeneration }
+      : null;
+    return { object, projectId: row.projectId, head };
+  }
+
+  private static isSynced(object: IMutableObject, head: { readonly revision: number; readonly generation: string }): boolean {
+    const old = manifestVersionOf(object);
+    return old?.revision === head.revision && old.generation === head.generation;
+  }
+
+  private async repairManifestLoop(
+    bucket: string,
+    key: string,
+    state: {
+      readonly projectId: string;
+      readonly initialObject: IMutableObject;
+      readonly initialHead: { readonly revision: number; readonly generation: string } | null;
+      readonly legacy: TReadLegacyObject;
+    },
+  ): Promise<IMutableObject> {
+    let current = state.initialObject;
     for (let attempt = 0; attempt < 3; attempt++) {
-      const head = await this.manifests.readHead(project.id);
-      if (!head) return current;
+      const head = attempt === 0 && state.initialHead ? state.initialHead : await this.manifests.readHead(state.projectId);
+      if (!head || VpsMutableObjects.isSynced(current, head)) return current;
       const old = manifestVersionOf(current);
-      if (old?.revision === head.revision && old.generation === head.generation) return current;
-      const desired = await this.manifests.buildManifest(project.id);
+      const desired = await this.manifests.buildManifest(state.projectId);
       // A newer SQL snapshot may have committed between reading the head and assembling the contents.
       if (old && old.revision > desired.revision) throw new VpsStorageError('Mutable manifest is ahead of the primary registry');
       const repaired = await this.objects.write(bucket, key, {
@@ -155,13 +201,29 @@ export class VpsMutableObjects {
         ifNoneMatch: current.etag === null ? '*' : null,
         contentType: JSON_TYPE,
         cacheControl: 'no-cache',
-      }, legacy);
+      }, state.legacy);
       if (repaired) {
-        await this.manifests.markManifestSynced(project.id, desired.revision, repaired.etag);
+        await this.manifests.markManifestSynced(state.projectId, desired.revision, repaired.etag);
         return repaired;
       }
-      current = await this.objects.read(bucket, key, legacy);
+      current = await this.objects.read(bucket, key, state.legacy);
     }
     throw new VpsStorageError('Unable to synchronize the mutable manifest');
+  }
+
+  /** Finishes a SQL-accepted publication whose publisher disconnected before syncing its object. */
+  private async readManifest(bucket: string, key: string, legacy: TReadLegacyObject): Promise<IMutableObject> {
+    const fast = await this.readManifestFast(bucket, key);
+    if (fast.object && (!fast.projectId || !fast.head || VpsMutableObjects.isSynced(fast.object, fast.head))) {
+      return fast.object;
+    }
+    const current = fast.object ?? await this.objects.read(bucket, key, legacy);
+    if (!fast.projectId) return current;
+    return this.repairManifestLoop(bucket, key, {
+      projectId: fast.projectId,
+      initialObject: current,
+      initialHead: fast.head,
+      legacy,
+    });
   }
 }

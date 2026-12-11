@@ -6,46 +6,44 @@ import {
   ContentError,
   ContentRepository,
   TContentSchemas,
-  ICatalogEntry,
-  IDistributionEntry,
-  ILibraryPrefabEntry,
   ILoadedContent,
   ILoadedDraft,
   IPageDoc,
   ManagedContentSnapshot,
   prefabAsPage,
 } from '@mosetta/content';
-import type { IContentMutationTarget, IContentReusePort, IContentTransport } from '@mosetta/content';
+import type { IContentMutationTarget, IContentReusePort, IContentTransport, TContentKind } from '@mosetta/content';
 import { CONFIG_PATH, draftPath } from '@mosetta/content/paths';
 import { DiInject, DiServerAction, ICreateSchema } from '@mosetta/server-action/server';
 import type { ZodType } from 'zod';
-import { CATALOG_TOKEN, CatalogService, CONTENT_PUBLISH, ContentAction, editedFormOf } from './contentBase';
+import { CONTENT_PUBLISH, ContentAction, editedFormOf } from './contentBase';
+import { CONTENT_CATALOG_ACTIONS, ListComponentsAction, PaletteDraftsAction, PaletteRolesAction } from './contentCatalogActions';
 import {
   IKindInput,
   IPageDraftListItem,
   IPageListEntry,
-  IPaletteDrafts,
-  IPaletteRoles,
   IPrefabTree,
-  listComponentsToken,
   listPagesToken,
   loadPageDraftToken,
   loadPageToken,
-  paletteDraftsToken,
-  paletteRolesToken,
   prefabTreesToken,
   projectConfigToken,
   publishedPrefabsToken,
   refreshLiveSiteToken,
 } from './contentCommon';
 
+export { ListComponentsAction, PaletteDraftsAction, PaletteRolesAction };
+
 type TLoadInput = { name: string; rev?: number } & IKindInput;
 type TDraftInput = { name: string; draftId: string } & IKindInput;
 
-/** Lists readable pages or prefabs along with live and draft route patterns. */
+type TListPagesInput = IKindInput & { scopeId?: string; kinds?: readonly TContentKind[] };
+type TListPagesOutput = { pages: IPageListEntry[]; prefabs?: IPageListEntry[] };
+
+/** Lists readable pages or prefabs (or both via `kinds`) along with live and draft route patterns. */
 /** @action-case editor.content.list-pages [auth,validation,happy,error,e2e] — List readable pages or prefabs with live and draft routes */
 @DiServerAction(listPagesToken)
-export class ListPagesAction extends ContentAction<IKindInput & { scopeId?: string }, { pages: IPageListEntry[] }> {
+export class ListPagesAction extends ContentAction<TListPagesInput, TListPagesOutput> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository,
     @DiInject(CONTENT_TRANSPORT_TOKEN) private readonly transport: IContentTransport,
@@ -53,29 +51,26 @@ export class ListPagesAction extends ContentAction<IKindInput & { scopeId?: stri
     super(content);
   }
 
-  protected inputSchema(builder: ICreateSchema['builder'], s: TContentSchemas): ZodType<IKindInput & { scopeId?: string }> {
-    return builder.object({ kind: s.contentKind.optional(), scopeId: builder.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/).optional() });
+  protected inputSchema(builder: ICreateSchema['builder'], s: TContentSchemas): ZodType<TListPagesInput> {
+    return builder.object({
+      kind: s.contentKind.optional(),
+      kinds: builder.array(s.contentKind).min(1).max(2).optional(),
+      scopeId: builder.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/).optional(),
+    });
   }
 
   private visible(entry: { meta: IPageListEntry['meta'] }, scopeId: string | undefined): boolean {
     return (scopeId === undefined || entry.meta.scopeId === scopeId) && this.readable(entry.meta);
   }
 
-  protected async run({ kind = 'pages', scopeId }: IKindInput & { scopeId?: string }): Promise<{ pages: IPageListEntry[] }> {
-    // Managed hosts synthesize this read from the SQL manifest. Standalone and older hosts
-    // return 404 for the virtual key and retain their existing content transport.
-    const projected = await this.transport.read(`_workbench/${kind}.json`) as { pages: IPageListEntry[] } | null;
-    if (projected !== null) {
-      return { pages: projected.pages.filter((entry) => this.visible(entry, scopeId)) };
-    }
-
+  private async listFromRepo(kind: TContentKind, scopeId: string | undefined): Promise<IPageListEntry[]> {
     const snapshot = new ManagedContentSnapshot(this.transport);
     const content = new ContentRepository(snapshot);
     const [entities, live] = await Promise.all([
       content.list(kind),
       kind === 'pages' ? content.livePatterns().catch(() => new Map<string, string>()) : Promise.resolve(new Map<string, string>()),
     ]);
-    const pages: IPageListEntry[] = entities
+    return entities
       .filter((entity) => this.visible(entity, scopeId))
       .map((entity) => ({
         name: entity.name,
@@ -84,7 +79,25 @@ export class ListPagesAction extends ContentAction<IKindInput & { scopeId?: stri
         drafts: entity.drafts.map(({ pattern, ...draft }): IPageDraftListItem => ({ ...draft, pattern: kind === 'pages' ? pattern ?? null : null })),
         livePattern: kind === 'pages' && entity.meta.live != null ? live.get(entity.name) ?? null : null,
       }));
-    return { pages };
+  }
+
+  protected async run({ kind = 'pages', kinds, scopeId }: TListPagesInput): Promise<TListPagesOutput> {
+    const wanted = kinds ? new Set(kinds) : null;
+    if (wanted && wanted.has('pages') && wanted.has('prefabs')) {
+      const projected = await this.transport.read('_workbench/all.json') as { pages: IPageListEntry[]; prefabs: IPageListEntry[] } | null;
+      if (projected !== null) {
+        return {
+          pages: projected.pages.filter((entry) => this.visible(entry, scopeId)),
+          prefabs: projected.prefabs.filter((entry) => this.visible(entry, scopeId)),
+        };
+      }
+      const [pages, prefabs] = await Promise.all([this.listFromRepo('pages', scopeId), this.listFromRepo('prefabs', scopeId)]);
+      return { pages, prefabs };
+    }
+    const single = wanted?.size === 1 ? ([...wanted][0] ?? kind) : kind;
+    const projected = await this.transport.read(`_workbench/${single}.json`) as { pages: IPageListEntry[] } | null;
+    if (projected !== null) return { pages: projected.pages.filter((entry) => this.visible(entry, scopeId)) };
+    return { pages: await this.listFromRepo(single, scopeId) };
   }
 }
 
@@ -220,71 +233,6 @@ export class RefreshLiveSiteAction extends ContentAction<{}, { refreshed: boolea
   }
 }
 
-/** Lists catalog components, distributions, and library prefabs for the editor palette. */
-/** @action-case editor.content.list-components [auth,validation,happy,error,e2e] — List catalog components, distributions, and library prefabs */
-@DiServerAction(listComponentsToken)
-export class ListComponentsAction extends ContentAction<{ types?: string[]; refs?: string[] }, { components: ICatalogEntry[]; distributions: IDistributionEntry[]; prefabs: ILibraryPrefabEntry[] }> {
-  constructor(
-    @DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository,
-    @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
-  ) {
-    super(accessContent);
-  }
-
-  protected inputSchema(builder: ICreateSchema['builder']): ZodType<{ types?: string[]; refs?: string[] }> {
-    return builder.object({ types: builder.array(builder.string()).optional(), refs: builder.array(builder.string()).optional() });
-  }
-
-  protected async run({ types, refs }: { types?: string[]; refs?: string[] }): Promise<{ components: ICatalogEntry[]; distributions: IDistributionEntry[]; prefabs: ILibraryPrefabEntry[] }> {
-    const [components, distributions, prefabs] = await Promise.all([
-      this.catalog.entries(types, refs),
-      this.catalog.distributions(),
-      this.catalog.libraryPrefabs(),
-    ]);
-    return { components, distributions, prefabs };
-  }
-}
-
-/** Lists catalog palettes that declare workbench roles. */
-/** @action-case editor.content.palette-roles [auth,validation,happy,error,e2e] — List catalog palettes declaring workbench roles */
-@DiServerAction(paletteRolesToken)
-export class PaletteRolesAction extends ContentAction<{}, { palettes: IPaletteRoles[] }> {
-  constructor(
-    @DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository,
-    @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
-  ) {
-    super(accessContent);
-  }
-
-  protected inputSchema(builder: ICreateSchema['builder']): ZodType<{}> {
-    return builder.object({});
-  }
-
-  protected async run(): Promise<{ palettes: IPaletteRoles[] }> {
-    return { palettes: await this.catalog.roles() };
-  }
-}
-
-/** Lists draft builds published by the site's tile palettes. */
-/** @action-case editor.content.palette-drafts [auth,validation,happy,error] — List draft builds published by tile palettes */
-@DiServerAction(paletteDraftsToken)
-export class PaletteDraftsAction extends ContentAction<{}, { palettes: IPaletteDrafts[] }> {
-  constructor(
-    @DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository,
-    @DiInject(CATALOG_TOKEN) private readonly catalog: CatalogService,
-  ) {
-    super(accessContent);
-  }
-
-  protected inputSchema(builder: ICreateSchema['builder']): ZodType<{}> {
-    return builder.object({});
-  }
-
-  protected async run(): Promise<{ palettes: IPaletteDrafts[] }> {
-    return { palettes: await this.catalog.drafts() };
-  }
-}
-
 export const CONTENT_READ_ACTIONS = [
   PublishedPrefabsAction,
   ListPagesAction,
@@ -293,7 +241,5 @@ export const CONTENT_READ_ACTIONS = [
   ProjectConfigAction,
   RefreshLiveSiteAction,
   PrefabTreesAction,
-  ListComponentsAction,
-  PaletteDraftsAction,
-  PaletteRolesAction,
+  ...CONTENT_CATALOG_ACTIONS,
 ];

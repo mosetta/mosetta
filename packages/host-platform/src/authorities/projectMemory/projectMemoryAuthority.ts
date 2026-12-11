@@ -57,6 +57,8 @@ export class ProjectMemoryAuthority {
 
   readonly #state: Omit<IProjectMemoryAuthorityState, 'projectId'>;
 
+  #initialReadAvailable = true;
+
   private constructor(state: IProjectMemoryAuthorityState) {
     this.projectId = state.projectId;
     this.#state = {
@@ -81,9 +83,10 @@ export class ProjectMemoryAuthority {
   ): Promise<ProjectMemoryAuthority> {
     const [projectId, token, verifier, current, source] = args;
     const proof = await verifier.verify(token);
-    await source.check();
-    const original = await current.readForMutation(proof, projectId);
-    await source.check();
+    const [, original] = await Promise.all([
+      source.check(),
+      current.readForMutation(proof, projectId),
+    ]);
     const result = new ProjectMemoryAuthority({ projectId, token, verifier, current, proof, original, source });
     result.checkpoint();
     return result;
@@ -117,24 +120,10 @@ export class ProjectMemoryAuthority {
     return (await this.authorizeWithCurrent(ownership, permissions)).lease;
   }
 
-  private async authorizeChecked(
-    ownership: IResourceOwnership | null,
-    permissions: readonly { permission: string; scopeId: string }[],
+  private async buildReadLease(
+    proof: IAccessProof,
+    latest: IProjectMutationAccess,
   ): Promise<{ readonly lease: IProjectMemoryLease; readonly current: IProjectMutationAccess['current'] }> {
-    this.checkpoint();
-    if (ownership && (ownership.projectId !== this.projectId || ownership.state !== 'live' || ownership.scopeId === null)) throw new IdentityError('FORBIDDEN');
-    await this.#state.source.check();
-    this.checkpoint();
-    const proof = await this.#state.verifier.verify(this.#state.token);
-    this.checkpoint();
-    if (JSON.stringify(proof) !== JSON.stringify(this.#state.proof)) throw new IdentityError('INVALID_PASS');
-    const latest = await this.#state.current.readForMutation(proof, this.projectId);
-    this.checkpoint();
-    await this.#state.source.check();
-    this.checkpoint();
-    if (JSON.stringify(latest.catalogue) !== JSON.stringify(this.#state.original.catalogue)) throw new IdentityError('FORBIDDEN');
-    const policy = new AccessPolicy(this.projectId, latest.current.scopeIds);
-    if (permissions.some((one) => !policy.can(latest.current, one.permission, one.scopeId))) throw new ProjectMemoryScopeDenied();
     const check: IProjectMemoryCheck = {
       proof,
       catalogue: latest.catalogue,
@@ -155,12 +144,38 @@ export class ProjectMemoryAuthority {
     return { lease: { check, deadlineMs, checkpoint }, current: latest.current };
   }
 
+  private async authorizeChecked(
+    ownership: IResourceOwnership | null,
+    permissions: readonly { permission: string; scopeId: string }[],
+  ): Promise<{ readonly lease: IProjectMemoryLease; readonly current: IProjectMutationAccess['current'] }> {
+    this.#initialReadAvailable = false;
+    this.checkpoint();
+    if (ownership && (ownership.projectId !== this.projectId || ownership.state !== 'live' || ownership.scopeId === null)) throw new IdentityError('FORBIDDEN');
+    await this.#state.source.check();
+    this.checkpoint();
+    const proof = await this.#state.verifier.verify(this.#state.token);
+    this.checkpoint();
+    if (JSON.stringify(proof) !== JSON.stringify(this.#state.proof)) throw new IdentityError('INVALID_PASS');
+    const latest = await this.#state.current.readForMutation(proof, this.projectId);
+    this.checkpoint();
+    await this.#state.source.check();
+    this.checkpoint();
+    if (JSON.stringify(latest.catalogue) !== JSON.stringify(this.#state.original.catalogue)) throw new IdentityError('FORBIDDEN');
+    const policy = new AccessPolicy(this.projectId, latest.current.scopeIds);
+    if (permissions.some((one) => !policy.can(latest.current, one.permission, one.scopeId))) throw new ProjectMemoryScopeDenied();
+    return this.buildReadLease(proof, latest);
+  }
+
   /** One fresh authorization cycle + one O(1) SQL primary batch confirmation for read listings. */
   async authorizeReadBatch(
     ownerships: readonly IResourceOwnership[],
     primary: IProjectMemoryPrimaryRead,
   ): Promise<IProjectMemoryBatchReadLease> {
-    const { lease, current } = await this.authorizeWithCurrent(null, []);
+    const canReuseInitial = this.#initialReadAvailable && primary.confirmBatch !== undefined;
+    this.#initialReadAvailable = false;
+    const { lease, current } = canReuseInitial
+      ? await this.buildReadLease(this.#state.proof, this.#state.original)
+      : await this.authorizeWithCurrent(null, []);
     const policy = new AccessPolicy(this.projectId, current.scopeIds);
     const canDelete = (scopeId: string): boolean => policy.can(current, 'content.delete', scopeId);
     const candidates = ownerships.filter((held) => (

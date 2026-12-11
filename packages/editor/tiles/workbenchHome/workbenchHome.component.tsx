@@ -177,10 +177,9 @@ function HomeMemorySection({ signedIn, repositories }: {
 function HomeView({ project, base, palettes }: { project: IProjectInfo; base: string; palettes: readonly IRolePalette[] }): ReactElement {
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
   const addresses = [origin, ...(project.publicOrigin && project.publicOrigin !== origin ? [project.publicOrigin] : [])];
-  const pages = useServerAction({ token: listPagesToken, input: { kind: 'pages' }, scope: 'page' });
-  const prefabs = useServerAction({ token: listPagesToken, input: { kind: 'prefabs' }, scope: 'page' });
-  const listed = pages.isSuccess() && pages.serverData.ok ? pages.serverData.pages : null;
-  const prefabCount = prefabs.isSuccess() && prefabs.serverData.ok ? prefabs.serverData.pages.length : null;
+  const listing = useServerAction({ token: listPagesToken, input: { kinds: ['pages', 'prefabs'] }, scope: 'page' });
+  const listed = listing.isSuccess() && listing.serverData.ok ? listing.serverData.pages : null;
+  const prefabCount = listing.isSuccess() && listing.serverData.ok ? (listing.serverData.prefabs?.length ?? 0) : null;
   return (
     <div className="workbench__home"
          data-test-id="workbench-home">

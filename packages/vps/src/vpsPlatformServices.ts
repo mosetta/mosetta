@@ -47,7 +47,7 @@ export function buildPlatformServiceCall(
       primary: () => db.strongRegistryDb,
       internal: db.openInternalDatabase,
     }),
-    connections: platform.secrets ? new SealedServiceConnections({ values: platform.secrets, projectId: project.id }) : null,
+    connections: platform.secrets ? new SealedServiceConnections({ values: platform.secrets, projectId: project.id, cacheMs: 5 * 60_000 }) : null,
     installations: hasInternal ? portableServiceInstallationsOf(db.openInternalDatabase, project.id) : null,
     fetch: siteFetch,
     runAction: null,

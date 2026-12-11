@@ -239,12 +239,12 @@ export class FactoryGate {
     if (!routedSource) return text(502, 'mosetta factory gate: action source is missing');
     const source = Object.freeze({ ...routedSource });
     const checkedLine: ILineChosen = { ...line, iso: { ...line.iso, modules: { ...line.iso.modules, [ISOLATE_ENTRY_MODULE]: source } } };
-    const context = await execution(asked, {
+    const context = await timing.measure('admission', () => execution(asked, {
       moduleId: line.iso.cacheId.slice(3),
       source,
       sourceUrl: site.resolver.locate(source)?.url ?? null,
       endpoint: HostContextCodec.parseEndpoint(line.endpointWord),
-    });
+    }));
     if (context instanceof Response) return context;
     const answer = await this.answer({
       request: context.request, site, line: checkedLine, grants: mergeExecutionGrants(grants, context), timing, waitUntil, telemetry,
@@ -281,10 +281,10 @@ export class FactoryGate {
     const [epoch, content] = await Promise.all([
       timing.measure('epoch', () => this.knowledge.tileGenerationFor(manager, ownSources)),
       needManifest
-        ? timing.measure('generation', () => this.knowledge.siteManifestFor({ manager, selector, useConditional: this.mosaicCache !== null }))
+        ? timing.measure('generation', () => this.knowledge.siteManifestFor({ manager, selector, useConditional: true }))
         : Promise.resolve({ generation: null, manifest: undefined }),
     ]);
-    const generation = this.mosaicCache ? content.generation : null;
+    const generation = content.generation;
     timing.add('versions', 0, `code=${shortTag(epoch)} content=${generation ? shortTag(generation) : 'none'}`);
     return { selector, registry, manager, resolver, override, tab, epoch, generation, manifest: content.manifest };
   }

@@ -43,3 +43,23 @@ export async function readWorkbenchList(
   authority.checkpoint();
   return Response.json({ pages }, { headers: { 'cache-control': 'private, no-store' } });
 }
+
+/** Project both pages and prefabs in one SQL read and one batch authorization confirmation. */
+export async function readWorkbenchAll(
+  manifests: SqlContentManifest, authority: FixedCredentialStoreReadAuthority,
+): Promise<Response> {
+  authority.checkpoint();
+  const entities = await available(() => manifests.listAllEntities(authority.projectId));
+  const candidates = entities.filter((entity) => isLiveWorkbenchCandidate(entity, authority.projectId));
+  const allowed = await authority.confirmReadableBatch(candidates.map((entity) => entity.ownership));
+  const pages: ReturnType<typeof workbenchListEntry>[] = [];
+  const prefabs: ReturnType<typeof workbenchListEntry>[] = [];
+  for (const entity of candidates) {
+    if (!allowed.has(entity.ownership.resourceId)) continue;
+    const entry = workbenchListEntry(entity);
+    if (entity.kind === 'prefabs') prefabs.push(entry);
+    else pages.push(entry);
+  }
+  authority.checkpoint();
+  return Response.json({ pages, prefabs }, { headers: { 'cache-control': 'private, no-store' } });
+}

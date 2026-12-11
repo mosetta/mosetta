@@ -5,6 +5,7 @@ import { IdentityError } from '@mosetta/identity';
 import { ProjectAccess } from '@mosetta/server-action/access';
 import { BLOCK_ORIGIN_HEADER, HostContextCodec, IDENTITY_HEADER } from '@mosetta/server-action/core';
 import type { FactoryGate, TRequestExecution } from '@mosetta/server/factoryGate';
+import { ServerTiming, withServerTiming } from '@mosetta/server/serverTiming';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import { hostGrantThrough } from '../bridges/hostResourceStore';
 import { crossOrigin, gateKeeper, holdsPreview, isEditingSurface, stripHostRouting, tradeViewLink, withIdentity } from './gateKeeper';
@@ -174,9 +175,10 @@ async function admitThroughGate(
   options: {
     readonly run: (inward: Request, executionOverride?: TRequestExecution) => Promise<Response>;
     readonly traceSession: Awaited<ReturnType<typeof startHostRequestTrace>>;
+    readonly waitUntil?: (work: Promise<unknown>) => void;
   },
 ): Promise<Request | Response> {
-  const { run, traceSession } = options;
+  const { run, traceSession, waitUntil } = options;
   const gate = await gateKeeper(request, config, { routedAction: true });
   if (gate.response) {
     traceSession.trace?.step('request.blocked', 'gate', { statusCode: gate.response.status, level: gate.response.status >= 500 ? 'error' : 'warn' });
@@ -193,7 +195,8 @@ async function admitThroughGate(
     traceSession.trace?.step('request.passed', 'gate');
     return bounded;
   }
-  await bootstrapDefaultServices(request, config, run);
+  if (waitUntil) waitUntil(bootstrapDefaultServices(request, config, run));
+  else await bootstrapDefaultServices(request, config, run);
   traceSession.trace?.step('request.passed', 'gate');
   return request;
 }
@@ -235,8 +238,9 @@ async function serveThroughRunner(
     isAction: isExternalAction,
     waitUntil,
   });
-  const admitted = await admitThroughGate(request, config, { run, traceSession });
-  if (admitted instanceof Response) return admitted;
+  const timing = new ServerTiming();
+  const admitted = await timing.measure('gate', () => admitThroughGate(request, config, { run, traceSession, waitUntil }));
+  if (admitted instanceof Response) return withServerTiming(admitted, timing);
 
   const knownPalettes = new Set(config.providers.flatMap((p) => (p.source ? [p.source] : [])));
   const look = await lookOf(request, config.sessionSecret, undefined, knownPalettes, config.projectId ?? url.hostname);
@@ -253,7 +257,8 @@ async function serveThroughRunner(
   const keepAliveAction = request.method === 'POST' && url.pathname.startsWith('/api/server-action/') && Boolean(config.platformExecution);
   const response = await (keepAliveAction ? keepAlive(runWork) : runWork);
   const answered = finishRunnerResponse(response, traceSession, { actionTrace, waitUntil, shared: previewToken !== null });
-  return look.on ? asLooked(request, answered, !isEditingSurface(url, config)) : answered;
+  const finalResponse = look.on ? asLooked(request, answered, !isEditingSurface(url, config)) : answered;
+  return withServerTiming(finalResponse, timing);
 }
 
 async function serveHostRequest<C extends IHostConfig>(input: IServeHostContext<C>): Promise<Response> {

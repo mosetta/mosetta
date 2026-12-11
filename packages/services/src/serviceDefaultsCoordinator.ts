@@ -13,7 +13,11 @@ import { ServiceConnectionClient } from './serviceConnectionClient';
 
 /** How long a default service that could not be connected is left alone before retry. */
 const DEFAULT_RETRY_MS = 5 * 60_000;
+const MAX_DEFAULT_CACHE = 4096;
 const defaultsTried = new Map<string, number>();
+
+/** Confirmed connected/up-to-date or declined default services per host+brand inside one isolate. */
+const defaultsSatisfied = new Map<string, number>();
 
 /** Deduplicate concurrent default-service connects for the same site and brand inside one isolate. */
 const defaultsInFlight = new Map<string, Promise<void>>();
@@ -21,6 +25,31 @@ const defaultsInFlight = new Map<string, Promise<void>>();
 /** How long an isolate caches a publisher's offered services list. */
 const OFFER_TTL_MS = 5 * 60_000;
 const offersKept = new Map<string, { at: number; offer: IServiceOffer | null }>();
+
+function rememberBounded(map: Map<string, number>, key: string, until: number): void {
+  if (!map.has(key) && map.size >= MAX_DEFAULT_CACHE) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, until);
+}
+
+/** Clears cached default-service satisfaction/backoff for a host (and optional brand) after mutations. */
+export function forgetDefaultServiceState(host: string, brand?: string): void {
+  if (brand !== undefined) {
+    const key = `${host}|${brand}`;
+    defaultsSatisfied.delete(key);
+    defaultsTried.delete(key);
+    return;
+  }
+  const prefix = `${host}|`;
+  for (const key of defaultsSatisfied.keys()) {
+    if (key.startsWith(prefix)) defaultsSatisfied.delete(key);
+  }
+  for (const key of defaultsTried.keys()) {
+    if (key.startsWith(prefix)) defaultsTried.delete(key);
+  }
+}
 
 /** Input options for `ServiceDefaultsCoordinator.connectDefaults`. */
 export interface IConnectDefaultsOptions {
@@ -43,12 +72,25 @@ interface IDefaultConnectContext {
 export class ServiceDefaultsCoordinator {
   constructor(private readonly host: IServicesHost) {}
 
+  /** True when every configured external default for this host is already satisfied or in retry backoff. */
+  static areSatisfied(url: URL, defaults: readonly IDefaultService[], now = Date.now()): boolean {
+    for (const wanted of defaults) {
+      if (wanted.publisher === url.origin) continue;
+      const cacheKey = `${url.host}|${wanted.brand}`;
+      if ((defaultsSatisfied.get(cacheKey) ?? 0) <= now && (defaultsTried.get(cacheKey) ?? 0) <= now) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   async connectDefaults(options: IConnectDefaultsOptions): Promise<void> {
     if (!this.host.connections || !this.host.secret) return;
     const now = options.now ?? Date.now();
     for (const wanted of options.defaults) {
       if (wanted.publisher === options.url.origin) continue;
       const cacheKey = `${options.url.host}|${wanted.brand}`;
+      if ((defaultsSatisfied.get(cacheKey) ?? 0) > now) continue;
       const running = defaultsInFlight.get(cacheKey);
       if (running) {
         await running;
@@ -96,7 +138,7 @@ export class ServiceDefaultsCoordinator {
     context: IDefaultConnectContext & { readonly upgraded: boolean; readonly started: number },
   ): Promise<void> {
     const cacheKey = `${context.url.host}|${wanted.brand}`;
-    defaultsTried.set(cacheKey, context.now + DEFAULT_RETRY_MS);
+    rememberBounded(defaultsTried, cacheKey, context.now + DEFAULT_RETRY_MS);
     let mutation: IServiceMutationSession | null = await this.host.management?.defaults(wanted) ?? null;
     if (!mutation) {
       throw new ServiceProtocolError({
@@ -114,6 +156,7 @@ export class ServiceDefaultsCoordinator {
         await mutation.finish();
         mutation = null;
         defaultsTried.delete(cacheKey);
+        rememberBounded(defaultsSatisfied, cacheKey, context.now + OFFER_TTL_MS);
         console.info(JSON.stringify({
           tag: 'mosetta:telemetry',
           event: 'services.defaults.connected',
@@ -147,8 +190,12 @@ export class ServiceDefaultsCoordinator {
 
   private async connectSingleDefault(wanted: IDefaultService, context: IDefaultConnectContext): Promise<void> {
     const started = Date.now();
+    const cacheKey = `${context.url.host}|${wanted.brand}`;
     try {
-      if ((await this.host.connections!.declined()).has(wanted.brand)) return;
+      if ((await this.host.connections!.declined()).has(wanted.brand)) {
+        rememberBounded(defaultsSatisfied, cacheKey, context.now + OFFER_TTL_MS);
+        return;
+      }
       const held = await this.host.connections!.get(wanted.brand);
       const offer = await this.offeredNow(wanted, context.now);
       if (!offer) {
@@ -165,6 +212,7 @@ export class ServiceDefaultsCoordinator {
         return;
       }
       if (held && (held.publisher !== wanted.publisher || !ServiceProtocolCodec.olderThan(held.version, offer.version))) {
+        rememberBounded(defaultsSatisfied, cacheKey, context.now + OFFER_TTL_MS);
         return;
       }
       await this.applyDefaultOffer(wanted, offer, { ...context, upgraded: Boolean(held), started });

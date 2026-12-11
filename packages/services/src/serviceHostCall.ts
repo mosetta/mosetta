@@ -155,6 +155,27 @@ async function readValidCaller(
   return caller;
 }
 
+async function refreshDefaultsIfNeeded(input: {
+  readonly request: Request;
+  readonly url: URL;
+  readonly host: IServicesHost;
+  readonly caller: IIdentityRequestCaller;
+  readonly session: { readonly sub: string; readonly via: string; readonly login: string; readonly iat: number; readonly exp: number };
+  readonly readCaller: () => Promise<IIdentityRequestCaller | null>;
+  readonly projectId: string;
+}): Promise<IIdentityRequestCaller> {
+  const { request, url, host, session, readCaller, projectId } = input;
+  let { caller } = input;
+  if (request.method !== 'GET' || !host.defaults?.length || ServiceDefaultsCoordinator.areSatisfied(url, host.defaults)) {
+    return caller;
+  }
+  await new ServiceDefaultsCoordinator(host).connectDefaults({ url, session, defaults: host.defaults });
+  if (!caller.current.cacheable || caller.current.expiresAtMs <= Date.now()) {
+    caller = await readValidCaller(readCaller, projectId);
+  }
+  return caller;
+}
+
 async function handleServicesEndpoint(input: {
   readonly request: Request;
   readonly url: URL;
@@ -177,14 +198,12 @@ async function handleServicesEndpoint(input: {
     iat: caller.proof.issuedAt,
     exp: caller.proof.expiresAt,
   };
-  if (request.method === 'GET' && host.defaults?.length) {
-    await new ServiceDefaultsCoordinator(host).connectDefaults({ url, session, defaults: host.defaults });
-    if (!caller.current.cacheable || caller.current.expiresAtMs <= Date.now()) {
-      caller = await readValidCaller(readCaller, projectId);
-    }
-  }
+  caller = await refreshDefaultsIfNeeded({ request, url, host, caller, session, readCaller, projectId });
   if (caller.proof.expiresAt * 1000 <= Date.now()) throw new IdentityError('INVALID_PASS');
   if (caller.current.cacheable && caller.current.expiresAtMs <= Date.now()) throw new IdentityError('IDENTITY_UNAVAILABLE');
+  if (options?.defaultsBootstrap && request.method === 'GET') {
+    return new Response(null, { status: 200, headers: { 'cache-control': 'no-store' } });
+  }
   const mayChange = new AccessPolicy(projectId, caller.current.scopeIds).can(caller.current, 'services.manage', '*');
   if (request.method === 'GET' || !mayChange) {
     return new ServiceManagementController(host).handleServices(request, { session, owner: mayChange });

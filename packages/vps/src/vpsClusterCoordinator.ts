@@ -2,6 +2,7 @@ import { NatsClusterBus, NatsRateLimiter, NatsWsClient } from '@mosetta/cluster-
 import type { INatsSubscription, INatsWebSocketLike } from '@mosetta/cluster-nats';
 import type { IRateLimiter } from '@mosetta/host-platform/host';
 import { invalidatePublicProjectRecord } from '@mosetta/host-platform/wiring';
+import { invalidateServiceConnections, onServiceConnectionsMutated } from '@mosetta/services';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import { InMemoryRateLimiter } from './rateLimiter';
 import { optStr } from './vpsEnvConfig';
@@ -20,7 +21,12 @@ interface IProjectInvalidateEvent {
   readonly subdomain: string;
 }
 
+interface IServiceConnectionsInvalidateEvent {
+  readonly projectId: string;
+}
+
 const CACHE_INVALIDATE_TOPIC = 'cache.project.invalidate';
+const SERVICES_INVALIDATE_TOPIC = 'cache.services.invalidate';
 
 /**
  * Coordinates optional multi-node VPS cluster messaging over NATS WebSockets:
@@ -40,6 +46,10 @@ export class VpsClusterCoordinator {
 
   private readonly cacheSub: INatsSubscription | null;
 
+  private readonly servicesSub: INatsSubscription | null;
+
+  private readonly stopServiceMutateListener: (() => void) | null;
+
   constructor(options: IVpsClusterCoordinatorOptions) {
     this.nodeId = optStr(options.env.VPS_NODE_ID) ?? `vps-${crypto.randomUUID().slice(0, 8)}`;
     const natsUrl = optStr(options.env.NATS_URL);
@@ -48,6 +58,8 @@ export class VpsClusterCoordinator {
       this.bus = null;
       this.natsRateLimiter = null;
       this.cacheSub = null;
+      this.servicesSub = null;
+      this.stopServiceMutateListener = null;
       this.rateLimiter = options.rateLimiter ?? new InMemoryRateLimiter({ now: options.now });
       return;
     }
@@ -81,6 +93,18 @@ export class VpsClusterCoordinator {
       },
       { excludeSelf: true },
     );
+    this.servicesSub = this.bus.subscribe<IServiceConnectionsInvalidateEvent>(
+      SERVICES_INVALIDATE_TOPIC,
+      (event) => {
+        if (!event || typeof event.projectId !== 'string' || !event.projectId) return;
+        invalidateServiceConnections(event.projectId);
+      },
+      { excludeSelf: true },
+    );
+    this.stopServiceMutateListener = onServiceConnectionsMutated((projectId) => {
+      if (!this.bus || !projectId) return;
+      this.bus.publish<IServiceConnectionsInvalidateEvent>(SERVICES_INVALIDATE_TOPIC, { projectId });
+    });
 
     // Kick off non-blocking background handshake; failures auto-retry inside NatsWsClient.
     void this.client.connect().catch(() => {
@@ -102,6 +126,8 @@ export class VpsClusterCoordinator {
   };
 
   dispose(): void {
+    this.stopServiceMutateListener?.();
+    this.servicesSub?.unsubscribe();
     this.cacheSub?.unsubscribe();
     this.natsRateLimiter?.dispose();
     this.client?.close();

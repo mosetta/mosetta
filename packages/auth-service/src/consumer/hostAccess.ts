@@ -46,6 +46,10 @@ export class IdentityHostAccess implements IHostIdentity {
 
   private browser: IdentityBrowserHttp | null = null;
 
+  private cachedBrowserAccess: Promise<string | null> | null = null;
+
+  private cachedCaller: { readonly value: IIdentityRequestCaller | null } | null = null;
+
   private readonly editPages: readonly string[];
 
   private readonly credentialRequest: Request;
@@ -71,8 +75,19 @@ export class IdentityHostAccess implements IHostIdentity {
     return this.browser;
   }
 
+  private browserAccessFor(request: Request): Promise<string | null> {
+    if (request === this.credentialRequest) {
+      this.cachedBrowserAccess ??= this.browserOf().access(request).catch((error: unknown) => {
+        this.cachedBrowserAccess = null;
+        throw error;
+      });
+      return this.cachedBrowserAccess;
+    }
+    return this.browserOf().access(request);
+  }
+
   private consumerOf(): IdentityRequestAccess {
-    this.consumer ??= identityConsumerOf(this.env, { access: (request) => this.browserOf().access(request) });
+    this.consumer ??= identityConsumerOf(this.env, { access: (request) => this.browserAccessFor(request) });
     return this.consumer;
   }
 
@@ -135,17 +150,36 @@ export class IdentityHostAccess implements IHostIdentity {
 
   caller(): Promise<IIdentityRequestCaller | null> {
     if (this.selectedSource() === 'anonymous') return Promise.resolve(null);
+    if (this.cachedCaller !== null) {
+      const kept = this.cachedCaller.value;
+      if (kept === null) return Promise.resolve(null);
+      const now = Date.now();
+      if (kept.proof.expiresAt * 1000 > now && kept.current.cacheable && kept.current.expiresAtMs > now) {
+        return Promise.resolve(kept);
+      }
+      this.cachedCaller = null;
+    }
     return this.browserRecover(async () => {
       const consumer = this.consumerOf();
+      let resolved: IIdentityRequestCaller | null;
       try {
-        return await consumer.caller(this.credentialRequest, this.projectId);
+        resolved = await consumer.caller(this.credentialRequest, this.projectId);
       } catch (error) {
         if (!AuthErrorBoundary.isCode(error, 'IDENTITY_UNAVAILABLE')) throw error;
         // A nearly-expired cached current-access decision can cross its deadline while a profile
         // miss is in flight (IdentityCallerProfiles rejects current.expiresAtMs <= checked), or a
         // single internal hop can briefly fail. Retry once with fresh authority reads before 503.
-        return await consumer.caller(this.credentialRequest, this.projectId, { fresh: true });
+        resolved = await consumer.caller(this.credentialRequest, this.projectId, { fresh: true });
       }
+      if (resolved === null) {
+        this.cachedCaller = { value: null };
+      } else {
+        const now = Date.now();
+        if (resolved.current.cacheable && resolved.current.expiresAtMs > now && resolved.proof.expiresAt * 1000 > now) {
+          this.cachedCaller = { value: resolved };
+        }
+      }
+      return resolved;
     });
   }
 

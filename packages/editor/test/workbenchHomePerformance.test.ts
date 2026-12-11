@@ -22,6 +22,7 @@ import {
   SSR_ACTION_RECORDER_TOKEN,
 } from '@mosetta/server-action/client';
 import { listPagesToken } from '../tiles/content/contentCommon';
+import { ListPagesAction } from '../tiles/content/contentReadActions';
 import { readHomeMemoryToken } from '../tiles/memory/memoryCommon';
 import { useHeldRolePalettes, useRolePalettesState } from '../tiles/workbench/paletteRoles';
 import { useWorkbenchNavigation } from '../tiles/workbench/workbenchNavigation';
@@ -55,7 +56,11 @@ class RecordingExecutor extends ServerActionExecutor {
       return Promise.resolve({ requestHash: options.requestHash, output: { ok: true, palettes: [] } as TOutput });
     }
     if (options.request.actionName === 'listPages') {
-      return Promise.resolve({ requestHash: options.requestHash, output: { ok: true, pages: [] } as TOutput });
+      const inp = options.request.input as { kinds?: readonly string[] } | undefined;
+      return Promise.resolve({
+        requestHash: options.requestHash,
+        output: { ok: true, pages: [], ...(inp?.kinds ? { prefabs: [] } : {}) } as TOutput,
+      });
     }
     if (options.request.actionName === 'readHomeMemory') {
       return Promise.resolve({ requestHash: options.requestHash, output: { notes: null, resources: [], entries: [] } as TOutput });
@@ -93,14 +98,13 @@ describe('Workbench Home action deduplication and deferred hover prefetch', () =
 
     function ShellProbe(): ReactElement {
       useRolePalettesState({ described: true, capabilities: {}, disabledDistributions: [] });
-      useServerAction({ token: listPagesToken, input: { kind: 'pages' }, scope: 'page' });
+      useServerAction({ token: listPagesToken, input: { kinds: ['pages', 'prefabs'] }, scope: 'page' });
       return createElement('div');
     }
 
     function HomeProbe(): ReactElement {
       useHeldRolePalettes([], []);
-      useServerAction({ token: listPagesToken, input: { kind: 'pages' }, scope: 'page' });
-      useServerAction({ token: listPagesToken, input: { kind: 'prefabs' }, scope: 'page' });
+      useServerAction({ token: listPagesToken, input: { kinds: ['pages', 'prefabs'] }, scope: 'page' });
       useServerAction({ token: readHomeMemoryToken, input: { journalLimit: 8 }, scope: 'page' });
       return createElement('div');
     }
@@ -124,15 +128,15 @@ describe('Workbench Home action deduplication and deferred hover prefetch', () =
     });
 
     const byAction = executor.calls.reduce<Record<string, number>>((acc, c) => {
-      const k = c.actionName === 'listPages' ? `listPages(${(c.input as { kind?: string })?.kind})` : c.actionName;
+      const inp = c.input as { kind?: string; kinds?: readonly string[] };
+      const k = c.actionName === 'listPages' ? `listPages(${inp?.kinds ? inp.kinds.join('+') : inp?.kind})` : c.actionName;
       acc[k] = (acc[k] ?? 0) + 1;
       return acc;
     }, {});
 
     expect(byAction).toEqual({
       paletteRoles: 1,
-      'listPages(pages)': 1,
-      'listPages(prefabs)': 1,
+      'listPages(pages+prefabs)': 1,
       readHomeMemory: 1,
     });
     expect(executor.calls.every((c) => c.origin === undefined)).toBe(true);
@@ -187,5 +191,52 @@ describe('Workbench Home action deduplication and deferred hover prefetch', () =
     const firstArg = fetchSpy.mock.calls[0]?.[0];
     const requestedUrl = typeof firstArg === 'string' ? firstArg : firstArg instanceof URL ? firstArg.href : firstArg?.url ?? '';
     expect(requestedUrl).toContain('__mosetta_doc=1');
+  });
+
+  it('ListPagesAction supports batched kinds=[pages,prefabs] via _workbench/all.json and preserves backwards-compatible single kind', async () => {
+    const readSpy = vi.fn((key: string) => {
+      if (key === '_workbench/all.json') {
+        return Promise.resolve({
+          pages: [
+            { name: 'home', target: { resourceId: 'p1', incarnation: 'i1', accessVersion: 1 }, meta: { name: 'home', scopeId: 'common', live: 1, nextRev: 2, versions: {} }, drafts: [], livePattern: '/' },
+            { name: 'secret', target: { resourceId: 'p2', incarnation: 'i2', accessVersion: 1 }, meta: { name: 'secret', scopeId: 'private', live: 1, nextRev: 2, versions: {} }, drafts: [], livePattern: '/secret' },
+          ],
+          prefabs: [
+            { name: 'hero', target: { resourceId: 'pf1', incarnation: 'i3', accessVersion: 1 }, meta: { name: 'hero', scopeId: 'common', live: 1, nextRev: 2, versions: {} }, drafts: [], livePattern: null },
+          ],
+        });
+      }
+      if (key === '_workbench/pages.json') {
+        return Promise.resolve({
+          pages: [
+            { name: 'home', target: { resourceId: 'p1', incarnation: 'i1', accessVersion: 1 }, meta: { name: 'home', scopeId: 'common', live: 1, nextRev: 2, versions: {} }, drafts: [], livePattern: '/' },
+          ],
+        });
+      }
+      return Promise.resolve(null);
+    });
+    const transport = { read: readSpy, list: vi.fn(() => Promise.resolve([])), write: vi.fn(), remove: vi.fn() };
+    const action = new ListPagesAction({} as never, transport as never);
+    const request = new Request('https://site.test/api/server-action/@mosetta/editor@0.0.1/content/server/listPages', {
+      method: 'POST',
+      headers: { 'x-mosetta-project-access': JSON.stringify({ projectId: 'p1', scopeIds: ['common', 'private'] }) },
+    });
+    const caller = { id: 'u1', via: 'oidc', login: 'a', may: [{ projectId: 'p1', permission: 'content.read', scopeId: 'common' }] };
+    expect(await action.authorize({ caller, input: { kinds: ['pages', 'prefabs'] }, request } as never)).toBe(true);
+    const merged = await action.action({ input: { kinds: ['pages', 'prefabs'] }, caller, request } as never);
+    expect(merged.ok).toBe(true);
+    if (merged.ok) {
+      expect(merged.pages.map((p) => p.name)).toEqual(['home']);
+      expect(merged.prefabs?.map((p) => p.name)).toEqual(['hero']);
+    }
+    expect(readSpy).toHaveBeenCalledWith('_workbench/all.json');
+
+    const single = await action.action({ input: { kind: 'pages' }, caller, request } as never);
+    expect(single.ok).toBe(true);
+    if (single.ok) {
+      expect(single.pages.map((p) => p.name)).toEqual(['home']);
+      expect(single.prefabs).toBeUndefined();
+    }
+    expect(readSpy).toHaveBeenCalledWith('_workbench/pages.json');
   });
 });

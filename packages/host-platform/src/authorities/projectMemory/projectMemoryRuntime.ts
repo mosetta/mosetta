@@ -51,13 +51,16 @@ async function openProjectMemory(options: IOpenProjectMemoryOptions): Promise<Ro
   const { projectId, originalPass, config, bound } = options;
   if (bound.slot !== 'content' && bound.slot !== 'platform') throw new IdentityError('FORBIDDEN');
   if (!Number.isSafeInteger(config.ttlMs) || config.ttlMs < 0) throw new IdentityError('INVALID_CONFIG');
-  await config.verifier.verify(originalPass);
+  const proof = await config.verifier.verify(originalPass);
   const catalogues = new SqlProjectResourceCatalogues(config.database);
-  const actual = await catalogues.source(projectId);
+  const people = new SqlRegistry(config.database);
+  const [actual, person] = await Promise.all([
+    catalogues.source(projectId),
+    people.user({ id: proof.personId }),
+  ]);
   if (actual.project.status !== 'active' || (bound.slot === 'content' && actual.project.ready !== true) || !actual.sourceKey) {
     throw new IdentityError('IDENTITY_UNAVAILABLE');
   }
-  const people = new SqlRegistry(config.database);
   const sessions = new SqlIdentitySessions(config.database);
   const scopedPermissions = requestScopedPermissions(config.permissions);
   const projectSource = new MaterializedProjectAuthorization(catalogues, people, actual.sourceKey, config.providers, scopedPermissions, Date.now, actual);
@@ -71,10 +74,7 @@ async function openProjectMemory(options: IOpenProjectMemoryOptions): Promise<Ro
   });
   const internal = config.internalDatabase(projectId);
   if (!internal) throw new IdentityError('IDENTITY_UNAVAILABLE');
-  const [person] = await Promise.all([
-    people.user({ id: authority.personId }),
-    ensureProjectMemoryMigrated(projectId, internal),
-  ]);
+  await ensureProjectMemoryMigrated(projectId, internal);
   authority.checkpoint();
   if (!person) throw new IdentityError('FORBIDDEN');
   const repository = new SqlProjectMemoryRepository(databaseOf(internal));

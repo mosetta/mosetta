@@ -9,6 +9,7 @@ import {
 } from './protocolTypes';
 import type { IServicesHost } from './protocolTypes';
 import { ServiceConnectionClient } from './serviceConnectionClient';
+import { forgetDefaultServiceState } from './serviceDefaultsCoordinator';
 
 export type { IServiceConnectContext } from './serviceConnectionClient';
 
@@ -161,6 +162,7 @@ export class ServiceManagementController {
     if ((this.host.defaults ?? []).some((item) => item.brand === brand)) {
       await connections.decline(brand, session.login);
     }
+    forgetDefaultServiceState(url.host, brand);
     await this.host.composition?.detach(brand)
       .catch((error: unknown) => console.warn(`services: ${brand} stayed in the site's composition`, error));
     return ServiceProtocolCodec.jsonResponse(200, { ok: true, brand });
@@ -195,9 +197,11 @@ export class ServiceManagementController {
     if (body.publisher === url.origin) {
       return ServiceProtocolCodec.refusalResponse(400, 'BAD_REQUEST', 'a site takes its own palettes as code, not as a service');
     }
-    return new ServiceConnectionClient(this.host).connectService(
+    const connected = await new ServiceConnectionClient(this.host).connectService(
       { publisher: body.publisher, brand: body.brand, version: body.version, grant },
       { url, session },
     );
+    if (connected.ok) forgetDefaultServiceState(url.host, body.brand);
+    return connected;
   }
 }

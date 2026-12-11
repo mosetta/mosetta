@@ -193,6 +193,11 @@ export class SqlContentManifest {
     return this.readStore.listEntities(projectId, kind);
   }
 
+  /** List all live pages and prefabs for a project in one parallel batch. */
+  listAllEntities(projectId: string): Promise<readonly IContentEntityRecord[]> {
+    return this.readStore.listAllEntities(projectId);
+  }
+
   /** Read one live entity by `(projectId, kind, name)` with ownership, meta, versions, and drafts. */
   readEntity(projectId: string, kind: TContentKind, name: string): Promise<IContentEntityRecord | null> {
     return this.readStore.readEntity(projectId, kind, name);

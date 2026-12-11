@@ -51,8 +51,8 @@ export interface IPageListEntry {
 }
 
 export const listPagesToken = new ServerActionToken<
-  IKindInput & { scopeId?: string },
-  TContentActionResult<{ pages: IPageListEntry[] }>
+  IKindInput & { scopeId?: string; kinds?: readonly TContentKind[] },
+  TContentActionResult<{ pages: IPageListEntry[]; prefabs?: IPageListEntry[] }>
 >({ actionName: 'listPages', serverModuleName: 'content', tags: ['pages'] });
 
 export const loadPageToken = new ServerActionToken<

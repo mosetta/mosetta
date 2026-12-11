@@ -131,7 +131,9 @@ export class InMemoryEditorBackend extends ServerActionExecutor {
       case 'listComponents':
         return { ok: true, components: this.catalog, distributions: this.distributions, prefabs: [] };
       case 'listPages':
-        return { ok: true, pages: [this.pageSummary()] };
+        return Array.isArray(input.kinds)
+          ? { ok: true, pages: [this.pageSummary()], prefabs: [] }
+          : { ok: true, pages: [this.pageSummary()] };
       case 'loadPage':
         return this.handleLoadPage(input);
       case 'loadPageDraft':

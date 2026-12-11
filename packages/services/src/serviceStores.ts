@@ -8,9 +8,42 @@ import {
 import type { IHeldValues, IInstallation, IInstallations, IServiceConnections } from './protocolTypes';
 
 /** How long an isolate believes which services a site takes — every action call asks. */
-export const CONNECTION_NAMES_TTL_MS = 15_000;
+export const CONNECTION_NAMES_TTL_MS = 60_000;
 
+const MAX_CONNECTION_NAME_CACHE = 4096;
+const COALESCE_POLL_MS = 5;
+const COALESCE_WAIT_MAX_MS = 150;
 const namesKept = new Map<string, { at: number; names: Set<string> }>();
+const namesInFlight = new Map<string, number>();
+const mutationListeners = new Set<(projectId: string) => void>();
+
+/** Immediately clears cached service connection names for a project (or all projects when omitted). */
+export function invalidateServiceConnections(projectId?: string): void {
+  if (projectId === undefined) {
+    namesKept.clear();
+    return;
+  }
+  namesKept.delete(projectId);
+}
+
+/** Subscribes to synchronous service-connection mutations (used by multi-node cluster invalidation). */
+export function onServiceConnectionsMutated(listener: (projectId: string) => void): () => void {
+  mutationListeners.add(listener);
+  return () => {
+    mutationListeners.delete(listener);
+  };
+}
+
+function notifyConnectionMutated(projectId: string): void {
+  namesKept.delete(projectId);
+  for (const listener of mutationListeners) {
+    try {
+      listener(projectId);
+    } catch {
+      // safe: cluster broadcast errors never abort a committed service mutation
+    }
+  }
+}
 
 const INSTALLATIONS_TABLE = `CREATE TABLE IF NOT EXISTS mosetta_installations (
   id TEXT PRIMARY KEY,
@@ -89,17 +122,43 @@ export class SealedServiceConnections implements IServiceConnections {
     this.cacheMs = options.cacheMs ?? CONNECTION_NAMES_TTL_MS;
   }
 
-  private async heldNames(): Promise<Set<string>> {
+  private readCachedNames(): Set<string> | null {
     const kept = namesKept.get(this.projectId);
-    if (this.cacheMs > 0 && kept && this.now() - kept.at < this.cacheMs) {
-      return kept.names;
+    return this.cacheMs > 0 && kept && this.now() - kept.at < this.cacheMs ? kept.names : null;
+  }
+
+  private async heldNames(): Promise<Set<string>> {
+    const cached = this.readCachedNames();
+    if (cached) return cached;
+    if (this.cacheMs > 0) {
+      const started = namesInFlight.get(this.projectId);
+      if (started !== undefined && this.now() - started < COALESCE_WAIT_MAX_MS) {
+        const deadline = Date.now() + COALESCE_WAIT_MAX_MS;
+        while (namesInFlight.has(this.projectId) && Date.now() < deadline) {
+          await new Promise<void>((resolve) => setTimeout(resolve, COALESCE_POLL_MS));
+          const settled = this.readCachedNames();
+          if (settled) return settled;
+        }
+      }
     }
-    const all = await this.values.heldNames(this.projectId);
-    const found = new Set(
-      all.filter((name) => name.startsWith(CONNECTION_SECRET_PREFIX) || name.startsWith(DECLINED_SECRET_PREFIX)),
-    );
-    namesKept.set(this.projectId, { at: this.now(), names: found });
-    return found;
+    const ownStart = this.now();
+    if (this.cacheMs > 0) namesInFlight.set(this.projectId, ownStart);
+    try {
+      const all = await this.values.heldNames(this.projectId);
+      const found = new Set(
+        all.filter((name) => name.startsWith(CONNECTION_SECRET_PREFIX) || name.startsWith(DECLINED_SECRET_PREFIX)),
+      );
+      if (this.cacheMs > 0) {
+        if (!namesKept.has(this.projectId) && namesKept.size >= MAX_CONNECTION_NAME_CACHE) {
+          const oldest = namesKept.keys().next().value;
+          if (oldest !== undefined) namesKept.delete(oldest);
+        }
+        namesKept.set(this.projectId, { at: this.now(), names: found });
+      }
+      return found;
+    } finally {
+      if (namesInFlight.get(this.projectId) === ownStart) namesInFlight.delete(this.projectId);
+    }
   }
 
   private async connectionNames(): Promise<Set<string>> {
@@ -131,18 +190,18 @@ export class SealedServiceConnections implements IServiceConnections {
     if ((await this.heldNames()).has(declinedName)) {
       await this.values.release(this.projectId, declinedName);
     }
-    namesKept.delete(this.projectId);
+    notifyConnectionMutated(this.projectId);
   }
 
   async remove(brand: string): Promise<boolean> {
     const removed = await this.values.release(this.projectId, ServiceProtocolCodec.brandSecretName(brand));
-    namesKept.delete(this.projectId);
+    notifyConnectionMutated(this.projectId);
     return removed;
   }
 
   async decline(brand: string, by: string): Promise<void> {
     await this.values.hold(this.projectId, ServiceProtocolCodec.declinedSecretName(brand), JSON.stringify({ brand, by }), by);
-    namesKept.delete(this.projectId);
+    notifyConnectionMutated(this.projectId);
   }
 
   async declined(): Promise<Set<string>> {

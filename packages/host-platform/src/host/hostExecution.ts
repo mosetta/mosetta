@@ -50,6 +50,7 @@ export function hostCallbackDestinations(origin: string, code?: ISiteCode | null
 
 const ACTION_NAME_RE = /^[A-Za-z0-9_.-]+$/;
 const CATALOG_ONLY_CONTENT_ACTIONS = new Set(['listComponents', 'paletteRoles', 'paletteDrafts']);
+const STORE_ONLY_CONTENT_ACTIONS = new Set(['listPages', 'loadPage', 'loadPageDraft', 'projectConfig']);
 const MUTATION_ONLY_CONTENT_ACTIONS = new Set([
   'createPage', 'savePageDraft', 'publishPage', 'discardPageDraft',
   'deletePage', 'movePage', 'createPageDraft', 'forkPageDraft',
@@ -66,7 +67,7 @@ interface IHostExecutionConfig {
   readonly clientIp?: (request: Request) => string | undefined;
 }
 
-function editorContentActionOf(pathname: string): string | null {
+function editorActionOf(pathname: string): { readonly tile: 'content' | 'memory'; readonly action: string } | null {
   if (!pathname.startsWith('/api/server-action/')) return null;
   const rest = pathname.slice('/api/server-action/'.length);
   const slash = rest.lastIndexOf('/');
@@ -75,9 +76,8 @@ function editorContentActionOf(pathname: string): string | null {
   const action = rest.slice(slash + 1);
   if (!ACTION_NAME_RE.test(action) || action === '.' || action === '..') return null;
   const parsed = parseTileId(fullId);
-  return parsed && parsed.pkg === '@mosetta/editor' && parsed.tile === 'content' && parsed.facet === 'server' && parsed.version !== 'live'
-    ? action
-    : null;
+  if (!parsed || parsed.pkg !== '@mosetta/editor' || parsed.facet !== 'server' || parsed.version === 'live') return null;
+  return parsed.tile === 'content' || parsed.tile === 'memory' ? { tile: parsed.tile, action } : null;
 }
 
 async function resolveStoreReadGrant(
@@ -105,6 +105,7 @@ async function resolveExecutionGrants(
     readonly target: Parameters<TRequestExecution>[1];
     readonly hasAllowances: boolean;
     readonly skipStore: boolean;
+    readonly skipCallback: boolean;
     readonly measure: TActionMeasure;
   },
 ): Promise<{
@@ -117,8 +118,8 @@ async function resolveExecutionGrants(
   const policy = config.contentSourcePolicy;
   const [store, content, child] = await Promise.all([
     input.skipStore ? Promise.resolve(undefined) : measure('callback.content-read', () => resolveStoreReadGrant(identity, config, { origin: input.origin, ctx: input.ctx })),
-    policy ? measure('callback.source', () => policy.bind(input.target, 'content')) : Promise.resolve(null),
-    measure('callback.delegate', () => identity.delegate({ via: 'tile:' + input.target.moduleId, projects: [{ projectId: config.projectId! }] })),
+    !input.skipCallback && policy ? measure('callback.source', () => policy.bind(input.target, 'content')) : Promise.resolve(null),
+    input.skipCallback ? Promise.resolve(null) : measure('callback.delegate', () => identity.delegate({ via: 'tile:' + input.target.moduleId, projects: [{ projectId: config.projectId! }] })),
   ]);
   return { store, content, child };
 }
@@ -142,6 +143,21 @@ function buildCallbackOutbound(
   });
 }
 
+function editorGrantFlags(pathname: string): {
+  readonly catalogOnly: boolean;
+  readonly skipStore: boolean;
+  readonly skipCallback: boolean;
+} {
+  const editor = editorActionOf(pathname);
+  if (!editor) return { catalogOnly: false, skipStore: false, skipCallback: false };
+  if (editor.tile === 'memory') return { catalogOnly: false, skipStore: true, skipCallback: false };
+  return {
+    catalogOnly: CATALOG_ONLY_CONTENT_ACTIONS.has(editor.action),
+    skipStore: MUTATION_ONLY_CONTENT_ACTIONS.has(editor.action),
+    skipCallback: STORE_ONLY_CONTENT_ACTIONS.has(editor.action),
+  };
+}
+
 /** After routing and inward identity admission, mint a finite callback pass for this action. */
 export function hostExecutionOf(
   identity: IHostCallbackIdentity,
@@ -154,19 +170,18 @@ export function hostExecutionOf(
     const caller = await measure('callback.caller', () => identity.callbackCaller());
     if (caller && caller.current.projectId !== config.projectId) throw new IdentityError('INVALID_CONFIG');
     const url = new URL(request.url);
-    const editorAction = editorContentActionOf(url.pathname);
-    if (editorAction && CATALOG_ONLY_CONTENT_ACTIONS.has(editorAction)) {
-      return { request, callerOutbound: null };
-    }
+    const flags = editorGrantFlags(url.pathname);
+    if (flags.catalogOnly) return { request, callerOutbound: null };
     const grants = await resolveExecutionGrants(identity, config, {
       origin: url.origin,
       ctx,
       target,
       hasAllowances: Boolean(caller?.current.may.length),
-      skipStore: Boolean(editorAction && MUTATION_ONLY_CONTENT_ACTIONS.has(editorAction)),
+      skipStore: flags.skipStore,
+      skipCallback: flags.skipCallback,
       measure,
     });
-    const callback = buildCallbackOutbound(request, config, { origin: url.origin, ctx, content: grants.content, child: grants.child });
+    const callback = flags.skipCallback ? null : buildCallbackOutbound(request, config, { origin: url.origin, ctx, content: grants.content, child: grants.child });
     return { request, ...(grants.store ? { store: grants.store } : {}), callerOutbound: callback };
   };
 }
