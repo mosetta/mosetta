@@ -231,7 +231,7 @@ async function setupRuntimeHarness(options: { onBeforePut?: (putCount: number) =
     ttlMs: 10_000,
     verifier,
     providers: () => f.providers,
-    permissions: new ProjectPermissionCatalogues(permFetch, f.now, 10_000),
+    permissions: new ProjectPermissionCatalogues(permFetch, Date.now, 10_000),
     cabinetProjectId: f.projectId,
     operatorPermission: '@mosetta/cabinet.operate',
     storeFetch: send,
@@ -262,8 +262,8 @@ async function setupRuntimeHarness(options: { onBeforePut?: (putCount: number) =
 
 describe('CodeIo release push invocation reuse and live revocation safety', () => {
   it('avoids repeated permission catalog fetches, SQL materializations, and JWT verifies across an 88-file push', async () => {
-    const { counts, port } = await setupRuntimeHarness();
     const { request } = await buildCabinetLikeTar(12, 14);
+    const { counts, port } = await setupRuntimeHarness();
     const res = await code.fetch(request, { CODE_IO: port });
     expect(res.status).toBe(200);
     // Previously: 726 catalog fetches, 732 SQL writes, 1610 JWT verifies, 555 S3 GETs.
@@ -274,8 +274,8 @@ describe('CodeIo release push invocation reuse and live revocation safety', () =
   });
 
   it('reuses invocation caches across JSON-cloned CodeIo RPC props (VPS exportsBridge / CF Worker RPC)', async () => {
-    const { counts, port } = await setupRuntimeHarness({ cloneProps: true });
     const { request } = await buildCabinetLikeTar(12, 14);
+    const { counts, port } = await setupRuntimeHarness({ cloneProps: true });
     const res = await code.fetch(request, { CODE_IO: port });
     expect(res.status).toBe(200);
     expect(counts.permissionCatalogFetches).toBeLessThanOrEqual(2);
