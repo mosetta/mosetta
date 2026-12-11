@@ -1,0 +1,448 @@
+name: e2e-canary
+
+on:
+  workflow_run:
+    workflows: ['Deploy stages']
+    types: [completed]
+    branches: [main]
+  schedule:
+    # Twice a week: Tuesday and Friday at 06:00 UTC against production.
+    - cron: '0 6 * * 2,5'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Target installation (prod, stage-cf, stage-vps, or both-stages)'
+        required: true
+        default: stage-cf
+        type: choice
+        options:
+          - prod
+          - stage-cf
+          - stage-vps
+          - both-stages
+      suite:
+        description: 'Canary suite to run'
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - api-smoke
+          - public-front
+          - platform-full
+          - workbench-ui
+          - onboarding-agent
+
+concurrency:
+  group: e2e-canary-${{ github.event_name == 'workflow_run' && 'stage-vps' || inputs.target || 'prod' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  E2E_TARGET: ${{ inputs.target || 'prod' }}
+
+jobs:
+  # Auto-triggered after green Deploy stages (stage-vps) on main, dispatched by mosetta-cloud after
+  # stage-cf deploy, or run manually for stage-cf / stage-vps / both-stages.
+  # Uses stage-only POST /e2e/sign-in + real OAuth PKCE redirect; NEVER runs on pull_request and NEVER touches prod.
+  stage-e2e:
+    name: Stage E2E (${{ matrix.stage }})
+    if: >-
+      github.repository == 'mosetta/mosetta' && (
+        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+        || (github.event_name == 'workflow_dispatch' && inputs.target != 'prod')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [stage-cf, stage-vps]
+    environment: ${{ matrix.stage }}
+    steps:
+      - name: Skip non-selected stage
+        id: check
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_run" ] && [ "${{ matrix.stage }}" != "stage-vps" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.target }}" != "both-stages" ] && [ "${{ inputs.target }}" != "${{ matrix.stage }}" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.check.outputs.run == 'true'
+      - uses: actions/setup-node@v7
+        if: steps.check.outputs.run == 'true'
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v6
+        if: steps.check.outputs.run == 'true'
+        with:
+          version: 9.15.9
+      - name: Install Playwright canary dependencies
+        if: steps.check.outputs.run == 'true'
+        working-directory: tools/e2e-canary
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium --with-deps
+      - name: Run stage E2E suites (${{ matrix.stage }})
+        if: steps.check.outputs.run == 'true'
+        working-directory: tools/e2e-canary
+        env:
+          E2E_TARGET: ${{ matrix.stage }}
+          E2E_SIGN_IN_SECRET: ${{ secrets.E2E_SIGN_IN_SECRET }}
+          E2E_SUITE: ${{ inputs.suite || 'all' }}
+        run: |
+          set +e
+          mkdir -p reports
+          run_suite() {
+            local name="$1"; shift
+            if [ "$E2E_SUITE" != "all" ] && [ "$E2E_SUITE" != "$name" ]; then
+              echo "{\"suite\":\"$name\",\"status\":\"skipped\"}" > "reports/$name.status.json"
+              return 0
+            fi
+            echo "=== Running $name on $E2E_TARGET ==="
+            "$@"
+            local rc=$?
+            if [ $rc -eq 0 ]; then
+              echo "{\"suite\":\"$name\",\"status\":\"passed\"}" > "reports/$name.status.json"
+            else
+              echo "{\"suite\":\"$name\",\"status\":\"failed\",\"exitCode\":$rc}" > "reports/$name.status.json"
+            fi
+            return $rc
+          }
+          FAIL=0
+          run_suite public-front pnpm run test:public || FAIL=1
+          run_suite api-smoke node scripts/apiSmoke.mjs || FAIL=1
+          run_suite workbench-ui pnpm run test:ui || FAIL=1
+          run_suite platform-full pnpm run test:full || FAIL=1
+          node -e '
+            const fs = require("fs");
+            const suites = ["public-front","api-smoke","workbench-ui","platform-full"].map((n) => {
+              const p = `reports/${n}.status.json`;
+              return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : { suite: n, status: "not-run" };
+            });
+            const summary = {
+              target: process.env.E2E_TARGET,
+              sha: process.env.GITHUB_SHA,
+              runId: process.env.GITHUB_RUN_ID,
+              timestamp: new Date().toISOString(),
+              ok: suites.every((s) => s.status === "passed" || s.status === "skipped"),
+              suites,
+            };
+            fs.writeFileSync("reports/stage-summary.json", JSON.stringify(summary, null, 2) + "\n");
+          '
+          if ! node scripts/sanitizePlaywrightReport.mjs --in playwright-report --out playwright-report-sanitized; then
+            rm -rf playwright-report-sanitized
+            echo "::error::Playwright report sanitizer blocked upload due to detected secret pattern."
+            FAIL=1
+          fi
+          exit $FAIL
+      - name: Upload stage E2E summary & sanitized reports
+        if: always() && steps.check.outputs.run == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-stage-${{ matrix.stage }}
+          path: |
+            tools/e2e-canary/reports/stage-summary.json
+            tools/e2e-canary/api-smoke-report.json
+            tools/e2e-canary/playwright-report-sanitized
+          if-no-files-found: ignore
+          retention-days: 30
+
+  public-front:
+    name: Public Front Canary (prod)
+    if: ${{ github.repository == 'mosetta/mosetta' && github.event_name != 'workflow_run' && (inputs.target || 'prod') == 'prod' && ((inputs.suite || 'all') == 'all' || inputs.suite == 'public-front') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.9
+      - name: Install Playwright canary dependencies
+        working-directory: tools/e2e-canary
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium --with-deps
+      - name: Run public landing, robots, sitemap, and 404 canary
+        working-directory: tools/e2e-canary
+        run: |
+          set +e
+          pnpm run test:public
+          RC=$?
+          if ! node scripts/sanitizePlaywrightReport.mjs --in playwright-report --out playwright-report-sanitized; then
+            rm -rf playwright-report-sanitized
+            exit 1
+          fi
+          exit $RC
+      - name: Upload sanitized Playwright report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-public-front-prod
+          path: tools/e2e-canary/playwright-report-sanitized
+          if-no-files-found: ignore
+          retention-days: 30
+
+  api-smoke:
+    name: Headless API Smoke & Latency Profile (prod)
+    if: ${{ github.repository == 'mosetta/mosetta' && github.event_name != 'workflow_run' && (inputs.target || 'prod') == 'prod' && ((inputs.suite || 'all') == 'all' || inputs.suite == 'api-smoke') }}
+    runs-on: ubuntu-latest
+    environment: prod
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Run pure-HTTP API, MCP, Media & Forge smoke + latency profiler
+        working-directory: tools/e2e-canary
+        env:
+          E2E_OWNER_STORAGE_B64: ${{ secrets.E2E_PROD_OWNER_STORAGE_B64 || secrets.E2E_OWNER_STORAGE_B64 || '' }}
+        run: node scripts/apiSmoke.mjs
+      - name: Upload API smoke latency report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-api-smoke-prod
+          path: tools/e2e-canary/api-smoke-report.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  platform-full:
+    name: Full Platform E2E (prod)
+    # Serialized after api-smoke so jobs never collide on the test owner's project_limit.
+    needs: [api-smoke]
+    if: ${{ always() && github.repository == 'mosetta/mosetta' && github.event_name != 'workflow_run' && (inputs.target || 'prod') == 'prod' && ((inputs.suite || 'all') == 'all' || inputs.suite == 'platform-full') }}
+    runs-on: ubuntu-latest
+    environment: prod
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.9
+      - name: Install Playwright canary dependencies
+        working-directory: tools/e2e-canary
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium --with-deps
+      - name: Run deterministic full platform E2E
+        working-directory: tools/e2e-canary
+        env:
+          E2E_OWNER_STORAGE_B64: ${{ secrets.E2E_PROD_OWNER_STORAGE_B64 || secrets.E2E_OWNER_STORAGE_B64 || '' }}
+          E2E_EDITOR_STORAGE_B64: ${{ secrets.E2E_PROD_EDITOR_STORAGE_B64 || secrets.E2E_EDITOR_STORAGE_B64 || '' }}
+        run: |
+          set +e
+          pnpm run test:full
+          RC=$?
+          if ! node scripts/sanitizePlaywrightReport.mjs --in playwright-report --out playwright-report-sanitized; then
+            rm -rf playwright-report-sanitized
+            exit 1
+          fi
+          exit $RC
+      - name: Upload sanitized Playwright report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-platform-full-prod
+          path: tools/e2e-canary/playwright-report-sanitized
+          if-no-files-found: ignore
+          retention-days: 30
+
+  workbench-ui:
+    name: Extended Workbench & Kits UI E2E (prod)
+    # Serialized after platform-full so jobs never collide on the test owner's project_limit.
+    needs: [api-smoke, platform-full]
+    if: ${{ always() && github.repository == 'mosetta/mosetta' && github.event_name != 'workflow_run' && (inputs.target || 'prod') == 'prod' && ((inputs.suite || 'all') == 'all' || inputs.suite == 'workbench-ui') }}
+    runs-on: ubuntu-latest
+    environment: prod
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.9
+      - name: Install Playwright canary dependencies
+        working-directory: tools/e2e-canary
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium --with-deps
+      - name: Run extended workbench, kits, cabinet & auth UI E2E
+        working-directory: tools/e2e-canary
+        env:
+          E2E_OWNER_STORAGE_B64: ${{ secrets.E2E_PROD_OWNER_STORAGE_B64 || secrets.E2E_OWNER_STORAGE_B64 || '' }}
+          E2E_EDITOR_STORAGE_B64: ${{ secrets.E2E_PROD_EDITOR_STORAGE_B64 || secrets.E2E_EDITOR_STORAGE_B64 || '' }}
+        run: |
+          set +e
+          pnpm run test:ui
+          RC=$?
+          if ! node scripts/sanitizePlaywrightReport.mjs --in playwright-report --out playwright-report-sanitized; then
+            rm -rf playwright-report-sanitized
+            exit 1
+          fi
+          exit $RC
+      - name: Upload sanitized Playwright report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-workbench-ui-prod
+          path: tools/e2e-canary/playwright-report-sanitized
+          if-no-files-found: ignore
+          retention-days: 30
+
+  onboarding-agent:
+    name: Live Onboarding Agent E2E (prod)
+    # Serialized after workbench-ui so jobs never collide on the test owner's project_limit.
+    needs: [api-smoke, platform-full, workbench-ui]
+    if: ${{ always() && github.repository == 'mosetta/mosetta' && github.event_name != 'workflow_run' && (inputs.target || 'prod') == 'prod' && ((inputs.suite || 'all') == 'all' || inputs.suite == 'onboarding-agent') }}
+    runs-on: ubuntu-latest
+    environment: prod
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.9
+      - name: Install Playwright canary dependencies
+        working-directory: tools/e2e-canary
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium --with-deps
+      - name: Run live onboarding + assistant E2E
+        working-directory: tools/e2e-canary
+        env:
+          E2E_OWNER_STORAGE_B64: ${{ secrets.E2E_PROD_OWNER_STORAGE_B64 || secrets.E2E_OWNER_STORAGE_B64 || '' }}
+        run: |
+          set +e
+          pnpm run test:onboarding
+          RC=$?
+          if ! node scripts/sanitizePlaywrightReport.mjs --in playwright-report --out playwright-report-sanitized; then
+            rm -rf playwright-report-sanitized
+            exit 1
+          fi
+          exit $RC
+      - name: Upload sanitized Playwright report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-onboarding-agent-prod
+          path: tools/e2e-canary/playwright-report-sanitized
+          if-no-files-found: ignore
+          retention-days: 30
+
+  notify:
+    name: Report canary status
+    if: ${{ always() && github.repository == 'mosetta/mosetta' && github.event_name != 'workflow_run' && (inputs.target || 'prod') == 'prod' }}
+    needs: [public-front, api-smoke, platform-full, workbench-ui, onboarding-agent]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Sync GitHub Issue on failure or recovery
+        uses: actions/github-script@v7
+        env:
+          TARGET: ${{ inputs.target || 'prod' }}
+          PUBLIC_RESULT: ${{ needs.public-front.result }}
+          API_RESULT: ${{ needs.api-smoke.result }}
+          FULL_RESULT: ${{ needs.platform-full.result }}
+          UI_RESULT: ${{ needs.workbench-ui.result }}
+          ONBOARDING_RESULT: ${{ needs.onboarding-agent.result }}
+        with:
+          script: |
+            const target = process.env.TARGET;
+            const results = [
+              ['public-front', process.env.PUBLIC_RESULT],
+              ['api-smoke', process.env.API_RESULT],
+              ['platform-full', process.env.FULL_RESULT],
+              ['workbench-ui', process.env.UI_RESULT],
+              ['onboarding-agent', process.env.ONBOARDING_RESULT],
+            ];
+            const failed = results
+              .filter(([, r]) => r === 'failure' || r === 'cancelled')
+              .map(([name, r]) => `${name} (${r})`);
+            const anySucceeded = results.some(([, r]) => r === 'success');
+
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const label = 'e2e-canary';
+
+            await github.rest.issues.createLabel({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              name: label,
+              color: 'd93f0b',
+              description: 'Automated production E2E canary failures',
+            }).catch(() => undefined);
+
+            const { data: openIssues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: label,
+              per_page: 5,
+            });
+            const existing = openIssues.find((issue) => issue.title.includes(`[${target}]`));
+
+            const summaryTable = [
+              '| Suite | Result |',
+              '| --- | --- |',
+              ...results.map(([name, r]) => `| ${name} | \`${r}\` |`),
+            ].join('\n');
+
+            if (failed.length > 0) {
+              const body = [
+                `### E2E Canary failed on \`${target}\``,
+                '',
+                `Failed: **${failed.join(', ')}**`,
+                '',
+                summaryTable,
+                '',
+                `Workflow run & sanitized artifacts (latency report, sanitized HTML report): ${runUrl}`,
+              ].join('\n');
+
+              if (existing) {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: existing.number,
+                  body,
+                });
+              } else {
+                await github.rest.issues.create({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  title: `[e2e-canary][${target}] Scheduled E2E failure`,
+                  body,
+                  labels: [label],
+                });
+              }
+            } else if (existing && anySucceeded) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body: `E2E Canary recovered on \`${target}\`.\n\n${summaryTable}\n\nRun: ${runUrl}`,
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                state: 'closed',
+              });
+            }

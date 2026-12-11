@@ -598,7 +598,7 @@ function buildPlaywrightPlaceholderHtml(envId, stageUrl) {
     <p>Sanitized static Playwright reports (with traces, HARs, cookies, and auth headers stripped) are published here when uploaded from the <code>e2e-canary</code> workflow for <strong>${envId}</strong> (${stageUrl}).</p>
     <p>Live E2E suites covered: <code>public-front</code>, <code>api-smoke</code>, <code>workbench-ui</code>, and <code>platform-full</code>.</p>
     <a class="btn" href="../../../">&larr; Back to Quality Dashboard</a>
-    <a class="btn" href="https://github.com/mosetta/mosetta-cloud/actions/workflows/e2e-canary.yml" target="_blank" rel="noopener">Open e2e-canary CI Runs</a>
+    <a class="btn" href="https://github.com/mosetta/mosetta/actions/workflows/e2e-canary.yml" target="_blank" rel="noopener">Open e2e-canary CI Runs</a>
   </div>
 </body>
 </html>

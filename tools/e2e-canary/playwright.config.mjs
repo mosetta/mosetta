@@ -1,0 +1,56 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { defineConfig } from '@playwright/test';
+
+const dir = path.dirname(fileURLToPath(import.meta.url));
+const target = (process.env.E2E_TARGET ?? 'prod').trim().toLowerCase();
+for (const name of [`.env.${target}.local`, '.env.local']) {
+  const file = path.join(dir, name);
+  if (!fs.existsSync(file)) continue;
+  for (const rawLine of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    let value = line.slice(eq + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith('\'') && value.endsWith('\''))) {
+      value = value.slice(1, -1);
+    }
+    if (key && !process.env[key]) process.env[key] = value;
+  }
+}
+
+const authenticatedCi = Boolean(process.env.CI && (process.env.E2E_OWNER_STORAGE_B64 || process.env.E2E_OWNER_PASSWORD));
+
+export default defineConfig({
+  testDir: './tests',
+  testMatch: '**/*.spec.mjs',
+  fullyParallel: false,
+  workers: 1,
+  retries: 0,
+  // Long end-to-end canary flows include cloud container builds and live LLM onboarding turns.
+  timeout: 12 * 60 * 1000,
+  expect: {
+    timeout: 30_000,
+  },
+  reporter: [
+    ['list'],
+    ['html', { outputFolder: 'playwright-report', open: 'never' }],
+    ['json', { outputFile: process.env.PLAYWRIGHT_JSON_OUTPUT_NAME || 'test-results/results.json' }],
+  ],
+  use: {
+    browserName: 'chromium',
+    testIdAttribute: 'data-test-id',
+    headless: process.env.HEADED !== '1',
+    viewport: { width: 1440, height: 960 },
+    actionTimeout: 30_000,
+    navigationTimeout: 45_000,
+    // Authenticated traces include HTTP credentials. Keep CI artifacts limited to the result report.
+    trace: authenticatedCi ? 'off' : 'retain-on-failure',
+    video: authenticatedCi ? 'off' : 'retain-on-failure',
+    screenshot: authenticatedCi ? 'off' : 'only-on-failure',
+  },
+  outputDir: 'test-results',
+});

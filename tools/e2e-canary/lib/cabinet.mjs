@@ -1,0 +1,98 @@
+import { expect } from '@playwright/test';
+
+/**
+ * Retire any leftover `e2e-*` canary sites on the test owner's account so newcomer quota (0/1) is free.
+ */
+export async function retireLeftoverCanarySites(page, env) {
+  await page.goto(`${env.platformOrigin}/`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.cab-who:not(.cab-who--skeleton)')).toBeVisible({ timeout: 30_000 });
+  await page.locator('article.cab-card, .cab-quiet, [data-test-id="cab-new-site"]').first().waitFor({ state: 'visible', timeout: 20_000 }).catch(() => null);
+  const leftoverCards = page.locator('article.cab-card[data-project^="e2e-"]');
+  const leftoverCount = await leftoverCards.count();
+  for (let i = 0; i < leftoverCount; i++) {
+    const leftoverHost = await leftoverCards.nth(0).getAttribute('data-project');
+    const leftoverSub = leftoverHost?.split('.')[0];
+    if (leftoverSub && leftoverSub.startsWith('e2e-')) {
+      await retireSiteInCabinet(page, env, leftoverSub);
+    }
+  }
+}
+
+/**
+ * Create a new shared site from Cabinet Home and wait until its card is active.
+ */
+export async function createSiteInCabinet(page, env, subdomain) {
+  const host = env.siteHost(subdomain);
+  await page.goto(`${env.platformOrigin}/`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.cab-who:not(.cab-who--skeleton)')).toBeVisible({ timeout: 30_000 });
+  await page.locator('article.cab-card, .cab-quiet, [data-test-id="cab-new-site"]').first().waitFor({ state: 'visible', timeout: 20_000 }).catch(() => null);
+
+  const form = page.getByTestId('cab-new-site');
+  if ((await form.count()) === 0) {
+    await retireLeftoverCanarySites(page, env);
+    await page.goto(`${env.platformOrigin}/`, { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.cab-who:not(.cab-who--skeleton)')).toBeVisible({ timeout: 30_000 });
+  }
+  await expect(form).toBeVisible({ timeout: 20_000 });
+  await form.locator('#cab-new-subdomain').fill(subdomain);
+  await form.getByRole('button', { name: /Create the site/i }).click();
+
+  const card = page.locator(`article.cab-card[data-project="${host}"]`);
+  await expect(card).toBeVisible({ timeout: 150_000 });
+  await expect(card.getByRole('link', { name: 'Open the editor' })).toBeVisible({ timeout: 150_000 });
+  return { host, origin: env.siteOrigin(subdomain) };
+}
+
+/**
+ * Verify Cabinet's Domain tab and the Workbench handoff notice at `/sites/<subdomain>/secrets`
+ * (the legacy Cabinet secrets form was moved into Workbench `/workbench/secrets`).
+ */
+export async function verifyCabinetSiteSettings(page, env, subdomain) {
+  await page.goto(`${env.platformOrigin}/sites/${encodeURIComponent(subdomain)}/secrets`, { waitUntil: 'domcontentloaded' });
+  const moved = page.getByTestId('site-secrets-moved');
+  await expect(moved).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('site-secret-form')).toHaveCount(0);
+  await expect(page.getByTestId('site-secrets-workbench-link')).toHaveAttribute('href', `https://${env.siteHost(subdomain)}/workbench/secrets`);
+
+  // Also verify the Domain tab renders Vercel rewrite config cleanly.
+  await page.locator('a[data-test-id="site-settings-tab"][data-tab="domain"]').click();
+  await expect(page.getByTestId('site-domain')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId('site-domain').locator('textarea')).toContainText(env.siteHost(subdomain));
+}
+
+/**
+ * Retire (remove) a canary site through Cabinet Home UI so quota is returned.
+ * Best-effort safe for `finally` blocks: returns boolean without masking an earlier test failure.
+ */
+export async function retireSiteInCabinet(page, env, subdomain) {
+  const host = env.siteHost(subdomain);
+  try {
+    await page.goto(`${env.platformOrigin}/`, { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.cab-who:not(.cab-who--skeleton)')).toBeVisible({ timeout: 30_000 });
+    const card = page.locator(`article.cab-card[data-project="${host}"]`);
+    // Wait briefly for cards to finish rendering after account load.
+    await page.locator('article.cab-card, .cab-quiet, [data-test-id="cab-new-site"]').first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => null);
+    if ((await card.count()) === 0) return true;
+
+    const removeBtn = card.getByTestId('site-remove');
+    if ((await removeBtn.count()) === 0) return false;
+    await removeBtn.click();
+
+    const dialog = page.getByTestId('site-remove-dialog');
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await dialog.getByTestId('site-remove-name').fill(subdomain);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await dialog.getByTestId('site-remove-confirm').click();
+      const closed = await dialog.waitFor({ state: 'hidden', timeout: 25_000 }).then(() => true).catch(() => false);
+      if (closed) break;
+      if (attempt < 3) await page.waitForTimeout(3_000);
+    }
+    await expect(dialog).toBeHidden({ timeout: 30_000 });
+    // Card disappears or transitions out of active state.
+    await expect(card.getByRole('link', { name: 'Open the editor' })).toBeHidden({ timeout: 60_000 });
+    return true;
+  } catch (error) {
+    console.warn(`[canary cleanup] Failed to retire ${host}: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  }
+}

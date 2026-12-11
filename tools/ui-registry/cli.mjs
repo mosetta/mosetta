@@ -95,7 +95,6 @@ function main() {
   const scan = scanWorkspace({
     mosettaDir: args.mosettaDir,
     cloudDir,
-    requireBrowserCoverage: args.mode === 'workspace',
   });
 
   const vitestReports = args.vitestReports.filter((f) => fs.existsSync(f)).map(readJsonFile);

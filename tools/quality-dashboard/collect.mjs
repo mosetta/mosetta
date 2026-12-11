@@ -273,7 +273,7 @@ export async function collectDashboardData({
         lastDeploy: latestDeploy ? { sha: latestDeploy.sha, status: latestDeploy.conclusion || latestDeploy.status, url: latestDeploy.url } : null,
         probes: stageVpsProbes,
         e2eSuites: defaultSuitesFor('stage-vps', stageVpsSummary),
-        e2eRunUrl: stageVpsSummary?.runId ? `https://github.com/mosetta/mosetta-cloud/actions/runs/${stageVpsSummary.runId}` : 'https://github.com/mosetta/mosetta-cloud/actions/workflows/e2e-canary.yml',
+        e2eRunUrl: stageVpsSummary?.runId ? `https://github.com/mosetta/mosetta/actions/runs/${stageVpsSummary.runId}` : 'https://github.com/mosetta/mosetta/actions/workflows/e2e-canary.yml',
         playwrightReportUrl: './reports/playwright/stage-vps/',
       },
       {
@@ -281,10 +281,10 @@ export async function collectDashboardData({
         label: 'stage-cf (mosetta.dev)',
         mode: 'Cloudflare Workers adapter · Auto-deploy on main + live E2E + perf',
         ok: stageCfProbes.every((p) => p.ok) && (stageCfSummary ? stageCfSummary.ok : true),
-        lastDeploy: stageCfSummary?.sha ? { sha: stageCfSummary.sha.slice(0, 12), status: stageCfSummary.ok ? 'success' : 'failure', url: `https://github.com/mosetta/mosetta-cloud/actions/runs/${stageCfSummary.runId}` } : null,
+        lastDeploy: stageCfSummary?.sha ? { sha: stageCfSummary.sha.slice(0, 12), status: stageCfSummary.ok ? 'success' : 'failure', url: `https://github.com/mosetta/mosetta/actions/runs/${stageCfSummary.runId}` } : null,
         probes: stageCfProbes,
         e2eSuites: defaultSuitesFor('stage-cf', stageCfSummary),
-        e2eRunUrl: stageCfSummary?.runId ? `https://github.com/mosetta/mosetta-cloud/actions/runs/${stageCfSummary.runId}` : 'https://github.com/mosetta/mosetta-cloud/actions/workflows/e2e-canary.yml',
+        e2eRunUrl: stageCfSummary?.runId ? `https://github.com/mosetta/mosetta/actions/runs/${stageCfSummary.runId}` : 'https://github.com/mosetta/mosetta/actions/workflows/e2e-canary.yml',
         playwrightReportUrl: './reports/playwright/stage-cf/',
       },
       {
@@ -295,7 +295,7 @@ export async function collectDashboardData({
         lastDeploy: null,
         probes: prodProbes,
         e2eSuites: defaultSuitesFor('prod', prodE2eSummary),
-        e2eRunUrl: 'https://github.com/mosetta/mosetta-cloud/actions/workflows/e2e-canary.yml',
+        e2eRunUrl: 'https://github.com/mosetta/mosetta/actions/workflows/e2e-canary.yml',
         playwrightReportUrl: null,
       },
     ];

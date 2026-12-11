@@ -51,6 +51,7 @@ export function scanUiRegistry({
   uiFiles,
   testFiles,
   requireBrowserCoverage = false,
+  ignoredExternalRefPrefixes = [],
   baseDir = process.cwd(),
 }) {
   const errors = [];
@@ -189,6 +190,12 @@ export function scanUiRegistry({
       testRefs.push(ref);
       const target = casesById.get(ref.id);
       if (!target) {
+        if (
+          ref.kind === 'browser'
+          && ignoredExternalRefPrefixes.some((prefix) => ref.id.startsWith(prefix))
+        ) {
+          continue;
+        }
         errors.push({
           code: 'BROKEN_TEST_REF',
           file: ref.file,
@@ -266,6 +273,10 @@ export function collectWorkspaceTargets({ mosettaDir, cloudDir = null }) {
     }
   }
 
+  for (const file of walkFiles(path.join(mosettaDir, 'tools/e2e-canary/tests'), isTestFile)) {
+    testFiles.push({ file, kind: 'browser' });
+  }
+
   if (cloudDir) {
     const cloudTileDirs = [
       path.join(cloudDir, 'apps/landing/tiles'),
@@ -278,16 +289,26 @@ export function collectWorkspaceTargets({ mosettaDir, cloudDir = null }) {
     for (const file of walkFiles(path.join(cloudDir, 'packages/unit-tests'), isTestFile)) {
       testFiles.push({ file, kind: 'jsdom' });
     }
-    for (const file of walkFiles(path.join(cloudDir, 'tools/e2e-canary/tests'), isTestFile)) {
-      testFiles.push({ file, kind: 'browser' });
-    }
   }
 
   return { requiredSurfaceFiles, uiFiles, testFiles };
 }
 
-export function scanWorkspace({ mosettaDir, cloudDir = null, requireBrowserCoverage = Boolean(cloudDir) }) {
-  const baseDir = cloudDir ? path.dirname(path.resolve(mosettaDir)) : path.resolve(mosettaDir);
-  const targets = collectWorkspaceTargets({ mosettaDir: path.resolve(mosettaDir), cloudDir: cloudDir ? path.resolve(cloudDir) : null });
-  return scanUiRegistry({ ...targets, requireBrowserCoverage, baseDir });
+const CLOUD_ONLY_UI_PREFIXES = ['landing.', 'workbench.assistant.'];
+
+export function scanWorkspace({
+  mosettaDir,
+  cloudDir = null,
+  requireBrowserCoverage = Boolean(cloudDir) || fs.existsSync(path.join(path.resolve(mosettaDir), 'tools/e2e-canary/tests')),
+}) {
+  const resolvedMosetta = path.resolve(mosettaDir);
+  const resolvedCloud = cloudDir ? path.resolve(cloudDir) : null;
+  const baseDir = resolvedCloud ? path.dirname(resolvedMosetta) : resolvedMosetta;
+  const targets = collectWorkspaceTargets({ mosettaDir: resolvedMosetta, cloudDir: resolvedCloud });
+  return scanUiRegistry({
+    ...targets,
+    requireBrowserCoverage,
+    ignoredExternalRefPrefixes: resolvedCloud ? [] : CLOUD_ONLY_UI_PREFIXES,
+    baseDir,
+  });
 }

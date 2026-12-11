@@ -1,0 +1,785 @@
+import crypto from 'node:crypto';
+import { expect, test } from '@playwright/test';
+import { loadCanaryEnv, requireAccount, uniqueSubdomain } from '../lib/env.mjs';
+import { attachPageDiagnostics } from '../lib/diagnostics.mjs';
+import { acceptInvitationInBrowser, mintProjectProgramToken, signInWithWorkOs } from '../lib/auth.mjs';
+import { createSiteInCabinet, retireLeftoverCanarySites, retireSiteInCabinet } from '../lib/cabinet.mjs';
+import { verifyMcpSession } from '../lib/paletteDeploy.mjs';
+import { insertFromBlockPicker, openSelectedBlockSettings, pickSelectOption, publishCurrentDraft, selectWorkbenchScope, waitForCanvasReady, waitForDraftSaved } from '../lib/workbench.mjs';
+
+test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () => {
+  test('exercises Cabinet/Auth edge flows, Canvas/Tree/SEO/SSR/Share/Versions, Kits, Prefabs, Palettes, API, Scopes/Roles/People, and Assistant drawer', async ({ browser }, testInfo) => {
+    const env = loadCanaryEnv();
+    const ownerCreds = requireAccount(env.owner, 'owner');
+    const editorCreds = requireAccount(env.editor, 'editor');
+
+    const subdomain = uniqueSubdomain('e2e-ui');
+    const runTag = crypto.randomBytes(4).toString('hex');
+    const siteOrigin = env.siteOrigin(subdomain);
+
+    const ownerContext = await browser.newContext(
+      ownerCreds.storageState ? { storageState: ownerCreds.storageState } : {},
+    );
+    // Grant clipboard permissions so canvas-share-preview clipboard copy succeeds cleanly.
+    await ownerContext.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: siteOrigin }).catch(() => undefined);
+    const ownerPage = await ownerContext.newPage();
+    const ownerDiag = attachPageDiagnostics(ownerPage, 'ui-owner');
+    ownerDiag.ignorePattern('previewToken=');
+
+    let editorContext = null;
+    let siteCreated = false;
+
+    try {
+      await test.step('1. @ui:cabinet.start.interview-and-launch @ui:cabinet.github.error-feedback @ui:cabinet.shell.auth-consent-and-keys Owner signs in and verifies /start Russian flow, /github error UI, and /authorize Deny branch', async () => {
+        await signInWithWorkOs(ownerPage, env, ownerCreds);
+        await retireLeftoverCanarySites(ownerPage, env);
+
+        // Cabinet /start Russian language flow (pre-creation while 0/1 quota is free).
+        await ownerPage.goto(`${env.platformOrigin}/start`, { waitUntil: 'domcontentloaded' });
+        const interview = ownerPage.getByTestId('interview');
+        await expect(interview).toBeVisible({ timeout: 30_000 });
+        await interview.getByTestId('interview-option').filter({ hasText: /Русский/i }).first().click();
+        await expect(interview).toHaveAttribute('lang', 'ru', { timeout: 15_000 });
+        await expect(ownerPage.getByRole('heading', { name: /Соберём ваш сайт/i })).toBeVisible({ timeout: 15_000 });
+        await expect(ownerPage.locator('[data-test-id="interview-question"][data-question="role"]')).toBeVisible({ timeout: 15_000 });
+        await ownerPage.getByTestId('interview-back').click();
+        await expect(ownerPage.locator('[data-test-id="interview-question"][data-question="language"]')).toBeVisible({ timeout: 15_000 });
+
+        // Cabinet /github unknown-step UI error state.
+        await ownerPage.goto(`${env.platformOrigin}/github/unknown-step`, { waitUntil: 'domcontentloaded' });
+        const ghSection = ownerPage.locator('[data-test-id="cab-github"][data-state="failed"]');
+        await expect(ghSection).toBeVisible({ timeout: 20_000 });
+        await expect(ghSection).toContainText(/There is no such step of connecting GitHub/i);
+
+        // Auth /authorize OAuth consent Deny flow.
+        await ownerPage.goto(`${env.authOrigin}/account`, { waitUntil: 'domcontentloaded' });
+        await ownerPage.locator('input[name="label"]').fill(`Canary Deny ${runTag}`);
+        await ownerPage.getByTestId('identity-account-new-program').click();
+        const denyBtn = ownerPage.getByTestId('identity-consent-deny-button');
+        await expect(denyBtn).toBeVisible({ timeout: 30_000 });
+        await denyBtn.click();
+        await expect(ownerPage.getByRole('heading', { name: /Program connection cancelled/i })).toBeVisible({ timeout: 30_000 });
+      });
+
+      await test.step('2. @ui:cabinet.projects.create-limit-and-retire @ui:cabinet.shell.auth-consent-and-keys Owner creates site, verifies 1/1 limit-reached UI (Home & /start), and tests /account program key revoke', async () => {
+        await createSiteInCabinet(ownerPage, env, subdomain);
+        siteCreated = true;
+
+        // Cabinet Home limit-reached UI (testowner has project_limit = 1).
+        await ownerPage.goto(`${env.platformOrigin}/`, { waitUntil: 'domcontentloaded' });
+        await expect(ownerPage.locator('.cab-heading__count')).toContainText(/1 of 1 created/i, { timeout: 30_000 });
+        await expect(ownerPage.getByTestId('cab-new-site')).toHaveCount(0);
+        await expect(ownerPage.getByTestId('cab-move-site')).toHaveCount(0);
+        await expect(ownerPage.locator('p.cab-quiet')).toContainText(/You have created all 1 of your sites/i);
+
+        // /start limit-reached UI.
+        await ownerPage.goto(`${env.platformOrigin}/start`, { waitUntil: 'domcontentloaded' });
+        await expect(ownerPage.locator('p.cab-quiet')).toContainText(/You have created all 1 of your sites/i, { timeout: 20_000 });
+        await expect(ownerPage.getByTestId('interview')).toHaveCount(0);
+
+        // Mint a program key, confirm it works on MCP, then revoke it in /account UI and confirm 401.
+        const revokeLabel = `Canary Revoke ${runTag}`;
+        const minted = await mintProjectProgramToken(ownerPage, env, { subdomain, label: revokeLabel });
+        const mcpOk = await verifyMcpSession(env.apiOrigin, minted.accessToken, subdomain);
+        expect(mcpOk.toolCount).toBeGreaterThanOrEqual(10);
+
+        await ownerPage.goto(`${env.authOrigin}/account`, { waitUntil: 'domcontentloaded' });
+        const keyCard = ownerPage
+          .locator('article[data-test-id="identity-account-family"][data-kind="program"]')
+          .filter({ hasText: revokeLabel })
+          .first();
+        await expect(keyCard).toBeVisible({ timeout: 30_000 });
+        await keyCard.getByTestId('identity-account-revoke').click();
+        await ownerPage.waitForLoadState('domcontentloaded');
+
+        const revokedCard = ownerPage
+          .locator('article[data-test-id="identity-account-family"][data-kind="program"]')
+          .filter({ hasText: revokeLabel })
+          .first();
+        await expect(revokedCard).toContainText(/Revoked/i, { timeout: 20_000 });
+        await expect(revokedCard.getByTestId('identity-account-revoke')).toHaveCount(0);
+
+        // Verify the revoked Bearer token is rejected by api.mosetta.{org,dev}/mcp within AUTHORIZATION_TTL_MS (10s).
+        await expect.poll(async () => {
+          const revokedRes = await ownerContext.request.post(`${env.apiOrigin}/mcp`, {
+            headers: {
+              authorization: `Bearer ${minted.accessToken}`,
+              'content-type': 'application/json',
+              accept: 'application/json, text/event-stream',
+            },
+            data: {
+              jsonrpc: '2.0',
+              id: 1,
+              method: 'initialize',
+              params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'canary-revoke-check', version: '0.1.0' } },
+            },
+          });
+          return revokedRes.status();
+        }, { timeout: 15_000, intervals: [1_000, 2_000, 3_000] }).toBe(401);
+      });
+
+      await test.step('3. @ui:cabinet.shell.theme-toggle @ui:workbench.shell.theme-toggle @ui:workbench.shell.sidebar-pin @ui:workbench.pages.create-and-delete @ui:workbench.canvas.settings-and-autosave Cabinet/Workbench NovaContour theme persistence, Workbench shell (sidebar pin/fold/unfold, profile menu) and Pages panel (refresh, create /ui-lab, SEO & SSR settings)', async () => {
+        // Verify Cabinet opens in dark theme by default, toggles to light, persists across reload and into Workbench.
+        await ownerPage.goto(`${env.platformOrigin}/`, { waitUntil: 'networkidle' });
+        const cabShell = ownerPage.getByTestId('cabinet-shell');
+        await expect(cabShell).toBeVisible({ timeout: 30_000 });
+        await expect(cabShell).toHaveAttribute('data-theme', 'dark');
+        const cabThemeBtn = ownerPage.getByTestId('cabinet-theme-toggle');
+        await expect(cabThemeBtn).toBeVisible({ timeout: 10_000 });
+        await cabThemeBtn.click();
+        await expect(cabShell).toHaveAttribute('data-theme', 'light');
+        await ownerPage.reload({ waitUntil: 'networkidle' });
+        await expect(ownerPage.getByTestId('cabinet-shell')).toHaveAttribute('data-theme', 'light');
+
+        await ownerPage.goto(`${siteOrigin}/workbench`, { waitUntil: 'networkidle' });
+        await expect(ownerPage.getByTestId('workbench-home')).toBeVisible({ timeout: 45_000 });
+        const wbShell = ownerPage.getByTestId('workbench');
+        await expect(wbShell).toHaveAttribute('data-theme', 'light');
+        const wbThemeBtn = ownerPage.getByTestId('workbench-theme-toggle');
+        await expect(wbThemeBtn).toBeVisible({ timeout: 15_000 });
+        await wbThemeBtn.click();
+        await expect(wbShell).toHaveAttribute('data-theme', 'dark');
+
+        // Sidebar pin / unpin / fold / unfold.
+        const pinBtn = ownerPage.getByTestId('workbench-sidebar-pin');
+        await expect(pinBtn).toBeVisible({ timeout: 15_000 });
+        await pinBtn.click();
+        await expect(pinBtn).toHaveAttribute('aria-pressed', 'true');
+        await pinBtn.click();
+        await expect(pinBtn).toHaveAttribute('aria-pressed', 'false');
+
+        await ownerPage.getByTestId('workbench-sidebar-fold').click();
+        await expect(ownerPage.getByTestId('workbench-sidebar-unfold')).toBeVisible({ timeout: 10_000 });
+        await ownerPage.getByTestId('workbench-sidebar-unfold').click();
+        await expect(ownerPage.getByTestId('workbench-nav-pages')).toBeVisible({ timeout: 10_000 });
+
+        // Profile menu (do NOT click Sign out so the 365-day canary session stays active).
+        const accountMenu = ownerPage.getByTestId('workbench-account');
+        await accountMenu.locator('summary.workbench__account-trigger').click();
+        await expect(accountMenu.getByRole('link', { name: /Sessions and keys/i })).toBeVisible({ timeout: 10_000 });
+        await expect(accountMenu.getByRole('button', { name: /Sign out/i })).toBeVisible({ timeout: 10_000 });
+        await accountMenu.locator('summary.workbench__account-trigger').click();
+
+        // Pages panel: refresh live site + create /ui-lab.
+        await ownerPage.getByTestId('workbench-nav-pages').click();
+        await expect(ownerPage.getByTestId('pages-panel')).toBeVisible({ timeout: 30_000 });
+        await ownerPage.getByTestId('pages-panel-refresh-site').click();
+        await expect(ownerPage.getByTestId('pages-panel-refreshed')).toBeVisible({ timeout: 20_000 });
+
+        await ownerPage.getByTestId('pages-panel-create').click();
+        const modal = ownerPage.getByTestId('pages-create-modal');
+        await expect(modal).toBeVisible({ timeout: 15_000 });
+        await modal.getByTestId('pages-create-input').fill('/ui-lab');
+        await modal.getByTestId('pages-create-submit').click();
+        await expect(modal).toBeHidden({ timeout: 30_000 });
+
+        // Page settings: SEO meta fields + Other tab SSR toggle.
+        await waitForCanvasReady(ownerPage);
+        await ownerPage.getByTestId('canvas-page-settings').click();
+        const settings = ownerPage.getByTestId('canvas-settings');
+        await expect(settings).toBeVisible({ timeout: 20_000 });
+        await settings.getByTestId('settings-meta-title').fill(`UI Lab Title ${runTag}`);
+        await settings.getByTestId('settings-meta-description').fill(`UI Lab SEO description ${runTag}`);
+        const noindex = settings.getByTestId('settings-meta-noindex');
+        await noindex.check();
+        await noindex.uncheck();
+
+        await settings.locator('[data-test-id="canvas-settings-tab"][data-tab="other"]').click();
+        const ssrToggle = settings.getByTestId('settings-ssr-toggle');
+        await expect(ssrToggle).toBeVisible({ timeout: 15_000 });
+        await ssrToggle.check();
+        await settings.getByTestId('canvas-settings-close').click();
+        await expect(settings).toBeHidden({ timeout: 10_000 });
+      });
+
+      await test.step('4. @ui:workbench.canvas.clipboard-and-delete @ui:workbench.canvas.undo-redo @ui:workbench.canvas.inspector-selection @ui:workbench.canvas.action-bar-and-preview-links @ui:workbench.tree.slots-and-reorder @ui:workbench.pages.search-and-discard @action:editor.content.discard-page-draft @action:editor.content.delete-page Canvas editing (text inline toolbar, copy/paste, undo/redo, overlay delete, tree reorder, fullscreen, inspector toggle, share preview, versions & discard)', async () => {
+        // Insert Heading and edit text + verify inline markup toolbar.
+        await insertFromBlockPicker(ownerPage, { query: 'heading', kind: 'component' });
+        await waitForCanvasReady(ownerPage);
+        const settings = await openSelectedBlockSettings(ownerPage);
+        await settings.locator('[data-test-id="canvas-settings-tab"][data-tab="main"]').click();
+        const headingInput = settings.locator('textarea[data-field="text"]');
+        await expect(headingInput).toBeVisible({ timeout: 15_000 });
+        await headingInput.fill(`Lab Heading v1 ${runTag}`);
+        await expect(settings.locator('[data-inline-toolbar] [data-inline-mark="bold"]')).toBeVisible();
+        await settings.getByTestId('canvas-settings-close').click();
+
+        // Insert Text block and edit content.
+        await insertFromBlockPicker(ownerPage, { query: 'text', kind: 'component' });
+        await waitForCanvasReady(ownerPage);
+        await openSelectedBlockSettings(ownerPage);
+        await settings.locator('textarea[data-field="text"]').fill(`Lab Body ${runTag}`);
+        await settings.getByTestId('canvas-settings-close').click();
+
+        // Ensure Tree panel is visible so we can verify node counts and reorder.
+        const tree = ownerPage.getByTestId('tree');
+        if (!(await tree.isVisible().catch(() => false))) {
+          await ownerPage.getByTestId('canvas-tree-toggle').click();
+        }
+        await expect(tree).toBeVisible({ timeout: 15_000 });
+        const countBefore = await tree.getByTestId('tree-node-row').count();
+
+        // Copy + Paste + Undo + Redo + Overlay Delete.
+        await ownerPage.getByTestId('canvas-copy-button').click();
+        await ownerPage.getByTestId('canvas-paste-button').click();
+        await expect(tree.getByTestId('tree-node-row')).toHaveCount(countBefore + 1, { timeout: 15_000 });
+
+        await ownerPage.getByTestId('canvas-undo-button').click();
+        await expect(tree.getByTestId('tree-node-row')).toHaveCount(countBefore, { timeout: 15_000 });
+
+        await ownerPage.getByTestId('canvas-redo-button').click();
+        await expect(tree.getByTestId('tree-node-row')).toHaveCount(countBefore + 1, { timeout: 15_000 });
+
+        // Re-select the pasted block in the Tree so the Canvas overlay appears, then delete via overlay button.
+        await tree.getByTestId('tree-node-row').last().click();
+        await waitForCanvasReady(ownerPage);
+        const overlayDel = ownerPage.getByTestId('inspector-remove-button');
+        await expect(overlayDel).toBeVisible({ timeout: 15_000 });
+        await overlayDel.click();
+        await expect(tree.getByTestId('tree-node-row')).toHaveCount(countBefore, { timeout: 15_000 });
+
+        // Reorder a block inside Tree view (hover row -> click tree-move-button -> hover move-zone -> click tree-move-tip).
+        const movableRow = tree.getByTestId('tree-node-row').filter({ has: ownerPage.getByTestId('tree-move-button') }).last();
+        await expect(movableRow).toBeVisible({ timeout: 15_000 });
+        await movableRow.hover();
+        await movableRow.getByTestId('tree-move-button').click();
+        const moveZone = tree.locator('.tree-view__move-zone').first();
+        await expect(moveZone).toBeAttached({ timeout: 10_000 });
+        await moveZone.hover();
+        const tip = moveZone.getByTestId('tree-move-tip');
+        await expect(tip).toBeVisible({ timeout: 10_000 });
+        await tip.click();
+
+        // Inspector toggle & Fullscreen toggle.
+        const inspectToggle = ownerPage.getByTestId('canvas-inspect-toggle');
+        await inspectToggle.click();
+        await expect(inspectToggle).toHaveAttribute('aria-pressed', 'false');
+        await inspectToggle.click();
+        await expect(inspectToggle).toHaveAttribute('aria-pressed', 'true');
+
+        await ownerPage.getByTestId('canvas-fullscreen-button').click();
+        const exitFs = ownerPage.getByTestId('canvas-exit-fullscreen-button');
+        await expect(exitFs).toBeVisible({ timeout: 10_000 });
+        await exitFs.click();
+        await expect(exitFs).toBeHidden({ timeout: 10_000 });
+
+        // Share preview link -> verify shared link opens in anonymous incognito browser.
+        await waitForDraftSaved(ownerPage);
+        const shareResponsePromise = ownerPage.waitForResponse(
+          (res) => res.url().includes('/__mosetta__/preview/share') && res.request().method() === 'POST',
+          { timeout: 30_000 },
+        );
+        await ownerPage.getByTestId('canvas-share-preview').click();
+        const shareRes = await shareResponsePromise;
+        expect(shareRes.status()).toBe(200);
+        const shareBody = await shareRes.json();
+        expect(typeof shareBody.url).toBe('string');
+        await expect(ownerPage.locator('[data-test-id="notice"][data-notice-kind="link"]')).toBeVisible({ timeout: 15_000 });
+
+        const sharedContext = await browser.newContext();
+        const sharedPage = await sharedContext.newPage();
+        try {
+          const r = await sharedPage.goto(shareBody.url, { waitUntil: 'networkidle' });
+          expect(r?.status()).toBe(200);
+          await expect(sharedPage.locator('body')).toContainText(`Lab Heading v1 ${runTag}`, { timeout: 20_000 });
+        } finally {
+          await sharedContext.close();
+        }
+
+        // Publish v1 and verify SSR title + /sitemap.xml inclusion in incognito.
+        await publishCurrentDraft(ownerPage, { title: 'UI Lab v1' });
+        const anonCheck = await browser.newContext();
+        try {
+          const livePage = await anonCheck.newPage();
+          const res = await livePage.goto(`${siteOrigin}/ui-lab`, { waitUntil: 'networkidle' });
+          expect(res?.status()).toBe(200);
+          expect(await livePage.title()).toContain(`UI Lab Title ${runTag}`);
+          const sm = await anonCheck.request.get(`${siteOrigin}/sitemap.xml`);
+          expect(sm.status()).toBe(200);
+          expect(await sm.text()).toContain(`${siteOrigin}/ui-lab`);
+        } finally {
+          await anonCheck.close();
+        }
+
+        // Pages search filter + version history + 2-click armed discard draft + clone rev 1 (revert workflow).
+        await ownerPage.getByTestId('workbench-nav-pages').click();
+        await expect(ownerPage.getByTestId('pages-panel')).toBeVisible({ timeout: 30_000 });
+
+        const searchBar = ownerPage.getByTestId('pages-search-bar');
+        await searchBar.fill('uiLab');
+        const uiLabRow = ownerPage.locator('li[data-test-id="pages-route"][data-page="uiLab"]');
+        await expect(uiLabRow).toBeVisible({ timeout: 15_000 });
+        await searchBar.fill('definitely-no-matching-route-xyz');
+        await expect(uiLabRow).toHaveCount(0);
+        await searchBar.fill('');
+        await expect(uiLabRow).toBeVisible({ timeout: 15_000 });
+
+        // Create a throwaway draft and discard it (2-click armed confirm).
+        await uiLabRow.getByTestId('pages-route-new-draft').click();
+        await waitForCanvasReady(ownerPage);
+        await ownerPage.getByTestId('workbench-nav-pages').click();
+        await expect(uiLabRow).toBeVisible({ timeout: 30_000 });
+        if ((await uiLabRow.getAttribute('data-expanded')) !== 'true') {
+          await uiLabRow.locator('button[data-action="toggle"]').click();
+        }
+        const draftRow = uiLabRow.getByTestId('pages-draft-row').first();
+        await expect(draftRow).toBeVisible({ timeout: 15_000 });
+        const discardBtn = draftRow.getByTestId('pages-row-actions-delete');
+        await discardBtn.click(); // Arm
+        await discardBtn.click(); // Execute discard
+        await expect(draftRow).toBeHidden({ timeout: 20_000 });
+
+        // Discarding the active draft tab may switch back to the read-only live revision canvas;
+        // return to Pages panel and expand uiLab to clone rev 1 (version history / revert flow).
+        if (!(await ownerPage.getByTestId('pages-panel').isVisible().catch(() => false))) {
+          await ownerPage.getByTestId('workbench-nav-pages').click();
+          await expect(ownerPage.getByTestId('pages-panel')).toBeVisible({ timeout: 30_000 });
+        }
+        await expect(uiLabRow).toBeVisible({ timeout: 30_000 });
+        if ((await uiLabRow.getAttribute('data-expanded')) !== 'true') {
+          await uiLabRow.locator('button[data-action="toggle"]').click();
+        }
+        const rev1Row = uiLabRow.locator('[data-test-id="pages-publish-row"][data-rev="1"]');
+        await expect(rev1Row).toBeVisible({ timeout: 15_000 });
+        await expect(ownerPage.getByTestId('pages-panel')).not.toHaveAttribute('data-frozen', 'true', { timeout: 30_000 });
+        const cloneResponse = ownerPage.waitForResponse(
+          (res) => /\/(forkPageDraft|createPageDraft)$/.test(res.url()) && res.request().method() === 'POST',
+          { timeout: 30_000 },
+        );
+        await rev1Row.getByTestId('pages-row-actions-duplicate').click();
+        await cloneResponse;
+        await expect(ownerPage.getByTestId('pages-panel')).not.toHaveAttribute('data-frozen', 'true', { timeout: 30_000 }).catch(() => null);
+        if (await ownerPage.getByTestId('pages-panel').isVisible().catch(() => false)) {
+          const clonedDraft = uiLabRow.getByTestId('pages-draft-row').first();
+          await expect(clonedDraft).toBeVisible({ timeout: 20_000 });
+          await clonedDraft.locator('button[data-action="open"]').click();
+        }
+        await waitForCanvasReady(ownerPage);
+        await publishCurrentDraft(ownerPage, { title: 'UI Lab v2 cloned from r1' });
+      });
+
+      await test.step('5. @ui:workbench.canvas.kits-and-media Kits coverage: theme, themeSwitch, video, blog-kit (articleList), i18n-kit (i18n + languages) & /__mosetta__/translate', async () => {
+        await ownerPage.getByTestId('workbench-nav-pages').click();
+        await ownerPage.getByTestId('pages-panel-create').click();
+        const modal = ownerPage.getByTestId('pages-create-modal');
+        await expect(modal).toBeVisible({ timeout: 15_000 });
+        await modal.getByTestId('pages-create-input').fill('/kits-lab');
+        await modal.getByTestId('pages-create-submit').click();
+        await expect(modal).toBeHidden({ timeout: 30_000 });
+
+        const settings = ownerPage.getByTestId('canvas-settings');
+        const kitChecks = [
+          { query: 'theme', matchAttribute: '/theme/', expectedSelector: '[data-action="add-theme"], [data-field="theme.label"]' },
+          { query: 'themeSwitch', matchAttribute: 'themeSwitch', expectedSelector: '[data-field="look"]' },
+          { query: 'video', matchAttribute: '/video/', expectedSelector: 'input[data-field="src"]' },
+          { query: 'articleList', matchAttribute: 'articleList', expectedSelector: 'input[data-field="prefix"]' },
+          { query: 'languages', matchAttribute: '/languages/', expectedSelector: '[data-field="names"]' },
+          // i18n is a non-visual tool-panel block (no canvas overlay), so insert it last after visual blocks.
+          { query: 'i18n', matchAttribute: '/i18n/', expectedSelector: '[data-test-id="i18n-form"]', isTool: true },
+        ];
+
+        for (const check of kitChecks) {
+          await insertFromBlockPicker(ownerPage, { query: check.query, kind: 'component', matchAttribute: check.matchAttribute });
+          await waitForCanvasReady(ownerPage);
+          if (check.isTool) {
+            await waitForDraftSaved(ownerPage);
+            const toolToggle = ownerPage.getByTestId('canvas-tool-toggle').last();
+            await expect(toolToggle).toBeVisible({ timeout: 20_000 });
+            await toolToggle.click();
+            await expect(ownerPage.locator(check.expectedSelector).first()).toBeVisible({ timeout: 20_000 });
+            await toolToggle.click();
+          } else {
+            await openSelectedBlockSettings(ownerPage);
+            const mainTab = settings.locator('[data-test-id="canvas-settings-tab"][data-tab="main"]');
+            if (await mainTab.isVisible().catch(() => false)) {
+              await mainTab.click();
+            }
+            await expect(settings.locator(check.expectedSelector).first()).toBeVisible({ timeout: 20_000 });
+            await settings.getByTestId('canvas-settings-close').click();
+          }
+        }
+
+        // Verify translation endpoint (prefer connected workbench.translate service, fallback to host /__mosetta__/translate).
+        const translateResult = await ownerPage.evaluate(async () => {
+          let route = '/__mosetta__/translate';
+          try {
+            const svcRes = await fetch('/__mosetta__/services', {
+              credentials: 'include',
+              headers: { accept: 'application/json' },
+            });
+            if (svcRes.ok) {
+              const svcBody = await svcRes.json().catch(() => null);
+              const services = Array.isArray(svcBody?.services) ? svcBody.services : [];
+              const svc = services.find(
+                (s) => typeof s?.brand === 'string' && typeof s?.version === 'string'
+                  && typeof s?.workbench?.translate === 'string' && s.workbench.translate.includes('.'),
+              );
+              if (svc) {
+                const [tile, action] = svc.workbench.translate.split('.');
+                route = `/api/server-action/${svc.brand}@${svc.version}/${tile}/server/${action}`;
+              }
+            }
+          } catch {
+            // fallback to host /__mosetta__/translate
+          }
+          const res = await fetch(route, {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({ from: 'en', to: 'es', items: [{ id: 't1', text: 'Hello world' }] }),
+          });
+          return { route, status: res.status, body: await res.json().catch(() => null) };
+        });
+        expect(translateResult.status, `translate route ${translateResult.route} returned ${JSON.stringify(translateResult.body)}`).toBe(200);
+        expect(Array.isArray(translateResult.body?.items)).toBe(true);
+        expect(translateResult.body.items[0]?.text?.length).toBeGreaterThan(0);
+
+        await publishCurrentDraft(ownerPage, { title: 'Kits lab live' });
+      });
+
+      await test.step('6. @ui:workbench.pages.prefabs-lifecycle Prefabs: create, expose open field, update v2, and delete', async () => {
+        await ownerPage.getByTestId('workbench-nav-prefabs').click();
+        await expect(ownerPage.getByTestId('pages-panel')).toBeVisible({ timeout: 30_000 });
+        await ownerPage.getByTestId('pages-panel-create').click();
+        const modal = ownerPage.getByTestId('pages-create-modal');
+        await expect(modal).toBeVisible({ timeout: 15_000 });
+        await modal.getByTestId('pages-create-input').fill('labCard');
+        await modal.getByTestId('pages-create-submit').click();
+        await expect(modal).toBeHidden({ timeout: 30_000 });
+
+        await insertFromBlockPicker(ownerPage, { query: 'heading', kind: 'component' });
+        await waitForCanvasReady(ownerPage);
+        await ownerPage.getByTestId('inspector-settings-button').click();
+        const settings = ownerPage.getByTestId('canvas-settings');
+        await expect(settings).toBeVisible({ timeout: 20_000 });
+        await settings.locator('[data-test-id="canvas-settings-tab"][data-tab="other"]').click();
+        const openText = settings.getByTestId('open-field-text');
+        await expect(openText).toBeVisible({ timeout: 15_000 });
+        await openText.check();
+        await settings.getByTestId('canvas-settings-close').click();
+        await publishCurrentDraft(ownerPage, { title: 'Lab card v1' });
+
+        // Update v2 and delete prefab.
+        await ownerPage.getByTestId('workbench-nav-prefabs').click();
+        const prefabRow = ownerPage.locator('li[data-test-id="pages-route"][data-page="labCard"]');
+        await expect(prefabRow).toBeVisible({ timeout: 30_000 });
+        await prefabRow.getByTestId('pages-route-new-draft').click();
+        await waitForCanvasReady(ownerPage);
+        await publishCurrentDraft(ownerPage, { title: 'Lab card v2' });
+
+        await ownerPage.getByTestId('workbench-nav-prefabs').click();
+        await expect(prefabRow).toBeVisible({ timeout: 30_000 });
+        await prefabRow.getByTestId('pages-route-delete').click();
+        const delModal = ownerPage.getByTestId('pages-delete-modal');
+        await expect(delModal).toBeVisible({ timeout: 15_000 });
+        const deletePrefabRes = ownerPage.waitForResponse(
+          (res) => res.url().endsWith('/deletePage') && res.request().method() === 'POST',
+          { timeout: 30_000 },
+        );
+        await delModal.getByTestId('pages-delete-confirm').click();
+        expect((await deletePrefabRes).status()).toBe(200);
+        await expect(delModal).toBeHidden({ timeout: 30_000 });
+        await expect(prefabRow).toHaveCount(0, { timeout: 20_000 });
+      });
+
+      await test.step('7. @ui:workbench.distributions.playground-and-toggle Tile palettes (/workbench/palettes): block docs playground, disable & re-enable palette, assistant service status', async () => {
+        await ownerPage.getByTestId('workbench-nav-distributions').click();
+        await expect(ownerPage.getByTestId('distributions')).toBeVisible({ timeout: 30_000 });
+
+        // Open @mosetta/blog-kit palette -> inspect articleList block doc playground.
+        await ownerPage.locator('[data-test-id="distribution-card"][data-distribution="@mosetta/blog-kit"]').click();
+        await expect(ownerPage.locator('[data-test-id="distributions"][data-opened="@mosetta/blog-kit"]')).toBeVisible({ timeout: 20_000 });
+
+        const blockBtn = ownerPage.locator('[data-test-id="distribution-block"][data-component*="articleList"]').first();
+        await expect(blockBtn).toBeVisible({ timeout: 20_000 });
+        await blockBtn.click();
+        await expect(ownerPage.locator('[data-test-id="block-page"][data-block-page="ready"]')).toBeVisible({ timeout: 30_000 });
+        await expect(ownerPage.getByTestId('block-stage')).toBeVisible();
+        await ownerPage.getByTestId('block-page-back').click();
+
+        // Disable @mosetta/blog-kit (triggers reload), verify off-note, then re-enable (triggers reload).
+        const toggleSwitch = ownerPage.getByTestId('palette-toggle-switch');
+        await expect(toggleSwitch).toHaveAttribute('aria-checked', 'true', { timeout: 20_000 });
+        await toggleSwitch.click();
+        await expect(ownerPage.getByTestId('palette-toggle-ask')).toBeVisible({ timeout: 10_000 });
+        await Promise.all([
+          ownerPage.waitForNavigation({ waitUntil: 'domcontentloaded' }).catch(() => null),
+          ownerPage.getByTestId('palette-toggle-off').click(),
+        ]);
+        await expect(ownerPage.getByTestId('distribution-off-note')).toBeVisible({ timeout: 30_000 });
+
+        const toggleOnSwitch = ownerPage.getByTestId('palette-toggle-switch');
+        await expect(toggleOnSwitch).toHaveAttribute('aria-checked', 'false', { timeout: 20_000 });
+        await Promise.all([
+          ownerPage.waitForNavigation({ waitUntil: 'domcontentloaded' }).catch(() => null),
+          toggleOnSwitch.click(),
+        ]);
+        await expect(ownerPage.getByTestId('palette-toggle-switch')).toHaveAttribute('aria-checked', 'true', { timeout: 30_000 });
+
+        // Return to all palettes and check connected assistant service status.
+        await ownerPage.getByTestId('distributions-back').click();
+        const assistantCard = ownerPage.locator('[data-test-id="distribution-card"][data-distribution="@mosetta/assistant"]');
+        await expect(assistantCard).toBeVisible({ timeout: 20_000 });
+        await assistantCard.click();
+        await expect(ownerPage.getByTestId('palette-server')).toBeVisible({ timeout: 20_000 });
+        await expect(ownerPage.getByTestId('services-state')).toBeVisible({ timeout: 20_000 });
+      });
+
+      await test.step('8. @ui:workbench.api.mcp-and-new-address API tab (/workbench/api): inspect /mcp card, MCP form, and New address screen', async () => {
+        await ownerPage.getByTestId('workbench-nav-api').click();
+        await expect(ownerPage.getByTestId('api-view')).toBeVisible({ timeout: 30_000 });
+        const mcpCard = ownerPage.locator('li[data-test-id="api-item"][data-address="mcp"]');
+        await expect(mcpCard).toBeVisible({ timeout: 20_000 });
+        await mcpCard.getByTestId('api-item-edit').click();
+
+        await expect(ownerPage.getByTestId('api-address')).toBeVisible({ timeout: 20_000 });
+        await expect(ownerPage.getByTestId('api-address')).toContainText(/Connector for assistants \(MCP\)/i);
+        await expect(ownerPage.getByTestId('mcp-form')).toBeVisible({ timeout: 20_000 });
+        await expect(ownerPage.getByTestId('mcp-form-tools')).toBeVisible();
+
+        await ownerPage.getByTestId('api-back').click();
+        await ownerPage.getByTestId('api-new-open').click();
+        await expect(ownerPage.getByTestId('api-new')).toBeVisible({ timeout: 20_000 });
+        await expect(ownerPage.getByTestId('api-new-route')).toBeVisible();
+      });
+
+      await test.step('9. @ui:workbench.canvas.unified-select @ui:workbench.scopes.create-rename-and-move @ui:workbench.roles.lifecycle-and-in-use-guard @ui:workbench.people.invites-rbac-and-removal Scopes (rename + move page), Roles (edit + ROLE_IN_USE guard + delete), People (revoke pending invite + change existing member role)', async () => {
+        // Create scope "Marketing", then rename to "Editorial".
+        await ownerPage.getByTestId('workbench-nav-scopes').click();
+        await ownerPage.getByTestId('scope-create').click();
+        await ownerPage.getByTestId('scope-title').fill('Marketing');
+        await ownerPage.getByTestId('scope-save').click();
+        await expect(ownerPage.getByRole('heading', { name: 'Marketing', level: 1 })).toBeVisible({ timeout: 30_000 });
+
+        await ownerPage.getByTestId('scope-title').fill('Editorial');
+        await ownerPage.getByTestId('scope-save').click();
+        await expect(ownerPage.getByRole('heading', { name: 'Editorial', level: 1 })).toBeVisible({ timeout: 30_000 });
+
+        // Move /ui-lab from Common to Editorial scope.
+        const pagesListAfterScope = ownerPage.waitForResponse(
+          (res) => res.url().endsWith('/listPages') && res.request().method() === 'POST',
+          { timeout: 30_000 },
+        ).catch(() => null);
+        await ownerPage.getByTestId('workbench-nav-pages').click();
+        await pagesListAfterScope;
+        const uiLabRow = ownerPage.locator('li[data-test-id="pages-route"][data-page="uiLab"]');
+        await expect(uiLabRow).toBeVisible({ timeout: 30_000 });
+        await uiLabRow.getByTestId('pages-route-move').click();
+        const moveModal = ownerPage.getByTestId('pages-move-modal');
+        await expect(moveModal).toBeVisible({ timeout: 15_000 });
+        const scopeSelectMove = moveModal.getByTestId('pages-move-scope');
+        await expect(scopeSelectMove).toBeEnabled({ timeout: 20_000 });
+        await pickSelectOption(ownerPage, scopeSelectMove, 'Editorial');
+        // Retry once if AUTHORIZATION_TTL_MS (10s) cache hasn't picked up the newly created Editorial scope yet.
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          await moveModal.getByTestId('pages-move-confirm').click();
+          const closed = await moveModal.waitFor({ state: 'hidden', timeout: 15_000 }).then(() => true).catch(() => false);
+          if (closed) break;
+          await ownerPage.waitForTimeout(6_000);
+        }
+        await expect(moveModal).toBeHidden({ timeout: 30_000 });
+
+        await selectWorkbenchScope(ownerPage, 'Editorial');
+        await expect(ownerPage.locator('li[data-test-id="pages-route"][data-page="uiLab"]')).toBeVisible({ timeout: 30_000 });
+        await selectWorkbenchScope(ownerPage, 'Common');
+
+        // Create role "Editorial Writer", edit it to add content.edit.
+        await ownerPage.getByTestId('workbench-nav-roles').click();
+        await ownerPage.getByRole('link', { name: 'Create role' }).click();
+        await expect(ownerPage.getByTestId('workbench-role-page')).toBeVisible({ timeout: 20_000 });
+        await ownerPage.getByLabel('Role title').fill('Editorial Writer');
+        const opSelect = ownerPage.getByLabel('Operation');
+        const capScopeSelect = ownerPage.getByLabel('Capability scope');
+        await pickSelectOption(ownerPage, opSelect, 'content.read');
+        await pickSelectOption(ownerPage, capScopeSelect, 'Editorial');
+        await ownerPage.getByRole('button', { name: 'Add capability' }).click();
+        await ownerPage.getByRole('button', { name: 'Save role' }).click();
+        await expect(ownerPage.getByRole('heading', { name: 'Editorial Writer', level: 1 })).toBeVisible({ timeout: 30_000 });
+
+        // Edit existing role: add content.edit and save.
+        await pickSelectOption(ownerPage, opSelect, 'content.edit');
+        await pickSelectOption(ownerPage, capScopeSelect, 'Editorial');
+        await ownerPage.getByRole('button', { name: 'Add capability' }).click();
+        await expect(ownerPage.locator('ul.wb-access__rows li')).toHaveCount(2, { timeout: 10_000 });
+        const editSaveRes = ownerPage.waitForResponse(
+          (res) => res.url().includes('/__mosetta__/members') && res.request().method() === 'POST',
+          { timeout: 30_000 },
+        );
+        await ownerPage.getByRole('button', { name: 'Save role' }).click();
+        expect((await editSaveRes).status()).toBe(200);
+        await expect(ownerPage.getByTestId('workbench-role-page')).not.toHaveAttribute('data-frozen', 'true', { timeout: 20_000 });
+
+        // Create second role "Editorial Reviewer" for existing-member role change check.
+        await ownerPage.locator('a.wb-back').click();
+        await expect(ownerPage.getByTestId('workbench-roles')).toBeVisible({ timeout: 20_000 });
+        await ownerPage.getByRole('link', { name: 'Create role' }).click();
+        await ownerPage.getByLabel('Role title').fill('Editorial Reviewer');
+        await pickSelectOption(ownerPage, ownerPage.getByLabel('Operation'), 'content.read');
+        await pickSelectOption(ownerPage, ownerPage.getByLabel('Capability scope'), 'Editorial');
+        await ownerPage.getByRole('button', { name: 'Add capability' }).click();
+        await ownerPage.getByRole('button', { name: 'Save role' }).click();
+        await expect(ownerPage.getByRole('heading', { name: 'Editorial Reviewer', level: 1 })).toBeVisible({ timeout: 30_000 });
+
+        // Create a pending invitation for "Editorial Writer".
+        await ownerPage.getByTestId('workbench-nav-people').click();
+        const invitesBox = ownerPage.getByTestId('project-invitations');
+        await expect(invitesBox).toBeVisible({ timeout: 30_000 });
+        await pickSelectOption(ownerPage, invitesBox.getByLabel('Roles to offer'), 'Editorial Writer');
+        await ownerPage.keyboard.press('Escape');
+        await invitesBox.getByRole('button', { name: 'Create invitation' }).click();
+        await expect(ownerPage.getByTestId('invitation-created')).toBeVisible({ timeout: 30_000 });
+
+        // Verify ROLE_IN_USE guard when attempting to delete "Editorial Writer" while invited.
+        // Chrome logs a console.error for the intentional HTTP 409 ROLE_IN_USE response.
+        ownerDiag.ignorePattern('status of 409');
+        await ownerPage.getByTestId('workbench-nav-roles').click();
+        await ownerPage.locator('tr[data-test-id="role-row"]').filter({ hasText: 'Editorial Writer' }).getByTestId('role-settings').click();
+        await expect(ownerPage.getByTestId('workbench-role-page')).toBeVisible({ timeout: 20_000 });
+        await ownerPage.getByRole('button', { name: 'Delete role' }).click();
+        await ownerPage.getByTestId('role-delete-dialog-confirm').click();
+        await expect(ownerPage.locator('p.wb-problem[role="alert"]')).toContainText(/Remove the listed assignments, role inclusions and invitations/i, { timeout: 20_000 });
+        await expect(ownerPage.locator('.wb-access__references')).toBeVisible();
+
+        // Revoke the pending invitation in People, reload invitations if stale, then confirm deleting "Editorial Writer" succeeds.
+        await ownerPage.getByTestId('workbench-nav-people').click();
+        const reloadInvitesBtn = ownerPage.getByRole('button', { name: 'Reload invitations and roles' });
+        if (await reloadInvitesBtn.isVisible().catch(() => false)) {
+          await reloadInvitesBtn.click();
+        }
+        const pendingInviteRow = ownerPage.locator('tr[data-test-id="invitation-row"][data-state="pending"]').first();
+        await expect(pendingInviteRow).toBeVisible({ timeout: 20_000 });
+        await pendingInviteRow.getByTestId('invitation-revoke').click();
+        await ownerPage.getByTestId('invitation-revoke-dialog-confirm').click();
+        await Promise.race([
+          ownerPage.locator('tr[data-test-id="invitation-row"][data-state="revoked"]').first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => null),
+          reloadInvitesBtn.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => null),
+        ]);
+        if (await reloadInvitesBtn.isVisible().catch(() => false)) {
+          await reloadInvitesBtn.click();
+        }
+        await expect(ownerPage.locator('tr[data-test-id="invitation-row"][data-state="revoked"]').first()).toBeVisible({ timeout: 20_000 });
+
+        await ownerPage.getByTestId('workbench-nav-roles').click();
+        await ownerPage.locator('tr[data-test-id="role-row"]').filter({ hasText: 'Editorial Writer' }).getByTestId('role-settings').click();
+        await ownerPage.getByRole('button', { name: 'Delete role' }).click();
+        await ownerPage.getByTestId('role-delete-dialog-confirm').click();
+        await Promise.race([
+          ownerPage.getByText('This role was deleted.').waitFor({ state: 'visible', timeout: 30_000 }).catch(() => null),
+          ownerPage.getByTestId('workbench-roles').waitFor({ state: 'visible', timeout: 30_000 }).catch(() => null),
+        ]);
+        if (await ownerPage.getByText('This role was deleted.').isVisible().catch(() => false)) {
+          await ownerPage.locator('a.wb-back').click({ timeout: 5_000 }).catch(() => null);
+        }
+        await expect(ownerPage.getByTestId('workbench-roles')).toBeVisible({ timeout: 30_000 });
+        await expect(ownerPage.locator('tr[data-test-id="role-row"]').filter({ hasText: 'Editorial Writer' })).toHaveCount(0);
+
+        // Invite Editor with "Editorial Reviewer", accept, then Owner assigns Owner/revokes role and removes Editor.
+        await ownerPage.getByTestId('workbench-nav-people').click();
+        if (await reloadInvitesBtn.isVisible().catch(() => false)) {
+          await reloadInvitesBtn.click();
+        }
+        const invitesBox2 = ownerPage.getByTestId('project-invitations');
+        await pickSelectOption(ownerPage, invitesBox2.getByLabel('Roles to offer'), 'Editorial Reviewer');
+        await ownerPage.keyboard.press('Escape');
+        await invitesBox2.getByRole('button', { name: 'Create invitation' }).click();
+        const created2 = ownerPage.getByTestId('invitation-created');
+        await expect(created2).toBeVisible({ timeout: 30_000 });
+        const inviteHref = await created2.locator('a.wb-access__url').getAttribute('href');
+        expect(inviteHref).toBeTruthy();
+
+        editorContext = await browser.newContext(
+          editorCreds.storageState ? { storageState: editorCreds.storageState } : {},
+        );
+        const editorPage = await editorContext.newPage();
+        await signInWithWorkOs(editorPage, env, editorCreds);
+        await acceptInvitationInBrowser(editorPage, inviteHref);
+        await editorContext.close();
+        editorContext = null;
+
+        // Owner manages existing member roles: assign another role, revoke previous role, remove member.
+        await ownerPage.reload({ waitUntil: 'domcontentloaded' });
+        await expect(ownerPage.getByTestId('workbench-people')).toBeVisible({ timeout: 30_000 });
+        const editorCard = ownerPage.locator('tr[data-test-id="person-row"]').filter({ hasNotText: 'Owner' }).first();
+        await expect(editorCard).toBeVisible({ timeout: 30_000 });
+        await editorCard.getByTestId('person-manage').click();
+        await expect(ownerPage.getByTestId('workbench-person')).toBeVisible({ timeout: 20_000 });
+
+        const assignSelect = ownerPage.getByLabel('Role to assign');
+        await expect(assignSelect).toBeEnabled({ timeout: 20_000 });
+        await pickSelectOption(ownerPage, assignSelect, 'Owner');
+        await ownerPage.getByRole('button', { name: 'Assign role' }).click();
+        await expect(ownerPage.getByRole('button', { name: 'Revoke role' })).toHaveCount(2, { timeout: 20_000 });
+        await ownerPage.getByRole('button', { name: 'Revoke role' }).first().click();
+        await expect(ownerPage.getByRole('button', { name: 'Revoke role' })).toHaveCount(1, { timeout: 20_000 });
+
+        await ownerPage.getByRole('button', { name: 'Remove from project' }).click();
+        await ownerPage.getByTestId('person-remove-dialog-confirm').click();
+        await expect(ownerPage.getByText('This person no longer participates in the project.')).toBeVisible({ timeout: 30_000 });
+        await ownerPage.locator('a.wb-back').click();
+        await expect(ownerPage.getByTestId('workbench-people')).toBeVisible({ timeout: 30_000 });
+      });
+
+      await test.step('10. @ui:workbench.assistant.feed-and-playground @action:assistant.turn Fullscreen /workbench/assistant: no compact drawer/Cmd+J, default Feed mode, Playground toggle preserving thread, History, and New chat', async () => {
+        await ownerPage.getByTestId('workbench-nav-pages').click();
+        await expect(ownerPage.getByTestId('pages-panel')).toBeVisible({ timeout: 30_000 });
+
+        // Compact floating drawer and Cmd/Ctrl+J must not open an overlay on Pages.
+        await ownerPage.keyboard.press(process.platform === 'darwin' ? 'Meta+j' : 'Control+j');
+        await expect(ownerPage.getByTestId('assistant-panel')).toHaveCount(0);
+
+        // Open fullscreen /workbench/assistant via sidebar.
+        await ownerPage.getByTestId('workbench-nav-assistant').click();
+        const panel = ownerPage.getByTestId('assistant-panel');
+        await expect(panel).toBeVisible({ timeout: 30_000 });
+        await expect(panel).toHaveAttribute('data-mode', 'feed');
+        await expect(ownerPage.getByTestId('assistant-stage')).toHaveCount(0);
+
+        // Send a fast read-only prompt in Feed mode and verify reply + zero error banner.
+        await ownerPage.getByTestId('assistant-input').fill('What pages does this site have? Reply in one short sentence.');
+        await ownerPage.getByTestId('assistant-send').click();
+        await ownerPage.locator('[data-test-id="assistant-panel"][data-working="true"]').waitFor({ state: 'visible', timeout: 15_000 }).catch(() => null);
+        await expect(panel).not.toHaveAttribute('data-working', 'true', { timeout: 120_000 });
+        await expect(ownerPage.getByTestId('assistant-reply').first()).toBeVisible({ timeout: 20_000 });
+        const errBanner = ownerPage.getByTestId('assistant-error');
+        expect((await errBanner.count()) === 0 || !(await errBanner.isVisible())).toBe(true);
+
+        // Toggle to Playground and back to Feed — shared thread stays intact.
+        await ownerPage.getByTestId('assistant-mode-playground').click();
+        await expect(panel).toHaveAttribute('data-mode', 'playground');
+        await expect(ownerPage.getByTestId('assistant-stage')).toBeVisible({ timeout: 15_000 });
+        await expect(ownerPage.getByTestId('assistant-reply').first()).toBeVisible();
+
+        await ownerPage.getByTestId('assistant-mode-feed').click();
+        await expect(panel).toHaveAttribute('data-mode', 'feed');
+        await expect(ownerPage.getByTestId('assistant-stage')).toHaveCount(0);
+        await expect(ownerPage.getByTestId('assistant-reply').first()).toBeVisible();
+
+        // History tab & New chat.
+        await ownerPage.getByTestId('assistant-history-open').click();
+        const historyPanel = ownerPage.getByTestId('assistant-history');
+        await expect(historyPanel).toBeVisible({ timeout: 20_000 });
+        await expect(historyPanel.getByTestId('assistant-history-item').first()).toBeVisible({ timeout: 20_000 });
+        await historyPanel.getByRole('button', { name: 'Back' }).click();
+        await expect(historyPanel).toBeHidden({ timeout: 10_000 });
+
+        await ownerPage.getByTestId('assistant-new').click();
+        await expect(ownerPage.getByTestId('assistant-reply')).toHaveCount(0, { timeout: 15_000 });
+
+        await testInfo.attach('workbench-ui-final.png', {
+          body: await ownerPage.screenshot({ fullPage: true }),
+          contentType: 'image/png',
+        });
+      });
+
+      ownerDiag.assertClean('extended workbench UI session');
+    } finally {
+      if (editorContext) {
+        await editorContext.close().catch(() => undefined);
+      }
+      if (siteCreated) {
+        await retireSiteInCabinet(ownerPage, env, subdomain);
+      }
+      await ownerContext.close().catch(() => undefined);
+    }
+  });
+});

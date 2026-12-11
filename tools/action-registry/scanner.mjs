@@ -70,22 +70,28 @@ function collectTestFiles(mosettaDir, cloudDir) {
   addFrom('mosetta', mosettaDir, 'packages/unit-tests', 'unit');
   addFrom('mosetta', mosettaDir, 'packages/editor/test', 'unit');
   addFrom('mosetta', mosettaDir, 'packages/integration-tests/test', 'integration');
+  addFrom('mosetta', mosettaDir, 'tools/e2e-canary/tests', 'e2e');
+  const scriptsDir = path.join(mosettaDir, 'tools/e2e-canary/scripts');
+  for (const full of walk(scriptsDir, (_, name) => name.endsWith('.mjs') && !name.endsWith('.test.mjs'))) {
+    const rel = `mosetta/${path.relative(mosettaDir, full).split(path.sep).join('/')}`;
+    files.push({ repo: 'mosetta', full, rel, kind: 'e2e' });
+  }
   if (cloudDir && fs.existsSync(cloudDir)) {
     addFrom('mosetta-cloud', cloudDir, 'packages/unit-tests', 'unit');
-    addFrom('mosetta-cloud', cloudDir, 'tools/e2e-canary/tests', 'e2e');
-    const scriptsDir = path.join(cloudDir, 'tools/e2e-canary/scripts');
-    for (const full of walk(scriptsDir, (_, name) => name.endsWith('.mjs') && !name.endsWith('.test.mjs'))) {
-      const rel = `mosetta-cloud/${path.relative(cloudDir, full).split(path.sep).join('/')}`;
-      files.push({ repo: 'mosetta-cloud', full, rel, kind: 'e2e' });
-    }
   }
   return files.sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
+const CLOUD_ONLY_ACTION_PREFIXES = ['assistant.'];
+
 /**
  * @param {{ mosettaDir: string, cloudDir?: string | null, requireE2eCoverage?: boolean }} opts
  */
-export function scanActionWorkspace({ mosettaDir, cloudDir = null, requireE2eCoverage = Boolean(cloudDir && fs.existsSync(cloudDir)) }) {
+export function scanActionWorkspace({
+  mosettaDir,
+  cloudDir = null,
+  requireE2eCoverage = Boolean(cloudDir && fs.existsSync(cloudDir)) || fs.existsSync(path.join(mosettaDir, 'tools/e2e-canary')),
+}) {
   const errors = [];
   const sourceFiles = collectSourceFiles(mosettaDir, cloudDir);
   const testFiles = collectTestFiles(mosettaDir, cloudDir);
@@ -179,6 +185,13 @@ export function scanActionWorkspace({ mosettaDir, cloudDir = null, requireE2eCov
     for (const ref of refs) {
       const target = actionsById.get(ref.id);
       if (!target) {
+        if (
+          !cloudDir
+          && ref.kind === 'e2e'
+          && CLOUD_ONLY_ACTION_PREFIXES.some((prefix) => ref.id.startsWith(prefix))
+        ) {
+          continue;
+        }
         errors.push({
           code: 'UNKNOWN_ACTION_REF',
           file: ref.file,

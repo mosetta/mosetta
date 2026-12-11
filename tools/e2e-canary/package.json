@@ -1,0 +1,21 @@
+{
+  "name": "mosetta-e2e-canary",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Scheduled end-to-end Playwright canary suite exercising live Mosetta prod/stage platform, workbench, RBAC, secrets, palette deployment, media, and onboarding agent flows.",
+  "scripts": {
+    "test": "playwright test",
+    "test:public": "playwright test tests/public-front.spec.mjs",
+    "test:full": "playwright test tests/platform-full.spec.mjs",
+    "test:ui": "playwright test tests/workbench-ui.spec.mjs",
+    "test:onboarding": "playwright test tests/onboarding-agent.spec.mjs",
+    "test:api-smoke": "node scripts/apiSmoke.mjs",
+    "auth:capture": "node scripts/captureAuth.mjs",
+    "auth:save-cookie": "node scripts/saveCookie.mjs",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0"
+  }
+}

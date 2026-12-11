@@ -8,7 +8,7 @@ on:
       - 'tools/di-site/**'
       - '.github/workflows/quality-dashboard.yml'
   workflow_run:
-    workflows: [tests, Deploy stages]
+    workflows: [tests, Deploy stages, e2e-canary]
     types: [completed]
     branches: [main]
   schedule:

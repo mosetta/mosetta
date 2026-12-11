@@ -146,14 +146,12 @@ describe('tools/action-registry', () => {
       'packages/integration-tests/test/demo.test.mjs': `
         it('${REF}cabinet.demo.live integration check', () => {});
       `,
-    });
-    const cloudRoot = makeFixture({
       'tools/e2e-canary/scripts/apiSmoke.mjs': `
         // ${REF}cabinet.demo.live exercised against live stage
       `,
     });
 
-    const scan = scanActionWorkspace({ mosettaDir: mosettaRoot, cloudDir: cloudRoot });
+    const scan = scanActionWorkspace({ mosettaDir: mosettaRoot });
     expect(scan.ok).toBe(false);
     expect(scan.errors).toEqual([
       expect.objectContaining({ code: 'MISSING_E2E_ACTION_REF' }),
