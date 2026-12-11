@@ -28,7 +28,7 @@ function isDefaultCached(cacheKey: string, now: number): boolean {
   return (defaultsSatisfied.get(cacheKey) ?? 0) > now || (defaultsTried.get(cacheKey) ?? 0) > now;
 }
 
-async function waitForInFlightDefault(cacheKey: string): Promise<boolean> {
+async function waitForInFlightDefault(cacheKey: string, now: number): Promise<boolean> {
   if (!defaultsInFlight.has(cacheKey)) return false;
   const deadline = Date.now() + IN_FLIGHT_WAIT_MS;
   while (defaultsInFlight.has(cacheKey) && Date.now() < deadline) {
@@ -36,7 +36,7 @@ async function waitForInFlightDefault(cacheKey: string): Promise<boolean> {
       setTimeout(resolve, IN_FLIGHT_POLL_MS);
     });
   }
-  return defaultsInFlight.has(cacheKey) || isDefaultCached(cacheKey, Date.now());
+  return defaultsInFlight.has(cacheKey) || isDefaultCached(cacheKey, now);
 }
 
 /** How long an isolate caches a publisher's offered services list. */
@@ -108,7 +108,7 @@ export class ServiceDefaultsCoordinator {
       if (wanted.publisher === options.url.origin) continue;
       const cacheKey = `${options.url.host}|${wanted.brand}`;
       if (isDefaultCached(cacheKey, now)) continue;
-      if (await waitForInFlightDefault(cacheKey)) continue;
+      if (defaultsInFlight.has(cacheKey) && await waitForInFlightDefault(cacheKey, now)) continue;
       defaultsInFlight.add(cacheKey);
       try {
         await this.connectSingleDefault(wanted, {
