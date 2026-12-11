@@ -9,7 +9,13 @@ export interface IObjectStoreObject {
 }
 
 export interface IObjectStoreListResult {
-  readonly objects: readonly { readonly key: string; readonly size: number; readonly etag: string; readonly httpEtag?: string }[];
+  readonly objects: readonly {
+    readonly key: string;
+    readonly size: number;
+    readonly etag: string;
+    readonly httpEtag?: string;
+    readonly uploaded?: Date | string;
+  }[];
   readonly truncated: boolean;
   readonly cursor?: string;
 }
@@ -53,7 +59,14 @@ async function handleListBucket(store: IObjectStore, url: URL): Promise<Response
   const cursor = url.searchParams.get('continuation-token') ?? undefined;
   const listed = await store.list({ prefix, ...(cursor ? { cursor } : {}), limit: 1000 });
   const items = listed.objects
-    .map((obj) => `<Contents><Key>${escapeXml(obj.key)}</Key><Size>${obj.size}</Size><ETag>${escapeXml(httpEtagOf(obj))}</ETag></Contents>`)
+    .map((obj) => {
+      const lm = obj.uploaded instanceof Date
+        ? `<LastModified>${escapeXml(obj.uploaded.toISOString())}</LastModified>`
+        : typeof obj.uploaded === 'string' && obj.uploaded
+          ? `<LastModified>${escapeXml(obj.uploaded)}</LastModified>`
+          : '';
+      return `<Contents><Key>${escapeXml(obj.key)}</Key><Size>${obj.size}</Size><ETag>${escapeXml(httpEtagOf(obj))}</ETag>${lm}</Contents>`;
+    })
     .join('');
   const xml = `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult>${items}<IsTruncated>${listed.truncated ? 'true' : 'false'}</IsTruncated>${listed.truncated && listed.cursor ? `<NextContinuationToken>${escapeXml(listed.cursor)}</NextContinuationToken>` : ''}</ListBucketResult>`;
   return new Response(xml, { status: 200, headers: { 'content-type': 'application/xml; charset=utf-8' } });

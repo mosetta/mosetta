@@ -1,0 +1,195 @@
+// Author SDK API Snapshot — @mosetta/server-action/server
+// Frozen public surface (46 public exports; 48 @internal excluded)
+// Regenerate intentionally with: pnpm api:update
+export declare const ACTION_CAPABILITIES: readonly TActionCapability[];
+export declare const BLOCK_TOKEN: SingleDiToken<IBlock | null>;
+export declare const CALLER_TOKEN: SingleDiToken<ICaller | null>;
+export declare const DATABASE_TOKEN: SingleDiToken<IDatabase>;
+export declare function defineServerSide({ services }: IServerSideDefinition): IServerSide;
+export declare function DiInject<Injected>(token: SingleDiToken<Injected>): (object: TConstructable<unknown>, propertyName: string | undefined, index: number) => void;
+export declare function DiServerAction<TIn extends {}, TOut>(serverActionToken: ServerActionToken<TIn, TOut>, about?: IServerActionAbout): (target: TConstructable<ServerAction<TIn, TOut>>) => void;
+export declare function DiServerEndpoint(name: string, about?: IServerEndpointAbout): (target: TConstructable<ServerEndpoint>) => void;
+export declare function DiServerStreamAction<TIn extends {}, TEvent>(token: ServerActionStreamToken<TIn, TEvent>, about?: Pick<IServerActionAbout, "description" | "permission" | "capabilities" | "optionalCapabilities">): (target: TConstructable<ServerStreamAction<TIn, TEvent>>) => void;
+export interface IBlock {
+  readonly draft: boolean;
+  readonly node: string;
+  readonly page: string;
+  readonly reference: string;
+  readonly settings: { readonly [x: string]: unknown; };
+}
+export interface ICaller {
+  readonly [claim: string]: unknown;
+}
+export interface ICreateSchema {
+  builder: typeof z;
+}
+export interface IDatabase {
+  batch<T = { [x: string]: TDatabaseValue; }>(statements: IPreparedStatement[]): Promise<{ results: T[]; success: true; meta: IDatabaseMeta; }[]>;
+  exec(script: string): Promise<{ count: number; meta: IDatabaseMeta; }>;
+  migrate(migrations: readonly IMigration[]): Promise<{ applied: string[]; }>;
+  prepare(sql: string): IPreparedStatement;
+}
+export interface IDatabaseMeta {
+  readonly changes: number;
+  readonly last_row_id: number;
+  readonly rows_read: number;
+  readonly rows_written: number;
+}
+export interface IDatabaseQuery {
+  readonly changes: number;
+  readonly columns: readonly string[];
+  readonly lastRowId: number;
+  readonly rows: readonly (readonly unknown[])[];
+  readonly rowsRead: number;
+  readonly rowsWritten: number;
+}
+export interface IDatabaseStatement {
+  readonly params: readonly unknown[];
+  readonly sql: string;
+}
+export interface IDescribedAction {
+  readonly address?: { readonly route?: string; } | undefined;
+  readonly capabilities?: readonly TActionCapability[] | undefined;
+  readonly description: string;
+  readonly input: { readonly [x: string]: unknown; };
+  readonly name: string;
+  readonly optionalCapabilities?: readonly TActionCapability[] | undefined;
+  readonly permission?: IDescribedPermission | undefined;
+  readonly readOnly?: boolean | undefined;
+  readonly stream?: boolean | undefined;
+  readonly tool?: string | undefined;
+}
+export interface IDescribedHandler {
+  readonly description: string;
+  readonly name: string;
+  readonly permission?: IDescribedPermission | undefined;
+  readonly route?: string | undefined;
+  readonly settings?: Readonly<Record<string, unknown>> | undefined;
+  readonly title?: string | undefined;
+}
+export interface IDescribedPermission {
+  readonly about: string;
+  readonly name: string;
+  readonly target: "resource" | "project";
+  readonly title: string;
+}
+export interface IEndpointCall {
+  readonly address: string;
+  readonly handler: string;
+  readonly params: { readonly [x: string]: string | readonly string[]; };
+  readonly pattern: string;
+  readonly settings: { readonly [x: string]: unknown; };
+}
+export interface IMigration {
+  readonly name: string;
+  readonly sql: string;
+}
+export interface IModuleDescription {
+  readonly actions: readonly IDescribedAction[];
+  readonly handlers: readonly IDescribedHandler[];
+  readonly permissions?: readonly IDescribedPermission[] | undefined;
+}
+export interface IPreparedStatement {
+  all<T = { [x: string]: TDatabaseValue; }>(): Promise<{ results: T[]; success: true; meta: IDatabaseMeta; }>;
+  bind(...values: TDatabaseValue[]): IPreparedStatement;
+  first<T = string | number | boolean | ArrayBuffer | null>(column: string): Promise<T | null>;
+  first<T = { [x: string]: TDatabaseValue; }>(): Promise<T | null>;
+  raw<T = TDatabaseValue[]>(options?: { columnNames?: boolean; }): Promise<T[]>;
+  run(): Promise<{ success: true; meta: IDatabaseMeta; }>;
+}
+export interface ISecrets {
+  get(name: string): Promise<string | null>;
+}
+export interface IServerActionAbout {
+  readonly address?: boolean | { readonly route?: string; } | undefined;
+  readonly capabilities?: readonly TActionCapability[] | undefined;
+  readonly description?: string | undefined;
+  readonly optionalCapabilities?: readonly TActionCapability[] | undefined;
+  readonly permission?: IDescribedPermission | undefined;
+  readonly readOnly?: boolean | undefined;
+  readonly tool?: boolean | { readonly name?: string; } | undefined;
+}
+export interface IServerActionAccess<TIn> {
+  block: IBlock | null;
+  caller: ICaller | null;
+  input: TIn;
+  request: Request;
+}
+export interface IServerActionPayload<TIn> {
+  block: IBlock | null;
+  input: TIn;
+}
+export interface IServerEndpointAbout {
+  readonly description: string;
+  readonly permission?: IDescribedPermission | undefined;
+  readonly route?: string | undefined;
+  readonly settings?: ((builder: typeof z) => ZodType<unknown>) | undefined;
+  readonly title?: string | undefined;
+}
+export interface IServerEndpointCall {
+  readonly caller: ICaller | null;
+  readonly endpoint: IEndpointCall;
+  readonly request: Request;
+}
+export interface IServerSide extends IServerSideDefinition {
+  fetch(request: Request, env?: IServerActionIsolateEnv, ctx?: IIsolateContext): Promise<Response>;
+}
+export interface IServerSideDefinition {
+  services: (new (...args: any[]) => unknown)[];
+}
+export interface IServerStreamPayload<TIn, TEvent> {
+  block: IBlock | null;
+  emit(event: TEvent): void;
+  input: TIn;
+  signal: AbortSignal;
+}
+export interface ISiteCode {
+  readonly api: string;
+  readonly palette: string;
+}
+export interface ISiteOfCall {
+  fetch(path: string, init?: RequestInit): Promise<Response>;
+  readonly code: ISiteCodeOfCall | null;
+  readonly origin: string;
+}
+export interface ITelemetry {
+  child(context: ITelemetryContext): ITelemetry;
+  emit<F extends TTelemetryFieldsDef>(token: TelemetryEventToken<F>, payload: TTelemetryPayloadOf<F>, extra?: Partial<ITelemetryEventInput>): void;
+  error(error: unknown, attrs?: Record<string, unknown>, name?: string): void;
+  event(name: string, attrs?: Record<string, unknown>, extra?: Partial<ITelemetryEventInput>): void;
+  flush?(): Promise<void>;
+  log(level: TTelemetryLevel, message: string, attrs?: Record<string, unknown>, name?: string): void;
+  metric(name: string, value: number, attrs?: Record<string, unknown>): void;
+  readonly traceId: string;
+}
+export declare const REQUEST_TOKEN: SingleDiToken<Request>;
+export declare const SECRETS_TOKEN: SingleDiToken<ISecrets>;
+export declare abstract class ServerAction<TIn, TOut> {
+  abstract action({ input }: IServerActionPayload<TIn>): Promise<TOut>;
+  abstract authorize(access: IServerActionAccess<TIn>): boolean | Response | Promise<boolean | Response>;
+  abstract createSchema(builder: ICreateSchema): ZodType<TIn>;
+  customSerializer(): ServerSerializer | undefined;
+}
+export declare abstract class ServerActionError extends AppError {}
+export declare class ServerActionStreamToken<TIn extends {}, TEvent> {
+  constructor<TIn extends {}, TEvent>({ actionName, serverModuleName, invalidates, blockContext }: { readonly actionName: string; readonly serverModuleName?: string; readonly invalidates?: readonly string[]; readonly blockContext?: boolean; }): ServerActionStreamToken<TIn, TEvent>;
+  readonly actionName: string;
+  readonly blockContext?: boolean | undefined;
+  readonly eventType: TEvent;
+  readonly inputType: TIn;
+  readonly invalidates?: readonly string[] | undefined;
+  readonly serverModuleName?: string | undefined;
+}
+export declare abstract class ServerEndpoint {
+  abstract authorize(call: IServerEndpointCall): boolean | Response | Promise<boolean | Response>;
+  abstract handle(call: IServerEndpointCall): Promise<Response>;
+}
+export declare abstract class ServerStreamAction<TIn, TEvent> {
+  abstract authorize(access: IServerActionAccess<TIn>): boolean | Response | Promise<boolean | Response>;
+  abstract createSchema(builder: ICreateSchema): ZodType<TIn>;
+  abstract stream(payload: IServerStreamPayload<TIn, TEvent>): Promise<void>;
+}
+export declare const SITE_TOKEN: SingleDiToken<ISiteOfCall>;
+export type TActionCapability = 'block.settings' | 'content.read' | 'host.outbound';
+export type TDatabaseValue = string | number | boolean | null | ArrayBuffer;
+export declare const TELEMETRY_TOKEN: SingleDiToken<ITelemetry>;

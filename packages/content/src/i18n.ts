@@ -89,17 +89,15 @@ export interface ITranslateContext {
 }
 
 /**
+ * @internal
  * The TRANSLATOR PORT: the strings of one page in, the same strings translated out, in the same
- * order. The strings come in the page's order, each with what it is on the page, together with
- * what the page is about and the author's notes — a heading, a button and a table cell are
- * translated differently, and an English lesson keeps its English examples. Where the words come
- * from is the host's business (a Workers AI model, a paid API, an echo in dev).
+ * order.
  */
 export interface ITranslator {
   translate(segments: readonly ITranslateSegment[], from: string, to: string, context: ITranslateContext): Promise<readonly string[]>;
 }
 
-/** dev's translator: marks the string with the target language, so a "translation" is visibly one */
+/** @internal dev's translator: marks the string with the target language */
 export const echoTranslator: ITranslator = {
   translate: (segments, _from, to) => Promise.resolve(segments.map(({ text }) => `[${to}] ${text}`)),
 };
@@ -170,9 +168,9 @@ function parseTranslatePayload(body: ITranslateRequest):
 }
 
 /**
+ * @internal
  * The endpoint every host shares: validates the request, asks the translator, answers item by
- * item. The host decides WHO may call it (an editor's session on the platform, anyone in dev)
- * and WHICH translator answers — `null` says the host has none (501).
+ * item.
  */
 export async function handleTranslate(request: Request, translator: ITranslator | null): Promise<Response> {
   if (request.method !== 'POST') return jsonResponse({ error: { code: 'METHOD_NOT_ALLOWED' } }, 405);

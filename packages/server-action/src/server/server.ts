@@ -137,26 +137,32 @@ import { z } from 'zod';
 import type { IServerSide, IServerSideDefinition } from './definitions';
 import { ServerSideRunner } from './runtime';
 
-/** Trusted schema builder for server-owned domain adapters. */
+/** @internal Trusted schema builder for server-owned domain adapters. */
 export { z as serverSchemaBuilder };
 
 export { DiInject } from '@mosetta/di';
 export type { ITelemetry } from '@mosetta/telemetry';
 
 export {
-  PROVIDER_ORIGIN_TOKEN,
-  PROVIDERS_TOKEN,
-  TILE_HOSTS_TOKEN,
-  tileHostBasesOf,
   SECRETS_TOKEN,
   REQUEST_TOKEN,
   SITE_TOKEN,
   TELEMETRY_TOKEN,
+} from './tokens';
+/** @internal Host-side provider/runner tokens — not part of Author SDK. */
+export {
+  PROVIDER_ORIGIN_TOKEN,
+  PROVIDERS_TOKEN,
+  TILE_HOSTS_TOKEN,
+  tileHostBasesOf,
   SecretsAdapter,
 } from './tokens';
 export type {
-  ITileHostBase,
   ISecrets,
+} from './tokens';
+/** @internal */
+export type {
+  ITileHostBase,
   ITelemetryRpc,
   IServerActionIsolateEnv,
   IIsolateContext,
@@ -165,11 +171,9 @@ export type {
 export {
   ServerAction,
   ServerStreamAction,
-  __createSyntheticServerActionToken,
   DiServerAction,
   DiServerStreamAction,
   ServerEndpoint,
-  __createSyntheticServerEndpointToken,
   DiServerEndpoint,
 } from './definitions';
 export type {
@@ -184,7 +188,9 @@ export type {
   IServerSide,
 } from './definitions';
 
+/** @internal Host isolate runtime classes — not part of Author SDK. */
 export { ServiceDescriber } from './describe';
+/** @internal */
 export { ServerActionStreamResponder, ServerRequestScope, ServerSideRunner } from './runtime';
 
 export function defineServerSide({ services }: IServerSideDefinition): IServerSide {
@@ -195,14 +201,28 @@ export function defineServerSide({ services }: IServerSideDefinition): IServerSi
   };
 }
 
+/** @internal First-party cabinet/platform control plane — not part of Author SDK. */
 export { PLATFORM_TOKEN, PLATFORM_BINDING, PLATFORM_CONTROL_ORIGIN, PlatformOperations, PlatformControlError, platformOf } from './platform';
+/** @internal */
 export type { IPlatformOperations, IPlatformAccount, IPlatformProject, IPlatformSite, IPlatformSiteIcon, IPlatformMoveIn, IPlatformGithubStatus, IPlatformRepository, IPlatformGithubGo, IPlatformGithubDone, TPlatformGithubTo } from './platform';
+/** @internal */
 export { createPlatformStartSchemas } from './platformStart';
+/** @internal */
 export type { IPlatformStartSchemas, TPlatformStartCommand, TPlatformStartInput } from './platformStart';
-export { DATABASE_TOKEN, databaseOf, parameterOf } from './database';
-export type { IDatabase, IDatabaseMeta, IDatabaseQuery, IDatabaseRpc, IDatabaseStatement, IMigration, IPreparedStatement, TDatabaseValue } from './database';
-export { ACTION_CAPABILITIES, BLOCK_TOKEN, CALLER_TOKEN, HostContextCodec, IDENTITY_HEADER, ServerActionStreamToken } from '../core/core';
+export { DATABASE_TOKEN } from './database';
+/** @internal */
+export { databaseOf, parameterOf } from './database';
+export type { IDatabase, IDatabaseMeta, IDatabaseQuery, IDatabaseStatement, IMigration, IPreparedStatement, TDatabaseValue } from './database';
+/** @internal */
+export type { IDatabaseRpc } from './database';
+export { ACTION_CAPABILITIES, BLOCK_TOKEN, CALLER_TOKEN, ServerActionStreamToken } from '../core/core';
+/** @internal */
+export { HostContextCodec, IDENTITY_HEADER } from '../core/core';
 export type { ISiteCode, ISiteOfCall, IBlock, ICaller, IDescribedAction, IDescribedHandler, IDescribedPermission, IEndpointCall, IModuleDescription, TActionCapability } from '../core/core';
+/** @internal */
 export { ZodJsonSchemaConverter } from './jsonSchema';
+/** @internal */
 export { CodeIoStore, CodeIoSession, CodeIoRefused, CODE_IO_ORIGIN, CODE_IO_ERROR, CODE_IO_META } from './codeIo';
-export { ServerActionError, ServerActionInvariantError } from '../errors';
+export { ServerActionError } from '../errors';
+/** @internal */
+export { ServerActionInvariantError } from '../errors';

@@ -10,7 +10,6 @@ import { DefaultPageManager, PAGE_MANAGER_TOKEN } from '@mosetta/runtime/client'
 import { useServerAction } from '@mosetta/react/server-action';
 import {
   CLIENT_SERIALIZER_TOKEN,
-  EXECUTION_ENV_TOKEN,
   JsonClientSerializer,
   SERVER_ACTION_EXECUTOR_TOKEN,
   ServerActionExecutor,
@@ -19,8 +18,8 @@ import type { IExecuteServerActionOptions, IServerActionResult } from '@mosetta/
 import {
   SERVER_DATA_MANAGER,
   ServerDataManager,
-  SSR_ACTION_RECORDER_TOKEN,
 } from '@mosetta/server-action/client';
+import { EXECUTION_ENV_TOKEN, SSR_ACTION_RECORDER_TOKEN } from '@mosetta/server-action/internal';
 import { listPagesToken } from '../tiles/content/contentCommon';
 import { ListPagesAction } from '../tiles/content/contentReadActions';
 import { readHomeMemoryToken } from '../tiles/memory/memoryCommon';

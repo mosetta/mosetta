@@ -1,0 +1,206 @@
+// Author SDK API Snapshot — @mosetta/testing
+// Frozen public surface (43 public exports; 0 @internal excluded)
+// Regenerate intentionally with: pnpm api:update
+export declare class ActionTestEnv {
+  [Symbol.dispose](): void;
+  constructor(serverSide: IServerSide, options?: IActionTestEnvOptions);
+  describe(): Promise<IModuleDescription>;
+  dispose(): void;
+  invoke<TInput extends object = { [x: string]: unknown; }, TOutput = unknown>(action: ServerActionToken<TInput, TOutput> | string, input?: TInput, overrides?: IInvokeActionOptions): Promise<IActionInvocationResult<TOutput>>;
+  migrate(migrations: readonly IMigration[]): Promise<readonly string[]>;
+  readonly db: IDatabase;
+  readonly sqlite: SqliteMemoryDatabase | null;
+  setSecret(name: string, value: string | null): void;
+}
+export declare function anonymousCaller(): null;
+export declare function applyDiOverrides(container: DiContainer, overrides: readonly TDiOverride[], defaultScope?: Scope): void;
+export declare function assertDiGraphValid(container: DiContainer, scope?: Scope): void;
+export declare function authenticatedCaller(options?: IAuthenticatedCallerOptions): ICaller;
+export declare function createActionTestEnv(serverSide: IServerSide, options?: IActionTestEnvOptions): Promise<ActionTestEnv>;
+export declare function createMemoryDatabase(): SqliteMemoryDatabase;
+export declare function createTestDi(options?: ITestDiOptions): ITestDiHandle;
+export declare function disposeTrackedTestDis(): void;
+export declare class DomTestHost {
+  constructor(url?: string);
+  dispose(): void;
+  readonly container: HTMLElement;
+  readonly document: Document;
+  readonly window: Window & typeof globalThis;
+}
+export interface IActionInvocationResult<TOutput> {
+  readonly data: TOutput | undefined;
+  readonly error: IServerActionError | undefined;
+  readonly ok: boolean;
+  readonly response: Response;
+  readonly status: number;
+}
+export interface IActionTestEnvOptions {
+  readonly block?: Partial<IBlock> | null | undefined;
+  readonly caller?: ICaller | null | undefined;
+  readonly database?: SqliteMemoryDatabase | IDatabaseRpc | null | undefined;
+  readonly headers?: Readonly<Record<string, string>> | undefined;
+  readonly migrations?: readonly IMigration[] | undefined;
+  readonly origin?: string | undefined;
+  readonly projectAccess?: IProjectAccessContext | null | undefined;
+  readonly secrets?: Readonly<Record<string, string>> | undefined;
+}
+export interface IAuthenticatedCallerOptions {
+  readonly claims?: Readonly<Record<string, unknown>> | undefined;
+  readonly id?: string | undefined;
+  readonly login?: string | undefined;
+  readonly permissions?: readonly (string | ICallerPermissionInput)[] | undefined;
+  readonly projectId?: string | undefined;
+  readonly via?: string | undefined;
+}
+export interface ICallerPermissionInput {
+  readonly permission: string;
+  readonly scopeId?: string | undefined;
+}
+export interface IInvokeActionOptions {
+  readonly block?: Partial<IBlock> | null | undefined;
+  readonly caller?: ICaller | null | undefined;
+  readonly headers?: Readonly<Record<string, string>> | undefined;
+  readonly projectAccess?: IProjectAccessContext | null | undefined;
+  readonly secrets?: Readonly<Record<string, string>> | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+export interface IMockActionErrorResult {
+  readonly error: IServerActionError;
+}
+export interface IMultiFactoryOverride {
+  readonly factory: (di: DiContainer, scope: Scope) => unknown;
+  readonly kind: "multi-factory";
+  readonly scope?: Scope | undefined;
+  readonly source?: string | undefined;
+  readonly token: MultiDiToken<unknown>;
+}
+export interface IMultiValuesOverride {
+  readonly kind: "multi-values";
+  readonly scope?: Scope | undefined;
+  readonly source?: string | undefined;
+  readonly token: MultiDiToken<unknown>;
+  readonly values: readonly unknown[];
+}
+export declare function invokeAction<TInput extends object = { [x: string]: unknown; }, TOutput = unknown>(options: IOneShotActionOptions<TInput, TOutput>): Promise<IActionInvocationResult<TOutput>>;
+export interface IOneShotActionOptions<TInput extends object, TOutput> extends IActionTestEnvOptions {
+  readonly action: string | ServerActionToken<TInput, TOutput>;
+  readonly input?: TInput | undefined;
+  readonly serverSide: IServerSide;
+  readonly signal?: AbortSignal | undefined;
+}
+export interface IRecordedActionCall {
+  readonly actionName: string;
+  readonly fullId: string;
+  readonly input: unknown;
+  readonly origin: string | null;
+}
+export interface IRenderedTile<TSettings> {
+  [Symbol.asyncDispose](): Promise<void>;
+  click(target: string | Element): Promise<void>;
+  flush(ticks?: number): Promise<void>;
+  input(target: string | HTMLInputElement | HTMLTextAreaElement, value: string): Promise<void>;
+  query<E extends Element = Element>(selector: string): E | null;
+  queryAll<E extends Element = Element>(selector: string): E[];
+  readonly actionCalls: readonly IRecordedActionCall[];
+  readonly container: HTMLElement;
+  readonly di: DiContainer;
+  readonly document: Document;
+  rerender(nextSettings: Partial<TSettings>): Promise<void>;
+  text(): string;
+  unmount(): Promise<void>;
+  waitFor<T>(assertion: () => T, options?: IWaitForOptions): Promise<T>;
+}
+export interface IRenderTileOptions<TSettings> {
+  readonly actions?: Readonly<Record<string, TMockActionHandler>> | undefined;
+  readonly children?: readonly ITestChildTile[] | undefined;
+  readonly di?: ((container: DiContainer) => void) | undefined;
+  readonly diOverrides?: readonly TDiOverride[] | undefined;
+  readonly nodeId?: string | undefined;
+  readonly previewMode?: boolean | TPreviewType | undefined;
+  readonly reference?: string | undefined;
+  readonly route?: IRouteMatch | undefined;
+  readonly serverSide?: ActionTestEnv | IServerSide | undefined;
+  readonly settings?: Partial<TSettings> | undefined;
+  readonly url?: string | undefined;
+}
+export interface ISingleFactoryOverride {
+  readonly factory: (di: DiContainer, scope: Scope) => unknown;
+  readonly kind: "single-factory";
+  readonly scope?: Scope | undefined;
+  readonly source?: string | undefined;
+  readonly token: SingleDiToken<unknown>;
+}
+export interface ISingleValueOverride {
+  readonly kind: "single-value";
+  readonly scope?: Scope | undefined;
+  readonly source?: string | undefined;
+  readonly token: SingleDiToken<unknown>;
+  readonly value: unknown;
+}
+export interface ITestChildTile {
+  readonly children?: readonly ITestChildTile[] | undefined;
+  readonly id?: string | undefined;
+  readonly reference?: string | undefined;
+  readonly settings?: Record<string, unknown> | undefined;
+  readonly slot?: string | undefined;
+  readonly tile: IComponentSide<Record<string, unknown>> | IComponentSide<unknown>;
+}
+export interface ITestDiHandle {
+  [Symbol.dispose](): void;
+  assertValid(scope?: Scope): void;
+  createBlockScope(parent?: Scope): BlockScope;
+  dispose(): void;
+  get<T>(token: SingleDiToken<T>, scope?: Scope): T;
+  getMany<T>(token: MultiDiToken<T>, scope?: Scope): T[];
+  inspect(scope?: Scope): IDiContainerSnapshot;
+  overrideFactory<T>(token: SingleDiToken<T>, factory: TDiFactory<T>, scope?: Scope): ITestDiHandle;
+  overrideMultiFactory<T>(token: MultiDiToken<T>, factory: TDiFactory<T>, scope?: Scope): ITestDiHandle;
+  overrideMultiValues<T>(token: MultiDiToken<T>, values: readonly T[], scope?: Scope): ITestDiHandle;
+  overrideValue<T>(token: SingleDiToken<T>, value: T, scope?: Scope): ITestDiHandle;
+  readonly di: DiContainer;
+  readonly disposed: boolean;
+  readonly scope: Scope;
+  registerServices(...services: readonly TConstructable[]): ITestDiHandle;
+  tryGet<T>(token: SingleDiToken<T>, scope?: Scope): T | undefined;
+}
+export interface ITestDiOptions {
+  readonly from?: DiContainer | undefined;
+  readonly overrides?: readonly TDiOverride[] | undefined;
+  readonly scope?: Scope | undefined;
+  readonly scopes?: readonly Scope[] | undefined;
+  readonly services?: readonly TConstructable[] | undefined;
+}
+export interface IWaitForOptions {
+  readonly intervalMs?: number | undefined;
+  readonly timeoutMs?: number | undefined;
+}
+export declare class MockServerActionExecutor extends ServerActionExecutor {
+  constructor(handlers?: Readonly<Record<string, TMockActionHandler>>, serverSide?: IServerSide | ActionTestEnv);
+  dispose(): void;
+  executeServerAction: <TOutput>(options: IExecuteServerActionOptions) => Promise<IServerActionResult<TOutput>>;
+  readonly calls: IRecordedActionCall[];
+}
+export declare function overrideFactory<T>(token: SingleDiToken<T>, factory: TDiFactory<T>, scope?: Scope): ISingleFactoryOverride;
+export declare function overrideMultiFactory<T>(token: MultiDiToken<T>, factory: TDiFactory<T>, scope?: Scope): IMultiFactoryOverride;
+export declare function overrideMultiValues<T>(token: MultiDiToken<T>, values: readonly T[], scope?: Scope): IMultiValuesOverride;
+export declare function overrideValue<T>(token: SingleDiToken<T>, value: T, scope?: Scope): ISingleValueOverride;
+export declare function renderTile<TSettings = { [x: string]: unknown; }>(tile: IComponentSide<TSettings>, options?: IRenderTileOptions<TSettings>): Promise<IRenderedTile<TSettings>>;
+export declare function splitSqlScript(script: string): string[];
+export declare class SqliteMemoryDatabase implements IDatabaseRpc {
+  [Symbol.dispose](): void;
+  asDatabase(): IDatabase;
+  batch(statements: readonly IDatabaseStatement[]): Promise<IDatabaseQuery[]>;
+  close(): void;
+  constructor(location?: string);
+  migrate(migrations: readonly IMigration[]): Promise<string[]>;
+  query(sql: string, params?: readonly unknown[]): Promise<IDatabaseQuery>;
+  readonly raw: DatabaseSync;
+}
+export type TAfterEachRegistrar = (cleanup: () => void) => void;
+export type TDiOverride = | ISingleValueOverride | ISingleFactoryOverride | IMultiValuesOverride | IMultiFactoryOverride;
+export declare class TestingError extends AppError {
+  constructor(appErrorType: TTestingErrorType, message: string, options?: Omit<IAppErrorOptions, "appErrorType" | "message">);
+}
+export type TMockActionHandler = | ((input: unknown, call: IRecordedActionCall) => unknown) | IMockActionErrorResult | Readonly<Record<string, unknown>> | readonly unknown[] | string | number | boolean | null;
+export type TTestingErrorType = | 'TESTING_SQLITE_PARAM' | 'TESTING_DISPOSED' | 'TESTING_TARGET_NOT_FOUND' | 'TESTING_WAIT_TIMEOUT' | 'TESTING_DI_GRAPH_INVALID';
+export declare function useTestDiCleanup(registerAfterEach: TAfterEachRegistrar): void;

@@ -1,0 +1,6 @@
+// Author SDK API Snapshot — @mosetta/react/start
+// Frozen public surface (3 public exports; 0 @internal excluded)
+// Regenerate intentionally with: pnpm api:update
+export declare const defaultReactRoot: IRootComponentSide;
+export declare function reactRoot(Component: FC<IRootComponentProps>): IRootComponentSide;
+export declare function startAndMount(): Promise<void>;

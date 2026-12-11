@@ -96,14 +96,66 @@ export function validateMosettaManifest(file, mosetta) {
   }
 }
 
+export const FORBIDDEN_HOST_PACKAGES = new Set([
+  '@mosetta/server',
+  '@mosetta/stores',
+  '@mosetta/identity',
+  '@mosetta/build',
+  '@mosetta/router',
+  '@mosetta/host-platform',
+  '@mosetta/tenancy',
+  '@mosetta/auth-service',
+  '@mosetta/vps',
+  '@mosetta/dev-runtime',
+  '@mosetta/workerd',
+  '@mosetta/cloudflare',
+]);
+
+const FORBIDDEN_INTERNAL_SUBPATH_RE = /^@mosetta\/[^/]+\/internal(?:\/|$)/;
+
+function isForbiddenHostPackage(specifier) {
+  if (FORBIDDEN_HOST_PACKAGES.has(specifier)) return true;
+  for (const pkg of FORBIDDEN_HOST_PACKAGES) {
+    if (specifier.startsWith(`${pkg}/`)) return true;
+  }
+  return false;
+}
+
+/**
+ * Rejects direct imports of internal host packages (`@mosetta/server`, `@mosetta/stores`,
+ * `@mosetta/identity`, `@mosetta/build`, etc.) and `@mosetta/<pkg>/internal*` subpaths in
+ * non-internal user tiles/palettes.
+ *
+ * @param {{ full: string, facet?: string, imports?: string[], internalPalette?: boolean }} options
+ */
+export function checkForbiddenHostImports({ full, facet = 'client', imports = [], internalPalette = false }) {
+  if (internalPalette) return;
+  for (const specifier of imports) {
+    if (typeof specifier !== 'string') continue;
+    if (FORBIDDEN_INTERNAL_SUBPATH_RE.test(specifier)) {
+      throw createPreflightError(
+        'FORBIDDEN_HOST_IMPORT',
+        `${full} (${facet}): imports internal subpath "${specifier}", which is an internal host seam and forbidden in user tiles — use the public Author SDK (@mosetta/react, @mosetta/settings, @mosetta/di, @mosetta/server-action/core, @mosetta/server-action/server, @mosetta/core, @mosetta/content/i18n)`,
+      );
+    }
+    if (isForbiddenHostPackage(specifier)) {
+      throw createPreflightError(
+        'FORBIDDEN_HOST_IMPORT',
+        `${full} (${facet}): imports internal host package "${specifier}", which is forbidden in user tiles — use the public Author SDK instead`,
+      );
+    }
+  }
+}
+
 /**
  * Checks direct imports of a client tile facet (`component`, `editor`, `script`) for forbidden
- * Node.js builtins and Cloudflare-only runtime modules.
+ * Node.js builtins, Cloudflare-only runtime modules, and internal host seams.
  */
 /**
- * @param {{ full: string, rawImports?: string[], jsCode?: string }} options
+ * @param {{ full: string, rawImports?: string[], jsCode?: string, internalPalette?: boolean }} options
  */
-export function checkClientFacetImports({ full, rawImports = [], jsCode = '' }) {
+export function checkClientFacetImports({ full, rawImports = [], jsCode = '', internalPalette = false }) {
+  checkForbiddenHostImports({ full, facet: 'client', imports: rawImports, internalPalette });
   for (const specifier of rawImports) {
     if (typeof specifier !== 'string') continue;
     if (specifier.startsWith('cloudflare:')) {
@@ -144,9 +196,10 @@ export function extractExternalSpecifiers(jsCode) {
 
 /**
  * Checks a bundled server/SSR/migrations ESM module for forbidden `cloudflare:*`, `DurableObject`,
- * isolate-incompatible Node.js builtins, and browser-only client imports.
+ * isolate-incompatible Node.js builtins, internal host seams, and browser-only client imports.
  */
-export function checkServerFacetBundle({ full, facet, jsCode }) {
+export function checkServerFacetBundle({ full, facet, jsCode, directImports = [], internalPalette = false }) {
+  checkForbiddenHostImports({ full, facet, imports: directImports, internalPalette });
   const externals = extractExternalSpecifiers(jsCode);
   for (const specifier of externals) {
     if (specifier.startsWith('cloudflare:')) {

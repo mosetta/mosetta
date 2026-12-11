@@ -283,3 +283,50 @@ Its dedicated Docker network listener defaults to port 9001 (`EDGE_EGRESS_PORT`)
 network permissions allow only the sidecar hostname and port. It has a separate network namespace and shares no project service network. The listener forwards the capability RPC to its
 fixed host path and resolves every external redirect separately. The outbound socket
 uses the checked public IP and verifies TLS against the original hostname.
+
+## Storage Garbage Collection & ClickHouse TTL Policies
+
+Mosetta uses immutable versioned palette artifacts (`<pkg>@<ver>/*`), content-addressed source and
+content blobs (`sources/blobs/*`, `blobs/*`), and shared dependencies (`deps/*`). Periodic
+idempotent mark-and-sweep GC reclaims unreferenced objects while protecting:
+
+- All published live revisions, prefabs, and the last **`K = 10`** published revisions per entity (rollback window)
+- All active content and code drafts
+- All system palettes (`@mosetta/*`) and the latest version of every palette
+- All objects newer than **`grace-window = 24 hours`** and any project with an active or recent `project_io_operations` push/release
+
+### Running GC manually or on a schedule
+
+```sh
+# Dry-run (default — 0 writes/deletes; reports exact object count and bytes)
+mosetta operator gc --api https://api.<PLATFORM_DOMAIN>
+
+# Apply deletions explicitly
+mosetta operator gc --api https://api.<PLATFORM_DOMAIN> --apply
+```
+
+For automated daily cleanup on a VPS primary node, store `MOSETTA_API_ORIGIN` and
+`MOSETTA_OPERATOR_TOKEN` in `/opt/mosetta/deploy/vps/.gc.env` (`chmod 600`) and install the
+provided systemd timer (or invoke `deploy/vps/gc-cron.sh --apply` from `cron`):
+
+```sh
+sudo cp deploy/vps/systemd/mosetta-gc.service deploy/vps/systemd/mosetta-gc.timer /etc/systemd/system/
+sudo chmod +x deploy/vps/gc-cron.sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now mosetta-gc.timer
+```
+
+### ClickHouse Telemetry Retention (TTL)
+
+Telemetry tables enforce automatic ClickHouse `TTL ... DELETE` policies on disk (configured in
+`deploy/vps/.env` via `TELEMETRY_RETENTION_DAYS` and `TELEMETRY_ROLLUP_RETENTION_DAYS`):
+
+| Table | Engine | Default TTL | Env override |
+|---|---|---|---|
+| `telemetry_events` | `MergeTree` (partitioned daily) | **14 days** (`ts`) | `TELEMETRY_RETENTION_DAYS` (min `1`) |
+| `telemetry_symbolicated_stacks` | `ReplacingMergeTree(symbolicated_at)` | **14 days** (`symbolicated_at`) | `TELEMETRY_RETENTION_DAYS` (min `1`) |
+| `telemetry_stage_rollups` | `AggregatingMergeTree` (partitioned monthly) | **90 days** (`bucket`) | `TELEMETRY_ROLLUP_RETENTION_DAYS` (min `7`) |
+
+Temporary media upload tickets and expired `media_preview_leases` are also cleaned continuously by
+`scheduleMediaMaintenance` every 120 seconds inside `edge-runtime`, and swept in full by `/v1/operator/gc`.
+

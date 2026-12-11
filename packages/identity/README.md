@@ -1,5 +1,7 @@
 # @mosetta/identity
 
+> **Internal host seam:** This package is part of the Mosetta host runtime, not the public Author SDK. Direct imports from user tiles are rejected by `mosetta build` preflight and carry no semver stability guarantees for external tile authors.
+
 Mosetta's portable identity protocol, using Web Crypto through JOSE. Access passes
 name a person, session and optional immutable grant record. They contain no roles.
 Issuers and installation audiences are checked independently. A delegated pass

@@ -27,15 +27,20 @@ jobs:
       - uses: ./.github/actions/setup-tests
       - run: pnpm lint
       - run: pnpm typecheck
+      - run: pnpm api:check
       - run: pnpm docs:check
       - run: pnpm ui-registry:check
       - run: pnpm action-registry:check --json-out reports/action-registry.json
-      - name: Action registry report
+      - name: Adapter contract parity (dev-runtime)
+        run: node tools/e2e-canary/scripts/adapterParity.mjs --adapter dev-runtime --out reports/parity/parity-dev-runtime.json
+      - name: Action registry & dev-runtime parity reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: action-registry-report
-          path: reports/action-registry.json
+          path: |
+            reports/action-registry.json
+            reports/parity/parity-dev-runtime.json
           if-no-files-found: ignore
           retention-days: 14
 

@@ -2,7 +2,7 @@
 // rendering and the editor runs on the document. A value is one text in several languages; a
 // block's setting references it as `{ "$ref": "i18n/<key>" }`.
 import { Errors } from '@mosetta/core';
-import type { IRefAdapter, IRefContext, IRefOrigin } from '@mosetta/runtime/client';
+import type { IRefAdapter, IRefContext, IRefOrigin } from '@mosetta/react';
 
 /** one text, by language */
 export type TByLanguage = Readonly<Record<string, string>>;

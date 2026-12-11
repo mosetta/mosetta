@@ -1,0 +1,26 @@
+// Author SDK API Snapshot — @mosetta/cli (binary command contract)
+// Frozen public CLI subcommands (22 commands)
+// Regenerate intentionally with: pnpm api:update
+
+command mosetta add
+command mosetta build
+command mosetta ci
+command mosetta content
+command mosetta deploy
+command mosetta dev
+command mosetta doctor
+command mosetta eject
+command mosetta export
+command mosetta import
+command mosetta init
+command mosetta link
+command mosetta login
+command mosetta logout
+command mosetta logs
+command mosetta mcp
+command mosetta operator
+command mosetta push
+command mosetta secret
+command mosetta site
+command mosetta upgrade
+command mosetta version

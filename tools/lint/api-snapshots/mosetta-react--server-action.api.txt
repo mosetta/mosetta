@@ -1,0 +1,25 @@
+// Author SDK API Snapshot — @mosetta/react/server-action
+// Frozen public surface (6 public exports; 0 @internal excluded)
+// Regenerate intentionally with: pnpm api:update
+export interface IServerActionStreamRun<TIn, TEvent> {
+  readonly running: boolean;
+  start(input: TIn, onEvent: (event: TEvent) => void): Promise<IServerActionStreamEnd>;
+  stop(): void;
+}
+export interface IUseServerActionOptions<TIn extends {}, TOut> {
+  readonly allowInPreview?: boolean | undefined;
+  readonly input?: TIn | undefined;
+  readonly invalidates?: readonly string[] | undefined;
+  readonly start?: EServerActionStart | undefined;
+  readonly suspense?: boolean | undefined;
+  readonly tags?: readonly string[] | undefined;
+  readonly token: ServerActionToken<TIn, TOut>;
+}
+export declare class ServerActionCallError extends ReactBindingError {
+  constructor(code: string, message?: string, issues?: readonly unknown[]);
+  readonly code: string;
+  readonly issues?: readonly unknown[] | undefined;
+}
+export declare function useServerAction<TIn extends {}, TOut>(options: IUseServerActionOptions<TIn, TOut>): ServerData<TOut, TIn>;
+export declare function useServerActionCall<TIn extends {}, TOut>(token: ServerActionToken<TIn, TOut>, options?: { readonly invalidates?: readonly string[]; readonly allowInPreview?: boolean; }): (input: TIn) => Promise<TOut>;
+export declare function useServerActionStream<TIn extends {}, TEvent>(token: ServerActionStreamToken<TIn, TEvent>, options?: { readonly allowInPreview?: boolean; }): IServerActionStreamRun<TIn, TEvent>;

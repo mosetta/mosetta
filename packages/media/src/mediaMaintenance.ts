@@ -41,6 +41,8 @@ export async function maintainProjectMedia(db: ISqlDatabase, storage: IMediaStor
       await afterFailure(ticket.id, error);
     }
   }
+  await db.prepare('DELETE FROM media_preview_leases WHERE project_id=? AND expires_at_ms<=?')
+    .bind(project, now).run();
   if (!allowPublication) return;
   const { results: plans } = await db.prepare(`SELECT p.resource_id, p.operation_id FROM media_resource_publications p
     LEFT JOIN media_maintenance_retries x ON x.project_id=p.project_id AND x.work_id=p.operation_id

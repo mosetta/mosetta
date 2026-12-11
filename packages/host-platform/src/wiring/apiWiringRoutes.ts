@@ -6,6 +6,7 @@ import { SqlResourceReconciler } from '@mosetta/tenancy';
 import type { ISqlDatabase } from '@mosetta/tenancy';
 import { reconcileCatalogue } from '../authorities/catalogueRecovery';
 import { systemPageCommand } from '../authorities/content/systemPageBundle';
+import { parseOperatorGcPayload } from '../gc/gcRunner';
 import type { IRootCodeIoConfig } from '../authorities/codeIoRuntime';
 import { closedTo } from '../host/addressGate';
 import { ProjectConfigError } from '../host/hostConfigTypes';
@@ -158,18 +159,17 @@ async function handleOperatorPlatformMigrations(input: {
 
 function isOperatorPath(pathname: string, method: string): boolean {
   return pathname === '/v1/operator/migrate' && (method === 'POST' || method === 'GET')
-    || (pathname === '/v1/operator/reconcile' || pathname === '/v1/operator/system-pages') && method === 'POST';
+    || (pathname === '/v1/operator/reconcile' || pathname === '/v1/operator/system-pages' || pathname === '/v1/operator/gc') && method === 'POST';
 }
 
-async function operatorSystemPages(request: Request, options: IApiOperatorOptions): Promise<Response> {
-  const command = systemPageCommand(await request.json().catch(() => null));
+async function forwardPlatformOperator(path: string, body: unknown, options: IApiOperatorOptions): Promise<Response> {
   const binding = options.platformBinding();
   if (!binding || !options.internalSecret) throw new IdentityError('IDENTITY_UNAVAILABLE');
   const origin = (options.platformInternalOrigin ?? 'https://platform.internal').replace(/\/+$/, '');
-  const response = await binding.fetch(new Request(origin + '/internal/platform/operator/system-pages', {
+  const response = await binding.fetch(new Request(origin + path, {
     method: 'POST',
     headers: { [INTERNAL_SECRET_HEADER]: options.internalSecret, 'content-type': 'application/json' },
-    body: JSON.stringify(command),
+    body: JSON.stringify(body),
   }));
   return new Response(response.body, {
     status: response.status, headers: { ...PRIVATE_NO_STORE.headers, 'content-type': 'application/json' },
@@ -216,7 +216,8 @@ export async function handleApiOperatorRoute(request: Request, options: IApiOper
     }
   };
   await authorize();
-  if (url.pathname === '/v1/operator/system-pages') return operatorSystemPages(request, options);
+  if (url.pathname === '/v1/operator/system-pages') return forwardPlatformOperator('/internal/platform/operator/system-pages', systemPageCommand(await request.json().catch(() => null)), options);
+  if (url.pathname === '/v1/operator/gc') return forwardPlatformOperator('/internal/platform/operator/gc', parseOperatorGcPayload(await request.json().catch(() => ({})) as Record<string, unknown> | null), options);
   const stub = target.open();
   const rawDb = databaseOf(stub);
   if (url.pathname === '/v1/operator/reconcile') return operatorReconcile(request, rawDb, { codeIo: options.codeIo, authorize });

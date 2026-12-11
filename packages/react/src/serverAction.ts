@@ -83,7 +83,6 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { useDi, useIsPreviewMode } from '@mosetta/react';
 import {
   EServerActionStart,
-  EXECUTION_ENV_TOKEN,
   ServerActionStreamToken,
   ServerActionToken,
 } from '@mosetta/server-action/core';
@@ -92,8 +91,11 @@ import {
   IServerDataHandle,
   ServerActionStreamClient,
   ServerData,
-  SSR_ACTION_RECORDER_TOKEN,
 } from '@mosetta/server-action/client';
+import {
+  EXECUTION_ENV_TOKEN,
+  SSR_ACTION_RECORDER_TOKEN,
+} from '@mosetta/server-action/internal';
 import { ServerActionCallError } from './errors';
 import {
   buildActionQueryKey,

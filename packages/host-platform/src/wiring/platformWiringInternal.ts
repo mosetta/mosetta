@@ -6,6 +6,7 @@ import type { FactoryGate } from '@mosetta/server/factoryGate';
 import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import type { ProjectSecrets } from '@mosetta/server/secrets';
 import { runOperatorMigrationRequest } from '../authorities/content/operatorMigration';
+import { runOperatorGcRequest } from '../gc/gcRunner';
 import type { personalPlatformRuntimeOf } from '../authorities/personal/personalPlatform';
 import { PlatformInternalHttp } from '../authorities/platformInternalHttp';
 import { issuePreview, openPreview, previewFetch } from '../authorities/previewAuthority';
@@ -249,31 +250,43 @@ interface IInternalRouteOptions {
   readonly internalMigrations?: Parameters<IDatabaseRpc['migrate']>[0];
 }
 
-/** Handles `/internal/authorization/*`, `/internal/platform/content/rebuild-manifests`, `/internal/platform/operator/migrate`, and `/internal/platform/*`. */
+async function handleOperatorInternalPost(
+  pathname: string,
+  request: Request,
+  options: IInternalRouteOptions,
+): Promise<Response | null> {
+  const isRebuild = pathname === PLATFORM_INTERNAL_PREFIX + '/content/rebuild-manifests';
+  const isMigrate = pathname === PLATFORM_INTERNAL_PREFIX + '/operator/migrate';
+  const isSystemPages = pathname === PLATFORM_INTERNAL_PREFIX + '/operator/system-pages';
+  const isGc = pathname === PLATFORM_INTERNAL_PREFIX + '/operator/gc';
+  if (!isRebuild && !isMigrate && !isSystemPages && !isGc) return null;
+  const secret = options.internalSecret;
+  if (!secret || request.headers.get(INTERNAL_SECRET_HEADER) !== secret) return new Response(null, { status: 403 });
+  const { database, providers, secrets: configSecrets } = options.previewReadConfig();
+  if (isSystemPages) return runSystemPageRequest({ request, database, providers, fetch: options.contentFetch() });
+  if (isGc) return runOperatorGcRequest({ request, database, providers, contentFetch: options.contentFetch() });
+  return runOperatorMigrationRequest({
+    request,
+    isRebuild,
+    database,
+    providers,
+    contentFetch: options.contentFetch(),
+    secrets: options.secrets?.() ?? configSecrets ?? null,
+    internalDatabase: options.internalDatabase,
+    internalMigrations: options.internalMigrations,
+  });
+}
+
+/** Handles `/internal/authorization/*`, `/internal/platform/content/rebuild-manifests`, `/internal/platform/operator/*`, and `/internal/platform/*`. */
 export async function handlePlatformInternalRoutes(request: Request, options: IInternalRouteOptions): Promise<Response | null> {
   const pathname = new URL(request.url).pathname;
   if (pathname.startsWith(PROJECT_AUTHORIZATION_PREFIX + '/')) {
     const handled = await new ProjectAuthorizationHttp(options.projectAuthorizationSource(), options.internalSecret).handle(request);
     if (handled) return handled;
   }
-  const isRebuild = pathname === PLATFORM_INTERNAL_PREFIX + '/content/rebuild-manifests';
-  const isMigrate = pathname === PLATFORM_INTERNAL_PREFIX + '/operator/migrate';
-  const isSystemPages = pathname === PLATFORM_INTERNAL_PREFIX + '/operator/system-pages';
-  if ((isRebuild || isMigrate || isSystemPages) && request.method === 'POST') {
-    const secret = options.internalSecret;
-    if (!secret || request.headers.get(INTERNAL_SECRET_HEADER) !== secret) return new Response(null, { status: 403 });
-    const { database, providers, secrets: configSecrets } = options.previewReadConfig();
-    if (isSystemPages) return runSystemPageRequest({ request, database, providers, fetch: options.contentFetch() });
-    return runOperatorMigrationRequest({
-      request,
-      isRebuild,
-      database,
-      providers,
-      contentFetch: options.contentFetch(),
-      secrets: options.secrets?.() ?? configSecrets ?? null,
-      internalDatabase: options.internalDatabase,
-      internalMigrations: options.internalMigrations,
-    });
+  if (request.method === 'POST') {
+    const op = await handleOperatorInternalPost(pathname, request, options);
+    if (op) return op;
   }
   if (pathname.startsWith(PLATFORM_INTERNAL_PREFIX + '/')) {
     const handled = await options.internalHttp().handle(request);

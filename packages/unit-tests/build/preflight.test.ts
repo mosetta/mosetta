@@ -14,11 +14,13 @@ import {
   checkBundleSizeBudgets,
   checkCatalogBudget,
   checkClientFacetImports,
+  checkForbiddenHostImports,
   checkServerFacetBundle,
   validateMosettaManifest,
 } from '../../build/src/preflight.mjs';
 import { planRelease } from '../../build/src/release.mjs';
 import { checkPushSchemaCompatibility } from '../../cli/src/pushSchemaDiff.mjs';
+import { ProjectScaffold } from '../../scaffold/src/scaffold';
 import { ServiceDescriber } from '../../server-action/src/server/describe';
 import { DiServerAction } from '../../server-action/src/server/definitions';
 import { ServerActionToken } from '../../server-action/src/core/core';
@@ -374,5 +376,124 @@ describe('PM-0033 real build() end-to-end preflight enforcement', () => {
       evaluate: evaluateModule,
       log: () => undefined,
     })).rejects.toThrow(/FORBIDDEN_IMPORT.*node:fs/);
+  });
+
+  it('PM-0031: blocks user tiles from importing internal host packages and ./internal subpaths', () => {
+    for (const forbidden of [
+      '@mosetta/server',
+      '@mosetta/server/factoryGate',
+      '@mosetta/stores',
+      '@mosetta/identity',
+      '@mosetta/build',
+      '@mosetta/build/release',
+      '@mosetta/router/core',
+      '@mosetta/react/internal',
+      '@mosetta/server-action/internal',
+      '@mosetta/core/internal/foo',
+    ]) {
+      expect(() => checkForbiddenHostImports({ full: 'acme@1.0.0/card/component', facet: 'client', imports: [forbidden] }))
+        .toThrow(/FORBIDDEN_HOST_IMPORT/);
+    }
+    // Internal palettes (mosetta.internal: true) retain access to host seams
+    expect(() => checkForbiddenHostImports({
+      full: '@mosetta/editor@1.0.0/canvas/component',
+      facet: 'client',
+      imports: ['@mosetta/identity', '@mosetta/react/internal'],
+      internalPalette: true,
+    })).not.toThrow();
+
+    // Public Author SDK imports pass cleanly for external user tiles
+    expect(() => checkForbiddenHostImports({
+      full: 'acme@1.0.0/card/component',
+      facet: 'client',
+      imports: [
+        '@mosetta/react',
+        '@mosetta/react/server-action',
+        '@mosetta/settings',
+        '@mosetta/di',
+        '@mosetta/server-action/core',
+        '@mosetta/server-action/server',
+        '@mosetta/core',
+        '@mosetta/content/i18n',
+      ],
+    })).not.toThrow();
+  });
+
+  it('PM-0031: hard-fails real build() when user client or server tile imports host packages or ./internal', async () => {
+    const clientBad = makeFixture({
+      'tiles/card/card.component.tsx': `
+        import { ComponentErrorHandler } from '@mosetta/react/internal';
+        import { defineComponentSide } from '@mosetta/react';
+        export default defineComponentSide({
+          Component() { return String(typeof ComponentErrorHandler); },
+        });
+      `,
+    });
+    await expect(build(clientBad.dir, {
+      mode: 'production',
+      fileSystem: nodeFS,
+      resolver: clientBad.resolver,
+      engine: await enginePromise,
+      frameworkDir,
+      evaluate: evaluateModule,
+      log: () => undefined,
+    })).rejects.toThrow(/FORBIDDEN_HOST_IMPORT.*@mosetta\/react\/internal/);
+
+    const serverBad = makeFixture({
+      'tiles/card/card.component.tsx': `
+        import { defineComponentSide } from '@mosetta/react';
+        export default defineComponentSide({ Component() { return null; } });
+      `,
+      'tiles/card/card.server.ts': `
+        import { StoreConnectors } from '@mosetta/stores';
+        import { defineServerSide } from '@mosetta/server-action/server';
+        export const ref = StoreConnectors;
+        export default defineServerSide({ services: [] });
+      `,
+    });
+    await expect(build(serverBad.dir, {
+      mode: 'production',
+      fileSystem: nodeFS,
+      resolver: serverBad.resolver,
+      engine: await enginePromise,
+      frameworkDir,
+      evaluate: evaluateModule,
+      log: () => undefined,
+    })).rejects.toThrow(/FORBIDDEN_HOST_IMPORT.*@mosetta\/stores/);
+  });
+
+  it('PM-0031: fresh scaffolded project (create-mosetta) uses strictly frozen public Author SDK imports', () => {
+    const allowedAuthorSdk = new Set([
+      '@mosetta/react',
+      '@mosetta/react/server-action',
+      '@mosetta/react/start',
+      '@mosetta/settings',
+      '@mosetta/di',
+      '@mosetta/server-action/core',
+      '@mosetta/server-action/server',
+      '@mosetta/core',
+      '@mosetta/content/i18n',
+      '@mosetta/testing',
+      '@mosetta/ui-kit-react',
+      '@mosetta/blog-kit',
+      '@mosetta/i18n-kit',
+    ]);
+    const importRe = /\b(?:import|export)\s+(?:[^'"`;]*?\s+from\s+)?['"](@mosetta\/[^'"]+)['"]/g;
+    const scaffold = new ProjectScaffold();
+    let totalFilesChecked = 0;
+    for (const template of ['starter', 'blog', 'blank'] as const) {
+      const files = scaffold.generate({ name: `demo-${template}`, template });
+      for (const [filePath, content] of files.entries()) {
+        if (!/\.(?:ts|tsx|js|mjs|jsx)$/.test(filePath)) continue;
+        totalFilesChecked++;
+        importRe.lastIndex = 0;
+        let match;
+        while ((match = importRe.exec(content)) !== null) {
+          const spec = match[1];
+          expect(allowedAuthorSdk.has(spec), `${template}:${filePath} imported non-SDK specifier "${spec}"`).toBe(true);
+        }
+      }
+    }
+    expect(totalFilesChecked).toBeGreaterThan(0);
   });
 });

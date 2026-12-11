@@ -276,7 +276,12 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     const full = fullTileName(m);
     const cached = await memo(`module:${full}`,
       () => buildModule(fileSystem, m, { resolver, mode, buildConfig, engine, sourceBase: root, assetExtensions }));
-    checkClientFacetImports({ full, rawImports: cached.rawImports, jsCode: cached.jsCode });
+    checkClientFacetImports({
+      full,
+      rawImports: cached.rawImports,
+      jsCode: cached.jsCode,
+      internalPalette: Boolean(m.internalPalette),
+    });
     let settingsFile = null;
     let described = null;
     let settingsSkipped = false;
@@ -655,7 +660,13 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     try {
       const s = await memo(`server:${fullTileName(sm)}`, async () => {
         const built = await buildServerModule(fileSystem, sm, { resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir });
-        checkServerFacetBundle({ full: built.full, facet: 'server', jsCode: built.jsCode });
+        checkServerFacetBundle({
+          full: built.full,
+          facet: 'server',
+          jsCode: built.jsCode,
+          directImports: built.directImports ?? [],
+          internalPalette: Boolean(sm.internalPalette),
+        });
         return { ...built, offers: evaluate ? await offersOf(built.jsCode, evaluate) : null };
       });
       return { sm, ok: true, s };
@@ -730,7 +741,13 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
   for (let i = 0; i < ssrRoots.length; i++) {
     const am = ssrRoots[i];
     const s = builtSsrRoots[i];
-    checkServerFacetBundle({ full: s.full, facet: 'ssr', jsCode: s.jsCode });
+    checkServerFacetBundle({
+      full: s.full,
+      facet: 'ssr',
+      jsCode: s.jsCode,
+      directImports: s.directImports ?? [],
+      internalPalette: Boolean(am.internalPalette),
+    });
     if (s.watchFile) watchFiles.add(s.watchFile);
     addWatch(s.watchFiles);
     writeJs(`private/${artifactKeyOf(s.full)}`, s.jsCode, s.map);

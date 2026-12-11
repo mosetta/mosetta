@@ -1,5 +1,7 @@
 # @mosetta/server
 
+> **Internal host seam:** This package is part of the Mosetta host runtime, not the public Author SDK. Direct imports from user tiles are rejected by `mosetta build` preflight and carry no semver stability guarantees for external tile authors.
+
 The portable server runtime of mosetta: the factory gate — where a request goes, which tiles it needs,
 the mosaics kept at the edge — the site lines that route and render a project's pages on the
 server, and the action lines that run server actions. Consumed as TypeScript source by the hosts

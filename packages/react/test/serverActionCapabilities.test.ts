@@ -8,14 +8,14 @@ import { DiContainer, DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { DefaultPageManager, PAGE_MANAGER_TOKEN } from '@mosetta/runtime/client';
 import {
   CLIENT_SERIALIZER_TOKEN,
-  EXECUTION_ENV_TOKEN,
   JsonClientSerializer,
   SERVER_ACTION_EXECUTOR_TOKEN,
   ServerActionExecutor,
   ServerActionToken,
 } from '@mosetta/server-action/core';
 import type { IExecuteServerActionOptions, IServerActionResult } from '@mosetta/server-action/core';
-import { ServerDataManager, SSR_ACTION_RECORDER_TOKEN } from '@mosetta/server-action/client';
+import { ServerDataManager } from '@mosetta/server-action/client';
+import { EXECUTION_ENV_TOKEN, SSR_ACTION_RECORDER_TOKEN } from '@mosetta/server-action/internal';
 import { nodeStatesOf, ProvideDi, ProvideNode } from '../src/react';
 import { useServerAction, useServerActionCall } from '../src/serverAction';
 

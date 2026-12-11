@@ -9,11 +9,11 @@ import { useServerAction } from '@mosetta/react/server-action';
 import { DiContainer } from '@mosetta/di';
 import {
   EServerActionStart,
-  EXECUTION_ENV_TOKEN,
   SERVER_ACTION_EXECUTOR_TOKEN,
   ServerActionToken,
 } from '@mosetta/server-action/core';
-import { SERVER_DATA_MANAGER, SSR_ACTION_RECORDER_TOKEN, ServerDataManager } from '@mosetta/server-action/client';
+import { SERVER_DATA_MANAGER, ServerDataManager } from '@mosetta/server-action/client';
+import { EXECUTION_ENV_TOKEN, SSR_ACTION_RECORDER_TOKEN } from '@mosetta/server-action/internal';
 import type { ReactElement } from 'react';
 
 const queryToken = new ServerActionToken<{ q: string }, { a: string }>({ actionName: 'q', serverModuleName: 'srv' });

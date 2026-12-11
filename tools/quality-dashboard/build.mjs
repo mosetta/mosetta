@@ -69,8 +69,20 @@ const QUALITY_HTML = `<!doctype html>
       <div id="integration-body" class="stack"></div>
     </section>
 
+    <section class="card card--full" id="section-parity">
+      <div class="card__head">
+        <div>
+          <h2>4. 3-Adapter Contract Parity Matrix (dev-runtime &harr; stage-vps &harr; stage-cf)</h2>
+          <p class="card__desc">Unified 17-scenario contract suite verifying identical protocol behavior across all three Layer 1 adapters with zero provider-specific skips (<code>push</code>, <code>publish</code>, <code>media</code>, <code>secrets</code>, <code>ServerAction</code>, <code>RBAC</code>, <code>CAS conflict</code>, <code>upgrade/rollback</code>, <code>traceId</code>, <code>GC dry-run</code>).</p>
+        </div>
+        <div id="parity-overall-badge"></div>
+      </div>
+      <div id="parity-kpis" class="kpis"></div>
+      <div class="table-wrap"><table id="parity-table"><thead><tr><th>Category</th><th>Contract Scenario</th><th>dev-runtime (Node)</th><th>stage-vps (Self-Host)</th><th>stage-cf (Cloudflare)</th></tr></thead><tbody></tbody></table></div>
+    </section>
+
     <section class="card card--full" id="section-environments">
-      <h2>4. Environment Matrix (local / stage-vps / stage-cf / prod)</h2>
+      <h2>5. Environment Matrix (local / stage-vps / stage-cf / prod)</h2>
       <p class="card__desc">Live availability and response speed across all four environments, latest deploy/test commit status, and live E2E canary suite results with direct Playwright HTML report links.</p>
       <div id="env-grid" class="env-grid"></div>
       <h3>Recent CI Runs (mosetta/mosetta main)</h3>
@@ -80,7 +92,7 @@ const QUALITY_HTML = `<!doctype html>
     <section class="card card--full" id="section-coverage">
       <div class="card__head">
         <div>
-          <h2>5. Unit Tests &amp; v8 Code Coverage</h2>
+          <h2>6. Unit Tests &amp; v8 Code Coverage</h2>
           <p class="card__desc">Line, branch, and function coverage across packages in <code>mosetta</code> and <code>mosetta-cloud</code>, enforced by per-package ratchet floors that never allow regressions.</p>
         </div>
         <div class="btn-row" id="coverage-report-links"></div>
@@ -90,7 +102,7 @@ const QUALITY_HTML = `<!doctype html>
     </section>
 
     <section class="card card--full" id="section-trends">
-      <h2>6. Trends &amp; Performance</h2>
+      <h2>7. Trends &amp; Performance</h2>
       <p class="card__desc">Historical trend of unit test coverage against its ratchet floor and live Cloudflare performance benchmarks (<code>p50</code> / <code>p95</code> / <code>p99</code>) with automatic regression highlighting.</p>
       <div id="trends-charts" class="charts-grid"></div>
       <div class="table-wrap"><table id="history-table"><thead><tr><th>Timestamp</th><th>SHA</th><th>mosetta v8 %</th><th>UI 0-cases</th><th>Actions %</th><th>stage-vps ms</th><th>stage-cf ms</th><th>prod ms</th></tr></thead><tbody></tbody></table></div>
@@ -448,7 +460,51 @@ async function boot() {
     document.getElementById('integration-body').innerHTML = '<p class="muted">No suite classification loaded.</p>';
   }
 
-  // Card 4: Environment Matrix with 3 explicit blocks (Availability + Last Deploy + Live E2E Suites + Playwright link)
+  // Card 4: 3-Adapter Contract Parity Matrix
+  const parity = latest.adapterParity;
+  const parityMeta = [
+    { id: 'dev-runtime', label: 'dev-runtime (Node)', sub: 'PR gate · zero Docker' },
+    { id: 'stage-vps', label: 'stage-vps (mosetta.link)', sub: 'Self-host Deno + sqld + Garage' },
+    { id: 'stage-cf', label: 'stage-cf (mosetta.dev)', sub: 'Cloudflare Workers + D1 + R2' },
+  ];
+  const parityBadgeEl = document.getElementById('parity-overall-badge');
+  if (parityBadgeEl) {
+    parityBadgeEl.innerHTML = parity?.allGreen
+      ? badge(true, \`ALL 3 ADAPTERS IN PARITY (\${parity.scenarioCount}/\${parity.scenarioCount})\`)
+      : badge(parity?.scenarios?.length ? false : null, parity?.scenarios?.length ? 'PARTIAL / DIVERGENCE' : 'AWAITING PARITY RUNS');
+  }
+  const parityKpisEl = document.getElementById('parity-kpis');
+  if (parityKpisEl && parity) {
+    parityKpisEl.innerHTML = parityMeta.map((m) => {
+      const a = parity.adapters?.[m.id];
+      const statusText = !a?.available ? 'NO DATA' : (a.ok ? \`\${a.passed}/\${a.total} PASS\` : \`\${a.passed}/\${a.total} (\${a.failed} FAIL)\`);
+      const when = a?.timestamp ? \`\${a.timestamp.slice(0, 19).replace('T', ' ')}Z\` : 'not yet collected';
+      return \`<div class="kpi"><div class="kpi__label">\${esc(m.label)}</div><div class="kpi__val" style="font-size:1.15rem">\${badge(a?.available ? a.ok : null, statusText)}</div><div class="muted" style="font-size:0.75rem;margin-top:0.25rem">\${esc(m.sub)} · \${esc(when)}</div></div>\`;
+    }).join('');
+  }
+  const parityCell = (r) => {
+    if (!r) return badge(null, 'NO DATA');
+    if (r.status === 'passed') {
+      const tip = r.detail ? \` title="\${esc(r.detail)}"\` : '';
+      return \`<span class="badge badge--ok"\${tip}>✓ PASS\${r.durationMs != null ? \` (\${r.durationMs}ms)\` : ''}</span>\`;
+    }
+    const tip = r.error ? \` title="\${esc(r.error)}"\` : '';
+    return \`<span class="badge badge--fail"\${tip}>✗ FAIL</span>\`;
+  };
+  const parityTbody = document.querySelector('#parity-table tbody');
+  if (parityTbody) {
+    parityTbody.innerHTML = (parity?.scenarios || []).map((s) => \`
+      <tr>
+        <td class="muted">\${esc(s.category)}</td>
+        <td><strong>\${esc(s.title)}</strong> <span class="mono muted" style="font-size:0.75rem">(\${esc(s.id)})</span></td>
+        <td>\${parityCell(s.results?.['dev-runtime'])}</td>
+        <td>\${parityCell(s.results?.['stage-vps'])}</td>
+        <td>\${parityCell(s.results?.['stage-cf'])}</td>
+      </tr>
+    \`).join('') || '<tr><td colspan="5" class="muted">No parity reports collected yet.</td></tr>';
+  }
+
+  // Card 5: Environment Matrix with 3 explicit blocks (Availability + Last Deploy + Live E2E Suites + Playwright link)
   document.getElementById('env-grid').innerHTML = (latest.environments || []).map((env) => \`
     <div class="env-card">
       <div class="env-card__head">

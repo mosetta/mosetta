@@ -16,7 +16,6 @@ import {
 import type { IClientRouter, ITilesHolder } from '@mosetta/runtime/client';
 import {
   EServerActionStart,
-  EXECUTION_ENV_TOKEN,
   SERVER_ACTION_EXECUTOR_TOKEN,
   ServerActionStreamToken,
   ServerActionToken,
@@ -25,8 +24,8 @@ import type { IServerActionExecutor } from '@mosetta/server-action/core';
 import {
   ServerActionStreamClient,
   ServerDataManager,
-  SSR_ACTION_RECORDER_TOKEN,
 } from '@mosetta/server-action/client';
+import { EXECUTION_ENV_TOKEN, SSR_ACTION_RECORDER_TOKEN } from '@mosetta/server-action/internal';
 import { ComponentErrorHandler } from '../src/components/ComponentErrorHandler';
 import { Link } from '../src/components/Link';
 import { ServerActionCallError } from '../src/errors';

@@ -1,0 +1,232 @@
+// Author SDK API Snapshot — @mosetta/di
+// Frozen public surface (52 public exports; 0 @internal excluded)
+// Regenerate intentionally with: pnpm api:update
+export declare class BlockScope extends GlobalScope {
+  get scopeName(): string;
+}
+export declare const DI_CONTAINER_TOKEN: SingleDiToken<DiContainer>;
+export declare const DI_CURRENT_SCOPE_TOKEN: SingleDiToken<Scope>;
+export declare class DiCircularDependencyError extends DiError {
+  constructor(scope: Scope, options?: IDiCircularErrorOptions);
+  readonly cycle: readonly IDiResolutionStep[];
+  readonly implementation?: TConstructable | undefined;
+  readonly source: string;
+  readonly tokens: TAnyDiToken[];
+}
+export declare class DiContainer implements IDisposable {
+  assertValid(scope?: Scope): void;
+  clearToken(token: TAnyDiToken, scope?: Scope): void;
+  clone(): DiContainer;
+  cloneRegistrations(): DiContainer;
+  constructor();
+  dispose(): void;
+  disposeScope(scope: Scope): void;
+  getByToken<T>(token: SingleDiToken<T>, scope?: Scope): T;
+  getManyByToken<T>(token: MultiDiToken<T>, scope?: Scope): T[];
+  hasByToken<T>(token: SingleDiToken<T>, scope?: Scope): boolean;
+  inspect(scope?: Scope): IDiContainerSnapshot;
+  onTokenImplementationChange(token: TAnyDiToken, scope: Scope, callback: () => void): () => void;
+  registerFactory<T>(diToken: SingleDiToken<T>, factory: TDiFactory<T>, scopeOrOptions?: Scope | IRegisterTokenOptions): void;
+  registerMultiFactory<T>(multiDiToken: MultiDiToken<T>, factory: TDiFactory<T>, scopeOrOptions?: Scope | IRegisterTokenOptions): void;
+  registerScope<T extends Scope>(scope: T): void;
+  registerServices(...services: Array<TConstructable>): void;
+  registerValueOfMultiToken<T>(multiDiToken: MultiDiToken<T>, value: T, scopeOrOptions?: Scope | IRegisterTokenOptions): void;
+  registerValueOfToken<T>(diToken: SingleDiToken<T>, value: T, scopeOrOptions?: Scope | IRegisterTokenOptions): void;
+  replaceFactory<T>(diToken: SingleDiToken<T>, factory: TDiFactory<T>, scopeOrOptions?: Scope | IRegisterTokenOptions): void;
+  replaceValueOfToken<T>(diToken: SingleDiToken<T>, value: T, scopeOrOptions?: Scope | IRegisterTokenOptions): void;
+  tryGetByToken<T>(token: SingleDiToken<T>, scope?: Scope): T | undefined;
+  unregisterServices(...services: Array<TConstructable>): void;
+  validate(scope?: Scope): IDiValidationResult;
+}
+export declare abstract class DiError extends Error {
+  isMe(error: unknown): error is this;
+  readonly appErrorType: string;
+  readonly details?: Readonly<Record<string, unknown>> | undefined;
+  readonly exposure: "public" | "internal";
+  readonly message: string;
+  readonly parentError?: Error | undefined;
+  readonly publicMessage?: string | undefined;
+  readonly retryable?: boolean | undefined;
+  readonly status?: number | undefined;
+  static isAnyDiError(error: unknown): error is DiError;
+  static isDiError<T extends DiError>(error: unknown, type: T["appErrorType"]): error is T;
+}
+export declare class DiGetByTokenFatalError extends DiError {
+  constructor(token: TAnyDiToken, scope: Scope, implementation?: TConstructable | undefined);
+}
+export declare function DiInject<Injected>(token: SingleDiToken<Injected>): (object: TConstructable<unknown>, propertyName: string | undefined, index: number) => void;
+export declare class DiInvalidScopeError extends DiError {
+  constructor(scopeConstructor: Function);
+}
+export declare class DiInvalidServiceError extends DiError {
+  constructor(service: TConstructable);
+}
+export declare class DiInvalidTokenNameError extends DiError {
+  constructor(tokenName: string);
+}
+export declare function DiMultiInject<T>(token: MultiDiToken<T>): (object: TConstructable<unknown>, propertyName: string | undefined, index: number) => void;
+export declare class DiMultipleImplementationOfSingleTokenError extends DiError {
+  constructor(tokenName: string, otherImplementorName: string, incomingSource?: string | undefined);
+}
+export declare function DiMultiService<T = unknown>(token: MultiDiToken<T>): (target: TConstructable<T>) => void;
+export declare class DiMultiTokenImplementationAlreadyRegisteredError extends DiError {
+  constructor(tokenName: string, implementation: TConstructable<unknown>);
+}
+export declare class DiOutOfScopeError extends DiError {
+  constructor(scope: Scope, requestedScope: TConstructable<Scope>, options?: IDiOutOfScopeErrorOptions);
+  readonly resolutionStack: readonly IDiResolutionStep[];
+  readonly token?: TAnyDiToken | undefined;
+}
+export declare class DiParamNotDefinedError extends DiError {
+  constructor(called: string, paramName: string);
+}
+export declare function DiScope<T = unknown>(scope: TConstructable<Scope>): (target: TConstructable<T>) => void;
+export declare class DiScopeNotRegisteredError extends DiError {
+  constructor(scope: Scope);
+}
+export declare class DiScopePrototypeError extends DiError {
+  constructor(prototype: unknown);
+}
+export declare function DiService<T = unknown>(token: SingleDiToken<T>): (target: TConstructable<T>) => void;
+export declare class DiTokenNotFoundError extends DiError {
+  constructor(token: TAnyDiToken, scope: Scope, options?: IDiNotFoundErrorOptions);
+  readonly resolutionStack: readonly IDiResolutionStep[];
+}
+export declare class DiUnknownTokenTypeError extends DiError {
+  constructor(token: unknown, scope: Scope);
+}
+export declare class DiValidationError extends DiError {
+  constructor(issues: readonly IDiValidationIssueSummary[]);
+}
+export declare class GlobalScope extends Scope {
+  get scopeName(): string;
+  static singleton(): GlobalScope;
+}
+export interface IDiCircularErrorOptions {
+  readonly cycle?: readonly IDiResolutionStep[] | undefined;
+  readonly implementation?: TConstructable | undefined;
+  readonly source?: string | undefined;
+}
+export interface IDiContainerSnapshot {
+  readonly scopeCount: number;
+  readonly tokens: readonly IDiTokenRegistrationSnapshot[];
+}
+export interface IDiDependencyEdge {
+  readonly cardinality: "single" | "multi";
+  readonly packageName: string;
+  readonly tokenName: string;
+}
+export interface IDiErrorOptions {
+  readonly appErrorType: string;
+  readonly details?: Readonly<Record<string, unknown>> | undefined;
+  readonly exposure?: TDiErrorExposure | undefined;
+  readonly message: string;
+  readonly parentError?: Error | undefined;
+  readonly publicMessage?: string | undefined;
+  readonly retryable?: boolean | undefined;
+  readonly status?: number | undefined;
+}
+export interface IDiNotFoundErrorOptions {
+  readonly hint?: string | undefined;
+  readonly resolutionStack?: readonly IDiResolutionStep[] | undefined;
+}
+export interface IDiOutOfScopeErrorOptions {
+  readonly hint?: string | undefined;
+  readonly resolutionStack?: readonly IDiResolutionStep[] | undefined;
+  readonly token?: TAnyDiToken | undefined;
+}
+export interface IDiResolutionStep {
+  readonly scopeName: string;
+  readonly source: string;
+  readonly token: SingleDiToken<unknown> | MultiDiToken<unknown>;
+  readonly tokenName: string;
+}
+export interface IDisposable {
+  dispose(): unknown;
+}
+export interface IDiTokenRegistrationSnapshot {
+  readonly cardinality: "single" | "multi";
+  readonly dependencies: readonly IDiDependencyEdge[];
+  readonly instantiated: boolean;
+  readonly kind: "class" | "value" | "factory";
+  readonly packageName: string;
+  readonly scopeId?: string | undefined;
+  readonly scopeName: string;
+  readonly source: string;
+  readonly tokenName: string;
+  readonly tokenPath: string;
+}
+export interface IDiValidationIssue {
+  readonly actualScope?: string | undefined;
+  readonly cycle?: readonly string[] | undefined;
+  readonly dependencyPackageName?: string | undefined;
+  readonly dependencyTokenName?: string | undefined;
+  readonly expectedScope?: string | undefined;
+  readonly kind: "missing-dependency" | "circular-dependency" | "out-of-scope";
+  readonly message: string;
+  readonly packageName: string;
+  readonly source: string;
+  readonly tokenName: string;
+}
+export interface IDiValidationIssueSummary {
+  readonly kind: string;
+  readonly message: string;
+  readonly tokenName: string;
+}
+export interface IDiValidationResult {
+  readonly issues: readonly IDiValidationIssue[];
+  readonly valid: boolean;
+}
+export interface IParsedDiTokenName {
+  readonly packageName: string;
+  readonly tokenPath: string;
+}
+export interface IRegisterTokenOptions {
+  readonly scope?: Scope | undefined;
+  readonly source?: string | undefined;
+}
+export interface IWithConstructor<T = unknown> {
+  constructor: new (...args: any[]) => T;
+}
+export interface IWithDi {
+  readonly di: DiContainer;
+}
+export declare class MultiDiToken<T> {
+  constructor<T>(multiTokenName: string): MultiDiToken<T>;
+  get tokenName(): string;
+  get tokenType(): T[];
+  isMe(possibleToken: unknown): possibleToken is MultiDiToken<T>;
+  readonly packageName: string;
+  readonly tokenPath: string;
+  static isMultiToken<T>(token: unknown): token is MultiDiToken<T>;
+  toString(): string;
+}
+export declare function parseDiTokenName(tokenName: string): IParsedDiTokenName | null;
+export declare abstract class Scope {
+  constructor(parentScope?: Scope | undefined);
+  inScopeOf(possibleParent: TConstructable<Scope>): boolean;
+  isDescendantOf(ancestorScopeId: string): boolean;
+  readonly fullScopeName: string;
+  readonly scopeId: string;
+  static getFullScopeNameOf(scopeType: TConstructable<Scope>): string;
+  static getScopeNameOf(scopeType: TConstructable<Scope>): string;
+  static isScopeTypeInScopeOf(scopeType: TConstructable<Scope>, possibleParent: TConstructable<Scope>): boolean;
+  toString(): string;
+}
+export declare class SingleDiToken<T> {
+  constructor<T>(singleTokenName: string): SingleDiToken<T>;
+  get tokenName(): string;
+  get tokenType(): T;
+  isMe(possibleToken: unknown): possibleToken is SingleDiToken<T>;
+  readonly packageName: string;
+  readonly tokenPath: string;
+  static isSingleToken<T>(token: unknown): token is SingleDiToken<T>;
+  toString(): string;
+}
+export type TAnyDiToken<T = unknown> = SingleDiToken<T> | MultiDiToken<T>;
+export type TConstructable<T = unknown> = new (...args: any[]) => T;
+export type TDiErrorExposure = 'public' | 'internal';
+export type TDiFactory<T = unknown> = (di: DiContainer, scope: Scope) => T;
+export type TDiRegistrationKind = 'class' | 'value' | 'factory';
+export type TDiTokenCardinality = 'single' | 'multi';
+export type TDiValidationIssueKind = 'missing-dependency' | 'circular-dependency' | 'out-of-scope';

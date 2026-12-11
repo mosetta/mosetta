@@ -1,5 +1,7 @@
 # @mosetta/build
 
+> **Internal host seam:** This package is part of the Mosetta build toolchain, not the public Author SDK. Direct imports from user tiles are rejected by `mosetta build` preflight and carry no semver stability guarantees for external tile authors.
+
 The core of the tile forge: builds a tile palette — its tile side artifacts, their dependency
 closure, the tile host descriptor (`modules.json`) — and holds the release rules every publisher
 runs. Environment-agnostic: the file system and the bundling engine are supplied from outside, so

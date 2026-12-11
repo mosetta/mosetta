@@ -24,13 +24,13 @@ import {
   TILES_HOLDER_TOKEN,
 } from '@mosetta/runtime/client';
 import type { ILoadedTile, ITilesHolder, TPreviewType } from '@mosetta/runtime/client';
-import { ServerDataManager, SSR_ACTION_RECORDER_TOKEN } from '@mosetta/server-action/client';
+import { ServerDataManager } from '@mosetta/server-action/client';
 import {
   CLIENT_SERIALIZER_TOKEN,
-  EXECUTION_ENV_TOKEN,
   JsonClientSerializer,
   SERVER_ACTION_EXECUTOR_TOKEN,
 } from '@mosetta/server-action/core';
+import { EXECUTION_ENV_TOKEN, SSR_ACTION_RECORDER_TOKEN } from '@mosetta/server-action/internal';
 import type { IServerSide } from '@mosetta/server-action/server';
 import { NOOP_TELEMETRY } from '@mosetta/telemetry';
 import type { ActionTestEnv } from './actionEnv';

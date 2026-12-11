@@ -12,13 +12,13 @@ import { createRoot } from 'react-dom/client';
 import { DiContainer } from '@mosetta/di';
 import {
   EServerActionStart,
-  EXECUTION_ENV_TOKEN,
   IExecuteServerActionOptions,
   IServerActionResult,
   SERVER_ACTION_EXECUTOR_TOKEN,
   ServerActionToken,
 } from '@mosetta/server-action/core';
-import { SERVER_DATA_MANAGER, SSR_ACTION_RECORDER_TOKEN, ServerDataManager } from '@mosetta/server-action/client';
+import { SERVER_DATA_MANAGER, ServerDataManager } from '@mosetta/server-action/client';
+import { EXECUTION_ENV_TOKEN, SSR_ACTION_RECORDER_TOKEN } from '@mosetta/server-action/internal';
 import { DefaultPageManager, PAGE_MANAGER_TOKEN } from '@mosetta/runtime/client';
 import type { IBlueprint } from '@mosetta/core';
 

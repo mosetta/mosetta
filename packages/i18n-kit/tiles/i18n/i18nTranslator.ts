@@ -1,5 +1,4 @@
-import { Errors } from '@mosetta/core';
-import { formatTileId, isValidPackageName } from '@mosetta/runtime/naming';
+import { Errors, formatTileId, isValidPackageName } from '@mosetta/core';
 import { TRANSLATE_PATH } from '@mosetta/content/i18n';
 import type { ITranslateContext, ITranslateItem, ITranslateResponse } from '@mosetta/content/i18n';
 import type { IProviderScope } from '@mosetta/react';

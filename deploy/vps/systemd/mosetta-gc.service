@@ -1,0 +1,11 @@
+[Unit]
+Description=Mosetta idempotent mark-and-sweep GC
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/mosetta/deploy/vps/gc-cron.sh --apply
+Environment=MOSETTA_GC_ENV_FILE=/opt/mosetta/deploy/vps/.gc.env
+Nice=15
+IOSchedulingClass=idle

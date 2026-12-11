@@ -84,6 +84,16 @@ export type {
   IUpgradeBatchSummary,
   TUpgradeBatchMode,
 } from './resources/sqlUpgradeBatches';
+export { GcMetadataReader, GcMetadataSweeper } from './gc/gcMetadataReader';
+export type {
+  IGcContentDraftRow,
+  IGcExpiredMediaLeaseRow,
+  IGcExpiredMediaTicketRow,
+  IGcProjectSqlState,
+  IGcReadMetadataOptions,
+  IGcSqlDeletePlan,
+  IGcSqlSnapshot,
+} from './gc/gcMetadataReader';
 
 export { ProjectRoleChanges } from './roleChanges';
 export type { IProjectRoleState, IRoleActor, IRoleMembership, IRoleInvitation, TRoleChange, TRoleChangeResult, TRoleUse } from './roleChanges';

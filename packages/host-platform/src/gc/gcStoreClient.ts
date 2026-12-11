@@ -1,0 +1,158 @@
+import { ConnectorHandle, signRequest } from '@mosetta/stores';
+import type { IStoreConnector } from '@mosetta/stores';
+import type { IGcObjectInfo } from './gcTypes';
+
+const CONTENTS_RE = /<Contents>([\s\S]*?)<\/Contents>/g;
+const KEY_RE = /<Key>([\s\S]*?)<\/Key>/;
+const SIZE_RE = /<Size>(\d+)<\/Size>/;
+const ETAG_RE = /<ETag>([\s\S]*?)<\/ETag>/;
+const LAST_MODIFIED_RE = /<LastModified>([\s\S]*?)<\/LastModified>/;
+const TRUNCATED_RE = /<IsTruncated>(true|false)<\/IsTruncated>/i;
+const NEXT_TOKEN_RE = /<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/;
+
+function unescapeXml(value: string): string {
+  return value
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', '\'')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&amp;', '&');
+}
+
+interface IParsedS3Page {
+  readonly objects: readonly IGcObjectInfo[];
+  readonly nextToken: string | null;
+}
+
+interface IJsonListedItem {
+  readonly key: string;
+  readonly size?: number;
+  readonly etag?: string;
+  readonly lastModified?: string;
+  readonly lastModifiedMs?: number;
+}
+
+function parseJsonListedItem(item: IJsonListedItem): IGcObjectInfo {
+  const lm = typeof item.lastModifiedMs === 'number'
+    ? item.lastModifiedMs
+    : item.lastModified ? Date.parse(item.lastModified) : NaN;
+  return {
+    key: item.key,
+    size: Number(item.size ?? 0),
+    etag: item.etag,
+    ...(Number.isFinite(lm) ? { lastModifiedMs: lm } : {}),
+  };
+}
+
+function parseJsonListing(trimmed: string): IParsedS3Page {
+  const parsed = JSON.parse(trimmed) as { readonly contents?: readonly IJsonListedItem[]; readonly next?: string | null } | readonly IJsonListedItem[];
+  const items: readonly IJsonListedItem[] = Array.isArray(parsed)
+    ? parsed
+    : ((parsed as { readonly contents?: readonly IJsonListedItem[] }).contents ?? []);
+  const nextToken = Array.isArray(parsed) ? null : ((parsed as { next?: string | null }).next ?? null);
+  return { objects: items.map(parseJsonListedItem), nextToken };
+}
+
+function parseXmlListing(body: string): IParsedS3Page {
+  const objects: IGcObjectInfo[] = [];
+  CONTENTS_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = CONTENTS_RE.exec(body)) !== null) {
+    const block = match[1];
+    const keyM = KEY_RE.exec(block);
+    if (!keyM) continue;
+    const sizeM = SIZE_RE.exec(block);
+    const etagM = ETAG_RE.exec(block);
+    const lmM = LAST_MODIFIED_RE.exec(block);
+    const lmMs = lmM ? Date.parse(unescapeXml(lmM[1])) : NaN;
+    objects.push({
+      key: unescapeXml(keyM[1]),
+      size: sizeM ? Number(sizeM[1]) : 0,
+      ...(etagM ? { etag: unescapeXml(etagM[1]) } : {}),
+      ...(Number.isFinite(lmMs) ? { lastModifiedMs: lmMs } : {}),
+    });
+  }
+  const truncated = TRUNCATED_RE.exec(body)?.[1]?.toLowerCase() === 'true';
+  const nextM = NEXT_TOKEN_RE.exec(body);
+  return { objects, nextToken: truncated && nextM ? unescapeXml(nextM[1]) : null };
+}
+
+/** Parses S3 ListObjectsV2 XML (preserving `<LastModified>`) or dev JSON listings. */
+export function parseGcListing(body: string): IParsedS3Page {
+  const trimmed = body.trim();
+  return trimmed.startsWith('{') || trimmed.startsWith('[') ? parseJsonListing(trimmed) : parseXmlListing(body);
+}
+
+/** Portable store facade used by the GC runner across R2 (via objectStoreFetch) and S3/Garage. */
+export class GcStoreClient {
+  private readonly handle: ConnectorHandle;
+
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(
+    readonly connector: IStoreConnector,
+    fetchImpl: typeof fetch,
+  ) {
+    this.handle = new ConnectorHandle(connector, fetchImpl);
+    this.fetchImpl = fetchImpl.bind(globalThis);
+  }
+
+  async list(prefix = ''): Promise<readonly IGcObjectInfo[]> {
+    const conn = this.connector.connector;
+    if (conn.transport !== 's3') {
+      const items = await this.handle.list(prefix);
+      return items.map((o) => ({ key: o.key, size: o.size, etag: o.etag }));
+    }
+    const endpoint = conn.endpoint.endsWith('/') ? conn.endpoint : `${conn.endpoint}/`;
+    const folder = conn.prefix ?? '';
+    const out: IGcObjectInfo[] = [];
+    let token: string | null = null;
+    do {
+      const query = `list-type=2&prefix=${encodeURIComponent(`${folder}${prefix}`)}`
+        + (token ? `&continuation-token=${encodeURIComponent(token)}` : '');
+      const url = `${endpoint}${conn.bucket}/?${query}`;
+      const headers = conn.credentials
+        ? await signRequest({ method: 'GET', url, credentials: conn.credentials })
+        : {};
+      const res = await this.fetchImpl(url, { method: 'GET', headers });
+      if (!res.ok) {
+        await res.text().catch(() => '');
+        break;
+      }
+      const page = parseGcListing(await res.text());
+      for (const obj of page.objects) {
+        const key = folder && obj.key.startsWith(folder) ? obj.key.slice(folder.length) : obj.key;
+        out.push({ ...obj, key });
+      }
+      token = page.nextToken;
+    } while (token !== null);
+    return out;
+  }
+
+  async readJson<T>(key: string): Promise<{ readonly value: T; readonly etag: string | null } | null> {
+    const res = await this.handle.get(key);
+    if (!res.ok) {
+      await res.text().catch(() => '');
+      return null;
+    }
+    const etag = res.headers.get('etag');
+    const value = await res.json().catch(() => null) as T | null;
+    return value === null ? null : { value, etag };
+  }
+
+  async putJsonIfMatch(key: string, value: unknown, etag: string): Promise<boolean> {
+    const res = await this.handle.put(key, JSON.stringify(value), {
+      contentType: 'application/json; charset=utf-8',
+      cacheControl: 'no-cache',
+      ifMatch: etag,
+    });
+    await res.text().catch(() => '');
+    return res.ok;
+  }
+
+  async delete(key: string): Promise<boolean> {
+    const res = await this.handle.delete(key);
+    await res.text().catch(() => '');
+    return res.ok || res.status === 404;
+  }
+}

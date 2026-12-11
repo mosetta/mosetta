@@ -178,7 +178,7 @@ async function fetchPerfHistory(url = 'https://perf.mosetta.dev/history.json') {
 function defaultSuitesFor(envId, summary) {
   const names = envId === 'prod'
     ? ['public-front', 'api-smoke', 'platform-full', 'workbench-ui', 'onboarding-agent']
-    : ['public-front', 'api-smoke', 'workbench-ui', 'platform-full'];
+    : ['public-front', 'api-smoke', 'adapter-parity', 'workbench-ui', 'platform-full'];
   const byName = new Map((summary?.suites ?? []).map((s) => [s.suite, s]));
   return names.map((suite) => {
     const found = byName.get(suite);
@@ -189,10 +189,52 @@ function defaultSuitesFor(envId, summary) {
   });
 }
 
+function buildAdapterParityMatrix(parityDir) {
+  const adapterIds = ['dev-runtime', 'stage-vps', 'stage-cf'];
+  const reports = {};
+  for (const id of adapterIds) {
+    reports[id] = readJsonIfExists(parityDir ? path.join(parityDir, `parity-${id}.json`) : null);
+  }
+  const scenarioMap = new Map();
+  for (const id of adapterIds) {
+    for (const s of reports[id]?.scenarios ?? []) {
+      if (!scenarioMap.has(s.id)) {
+        scenarioMap.set(s.id, { id: s.id, category: s.category, title: s.title, results: {} });
+      }
+      scenarioMap.get(s.id).results[id] = {
+        status: s.status,
+        durationMs: s.durationMs ?? null,
+        ...(s.detail ? { detail: s.detail } : {}),
+        ...(s.error ? { error: s.error } : {}),
+      };
+    }
+  }
+  const scenarios = [...scenarioMap.values()];
+  const adapters = {};
+  for (const id of adapterIds) {
+    const r = reports[id];
+    adapters[id] = r
+      ? {
+        available: true,
+        ok: Boolean(r.ok),
+        passed: r.passed ?? 0,
+        failed: r.failed ?? 0,
+        total: r.total ?? scenarios.length,
+        timestamp: r.timestamp ?? null,
+        sha: r.sha ? String(r.sha).slice(0, 12) : null,
+        runId: r.runId ?? null,
+      }
+      : { available: false, ok: false, passed: 0, failed: 0, total: scenarios.length, timestamp: null, sha: null, runId: null };
+  }
+  const allGreen = adapterIds.every((id) => adapters[id].available && adapters[id].ok && adapters[id].passed === adapters[id].total && adapters[id].total > 0);
+  return { allGreen, scenarioCount: scenarios.length, adapters, scenarios };
+}
+
 export async function collectDashboardData({
   mosettaDir = MOSETTA_ROOT,
   cloudDir = null,
   cloudReportsDir = null,
+  parityDir = null,
   outDir = path.join(MOSETTA_ROOT, 'dist-pages/quality/data'),
   skipNetwork = false,
 } = {}) {
@@ -217,8 +259,13 @@ export async function collectDashboardData({
   const integrationClass = readJsonIfExists(path.join(mosettaDir, 'packages/integration-tests/suite-classification.json'));
   const unitReport = readJsonIfExists(path.join(mosettaDir, 'reports/unit.json'));
 
-  const stageVpsSummary = readJsonIfExists(cloudReportsDir ? path.join(cloudReportsDir, 'stage-vps-summary.json') : null);
-  const stageCfSummary = readJsonIfExists(cloudReportsDir ? path.join(cloudReportsDir, 'stage-cf-summary.json') : null);
+  const effectiveParityDir = parityDir ?? path.join(mosettaDir, 'reports/parity');
+  const adapterParity = buildAdapterParityMatrix(effectiveParityDir);
+
+  const stageVpsSummary = readJsonIfExists(cloudReportsDir ? path.join(cloudReportsDir, 'stage-vps-summary.json') : null)
+    ?? readJsonIfExists(path.join(mosettaDir, 'reports/stages/stage-vps-summary.json'));
+  const stageCfSummary = readJsonIfExists(cloudReportsDir ? path.join(cloudReportsDir, 'stage-cf-summary.json') : null)
+    ?? readJsonIfExists(path.join(mosettaDir, 'reports/stages/stage-cf-summary.json'));
   const prodE2eSummary = readJsonIfExists(cloudReportsDir ? path.join(cloudReportsDir, 'prod-e2e-summary.json') : null);
 
   let environments = [];
@@ -314,10 +361,12 @@ export async function collectDashboardData({
     staticGates: {
       oxlint: true,
       typecheck: true,
+      apiSurfaceCheck: true,
       docsCheck: true,
       uiRegistryCheck: uiReport ? uiReport.errors?.length === 0 : null,
       actionRegistryCheck: actionReport ? actionReport.ok : null,
     },
+    adapterParity,
     unit: {
       numTotalTestSuites: unitReport?.numTotalTestSuites ?? null,
       numPassedTestSuites: unitReport?.numPassedTestSuites ?? null,
@@ -403,8 +452,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const skipNetwork = args.includes('--skip-network');
   const cloudDir = opt('--cloud') ? path.resolve(opt('--cloud')) : null;
   const cloudReportsDir = opt('--cloud-reports') ? path.resolve(opt('--cloud-reports')) : null;
+  const parityDir = opt('--parity-dir') ? path.resolve(opt('--parity-dir')) : null;
   const outDir = opt('--out') ? path.resolve(opt('--out')) : path.join(MOSETTA_ROOT, 'dist-pages/quality/data');
-  collectDashboardData({ mosettaDir: MOSETTA_ROOT, cloudDir, cloudReportsDir, outDir, skipNetwork })
+  collectDashboardData({ mosettaDir: MOSETTA_ROOT, cloudDir, cloudReportsDir, parityDir, outDir, skipNetwork })
     .then(({ latest }) => {
       console.log(`quality-dashboard: collected snapshot for ${latest.sha} (coverage=${latest.coverage.mosetta?.totalLinesPct ?? 'n/a'}%, actions=${latest.actionRegistry?.covered ?? 0}/${latest.actionRegistry?.total ?? 0}, perfRuns=${latest.perf.runs.length})`);
     })

@@ -1,0 +1,11 @@
+// Author SDK API Snapshot — @mosetta/settings
+// Frozen public surface (8 public exports; 1 @internal excluded)
+// Regenerate intentionally with: pnpm api:update
+export declare function bindable<S extends z.ZodType>(schema: S, type?: string): S;
+export declare function defineMigrations<T extends TSettingsMigrations>(migrations: T): T;
+export declare function settingsOf<TSettings>(): <S extends z.ZodType>(schema: S & (TAgrees<z.output<S>, TSettings> extends true ? unknown : { "the schema disagrees with the settings type": z.output<S>; })) => S;
+export declare function styles(parts: readonly { readonly name: string; readonly label: string; }[]): z.ZodType<TStyles>;
+export type TAgrees<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+export type TSettingsMigrations = Readonly<Record<string, TSettingsMigrationStep>>;
+export type TSettingsMigrationStep = (settings: Record<string, unknown>) => Record<string, unknown>;
+export declare const z: typeof import("zod/v4/classic/external");

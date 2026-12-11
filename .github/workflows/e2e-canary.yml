@@ -28,6 +28,7 @@ on:
         options:
           - all
           - api-smoke
+          - adapter-parity
           - public-front
           - platform-full
           - workbench-ui
@@ -95,6 +96,7 @@ jobs:
         env:
           E2E_TARGET: ${{ matrix.stage }}
           E2E_SIGN_IN_SECRET: ${{ secrets.E2E_SIGN_IN_SECRET }}
+          MOSETTA_OPERATOR_TOKEN: ${{ secrets.MOSETTA_OPERATOR_TOKEN_STAGE_VPS }}
           E2E_SUITE: ${{ inputs.suite || 'all' }}
         run: |
           set +e
@@ -118,11 +120,12 @@ jobs:
           FAIL=0
           run_suite public-front pnpm run test:public || FAIL=1
           run_suite api-smoke node scripts/apiSmoke.mjs || FAIL=1
+          run_suite adapter-parity node scripts/adapterParity.mjs --adapter "$E2E_TARGET" --out "reports/parity-${E2E_TARGET}.json" || FAIL=1
           run_suite workbench-ui pnpm run test:ui || FAIL=1
           run_suite platform-full pnpm run test:full || FAIL=1
           node -e '
             const fs = require("fs");
-            const suites = ["public-front","api-smoke","workbench-ui","platform-full"].map((n) => {
+            const suites = ["public-front","api-smoke","adapter-parity","workbench-ui","platform-full"].map((n) => {
               const p = `reports/${n}.status.json`;
               return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : { suite: n, status: "not-run" };
             });
@@ -149,6 +152,7 @@ jobs:
           name: e2e-stage-${{ matrix.stage }}
           path: |
             tools/e2e-canary/reports/stage-summary.json
+            tools/e2e-canary/reports/parity-${{ matrix.stage }}.json
             tools/e2e-canary/api-smoke-report.json
             tools/e2e-canary/playwright-report-sanitized
           if-no-files-found: ignore

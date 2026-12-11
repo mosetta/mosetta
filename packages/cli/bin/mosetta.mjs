@@ -11,6 +11,7 @@ import { formatUpgradeSummary, parseUpgradeArgs, runUpgradeCommand } from '../sr
 import { releasedIdsOf, resolveAutoReleased, staticBuild } from '../src/staticBuild.mjs';
 import { deploy } from '../src/deploy.mjs';
 import { doctorLinesOf, parseDoctorArgs, runDoctor } from '../src/doctor.mjs';
+import { formatOperatorGcLines, parseOperatorArgs, runOperatorGcCommand } from '../src/operatorGc.mjs';
 import { logsLinesOf, parseLogsArgs, runLogs } from '../src/logs.mjs';
 import { raiseVersion } from '../src/version.mjs';
 import { forget, linkPublishTarget, login, loginTargetOf, publishTargetOf, tokenFor } from '../src/login.mjs';
@@ -478,6 +479,21 @@ switch (cmd) {
     }
     break;
   }
+  case 'operator': {
+    try {
+      const parsed = parseOperatorArgs(args);
+      const result = await runOperatorGcCommand(root, parsed);
+      if (parsed.json) {
+        console.log(JSON.stringify(result, null, 2));
+      } else {
+        for (const line of formatOperatorGcLines(result)) sectionLog('operator')(line);
+      }
+    } catch (e) {
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
+    break;
+  }
   case 'version':
     // a deployed version never changes: a change ships under a new one — `mosetta version patch
     // --package @mosetta/ui-kit-react` raises it in the distribution's package.json
@@ -508,6 +524,10 @@ switch (cmd) {
       '      Build and publish a tile palette release or named draft channel through the platform API.',
       '  content <push|pull> [--site <name>] [--target <name>] [--publish] [--overwrite] [--dry-run]',
       '      Sync local pages/ and prefabs/ with a remote site via MCP.',
+      '  upgrade <palette> [--to <version>] [--site <name>] [--apply] [--publish] [--rollback <batchId>]',
+      '      Plan, apply, or roll back palette upgrades across site pages and prefabs.',
+      '  operator gc [--dry-run | --apply] [--project <subdomain>] [--keep-revisions <n>] [--grace-hours <n>] [--api <origin>] [--json]',
+      '      Run idempotent mark-and-sweep GC (dry-run by default; pass --apply to delete).',
       '  login [--cabinet <origin>] [--api <origin>] [--target <name>] [--project <name>] [--target-path <path>] [--palette-id <id>] [--auth-origin <origin>] [--no-link] [--no-browser]',
       '      Sign in (defaults to Mosetta Cloud) and link .mosetta/publish.json.',
       '  link [--target <name>] [--cabinet <origin>] [--api <origin>] [--project <name>] [--target-path <path>] [--palette-id <id>] [--auth-origin <origin>]',

@@ -1,0 +1,130 @@
+// Author SDK API Snapshot — @mosetta/server-action/core
+// Frozen public surface (25 public exports; 43 @internal excluded)
+// Regenerate intentionally with: pnpm api:update
+export declare const ACTION_CAPABILITIES: readonly TActionCapability[];
+export declare const BLOCK_TOKEN: SingleDiToken<IBlock | null>;
+export declare const CALLER_TOKEN: SingleDiToken<ICaller | null>;
+export declare enum EServerActionStart {
+  START_FROM_SERVER = "START_FROM_SERVER",
+  START_FROM_CLIENT = "START_FROM_CLIENT",
+  START_MANUAL = "START_MANUAL",
+}
+export interface IBlock {
+  readonly draft: boolean;
+  readonly node: string;
+  readonly page: string;
+  readonly reference: string;
+  readonly settings: { readonly [x: string]: unknown; };
+}
+export interface ICaller {
+  readonly [claim: string]: unknown;
+}
+export interface IContent<T> {
+  readonly content: T;
+  readonly contentType: string;
+  readonly serializerName: string;
+}
+export interface IDescribedAction {
+  readonly address?: { readonly route?: string; } | undefined;
+  readonly capabilities?: readonly TActionCapability[] | undefined;
+  readonly description: string;
+  readonly input: { readonly [x: string]: unknown; };
+  readonly name: string;
+  readonly optionalCapabilities?: readonly TActionCapability[] | undefined;
+  readonly permission?: IDescribedPermission | undefined;
+  readonly readOnly?: boolean | undefined;
+  readonly stream?: boolean | undefined;
+  readonly tool?: string | undefined;
+}
+export interface IDescribedHandler {
+  readonly description: string;
+  readonly name: string;
+  readonly permission?: IDescribedPermission | undefined;
+  readonly route?: string | undefined;
+  readonly settings?: Readonly<Record<string, unknown>> | undefined;
+  readonly title?: string | undefined;
+}
+export interface IDescribedPermission {
+  readonly about: string;
+  readonly name: string;
+  readonly target: "resource" | "project";
+  readonly title: string;
+}
+export interface IEndpointCall {
+  readonly address: string;
+  readonly handler: string;
+  readonly params: { readonly [x: string]: string | readonly string[]; };
+  readonly pattern: string;
+  readonly settings: { readonly [x: string]: unknown; };
+}
+export interface IExecuteServerActionOptions {
+  readonly customSerializer?: ClientSerializer | undefined;
+  readonly request: IServerActionRequest;
+  readonly requestHash: string;
+  readonly signal?: AbortSignal | undefined;
+}
+export interface IModuleDescription {
+  readonly actions: readonly IDescribedAction[];
+  readonly handlers: readonly IDescribedHandler[];
+  readonly permissions?: readonly IDescribedPermission[] | undefined;
+}
+export interface IServerActionError {
+  readonly code: string;
+  readonly issues?: unknown[] | undefined;
+  readonly message?: string | undefined;
+  readonly status?: number | undefined;
+  readonly traceId?: string | undefined;
+}
+export interface IServerActionRequest {
+  readonly actionName: string;
+  readonly fullId: string;
+  readonly input: unknown;
+  readonly origin?: string | null | undefined;
+}
+export interface IServerActionResult<TOutput = unknown> {
+  readonly error?: IServerActionError | undefined;
+  readonly output?: TOutput | undefined;
+  readonly requestHash: string;
+}
+export interface IServerActionStreamEnd {
+  readonly error?: IServerActionError | undefined;
+  readonly stopped?: boolean | undefined;
+}
+export interface ISiteCode {
+  readonly api: string;
+  readonly palette: string;
+}
+export interface ISiteCodeOfCall extends ISiteCode {
+  fetch(path: string, init?: RequestInit): Promise<Response>;
+}
+export interface ISiteOfCall {
+  fetch(path: string, init?: RequestInit): Promise<Response>;
+  readonly code: ISiteCodeOfCall | null;
+  readonly origin: string;
+}
+export interface ISiteWord {
+  readonly code?: ISiteCode | undefined;
+  readonly origin: string;
+}
+export declare abstract class ServerActionError extends AppError {}
+export declare class ServerActionStreamToken<TIn extends {}, TEvent> {
+  constructor<TIn extends {}, TEvent>({ actionName, serverModuleName, invalidates, blockContext }: { readonly actionName: string; readonly serverModuleName?: string; readonly invalidates?: readonly string[]; readonly blockContext?: boolean; }): ServerActionStreamToken<TIn, TEvent>;
+  readonly actionName: string;
+  readonly blockContext?: boolean | undefined;
+  readonly eventType: TEvent;
+  readonly inputType: TIn;
+  readonly invalidates?: readonly string[] | undefined;
+  readonly serverModuleName?: string | undefined;
+}
+export declare class ServerActionToken<TIn extends {}, TOut> {
+  constructor<TIn extends {}, TOut>({ actionName, serverModuleName, tags, invalidates, customSerializer, blockContext, }: { readonly actionName: string; readonly serverModuleName?: string; readonly tags?: readonly string[]; readonly invalidates?: readonly string[]; readonly customSerializer?: ClientSerializer; readonly blockContext?: boolean; }): ServerActionToken<TIn, TOut>;
+  readonly actionName: string;
+  readonly blockContext?: boolean | undefined;
+  readonly customSerializer?: ClientSerializer | undefined;
+  readonly inputType: TIn;
+  readonly invalidates?: readonly string[] | undefined;
+  readonly outputType: TOut;
+  readonly serverModuleName?: string | undefined;
+  readonly tags?: readonly string[] | undefined;
+}
+export type TActionCapability = 'block.settings' | 'content.read' | 'host.outbound';

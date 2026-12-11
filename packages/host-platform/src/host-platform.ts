@@ -52,3 +52,34 @@ export {
 export type { IProjectAuthorizationHttpClientConfig } from './authorization/projectAuthorizationHttp';
 export type { IPreviewInvocationProps, IResourceReadInvocationProps } from './bridges/internalProps';
 export type { IRootSourcePolicySeal, TRootSourceSlot } from './bridges/sourcePolicyPort';
+export {
+  DEFAULT_GC_DRAFT_TTL_MS,
+  DEFAULT_GC_GRACE_WINDOW_MS,
+  DEFAULT_GC_KEEP_REVISIONS,
+} from './gc/gcTypes';
+export type {
+  IGcCategoryCounts,
+  IGcCodeDraftRecord,
+  IGcDraftPoolLike,
+  IGcObjectInfo,
+  IGcPaletteIndexEntry,
+  IGcPlannedObjectDelete,
+  IGcProjectPlan,
+  IGcProjectSnapshot,
+  IGcReleaseManifestLike,
+  IGcRunResult,
+  IGcRunSummary,
+  TGcStorePlane,
+  TGcSweepCategory,
+} from './gc/gcTypes';
+export {
+  collectPaletteVersionsFromDoc,
+  emptyCategoryCounts,
+  isSystemPaletteName,
+  isSystemSubdomain,
+  planProjectGc,
+  summarizeGcPlans,
+} from './gc/gcPlanner';
+export { GcStoreClient, parseGcListing } from './gc/gcStoreClient';
+export { runOperatorGc, runOperatorGcRequest } from './gc/gcRunner';
+export type { IRunOperatorGcOptions } from './gc/gcRunner';

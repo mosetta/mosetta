@@ -212,7 +212,7 @@ export function styles(parts: readonly { readonly name: string; readonly label: 
  * `fromVersion < step <= toVersion` and runs them sequentially.
  */
 
-/** the JSON Schema of a block's settings, as its catalog entry carries it */
+/** @internal The JSON Schema of a block's settings, as its catalog entry carries it. */
 export function settingsJsonSchema(schema: z.ZodType): Record<string, unknown> {
   // a schema used twice (a part's styles, the declarations) is written once under $defs
   const { $schema: _dialect, ...json } = toJSONSchema(schema, { reused: 'ref', unrepresentable: 'any' }) as Record<string, unknown>;

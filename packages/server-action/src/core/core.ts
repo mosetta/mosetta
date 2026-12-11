@@ -61,13 +61,6 @@
  * Stop — the action's `signal` aborts: it stops working and spending.
  */
 
-import { SingleDiToken } from '@mosetta/di';
-
-// ---- execution environment ----
-export type TExecutionEnv = 'browser' | 'server';
-export type { TExecutionEnv as ExecutionEnv };
-export const EXECUTION_ENV_TOKEN = new SingleDiToken<TExecutionEnv>('@mosetta/server-action/execution-env');
-
 // ---- module description contract ----
 /**
  * Declarative host capabilities a server action may request on `@DiServerAction` / `@DiServerStreamAction`.
@@ -139,6 +132,11 @@ export interface IModuleDescription {
 }
 
 export {
+  CALLER_TOKEN,
+  BLOCK_TOKEN,
+} from './hostContext';
+/** @internal Host wire headers, cookies, and context codecs — not part of Author SDK. */
+export {
   IDENTITY_HEADER,
   PUBLISH_TARGET_HEADER,
   SESSION_COOKIE,
@@ -153,21 +151,22 @@ export {
   SITE_HEADER,
   ENDPOINT_HEADER,
   DESCRIBE_HEADER,
-  CALLER_TOKEN,
-  BLOCK_TOKEN,
   WireCodec,
   HostContextCodec,
 } from './hostContext';
 export type { ICaller, IBlock, ISiteWord, ISiteCode, ISiteCodeOfCall, ISiteOfCall, IEndpointCall } from './hostContext';
 
 export {
-  fullServerTileId,
   EServerActionStart,
+  ServerActionToken,
+} from './serializers';
+/** @internal Host serialization and execution plumbing — not part of Author SDK. */
+export {
+  fullServerTileId,
   ClientSerializer,
   ServerSerializer,
   JsonClientSerializer,
   JsonServerSerializer,
-  ServerActionToken,
   ServerActionExecutor,
   CLIENT_SERIALIZER_TOKEN,
   SERVER_ACTION_EXECUTOR_TOKEN,
@@ -183,6 +182,9 @@ export type {
 
 export {
   ServerActionStreamToken,
+} from './streamProtocol';
+/** @internal Wire SSE framing helpers — not part of Author SDK. */
+export {
   STREAM_CONTENT_TYPE,
   streamEventFrame,
   STREAM_END_FRAME,
@@ -192,13 +194,21 @@ export {
 } from './streamProtocol';
 export type { IServerActionStreamEnd } from './streamProtocol';
 
+/** @internal Host outbound caller fetch port — not part of Author SDK. */
 export { CALLER_OUTBOUND_BINDING, CallerFetchError } from './callerFetch';
+/** @internal */
 export type { ICallerFetch } from './callerFetch';
 
+/** @internal Private host service bindings — not part of Author SDK. */
 export { PERSONAL_MEMORY_BINDING, PLATFORM_BINDING, CODE_IO_BINDING } from './privatePorts';
 
+/** @internal Platform personal memory client — not part of Author SDK. */
 export { PersonalMemoryClient, PersonalMemoryError, PERSONAL_MEMORY_TOKEN } from './personalMemory';
+/** @internal */
 export type { IPersonalMemory } from './personalMemory';
 
-export { ServerActionError, ServerActionInvariantError } from '../errors';
+export { ServerActionError } from '../errors';
+/** @internal */
+export { ServerActionInvariantError } from '../errors';
+/** @internal */
 export type { IServerActionInvariantOptions } from '../errors';

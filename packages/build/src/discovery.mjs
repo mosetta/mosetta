@@ -405,7 +405,13 @@ export function discoverRoots(fileSystem, root, { resolver, includeDev = true, l
   const manifestCache = new Map();
 
   if (pkg.mosetta !== undefined || hasAnyTileExports(pkg.exports) || fileSystem.exists(path.join(root, 'prefabs'))) {
-    const entry = { dir: root, namespace, version: releaseVersionOf(pkg.version, namespace, root), isDev: false };
+    const entry = {
+      dir: root,
+      namespace,
+      version: releaseVersionOf(pkg.version, namespace, root),
+      isDev: false,
+      allowHostSeams: Boolean(mosetta.internal || mosetta.service),
+    };
     rootByDir.set(root, entry);
     roots.push(entry);
   }
@@ -458,7 +464,13 @@ export function discoverRoots(fileSystem, root, { resolver, includeDev = true, l
 
         const existing = rootByDir.get(dir);
         if (!existing) {
-          const entry = { dir, namespace: validated.namespace, version, isDev: effectiveDev };
+          const entry = {
+            dir,
+            namespace: validated.namespace,
+            version,
+            isDev: effectiveDev,
+            allowHostSeams: Boolean(validated.mosetta.internal || validated.mosetta.service),
+          };
           rootByDir.set(dir, entry);
           roots.push(entry);
         } else if (!effectiveDev && existing.isDev) {
@@ -508,6 +520,8 @@ export function discoverModulesIn(fileSystem, root) {
         version: tile.version,
         stem: tile.stem,
         dir: tile.dir,
+        packageDir: root.dir,
+        internalPalette: Boolean(root.allowHostSeams),
         settingsFile: tile.facets.settings ?? null,
         eventsFile: tile.facets.events ?? null,
         stylesFile: tile.facets.styles ?? null,
@@ -534,6 +548,8 @@ export function discoverServerModulesIn(fileSystem, root) {
       version: tile.version,
       stem: tile.stem,
       dir: tile.dir,
+      packageDir: root.dir,
+      internalPalette: Boolean(root.allowHostSeams),
     }));
 }
 

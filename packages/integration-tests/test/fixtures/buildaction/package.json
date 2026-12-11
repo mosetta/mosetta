@@ -6,5 +6,7 @@
   "exports": {
     "./builder": "./tiles/builder/builder.server.ts"
   },
-  "mosetta": {}
+  "mosetta": {
+    "internal": true
+  }
 }

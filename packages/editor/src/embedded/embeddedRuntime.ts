@@ -27,11 +27,11 @@ import {
 } from '@mosetta/runtime/client';
 import {
   CLIENT_SERIALIZER_TOKEN,
-  EXECUTION_ENV_TOKEN,
   JsonClientSerializer,
   SERVER_ACTION_EXECUTOR_TOKEN,
 } from '@mosetta/server-action/core';
-import { ServerDataManager, SSR_ACTION_RECORDER_TOKEN } from '@mosetta/server-action/client';
+import { ServerDataManager } from '@mosetta/server-action/client';
+import { EXECUTION_ENV_TOKEN, SSR_ACTION_RECORDER_TOKEN } from '@mosetta/server-action/internal';
 import { settingsJsonSchema, type z } from '@mosetta/settings';
 import { PREVIEW_FRAME_HOST_TOKEN } from '../../tiles/canvas/previewFrameHost';
 import { ProjectInfoStore } from '../../tiles/workbench/projectInfo';

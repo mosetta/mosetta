@@ -4,7 +4,8 @@
 import { DiContainer } from '@mosetta/di';
 import { SSR_RENDER_CHANNEL_TOKEN } from '@mosetta/runtime/client';
 import type { ISsrRenderChannel } from '@mosetta/runtime/client';
-import { CLIENT_SERIALIZER_TOKEN, EXECUTION_ENV_TOKEN, JsonClientSerializer, SERVER_ACTION_EXECUTOR_TOKEN } from '../core/core';
+import { CLIENT_SERIALIZER_TOKEN, JsonClientSerializer, SERVER_ACTION_EXECUTOR_TOKEN } from '../core/core';
+import { EXECUTION_ENV_TOKEN } from '../core/executionEnv';
 import { FetchServerActionExecutor, OriginFetchServerActionExecutor } from './executor';
 import { ServerDataManager } from './manager';
 import { ACTION_CACHE_ELEMENT_ID, seedManagerFromDocument, SsrActionRecorder, SSR_ACTION_RECORDER_TOKEN } from './ssrRecorder';
@@ -17,9 +18,10 @@ export type { ICallOptions, IServerDataHandle } from './manager';
 export { FetchServerActionExecutor, OriginFetchServerActionExecutor } from './executor';
 export { ServerActionStreamClient } from './stream';
 export type { IStreamServerActionOptions } from './stream';
-export * from './ssrRecorder';
+export { ACTION_CACHE_ELEMENT_ID, ACTION_CACHE_HEAD_KEY, seedManagerFromDocument, SsrActionRecorder } from './ssrRecorder';
+export type { TActionCacheEntry } from './ssrRecorder';
 // the pieces a consumer typically re-exports from core
-export { EServerActionStart, EXECUTION_ENV_TOKEN, ServerActionStreamToken } from '../core/core';
+export { EServerActionStart, ServerActionStreamToken } from '../core/core';
 export type { IServerActionStreamEnd } from '../core/core';
 
 /**

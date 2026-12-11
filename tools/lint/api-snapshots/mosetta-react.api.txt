@@ -1,0 +1,308 @@
+// Author SDK API Snapshot — @mosetta/react
+// Frozen public surface (113 public exports; 21 @internal excluded)
+// Regenerate intentionally with: pnpm api:update
+export declare function BlockInspector({ tab, children }: { tab?: TInspectorTab; children?: ReactNode; }): ReactNode;
+export declare const BlueprintNodeRenderer: React.NamedExoticComponent<IWithBlueprintNode & { inheritedSsr: boolean; }>;
+export declare const DEFAULT_SLOT: "default";
+export declare function defineComponentSide<TSettings>(module: IComponentSide<TSettings>): IComponentSide<TSettings>;
+export declare function defineEditorSide<TSettings = { [x: string]: unknown; }>(module: IEditorSide<TSettings>): IEditorSide<TSettings>;
+export declare function defineFallbackSide<TSettings>(module: IFallbackSide<TSettings>): IFallbackSide<TSettings>;
+export declare function defineRootComponentSide(module: IRootComponentSide): IRootComponentSide;
+export declare const FULL_APP_PREVIEW: "fullApp";
+export interface IBlockVariant<TSettings = Record<string, unknown>> {
+  readonly children?: readonly IBlueprintNode[] | undefined;
+  readonly description?: string | undefined;
+  readonly name: string;
+  readonly settings?: Partial<TSettings> | undefined;
+}
+export interface IChildEntry {
+  readonly child: string | number | bigint | boolean | React.ReactElement<unknown, string | React.JSXElementConstructor<any>> | Iterable<ReactNode> | React.ReactPortal | Promise<AwaitedReactNode> | null | undefined;
+  readonly node: IBlueprintNode;
+}
+export interface IChildrenSlot {
+  readonly markerHeight?: number | undefined;
+  readonly max: number | "many";
+  readonly min?: number | undefined;
+  readonly slot?: string | undefined;
+}
+export interface IComponentSide<TSettings> extends IWithComponent {
+  readonly bindable?: readonly (keyof TSettings & string)[] | Readonly<Partial<Record<keyof TSettings & string, TBindableType>>> | undefined;
+  readonly defaultSettings: () => TSettings;
+  readonly editorChrome?: boolean | undefined;
+  readonly provides?: IRefProviderDeclaration<TSettings> | undefined;
+}
+export interface IEditorEndpoint {
+  readonly handler: string;
+  readonly url: string | null;
+}
+export interface IEditorSide<TSettings = Record<string, unknown>> extends Partial<IWithComponent> {
+  readonly Endpoint?: FC | undefined;
+  readonly preview?: TPreviewSpec | undefined;
+  readonly previewServices?: readonly TConstructable[] | undefined;
+  readonly upgrade?: ((settings: Record<string, unknown>, from: string) => Partial<TSettings>) | undefined;
+  readonly variants?: readonly IBlockVariant<TSettings>[] | undefined;
+}
+export interface IEditorViewsContract {
+  set(name: string, view: unknown): void;
+  snapshot(): Readonly<Record<string, unknown>>;
+  subscribe(listener: () => void): () => void;
+}
+export interface IFallbackSide<TSettings> extends IComponentSide<TSettings> {}
+export interface IFieldBinding {
+  readonly provider: string | null;
+  readonly providers: readonly string[];
+}
+export interface IHrefOptions {
+  readonly lang?: string | undefined;
+  readonly query?: Readonly<Record<string, string | null>> | undefined;
+}
+export interface ILinkProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
+  readonly href: string;
+  readonly newTab?: boolean | undefined;
+  readonly replace?: boolean | undefined;
+  readonly scroll?: boolean | undefined;
+}
+export interface ILocalStorageState<T> {
+  readonly setValue: (value: T) => void;
+  readonly value: T;
+}
+export interface IMediaUpload {
+  preview?(reference: string): string | null;
+  publish?(reference: string): Promise<string>;
+  upload(file: File, onProgress?: (fraction: number) => void): Promise<string>;
+}
+export interface IMountHandle {
+  render(tree: IBlueprintNode): void;
+  unmount(): void;
+}
+export interface IMountOptions {
+  readonly parentDi?: DiContainer | undefined;
+  readonly preview?: IMountPreview | undefined;
+  readonly tree: IBlueprintNode;
+}
+export interface IMountPreview {
+  readonly services?: readonly TConstructable[] | undefined;
+  readonly type: "fullApp" | "palette";
+}
+export interface INodePointer {
+  readonly error?: Error | undefined;
+  readonly id: string;
+}
+export interface INodeState {
+  readonly children: readonly IProvidedChild[];
+  readonly node: IBlueprintNode;
+  readonly ssrRendered: boolean;
+}
+export interface IPageMetaShape extends IPageMetaWordsShape {
+  readonly i18n?: Readonly<Record<string, IPageMetaWordsShape>> | undefined;
+}
+export interface IPageMetaWordsShape {
+  readonly description?: string | undefined;
+  readonly title?: string | undefined;
+}
+export interface IPreviewTree {
+  readonly children: readonly IBlueprintNode[];
+  readonly reference?: string | undefined;
+}
+export interface IProjectConfigContract {
+  snapshot(): Readonly<Record<string, unknown>> | null;
+  subscribe(listener: () => void): () => void;
+}
+export interface IProvidedChild {
+  readonly child: string | number | bigint | boolean | React.ReactElement<unknown, string | React.JSXElementConstructor<any>> | Iterable<ReactNode> | React.ReactPortal | Promise<AwaitedReactNode> | null | undefined;
+  readonly slot: string;
+}
+export interface IProviderScope {
+  bindScope(): Promise<number>;
+  hover(nodeId: string | null): void;
+  node(): string | null;
+  outline(): readonly IScopeEntry[];
+  page(): { meta: IPageMetaShape; setWords(byLang: Readonly<Record<string, IPageMetaWordsShape>>): void; } | null;
+  settings(): Record<string, unknown>;
+  subscribe(listener: () => void): () => void;
+  usedKeys(): readonly string[];
+}
+export interface IReactBindingErrorOptions {
+  readonly appErrorType: "REACT_CONTEXT_MISSING" | "REACT_NODE_STATE_MISSING" | "REACT_TILE_NOT_FOUND" | "REACT_TILE_EMPTY" | "REACT_INVALID_TILE_REFERENCE" | "REACT_SETTINGS_DRAFT_MISSING" | "REACT_SERVER_ACTION_MANUAL_SSR" | "REACT_SERVER_ACTION_CALL";
+  readonly details?: Readonly<Record<string, unknown>> | undefined;
+  readonly exposure?: TAppErrorExposure | undefined;
+  readonly message: string;
+  readonly parentError?: Error | undefined;
+  readonly status?: number | undefined;
+}
+export interface IRefAdapter<TSettings = Record<string, unknown>> {
+  create?(settings: TSettings, value: unknown, ctx: IRefContext, origin?: IRefOrigin): { readonly settings: TSettings; readonly key: string; };
+  list?(settings: TSettings, ctx: IRefContext): readonly IRefEntry[];
+  read(settings: TSettings, key: string, ctx: IRefContext): unknown;
+  write(settings: TSettings, key: string, value: unknown, ctx: IRefContext): TSettings;
+}
+export interface IRefContext {
+  readonly route: IRouteMatch | null;
+  readonly view: unknown;
+}
+export interface IRefOrigin {
+  readonly node: string;
+  readonly setting: string;
+}
+export interface IRootComponentProps {
+  moduleTreeNode: IBlueprintNode;
+  readonly parentDi?: DiContainer | undefined;
+  readonly preview?: IMountPreview | undefined;
+  readonly ssrChannel?: ISsrRenderChannel | undefined;
+}
+export interface IRootComponentSide {
+  Component: React.FunctionComponent<IRootComponentProps>;
+  mount: (element: HTMLElement, options: IMountOptions) => IMountHandle;
+}
+export interface IRouterHandle {
+  back(): void;
+  navigate(href: string, options?: INavigateOptions): Promise<boolean>;
+  readonly active: boolean;
+  readonly href: string;
+  readonly pending: boolean;
+  replace(href: string, options?: Omit<INavigateOptions, "replace">): Promise<boolean>;
+}
+export interface IScopeEntry {
+  readonly key: string;
+  readonly nodes?: readonly string[] | undefined;
+  readonly role: string;
+}
+export interface ISettingsBinding extends IFieldBinding {
+  bind(provider: string): void;
+  unbind(): void;
+}
+export interface ISettingsDraft<TSettings = Record<string, unknown>> {
+  readonly draft: TSettings;
+  update(patch: Partial<TSettings>): void;
+}
+export interface ISettingsDraftContract<TSettings = Record<string, unknown>> {
+  bind?(field: string, provider: string, key?: string): void;
+  bindScope?(): Promise<number>;
+  binding?(field: string): IFieldBinding;
+  hover?(nodeId: string | null): void;
+  node?(): string | null;
+  outline?(providerId?: string): readonly IScopeEntry[];
+  pageMeta?(providerId?: string): IPageMetaShape | null;
+  setPageMetaWords?(byLang: Readonly<Record<string, IPageMetaWordsShape>>): void;
+  snapshot(): TSettings;
+  subscribe(listener: () => void): () => void;
+  unbind?(field: string): void;
+  update(patch: Partial<TSettings>): void;
+  usedKeys?(providerId?: string): readonly string[];
+}
+export interface ISlotDeclaration {
+  readonly filled: number;
+  readonly max: number | "many";
+  readonly min: number;
+  readonly ownerId: string;
+  readonly slot: string;
+}
+export interface IStyler {
+  part(name: string): Record<string, string>;
+}
+export interface IThemeControl {
+  select(id: string | null): void;
+  serverSnapshot(): IThemeState;
+  snapshot(): IThemeState;
+  subscribe(listener: () => void): () => void;
+}
+export interface IThemeOption {
+  readonly id: string;
+  readonly label: string;
+  readonly scheme: "light" | "dark";
+}
+export interface IThemeState {
+  readonly active: string;
+  readonly chosen: string | null;
+  readonly followSystem: boolean;
+  readonly themes: readonly IThemeOption[];
+}
+export interface IThemeVariablesContract {
+  snapshot(): readonly IStyleVariable[];
+  subscribe(listener: () => void): () => void;
+}
+export interface IWithComponent<T = {}> {
+  readonly Component: React.FunctionComponent<T>;
+}
+export interface IWithError {
+  readonly error: Error;
+}
+export declare const Link: React.ForwardRefExoticComponent<ILinkProps & React.RefAttributes<HTMLAnchorElement>>;
+export declare function PageInspector({ children }: { children?: ReactNode; }): ReactNode;
+export declare const PALETTE_PREVIEW: "palette";
+export declare function ProvideDi({ di, children }: { children: ReactNode; } & IWithDi): ReactElement;
+export declare function ProvideDiScope({ scope, children }: { scope: Scope; children?: ReactNode; }): ReactElement;
+export declare class ReactBindingError extends AppError {
+  constructor(options: IReactBindingErrorOptions);
+}
+export declare class ServerActionCallError extends ReactBindingError {
+  constructor(code: string, message?: string, issues?: readonly unknown[]);
+  readonly code: string;
+  readonly issues?: readonly unknown[] | undefined;
+}
+export declare function SlotMarker({ height, ...declaration }: ISlotDeclaration & { height?: number; }): ReactElement;
+export type TEditorPlacement = 'settings' | 'chrome' | 'endpoint';
+export declare const THEME_TOKEN: SingleDiToken<IThemeControl>;
+export declare class ThemeControl implements IThemeControl {
+  constructor(settings: IThemeSettings);
+  dispose(): void;
+  preview(id: string | null): void;
+  readonly serverSnapshot: () => IThemeState;
+  readonly snapshot: () => IThemeState;
+  readonly subscribe: (listener: () => void) => (() => void);
+  select(id: string | null): void;
+  start(view: Window): void;
+  update(settings: IThemeSettings): void;
+}
+export type TInspectorTab = 'main' | 'styles' | 'other' | (string & {});
+export type TPreviewSpec = 'self' | IPreviewTree;
+export type TPreviewType = typeof FULL_APP_PREVIEW | typeof PALETTE_PREVIEW;
+export type TReactBindingErrorType = | 'REACT_CONTEXT_MISSING' | 'REACT_NODE_STATE_MISSING' | 'REACT_TILE_NOT_FOUND' | 'REACT_TILE_EMPTY' | 'REACT_INVALID_TILE_REFERENCE' | 'REACT_SETTINGS_DRAFT_MISSING' | 'REACT_SERVER_ACTION_MANUAL_SSR' | 'REACT_SERVER_ACTION_CALL';
+export declare function useAddToHead(): IHeadWriter["addToHead"];
+export declare function useChildEntries(): IChildEntry[];
+export declare function useChildren(place: IChildrenSlot): ReactNode[];
+export declare function useComponent(): { reference: ITileReference; };
+export declare function useDi<T>(token: SingleDiToken<T>, scope?: Scope): T;
+export declare function useDi<T>(token: MultiDiToken<T>, scope?: Scope): T[];
+export declare function useDiOptional<T>(token: SingleDiToken<T>, scope?: Scope): T | null;
+export declare function useDiScope(): Scope;
+export declare function useEditorEndpoint(): IEditorEndpoint | null;
+export declare function useEditorPlacement(): TEditorPlacement;
+export declare function useEditorSubject<TSettings>(): TSettings | null;
+export declare function useEditorSubjectId(): string | null;
+export declare function useEditorView<TView>(name: string): { view: TView | null; set(view: TView | null): void; } | null;
+export declare function useError(): Error | undefined;
+export declare function useHref(target?: string, options?: IHrefOptions): string;
+export declare function useHrefBuilder(): (target?: string, options?: IHrefOptions) => string;
+export declare function useHydrated(): boolean;
+export declare function useIsClient(): boolean;
+export declare function useIsCurrent(target: string, options?: { under?: boolean; }): boolean;
+export declare function useIsFirstRender(): () => boolean;
+export declare function useIsPreviewMode(): boolean;
+export declare function useLanguages(): { readonly current: string; readonly all: readonly string[]; };
+export declare function useLocalStorageKey<T>(key: string, initialValue: T): ILocalStorageState<T>;
+export declare function useMediaSource(reference: string): string;
+export declare function useMediaUpload(): IMediaUpload | null;
+export declare function useNavigate(): (target?: string, options?: IHrefOptions) => void;
+export declare const useNode: () => INodePointer;
+export declare const useNodeOptional: () => INodePointer | null;
+export declare function usePage(): IBlueprint;
+export declare function usePageOf(manager: PageManager): IBlueprint;
+export declare function usePageValue<TValue>(select: (page: IBlueprint) => TValue): TValue;
+export declare function usePreviewType(): TPreviewType | null;
+export declare function useProjectConfig(): Readonly<Record<string, unknown>> | null;
+export declare function useProviderScope(providerId?: string): IProviderScope | null;
+export declare function useRawSettings<TSettings>(): TSettings;
+export declare function useResolvedSettings(nodeId: string, raw: Record<string, unknown>): Record<string, unknown>;
+export declare function useRoute(): IRouteMatch | null;
+export declare function useRouteParam(name: string): string | null;
+export declare function useRouter(): IRouterHandle;
+export declare function useSettings<TSettings>(): TSettings;
+export declare function useSettingsBinding(field: string): ISettingsBinding | null;
+export declare function useSettingsDraft<TSettings>(): ISettingsDraft<TSettings>;
+export declare function useShippedSettings<TSettings>(transform: (settings: TSettings) => TSettings): void;
+export declare function useStyler(): IStyler;
+export declare function useTelemetry(): ITelemetry;
+export declare function useTheme(): (IThemeState & { select(id: string | null): void; }) | null;
+export declare function useThemeVariables(): readonly IStyleVariable[];
+export declare function useTile<T>(reference: string): T;
