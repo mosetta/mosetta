@@ -2,7 +2,7 @@
 // line or the site line — looks in the mosaic cache, merges the tile host descriptors of the site
 // into one factory tile descriptor, and lays the lines from the tiles they need.
 import { ISOLATE_ENTRY_MODULE, storesFromSingleOrigin } from '@mosetta/router/core';
-import { BLOCK_ORIGIN_HEADER, HostContextCodec } from '@mosetta/server-action/core';
+import { HostContextCodec } from '@mosetta/server-action/core';
 import { connectorsFromSingleOrigin, parseStoreConnectors, PRIMARY_TILE_HOST, tileHostsOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import { siteIconAddress } from '@mosetta/content/siteIcon';
@@ -244,10 +244,14 @@ export class FactoryGate {
       source,
       sourceUrl: site.resolver.locate(source)?.url ?? null,
       endpoint: HostContextCodec.parseEndpoint(line.endpointWord),
+      actionName: line.actionName ?? null,
+      ...(line.actionCapabilities !== undefined ? { capabilities: line.actionCapabilities } : {}),
+      ...(line.actionOptionalCapabilities?.length ? { optionalCapabilities: line.actionOptionalCapabilities } : {}),
     }));
     if (context instanceof Response) return context;
+    const effectiveLine: ILineChosen = context.stripBlock ? { ...checkedLine, block: null } : checkedLine;
     const answer = await this.answer({
-      request: context.request, site, line: checkedLine, grants: mergeExecutionGrants(grants, context), timing, waitUntil, telemetry,
+      request: context.request, site, line: effectiveLine, grants: mergeExecutionGrants(grants, context), timing, waitUntil, telemetry,
     });
     const hasPrivateScope = Boolean(context.personal || context.platform || context.code || context.store || grants.viewKey);
     return hasPrivateScope ? markPrivateNoStore(answer) : answer;
@@ -276,8 +280,7 @@ export class FactoryGate {
     const sources = tileHostsOf(registry);
     const resolver = new StoreResolver(manager, storesFromSingleOrigin(origin), this.fetchImpl, sources[0] ?? PRIMARY_TILE_HOST);
     const selector = withSlash(origin);
-    const isAction = new URL(request.url).pathname.startsWith(ACTION_ROUTE_PREFIX);
-    const needManifest = !isAction || (this.mosaicCache !== null && request.headers.has(BLOCK_ORIGIN_HEADER));
+    const needManifest = !new URL(request.url).pathname.startsWith(ACTION_ROUTE_PREFIX);
     const [epoch, content] = await Promise.all([
       timing.measure('epoch', () => this.knowledge.tileGenerationFor(manager, ownSources)),
       needManifest

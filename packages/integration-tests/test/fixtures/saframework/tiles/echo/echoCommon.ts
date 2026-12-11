@@ -9,6 +9,7 @@ export const echoToken = new ServerActionToken<{ text: string }, { echoed: strin
 // The block a call came from, as the host read it — answered back.
 export const whenceToken = new ServerActionToken<{}, { block: IBlock | null }>({
   actionName: 'whence',
+  blockContext: true,
 });
 
 // A stream: `upTo` events, a little apart.

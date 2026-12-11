@@ -1,4 +1,4 @@
-import type { IEndpointCall, ICallerFetch } from '@mosetta/server-action/core';
+import type { IEndpointCall, ICallerFetch, TActionCapability } from '@mosetta/server-action/core';
 import type { IArtifactRef } from '@mosetta/router/core';
 import type { TDatabaseGrant, TRequestStoreGrant, TSecretsGrant } from './shared';
 
@@ -9,6 +9,12 @@ export interface IExecutionTarget {
   /** Actual resolver location, never forwarding metadata or application input. */
   readonly sourceUrl?: string | null;
   readonly endpoint: IEndpointCall | null;
+  /** Target action name parsed from the routed `/api/server-action/...` path (null for endpoint handlers). */
+  readonly actionName?: string | null;
+  /** Required capabilities declared on `@DiServerAction` in the cached catalog (`undefined` for legacy manifests / handlers). */
+  readonly capabilities?: readonly TActionCapability[];
+  /** Optional capabilities declared on `@DiServerAction` in the cached catalog. */
+  readonly optionalCapabilities?: readonly TActionCapability[];
 }
 
 /** Private invocation ports. No entry is written into a cached Worker Loader configuration. */
@@ -21,6 +27,8 @@ export interface IRequestExecution {
   readonly personal?: ICallerFetch | null;
   readonly platform?: ICallerFetch | null;
   readonly code?: ICallerFetch | null;
+  /** When true, clears any resolved calling-block context before invoking the isolate (e.g., optional `'block.settings'` denied by policy). */
+  readonly stripBlock?: boolean;
 }
 
 /** Resolves protected action context after routing; public page rendering never invokes it. */

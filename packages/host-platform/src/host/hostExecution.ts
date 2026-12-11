@@ -1,4 +1,3 @@
-import { parseTileId } from '@mosetta/core/naming';
 import type { IHostPreview } from '../bridges/hostPreview';
 import { hostStoreReadsThrough } from '../bridges/hostResourceStore';
 import type { IResourceReadAuthorityBinding, IStoreReadIdentity } from '../bridges/hostResourceStore';
@@ -8,9 +7,9 @@ import type { IRootSourcePolicies } from '../bridges/sourceBindings';
 import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
 import { IdentityError } from '@mosetta/identity';
 import type { IIdentityDelegatedAccess, IIdentityDelegationRequest, IIdentityRequestCaller } from '@mosetta/identity';
-import type { ISiteCode } from '@mosetta/server-action/core';
+import type { ISiteCode, TActionCapability } from '@mosetta/server-action/core';
 import type { IHostContext } from '@mosetta/server/storeCapability';
-import type { TRequestExecution } from '@mosetta/server/factoryGate';
+import type { IExecutionTarget, TRequestExecution } from '@mosetta/server/factoryGate';
 import { callerOutboundThrough } from './callerOutbound';
 import type { ICallerDestination } from './callerOutbound';
 import { runUnmeasured } from './hostActionTelemetry';
@@ -48,14 +47,11 @@ export function hostCallbackDestinations(origin: string, code?: ISiteCode | null
   return destinations;
 }
 
-const ACTION_NAME_RE = /^[A-Za-z0-9_.-]+$/;
-const CATALOG_ONLY_CONTENT_ACTIONS = new Set(['listComponents', 'paletteRoles', 'paletteDrafts']);
-const STORE_ONLY_CONTENT_ACTIONS = new Set(['listPages', 'loadPage', 'loadPageDraft', 'projectConfig']);
-const MUTATION_ONLY_CONTENT_ACTIONS = new Set([
-  'createPage', 'savePageDraft', 'publishPage', 'discardPageDraft',
-  'deletePage', 'movePage', 'createPageDraft', 'forkPageDraft',
-  'publishedPrefabs', 'prefabTrees',
-]);
+/** Policy hook controlling whether a target action is allowed a given host capability (extension point for per-project overrides). */
+export type TCapabilityPolicy = (
+  target: IExecutionTarget,
+  capability: TActionCapability,
+) => boolean | Promise<boolean>;
 
 interface IHostExecutionConfig {
   readonly preview?: IHostPreview;
@@ -65,19 +61,59 @@ interface IHostExecutionConfig {
   readonly sourcePolicies?: IRootSourcePolicies;
   readonly contentSourcePolicy?: Pick<IRootSourcePolicyPort, 'bind'>;
   readonly clientIp?: (request: Request) => string | undefined;
+  readonly capabilityPolicy?: TCapabilityPolicy;
 }
 
-function editorActionOf(pathname: string): { readonly tile: 'content' | 'memory'; readonly action: string } | null {
-  if (!pathname.startsWith('/api/server-action/')) return null;
-  const rest = pathname.slice('/api/server-action/'.length);
-  const slash = rest.lastIndexOf('/');
-  if (slash <= 0) return null;
-  const fullId = rest.slice(0, slash);
-  const action = rest.slice(slash + 1);
-  if (!ACTION_NAME_RE.test(action) || action === '.' || action === '..') return null;
-  const parsed = parseTileId(fullId);
-  if (!parsed || parsed.pkg !== '@mosetta/editor' || parsed.facet !== 'server' || parsed.version === 'live') return null;
-  return parsed.tile === 'content' || parsed.tile === 'memory' ? { tile: parsed.tile, action } : null;
+interface ICapabilityEvaluation {
+  readonly denied?: TActionCapability;
+  readonly needsStore: boolean;
+  readonly needsOutbound: boolean;
+  readonly stripBlock: boolean;
+}
+
+async function evaluateCapabilities(
+  target: IExecutionTarget,
+  policy: TCapabilityPolicy | undefined,
+): Promise<ICapabilityEvaluation> {
+  // Legacy fallback for pre-capability manifests and `@DiServerEndpoint` handlers (no action capabilities array).
+  if (target.capabilities === undefined) {
+    const [needsStore, needsOutbound, allowBlock] = policy
+      ? await Promise.all([
+        Promise.resolve(policy(target, 'content.read')),
+        Promise.resolve(policy(target, 'host.outbound')),
+        Promise.resolve(policy(target, 'block.settings')),
+      ])
+      : [true, true, true];
+    return { needsStore: Boolean(needsStore), needsOutbound: Boolean(needsOutbound), stripBlock: !allowBlock };
+  }
+  const granted = new Set<TActionCapability>();
+  for (const cap of target.capabilities) {
+    if (policy && !(await policy(target, cap))) {
+      return { denied: cap, needsStore: false, needsOutbound: false, stripBlock: true };
+    }
+    granted.add(cap);
+  }
+  for (const cap of target.optionalCapabilities ?? []) {
+    if (!policy || (await policy(target, cap))) granted.add(cap);
+  }
+  return {
+    needsStore: granted.has('content.read'),
+    needsOutbound: granted.has('host.outbound'),
+    stripBlock: !granted.has('block.settings'),
+  };
+}
+
+function capabilityForbiddenResponse(capability: TActionCapability): Response {
+  return new Response(
+    JSON.stringify({
+      error: {
+        code: 'FORBIDDEN',
+        capability,
+        message: `Action capability "${capability}" is disabled by host policy`,
+      },
+    }),
+    { status: 403, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } },
+  );
 }
 
 async function resolveStoreReadGrant(
@@ -143,22 +179,7 @@ function buildCallbackOutbound(
   });
 }
 
-function editorGrantFlags(pathname: string): {
-  readonly catalogOnly: boolean;
-  readonly skipStore: boolean;
-  readonly skipCallback: boolean;
-} {
-  const editor = editorActionOf(pathname);
-  if (!editor) return { catalogOnly: false, skipStore: false, skipCallback: false };
-  if (editor.tile === 'memory') return { catalogOnly: false, skipStore: true, skipCallback: false };
-  return {
-    catalogOnly: CATALOG_ONLY_CONTENT_ACTIONS.has(editor.action),
-    skipStore: MUTATION_ONLY_CONTENT_ACTIONS.has(editor.action),
-    skipCallback: STORE_ONLY_CONTENT_ACTIONS.has(editor.action),
-  };
-}
-
-/** After routing and inward identity admission, mint a finite callback pass for this action. */
+/** After routing and inward identity admission, evaluate declarative capabilities and mint only requested grants. */
 export function hostExecutionOf(
   identity: IHostCallbackIdentity,
   config: IHostExecutionConfig,
@@ -169,19 +190,25 @@ export function hostExecutionOf(
     if (!config.projectId) throw new IdentityError('INVALID_CONFIG');
     const caller = await measure('callback.caller', () => identity.callbackCaller());
     if (caller && caller.current.projectId !== config.projectId) throw new IdentityError('INVALID_CONFIG');
+    const evaluated = await evaluateCapabilities(target, config.capabilityPolicy);
+    if (evaluated.denied) return capabilityForbiddenResponse(evaluated.denied);
+    const blockFlag = evaluated.stripBlock ? { stripBlock: true as const } : {};
+    if (!evaluated.needsStore && !evaluated.needsOutbound) {
+      return { request, callerOutbound: null, ...blockFlag };
+    }
     const url = new URL(request.url);
-    const flags = editorGrantFlags(url.pathname);
-    if (flags.catalogOnly) return { request, callerOutbound: null };
     const grants = await resolveExecutionGrants(identity, config, {
       origin: url.origin,
       ctx,
       target,
       hasAllowances: Boolean(caller?.current.may.length),
-      skipStore: flags.skipStore,
-      skipCallback: flags.skipCallback,
+      skipStore: !evaluated.needsStore,
+      skipCallback: !evaluated.needsOutbound,
       measure,
     });
-    const callback = flags.skipCallback ? null : buildCallbackOutbound(request, config, { origin: url.origin, ctx, content: grants.content, child: grants.child });
-    return { request, ...(grants.store ? { store: grants.store } : {}), callerOutbound: callback };
+    const callback = evaluated.needsOutbound
+      ? buildCallbackOutbound(request, config, { origin: url.origin, ctx, content: grants.content, child: grants.child })
+      : null;
+    return { request, ...(grants.store ? { store: grants.store } : {}), callerOutbound: callback, ...blockFlag };
   };
 }

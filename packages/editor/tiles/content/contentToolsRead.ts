@@ -36,7 +36,7 @@ const publishedPrefabsToolToken = ContentToolsSupport.token<{ names?: string[] }
 @DiServerAction(scopesToken, {
   description: 'The site\'s resource scopes and stable IDs. Choose a target explicitly when creating a page or prefab. Existing resources keep their saved scope.',
   tool: { name: 'list_scopes' },
-  readOnly: true,
+  readOnly: true, capabilities: ['host.outbound'],
 })
 class ToolListScopes extends ServerAction<{}, TToolArgs> {
   constructor(@DiInject(SITE_TOKEN) private readonly site: ISiteOfCall) {
@@ -76,7 +76,7 @@ class ToolListScopes extends ServerAction<{}, TToolArgs> {
 @DiServerAction(listToken, {
   description: 'The site\'s pages (or prefabs): each with its route, whether it is live, and its drafts with the seq the next edit names. An address of the site (its API) is marked as one.',
   tool: { name: 'list_pages' },
-  readOnly: true,
+  readOnly: true, capabilities: ['content.read'],
 })
 class ToolListPages extends ContentAction<TListArgs, { pages: unknown[] }> {
   constructor(
@@ -121,7 +121,7 @@ class ToolListPages extends ContentAction<TListArgs, { pages: unknown[] }> {
 @DiServerAction(readToken, {
   description: 'A page as it is live (or at a published revision), or one of its drafts. format "outline" (default): a block a line — its id, what it is, its settings in short, every translation reference with its words; "nodes": every block as data {id, block, reference, parent, slot?, depth}; "full": the whole document (small pages only). A draft comes with the seq the next edit names.',
   tool: { name: 'read_page' },
-  readOnly: true,
+  readOnly: true, capabilities: ['content.read'],
 })
 class ToolReadPage extends ContentAction<TReadArgs, TToolArgs> {
   constructor(
@@ -155,7 +155,7 @@ class ToolReadPage extends ContentAction<TReadArgs, TToolArgs> {
 @DiServerAction(nodeToken, {
   description: 'One block of a page whole — its settings and everything under it, as stored — with each translation reference in its settings resolved to its words.',
   tool: { name: 'read_node' },
-  readOnly: true,
+  readOnly: true, capabilities: ['content.read'],
 })
 class ToolReadNode extends ContentAction<TNodeArgs, TToolArgs> {
   constructor(
@@ -188,7 +188,7 @@ class ToolReadNode extends ContentAction<TNodeArgs, TToolArgs> {
 @DiServerAction(blocksToken, {
   description: 'What a page of the site can be built of: its blocks (by the reference a node names, with a line on each — describe_block gives a block\'s settings), the prefabs of its libraries, and the page roots. The latest version of each.',
   tool: { name: 'list_blocks' },
-  readOnly: true,
+  readOnly: true, capabilities: [],
 })
 class ToolListBlocks extends ContentAction<{}, TToolArgs> {
   constructor(
@@ -231,7 +231,7 @@ class ToolListBlocks extends ContentAction<{}, TToolArgs> {
 @DiServerAction(describeToken, {
   description: 'What a block keeps in its settings, as JSON Schema: every setting with what it does and the values it takes. Read it before writing a block\'s settings.',
   tool: { name: 'describe_block' },
-  readOnly: true,
+  readOnly: true, capabilities: [],
 })
 class ToolDescribeBlock extends ContentAction<{ reference: string }, TToolArgs> {
   constructor(
@@ -264,7 +264,7 @@ class ToolDescribeBlock extends ContentAction<{ reference: string }, TToolArgs> 
 /** @action-case editor.tools.read.published-prefabs [auth,validation,happy,error] — List or fetch published project prefabs for reuse */
 @DiServerAction(publishedPrefabsToolToken, {
   tool: { name: 'published_prefabs' },
-  readOnly: true,
+  readOnly: true, capabilities: ['host.outbound'],
   description: 'Lists project prefabs already published in any scope. With explicit names returns only their published trees for reuse. Private metadata and drafts are never included.',
 })
 class ToolPublishedPrefabs extends ContentAction<{ names?: string[] }, TToolArgs> {

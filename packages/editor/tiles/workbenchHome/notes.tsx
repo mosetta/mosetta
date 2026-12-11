@@ -74,8 +74,8 @@ function NotesDisplay({ text }: { text: string }): ReactElement {
 }
 
 function useNotesController(selectedScope: string, seed?: { readonly loaded: boolean; readonly notes: IManagedProjectNotes | null }) {
-  const read = useServerActionCall(readNotesToken, { scope: 'page' });
-  const write = useServerActionCall(writeNotesToken, { scope: 'page' });
+  const read = useServerActionCall(readNotesToken);
+  const write = useServerActionCall(writeNotesToken);
   const [notes, setNotes] = useState<IManagedProjectNotes | null>(() => (seed?.loaded ? seed.notes : null));
   const [loaded, setLoaded] = useState(() => Boolean(seed?.loaded));
   const [conflicted, setConflicted] = useState(false);

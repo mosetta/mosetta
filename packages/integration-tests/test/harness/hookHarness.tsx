@@ -100,9 +100,38 @@ const bumpToken = new ServerActionToken<{ v: number }, { done: boolean }>({
   invalidates: ['echo'],
 });
 
+const blockEchoToken = new ServerActionToken<{ q: string }, { a: string }>({
+  actionName: 'blockEcho',
+  serverModuleName: 'srv',
+  tags: ['blockEcho'],
+  blockContext: true,
+});
+const blockBumpToken = new ServerActionToken<{ v: number }, { done: boolean }>({
+  actionName: 'blockBump',
+  serverModuleName: 'srv',
+  invalidates: ['blockEcho'],
+  blockContext: true,
+});
+
 // structural parameter instead of ServerData<unknown, unknown>: guard methods (`this is ...`) on
 // an unknown instance collapse the negated branch into never, and typed instances are invariant in TIn
 const stateOf = (d: { isIdle(): boolean; isLoading(): boolean; isSuccess(): boolean }) => d.isIdle() ? 'idle' : d.isLoading() ? 'loading' : d.isSuccess() ? 'success' : 'error';
+
+function BlockEcho({ q, id }: { q: string; id: string }) {
+  const data = useServerAction({ token: blockEchoToken, input: { q } });
+  return <div data-id={id}>{stateOf(data)}</div>;
+}
+
+function BlockBump() {
+  const m = useServerAction({ token: blockBumpToken, start: EServerActionStart.START_MANUAL });
+  return (
+    <button type="button"
+            data-id="block-bump"
+            onClick={() => m.start!({ v: 1 })}>
+      bump
+    </button>
+  );
+}
 
 function Echo({ q, id, suspense }: { q: string; id: string; suspense?: boolean }) {
   const data = useServerAction({ token: echoToken, input: { q }, suspense });
@@ -189,23 +218,29 @@ async function origins(log: (line: string) => void): Promise<void> {
   root.render(
     <ProvideDi di={di}>
       <ProvideNode value={{ id: 'form' }}>
-        <Echo q="o"
-              id="o1" />
-        <Bump />
+        <Echo q="p"
+              id="p1" />
+        <BlockEcho q="o"
+                   id="o1" />
+        <BlockBump />
       </ProvideNode>
       <ProvideNode value={{ id: 'other' }}>
-        <Echo q="o"
-              id="o2" />
+        <Echo q="p"
+              id="p2" />
+        <BlockEcho q="o"
+                   id="o2" />
       </ProvideNode>
     </ProvideDi>,
   );
-  await until('both blocks ask', () => fake.countFor('echo#{"q":"o"}') === 2);
-  check(JSON.stringify(fake.calls.map((c) => c.origin).sort()) === JSON.stringify(['page=home&node=form', 'page=home&node=other']), `each block asks from its own node (got ${JSON.stringify(fake.calls.map((c) => c.origin))})`);
+  await until('page query deduplicates and block queries ask per block', () => fake.countFor('echo#{"q":"p"}') === 1 && fake.countFor('blockEcho#{"q":"o"}') === 2);
+  check(fake.calls.filter((c) => c.actionName === 'echo').every((c) => c.origin === undefined), 'page-scoped token without blockContext omits block origin');
+  const blockOrigins = fake.calls.filter((c) => c.actionName === 'blockEcho').map((c) => c.origin).sort();
+  check(JSON.stringify(blockOrigins) === JSON.stringify(['page=home&node=form', 'page=home&node=other']), `each block asks from its own node (got ${JSON.stringify(blockOrigins)})`);
   pages.setCurrentPage({ id: 'root', reference: 'r', children: [], origin: 'page=about' } as unknown as IBlueprint);
-  host.querySelector('[data-id="bump"]')!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  await until('the mutation starts', () => fake.calls.some((c) => c.actionName === 'bump'));
-  check(fake.calls.find((c) => c.actionName === 'bump')?.origin === 'page=about&node=form', 'a mutation says the page shown when it starts');
-  log('✅ origin: a call says its block — per node, the page shown');
+  host.querySelector('[data-id="block-bump"]')!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await until('the mutation starts', () => fake.calls.some((c) => c.actionName === 'blockBump'));
+  check(fake.calls.find((c) => c.actionName === 'blockBump')?.origin === 'page=about&node=form', 'a blockContext mutation says the page shown when it starts');
+  log('✅ origin: page tokens deduplicate without origin; blockContext tokens send per-node origin');
   root.unmount();
   host.remove();
 }

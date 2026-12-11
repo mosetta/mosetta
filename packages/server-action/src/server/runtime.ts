@@ -17,6 +17,7 @@ import {
 } from '../core/core';
 import type { IBlock, ICaller, IEndpointCall } from '../core/core';
 import { CallerFetchError } from '../core/callerFetch';
+import { ServerActionInvariantError } from '../errors';
 import { PersonalMemoryClient, PersonalMemoryError, PERSONAL_MEMORY_TOKEN } from '../core/personalMemory';
 import { DATABASE_TOKEN, databaseOf } from './database';
 import {
@@ -156,7 +157,14 @@ export class ServerSideRunner {
     const incomingTraceId = request.headers.get(TRACE_ID_HEADER)?.trim() || undefined;
     try {
       if (request.headers.get(DESCRIBE_HEADER) === '1') {
-        return jsonResponse(ServiceDescriber.describe(this.services), 200, incomingTraceId);
+        try {
+          return jsonResponse(ServiceDescriber.describe(this.services), 200, incomingTraceId);
+        } catch (caught) {
+          if (caught instanceof ServerActionInvariantError) {
+            return errorJsonResponse({ code: caught.appErrorType, message: caught.message }, caught.status ?? 400, incomingTraceId);
+          }
+          throw caught;
+        }
       }
       const endpoint = HostContextCodec.parseEndpoint(request.headers.get(ENDPOINT_HEADER));
       if (endpoint) {

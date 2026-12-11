@@ -15,14 +15,22 @@ export class ServerActionStreamToken<TIn extends {}, TEvent> {
   /** cache tags made stale when a stream ends — it may have changed what queries show, even when cut */
   readonly invalidates?: readonly string[];
 
-  constructor({ actionName, serverModuleName, invalidates }: {
+  /**
+   * When `true`, client hooks attach `x-mosetta-block-origin`. Must match `'block.settings'` on
+   * `@DiServerStreamAction` (verified at `mosetta build`).
+   */
+  readonly blockContext?: boolean;
+
+  constructor({ actionName, serverModuleName, invalidates, blockContext }: {
     readonly actionName: string;
     readonly serverModuleName?: string;
     readonly invalidates?: readonly string[];
+    readonly blockContext?: boolean;
   }) {
     this.actionName = actionName;
     this.serverModuleName = serverModuleName;
     this.invalidates = invalidates;
+    this.blockContext = blockContext;
   }
 }
 

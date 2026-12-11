@@ -388,7 +388,7 @@ describe('PM-0051 Workbench HTML & ServerAction latency fixes', () => {
     expect(currentSpy).toHaveBeenCalledTimes(2);
   });
 
-  it('Fix 3b: hostExecutionOf skips store grant for editor memory actions and skips delegate/callback for store-only content reads', async () => {
+  it('Fix 3b: hostExecutionOf resolves grants declaratively from capabilities/optionalCapabilities, enforces capabilityPolicy, and gives new read-only actions an automatic fast path', async () => {
     const projectId = 'proj-exec';
     const bindStore = vi.fn(() => Promise.resolve({ fetch: () => Promise.resolve(new Response('ok')) }));
     const policyBind = vi.fn(() => Promise.resolve(null));
@@ -411,16 +411,28 @@ describe('PM-0051 Workbench HTML & ServerAction latency fixes', () => {
     };
     const exec = hostExecutionOf(identityPort, config, ctx);
 
-    // readHomeMemory: skips bindStore, still binds callback
-    const memTarget: IExecutionTarget = { moduleId: '@mosetta/editor@0.0.115/memory/server', source: { store: 'provider-private', path: 'm.js' }, endpoint: null };
+    // 1. host.outbound only (e.g. readHomeMemory): skips bindStore, binds callback
+    const memTarget: IExecutionTarget = {
+      moduleId: '@mosetta/editor@0.0.115/memory/server',
+      source: { store: 'provider-private', path: 'm.js' },
+      endpoint: null,
+      actionName: 'readHomeMemory',
+      capabilities: ['host.outbound'],
+    };
     const memRes = await exec(new Request('https://shop.test/api/server-action/@mosetta/editor@0.0.115/memory/server/readHomeMemory', { method: 'POST' }), memTarget);
     expect(memRes).not.toBeInstanceOf(Response);
     expect(bindStore).not.toHaveBeenCalled();
     expect(delegate).toHaveBeenCalledTimes(1);
     expect(policyBind).toHaveBeenCalledTimes(1);
 
-    // listPages: binds store, skips delegate & contentSourcePolicy.bind (callerOutbound = null)
-    const listTarget: IExecutionTarget = { moduleId: '@mosetta/editor@0.0.115/content/server', source: { store: 'provider-private', path: 'c.js' }, endpoint: null };
+    // 2. content.read only (e.g. listPages): binds store, skips delegate & contentSourcePolicy.bind (callerOutbound = null)
+    const listTarget: IExecutionTarget = {
+      moduleId: '@mosetta/editor@0.0.115/content/server',
+      source: { store: 'provider-private', path: 'c.js' },
+      endpoint: null,
+      actionName: 'listPages',
+      capabilities: ['content.read'],
+    };
     const listRes = await exec(new Request('https://shop.test/api/server-action/@mosetta/editor@0.0.115/content/server/listPages', { method: 'POST' }), listTarget);
     expect(listRes).not.toBeInstanceOf(Response);
     if (!(listRes instanceof Response)) {
@@ -429,6 +441,74 @@ describe('PM-0051 Workbench HTML & ServerAction latency fixes', () => {
     }
     expect(delegate).toHaveBeenCalledTimes(1);
     expect(policyBind).toHaveBeenCalledTimes(1);
+
+    // 3. Brand-new read-only action on ANY palette with capabilities: [] -> automatic fast path without touching hostExecution.ts
+    const customTarget: IExecutionTarget = {
+      moduleId: '@acme/analytics@1.0.0/stats/server',
+      source: { store: 'provider-private', path: 's.js' },
+      endpoint: null,
+      actionName: 'summary',
+      capabilities: [],
+    };
+    const customRes = await exec(new Request('https://shop.test/api/server-action/@acme/analytics@1.0.0/stats/server/summary', { method: 'POST' }), customTarget);
+    expect(customRes).not.toBeInstanceOf(Response);
+    if (!(customRes instanceof Response)) {
+      expect(customRes.callerOutbound).toBeNull();
+      expect(customRes.store).toBeUndefined();
+      expect(customRes.stripBlock).toBe(true);
+    }
+    expect(delegate).toHaveBeenCalledTimes(1);
+    expect(policyBind).toHaveBeenCalledTimes(1);
+    expect(bindStore).toHaveBeenCalledTimes(1);
+
+    // 4. capabilityPolicy denying a required capability -> fail-closed 403 FORBIDDEN before isolate/grants run
+    const strictExec = hostExecutionOf(identityPort, {
+      ...config,
+      capabilityPolicy: (_target, cap) => cap !== 'host.outbound',
+    }, ctx);
+    const deniedRes = await strictExec(new Request('https://shop.test/api/server-action/@mosetta/editor@0.0.115/memory/server/readHomeMemory', { method: 'POST' }), memTarget);
+    expect(deniedRes).toBeInstanceOf(Response);
+    if (deniedRes instanceof Response) {
+      expect(deniedRes.status).toBe(403);
+      const body = await deniedRes.json() as { error: { code: string; capability: string } };
+      expect(body.error.code).toBe('FORBIDDEN');
+      expect(body.error.capability).toBe('host.outbound');
+    }
+    expect(delegate).toHaveBeenCalledTimes(1);
+
+    // 5. capabilityPolicy denying an optional capability -> executes cleanly without that grant
+    const optionalTarget: IExecutionTarget = {
+      moduleId: '@acme/analytics@1.0.0/stats/server',
+      source: { store: 'provider-private', path: 's.js' },
+      endpoint: null,
+      actionName: 'preview',
+      capabilities: ['content.read'],
+      optionalCapabilities: ['host.outbound', 'block.settings'],
+    };
+    const degradedRes = await strictExec(new Request('https://shop.test/api/server-action/@acme/analytics@1.0.0/stats/server/preview', { method: 'POST' }), optionalTarget);
+    expect(degradedRes).not.toBeInstanceOf(Response);
+    if (!(degradedRes instanceof Response)) {
+      expect(degradedRes.store).toBeDefined();
+      expect(degradedRes.callerOutbound).toBeNull();
+      expect(degradedRes.stripBlock).toBeUndefined();
+    }
+    expect(delegate).toHaveBeenCalledTimes(1);
+
+    // 6. Legacy manifest fallback (capabilities: undefined) preserves both grants
+    const legacyTarget: IExecutionTarget = {
+      moduleId: '@legacy/pkg@1.0.0/tile/server',
+      source: { store: 'provider-private', path: 'l.js' },
+      endpoint: null,
+      actionName: 'oldAction',
+    };
+    const legacyRes = await exec(new Request('https://shop.test/api/server-action/@legacy/pkg@1.0.0/tile/server/oldAction', { method: 'POST' }), legacyTarget);
+    expect(legacyRes).not.toBeInstanceOf(Response);
+    if (!(legacyRes instanceof Response)) {
+      expect(legacyRes.store).toBeDefined();
+      expect(legacyRes.callerOutbound).not.toBeNull();
+    }
+    expect(delegate).toHaveBeenCalledTimes(2);
+    expect(policyBind).toHaveBeenCalledTimes(2);
   });
 
   it('Fix 3c: _workbench/all.json returns both pages and prefabs in one batch authorization with strict scope filtering', async () => {

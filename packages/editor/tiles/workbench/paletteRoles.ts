@@ -188,7 +188,7 @@ const NONE: readonly IRolePalette[] = [];
 
 /** the palettes held as code that play a part in the workbench, as the site's catalog says — none until it answers */
 export function useHeldRolePalettes(disabled: readonly string[], taken: readonly ITakenService[]): readonly IRolePalette[] {
-  const asked = useServerAction({ token: paletteRolesToken, input: {}, scope: 'page' });
+  const asked = useServerAction({ token: paletteRolesToken, input: {} });
   const catalog = asked.isSuccess() && asked.serverData.ok ? asked.serverData.palettes : null;
   return useMemo(() => (catalog ? heldRolePalettes(catalog, disabled, taken) : NONE), [catalog, disabled, taken]);
 }
@@ -200,7 +200,7 @@ export function useRolePalettesState(project: {
   readonly disabledDistributions: readonly string[];
 }): IRolePalettesState {
   const servicesState = useTakenServicesState(project.capabilities.services ?? null);
-  const asked = useServerAction({ token: paletteRolesToken, input: {}, scope: 'page' });
+  const asked = useServerAction({ token: paletteRolesToken, input: {} });
   const catalog = asked.isSuccess() && asked.serverData.ok ? asked.serverData.palettes : null;
   const held = useMemo(() => (catalog ? heldRolePalettes(catalog, project.disabledDistributions, servicesState.services) : NONE),
     [catalog, project.disabledDistributions, servicesState.services]);

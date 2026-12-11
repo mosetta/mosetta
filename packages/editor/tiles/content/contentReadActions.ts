@@ -42,7 +42,7 @@ type TListPagesOutput = { pages: IPageListEntry[]; prefabs?: IPageListEntry[] };
 
 /** Lists readable pages or prefabs (or both via `kinds`) along with live and draft route patterns. */
 /** @action-case editor.content.list-pages [auth,validation,happy,error,e2e] — List readable pages or prefabs with live and draft routes */
-@DiServerAction(listPagesToken)
+@DiServerAction(listPagesToken, { capabilities: ['content.read'] })
 export class ListPagesAction extends ContentAction<TListPagesInput, TListPagesOutput> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository,
@@ -103,7 +103,7 @@ export class ListPagesAction extends ContentAction<TListPagesInput, TListPagesOu
 
 /** Loads a published revision of a page or prefab into its edited form. */
 /** @action-case editor.content.load-page [auth,validation,happy,error,e2e] — Load a published page or prefab revision into edited form */
-@DiServerAction(loadPageToken)
+@DiServerAction(loadPageToken, { capabilities: ['content.read'] })
 export class LoadPageAction extends ContentAction<TLoadInput, { page: ILoadedContent<IPageDoc>; target: IContentMutationTarget }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository,
@@ -125,7 +125,7 @@ export class LoadPageAction extends ContentAction<TLoadInput, { page: ILoadedCon
 
 /** Loads a single draft of a page or prefab into its edited form. */
 /** @action-case editor.content.load-page-draft [auth,validation,happy,error] — Load a single page or prefab draft into edited form */
-@DiServerAction(loadPageDraftToken)
+@DiServerAction(loadPageDraftToken, { capabilities: ['content.read'] })
 export class LoadPageDraftAction extends ContentAction<TDraftInput, { draft: ILoadedDraft<IPageDoc>; target: IContentMutationTarget }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository,
@@ -152,7 +152,7 @@ export class LoadPageDraftAction extends ContentAction<TDraftInput, { draft: ILo
 
 /** Lists published project prefabs available for reuse across pages. */
 /** @action-case editor.content.published-prefabs [auth,validation,happy,error,e2e] — List published project prefabs available for reuse */
-@DiServerAction(publishedPrefabsToken)
+@DiServerAction(publishedPrefabsToken, { capabilities: ['host.outbound'] })
 export class PublishedPrefabsAction extends ContentAction<{}, { namespace: string | null; prefabs: readonly { name: string; rev: number }[] }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository,
@@ -172,7 +172,7 @@ export class PublishedPrefabsAction extends ContentAction<{}, { namespace: strin
 
 /** Loads published prefab trees for palette previews, read-only outlines, and open fields. */
 /** @action-case editor.content.prefab-trees [auth,validation,happy,error] — Load published prefab trees for previews and open fields */
-@DiServerAction(prefabTreesToken)
+@DiServerAction(prefabTreesToken, { capabilities: ['host.outbound'] })
 export class PrefabTreesAction extends ContentAction<{ names: string[] }, { prefabs: IPrefabTree[] }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) content: ContentRepository,
@@ -193,7 +193,7 @@ export class PrefabTreesAction extends ContentAction<{ names: string[] }, { pref
 
 /** Reads the project's content configuration (config.json) for project-wide tiles. */
 /** @action-case editor.content.project-config [auth,validation,happy,error] — Read project content configuration for project-wide tiles */
-@DiServerAction(projectConfigToken)
+@DiServerAction(projectConfigToken, { capabilities: ['content.read'] })
 export class ProjectConfigAction extends ContentAction<{}, { config: Record<string, unknown> }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository,
@@ -214,7 +214,7 @@ export class ProjectConfigAction extends ContentAction<{}, { config: Record<stri
 
 /** Forces readers to reload live site content after out-of-band store edits. */
 /** @action-case editor.content.refresh-live-site [auth,validation,happy,error] — Refresh live site content after out-of-band edits */
-@DiServerAction(refreshLiveSiteToken)
+@DiServerAction(refreshLiveSiteToken, { capabilities: ['content.read'] })
 export class RefreshLiveSiteAction extends ContentAction<{}, { refreshed: boolean }> {
   protected override readonly projectWide = true;
 

@@ -230,6 +230,7 @@ describe('the VPS profile: a host of its own, nothing of Cloudflare\'s', () => {
       name: 'peek',
       description: 'The value of a setting of the project, by its name',
       input: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'], additionalProperties: false },
+      capabilities: [],
       tool: 'peek_setting',
       readOnly: true,
       address: { route: '/api/peek' },

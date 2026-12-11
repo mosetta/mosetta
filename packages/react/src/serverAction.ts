@@ -69,6 +69,11 @@
  * and `useServerActionStream` are blocked by default (`PREVIEW_BLOCKED`) so preview tiles never
  * trigger unintended backend calls or mutations. Branch on `useIsPreviewMode()` to show local
  * sample data, or pass `allowInPreview: true` only for explicitly safe read-only preview queries.
+ *
+ * Queries without `blockContext: true` on their `ServerActionToken` are automatically deduplicated
+ * across the entire page and do not send `x-mosetta-block-origin`. Actions that read the calling
+ * block's settings declare `'block.settings'` on `@DiServerAction` and `blockContext: true` on the
+ * token (verified at `mosetta build`).
  */
 
 // DUAL-RUNTIME CONTRACT: this file must run under React (browser) AND preact/compat (SSR).
@@ -113,8 +118,6 @@ export interface IUseServerActionOptions<TIn extends {}, TOut> {
   readonly invalidates?: readonly string[];
   /** explicitly opt in a safe read-only query to run inside preview mode (default: false) */
   readonly allowInPreview?: boolean;
-  /** query cache scope: `'block'` (default, includes block origin) or `'page'` (deduplicated site-wide across blocks) */
-  readonly scope?: 'block' | 'page';
 }
 
 export function useServerAction<TIn extends {}, TOut>(
@@ -122,7 +125,7 @@ export function useServerAction<TIn extends {}, TOut>(
 ): ServerData<TOut, TIn> {
   const { token } = options;
   const { manager, fullId, originNow } = useServerActionBinding(token.serverModuleName);
-  const origin = options.scope === 'page' ? null : originNow();
+  const origin = token.blockContext ? originNow() : null;
   const env = useDi(EXECUTION_ENV_TOKEN);
   const recorder = useDi(SSR_ACTION_RECORDER_TOKEN);
   const previewBlocked = useIsPreviewMode() && !options.allowInPreview;
@@ -149,7 +152,7 @@ export function useServerAction<TIn extends {}, TOut>(
         actionName: token.actionName,
         invalidates: mergeActionTags(token.invalidates, options.invalidates),
         customSerializer: token.customSerializer,
-        originOf: originNow,
+        originOf: token.blockContext ? originNow : () => null,
       });
     }
     return null;
@@ -200,11 +203,10 @@ export function useServerAction<TIn extends {}, TOut>(
  */
 export function useServerActionCall<TIn extends {}, TOut>(
   token: ServerActionToken<TIn, TOut>,
-  options: { readonly invalidates?: readonly string[]; readonly allowInPreview?: boolean; readonly scope?: 'block' | 'page' } = {},
+  options: { readonly invalidates?: readonly string[]; readonly allowInPreview?: boolean } = {},
 ): (input: TIn) => Promise<TOut> {
   const { manager, fullId, originNow } = useServerActionBinding(token.serverModuleName);
   const previewBlocked = useIsPreviewMode() && !options.allowInPreview;
-  const pageScoped = options.scope === 'page';
   const invalidatesKey = mergeActionTags(token.invalidates, options.invalidates).join('\n');
 
   return useCallback(async (input: TIn): Promise<TOut> => {
@@ -214,7 +216,7 @@ export function useServerActionCall<TIn extends {}, TOut>(
         `Server action "${token.actionName}" is blocked in preview mode. Provide local preview data via useIsPreviewMode() or pass allowInPreview: true for safe read-only queries.`,
       );
     }
-    const origin = pageScoped ? null : originNow();
+    const origin = token.blockContext ? originNow() : null;
     const result = await manager.call<TOut>({
       fullId,
       actionName: token.actionName,
@@ -225,7 +227,7 @@ export function useServerActionCall<TIn extends {}, TOut>(
     });
     if (result.error) throw new ServerActionCallError(result.error.code, result.error.message, result.error.issues);
     return result.output as TOut;
-  }, [manager, fullId, token, invalidatesKey, originNow, previewBlocked, pageScoped]);
+  }, [manager, fullId, token, invalidatesKey, originNow, previewBlocked]);
 }
 
 /** a streaming action as a block holds it */
@@ -266,7 +268,7 @@ export function useServerActionStream<TIn extends {}, TEvent>(
     current.current = mine;
     setRunning(true);
     try {
-      const origin = originNow();
+      const origin = token.blockContext ? originNow() : null;
       return await ServerActionStreamClient.stream<TEvent>({
         request: { fullId, actionName: token.actionName, input, ...(origin ? { origin } : {}) },
         onEvent,

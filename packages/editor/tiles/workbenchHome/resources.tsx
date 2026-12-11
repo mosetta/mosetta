@@ -23,9 +23,9 @@ interface IUseResourcesState {
 /** the resources, asked once — null while asked, and where the site's code cannot keep them */
 function useResources(seed?: { readonly loaded: boolean; readonly resources: readonly IResource[] }): IUseResourcesState {
   const selectedScope = useSelectedScope();
-  const list = useServerActionCall(listResourcesToken, { scope: 'page' });
-  const linkCall = useServerActionCall(linkResourceToken, { scope: 'page' });
-  const unlinkCall = useServerActionCall(unlinkResourceToken, { scope: 'page' });
+  const list = useServerActionCall(listResourcesToken);
+  const linkCall = useServerActionCall(linkResourceToken);
+  const unlinkCall = useServerActionCall(unlinkResourceToken);
   const [resources, setResources] = useState<readonly IResource[] | null>(() => (seed?.loaded ? seed.resources : null));
   const managedBySeed = seed !== undefined;
   const seedLoaded = seed?.loaded ?? false;

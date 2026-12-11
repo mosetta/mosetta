@@ -95,6 +95,16 @@ class JoinWaitlistAction extends ServerAction<{ email: string }, { count: number
 export default defineServerSide({ services: [JoinWaitlistAction] });
 ```
 
+#### Declarative Host Capabilities (`capabilities` / `optionalCapabilities`)
+
+Actions declare the host grants they need on `@DiServerAction` / `@DiServerStreamAction` (`mosetta build` records them in the palette's private `manifest.json` so hosts read them from cached catalog metadata with zero extra SQL):
+
+- `'block.settings'` — reads the calling block's settings (`IBlock`) via `x-mosetta-block-origin` (requires `blockContext: true` on the matching `ServerActionToken`; `mosetta build` rejects mismatches). Actions without `'block.settings'` skip `BlockReader` on the server and automatically deduplicate client queries page-wide.
+- `'content.read'` — private site content store read grant (`ResourceStoreCapability`).
+- `'host.outbound'` — delegated host/API callback pass (`SITE_TOKEN.fetch`, content mutations, project memory).
+
+Actions that declare none of these (`capabilities: []`) run on the automatic fast path without minting store or callback grants. If host policy disables a required capability, the gate fails closed with `403 FORBIDDEN` before starting the isolate; disabling an `optionalCapabilities` entry omits that grant so the action degrades cleanly. Future host extensions will use the same fields for `'db'`, `'telemetry'`, and `'secrets'`.
+
 #### Explicit Authorization (`authorize()` + `can()`)
 
 Every `ServerAction` and `ServerEndpoint` must implement `authorize()`—it is abstract, so code without an explicit access check does not even compile:

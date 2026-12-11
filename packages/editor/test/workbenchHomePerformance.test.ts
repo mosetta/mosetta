@@ -98,14 +98,14 @@ describe('Workbench Home action deduplication and deferred hover prefetch', () =
 
     function ShellProbe(): ReactElement {
       useRolePalettesState({ described: true, capabilities: {}, disabledDistributions: [] });
-      useServerAction({ token: listPagesToken, input: { kinds: ['pages', 'prefabs'] }, scope: 'page' });
+      useServerAction({ token: listPagesToken, input: { kinds: ['pages', 'prefabs'] } });
       return createElement('div');
     }
 
     function HomeProbe(): ReactElement {
       useHeldRolePalettes([], []);
-      useServerAction({ token: listPagesToken, input: { kinds: ['pages', 'prefabs'] }, scope: 'page' });
-      useServerAction({ token: readHomeMemoryToken, input: { journalLimit: 8 }, scope: 'page' });
+      useServerAction({ token: listPagesToken, input: { kinds: ['pages', 'prefabs'] } });
+      useServerAction({ token: readHomeMemoryToken, input: { journalLimit: 8 } });
       return createElement('div');
     }
 

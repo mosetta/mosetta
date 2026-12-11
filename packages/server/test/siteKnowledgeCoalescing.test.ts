@@ -53,7 +53,15 @@ const EDITOR_MANIFEST = {
       id: '@mosetta/editor@0.0.1/content/server',
       reference: { namespace: '@mosetta/editor', name: 'content', version: '0.0.1', type: 'server' },
       file: '@mosetta/editor@0.0.1/content.server.js',
-      actions: ['listPages', 'paletteRoles'],
+      actions: ['listPages', 'paletteRoles', 'blockAware'],
+      offers: {
+        actions: [
+          { name: 'paletteRoles', description: '', input: {}, capabilities: [] },
+          { name: 'listPages', description: '', input: {}, capabilities: ['content.read'] },
+          { name: 'blockAware', description: '', input: {}, capabilities: ['block.settings'] },
+        ],
+        handlers: [],
+      },
     },
   ],
 };
@@ -150,9 +158,10 @@ describe('SiteKnowledge in-flight coalescing and descriptor caching', () => {
     expect(counts.size).toBe(0);
   });
 
-  it('skips siteManifestFor (generation) on ServerAction requests without x-mosetta-block-origin even when mosaicCache is enabled', async () => {
+  it('skips siteManifestFor (generation) and BlockReader on ServerAction requests without block.settings even when x-mosetta-block-origin is sent, and reads them when block.settings is declared', async () => {
     const { fetchImpl, counts } = makeDelayedStoreFetch(5);
     const noopCache = { match: () => Promise.resolve(undefined), put: () => Promise.resolve() };
+    const seenTargets: { actionName?: string | null; capabilities?: readonly string[] }[] = [];
     const stubLoader: IWorkerLoader = {
       get: () => ({
         getEntrypoint: () => ({
@@ -161,12 +170,39 @@ describe('SiteKnowledge in-flight coalescing and descriptor caching', () => {
       }),
     };
     const gate = new FactoryGate(stubLoader, 'https://code.test/', fetchImpl, REGISTRY, noopCache, 'site', 10_000);
-    const res = await gate.fetch(new Request('https://site.test/api/server-action/@mosetta/editor@0.0.1/content/server/paletteRoles', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: '{}',
-    }));
-    expect(res.status).not.toBe(500);
+
+    // 1. Action declaring capabilities: [] skips manifest & BlockReader even if x-mosetta-block-origin is sent
+    const res1 = await gate.fetch(
+      new Request('https://site.test/api/server-action/@mosetta/editor@0.0.1/content/server/paletteRoles', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-mosetta-block-origin': 'page=home&node=n1' },
+        body: '{}',
+      }),
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      (req, target) => {
+        seenTargets.push({ actionName: target.actionName, capabilities: target.capabilities });
+        return Promise.resolve({ request: req, callerOutbound: null });
+      },
+    );
+    expect(res1.status).not.toBe(500);
     expect(counts.get('/content/manifest.json') ?? 0).toBe(0);
+    expect(seenTargets[0]).toEqual({ actionName: 'paletteRoles', capabilities: [] });
+
+    // 2. Action declaring capabilities: ['block.settings'] with x-mosetta-block-origin DOES read manifest & BlockReader
+    const res2 = await gate.fetch(
+      new Request('https://site.test/api/server-action/@mosetta/editor@0.0.1/content/server/blockAware', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-mosetta-block-origin': 'page=home&node=n1' },
+        body: '{}',
+      }),
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      (req, target) => {
+        seenTargets.push({ actionName: target.actionName, capabilities: target.capabilities });
+        return Promise.resolve({ request: req, callerOutbound: null });
+      },
+    );
+    expect(res2.status).not.toBe(500);
+    expect(counts.get('/content/manifest.json') ?? 0).toBe(1);
+    expect(seenTargets[1]).toEqual({ actionName: 'blockAware', capabilities: ['block.settings'] });
   });
 });

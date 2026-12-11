@@ -29,7 +29,7 @@ class EchoAction extends ServerAction<{ text: string }, { echoed: string }> {
   }
 }
 
-@DiServerAction(whenceToken)
+@DiServerAction(whenceToken, { capabilities: ['block.settings'] })
 class WhenceAction extends ServerAction<{}, { block: IServerActionPayload<{}>['block'] }> {
   authorize() {
     return true; // a test fixture: anyone

@@ -132,24 +132,34 @@ export class ServerActionToken<TIn extends {}, TOut> {
 
   readonly customSerializer?: ClientSerializer;
 
+  /**
+   * When `true`, client hooks attach the calling block's `x-mosetta-block-origin` header and scope
+   * client query caches per block. Must match `'block.settings'` in `@DiServerAction`'s
+   * `capabilities` or `optionalCapabilities` (verified at `mosetta build`).
+   */
+  readonly blockContext?: boolean;
+
   constructor({
     actionName,
     serverModuleName,
     tags,
     invalidates,
     customSerializer,
+    blockContext,
   }: {
     readonly actionName: string;
     readonly serverModuleName?: string;
     readonly tags?: readonly string[];
     readonly invalidates?: readonly string[];
     readonly customSerializer?: ClientSerializer;
+    readonly blockContext?: boolean;
   }) {
     this.actionName = actionName;
     this.serverModuleName = serverModuleName;
     this.tags = tags;
     this.invalidates = invalidates;
     this.customSerializer = customSerializer;
+    this.blockContext = blockContext;
   }
 }
 

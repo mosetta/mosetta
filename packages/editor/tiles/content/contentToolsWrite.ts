@@ -56,6 +56,7 @@ const EDIT_WORDS = [
 @DiServerAction(createDraftToken, {
   description: 'A new draft of an existing page, copied from its live revision (or another published one). Returns its draft ID and managed target; read_page explicitly if its content is needed. Nothing changes on the site until publish_page.',
   tool: { name: 'create_draft' },
+  capabilities: ['host.outbound'],
 })
 class ToolCreateDraft extends ContentMutationAction<TCreateDraftArgs, TToolArgs> {
   constructor(@DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
@@ -72,7 +73,7 @@ class ToolCreateDraft extends ContentMutationAction<TCreateDraftArgs, TToolArgs>
 }
 
 /** @action-case editor.tools.write.edit [auth,validation,happy,error,e2e] — Apply ordered edit operations to a draft with seq check */
-@DiServerAction(editToken, { description: EDIT_WORDS, tool: { name: 'edit_draft' } })
+@DiServerAction(editToken, { description: EDIT_WORDS, tool: { name: 'edit_draft' }, capabilities: ['content.read', 'host.outbound'] })
 class ToolEditDraft extends ContentMutationAction<TEditArgs, TToolArgs> {
   constructor(
     @DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort,
@@ -110,6 +111,7 @@ class ToolEditDraft extends ContentMutationAction<TEditArgs, TToolArgs> {
 @DiServerAction(publishToken, {
   description: 'Makes a draft the live page: the site\'s visitors see it at once. Only when the person asked for it. The draft is gone afterwards.',
   tool: { name: 'publish_page' },
+  capabilities: ['host.outbound'],
 })
 class ToolPublishPage extends ContentMutationAction<TPublishArgs, TToolArgs> {
   constructor(@DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
@@ -126,7 +128,7 @@ class ToolPublishPage extends ContentMutationAction<TPublishArgs, TToolArgs> {
 }
 
 /** @action-case editor.tools.write.discard [auth,validation,happy,error,e2e] — Discard an unpublished draft via MCP tool */
-@DiServerAction(discardToken, { description: 'Throws a draft away. The live page stays as it is.', tool: { name: 'discard_draft' } })
+@DiServerAction(discardToken, { description: 'Throws a draft away. The live page stays as it is.', tool: { name: 'discard_draft' }, capabilities: ['host.outbound'] })
 class ToolDiscardDraft extends ContentMutationAction<TDiscardArgs, TToolArgs> {
   constructor(@DiInject(CONTENT_MUTATIONS_TOKEN) private readonly mutations: IContentMutationPort) {
     super();
@@ -146,6 +148,7 @@ class ToolDiscardDraft extends ContentMutationAction<TDiscardArgs, TToolArgs> {
 @DiServerAction(saveToken, {
   description: 'Replaces a draft\'s page with the one given — the whole tree, route and meta — as one step of its history. For a new layout of a small page; to change a part of a page use edit_draft. `seq` is the one last read; the save is refused when somebody saved after it. Unknown references come back as warnings — publishing refuses them.',
   tool: { name: 'save_draft' },
+  capabilities: ['host.outbound'],
 })
 class ToolSaveDraft extends ContentMutationAction<TSaveArgs, TToolArgs> {
   constructor(

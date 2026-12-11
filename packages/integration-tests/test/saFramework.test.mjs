@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { build } from '../../build/src/build.mjs';
+import { evaluateModule } from '../../cli/src/evaluate.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -16,7 +17,7 @@ describe('server-action framework bundling', () => {
   let state = null;
 
   beforeAll(async () => {
-    state = await build(root, { ...nodeBinding, log: () => {} });
+    state = await build(root, { ...nodeBinding, evaluate: evaluateModule, log: () => {} });
   }, COLD_BUILD_TIMEOUT);
 
   it('bundles a DI + executor-aspect server module into a clean Web-API monolith with no node builtins', () => {
@@ -37,4 +38,32 @@ describe('server-action framework bundling', () => {
     expect(/ZodError|safeParse/.test(code), 'zod IS bundled — the execution aspect lives in the monolith').toBe(true);
     expect(code.includes('SERVER_ACTION_NOT_FOUND'), 'executor aspect (action resolve + error mapping) bundled in').toBe(true);
   });
+
+  it('writes declarative action capabilities into the private release manifest', () => {
+    const manifestRaw = state.fs.get('private/@fixture/saframework@0.0.1/manifest.json');
+    expect(manifestRaw).toBeTruthy();
+    const manifest = JSON.parse(manifestRaw);
+    const echoEntity = manifest.entities.find((e) => e.id === '@fixture/saframework@0.0.1/echo/server');
+    expect(echoEntity?.offers?.actions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'echo', capabilities: [] }),
+      expect.objectContaining({ name: 'whence', capabilities: ['block.settings'] }),
+    ]));
+  });
+
+  it('fails the build fatally when block.settings capability disagrees with ServerActionToken.blockContext', async () => {
+    const baseFs = nodeBinding.fileSystem;
+    const serverFile = path.join(root, 'tiles/echo/echo.server.ts');
+    const overlaidFs = Object.assign(Object.create(Object.getPrototypeOf(baseFs)), baseFs, {
+      readFile(p, enc) {
+        const raw = baseFs.readFile(p, enc);
+        if (path.resolve(p) !== path.resolve(serverFile) || typeof raw !== 'string') return raw;
+        return raw.replace(
+          '@DiServerAction(echoToken)',
+          "@DiServerAction(echoToken, { capabilities: ['block.settings'] })",
+        );
+      },
+    });
+    await expect(build(root, { ...nodeBinding, fileSystem: overlaidFs, evaluate: evaluateModule, log: () => {} }))
+      .rejects.toThrow(/blockContext: true/);
+  }, COLD_BUILD_TIMEOUT);
 });

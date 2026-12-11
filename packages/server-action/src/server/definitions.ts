@@ -1,7 +1,7 @@
 import { DiService, SingleDiToken } from '@mosetta/di';
 import type { TConstructable } from '@mosetta/di';
 import { z, ZodType } from 'zod';
-import type { IBlock, ICaller, IDescribedPermission, IEndpointCall, ServerActionStreamToken, ServerActionToken, ServerSerializer } from '../core/core';
+import type { IBlock, ICaller, IDescribedPermission, IEndpointCall, ServerActionStreamToken, ServerActionToken, ServerSerializer, TActionCapability } from '../core/core';
 import { ServerActionInvariantError } from '../errors';
 import type { IIsolateContext, IServerActionIsolateEnv } from './tokens';
 
@@ -67,11 +67,15 @@ export function __createSyntheticServerActionToken<TIn extends {}, TOut>(
 }
 
 export interface IServerActionAbout {
-  readonly description: string;
+  readonly description?: string;
   readonly tool?: boolean | { readonly name?: string };
   readonly readOnly?: boolean;
   readonly address?: boolean | { readonly route?: string };
   readonly permission?: IDescribedPermission;
+  /** required host capabilities; disabling any via host policy refuses the call with 403 before execution */
+  readonly capabilities?: readonly TActionCapability[];
+  /** optional host capabilities; disabling one via host policy omits that grant so the action can degrade cleanly */
+  readonly optionalCapabilities?: readonly TActionCapability[];
 }
 
 export interface IServerEndpointAbout {
@@ -86,7 +90,12 @@ export const ACTION_ABOUT = Symbol.for('mosetta.server-action.about');
 export const ENDPOINT_ABOUT = Symbol.for('mosetta.server-endpoint.about');
 
 export interface IMarkedAction {
-  [ACTION_ABOUT]?: { readonly name: string; readonly about: IServerActionAbout | null; readonly stream?: boolean };
+  [ACTION_ABOUT]?: {
+    readonly name: string;
+    readonly about: IServerActionAbout | null;
+    readonly stream?: boolean;
+    readonly tokenBlockContext?: boolean;
+  };
 }
 
 export interface IMarkedEndpoint {
@@ -100,21 +109,33 @@ export function DiServerAction<TIn extends {}, TOut>(
   return function DiServerActionDecorator(target: TConstructable<ServerAction<TIn, TOut>>): void {
     const syntheticToken = __createSyntheticServerActionToken<TIn, TOut>(serverActionToken.actionName);
     DiService(syntheticToken)(target);
-    (target as unknown as IMarkedAction)[ACTION_ABOUT] = { name: serverActionToken.actionName, about: about ?? null };
+    (target as unknown as IMarkedAction)[ACTION_ABOUT] = {
+      name: serverActionToken.actionName,
+      about: about ?? null,
+      tokenBlockContext: Boolean(serverActionToken.blockContext),
+    };
   };
 }
 
 /** A streaming action of this module, by its token's name. */
 export function DiServerStreamAction<TIn extends {}, TEvent>(
   token: ServerActionStreamToken<TIn, TEvent>,
-  about?: Pick<IServerActionAbout, 'description' | 'permission'>,
+  about?: Pick<IServerActionAbout, 'description' | 'permission' | 'capabilities' | 'optionalCapabilities'>,
 ): (target: TConstructable<ServerStreamAction<TIn, TEvent>>) => void {
   return function DiServerStreamActionDecorator(target: TConstructable<ServerStreamAction<TIn, TEvent>>): void {
     DiService(__createSyntheticServerActionToken(token.actionName))(target as unknown as TConstructable<ServerAction<TIn, unknown>>);
     (target as unknown as IMarkedAction)[ACTION_ABOUT] = {
       name: token.actionName,
-      about: about ? { description: about.description, ...(about.permission ? { permission: about.permission } : {}) } : null,
+      about: about
+        ? {
+          ...(about.description !== undefined ? { description: about.description } : {}),
+          ...(about.permission ? { permission: about.permission } : {}),
+          ...(about.capabilities ? { capabilities: about.capabilities } : {}),
+          ...(about.optionalCapabilities ? { optionalCapabilities: about.optionalCapabilities } : {}),
+        }
+        : null,
       stream: true,
+      tokenBlockContext: Boolean(token.blockContext),
     };
   };
 }

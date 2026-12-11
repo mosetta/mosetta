@@ -82,24 +82,37 @@ class OutputFS {
  * its actions (with what each offers: a tool, an address) and its handlers — or null when it says
  * nothing (built with a framework before modules could say) or cannot be run here.
  */
+const FATAL_DESCRIBE_CODES = new Set(['CAPABILITY_MISMATCH', 'INVALID_CAPABILITY', 'CONFLICTING_PERMISSION']);
+
 async function offersOf(jsCode, evaluate) {
+  let res;
   try {
     const module = await evaluate(jsCode);
     const fetchOf = module?.default?.fetch;
     if (typeof fetchOf !== 'function') return null;
-    const res = await fetchOf(new Request('https://build.invalid/api/server-action/describe/describe', { method: 'POST', headers: { 'x-mosetta-describe': '1' } }));
-    if (!res.ok) return null;
-    const said = await res.json();
-    if (!Array.isArray(said?.actions) || !Array.isArray(said?.handlers)) return null;
-    // every action, with what it offers (a tool, an address, declared permissions) — the site's editors may bind any of them
-    // to an address, those that offer themselves first
-    const permissions = Array.isArray(said.permissions) && said.permissions.length ? said.permissions : null;
-    return said.actions.length || said.handlers.length || permissions
-      ? { actions: said.actions, handlers: said.handlers, ...(permissions ? { permissions } : {}) }
-      : null;
+    res = await fetchOf(new Request('https://build.invalid/api/server-action/describe/describe', { method: 'POST', headers: { 'x-mosetta-describe': '1' } }));
   } catch {
     return null;
   }
+  if (!res.ok) {
+    const failed = await res.json().catch(() => null);
+    const code = failed?.error?.code;
+    if (typeof code === 'string' && FATAL_DESCRIBE_CODES.has(code)) {
+      const error = new Error(failed?.error?.message || `Server module description failed (${code})`);
+      error.fatal = true;
+      error.code = code;
+      throw error;
+    }
+    return null;
+  }
+  const said = await res.json().catch(() => null);
+  if (!Array.isArray(said?.actions) || !Array.isArray(said?.handlers)) return null;
+  // every action, with what it offers (a tool, an address, declared permissions, capabilities) — the site's editors may bind any of them
+  // to an address, those that offer themselves first
+  const permissions = Array.isArray(said.permissions) && said.permissions.length ? said.permissions : null;
+  return said.actions.length || said.handlers.length || permissions
+    ? { actions: said.actions, handlers: said.handlers, ...(permissions ? { permissions } : {}) }
+    : null;
 }
 
 /** Run `fn` over `items` with at most `limit` concurrent promises, preserving input order. */
@@ -614,6 +627,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
   for (const item of builtServerMods) {
     const { sm } = item;
     if (!item.ok) {
+      if (item.e?.fatal) throw item.e;
       log(`  ! server side ${sm.name}@${sm.namespace} not bundled (${String(item.e.message || item.e)})`
         + ` — skipped; needs @mosetta/server-action Web-API port`);
       continue;

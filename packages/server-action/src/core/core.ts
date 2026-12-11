@@ -18,7 +18,11 @@
  * another tile's server side when the action does not live beside the calling block (left out,
  * the server side of the same tile). `tags` label what a query of the action answers, and
  * `invalidates` names the tags a successful mutation makes stale — every cached query carrying one
- * is fetched again. A `customSerializer` replaces JSON on the wire for both sides.
+ * is fetched again. Set `blockContext: true` only when the server action reads the calling block's
+ * settings (`capabilities: ['block.settings']` or `optionalCapabilities: ['block.settings']` on
+ * `@DiServerAction`; mismatches fail `mosetta build`). Tokens without `blockContext: true`
+ * deduplicate queries page-wide and omit `x-mosetta-block-origin`. A `customSerializer` replaces
+ * JSON on the wire for both sides.
  */
 
 /**
@@ -65,6 +69,22 @@ export type { TExecutionEnv as ExecutionEnv };
 export const EXECUTION_ENV_TOKEN = new SingleDiToken<TExecutionEnv>('@mosetta/server-action/execution-env');
 
 // ---- module description contract ----
+/**
+ * Declarative host capabilities a server action may request on `@DiServerAction` / `@DiServerStreamAction`.
+ * - `'block.settings'` — read the calling block's settings (`IBlock`) from the page/draft via `x-mosetta-block-origin`
+ * - `'content.read'` — private site content store read grant (`ResourceStoreCapability`)
+ * - `'host.outbound'` — delegated host/API callback pass (`SITE_TOKEN.fetch`, content mutations, project memory)
+ *
+ * Reserved for future extensions without breaking the contract: `'db'`, `'telemetry'`, `'secrets'`.
+ */
+export type TActionCapability = 'block.settings' | 'content.read' | 'host.outbound';
+
+export const ACTION_CAPABILITIES: readonly TActionCapability[] = [
+  'block.settings',
+  'content.read',
+  'host.outbound',
+] as const;
+
 /** a permission operation declared by an action or endpoint for its palette's catalogue */
 export interface IDescribedPermission {
   readonly name: string;
@@ -90,6 +110,10 @@ export interface IDescribedAction {
   readonly stream?: boolean;
   /** operation this action declares for its palette's permission catalogue (build-time catalog only) */
   readonly permission?: IDescribedPermission;
+  /** required host capabilities declared by the action (`[]` = none needed; omitted only on legacy pre-capability manifests) */
+  readonly capabilities?: readonly TActionCapability[];
+  /** optional host capabilities declared by the action (degrades cleanly when withheld by policy) */
+  readonly optionalCapabilities?: readonly TActionCapability[];
 }
 
 /** a handler as its module says it: what it does, the route it suggests, what an address of it sets */

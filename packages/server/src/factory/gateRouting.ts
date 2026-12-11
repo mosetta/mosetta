@@ -3,7 +3,7 @@ import type { IBlueprintManifest } from '@mosetta/content/roots';
 import type { ISiteManifest } from '@mosetta/content/manifest';
 import type { ILineInstruction } from '@mosetta/router/core';
 import { BLOCK_GIVEN_HEADER, BLOCK_ORIGIN_HEADER, DRAFT_ACCESS_HEADER, HostContextCodec, serverActionRoute, SERVICE_CALL_HEADER } from '@mosetta/server-action/core';
-import type { IBlock } from '@mosetta/server-action/core';
+import type { IBlock, IDescribedAction, TActionCapability } from '@mosetta/server-action/core';
 import type { IStoreConnector, StoreConnectors } from '@mosetta/stores';
 import type { BlockReader } from '../blockReader';
 import { blockFitsModule } from '../blockReader';
@@ -11,6 +11,7 @@ import type { LruCache } from '../internal/lruCache';
 import type { IPreviewOverride, TOverrides } from '../previewOverride';
 import type { ServerTiming } from '../serverTiming';
 import { ACTION_ROUTE_PREFIX, actionLineInstruction, defaultRootRendererOf, disabledDistributionsOf, manifestAtLatestTools, normalizedSiteUrl, parseServerActionRoute, siteLineInstruction, siteLineSet } from '../siteComposition';
+import type { IFactoryTileDescriptor } from '../siteComposition';
 import { actionCallOf, endpointCallOf, ledEndpoint, matchEndpoint, offersOf, serverToolLeadOf, servicesOffered } from '../siteEndpoints';
 import type { IMatchedEndpoint } from '../siteEndpoints';
 import type { IResponseCache } from '../types';
@@ -45,6 +46,9 @@ export interface ILineChosen {
   readonly block: IBlock | null;
   readonly endpointWord: string | null;
   readonly call?: { readonly url: string; readonly method: string; readonly body: string | null };
+  readonly actionName?: string | null;
+  readonly actionCapabilities?: readonly TActionCapability[];
+  readonly actionOptionalCapabilities?: readonly TActionCapability[];
 }
 
 /** Shared collaborators passed from `FactoryGate` into pipeline stage helpers. */
@@ -132,6 +136,26 @@ async function serveActionOffers(
   });
 }
 
+function describedActionOf(snap: IFactoryTileDescriptor | null, fullId: string, actionName: string): IDescribedAction | null {
+  if (!snap?.offers || !fullId || !actionName) return null;
+  return snap.offers.get(fullId)?.actions.find((action) => action.name === actionName) ?? null;
+}
+
+function actionNeedsBlockSettings(described: IDescribedAction | null): boolean {
+  // Safe legacy fallback: pre-capability manifests omit `capabilities` on described actions.
+  if (!described || described.capabilities === undefined) return true;
+  return described.capabilities.includes('block.settings')
+    || Boolean(described.optionalCapabilities?.includes('block.settings'));
+}
+
+function actionMetaOf(actionName: string, described: IDescribedAction | null): Pick<ILineChosen, 'actionName' | 'actionCapabilities' | 'actionOptionalCapabilities'> {
+  return {
+    actionName: actionName || null,
+    ...(described?.capabilities !== undefined ? { actionCapabilities: described.capabilities } : {}),
+    ...(described?.optionalCapabilities?.length ? { actionOptionalCapabilities: described.optionalCapabilities } : {}),
+  };
+}
+
 async function resolveEndpointLine(
   deps: IGateDeps,
   ctx: {
@@ -153,26 +177,39 @@ async function resolveEndpointLine(
   }));
   const endpoint = ledEndpoint(matched, serverToolLeadOf(snap?.catalog ?? {}, snap?.privateTileHostOf?.keys() ?? []));
   const { module, kind } = endpoint.entry;
-  const path = serverActionRoute(module, (kind === 'action' ? endpoint.entry.action : endpoint.entry.handler) ?? '');
+  const actionName = (kind === 'action' ? endpoint.entry.action : endpoint.entry.handler) ?? '';
+  const path = serverActionRoute(module, actionName);
   const iso = actionLineInstruction(path, site.registry, chosen.disabled, grants.actions, snap);
   if (iso instanceof Response) return iso;
-  return kind === 'action'
-    ? { ...chosen, iso, block: null, endpointWord: null, call: actionCallOf(request, chosen.url, path) }
-    : { ...chosen, iso, block: null, endpointWord: HostContextCodec.encodeEndpoint(endpointCallOf(endpoint)) };
+  if (kind !== 'action') {
+    return { ...chosen, iso, block: null, endpointWord: HostContextCodec.encodeEndpoint(endpointCallOf(endpoint)) };
+  }
+  const described = describedActionOf(snap, module, actionName);
+  return { ...chosen, iso, block: null, endpointWord: null, call: actionCallOf(request, chosen.url, path), ...actionMetaOf(actionName, described) };
 }
 
-function readActionBlock(
+async function readActionBlock(
   deps: IGateDeps,
   ctx: { readonly request: Request; readonly site: ISiteAsked; readonly timing: ServerTiming; readonly fullId: string; readonly overrides?: TOverrides },
 ): Promise<IBlock | null> {
   const from = ctx.request.headers.get(BLOCK_ORIGIN_HEADER);
   const content = from ? ctx.site.manager.pick('content', 'get') : null;
-  if (!from || !content) return Promise.resolve(null);
+  if (!from || !content) return null;
+  let { generation, manifest } = ctx.site;
+  if (deps.mosaicCache !== null && manifest === undefined) {
+    const read = await ctx.timing.measure('generation', () => deps.knowledge.siteManifestFor({
+      manager: ctx.site.manager,
+      selector: ctx.site.selector,
+      useConditional: true,
+    }));
+    generation = read.generation;
+    manifest = read.manifest;
+  }
   return ctx.timing.measure('block', () => deps.blocks.read(from, ctx.fullId, (key) => content.get(key), {
     store: ctx.site.selector,
     draftAccess: ctx.request.headers.get(DRAFT_ACCESS_HEADER) === '1',
-    generation: ctx.site.generation,
-    manifest: ctx.site.manifest ?? undefined,
+    generation,
+    manifest: manifest ?? undefined,
     overrides: ctx.overrides,
   }));
 }
@@ -182,33 +219,34 @@ async function resolveActionLine(
   ctx: { readonly request: Request; readonly site: ISiteAsked; readonly grants: IGrants; readonly timing: ServerTiming; readonly chosen: TBaseChosen },
 ): Promise<ILineChosen | Response> {
   const { request, site, grants, timing, chosen } = ctx;
-  const fullId = parseServerActionRoute(chosen.url.pathname)?.fullId ?? '';
+  const parsed = parseServerActionRoute(chosen.url.pathname);
+  const fullId = parsed?.fullId ?? '';
+  const actionName = parsed?.actionName ?? '';
   if (request.headers.has(SERVICE_CALL_HEADER)) {
     return serviceHandOver(await readActionBlock(deps, { request, site, timing, fullId }));
   }
-  const given = request.headers.get(BLOCK_GIVEN_HEADER);
-  const canReadBlockParallel = given === null && !site.override && request.headers.has(BLOCK_ORIGIN_HEADER);
-  const [snap, parallelBlock] = await Promise.all([
-    timing.measure('catalog', () => deps.knowledge.tileDescriptorFor({
-      manager: site.manager,
-      registry: site.registry,
-      selector: site.selector,
-      epoch: site.epoch,
-      override: site.override,
-      neededVersions: fullId ? extractPackageVersionsFromRefs([fullId]) : new Map(),
-    })),
-    canReadBlockParallel ? readActionBlock(deps, { request, site, timing, fullId }) : Promise.resolve(undefined),
-  ]);
+  const snap = await timing.measure('catalog', () => deps.knowledge.tileDescriptorFor({
+    manager: site.manager,
+    registry: site.registry,
+    selector: site.selector,
+    epoch: site.epoch,
+    override: site.override,
+    neededVersions: fullId ? extractPackageVersionsFromRefs([fullId]) : new Map(),
+  }));
   const iso = actionLineInstruction(chosen.url.pathname, site.registry, chosen.disabled, grants.actions, snap);
   if (iso instanceof Response) return iso;
+  const described = describedActionOf(snap, fullId, actionName);
+  const meta = actionMetaOf(actionName, described);
+  if (!actionNeedsBlockSettings(described)) {
+    return { ...chosen, iso, block: null, endpointWord: null, ...meta };
+  }
+  const given = request.headers.get(BLOCK_GIVEN_HEADER);
   if (given !== null) {
     const block = HostContextCodec.parseBlock(given);
-    return { ...chosen, iso, block: block && blockFitsModule(block.reference, fullId) ? block : null, endpointWord: null };
+    return { ...chosen, iso, block: block && blockFitsModule(block.reference, fullId) ? block : null, endpointWord: null, ...meta };
   }
-  const block = canReadBlockParallel
-    ? (parallelBlock ?? null)
-    : await readActionBlock(deps, { request, site, timing, fullId, overrides: snap?.overrides });
-  return { ...chosen, iso, block, endpointWord: null };
+  const block = await readActionBlock(deps, { request, site, timing, fullId, overrides: snap?.overrides });
+  return { ...chosen, iso, block, endpointWord: null, ...meta };
 }
 
 async function resolveWrittenManifest(deps: IGateDeps, site: ISiteAsked, preview: boolean): Promise<IBlueprintManifest | null | undefined> {

@@ -153,7 +153,7 @@ function HomeMemorySection({ signedIn, repositories }: {
   readonly signedIn: boolean;
   readonly repositories: string | null;
 }): ReactElement | null {
-  const memory = useServerAction({ token: readHomeMemoryToken, input: { journalLimit: HOME_JOURNAL_LIMIT }, scope: 'page' });
+  const memory = useServerAction({ token: readHomeMemoryToken, input: { journalLimit: HOME_JOURNAL_LIMIT } });
   if (!signedIn) return null;
   const loaded = memory.isSuccess();
   const data = loaded ? memory.serverData : null;
@@ -177,7 +177,7 @@ function HomeMemorySection({ signedIn, repositories }: {
 function HomeView({ project, base, palettes }: { project: IProjectInfo; base: string; palettes: readonly IRolePalette[] }): ReactElement {
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
   const addresses = [origin, ...(project.publicOrigin && project.publicOrigin !== origin ? [project.publicOrigin] : [])];
-  const listing = useServerAction({ token: listPagesToken, input: { kinds: ['pages', 'prefabs'] }, scope: 'page' });
+  const listing = useServerAction({ token: listPagesToken, input: { kinds: ['pages', 'prefabs'] } });
   const listed = listing.isSuccess() && listing.serverData.ok ? listing.serverData.pages : null;
   const prefabCount = listing.isSuccess() && listing.serverData.ok ? (listing.serverData.prefabs?.length ?? 0) : null;
   return (

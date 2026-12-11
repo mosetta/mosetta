@@ -134,7 +134,7 @@ function renderListingGuard(
 
 function EntityPanel({ words, compact }: { readonly words: IEntityWords; readonly compact: boolean }): ReactElement | null {
   const scopeId = useSelectedScope();
-  const pages = useServerAction({ token: listPagesToken, input: { kind: words.kind, scopeId }, scope: 'page' });
+  const pages = useServerAction({ token: listPagesToken, input: { kind: words.kind, scopeId } });
   const own = useComponent().reference;
   const di = useDi(DI_CONTAINER_TOKEN);
   const query = useMemo(() => ensureQueryParams(di), [di]);

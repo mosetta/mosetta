@@ -198,9 +198,13 @@ async action({ input, block }: IServerActionPayload<IBookingInput>) {
 - `block` is `{ page, node, reference, settings, draft }`: the page's name, the block's id on it, the
   block's tile, its settings as stored, and whether it was read from a draft. A translated text in
   the settings stays a reference (`{ $ref: … }`), as the page stores it.
-- The component side does nothing for it: `useServerAction` says which block on which page calls.
-  The host finds that block on the page as published; in a draft's preview, in the draft — for the
-  site's editors only, everybody else gets the published page.
+- Actions that read the calling block's settings declare `capabilities: ['block.settings']` (or
+  `optionalCapabilities: ['block.settings']`) on `@DiServerAction` and `blockContext: true` on the
+  shared `ServerActionToken` (`mosetta build` fails if they disagree). Actions without
+  `'block.settings'` skip `BlockReader` on the server and automatically deduplicate queries
+  page-wide on the client without sending `x-mosetta-block-origin`.
+- When enabled, the host finds the calling block on the page as published; in a draft's preview, in
+  the draft — for the site's editors only, everybody else gets the published page.
 - `block` is `null` when the call comes from no page, when the block is not on the page as published
   (a stale tab, a new block not published yet), or when it is not a tile of this palette at the
   action's own version. An action that needs the block's settings refuses then: never fall back to

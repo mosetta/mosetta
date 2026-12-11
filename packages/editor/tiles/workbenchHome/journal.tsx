@@ -26,7 +26,7 @@ export function JournalCard({ initialLoaded, initialEntries }: {
   readonly initialLoaded?: boolean;
   readonly initialEntries?: readonly IJournalEntry[];
 } = {}): ReactElement | null {
-  const read = useServerActionCall(readJournalToken, { scope: 'page' });
+  const read = useServerActionCall(readJournalToken);
   const managedBySeed = initialLoaded !== undefined;
   const [entries, setEntries] = useState<readonly IJournalEntry[] | null>(() => (initialLoaded ? (initialEntries ?? []) : null));
   useEffect(() => {

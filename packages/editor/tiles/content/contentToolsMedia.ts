@@ -35,6 +35,7 @@ const copyToken = ContentToolsSupport.token<TCopyArgs, unknown>('toolUploadMedia
   description: 'A link that shows a draft (or a published revision) to whoever opens it — read only, no sign-in, no account — until it expires: a day unless asked, a week at most. For showing work to somebody who does not edit the site. With `override`, the link shows some blocks taken from a draft build of the site\'s palette — on every page of the site the person opens from it.',
   tool: { name: 'share_preview' },
   readOnly: true,
+  capabilities: ['content.read', 'host.outbound'],
 })
 class ToolSharePreview extends ContentAction<TShareArgs, TToolArgs> {
   constructor(
@@ -80,6 +81,7 @@ class ToolSharePreview extends ContentAction<TShareArgs, TToolArgs> {
 @DiServerAction(placeToken, {
   description: 'A short-lived PUT to private staging for one image or video (png, jpeg, gif, webp, avif up to 20 MB; mp4, webm up to 100 MB; no SVG). PUT the bytes with exactly the headers given, before expiresAtMs. This only fills private staging; call complete_media after PUT to save a private reference; publish_media is a separate operation.',
   tool: { name: 'media_upload_url' },
+  capabilities: ['host.outbound'],
 })
 class ToolMediaUploadUrl extends ContentAction<TPlaceArgs, TToolArgs> {
   protected override readonly targetScope = true;
@@ -114,6 +116,7 @@ class ToolMediaUploadUrl extends ContentAction<TPlaceArgs, TToolArgs> {
 @DiServerAction(finalizeMediaToken, {
   description: 'Saves staged bytes after a fresh content.edit check by the original uploader; returns a private resource reference.',
   tool: { name: 'complete_media' },
+  capabilities: ['host.outbound'],
 })
 class ToolFinalizeMedia extends ServerAction<{ ticket: string }, TToolArgs> {
   constructor(@DiInject(SITE_TOKEN) private readonly site: ISiteOfCall) {
@@ -140,6 +143,7 @@ class ToolFinalizeMedia extends ServerAction<{ ticket: string }, TToolArgs> {
 @DiServerAction(publishMediaToken, {
   description: 'Publishes immutable saved media with content.publish in its actual saved scope; content.read is not required.',
   tool: { name: 'publish_media' },
+  capabilities: ['host.outbound'],
 })
 class ToolPublishMedia extends ServerAction<TPublishMedia, TToolArgs> {
   constructor(@DiInject(SITE_TOKEN) private readonly site: ISiteOfCall) {
@@ -165,6 +169,7 @@ class ToolPublishMedia extends ServerAction<TPublishMedia, TToolArgs> {
 @DiServerAction(copyToken, {
   description: 'Copies an image from a public address into the site\'s media store (png, jpeg, gif, webp, avif up to 20 MB) and gives its public address for a block\'s settings.',
   tool: { name: 'upload_media_from_url' },
+  capabilities: ['host.outbound'],
 })
 class ToolUploadMediaFromUrl extends ContentAction<TCopyArgs, TToolArgs> {
   protected override readonly targetScope = true;
@@ -234,6 +239,7 @@ class ToolUploadMediaFromUrl extends ContentAction<TCopyArgs, TToolArgs> {
     + 'Give an SVG you draw (viewBox 0 0 64 64, a few bold shapes that read at 16 px, at most three colours, shapes only) or the https address of a picture '
     + '(png, ico, webp, gif, jpeg or svg — the old site\'s favicon is copied in); remove: true goes back to none.',
   tool: { name: 'set_site_icon' },
+  capabilities: ['host.outbound'],
 })
 class ToolSetSiteIcon extends ContentAction<ISiteIconAsk, { icon: string | null }> {
   protected override readonly fixedScope = 'common';

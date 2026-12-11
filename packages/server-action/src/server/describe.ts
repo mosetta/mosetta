@@ -1,5 +1,6 @@
 import { z, ZodType } from 'zod';
-import type { IDescribedAction, IDescribedHandler, IDescribedPermission, IModuleDescription } from '../core/core';
+import { ACTION_CAPABILITIES } from '../core/core';
+import type { IDescribedAction, IDescribedHandler, IDescribedPermission, IModuleDescription, TActionCapability } from '../core/core';
 import { ServerActionInvariantError } from '../errors';
 import { ACTION_ABOUT, ENDPOINT_ABOUT } from './definitions';
 import type { ICreateSchema, IMarkedAction, IMarkedEndpoint } from './definitions';
@@ -50,16 +51,63 @@ function describedAddress(address: boolean | { readonly route?: string } | undef
   return typeof address === 'object' && address.route ? { route: address.route } : {};
 }
 
+const KNOWN_CAPABILITIES = new Set<string>(ACTION_CAPABILITIES);
+
+function normalizeCapabilities(actionName: string, list: readonly TActionCapability[] | undefined): TActionCapability[] {
+  if (!list?.length) return [];
+  const out: TActionCapability[] = [];
+  for (const cap of list) {
+    if (typeof cap !== 'string' || !KNOWN_CAPABILITIES.has(cap)) {
+      throw new ServerActionInvariantError(
+        'INVALID_CAPABILITY',
+        `action "${actionName}" declares unknown capability "${String(cap)}"`,
+        { status: 400, exposure: 'internal' },
+      );
+    }
+    if (!out.includes(cap)) out.push(cap);
+  }
+  return out;
+}
+
+function validateBlockSettingsParity(
+  marked: NonNullable<IMarkedAction[typeof ACTION_ABOUT]>,
+  capabilities: readonly TActionCapability[],
+  optionalCapabilities: readonly TActionCapability[],
+): void {
+  const declaresBlock = capabilities.includes('block.settings') || optionalCapabilities.includes('block.settings');
+  const tokenBlock = Boolean(marked.tokenBlockContext);
+  if (declaresBlock && !tokenBlock) {
+    throw new ServerActionInvariantError(
+      'CAPABILITY_MISMATCH',
+      `action "${marked.name}" declares 'block.settings' on @DiServerAction, so its token must set blockContext: true`,
+      { status: 400, exposure: 'internal' },
+    );
+  }
+  if (!declaresBlock && tokenBlock) {
+    throw new ServerActionInvariantError(
+      'CAPABILITY_MISMATCH',
+      `action "${marked.name}" sets blockContext: true on its token, so @DiServerAction must declare 'block.settings' in capabilities or optionalCapabilities`,
+      { status: 400, exposure: 'internal' },
+    );
+  }
+}
+
 function describeActionEntry(
   service: unknown,
   marked: NonNullable<IMarkedAction[typeof ACTION_ABOUT]>,
 ): IDescribedAction {
   const input = inputSchemaOf(service);
   const about = marked.about;
+  const capabilities = normalizeCapabilities(marked.name, about?.capabilities);
+  const optionalCapabilities = normalizeCapabilities(marked.name, about?.optionalCapabilities)
+    .filter((cap) => !capabilities.includes(cap));
+  validateBlockSettingsParity(marked, capabilities, optionalCapabilities);
   const base = {
     name: marked.name,
     description: about?.description ?? '',
     input,
+    capabilities,
+    ...(optionalCapabilities.length ? { optionalCapabilities } : {}),
     ...(about?.permission ? { permission: about.permission } : {}),
   };
   if (marked.stream) return { ...base, stream: true };

@@ -25,7 +25,7 @@ abstract class PersonalMemoryAction<TInput, TOutput> extends ServerAction<TInput
 }
 
 /** @action-case editor.memory.personal.list-conversations [auth,validation,happy,error] — List personal assistant conversations newest first */
-@DiServerAction(listConversationsToken, { description: 'The person\'s conversations with the assistant on this site, the newest first', readOnly: true })
+@DiServerAction(listConversationsToken, { description: 'The person\'s conversations with the assistant on this site, the newest first', readOnly: true, capabilities: [] })
 class ListConversationsAction extends PersonalMemoryAction<{}, { conversations: readonly IConversationHead[] }> {
   constructor(@DiInject(PERSONAL_MEMORY_TOKEN) memory: IPersonalMemory) {
     super(memory);
@@ -41,7 +41,7 @@ class ListConversationsAction extends PersonalMemoryAction<{}, { conversations: 
 }
 
 /** @action-case editor.memory.personal.read-conversation [auth,validation,happy,error] — Read a single kept personal conversation by ID */
-@DiServerAction(readConversationToken, { description: 'One of the person\'s conversations, as the workbench kept it', readOnly: true })
+@DiServerAction(readConversationToken, { description: 'One of the person\'s conversations, as the workbench kept it', readOnly: true, capabilities: [] })
 class ReadConversationAction extends PersonalMemoryAction<{ id: string }, { conversation: IKeptConversation | null }> {
   constructor(@DiInject(PERSONAL_MEMORY_TOKEN) memory: IPersonalMemory) {
     super(memory);
@@ -57,7 +57,7 @@ class ReadConversationAction extends PersonalMemoryAction<{ id: string }, { conv
 }
 
 /** @action-case editor.memory.personal.keep-conversation [auth,validation,happy,error] — Save personal conversation state within size budget */
-@DiServerAction(keepConversationToken, { description: 'The person\'s conversation kept as the workbench holds it — the oldest go past fifty' })
+@DiServerAction(keepConversationToken, { description: 'The person\'s conversation kept as the workbench holds it — the oldest go past fifty', capabilities: [] })
 class KeepConversationAction extends PersonalMemoryAction<{ id: string; title: string; state: IConversationState }, TKept> {
   constructor(@DiInject(PERSONAL_MEMORY_TOKEN) memory: IPersonalMemory) {
     super(memory);
@@ -80,7 +80,7 @@ class KeepConversationAction extends PersonalMemoryAction<{ id: string; title: s
 }
 
 /** @action-case editor.memory.personal.remove-conversation [auth,validation,happy,error] — Remove a kept personal conversation by ID */
-@DiServerAction(removeConversationToken, { description: 'One of the person\'s conversations removed' })
+@DiServerAction(removeConversationToken, { description: 'One of the person\'s conversations removed', capabilities: [] })
 class RemoveConversationAction extends PersonalMemoryAction<{ id: string }, { conversations: readonly IConversationHead[] }> {
   constructor(@DiInject(PERSONAL_MEMORY_TOKEN) memory: IPersonalMemory) {
     super(memory);
@@ -96,7 +96,7 @@ class RemoveConversationAction extends PersonalMemoryAction<{ id: string }, { co
 }
 
 /** @action-case editor.memory.personal.take-task [auth,validation,happy,error] — Claim a waiting onboarding task once for the caller */
-@DiServerAction(takeTaskToken, { description: 'The task left on the site for the assistant of the person who asks, handed over — once' })
+@DiServerAction(takeTaskToken, { description: 'The task left on the site for the assistant of the person who asks, handed over — once', capabilities: [] })
 class TakeTaskAction extends PersonalMemoryAction<{}, { task: IWaitingTask | null }> {
   constructor(@DiInject(PERSONAL_MEMORY_TOKEN) memory: IPersonalMemory) {
     super(memory);

@@ -14,7 +14,7 @@ import {
 
 /** Lists catalog components, distributions, and library prefabs for the editor palette. */
 /** @action-case editor.content.list-components [auth,validation,happy,error,e2e] — List catalog components, distributions, and library prefabs */
-@DiServerAction(listComponentsToken)
+@DiServerAction(listComponentsToken, { capabilities: [] })
 export class ListComponentsAction extends ContentAction<{ types?: string[]; refs?: string[] }, { components: ICatalogEntry[]; distributions: IDistributionEntry[]; prefabs: ILibraryPrefabEntry[] }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository,
@@ -39,7 +39,7 @@ export class ListComponentsAction extends ContentAction<{ types?: string[]; refs
 
 /** Lists catalog palettes that declare workbench roles. */
 /** @action-case editor.content.palette-roles [auth,validation,happy,error,e2e] — List catalog palettes declaring workbench roles */
-@DiServerAction(paletteRolesToken)
+@DiServerAction(paletteRolesToken, { capabilities: [] })
 export class PaletteRolesAction extends ContentAction<{}, { palettes: IPaletteRoles[] }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository,
@@ -59,7 +59,7 @@ export class PaletteRolesAction extends ContentAction<{}, { palettes: IPaletteRo
 
 /** Lists draft builds published by the site's tile palettes. */
 /** @action-case editor.content.palette-drafts [auth,validation,happy,error] — List draft builds published by tile palettes */
-@DiServerAction(paletteDraftsToken)
+@DiServerAction(paletteDraftsToken, { capabilities: [] })
 export class PaletteDraftsAction extends ContentAction<{}, { palettes: IPaletteDrafts[] }> {
   constructor(
     @DiInject(CONTENT_REPOSITORY_TOKEN) accessContent: ContentRepository,

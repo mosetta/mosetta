@@ -41,11 +41,26 @@
  * @topic Actions as tools and addresses
  *
  * The second argument of `@DiServerAction(token, about)` says what the action is for in a line
- * (`description`) and what the site's editors may do with it: `tool: true` offers it to the
- * site's assistants, which call it as the person they signed in as (`readOnly` lets an assistant
- * call it without asking first); `address: true` (or `{ route: '/api/orders' }`) lets the editors
- * give it a route of its own — a request there comes to it as a call, the body its input, a GET's
- * query its input — a JSON API without a handler. `authorize` decides either way.
+ * (`description`), what host capabilities it needs (`capabilities` / `optionalCapabilities`), and
+ * what the site's editors may do with it: `tool: true` offers it to the site's assistants, which
+ * call it as the person they signed in as (`readOnly` lets an assistant call it without asking
+ * first); `address: true` (or `{ route: '/api/orders' }`) lets the editors give it a route of its
+ * own — a request there comes to it as a call, the body its input, a GET's query its input — a
+ * JSON API without a handler. `authorize` decides either way.
+ *
+ * Host capabilities (`TActionCapability`):
+ * - `'block.settings'` — reads the calling block's settings (`IBlock`) from the page/draft via
+ *   `x-mosetta-block-origin`; requires `blockContext: true` on the matching `ServerActionToken`
+ *   (verified at `mosetta build`). Actions without `'block.settings'` skip `BlockReader` on the
+ *   server and deduplicate queries page-wide on the client automatically.
+ * - `'content.read'` — private site content store read grant (`ResourceStoreCapability`).
+ * - `'host.outbound'` — delegated host/API callback pass (`SITE_TOKEN.fetch`, content mutations,
+ *   project memory).
+ *
+ * Future host extensions will declare `'db'`, `'telemetry'`, and `'secrets'` through the same
+ * `capabilities` / `optionalCapabilities` fields. Disabling a required capability via host policy
+ * fails closed with `403 FORBIDDEN` before the isolate runs; disabling an optional capability runs
+ * the action without that grant so it can degrade cleanly.
  */
 
 /**
@@ -82,7 +97,7 @@
  * import { bookToken } from './bookingCommon';
  * import type { IBookingInput } from './bookingCommon';
  *
- * @DiServerAction(bookToken, { description: 'Books a slot', tool: true })
+ * @DiServerAction(bookToken, { description: 'Books a slot', tool: true, capabilities: ['block.settings'] })
  * class BookAction extends ServerAction<IBookingInput, { ok: boolean }> {
  *   constructor(@DiInject(SECRETS_TOKEN) private readonly secrets: ISecrets) {
  *     super();
@@ -186,8 +201,8 @@ export { createPlatformStartSchemas } from './platformStart';
 export type { IPlatformStartSchemas, TPlatformStartCommand, TPlatformStartInput } from './platformStart';
 export { DATABASE_TOKEN, databaseOf, parameterOf } from './database';
 export type { IDatabase, IDatabaseMeta, IDatabaseQuery, IDatabaseRpc, IDatabaseStatement, IMigration, IPreparedStatement, TDatabaseValue } from './database';
-export { BLOCK_TOKEN, CALLER_TOKEN, HostContextCodec, IDENTITY_HEADER, ServerActionStreamToken } from '../core/core';
-export type { ISiteCode, ISiteOfCall, IBlock, ICaller, IDescribedAction, IDescribedHandler, IDescribedPermission, IEndpointCall, IModuleDescription } from '../core/core';
+export { ACTION_CAPABILITIES, BLOCK_TOKEN, CALLER_TOKEN, HostContextCodec, IDENTITY_HEADER, ServerActionStreamToken } from '../core/core';
+export type { ISiteCode, ISiteOfCall, IBlock, ICaller, IDescribedAction, IDescribedHandler, IDescribedPermission, IEndpointCall, IModuleDescription, TActionCapability } from '../core/core';
 export { ZodJsonSchemaConverter } from './jsonSchema';
 export { CodeIoStore, CodeIoSession, CodeIoRefused, CODE_IO_ORIGIN, CODE_IO_ERROR, CODE_IO_META } from './codeIo';
 export { ServerActionError, ServerActionInvariantError } from '../errors';
