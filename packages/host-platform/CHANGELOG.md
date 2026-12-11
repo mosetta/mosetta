@@ -1,5 +1,27 @@
 # @mosetta/host-platform
 
+## 0.0.18
+
+### Patch Changes
+
+- Freeze Layer 2 Author SDK entrypoints with `.api.txt` snapshots and build preflight guards (PM-0031), add portable mark-and-sweep operator GC with `POST /v1/operator/gc` and `mosetta operator gc` (PM-0035), and unify 3-adapter contract parity verification (PM-0032).
+- Updated dependencies
+  - @mosetta/core@0.0.57
+  - @mosetta/browser-forge@0.0.18
+  - @mosetta/content@0.0.57
+  - @mosetta/github@0.0.8
+  - @mosetta/identity@0.0.57
+  - @mosetta/models@0.0.9
+  - @mosetta/server@0.0.57
+  - @mosetta/server-action@0.0.57
+  - @mosetta/settings@0.0.57
+  - @mosetta/stores@0.0.57
+  - @mosetta/telemetry@0.0.11
+  - @mosetta/tenancy@0.0.57
+  - @mosetta/web-scout@0.0.8
+  - @mosetta/build@0.0.57
+  - @mosetta/tar@0.0.57
+
 ## 0.0.17
 
 ### Patch Changes

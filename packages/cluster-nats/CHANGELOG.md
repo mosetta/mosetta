@@ -1,5 +1,12 @@
 # @mosetta/cluster-nats
 
+## 0.0.8
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/core@0.0.57
+
 ## 0.0.7
 
 ### Patch Changes

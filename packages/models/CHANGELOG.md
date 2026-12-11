@@ -1,5 +1,12 @@
 # @mosetta/models
 
+## 0.0.9
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/core@0.0.57
+
 ## 0.0.8
 
 ### Patch Changes
