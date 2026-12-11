@@ -51,8 +51,9 @@ function openProjectStores(
   fetchImpl: typeof fetch,
 ): IProjectStores {
   const find = (kind: TGcStorePlane): GcStoreClient | null => {
-    const conn = connectors.find((c) => c.store === kind && c.intent === 'read-write')
-      ?? connectors.find((c) => c.store === kind);
+    const listable = (c: IStoreConnector): boolean => c.store === kind && c.connector.transport !== 'web';
+    const conn = connectors.find((c) => listable(c) && c.intent === 'read-write')
+      ?? connectors.find(listable);
     return conn ? new GcStoreClient(conn, fetchImpl) : null;
   };
   return {

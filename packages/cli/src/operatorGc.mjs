@@ -89,7 +89,8 @@ export async function runOperatorGcCommand(root, parsed, options = {}) {
 
   let token = env.MOSETTA_OPERATOR_TOKEN || env.MOSETTA_API_TOKEN || null;
   if (!token && cabinetOrigin) {
-    token = await tokenFor(cabinetOrigin, { fetch: fetchImpl });
+    const resolved = await tokenFor(cabinetOrigin, { fetchImpl, destination: apiOrigin });
+    token = typeof resolved === 'string' ? resolved : (resolved?.token ?? null);
   }
   if (!token) {
     throw new Error('operator gc: operator authentication required (set MOSETTA_OPERATOR_TOKEN / MOSETTA_API_TOKEN or run `mosetta login`)');

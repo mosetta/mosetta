@@ -402,4 +402,25 @@ describe('PM-0035 idempotent mark-and-sweep GC', () => {
     expect(lines.join('\n')).toContain('DRY-RUN');
     expect(lines.join('\n')).toContain('2.0 KB');
   });
+
+  it('skips read-only web CDN connectors without throwing StoreOpError', async () => {
+    const db = openMemorySqlDb();
+    await db.prepare(
+      'INSERT INTO projects (id, subdomain, status, mode, storage_prefix, created_at, namespace, ready) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ).bind('p-web', 'platform-web', 'active', 'shared', 'projects/platform-web/', new Date(OLD).toISOString(), 'platform-web', 1).run();
+    const store = new MemoryObjectStore();
+    const res = await runOperatorGc({
+      database: db,
+      contentFetch: objectStoreFetch(store, { endpoint: 'https://s3.gc.test/', bucket: 'content' }),
+      providers: () => [
+        { name: 'platform-cdn', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.example.invalid/' } },
+        { name: 'content-s3', store: 'content', intent: 'read-write', connector: { transport: 's3', endpoint: 'https://s3.gc.test/', bucket: 'content', prefix: 'projects/platform-web/' } },
+      ],
+      apply: false,
+      nowMs: NOW,
+    });
+    expect(res.ok).toBe(true);
+    expect(res.summary.projectsScanned).toBe(1);
+    expect(res.summary.deletedObjects).toBe(0);
+  });
 });
