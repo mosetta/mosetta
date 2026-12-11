@@ -12,6 +12,8 @@
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
@@ -304,17 +306,34 @@ function createMcpClient(apiOrigin, accessToken) {
 
 async function startDevRuntimeHost() {
   const hostScript = path.join(HERE, 'devRuntimeParityHost.ts');
-  const child = spawn('pnpm', ['exec', 'jiti', hostScript], {
+  const cliRequire = createRequire(path.join(REPO_ROOT, 'packages/cli/package.json'));
+  const esbuild = cliRequire('esbuild');
+  const bundledPath = path.join(os.tmpdir(), `mosetta-parity-host-${process.pid}-${Date.now()}.mjs`);
+  await esbuild.build({
+    entryPoints: [hostScript],
+    outfile: bundledPath,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node22',
+    external: ['node:*'],
+    banner: {
+      js: "import { createRequire as __mosettaCreateRequire } from 'node:module'; const require = __mosettaCreateRequire(import.meta.url);",
+    },
+  });
+  const child = spawn(process.execPath, [bundledPath], {
     cwd: REPO_ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env },
   });
+  const cleanupBundle = () => { try { fs.unlinkSync(bundledPath); } catch { /* ignore */ } };
   let stderrBuf = '';
   child.stderr.on('data', (chunk) => { stderrBuf += chunk.toString('utf8'); });
 
   const info = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       child.kill('SIGTERM');
+      cleanupBundle();
       reject(new Error(`devRuntimeParityHost failed to start within 15s: ${stderrBuf}`));
     }, 15_000);
     const rl = readline.createInterface({ input: child.stdout });
@@ -330,6 +349,7 @@ async function startDevRuntimeHost() {
       try {
         resolve(JSON.parse(line.slice(idx + prefix.length)));
       } catch (err) {
+        cleanupBundle();
         reject(new Error(`Bad host startup line "${line}": ${err} (stderr: ${stderrBuf})`));
       }
     });
@@ -338,6 +358,7 @@ async function startDevRuntimeHost() {
       settled = true;
       clearTimeout(timer);
       rl.close();
+      cleanupBundle();
       reject(new Error(`devRuntimeParityHost exited early (${code}): ${stderrBuf}`));
     });
   });
@@ -349,6 +370,7 @@ async function startDevRuntimeHost() {
     stop: async () => {
       child.kill('SIGTERM');
       await new Promise((r) => child.once('exit', r));
+      cleanupBundle();
     },
   };
 }
