@@ -1,5 +1,11 @@
 # @mosetta/host-platform
 
+## 0.0.14
+
+### Patch Changes
+
+- Cache immutable palette release manifests and revalidate index.json via conditionalGet with workerd-safe in-flight coalescing in ProjectPermissionCatalogues, and reuse request-scoped permissions in projectMemoryRuntime.
+
 ## 0.0.13
 
 ### Patch Changes

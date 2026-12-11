@@ -6,6 +6,7 @@ import type { IDatabaseRpc } from '@mosetta/server-action/server';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { ProjectPermissionCatalogues } from '../../permissions/projectPermissions';
 import type { IRootSourceAdmission, IRootSourcePolicyPort } from '../../bridges/sourcePolicyPort';
+import { requestScopedPermissions } from '../content/contentRuntime';
 import { MaterializedProjectAuthorization } from '../resourceAuthority';
 import { ProjectMemoryAuthority } from './projectMemoryAuthority';
 import { RootProjectMemory } from './projectMemory';
@@ -58,7 +59,8 @@ async function openProjectMemory(options: IOpenProjectMemoryOptions): Promise<Ro
   }
   const people = new SqlRegistry(config.database);
   const sessions = new SqlIdentitySessions(config.database);
-  const projectSource = new MaterializedProjectAuthorization(catalogues, people, actual.sourceKey, config.providers, config.permissions, Date.now, actual);
+  const scopedPermissions = requestScopedPermissions(config.permissions);
+  const projectSource = new MaterializedProjectAuthorization(catalogues, people, actual.sourceKey, config.providers, scopedPermissions, Date.now, actual);
   const current = new CurrentProjectAccess(sessions, sessions, projectSource, Date.now, config.ttlMs);
   const authority = await ProjectMemoryAuthority.bind(projectId, originalPass, config.verifier, current, {
     slot: bound.slot,

@@ -6,7 +6,6 @@ import {
   DEPS_INDEX_KEY,
   extractPackageVersionsFromRefs,
   parseDepsIndex,
-  parseReleaseManifest,
   parseStoreIndex,
   releasedIdsFromIndexes,
   releaseManifestKeyOf,
@@ -18,12 +17,12 @@ import type { ICatalogSettingsEntry } from '@mosetta/settings/check';
 import { StoreConnectors, tileHostsOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { IDescriptorWithTelemetry } from '@mosetta/telemetry/schema';
+import { readReleaseManifestCached, readStoreIndexCached } from './storeCatalogCache';
+import type { IStoreCatalogCaches, IStoreGetHandle, IStoreIndexCacheEntry } from './storeCatalogCache';
 
-export interface IStoreGetHandle {
-  get(key: string): Promise<Response>;
-}
+export type { IStoreCatalogCaches, IStoreGetHandle, IStoreIndexCacheEntry };
 
-export interface IReadStoreCatalogOptions {
+export interface IReadStoreCatalogOptions extends IStoreCatalogCaches {
   readonly allowedPalettes?: ReadonlySet<string> | null;
   readonly neededVersions?: ReadonlyMap<string, ReadonlySet<string>> | null;
   readonly includePrefabs?: boolean;
@@ -98,31 +97,15 @@ export async function readStoreCatalog<T extends ITileDescriptorLike = ITileDesc
   handle: IStoreGetHandle,
   options: IReadStoreCatalogOptions = {},
 ): Promise<T[] | null> {
-  const res = await handle.get(STORE_INDEX_KEY);
-  if (res.status === 404) {
-    await res.body?.cancel();
-    return options.allowMissing ? [] : null;
-  }
-  if (!res.ok) {
-    await res.body?.cancel();
-    return null;
-  }
-  const index = parseStoreIndex(await res.json());
-  if (!index) return null;
-  const manifestKeys = collectStoreManifestKeys(index, options);
-  const manifests = await Promise.all(manifestKeys.map(async (key): Promise<readonly T[] | null> => {
-    const mRes = await handle.get(key);
-    if (mRes.status === 404) {
-      await mRes.body?.cancel();
-      return [];
-    }
-    if (!mRes.ok) {
-      await mRes.body?.cancel();
-      return null;
-    }
-    return parseReleaseManifest<T>(await mRes.json())?.entities ?? null;
-  }));
-  return mergeManifestResults(manifests, index, options);
+  const loaded = await readStoreIndexCached(handle, options);
+  if (!loaded.index) return loaded.missing && options.allowMissing ? [] : null;
+  const manifestKeys = collectStoreManifestKeys(loaded.index, options);
+  // Only consult/populate immutable release manifest cache when the store itself signals ETag-backed versioning.
+  const manifestCache = loaded.etag ? options.manifestCache : undefined;
+  const manifests = await Promise.all(
+    manifestKeys.map((key) => readReleaseManifestCached<T>(handle, key, manifestCache)),
+  );
+  return mergeManifestResults(manifests, loaded.index, options);
 }
 
 /** Reads released palette version IDs and shared dependency IDs from `index.json` + `deps/index.json`. */

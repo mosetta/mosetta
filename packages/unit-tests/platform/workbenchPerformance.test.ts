@@ -382,4 +382,47 @@ describe('PM-0050 O(1) SQL authorization and security batch invariants', () => {
     const afterStatus = await freshCoalescedRegistryFor(counter.sql, binding, 'vps').bySubdomain('coal-site');
     expect(afterStatus?.status).toBe('suspended');
   });
+
+  it('coalesces concurrent ProjectPermissionCatalogues snapshots, reuses immutable release manifests via conditional index GET, and fails closed on outage', async () => {
+    const counts = new Map<string, number>();
+    let outage = false;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const req = new Request(input, init);
+      const pathname = new URL(req.url).pathname;
+      counts.set(pathname, (counts.get(pathname) ?? 0) + 1);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      if (outage) throw new Error('store unavailable');
+      if (pathname.endsWith('/index.json')) {
+        if (req.headers.get('if-none-match') === '"idx-v1"') return new Response(null, { status: 304, headers: { etag: '"idx-v1"' } });
+        return Response.json({ version: 1, palettes: { '@acme/ui': { latest: '1.0.0', versions: ['1.0.0'] } } }, { headers: { etag: '"idx-v1"' } });
+      }
+      if (pathname.endsWith('/@acme/ui@1.0.0/manifest.json')) {
+        return Response.json({
+          version: 1,
+          pkg: '@acme/ui',
+          release: '1.0.0',
+          entities: [{ id: '@acme/ui@1.0.0/main/component', reference: { namespace: '@acme/ui', name: 'main', version: '1.0.0', type: 'component' } }],
+        });
+      }
+      return new Response(null, { status: 404 });
+    };
+    const providers: IStoreConnector[] = [{ name: 'pub', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://perm.test/' } }];
+    const catalogues = new ProjectPermissionCatalogues(fetchImpl);
+
+    // 10 parallel fresh snapshots -> 1 index GET + 1 immutable manifest GET
+    const batch = await Promise.all(Array.from({ length: 10 }, () => catalogues.snapshot(providers, [], true)));
+    expect(batch).toHaveLength(10);
+    expect(counts.get('/index.json')).toBe(1);
+    expect(counts.get('/@acme/ui@1.0.0/manifest.json')).toBe(1);
+
+    // Subsequent sequential fresh snapshot -> 1 conditional index GET (304) + 0 manifest GETs
+    const next = await catalogues.snapshot(providers, [], true);
+    expect(next.entries.length).toBeGreaterThan(0);
+    expect(counts.get('/index.json')).toBe(2);
+    expect(counts.get('/@acme/ui@1.0.0/manifest.json')).toBe(1);
+
+    // Outage on fresh snapshot MUST fail closed rather than serving stale permissions
+    outage = true;
+    await expect(catalogues.snapshot(providers, [], true)).rejects.toThrow(/permission catalogue is unavailable/i);
+  });
 });

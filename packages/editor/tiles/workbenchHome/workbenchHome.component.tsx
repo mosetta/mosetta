@@ -149,8 +149,12 @@ function HomeFactsAside({ project, base, hasAssistant, listed, prefabCount }: {
 
 const HOME_JOURNAL_LIMIT = 8;
 
-function HomeMemorySection({ repositories }: { readonly repositories: string | null }): ReactElement {
+function HomeMemorySection({ signedIn, repositories }: {
+  readonly signedIn: boolean;
+  readonly repositories: string | null;
+}): ReactElement | null {
   const memory = useServerAction({ token: readHomeMemoryToken, input: { journalLimit: HOME_JOURNAL_LIMIT }, scope: 'page' });
+  if (!signedIn) return null;
   const loaded = memory.isSuccess();
   const data = loaded ? memory.serverData : null;
   return (
@@ -212,7 +216,10 @@ function HomeView({ project, base, palettes }: { project: IProjectInfo; base: st
                         listed={listed}
                         prefabCount={prefabCount} />
       </div>
-      {project.signedIn ? <HomeMemorySection repositories={project.capabilities.repositories ?? null} /> : null}
+      {project.signedIn || !project.described ? (
+        <HomeMemorySection signedIn={Boolean(project.signedIn)}
+                           repositories={project.capabilities.repositories ?? null} />
+      ) : null}
     </div>
   );
 }

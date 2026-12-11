@@ -1,5 +1,12 @@
 # @mosetta/backup
 
+## 0.0.5
+
+### Patch Changes
+
+- @mosetta/media@0.0.13
+- @mosetta/s3-media@0.0.12
+
 ## 0.0.4
 
 ### Patch Changes
