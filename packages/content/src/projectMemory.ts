@@ -28,7 +28,13 @@ export interface IProjectNotesEdit {
   readonly target: IProjectMemoryTarget; readonly rev?: number; readonly text?: string; readonly append?: string;
   readonly edits?: readonly { readonly old: string; readonly new: string }[];
 }
+export interface IProjectHomeMemory {
+  readonly notes: IManagedProjectNotes | null;
+  readonly resources: readonly IProjectResource[];
+  readonly entries: readonly IProjectJournalEntry[];
+}
 export interface IProjectMemory {
+  readHomeMemory(input: { readonly journalLimit?: number }): Promise<IProjectHomeMemory>;
   readNotes(): Promise<{ readonly notes: IManagedProjectNotes | null }>;
   createNotes(input: { readonly scopeId: string; readonly text: string }): Promise<TProjectMemoryResult>;
   saveNotes(input: { readonly target: IProjectMemoryTarget; readonly text: string; readonly rev: number; readonly byAssistant?: boolean }): Promise<TProjectMemoryResult>;
@@ -66,6 +72,10 @@ export class HostProjectMemory implements IProjectMemory {
       throw new CallerFetchError(response.status, code, 'The project memory request could not be completed');
     }
     return await response.json() as T;
+  }
+
+  readHomeMemory(input: Parameters<IProjectMemory['readHomeMemory']>[0]): ReturnType<IProjectMemory['readHomeMemory']> {
+    return this.call('readHomeMemory', input);
   }
 
   readNotes(): ReturnType<IProjectMemory['readNotes']> {

@@ -4,13 +4,14 @@ import type { ISiteOfCall } from '@mosetta/server-action/core';
 import { ProjectAccess } from '@mosetta/server-action/access';
 import type { IServerActionAccess, IServerActionPayload } from '@mosetta/server-action/server';
 import { HostProjectMemory, NOTES_MAX } from '@mosetta/content';
-import type { IManagedProjectNotes, IProjectJournalEntry, IProjectMemoryTarget, IProjectNotesEdit, IProjectResource, TProjectMemoryResult } from '@mosetta/content';
+import type { IManagedProjectNotes, IProjectHomeMemory, IProjectJournalEntry, IProjectMemoryTarget, IProjectNotesEdit, IProjectResource, TProjectMemoryResult } from '@mosetta/content';
 import {
   addJournalToken,
   createNotesToken,
   editNotesToken,
   linkResourceToken,
   listResourcesToken,
+  readHomeMemoryToken,
   readJournalToken,
   readNotesToken,
   unlinkResourceToken,
@@ -41,6 +42,26 @@ abstract class ProjectMemoryAction<TInput, TOutput> extends ServerAction<TInput,
 
   authorize(access: IServerActionAccess<TInput>): boolean {
     return projectMemoryAccess(access);
+  }
+}
+
+/** @action-case editor.memory.project.read-home-memory [auth,validation,happy,error] — Read notes, linked resources, and recent journal for Workbench Home in one request */
+@DiServerAction(readHomeMemoryToken, { description: 'Reads notes, linked resources, and recent journal entries in their saved scopes in one request', readOnly: true })
+class ReadHomeMemoryAction extends ProjectMemoryAction<{ journalLimit?: number }, IProjectHomeMemory> {
+  constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
+    super(site);
+  }
+
+  override authorize(access: IServerActionAccess<{ journalLimit?: number }>): boolean {
+    return projectMemoryReadAccess(access);
+  }
+
+  createSchema({ builder }: ICreateSchema) {
+    return builder.object({ journalLimit: builder.number().int().min(1).max(200).optional() }).strict();
+  }
+
+  action({ input }: IServerActionPayload<{ journalLimit?: number }>) {
+    return this.memory.readHomeMemory(input);
   }
 }
 
@@ -236,4 +257,5 @@ export const PROJECT_MEMORY_ACTIONS = [
   UnlinkResourceAction,
   ReadJournalAction,
   AddJournalAction,
+  ReadHomeMemoryAction,
 ] as const;

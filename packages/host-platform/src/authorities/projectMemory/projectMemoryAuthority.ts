@@ -24,6 +24,13 @@ export interface IProjectMemorySource {
 
 export interface IProjectMemoryPrimaryRead {
   confirm(ownership: IResourceOwnership, check: IProjectMemoryCheck): Promise<boolean>;
+  confirmBatch?(ownerships: readonly IResourceOwnership[], check: IProjectMemoryCheck): Promise<ReadonlySet<string>>;
+}
+
+export interface IProjectMemoryBatchReadLease {
+  readonly lease: IProjectMemoryLease;
+  readonly allowed: ReadonlySet<string>;
+  readonly canDelete: (scopeId: string) => boolean;
 }
 
 export interface IProjectMemoryLease {
@@ -95,7 +102,10 @@ export class ProjectMemoryAuthority {
     }
   }
 
-  private async authorize(ownership: IResourceOwnership | null, permissions: readonly { permission: string; scopeId: string }[]): Promise<IProjectMemoryLease> {
+  private async authorizeWithCurrent(
+    ownership: IResourceOwnership | null,
+    permissions: readonly { permission: string; scopeId: string }[],
+  ): Promise<{ readonly lease: IProjectMemoryLease; readonly current: IProjectMutationAccess['current'] }> {
     try {
       return await this.authorizeChecked(ownership, permissions);
     } catch (error) {
@@ -103,7 +113,14 @@ export class ProjectMemoryAuthority {
     }
   }
 
-  private async authorizeChecked(ownership: IResourceOwnership | null, permissions: readonly { permission: string; scopeId: string }[]): Promise<IProjectMemoryLease> {
+  private async authorize(ownership: IResourceOwnership | null, permissions: readonly { permission: string; scopeId: string }[]): Promise<IProjectMemoryLease> {
+    return (await this.authorizeWithCurrent(ownership, permissions)).lease;
+  }
+
+  private async authorizeChecked(
+    ownership: IResourceOwnership | null,
+    permissions: readonly { permission: string; scopeId: string }[],
+  ): Promise<{ readonly lease: IProjectMemoryLease; readonly current: IProjectMutationAccess['current'] }> {
     this.checkpoint();
     if (ownership && (ownership.projectId !== this.projectId || ownership.state !== 'live' || ownership.scopeId === null)) throw new IdentityError('FORBIDDEN');
     await this.#state.source.check();
@@ -135,7 +152,34 @@ export class ProjectMemoryAuthority {
       if (deadlineMs <= Date.now()) throw new IdentityError('IDENTITY_UNAVAILABLE');
     };
     checkpoint();
-    return { check, deadlineMs, checkpoint };
+    return { lease: { check, deadlineMs, checkpoint }, current: latest.current };
+  }
+
+  /** One fresh authorization cycle + one O(1) SQL primary batch confirmation for read listings. */
+  async authorizeReadBatch(
+    ownerships: readonly IResourceOwnership[],
+    primary: IProjectMemoryPrimaryRead,
+  ): Promise<IProjectMemoryBatchReadLease> {
+    const { lease, current } = await this.authorizeWithCurrent(null, []);
+    const policy = new AccessPolicy(this.projectId, current.scopeIds);
+    const canDelete = (scopeId: string): boolean => policy.can(current, 'content.delete', scopeId);
+    const candidates = ownerships.filter((held) => (
+      held.projectId === this.projectId && held.state === 'live' && held.scopeId !== null
+      && policy.can(current, 'content.read', held.scopeId)
+    ));
+    if (candidates.length === 0) {
+      lease.checkpoint();
+      return { lease, allowed: new Set(), canDelete };
+    }
+    let allowed: ReadonlySet<string>;
+    if (primary.confirmBatch) {
+      allowed = await primary.confirmBatch(candidates, lease.check);
+    } else {
+      const results = await Promise.all(candidates.map((held) => primary.confirm(held, lease.check)));
+      allowed = new Set(candidates.filter((_, idx) => results[idx]).map((held) => held.resourceId));
+    }
+    lease.checkpoint();
+    return { lease, allowed, canDelete };
   }
 
   validate(): Promise<IProjectMemoryLease> {

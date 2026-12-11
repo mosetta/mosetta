@@ -22,16 +22,24 @@ export function agoOf(at: string, now: number = Date.now()): string {
 }
 
 /** what changed lately */
-export function JournalCard(): ReactElement | null {
-  const read = useServerActionCall(readJournalToken);
-  const [entries, setEntries] = useState<readonly IJournalEntry[] | null>(null);
+export function JournalCard({ initialLoaded, initialEntries }: {
+  readonly initialLoaded?: boolean;
+  readonly initialEntries?: readonly IJournalEntry[];
+} = {}): ReactElement | null {
+  const read = useServerActionCall(readJournalToken, { scope: 'page' });
+  const managedBySeed = initialLoaded !== undefined;
+  const [entries, setEntries] = useState<readonly IJournalEntry[] | null>(() => (initialLoaded ? (initialEntries ?? []) : null));
   useEffect(() => {
+    if (managedBySeed) {
+      if (initialLoaded && initialEntries) setEntries(initialEntries);
+      return undefined;
+    }
     let alive = true;
     read({ limit: SHOWN }).then((answer) => alive && setEntries(answer.entries), () => undefined);
     return () => {
       alive = false;
     };
-  }, [read]);
+  }, [managedBySeed, initialLoaded, initialEntries, read]);
   if (!entries?.length) return null;
   return (
     <div className="workbench__home-fact workbench__home-journal"

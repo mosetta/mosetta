@@ -187,8 +187,10 @@ export function useWorkbenchNavigation(options: {
   readonly view: TWorkbenchView;
   readonly router: IRouter | null;
   readonly slowDelayMs?: number;
+  readonly prefetchReady?: boolean;
+  readonly isBusy?: () => boolean;
 }): IWorkbenchNavigation {
-  const { route, view, router, slowDelayMs = SLOW_NAVIGATION_MS } = options;
+  const { route, view, router, slowDelayMs = SLOW_NAVIGATION_MS, prefetchReady = true, isBusy } = options;
   const subscribeRouter = useCallback((listener: () => void) => (router ? router.subscribe(listener) : noSubscription()), [router]);
   const readRouterPending = useCallback(() => (router ? router.snapshot().pending : false), [router]);
   const routerPending = useSyncExternalStore(subscribeRouter, readRouterPending, neverPending);
@@ -250,12 +252,13 @@ export function useWorkbenchNavigation(options: {
   }, [router, route?.pattern, view]);
 
   const prefetch = useCallback((href: string, target: TWorkbenchView): void => {
+    if (!prefetchReady || isBusy?.()) return;
     if (!router?.active || typeof window === 'undefined') return;
     if (WorkbenchNavPolicy.canUseShallow(route?.pattern, view, target)) return;
     const key = WorkbenchNavPolicy.prefetchKey(target);
     if (!key || warmedRef.current.has(key)) return;
     warmCrossPageRoute(href, key, warmedRef.current);
-  }, [router?.active, route?.pattern, view]);
+  }, [prefetchReady, isBusy, router?.active, route?.pattern, view]);
 
   const retry = useCallback((): void => {
     if (error) void navigate(error.href, error.target);

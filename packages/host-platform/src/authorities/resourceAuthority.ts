@@ -20,6 +20,8 @@ export class MaterializedProjectAuthorization implements IProjectAuthorizationSo
 
   private readonly now: () => number;
 
+  private initialSource: IResourceCatalogueSource | null;
+
   constructor(
     ...args: [
       catalogues: SqlProjectResourceCatalogues,
@@ -28,22 +30,28 @@ export class MaterializedProjectAuthorization implements IProjectAuthorizationSo
       providers: (project: IProjectRecord) => readonly IStoreConnector[],
       permissions: Pick<ProjectPermissionCatalogues, 'read' | 'snapshot'>,
       now?: () => number,
+      initialSource?: IResourceCatalogueSource,
     ]
   ) {
-    const [catalogues, roles, sourceKey, providers, permissions, now = Date.now] = args;
+    const [catalogues, roles, sourceKey, providers, permissions, now = Date.now, initialSource = null] = args;
     this.catalogues = catalogues;
     this.roles = roles;
     this.sourceKey = sourceKey;
     this.providers = providers;
     this.permissions = permissions;
     this.now = now;
+    this.initialSource = initialSource;
   }
 
   async read(personId: string, projectId: string, fresh: boolean): Promise<IProjectAuthorizationSnapshot> {
     if (!fresh) throw new IdentityError('INVALID_REQUEST');
     const started = this.now();
-    const materialized = await this.materialize(await this.catalogues.source(projectId), true);
-    const state = await this.roles.roleState(projectId, [personId]);
+    const cachedSource = this.initialSource?.project.id === projectId ? this.initialSource : null;
+    this.initialSource = null;
+    const [materialized, state] = await Promise.all([
+      (cachedSource ? Promise.resolve(cachedSource) : this.catalogues.source(projectId)).then((source) => this.materialize(source, true)),
+      this.roles.roleState(projectId, [personId]),
+    ]);
     if (!state || state.projectId !== projectId) throw new IdentityError('IDENTITY_UNAVAILABLE');
     const policy = new RolePolicy(projectId, state.roles, state.scopeIds, materialized.operations);
     return {

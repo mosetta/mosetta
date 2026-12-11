@@ -8,7 +8,7 @@ export type TDevProjectMemoryCommand = ReturnType<typeof memorySchemas.command.p
 export type TEditNotesInput = Extract<TDevProjectMemoryCommand, { action: 'editNotes' }>['input'];
 export type TNotesUpdateCommand = Extract<TDevProjectMemoryCommand, { action: 'saveNotes' | 'editNotes' }>;
 export type TLinkResourceInput = Extract<TDevProjectMemoryCommand, { action: 'linkResource' }>['input'];
-export type TMemoryReadCommand = Extract<TDevProjectMemoryCommand, { action: 'readNotes' | 'listResources' | 'readJournal' }>;
+export type TMemoryReadCommand = Extract<TDevProjectMemoryCommand, { action: 'readHomeMemory' | 'readNotes' | 'listResources' | 'readJournal' }>;
 export type TMemoryMutationCommand = Exclude<TDevProjectMemoryCommand, TMemoryReadCommand>;
 
 export interface IMemoryRow {

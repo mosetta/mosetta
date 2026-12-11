@@ -10,6 +10,7 @@ import { defineComponentSide, Link, markInternalTile, useIsPreviewMode, useRoute
 import { useServerAction } from '@mosetta/react/server-action';
 import { listPagesToken } from '../content/contentCommon';
 import type { IPageListEntry } from '../content/contentCommon';
+import { readHomeMemoryToken } from '../memory/memoryCommon';
 import '../content/workbenchScale.css';
 import './workbenchHome.css';
 import { WorkbenchAddress } from '../workbench/workbenchAddress';
@@ -146,12 +147,34 @@ function HomeFactsAside({ project, base, hasAssistant, listed, prefabCount }: {
   );
 }
 
+const HOME_JOURNAL_LIMIT = 8;
+
+function HomeMemorySection({ repositories }: { readonly repositories: string | null }): ReactElement {
+  const memory = useServerAction({ token: readHomeMemoryToken, input: { journalLimit: HOME_JOURNAL_LIMIT }, scope: 'page' });
+  const loaded = memory.isSuccess();
+  const data = loaded ? memory.serverData : null;
+  return (
+    <>
+      <div className="workbench__home-secondary"
+           data-test-id="workbench-home-row2">
+        <NotesCard initialLoaded={loaded}
+                   initialNotes={data?.notes ?? null} />
+        <ResourcesCard repositories={repositories}
+                       initialLoaded={loaded}
+                       initialResources={data?.resources ?? []} />
+      </div>
+      <JournalCard initialLoaded={loaded}
+                   initialEntries={data?.entries ?? []} />
+    </>
+  );
+}
+
 /** Home: the project header, balanced 2-row Bento grid (preview + live facts, then About + Linked). */
 function HomeView({ project, base, palettes }: { project: IProjectInfo; base: string; palettes: readonly IRolePalette[] }): ReactElement {
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
   const addresses = [origin, ...(project.publicOrigin && project.publicOrigin !== origin ? [project.publicOrigin] : [])];
-  const pages = useServerAction({ token: listPagesToken, input: { kind: 'pages' } });
-  const prefabs = useServerAction({ token: listPagesToken, input: { kind: 'prefabs' } });
+  const pages = useServerAction({ token: listPagesToken, input: { kind: 'pages' }, scope: 'page' });
+  const prefabs = useServerAction({ token: listPagesToken, input: { kind: 'prefabs' }, scope: 'page' });
   const listed = pages.isSuccess() && pages.serverData.ok ? pages.serverData.pages : null;
   const prefabCount = prefabs.isSuccess() && prefabs.serverData.ok ? prefabs.serverData.pages.length : null;
   return (
@@ -189,14 +212,7 @@ function HomeView({ project, base, palettes }: { project: IProjectInfo; base: st
                         listed={listed}
                         prefabCount={prefabCount} />
       </div>
-      {project.signedIn ? (
-        <div className="workbench__home-secondary"
-             data-test-id="workbench-home-row2">
-          <NotesCard />
-          <ResourcesCard repositories={project.capabilities.repositories ?? null} />
-        </div>
-      ) : null}
-      {project.signedIn ? <JournalCard /> : null}
+      {project.signedIn ? <HomeMemorySection repositories={project.capabilities.repositories ?? null} /> : null}
     </div>
   );
 }

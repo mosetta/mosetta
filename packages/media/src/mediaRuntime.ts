@@ -185,12 +185,13 @@ export class PortableMediaRuntime {
     config: Pick<IPortableMediaRuntime, 'database' | 'backend' | 'providers'>,
   ): Promise<boolean> {
     try {
-      const source = await new SqlProjectResourceCatalogues(config.database).source(projectId);
-      if (source.project.status !== 'active' || source.project.ready !== true || !source.sourceKey) {
+      const [source, binding] = await Promise.all([
+        new SqlProjectResourceCatalogues(config.database).source(projectId),
+        new SqlMediaStorageBindings(config.database).byProject(projectId),
+      ]);
+      if (source.project.status !== 'active' || source.project.ready !== true || !source.sourceKey || !binding) {
         return false;
       }
-      const binding = await new SqlMediaStorageBindings(config.database).byProject(projectId);
-      if (!binding) return false;
       const projectProviders = config.providers(source.project);
       if (config.backend.available) {
         return await config.backend.available(source, projectProviders, binding);

@@ -278,6 +278,52 @@ function makeFakeSqlDbForPrimary(backend: IFakeMemoryBackend): ISqlDatabase {
       return null;
     },
     all: async <T>(): Promise<{ results: T[] }> => {
+      if (sql.includes('SELECT r.resource_id') && sql.includes('json_each(i.intent)')) {
+        const items = JSON.parse(bound[1] as string) as IResourceOwnership[];
+        const allowed: T[] = [];
+        for (const item of items) {
+          if (await backend.primary.confirm(item, {} as IProjectMemoryCheck)) {
+            allowed.push({ resource_id: item.resourceId } as T);
+          }
+        }
+        return { results: allowed };
+      }
+      if (sql.includes('SELECT * FROM resource_ownership') && sql.includes('json_each(?)')) {
+        const [projectId, kindsJson] = bound as [string, string];
+        const kinds = JSON.parse(kindsJson) as string[];
+        const rows: T[] = [];
+        for (const kind of kinds) {
+          for (const found of await backend.primary.list(projectId, kind)) {
+            rows.push({
+              project_id: found.projectId,
+              resource_id: found.resourceId,
+              incarnation: found.incarnation,
+              access_version: found.accessVersion,
+              kind: found.kind,
+              lookup_key: found.lookupKey,
+              scope_id: found.scopeId,
+              state: found.state,
+            } as T);
+          }
+        }
+        return { results: rows };
+      }
+      if (sql.includes('SELECT * FROM resource_ownership') && sql.includes('kind = ?')) {
+        const [projectId, kind] = bound as [string, string];
+        const items = await backend.primary.list(projectId, kind);
+        return {
+          results: items.map((found) => ({
+            project_id: found.projectId,
+            resource_id: found.resourceId,
+            incarnation: found.incarnation,
+            access_version: found.accessVersion,
+            kind: found.kind,
+            lookup_key: found.lookupKey,
+            scope_id: found.scopeId,
+            state: found.state,
+          }) as T),
+        };
+      }
       if (sql.includes('SELECT resource_id FROM resource_ownership')) {
         const [projectId, kind] = bound as [string, string];
         const items = await backend.primary.list(projectId, kind);
@@ -895,6 +941,7 @@ describe('RootProjectMemoryController and runtime guards', () => {
 
   function makeStubMemory(): IProjectMemory {
     return {
+      readHomeMemory: vi.fn().mockResolvedValue({ notes: null, resources: [], entries: [] }),
       readNotes: vi.fn().mockResolvedValue({ notes: null }),
       createNotes: vi.fn().mockResolvedValue({ ok: true, target, rev: 1 }),
       saveNotes: vi.fn().mockResolvedValue({ ok: true, target, rev: 2 }),

@@ -18,6 +18,7 @@ import { blueprintManifestOf, BlueprintManifestUnreadable } from '../siteComposi
 import type { IFactoryTileDescriptor } from '../siteComposition';
 import { mergeSiteCatalogs, readDraftOverrides, readPreviewRootRenderer } from './catalogLoader';
 import type { TNeededVersions } from './catalogLoader';
+import { CoalesceGate } from './coalesceGate';
 
 export { DISABLED_DISTRIBUTIONS_HEADER } from '../siteComposition';
 
@@ -28,7 +29,7 @@ export function ignoredQueryOfManifest(manifest: ISiteManifest | null): readonly
 }
 
 const ICON_TTL_MS = 30_000;
-const SITE_CACHE_MAX = 8;
+const SITE_CACHE_MAX = 32;
 const MANIFEST_CACHE_MAX = 256;
 
 function neededVersionsKey(needed: TNeededVersions | null | undefined): string {
@@ -74,19 +75,23 @@ export class SiteKnowledge {
 
   private readonly descriptorTags = new Map<string, string>();
 
-  private lastEpoch: { at: number; epoch: string } | null = null;
+  private readonly lastEpochs = new Map<string, { at: number; epoch: string }>();
 
   private readonly manifests = new LruCache<string, IKeptManifest>(SITE_CACHE_MAX);
 
-  private readonly siteTileDescriptors = new LruCache<string, { epoch: string; versionsKey: string; snap: IFactoryTileDescriptor }>(SITE_CACHE_MAX);
+  private readonly siteTileDescriptors = new LruCache<string, { epoch: string; snap: IFactoryTileDescriptor }>(SITE_CACHE_MAX);
+
+  private readonly lastCatalogBySite = new LruCache<string, TTileDescriptors>(SITE_CACHE_MAX);
 
   private readonly manifestCache = new LruCache<string, readonly ITileDescriptor[]>(MANIFEST_CACHE_MAX);
 
   private readonly iconPictures = new LruCache<string, { type: string; body: string | Uint8Array }>(SITE_CACHE_MAX);
 
+  private readonly coalesce = new CoalesceGate(SITE_CACHE_MAX * 4);
+
   /** the catalog kept for a site (or a look of it) — the one its isolates were composed against */
   keptCatalog(at: string): TTileDescriptors {
-    return this.siteTileDescriptors.peek(at)?.snap.catalog ?? {};
+    return this.lastCatalogBySite.peek(at) ?? {};
   }
 
   pageDraftOverridesOf(request: Request, manager: StoreConnectors): Promise<string | null> {
@@ -98,36 +103,41 @@ export class SiteKnowledge {
     const { manager, registry, selector, epoch, override = null, neededVersions = null } = query;
     const at = override ? `${selector}|${override.key}` : selector;
     const versionsKey = neededVersionsKey(neededVersions);
-    const kept = this.siteTileDescriptors.peek(at);
-    if (kept && kept.epoch === epoch && (kept.versionsKey === '*' || kept.versionsKey === versionsKey)) return kept.snap;
-    const merged = await mergeSiteCatalogs({
-      manager,
-      registry,
-      selector,
-      override,
-      neededVersions,
-      manifestCache: this.manifestCache,
-    });
-    if (!merged) return kept?.snap ?? null;
-    if (!merged.incompleteOverlay) this.siteTileDescriptors.set(at, { epoch, versionsKey, snap: merged.snap });
-    return merged.snap;
+    const cacheKey = `${at}\0${versionsKey}`;
+    const readFresh = (): IFactoryTileDescriptor | undefined => {
+      const wildcard = this.siteTileDescriptors.peek(`${at}\0*`);
+      if (wildcard && wildcard.epoch === epoch) return wildcard.snap;
+      const kept = this.siteTileDescriptors.peek(cacheKey);
+      return kept && kept.epoch === epoch ? kept.snap : undefined;
+    };
+    return this.coalesce.run(`desc:${cacheKey}\0${epoch}`, async () => {
+      const merged = await mergeSiteCatalogs({ manager, registry, selector, override, neededVersions, manifestCache: this.manifestCache });
+      if (!merged) return this.siteTileDescriptors.peek(cacheKey)?.snap ?? null;
+      if (!merged.incompleteOverlay) {
+        this.siteTileDescriptors.set(cacheKey, { epoch, snap: merged.snap });
+        this.lastCatalogBySite.set(at, merged.snap.catalog);
+      }
+      return merged.snap;
+    }, readFresh);
   }
 
   /** Reads the site's atomic `manifest.json` once per request, preserving cached truth on failure. */
   async siteManifestFor(query: ISiteManifestQuery): Promise<{ readonly generation: string | null; readonly manifest: ISiteManifest | null }> {
     const { manager, selector, useConditional, now = Date.now() } = query;
-    const kept = this.manifests.peek(selector);
-    const cget = useConditional ? manager.pick('content', 'conditionalGet') : null;
-    const get = cget ? null : manager.pick('content', 'get');
-    if (!cget && !get) return { generation: null, manifest: EMPTY_SITE_MANIFEST };
-    let res: Response;
-    try {
-      res = cget ? await cget.conditionalGet(MANIFEST_PATH, kept?.etag ?? null) : await get!.get(MANIFEST_PATH);
-    } catch {
-      // fallback: unreachable content store serves the previously cached manifest
-      return { generation: null, manifest: kept?.manifest ?? null };
-    }
-    return this.handleManifestResponse(res, { selector, useConditional, now, kept });
+    return this.coalesce.run(`manifest:${selector}|${useConditional ? 'c' : 'u'}`, async () => {
+      const kept = this.manifests.peek(selector);
+      const cget = useConditional ? manager.pick('content', 'conditionalGet') : null;
+      const get = cget ? null : manager.pick('content', 'get');
+      if (!cget && !get) return { generation: null, manifest: EMPTY_SITE_MANIFEST };
+      let res: Response;
+      try {
+        res = cget ? await cget.conditionalGet(MANIFEST_PATH, kept?.etag ?? null) : await get!.get(MANIFEST_PATH);
+      } catch {
+        // fallback: unreachable content store serves the previously cached manifest
+        return { generation: null, manifest: kept?.manifest ?? null };
+      }
+      return this.handleManifestResponse(res, { selector, useConditional, now, kept });
+    });
   }
 
   private async handleManifestResponse(
@@ -136,13 +146,22 @@ export class SiteKnowledge {
   ): Promise<{ readonly generation: string | null; readonly manifest: ISiteManifest | null }> {
     const shortcut = await this.handleNonOkManifest(res, state);
     if (shortcut) return shortcut;
-    const parsed = await this.parseManifestBody(res, state.kept);
-    if (!parsed) return { generation: null, manifest: state.kept?.manifest ?? null };
+    let raw: unknown;
+    try {
+      raw = await res.json();
+    } catch {
+      // fallback: malformed JSON serves previous manifest rather than caching invalid state
+      console.warn(`[mosetta factory gate] manifest unreadable (malformed json) — ${state.kept ? 'the previous one serves' : 'nothing to serve from'}`);
+      return { generation: null, manifest: state.kept?.manifest ?? null };
+    }
+    const parsed = parseSiteManifest(raw);
+    if (!parsed) {
+      console.warn(`[mosetta factory gate] manifest unreadable (invalid schema) — ${state.kept ? 'the previous one serves' : 'nothing to serve from'}`);
+      return { generation: null, manifest: state.kept?.manifest ?? null };
+    }
     const etag = res.headers.get('ETag');
     const generation = state.useConditional ? (etag ?? (parsed.generation || null)) : null;
-    if (generation !== null) {
-      this.manifests.set(state.selector, { etag, generation, at: state.now, manifest: parsed });
-    }
+    if (generation !== null) this.manifests.set(state.selector, { etag, generation, at: state.now, manifest: parsed });
     return { generation, manifest: parsed };
   }
 
@@ -165,23 +184,6 @@ export class SiteKnowledge {
       return { generation: null, manifest: state.kept?.manifest ?? null };
     }
     return null;
-  }
-
-  private async parseManifestBody(res: Response, kept: IKeptManifest | undefined): Promise<ISiteManifest | null> {
-    let raw: unknown;
-    try {
-      raw = await res.json();
-    } catch {
-      // fallback: malformed JSON serves previous manifest rather than caching invalid state
-      console.warn(`[mosetta factory gate] manifest unreadable (malformed json) — ${kept ? 'the previous one serves' : 'nothing to serve from'}`);
-      return null;
-    }
-    const parsed = parseSiteManifest(raw);
-    if (!parsed) {
-      console.warn(`[mosetta factory gate] manifest unreadable (invalid schema) — ${kept ? 'the previous one serves' : 'nothing to serve from'}`);
-      return null;
-    }
-    return parsed;
   }
 
   /** The project's roots from `manifest.json`, kept for the content generation they were read at. */
@@ -251,11 +253,17 @@ export class SiteKnowledge {
 
   /** The provider's generation epoch derived from conditional ETags of its public and private catalogs. */
   async tileGenerationFor(manager: StoreConnectors, sources: readonly string[]): Promise<string> {
-    const now = Date.now();
-    if (this.epochTtlMs > 0 && this.lastEpoch && now - this.lastEpoch.at < this.epochTtlMs) return this.lastEpoch.epoch;
-    const epoch = await this.askTileGeneration(manager, sources);
-    this.lastEpoch = { at: now, epoch };
-    return epoch;
+    const sourcesKey = sources.join('\0');
+    const readFresh = (): string | undefined => {
+      if (this.epochTtlMs <= 0) return undefined;
+      const held = this.lastEpochs.get(sourcesKey);
+      return held && Date.now() - held.at < this.epochTtlMs ? held.epoch : undefined;
+    };
+    return this.coalesce.run(`epoch:${sourcesKey}`, async () => {
+      const epoch = await this.askTileGeneration(manager, sources);
+      this.lastEpochs.set(sourcesKey, { at: Date.now(), epoch });
+      return epoch;
+    }, readFresh);
   }
 
   async askTileGeneration(manager: StoreConnectors, sources: readonly string[]): Promise<string> {

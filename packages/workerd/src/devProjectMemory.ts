@@ -114,29 +114,44 @@ export class DevProjectMemory {
     return { row, expected: null, result: { ok: true, target: memoryTargetOf(row), ...(kind === 'notes' ? { rev: 1 } : {}) } };
   }
 
+  private readNotesPayload(): { readonly notes: unknown } {
+    const row = this.named('notes', 'notes/main');
+    return { notes: row ? { ...memorySchemas.notes.parse(JSON.parse(row.body)), rev: row.rev, scopeId: row.scope_id, target: memoryTargetOf(row) } : null };
+  }
+
+  private readResourcesPayload(): { readonly resources: unknown[] } {
+    const rows = this.storage.sql
+      .exec<IMemoryRow>('SELECT * FROM dev_memory_documents WHERE kind=\'resource\' AND state=\'live\' AND scope_id=\'common\' ORDER BY lookup_key')
+      .toArray();
+    return {
+      resources: rows.map((row) => {
+        const parsed = memorySchemas.resource.parse(JSON.parse(row.body));
+        return { ...parsed, id: row.resource_id, target: memoryTargetOf(row), scopeId: row.scope_id, kind: parsed.link.kind, removable: true };
+      }),
+    };
+  }
+
+  private readJournalPayload(limit = 50): { readonly entries: unknown[] } {
+    const rows = this.storage.sql
+      .exec<IMemoryRow>('SELECT * FROM dev_memory_documents WHERE kind=\'journal\' AND state=\'live\' AND scope_id=\'common\' ORDER BY rowid DESC LIMIT ?', limit)
+      .toArray();
+    return { entries: rows.map((row) => ({ ...memorySchemas.journal.parse(JSON.parse(row.body)), target: memoryTargetOf(row), scopeId: row.scope_id })) };
+  }
+
   private reads(command: TMemoryReadCommand): unknown {
     switch (command.action) {
-      case 'readNotes': {
-        const row = this.named('notes', 'notes/main');
-        return { notes: row ? { ...memorySchemas.notes.parse(JSON.parse(row.body)), rev: row.rev, scopeId: row.scope_id, target: memoryTargetOf(row) } : null };
-      }
-      case 'listResources': {
-        const rows = this.storage.sql
-          .exec<IMemoryRow>('SELECT * FROM dev_memory_documents WHERE kind=\'resource\' AND state=\'live\' AND scope_id=\'common\' ORDER BY lookup_key')
-          .toArray();
+      case 'readHomeMemory':
         return {
-          resources: rows.map((row) => {
-            const parsed = memorySchemas.resource.parse(JSON.parse(row.body));
-            return { ...parsed, id: row.resource_id, target: memoryTargetOf(row), scopeId: row.scope_id, kind: parsed.link.kind, removable: true };
-          }),
+          ...this.readNotesPayload(),
+          ...this.readResourcesPayload(),
+          ...this.readJournalPayload(command.input.journalLimit),
         };
-      }
-      case 'readJournal': {
-        const rows = this.storage.sql
-          .exec<IMemoryRow>('SELECT * FROM dev_memory_documents WHERE kind=\'journal\' AND state=\'live\' AND scope_id=\'common\' ORDER BY rowid DESC LIMIT ?', command.input.limit ?? 50)
-          .toArray();
-        return { entries: rows.map((row) => ({ ...memorySchemas.journal.parse(JSON.parse(row.body)), target: memoryTargetOf(row), scopeId: row.scope_id })) };
-      }
+      case 'readNotes':
+        return this.readNotesPayload();
+      case 'listResources':
+        return this.readResourcesPayload();
+      case 'readJournal':
+        return this.readJournalPayload(command.input.limit);
       default:
         return Errors.assertNever(command, 'DevProjectMemory.reads');
     }
@@ -221,7 +236,7 @@ export class DevProjectMemory {
 
   async command(raw: unknown): Promise<unknown> {
     const command = parseDevProjectMemoryCommand(raw);
-    if (command.action === 'readNotes' || command.action === 'listResources' || command.action === 'readJournal') {
+    if (command.action === 'readHomeMemory' || command.action === 'readNotes' || command.action === 'listResources' || command.action === 'readJournal') {
       return this.guarded(() => this.reads(command));
     }
     const key = command.action === 'linkResource' && command.input.link.kind === 'web'

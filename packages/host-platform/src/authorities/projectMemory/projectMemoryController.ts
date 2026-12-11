@@ -34,6 +34,7 @@ async function readBoundedMemoryBody(request: Request): Promise<Uint8Array | nul
 
 async function dispatchMemoryCommand(memory: IProjectMemory, command: TMemoryCommand): Promise<Response> {
   switch (command.action) {
+    case 'readHomeMemory': return reply(await memory.readHomeMemory(command.input));
     case 'readNotes': return reply(await memory.readNotes());
     case 'createNotes': return reply(await memory.createNotes(command.input));
     case 'saveNotes': return reply(await memory.saveNotes(command.input));

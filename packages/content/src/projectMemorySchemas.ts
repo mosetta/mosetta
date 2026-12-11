@@ -14,6 +14,7 @@ type TProjectNotesEditShape = {
 };
 
 export interface IProjectMemoryInputSchemas {
+  readonly readHomeMemory: ZodType<{ readonly journalLimit?: number }>;
   readonly readNotes: ZodType<Record<string, never>>;
   readonly createNotes: ZodType<{ readonly scopeId: string; readonly text: string }>;
   readonly saveNotes: ZodType<{ readonly target: TMemoryTargetShape; readonly text: string; readonly rev: number; readonly byAssistant?: boolean }>;
@@ -28,7 +29,8 @@ export interface IProjectMemoryInputSchemas {
 }
 
 export type TProjectMemoryCommand
-  = | { readonly action: 'readNotes'; readonly input: Record<string, never> }
+  = | { readonly action: 'readHomeMemory'; readonly input: { readonly journalLimit?: number } }
+    | { readonly action: 'readNotes'; readonly input: Record<string, never> }
     | { readonly action: 'createNotes'; readonly input: { readonly scopeId: string; readonly text: string } }
     | { readonly action: 'saveNotes'; readonly input: { readonly target: TMemoryTargetShape; readonly text: string; readonly rev: number; readonly byAssistant?: boolean } }
     | { readonly action: 'editNotes'; readonly input: TProjectNotesEditShape }
@@ -71,6 +73,7 @@ export function createProjectMemorySchemas(z: ICreateSchema['builder']): IProjec
     z.object({ kind: z.literal('github'), fullName: z.string().regex(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/).max(200), installationId: z.number().int().positive() }).strict(),
   ]);
   const projectMemorySchemas = {
+    readHomeMemory: z.object({ journalLimit: z.number().int().min(1).max(200).optional() }).strict(),
     readNotes: z.object({}).strict(),
     createNotes: z.object({ scopeId: scopeSchema, text: textSchema }).strict(),
     saveNotes: z.object({ target: targetSchema, text: textSchema, rev: z.number().int().positive(), byAssistant: z.boolean().optional() }).strict(),
@@ -90,6 +93,7 @@ export function createProjectMemorySchemas(z: ICreateSchema['builder']): IProjec
     delete: z.object({ kind: kindSchema, target: targetSchema }).strict(),
   };
   const projectMemoryCommandSchema = z.discriminatedUnion('action', [
+    z.object({ action: z.literal('readHomeMemory'), input: projectMemorySchemas.readHomeMemory }).strict(),
     z.object({ action: z.literal('readNotes'), input: projectMemorySchemas.readNotes }).strict(),
     z.object({ action: z.literal('createNotes'), input: projectMemorySchemas.createNotes }).strict(),
     z.object({ action: z.literal('saveNotes'), input: projectMemorySchemas.saveNotes }).strict(),

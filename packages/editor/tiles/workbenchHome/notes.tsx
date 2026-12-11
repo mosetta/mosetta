@@ -73,16 +73,25 @@ function NotesDisplay({ text }: { text: string }): ReactElement {
   );
 }
 
-function useNotesController(selectedScope: string) {
-  const read = useServerActionCall(readNotesToken);
-  const write = useServerActionCall(writeNotesToken);
-  const [notes, setNotes] = useState<IManagedProjectNotes | null>(null);
-  const [loaded, setLoaded] = useState(false);
+function useNotesController(selectedScope: string, seed?: { readonly loaded: boolean; readonly notes: IManagedProjectNotes | null }) {
+  const read = useServerActionCall(readNotesToken, { scope: 'page' });
+  const write = useServerActionCall(writeNotesToken, { scope: 'page' });
+  const [notes, setNotes] = useState<IManagedProjectNotes | null>(() => (seed?.loaded ? seed.notes : null));
+  const [loaded, setLoaded] = useState(() => Boolean(seed?.loaded));
   const [conflicted, setConflicted] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
+  const managedBySeed = seed !== undefined;
+  const seedLoaded = seed?.loaded ?? false;
+  const seedNotes = seed?.notes ?? null;
   useEffect(() => {
+    if (managedBySeed) {
+      if (!seedLoaded) return undefined;
+      setNotes(seedNotes);
+      setLoaded(true);
+      return undefined;
+    }
     let alive = true;
     read({}).then((answer) => {
       if (alive) {
@@ -93,7 +102,7 @@ function useNotesController(selectedScope: string) {
     return () => {
       alive = false;
     };
-  }, [read]);
+  }, [managedBySeed, seedLoaded, seedNotes, read]);
   const shown = notes ?? { text: '', rev: 0, at: null, by: null };
   const save = async (): Promise<void> => {
     if (draft === null) return;
@@ -131,9 +140,13 @@ function useNotesController(selectedScope: string) {
 }
 
 /** the notes card */
-export function NotesCard(): ReactElement | null {
+export function NotesCard({ initialLoaded, initialNotes }: {
+  readonly initialLoaded?: boolean;
+  readonly initialNotes?: IManagedProjectNotes | null;
+} = {}): ReactElement | null {
   const selectedScope = useSelectedScope();
-  const state = useNotesController(selectedScope);
+  const seed = initialLoaded !== undefined ? { loaded: initialLoaded, notes: initialNotes ?? null } : undefined;
+  const state = useNotesController(selectedScope, seed);
   if (!state.loaded) return null;
   const editing = state.draft !== null;
   const when = whenOf(state.shown.at);

@@ -161,39 +161,54 @@ async function resolveEndpointLine(
     : { ...chosen, iso, block: null, endpointWord: HostContextCodec.encodeEndpoint(endpointCallOf(endpoint)) };
 }
 
+function readActionBlock(
+  deps: IGateDeps,
+  ctx: { readonly request: Request; readonly site: ISiteAsked; readonly timing: ServerTiming; readonly fullId: string; readonly overrides?: TOverrides },
+): Promise<IBlock | null> {
+  const from = ctx.request.headers.get(BLOCK_ORIGIN_HEADER);
+  const content = from ? ctx.site.manager.pick('content', 'get') : null;
+  if (!from || !content) return Promise.resolve(null);
+  return ctx.timing.measure('block', () => deps.blocks.read(from, ctx.fullId, (key) => content.get(key), {
+    store: ctx.site.selector,
+    draftAccess: ctx.request.headers.get(DRAFT_ACCESS_HEADER) === '1',
+    generation: ctx.site.generation,
+    manifest: ctx.site.manifest ?? undefined,
+    overrides: ctx.overrides,
+  }));
+}
+
 async function resolveActionLine(
   deps: IGateDeps,
   ctx: { readonly request: Request; readonly site: ISiteAsked; readonly grants: IGrants; readonly timing: ServerTiming; readonly chosen: TBaseChosen },
 ): Promise<ILineChosen | Response> {
   const { request, site, grants, timing, chosen } = ctx;
   const fullId = parseServerActionRoute(chosen.url.pathname)?.fullId ?? '';
-  const from = request.headers.get(BLOCK_ORIGIN_HEADER);
-  const content = from ? site.manager.pick('content', 'get') : null;
-  const readBlock = (overrides?: TOverrides): Promise<IBlock | null> => (from && content
-    ? timing.measure('block', () => deps.blocks.read(from, fullId, (key) => content.get(key), {
-      store: site.selector,
-      draftAccess: request.headers.get(DRAFT_ACCESS_HEADER) === '1',
-      generation: site.generation,
-      overrides,
-    }))
-    : Promise.resolve(null));
-  if (request.headers.has(SERVICE_CALL_HEADER)) return serviceHandOver(await readBlock());
-  const snap = await timing.measure('catalog', () => deps.knowledge.tileDescriptorFor({
-    manager: site.manager,
-    registry: site.registry,
-    selector: site.selector,
-    epoch: site.epoch,
-    override: site.override,
-    neededVersions: fullId ? extractPackageVersionsFromRefs([fullId]) : new Map(),
-  }));
+  if (request.headers.has(SERVICE_CALL_HEADER)) {
+    return serviceHandOver(await readActionBlock(deps, { request, site, timing, fullId }));
+  }
+  const given = request.headers.get(BLOCK_GIVEN_HEADER);
+  const canReadBlockParallel = given === null && !site.override && request.headers.has(BLOCK_ORIGIN_HEADER);
+  const [snap, parallelBlock] = await Promise.all([
+    timing.measure('catalog', () => deps.knowledge.tileDescriptorFor({
+      manager: site.manager,
+      registry: site.registry,
+      selector: site.selector,
+      epoch: site.epoch,
+      override: site.override,
+      neededVersions: fullId ? extractPackageVersionsFromRefs([fullId]) : new Map(),
+    })),
+    canReadBlockParallel ? readActionBlock(deps, { request, site, timing, fullId }) : Promise.resolve(undefined),
+  ]);
   const iso = actionLineInstruction(chosen.url.pathname, site.registry, chosen.disabled, grants.actions, snap);
   if (iso instanceof Response) return iso;
-  const given = request.headers.get(BLOCK_GIVEN_HEADER);
   if (given !== null) {
     const block = HostContextCodec.parseBlock(given);
     return { ...chosen, iso, block: block && blockFitsModule(block.reference, fullId) ? block : null, endpointWord: null };
   }
-  return { ...chosen, iso, block: await readBlock(snap?.overrides), endpointWord: null };
+  const block = canReadBlockParallel
+    ? (parallelBlock ?? null)
+    : await readActionBlock(deps, { request, site, timing, fullId, overrides: snap?.overrides });
+  return { ...chosen, iso, block, endpointWord: null };
 }
 
 async function resolveWrittenManifest(deps: IGateDeps, site: ISiteAsked, preview: boolean): Promise<IBlueprintManifest | null | undefined> {
@@ -210,10 +225,11 @@ export async function chooseLineFor(
   const { request, site, grants, timing } = ctx;
   const asked = new URL(request.url);
   const action = asked.pathname.startsWith(ACTION_ROUTE_PREFIX);
-  const ignored = site.manifest !== undefined
-    ? ignoredQueryOfManifest(site.manifest)
-    : await deps.knowledge.ignoredQueryFor(site.manager, site.selector, site.generation);
-  const url = action ? asked : normalizedSiteUrl(asked, ignored);
+  const url = action
+    ? asked
+    : normalizedSiteUrl(asked, site.manifest !== undefined
+      ? ignoredQueryOfManifest(site.manifest)
+      : await deps.knowledge.ignoredQueryFor(site.manager, site.selector, site.generation));
   const preview = url.searchParams.has('previewToken');
   const address = `${deps.scope}|${site.selector}:${site.epoch}:${preview ? 'preview' : 'live'}:${url.pathname}`;
   const disabled = disabledDistributionsOf(request.headers);

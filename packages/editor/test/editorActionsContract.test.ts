@@ -1293,6 +1293,7 @@ describe('projectMemoryActions contracts', () => {
     UnlinkResourceAction,
     ReadJournalAction,
     AddJournalAction,
+    ReadHomeMemoryAction,
   ] = PROJECT_MEMORY_ACTIONS;
 
   it('@action:editor.memory.project.read-notes validates, authorizes content.read, reads notes, and propagates Root errors', async () => {
@@ -1458,5 +1459,28 @@ describe('projectMemoryActions contracts', () => {
 
     const failing = new AddJournalAction(makeSite(() => Response.json({ ok: false, code: 'FORBIDDEN', message: 'Denied' })));
     expect(await failing.action({ input: valid, block: null })).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+  });
+
+  it('@action:editor.memory.project.read-home-memory validates, authorizes content.read, reads bundled home memory, and propagates Root errors', async () => {
+    const site = makeSite(() => Response.json({ notes: { text: 'Home notes', rev: 1, target: MEM_TARGET }, resources: [{ id: 'r1' }], entries: [{ summary: 'j1' }] }));
+    const action = new ReadHomeMemoryAction(site);
+    const schema = action.createSchema({ builder: z });
+
+    expect(schema.safeParse({}).success).toBe(true);
+    expect(schema.safeParse({ journalLimit: 8 }).success).toBe(true);
+    expect(schema.safeParse({ journalLimit: 500 }).success).toBe(false);
+    expect(schema.safeParse({ extra: true }).success).toBe(false);
+
+    expect(action.authorize({ caller: makeCaller(['content.edit']), request: makeRequest(), input: {}, block: null })).toBe(false);
+    expect(action.authorize({ caller: makeCaller(['content.read']), request: makeRequest(), input: {}, block: null })).toBe(true);
+
+    expect(await action.action({ input: { journalLimit: 8 }, block: null })).toMatchObject({
+      notes: { text: 'Home notes', rev: 1 },
+      resources: [{ id: 'r1' }],
+      entries: [{ summary: 'j1' }],
+    });
+
+    const failing = new ReadHomeMemoryAction(makeSite(() => Response.json({ error: { code: 'FORBIDDEN' } }, { status: 403 })));
+    await expect(failing.action({ input: {}, block: null })).rejects.toThrow();
   });
 });

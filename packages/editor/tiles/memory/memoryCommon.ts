@@ -1,6 +1,6 @@
 // The editor memory module's public action contracts. Shared project documents use Root's
 // scoped metadata port; personal history and tasks use a separate session-bound self port.
-import type { IManagedProjectNotes, IProjectMemoryTarget, IProjectNotesEdit, IProjectResource, IProjectJournalEntry, TProjectMemoryResult } from '@mosetta/content';
+import type { IManagedProjectNotes, IProjectHomeMemory, IProjectMemoryTarget, IProjectNotesEdit, IProjectResource, IProjectJournalEntry, TProjectMemoryResult } from '@mosetta/content';
 import { ServerActionToken } from '@mosetta/server-action/core';
 
 const MEMORY = 'memory';
@@ -90,6 +90,7 @@ export interface IJournalEntry {
   readonly summary: string;
 }
 
+export const readHomeMemoryToken = new ServerActionToken<{ journalLimit?: number }, IProjectHomeMemory>({ actionName: 'readHomeMemory', serverModuleName: MEMORY, tags: ['notes', 'resources', 'journal'] });
 export const readNotesToken = new ServerActionToken<{}, { notes: IManagedProjectNotes | null }>({ actionName: 'readNotes', serverModuleName: MEMORY, tags: ['notes'] });
 export const createNotesToken = new ServerActionToken<{ scopeId: string; text: string }, TProjectMemoryResult>({ actionName: 'createNotes', serverModuleName: MEMORY, invalidates: ['notes'] });
 export const editNotesToken = new ServerActionToken<IProjectNotesEdit, TProjectMemoryResult>({ actionName: 'toolEditNotes', serverModuleName: MEMORY, invalidates: ['notes'] });

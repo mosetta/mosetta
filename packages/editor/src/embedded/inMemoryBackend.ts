@@ -38,6 +38,7 @@ const STATIC_ACTION_RESPONSES: Readonly<Record<string, unknown>> = {
   prefabTrees: { ok: true, prefabs: [] },
   paletteDrafts: { ok: true, palettes: [] },
   paletteRoles: { ok: true, palettes: [] },
+  readHomeMemory: { notes: null, resources: [], entries: [] },
   refreshLiveSite: { ok: true, refreshed: true },
 };
 

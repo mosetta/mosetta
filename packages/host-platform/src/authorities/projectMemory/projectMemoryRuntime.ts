@@ -58,7 +58,7 @@ async function openProjectMemory(options: IOpenProjectMemoryOptions): Promise<Ro
   }
   const people = new SqlRegistry(config.database);
   const sessions = new SqlIdentitySessions(config.database);
-  const projectSource = new MaterializedProjectAuthorization(catalogues, people, actual.sourceKey, config.providers, config.permissions);
+  const projectSource = new MaterializedProjectAuthorization(catalogues, people, actual.sourceKey, config.providers, config.permissions, Date.now, actual);
   const current = new CurrentProjectAccess(sessions, sessions, projectSource, Date.now, config.ttlMs);
   const authority = await ProjectMemoryAuthority.bind(projectId, originalPass, config.verifier, current, {
     slot: bound.slot,
@@ -67,13 +67,14 @@ async function openProjectMemory(options: IOpenProjectMemoryOptions): Promise<Ro
       await config.sourcePolicy.check(bound);
     },
   });
-  const person = await people.user({ id: authority.personId });
-  authority.checkpoint();
-  if (!person) throw new IdentityError('FORBIDDEN');
   const internal = config.internalDatabase(projectId);
   if (!internal) throw new IdentityError('IDENTITY_UNAVAILABLE');
-  await ensureProjectMemoryMigrated(projectId, internal);
+  const [person] = await Promise.all([
+    people.user({ id: authority.personId }),
+    ensureProjectMemoryMigrated(projectId, internal),
+  ]);
   authority.checkpoint();
+  if (!person) throw new IdentityError('FORBIDDEN');
   const repository = new SqlProjectMemoryRepository(databaseOf(internal));
   return new RootProjectMemory({
     database: config.database,

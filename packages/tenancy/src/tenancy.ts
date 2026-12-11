@@ -66,6 +66,7 @@ export type { TScopeChange, TScopeMutationResult } from './scopeRegistry';
 export { MemoryRegistry } from './memory';
 export type { IMemoryRegistryOptions, IRegistryClock } from './memory';
 export { SqlRegistry } from './sql';
+export { ProjectLookupCoalescer } from './sql/projectLookupCoalescer';
 export type { ISqlDatabase, ISqlStatement } from './sql';
 export { CachedRegistry } from './cached';
 export type { ICacheOptions } from './cached';

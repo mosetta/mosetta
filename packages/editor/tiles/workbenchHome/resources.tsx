@@ -21,19 +21,26 @@ interface IUseResourcesState {
 }
 
 /** the resources, asked once — null while asked, and where the site's code cannot keep them */
-function useResources(): IUseResourcesState {
+function useResources(seed?: { readonly loaded: boolean; readonly resources: readonly IResource[] }): IUseResourcesState {
   const selectedScope = useSelectedScope();
-  const list = useServerActionCall(listResourcesToken);
-  const linkCall = useServerActionCall(linkResourceToken);
-  const unlinkCall = useServerActionCall(unlinkResourceToken);
-  const [resources, setResources] = useState<readonly IResource[] | null>(null);
+  const list = useServerActionCall(listResourcesToken, { scope: 'page' });
+  const linkCall = useServerActionCall(linkResourceToken, { scope: 'page' });
+  const unlinkCall = useServerActionCall(unlinkResourceToken, { scope: 'page' });
+  const [resources, setResources] = useState<readonly IResource[] | null>(() => (seed?.loaded ? seed.resources : null));
+  const managedBySeed = seed !== undefined;
+  const seedLoaded = seed?.loaded ?? false;
+  const seedResources = seed?.resources;
   useEffect(() => {
+    if (managedBySeed) {
+      if (seedLoaded && seedResources) setResources(seedResources);
+      return undefined;
+    }
     let alive = true;
     list({}).then((answer) => alive && setResources(answer.resources), () => undefined);
     return () => {
       alive = false;
     };
-  }, [list]);
+  }, [managedBySeed, seedLoaded, seedResources, list]);
   // a change answers with the list as it is now: the card thaws on the new list, not on a word that it went
   const change = useCallback(async (work: () => Promise<TResourcesChange>): Promise<string | null> => {
     try {
@@ -136,9 +143,41 @@ function SiteLinkForm({ address, onChange, onSubmit, onCancel }: {
   );
 }
 
+function ResourceAddActions({ repositories, onPick }: {
+  readonly repositories: string | null;
+  readonly onPick: (kind: 'repository' | 'site') => void;
+}): ReactElement {
+  return (
+    <span className="workbench__home-resource-adds">
+      {repositories ? (
+        <button type="button"
+                className="workbench__home-notes-edit"
+                data-test-id="workbench-home-link-repository"
+                onClick={() => onPick('repository')}>
+          Link a repository
+        </button>
+      ) : null}
+      <button type="button"
+              className="workbench__home-notes-edit"
+              data-test-id="workbench-home-link-site"
+              onClick={() => onPick('site')}>
+        Link a site
+      </button>
+    </span>
+  );
+}
+
+function seedOf(initialLoaded?: boolean, initialResources?: readonly IResource[]): { readonly loaded: boolean; readonly resources: readonly IResource[] } | undefined {
+  return initialLoaded !== undefined ? { loaded: initialLoaded, resources: initialResources ?? [] } : undefined;
+}
+
 /** the card — `repositories`: where the host lists the person's own repositories; null — no GitHub app here */
-export function ResourcesCard({ repositories }: { repositories: string | null }): ReactElement | null {
-  const { resources, unlink, link } = useResources();
+export function ResourcesCard({ repositories, initialLoaded, initialResources }: {
+  readonly repositories: string | null;
+  readonly initialLoaded?: boolean;
+  readonly initialResources?: readonly IResource[];
+}): ReactElement | null {
+  const { resources, unlink, link } = useResources(seedOf(initialLoaded, initialResources));
   const [asking, setAsking] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -204,22 +243,8 @@ export function ResourcesCard({ repositories }: { repositories: string | null })
                       })} />
       ) : null}
       {adding === null ? (
-        <span className="workbench__home-resource-adds">
-          {repositories ? (
-            <button type="button"
-                    className="workbench__home-notes-edit"
-                    data-test-id="workbench-home-link-repository"
-                    onClick={() => setAdding('repository')}>
-              Link a repository
-            </button>
-          ) : null}
-          <button type="button"
-                  className="workbench__home-notes-edit"
-                  data-test-id="workbench-home-link-site"
-                  onClick={() => setAdding('site')}>
-            Link a site
-          </button>
-        </span>
+        <ResourceAddActions repositories={repositories}
+                            onPick={setAdding} />
       ) : null}
       {failure ? <span className="workbench__home-resource-failure">{failure}</span> : null}
     </div>

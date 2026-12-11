@@ -4,7 +4,7 @@ import { isValidPackageName } from '@mosetta/core/naming';
 import type { IGithubApp } from '@mosetta/github';
 import type { ProjectSecrets } from '@mosetta/server/secrets';
 import type { IWorkerLoader } from '@mosetta/server/types';
-import { CachedRegistry, SqlGithubInstallations, SqlRegistry } from '@mosetta/tenancy';
+import { SqlGithubInstallations } from '@mosetta/tenancy';
 import type {
   IGithubInstallations,
   IProjectRecord,
@@ -12,6 +12,9 @@ import type {
   IProjectTemplateEntry,
   ISqlDatabase,
 } from '@mosetta/tenancy';
+import { freshCoalescedRegistryFor, invalidatePublicProjectRecord, publicRegistryFor } from './platformWiringRegistry';
+
+export { invalidatePublicProjectRecord, publicRegistryFor };
 import type { IRootSourceDeployment } from '../authorities/sourcePolicy';
 import type { IRootSourcePolicies } from '../bridges/sourceBindings';
 import { HostPlatformError } from '../errors';
@@ -155,65 +158,6 @@ export function defaultServicesOf(raw: string | undefined): IDefaultService[] {
   return (parsed as IDefaultService[]).map(({ publisher, brand }) => ({ publisher, brand }));
 }
 
-const PUBLIC_PROJECT_TTL_MS = 5_000;
-const publicProjectRecords = new WeakMap<object, Map<string, { readonly at: number; readonly value: IProjectRecord }>>();
-
-export function publicRegistryFor(
-  registryDb: ISqlDatabase,
-  cacheBinding?: object | null,
-  scopeKey = 'db',
-): IProjectRegistry {
-  const inner = new CachedRegistry(new SqlRegistry(registryDb));
-  if (!cacheBinding) return inner;
-  let records = publicProjectRecords.get(cacheBinding);
-  if (!records) {
-    records = new Map();
-    publicProjectRecords.set(cacheBinding, records);
-  }
-  const cachedLookup = async (cacheKey: string, load: () => Promise<IProjectRecord | null>): Promise<IProjectRecord | null> => {
-    const now = Date.now();
-    const hit = records.get(cacheKey);
-    if (hit && now - hit.at < PUBLIC_PROJECT_TTL_MS) return hit.value;
-    const loaded = await load();
-    if (loaded && loaded.status === 'active' && loaded.ready === true) {
-      if (records.size >= 256) records.delete(records.keys().next().value!);
-      records.set(cacheKey, { at: now, value: loaded });
-    } else {
-      records.delete(cacheKey);
-    }
-    return loaded;
-  };
-  const bySubdomain = (subdomain: string): Promise<IProjectRecord | null> => cachedLookup(`${scopeKey}\0${subdomain}`, () => inner.bySubdomain(subdomain));
-  const byCustomDomain = (domain: string): Promise<IProjectRecord | null> => cachedLookup(`${scopeKey}\0domain:${domain.trim().toLowerCase()}`, () => inner.byCustomDomain(domain));
-  return new Proxy(inner, {
-    get(target, prop, receiver) {
-      if (prop === 'bySubdomain') return bySubdomain;
-      if (prop === 'byCustomDomain') return byCustomDomain;
-      const value = Reflect.get(target, prop, receiver) as unknown;
-      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-    },
-  });
-}
-
-export function invalidatePublicProjectRecord(
-  cacheBinding: object | null | undefined,
-  subdomain: string,
-  scopeKey?: string,
-): void {
-  if (!cacheBinding) return;
-  const records = publicProjectRecords.get(cacheBinding);
-  if (!records) return;
-  const normalized = subdomain.trim().toLowerCase();
-  if (scopeKey !== undefined) {
-    records.delete(`${scopeKey}\0${subdomain}`);
-    records.delete(`${scopeKey}\0domain:${normalized}`);
-    return;
-  }
-  for (const key of [...records.keys()]) {
-    if (key.endsWith(`\0${subdomain}`) || key.endsWith(`\0domain:${normalized}`)) records.delete(key);
-  }
-}
-
 function normalizedOrigin(raw: string | undefined): string | null {
   return (raw ?? '').trim().replace(/\/+$/, '') || null;
 }
@@ -234,7 +178,7 @@ function platformRegistryOf(ports: IPlatformPorts, freshRegistry: boolean): IPro
     throw new PlatformConfigError('the project registry is not bound: REGISTRY_DATABASE, or REGISTRY_OBJECT with explicit REGISTRY_OBJECT_NAME');
   }
   return freshRegistry
-    ? new CachedRegistry(new SqlRegistry(ports.registryDb))
+    ? freshCoalescedRegistryFor(ports.registryDb, ports.cacheBinding, ports.cacheScopeKey)
     : publicRegistryFor(ports.registryDb, ports.cacheBinding, ports.cacheScopeKey);
 }
 

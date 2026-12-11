@@ -28,6 +28,7 @@ export interface IBlockReadOptions {
   readonly store: string;
   readonly draftAccess: boolean;
   readonly generation: string | null;
+  readonly manifest?: ISiteManifest;
   readonly overrides?: TOverrides;
 }
 
@@ -100,7 +101,7 @@ export class BlockReader {
     let loadedManifest: ISiteManifest | null | undefined;
     const ensureManifest = async (): Promise<ISiteManifest | null> => {
       if (loadedManifest === undefined) {
-        loadedManifest = await this.manifestOf(options.store, get, options.generation);
+        loadedManifest = options.manifest ?? await this.manifestOf(options.store, get, options.generation);
       }
       return loadedManifest;
     };

@@ -2,7 +2,15 @@ import { AccessPassPolicy, IdentityError } from '@mosetta/identity';
 import type { ISqlDatabase } from '../sql';
 import type { IResourceAuthorityCheck, IResourceOwnership } from './model';
 import { SqlResourceOwnership } from './sqlOwnership';
-import { RESOURCE_AUTHORITY_CTE, RESOURCE_AUTHORITY_FROM, RESOURCE_CURRENT_GUARD, RESOURCE_FAMILY_GUARD, RESOURCE_SQL_NOW } from './reserveSql';
+import type { IResourceOwnershipRow } from './sqlOwnership';
+import {
+  RESOURCE_AUTHORITY_CTE,
+  RESOURCE_AUTHORITY_FROM,
+  RESOURCE_AUTHORITY_JOINS,
+  RESOURCE_CURRENT_GUARD,
+  RESOURCE_FAMILY_GUARD,
+  RESOURCE_SQL_NOW,
+} from './reserveSql';
 import { ROOT_SOURCE_POLICY_GUARD, rootSourceGuardValues } from '../identity/sqlSourcePolicies';
 import type { IRootSourcePolicySeal } from '../identity/sqlSourcePolicies';
 
@@ -43,12 +51,17 @@ export class SqlProjectMemoryPrimary {
   }
 
   async list(projectId: string, kind: string): Promise<readonly IResourceOwnership[]> {
-    const rows = await this.db.prepare('SELECT resource_id FROM resource_ownership WHERE project_id = ? AND kind = ? AND state = \'live\' ORDER BY resource_id').bind(projectId, kind).all<{ resource_id: string }>();
-    const result: IResourceOwnership[] = [];
-    for (const row of rows.results) {
-      const saved = await this.ownership.read(projectId, row.resource_id); if (saved) result.push(saved);
-    }
-    return result;
+    const rows = await this.db.prepare('SELECT * FROM resource_ownership WHERE project_id = ? AND kind = ? AND state = \'live\' ORDER BY resource_id')
+      .bind(projectId, kind).all<IResourceOwnershipRow>();
+    return rows.results.map(SqlResourceOwnership.of);
+  }
+
+  async listKinds(projectId: string, kinds: readonly string[]): Promise<readonly IResourceOwnership[]> {
+    if (kinds.length === 0) return [];
+    const rows = await this.db.prepare(
+      'SELECT * FROM resource_ownership WHERE project_id = ? AND kind IN (SELECT value FROM json_each(?)) AND state = \'live\' ORDER BY kind, resource_id',
+    ).bind(projectId, JSON.stringify(kinds)).all<IResourceOwnershipRow>();
+    return rows.results.map(SqlResourceOwnership.of);
   }
 
   async confirm(ownership: IResourceOwnership, check: IProjectMemorySqlCheck): Promise<boolean> {
@@ -57,6 +70,34 @@ WHERE ${tuple} AND r.kind = json_extract(i.intent, '$.kind') AND r.lookup_key = 
  AND r.scope_id = json_extract(i.intent, '$.scopeId') ${fence}`)
       .bind(...bindings(check, ownership), ...rootSourceGuardValues(check.sourcePolicy.slot, check.sourcePolicy)).first<{ allowed: number }>();
     return result?.allowed === 1;
+  }
+
+  /** O(1)-SQL batch confirmation under the exact same live primary fence as single confirm(). */
+  async confirmBatch(ownerships: readonly IResourceOwnership[], check: IProjectMemorySqlCheck): Promise<ReadonlySet<string>> {
+    const liveCandidates = ownerships.filter((item) => item.state === 'live');
+    if (liveCandidates.length === 0) return new Set();
+    const allowed = new Set<string>();
+    const sql = `${RESOURCE_AUTHORITY_CTE}SELECT r.resource_id
+FROM input i, clock t, json_each(i.intent) e
+JOIN resource_ownership r
+  ON r.project_id = json_extract(e.value, '$.projectId')
+ AND r.resource_id = json_extract(e.value, '$.resourceId')
+ AND r.incarnation = json_extract(e.value, '$.incarnation')
+ AND r.access_version = json_extract(e.value, '$.accessVersion')
+ AND r.kind = json_extract(e.value, '$.kind')
+ AND r.lookup_key = json_extract(e.value, '$.lookupKey')
+ AND r.scope_id = json_extract(e.value, '$.scopeId')
+ AND r.state = 'live' AND r.kind IN ('project-notes','project-resource','project-journal')
+${RESOURCE_AUTHORITY_JOINS}WHERE 1 = 1 ${fence}`;
+    const sourceValues = rootSourceGuardValues(check.sourcePolicy.slot, check.sourcePolicy);
+    for (let offset = 0; offset < liveCandidates.length; offset += 200) {
+      const chunk = liveCandidates.slice(offset, offset + 200);
+      const { results } = await this.db.prepare(sql)
+        .bind(...bindings(check, chunk), ...sourceValues)
+        .all<{ resource_id: string }>();
+      for (const row of results) allowed.add(row.resource_id);
+    }
+    return allowed;
   }
 
   /** Single-statement atomic CAS insert of a new project-memory ownership row under the live authority fence. */
@@ -180,6 +221,33 @@ export class SqlProjectMemoryRepository {
       .bind(resourceId, incarnation, kind, lease.deadlineMs).first<{ rev: number; payload_json: string }>();
     lease.checkpoint();
     return row ? { rev: row.rev, payload: JSON.parse(row.payload_json) as unknown } : null;
+  }
+
+  async readBatch(
+    entries: readonly { readonly resourceId: string; readonly incarnation: string; readonly kind: IProjectMemoryWrite['kind'] }[],
+    guard: TProjectMemoryIoGuard,
+  ): Promise<ReadonlyMap<string, IProjectMemoryStored>> {
+    if (entries.length === 0) return new Map();
+    const lease = await guard(); lease.checkpoint();
+    const out = new Map<string, IProjectMemoryStored>();
+    const sql = `SELECT d.resource_id, d.rev, d.payload_json
+FROM json_each(?) e
+JOIN root_project_memory_documents d
+  ON d.resource_id = json_extract(e.value, '$.resourceId')
+ AND d.incarnation = json_extract(e.value, '$.incarnation')
+ AND d.kind = json_extract(e.value, '$.kind')
+WHERE ? > ${RESOURCE_SQL_NOW}`;
+    for (let offset = 0; offset < entries.length; offset += 200) {
+      const chunk = entries.slice(offset, offset + 200);
+      const { results } = await this.db.prepare(sql)
+        .bind(JSON.stringify(chunk), lease.deadlineMs)
+        .all<{ resource_id: string; rev: number; payload_json: string }>();
+      for (const row of results) {
+        out.set(row.resource_id, { rev: row.rev, payload: JSON.parse(row.payload_json) as unknown });
+      }
+    }
+    lease.checkpoint();
+    return out;
   }
 
   /** Receipt, CAS and the actual protected write are one INTERNAL transaction, with the SQL clock. */

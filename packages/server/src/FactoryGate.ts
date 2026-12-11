@@ -2,7 +2,7 @@
 // line or the site line — looks in the mosaic cache, merges the tile host descriptors of the site
 // into one factory tile descriptor, and lays the lines from the tiles they need.
 import { ISOLATE_ENTRY_MODULE, storesFromSingleOrigin } from '@mosetta/router/core';
-import { HostContextCodec } from '@mosetta/server-action/core';
+import { BLOCK_ORIGIN_HEADER, HostContextCodec } from '@mosetta/server-action/core';
 import { connectorsFromSingleOrigin, parseStoreConnectors, PRIMARY_TILE_HOST, tileHostsOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import { siteIconAddress } from '@mosetta/content/siteIcon';
@@ -276,7 +276,8 @@ export class FactoryGate {
     const sources = tileHostsOf(registry);
     const resolver = new StoreResolver(manager, storesFromSingleOrigin(origin), this.fetchImpl, sources[0] ?? PRIMARY_TILE_HOST);
     const selector = withSlash(origin);
-    const needManifest = !new URL(request.url).pathname.startsWith(ACTION_ROUTE_PREFIX) || this.mosaicCache !== null;
+    const isAction = new URL(request.url).pathname.startsWith(ACTION_ROUTE_PREFIX);
+    const needManifest = !isAction || (this.mosaicCache !== null && request.headers.has(BLOCK_ORIGIN_HEADER));
     const [epoch, content] = await Promise.all([
       timing.measure('epoch', () => this.knowledge.tileGenerationFor(manager, ownSources)),
       needManifest

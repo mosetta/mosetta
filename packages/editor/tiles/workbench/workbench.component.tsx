@@ -18,6 +18,7 @@ import {
 } from '@mosetta/react';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { useServerActionCall } from '@mosetta/react/server-action';
+import { SERVER_DATA_MANAGER } from '@mosetta/server-action/client';
 import { BlockScope, DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { Mosaic, PlatformTheme, usePlatformTheme } from '@mosetta/ui';
 import '@mosetta/ui/platform-theme.css';
@@ -146,6 +147,7 @@ function ShellMain({ studio, base, project, palettesState, selectedScope, assist
 }
 
 function Shell(): ReactElement {
+  const di = useDi(DI_CONTAINER_TOKEN);
   const route = useRoute();
   const project = useProjectInfo();
   const children = useChildren({ max: 'many' });
@@ -155,13 +157,23 @@ function Shell(): ReactElement {
   const search = useSyncExternalStore(subscribeToHistory, readSearch, noSearch);
   const view = WorkbenchAddress.parseWorkbenchPath(pathname, base, new URLSearchParams(route?.search ?? search));
   const router = useDiOptional(ROUTER_TOKEN) ?? null;
-  const nav = useWorkbenchNavigation({ route, view, router });
+  const palettesState = useRolePalettesState(project);
+  const isBusy = useCallback(
+    (): boolean => (di.hasByToken(SERVER_DATA_MANAGER) ? di.getByToken(SERVER_DATA_MANAGER).hasInflight() : false),
+    [di],
+  );
+  const nav = useWorkbenchNavigation({
+    route,
+    view,
+    router,
+    prefetchReady: project.described && !palettesState.loading,
+    isBusy,
+  });
   const goTo = useCallback((target: TWorkbenchView): void => {
     void nav.navigate(WorkbenchAddress.pathOfView(base, target).pathname, target);
   }, [base, nav]);
   const sidebar = useSidebarLayout(view.view === 'editor');
   const recent = useRecent();
-  const palettesState = useRolePalettesState(project);
   const assistantPath = roleRouteOf(palettesState.palettes, 'assistant');
   const transcribeAction = roleRouteOf(palettesState.palettes, 'transcribe');
   const assistantHost = useMemo(() => (assistantPath ? { assistant: assistantPath, conversations: true, transcribeAction } : null),

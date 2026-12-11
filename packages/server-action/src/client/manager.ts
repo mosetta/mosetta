@@ -194,6 +194,14 @@ export class ServerDataManager {
     return entry.current as ServerData<TOut>;
   }
 
+  /** True while any tracked query has a request in flight. */
+  hasInflight(): boolean {
+    for (const entry of this.entries.values()) {
+      if (entry.inflight) return true;
+    }
+    return false;
+  }
+
   /** tag invalidation: active entries refetch now, inactive refetch on next mount */
   invalidate(tags: readonly string[]): void {
     if (!tags.length) return;

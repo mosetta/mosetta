@@ -99,7 +99,7 @@ export async function rootResourceRuntime(
   if (source.project.status !== 'active' || !source.sourceKey) throw new IdentityError('IDENTITY_UNAVAILABLE');
   const registry = new SqlRegistry(config.database);
   const sessions = new SqlIdentitySessions(config.database);
-  const materialized = new MaterializedProjectAuthorization(catalogues, registry, source.sourceKey, config.providers, config.permissions);
+  const materialized = new MaterializedProjectAuthorization(catalogues, registry, source.sourceKey, config.providers, config.permissions, Date.now, source);
   const projects = (options.reuseMaterializedSnapshot || options.materializedSnapshotSlot)
     ? createReusableProjectSource(materialized, options.materializedSnapshotSlot ?? { current: null }, reuseHorizonMs)
     : materialized;

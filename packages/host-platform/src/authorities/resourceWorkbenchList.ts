@@ -1,22 +1,10 @@
-import { IdentityError } from '@mosetta/identity';
 import type { TContentKind } from '@mosetta/content';
 import type { IContentEntityRecord, SqlContentManifest } from '@mosetta/tenancy';
 import { available } from './resourceReadAuthority';
 import type { FixedCredentialStoreReadAuthority } from './resourceReadAuthority';
 
-async function workbenchListEntry(authority: FixedCredentialStoreReadAuthority, entity: IContentEntityRecord) {
-  const held = entity.ownership;
-  if (entity.deleted || held.projectId !== authority.projectId || held.kind !== entity.kind
-    || held.state !== 'live' || held.scopeId === null) return null;
-  try {
-    const lease = await authority.read(held);
-    lease.checkpoint();
-  } catch (error) {
-    if (!(error instanceof IdentityError && error.code === 'FORBIDDEN')) throw error;
-    return null;
-  }
-
-  const { resourceId, incarnation, accessVersion } = held;
+function workbenchListEntry(entity: IContentEntityRecord) {
+  const { resourceId, incarnation, accessVersion } = entity.ownership;
   const live = entity.versions.find((version) => version.rev === entity.liveRev);
   return {
     name: entity.name,
@@ -35,20 +23,23 @@ async function workbenchListEntry(authority: FixedCredentialStoreReadAuthority, 
   };
 }
 
+function isLiveWorkbenchCandidate(entity: IContentEntityRecord, projectId: string): boolean {
+  const held = entity.ownership;
+  return !entity.deleted && held.projectId === projectId && held.kind === entity.kind
+    && held.state === 'live' && held.scopeId !== null;
+}
+
 /** Project a private Workbench listing without fetching any draft or published document bodies. */
 export async function readWorkbenchList(
   manifests: SqlContentManifest, authority: FixedCredentialStoreReadAuthority, kind: TContentKind,
 ): Promise<Response> {
   authority.checkpoint();
   const entities = await available(() => manifests.listEntities(authority.projectId, kind));
-  const pages: NonNullable<Awaited<ReturnType<typeof workbenchListEntry>>>[] = [];
-  for (let offset = 0; offset < entities.length; offset += 6) {
-    const batch = await Promise.allSettled(entities.slice(offset, offset + 6).map((entity) => workbenchListEntry(authority, entity)));
-    for (const entry of batch) {
-      if (entry.status === 'rejected') throw entry.reason;
-      if (entry.value !== null) pages.push(entry.value);
-    }
-  }
+  const candidates = entities.filter((entity) => isLiveWorkbenchCandidate(entity, authority.projectId));
+  const allowed = await authority.confirmReadableBatch(candidates.map((entity) => entity.ownership));
+  const pages = candidates
+    .filter((entity) => allowed.has(entity.ownership.resourceId))
+    .map(workbenchListEntry);
   authority.checkpoint();
   return Response.json({ pages }, { headers: { 'cache-control': 'private, no-store' } });
 }

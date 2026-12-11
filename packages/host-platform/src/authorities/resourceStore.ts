@@ -197,73 +197,57 @@ export class ResourceStoreCapability implements IStoreCapability {
     return keys;
   }
 
-  private async authorizePublishedEntry(entity: IContentEntityRecord): Promise<IScopedListedObject | null> {
-    const held = entity.ownership;
-    if (entity.deleted || entity.liveRev === null || held.projectId !== this.#authority.projectId
-      || held.state !== 'live' || held.scopeId === null) return null;
-    const live = entity.versions.find((version) => version.rev === entity.liveRev);
-    if (!live?.pattern) return null;
-    try {
-      const lease = await this.#authority.read(held);
-      lease.checkpoint();
-      return { key: `${PUBLISHED_PREFIX}${publishedKey({ pattern: live.pattern, name: entity.name, rev: entity.liveRev })}`, size: 0, etag: '', target: targetOf(held) };
-    } catch (error) {
-      if (!(error instanceof IdentityError && error.code === 'FORBIDDEN')) throw error;
-      return null;
-    }
-  }
-
   private async listPublished(): Promise<IScopedListedObject[]> {
     this.#authority.checkpoint();
     const entities = await available(() => this.#manifests.listEntities(this.#authority.projectId, 'pages'));
     this.#authority.checkpoint();
-    const out: IScopedListedObject[] = [];
-    for (let offset = 0; offset < entities.length; offset += 6) {
-      const batch = await Promise.allSettled(entities.slice(offset, offset + 6).map((entity) => this.authorizePublishedEntry(entity)));
-      for (const outcome of batch) {
-        if (outcome.status === 'rejected') throw outcome.reason;
-        if (outcome.value) out.push(outcome.value);
-      }
+    const candidates: { readonly entity: IContentEntityRecord; readonly pattern: string; readonly liveRev: number }[] = [];
+    for (const entity of entities) {
+      const held = entity.ownership;
+      if (entity.deleted || entity.liveRev === null || held.projectId !== this.#authority.projectId
+        || held.state !== 'live' || held.scopeId === null) continue;
+      const live = entity.versions.find((version) => version.rev === entity.liveRev);
+      if (live?.pattern) candidates.push({ entity, pattern: live.pattern, liveRev: entity.liveRev });
     }
-    return out.sort((a, b) => a.key.localeCompare(b.key));
+    const allowed = await this.#authority.confirmReadableBatch(candidates.map((one) => one.entity.ownership));
+    return candidates
+      .filter((one) => allowed.has(one.entity.ownership.resourceId))
+      .map((one) => ({
+        key: `${PUBLISHED_PREFIX}${publishedKey({ pattern: one.pattern, name: one.entity.name, rev: one.liveRev })}`,
+        size: 0,
+        etag: '',
+        target: targetOf(one.entity.ownership),
+      }))
+      .sort((a, b) => a.key.localeCompare(b.key));
   }
 
-  private async authorizeCollectionEntity(entity: IContentEntityRecord, kind: TContentKind, prefix: string): Promise<IScopedListedObject[]> {
-    const held = entity.ownership;
-    if (entity.deleted || held.projectId !== this.#authority.projectId || held.kind !== kind
-      || held.state !== 'live' || held.scopeId === null) return [];
-    const matching = this.entityKeys(entity, prefix);
-    if (!matching.length) return [];
-    try {
-      const lease = await this.#authority.read(held);
-      lease.checkpoint();
-      return matching.map((key) => ({ key, etag: '', size: 0, target: targetOf(held) }));
-    } catch (error) {
-      if (!(error instanceof IdentityError && error.code === 'FORBIDDEN')) throw error;
-      return [];
-    }
+  private async loadCollectionEntities(kind: TContentKind, prefix: string): Promise<readonly IContentEntityRecord[]> {
+    const rest = prefix.startsWith(`${kind}/`) ? prefix.slice(kind.length + 1) : '';
+    const seg = rest.split('/')[0] ?? '';
+    if (!seg) return available(() => this.#manifests.listEntities(this.#authority.projectId, kind));
+    if (!ENTITY_NAME_RE.test(seg)) return [];
+    const one = await available(() => this.#manifests.readEntity(this.#authority.projectId, kind, seg));
+    return one ? [one] : [];
   }
 
   private async listCollection(kind: TContentKind, prefix: string): Promise<IScopedListedObject[]> {
     this.#authority.checkpoint();
-    const rest = prefix.startsWith(`${kind}/`) ? prefix.slice(kind.length + 1) : '';
-    const seg = rest.split('/')[0] ?? '';
-    let entities: readonly IContentEntityRecord[];
-    if (seg) {
-      if (!ENTITY_NAME_RE.test(seg)) return [];
-      const one = await available(() => this.#manifests.readEntity(this.#authority.projectId, kind, seg));
-      entities = one ? [one] : [];
-    } else {
-      entities = await available(() => this.#manifests.listEntities(this.#authority.projectId, kind));
-    }
+    const entities = await this.loadCollectionEntities(kind, prefix);
     this.#authority.checkpoint();
+    const candidates: { readonly ownership: IResourceOwnership; readonly matching: readonly string[] }[] = [];
+    for (const entity of entities) {
+      const held = entity.ownership;
+      if (entity.deleted || held.projectId !== this.#authority.projectId || held.kind !== kind
+        || held.state !== 'live' || held.scopeId === null) continue;
+      const matching = this.entityKeys(entity, prefix);
+      if (matching.length > 0) candidates.push({ ownership: held, matching });
+    }
+    const allowed = await this.#authority.confirmReadableBatch(candidates.map((one) => one.ownership));
     const out: IScopedListedObject[] = [];
-    for (let offset = 0; offset < entities.length; offset += 6) {
-      const batch = await Promise.allSettled(entities.slice(offset, offset + 6).map((entity) => this.authorizeCollectionEntity(entity, kind, prefix)));
-      for (const outcome of batch) {
-        if (outcome.status === 'rejected') throw outcome.reason;
-        out.push(...outcome.value);
-      }
+    for (const candidate of candidates) {
+      if (!allowed.has(candidate.ownership.resourceId)) continue;
+      const target = targetOf(candidate.ownership);
+      for (const key of candidate.matching) out.push({ key, etag: '', size: 0, target });
     }
     return out;
   }

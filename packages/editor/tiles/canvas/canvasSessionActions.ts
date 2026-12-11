@@ -77,7 +77,7 @@ export function useCanvasPublishAndDrafts(session: EditingSession, state: IEditi
   const hub = editingSessionHubOf(workbenchDi);
   const tabs = useDiOptional(WORKSPACE_TOKEN);
   const publish = useServerAction({ token: publishPageToken, start: EServerActionStart.START_MANUAL });
-  const listing = useServerAction({ token: listPagesToken, input: { kind: state.kind } });
+  const listing = useServerAction({ token: listPagesToken, input: { kind: state.kind }, scope: 'page' });
   const createDraft = useServerAction({ token: createPageDraftToken, start: EServerActionStart.START_MANUAL });
   const readCreatedDraft = useServerAction({ token: loadPageDraftToken, start: EServerActionStart.START_MANUAL });
 

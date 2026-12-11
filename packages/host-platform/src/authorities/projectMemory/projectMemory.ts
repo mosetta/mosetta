@@ -14,7 +14,7 @@ import type {
 } from '@mosetta/content';
 import { PROJECT_MEMORY_KINDS, SqlProjectMemoryPrimary, SqlProjectMemoryRepository } from '@mosetta/tenancy';
 import type { IProjectMemoryStored } from '@mosetta/tenancy';
-import { ProjectMemoryAuthority, ProjectMemoryScopeDenied } from './projectMemoryAuthority';
+import { ProjectMemoryAuthority } from './projectMemoryAuthority';
 import {
   MemoryConflict,
   createMemoryEntry,
@@ -50,33 +50,103 @@ export class RootProjectMemory implements IProjectMemory {
     this.services = { authority: input.authority, primary: this.primary, repository: input.repository };
   }
 
-  private async readSaved(kind: TProjectMemoryKind, saved: IResourceOwnership): Promise<IProjectMemoryStored | null> {
-    const lease = await this.input.authority.read(saved, this.primary);
-    lease.checkpoint();
-    const result = await this.input.repository.read(saved.resourceId, saved.incarnation, kind, () => this.input.authority.read(saved, this.primary));
-    lease.checkpoint();
-    await this.input.authority.read(saved, this.primary);
-    lease.checkpoint();
-    return result;
+  private async readDocumentsBatch(
+    confirmed: readonly { readonly ownership: IResourceOwnership; readonly kind: TProjectMemoryKind }[],
+    lease: { readonly deadlineMs: number; checkpoint(): void },
+  ): Promise<ReadonlyMap<string, IProjectMemoryStored>> {
+    if (confirmed.length === 0) return new Map();
+    const guard = () => Promise.resolve(lease);
+    if (typeof this.input.repository.readBatch === 'function') {
+      return this.input.repository.readBatch(
+        confirmed.map((one) => ({ resourceId: one.ownership.resourceId, incarnation: one.ownership.incarnation, kind: one.kind })),
+        guard,
+      );
+    }
+    const out = new Map<string, IProjectMemoryStored>();
+    const results = await Promise.all(
+      confirmed.map((one) => this.input.repository.read(one.ownership.resourceId, one.ownership.incarnation, one.kind, guard)),
+    );
+    for (let i = 0; i < confirmed.length; i += 1) {
+      const stored = results[i];
+      if (stored) out.set(confirmed[i].ownership.resourceId, stored);
+    }
+    return out;
+  }
+
+  private async readAuthorizedBatch(
+    entries: readonly { readonly ownership: IResourceOwnership; readonly kind: TProjectMemoryKind }[],
+  ): Promise<{
+    readonly docs: ReadonlyMap<string, IProjectMemoryStored>;
+    readonly allowed: ReadonlySet<string>;
+    readonly canDelete: (scopeId: string) => boolean;
+  }> {
+    const batch = await this.input.authority.authorizeReadBatch(entries.map((one) => one.ownership), this.primary);
+    const confirmed = entries.filter((one) => batch.allowed.has(one.ownership.resourceId));
+    const docs = await this.readDocumentsBatch(confirmed, batch.lease);
+    batch.lease.checkpoint();
+    return { docs, allowed: batch.allowed, canDelete: batch.canDelete };
+  }
+
+  private parseResource(saved: IResourceOwnership, held: IProjectMemoryStored | undefined, canDelete: (scopeId: string) => boolean): IProjectResource {
+    if (!held) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    const value = resourceSchema.parse(held.payload);
+    return {
+      ...value,
+      id: saved.resourceId,
+      kind: value.link.kind,
+      target: projectMemoryTargetOf(saved),
+      scopeId: saved.scopeId!,
+      removable: canDelete(saved.scopeId!),
+    };
+  }
+
+  private parseJournal(saved: IResourceOwnership, held: IProjectMemoryStored | undefined): IProjectJournalEntry {
+    if (!held) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    return { ...journalSchema.parse(held.payload), target: projectMemoryTargetOf(saved), scopeId: saved.scopeId! };
+  }
+
+  async readHomeMemory(given: Parameters<IProjectMemory['readHomeMemory']>[0]): ReturnType<IProjectMemory['readHomeMemory']> {
+    const input = schemas.readHomeMemory.parse(given);
+    const saved = await this.primary.listKinds(this.input.authority.projectId, [
+      PROJECT_MEMORY_KINDS.notes,
+      PROJECT_MEMORY_KINDS.resource,
+      PROJECT_MEMORY_KINDS.journal,
+    ]);
+    const notesRow = saved.find((one) => one.kind === PROJECT_MEMORY_KINDS.notes && one.lookupKey === 'notes/main') ?? null;
+    const resourceRows = saved.filter((one) => one.kind === PROJECT_MEMORY_KINDS.resource);
+    const journalRows = saved.filter((one) => one.kind === PROJECT_MEMORY_KINDS.journal);
+    const entries = [
+      ...(notesRow ? [{ ownership: notesRow, kind: 'notes' as const }] : []),
+      ...resourceRows.map((ownership) => ({ ownership, kind: 'resource' as const })),
+      ...journalRows.map((ownership) => ({ ownership, kind: 'journal' as const })),
+    ];
+    const { docs, allowed, canDelete } = await this.readAuthorizedBatch(entries);
+    let notes: Awaited<ReturnType<IProjectMemory['readNotes']>>['notes'] = null;
+    if (notesRow && allowed.has(notesRow.resourceId)) {
+      const held = docs.get(notesRow.resourceId);
+      if (!held) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      notes = { ...notesSchema.parse(held.payload), rev: held.rev, target: projectMemoryTargetOf(notesRow), scopeId: notesRow.scopeId! };
+    }
+    const resources = resourceRows
+      .filter((row) => allowed.has(row.resourceId))
+      .map((row) => this.parseResource(row, docs.get(row.resourceId), canDelete))
+      .sort((a, b) => a.addedAt.localeCompare(b.addedAt) || a.id.localeCompare(b.id));
+    const journal = journalRows
+      .filter((row) => allowed.has(row.resourceId))
+      .map((row) => this.parseJournal(row, docs.get(row.resourceId)))
+      .sort((a, b) => b.at.localeCompare(a.at) || a.target.resourceId.localeCompare(b.target.resourceId))
+      .slice(0, input.journalLimit ?? 50);
+    return { notes, resources, entries: journal };
   }
 
   async readNotes(): ReturnType<IProjectMemory['readNotes']> {
-    const admission = await this.input.authority.validate();
     const saved = await this.primary.lookup(this.input.authority.projectId, PROJECT_MEMORY_KINDS.notes, 'notes/main');
-    admission.checkpoint();
-    if (!saved) {
-      this.input.authority.checkpoint();
-      return { notes: null };
-    }
-    try {
-      const held = await this.readSaved('notes', saved);
-      if (!held) throw new IdentityError('IDENTITY_UNAVAILABLE');
-      const notes = notesSchema.parse(held.payload);
-      return { notes: { ...notes, rev: held.rev, target: projectMemoryTargetOf(saved), scopeId: saved.scopeId! } };
-    } catch (error) {
-      if (error instanceof ProjectMemoryScopeDenied) return { notes: null };
-      throw error;
-    }
+    const { docs, allowed } = await this.readAuthorizedBatch(saved ? [{ ownership: saved, kind: 'notes' }] : []);
+    if (!saved || !allowed.has(saved.resourceId)) return { notes: null };
+    const held = docs.get(saved.resourceId);
+    if (!held) throw new IdentityError('IDENTITY_UNAVAILABLE');
+    const notes = notesSchema.parse(held.payload);
+    return { notes: { ...notes, rev: held.rev, target: projectMemoryTargetOf(saved), scopeId: saved.scopeId! } };
   }
 
   async createNotes(given: Parameters<IProjectMemory['createNotes']>[0]): Promise<TProjectMemoryResult> {
@@ -137,22 +207,13 @@ export class RootProjectMemory implements IProjectMemory {
   }
 
   async listResources(): ReturnType<IProjectMemory['listResources']> {
-    await this.input.authority.validate();
-    const resources: IProjectResource[] = [];
-    for (const saved of await this.primary.list(this.input.authority.projectId, PROJECT_MEMORY_KINDS.resource)) {
-      try {
-        const held = await this.readSaved('resource', saved);
-        if (!held) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        const value = resourceSchema.parse(held.payload);
-        const removable = await this.input.authority.mayDelete(saved);
-        await this.input.authority.read(saved, this.primary);
-        resources.push({ ...value, id: saved.resourceId, kind: value.link.kind, target: projectMemoryTargetOf(saved), scopeId: saved.scopeId!, removable });
-      } catch (error) {
-        if (!(error instanceof ProjectMemoryScopeDenied)) throw error;
-      }
-    }
-    this.input.authority.checkpoint();
-    return { resources: resources.sort((a, b) => a.addedAt.localeCompare(b.addedAt) || a.id.localeCompare(b.id)) };
+    const saved = await this.primary.list(this.input.authority.projectId, PROJECT_MEMORY_KINDS.resource);
+    const { docs, allowed, canDelete } = await this.readAuthorizedBatch(saved.map((ownership) => ({ ownership, kind: 'resource' as const })));
+    const resources = saved
+      .filter((row) => allowed.has(row.resourceId))
+      .map((row) => this.parseResource(row, docs.get(row.resourceId), canDelete))
+      .sort((a, b) => a.addedAt.localeCompare(b.addedAt) || a.id.localeCompare(b.id));
+    return { resources };
   }
 
   async linkResource(given: Parameters<IProjectMemory['linkResource']>[0]): Promise<TProjectMemoryResult> {
@@ -195,19 +256,14 @@ export class RootProjectMemory implements IProjectMemory {
 
   async readJournal(given: Parameters<IProjectMemory['readJournal']>[0]): ReturnType<IProjectMemory['readJournal']> {
     const input = schemas.readJournal.parse(given);
-    await this.input.authority.validate();
-    const entries: IProjectJournalEntry[] = [];
-    for (const saved of await this.primary.list(this.input.authority.projectId, PROJECT_MEMORY_KINDS.journal)) {
-      try {
-        const held = await this.readSaved('journal', saved);
-        if (!held) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        entries.push({ ...journalSchema.parse(held.payload), target: projectMemoryTargetOf(saved), scopeId: saved.scopeId! });
-      } catch (error) {
-        if (!(error instanceof ProjectMemoryScopeDenied)) throw error;
-      }
-    }
-    this.input.authority.checkpoint();
-    return { entries: entries.sort((a, b) => b.at.localeCompare(a.at) || a.target.resourceId.localeCompare(b.target.resourceId)).slice(0, input.limit ?? 50) };
+    const saved = await this.primary.list(this.input.authority.projectId, PROJECT_MEMORY_KINDS.journal);
+    const { docs, allowed } = await this.readAuthorizedBatch(saved.map((ownership) => ({ ownership, kind: 'journal' as const })));
+    const entries = saved
+      .filter((row) => allowed.has(row.resourceId))
+      .map((row) => this.parseJournal(row, docs.get(row.resourceId)))
+      .sort((a, b) => b.at.localeCompare(a.at) || a.target.resourceId.localeCompare(b.target.resourceId))
+      .slice(0, input.limit ?? 50);
+    return { entries };
   }
 
   async addJournal(given: Parameters<IProjectMemory['addJournal']>[0]): Promise<TProjectMemoryResult> {

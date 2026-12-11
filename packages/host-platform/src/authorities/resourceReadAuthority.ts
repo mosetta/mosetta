@@ -16,6 +16,7 @@ export interface IResourceStorePrimary {
   lookup(projectId: string, kind: string, lookupKey: string): Promise<IResourceOwnership | null>;
   list(projectId: string, kind: string): Promise<readonly IResourceOwnership[]>;
   confirm(ownership: IResourceOwnership, check: IResourceAuthorityCheck): Promise<boolean>;
+  confirmBatch?(ownerships: readonly IResourceOwnership[], check: IResourceAuthorityCheck): Promise<ReadonlySet<string>>;
 }
 
 export async function available<T>(read: () => Promise<T>): Promise<T> {
@@ -147,6 +148,79 @@ export class FixedCredentialStoreReadAuthority {
     if (family.status === 'rejected') throw family.reason;
     if (primary.status === 'rejected') throw primary.reason;
     return primary.value;
+  }
+
+  async #runPrimaryBatch(candidates: readonly IResourceOwnership[], check: IResourceAuthorityCheck): Promise<ReadonlySet<string>> {
+    if (this.#state.primary.confirmBatch) return this.#state.primary.confirmBatch(candidates, check);
+    const settled = await Promise.allSettled(candidates.map((held) => this.#state.primary.confirm(held, check)));
+    const confirmed = new Set<string>();
+    for (let i = 0; i < settled.length; i += 1) {
+      const outcome = settled[i];
+      if (outcome.status === 'rejected') throw outcome.reason;
+      if (outcome.value) confirmed.add(candidates[i].resourceId);
+    }
+    return confirmed;
+  }
+
+  async #confirmPrimaryBatch(candidates: readonly IResourceOwnership[], proof: IAccessProof, check: IResourceAuthorityCheck): Promise<ReadonlySet<string>> {
+    if (!this.#state.original.current.cacheable) return this.#runPrimaryBatch(candidates, check);
+    const [family, primary] = await Promise.allSettled([this.#state.family.read(proof), this.#runPrimaryBatch(candidates, check)]);
+    if (family.status === 'rejected') throw family.reason;
+    if (primary.status === 'rejected') throw primary.reason;
+    return primary.value;
+  }
+
+  #checkAuthorityDeadline(check: IResourceAuthorityCheck): void {
+    this.checkpoint();
+    if (check.sourceDeadlineMs <= Date.now() || (check.cacheable && check.decisionDeadlineMs <= Date.now())) {
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
+  /** O(1)-SQL batch authorization for list reads under the exact same trust boundary as single read(). */
+  async confirmReadableBatch(ownerships: readonly IResourceOwnership[]): Promise<ReadonlySet<string>> {
+    if (ownerships.length === 0) {
+      this.checkpoint();
+      return new Set();
+    }
+    try {
+      this.checkpoint();
+      const proof = await this.#state.verifier.verify(this.#token);
+      this.checkpoint();
+      if (JSON.stringify(proof) !== JSON.stringify(this.#state.proof)) throw new IdentityError('INVALID_PASS');
+      const result = this.#state.original.current.cacheable
+        ? this.#state.original
+        : await this.#state.current.readForMutation(proof, this.projectId);
+      this.checkpoint();
+      const catalogueMatches = JSON.stringify(result.catalogue) === JSON.stringify(this.#state.original.catalogue);
+      const policy = new AccessPolicy(this.projectId, result.current.scopeIds);
+      const candidates = catalogueMatches
+        ? ownerships.filter((held) => isValidLiveOwnership(held, this.projectId) && policy.can(result.current, 'content.read', held.scopeId!))
+        : [];
+      if (candidates.length === 0) {
+        if (this.#state.original.current.cacheable) {
+          await this.#state.family.read(proof);
+          this.checkpoint();
+        }
+        return new Set();
+      }
+      const check: IResourceAuthorityCheck = {
+        proof,
+        catalogue: result.catalogue,
+        accessRevision: result.current.accessRevision,
+        checkedAtMs: result.current.checkedAtMs,
+        cacheable: result.current.cacheable,
+        decisionDeadlineMs: result.current.expiresAtMs,
+        sourceDeadlineMs: Math.min(result.sourceExpiresAtMs, this.#state.original.sourceExpiresAtMs),
+        ceilingDigest: await ProjectCataloguePolicy.hash(JSON.stringify(result.current.may)),
+      };
+      this.#checkAuthorityDeadline(check);
+      const allowed = await this.#confirmPrimaryBatch(candidates, proof, check);
+      this.#checkAuthorityDeadline(check);
+      return allowed;
+    } catch (error) {
+      throw error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
+    }
   }
 
   async read(ownership: IResourceOwnership): Promise<IResourceReadLease> {
