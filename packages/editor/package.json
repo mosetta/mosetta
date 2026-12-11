@@ -18,6 +18,7 @@
   "exports": {
     "./embedded": "./src/embedded/index.ts",
     "./embedded.css": "./src/embedded/embeddedEditor.css",
+    "./upgrades": "./src/upgrades/upgrades.ts",
     "./content": "./tiles/content/content.server.ts",
     "./memory": "./tiles/memory/memory.server.ts",
     "./mcp": {

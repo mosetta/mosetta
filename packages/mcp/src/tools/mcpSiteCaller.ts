@@ -162,6 +162,11 @@ export class McpSiteCaller {
     return answer as Record<string, unknown>;
   }
 
+  /** Sends an authenticated raw HTTP request to a site host without parsing JSON or following redirects. */
+  fetchSite(site: string, path: string, method = 'GET'): Promise<Response> {
+    return this.reach.fetch(new Request(`${this.origin(site)}${path}`, { method, headers: { ...this.credentials }, redirect: 'manual' }));
+  }
+
   /** Exposes this caller as the legacy `TSiteCall` function callback. */
   asCallback(): TSiteCall {
     return (...[site, path, body, method]: Parameters<TSiteCall>): Promise<Record<string, unknown>> => (

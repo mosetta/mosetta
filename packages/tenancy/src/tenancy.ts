@@ -77,6 +77,13 @@ export type { IProjectResource, TResourceLink } from './resources';
 export { REGISTRY_MIGRATIONS } from './migrations';
 export type { IMigration } from './migrations';
 export { reconcileRegistrySchema } from './schemaCatchup';
+export { SqlUpgradeBatchStore } from './resources/sqlUpgradeBatches';
+export type {
+  IUpgradeBatchEntryRecord,
+  IUpgradeBatchRecord,
+  IUpgradeBatchSummary,
+  TUpgradeBatchMode,
+} from './resources/sqlUpgradeBatches';
 
 export { ProjectRoleChanges } from './roleChanges';
 export type { IProjectRoleState, IRoleActor, IRoleMembership, IRoleInvitation, TRoleChange, TRoleChangeResult, TRoleUse } from './roleChanges';
@@ -141,6 +148,12 @@ export { ACCOUNT_PROJECT_ID, ACCOUNT_SITE_CREATE_PERMISSION } from './identity/s
 export { SqlMediaUploads } from './resources/sqlMediaUploads';
 export type { IMediaTicketRecord, TMediaIssueDirectResult } from './resources/sqlMediaUploads';
 export { SqlMediaResources } from './resources/sqlMediaResources';
+export { SqlMediaListing } from './resources/sqlMediaListing';
+export type {
+  IMediaListedAsset,
+  IMediaListedRow,
+  IMediaListQueryOptions,
+} from './resources/sqlMediaListing';
 export type {
   IMediaCompleteDirectInput,
   IMediaPublicationRecord32,

@@ -96,12 +96,31 @@ export interface IMediaUploadPort {
 export const MEDIA_COMPLETE_PATH = '/__mosetta__/media/complete';
 export const MEDIA_PUBLISH_PATH = '/__mosetta__/media/publish';
 export const MEDIA_SHARE_PATH = '/__mosetta__/media/share';
+/** Authenticated project media listing endpoint used for content sync and deduplication. */
+export const MEDIA_LIST_PATH = '/__mosetta__/media/list';
 export const MEDIA_RESOURCE_PATH = '/__mosetta__/media/resource/';
 /** Reserved to Root, even when a deployment uses its existing private working bucket. */
 export const PRIVATE_MEDIA_PREFIX = '__mosetta_media__/';
 
 export interface IMediaResourceTarget { readonly resourceId: string; readonly incarnation: string }
 export interface IMediaSaved extends IMediaResourceTarget { readonly reference: string; readonly size: number; readonly type: string }
+export interface IMediaListInput {
+  readonly sha256?: string;
+  readonly limit?: number;
+}
+export interface IMediaListItem extends IMediaResourceTarget {
+  readonly reference: string;
+  readonly scopeId: string;
+  readonly name: string;
+  readonly type: string;
+  readonly size: number;
+  readonly sha256: string;
+  readonly published: boolean;
+  readonly publicUrl?: string;
+}
+export interface IMediaListResult {
+  readonly items: readonly IMediaListItem[];
+}
 export interface IMediaResourcePort {
   issue(input: IMediaUploadInput): Promise<IMediaUploadTicket>;
   complete(input: { readonly ticket: string }): Promise<IMediaSaved>;
@@ -110,6 +129,8 @@ export interface IMediaResourcePort {
   read(input: IMediaResourceTarget & { readonly range?: string; readonly head?: boolean; readonly grant?: string }): Promise<Response>;
   /** The Root reads the actual target document; callers cannot supply a reference whitelist. */
   share(input: { readonly previewToken: string; readonly expiresAtMs: number }): Promise<{ readonly grant: string | null }>;
+  /** Lists caller-readable saved media assets in the current project, optionally filtered by SHA-256. */
+  list?(input: IMediaListInput): Promise<IMediaListResult>;
 }
 const MEDIA_UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 export const isMediaTarget = (value: IMediaResourceTarget): boolean => Boolean(value && MEDIA_UUID.test(value.resourceId) && MEDIA_UUID.test(value.incarnation));

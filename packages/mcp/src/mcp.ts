@@ -40,6 +40,7 @@ export {
   McpPageToolset,
   McpScoutToolset,
   McpSiteCaller,
+  McpUpgradeToolset,
 } from './tools/mcpTools';
 export type {
   ICatalogEntry,

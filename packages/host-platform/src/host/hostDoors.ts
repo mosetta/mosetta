@@ -3,7 +3,7 @@ import { PROJECT_INFO_PATH } from '@mosetta/content/host';
 import type { THostCapabilities } from '@mosetta/content/host';
 import { handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n';
 import { MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
-import { MEDIA_UPLOAD_PATH } from '@mosetta/content/media';
+import { MEDIA_LIST_PATH, MEDIA_UPLOAD_PATH } from '@mosetta/content/media';
 import { PREVIEW_OPEN_PATH } from '@mosetta/content/preview';
 import { siteIconAddress } from '@mosetta/content/siteIcon';
 import { SITE_ICON_COMMAND_PATH } from '@mosetta/content/siteIconMutations';
@@ -18,6 +18,7 @@ import { openPreview, sharePreview } from './hostPreviewDoors';
 import type { TKeepAlive } from './hostPreviewDoors';
 import { handleHostSecrets, SECRETS_PATH } from './hostSecrets';
 import { handleHostTelemetry, TELEMETRY_PATH } from './hostTelemetry';
+import { handleSettingsMigrationRequest, SETTINGS_MIGRATE_PATH } from '../authorities/content/migrationIsolateRunner';
 import { isMember, mayHere, mayOf } from './people';
 import { PREVIEW_DRAFTS_PATH, serveDrafts } from './previewOverride';
 
@@ -50,7 +51,7 @@ export function hostCapabilitiesOf(config: IHostConfig): THostCapabilities {
 
 /** the host's paths whose answer depends on who may edit */
 export function hostNeedsEditors(pathname: string): boolean {
-  return pathname === CONTENT_COMMAND_PATH || pathname === PROJECT_PATH || pathname === TRANSLATE_PATH || pathname === MEDIA_UPLOAD_PATH || pathname === PREVIEW_SHARE_PATH
+  return pathname === CONTENT_COMMAND_PATH || pathname === SETTINGS_MIGRATE_PATH || pathname === PROJECT_PATH || pathname === TRANSLATE_PATH || pathname === MEDIA_UPLOAD_PATH || pathname === MEDIA_LIST_PATH || pathname === PREVIEW_SHARE_PATH
     || pathname === PREVIEW_OPEN_PATH || pathname === SECRETS_PATH || pathname === SERVICES_PATH
     || pathname === TELEMETRY_PATH || pathname.startsWith(`${TELEMETRY_PATH}/`);
 }
@@ -123,6 +124,7 @@ export function tryHostEditorDoor<C extends IHostConfig>(
   const { config, extension, keepAlive } = options;
   if (pathname === PROJECT_PATH && request.method === 'GET') return describeProject(request, config, extension);
   if (pathname === TRANSLATE_PATH) return editorsOnly(request, config, () => handleTranslate(request, config.translator));
+  if (pathname === SETTINGS_MIGRATE_PATH) return editorsOnly(request, config, () => handleSettingsMigrationRequest(request, config.loader));
   if (pathname === PREVIEW_SHARE_PATH) return editorsOnly(request, config, (session) => sharePreview(request, config, { session, keepAlive }));
   if (pathname === PREVIEW_OPEN_PATH) return openPreview(request, config, { keepAlive });
   if (pathname === PREVIEW_DRAFTS_PATH) return serveDrafts(request, config.providers, config.sessionSecret, undefined, config.projectId ?? new URL(request.url).hostname);

@@ -1,6 +1,7 @@
 /**
  * @ui-surface workbench.distributions — Tile palettes, block docs playground, palette toggle, and services status
  * @ui-case workbench.distributions.catalog-and-live-blocks — Distributions view lists tile kits as cards and shows live rendered blocks for opened kit
+ * @ui-case workbench.distributions.mass-upgrade-and-rollback — Mass palette upgrade modal displays traffic-light plan, creates drafts or publishes, and previews batch rollback
  * @ui-case workbench.distributions.playground-and-toggle [browser] — Palette block docs playground opens, palette disables and re-enables cleanly, and assistant service status renders
  */
 // THE DISTRIBUTIONS the project's blocks come from: cards list, opened palette view with

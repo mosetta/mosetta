@@ -51,4 +51,24 @@ ON project_io_palette_ensures (project_id, brand, source_key, previous_generatio
 WHERE next_generation = previous_generation + 1;
 ` },
   { name: '0009_service_technical_reconcile', sql: SERVICE_TECHNICAL_RECONCILE_SQL },
+  { name: '0010_upgrade_batches', sql: `CREATE TABLE IF NOT EXISTS project_upgrade_batches (
+  project_id        TEXT NOT NULL,
+  batch_id          TEXT NOT NULL,
+  palette           TEXT NOT NULL,
+  to_version        TEXT NOT NULL,
+  mode              TEXT NOT NULL CHECK (mode IN ('draft', 'publish')),
+  created_by        TEXT,
+  created_at_ms     INTEGER NOT NULL,
+  rolled_back_at_ms INTEGER,
+  summary_json      TEXT NOT NULL,
+  entries_json      TEXT NOT NULL,
+  PRIMARY KEY (project_id, batch_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_upgrade_batches_project_created
+  ON project_upgrade_batches (project_id, created_at_ms DESC);
+` },
+  { name: '0011_media_sha256_index', sql: `CREATE INDEX IF NOT EXISTS idx_media_saved_project_sha256
+  ON media_saved_resources (project_id, sha256);
+` },
 ];

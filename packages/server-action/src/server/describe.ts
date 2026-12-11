@@ -92,10 +92,41 @@ function validateBlockSettingsParity(
   }
 }
 
+function assertServiceMethod(
+  service: unknown,
+  spec: { readonly methodName: string; readonly errorCode: string; readonly detail: string },
+): void {
+  const prototype = (service as { prototype?: Record<string, unknown> } | null)?.prototype;
+  if (typeof prototype?.[spec.methodName] !== 'function') {
+    throw new ServerActionInvariantError(spec.errorCode, spec.detail, {
+      status: 400,
+      exposure: 'internal',
+    });
+  }
+}
+
+function assertActionMethods(
+  service: unknown,
+  marked: NonNullable<IMarkedAction[typeof ACTION_ABOUT]>,
+): void {
+  assertServiceMethod(service, {
+    methodName: 'authorize',
+    errorCode: 'MISSING_AUTHORIZE',
+    detail: `action "${marked.name}" must implement an explicit authorize(access) method`,
+  });
+  const handlerMethod = marked.stream ? 'stream' : 'action';
+  assertServiceMethod(service, {
+    methodName: handlerMethod,
+    errorCode: 'INVALID_ACTION_HANDLER',
+    detail: `action "${marked.name}" must implement ${handlerMethod}()`,
+  });
+}
+
 function describeActionEntry(
   service: unknown,
   marked: NonNullable<IMarkedAction[typeof ACTION_ABOUT]>,
 ): IDescribedAction {
+  assertActionMethods(service, marked);
   const input = inputSchemaOf(service);
   const about = marked.about;
   const capabilities = normalizeCapabilities(marked.name, about?.capabilities);
@@ -122,8 +153,19 @@ function describeActionEntry(
 }
 
 function describeEndpointEntry(
+  service: unknown,
   marked: NonNullable<IMarkedEndpoint[typeof ENDPOINT_ABOUT]>,
 ): IDescribedHandler {
+  assertServiceMethod(service, {
+    methodName: 'authorize',
+    errorCode: 'MISSING_AUTHORIZE',
+    detail: `endpoint "${marked.name}" must implement an explicit authorize(call) method`,
+  });
+  assertServiceMethod(service, {
+    methodName: 'handle',
+    errorCode: 'INVALID_ACTION_HANDLER',
+    detail: `endpoint "${marked.name}" must implement handle(call)`,
+  });
   let settings: Record<string, unknown> | null = null;
   try {
     settings = marked.about?.settings ? ZodJsonSchemaConverter.convert(marked.about.settings(z) as never) : null;
@@ -156,7 +198,7 @@ export class ServiceDescriber {
       const endpoint = (service as IMarkedEndpoint | null)?.[ENDPOINT_ABOUT];
       if (endpoint) {
         collectPermission(declared, endpoint.about?.permission);
-        handlers.push(describeEndpointEntry(endpoint));
+        handlers.push(describeEndpointEntry(service, endpoint));
       }
     }
     const permissions = [...declared.values()];

@@ -480,13 +480,73 @@ function neededOf(plans, files) {
   return Object.fromEntries(SIDES.map((side) => [side, [...new Set([...files[side], ...plans[side].conflicts.map((c) => moduleCodeKey(c.id))])]]));
 }
 
+const RELEASE_SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)$/;
+
+function compareStrictSemver(left, right) {
+  const a = RELEASE_SEMVER_RE.exec(left ?? '');
+  const b = RELEASE_SEMVER_RE.exec(right ?? '');
+  if (!a || !b) return String(left ?? '').localeCompare(String(right ?? ''));
+  return (Number(a[1]) - Number(b[1])) || (Number(a[2]) - Number(b[2])) || (Number(a[3]) - Number(b[3]));
+}
+
+async function readPreviousReleases(publicStore, storeIndex, builtEntities) {
+  const previous = [];
+  for (const { pkg, version } of builtPackageVersions(builtEntities)) {
+    const existingPalette = storeIndex?.palettes?.[pkg];
+    const candidates = Array.isArray(existingPalette?.versions)
+      ? existingPalette.versions.filter((v) => RELEASE_SEMVER_RE.test(v) && compareStrictSemver(v, version) < 0)
+      : [];
+    if (!candidates.length) continue;
+    candidates.sort(compareStrictSemver);
+    const prevVersion = candidates[candidates.length - 1];
+    const manifestKey = releaseManifestKeyOf(pkg, prevVersion);
+    const res = await publicStore.get(manifestKey);
+    if (!res.ok) {
+      await res.arrayBuffer().catch(() => undefined);
+      continue;
+    }
+    const manifest = parseReleaseManifest(await res.json().catch(() => null));
+    if (!manifest) continue;
+    const blocks = [];
+    for (const entity of manifest.entities) {
+      if (entity?.reference?.type !== 'component' || typeof entity.reference.name !== 'string') continue;
+      let settings = null;
+      let defaultSettings = undefined;
+      if (entity.hasSettings) {
+        const jsonKey = artifactKeyOf(entity.id, 'json');
+        if (jsonKey) {
+          const descRes = await publicStore.get(jsonKey);
+          if (descRes.ok) {
+            const desc = await descRes.json().catch(() => null);
+            if (desc?.settings && typeof desc.settings === 'object') settings = desc.settings;
+            if (desc?.defaultSettings && typeof desc.defaultSettings === 'object' && !Array.isArray(desc.defaultSettings)) {
+              defaultSettings = desc.defaultSettings;
+            }
+          } else {
+            await descRes.arrayBuffer().catch(() => undefined);
+          }
+        }
+      }
+      blocks.push({
+        name: entity.reference.name,
+        ...(settings ? { settings } : {}),
+        ...(defaultSettings !== undefined ? { defaultSettings } : {}),
+      });
+    }
+    previous.push({ pkg, version: prevVersion, blocks });
+  }
+  return previous;
+}
+
 /** Plan a release against the stores without writing or refusing. */
 export async function planRelease(stores, build) {
-  const { plans, files } = await planAgainst(stores, build);
+  const { indexes, plans, files } = await planAgainst(stores, build);
+  const previousReleases = await readPreviousReleases(stores.public, indexes.public.index, build.catalogs.public);
   return {
     ...summaryOf(plans),
     conflicts: [...plans.public.conflicts, ...plans.private.conflicts],
     need: neededOf(plans, files),
+    ...(previousReleases.length ? { previousReleases } : {}),
   };
 }
 

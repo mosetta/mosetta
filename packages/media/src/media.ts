@@ -17,6 +17,7 @@ export * from './mediaMaintenance';
 export * from './mediaResourceGate';
 export * from './mediaUploadWorkflow';
 export * from './mediaAccessWorkflow';
+export * from './mediaListWorkflow';
 export * from './mediaResources';
 export * from './mediaController';
 export * from './mediaRuntime';

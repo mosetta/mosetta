@@ -31,6 +31,13 @@ import { formatBytes } from './format.mjs';
 import { mtimeStamp } from './artifactCache.mjs';
 import { snapshotFileSystem } from './fileSystem.mjs';
 import { describeSettings, SETTINGS_SUFFIX } from './settings.mjs';
+import {
+  checkBundleSizeBudgets,
+  checkCatalogBudget,
+  checkClientFacetImports,
+  checkServerFacetBundle,
+  extractComponentDefaultSettings,
+} from './preflight.mjs';
 import { describeTelemetryEvents, PALETTE_TELEMETRY_EVENTS_FILE, TELEMETRY_EVENTS_SUFFIX } from './telemetryEvents.mjs';
 import { DocIndex, renderPaletteDocs, renderTileDocs, tileDocHref, tileDocModule } from './docs.mjs';
 
@@ -82,7 +89,13 @@ class OutputFS {
  * its actions (with what each offers: a tool, an address) and its handlers — or null when it says
  * nothing (built with a framework before modules could say) or cannot be run here.
  */
-const FATAL_DESCRIBE_CODES = new Set(['CAPABILITY_MISMATCH', 'INVALID_CAPABILITY', 'CONFLICTING_PERMISSION']);
+const FATAL_DESCRIBE_CODES = new Set([
+  'CAPABILITY_MISMATCH',
+  'INVALID_CAPABILITY',
+  'CONFLICTING_PERMISSION',
+  'MISSING_AUTHORIZE',
+  'INVALID_ACTION_HANDLER',
+]);
 
 async function offersOf(jsCode, evaluate) {
   let res;
@@ -263,6 +276,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     const full = fullTileName(m);
     const cached = await memo(`module:${full}`,
       () => buildModule(fileSystem, m, { resolver, mode, buildConfig, engine, sourceBase: root, assetExtensions }));
+    checkClientFacetImports({ full, rawImports: cached.rawImports, jsCode: cached.jsCode });
     let settingsFile = null;
     let described = null;
     let settingsSkipped = false;
@@ -273,8 +287,20 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       settingsFile = m.settingsFile ?? path.join(path.dirname(m.file), `${stem}${SETTINGS_SUFFIX}`);
       if (fileSystem.exists(settingsFile)) {
         if (evaluate) {
-          described = await memo(`settings:${full}`,
-            () => describeSettings(fileSystem, settingsFile, { resolver, engine, evaluate, frameworkDir, sourceBase: root }));
+          described = await memo(`settings:${full}`, async () => {
+            const defaultSettingsCheck = await extractComponentDefaultSettings({ jsCode: cached.jsCode, full, evaluate });
+            return describeSettings(fileSystem, settingsFile, {
+              resolver,
+              engine,
+              evaluate,
+              frameworkDir,
+              sourceBase: root,
+              mode,
+              full,
+              defaultSettingsCheck,
+              extraWatchFiles: [m.file],
+            });
+          });
         } else {
           settingsSkipped = true;
         }
@@ -321,11 +347,24 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
         r.descriptor.icon = `component.icon.${contentHash(icon)}.svg`;
         out.set(`${PUB}/${dir}/${r.descriptor.icon}`, icon);
       }
-      // its SETTINGS: `<stem>.settings.ts` or `mosetta:settings` — JSON Schema in descriptor
+      // its SETTINGS: `<stem>.settings.ts` or `mosetta:settings` — JSON Schema, defaults & migrations in descriptor
       watchFiles.add(settingsFile);
       if (described) {
         addWatch(described.watchFiles);
         r.descriptor.settings = described.schema;
+        if (described.defaultSettings !== undefined) {
+          r.descriptor.defaultSettings = described.defaultSettings;
+        }
+        if (described.migrations) {
+          r.descriptor.migrations = {
+            file: described.migrations.file,
+            versions: described.migrations.versions,
+          };
+          if (!r.descriptor.assets.includes(described.migrations.file)) {
+            r.descriptor.assets = [...r.descriptor.assets, described.migrations.file];
+          }
+          out.set(`${PUB}/${dir}/${described.migrations.file}`, described.migrations.jsCode);
+        }
       } else if (settingsSkipped) {
         skippedSettings++;
       }
@@ -616,6 +655,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     try {
       const s = await memo(`server:${fullTileName(sm)}`, async () => {
         const built = await buildServerModule(fileSystem, sm, { resolver, mode, buildConfig, engine, sourceBase: root, frameworkDir });
+        checkServerFacetBundle({ full: built.full, facet: 'server', jsCode: built.jsCode });
         return { ...built, offers: evaluate ? await offersOf(built.jsCode, evaluate) : null };
       });
       return { sm, ok: true, s };
@@ -690,6 +730,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
   for (let i = 0; i < ssrRoots.length; i++) {
     const am = ssrRoots[i];
     const s = builtSsrRoots[i];
+    checkServerFacetBundle({ full: s.full, facet: 'ssr', jsCode: s.jsCode });
     if (s.watchFile) watchFiles.add(s.watchFile);
     addWatch(s.watchFiles);
     writeJs(`private/${artifactKeyOf(s.full)}`, s.jsCode, s.map);
@@ -704,6 +745,11 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
   for (const [manifestKey, manifest] of privateCatalog.manifests) {
     out.set(`private/${manifestKey}`, JSON.stringify(manifest));
   }
+
+  const catalogBudget = checkCatalogBudget({
+    publicCount: entityCatalog.length,
+    privateCount: privateDescriptors.length,
+  });
 
   log(`mosetta: ${moduleResults.length} tile side(s), ${depCount} package tile(s)${releasedDeps ? ` (${releasedDeps} released — not built)` : ''}, ${prefabs.length} prefab(s), ${pages.length} page(s)`
     + (serverCount ? `, ${serverCount} server monolith(s)` : '')
@@ -722,7 +768,26 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
     })),
     dependencies: depRows,
   };
-  return { fs: out, prefabs, pages, watchFiles: [...watchFiles], watchDirs, report };
+  const bundleBudget = checkBundleSizeBudgets({ report });
+  const preflightWarnings = [...catalogBudget.warnings, ...bundleBudget.warnings];
+  for (const warning of preflightWarnings) {
+    log(`  ! preflight warning [${warning.code}]: ${warning.message}`);
+  }
+  return {
+    fs: out,
+    prefabs,
+    pages,
+    watchFiles: [...watchFiles],
+    watchDirs,
+    report,
+    preflight: {
+      warnings: preflightWarnings,
+      stats: {
+        catalogEntries: catalogBudget.total,
+        totalBytes: bundleBudget.totalBytes,
+      },
+    },
+  };
 }
 
 /** a short name of some bytes' content — what makes a shipped file's name change with it */

@@ -1,6 +1,7 @@
 // Distribution cards, specimen wall cards, detail page, and query-param state helpers.
 import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
+import { PaletteUpgradeTrigger } from './paletteUpgradeModal';
 import type { ICatalogEntry, IDistributionEntry } from '@mosetta/content';
 import { useComponent } from '@mosetta/react';
 import { Select } from '@mosetta/ui';
@@ -248,6 +249,11 @@ export function DistributionDetailView(props: IDistributionDetailProps): ReactEl
               </details>
             ) : null}
           </div>
+          {draft ? null : (
+            <PaletteUpgradeTrigger palette={shown.namespace}
+                                   version={shown.version}
+                                   versions={deployed} />
+          )}
           {switches ? (
             <PaletteToggle namespace={shown.namespace}
                            title={shown.title}

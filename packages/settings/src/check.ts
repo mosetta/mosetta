@@ -109,7 +109,24 @@
  * ```
  */
 
+/**
+ * @topic Schema diffs and settings migrations
+ *
+ * `diffSettingsSchemas(previous, next)` compares two settings JSON Schemas and reports breaking
+ * changes (`field_removed`, `field_added_required`, `type_changed`, `enum_narrowed`,
+ * `constraint_tightened`) separately from additive changes (`field_added_optional`,
+ * `enum_widened`). `runSettingsMigrations({ migrations, settings, fromVersion, toVersion })` runs
+ * the pure migration chain exported by a tile's `<name>.settings.ts` in ascending semver order
+ * (`fromVersion < step <= toVersion`), and `validateMigrationsMap(migrations)` checks that every
+ * key is a strict `X.Y.Z` version mapped to a function.
+ */
+
 export { checkSettings } from './schemaCheck';
 export type { ISettingsIssue } from './schemaCheck';
 export { blockSchemas, nodeSettingsIssues, settingsIssueLine, treeSettingsIssues } from './catalogCheck';
 export type { IBlockSchema, ICatalogSettingsEntry, INodeSettingsIssue, ISettingsNode, TBlockSchemaOf } from './catalogCheck';
+export { defineMigrations, runSettingsMigrations, selectMigrationSteps, validateMigrationsMap } from './migrations';
+export type { IMigrationRunOptions, TMigrationRunResult, TSettingsMigrationStep, TSettingsMigrations } from './migrations';
+export { diffSettingsSchemas } from './schemaDiff';
+export { synthesizeSampleFromSchema } from './schemaSample';
+export type { ISchemaDiffChange, ISchemaDiffResult, TSchemaChangeKind } from './schemaDiff';

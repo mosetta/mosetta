@@ -77,10 +77,10 @@ export function compareSemverStrings(a, b) {
   return left.pre.length - right.pre.length;
 }
 
-/** Remove heavy per-tile `settings`, `telemetryEvents`, and `paletteTelemetryEvents` fields for lean manifests. */
+/** Remove heavy per-tile `settings`, `defaultSettings`, `telemetryEvents`, and `paletteTelemetryEvents` fields for lean manifests. */
 export function stripHeavyFields(descriptor, options = {}) {
   if (!descriptor || typeof descriptor !== 'object') return descriptor;
-  const { settings, telemetryEvents, paletteTelemetryEvents, ...rest } = descriptor;
+  const { settings, defaultSettings: _defaultSettings, telemetryEvents, paletteTelemetryEvents, ...rest } = descriptor;
   const out = { ...rest };
   if (settings !== undefined) {
     out.hasSettings = true;

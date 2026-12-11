@@ -1,6 +1,7 @@
 import { MEDIA_COMPLETE_PATH, MEDIA_PUBLISH_PATH, MEDIA_UPLOAD_PATH } from '@mosetta/content/media';
 import { McpToolError } from '../errors';
 import type { IMcpTool } from '../protocol/mcp';
+import { McpMediaReadToolset } from './mcpMediaReadToolset';
 import type { McpSiteCaller } from './mcpSiteCaller';
 import { HTTP_URL_RE, MCP_TOOL_SCHEMAS, McpToolArgs } from './mcpToolSchemas';
 import type { TToolArgs } from './mcpToolSchemas';
@@ -66,7 +67,9 @@ export class McpMediaToolset {
   }
 
   tools(): IMcpTool[] {
+    const readTools = new McpMediaReadToolset(this.site, McpMediaToolset.bytesUpTo).tools();
     return [
+      ...readTools,
       this.mediaUploadUrlTool(),
       this.completeMediaTool(),
       this.publishMediaTool(),

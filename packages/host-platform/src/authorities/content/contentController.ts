@@ -2,10 +2,24 @@ import { IdentityError } from '@mosetta/identity';
 import type { IContentMutationPort, IContentReuseInput, IContentReuseResult, TContentCommand } from '@mosetta/content';
 import { requireContentReuseInput } from '@mosetta/content';
 import { logTelemetry, safeErrorOf } from '../../platform/telemetry';
+import { UPGRADE_BATCH_ACTIONS } from './upgradeBatchCommands';
+import type { TUpgradeBatchCommandAction } from './upgradeBatchCommands';
 
 const ACTIONS = new Set(['create', 'fork', 'save', 'discard', 'publish', 'delete', 'move']);
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const json = (status: number, body: unknown): Response => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
+
+type TReuseHandler = (projectId: string, originalPass: string, input: IContentReuseInput) => Promise<IContentReuseResult>;
+type TUpgradeBatchHandler = (
+  projectId: string,
+  originalPass: string,
+  command: { readonly action: TUpgradeBatchCommandAction; readonly input: Record<string, unknown> },
+) => Promise<unknown>;
+
+export interface IRootContentControllerExtensions {
+  readonly reuse?: TReuseHandler;
+  readonly upgradeBatches?: TUpgradeBatchHandler;
+}
 
 async function readBoundedBody(request: Request): Promise<Uint8Array | null> {
   const reader = request.body?.getReader();
@@ -30,28 +44,71 @@ async function readBoundedBody(request: Request): Promise<Uint8Array | null> {
   return body;
 }
 
-function parseContentCommand(body: Uint8Array): TContentCommand {
-  let command: TContentCommand;
+interface IRawContentCommand {
+  readonly action: string;
+  readonly input: Record<string, unknown>;
+}
+
+function parseContentCommand(body: Uint8Array): IRawContentCommand {
+  let command: unknown;
   try {
-    command = JSON.parse(new TextDecoder().decode(body)) as TContentCommand;
+    command = JSON.parse(new TextDecoder().decode(body));
   } catch {
     throw new IdentityError('INVALID_REQUEST');
   }
-  const validAction = ACTIONS.has(command?.action) || (command?.action as string) === 'publishedPrefabs';
-  if (!command || Object.keys(command).some((key) => key !== 'action' && key !== 'input') || !validAction
-    || !command.input || typeof command.input !== 'object' || Array.isArray(command.input)) {
+  if (!command || typeof command !== 'object' || Array.isArray(command)) throw new IdentityError('INVALID_REQUEST');
+  const rec = command as Record<string, unknown>;
+  const action = typeof rec.action === 'string' ? rec.action : '';
+  const validAction = ACTIONS.has(action) || action === 'publishedPrefabs' || UPGRADE_BATCH_ACTIONS.has(action);
+  if (Object.keys(rec).some((key) => key !== 'action' && key !== 'input') || !validAction
+    || !rec.input || typeof rec.input !== 'object' || Array.isArray(rec.input)) {
     throw new IdentityError('INVALID_REQUEST');
   }
-  return command;
+  return { action, input: rec.input as Record<string, unknown> };
 }
 
 /** The project comes from trusted host routing; neither body nor metadata can select it. */
 export class RootContentController {
+  private readonly reuse?: TReuseHandler;
+
+  private readonly upgradeBatches?: TUpgradeBatchHandler;
+
   constructor(
     private readonly projectId: string,
     private readonly executor: (projectId: string, originalPass: string) => Promise<IContentMutationPort>,
-    private readonly reuse?: (projectId: string, originalPass: string, input: IContentReuseInput) => Promise<IContentReuseResult>,
-  ) {}
+    extensions?: TReuseHandler | IRootContentControllerExtensions,
+  ) {
+    if (typeof extensions === 'function') {
+      this.reuse = extensions;
+    } else if (extensions) {
+      this.reuse = extensions.reuse;
+      this.upgradeBatches = extensions.upgradeBatches;
+    }
+  }
+
+  private async dispatch(command: IRawContentCommand, pass: string): Promise<unknown> {
+    if (command.action === 'publishedPrefabs') {
+      let input: IContentReuseInput;
+      try {
+        input = requireContentReuseInput(command.input);
+      } catch {
+        throw new IdentityError('INVALID_REQUEST');
+      }
+      if (!this.reuse) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      return this.reuse(this.projectId, pass, input);
+    }
+    if (UPGRADE_BATCH_ACTIONS.has(command.action)) {
+      if (!this.upgradeBatches) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      return this.upgradeBatches(this.projectId, pass, {
+        action: command.action as TUpgradeBatchCommandAction,
+        input: command.input,
+      });
+    }
+    const executor = await this.executor(this.projectId, pass);
+    const key = command.action as keyof IContentMutationPort;
+    const invoke = executor[key] as (input: TContentCommand['input']) => Promise<unknown>;
+    return invoke.call(executor, command.input as unknown as TContentCommand['input']);
+  }
 
   async handle(request: Request): Promise<Response> {
     const started = Date.now();
@@ -65,19 +122,7 @@ export class RootContentController {
       if (!body) return json(413, { error: { code: 'TOO_LARGE' } });
       const command = parseContentCommand(body);
       action = command.action;
-      if ((command.action as string) === 'publishedPrefabs') {
-        let input: IContentReuseInput;
-        try {
-          input = requireContentReuseInput(command.input);
-        } catch {
-          throw new IdentityError('INVALID_REQUEST');
-        }
-        if (!this.reuse) throw new IdentityError('IDENTITY_UNAVAILABLE');
-        return json(200, await this.reuse(this.projectId, authorization[1], input));
-      }
-      const executor = await this.executor(this.projectId, authorization[1]);
-      const invoke = executor[command.action] as (input: TContentCommand['input']) => Promise<unknown>;
-      return json(200, await invoke.call(executor, command.input));
+      return json(200, await this.dispatch(command, authorization[1]));
     } catch (error) {
       // safe: all controller exceptions are logged and converted to bounded HTTP error responses
       const safe = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');

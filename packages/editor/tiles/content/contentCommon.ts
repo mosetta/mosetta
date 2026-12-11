@@ -216,3 +216,17 @@ export const listComponentsToken = new ServerActionToken<
 >({ actionName: 'listComponents', serverModuleName: 'content', tags: ['catalog'] });
 
 export const publishedPrefabsToken = new ServerActionToken<{}, TContentActionResult<{ namespace: string | null; prefabs: readonly { name: string; rev: number }[] }>>({ actionName: 'publishedPrefabs', serverModuleName: 'content', tags: ['pages'] });
+export {
+  applyPaletteUpgradeToken,
+  listUpgradeBatchesToken,
+  planPaletteUpgradeToken,
+  rollbackUpgradeBatchToken,
+} from './contentUpgradeTokens';
+export type {
+  IApplyUpgradeEntityRef,
+  IApplyUpgradeInput,
+  IListUpgradeBatchesInput,
+  IPlanUpgradeInput,
+  IRollbackUpgradeInput,
+  IRollbackUpgradeResult,
+} from './contentUpgradeTokens';

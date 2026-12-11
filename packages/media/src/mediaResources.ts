@@ -1,4 +1,6 @@
 import type {
+  IMediaListInput,
+  IMediaListResult,
   IMediaPublished,
   IMediaResourcePort,
   IMediaResourceTarget,
@@ -11,6 +13,7 @@ import type { IdentityContinuations } from '@mosetta/identity';
 import type { ISqlDatabase, ResourceReservationAuthority } from '@mosetta/tenancy';
 import { MediaAccessWorkflow } from './mediaAccessWorkflow';
 import type { IMediaPreviewAccess, IMediaReadInput } from './mediaAccessWorkflow';
+import { MediaListWorkflow } from './mediaListWorkflow';
 import { MediaResourceGate } from './mediaResourceGate';
 import { MediaUploadWorkflow } from './mediaUploadWorkflow';
 import type { IMediaCompleteInput, IMediaShareInput } from './mediaValidation';
@@ -33,6 +36,8 @@ export class RootMediaResources implements IMediaResourcePort {
 
   readonly #access: MediaAccessWorkflow;
 
+  readonly #listing: MediaListWorkflow;
+
   constructor(input: IRootMediaInput) {
     const gate = new MediaResourceGate({
       database: input.database,
@@ -47,6 +52,10 @@ export class RootMediaResources implements IMediaResourcePort {
       gate,
       reads: input.reads,
       preview: input.preview,
+    });
+    this.#listing = new MediaListWorkflow({
+      gate,
+      reads: input.reads,
     });
   }
 
@@ -68,5 +77,9 @@ export class RootMediaResources implements IMediaResourcePort {
 
   share(input: IMediaShareInput): Promise<{ readonly grant: string | null }> {
     return this.#access.share(input);
+  }
+
+  list(input: IMediaListInput): Promise<IMediaListResult> {
+    return this.#listing.list(input);
   }
 }

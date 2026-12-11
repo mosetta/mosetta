@@ -169,7 +169,7 @@ describe('the docs site lays the documentation out as Fumadocs pages', () => {
     expect(() => docsSitePages({ documented, index, refs })).toThrow('@mosetta/x: two parts of its page land on #a');
   });
 
-  it('lays out all 10 conceptual guides (including Architecture deep dives and Testing) with diagrams, tabs, steps, and live previews', () => {
+  it('lays out all 11 conceptual guides (including Architecture deep dives, Testing, and Preflight/Upgrades/Sync) with diagrams, tabs, steps, and live previews', () => {
     const { documented, index } = fixture();
     const guides = gatherGuides();
     expect(guides.map((g) => g.slug)).toEqual([
@@ -182,6 +182,7 @@ describe('the docs site lays the documentation out as Fumadocs pages', () => {
       'compare',
       'self-hosting-and-platform',
       'testing-tiles',
+      'preflight-upgrades-and-sync',
       'packages-and-protocol',
     ]);
     expect(guideRouteOf(guides[0])).toBe('/why-mosetta');

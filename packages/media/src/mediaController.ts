@@ -1,5 +1,6 @@
 import {
   MEDIA_COMPLETE_PATH,
+  MEDIA_LIST_PATH,
   MEDIA_PUBLISH_PATH,
   MEDIA_SHARE_PATH,
   MEDIA_UPLOAD_PATH,
@@ -12,7 +13,7 @@ import { MediaAuthError, MediaConfigError, MediaErrorMapper, MediaRequestError }
 import { MEDIA_JSON_MAX_BYTES, MEDIA_NO_STORE_HEADERS } from './mediaPaths';
 import type { IMediaCompleteInput, IMediaShareInput } from './mediaValidation';
 
-type TMediaMutationAction = 'upload' | 'complete' | 'publish' | 'share';
+type TMediaMutationAction = 'upload' | 'complete' | 'publish' | 'share' | 'list';
 
 const BEARER_HEADER_RE = /^Bearer ([^\s,]+)$/;
 
@@ -21,6 +22,7 @@ const MUTATION_ACTIONS: ReadonlyMap<string, TMediaMutationAction> = new Map([
   [MEDIA_COMPLETE_PATH, 'complete'],
   [MEDIA_PUBLISH_PATH, 'publish'],
   [MEDIA_SHARE_PATH, 'share'],
+  [MEDIA_LIST_PATH, 'list'],
 ]);
 
 function safePathnameOf(urlString: string): string {
@@ -172,6 +174,11 @@ export class RootMediaController {
         return port.publish(input as unknown as IMediaResourceTarget);
       case 'share':
         return port.share(input as unknown as IMediaShareInput);
+      case 'list':
+        if (!port.list) {
+          throw new MediaConfigError('Media listing is not configured on this port');
+        }
+        return port.list(input);
       default:
         return Errors.assertNever(action, 'RootMediaController.dispatchMutation');
     }

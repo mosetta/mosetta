@@ -1,0 +1,235 @@
+.palette-upgrade {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--nc-ink);
+  font-size: var(--mosetta-wb-font);
+}
+
+.palette-upgrade__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.palette-upgrade__tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--nc-border);
+  border-radius: 8px;
+  background: var(--nc-surface-2);
+}
+
+.palette-upgrade__tab {
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nc-muted);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+}
+
+.palette-upgrade__tab--active {
+  background: var(--nc-surface-strong);
+  color: var(--nc-ink);
+}
+
+.palette-upgrade__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.palette-upgrade__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.palette-upgrade__pill--green {
+  border: 1px solid var(--nc-success-border);
+  background: var(--nc-success-soft);
+  color: var(--nc-success);
+}
+
+.palette-upgrade__pill--yellow {
+  border: 1px solid var(--nc-warning-border);
+  background: var(--nc-warning-soft);
+  color: var(--nc-warning);
+}
+
+.palette-upgrade__pill--red {
+  border: 1px solid var(--nc-danger-border);
+  background: var(--nc-danger-soft);
+  color: var(--nc-danger);
+}
+
+.palette-upgrade__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.palette-upgrade__row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--nc-border);
+  border-radius: 8px;
+  background: var(--nc-surface-2);
+}
+
+.palette-upgrade__row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.palette-upgrade__row-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.palette-upgrade__row-meta {
+  color: var(--nc-muted);
+  font-size: 12px;
+}
+
+.palette-upgrade__row-reason {
+  margin: 0;
+  color: var(--nc-muted);
+  font-size: 12px;
+}
+
+.palette-upgrade__row-reason--error {
+  color: var(--nc-danger);
+}
+
+.palette-upgrade__link {
+  color: var(--nc-accent);
+  font-size: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+  outline: none;
+}
+
+.palette-upgrade__link:hover {
+  text-decoration: underline;
+}
+
+.palette-upgrade__option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--nc-border);
+  border-radius: 8px;
+  background: var(--nc-surface-2);
+  font-size: 13px;
+}
+
+.palette-upgrade__note {
+  margin: 0;
+  color: var(--nc-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.palette-upgrade__banner {
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.palette-upgrade__banner--ok {
+  border: 1px solid var(--nc-success-border);
+  background: var(--nc-success-soft);
+  color: var(--nc-success);
+}
+
+.palette-upgrade__banner--error {
+  border: 1px solid var(--nc-danger-border);
+  background: var(--nc-danger-soft);
+  color: var(--nc-danger);
+}
+
+.palette-upgrade__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.palette-upgrade__btn {
+  padding: 7px 14px;
+  border: 1px solid var(--nc-border-strong);
+  border-radius: 8px;
+  background: var(--nc-surface-2);
+  color: var(--nc-ink);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+}
+
+.palette-upgrade__btn:hover:not(:disabled) {
+  background: var(--nc-surface-hover);
+}
+
+.palette-upgrade__btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.palette-upgrade__btn--primary {
+  border-color: var(--nc-accent-border);
+  background: var(--nc-accent);
+  color: var(--nc-accent-ink);
+}
+
+.palette-upgrade__btn--primary:hover:not(:disabled) {
+  background: var(--nc-accent-hover);
+}
+
+.palette-upgrade__btn--danger {
+  border-color: var(--nc-danger-border);
+  background: var(--nc-danger-soft);
+  color: var(--nc-danger);
+}
+
+.distributions__upgrade-btn {
+  padding: 6px 12px;
+  border: 1px solid var(--nc-accent-border);
+  border-radius: 8px;
+  background: var(--nc-accent-soft);
+  color: var(--nc-accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  outline: none;
+}
+
+.distributions__upgrade-btn:hover {
+  background: var(--nc-surface-hover);
+}

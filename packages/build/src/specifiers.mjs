@@ -39,6 +39,12 @@ export function resolveSpecifier(fileSystem, resolver, specifier, fromDir, log =
   let resolvedFile;
   let version;
   let kind;
+  if (specifier.startsWith('cloudflare:')) {
+    const err = new Error(`preflight [FORBIDDEN_IMPORT]: "${specifier}" is Cloudflare-only and forbidden in portable tiles`);
+    err.code = 'FORBIDDEN_IMPORT';
+    err.fatal = true;
+    throw err;
+  }
   if (FRAMEWORK_SPECIFIERS.has(specifier)) {
     resolvedFile = resolver.resolveFramework(specifier);
     // the version of the runtime the tool brings — a new runtime is a new artifact, never new bytes

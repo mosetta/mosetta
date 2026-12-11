@@ -11,7 +11,8 @@
   "type": "module",
   "exports": {
     ".": "./src/settings.ts",
-    "./check": "./src/check.ts"
+    "./check": "./src/check.ts",
+    "./portable": "./src/portable.mjs"
   },
   "dependencies": {
     "@mosetta/core": "workspace:*",

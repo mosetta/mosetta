@@ -417,6 +417,9 @@ importers:
       '@mosetta/server':
         specifier: workspace:*
         version: link:../server
+      '@mosetta/settings':
+        specifier: workspace:*
+        version: link:../settings
       '@mosetta/stores':
         specifier: workspace:*
         version: link:../stores

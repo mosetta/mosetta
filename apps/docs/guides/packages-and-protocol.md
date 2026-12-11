@@ -2,9 +2,9 @@
 title: Packages, CLI & Protocol Reference
 shortTitle: Protocol & CLI Reference
 group: Reference
-description: Tile anatomy, package.json palette manifests (exports & mosetta), .mosetta/publish.json, canonical IDs, variants & versioning, blueprint schema, all 19 CLI commands, glossary, and complete package catalog for the Mosetta open protocol.
+description: Tile anatomy, package.json palette manifests (exports & mosetta), .mosetta/publish.json, canonical IDs, variants & versioning, blueprint schema, all 20 CLI commands, glossary, and complete package catalog for the Mosetta open protocol.
 slug: packages-and-protocol
-order: 9
+order: 10
 ---
 
 # Packages, CLI & Protocol Reference
@@ -102,7 +102,10 @@ Every tile palette or site project is a standard npm package declaring its tiles
 ## Versions, Variants & Upgrades
 
 - **Immutable versions:** A palette's version comes from `package.json` (`X.Y.Z`). Released bytes at a version never change—`mosetta push` / `mosetta deploy` refuses modified bytes under an already-released version. Bump with `mosetta version patch|minor|major [--package <name>]` (accepts `@scope/pkg` or `pkg`; omit `--package` for the root package).
-- **Live variants & `upgrade()`:** Declare live visual states in `<name>.editor.tsx` (`variants: [{ name, description?, settings, children? }]`) for Storybook-style preview inside the workbench, and provide `upgrade(settings, from)` when a new tile version reshapes its settings.
+- **Build preflight & schema diff:** `mosetta build` and `mosetta dev` run a strict preflight gate verifying isolate-safe imports (no `node:*` in client facets, no `cloudflare:*` or non-isolate Node builtins in server/SSR/migrations facets), explicit `authorize()` on every `ServerAction` / `ServerEndpoint`, valid Zod settings schemas whose `defaultSettings()` pass `safeParse`, and catalog entry bounds. On release, `mosetta push` diffs every tile's settings schema against the previous released version and blocks breaking schema changes unless a passing migration chain is declared in `migrations` (or `--allow-breaking` is explicitly passed).
+- **Declarative settings migrations (`migrations` in `*.settings.ts`):** Export `migrations = defineMigrations({ '2.0.0': (prev) => ... })` in pure `*.settings.ts` (no React or I/O). The builder emits a tree-shaken, zero-Zod `component.migrations.mjs` bundle executed identically in sandboxed server isolates, MCP tools, CLI, and Workbench mass upgrades.
+- **Mass upgrade & batch rollback:** Upgrade pages and prefabs across a project via Workbench (`Tile palettes → Upgrade`), MCP (`plan_upgrade`, `apply_upgrade`, `list_upgrade_batches`, `rollback_upgrade`), or `mosetta upgrade <plan|apply|batches|rollback>`. Each entity is classified as clean (🟢), field-loss warning (🟡), or blocked (🔴); upgrades write drafts by default, record an `Upgrade Batch` snapshot, and support safe batch rollback without silently overwriting newer manual edits.
+- **Live variants:** Declare live visual states in `<name>.editor.tsx` (`variants: [{ name, description?, settings, children? }]`) for Storybook-style preview inside the workbench.
 - **Framework deduplication:** A page runs **one copy** of each `@mosetta/*` framework package (by default the highest version requested by any tile on the page), overridable via `settings.versions.shared` on the page root.
 
 ## Page blueprints
@@ -126,7 +129,7 @@ A page is a versioned JSON tree of tile references stored via an atomic `manifes
 }
 ```
 
-## CLI commands (19 commands)
+## CLI commands (20 commands)
 
 ```bash
 # Project creation & local development
@@ -135,10 +138,11 @@ mosetta add     tile <name> [--server] [--no-settings] [--no-ui] [--no-styles]
 mosetta dev     [--root <dir>] [--port <n>] [--open] [--write] [--no-typecheck]
 mosetta doctor  [--root <dir>] [--target <name>] [--offline] [--json]
 
-# Build, version & release
+# Build, version, release & upgrades
 mosetta build   [--root <dir>] [--out <dir>] [--no-typecheck] [--version <X.Y.Z> | --next-version] [--target <name>] [--released <url|file> | --standalone] [--tile-host <[key=]url>] [--spa] [--no-showcase]
 mosetta version <patch|minor|major> [--package <name>]
-mosetta push    [--target <name>] [--cabinet <origin>] [--api <origin>] [--target-path <path>] [--project <name>] [--palette-id <id>] [--auth-origin <origin>] [--no-build] [--check] [--dry-run] [--json] [--draft [--channel <slug>] [--source <kind>] [--title <text>] [--url <https>] [--note <words>]]
+mosetta push    [--target <name>] [--cabinet <origin>] [--api <origin>] [--target-path <path>] [--project <name>] [--palette-id <id>] [--auth-origin <origin>] [--no-build] [--allow-breaking] [--check] [--dry-run] [--json] [--draft [--channel <slug>] [--source <kind>] [--title <text>] [--url <https>] [--note <words>]]
+mosetta upgrade <plan|apply|batches|rollback> [--site <name>] [--palette <pkg>] [--to <version>] [--batch <id>] [--publish] [--include-lossy] [--force] [--json]
 mosetta deploy  [--registry <file> | --target <name>] [--content|--force-content|--content-only] [--dry-run]
 
 # Authentication, sites, secrets, portability & AI
@@ -147,7 +151,7 @@ mosetta link    [--target <name>] [--cabinet <origin>] [--api <origin>] [--proje
 mosetta logout  [--cabinet <origin> | --target <name>]
 mosetta site    <create <name>|list> [--cabinet <origin>] [--target <name>] [--no-link]
 mosetta secret  <put|list|remove> [NAME] [--local] [--site <name>] [--tile <name> | --scope <path>] [--setting]
-mosetta content <push|pull> [--site <name>] [--target <name>] [--publish] [--overwrite] [--dry-run]
+mosetta content <push|pull> [--site <name>] [--target <name>] [--publish] [--publish-media] [--overwrite] [--dry-run]
 mosetta export  <site> [--out <file.tar.gz>] [--cabinet <url>] [--target <name>] [--root <dir>]
 mosetta import  <file.tar.gz> --site <site> [--cabinet <url>] [--target <name>] [--root <dir>]
 mosetta mcp     [--cabinet <origin> | --target <name>] [--api <origin>]
@@ -183,7 +187,7 @@ mosetta eject   workbench [--overwrite]
 | `@mosetta/react` | React binding: side definers, hooks, `<BlueprintNodeRenderer>`, `<MosaicProvider>` |
 | `@mosetta/settings` | Zod settings schema helpers, bindable fields, schema checker without Zod |
 | `@mosetta/build` | Portable `esbuild` build core (Node, CI, browser forge) + generative `@doc` scanner |
-| `@mosetta/cli` | CLI (19 commands: `init`, `dev`, `build`, `push`, `login`, `link`, `export`, `import`, `secret`, `site`, `mcp`, …) |
+| `@mosetta/cli` | CLI (20 commands: `init`, `dev`, `build`, `push`, `upgrade`, `content`, `login`, `link`, `export`, `import`, `secret`, `site`, `mcp`, …) |
 | `@mosetta/server` | Portable factory core: `FactoryGate`, site lines, SSR renderer, revision-keyed caching |
 | `@mosetta/router` | Route matching and line wiring glue |
 | `@mosetta/server-action` | Typed `ServerActionToken`, `authorize()`, `DATABASE_TOKEN`, `SECRETS_TOKEN`, streaming, `/mcp` bridge |

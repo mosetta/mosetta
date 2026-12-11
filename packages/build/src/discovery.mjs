@@ -1,5 +1,6 @@
 import { path } from './nodeApi.mjs';
 import { isValidPackageName } from '@mosetta/runtime/naming';
+import { validateMosettaManifest } from './preflight.mjs';
 
 // No logger is imported here: the console is a host capability, and discovery is portable.
 // Warnings go into the injected `log`.
@@ -107,6 +108,7 @@ export function readManifest(fileSystem, root) {
         throw new Error(`${file}: mosetta.excludeLibraries must be an array of valid package names`);
       }
     }
+    validateMosettaManifest(file, mosetta);
   }
   return { pkg, mosetta: mosetta ?? {}, namespace: pkg.name };
 }

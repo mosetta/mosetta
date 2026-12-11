@@ -6,6 +6,7 @@ import { CatalogService, EditorContentMutations, EditorContentReuse } from './co
 import { CONTENT_MUTATION_ACTIONS } from './contentMutationActions';
 import { CONTENT_READ_ACTIONS } from './contentReadActions';
 import { CONTENT_TOOLS } from './contentTools';
+import { CONTENT_UPGRADE_ACTIONS } from './contentUpgradeActions';
 
 // Protected resource writes use the event-bound typed host port. Managed transport is read-only.
 export default defineServerSide({
@@ -17,6 +18,7 @@ export default defineServerSide({
     CatalogService,
     ...CONTENT_READ_ACTIONS,
     ...CONTENT_MUTATION_ACTIONS,
+    ...CONTENT_UPGRADE_ACTIONS,
     // the same work as an assistant's tools — what a site's MCP address offers (contentTools.ts)
     ...CONTENT_TOOLS,
   ],

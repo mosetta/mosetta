@@ -4,6 +4,7 @@ import { McpAssetToolset, McpCatalogToolset, McpMediaToolset, McpScoutToolset } 
 import { McpDraftToolset } from './mcpDraftToolset';
 import { McpPageToolset } from './mcpPageToolset';
 import { McpSiteCaller } from './mcpSiteCaller';
+import { McpUpgradeToolset } from './mcpUpgradeToolset';
 import type {
   ICatalogEntry,
   IListedPage,
@@ -23,6 +24,7 @@ export {
   McpPageToolset,
   McpScoutToolset,
   McpSiteCaller,
+  McpUpgradeToolset,
 };
 export type {
   ICatalogEntry,
@@ -44,9 +46,12 @@ export class McpContentToolset {
 
   private readonly assets: McpAssetToolset;
 
+  private readonly upgrades: McpUpgradeToolset;
+
   constructor(site: McpSiteCaller) {
     this.pages = new McpPageToolset(site);
     this.assets = new McpAssetToolset(site);
+    this.upgrades = new McpUpgradeToolset(site);
   }
 
   static forReach(
@@ -58,7 +63,7 @@ export class McpContentToolset {
   }
 
   tools(): IMcpTool[] {
-    return [...this.assets.tools(), ...this.pages.tools()].map((tool) => ({
+    return [...this.assets.tools(), ...this.pages.tools(), ...this.upgrades.tools()].map((tool) => ({
       ...tool,
       call: (args: TToolArgs) => tool.call(McpSiteCaller.meantArgs(args)),
     }));

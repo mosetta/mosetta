@@ -9,6 +9,8 @@ import { STYLE_PROPERTIES } from '@mosetta/core';
 import type { TStyles, TStyleState } from '@mosetta/core';
 
 export { z };
+export { defineMigrations } from './migrations';
+export type { TSettingsMigrationStep, TSettingsMigrations } from './migrations';
 
 /**
  * @doc Settings schemas
@@ -186,6 +188,29 @@ export function styles(parts: readonly { readonly name: string; readonly label: 
   return z.object(Object.fromEntries(parts.map((part) => [part.name, partStyles.optional().describe(part.label)])))
     .describe(`style overrides by part — ${parts.map((p) => `${p.name} (${p.label})`).join(', ')}`) as unknown as z.ZodType<TStyles>;
 }
+
+/**
+ * @topic Settings migrations
+ *
+ * When a new palette version renames, splits, or changes the type of a setting, export a pure
+ * `migrations` map beside `settings` in `<name>.settings.ts` using `defineMigrations`:
+ *
+ * ```ts
+ * import { defineMigrations, settingsOf, z } from '@mosetta/settings';
+ *
+ * export const settings = settingsOf<ICardSettings>()(z.object({
+ *   heading: z.string().describe('Card title'),
+ * }));
+ *
+ * export const migrations = defineMigrations({
+ *   '1.1.0': (prev) => ({ ...prev, heading: typeof prev.title === 'string' ? prev.title : 'Card' }),
+ * });
+ * ```
+ *
+ * Keys are strict `X.Y.Z` palette versions. Each step must be pure and deterministic with no I/O.
+ * During `mosetta push` and mass upgrades, the platform orders all steps matching
+ * `fromVersion < step <= toVersion` and runs them sequentially.
+ */
 
 /** the JSON Schema of a block's settings, as its catalog entry carries it */
 export function settingsJsonSchema(schema: z.ZodType): Record<string, unknown> {

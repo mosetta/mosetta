@@ -92,6 +92,9 @@ export async function startDev({
       const { written, unchanged } = buildStore.publish(state.fs.files);
       if (codeChange) buildStore.bumpReload(); // content edits come from the editor — do not reload it
       plog(`static: ${written} updated, ${unchanged} cached in RAM`);
+      for (const warning of state.preflight?.warnings ?? []) {
+        sectionLog('preflight')(`warning [${warning.code}]: ${warning.message}`);
+      }
     },
     // ALWAYS: the lock is released here, and a build error goes into status — the overlay shows it
     onRebuildEnd: ({ error }) => {

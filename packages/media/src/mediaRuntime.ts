@@ -167,7 +167,7 @@ export class PortableMediaRuntime {
 
   #createReadGuard(
     sourcePolicy: (() => Promise<{ readonly slot: 'content' } & IRootSourceAdmission['seal']>) | undefined,
-  ): Pick<SqlResourceReadGuard, 'lookup' | 'list' | 'confirm'> {
+  ): Pick<SqlResourceReadGuard, 'lookup' | 'list' | 'confirm' | 'confirmBatch'> {
     const primary = new SqlResourceReadGuard(this.#config.database);
     if (!sourcePolicy) return primary;
     return {
@@ -175,6 +175,9 @@ export class PortableMediaRuntime {
       list: primary.list.bind(primary),
       confirm: async (ownership: IResourceOwnership, check: IResourceAuthorityCheck) => (
         primary.confirm(ownership, { ...check, sourcePolicy: await sourcePolicy() })
+      ),
+      confirmBatch: async (ownerships: readonly IResourceOwnership[], check: IResourceAuthorityCheck) => (
+        primary.confirmBatch(ownerships, { ...check, sourcePolicy: await sourcePolicy() })
       ),
     };
   }

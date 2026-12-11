@@ -45,6 +45,7 @@ import {
   writePublishConfig,
 } from './login.mjs';
 import { sectionLog, silentLog } from './log.mjs';
+import { checkPushSchemaCompatibility } from './pushSchemaDiff.mjs';
 
 const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)$/;
 
@@ -219,6 +220,7 @@ export async function push(root, {
   dryRun = false,
   check = false,
   draft = false,
+  allowBreaking = false,
   noBuild = false,
   json = false,
   note = null,
@@ -227,6 +229,7 @@ export async function push(root, {
   title = null,
   url = null,
   buildFn = null,
+  evaluate = undefined,
   fetchImpl = fetch,
   env = process.env,
   dir,
@@ -351,8 +354,15 @@ export async function push(root, {
       throw new Error(`version check failed: ${plan.conflicts.length} tile(s) changed under already-released version (${conflicted}). Run "mosetta version patch" (or minor/major) before merging.`);
     }
   }
-  if (check) return { ok: true, check: true, ...plan };
-  if (dryRun) return { dryRun: true, ...plan };
+  const schemaCheck = await checkPushSchemaCompatibility({
+    build,
+    plan,
+    allowBreaking,
+    ...(evaluate ? { evaluate } : {}),
+    log,
+  });
+  if (check) return { ok: true, check: true, ...plan, schemaCheck };
+  if (dryRun) return { dryRun: true, ...plan, schemaCheck };
 
   const entries = [{ name: 'release.json', data: new TextEncoder().encode(JSON.stringify(manifest)) }];
   for (const [side, key] of asked) {

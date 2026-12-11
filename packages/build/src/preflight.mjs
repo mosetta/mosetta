@@ -1,0 +1,324 @@
+import { BUILTINS, SHIMS } from './specifiers.mjs';
+import { formatBytes } from './format.mjs';
+
+/**
+ * Build-time preflight checks that catch isolate incompatibilities, missing `authorize`,
+ * invalid `package.json#mosetta`, invalid `defaultSettings()`, and catalog entry budget overflows
+ * locally during `mosetta build` and `mosetta dev` before `mosetta push`.
+ */
+
+export const CATALOG_ENTRY_LIMIT = 2350;
+export const CATALOG_ENTRY_WARN_THRESHOLD = 2000;
+export const CLIENT_FACET_WARN_BYTES = 250 * 1024;
+export const SERVER_FACET_WARN_BYTES = 1024 * 1024;
+export const TOTAL_BUNDLE_WARN_BYTES = 2 * 1024 * 1024;
+
+const FORBIDDEN_SERVER_BUILTIN_NAMES = [
+  'child_process',
+  'cluster',
+  'worker_threads',
+  'vm',
+  'v8',
+  'inspector',
+  'dgram',
+  'net',
+  'tls',
+  'http2',
+  'repl',
+  'readline',
+];
+
+export const FORBIDDEN_SERVER_BUILTINS = new Set([
+  ...FORBIDDEN_SERVER_BUILTIN_NAMES,
+  ...FORBIDDEN_SERVER_BUILTIN_NAMES.map((name) => `node:${name}`),
+]);
+
+const FORBIDDEN_SERVER_BROWSER_IMPORTS = new Set([
+  'react-dom/client',
+  'react-dom/hydrate',
+]);
+
+const STATIC_IMPORT_RE = /\b(?:import|export)\s+(?:[^'"`;]*?\s+from\s+)?['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
+const DURABLE_OBJECT_RE = /\bextends\s+DurableObject\b|\bimport\s*\{[^}]*\bDurableObject\b[^}]*\}\s*from\s*['"]cloudflare:workers['"]/;
+const STRING_MOSETTA_FIELDS = ['title', 'description', 'icon', 'cover'];
+const BOOL_MOSETTA_FIELDS = ['internal', 'base'];
+
+export function createPreflightError(code, message) {
+  const err = new Error(`preflight [${code}]: ${message}`);
+  err.code = code;
+  err.fatal = true;
+  return err;
+}
+
+/**
+ * Validates typed fields of `package.json#mosetta` beyond key allowlists.
+ */
+export function validateMosettaManifest(file, mosetta) {
+  for (const field of STRING_MOSETTA_FIELDS) {
+    if (mosetta[field] !== undefined && (typeof mosetta[field] !== 'string' || !mosetta[field].trim())) {
+      throw createPreflightError('INVALID_MANIFEST', `${file}: "mosetta.${field}" must be a non-empty string`);
+    }
+  }
+  for (const field of BOOL_MOSETTA_FIELDS) {
+    if (mosetta[field] !== undefined && typeof mosetta[field] !== 'boolean') {
+      throw createPreflightError('INVALID_MANIFEST', `${file}: "mosetta.${field}" must be a boolean`);
+    }
+  }
+  if (mosetta.assetExtensions !== undefined) {
+    const ok = Array.isArray(mosetta.assetExtensions)
+      && mosetta.assetExtensions.every((ext) => typeof ext === 'string' && ext.startsWith('.') && ext.length > 1);
+    if (!ok) {
+      throw createPreflightError('INVALID_MANIFEST', `${file}: "mosetta.assetExtensions" must be an array of dot-prefixed extensions (e.g. [".svg"])`);
+    }
+  }
+  if (mosetta.permissions !== undefined) {
+    const isList = Array.isArray(mosetta.permissions)
+      && mosetta.permissions.every((item) => item && typeof item === 'object' && !Array.isArray(item));
+    const isMap = !Array.isArray(mosetta.permissions) && mosetta.permissions !== null && typeof mosetta.permissions === 'object';
+    if (!isList && !isMap) {
+      throw createPreflightError('INVALID_MANIFEST', `${file}: "mosetta.permissions" must be an array or object of permission definitions`);
+    }
+  }
+  if (mosetta.buildConfigWasm !== undefined) {
+    const ok = mosetta.buildConfigWasm !== null
+      && typeof mosetta.buildConfigWasm === 'object'
+      && !Array.isArray(mosetta.buildConfigWasm)
+      && Object.values(mosetta.buildConfigWasm).every((v) => typeof v === 'string' && v.trim().length > 0);
+    if (!ok) {
+      throw createPreflightError('INVALID_MANIFEST', `${file}: "mosetta.buildConfigWasm" must be an object mapping package names to wasm package specifiers`);
+    }
+  }
+  if (mosetta.service !== undefined && (mosetta.service === null || typeof mosetta.service !== 'object' || Array.isArray(mosetta.service))) {
+    throw createPreflightError('INVALID_MANIFEST', `${file}: "mosetta.service" must be a JSON object`);
+  }
+  if (mosetta.workbench !== undefined && (mosetta.workbench === null || typeof mosetta.workbench !== 'object' || Array.isArray(mosetta.workbench))) {
+    throw createPreflightError('INVALID_MANIFEST', `${file}: "mosetta.workbench" must be a JSON object`);
+  }
+}
+
+/**
+ * Checks direct imports of a client tile facet (`component`, `editor`, `script`) for forbidden
+ * Node.js builtins and Cloudflare-only runtime modules.
+ */
+/**
+ * @param {{ full: string, rawImports?: string[], jsCode?: string }} options
+ */
+export function checkClientFacetImports({ full, rawImports = [], jsCode = '' }) {
+  for (const specifier of rawImports) {
+    if (typeof specifier !== 'string') continue;
+    if (specifier.startsWith('cloudflare:')) {
+      throw createPreflightError(
+        'FORBIDDEN_IMPORT',
+        `${full}: client facet imports "${specifier}", which is Cloudflare-only and forbidden in portable tiles`,
+      );
+    }
+    if (BUILTINS.has(specifier) && !SHIMS[specifier]) {
+      throw createPreflightError(
+        'FORBIDDEN_IMPORT',
+        `${full}: client facet imports Node.js builtin "${specifier}" which is unavailable in browsers — move server logic to a *.server.ts facet`,
+      );
+    }
+  }
+  if (jsCode && DURABLE_OBJECT_RE.test(jsCode)) {
+    throw createPreflightError(
+      'FORBIDDEN_IMPORT',
+      `${full}: DurableObject is provider-specific and forbidden in tile code`,
+    );
+  }
+}
+
+/**
+ * Extracts static and dynamic string import specifiers remaining external in a bundled ESM file.
+ */
+export function extractExternalSpecifiers(jsCode) {
+  const found = new Set();
+  if (typeof jsCode !== 'string' || !jsCode) return [];
+  STATIC_IMPORT_RE.lastIndex = 0;
+  let match;
+  while ((match = STATIC_IMPORT_RE.exec(jsCode)) !== null) {
+    const spec = match[1] || match[2];
+    if (spec) found.add(spec);
+  }
+  return [...found];
+}
+
+/**
+ * Checks a bundled server/SSR/migrations ESM module for forbidden `cloudflare:*`, `DurableObject`,
+ * isolate-incompatible Node.js builtins, and browser-only client imports.
+ */
+export function checkServerFacetBundle({ full, facet, jsCode }) {
+  const externals = extractExternalSpecifiers(jsCode);
+  for (const specifier of externals) {
+    if (specifier.startsWith('cloudflare:')) {
+      throw createPreflightError(
+        'FORBIDDEN_IMPORT',
+        `${full} (${facet}): imports "${specifier}" which is Cloudflare-only and forbidden in portable tiles — use platform ports instead`,
+      );
+    }
+    if (FORBIDDEN_SERVER_BUILTINS.has(specifier)) {
+      throw createPreflightError(
+        'FORBIDDEN_IMPORT',
+        `${full} (${facet}): imports "${specifier}" which is not supported in edge/VPS isolates`,
+      );
+    }
+    if (facet === 'server' && FORBIDDEN_SERVER_BROWSER_IMPORTS.has(specifier)) {
+      throw createPreflightError(
+        'FORBIDDEN_IMPORT',
+        `${full} (${facet}): imports browser-only "${specifier}" in a server facet`,
+      );
+    }
+    if (facet === 'migrations' && (BUILTINS.has(specifier) || specifier.startsWith('node:'))) {
+      throw createPreflightError(
+        'FORBIDDEN_IMPORT',
+        `${full} (migrations): settings migrations must be pure and deterministic with no Node.js builtin "${specifier}"`,
+      );
+    }
+  }
+  if (DURABLE_OBJECT_RE.test(jsCode)) {
+    throw createPreflightError(
+      'FORBIDDEN_IMPORT',
+      `${full} (${facet}): DurableObject is forbidden in portable tile code`,
+    );
+  }
+}
+
+/**
+ * Safely extracts `defaultSettings()` from a built passive CJS component factory by stubbing
+ * external dependencies with recursive Proxies and capturing `defineComponentSide(spec)`.
+ */
+export async function extractComponentDefaultSettings({ jsCode, full, evaluate }) {
+  const harness = `
+const STUB_MARK = Symbol.for('mosetta.preflight.stub');
+function makeStub(tag) {
+  const fn = function Stub() { return null; };
+  return new Proxy(fn, {
+    get(_t, prop) {
+      if (prop === STUB_MARK) return true;
+      if (prop === '__esModule') return true;
+      if (prop === Symbol.toPrimitive) return () => tag;
+      if (prop === 'then') return undefined;
+      if (prop === 'default') return fn;
+      return makeStub(tag + '.' + String(prop));
+    },
+    apply() { return makeStub(tag + '()'); },
+    construct() { return makeStub('new ' + tag); },
+  });
+}
+function containsStub(val, seen = new Set()) {
+  if (val === null || (typeof val !== 'object' && typeof val !== 'function')) return false;
+  if (val[STUB_MARK] === true) return true;
+  if (seen.has(val)) return false;
+  seen.add(val);
+  if (Array.isArray(val)) return val.some((item) => containsStub(item, seen));
+  for (const v of Object.values(val)) {
+    if (containsStub(v, seen)) return true;
+  }
+  return false;
+}
+let captured = null;
+let isRoot = false;
+const reactStub = new Proxy({}, {
+  get(_t, prop) {
+    if (prop === '__esModule') return true;
+    if (prop === 'defineComponentSide') return (spec) => { captured = spec; return spec; };
+    if (prop === 'defineRootComponentSide') return (spec) => { isRoot = true; captured = spec; return spec; };
+    if (prop === 'markInternalTile') return (x) => x;
+    return makeStub('react.' + String(prop));
+  },
+});
+globalThis.__mosetta__ = {};
+${jsCode}
+const entry = globalThis.__mosetta__[${JSON.stringify(full)}];
+const factory = Array.isArray(entry) ? entry[0] : null;
+const mod = { exports: {} };
+const meta = { url: 'https://preflight.local/tile.js', import: async () => makeStub('lazy') };
+let loadError = null;
+let callError = null;
+let hasDefaultSettings = false;
+let usedExternalStub = false;
+let value = undefined;
+if (typeof factory === 'function') {
+  try {
+    factory((id) => (String(id).includes('@mosetta/react@') || id === '@mosetta/react' ? reactStub : makeStub(String(id))), mod.exports, mod, meta);
+  } catch (err) {
+    loadError = err instanceof Error ? err.message : String(err);
+  }
+  const spec = captured ?? mod.exports?.default ?? null;
+  if (spec && typeof spec === 'object' && typeof spec.defaultSettings === 'function') {
+    hasDefaultSettings = true;
+    try {
+      const raw = spec.defaultSettings();
+      if (containsStub(raw)) {
+        usedExternalStub = true;
+      } else {
+        value = raw;
+      }
+    } catch (err) {
+      callError = err instanceof Error ? err.message : String(err);
+    }
+  }
+}
+export const result = { isRoot, hasDefaultSettings, usedExternalStub, value, loadError, callError };
+`;
+  const evaluated = await evaluate(harness);
+  return evaluated?.result ?? { isRoot: false, hasDefaultSettings: false, usedExternalStub: false, value: undefined, loadError: null, callError: null };
+}
+
+/**
+ * Enforces the isolate catalog entry limit (`> 2350` hard fail, `> 2000` warning).
+ */
+export function checkCatalogBudget({ publicCount, privateCount, releasedCount = 0 }) {
+  const total = publicCount + privateCount + releasedCount;
+  const warnings = [];
+  if (total > CATALOG_ENTRY_LIMIT) {
+    throw createPreflightError(
+      'CATALOG_ENTRY_LIMIT',
+      `catalog contains ${total} entries (public: ${publicCount}, private: ${privateCount}, released: ${releasedCount}), exceeding the safe isolate limit of ${CATALOG_ENTRY_LIMIT} — split large palettes or trim unused dependencies`,
+    );
+  }
+  if (total > CATALOG_ENTRY_WARN_THRESHOLD) {
+    warnings.push({
+      code: 'CATALOG_ENTRY_BUDGET',
+      message: `catalog has ${total}/${CATALOG_ENTRY_LIMIT} entries — approaching isolate memory limit`,
+    });
+  }
+  return { total, warnings };
+}
+
+/**
+ * Checks bundle byte sizes against soft budgets and returns non-fatal warnings.
+ */
+export function checkBundleSizeBudgets({ report }) {
+  const warnings = [];
+  let totalBytes = 0;
+  for (const dist of report?.distributions ?? []) {
+    for (const mod of dist.modules ?? []) {
+      for (const f of mod.facets ?? []) {
+        totalBytes += f.bytes || 0;
+        const label = `${dist.namespace}@${dist.version}/${mod.name}/${f.facet}`;
+        if ((f.facet === 'component' || f.facet === 'editor' || f.facet === 'script') && f.bytes > CLIENT_FACET_WARN_BYTES) {
+          warnings.push({
+            code: 'BUNDLE_SIZE_CLIENT',
+            message: `${label} is ${formatBytes(f.bytes)} (soft budget: ${formatBytes(CLIENT_FACET_WARN_BYTES)})`,
+          });
+        }
+        if ((f.facet === 'server' || f.facet === 'ssr') && f.bytes > SERVER_FACET_WARN_BYTES) {
+          warnings.push({
+            code: 'BUNDLE_SIZE_SERVER',
+            message: `${label} is ${formatBytes(f.bytes)} (soft budget: ${formatBytes(SERVER_FACET_WARN_BYTES)})`,
+          });
+        }
+      }
+    }
+  }
+  for (const dep of report?.dependencies ?? []) {
+    totalBytes += dep.bytes || 0;
+  }
+  if (totalBytes > TOTAL_BUNDLE_WARN_BYTES) {
+    warnings.push({
+      code: 'BUNDLE_SIZE_TOTAL',
+      message: `total built bundle size is ${formatBytes(totalBytes)} (soft budget: ${formatBytes(TOTAL_BUNDLE_WARN_BYTES)})`,
+    });
+  }
+  return { totalBytes, warnings };
+}

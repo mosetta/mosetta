@@ -1,5 +1,5 @@
 // Portable host configuration and shared path/service contracts (tenancy-free, AI-SDK-free).
-import { MEDIA_COMPLETE_PATH, MEDIA_PUBLISH_PATH, MEDIA_SHARE_PATH, MEDIA_UPLOAD_PATH, parseMediaReference } from '@mosetta/content/media';
+import { MEDIA_COMPLETE_PATH, MEDIA_LIST_PATH, MEDIA_PUBLISH_PATH, MEDIA_SHARE_PATH, MEDIA_UPLOAD_PATH, parseMediaReference } from '@mosetta/content/media';
 import type { ITranslator } from '@mosetta/content/i18n';
 import type { TWorkbenchRoles } from '@mosetta/content/workbench';
 import type { ISiteCode } from '@mosetta/server-action/core';
@@ -23,7 +23,7 @@ import type { TPlatformExecution } from './platformExecution';
 import type { IResourceScopes } from './resourceScopes';
 
 /** Host-served media route matcher (shared between host routing and @mosetta/media/host). */
-export const hostMediaPath = (pathname: string): boolean => [MEDIA_UPLOAD_PATH, MEDIA_COMPLETE_PATH, MEDIA_PUBLISH_PATH, MEDIA_SHARE_PATH].includes(pathname) || parseMediaReference(pathname) !== null;
+export const hostMediaPath = (pathname: string): boolean => [MEDIA_UPLOAD_PATH, MEDIA_COMPLETE_PATH, MEDIA_PUBLISH_PATH, MEDIA_SHARE_PATH, MEDIA_LIST_PATH].includes(pathname) || parseMediaReference(pathname) !== null;
 
 /** Host-served service handshake paths and door grants (shared with @mosetta/services/protocol). */
 export const SERVICES_PATH = '/__mosetta__/services';

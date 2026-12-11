@@ -19,6 +19,7 @@
     "@mosetta/stores": "workspace:*",
     "@mosetta/runtime": "workspace:*",
     "@mosetta/server": "workspace:*",
+    "@mosetta/settings": "workspace:*",
     "chokidar": "^4.0.3",
     "esbuild": "0.24.2"
   },

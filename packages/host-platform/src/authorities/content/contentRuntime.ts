@@ -13,6 +13,7 @@ import { rootResourceRuntime } from '../resourceRuntime';
 import type { IRootResourceRuntimeConfig } from '../resourceRuntime';
 import type { IPermissionCatalogueSnapshot, ProjectPermissionCatalogues } from '../../permissions/projectPermissions';
 import { RootContentExecutor } from './contentExecutor';
+import { handleAuthorizedUpgradeBatchCommand } from './upgradeBatchCommands';
 import { contentStoreBinding } from './contentStore';
 import { RootContentController } from './contentController';
 
@@ -248,5 +249,8 @@ export function rootContentController(projectId: string, config: IRootContentRun
       validationDetails: createValidationDetailsDisclosure({ projectId, originalPass, config, sourcePolicy, current, sessions }),
       catalogue: { descriptors: createCatalogueLoader(providers, send) },
     });
-  }, (actualProjectId, originalPass, input) => readPublishedPrefabs(config, { projectId, actualProjectId, originalPass, input, bound }));
+  }, {
+    reuse: (actualProjectId, originalPass, input) => readPublishedPrefabs(config, { projectId, actualProjectId, originalPass, input, bound }),
+    upgradeBatches: (actualProjectId, originalPass, command) => handleAuthorizedUpgradeBatchCommand(config, { projectId, actualProjectId, originalPass, command, bound }),
+  });
 }

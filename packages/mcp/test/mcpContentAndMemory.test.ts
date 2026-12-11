@@ -169,11 +169,11 @@ describe('McpContentToolset', () => {
     };
   }
 
-  it('composes 20 tools without browser and 21 with browser, and runs core tools end to end', async () => {
+  it('composes 26 tools without browser and 27 with browser, and runs core tools end to end', async () => {
     const withoutBrowser = McpContentToolset.forReach(mockReach(false), ALICE, {}).tools();
     const withBrowser = McpContentToolset.forReach(mockReach(true), ALICE, {}).tools();
-    expect(withoutBrowser).toHaveLength(20);
-    expect(withBrowser).toHaveLength(21);
+    expect(withoutBrowser).toHaveLength(26);
+    expect(withBrowser).toHaveLength(27);
     expect(withBrowser.some((tool) => tool.name === 'look_at_page')).toBe(true);
 
     const call = (name: string, args: Record<string, unknown> = {}) => withoutBrowser.find((tool) => tool.name === name)!.call(args);

@@ -7,6 +7,7 @@ import { initCi, parseCiArgs } from '../src/ci.mjs';
 import { addTile, parseAddArgs } from '../src/add.mjs';
 import { ejectWorkbench } from '../src/eject.mjs';
 import { contentPull, contentPush, contentSummaryLines, parseContentArgs } from '../src/contentSync.mjs';
+import { formatUpgradeSummary, parseUpgradeArgs, runUpgradeCommand } from '../src/upgrade.mjs';
 import { releasedIdsOf, resolveAutoReleased, staticBuild } from '../src/staticBuild.mjs';
 import { deploy } from '../src/deploy.mjs';
 import { doctorLinesOf, parseDoctorArgs, runDoctor } from '../src/doctor.mjs';
@@ -120,6 +121,21 @@ switch (cmd) {
         ? await contentPush(root, { ...parsed, log })
         : await contentPull(root, { ...parsed, log });
       for (const line of contentSummaryLines(parsed.sub, summary)) log(line);
+    } catch (e) {
+      sectionLog('cli')(e.message);
+      process.exitCode = 1;
+    }
+    break;
+  }
+  case 'upgrade': {
+    try {
+      const parsed = parseUpgradeArgs(args);
+      const result = await runUpgradeCommand(root, parsed);
+      if (parsed.json) {
+        console.log(JSON.stringify(result));
+      } else {
+        for (const line of formatUpgradeSummary(parsed.action, result)) sectionLog('upgrade')(line);
+      }
     } catch (e) {
       sectionLog('cli')(e.message);
       process.exitCode = 1;
@@ -263,6 +279,7 @@ switch (cmd) {
         dryRun: flag('--dry-run'),
         check: flag('--check'),
         draft: flag('--draft'),
+        allowBreaking: flag('--allow-breaking'),
         noBuild,
         json: asJson,
         note: opt('--note', null),
