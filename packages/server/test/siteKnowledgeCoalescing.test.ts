@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { StoreConnectors } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import { SiteKnowledge } from '../src/factory/siteKnowledge';
-import { FactoryGate } from '../src/factoryGate';
+import { FactoryGate } from '../src/FactoryGate';
 import type { IWorkerLoader } from '../src/types';
 
 const TEST_MANIFEST = {

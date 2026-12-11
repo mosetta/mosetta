@@ -15,7 +15,7 @@ export interface IRootResourceRuntimeConfig {
 }
 
 export interface IMaterializedSnapshotSlot {
-  current: { readonly key: string; readonly value: IProjectAuthorizationSnapshot } | null;
+  current: { readonly key: string; readonly value: IProjectAuthorizationSnapshot; readonly cachedAtMs: number } | null;
 }
 
 export interface IResourceSourceSlot {
@@ -71,7 +71,8 @@ function createReusableProjectSource(
       const now = Date.now();
       const held = slot.current;
       if (held && held.key === key && reuseHorizonMs > 0
-        && held.value.expiresAtMs > now && now >= held.value.checkedAtMs && now - held.value.checkedAtMs < reuseHorizonMs) {
+        && held.value.expiresAtMs > now && now >= held.value.checkedAtMs
+        && now >= held.cachedAtMs && now - held.cachedAtMs < reuseHorizonMs) {
         return {
           ...held.value,
           scopeIds: [...held.value.scopeIds],
@@ -81,7 +82,7 @@ function createReusableProjectSource(
         };
       }
       const value = await materialized.read(personId, targetProjectId, fresh);
-      slot.current = { key, value };
+      slot.current = { key, value, cachedAtMs: Date.now() };
       return value;
     },
   };
