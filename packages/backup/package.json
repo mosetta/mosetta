@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/backup",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "license": "MIT",
   "description": "Portable backup, VPS migration, and single-site export/import subsystem for Mosetta: incremental S3-to-S3 blob sync, consistent sqld namespace dumps, AES-256-GCM secret envelopes, and self-contained .tar.gz site archives.",

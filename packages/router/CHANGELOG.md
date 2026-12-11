@@ -1,5 +1,11 @@
 # @mosetta/router
 
+## 0.0.53
+
+### Patch Changes
+
+- @mosetta/core@0.0.53
+
 ## 0.0.52
 
 ### Patch Changes

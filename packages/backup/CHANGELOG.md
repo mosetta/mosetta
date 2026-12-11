@@ -1,5 +1,17 @@
 # @mosetta/backup
 
+## 0.0.4
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/media@0.0.12
+  - @mosetta/s3-media@0.0.11
+  - @mosetta/core@0.0.53
+  - @mosetta/stores@0.0.53
+  - @mosetta/tar@0.0.53
+  - @mosetta/sqlite-http@0.0.4
+
 ## 0.0.3
 
 ### Patch Changes

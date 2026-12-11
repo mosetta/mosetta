@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/host-platform",
-  "version": "0.0.12",
+  "version": "0.0.13",
   "license": "MIT",
   "description": "Portable Mosetta platform host doors and project authorization services: permission catalogues, members and scopes HTTP doors, registry consent templates, and secret-authenticated internal HTTP transport.",
   "type": "module",

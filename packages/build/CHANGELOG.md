@@ -1,5 +1,17 @@
 # @mosetta/build
 
+## 0.0.53
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/server@0.0.53
+  - @mosetta/server-action@0.0.53
+  - @mosetta/stores@0.0.53
+  - @mosetta/router@0.0.53
+  - @mosetta/runtime@0.0.53
+  - @mosetta/tar@0.0.53
+
 ## 0.0.52
 
 ### Patch Changes

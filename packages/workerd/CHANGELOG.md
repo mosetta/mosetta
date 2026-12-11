@@ -1,5 +1,18 @@
 # @mosetta/workerd
 
+## 0.0.47
+
+### Patch Changes
+
+- Accelerate Workbench Home and host with O(1) batched SQL read authorization, page-scoped ServerAction deduplication, bundled Home memory endpoint, and workerd-safe in-flight coalescing.
+- Updated dependencies
+  - @mosetta/content@0.0.53
+  - @mosetta/server@0.0.53
+  - @mosetta/server-action@0.0.53
+  - @mosetta/core@0.0.53
+  - @mosetta/stores@0.0.53
+  - @mosetta/settings@0.0.53
+
 ## 0.0.46
 
 ### Patch Changes

@@ -1,5 +1,27 @@
 # @mosetta/host-platform
 
+## 0.0.13
+
+### Patch Changes
+
+- Accelerate Workbench Home and host with O(1) batched SQL read authorization, page-scoped ServerAction deduplication, bundled Home memory endpoint, and workerd-safe in-flight coalescing.
+- Updated dependencies
+  - @mosetta/content@0.0.53
+  - @mosetta/tenancy@0.0.53
+  - @mosetta/server@0.0.53
+  - @mosetta/server-action@0.0.53
+  - @mosetta/build@0.0.53
+  - @mosetta/core@0.0.53
+  - @mosetta/identity@0.0.53
+  - @mosetta/stores@0.0.53
+  - @mosetta/settings@0.0.53
+  - @mosetta/tar@0.0.53
+  - @mosetta/browser-forge@0.0.14
+  - @mosetta/github@0.0.4
+  - @mosetta/models@0.0.5
+  - @mosetta/telemetry@0.0.7
+  - @mosetta/web-scout@0.0.4
+
 ## 0.0.12
 
 ### Patch Changes

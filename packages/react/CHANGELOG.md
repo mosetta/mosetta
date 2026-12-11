@@ -1,5 +1,18 @@
 # @mosetta/react
 
+## 0.0.53
+
+### Patch Changes
+
+- Accelerate Workbench Home and host with O(1) batched SQL read authorization, page-scoped ServerAction deduplication, bundled Home memory endpoint, and workerd-safe in-flight coalescing.
+- Updated dependencies
+  - @mosetta/server@0.0.53
+  - @mosetta/server-action@0.0.53
+  - @mosetta/core@0.0.53
+  - @mosetta/di@0.0.53
+  - @mosetta/runtime@0.0.53
+  - @mosetta/telemetry@0.0.7
+
 ## 0.0.52
 
 ### Patch Changes

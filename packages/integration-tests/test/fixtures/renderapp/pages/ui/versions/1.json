@@ -17,41 +17,41 @@
   "children": [
     {
       "id": "root-stack",
-      "reference": "@mosetta/ui-kit-react@0.0.12/stack",
+      "reference": "@mosetta/ui-kit-react@0.0.13/stack",
       "settings": { "direction": "horizontal", "gap": "lg", "align": "start" },
       "children": [
         {
           "id": "title",
-          "reference": "@mosetta/ui-kit-react@0.0.12/heading",
+          "reference": "@mosetta/ui-kit-react@0.0.13/heading",
           "settings": { "text": "UI Kit demo", "level": 1 },
           "children": []
         },
         {
           "id": "subtitle",
-          "reference": "@mosetta/ui-kit-react@0.0.12/text",
+          "reference": "@mosetta/ui-kit-react@0.0.13/text",
           "settings": { "text": "built from mosetta-ui", "tone": "muted", "size": "sm" },
           "children": []
         },
         {
           "id": "buy",
-          "reference": "@mosetta/ui-kit-react@0.0.12/button",
+          "reference": "@mosetta/ui-kit-react@0.0.13/button",
           "settings": { "text": "Buy now", "href": "/buy", "variant": "destructive", "size": "lg" },
           "children": []
         },
         {
           "id": "promo",
-          "reference": "@mosetta/ui-kit-react@0.0.12/card",
+          "reference": "@mosetta/ui-kit-react@0.0.13/card",
           "settings": { "title": "Deal of the week", "description": "today only" },
           "children": [
             {
               "id": "promo-text",
-              "reference": "@mosetta/ui-kit-react@0.0.12/text",
+              "reference": "@mosetta/ui-kit-react@0.0.13/text",
               "settings": { "text": "inside the card", "tone": "default", "size": "default" },
               "children": []
             },
             {
               "id": "promo-cta",
-              "reference": "@mosetta/ui-kit-react@0.0.12/button",
+              "reference": "@mosetta/ui-kit-react@0.0.13/button",
               "slot": "footer",
               "settings": { "text": "Add to cart", "href": "/cart", "variant": "default", "size": "sm" },
               "children": []
@@ -60,7 +60,7 @@
         },
         {
           "id": "pic",
-          "reference": "@mosetta/ui-kit-react@0.0.12/image",
+          "reference": "@mosetta/ui-kit-react@0.0.13/image",
           "settings": { "src": "", "alt": "", "rounded": true },
           "children": []
         }

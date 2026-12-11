@@ -1,5 +1,11 @@
 # create-mosetta
 
+## 0.0.13
+
+### Patch Changes
+
+- @mosetta/cli@0.0.53
+
 ## 0.0.12
 
 ### Patch Changes
