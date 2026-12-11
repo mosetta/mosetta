@@ -1,5 +1,19 @@
 # @mosetta/media
 
+## 0.0.16
+
+### Patch Changes
+
+- Strict build/dev preflight & push schema diff (PM-0033), declarative settings migrations with mass palette upgrade & safe batch rollback (PM-0003), and bidirectional media sync in `mosetta content push/pull` (PM-0005).
+- Updated dependencies
+  - @mosetta/core@0.0.56
+  - @mosetta/content@0.0.56
+  - @mosetta/tenancy@0.0.56
+  - @mosetta/host-platform@0.0.17
+  - @mosetta/server@0.0.56
+  - @mosetta/identity@0.0.56
+  - @mosetta/stores@0.0.56
+
 ## 0.0.15
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/di",
-  "version": "0.0.55",
+  "version": "0.0.56",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,

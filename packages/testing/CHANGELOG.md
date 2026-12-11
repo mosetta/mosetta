@@ -1,5 +1,17 @@
 # @mosetta/testing
 
+## 0.0.7
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/server-action@0.0.56
+  - @mosetta/core@0.0.56
+  - @mosetta/react@0.0.56
+  - @mosetta/runtime@0.0.56
+  - @mosetta/telemetry@0.0.10
+  - @mosetta/di@0.0.56
+
 ## 0.0.6
 
 ### Patch Changes
