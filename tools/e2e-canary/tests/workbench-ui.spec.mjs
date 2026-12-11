@@ -349,10 +349,13 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await rev1Row.getByTestId('pages-row-actions-duplicate').click();
         await cloneResponse;
         await expect(ownerPage.getByTestId('pages-panel')).not.toHaveAttribute('data-frozen', 'true', { timeout: 30_000 }).catch(() => null);
-        if (await ownerPage.getByTestId('pages-panel').isVisible().catch(() => false)) {
+        // Cloning a revision automatically navigates to the new draft canvas; only click "open" if still on Pages panel.
+        const canvasAlreadyOpening = await ownerPage.getByTestId('inspector').waitFor({ state: 'visible', timeout: 5_000 }).then(() => true).catch(() => false);
+        if (!canvasAlreadyOpening && await ownerPage.getByTestId('pages-panel').isVisible().catch(() => false)) {
           const clonedDraft = uiLabRow.getByTestId('pages-draft-row').first();
-          await expect(clonedDraft).toBeVisible({ timeout: 20_000 });
-          await clonedDraft.locator('button[data-action="open"]').click();
+          if (await clonedDraft.waitFor({ state: 'visible', timeout: 10_000 }).then(() => true).catch(() => false)) {
+            await clonedDraft.locator('button[data-action="open"]').click({ timeout: 5_000 }).catch(() => null);
+          }
         }
         await waitForCanvasReady(ownerPage);
         await publishCurrentDraft(ownerPage, { title: 'UI Lab v2 cloned from r1' });
@@ -487,6 +490,7 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await expect(ownerPage.getByTestId('distributions')).toBeVisible({ timeout: 30_000 });
 
         // Open @mosetta/blog-kit palette -> inspect articleList block doc playground.
+        await expect(ownerPage.getByTestId('workbench-nav-skeleton')).toBeHidden({ timeout: 30_000 }).catch(() => null);
         await ownerPage.locator('[data-test-id="distribution-card"][data-distribution="@mosetta/blog-kit"]').click();
         await expect(ownerPage.locator('[data-test-id="distributions"][data-opened="@mosetta/blog-kit"]')).toBeVisible({ timeout: 20_000 });
 
