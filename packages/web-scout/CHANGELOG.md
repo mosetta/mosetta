@@ -1,5 +1,11 @@
 # @mosetta/web-scout
 
+## 0.0.5
+
+### Patch Changes
+
+- @mosetta/core@0.0.54
+
 ## 0.0.4
 
 ### Patch Changes

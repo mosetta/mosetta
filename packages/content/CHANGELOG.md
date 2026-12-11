@@ -1,5 +1,14 @@
 # @mosetta/content
 
+## 0.0.54
+
+### Patch Changes
+
+- @mosetta/core@0.0.54
+- @mosetta/di@0.0.54
+- @mosetta/stores@0.0.54
+- @mosetta/server-action@0.0.54
+
 ## 0.0.53
 
 ### Patch Changes

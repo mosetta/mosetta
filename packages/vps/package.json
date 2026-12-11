@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/vps",
-  "version": "0.0.12",
+  "version": "0.0.13",
   "private": true,
   "license": "MIT",
   "description": "Layer 1 VPS runtime adapter for Mosetta on supabase/edge-runtime: dynamic isolate loader with HTTP capability bridge, unified multi-host main worker, in-memory rate limiter, and opt-in local OIDC dev identity provider.",

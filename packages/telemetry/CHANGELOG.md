@@ -1,5 +1,11 @@
 # @mosetta/telemetry
 
+## 0.0.8
+
+### Patch Changes
+
+- @mosetta/core@0.0.54
+
 ## 0.0.7
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/models",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "license": "MIT",
   "description": "Portable LLM provider routing, usage cost calculation, lazy AI SDK client factory, and provider-neutral speech transcription.",
   "type": "module",

@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/web-scout",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "license": "MIT",
   "description": "Zero-dependency site scouting, readable HTML-to-markdown extraction, and provider-neutral browser screenshot orchestration.",
   "type": "module",

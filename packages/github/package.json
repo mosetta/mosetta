@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/github",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "license": "MIT",
   "description": "Zero-dependency GitHub App (Web Crypto RS256), OAuth, and read-only repository client.",
   "type": "module",

@@ -1,5 +1,15 @@
 # @mosetta/tenancy
 
+## 0.0.54
+
+### Patch Changes
+
+- Reduce Workbench HTML GET and ServerAction latency across VPS and Cloudflare stages: non-blocking default-service bootstrap, service connection brand caching with NATS invalidation, per-request host identity memoization, trimmed editor execution grants, single-batch pages+prefabs listing, and conditional VPS manifest generation caching.
+  - @mosetta/content@0.0.54
+  - @mosetta/core@0.0.54
+  - @mosetta/identity@0.0.54
+  - @mosetta/server-action@0.0.54
+
 ## 0.0.53
 
 ### Patch Changes
