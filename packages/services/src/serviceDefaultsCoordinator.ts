@@ -19,8 +19,25 @@ const defaultsTried = new Map<string, number>();
 /** Confirmed connected/up-to-date or declined default services per host+brand inside one isolate. */
 const defaultsSatisfied = new Map<string, number>();
 
-/** Deduplicate concurrent default-service connects for the same site and brand inside one isolate. */
-const defaultsInFlight = new Map<string, Promise<void>>();
+/** workerd-safe in-flight markers per host+brand (never share request-bound I/O Promises across requests). */
+const defaultsInFlight = new Set<string>();
+const IN_FLIGHT_POLL_MS = 10;
+const IN_FLIGHT_WAIT_MS = 3_000;
+
+function isDefaultCached(cacheKey: string, now: number): boolean {
+  return (defaultsSatisfied.get(cacheKey) ?? 0) > now || (defaultsTried.get(cacheKey) ?? 0) > now;
+}
+
+async function waitForInFlightDefault(cacheKey: string): Promise<boolean> {
+  if (!defaultsInFlight.has(cacheKey)) return false;
+  const deadline = Date.now() + IN_FLIGHT_WAIT_MS;
+  while (defaultsInFlight.has(cacheKey) && Date.now() < deadline) {
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, IN_FLIGHT_POLL_MS);
+    });
+  }
+  return defaultsInFlight.has(cacheKey) || isDefaultCached(cacheKey, Date.now());
+}
 
 /** How long an isolate caches a publisher's offered services list. */
 const OFFER_TTL_MS = 5 * 60_000;
@@ -90,23 +107,17 @@ export class ServiceDefaultsCoordinator {
     for (const wanted of options.defaults) {
       if (wanted.publisher === options.url.origin) continue;
       const cacheKey = `${options.url.host}|${wanted.brand}`;
-      if ((defaultsSatisfied.get(cacheKey) ?? 0) > now) continue;
-      const running = defaultsInFlight.get(cacheKey);
-      if (running) {
-        await running;
-        continue;
-      }
-      if ((defaultsTried.get(cacheKey) ?? 0) > now) continue;
-      const work = this.connectSingleDefault(wanted, {
-        url: options.url,
-        session: options.session,
-        now,
-      });
-      defaultsInFlight.set(cacheKey, work);
+      if (isDefaultCached(cacheKey, now)) continue;
+      if (await waitForInFlightDefault(cacheKey)) continue;
+      defaultsInFlight.add(cacheKey);
       try {
-        await work;
+        await this.connectSingleDefault(wanted, {
+          url: options.url,
+          session: options.session,
+          now,
+        });
       } finally {
-        if (defaultsInFlight.get(cacheKey) === work) defaultsInFlight.delete(cacheKey);
+        defaultsInFlight.delete(cacheKey);
       }
     }
   }

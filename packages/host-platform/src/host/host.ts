@@ -175,10 +175,9 @@ async function admitThroughGate(
   options: {
     readonly run: (inward: Request, executionOverride?: TRequestExecution) => Promise<Response>;
     readonly traceSession: Awaited<ReturnType<typeof startHostRequestTrace>>;
-    readonly waitUntil?: (work: Promise<unknown>) => void;
   },
 ): Promise<Request | Response> {
-  const { run, traceSession, waitUntil } = options;
+  const { run, traceSession } = options;
   const gate = await gateKeeper(request, config, { routedAction: true });
   if (gate.response) {
     traceSession.trace?.step('request.blocked', 'gate', { statusCode: gate.response.status, level: gate.response.status >= 500 ? 'error' : 'warn' });
@@ -195,8 +194,8 @@ async function admitThroughGate(
     traceSession.trace?.step('request.passed', 'gate');
     return bounded;
   }
-  if (waitUntil) waitUntil(bootstrapDefaultServices(request, config, run));
-  else await bootstrapDefaultServices(request, config, run);
+  // Await defaults bootstrap (0 ms / 0 SQL once satisfied) to avoid racing /__mosetta__/services on brand-new sites.
+  await bootstrapDefaultServices(request, config, run);
   traceSession.trace?.step('request.passed', 'gate');
   return request;
 }
@@ -239,7 +238,7 @@ async function serveThroughRunner(
     waitUntil,
   });
   const timing = new ServerTiming();
-  const admitted = await timing.measure('gate', () => admitThroughGate(request, config, { run, traceSession, waitUntil }));
+  const admitted = await timing.measure('gate', () => admitThroughGate(request, config, { run, traceSession }));
   if (admitted instanceof Response) return withServerTiming(admitted, timing);
 
   const knownPalettes = new Set(config.providers.flatMap((p) => (p.source ? [p.source] : [])));

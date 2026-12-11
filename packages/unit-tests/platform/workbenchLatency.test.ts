@@ -189,12 +189,8 @@ describe('PM-0051 Workbench HTML & ServerAction latency fixes', () => {
     expect(getSpy).toHaveBeenCalledTimes(0);
     expect(listSpy).toHaveBeenCalledTimes(0);
 
-    // Verify serveHost schedules bootstrapDefaultServices on waitUntil and does NOT block GET /workbench response
-    let releaseBootstrap!: () => void;
-    const bootstrapBlocked = new Promise<Response | null>((resolve) => {
-      releaseBootstrap = () => resolve(new Response(null, { status: 200 }));
-    });
-    const waitUntilPromises: Promise<unknown>[] = [];
+    // Verify serveHost runs defaultsBootstrap via serviceCall (0 DB reads on repeat F5 once satisfied) and reports gate;dur=
+    const serviceCallSpy = vi.fn((req: Request, run: (inward: Request) => Promise<Response>, opts?: { readonly defaultsBootstrap?: boolean }) => call(req, run, opts));
     const config: IHostConfig = {
       projectId: 'proj-1',
       providers: [],
@@ -214,7 +210,7 @@ describe('PM-0051 Workbench HTML & ServerAction latency fixes', () => {
         browserSession: () => Promise.resolve(null),
         interactive: () => Promise.resolve(null),
       },
-      serviceCall: (_req, _run, opts) => (opts?.defaultsBootstrap ? bootstrapBlocked : Promise.resolve(null)),
+      serviceCall: serviceCallSpy,
     };
     const runner = {
       fetch: vi.fn(() => Promise.resolve(new Response('<html>workbench</html>', { status: 200, headers: { 'content-type': 'text/html' } }))),
@@ -223,18 +219,17 @@ describe('PM-0051 Workbench HTML & ServerAction latency fixes', () => {
       new Request(`${origin}/workbench`, { headers: { accept: 'text/html' } }),
       config,
       runner,
-      {
-        waitUntil: (work) => {
-          waitUntilPromises.push(work);
-        },
-      },
+      undefined,
     );
     expect(htmlRes.status).toBe(200);
     expect(await htmlRes.text()).toBe('<html>workbench</html>');
     expect(htmlRes.headers.get('server-timing')).toContain('gate;dur=');
-    expect(waitUntilPromises.length).toBeGreaterThanOrEqual(1);
-    releaseBootstrap();
-    await Promise.all(waitUntilPromises);
+    expect(serviceCallSpy).toHaveBeenCalledTimes(1);
+    expect(serviceCallSpy.mock.calls[0]?.[2]).toEqual({ defaultsBootstrap: true });
+    // Still 0 additional DB reads since defaultsSatisfied was populated earlier
+    expect(declinedSpy).toHaveBeenCalledTimes(1);
+    expect(getSpy).toHaveBeenCalledTimes(0);
+    expect(listSpy).toHaveBeenCalledTimes(0);
   });
 
   it('Fix 2: caches service connection brands per project (0 SQL for built-in actions), coalesces cold reads, and invalidates synchronously on connect/disconnect', async () => {
