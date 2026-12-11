@@ -726,6 +726,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
   // 9. Per-site host routes (`/__site/<subdomain>/...`)
   const { site, restPath } = resolveSiteByPathOrHeader(url, req);
   if (url.pathname.startsWith('/__site/')) {
+    res.setHeader('x-mosetta-trace-id', traceId);
     if (!site) return sendJson(res, 404, { error: 'SITE_NOT_FOUND', traceId });
     const sess = sessionOf(req);
 
@@ -735,7 +736,12 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return;
     }
     if (restPath === '/__mosetta__/project') {
-      return sendJson(res, 200, { subdomain: site.subdomain, editor: sess?.userId === site.ownerId, signedIn: sess ? { id: sess.userId, email: sess.email } : null });
+      return sendJson(res, 200, {
+        subdomain: site.subdomain,
+        editor: sess?.userId === site.ownerId,
+        signedIn: sess ? { id: sess.userId, email: sess.email } : null,
+        capabilities: { telemetry: '/__mosetta__/telemetry' },
+      });
     }
     if (restPath === '/__mosetta__/preview/open') {
       const tok = url.searchParams.get('token') ?? '';
@@ -867,7 +873,7 @@ server.listen(0, '127.0.0.1', () => {
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 0;
   baseOrigin = `http://127.0.0.1:${port}`;
-  process.stdout.write(`${JSON.stringify({ origin: baseOrigin, e2eSecret: E2E_SECRET, operatorToken: OPERATOR_TOKEN })}\n`);
+  process.stdout.write(`PARITY_HOST_READY:${JSON.stringify({ origin: baseOrigin, e2eSecret: E2E_SECRET, operatorToken: OPERATOR_TOKEN })}\n`);
 });
 
 process.on('SIGTERM', () => {

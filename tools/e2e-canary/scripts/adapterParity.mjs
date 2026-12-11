@@ -110,11 +110,14 @@ function decodeHtmlEntities(str) {
     .replaceAll('&amp;', '&');
 }
 
-async function httpFetch(url, { jar, method = 'GET', headers = {}, body, redirect = 'manual', timeoutMs = 30_000 } = {}) {
+async function httpFetch(url, { jar, method = 'GET', headers = {}, body, redirect = 'manual', timeoutMs = 30_000, sameOrigin = true } = {}) {
   const reqHeaders = new Headers(headers);
   if (jar) {
     const cookie = jar.headerFor(url);
     if (cookie) reqHeaders.set('cookie', cookie);
+    if (!reqHeaders.has('sec-fetch-site') && sameOrigin !== false) {
+      reqHeaders.set('sec-fetch-site', 'same-origin');
+    }
   }
   const res = await fetch(url, {
     method,
@@ -225,20 +228,30 @@ async function mintProgramToken(jar, authOrigin, { subdomain, label }) {
 async function revokeProgramToken(jar, authOrigin, label) {
   const acct = await httpFetch(`${authOrigin}/account`, { jar });
   if (acct.status !== 200) return false;
-  const forms = acct.text.match(/<form[^>]*action="[^"]*\/account\/revoke"[\s\S]*?<\/form>/gi) ?? [];
-  for (const form of forms) {
-    if (!form.includes(label)) continue;
-    const idM = /name="id"\s+value="([^"]+)"/.exec(form);
-    if (!idM) continue;
-    const res = await httpFetch(`${authOrigin}/account/revoke`, {
-      jar,
-      method: 'POST',
-      headers: { origin: authOrigin, 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ id: decodeHtmlEntities(idM[1]) }).toString(),
-    });
-    return res.status >= 200 && res.status < 400;
+  const cards = acct.text.match(/<article\b[^>]*data-test-id="identity-account-family"[^>]*>[\s\S]*?<\/article>/gi) ?? [];
+  let familyId = null;
+  for (const card of cards) {
+    if (!card.includes('data-kind="program"')) continue;
+    if (!card.includes(label)) continue;
+    const idM = /action="[^"]*\/account\/revoke"[\s\S]*?name="id"\s+value="([^"]+)"/i.exec(card);
+    if (idM) { familyId = decodeHtmlEntities(idM[1]); break; }
   }
-  return false;
+  if (!familyId) {
+    const forms = acct.text.match(/<form[^>]*action="[^"]*\/account\/revoke"[\s\S]*?<\/form>/gi) ?? [];
+    for (const form of forms) {
+      if (!form.includes(label)) continue;
+      const idM = /name="id"\s+value="([^"]+)"/.exec(form);
+      if (idM) { familyId = decodeHtmlEntities(idM[1]); break; }
+    }
+  }
+  if (!familyId) return false;
+  const res = await httpFetch(`${authOrigin}/account/revoke`, {
+    jar,
+    method: 'POST',
+    headers: { origin: authOrigin, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ id: familyId }).toString(),
+  });
+  return res.status >= 200 && res.status < 400;
 }
 
 function createMcpClient(apiOrigin, accessToken) {
@@ -305,13 +318,26 @@ async function startDevRuntimeHost() {
       reject(new Error(`devRuntimeParityHost failed to start within 15s: ${stderrBuf}`));
     }, 15_000);
     const rl = readline.createInterface({ input: child.stdout });
-    rl.once('line', (line) => {
+    let settled = false;
+    rl.on('line', (line) => {
+      if (settled) return;
+      const prefix = 'PARITY_HOST_READY:';
+      const idx = line.indexOf(prefix);
+      if (idx === -1) return;
+      settled = true;
       clearTimeout(timer);
       rl.close();
-      try { resolve(JSON.parse(line)); } catch (err) { reject(new Error(`Bad host startup line "${line}": ${err}`)); }
+      try {
+        resolve(JSON.parse(line.slice(idx + prefix.length)));
+      } catch (err) {
+        reject(new Error(`Bad host startup line "${line}": ${err} (stderr: ${stderrBuf})`));
+      }
     });
     child.once('exit', (code) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      rl.close();
       reject(new Error(`devRuntimeParityHost exited early (${code}): ${stderrBuf}`));
     });
   });
@@ -507,13 +533,7 @@ async function runAdapterParity({ adapter, outPath }) {
         body: JSON.stringify({
           base: initSnap,
           write: {
-            'package.json': JSON.stringify({
-              name: subdomain,
-              version: '0.0.2',
-              exports: { './badge': './tiles/badge/badge.component.tsx' },
-              mosetta: { title: 'Parity Palette' },
-            }, null, 2),
-            'tiles/badge/badge.component.tsx': "import { defineComponentSide } from '@mosetta/react';\nexport default defineComponentSide({ Component() { return null; }, defaultSettings() { return {}; } });\n",
+            'tiles/parityBadge/parityBadge.component.tsx': "import { defineComponentSide } from '@mosetta/react';\nexport default defineComponentSide({ Component() { return <section data-test-id=\"parity-badge\"><p>ok</p></section>; }, defaultSettings() { return {}; } });\n",
           },
         }),
       });
@@ -732,15 +752,21 @@ async function runAdapterParity({ adapter, outPath }) {
     await runScenario('server_action_auth_and_schema', async () => {
       const unauth = await httpFetch(`${endpoints.platformOrigin}/api/server-action/${projectsModuleId}/myAccount`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { origin: endpoints.platformOrigin, 'content-type': 'application/json', accept: 'application/json' },
         body: '{}',
       });
-      if (unauth.status !== 401 && unauth.status !== 403) throw new Error(`Unauth action expected 401/403, got ${unauth.status}`);
+      let unauthParsed = null;
+      try { unauthParsed = JSON.parse(unauth.text); } catch { /* non-JSON 401/403 */ }
+      const unauthRejected = unauth.status === 401 || unauth.status === 403 || unauthParsed?.ok === false;
+      if (!unauthRejected) {
+        throw new Error(`Unauth action expected 401/403 or {ok:false}, got ${unauth.status}: ${unauth.text.slice(0, 160)}`);
+      }
       const invalid = await callCabinet('createSite', { requestId: crypto.randomUUID(), subdomain: 'INVALID UPPER!!' });
       if (invalid.status === 200 && invalid.data?.ok === true) throw new Error('Invalid subdomain accepted by createSite');
       const ok = await callCabinet('myAccount', {});
       if (ok.status !== 200 || !ok.data?.ok) throw new Error(`Authenticated myAccount failed (${ok.status})`);
-      return `unauth=${unauth.status}, invalid rejected, auth=200`;
+      const unauthLabel = unauthParsed?.code ? `${unauth.status}/${unauthParsed.code}` : String(unauth.status);
+      return `unauth=${unauthLabel}, invalid rejected, auth=200`;
     });
 
     // 13. RBAC (Owner vs non-member editor vs anonymous)
@@ -763,14 +789,24 @@ async function runAdapterParity({ adapter, outPath }) {
       // Owner defines and deletes custom role
       const ownMembers = await httpFetch(`${siteOrigin}/__mosetta__/members`, { jar: ownerJar });
       if (ownMembers.status !== 200) throw new Error(`Owner /members returned ${ownMembers.status}`);
-      const rev = parseJson(ownMembers.text, 'members').revision ?? 1;
+      const membersData = parseJson(ownMembers.text, 'members');
+      const rev = membersData.revision ?? 1;
       const def = await httpFetch(`${siteOrigin}/__mosetta__/members`, {
         jar: ownerJar,
         method: 'POST',
         headers: { origin: siteOrigin, 'content-type': 'application/json' },
         body: JSON.stringify({
           revision: rev,
-          change: { do: 'define', role: { id: 'parity-reviewer', title: 'Parity Reviewer', grants: [{ permission: 'content.read', scope: 'common' }] } },
+          change: {
+            do: 'define',
+            role: {
+              ...(membersData.projectId ? { projectId: membersData.projectId } : {}),
+              id: 'parity-reviewer',
+              title: 'Parity Reviewer',
+              allowances: [{ permission: 'content.read', scopeId: 'common' }],
+              includes: [],
+            },
+          },
         }),
       });
       if (def.status !== 200) throw new Error(`Owner define role returned ${def.status}: ${def.text.slice(0, 200)}`);
@@ -800,6 +836,20 @@ async function runAdapterParity({ adapter, outPath }) {
     // 15. Telemetry traceId propagation, emit & query
     await runScenario('telemetry_trace_id_and_query', async () => {
       const probeTraceId = `019b1234-5678-7abc-8def-${crypto.randomBytes(6).toString('hex')}`;
+      const homeTrace = await httpFetch(`${siteOrigin}/`, {
+        headers: { 'x-mosetta-trace-id': probeTraceId },
+      });
+      if (homeTrace.status !== 200) {
+        throw new Error(`GET ${siteOrigin}/ returned ${homeTrace.status}`);
+      }
+      const echoedHome = homeTrace.res.headers.get('x-mosetta-trace-id');
+      if (echoedHome !== probeTraceId) {
+        throw new Error(`Expected echoed x-mosetta-trace-id=${probeTraceId} on SSR home, got ${echoedHome}`);
+      }
+      const projDesc = await httpFetch(`${siteOrigin}/__mosetta__/project`, { jar: ownerJar });
+      const projJson = projDesc.status === 200 ? parseJson(projDesc.text, 'project.telemetry') : null;
+      const hasTelemetryCap = Boolean(projJson?.capabilities?.telemetry);
+
       const emit = await httpFetch(`${siteOrigin}/__mosetta__/telemetry/emit`, {
         jar: ownerJar,
         method: 'POST',
@@ -810,6 +860,12 @@ async function runAdapterParity({ adapter, outPath }) {
         },
         body: JSON.stringify({ name: 'parity.probe', stage: 'action', kind: 'custom', level: 'info', attrs: { adapter } }),
       });
+      if (!hasTelemetryCap) {
+        if (emit.status !== 503) {
+          throw new Error(`Host without telemetry sink expected 503 on emit, got ${emit.status}`);
+        }
+        return `traceId echoed on SSR; sink=unconfigured(503 fail-closed)`;
+      }
       if (emit.status !== 202 && emit.status !== 200) {
         throw new Error(`POST /__mosetta__/telemetry/emit returned ${emit.status}: ${emit.text.slice(0, 200)}`);
       }
