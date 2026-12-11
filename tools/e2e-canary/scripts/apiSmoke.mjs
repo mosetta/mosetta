@@ -898,7 +898,19 @@ async function main() {
     createdSiteId = created.id;
     const ownerAfterCreation = await callCabinetAction('cabinet.myAccount.afterCreation', 'myAccount', {});
     checkCreatedSite(ownerAfterCreation, createdSiteId, subdomain);
-    await profiler.fetch('public.site.home', `${siteOrigin}/`, { expectedStatus: 200, warnMs: 3_000 });
+    // On stage-vps, Caddy on_demand_tls may fall back to ZeroSSL (~20-25s) on a brand-new subdomain,
+    // which exceeds Node undici's default 10s connectTimeout on the first handshake.
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      try {
+        await profiler.fetch('public.site.home', `${siteOrigin}/`, { expectedStatus: 200, warnMs: 3_000, maxMs: 35_000 });
+        break;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (attempt === 4 || !/fetch failed/i.test(msg)) throw err;
+        profiler.records.pop();
+        await new Promise((r) => setTimeout(r, 3_000));
+      }
+    }
 
     // Secrets API via Cabinet front door
     const secretsUrl = `${env.platformOrigin}/__mosetta__/sites/${encodeURIComponent(subdomain)}/secrets`;

@@ -144,9 +144,17 @@ export async function selectWorkbenchScope(page, scopeTitle) {
  * Configure sealed secrets and plain settings through Workbench's `/workbench/secrets` view.
  */
 export async function setSiteSecretsInWorkbench(page, siteOrigin, entries) {
-  await page.goto(`${siteOrigin}/workbench/secrets`, { waitUntil: 'domcontentloaded' });
   const section = page.getByTestId('site-secrets');
-  await expect(section).toBeVisible({ timeout: 45_000 });
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    await page.goto(`${siteOrigin}/workbench/secrets`, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch((err) => {
+      if (attempt === 2) throw err;
+    });
+    const visible = await section.waitFor({ state: 'visible', timeout: 30_000 }).then(() => true).catch(() => false);
+    if (visible) break;
+    if (attempt === 2) {
+      await expect(section).toBeVisible({ timeout: 30_000 });
+    }
+  }
 
   for (const entry of entries) {
     await page.getByTestId('site-secret-name').fill(entry.name);

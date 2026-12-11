@@ -580,7 +580,15 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await expect(moveModal).toBeHidden({ timeout: 30_000 });
 
         await selectWorkbenchScope(ownerPage, 'Editorial');
-        await expect(ownerPage.locator('li[data-test-id="pages-route"][data-page="uiLab"]')).toBeVisible({ timeout: 30_000 });
+        const movedUiLab = ownerPage.locator('li[data-test-id="pages-route"][data-page="uiLab"]');
+        const appearedImmediately = await movedUiLab.waitFor({ state: 'visible', timeout: 8_000 }).then(() => true).catch(() => false);
+        if (!appearedImmediately) {
+          // Wait past AUTHORIZATION_TTL_MS (10s) if the newly created Editorial scope was not yet in the read-side auth cache.
+          await ownerPage.waitForTimeout(8_000);
+          await ownerPage.reload({ waitUntil: 'domcontentloaded' });
+          await selectWorkbenchScope(ownerPage, 'Editorial');
+        }
+        await expect(movedUiLab).toBeVisible({ timeout: 30_000 });
         await selectWorkbenchScope(ownerPage, 'Common');
 
         // Create role "Editorial Writer", edit it to add content.edit.
