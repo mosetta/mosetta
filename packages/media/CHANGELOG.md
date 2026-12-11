@@ -1,5 +1,18 @@
 # @mosetta/media
 
+## 0.0.15
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/server@0.0.55
+  - @mosetta/host-platform@0.0.16
+  - @mosetta/content@0.0.55
+  - @mosetta/tenancy@0.0.55
+  - @mosetta/core@0.0.55
+  - @mosetta/identity@0.0.55
+  - @mosetta/stores@0.0.55
+
 ## 0.0.14
 
 ### Patch Changes

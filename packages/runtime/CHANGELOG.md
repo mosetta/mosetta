@@ -1,5 +1,13 @@
 # @mosetta/runtime
 
+## 0.0.55
+
+### Patch Changes
+
+- @mosetta/core@0.0.55
+- @mosetta/di@0.0.55
+- @mosetta/telemetry@0.0.9
+
 ## 0.0.54
 
 ### Patch Changes

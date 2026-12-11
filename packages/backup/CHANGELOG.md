@@ -1,5 +1,16 @@
 # @mosetta/backup
 
+## 0.0.7
+
+### Patch Changes
+
+- @mosetta/media@0.0.15
+- @mosetta/s3-media@0.0.14
+- @mosetta/core@0.0.55
+- @mosetta/stores@0.0.55
+- @mosetta/tar@0.0.55
+- @mosetta/sqlite-http@0.0.6
+
 ## 0.0.6
 
 ### Patch Changes

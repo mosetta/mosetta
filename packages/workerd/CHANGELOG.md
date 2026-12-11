@@ -1,5 +1,17 @@
 # @mosetta/workerd
 
+## 0.0.49
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/server-action@0.0.55
+  - @mosetta/server@0.0.55
+  - @mosetta/content@0.0.55
+  - @mosetta/core@0.0.55
+  - @mosetta/stores@0.0.55
+  - @mosetta/settings@0.0.55
+
 ## 0.0.48
 
 ### Patch Changes

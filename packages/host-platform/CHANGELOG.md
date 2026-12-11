@@ -1,5 +1,27 @@
 # @mosetta/host-platform
 
+## 0.0.16
+
+### Patch Changes
+
+- Add declarative `capabilities` and `optionalCapabilities` (`'block.settings' | 'content.read' | 'host.outbound'`) on `@DiServerAction` and `@DiServerStreamAction`, emit them into palette manifests at `mosetta build` with build-time parity verification against `ServerActionToken.blockContext`, remove `scope` from `useServerAction` / `useServerActionCall` in favor of automatic page-wide query deduplication, skip `BlockReader` / `siteManifestFor` unless `'block.settings'` is declared, and replace hardcoded action allowlists in `hostExecution.ts` with declarative capability evaluation and `capabilityPolicy`.
+- Updated dependencies
+  - @mosetta/server-action@0.0.55
+  - @mosetta/build@0.0.55
+  - @mosetta/server@0.0.55
+  - @mosetta/content@0.0.55
+  - @mosetta/tenancy@0.0.55
+  - @mosetta/core@0.0.55
+  - @mosetta/identity@0.0.55
+  - @mosetta/stores@0.0.55
+  - @mosetta/settings@0.0.55
+  - @mosetta/tar@0.0.55
+  - @mosetta/browser-forge@0.0.16
+  - @mosetta/github@0.0.6
+  - @mosetta/models@0.0.7
+  - @mosetta/telemetry@0.0.9
+  - @mosetta/web-scout@0.0.6
+
 ## 0.0.15
 
 ### Patch Changes

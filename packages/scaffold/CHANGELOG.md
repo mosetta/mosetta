@@ -1,5 +1,11 @@
 # @mosetta/scaffold
 
+## 0.0.10
+
+### Patch Changes
+
+- @mosetta/core@0.0.55
+
 ## 0.0.9
 
 ### Patch Changes

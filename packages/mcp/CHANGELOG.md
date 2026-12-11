@@ -1,5 +1,22 @@
 # @mosetta/mcp
 
+## 0.0.15
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/server-action@0.0.55
+  - @mosetta/server@0.0.55
+  - @mosetta/host-platform@0.0.16
+  - @mosetta/auth-service@0.0.16
+  - @mosetta/content@0.0.55
+  - @mosetta/tenancy@0.0.55
+  - @mosetta/core@0.0.55
+  - @mosetta/identity@0.0.55
+  - @mosetta/settings@0.0.55
+  - @mosetta/tar@0.0.55
+  - @mosetta/web-scout@0.0.6
+
 ## 0.0.14
 
 ### Patch Changes
