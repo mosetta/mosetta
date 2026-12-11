@@ -1,5 +1,5 @@
 import { Errors } from '@mosetta/core';
-import { TelemetrySanitizer, TraceIdGenerator } from '@mosetta/telemetry';
+import { TelemetrySanitizer, TRACE_ID_HEADER, TraceIdGenerator } from '@mosetta/telemetry';
 import type { ITelemetryAttrFilter, ITelemetryEvent, TTelemetryKind, TTelemetryLevel, TTelemetryStage } from '@mosetta/telemetry';
 import { TelemetryQueryError } from '@mosetta/telemetry/query';
 import type { ITelemetryReader } from '@mosetta/telemetry/remote';
@@ -19,10 +19,10 @@ interface IEmitPayload {
   readonly attrs?: unknown;
 }
 
-function json(status: number, body: unknown): Response {
+function json(status: number, body: unknown, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extraHeaders },
   });
 }
 
@@ -85,9 +85,14 @@ function optionalText(value: unknown): string | undefined {
 function normalizeEmitEvent(
   body: IEmitPayload,
   url: URL,
-  context: { readonly projectId: string; readonly name: string; readonly declared: ReturnType<Awaited<ReturnType<typeof syncProjectTelemetrySchema>>['events']['find']> },
+  context: {
+    readonly projectId: string;
+    readonly name: string;
+    readonly traceId: string;
+    readonly declared: ReturnType<Awaited<ReturnType<typeof syncProjectTelemetrySchema>>['events']['find']>;
+  },
 ): ITelemetryEvent | null {
-  const { projectId, name, declared } = context;
+  const { projectId, name, traceId, declared } = context;
   const rawAttrs = body.attrs && typeof body.attrs === 'object' && !Array.isArray(body.attrs)
     ? (body.attrs as Record<string, unknown>)
     : undefined;
@@ -103,7 +108,7 @@ function normalizeEmitEvent(
     },
     {
       projectId,
-      traceId: TraceIdGenerator.newTraceId(),
+      traceId,
       host: url.host,
       route,
       path: route,
@@ -133,13 +138,14 @@ async function handleTelemetryEmit(
   }
   const name = typeof body?.name === 'string' ? body.name.trim() : '';
   if (!name) return json(400, { error: { code: 'INVALID_EVENT', message: 'event name is required' } });
+  const traceId = request.headers.get(TRACE_ID_HEADER)?.trim() || TraceIdGenerator.newTraceId();
   const catalog = await syncProjectTelemetrySchema(context.projectId, context.reader, context.schemaOptions);
   const declared = catalog.events.find((ev) => ev.name === name);
-  const normalized = normalizeEmitEvent(body, url, { projectId: context.projectId, name, declared });
+  const normalized = normalizeEmitEvent(body, url, { projectId: context.projectId, name, traceId, declared });
   if (!normalized) return json(400, { error: { code: 'INVALID_EVENT' } });
   sink.emit([normalized]);
   await sink.flush?.();
-  return json(202, { accepted: 1 });
+  return json(202, { accepted: 1, traceId: normalized.traceId }, { [TRACE_ID_HEADER]: normalized.traceId });
 }
 
 async function dispatchTelemetryRead(
