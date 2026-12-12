@@ -38,7 +38,7 @@ import {
   useEditorView,
   useProviderScope,
   useSettingsDraft,
-} from '@mosetta/react';
+} from '@mosetta/react/editor';
 import { editorForm, FormLabel, Text } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';

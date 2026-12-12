@@ -1,5 +1,6 @@
 import { MAX_BATCH_MESSAGES, MAX_PARALLEL_CALLS, McpRequestTooLarge, readMessages } from './mcpRequest';
-import { ErrorGate, Errors } from '@mosetta/core';
+import { Errors } from '@mosetta/core';
+import { ErrorGate } from '@mosetta/core/internal';
 import type { IPerson } from '@mosetta/tenancy';
 import { IdentityError } from '@mosetta/identity';
 import { apiIdentityFailure } from '@mosetta/auth-service/consumer';

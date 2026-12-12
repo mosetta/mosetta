@@ -47,7 +47,7 @@ describe('scope screens with the project registry', () => {
       loader: { '.css': 'empty' }, tsconfigRaw: { compilerOptions: { jsx: 'react-jsx', experimentalDecorators: true } },
       alias: { react: path.join(modules, 'react'), 'react-dom': path.join(modules, 'react-dom'), scheduler: path.join(modules, 'scheduler'), '@mosetta/ui': path.join(source, 'ui/src/ui.ts'), '@mosetta/ui/composer.css': path.join(source, 'ui/css/composer.css'), '@mosetta/ui/select.css': path.join(source, 'ui/css/select.css'), '@mosetta/ui/dialog.css': path.join(source, 'ui/css/dialog.css') },
       plugins: [{ name: 'navigation-port', setup(build) {
-        build.onResolve({ filter: /^@mosetta\/react$/ }, () => ({ path: 'navigation', namespace: 'test' }));
+        build.onResolve({ filter: /^@mosetta\/react(?:\/internal)?$/ }, () => ({ path: 'navigation', namespace: 'test' }));
         build.onLoad({ filter: /.*/, namespace: 'test' }, () => ({ contents: `
           import { createElement } from '${path.join(modules, 'react/index.js')}';
           export const Link = (props) => createElement('a', props);

@@ -92,7 +92,19 @@ class PreviewSlots {
   }
 }
 
-export const previewSlots = new PreviewSlots();
+const PREVIEW_SLOTS_SYMBOL = Symbol.for('mosetta.react.previewSlots.v1');
+
+function resolvePreviewSlots(): PreviewSlots {
+  const host = globalThis as Record<symbol, PreviewSlots | undefined>;
+  let instance = host[PREVIEW_SLOTS_SYMBOL];
+  if (!instance) {
+    instance = new PreviewSlots();
+    host[PREVIEW_SLOTS_SYMBOL] = instance;
+  }
+  return instance;
+}
+
+export const previewSlots = resolvePreviewSlots();
 
 /**
  * How tall the marker is when the module says nothing. A sizeless anchor was the first attempt —

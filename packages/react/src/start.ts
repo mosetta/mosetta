@@ -26,8 +26,8 @@ import { createElement, type FC } from 'react';
 import { hydrateRoot } from 'react-dom/client';
 import { start } from '@mosetta/runtime/bootstrap';
 import type { IBlueprintNode } from '@mosetta/core';
-import type { IMountHandle, IMountOptions, IRootComponentSide, IRootComponentProps } from '@mosetta/react';
-import { DefaultRootComponent } from '@mosetta/react';
+import type { IMountHandle, IMountOptions, IRootComponentSide, IRootComponentProps } from './utils/definers';
+import { DefaultRootComponent } from './components/DefaultRootComponent';
 
 const MOUNTED = '__mosettaMounted__';
 

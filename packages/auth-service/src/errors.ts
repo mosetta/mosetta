@@ -1,4 +1,5 @@
-import { AppError, ErrorGate, Errors } from '@mosetta/core';
+import { AppError, Errors } from '@mosetta/core';
+import { ErrorGate } from '@mosetta/core/internal';
 import type { IAppErrorOptions, TAppErrorExposure } from '@mosetta/core';
 import { IdentityError } from '@mosetta/identity';
 import type { TIdentityErrorCode } from '@mosetta/identity';

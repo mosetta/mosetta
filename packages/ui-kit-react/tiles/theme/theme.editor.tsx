@@ -3,9 +3,16 @@
 // The variables every block may count on (the theme roles) are marked: they can be removed, but
 // the kit then falls back to its own look for them.
 import { ReactElement, useState } from 'react';
-import { BlockInspector, defineEditorSide, PageInspector, useEditorSubject, useEditorView, useSettingsDraft } from '@mosetta/react';
+import {
+  BlockInspector,
+  defineEditorSide,
+  PageInspector,
+  useEditorSubject,
+  useEditorView,
+  useSettingsDraft,
+} from '@mosetta/react/editor';
 import { FormLabel } from '@mosetta/ui';
-import { cleanThemeSettings, defaultThemeSettings } from '@mosetta/core';
+import { cleanThemeSettings, defaultThemeSettings } from '@mosetta/core/internal';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/input.css';
 import '@mosetta/ui/typography.css';

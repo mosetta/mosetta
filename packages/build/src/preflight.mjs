@@ -111,6 +111,18 @@ export const FORBIDDEN_HOST_PACKAGES = new Set([
   '@mosetta/cloudflare',
 ]);
 
+export const FORBIDDEN_HOST_SUBPATHS = new Set([
+  '@mosetta/core/naming',
+  '@mosetta/core/catalog',
+  '@mosetta/react/ssr',
+  '@mosetta/react/mosaic',
+  '@mosetta/server-action/client',
+  '@mosetta/server-action/mcp',
+  '@mosetta/server-action/access',
+  '@mosetta/settings/check',
+  '@mosetta/settings/portable',
+]);
+
 const FORBIDDEN_INTERNAL_SUBPATH_RE = /^@mosetta\/[^/]+\/internal(?:\/|$)/;
 
 function isForbiddenHostPackage(specifier) {
@@ -121,10 +133,36 @@ function isForbiddenHostPackage(specifier) {
   return false;
 }
 
+function isForbiddenHostSubpath(specifier) {
+  if (FORBIDDEN_HOST_SUBPATHS.has(specifier)) return true;
+  for (const subpath of FORBIDDEN_HOST_SUBPATHS) {
+    if (specifier.startsWith(`${subpath}/`)) return true;
+  }
+  return false;
+}
+
+function isForbiddenRuntimeSubpath(specifier) {
+  // Bare `@mosetta/runtime` is synthesized by the build's `assets` plugin (`__asset`) when a tile
+  // imports static assets (`./logo.png`); all `@mosetta/runtime/*` subpaths are internal host seams.
+  return specifier.startsWith('@mosetta/runtime/');
+}
+
+function isForbiddenContentImport(specifier) {
+  return specifier === '@mosetta/content'
+    || (specifier.startsWith('@mosetta/content/') && specifier !== '@mosetta/content/i18n');
+}
+
+function isEditorFacet(facet, full) {
+  return facet === 'editor' || (facet === 'client' && typeof full === 'string' && full.endsWith('/editor'));
+}
+
 /**
  * Rejects direct imports of internal host packages (`@mosetta/server`, `@mosetta/stores`,
- * `@mosetta/identity`, `@mosetta/build`, etc.) and `@mosetta/<pkg>/internal*` subpaths in
- * non-internal user tiles/palettes.
+ * `@mosetta/identity`, `@mosetta/build`, `@mosetta/runtime/*`, etc.), internal subpaths
+ * (`@mosetta/<pkg>/internal*`, `@mosetta/core/{naming,catalog}`, `@mosetta/react/{ssr,mosaic}`,
+ * `@mosetta/server-action/{client,mcp,access}`, `@mosetta/settings/{check,portable}`,
+ * `@mosetta/content` except `@mosetta/content/i18n`), and `@mosetta/react/editor` outside
+ * `*.editor.*` facets in non-internal user tiles/palettes.
  *
  * @param {{ full: string, facet?: string, imports?: string[], internalPalette?: boolean }} options
  */
@@ -135,13 +173,25 @@ export function checkForbiddenHostImports({ full, facet = 'client', imports = []
     if (FORBIDDEN_INTERNAL_SUBPATH_RE.test(specifier)) {
       throw createPreflightError(
         'FORBIDDEN_HOST_IMPORT',
-        `${full} (${facet}): imports internal subpath "${specifier}", which is an internal host seam and forbidden in user tiles — use the public Author SDK (@mosetta/react, @mosetta/settings, @mosetta/di, @mosetta/server-action/core, @mosetta/server-action/server, @mosetta/core, @mosetta/content/i18n)`,
+        `${full} (${facet}): imports internal subpath "${specifier}", which is an internal host seam and forbidden in user tiles — use the public Author SDK (@mosetta/react, @mosetta/react/editor, @mosetta/settings, @mosetta/di, @mosetta/server-action/core, @mosetta/server-action/server, @mosetta/core, @mosetta/content/i18n)`,
       );
     }
     if (isForbiddenHostPackage(specifier)) {
       throw createPreflightError(
         'FORBIDDEN_HOST_IMPORT',
         `${full} (${facet}): imports internal host package "${specifier}", which is forbidden in user tiles — use the public Author SDK instead`,
+      );
+    }
+    if (isForbiddenHostSubpath(specifier) || isForbiddenRuntimeSubpath(specifier) || isForbiddenContentImport(specifier)) {
+      throw createPreflightError(
+        'FORBIDDEN_HOST_IMPORT',
+        `${full} (${facet}): imports internal host subpath "${specifier}", which is forbidden in user tiles — use the public Author SDK instead`,
+      );
+    }
+    if ((specifier === '@mosetta/react/editor' || specifier.startsWith('@mosetta/react/editor/')) && !isEditorFacet(facet, full)) {
+      throw createPreflightError(
+        'FORBIDDEN_HOST_IMPORT',
+        `${full} (${facet}): imports "${specifier}" outside an *.editor.* facet — move editor-only UI and hooks into a *.editor.tsx file`,
       );
     }
   }
@@ -152,10 +202,10 @@ export function checkForbiddenHostImports({ full, facet = 'client', imports = []
  * Node.js builtins, Cloudflare-only runtime modules, and internal host seams.
  */
 /**
- * @param {{ full: string, rawImports?: string[], jsCode?: string, internalPalette?: boolean }} options
+ * @param {{ full: string, facet?: string, rawImports?: string[], jsCode?: string, internalPalette?: boolean }} options
  */
-export function checkClientFacetImports({ full, rawImports = [], jsCode = '', internalPalette = false }) {
-  checkForbiddenHostImports({ full, facet: 'client', imports: rawImports, internalPalette });
+export function checkClientFacetImports({ full, facet = 'client', rawImports = [], jsCode = '', internalPalette = false }) {
+  checkForbiddenHostImports({ full, facet, imports: rawImports, internalPalette });
   for (const specifier of rawImports) {
     if (typeof specifier !== 'string') continue;
     if (specifier.startsWith('cloudflare:')) {
@@ -292,7 +342,12 @@ let usedExternalStub = false;
 let value = undefined;
 if (typeof factory === 'function') {
   try {
-    factory((id) => (String(id).includes('@mosetta/react@') || id === '@mosetta/react' ? reactStub : makeStub(String(id))), mod.exports, mod, meta);
+    factory((id) => {
+      const s = String(id);
+      return (s.includes('@mosetta/react@') || s === '@mosetta/react' || s.includes('@mosetta/react/internal@') || s === '@mosetta/react/internal')
+        ? reactStub
+        : makeStub(s);
+    }, mod.exports, mod, meta);
   } catch (err) {
     loadError = err instanceof Error ? err.message : String(err);
   }

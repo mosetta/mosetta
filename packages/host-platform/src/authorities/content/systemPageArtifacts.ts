@@ -1,8 +1,9 @@
 import { pageReferences, prefabAsPage } from '@mosetta/content';
 import type { IPageDoc, IPrefabDoc } from '@mosetta/content';
 import { endpointSpecOf } from '@mosetta/content/endpoints';
-import { AppError, mergeTileHosts } from '@mosetta/core';
-import type { ITileDescriptorLike } from '@mosetta/core';
+import { AppError } from '@mosetta/core';
+import { mergeTileHosts } from '@mosetta/core/internal';
+import type { ITileDescriptorLike } from '@mosetta/core/internal';
 import { formatTileId, parseBlueprintRef, parsePrefabRef, parseTileId, tileArtifactPath } from '@mosetta/core/naming';
 import { IdentityError } from '@mosetta/identity';
 import { tileHostsOf } from '@mosetta/stores';

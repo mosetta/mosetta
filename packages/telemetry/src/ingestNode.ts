@@ -2,7 +2,7 @@ import http from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
-import { ErrorGate } from '@mosetta/core';
+import { ErrorGate } from '@mosetta/core/internal';
 import { ClickHouseTelemetryStore } from './clickhouse';
 import { TelemetryIngestError, TelemetryStorageError } from './errors';
 import { TelemetryIngestController } from './ingest';

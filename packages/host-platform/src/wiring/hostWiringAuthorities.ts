@@ -1,5 +1,5 @@
 import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
-import type { ITranslator } from '@mosetta/content/i18n';
+import type { ITranslator } from '@mosetta/content/i18n-host';
 import { SITE_ICON_COMMAND_PATH } from '@mosetta/content/siteIconMutations';
 import { IdentityError } from '@mosetta/identity';
 import type { IIdentityDelegatedAccess, IIdentityDelegationRequest, IIdentityRequestCaller } from '@mosetta/identity';

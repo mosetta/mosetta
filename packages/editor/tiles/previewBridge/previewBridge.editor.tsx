@@ -1,4 +1,4 @@
-import { defineEditorSide } from '@mosetta/react';
+import { defineEditorSide } from '@mosetta/react/editor';
 
 export default defineEditorSide({
   // a service module previews as a card that says what it is FOR (the component branches on the

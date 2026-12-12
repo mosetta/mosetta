@@ -1,4 +1,4 @@
-import { defineEditorSide } from '@mosetta/react';
+import { defineEditorSide } from '@mosetta/react/editor';
 import { Text } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';

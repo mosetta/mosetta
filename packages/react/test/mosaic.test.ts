@@ -264,12 +264,14 @@ describe('@mosetta/react/mosaic', () => {
   });
 
   it('renders both full IBlueprint and bare IBlueprintNode through MosaicProvider + Mosaic without global holder', async () => {
-    registerPassiveFactory(BANNER_REF, [REACT_DEP, MOSETTA_REACT_DEP], (req, exports) => {
+    const MOSETTA_REACT_INTERNAL_DEP = formatDepId('@mosetta/react/internal', '0.0.1');
+    registerPassiveFactory(BANNER_REF, [REACT_DEP, MOSETTA_REACT_DEP, MOSETTA_REACT_INTERNAL_DEP], (req, exports) => {
       const hostReact = req(REACT_DEP) as typeof React;
       const hostMosettaReact = req(MOSETTA_REACT_DEP) as typeof import('../src/react');
+      const hostMosettaReactInternal = req(MOSETTA_REACT_INTERNAL_DEP) as typeof import('../src/internal');
       const Banner: React.FC = () => {
         const settings = hostMosettaReact.useSettings<{ text: string }>();
-        const page = hostMosettaReact.usePage();
+        const page = hostMosettaReactInternal.usePage();
         return hostReact.createElement('h1', { 'data-pattern': page.pattern }, settings.text);
       };
       exports.__esModule = true;

@@ -25,10 +25,10 @@
 // a palette specimen.
 import { useDiContainerOptional } from './di';
 import { PREVIEW_TYPE_TOKEN } from '@mosetta/runtime/client';
-import type { TPreviewType } from '@mosetta/runtime/client';
 
 export { FULL_APP_PREVIEW, PALETTE_PREVIEW } from '@mosetta/runtime/client';
-export type { IMountPreview, TPreviewType } from '@mosetta/runtime/client';
+export type { IMountPreview } from '@mosetta/runtime/client';
+export type TPreviewType = 'fullApp' | 'palette';
 
 export function usePreviewType(): TPreviewType | null {
   // through optional container lookup: a component rendered standalone (or a container assembled

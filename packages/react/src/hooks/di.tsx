@@ -8,9 +8,9 @@ import { DiContainer, GlobalScope, IWithDi, MultiDiToken, Scope, SingleDiToken }
 import { ReactElement, ReactNode, useCallback, useSyncExternalStore } from 'react';
 import { ProvidedContext } from '../utils/ProvidedContext';
 
-const DiContext = new ProvidedContext<DiContainer>('di');
+const DiContext = new ProvidedContext<DiContainer>('di', { shared: true });
 
-const DiScopeContext = new ProvidedContext<Scope>('diScope');
+const DiScopeContext = new ProvidedContext<Scope>('diScope', { shared: true });
 
 export function ProvideDi({ di, children }: { children: ReactNode } & IWithDi): ReactElement {
   return <DiContext.Provide value={di}>{children}</DiContext.Provide>;

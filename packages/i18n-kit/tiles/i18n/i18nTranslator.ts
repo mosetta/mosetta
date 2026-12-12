@@ -1,16 +1,26 @@
-import { Errors, formatTileId, isValidPackageName } from '@mosetta/core';
-import { TRANSLATE_PATH } from '@mosetta/content/i18n';
-import type { ITranslateContext, ITranslateItem, ITranslateResponse } from '@mosetta/content/i18n';
-import type { IProviderScope } from '@mosetta/react';
+import { Errors } from '@mosetta/core';
+import type { IProviderScope } from '@mosetta/react/editor';
 import { I18nSelectionMovedError, I18nTranslateError } from './errors';
 import { I18nCatalog } from './i18nCommon';
 import type { II18nSettings, TByLanguage } from './i18nCommon';
 import { I18nEditorModel } from './i18nEditorModel';
-import type { II18nWorkItem, TMetaWord } from './i18nEditorModel';
+import type { II18nWorkItem, ITranslateContext, TMetaWord } from './i18nEditorModel';
 
+export const TRANSLATE_PATH = '/__mosetta__/translate';
 const SERVICES_PATH = '/__mosetta__/services';
+const PACKAGE_RE = /^(?:@[a-z0-9][a-z0-9-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 const ACTION_RE = /^([a-z][A-Za-z0-9-]*(?:\/[a-z][A-Za-z0-9-]*)*)\.([A-Za-z][A-Za-z0-9_]{0,63})$/;
+
+interface ITranslateItem {
+  readonly id: string;
+  readonly text: string;
+  readonly role?: string;
+}
+
+interface ITranslateResponse {
+  readonly items: readonly { readonly id: string; readonly text: string }[];
+}
 
 interface IServiceWithWorkbench {
   readonly brand?: unknown;
@@ -48,8 +58,8 @@ function routeFromService(service: IServiceWithWorkbench): string | null {
   const action = typeof service?.workbench?.translate === 'string'
     ? ACTION_RE.exec(service.workbench.translate)
     : null;
-  if (!action || !isValidPackageName(brand) || !VERSION_RE.test(version)) return null;
-  const tileId = formatTileId({ pkg: brand, version, tile: action[1], facet: 'server' });
+  if (!action || !PACKAGE_RE.test(brand) || !VERSION_RE.test(version)) return null;
+  const tileId = `${brand}@${version}/${action[1]}/server`;
   return `/api/server-action/${tileId}/${action[2]}`;
 }
 

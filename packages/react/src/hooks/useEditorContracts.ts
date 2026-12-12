@@ -13,7 +13,9 @@ import type { IFieldBinding, IPageMetaShape, IPageMetaWordsShape, IScopeEntry, I
 // a facet shown by a host that offers none simply goes without.
 
 /** a field's binding, and the two things a form may do about it */
-export interface ISettingsBinding extends IFieldBinding {
+export interface ISettingsBinding {
+  readonly provider: string | null;
+  readonly providers: readonly string[];
   bind(provider: string): void;
   unbind(): void;
 }

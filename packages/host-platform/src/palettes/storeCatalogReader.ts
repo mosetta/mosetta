@@ -1,7 +1,7 @@
 // Portable three-tier catalog reader (`index.json` + `<pkg>@<ver>/manifest.json` + `deps/index.json`)
 // and lazy per-tile `<tileBase>.component.json` settings/telemetry loader for @mosetta/host-platform.
-import { mergeTileHosts } from '@mosetta/core';
-import type { ITileDescriptorLike } from '@mosetta/core';
+import { mergeTileHosts } from '@mosetta/core/internal';
+import type { ITileDescriptorLike } from '@mosetta/core/internal';
 import {
   DEPS_INDEX_KEY,
   extractPackageVersionsFromRefs,

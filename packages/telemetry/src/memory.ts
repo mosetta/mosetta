@@ -1,5 +1,5 @@
-import { ErrorGate } from '@mosetta/core';
-import type { TResult } from '@mosetta/core';
+import { ErrorGate } from '@mosetta/core/internal';
+import type { TResult } from '@mosetta/core/internal';
 import { TelemetryQueryError } from './errors';
 import { MemoryPipelineBuilder } from './memoryPipeline';
 import { TelemetryQueryEvaluator } from './queryEvaluator';

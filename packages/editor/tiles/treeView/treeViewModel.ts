@@ -1,5 +1,5 @@
 // Pure document/outline tree helpers for the TreeView panel.
-import { DEFAULT_SLOT } from '@mosetta/react';
+import { DEFAULT_SLOT } from '@mosetta/react/internal';
 import { parseBlueprintRef } from '@mosetta/runtime/naming';
 import { isOutletReference, PageTreeOps, unitOf } from '@mosetta/content';
 import type { IBlueprintNodeDoc, IEditingState } from '@mosetta/content';

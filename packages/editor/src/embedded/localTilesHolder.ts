@@ -1,7 +1,7 @@
 // Local ITilesHolder for @mosetta/editor/embedded: resolves directly registered tiles (both the
 // editor's own tiles and the host site's tiles) synchronously, with optional fallback to an outer
 // runtime holder.
-import { parseReference } from '@mosetta/react';
+import { parseReference } from '@mosetta/react/internal';
 import type { ILoadedTile, ITilesHolder } from '@mosetta/runtime/client';
 import { EditorError } from '../errors';
 

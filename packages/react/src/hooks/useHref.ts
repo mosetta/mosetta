@@ -24,8 +24,8 @@
  */
 
 import { useMemo } from 'react';
-import { isCurrentPath, resolveHref } from '@mosetta/core';
-import type { IHrefContext, IHrefOptions } from '@mosetta/core';
+import { isCurrentPath, resolveHref } from '@mosetta/core/internal';
+import type { IHrefContext, IHrefOptions } from '@mosetta/core/internal';
 import { useRoute } from './useRoute';
 import { useRouter } from './useRouter';
 
@@ -38,7 +38,7 @@ import { useRouter } from './useRouter';
 //   const german = useHref(undefined, { lang: 'de' });      // this page in German, its query kept
 //   const narrowed = useHref(undefined, { query: { category: 'ai' } });
 
-export type { IHrefOptions } from '@mosetta/core';
+export type { IHrefOptions } from '@mosetta/core/internal';
 
 function useHrefContext(): IHrefContext {
   const route = useRoute();

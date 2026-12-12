@@ -1,4 +1,4 @@
-import { defineEditorSide } from '@mosetta/react';
+import { defineEditorSide } from '@mosetta/react/editor';
 
 export default defineEditorSide({
   // standalone — with no error to report — the fallback shows its reporting box as-is: an honest

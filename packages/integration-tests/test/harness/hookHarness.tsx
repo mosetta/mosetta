@@ -2,10 +2,10 @@
 // react (hookClient.mjs), once with react aliased to preact/compat (hookPreact.mjs) — the dual-runtime
 // contract is not a claim, it's a matrix. Runs inside jsdom; a FAKE executor (DI-substituted) gives the
 // test full control over response timing.
-import { nodeStatesOf, ProvideNode } from '@mosetta/react';
-import type { INodePointer } from '@mosetta/react';
-import { formatTileId } from '@mosetta/core';
-import { ProvideDi } from '@mosetta/react';
+import { nodeStatesOf, ProvideNode } from '@mosetta/react/internal';
+import type { INodePointer } from '@mosetta/react/internal';
+import { formatTileId } from '@mosetta/core/internal';
+import { ProvideDi } from '@mosetta/react/internal';
 import { ServerActionCallError, useServerAction, useServerActionCall } from '@mosetta/react/server-action';
 import { Suspense, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';

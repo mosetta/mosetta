@@ -36,7 +36,7 @@ describe('people and role pages with current project authority', () => {
       loader: { '.css': 'empty' }, tsconfigRaw: { compilerOptions: { jsx: 'react-jsx', experimentalDecorators: true } },
       alias: { react: path.join(modules, 'react'), 'react-dom': path.join(modules, 'react-dom'), scheduler: path.join(modules, 'scheduler') },
       plugins: [{ name: 'navigation-port', setup(build) {
-        build.onResolve({ filter: /^@mosetta\/react$/ }, () => ({ path: 'navigation', namespace: 'test' }));
+        build.onResolve({ filter: /^@mosetta\/react(?:\/internal)?$/ }, () => ({ path: 'navigation', namespace: 'test' }));
         build.onLoad({ filter: /.*/, namespace: 'test' }, () => ({ contents: `
           import { createElement } from '${path.join(modules, 'react/index.js')}';
           export const Link = (props) => createElement('a', props);

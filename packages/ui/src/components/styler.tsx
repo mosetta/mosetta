@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { ReactElement } from 'react';
-import { STYLE_PROPERTIES } from '@mosetta/core';
-import type { IStyleProperty, IStyleVariable, TStyles, TStyleState } from '@mosetta/core';
+import { STYLE_PROPERTIES } from '@mosetta/core/internal';
+import type { IStyleVariable, TStyles, TStyleState } from '@mosetta/core';
+import type { IStyleProperty } from '@mosetta/core/internal';
 import { ClassNames } from '../cn';
 import { Select } from './select';
 import { StylerModel } from '../stylerModel';

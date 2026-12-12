@@ -16,9 +16,10 @@
  * @preview @mosetta/docs/demoCard | Live Tile Preview | {"eyebrow":"LIVE TILE","headline":"Embedded straight from @doc","body":"Click Live Props above to edit this real Mosetta tile in place.","ctaLabel":"Try it","accent":"indigo","badge":"@mosetta/docs/demoCard","compact":false}
  */
 
-import { useMemo, useState } from 'react';
-import type { ReactElement } from 'react';
-import { BlueprintNodeRenderer, defineComponentSide, useChildren, useNode, useSettings, useStyler } from '@mosetta/react';
+import { cloneElement, isValidElement, useMemo, useState } from 'react';
+import type { ReactElement, ReactNode } from 'react';
+import type { IBlueprintNode } from '@mosetta/core';
+import { defineComponentSide, useChildren, useNode, useSettings, useStyler } from '@mosetta/react';
 import { Inline } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/inline.css';
@@ -182,6 +183,18 @@ function LiveExampleHeader({ title, tileAddress, tab, onSelectTab }: IHeaderProp
   );
 }
 
+function renderLiveStage(options: {
+  readonly initialChildren: readonly ReactNode[];
+  readonly active: boolean;
+  readonly liveNode: IBlueprintNode;
+}): ReactNode {
+  if (!options.active) return options.initialChildren;
+  const firstChild = options.initialChildren.find(
+    (child): child is ReactElement<{ moduleTreeNode?: IBlueprintNode; inheritedSsr?: boolean }> => isValidElement(child),
+  );
+  return firstChild ? cloneElement(firstChild, { moduleTreeNode: options.liveNode, inheritedSsr: false }) : options.initialChildren;
+}
+
 export default defineComponentSide<ILiveExampleSettings>({
   Component() {
     const styler = useStyler();
@@ -205,7 +218,7 @@ export default defineComponentSide<ILiveExampleSettings>({
       () => LiveExamplePropsCodec.formatCodeSnippet({ tileAddress, targetReference: targetRef, props: activeProps, customCode: settings.code ?? '' }),
       [tileAddress, targetRef, activeProps, settings.code],
     );
-    const liveNode = useMemo(
+    const liveNode = useMemo<IBlueprintNode>(
       () => ({ id: `${nodeId}-live-tile`, reference: targetRef, settings: activeProps, children: [] }),
       [nodeId, targetRef, activeProps],
     );
@@ -240,10 +253,7 @@ export default defineComponentSide<ILiveExampleSettings>({
         {settings.caption ? <p className="docs-live__caption"><Inline text={settings.caption} /></p> : null}
         {tab !== 'code' ? (
           <div className="docs-live__stage">
-            {editedProps !== null && targetRef
-              ? <BlueprintNodeRenderer moduleTreeNode={liveNode}
-                                       inheritedSsr={false} />
-              : initialChildren}
+            {renderLiveStage({ initialChildren, active: editedProps !== null && Boolean(targetRef), liveNode })}
           </div>
         ) : null}
         {tab === 'props' ? (

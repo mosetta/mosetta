@@ -12,7 +12,8 @@
  */
 // Smart widget: the PREVIEW — an iframe onto the page's real path + ?previewToken, and the
 // selection/insertion overlay drawn on top of it.
-import { defineComponentSide, markInternalTile, useComponent, useDi, useDiOptional, useIsPreviewMode } from '@mosetta/react';
+import { defineComponentSide, useComponent, useDi, useDiOptional, useIsPreviewMode } from '@mosetta/react';
+import { markInternalTile } from '@mosetta/react/internal';
 import { ReactElement, RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import { PageTreeOps } from '@mosetta/content';
 import type { EditingSession, IEditingState, IPageDoc } from '@mosetta/content';

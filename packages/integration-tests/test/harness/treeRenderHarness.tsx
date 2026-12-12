@@ -8,7 +8,7 @@
 //
 // Runs in jsdom, bundled with one pinned react copy (see the test that imports this).
 import { createRoot } from 'react-dom/client';
-import { DefaultRootComponent } from '@mosetta/react';
+import { DefaultRootComponent } from '@mosetta/react/internal';
 import { useChildren } from '@mosetta/react';
 import { useSettings } from '@mosetta/react';
 import { useDi } from '@mosetta/react';

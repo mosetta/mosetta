@@ -3,7 +3,8 @@
  * @ui-case workbench.telemetry-pipeline.stages-and-drilldown — Pipeline view renders empty state, displays stage nodes when traces exist, navigates to filtered events on node click, and surfaces errors
  */
 import { Errors } from '@mosetta/core';
-import { defineComponentSide, markInternalTile, useDiOptional, useIsPreviewMode, useRoute, useSettings } from '@mosetta/react';
+import { defineComponentSide, useDiOptional, useIsPreviewMode, useRoute, useSettings } from '@mosetta/react';
+import { markInternalTile } from '@mosetta/react/internal';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import type { IPipelineResult } from '@mosetta/telemetry';
 import { TelemetryTimeRangeParser } from '@mosetta/telemetry/query';

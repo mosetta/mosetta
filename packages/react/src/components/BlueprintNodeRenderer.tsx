@@ -12,7 +12,7 @@ import { tileScopeClass } from '../utils/tileReference';
 import { ComponentErrorHandler } from './ComponentErrorHandler';
 import { memo, Suspense, useEffect, useMemo, useState } from 'react';
 import type { FC } from 'react';
-import { IWithBlueprintNode } from '@mosetta/core';
+import { IWithBlueprintNode } from '@mosetta/core/internal';
 import { useTile } from '../hooks/useTile';
 import { BlockScope, DI_CONTAINER_TOKEN, IWithDi } from '@mosetta/di';
 import { ProvideDi, ProvideDiScope, useDi, useDiScope } from '../hooks/di';

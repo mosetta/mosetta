@@ -3,8 +3,9 @@
 // project's prefabs and the author's views — a block's styler only reads it.
 import { useEffect, useMemo } from 'react';
 import { DI_CONTAINER_TOKEN, DiContainer } from '@mosetta/di';
-import { EDITOR_THEME_VARIABLES_TOKEN, useDi } from '@mosetta/react';
-import type { IThemeVariablesContract } from '@mosetta/react';
+import { useDi } from '@mosetta/react';
+import { EDITOR_THEME_VARIABLES_TOKEN } from '@mosetta/react/internal';
+import type { IThemeVariablesContract } from '@mosetta/react/internal';
 import type { IStyleVariable } from '@mosetta/core';
 import type { IEditingState } from '@mosetta/content';
 import { useProjectPrefabs } from './projectPrefabs';

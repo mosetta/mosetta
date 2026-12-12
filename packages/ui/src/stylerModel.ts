@@ -1,5 +1,6 @@
-import { STYLE_PROPERTIES } from '@mosetta/core';
-import type { IStyleProperty, IStyleVariable, TStyles, TStyleState } from '@mosetta/core';
+import { STYLE_PROPERTIES } from '@mosetta/core/internal';
+import type { IStyleVariable, TStyles, TStyleState } from '@mosetta/core';
+import type { IStyleProperty } from '@mosetta/core/internal';
 
 export interface IStylerStateOption {
   readonly state: TStyleState;

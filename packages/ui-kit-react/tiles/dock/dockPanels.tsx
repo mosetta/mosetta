@@ -1,6 +1,7 @@
 // React components rendered inside dockview slots (panel content, empty watermark, tab-row
 // corner actions) plus the shared scoped DI binding hook.
-import { BlueprintNodeRenderer, ProvideDiScope, useChildEntries, useDi, useDiScope, useSettings } from '@mosetta/react';
+import { useDi, useSettings } from '@mosetta/react';
+import { BlueprintNodeRenderer, ProvideDiScope, useChildEntries, useDiScope } from '@mosetta/react/internal';
 import { BlockScope, DI_CONTAINER_TOKEN, SingleDiToken } from '@mosetta/di';
 import { DOCK_TAB_ROW_TOKEN, DOCK_TAB_TOKEN } from '@mosetta/ui';
 import type { IDockviewHeaderActionsProps, IDockviewPanelProps, IWatermarkPanelProps } from 'dockview-react';

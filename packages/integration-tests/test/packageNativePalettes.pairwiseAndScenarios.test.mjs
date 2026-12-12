@@ -11,7 +11,7 @@ import * as ts from 'typescript';
 import { afterEach, describe, expect, it } from 'vitest';
 import * as coreNaming from '@mosetta/core/naming';
 import { DocIndex, tileDocHref } from '@mosetta/build/docs';
-import { DefaultRootComponent, NODE_ID_ATTRIBUTE, tileScopeClass } from '@mosetta/react';
+import { DefaultRootComponent, NODE_ID_ATTRIBUTE, tileScopeClass } from '@mosetta/react/internal';
 import * as runtimeNaming from '@mosetta/runtime/naming';
 import { parseTar } from '@mosetta/tar';
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
@@ -848,7 +848,8 @@ describe('Tier 3: Pairwise combinatorial matrix across package-native palette co
     const mountSource = [
       "import React from 'react';",
       "import { createRoot } from 'react-dom/client';",
-      "import { DefaultRootComponent, NODE_ID_ATTRIBUTE, defineComponentSide, tileScopeClass } from '@mosetta/react';",
+      "import { defineComponentSide } from '@mosetta/react';",
+      "import { DefaultRootComponent, NODE_ID_ATTRIBUTE, tileScopeClass } from '@mosetta/react/internal';",
       "import { createModuleLoader } from '@mosetta/runtime/loader';",
       "import { MODULES_HOLDER_GLOBAL } from '@mosetta/runtime/client';",
       'export async function mountEmitted(articleJs, sharedJs) {',
@@ -1892,7 +1893,6 @@ describe('Tier 4: Real-world application scenarios across full package-native li
         'tiles/page/page.component.tsx': componentSource('StorePage', { cssImport: './page.styles.css', useJsx: false }),
         'tiles/page/page.script.tsx': scriptSource(),
         'tiles/page/page.styles.css': stylesSource('.store-page', 'rgb(44, 55, 66)'),
-        'tiles/page/page.ssr.tsx': "import { defineSsrSide } from '@mosetta/react/ssr';\nexport default defineSsrSide({ render: () => '<div>SSR</div>' });\n",
         'pages/home/page.json': JSON.stringify({ live: 1 }, null, 2),
         'pages/home/versions/1.json': JSON.stringify(pageDoc, null, 2),
       },
@@ -2650,7 +2650,7 @@ describe('Tier 4: Real-world application scenarios across full package-native li
     const bundleTmp = tracker.makeTempDir('pnp-s4-07-dom-');
     const mountSource = [
       "import { createRoot } from 'react-dom/client';",
-      "import { DefaultRootComponent, NODE_ID_ATTRIBUTE, tileScopeClass } from '@mosetta/react';",
+      "import { DefaultRootComponent, NODE_ID_ATTRIBUTE, tileScopeClass } from '@mosetta/react/internal';",
       "import { MODULES_HOLDER_GLOBAL } from '@mosetta/runtime/client';",
       'export async function renderTree(treeDoc) {',
       '  (globalThis as Record<string, unknown>)[MODULES_HOLDER_GLOBAL] = {',

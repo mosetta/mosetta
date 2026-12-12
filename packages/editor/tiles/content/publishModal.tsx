@@ -5,7 +5,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactPortal } from 'react';
 import { createPortal } from 'react-dom';
-import { tileScopeClass, useComponent } from '@mosetta/react';
+import { useComponent } from '@mosetta/react';
+import { tileScopeClass } from '@mosetta/react/internal';
 import { MAX_REVISION_TITLE } from '@mosetta/content';
 import './publishModal.css';
 

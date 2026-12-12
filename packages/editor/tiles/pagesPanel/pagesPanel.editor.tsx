@@ -1,4 +1,4 @@
-import { defineEditorSide, useSettingsDraft } from '@mosetta/react';
+import { defineEditorSide, useSettingsDraft } from '@mosetta/react/editor';
 import { Select } from '@mosetta/ui';
 import '@mosetta/ui/select.css';
 import type { TContentKind } from '@mosetta/content';

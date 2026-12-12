@@ -17,7 +17,7 @@
  * left the tree. Because rendered nodes are keyed by `id@reference`, shared prefabs (headers,
  * sidebars, layouts) keep their DOM elements and React state intact across page transitions.
  */
-import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
+import { DOCUMENT_QUERY_PARAM } from '@mosetta/core/internal';
 import type { PageManager } from './pageManager';
 import type { IHeadWriter } from './headWriter';
 import type { ITilesHolder } from './tokens';

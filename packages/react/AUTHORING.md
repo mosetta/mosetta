@@ -60,9 +60,12 @@ export default defineComponentSide<IGreetingSettings>({
 - **Translatable text**: `bindable: { text: 'text' }` in the definition lets a setting hold a reference
   to a translation (`{"$ref": "i18n/<key>"}`) instead of the words; `useSettings` gives the words in
   the visitor's language.
-- **Other hooks** (all from `@mosetta/react`): `useRoute`, `useRouter`, `useHref`, `Link` (moves
-  without reloading), `useLanguages`, `useTheme`, `useAddToHead`, `useMediaUpload`,
-  `useIsPreviewMode`.
+- **Other hooks** (from `@mosetta/react`): `useRoute`, `useRouteParam`, `useHref`, `useHrefBuilder`,
+  `useIsCurrent`, `Link` (moves without reloading), `useLanguages`, `useTheme`, `useAddToHead`,
+  `useMediaSource`, `useShippedSettings`, `useIsPreviewMode`, `usePreviewType`. Editor-facet hooks
+  (`useSettingsDraft`, `useSettingsBinding`, `useRawSettings`, `useMediaUpload`, `useThemeVariables`,
+  `useProjectConfig`, `useProviderScope`, `BlockInspector`, `PageInspector`) live in
+  `@mosetta/react/editor`.
 - **Rendering on the server**: pages are rendered on the server first. Do not touch `window`,
   `document` or `localStorage` while rendering or at the top of a module — only in effects and event
   handlers.
@@ -100,7 +103,7 @@ Without one, a block's settings are edited by its schema. Write one when the for
 fields:
 
 ```tsx
-import { defineEditorSide, useSettingsDraft } from '@mosetta/react';
+import { defineEditorSide, useSettingsDraft } from '@mosetta/react/editor';
 import type { IGreetingSettings } from './greetingCommon';
 
 export default defineEditorSide<IGreetingSettings>({

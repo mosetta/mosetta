@@ -2,7 +2,8 @@
 // — the tree beside the canvas stays in sight — in a DI scope of its own that holds what the tool
 // works on. Each canvas mounts its own copy under an id of its own: two tabs with the tool open
 // are two tools, not one node twice.
-import { BlueprintNodeRenderer, ProvideDiScope, useDi, useDiScope } from '@mosetta/react';
+import { useDi } from '@mosetta/react';
+import { BlueprintNodeRenderer, ProvideDiScope, useDiScope } from '@mosetta/react/internal';
 import { BlockScope, DI_CONTAINER_TOKEN } from '@mosetta/di';
 import type { EditingSession } from '@mosetta/content';
 import { useEffect, useMemo, useRef, useState } from 'react';

@@ -1,6 +1,6 @@
 // Portable host configuration and shared path/service contracts (tenancy-free, AI-SDK-free).
 import { MEDIA_COMPLETE_PATH, MEDIA_LIST_PATH, MEDIA_PUBLISH_PATH, MEDIA_SHARE_PATH, MEDIA_UPLOAD_PATH, parseMediaReference } from '@mosetta/content/media';
-import type { ITranslator } from '@mosetta/content/i18n';
+import type { ITranslator } from '@mosetta/content/i18n-host';
 import type { TWorkbenchRoles } from '@mosetta/content/workbench';
 import type { ISiteCode } from '@mosetta/server-action/core';
 import type { TDatabaseGrant, TRequestExecution } from '@mosetta/server/factoryGate';

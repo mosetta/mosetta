@@ -12,7 +12,7 @@ import { EMPTY_ROOTS, referencesOfRoots } from '@mosetta/content/roots';
 import type { IRootsEntry, IBlueprintManifest } from '@mosetta/content/roots';
 import { MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
 import { isIgnoredQuery } from '@mosetta/content/queryPolicy';
-import { DOCUMENT_QUERY_PARAM, Errors } from '@mosetta/core';
+import { DOCUMENT_QUERY_PARAM, Errors } from '@mosetta/core/internal';
 import { formatTileId, isValidPackageName, parseBlueprintRef } from '@mosetta/runtime/naming';
 import { BlueprintManifestUnreadable } from './errors';
 import { jsonErrorResponse } from './internal/httpHelpers';

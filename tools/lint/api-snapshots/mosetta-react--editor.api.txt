@@ -1,0 +1,68 @@
+// Author SDK API Snapshot — @mosetta/react/editor
+// Frozen public surface (26 public exports; 0 @internal excluded)
+// Regenerate intentionally with: pnpm api:update
+export declare function BlockInspector({ tab, children }: { tab?: TInspectorTab; children?: ReactNode; }): ReactNode;
+export declare function defineEditorSide<TSettings = { [x: string]: unknown; }>(module: IEditorSide<TSettings>): IEditorSide<TSettings>;
+export interface IBlockVariant<TSettings = Record<string, unknown>> {
+  readonly children?: readonly IBlueprintNode[] | undefined;
+  readonly description?: string | undefined;
+  readonly name: string;
+  readonly settings?: Partial<TSettings> | undefined;
+}
+export interface IEditorEndpoint {
+  readonly handler: string;
+  readonly url: string | null;
+}
+export interface IEditorSide<TSettings = Record<string, unknown>> {
+  readonly Component?: FC | undefined;
+  readonly Endpoint?: FC | undefined;
+  readonly preview?: TPreviewSpec | undefined;
+  readonly previewServices?: readonly TConstructable[] | undefined;
+  readonly upgrade?: ((settings: Record<string, unknown>, from: string) => Partial<TSettings>) | undefined;
+  readonly variants?: readonly IBlockVariant<TSettings>[] | undefined;
+}
+export interface IMediaUpload {
+  preview?(reference: string): string | null;
+  publish?(reference: string): Promise<string>;
+  upload(file: File, onProgress?: (fraction: number) => void): Promise<string>;
+}
+export interface IPreviewTree {
+  readonly children: readonly IBlueprintNode[];
+  readonly reference?: string | undefined;
+}
+export interface IProviderScope {
+  bindScope(): Promise<number>;
+  hover(nodeId: string | null): void;
+  node(): string | null;
+  outline(): readonly IScopeEntry[];
+  page(): { meta: IPageMetaShape; setWords(byLang: Readonly<Record<string, IPageMetaWordsShape>>): void; } | null;
+  settings(): Record<string, unknown>;
+  subscribe(listener: () => void): () => void;
+  usedKeys(): readonly string[];
+}
+export interface ISettingsBinding {
+  bind(provider: string): void;
+  readonly provider: string | null;
+  readonly providers: readonly string[];
+  unbind(): void;
+}
+export interface ISettingsDraft<TSettings = Record<string, unknown>> {
+  readonly draft: TSettings;
+  update(patch: Partial<TSettings>): void;
+}
+export declare function PageInspector({ children }: { children?: ReactNode; }): ReactNode;
+export type TEditorPlacement = 'settings' | 'chrome' | 'endpoint';
+export type TInspectorTab = 'main' | 'styles' | 'other' | (string & {});
+export type TPreviewSpec = 'self' | IPreviewTree;
+export declare function useEditorEndpoint(): IEditorEndpoint | null;
+export declare function useEditorPlacement(): TEditorPlacement;
+export declare function useEditorSubject<TSettings>(): TSettings | null;
+export declare function useEditorSubjectId(): string | null;
+export declare function useEditorView<TView>(name: string): { view: TView | null; set(view: TView | null): void; } | null;
+export declare function useMediaUpload(): IMediaUpload | null;
+export declare function useProjectConfig(): Readonly<Record<string, unknown>> | null;
+export declare function useProviderScope(providerId?: string): IProviderScope | null;
+export declare function useRawSettings<TSettings>(): TSettings;
+export declare function useSettingsBinding(field: string): ISettingsBinding | null;
+export declare function useSettingsDraft<TSettings>(): ISettingsDraft<TSettings>;
+export declare function useThemeVariables(): readonly IStyleVariable[];

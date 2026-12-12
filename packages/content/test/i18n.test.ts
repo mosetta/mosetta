@@ -1,8 +1,9 @@
 // The platform's part of localization: which languages a project's addresses serve, the
 // language an address names, and the translator endpoint every host shares.
 import { describe, expect, it } from 'vitest';
-import { echoTranslator, handleTranslate, languageOfPath, metaInLanguage, parseLanguages } from '../src/i18n';
-import type { ITranslator } from '../src/i18n';
+import { parseLanguages } from '../src/i18n';
+import { echoTranslator, handleTranslate, languageOfPath, metaInLanguage } from '../src/i18nHost';
+import type { ITranslator } from '../src/i18nHost';
 
 const TEN = { languages: ['en', 'es', 'fr', 'de', 'pt', 'it', 'ru', 'ja', 'ko', 'zh'], defaultLanguage: 'en' };
 

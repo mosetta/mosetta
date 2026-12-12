@@ -278,6 +278,7 @@ export async function build(root, { mode = 'development', log, fileSystem: rawFi
       () => buildModule(fileSystem, m, { resolver, mode, buildConfig, engine, sourceBase: root, assetExtensions }));
     checkClientFacetImports({
       full,
+      facet: m.type,
       rawImports: cached.rawImports,
       jsCode: cached.jsCode,
       internalPalette: Boolean(m.internalPalette),

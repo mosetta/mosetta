@@ -1,11 +1,12 @@
-import type { IParsedPattern, IRouteMatch } from '@mosetta/core';
-import { compareSpecificity, matchPattern, parsePattern } from '@mosetta/core';
+import type { IRouteMatch } from '@mosetta/core';
+import type { IParsedPattern } from '@mosetta/core/internal';
+import { compareSpecificity, matchPattern, parsePattern } from '@mosetta/core/internal';
 import type { IPublishedRoute } from '@mosetta/content/paths';
 
 // the matcher itself lives in @mosetta/core (the browser re-reads a route on a shallow move);
 // re-exported here for the server's own importers
-export { compareSpecificity, matchPattern, parsePattern, splitPath } from '@mosetta/core';
-export type { IParsedPattern } from '@mosetta/core';
+export { compareSpecificity, matchPattern, parsePattern, splitPath } from '@mosetta/core/internal';
+export type { IParsedPattern } from '@mosetta/core/internal';
 
 export interface IResolvedRoute {
   readonly route: IPublishedRoute;

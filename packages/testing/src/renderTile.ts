@@ -4,7 +4,7 @@ import type { Root } from 'react-dom/client';
 import { Errors } from '@mosetta/core';
 import type { IBlueprint, IBlueprintNode, IRouteMatch, ITileReference } from '@mosetta/core';
 import { DiContainer } from '@mosetta/di';
-import { BlueprintRoot } from '@mosetta/react';
+import { BlueprintRoot } from '@mosetta/react/internal';
 import type { IComponentSide } from '@mosetta/react';
 import {
   DefaultPageManager,

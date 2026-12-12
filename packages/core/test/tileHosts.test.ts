@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { brandOfId, mergeTileHosts } from '../src/core';
+import { brandOfId, mergeTileHosts } from '../src/internal';
 
 describe('mergeTileHosts', () => {
   it('merges primary host, secondary hosts, and overlays with brand ownership, shared deps, and integrity checks', () => {

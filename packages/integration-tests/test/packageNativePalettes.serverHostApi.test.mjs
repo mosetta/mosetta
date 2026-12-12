@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseMosettaManifest } from '@mosetta/core';
+import { parseMosettaManifest } from '@mosetta/core/internal';
 import { formatBlueprintRef, formatDepId, formatDistributionId, formatTileId } from '@mosetta/runtime/naming';
 import {
   LEGACY_DOCS_SITE,

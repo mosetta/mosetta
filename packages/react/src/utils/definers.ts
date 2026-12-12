@@ -2,12 +2,12 @@
  * @doc Defining a tile's sides
  *
  * A tile's sides are plain objects given to a definer, one per side: `defineComponentSide` (what
- * the visitor sees, with its `defaultSettings()`), `defineEditorSide` (its form, preview and
- * variants in the editor), `defineFallbackSide` (what renders when a block fails),
- * `defineRootComponentSide` (a page root: the chrome around a page's tree and the way to mount it).
- * A definer only types the object; the build reads which definer a side imported to know what the
- * side is. `markInternalTile` wraps any of them for a block of the tooling that no author is
- * offered. The hooks a side reads with are in {@link @mosetta/react/hooks/NodeContext|settings and children}.
+ * the visitor sees, with its `defaultSettings()`), `defineEditorSide` (from `@mosetta/react/editor`:
+ * its form, preview and variants in the editor), `defineFallbackSide` (what renders when a block
+ * fails), `defineRootComponentSide` (a page root: the chrome around a page's tree and the way to
+ * mount it). A definer only types the object; the build reads which definer a side imported to
+ * know what the side is. The hooks a side reads with are in
+ * {@link @mosetta/react/hooks/NodeContext|settings and children}.
  */
 
 /**
@@ -63,7 +63,8 @@ export interface IWithComponent<T = {}> {
   readonly Component: FC<T>;
 }
 
-export interface IComponentSide<TSettings> extends IWithComponent {
+export interface IComponentSide<TSettings> {
+  readonly Component: FC;
   readonly defaultSettings: () => TSettings;
   /**
    * This block HANDS OUT values other blocks' settings may reference (`{ "$ref": "<name>/<key>" }`):
@@ -133,7 +134,8 @@ export interface IBlockVariant<TSettings = Record<string, unknown>> {
  * Both read and write through `useSettingsDraft`; `useEditorEndpoint` says which handler an address
  * form is about. A side has the forms its tile needs: a server-only tile, `Endpoint` alone.
  */
-export interface IEditorSide<TSettings = Record<string, unknown>> extends Partial<IWithComponent> {
+export interface IEditorSide<TSettings = Record<string, unknown>> {
+  readonly Component?: FC;
   /** the form of an address's settings — the handler's placement on the site */
   readonly Endpoint?: FC;
   readonly preview?: TPreviewSpec;

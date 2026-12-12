@@ -370,7 +370,7 @@ export function componentSource(label = 'Hello', {
 
 export function editorSource(label = 'Editor') {
   return [
-    "import { defineEditorSide } from '@mosetta/react';",
+    "import { defineEditorSide } from '@mosetta/react/editor';",
     '',
     'export default defineEditorSide({',
     `  Component: () => <div>${label}</div>,`,

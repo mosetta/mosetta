@@ -64,18 +64,15 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import {
   defineComponentSide,
   PALETTE_PREVIEW,
-  ProvideDiScope,
-  ThemeControl,
-  THEME_TOKEN,
   useAddToHead,
   useChildren,
   useDi,
   useDiOptional,
-  useDiScope,
   useNode,
   usePreviewType,
   useSettings,
 } from '@mosetta/react';
+import { ProvideDiScope, ThemeControl, THEME_TOKEN, useDiScope } from '@mosetta/react/internal';
 import { BlockScope, DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { REF_VIEWS_TOKEN } from '@mosetta/runtime/client';
 import {
@@ -85,7 +82,7 @@ import {
   themeChoiceScript,
   themeCss,
   themeFontsHref,
-} from '@mosetta/core';
+} from '@mosetta/core/internal';
 import { IThemeSettings } from './themeCommon';
 import './theme.styles.css';
 import './themePreview.styles.css';

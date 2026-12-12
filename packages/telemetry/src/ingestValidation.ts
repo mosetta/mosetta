@@ -1,4 +1,5 @@
-import { AppError, ErrorGate, Errors } from '@mosetta/core';
+import { AppError, Errors } from '@mosetta/core';
+import { ErrorGate } from '@mosetta/core/internal';
 import { TelemetryIngestError, TelemetryQueryError } from './errors';
 import { TelemetrySanitizer } from './sanitize';
 import type {

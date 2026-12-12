@@ -28,8 +28,8 @@
 //   theme?.select(null);     // back to the system's (or the default)
 import { useCallback, useSyncExternalStore } from 'react';
 import { SingleDiToken } from '@mosetta/di';
-import { activeThemeId, themeChoiceAttribute, themeStorageName } from '@mosetta/core';
-import type { IThemeSettings, TColorScheme } from '@mosetta/core';
+import { activeThemeId, themeChoiceAttribute, themeStorageName } from '@mosetta/core/internal';
+import type { IThemeSettings, TColorScheme } from '@mosetta/core/internal';
 import { useDiOptional } from './di';
 
 export interface IThemeOption {

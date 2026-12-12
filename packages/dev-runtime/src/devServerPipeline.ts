@@ -1,6 +1,6 @@
 // Request-pipeline helpers for `serveDev`: principal resolution, protected routes, static assets, and sanitization.
 import { PROJECT_MEMORY_PATH } from '@mosetta/content';
-import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n';
+import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n-host';
 import { MEDIA_PREFIX } from '@mosetta/content/media';
 import { PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import { PREVIEW_OPEN_PATH, previewOpenTarget } from '@mosetta/content/preview';

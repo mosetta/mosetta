@@ -378,7 +378,7 @@ describe('PM-0033 real build() end-to-end preflight enforcement', () => {
     })).rejects.toThrow(/FORBIDDEN_IMPORT.*node:fs/);
   });
 
-  it('PM-0031: blocks user tiles from importing internal host packages and ./internal subpaths', () => {
+  it('PM-0031 / PM-0055: blocks user tiles from importing internal host packages, internal subpaths, and @mosetta/react/editor outside editor facets', () => {
     for (const forbidden of [
       '@mosetta/server',
       '@mosetta/server/factoryGate',
@@ -386,29 +386,58 @@ describe('PM-0033 real build() end-to-end preflight enforcement', () => {
       '@mosetta/identity',
       '@mosetta/build',
       '@mosetta/build/release',
+      '@mosetta/router',
       '@mosetta/router/core',
-      '@mosetta/react/internal',
-      '@mosetta/server-action/internal',
+      '@mosetta/runtime/client',
+      '@mosetta/runtime/bootstrap',
+      '@mosetta/runtime/dom',
+      '@mosetta/core/naming',
+      '@mosetta/core/catalog',
+      '@mosetta/core/internal',
       '@mosetta/core/internal/foo',
+      '@mosetta/react/internal',
+      '@mosetta/react/ssr',
+      '@mosetta/react/mosaic',
+      '@mosetta/server-action/internal',
+      '@mosetta/server-action/client',
+      '@mosetta/server-action/mcp',
+      '@mosetta/server-action/access',
+      '@mosetta/settings/check',
+      '@mosetta/settings/portable',
+      '@mosetta/content',
+      '@mosetta/content/manifest',
+      '@mosetta/content/i18n-host',
+      '@mosetta/content/host',
     ]) {
-      expect(() => checkForbiddenHostImports({ full: 'acme@1.0.0/card/component', facet: 'client', imports: [forbidden] }))
+      expect(() => checkForbiddenHostImports({ full: 'acme@1.0.0/card/component', facet: 'component', imports: [forbidden] }), forbidden)
         .toThrow(/FORBIDDEN_HOST_IMPORT/);
     }
-    // Internal palettes (mosetta.internal: true) retain access to host seams
+
+    // PM-0055: @mosetta/react/editor is forbidden in component & server facets of user palettes
+    expect(() => checkForbiddenHostImports({ full: 'acme@1.0.0/card/component', facet: 'component', imports: ['@mosetta/react/editor'] }))
+      .toThrow(/FORBIDDEN_HOST_IMPORT.*@mosetta\/react\/editor/);
+    expect(() => checkForbiddenHostImports({ full: 'acme@1.0.0/card/server', facet: 'server', imports: ['@mosetta/react/editor'] }))
+      .toThrow(/FORBIDDEN_HOST_IMPORT.*@mosetta\/react\/editor/);
+    // Allowed in *.editor.* facets
+    expect(() => checkForbiddenHostImports({ full: 'acme@1.0.0/card/editor', facet: 'editor', imports: ['@mosetta/react/editor'] }))
+      .not.toThrow();
+
+    // Internal / base / service palettes (allowHostSeams) retain access to host seams
     expect(() => checkForbiddenHostImports({
       full: '@mosetta/editor@1.0.0/canvas/component',
-      facet: 'client',
-      imports: ['@mosetta/identity', '@mosetta/react/internal'],
+      facet: 'component',
+      imports: ['@mosetta/identity', '@mosetta/react/internal', '@mosetta/react/editor', '@mosetta/core/naming', '@mosetta/runtime/client'],
       internalPalette: true,
     })).not.toThrow();
 
     // Public Author SDK imports pass cleanly for external user tiles
     expect(() => checkForbiddenHostImports({
       full: 'acme@1.0.0/card/component',
-      facet: 'client',
+      facet: 'component',
       imports: [
         '@mosetta/react',
         '@mosetta/react/server-action',
+        '@mosetta/react/start',
         '@mosetta/settings',
         '@mosetta/di',
         '@mosetta/server-action/core',
@@ -419,7 +448,7 @@ describe('PM-0033 real build() end-to-end preflight enforcement', () => {
     })).not.toThrow();
   });
 
-  it('PM-0031: hard-fails real build() when user client or server tile imports host packages or ./internal', async () => {
+  it('PM-0031 / PM-0055: hard-fails real build() when user client or server tile imports host seams or @mosetta/react/editor in wrong facet', async () => {
     const clientBad = makeFixture({
       'tiles/card/card.component.tsx': `
         import { ComponentErrorHandler } from '@mosetta/react/internal';
@@ -438,6 +467,66 @@ describe('PM-0033 real build() end-to-end preflight enforcement', () => {
       evaluate: evaluateModule,
       log: () => undefined,
     })).rejects.toThrow(/FORBIDDEN_HOST_IMPORT.*@mosetta\/react\/internal/);
+
+    const editorInComponent = makeFixture({
+      'tiles/card/card.component.tsx': `
+        import { useSettingsDraft } from '@mosetta/react/editor';
+        import { defineComponentSide } from '@mosetta/react';
+        export default defineComponentSide({
+          Component() { return String(typeof useSettingsDraft); },
+        });
+      `,
+    });
+    await expect(build(editorInComponent.dir, {
+      mode: 'production',
+      fileSystem: nodeFS,
+      resolver: editorInComponent.resolver,
+      engine: await enginePromise,
+      frameworkDir,
+      evaluate: evaluateModule,
+      log: () => undefined,
+    })).rejects.toThrow(/FORBIDDEN_HOST_IMPORT.*@mosetta\/react\/editor/);
+
+    const namingInComponent = makeFixture({
+      'tiles/card/card.component.tsx': `
+        import { parseTileId } from '@mosetta/core/naming';
+        import { defineComponentSide } from '@mosetta/react';
+        export default defineComponentSide({
+          Component() { return String(typeof parseTileId); },
+        });
+      `,
+    });
+    await expect(build(namingInComponent.dir, {
+      mode: 'production',
+      fileSystem: nodeFS,
+      resolver: namingInComponent.resolver,
+      engine: await enginePromise,
+      frameworkDir,
+      evaluate: evaluateModule,
+      log: () => undefined,
+    })).rejects.toThrow(/FORBIDDEN_HOST_IMPORT.*@mosetta\/core\/naming/);
+
+    const editorInEditorOk = makeFixture({
+      'tiles/card/card.component.tsx': `
+        import { defineComponentSide } from '@mosetta/react';
+        export default defineComponentSide({ Component() { return null; }, defaultSettings() { return {}; } });
+      `,
+      'tiles/card/card.editor.tsx': `
+        import { defineEditorSide, useSettingsDraft } from '@mosetta/react/editor';
+        export default defineEditorSide({
+          Component() { const { draft } = useSettingsDraft(); return String(Boolean(draft)); },
+        });
+      `,
+    });
+    await expect(build(editorInEditorOk.dir, {
+      mode: 'production',
+      fileSystem: nodeFS,
+      resolver: editorInEditorOk.resolver,
+      engine: await enginePromise,
+      frameworkDir,
+      evaluate: evaluateModule,
+      log: () => undefined,
+    })).resolves.toBeTruthy();
 
     const serverBad = makeFixture({
       'tiles/card/card.component.tsx': `
@@ -465,6 +554,7 @@ describe('PM-0033 real build() end-to-end preflight enforcement', () => {
   it('PM-0031: fresh scaffolded project (create-mosetta) uses strictly frozen public Author SDK imports', () => {
     const allowedAuthorSdk = new Set([
       '@mosetta/react',
+      '@mosetta/react/editor',
       '@mosetta/react/server-action',
       '@mosetta/react/start',
       '@mosetta/settings',

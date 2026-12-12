@@ -11,7 +11,8 @@
 // subscription, a shallow update) — over nothing but itself. No references, no uploads, no
 // document: what is turned in the playground stays there.
 import type { IBlueprintNode } from '@mosetta/core';
-import type { IBlockVariant, ISettingsDraftContract, TPreviewSpec } from '@mosetta/react';
+import type { IBlockVariant, TPreviewSpec } from '@mosetta/react/editor';
+import type { ISettingsDraftContract } from '@mosetta/react/internal';
 import { namespaceOfReference } from '@mosetta/content/units';
 import { compareVersions, versionOfReference, withVersion } from '@mosetta/content';
 

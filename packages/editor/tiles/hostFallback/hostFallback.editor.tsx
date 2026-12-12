@@ -1,4 +1,4 @@
-import { defineEditorSide } from '@mosetta/react';
+import { defineEditorSide } from '@mosetta/react/editor';
 
 export default defineEditorSide({
   // standalone — with no error to report — it renders its message box as-is: an honest specimen

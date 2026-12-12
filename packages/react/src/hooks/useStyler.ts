@@ -24,7 +24,7 @@
  */
 
 import { useRef } from 'react';
-import { STYLE_ATTRIBUTE, STYLES_SETTING, stylePartKey, stylerCss } from '@mosetta/core';
+import { STYLE_ATTRIBUTE, STYLES_SETTING, stylePartKey, stylerCss } from '@mosetta/core/internal';
 import { useNode, useRawSettings } from './NodeContext';
 import { useAddToHead } from './useAddToHead';
 

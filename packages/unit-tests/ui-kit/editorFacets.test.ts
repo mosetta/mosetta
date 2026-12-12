@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { IBlueprintNode } from '@mosetta/core';
-import { parseBlueprintRef } from '@mosetta/core';
+import { parseBlueprintRef } from '@mosetta/core/internal';
 import type { IEditorSide } from '../../react/src/utils/definers';
 
 const PACKAGES = path.resolve(__dirname, '../..');

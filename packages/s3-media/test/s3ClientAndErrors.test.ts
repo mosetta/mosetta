@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { AppError, ErrorGate, Errors } from '@mosetta/core';
+import { AppError, Errors } from '@mosetta/core';
+import { ErrorGate } from '@mosetta/core/internal';
 import { MAX_PRESIGN_SECONDS, verifyPresigned } from '@mosetta/stores';
 import { describe, expect, it, vi } from 'vitest';
 import {

@@ -4,10 +4,10 @@
 // - Dynamic `<head>` emission waits for `waitHead()` / React `allReady` settlement (bounded by
 //   `RENDER_TIMEOUT_MS` + `HARD_DEADLINE_MS`) before flushing the document head and boot tail.
 // - Client hydration is gated strictly on `envelope.ssrRendered` stamped into `#pageContent`.
-import { languageOfPath, metaInLanguage } from '@mosetta/content/i18n';
+import { languageOfPath, metaInLanguage } from '@mosetta/content/i18n-host';
 import type { ILanguages } from '@mosetta/content/i18n';
 import type { IPageMeta } from '@mosetta/content/articleLists';
-import { DOCUMENT_QUERY_PARAM } from '@mosetta/core';
+import { DOCUMENT_QUERY_PARAM } from '@mosetta/core/internal';
 import type { IRouteMatch } from '@mosetta/core';
 import { DEGRADED_HEADER } from '@mosetta/router/core';
 import { parseBlueprintRef } from '@mosetta/runtime/naming';

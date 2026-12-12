@@ -3,7 +3,8 @@
  * @ui-case workbench.telemetry-catalog.browse-and-filter — Event schema catalog loads palette and host event groups, filters by search text, and surfaces fetch errors
  */
 import { Errors } from '@mosetta/core';
-import { defineComponentSide, markInternalTile, useIsPreviewMode, useRoute } from '@mosetta/react';
+import { defineComponentSide, useIsPreviewMode, useRoute } from '@mosetta/react';
+import { markInternalTile } from '@mosetta/react/internal';
 import { TelemetryTimeRangeParser } from '@mosetta/telemetry/query';
 import type { IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';

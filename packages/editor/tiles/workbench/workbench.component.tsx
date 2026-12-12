@@ -5,17 +5,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { ReactElement } from 'react';
 import {
   defineComponentSide,
-  markInternalTile,
-  ProvideDiScope,
   useAddToHead,
-  useChildEntries,
   useChildren,
   useDi,
   useDiOptional,
-  useDiScope,
   useIsPreviewMode,
   useRoute,
 } from '@mosetta/react';
+import { markInternalTile, ProvideDiScope, useChildEntries, useDiScope } from '@mosetta/react/internal';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { useServerActionCall } from '@mosetta/react/server-action';
 import { SERVER_DATA_MANAGER } from '@mosetta/server-action/client';

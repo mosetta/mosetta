@@ -1,5 +1,5 @@
-import { defineEditorSide, useThemeVariables } from '@mosetta/react';
-import { useSettingsDraft } from '@mosetta/react';
+import { defineEditorSide, useThemeVariables } from '@mosetta/react/editor';
+import { useSettingsDraft } from '@mosetta/react/editor';
 import { FormLabel, InlineField, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';

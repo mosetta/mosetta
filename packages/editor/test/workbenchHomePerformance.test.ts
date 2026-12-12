@@ -5,7 +5,7 @@ import type { ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { DiContainer, DI_CONTAINER_TOKEN } from '@mosetta/di';
-import { nodeStatesOf, ProvideDi, ProvideNode } from '@mosetta/react';
+import { nodeStatesOf, ProvideDi, ProvideNode } from '@mosetta/react/internal';
 import { DefaultPageManager, PAGE_MANAGER_TOKEN } from '@mosetta/runtime/client';
 import { useServerAction } from '@mosetta/react/server-action';
 import {

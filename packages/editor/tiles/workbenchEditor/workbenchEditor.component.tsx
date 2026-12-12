@@ -7,7 +7,8 @@
 // document in front and every open tab.
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ReactElement } from 'react';
-import { defineComponentSide, markInternalTile, useComponent, useDi, useDiOptional, useIsPreviewMode, useRoute } from '@mosetta/react';
+import { defineComponentSide, useComponent, useDi, useDiOptional, useIsPreviewMode, useRoute } from '@mosetta/react';
+import { markInternalTile } from '@mosetta/react/internal';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import { editingSessionHubOf } from '@mosetta/content';

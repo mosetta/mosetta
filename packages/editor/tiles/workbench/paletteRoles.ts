@@ -3,7 +3,7 @@
 // it says so itself (`mosetta.workbench` in its package.json), whichever way the site connects it.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Errors } from '@mosetta/core';
-import { ProvidedContext } from '@mosetta/react';
+import { ProvidedContext } from '@mosetta/react/internal';
 import { useServerAction } from '@mosetta/react/server-action';
 import type { TWorkbenchRole } from '@mosetta/content/workbench';
 import { EditorRequestError } from '../../src/errors';

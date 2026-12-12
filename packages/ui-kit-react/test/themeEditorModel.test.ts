@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultThemeSettings } from '@mosetta/core';
+import { defaultThemeSettings } from '@mosetta/core/internal';
 import { ThemeEditorModel } from '../tiles/theme/themeEditorModel';
 
 describe('ThemeEditorModel', () => {

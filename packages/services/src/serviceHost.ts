@@ -1,6 +1,7 @@
 import { identityConsumerOf } from '@mosetta/auth-service/consumer';
 import type { IIdentityConsumerEnv } from '@mosetta/auth-service/consumer';
-import { AppError, ErrorGate } from '@mosetta/core';
+import { AppError } from '@mosetta/core';
+import { ErrorGate } from '@mosetta/core/internal';
 import type { IRootSourceAdmission, IRootSourcePolicies, IRootSourcePolicyPort } from '@mosetta/host-platform/bridges';
 import { callerOutboundRequest, hostCallbackDestinations } from '@mosetta/host-platform/host';
 import { IdentityError } from '@mosetta/identity';

@@ -7,8 +7,8 @@
  * line: on a published page the block draws nothing.
  */
 
-import { defineEditorSide } from '@mosetta/react';
-import { useSettingsDraft } from '@mosetta/react';
+import { defineEditorSide } from '@mosetta/react/editor';
+import { useSettingsDraft } from '@mosetta/react/editor';
 import { editorForm, FormLabel, Input } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/input.css';

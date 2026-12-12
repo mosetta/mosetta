@@ -16,7 +16,7 @@ import {
 import type { IExecuteServerActionOptions, IServerActionResult } from '@mosetta/server-action/core';
 import { ServerDataManager } from '@mosetta/server-action/client';
 import { EXECUTION_ENV_TOKEN, SSR_ACTION_RECORDER_TOKEN } from '@mosetta/server-action/internal';
-import { nodeStatesOf, ProvideDi, ProvideNode } from '../src/react';
+import { nodeStatesOf, ProvideDi, ProvideNode } from '../src/internal';
 import { useServerAction, useServerActionCall } from '../src/serverAction';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;

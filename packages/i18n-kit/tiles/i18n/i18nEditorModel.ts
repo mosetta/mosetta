@@ -1,8 +1,12 @@
-import type { ITranslateContext } from '@mosetta/content/i18n';
-import type { IProviderScope } from '@mosetta/react';
+import type { IProviderScope } from '@mosetta/react/editor';
 import { LanguageFlags } from './flags';
 import { I18nCatalog } from './i18nCommon';
 import type { II18nSettings, TByLanguage } from './i18nCommon';
+
+export interface ITranslateContext {
+  readonly page?: string;
+  readonly instructions?: string;
+}
 
 export type TPageHandle = NonNullable<ReturnType<IProviderScope['page']>>;
 

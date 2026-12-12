@@ -52,7 +52,8 @@
 // The unity-like docking node: authored children fill first-visit panels while runtime components
 // may open by reference through the @mosetta/ui DockLayout DI contract. Arrangement persistence
 // lives in the URL query parameter via DockQueryPersistence.
-import { defineComponentSide, useChildEntries, useDi, useSettings } from '@mosetta/react';
+import { defineComponentSide, useDi, useSettings } from '@mosetta/react';
+import { useChildEntries } from '@mosetta/react/internal';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { DOCK_LAYOUT_TOKEN } from '@mosetta/ui';
 import { ensureQueryParams } from '@mosetta/runtime/dom';

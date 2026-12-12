@@ -25,7 +25,7 @@ import {
   tileArtifactPath,
   tileBaseOf,
   tileCssFilename,
-} from '@mosetta/core';
+} from '@mosetta/core/internal';
 
 describe('unit-tests/core naming and manifest contracts', () => {
   it('round-trips canonical IDs and CSS scope classes across @mosetta/core', () => {

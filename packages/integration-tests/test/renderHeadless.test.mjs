@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { createTileLoader } from '@mosetta/runtime/tile-loader';
 import { formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
-import { tileScopeClass } from '@mosetta/react';
+import { tileScopeClass } from '@mosetta/react/internal';
 import { artifactKeyOf } from '../../build/src/moduleName.mjs';
 import { createFileModuleLoader } from './harness/fileLoader.mjs';
 import { staticBuild } from '../../cli/src/staticBuild.mjs';

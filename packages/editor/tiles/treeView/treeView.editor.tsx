@@ -1,4 +1,4 @@
-import { defineEditorSide } from '@mosetta/react';
+import { defineEditorSide } from '@mosetta/react/editor';
 import { PreviewEditingSession } from '../content/previewEnvironment';
 
 export default defineEditorSide({

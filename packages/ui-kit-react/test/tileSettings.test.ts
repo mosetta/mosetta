@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultThemeSettings } from '@mosetta/core';
+import { defaultThemeSettings } from '@mosetta/core/internal';
 import { settings as buttonSettings } from '../tiles/button/button.settings';
 import { settings as cardSettings } from '../tiles/card/card.settings';
 import { settings as columnsSettings } from '../tiles/columns/columns.settings';

@@ -1,5 +1,5 @@
-import { classifyPackageExports, isTileFacetFile } from '@mosetta/core';
-import type { IClassifiedPackageExports } from '@mosetta/core';
+import { classifyPackageExports, isTileFacetFile } from '@mosetta/core/internal';
+import type { IClassifiedPackageExports } from '@mosetta/core/internal';
 import { normalizeVirtualPath } from './mutableMemoryFileSystem';
 import type { MutableMemoryFileSystem } from './mutableMemoryFileSystem';
 import { path } from './nodeApiBrowser';

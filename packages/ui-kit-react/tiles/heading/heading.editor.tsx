@@ -1,7 +1,7 @@
 // Settings form facet (node-settings model): reads/writes the inspector host's draft via
 // useSettingsDraft — never touches the content API itself.
-import { defineEditorSide, useThemeVariables } from '@mosetta/react';
-import { useSettingsDraft } from '@mosetta/react';
+import { defineEditorSide, useThemeVariables } from '@mosetta/react/editor';
+import { useSettingsDraft } from '@mosetta/react/editor';
 import { editorForm, FormLabel, InlineField, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';

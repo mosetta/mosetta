@@ -3,8 +3,9 @@
 // run — a provider's form or chrome (i18n: which languages the project serves) only reads it.
 import { useEffect } from 'react';
 import { DI_CONTAINER_TOKEN, DiContainer } from '@mosetta/di';
-import { EDITOR_PROJECT_CONFIG_TOKEN, useDi } from '@mosetta/react';
-import type { IProjectConfigContract } from '@mosetta/react';
+import { useDi } from '@mosetta/react';
+import { EDITOR_PROJECT_CONFIG_TOKEN } from '@mosetta/react/internal';
+import type { IProjectConfigContract } from '@mosetta/react/internal';
 import { useServerAction } from '@mosetta/react/server-action';
 import { projectConfigToken } from './contentCommon';
 

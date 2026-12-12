@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { AppError, Errors } from '@mosetta/core';
-import { Link, useRouter } from '@mosetta/react';
+import { Link } from '@mosetta/react';
+import { useRouter } from '@mosetta/react/internal';
 import { windowEvents } from '@mosetta/runtime/dom';
 import { Composer, ConfirmDialog } from '@mosetta/ui';
 import '@mosetta/ui/composer.css';

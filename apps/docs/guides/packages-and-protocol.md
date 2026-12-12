@@ -181,10 +181,10 @@ mosetta eject   workbench [--overwrite]
 
 | Package | Role |
 |---|---|
-| `@mosetta/core` | Framework-agnostic models: tile references, blueprints, routing, styler, theme, error hierarchy |
+| `@mosetta/core` | Author SDK core: `AppError`, `Errors`, and shared blueprint/route/tile/style types (host internals live under `@mosetta/core/internal`) |
 | `@mosetta/di` | Scoped dependency injection: contracts, tokens, block scopes |
-| `@mosetta/runtime` | Browser runtime: passive factory loader (`globalThis.__mosetta__`), formula resolver, `ClientRouter` |
-| `@mosetta/react` | React binding: side definers, hooks, `<BlueprintNodeRenderer>`, `<MosaicProvider>` |
+| `@mosetta/runtime` | Browser runtime (internal host seam): passive factory loader (`globalThis.__mosetta__`), formula resolver, `ClientRouter` |
+| `@mosetta/react` | React Author SDK: UI side definers, block hooks, `Link` (plus `@mosetta/react/editor` for `*.editor.tsx`, `@mosetta/react/server-action`, `@mosetta/react/start`) |
 | `@mosetta/settings` | Zod settings schema helpers, bindable fields, schema checker without Zod |
 | `@mosetta/build` | Portable `esbuild` build core (Node, CI, browser forge) + generative `@doc` scanner |
 | `@mosetta/cli` | CLI (20 commands: `init`, `dev`, `build`, `push`, `upgrade`, `content`, `login`, `link`, `export`, `import`, `secret`, `site`, `mcp`, …) |

@@ -27,7 +27,7 @@ export default defineComponentSide<IGreetingSettings>({
 The editor side edits the same settings as a draft:
 
 ```tsx
-import { defineEditorSide, useSettingsDraft } from '@mosetta/react';
+import { defineEditorSide, useSettingsDraft } from '@mosetta/react/editor';
 
 export default defineEditorSide({
   Component() {
@@ -41,9 +41,9 @@ export default defineEditorSide({
 
 | Entry | What it holds |
 |---|---|
-| `@mosetta/react` | side definers (`defineComponentSide`, `defineEditorSide`, `defineFallbackSide`, `defineRootComponentSide`), hooks (`useSettings`, `useChildren`, `useSettingsDraft`, `useTile`, `useRoute`, `useRouter`, `useHref`, `useStyler`, `useTheme`, `useAddToHead`, `useMediaUpload`, …), `Link`, the blueprint renderer |
+| `@mosetta/react` | component/fallback/root side definers (`defineComponentSide`, `defineFallbackSide`, `defineRootComponentSide`), block hooks (`useSettings`, `useChildren`, `useRoute`, `useHref`, `useStyler`, `useTheme`, `useAddToHead`, `useMediaSource`, `useShippedSettings`, `useIsPreviewMode`, …), `Link` |
+| `@mosetta/react/editor` | `*.editor.tsx` facet contract: `defineEditorSide`, `<BlockInspector>`, `<PageInspector>`, `useSettingsDraft`, `useSettingsBinding`, `useRawSettings`, `useMediaUpload`, `useThemeVariables`, `useProjectConfig`, `useProviderScope`, `useEditorView` |
 | `@mosetta/react/server-action` | `useServerAction` — a tile's call of its server side, run on the server during server rendering; `useServerActionCall` — called and awaited; `useServerActionStream` — a streaming action's events as they come, with Stop |
-| `@mosetta/react/ssr` | the root renderer a tile palette's server rendering is made with |
-| `@mosetta/react/start` | `startAndMount` — the browser entry of a page's root tile |
+| `@mosetta/react/start` | `startAndMount`, `reactRoot`, `defaultReactRoot` — the browser entry of a page's root tile |
 
 Sources ship as TypeScript: the mosetta build compiles them with the tiles that use them.

@@ -1,7 +1,7 @@
 // The editor's AGENT inside the preview realm. Draws nothing (the overlay lives in the editor's
 // own document, where it cannot collide with the application's UI) — it measures, hit-tests, and
 // reports over the channel described in previewBridgeCommon.
-import { previewSlots } from '@mosetta/react';
+import { previewSlots } from '@mosetta/react/internal';
 import type { IBlueprint } from '@mosetta/core';
 import {
   ILandingPlace,

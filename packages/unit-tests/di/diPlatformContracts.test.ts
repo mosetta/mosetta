@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AppError, ErrorGate } from '@mosetta/core';
+import { AppError } from '@mosetta/core';
+import { ErrorGate } from '@mosetta/core/internal';
 import {
   DiContainer,
   DiInvalidTokenNameError,

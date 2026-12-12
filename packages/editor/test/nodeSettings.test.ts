@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { EditingSession } from '@mosetta/content';
 import type { IBlueprintNodeDoc, ICatalogEntry, IEditingState } from '@mosetta/content';
 import { DI_CONTAINER_TOKEN, DiContainer } from '@mosetta/di';
-import { ProvideDi } from '@mosetta/react';
+import { ProvideDi } from '@mosetta/react/internal';
 import { TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import type { ITilesHolder } from '@mosetta/runtime/client';
 import { findCatalogEntry } from '../tiles/content/formRoot';

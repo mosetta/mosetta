@@ -7,7 +7,7 @@
 //   root SSR engine mismatches return `421` + `x-mosetta-site-engine` for one-shot engine handover.
 import { enrichArticleLists } from '@mosetta/content/articleLists';
 import { isEndpointDoc } from '@mosetta/content/endpoints';
-import { languageOfPath } from '@mosetta/content/i18n';
+import { languageOfPath } from '@mosetta/content/i18n-host';
 import type { ILanguages } from '@mosetta/content/i18n';
 import type { ISiteManifestRoute } from '@mosetta/content/manifest';
 import { UnitExpander, UnitLoaders, withoutDistributions } from '@mosetta/content/units';

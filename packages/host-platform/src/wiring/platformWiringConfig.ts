@@ -1,4 +1,4 @@
-import type { ITranslator } from '@mosetta/content/i18n';
+import type { ITranslator } from '@mosetta/content/i18n-host';
 import { Errors } from '@mosetta/core';
 import { isValidPackageName } from '@mosetta/core/naming';
 import type { IGithubApp } from '@mosetta/github';

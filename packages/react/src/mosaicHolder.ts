@@ -2,6 +2,7 @@ import * as reactModule from 'react';
 import * as reactJsxRuntime from 'react/jsx-runtime';
 import * as reactJsxDevRuntime from 'react/jsx-dev-runtime';
 import * as mosettaCore from '@mosetta/core';
+import * as mosettaCoreInternal from '@mosetta/core/internal';
 import * as mosettaDi from '@mosetta/di';
 import * as mosettaRuntime from '@mosetta/runtime';
 import * as mosettaRuntimeClient from '@mosetta/runtime/client';
@@ -17,6 +18,8 @@ import type { ITileLoader } from '@mosetta/runtime/tile-loader';
 import { MosaicCatalogLoader } from './mosaicCatalog';
 import type { INormalizedTileHost } from './mosaicCatalog';
 import * as mosettaReact from './react';
+import * as mosettaReactEditor from './editor';
+import * as mosettaReactInternal from './internal';
 
 export interface ITileHostConfig {
   readonly url: string;
@@ -83,7 +86,8 @@ function canonicalSpecifierKey(raw: string): string {
 function buildSubstitutions(extra?: Readonly<Record<string, unknown>>): ReadonlyMap<string, Record<string, unknown>> {
   const entries: ReadonlyArray<readonly [string, unknown]> = [
     ['react', reactModule], ['react/jsx-runtime', reactJsxRuntime], ['react/jsx-dev-runtime', reactJsxDevRuntime],
-    ['@mosetta/react', mosettaReact], ['@mosetta/core', mosettaCore], ['@mosetta/di', mosettaDi],
+    ['@mosetta/react', mosettaReact], ['@mosetta/react/editor', mosettaReactEditor], ['@mosetta/react/internal', mosettaReactInternal],
+    ['@mosetta/core', mosettaCore], ['@mosetta/core/internal', mosettaCoreInternal], ['@mosetta/di', mosettaDi],
     ['@mosetta/runtime', mosettaRuntime], ['@mosetta/runtime/client', mosettaRuntimeClient],
     ...Object.entries(extra ?? {}),
   ];

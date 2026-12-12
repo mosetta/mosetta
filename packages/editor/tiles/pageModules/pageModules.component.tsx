@@ -4,7 +4,8 @@
  */
 // THE MODULES OF A PAGE — an editor tool showing what the open document makes a reader's
 // browser fetch, grouped as a tree by package, plus version rules and first/repeat-visit sums.
-import { defineComponentSide, markInternalTile, useDiOptional, useIsPreviewMode } from '@mosetta/react';
+import { defineComponentSide, useDiOptional, useIsPreviewMode } from '@mosetta/react';
+import { markInternalTile } from '@mosetta/react/internal';
 import { ReactElement, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { CANVAS_TOOL_TOKEN } from '../canvas/canvasTools';
 import type { ICanvasToolContext } from '../canvas/canvasTools';

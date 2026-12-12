@@ -1,7 +1,7 @@
 // Pure immutable mutations for the Theme tile's editor form (adding/removing themes and variables,
 // renaming custom variables across all theme variants, and normalizing CSS-safe slugs).
-import { THEME_ROLES } from '@mosetta/core';
-import type { IThemeVariable } from '@mosetta/core';
+import { THEME_ROLES } from '@mosetta/core/internal';
+import type { IThemeVariable } from '@mosetta/core/internal';
 import type { IThemeSettings, IThemeVariant } from './themeCommon';
 
 const ROLE_KEYS: ReadonlySet<string> = new Set(THEME_ROLES.map((role) => role.key));

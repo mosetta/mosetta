@@ -4,7 +4,8 @@
  */
 // Smart widget: the edited page's node OUTLINE — selection, node removal, and the MOVE mode. The
 // live-preview stays pure in `canvas`; this is the structural view.
-import { defineComponentSide, markInternalTile, useDi, useDiOptional, useIsPreviewMode } from '@mosetta/react';
+import { defineComponentSide, useDi, useDiOptional, useIsPreviewMode } from '@mosetta/react';
+import { markInternalTile } from '@mosetta/react/internal';
 import '@mosetta/ui/platform-theme.css';
 import '../content/workbenchScale.css';
 import './treeView.css';

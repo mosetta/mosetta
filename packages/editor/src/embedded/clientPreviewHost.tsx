@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { DiContainer } from '@mosetta/di';
 import type { IBlueprint } from '@mosetta/core';
 import type { IPageDoc } from '@mosetta/content';
-import { BlueprintRoot, usePageOf } from '@mosetta/react';
+import { BlueprintRoot, usePageOf } from '@mosetta/react/internal';
 import {
   DefaultPageManager,
   FULL_APP_PREVIEW,

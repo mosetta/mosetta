@@ -7,7 +7,7 @@ import { useDi, useDiOptional } from '../hooks/di';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { TELEMETRY_TOKEN, TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import { parseReference } from '../utils/tileReference';
-import type { IWithBlueprintNode } from '@mosetta/core';
+import type { IWithBlueprintNode } from '@mosetta/core/internal';
 
 type TBoundaryProps = PropsWithChildren & IWithBlueprintNode & { ssrRendered: boolean };
 

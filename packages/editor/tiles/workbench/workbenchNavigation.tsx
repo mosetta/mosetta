@@ -1,6 +1,7 @@
 // Workbench navigation feedback, shallow list fast-path, race protection, hover prefetch, and error recovery.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { DOCUMENT_QUERY_PARAM, Errors } from '@mosetta/core';
+import { Errors } from '@mosetta/core';
+import { DOCUMENT_QUERY_PARAM } from '@mosetta/core/internal';
 import type { IRouteMatch } from '@mosetta/core';
 import type { IRouter } from '@mosetta/runtime/client';
 import type { IProjectInfo } from './projectInfo';

@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { AppError } from '@mosetta/core';
-import { TRANSLATE_PATH } from '@mosetta/content/i18n';
-import type { IProviderScope } from '@mosetta/react';
+import type { IProviderScope } from '@mosetta/react/editor';
 import { I18nError, I18nSelectionMovedError, I18nTranslateError } from '../tiles/i18n/errors';
 import type { II18nSettings, TByLanguage } from '../tiles/i18n/i18nCommon';
 import { I18nEditorModel } from '../tiles/i18n/i18nEditorModel';
 import type { TPageHandle } from '../tiles/i18n/i18nEditorModel';
-import { I18nTranslator } from '../tiles/i18n/i18nTranslator';
+import { I18nTranslator, TRANSLATE_PATH } from '../tiles/i18n/i18nTranslator';
 
 function requestUrl(input: Parameters<typeof fetch>[0]): string {
   if (typeof input === 'string') return input;

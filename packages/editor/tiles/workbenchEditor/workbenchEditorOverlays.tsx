@@ -1,7 +1,7 @@
 // Quick document picker popover and tree-column splitter for the workbench editor page.
 import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import { BlueprintNodeRenderer } from '@mosetta/react';
+import { BlueprintNodeRenderer } from '@mosetta/react/internal';
 import type { TContentKind } from '@mosetta/content';
 import type { ITileReference } from '@mosetta/core';
 import { siblingReference } from '../content/moduleSiblings';

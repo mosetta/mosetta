@@ -1,4 +1,5 @@
-import { AppError, ErrorGate } from '@mosetta/core';
+import { AppError } from '@mosetta/core';
+import { ErrorGate } from '@mosetta/core/internal';
 import { describe, expect, it } from 'vitest';
 import { CapabilityBridge } from '../src/capabilityBridge';
 import { renderDenoEntrySource } from '../src/denoIsolateTemplates';

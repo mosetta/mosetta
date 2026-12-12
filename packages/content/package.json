@@ -25,6 +25,7 @@
     "./articleLists": "./src/articleLists.ts",
     "./media": "./src/media.ts",
     "./i18n": "./src/i18n.ts",
+    "./i18n-host": "./src/i18nHost.ts",
     "./roots": "./src/roots.ts",
     "./endpoints": "./src/endpoints.ts",
     "./pageEdits": "./src/pageEdits.ts",

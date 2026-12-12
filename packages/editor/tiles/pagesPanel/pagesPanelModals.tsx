@@ -1,6 +1,7 @@
 // Delete-page and move/rename confirmation modals for PagesPanel.
 import { ReactElement, useEffect, useState } from 'react';
-import { tileScopeClass, useComponent, useDi } from '@mosetta/react';
+import { useComponent, useDi } from '@mosetta/react';
+import { tileScopeClass } from '@mosetta/react/internal';
 import { ConfirmDialog, Modal, Select } from '@mosetta/ui';
 import '@mosetta/ui/select.css';
 import '@mosetta/ui/dialog.css';

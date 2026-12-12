@@ -21,3 +21,6 @@ export { ClientPreviewFrameHost } from './clientPreviewHost';
 export { EmbeddedTileNotFoundError, LocalTilesHolder } from './localTilesHolder';
 export { PREVIEW_FRAME_HOST_TOKEN } from '../../tiles/canvas/previewFrameHost';
 export type { IPreviewFrameHost } from '../../tiles/canvas/previewFrameHost';
+export { PAGE_MANAGER_TOKEN, TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
+export type { ITilesHolder, PageManager } from '@mosetta/runtime/client';
+export type { IBlueprintNodeDoc, IPageDoc } from '@mosetta/content';

@@ -1,7 +1,6 @@
 // Author SDK API Snapshot — @mosetta/core
-// Frozen public surface (118 public exports; 49 @internal excluded)
+// Frozen public surface (15 public exports; 0 @internal excluded)
 // Regenerate intentionally with: pnpm api:update
-export declare function activeThemeId(settings: IThemeSettings, chosen: string | null, systemScheme: TColorScheme | null): string;
 export declare abstract class AppError extends Error {
   isMe(error: unknown): error is this;
   readonly appErrorType: string;
@@ -15,36 +14,11 @@ export declare abstract class AppError extends Error {
   static isAnyAppError(error: unknown): error is AppError;
   static isAppError<T extends AppError>(error: unknown, type: T["appErrorType"]): error is T;
 }
-export declare function canonicalDepSpecifier(specifierOrParsed: string | IParsedDepId): string;
-export declare function cleanStyles(styles: unknown): TStyles;
-export declare function cleanStyleValue(value: unknown): string | null;
-export declare function cleanThemeSettings(settings: unknown): IThemeSettings | null;
-export declare function compareSpecificity(a: IParsedPattern, b: IParsedPattern): number;
-export declare function cssScopeClass(idOrRef: string | IBlueprintRefInput): string;
-export declare function defaultThemeSettings(): IThemeSettings;
-export declare function depAliasesOf(id: string): string[];
-export declare function depCdnPath(dep: string | IParsedDepId): string | null;
-export declare const DISTRIBUTION_TILE_NAME: "__palette__";
-export declare const DOCUMENT_QUERY_PARAM: "__mosetta_doc";
-export declare function entityArtifactPath(id: string, ext?: string): string | null;
-export declare class ErrorGate {
-  static fail<TError>(error: TError): TResult<never, TError>;
-  static normalize(caught: unknown, fallbackMessage?: string): IBoundaryErrorNormalization;
-  static ok<TValue>(value: TValue): TResult<TValue, never>;
-  static run<TValue>(operation: () => Promise<TValue> | TValue, options?: IErrorGateOptions): Promise<TGateOutcome<TValue>>;
-  static toJsonResponse(caught: unknown, options?: IJsonErrorResponseOptions): Response;
-}
 export declare class Errors {
   static assertNever(value: never, context?: string): never;
   static chain(error: unknown): readonly Error[];
   static toError(value: unknown): Error;
 }
-export declare function formatBlueprintRef(input: IBlueprintRefInput): string;
-export declare function formatDepId(specifier: string, version: string): string;
-export declare function formatDistributionId(pkg: string, version: string): string;
-export declare function formatDraftId(pkg: string, draft: string): string;
-export declare function formatPrefabRef(pkg: string, name: string): string;
-export declare function formatTileId(input: ITileIdInput): string;
 export interface IAddressing extends ILanguageSet {
   readonly scheme: "prefix";
 }
@@ -63,108 +37,16 @@ export interface IBlueprint extends IBlueprintNode {
   readonly pattern: string;
   readonly route?: IRouteMatch | undefined;
 }
-export interface IBlueprintNode extends IWithId {
+export interface IBlueprintNode {
   readonly children: IBlueprintNode[];
+  readonly id: string;
   readonly reference: string;
   readonly settings?: Record<string, unknown> | undefined;
   readonly slot?: string | undefined;
 }
-export interface IBlueprintRefInput {
-  readonly facet?: TTileFacet | undefined;
-  readonly pkg: string;
-  readonly tile: string;
-  readonly version: string;
-}
-export interface IBoundaryErrorNormalization {
-  readonly cause: Error;
-  readonly isAppError: boolean;
-  readonly payload: IBoundaryErrorPayload;
-}
-export interface IBoundaryErrorPayload {
-  readonly code: string;
-  readonly details?: Readonly<Record<string, unknown>> | undefined;
-  readonly message: string;
-  readonly retryable: boolean;
-  readonly status: number;
-  readonly traceId?: string | undefined;
-}
-export interface IErrorGateOptions {
-  readonly fallbackMessage?: string | undefined;
-  readonly onError?: ((error: Error, payload: IBoundaryErrorPayload) => void) | undefined;
-}
-export interface IHrefContext {
-  readonly addressing?: IAddressing | undefined;
-  readonly lang?: string | undefined;
-  readonly path: string;
-  readonly search: { readonly [x: string]: string; };
-}
-export interface IHrefOptions {
-  readonly lang?: string | undefined;
-  readonly query?: Readonly<Record<string, string | null>> | undefined;
-}
-export interface IJsonErrorResponseOptions extends IErrorGateOptions {
-  readonly headers?: Readonly<Record<string, string>> | undefined;
-  readonly traceId?: string | undefined;
-}
-export interface ILanguageOfAddress {
-  readonly lang: string;
-  readonly named: boolean;
-  readonly path: string;
-}
-export interface ILanguageScheme {
-  read(pathname: string, languages: ILanguageSet): ILanguageOfAddress;
-  write(path: string, lang: string, languages: ILanguageSet): string;
-}
 export interface ILanguageSet {
   readonly defaultLanguage: string;
   readonly languages: readonly string[];
-}
-export interface IParsedDepArtifact {
-  readonly ext: string;
-  readonly id: string;
-  readonly pkg: string;
-  readonly specifier: string;
-  readonly subpath: string | null;
-  readonly version: string;
-}
-export interface IParsedDepId {
-  readonly pkg: string;
-  readonly specifier: string;
-  readonly subpath: string | null;
-  readonly version: string;
-}
-export interface IParsedDraftId {
-  readonly draft: string;
-  readonly pkg: string;
-}
-export interface IParsedPackageName {
-  readonly full: string;
-  readonly name: string;
-  readonly scope: string | null;
-}
-export interface IParsedPattern {
-  readonly pattern: string;
-  readonly query: readonly TQueryRule[];
-  readonly segments: readonly TSegment[];
-}
-export interface IParsedPrefabRef {
-  readonly name: string;
-  readonly pkg: string;
-}
-export interface IParsedTileArtifact {
-  readonly ext: string;
-  readonly facet: "component" | "editor" | "server" | "script" | "styles" | "settings" | "events" | "prefab" | "ssr" | "doc" | "distribution";
-  readonly id: string;
-  readonly pkg: string;
-  readonly tile: string;
-  readonly tileBase: string;
-  readonly version: string;
-}
-export interface IParsedTileId {
-  readonly facet: "component" | "editor" | "server" | "script" | "styles" | "settings" | "events" | "prefab" | "ssr" | "doc" | "distribution";
-  readonly pkg: string;
-  readonly tile: string;
-  readonly version: string;
 }
 export interface IRouteMatch {
   readonly addressing?: IAddressing | undefined;
@@ -175,137 +57,20 @@ export interface IRouteMatch {
   readonly query: { readonly [x: string]: string; };
   readonly search?: Readonly<Record<string, string>> | undefined;
 }
-export declare function isCurrentPath(context: IHrefContext, target: string, under?: boolean): boolean;
-export declare function isDepId(id: string): boolean;
-export declare function isModuleUrl(idOrUrl: string): boolean;
-export declare const isRightToLeft: (lang: string | undefined) => boolean;
-export interface IStyleProperty {
-  readonly choices?: readonly string[] | undefined;
-  readonly group: "text" | "box" | "border" | "layout" | "effects";
-  readonly input: "text" | "color" | "choice";
-  readonly label: string;
-  readonly name: string;
-  readonly placeholder?: string | undefined;
-}
 export interface IStyleVariable {
   readonly kind: "color" | "font" | "value";
   readonly label: string;
   readonly name: string;
   readonly value?: string | undefined;
 }
-export declare function isValidPackageName(input: string): boolean;
-export interface IThemeSettings {
-  readonly defaultTheme: string;
-  readonly followSystem: boolean;
-  readonly paintPage?: boolean | undefined;
-  readonly storageKey: string;
-  readonly themes: readonly IThemeVariant[];
-  readonly variables: readonly IThemeVariable[];
-}
-export interface IThemeVariable {
-  readonly google?: boolean | undefined;
-  readonly key: string;
-  readonly kind: "color" | "font" | "value";
-  readonly label: string;
-}
-export interface IThemeVariant {
-  readonly id: string;
-  readonly label: string;
-  readonly scheme: "light" | "dark";
-  readonly values: { readonly [x: string]: string; };
-}
-export interface ITileIdInput {
-  readonly facet: "component" | "editor" | "server" | "script" | "styles" | "settings" | "events" | "prefab" | "ssr" | "doc" | "distribution";
-  readonly pkg: string;
-  readonly tile: string;
-  readonly version: string;
-}
-export interface ITileReference extends IWithTileName, IWithVersion, IWithNamespace, IWithType {}
-export interface IWithBlueprintNode {
-  readonly moduleTreeNode: IBlueprintNode;
-}
-export interface IWithError {
-  readonly error?: AppError | undefined;
-}
-export interface IWithId {
-  readonly id: string;
-}
-export interface IWithNamespace {
-  readonly namespace: string;
-}
-export interface IWithPage {
-  readonly page: IBlueprint;
-}
-export interface IWithTileName {
+export interface ITileReference {
   readonly name: string;
-}
-export interface IWithTileReference {
-  readonly reference: ITileReference;
-}
-export interface IWithType {
+  readonly namespace: string;
   readonly type: string;
-}
-export interface IWithVersion {
   readonly version: string;
 }
-export declare const languageScheme: (name?: string) => ILanguageScheme;
-export declare function matchPattern(parsed: IParsedPattern, url: URL): IRouteMatch | null;
-export declare const MOBILE_MAX_WIDTH: 640;
-export declare const PACKAGE_NAME_RE: RegExp;
-export declare function packageOfId(id: string): string | null;
-export declare class PageNotFoundError extends AppError {
-  constructor(pattern: string, parentError?: Error);
-  readonly pattern: string;
-}
-export declare function parseBlueprintRef(ref: string): IParsedTileId | null;
-export declare function parseDepArtifactPath(artifactPath: string): IParsedDepArtifact | null;
-export declare function parseDepId(id: string): IParsedDepId | null;
-export declare function parseDraftId(id: string): IParsedDraftId | null;
-export declare function parsePackageName(input: string): IParsedPackageName | null;
-export declare function parsePattern(pattern: string): IParsedPattern;
-export declare function parsePrefabRef(ref: string): IParsedPrefabRef | null;
-export declare function parseTileArtifactPath(artifactPath: string): IParsedTileArtifact | null;
-export declare function parseTileId(id: string): IParsedTileId | null;
-export declare const pathInLanguage: (path: string, lang: string, languages: ILanguageSet) => string;
-export declare function resolveHref(context: IHrefContext, target?: string, options?: IHrefOptions): string;
-export declare class RoutePatternError extends AppError {
-  constructor(pattern: string, detail: string);
-  readonly pattern: string;
-}
-export declare const splitPath: (pathname: string) => string[];
-export declare const STYLE_ATTRIBUTE: "data-mosetta-style";
-export declare const STYLE_PROPERTIES: readonly IStyleProperty[];
-export declare const STYLE_STATES: readonly TStyleState[];
-export declare const stylePartKey: (nodeId: string, part: string) => string;
-export declare function stylerCss(nodeId: string, styles: unknown): string;
-export declare const STYLES_SETTING: "styles";
-export declare function systemTheme(settings: IThemeSettings, scheme: TColorScheme): IThemeVariant | null;
 export type TAppErrorExposure = 'public' | 'internal';
-export type TColorScheme = 'light' | 'dark';
-export type TGateOutcome<TValue> = | { readonly ok: true; readonly value: TValue } | { readonly ok: false; readonly error: IBoundaryErrorPayload; readonly cause: Error };
-export declare const THEME_ATTRIBUTE: "data-mosetta-theme";
-export declare const THEME_ROLES: readonly IThemeRole[];
-export declare const themeChoiceAttribute: (storageKey: string) => string;
-export declare function themeChoiceScript(storageKey: string): string;
-export declare function themeCss(nodeId: string, raw: unknown): string;
-export declare function themeFontsHref(raw: unknown): string | null;
-export declare const themeStorageName: (storageKey: string) => string;
-export declare const themeVariable: (key: string) => string;
-export declare const TILE_FACETS: ReadonlySet<TTileFacet>;
-export declare function tileArtifactFilename(tile: string, facet: TTileFacet, ext?: string): string;
-export declare function tileArtifactPath(idOrRef: string | IBlueprintRefInput, ext?: string): string | null;
-export declare function tileBaseOf(tile: string): string;
-export declare function tileCssFilename(tile: string, facet?: TTileFacet): string;
-export type TLanguageSchemeName = 'prefix';
 export type TPartStyles = Readonly<Partial<Record<TStyleState, TStyleDeclarations>>>;
-export type TResult<TValue, TError = string> = | { readonly ok: true; readonly value: TValue } | { readonly ok: false; readonly error: TError };
 export type TStyleDeclarations = Readonly<Record<string, string>>;
-export type TStyleGroup = 'text' | 'box' | 'border' | 'layout' | 'effects';
 export type TStyles = Readonly<Record<string, TPartStyles>>;
 export type TStyleState = 'base' | 'hover' | 'mobile' | 'current';
-export type TThemeVariableKind = 'color' | 'font' | 'value';
-export type TTileFacet = | 'component' | 'editor' | 'server' | 'script' | 'styles' | 'settings' | 'events' | 'prefab' | 'ssr' | 'doc' | 'distribution';
-export declare class UnexpectedVariantError extends AppError {
-  constructor(value: unknown, context?: string);
-  readonly value: unknown;
-}

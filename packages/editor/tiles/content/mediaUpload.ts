@@ -3,7 +3,7 @@
 import { MEDIA_COMPLETE_PATH, MEDIA_PUBLISH_PATH, mediaIssue, parseMediaReference } from '@mosetta/content/media';
 import { mediaDigest } from '@mosetta/content/mediaDigest';
 import { DiContainer } from '@mosetta/di';
-import { MEDIA_UPLOAD_TOKEN } from '@mosetta/react';
+import { MEDIA_UPLOAD_TOKEN } from '@mosetta/react/internal';
 import { EditorRequestError, EditorValidationError } from '../../src/errors';
 import { SCOPE_PARAM } from '../workbench/workbenchAddress';
 

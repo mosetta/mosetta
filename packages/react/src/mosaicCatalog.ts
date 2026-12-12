@@ -1,6 +1,6 @@
 // Three-tier browser catalog state (`index.json` + on-demand `<pkg>@<ver>/manifest.json`) for MosaicTilesHolder.
-import { mergeTileHosts } from '@mosetta/core';
-import type { ITileDescriptorLike, ITileHostDescriptors } from '@mosetta/core';
+import { mergeTileHosts } from '@mosetta/core/internal';
+import type { ITileDescriptorLike, ITileHostDescriptors } from '@mosetta/core/internal';
 import {
   extractPackageVersionsFromRefs,
   parseReleaseManifest,

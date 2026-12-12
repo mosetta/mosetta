@@ -4,7 +4,8 @@
  */
 import { useState } from 'react';
 import type { ReactElement } from 'react';
-import { Link, useRouter } from '@mosetta/react';
+import { Link } from '@mosetta/react';
+import { useRouter } from '@mosetta/react/internal';
 import { RolePolicy } from '@mosetta/server-action/access';
 import type { IPermissionScope } from '@mosetta/server-action/access';
 import { ConfirmDialog } from '@mosetta/ui';

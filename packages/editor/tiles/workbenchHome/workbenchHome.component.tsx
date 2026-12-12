@@ -6,7 +6,8 @@
 // it is published, and beside it what is worth knowing at a glance. One page under
 // `/workbench/{...rest}`: whatever the sidebar's links name that no other page answers lands here.
 import type { ReactElement } from 'react';
-import { defineComponentSide, Link, markInternalTile, useIsPreviewMode, useRoute } from '@mosetta/react';
+import { defineComponentSide, Link, useIsPreviewMode, useRoute } from '@mosetta/react';
+import { markInternalTile } from '@mosetta/react/internal';
 import { useServerAction } from '@mosetta/react/server-action';
 import { listPagesToken } from '../content/contentCommon';
 import type { IPageListEntry } from '../content/contentCommon';

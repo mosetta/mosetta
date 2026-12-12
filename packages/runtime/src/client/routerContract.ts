@@ -1,6 +1,6 @@
 import { SingleDiToken } from '@mosetta/di';
 import type { IBlueprint, IRouteMatch } from '@mosetta/core';
-import { DOCUMENT_QUERY_PARAM, languageScheme, matchPattern, parsePattern } from '@mosetta/core';
+import { DOCUMENT_QUERY_PARAM, languageScheme, matchPattern, parsePattern } from '@mosetta/core/internal';
 import type { IPageDocument } from './routerHost';
 
 export interface INavigateOptions {

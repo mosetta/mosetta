@@ -1,4 +1,4 @@
-import { isDepId, parseBlueprintRef } from '@mosetta/core';
+import { isDepId, parseBlueprintRef } from '@mosetta/core/internal';
 import type {
   IGcCategoryCounts,
   IGcObjectInfo,

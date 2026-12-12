@@ -6,7 +6,7 @@ import { JSDOM } from 'jsdom';
 import { afterEach, describe, expect, it } from 'vitest';
 import * as coreNaming from '@mosetta/core/naming';
 import { DocIndex, tileDocHref, tileDocModule } from '@mosetta/build/docs';
-import { DefaultRootComponent, NODE_ID_ATTRIBUTE, parseReference, tileScopeClass } from '@mosetta/react';
+import { DefaultRootComponent, NODE_ID_ATTRIBUTE, parseReference, tileScopeClass } from '@mosetta/react/internal';
 import * as runtimeNaming from '@mosetta/runtime/naming';
 import { COLD_BUILD_TIMEOUT } from './harness/coldBuild.mjs';
 import {
@@ -598,7 +598,7 @@ describe('Feature 4 (CSS & Docs): CSS scoping, React scope parity & tileDocHref'
       const bundleTmp = tracker.makeTempDir('pnp-f4-react-dom-');
       const mountSource = [
         "import { createRoot } from 'react-dom/client';",
-        "import { DefaultRootComponent, NODE_ID_ATTRIBUTE, tileScopeClass } from '@mosetta/react';",
+        "import { DefaultRootComponent, NODE_ID_ATTRIBUTE, tileScopeClass } from '@mosetta/react/internal';",
         "import { MODULES_HOLDER_GLOBAL } from '@mosetta/runtime/client';",
         'export async function renderScopedCard() {',
         "  const ref = '@mosetta/blog-kit@0.0.6/forms/card';",

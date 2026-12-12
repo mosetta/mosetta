@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
-import { tileScopeClass, useComponent } from '@mosetta/react';
+import { useComponent } from '@mosetta/react';
+import { tileScopeClass } from '@mosetta/react/internal';
 import { useServerActionCall } from '@mosetta/react/server-action';
 import { ConfirmDialog, Modal, Select } from '@mosetta/ui';
 import '@mosetta/ui/dialog.css';

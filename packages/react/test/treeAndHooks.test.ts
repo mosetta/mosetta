@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { AppError } from '@mosetta/core';
-import type { IThemeSettings } from '@mosetta/core';
+import type { IThemeSettings } from '@mosetta/core/internal';
 import { DiContainer } from '@mosetta/di';
 import {
   DefaultPageManager,

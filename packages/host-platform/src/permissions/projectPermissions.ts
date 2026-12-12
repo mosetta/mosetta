@@ -1,5 +1,6 @@
-import { AppError, mergeTileHosts } from '@mosetta/core';
-import type { ITileDescriptorLike } from '@mosetta/core';
+import { AppError } from '@mosetta/core';
+import { mergeTileHosts } from '@mosetta/core/internal';
+import type { ITileDescriptorLike } from '@mosetta/core/internal';
 import { PermissionCatalogue } from '@mosetta/content/access';
 import type { IPermissionDefinition } from '@mosetta/content/access';
 import { StoreConnectors, tileHostsOf } from '@mosetta/stores';

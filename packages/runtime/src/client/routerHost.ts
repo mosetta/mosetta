@@ -1,5 +1,5 @@
 import type { IBlueprint } from '@mosetta/core';
-import { isRightToLeft } from '@mosetta/core';
+import { isRightToLeft } from '@mosetta/core/internal';
 import type { IHeadWriter } from './headWriter';
 
 /** What a page's document carries beyond its tree, as the server answers DOCUMENT_QUERY_PARAM. */

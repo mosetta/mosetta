@@ -6,10 +6,12 @@
 //
 // A component facet, not a page-level script, on purpose: the agent then arrives, loads and dies
 // through the very protocol it serves — one code path for every module of a page.
-import { defineComponentSide, markInternalTile } from '@mosetta/react';
+import { defineComponentSide } from '@mosetta/react';
+import { markInternalTile } from '@mosetta/react/internal';
 import { withOverrides } from '@mosetta/content/preview';
 import type { TOverrides } from '@mosetta/content/preview';
-import { useComponent, usePreviewType, PALETTE_PREVIEW, useSettings, parseReference } from '@mosetta/react';
+import { useComponent, usePreviewType, PALETTE_PREVIEW, useSettings } from '@mosetta/react';
+import { parseReference } from '@mosetta/react/internal';
 import { useDi } from '@mosetta/react';
 import { PAGE_MANAGER_TOKEN, REF_VIEWS_TOKEN } from '@mosetta/runtime/client';
 import { useEffect, useRef } from 'react';

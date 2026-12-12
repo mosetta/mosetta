@@ -1,5 +1,5 @@
 import { Errors } from '@mosetta/core';
-import { defineEditorSide, useMediaUpload, useSettingsDraft, useThemeVariables } from '@mosetta/react';
+import { defineEditorSide, useMediaUpload, useSettingsDraft, useThemeVariables } from '@mosetta/react/editor';
 import { useRef, useState } from 'react';
 import { editorForm, FormLabel, Input, StylerForm, Text } from '@mosetta/ui';
 import '@mosetta/ui/base.css';

@@ -1,7 +1,7 @@
 // The LANDING SPACE in the preview's own copy of the page: where a block is about to go, the agent
 // makes room for it (previewBridge.component.tsx renders the emptiness), so the overlay can frame
 // the very spot. Pure tree surgery — the editor's document never holds the node.
-import { DEFAULT_SLOT } from '@mosetta/react';
+import { DEFAULT_SLOT } from '@mosetta/react/internal';
 import type { IBlueprint, IBlueprintNode } from '@mosetta/core';
 import { isOutletReference, unitOwnerOf } from '@mosetta/content/units';
 import { LANDING_NODE_ID } from './previewBridgeCommon';

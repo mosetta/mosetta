@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SLOT } from '@mosetta/react';
+import { DEFAULT_SLOT } from '@mosetta/react/internal';
 import type { IBlueprintNodeDoc, IEditingState } from '@mosetta/content';
 import { TreeViewModel } from '../tiles/treeView/treeViewModel';
 

@@ -117,20 +117,33 @@ export interface INodeState {
 }
 
 // Keyed BY THE CONTAINER — one store per application, found without registering anything during
-// render (a lazy WeakMap get is idempotent; a DI registration is not). The container is the
-// application's identity everywhere else too.
-const nodeStates = new WeakMap<DiContainer, Map<string, INodeState>>();
+// render (a lazy WeakMap get is idempotent; a DI registration is not). Backed by a `Symbol.for`
+// WeakMap so separately bundled `@mosetta/react` and `@mosetta/react/internal` / `/editor` / `/start`
+// artifacts share the same per-container store without leaking state across containers.
+const NODE_STATES_SYMBOL = Symbol.for('mosetta.react.nodeStates.v1');
+type TNodeStatesMap = WeakMap<DiContainer, Map<string, INodeState>>;
+
+function nodeStatesStore(): TNodeStatesMap {
+  const host = globalThis as Record<symbol, TNodeStatesMap | undefined>;
+  let store = host[NODE_STATES_SYMBOL];
+  if (!store) {
+    store = new WeakMap<DiContainer, Map<string, INodeState>>();
+    host[NODE_STATES_SYMBOL] = store;
+  }
+  return store;
+}
 
 export function nodeStatesOf(di: DiContainer): Map<string, INodeState> {
-  let states = nodeStates.get(di);
+  const store = nodeStatesStore();
+  let states = store.get(di);
   if (!states) {
     states = new Map();
-    nodeStates.set(di, states);
+    store.set(di, states);
   }
   return states;
 }
 
-const NodeContext = new ProvidedContext<INodePointer>('node');
+const NodeContext = new ProvidedContext<INodePointer>('node', { shared: true });
 
 export const ProvideNode = NodeContext.Provide;
 

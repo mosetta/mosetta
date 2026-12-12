@@ -56,6 +56,13 @@ export const AUTHOR_SDK_ENTRIES = [
     tsconfig: 'packages/react/tsconfig.json',
   },
   {
+    id: 'mosetta-react--editor',
+    specifier: '@mosetta/react/editor',
+    packageDir: 'packages/react',
+    entryFile: 'packages/react/src/editor.ts',
+    tsconfig: 'packages/react/tsconfig.json',
+  },
+  {
     id: 'mosetta-react--server-action',
     specifier: '@mosetta/react/server-action',
     packageDir: 'packages/react',

@@ -9,7 +9,9 @@
     "./store": "./tiles/store/store.server.ts",
     "./vault": "./tiles/vault/vault.server.ts"
   },
-  "mosetta": {},
+  "mosetta": {
+    "internal": true
+  },
   "devDependencies": {
     "@mosetta/editor": "workspace:*"
   }

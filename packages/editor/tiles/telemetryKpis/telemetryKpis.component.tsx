@@ -3,7 +3,8 @@
  * @ui-case workbench.telemetry-kpis.summary-and-error-state — Telemetry KPI cards display traces, visitors, events, and highlighted error count, and show fetch errors
  */
 import { Errors } from '@mosetta/core';
-import { defineComponentSide, markInternalTile, useIsPreviewMode, useSettings } from '@mosetta/react';
+import { defineComponentSide, useIsPreviewMode, useSettings } from '@mosetta/react';
+import { markInternalTile } from '@mosetta/react/internal';
 import { useEffect, useState, type ReactElement } from 'react';
 import { useHostCapability } from '../workbench/projectInfo';
 import { TelemetryClient } from '../../src/telemetry/telemetryClient';

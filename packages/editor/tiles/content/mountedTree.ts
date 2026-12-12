@@ -10,7 +10,7 @@ import { Errors } from '@mosetta/core';
 import type { IBlueprintNode } from '@mosetta/core';
 import { formatBlueprintRef } from '@mosetta/runtime/naming';
 import type { DiContainer } from '@mosetta/di';
-import type { IMountHandle, IRootComponentSide } from '@mosetta/react';
+import type { IMountHandle, IRootComponentSide } from '@mosetta/react/internal';
 import type { IMountPreview, ITilesHolder } from '@mosetta/runtime/client';
 import { EditorUnavailableError } from '../../src/errors';
 

@@ -1,4 +1,4 @@
-import { defineEditorSide, useSettingsDraft, useThemeVariables } from '@mosetta/react';
+import { defineEditorSide, useSettingsDraft, useThemeVariables } from '@mosetta/react/editor';
 import { FormLabel, StylerForm } from '@mosetta/ui';
 import '@mosetta/ui/base.css';
 import '@mosetta/ui/typography.css';

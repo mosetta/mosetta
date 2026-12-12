@@ -16,7 +16,7 @@ import { renderToReadableStream } from 'react-dom/server.edge';
 import { createRootRenderer } from '@mosetta/server/ssr';
 import { FULL_APP_PREVIEW } from '@mosetta/runtime/client';
 import type { IShellRequest, IRootRenderer } from '@mosetta/server/ssr';
-import { isRightToLeft } from '@mosetta/core';
+import { isRightToLeft } from '@mosetta/core/internal';
 
 interface IShellEnvelopeMeta {
   readonly title: string;

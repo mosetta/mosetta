@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STYLE_PROPERTIES } from '@mosetta/core';
+import { STYLE_PROPERTIES } from '@mosetta/core/internal';
 import type { IStyleVariable } from '@mosetta/core';
 import { ClassNames } from '../src/cn';
 import { StyleVariants } from '../src/variants';

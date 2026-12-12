@@ -1,45 +1,11 @@
 // Author SDK API Snapshot — @mosetta/content/i18n
-// Frozen public surface (18 public exports; 3 @internal excluded)
+// Frozen public surface (5 public exports; 0 @internal excluded)
 // Regenerate intentionally with: pnpm api:update
 export declare const DEFAULT_LANGUAGES: ILanguages;
-export interface ILanguageOfPath {
-  readonly lang: string;
-  readonly pathname: string;
-  readonly prefixed: boolean;
-}
 export interface ILanguages {
   readonly defaultLanguage: string;
   readonly languages: readonly string[];
 }
 export declare const isRightToLeft: (lang: string | undefined) => boolean;
-export interface ITranslateContext {
-  readonly instructions?: string | undefined;
-  readonly page?: string | undefined;
-}
-export interface ITranslateItem {
-  readonly id: string;
-  readonly role?: string | undefined;
-  readonly text: string;
-}
-export interface ITranslateRequest {
-  readonly context?: ITranslateContext | undefined;
-  readonly from: string;
-  readonly items: readonly ITranslateItem[];
-  readonly to: string;
-}
-export interface ITranslateResponse {
-  readonly items: readonly { readonly id: string; readonly text: string; }[];
-}
-export interface ITranslateSegment {
-  readonly role?: string | undefined;
-  readonly text: string;
-}
-export declare function languageOfPath(pathname: string, languages: ILanguages): ILanguageOfPath;
-export declare const MAX_TRANSLATE_CHARS: 40000;
-export declare const MAX_TRANSLATE_CONTEXT: 4000;
-export declare const MAX_TRANSLATE_ITEMS: 200;
-export declare const MAX_TRANSLATE_ROLE: 200;
-export declare function metaInLanguage<TMeta extends IMetaWithWords>(meta: TMeta | undefined, lang: string): Omit<TMeta, "i18n"> | undefined;
 export declare function parseLanguages(config: unknown): ILanguages;
 export declare const pathInLanguage: (path: string, lang: string, languages: ILanguageSet) => string;
-export declare const TRANSLATE_PATH: "/__mosetta__/translate";

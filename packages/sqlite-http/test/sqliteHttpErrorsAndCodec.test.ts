@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { AppError, Errors, UnexpectedVariantError } from '@mosetta/core';
+import { AppError, Errors } from '@mosetta/core';
+import { UnexpectedVariantError } from '@mosetta/core/internal';
 import {
   HranaError,
   HranaNamespacePool,

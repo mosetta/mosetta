@@ -2,8 +2,9 @@
 // (`var(--theme-accent)`) and what the canvas's theme control switches. A theme is any node whose
 // settings are theme settings (@mosetta/core theme.ts): a theme block on the node's path from the
 // root, or one a prefab on that path wraps its outlet in (the site's theme prefab around the page).
-import { cleanThemeSettings, themeVariable } from '@mosetta/core';
-import type { IStyleVariable, IThemeSettings, IThemeVariant } from '@mosetta/core';
+import { cleanThemeSettings, themeVariable } from '@mosetta/core/internal';
+import type { IStyleVariable } from '@mosetta/core';
+import type { IThemeSettings, IThemeVariant } from '@mosetta/core/internal';
 import { isOutletReference } from '@mosetta/content';
 import type { IBlueprintNodeDoc } from '@mosetta/content';
 

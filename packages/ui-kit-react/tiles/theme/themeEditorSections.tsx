@@ -1,8 +1,8 @@
 // Sub-components of the Theme tile's editor form: theme tabs, theme behavior flags,
 // and individual variable editor rows.
 import { ReactElement } from 'react';
-import { themeVariable } from '@mosetta/core';
-import type { IThemeVariable, TThemeVariableKind } from '@mosetta/core';
+import { themeVariable } from '@mosetta/core/internal';
+import type { IThemeVariable, TThemeVariableKind } from '@mosetta/core/internal';
 import type { IThemeSettings, IThemeVariant } from './themeCommon';
 import { ThemeEditorModel } from './themeEditorModel';
 

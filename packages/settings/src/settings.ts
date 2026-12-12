@@ -5,7 +5,7 @@
 // block takes before writing it, and where settings are checked before they are saved. The schema
 // is never shipped to a page: nothing a visitor loads imports it.
 import { toJSONSchema, z } from 'zod/v4';
-import { STYLE_PROPERTIES } from '@mosetta/core';
+import { STYLE_PROPERTIES } from '@mosetta/core/internal';
 import type { TStyles, TStyleState } from '@mosetta/core';
 
 export { z };

@@ -48,14 +48,19 @@ export interface IWithType {
   readonly type: string;
 }
 
-export interface ITileReference extends IWithTileName, IWithVersion, IWithNamespace, IWithType {
+export interface ITileReference {
+  readonly name: string;
+  readonly version: string;
+  readonly namespace: string;
+  readonly type: string;
 }
 
 export interface IWithTileReference {
   readonly reference: ITileReference;
 }
 
-export interface IBlueprintNode extends IWithId {
+export interface IBlueprintNode {
+  readonly id: string;
   readonly reference: string;
   readonly children: IBlueprintNode[];
   readonly slot?: string;

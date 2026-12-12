@@ -1,7 +1,6 @@
 import { defineComponentSide } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
-import { ServerActionToken } from '@mosetta/server-action/core';
-import { EServerActionStart, ServerData } from '@mosetta/server-action/client';
+import { EServerActionStart, ServerActionToken, ServerData } from '@mosetta/server-action/core';
 
 // The start axis under SSR: the START_FROM_SERVER query executes DURING the
 // server render (the page ships with data, never 'action-loading'); the START_FROM_CLIENT query

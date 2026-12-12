@@ -1,5 +1,5 @@
-import { ErrorGate } from '@mosetta/core';
-import type { TResult } from '@mosetta/core';
+import { ErrorGate } from '@mosetta/core/internal';
+import type { TResult } from '@mosetta/core/internal';
 import type { IMediaBackendOpen, IMediaStorageBackend } from '@mosetta/media';
 import type { IS3Connector, IS3Credentials, IStoreConnector, IWebConnector } from '@mosetta/stores';
 import { mediaStorageFingerprint } from '@mosetta/tenancy';

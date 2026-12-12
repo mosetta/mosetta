@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { AppError } from '../src/core';
 import {
-  AppError,
   ManifestValidationError,
   classifyPackageExports,
   isTileFacetFile,
   parseMosettaManifest,
-} from '../src/core';
+} from '../src/internal';
 
 describe('@mosetta/core manifest schema and exports classifier', () => {
   it('validates all 14 package.json#mosetta fields', () => {

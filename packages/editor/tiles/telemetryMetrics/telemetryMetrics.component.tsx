@@ -3,7 +3,8 @@
  * @ui-case workbench.telemetry-metrics.presets-and-visualizations — Metrics view switches query presets, renders scalar, timeseries, and table bar aggregations with drill-down, and surfaces errors
  */
 import { Errors } from '@mosetta/core';
-import { defineComponentSide, markInternalTile, useDiOptional, useIsPreviewMode, useRoute, useSettings } from '@mosetta/react';
+import { defineComponentSide, useDiOptional, useIsPreviewMode, useRoute, useSettings } from '@mosetta/react';
+import { markInternalTile } from '@mosetta/react/internal';
 import { ROUTER_TOKEN } from '@mosetta/runtime/client';
 import type { IAggregateResult } from '@mosetta/telemetry';
 import { TelemetryTimeRangeParser } from '@mosetta/telemetry/query';

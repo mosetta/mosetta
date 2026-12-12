@@ -410,7 +410,7 @@ export function discoverRoots(fileSystem, root, { resolver, includeDev = true, l
       namespace,
       version: releaseVersionOf(pkg.version, namespace, root),
       isDev: false,
-      allowHostSeams: Boolean(mosetta.internal || mosetta.service),
+      allowHostSeams: Boolean(mosetta.internal || mosetta.service || mosetta.base),
     };
     rootByDir.set(root, entry);
     roots.push(entry);
@@ -469,7 +469,7 @@ export function discoverRoots(fileSystem, root, { resolver, includeDev = true, l
             namespace: validated.namespace,
             version,
             isDev: effectiveDev,
-            allowHostSeams: Boolean(validated.mosetta.internal || validated.mosetta.service),
+            allowHostSeams: Boolean(validated.mosetta.internal || validated.mosetta.service || validated.mosetta.base),
           };
           rootByDir.set(dir, entry);
           roots.push(entry);

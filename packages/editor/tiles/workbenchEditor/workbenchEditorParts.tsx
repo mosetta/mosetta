@@ -1,7 +1,8 @@
 // Tab strip, canvas host, and main editor desk layout for the workbench editor page.
 import { useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
-import { ProvideDiScope, useDi, useDiScope } from '@mosetta/react';
+import { useDi } from '@mosetta/react';
+import { ProvideDiScope, useDiScope } from '@mosetta/react/internal';
 import { BlockScope, DI_CONTAINER_TOKEN } from '@mosetta/di';
 import { DockTab, DOCK_TAB_TOKEN } from '@mosetta/ui';
 import type { ITileReference } from '@mosetta/core';

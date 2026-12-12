@@ -1,4 +1,4 @@
-import { STORE_INDEX_KEY } from '@mosetta/core';
+import { STORE_INDEX_KEY } from '@mosetta/core/internal';
 import type { IStoreConnector } from '@mosetta/stores';
 import { GcMetadataReader, GcMetadataSweeper } from '@mosetta/tenancy';
 import type { IGcProjectSqlState, IProjectRecord, ISqlDatabase } from '@mosetta/tenancy';

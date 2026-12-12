@@ -6,7 +6,16 @@
  * @ui-case workbench.pages.prefabs-lifecycle [browser] — Create prefab, expose open field, publish v1 and v2, and delete prefab
  */
 // Pages and prefabs directory panel (tree view and compact picker) + workbench list router.
-import { defineComponentSide, Link, markInternalTile, useComponent, useDi, useIsPreviewMode, useRoute, useSettings } from '@mosetta/react';
+import {
+  defineComponentSide,
+  Link,
+  useComponent,
+  useDi,
+  useIsPreviewMode,
+  useRoute,
+  useSettings,
+} from '@mosetta/react';
+import { markInternalTile } from '@mosetta/react/internal';
 import { ensureQueryParams } from '@mosetta/runtime/dom';
 import { useServerAction } from '@mosetta/react/server-action';
 import { DI_CONTAINER_TOKEN } from '@mosetta/di';

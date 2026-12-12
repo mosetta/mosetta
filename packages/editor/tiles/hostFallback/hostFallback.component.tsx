@@ -9,7 +9,8 @@
 // through the ordinary tree renderer, so a module that throws is caught by the ordinary error
 // boundary — which renders the page's fallback. Every synthetic page the editor mounts names this
 // one, and what cannot render says so in the editor's words instead of the exception's.
-import { defineFallbackSide, markInternalTile } from '@mosetta/react';
+import { defineFallbackSide } from '@mosetta/react';
+import { markInternalTile } from '@mosetta/react/internal';
 import { useError } from '@mosetta/react';
 import '../content/workbenchScale.css';
 import './hostFallback.css';

@@ -5,7 +5,7 @@
 // `tools` it plays for the site: the assistant's).
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
-import { defineEditorSide, useEditorEndpoint, useSettingsDraft } from '@mosetta/react';
+import { defineEditorSide, useEditorEndpoint, useSettingsDraft } from '@mosetta/react/editor';
 import { moduleParts, paletteToolIdOf, toolIdOf } from '@mosetta/server-action/mcp';
 import type { IMcpTool, IOfferingModule } from '@mosetta/server-action/mcp';
 import { Composer } from '@mosetta/ui';

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AppError, compareSpecificity, matchPattern, parsePattern, RoutePatternError, splitPath } from '../src/core';
+import { AppError } from '../src/core';
+import { compareSpecificity, matchPattern, parsePattern, RoutePatternError, splitPath } from '../src/internal';
 
 describe('route patterns', () => {
   it('parses and matches literal, param, rest, and query segments', () => {

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IPageDoc } from '@mosetta/content';
 import { DI_CONTAINER_TOKEN, DiContainer, GlobalScope } from '@mosetta/di';
-import { nodeStatesOf, ProvideDi, ProvideDiScope, ProvideNode } from '@mosetta/react';
+import { nodeStatesOf, ProvideDi, ProvideDiScope, ProvideNode } from '@mosetta/react/internal';
 import { PAGE_MANAGER_TOKEN, ROUTER_TOKEN } from '@mosetta/runtime/client';
 import type { IAggregateResult, IPipelineResult, ITelemetryEvent, ITelemetryQueryResult } from '@mosetta/telemetry';
 import type { IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';

@@ -6,7 +6,8 @@
 import { useState } from 'react';
 import type { ReactElement, ReactPortal } from 'react';
 import { createPortal } from 'react-dom';
-import { tileScopeClass, useComponent } from '@mosetta/react';
+import { useComponent } from '@mosetta/react';
+import { tileScopeClass } from '@mosetta/react/internal';
 import type { IUpgradeGroup } from './blockUpgrades';
 import './updatesModal.css';
 

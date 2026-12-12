@@ -9,7 +9,7 @@ import {
   prefabReference,
 } from '@mosetta/content';
 import { workbenchRolesOf } from '@mosetta/content/workbench';
-import { mergeTileHosts } from '@mosetta/core';
+import { mergeTileHosts } from '@mosetta/core/internal';
 import { extractPackageVersionsFromRefs } from '@mosetta/runtime/catalog';
 import { parseBlueprintRef, tileArtifactPath } from '@mosetta/runtime/naming';
 import { DiService, SingleDiToken } from '@mosetta/di';

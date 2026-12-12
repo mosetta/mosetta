@@ -1,7 +1,7 @@
 import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
 import { PROJECT_INFO_PATH } from '@mosetta/content/host';
 import type { THostCapabilities } from '@mosetta/content/host';
-import { handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n';
+import { handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n-host';
 import { MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
 import { MEDIA_LIST_PATH, MEDIA_UPLOAD_PATH } from '@mosetta/content/media';
 import { PREVIEW_OPEN_PATH } from '@mosetta/content/preview';

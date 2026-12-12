@@ -1,6 +1,6 @@
 import { enrichArticleLists } from '@mosetta/content/articleLists';
 import type { IPageMeta } from '@mosetta/content/articleLists';
-import { metaInLanguage } from '@mosetta/content/i18n';
+import { metaInLanguage } from '@mosetta/content/i18n-host';
 import type { ILanguages } from '@mosetta/content/i18n';
 import { EMPTY_SITE_MANIFEST, MANIFEST_PATH, parseSiteManifest } from '@mosetta/content/manifest';
 import type { ISiteManifest } from '@mosetta/content/manifest';

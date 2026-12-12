@@ -3,7 +3,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactElement, ReactPortal } from 'react';
 import { createPortal } from 'react-dom';
 import { Errors } from '@mosetta/core';
-import { tileScopeClass, useComponent } from '@mosetta/react';
+import { useComponent } from '@mosetta/react';
+import { tileScopeClass } from '@mosetta/react/internal';
 import { NewTileCreatedView, NewTileFormView } from './newTileForm';
 import {
   devTileCreatorClient,

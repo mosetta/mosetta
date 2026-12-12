@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AppError, ErrorGate } from '../src/core';
+import { AppError } from '../src/core';
+import { ErrorGate } from '../src/internal';
 
 class PublicConflictError extends AppError {
   constructor() {

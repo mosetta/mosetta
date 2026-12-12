@@ -5,8 +5,8 @@
 import { EditingSession, editingSessionHubOf, PageTreeOps } from '@mosetta/content';
 import type { IBlueprintNodeDoc, IEditingState, IPageMeta, IPageMetaWords } from '@mosetta/content';
 import { DiContainer } from '@mosetta/di';
-import { EDITOR_VIEWS_TOKEN, SETTINGS_DRAFT_TOKEN } from '@mosetta/react';
-import type { IFieldBinding, ISettingsDraftContract } from '@mosetta/react';
+import { EDITOR_VIEWS_TOKEN, SETTINGS_DRAFT_TOKEN } from '@mosetta/react/internal';
+import type { IFieldBinding, ISettingsDraftContract } from '@mosetta/react/internal';
 import { isRefValue } from '@mosetta/runtime/client';
 import type { IRefTreeNode } from '@mosetta/runtime/client';
 import { ensurePrefabTrees, isPartId, prefabPartOf, PrefabTrees } from './prefabParts';

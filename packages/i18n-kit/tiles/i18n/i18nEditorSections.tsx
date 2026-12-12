@@ -6,8 +6,8 @@ import {
   useEditorView,
   useProjectConfig,
   useProviderScope,
-} from '@mosetta/react';
-import type { IProviderScope } from '@mosetta/react';
+} from '@mosetta/react/editor';
+import type { IProviderScope } from '@mosetta/react/editor';
 import { parseLanguages } from '@mosetta/content/i18n';
 import { LanguageFlags } from './flags';
 import { I18N_PROVIDER } from './i18nCommon';

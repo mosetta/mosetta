@@ -1,10 +1,10 @@
 // Server-environment scenario: with EXECUTION_ENV_TOKEN = 'server' the hook must render
 // synchronous per-hook stubs (query → loading, manual → idle) and NEVER touch the transport. Rendered
 // to a string by the runtime-specific renderer the test injects (react-dom/server / preact-render-to-string).
-import { nodeStatesOf, ProvideNode } from '@mosetta/react';
-import type { INodePointer } from '@mosetta/react';
-import { formatTileId } from '@mosetta/core';
-import { ProvideDi } from '@mosetta/react';
+import { nodeStatesOf, ProvideNode } from '@mosetta/react/internal';
+import type { INodePointer } from '@mosetta/react/internal';
+import { formatTileId } from '@mosetta/core/internal';
+import { ProvideDi } from '@mosetta/react/internal';
 import { useServerAction } from '@mosetta/react/server-action';
 import { DiContainer } from '@mosetta/di';
 import {

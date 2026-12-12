@@ -1,5 +1,6 @@
-import { ErrorGate, Errors } from '@mosetta/core';
-import type { TResult } from '@mosetta/core';
+import { Errors } from '@mosetta/core';
+import { ErrorGate } from '@mosetta/core/internal';
+import type { TResult } from '@mosetta/core/internal';
 import { MAX_PRESIGN_SECONDS } from '@mosetta/stores';
 import type { IS3Credentials } from '@mosetta/stores';
 import { S3MediaConfigError, S3MediaRequestError } from './errors';

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AppError, Errors, PageNotFoundError, UnexpectedVariantError } from '../src/core';
+import { AppError, Errors } from '../src/core';
+import { PageNotFoundError, UnexpectedVariantError } from '../src/internal';
 
 class SamplePublicError extends AppError {
   constructor(message: string, parentError?: Error) {

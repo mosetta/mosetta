@@ -10,7 +10,8 @@ import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { GlobalScope, type DiContainer } from '@mosetta/di';
 import type { IBlueprintNode } from '@mosetta/core';
 import type { IPageDoc } from '@mosetta/content';
-import { BlueprintRoot, ProvideDiScope, useDiOptional } from '@mosetta/react';
+import { useDiOptional } from '@mosetta/react';
+import { BlueprintRoot, ProvideDiScope } from '@mosetta/react/internal';
 import { TILES_HOLDER_TOKEN } from '@mosetta/runtime/client';
 import { usePlatformTheme } from '@mosetta/ui';
 // `@mosetta/editor/embedded` is a JS library entrypoint (built via buildDependency, not a tile),

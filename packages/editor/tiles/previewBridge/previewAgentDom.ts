@@ -1,6 +1,6 @@
 // DOM hit-testing, layout measurement, and live tree merging for PreviewAgent.
 // Kept separate from PreviewAgent's transport and event-loop lifecycle.
-import { NODE_ID_ATTRIBUTE, NODE_REF_ATTRIBUTE, previewSlots, SLOT_ATTRIBUTE, slotKey } from '@mosetta/react';
+import { NODE_ID_ATTRIBUTE, NODE_REF_ATTRIBUTE, previewSlots, SLOT_ATTRIBUTE, slotKey } from '@mosetta/react/internal';
 import type { IBlueprint, IBlueprintNode } from '@mosetta/core';
 import { formatTileId, parseBlueprintRef } from '@mosetta/runtime/naming';
 import { isOutletReference, UnitExpander, unitOwnerOf } from '@mosetta/content/units';

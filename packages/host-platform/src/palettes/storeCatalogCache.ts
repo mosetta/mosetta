@@ -1,4 +1,4 @@
-import type { ITileDescriptorLike } from '@mosetta/core';
+import type { ITileDescriptorLike } from '@mosetta/core/internal';
 import { parseReleaseManifest, parseStoreIndex, STORE_INDEX_KEY } from '@mosetta/core/catalog';
 import type { IStoreIndex } from '@mosetta/core/catalog';
 
