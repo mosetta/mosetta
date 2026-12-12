@@ -1,6 +1,6 @@
 import { defineComponentSide } from '@mosetta/react';
 import { useServerAction } from '@mosetta/react/server-action';
-import { EServerActionStart, ServerActionToken, ServerData } from '@mosetta/server-action/core';
+import { EServerActionStart, ServerActionToken } from '@mosetta/server-action/core';
 
 // The start axis under SSR: the START_FROM_SERVER query executes DURING the
 // server render (the page ships with data, never 'action-loading'); the START_FROM_CLIENT query
@@ -10,7 +10,9 @@ const token = new ServerActionToken<{ q: string }, { answer: string }>({
   serverModuleName: 'demo',
 });
 
-const show = (d: ServerData<{ answer: string }, { q: string }>) => d.isLoading() ? 'loading' : d.isSuccess() ? d.serverData.answer : `error:${d.isError() ? d.serverError.code : '?'}`;
+type TGreetData = ReturnType<typeof useServerAction<{ q: string }, { answer: string }>>;
+
+const show = (d: TGreetData) => d.isLoading() ? 'loading' : d.isSuccess() ? d.serverData.answer : `error:${d.isError() ? d.serverError.code : '?'}`;
 
 export default defineComponentSide<{}>({
   Component() {
