@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.124
+
+- Keep the Query Explorer Run button accessible while suggestions are open.
+
 ## 0.0.123
 
 - Publish the Workbench with `@mosetta/telemetry@0.0.14`.
