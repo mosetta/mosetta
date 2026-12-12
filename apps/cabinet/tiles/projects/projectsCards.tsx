@@ -3,11 +3,11 @@ import type { FormEvent, ReactElement } from 'react';
 import { Link, useIsPreviewMode } from '@mosetta/react';
 import { useServerAction, useServerActionCall } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/core';
-import { Input, Modal } from '@mosetta/ui';
+import { Modal } from '@mosetta/ui';
 import '@mosetta/ui/dialog.css';
-import '@mosetta/ui/input.css';
 import { CabinetHelpers, ICONS, SiteFace, STATUS_LABEL } from './cabinet';
 import type { IAccount, IProject } from './cabinet';
+import { CabinetInput } from './cabinetInput';
 import { CreationAttemptStore } from './creationAttempt';
 import { createSiteToken, removeSiteToken } from './projectsCommon';
 
@@ -76,9 +76,9 @@ export function RemoveSiteDialog({ site, onClose }: { site: IProject; onClose: (
                </button>
              </>
            )}>
-      <form className="cab-modal__form"
+      <form style={{ display: 'grid', gap: 8 }}
             onSubmit={submit}>
-        <label className="cab-modal__label"
+        <label style={{ color: 'var(--nc-ink)', fontSize: 14, fontWeight: 600 }}
                htmlFor="cab-remove-name">
           Type
           {' '}
@@ -86,15 +86,14 @@ export function RemoveSiteDialog({ site, onClose }: { site: IProject; onClose: (
           {' '}
           to confirm
         </label>
-        <Input id="cab-remove-name"
-               className="cab-input dui-root"
-               data-test-id="site-remove-name"
-               value={typed}
-               disabled={busy}
-               autoComplete="off"
-               spellCheck={false}
-               autoFocus
-               onChange={(event) => setTyped(event.target.value)} />
+        <CabinetInput id="cab-remove-name"
+                      data-test-id="site-remove-name"
+                      value={typed}
+                      disabled={busy}
+                      autoComplete="off"
+                      spellCheck={false}
+                      autoFocus
+                      onChange={(event) => setTyped(event.target.value)} />
         {problem ? <p className="nc-dialog__error"
                       role="alert">{problem}</p> : null}
       </form>

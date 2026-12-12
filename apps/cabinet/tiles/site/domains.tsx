@@ -2,9 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FormEvent, ReactElement } from 'react';
 import { Errors } from '@mosetta/core';
 import { useIsPreviewMode } from '@mosetta/react';
-import { Input } from '@mosetta/ui';
-import '@mosetta/ui/input.css';
 import type { IProject } from '../projects/cabinet';
+import { CabinetInput } from '../projects/cabinetInput';
 import { SiteDomainsClient } from './domainsClient';
 import type { IProjectDomainItem, IProjectDomainsSnapshot, TDomainsLoadState } from './domainsClient';
 
@@ -91,14 +90,13 @@ function AddDomainForm({ busy, onAdd }: { busy: boolean; onAdd: (domain: string)
       <div className="cab-domain__row">
         <label className="cab-domain__field">
           <span>Custom domain</span>
-          <Input className="cab-input dui-root"
-                 data-test-id="site-domain-input"
-                 value={domain}
-                 disabled={busy}
-                 placeholder="shop.yourdomain.com"
-                 autoComplete="off"
-                 spellCheck={false}
-                 onChange={(e) => setDomain(e.target.value)} />
+          <CabinetInput data-test-id="site-domain-input"
+                        value={domain}
+                        disabled={busy}
+                        placeholder="shop.yourdomain.com"
+                        autoComplete="off"
+                        spellCheck={false}
+                        onChange={(e) => setDomain(e.target.value)} />
         </label>
         <button className="cab-button cab-button--primary"
                 type="submit"

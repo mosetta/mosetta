@@ -1,20 +1,43 @@
 #!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { parseBlueprintRef, formatBlueprintRef } from '../../packages/core/src/naming.mjs';
+import { parseBlueprintRef, formatBlueprintRef, parseDepId } from '../../packages/core/src/naming.mjs';
 import { findHomepagePlaceholderViolations } from '../lint/checkServiceHomepages.mjs';
 
 const apps = new Set(['cabinet', 'docs', 'landing', 'assistant']);
 const versionRe = /^\d+\.\d+\.\d+$/;
 const workbenchApp = fileURLToPath(new URL('../../apps/cabinet/pages/', import.meta.url));
+const cli = fileURLToPath(new URL('../../packages/cli/bin/mosetta.mjs', import.meta.url));
 const digestOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 async function readJson(file) {
   return JSON.parse(await readFile(file, 'utf8'));
+}
+
+async function build(app, dist, { palette, project, target, cabinet, api }) {
+  if (!target || !cabinet || !api) throw new Error('System build requires --target, --cabinet, and --api');
+  const { resolveAutoReleased } = await import('../../packages/cli/src/staticBuild.mjs');
+  const targetPath = `palettes/${palette}`;
+  const known = await resolveAutoReleased(app, { target, cabinet, api, targetPath, project });
+  // Hydrated tiles can resolve package stylesheets from the system project's code store.
+  const released = Array.from(known?.ids ?? []).filter((id) => !parseDepId(id)?.subpath?.endsWith('.css'));
+  const directory = await mkdtemp(path.join(tmpdir(), 'mosetta-system-css-'));
+  try {
+    const descriptor = path.join(directory, 'released.json');
+    await writeFile(descriptor, JSON.stringify({ released }));
+    execFileSync(process.execPath, [
+      cli, 'build', '--root', app, '--out', dist, '--target', target, '--cabinet', cabinet,
+      '--api', api, '--target-path', targetPath, '--project', project, '--released', descriptor,
+    ], { stdio: 'inherit' });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 function portableBlueprint(document, { palette, version, editorVersion, uiVersion }) {
@@ -137,20 +160,25 @@ async function flush(params, { api, plan, bundlePath }) {
 
 const { values, positionals } = parseArgs({
   allowPositionals: true, options: { app: { type: 'string' }, dist: { type: 'string' }, api: { type: 'string' },
-    plan: { type: 'boolean' }, version: { type: 'string' }, help: { type: 'boolean' } },
+    cabinet: { type: 'string' }, target: { type: 'string' }, plan: { type: 'boolean' },
+    version: { type: 'string' }, help: { type: 'boolean' } },
 });
 if (values.help || positionals.length === 0) {
-  console.log('release.mjs pack --app <dir> [--dist <dir>]\nrelease.mjs flush --app <dir> --api <origin> [--version <released-version>] [--plan]');
+  console.log('release.mjs build --app <dir> --target <name> --cabinet <origin> --api <origin> [--dist <dir>]\n'
+    + 'release.mjs pack --app <dir> [--dist <dir>]\nrelease.mjs flush --app <dir> --api <origin> [--version <released-version>] [--plan]');
 } else {
   const [command] = positionals;
-  if (positionals.length !== 1 || !values.app || (command !== 'pack' && command !== 'flush')) throw new Error('Expected pack or flush and --app');
+  if (positionals.length !== 1 || !values.app || !['build', 'pack', 'flush'].includes(command)) {
+    throw new Error('Expected build, pack, or flush and --app');
+  }
   const app = path.resolve(values.app);
   const { name: palette, version: packageVersion } = await readJson(path.join(app, 'package.json'));
   const site = typeof palette === 'string' ? palette.replace(/^@mosetta\//, '') : '';
   const version = values.version ?? packageVersion;
   if (!apps.has(site) || palette !== '@mosetta/' + site || !versionRe.test(version)) throw new Error('Unknown system palette or version');
   const dist = path.resolve(app, values.dist ?? 'dist');
-  if (command === 'pack') await pack(app, dist, palette, version);
+  if (command === 'build') await build(app, dist, { palette, project: site, ...values });
+  else if (command === 'pack') await pack(app, dist, palette, version);
   else await flush({ site, version }, {
     api: values.api,
     plan: values.plan,
