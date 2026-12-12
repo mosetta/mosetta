@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/editor",
-  "version": "0.0.124",
+  "version": "0.0.125",
   "license": "MIT",
   "description": "mosetta visual editor tile palette: block picker, page tree, inspector, isolated draft preview and the content API behind them.",
   "repository": {
@@ -29,7 +29,15 @@
   },
   "mosetta": {
     "title": "Editor",
-    "internal": true
+    "internal": true,
+    "permissions": [
+      {
+        "name": "@mosetta/editor.telemetry.manage",
+        "target": "project",
+        "title": "Manage telemetry",
+        "about": "Create, change and remove the project's telemetry alerts and dashboards"
+      }
+    ]
   },
   "dependencies": {
     "@mosetta/browser-forge": "workspace:*",

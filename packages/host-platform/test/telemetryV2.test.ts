@@ -1,5 +1,5 @@
 import { TelemetrySanitizer } from '@mosetta/telemetry';
-import { telemetryAlertMatches } from '@mosetta/telemetry/management';
+import { TELEMETRY_MANAGE_PERMISSION, telemetryAlertMatches } from '@mosetta/telemetry/management';
 import type { TTelemetryAlertOperator } from '@mosetta/telemetry/management';
 import { MemoryTelemetryStore } from '@mosetta/telemetry/memory';
 import { TelemetryQueryParser } from '@mosetta/telemetry/query';
@@ -110,6 +110,39 @@ describe('project telemetry POST query', () => {
 });
 
 describe('project telemetry management HTTP', () => {
+  it('accepts a program grant for telemetry management and rejects a content-scope grant', async () => {
+    const { stores, close } = setup();
+    try {
+      const path = `${TELEMETRY_PATH}/dashboards`;
+      const run = (permission: string, scopeId: string, query: string) => {
+        const may = [{ projectId: 'one', permission, scopeId }];
+        const config = {
+          projectId: 'one',
+          telemetry: { reader: mockReader() },
+          telemetryManagement: stores,
+          people: new Map([['program-owner', may]]),
+          identity: {
+            caller: () => Promise.resolve({
+              person: { id: 'program-owner', via: 'test', login: 'owner' },
+              proof: { kind: 'program', via: [] },
+              current: { may },
+            }),
+          },
+        } as unknown as IHostConfig;
+        const dashboard = { slug: 'program', title: 'Program dashboard', widgets: [{ id: 'events', title: 'Events', viz: 'kpi', query }] };
+        return tryHostEditorDoor(path, request(path, 'POST', dashboard, { authorization: 'Bearer test-program' }), {
+          config, extension: null, keepAlive: (work) => work,
+        });
+      };
+      expect((await run('content.edit', 'common', '| count'))?.status).toBe(403);
+      expect((await run(TELEMETRY_MANAGE_PERMISSION, '*', 'route='))?.status).toBe(400);
+      expect((await run(TELEMETRY_MANAGE_PERMISSION, '*', '| count'))?.status).toBe(200);
+      expect(await stores.dashboards.list('one')).toMatchObject([{ slug: 'program' }]);
+    } finally {
+      close();
+    }
+  });
+
   it('validates every dashboard query before saving and isolates projects', async () => {
     const { stores, close } = setup();
     try {

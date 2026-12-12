@@ -10,6 +10,7 @@ import { SITE_ICON_COMMAND_PATH } from '@mosetta/content/siteIconMutations';
 import type { TRequestExecution } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import { StoreConnectors } from '@mosetta/stores';
+import { TELEMETRY_MANAGE_PERMISSION } from '@mosetta/telemetry/management';
 import { callerOf, isEditingSurface, PREVIEW_SHARE_PATH } from './gateKeeper';
 import { HOST_PROJECT, INSTALLATIONS_PATH, SERVICES_PATH } from './hostConfigTypes';
 import type { IHostConfig } from './hostConfigTypes';
@@ -142,7 +143,7 @@ export function tryHostEditorDoor<C extends IHostConfig>(
       sink: config.telemetry?.sink,
       canReadCode: mayHere(config, session.sub, 'code.edit') || mayHere(config, session.sub, 'code.release'),
       management: config.telemetryManagement,
-      canManage: mayHere(config, session.sub, 'content.edit'),
+      canManage: mayHere(config, session.sub, TELEMETRY_MANAGE_PERMISSION) || mayHere(config, session.sub, 'content.edit'),
     }));
   }
   return null;
