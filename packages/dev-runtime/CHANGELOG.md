@@ -1,5 +1,19 @@
 # @mosetta/dev-runtime
 
+## 0.0.18
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/core@0.0.58
+  - @mosetta/content@0.0.58
+  - @mosetta/scaffold@0.0.13
+  - @mosetta/server@0.0.58
+  - @mosetta/server-action@0.0.58
+  - @mosetta/settings@0.0.58
+  - @mosetta/stores@0.0.58
+  - @mosetta/telemetry@0.0.12
+
 ## 0.0.17
 
 ### Patch Changes

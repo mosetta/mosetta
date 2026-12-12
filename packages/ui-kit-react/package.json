@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/ui-kit-react",
-  "version": "0.0.13",
+  "version": "0.0.14",
   "description": "@mosetta/ui-kit-react tile palette (react component kit): declarative blocks over @mosetta/ui + the dock layout block (dockview)",
   "repository": {
     "type": "git",

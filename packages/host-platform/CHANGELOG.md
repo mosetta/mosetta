@@ -1,5 +1,26 @@
 # @mosetta/host-platform
 
+## 0.0.19
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/core@0.0.58
+  - @mosetta/content@0.0.58
+  - @mosetta/build@0.0.58
+  - @mosetta/browser-forge@0.0.19
+  - @mosetta/github@0.0.9
+  - @mosetta/identity@0.0.58
+  - @mosetta/models@0.0.10
+  - @mosetta/server@0.0.58
+  - @mosetta/server-action@0.0.58
+  - @mosetta/settings@0.0.58
+  - @mosetta/stores@0.0.58
+  - @mosetta/telemetry@0.0.12
+  - @mosetta/tenancy@0.0.58
+  - @mosetta/web-scout@0.0.9
+  - @mosetta/tar@0.0.58
+
 ## 0.0.18
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @mosetta/web-scout
 
+## 0.0.9
+
+### Patch Changes
+
+- Updated dependencies
+  - @mosetta/core@0.0.58
+
 ## 0.0.8
 
 ### Patch Changes

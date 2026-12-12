@@ -1,5 +1,17 @@
 # @mosetta/build
 
+## 0.0.58
+
+### Patch Changes
+
+- Trim frozen Layer 2 Author SDK surface (@mosetta/core 118->15, @mosetta/react 114->39, @mosetta/content/i18n 18->5), extract dedicated @mosetta/react/editor subpath (26 exports) for \*.editor.tsx facets, and enforce internal host seam import restrictions in build preflight.
+  - @mosetta/router@0.0.58
+  - @mosetta/runtime@0.0.58
+  - @mosetta/server@0.0.58
+  - @mosetta/server-action@0.0.58
+  - @mosetta/stores@0.0.58
+  - @mosetta/tar@0.0.58
+
 ## 0.0.57
 
 ### Patch Changes
