@@ -15,6 +15,22 @@ import type { ICallerDestination } from './callerOutbound';
 import { runUnmeasured } from './hostActionTelemetry';
 import type { TActionMeasure } from './hostActionTelemetry';
 import type { IHostConfig } from './hostConfigTypes';
+import { TELEMETRY_PATH } from './hostTelemetry';
+
+/** A service must hold this explicit palette grant to call the project telemetry tools. */
+export const TELEMETRY_SERVICE_GRANT = '@mosetta/editor/telemetry';
+
+export const TELEMETRY_CALLBACK_DOORS: ICallerDestination['paths'] = [
+  { path: `${TELEMETRY_PATH}/schema`, methods: ['GET'] },
+  { path: `${TELEMETRY_PATH}/query`, methods: ['POST'] },
+  { path: `${TELEMETRY_PATH}/alerts/active`, methods: ['GET'] },
+  { path: `${TELEMETRY_PATH}/dashboards`, methods: ['GET', 'POST'] },
+];
+
+export interface IHostCallbackDoors {
+  readonly content?: boolean;
+  readonly telemetry?: boolean;
+}
 
 /** The actual event's identity adapter, never an application-provided proof or role list. */
 export interface IHostCallbackIdentity {
@@ -25,13 +41,19 @@ export interface IHostCallbackIdentity {
 }
 
 /** Standard editor callbacks. A callback cannot select another site's palette or a secret door. */
-export function hostCallbackDestinations(origin: string, code?: ISiteCode | null, content = false): readonly ICallerDestination[] {
+export function hostCallbackDestinations(
+  origin: string,
+  code?: ISiteCode | null,
+  doors: IHostCallbackDoors | boolean = false,
+): readonly ICallerDestination[] {
+  const { content, telemetry } = typeof doors === 'boolean' ? { content: doors, telemetry: false } : doors;
   const destinations: ICallerDestination[] = [{ origin, paths: [
     { path: '/api/server-action', prefix: true, methods: ['GET', 'HEAD', 'POST'] },
     ...['project', 'tools', 'scopes', 'services', 'repositories'].map((name) => ({ path: '/__mosetta__/' + name, methods: ['GET'] })),
     { path: '/__mosetta__/invitations', methods: ['GET', 'POST'] },
     { path: '/__mosetta__/preview/share', methods: ['POST'] },
     { path: '/__mosetta__/preview/open', methods: ['GET'] },
+    ...(telemetry ? TELEMETRY_CALLBACK_DOORS : []),
     ...(content ? [{ path: SITE_ICON_COMMAND_PATH, methods: ['POST'] }, { path: CONTENT_COMMAND_PATH, methods: ['POST'] }, { path: PROJECT_MEMORY_PATH, methods: ['POST'] }, ...['upload', 'complete', 'publish', 'share'].map((name) => ({ path: '/__mosetta__/media/' + name, methods: ['POST'] })), { path: '/__mosetta__/media/resource', prefix: true, methods: ['GET', 'HEAD'] }] : []),
   ] }];
   if (code) {

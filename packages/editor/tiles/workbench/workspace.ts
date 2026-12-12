@@ -68,6 +68,7 @@ export class AddressWorkspace extends Workspace {
       onNoteRecent: (tab) => this.noteRecent(tab),
       onTabSettled: () => {
         this.focusFront();
+        this.registry.reveal(this.registry.findById(this.front));
         this.record(false);
         this.emit();
       },
@@ -116,13 +117,13 @@ export class AddressWorkspace extends Workspace {
     this.addressSync.moveTo(pathname);
   }
 
-  open(doc: IOpenDoc): void {
+  open(doc: IOpenDoc, nodeId?: string): void {
     this.picker = null;
     if (WorkbenchAddress.isUnversioned(doc)) {
-      this.resolveVersion(doc);
+      this.resolveVersion(doc, nodeId);
       return;
     }
-    this.bringFront(this.registry.findByDoc(doc) ?? this.registry.openTab(doc));
+    this.openVersion(doc, nodeId);
     this.record(true);
     this.emit();
   }
@@ -211,12 +212,18 @@ export class AddressWorkspace extends Workspace {
       this.storage.writeWidths(this.treeWidths);
     }
     if (WorkbenchAddress.isUnversioned(address.doc)) {
-      this.resolveVersion(address.doc);
+      this.resolveVersion(address.doc, address.nodeId);
       return;
     }
-    this.bringFront(this.registry.findByDoc(address.doc) ?? this.registry.openTab(address.doc));
+    this.openVersion(address.doc, address.nodeId);
     this.record(false);
     this.emit();
+  }
+
+  private openVersion(doc: IOpenDoc, nodeId?: string): void {
+    const front = this.registry.findByDoc(doc) ?? this.registry.openTab(doc);
+    this.bringFront(front);
+    this.registry.reveal(front, nodeId);
   }
 
   toolOf(tabId: string): IToolAddress | null {
@@ -258,6 +265,7 @@ export class AddressWorkspace extends Workspace {
       openDocs: this.registry.tabs.map((tab) => this.registry.docOf(tab)),
       treeWidth: this.treeWidths.get(key),
       tool: this.tools.get(key),
+      nodeId: front.revealNodeId,
     });
   }
 
@@ -271,9 +279,9 @@ export class AddressWorkspace extends Workspace {
     return (key ? this.treeWidths.get(key) : undefined) ?? TREE_WIDTH_DEFAULT;
   }
 
-  private resolveVersion(doc: IOpenDoc): void {
+  private resolveVersion(doc: IOpenDoc, nodeId?: string): void {
     this.loader.resolveVersion(doc, {
-      onResolved: (resolved) => this.open(resolved),
+      onResolved: (resolved) => this.open(resolved, nodeId),
       onMissing: (notInListing) => {
         if (notInListing) this.forget(doc, true);
         if (this.registry.tabs.length === 0) this.go(doc.kind);

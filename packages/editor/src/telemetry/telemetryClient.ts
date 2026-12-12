@@ -1,4 +1,8 @@
 import type { IAggregateResult, IPipelineResult, ITelemetryQueryResult } from '@mosetta/telemetry';
+import type { ITelemetryMqlBatchItem, ITelemetryMqlQuery, TTelemetryDataset } from '@mosetta/telemetry/query';
+import type {
+  IActiveTelemetryAlert, ITelemetryAlertDefinition, ITelemetryAlertRule, ITelemetryDashboard, ITelemetryDashboardDefinition,
+} from '@mosetta/telemetry/management';
 import type { IProjectTelemetryCatalog } from '@mosetta/telemetry/schema';
 import { EditorRequestError } from '../errors';
 import { telemetryStateStore } from './telemetryState';
@@ -13,6 +17,10 @@ export interface ITelemetryQueryRequest {
 export interface ITelemetryEventsRequest extends ITelemetryQueryRequest {
   readonly limit: number;
 }
+
+export type TMqlResult
+  = | { readonly id: string; readonly dataset: TTelemetryDataset; readonly error?: never }
+  | { readonly id: string; readonly dataset?: never; readonly error: { readonly code: string; readonly message: string; readonly offset?: number } };
 
 export interface ITelemetryEmitPayload {
   readonly name: string;
@@ -56,6 +64,46 @@ export class TelemetryClient {
       { credentials: 'include', signal },
       'Telemetry schema request failed',
     );
+  }
+
+  async fetchQuery(query: ITelemetryMqlQuery, signal?: AbortSignal): Promise<TTelemetryDataset> {
+    return this.fetchMql(query, signal);
+  }
+
+  async fetchBatch(queries: readonly ITelemetryMqlBatchItem[], signal?: AbortSignal): Promise<readonly TMqlResult[]> {
+    const batch = await this.fetchMql<{ readonly results: readonly TMqlResult[] }>({ queries }, signal);
+    return batch.results;
+  }
+
+  async activeAlerts(signal?: AbortSignal): Promise<readonly IActiveTelemetryAlert[]> {
+    return (await this.get<{ alerts: readonly IActiveTelemetryAlert[] }>('/alerts/active', signal)).alerts;
+  }
+
+  async alertRules(signal?: AbortSignal): Promise<readonly ITelemetryAlertRule[]> {
+    return (await this.get<{ alerts: readonly ITelemetryAlertRule[] }>('/alerts', signal)).alerts;
+  }
+
+  saveAlert(definition: Partial<ITelemetryAlertDefinition>, id?: string): Promise<ITelemetryAlertRule> {
+    return this.mutate('alerts', { method: id ? 'PATCH' : 'POST', id, value: definition });
+  }
+
+  deleteAlert(id: string): Promise<void> {
+    return this.mutate('alerts', { method: 'DELETE', id });
+  }
+
+  async dashboards(signal?: AbortSignal): Promise<readonly ITelemetryDashboard[]> {
+    return (await this.get<{ dashboards: readonly ITelemetryDashboard[] }>('/dashboards', signal)).dashboards;
+  }
+
+  saveDashboard(definition: ITelemetryDashboardDefinition, id?: string, updatedAtMs?: number): Promise<ITelemetryDashboard> {
+    return this.mutate('dashboards', {
+      method: id ? 'PATCH' : 'POST', id, value: { ...definition, updatedAtMs },
+      headers: id ? undefined : { 'if-none-match': '*' },
+    });
+  }
+
+  deleteDashboard(id: string): Promise<void> {
+    return this.mutate('dashboards', { method: 'DELETE', id });
   }
 
   /** Fetch pipeline stage counts, edges, and top-level KPI metrics. */
@@ -121,12 +169,37 @@ export class TelemetryClient {
     return params;
   }
 
+  private fetchMql<T>(body: ITelemetryMqlQuery | { readonly queries: readonly ITelemetryMqlBatchItem[] }, signal?: AbortSignal): Promise<T> {
+    return this.requestJson(`${this.endpoint}/query`, {
+      method: 'POST', credentials: 'include', signal,
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }, 'Telemetry query failed');
+  }
+
+  private get<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.requestJson(`${this.endpoint}${path}`, { credentials: 'include', signal }, 'Telemetry request failed');
+  }
+
+  private mutate<T>(resource: 'alerts' | 'dashboards', { method, id, value, headers }: {
+    readonly method: 'POST' | 'PATCH' | 'DELETE';
+    readonly id?: string;
+    readonly value?: unknown;
+    readonly headers?: Readonly<Record<string, string>>;
+  }): Promise<T> {
+    const body = value === undefined ? undefined : JSON.stringify(value);
+    return this.requestJson(`${this.endpoint}/${resource}${id ? `/${encodeURIComponent(id)}` : ''}`, {
+      method, credentials: 'include', body,
+      headers: body === undefined ? headers : { 'content-type': 'application/json', ...headers },
+    }, 'Telemetry change failed');
+  }
+
   private async requestJson<T>(url: string, init: RequestInit, fallbackError: string): Promise<T> {
     const res = await this.fetchImpl(url, init);
     if (!res.ok) {
       const message = await TelemetryClient.readErrorMessage(res, fallbackError);
       throw new EditorRequestError(message, res.status);
     }
+    if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
   }
 }

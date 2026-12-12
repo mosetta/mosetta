@@ -16,6 +16,7 @@ import type { IResourceReadAuthorityBinding } from '../bridges/hostResourceStore
 import type { IRootSourcePolicies } from '../bridges/sourceBindings';
 import type { IRootSourcePolicyPort } from '../bridges/sourcePolicyPort';
 import type { TActionMeasure } from './hostActionTelemetry';
+import type { ITelemetryManagementStores } from './telemetry/telemetryManagement';
 import type { IHostIdentity } from './hostIdentity';
 import type { TPeople } from './people';
 import type { TPersonalExecution } from './personalExecution';
@@ -144,6 +145,7 @@ export interface IHostConfig {
   readonly defaultServices?: readonly IDefaultService[];
   /** optional telemetry sink, query reader, and browser ingest token configuration */
   readonly telemetry?: IHostTelemetry | null;
+  readonly telemetryManagement?: ITelemetryManagementStores | null;
 }
 
 export const DEFAULT_EDIT_PAGES = ['/workbench'];

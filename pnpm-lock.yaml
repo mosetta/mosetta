@@ -800,6 +800,9 @@ importers:
       '@mosetta/tar':
         specifier: workspace:*
         version: link:../tar
+      '@mosetta/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
       '@mosetta/tenancy':
         specifier: workspace:*
         version: link:../tenancy
@@ -1086,6 +1089,9 @@ importers:
       '@mosetta/server-action':
         specifier: workspace:*
         version: link:../server-action
+      '@mosetta/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
 
   packages/testing:
     dependencies:

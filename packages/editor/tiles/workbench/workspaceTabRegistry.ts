@@ -1,5 +1,5 @@
 // Tab lifecycle and session-binding registry backing AddressWorkspace.
-import type { EditingSessionHub } from '@mosetta/content';
+import { PageTreeOps, type EditingSessionHub } from '@mosetta/content';
 import type { IOpenDoc } from './workbenchAddress';
 import { WorkbenchAddress } from './workbenchAddress';
 import type { IWorkspaceTab } from './workspaceContract';
@@ -13,6 +13,7 @@ export interface ITabRecord {
   loaded: boolean;
   loading: boolean;
   unsubscribe: () => void;
+  revealNodeId?: string;
 }
 
 export interface ITabRegistryHost {
@@ -50,6 +51,19 @@ export class WorkspaceTabRegistry {
   docOf(tab: ITabRecord): IOpenDoc {
     const held = this.hub.peek(tab.id)?.snapshot();
     return held?.pageName ? WorkspaceStorage.docOfSession(held) : tab.wanted;
+  }
+
+  /** Reveal a node from a Canvas link once the front tab has its document. */
+  reveal(tab: ITabRecord | null, nodeId = tab?.revealNodeId): void {
+    if (!tab || !nodeId) return;
+    const session = this.hub.peek(tab.id);
+    const doc = session?.snapshot().doc;
+    if (!session || !doc) {
+      tab.revealNodeId = nodeId;
+      return;
+    }
+    tab.revealNodeId = undefined;
+    if (PageTreeOps.findNode(doc, nodeId)) session.selectNode(nodeId);
   }
 
   snapshots(): IWorkspaceTab[] {

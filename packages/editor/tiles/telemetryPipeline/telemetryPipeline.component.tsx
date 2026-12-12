@@ -42,7 +42,7 @@ const EMPTY_PIPELINE: IPipelineResult = {
   edges: [],
 };
 
-function TelemetryPipeline(): ReactElement | null {
+export function TelemetryPipeline(): ReactElement | null {
   const preview = useIsPreviewMode();
   const settings = useSettings<ITelemetryPipelineSettings>();
   const endpoint = useHostCapability('telemetry');

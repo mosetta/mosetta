@@ -1,37 +1,22 @@
 import { TelemetryQueryError } from './errors';
+import { TelemetryQueryMetricParser } from './queryMetricParser';
+import { TelemetryQuerySequenceParser } from './querySequenceParser';
+import type { IQuerySequenceCursor } from './querySequenceParser';
 import { TelemetryTimeRangeParser } from './queryTimeRange';
 import {
-  NUMERIC_SYSTEM_FIELDS,
   QUERY_DEFAULT_LIMIT,
   QUERY_MAX_GROUP_BY,
   QUERY_MAX_LIMIT,
-  QUERY_MAX_METRICS,
   TelemetryQueryFields,
 } from './queryTypes';
 import type {
   IAggregateMetricSpec,
   IAggregateSortSpec,
   IAggregateSpec,
+  IQueryFunnelSpec,
   IQueryToken,
-  TAggregateFn,
   TQueryFieldRef,
 } from './queryTypes';
-
-const ZERO_ARG_FNS: Readonly<Record<string, TAggregateFn>> = {
-  count: 'count',
-  traces: 'traces',
-  visitors: 'visitors',
-  errors: 'errors',
-};
-
-const FIELD_FNS: Readonly<Record<string, TAggregateFn>> = {
-  p50: 'p50',
-  p95: 'p95',
-  avg: 'avg',
-  min: 'min',
-  max: 'max',
-  sum: 'sum',
-};
 
 export interface IQueryTokenCursor {
   peek(delta?: number): IQueryToken | undefined;
@@ -46,13 +31,19 @@ interface IPipeParseState {
   timeBucketSec?: number;
   sortBy?: IAggregateSortSpec;
   limit: number;
+  limitSpecified?: boolean;
+  compare?: IAggregateSpec['compare'];
 }
 
 /** Parses telemetry `| stats/metrics by ... | sort ... | limit ...` pipe stages. */
 export class TelemetryQueryPipeParser {
-  private readonly cursor: IQueryTokenCursor;
+  private readonly cursor: IQuerySequenceCursor;
 
-  constructor(cursor: IQueryTokenCursor) {
+  funnel: IQueryFunnelSpec | undefined;
+
+  eventLimit: number | undefined;
+
+  constructor(cursor: IQuerySequenceCursor) {
     this.cursor = cursor;
   }
 
@@ -62,10 +53,29 @@ export class TelemetryQueryPipeParser {
     if (pipeTok?.kind !== 'pipe') {
       throw new TelemetryQueryError(`Unexpected token "${pipeTok?.value ?? ''}"`, pipeTok?.offset ?? 0);
     }
+    if (this.cursor.isWord(this.cursor.peek(1), 'funnel')) {
+      this.parseFunnelPipe();
+      return null;
+    }
     const state: IPipeParseState = { metrics: null, groupBy: [], limit: QUERY_DEFAULT_LIMIT };
     while (!this.cursor.atEnd()) this.parsePipeStage(state);
+    return this.finishAggregation(state, pipeTok.offset);
+  }
+
+  private parseFunnelPipe(): void {
+    this.cursor.consume();
+    const head = this.cursor.consume();
+    this.funnel = new TelemetryQuerySequenceParser(this.cursor).parseFunnel(head.offset);
+    if (!this.cursor.atEnd()) throw new TelemetryQueryError('A funnel must be the only pipe stage', this.cursor.peek()?.offset);
+  }
+
+  private finishAggregation(state: IPipeParseState, offset: number): IAggregateSpec | null {
     if (!state.metrics || state.metrics.length === 0) {
-      throw new TelemetryQueryError('Pipe query must include an aggregation (e.g. | count by route)', pipeTok.offset);
+      if (state.limitSpecified && !state.sortBy && !state.compare) {
+        this.eventLimit = state.limit;
+        return null;
+      }
+      throw new TelemetryQueryError('Pipe query must include an aggregation (e.g. | count by route)', offset);
     }
     return {
       metrics: state.metrics,
@@ -73,6 +83,7 @@ export class TelemetryQueryPipeParser {
       ...(state.timeBucketSec !== undefined ? { timeBucketSec: state.timeBucketSec } : {}),
       ...(state.sortBy ? { sortBy: state.sortBy } : {}),
       limit: state.limit,
+      ...(state.compare ? { compare: state.compare } : {}),
     };
   }
 
@@ -103,13 +114,22 @@ export class TelemetryQueryPipeParser {
     if (cmd === 'limit') {
       this.cursor.consume();
       state.limit = this.parseLimitArgs(head.offset);
+      state.limitSpecified = true;
+      return;
+    }
+    if (cmd === 'compare') {
+      if (!state.metrics || state.compare) {
+        throw new TelemetryQueryError('"compare" requires an aggregate and can be used once', head.offset);
+      }
+      this.cursor.consume();
+      state.compare = new TelemetryQuerySequenceParser(this.cursor).parseCompare(head.offset);
       return;
     }
     if (state.metrics !== null) {
       throw new TelemetryQueryError('Only one aggregation stage is supported per query', head.offset);
     }
     if (cmd === 'stats') this.cursor.consume();
-    state.metrics = this.parseMetricList(head.offset);
+    state.metrics = new TelemetryQueryMetricParser(this.cursor).parseList(head.offset);
     const grouped = this.parseGroupByClause();
     state.groupBy = grouped.groupBy;
     state.timeBucketSec = grouped.timeBucketSec;
@@ -142,23 +162,6 @@ export class TelemetryQueryPipeParser {
       throw new TelemetryQueryError(`Limit must be between 1 and ${QUERY_MAX_LIMIT}`, numTok.offset);
     }
     return n;
-  }
-
-  private parseMetricList(stageOffset: number): IAggregateMetricSpec[] {
-    const metrics: IAggregateMetricSpec[] = [];
-    while (!this.cursor.atEnd() && this.cursor.peek()?.kind !== 'pipe') {
-      const next = this.cursor.peek();
-      if (this.cursor.isWord(next, 'by') || this.cursor.isWord(next, 'sort') || this.cursor.isWord(next, 'limit')) break;
-      if (metrics.length > 0 && !this.consumeCommaIfPresent()) break;
-      if (metrics.length >= QUERY_MAX_METRICS) {
-        throw new TelemetryQueryError(`At most ${QUERY_MAX_METRICS} metrics are allowed per query`, this.cursor.peek()?.offset ?? stageOffset);
-      }
-      metrics.push(this.parseMetric());
-    }
-    if (metrics.length === 0) {
-      throw new TelemetryQueryError('Expected metric (count, traces, visitors, errors, p50, p95, avg, min, max, sum)', stageOffset);
-    }
-    return metrics;
   }
 
   private parseGroupByClause(): { readonly groupBy: TQueryFieldRef[]; readonly timeBucketSec?: number } {
@@ -217,44 +220,5 @@ export class TelemetryQueryPipeParser {
       }
     }
     return { sortBy, limit };
-  }
-
-  private parseMetric(): IAggregateMetricSpec {
-    const tok = this.expectWord('Expected metric name', this.cursor.peek()?.offset ?? 0);
-    const fnRaw = tok.value.toLowerCase();
-    if (fnRaw in ZERO_ARG_FNS) {
-      if (this.cursor.peek()?.kind === 'lparen' && this.cursor.peek(1)?.kind === 'rparen') {
-        this.cursor.consume();
-        this.cursor.consume();
-      }
-      const fn = ZERO_ARG_FNS[fnRaw];
-      return { fn, alias: fn, label: fn, unit: 'count' };
-    }
-    if (fnRaw in FIELD_FNS) return this.parseFieldMetric(tok, FIELD_FNS[fnRaw], fnRaw);
-    throw new TelemetryQueryError(
-      `Unknown metric "${tok.value}" (expected count, traces, visitors, errors, p50, p95, avg, min, max, sum)`,
-      tok.offset,
-    );
-  }
-
-  private parseFieldMetric(tok: IQueryToken, fn: TAggregateFn, fnRaw: string): IAggregateMetricSpec {
-    this.expectKind('lparen', `Metric "${fnRaw}" requires a field, e.g. ${fnRaw}(duration)`, tok.offset);
-    const fieldTok = this.expectWord(`Expected numeric field inside ${fnRaw}(...)`, tok.offset);
-    this.expectKind('rparen', `Missing ")" after ${fnRaw}(${fieldTok.value}`, tok.offset);
-    const field = TelemetryQueryFields.resolveQueryField(fieldTok.value, fieldTok.offset);
-    if (field.kind === 'system' && !NUMERIC_SYSTEM_FIELDS.has(field.field)) {
-      throw new TelemetryQueryError(
-        `Metric "${fnRaw}" requires a numeric field (duration, status, or data.<key>)`,
-        fieldTok.offset,
-      );
-    }
-    const disp = TelemetryQueryFields.fieldDisplayKey(field);
-    return {
-      fn,
-      field,
-      alias: `${fn}_${disp.replace(/[^a-zA-Z0-9_]/g, '_')}`,
-      label: `${fn}(${disp})`,
-      unit: field.kind === 'system' && field.field === 'durationMs' ? 'ms' : 'count',
-    };
   }
 }

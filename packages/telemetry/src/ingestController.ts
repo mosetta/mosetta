@@ -2,6 +2,7 @@ import { Errors } from '@mosetta/core';
 import { TelemetryIngestAuth } from './ingestAuth';
 import type { ITelemetryIngestStats } from './ingestBuffer';
 import { TelemetryIngestBuffer } from './ingestBuffer';
+import { TelemetryIngestMqlQuery } from './ingestMqlQuery';
 import { filterSymbolicatedRecords, TelemetrySymbolicationWorker } from './ingestSymbolicator';
 import { TelemetryTailStream } from './ingestTail';
 import { TelemetryIngestParser } from './ingestValidation';
@@ -134,6 +135,7 @@ export class TelemetryIngestController {
   private async handlePostRoute(request: Request, pathname: string): Promise<Response> {
     if (pathname === '/v1/e' || pathname === '/__mosetta__/t') return await this.handleBrowserIngest(request);
     if (pathname === '/v1/server') return await this.handleServerIngest(request);
+    if (pathname === '/v1/query') return await this.handleAuthorizedRead(request, () => TelemetryIngestMqlQuery.execute(request, this.store));
     if (pathname === '/v1/schema') return await this.handleSchemaSync(request);
     if (pathname === '/v1/symbolicated') return await this.handleSymbolicatedWrite(request);
     return TelemetryIngestParser.jsonResponse(404, { error: 'NOT_FOUND' });

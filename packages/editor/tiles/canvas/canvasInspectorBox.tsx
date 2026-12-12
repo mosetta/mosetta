@@ -42,6 +42,7 @@ const REMOVE_ICON = (
 );
 
 export interface IOutlineProps {
+  readonly accessory?: ReactNode;
   readonly box: INodeBox;
   readonly kind: 'hover' | 'select' | 'hover-pick' | 'pick' | 'pick-covered';
   readonly label?: string;
@@ -54,7 +55,7 @@ export interface IOutlineProps {
   readonly ghost?: { readonly place: 'top' | 'bottom' | 'left' | 'right'; readonly node: ReactNode };
 }
 
-function OutlineCornerChip({ box, label, nameInChip, chipNameRef, cornerRef, cornerStyle, ghostTop, onSettings, settingsOpen, settingsLoading, onRemove }: {
+function OutlineCornerChip({ box, label, nameInChip, chipNameRef, cornerRef, cornerStyle, ghostTop, accessory, onSettings, settingsOpen, settingsLoading, onRemove }: {
   readonly box: INodeBox;
   readonly label?: string;
   readonly nameInChip: boolean;
@@ -62,6 +63,7 @@ function OutlineCornerChip({ box, label, nameInChip, chipNameRef, cornerRef, cor
   readonly cornerRef: RefObject<HTMLDivElement | null>;
   readonly cornerStyle: CSSProperties | undefined;
   readonly ghostTop: ReactNode;
+  readonly accessory?: ReactNode;
   readonly onSettings?: () => void;
   readonly settingsOpen?: boolean;
   readonly settingsLoading?: boolean;
@@ -81,6 +83,7 @@ function OutlineCornerChip({ box, label, nameInChip, chipNameRef, cornerRef, cor
               data-test-id="inspector-name-tip">{label}</span>
       ) : null}
       {ghostTop}
+      {accessory}
       {onSettings ? (
         <button type="button"
                 className={`canvas-view__tag-action canvas-view__tag-action--settings${settingsOpen ? ' canvas-view__tag-action--on' : ''}${settingsLoading ? ' canvas-view__tag-action--loading' : ''}`}
@@ -147,7 +150,7 @@ function OutlineEdgeGhost({ ghost, cornerStyle }: {
 }
 
 export function Outline(props: IOutlineProps): ReactElement {
-  const { box, kind, label, size, onSettings, settingsOpen, settingsLoading, onRemove, within, ghost } = props;
+  const { box, kind, label, size, onSettings, settingsOpen, settingsLoading, onRemove, within, ghost, accessory } = props;
   const cornerRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLSpanElement>(null);
   const chipNameRef = useRef<HTMLSpanElement>(null);
@@ -186,6 +189,7 @@ export function Outline(props: IOutlineProps): ReactElement {
                            cornerRef={cornerRef}
                            cornerStyle={cornerStyle}
                            ghostTop={ghost?.place === 'top' ? ghost.node : null}
+                           accessory={accessory}
                            onSettings={onSettings}
                            settingsOpen={settingsOpen}
                            settingsLoading={settingsLoading}

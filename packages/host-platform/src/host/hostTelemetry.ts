@@ -11,6 +11,7 @@ import { TelemetryTokenService } from '@mosetta/telemetry/token';
 import { allowedPalettesOf, loadTelemetryDescriptorsFromStore } from '../palettes/storeCatalogReader';
 import { HOST_PROJECT } from './hostConfigTypes';
 import type { IHostConfig, IHostTelemetry } from './hostConfigTypes';
+import type { ITelemetryManagementStores } from './telemetry/telemetryManagement';
 
 export { handleHostTelemetry } from './hostTelemetryHandler';
 
@@ -29,6 +30,8 @@ export interface ITelemetrySchemaOptions {
   readonly fetchImpl?: typeof fetch;
   readonly sink?: ITelemetrySink | null;
   readonly canReadCode?: boolean;
+  readonly management?: ITelemetryManagementStores | null;
+  readonly canManage?: boolean;
 }
 
 export interface IHostRequestTraceSession {

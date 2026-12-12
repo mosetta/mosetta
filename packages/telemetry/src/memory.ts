@@ -2,9 +2,13 @@ import { ErrorGate } from '@mosetta/core/internal';
 import type { TResult } from '@mosetta/core/internal';
 import { TelemetryQueryError } from './errors';
 import { MemoryPipelineBuilder } from './memoryPipeline';
+import { TelemetryQueryDataset } from './queryDataset';
 import { TelemetryQueryEvaluator } from './queryEvaluator';
+import type { ITelemetryMqlExecution, TTelemetryDataset } from './queryMqlTypes';
 import { TelemetryQueryParser } from './queryParser';
+import { TelemetryQueryRetention } from './queryRetention';
 import { TelemetryTimeRangeParser } from './queryTimeRange';
+import { QUERY_DEFAULT_LIMIT } from './queryTypes';
 import type { IParsedTelemetryQuery } from './queryTypes';
 import { computeStackHash } from './symbolicateTypes';
 import type {
@@ -141,24 +145,47 @@ export class MemoryTelemetryStore implements ITelemetryStore {
       if (matchesQueryEvent(this.events[i], q, ctx)) matched.push(this.events[i]);
     }
 
-    const slice = matched.slice(offset, offset + limit).map((ev) => {
-      const stack = typeof ev.attrs.stack === 'string' && ev.attrs.stack ? ev.attrs.stack : '';
-      if (!stack) return ev;
-      const hash = ev.stackHash ?? computeStackHash({
-        tileBrand: ev.tileBrand,
-        tileName: ev.tileName,
-        tileVersion: ev.tileVersion,
-        tileSide: ev.tileSide,
-        rawStack: stack,
-      });
-      const sym = this.symbolicated.get(`${ev.projectId}:${hash}`);
-      return { ...ev, stackHash: hash, ...(sym ? { symbolicated: sym } : {}) };
-    });
+    const slice = matched.slice(offset, offset + limit).map((ev) => this.attachStack(ev));
     return Promise.resolve({
       events: slice,
       total: matched.length,
       hasMore: offset + slice.length < matched.length,
     });
+  }
+
+  private attachStack(event: ITelemetryEvent): ITelemetryEvent {
+    const stack = event.attrs.stack;
+    if (typeof stack !== 'string' || !stack) return event;
+    const hash = event.stackHash ?? computeStackHash({
+      tileBrand: event.tileBrand, tileName: event.tileName, tileVersion: event.tileVersion,
+      tileSide: event.tileSide, rawStack: stack,
+    });
+    const symbolicated = this.symbolicated.get(`${event.projectId}:${hash}`);
+    return { ...event, stackHash: hash, ...(symbolicated ? { symbolicated } : {}) };
+  }
+
+  executeMql(plan: ITelemetryMqlExecution): Promise<TTelemetryDataset> {
+    const { parsed, meta, projectId, matchedGroups } = plan;
+    const { fromMs, toMs } = TelemetryQueryRetention.executionBounds(meta);
+    const scoped = this.events.filter((event) => {
+      const ts = Date.parse(event.ts);
+      return event.projectId === projectId && ts >= fromMs && ts < toMs;
+    });
+    if (parsed.aggregate) {
+      return Promise.resolve(TelemetryQueryDataset.aggregate(TelemetryQueryEvaluator.aggregateEvents(scoped, parsed, matchedGroups), meta));
+    }
+    if (parsed.funnel) {
+      const query = { ...parsed, funnel: parsed.funnel };
+      return Promise.resolve(TelemetryQueryDataset.funnel(query, TelemetryQueryEvaluator.funnelEvents(scoped, query), meta));
+    }
+    const matched = scoped.filter((event) => TelemetryQueryEvaluator.evaluateFilter(parsed.filter, event));
+    matched.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts));
+    const limit = parsed.eventLimit ?? QUERY_DEFAULT_LIMIT;
+    return Promise.resolve(TelemetryQueryDataset.events({
+      events: matched.slice(0, limit).map((ev) => this.attachStack(ev)),
+      total: matched.length,
+      hasMore: matched.length > limit,
+    }, parsed.raw, meta));
   }
 
   writeSymbolicatedStacks(records: readonly ISymbolicatedStackRecord[]): Promise<void> {

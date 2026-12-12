@@ -73,6 +73,7 @@ export {
   MEMORY_INSTRUCTIONS,
   McpMemoryToolset,
 } from './tools/mcpMemory';
+export { McpTelemetryToolset } from './tools/mcpTelemetryToolset';
 export {
   EDIT_NOTES_DESCRIPTION,
   EDIT_NOTES_SCHEMA,

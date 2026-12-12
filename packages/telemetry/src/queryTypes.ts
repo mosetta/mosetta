@@ -50,14 +50,17 @@ export type TFilterNode
     | { readonly type: 'exists'; readonly field: TQueryFieldRef }
     | { readonly type: 'text'; readonly value: string };
 
-export type TAggregateFn = 'count' | 'traces' | 'visitors' | 'errors' | 'p50' | 'p95' | 'avg' | 'min' | 'max' | 'sum';
+export type TAggregateFn
+  = | 'count' | 'traces' | 'visitors' | 'errors' | 'error_rate' | 'count_if' | 'uniq'
+    | 'p50' | 'p95' | 'p99' | 'avg' | 'min' | 'max' | 'sum';
 
 export interface IAggregateMetricSpec {
   readonly fn: TAggregateFn;
   readonly field?: TQueryFieldRef;
+  readonly filter?: TFilterNode;
   readonly alias: string;
   readonly label: string;
-  readonly unit: 'ms' | 'count';
+  readonly unit: 'ms' | 'count' | 'percent';
 }
 
 export interface IAggregateSortSpec {
@@ -71,12 +74,25 @@ export interface IAggregateSpec {
   readonly timeBucketSec?: number;
   readonly sortBy?: IAggregateSortSpec;
   readonly limit: number;
+  readonly compare?: 'prev' | '24h' | '7d';
+}
+
+export interface IQueryFunnelStep {
+  readonly filter: TFilterNode;
+  readonly label: string;
+}
+
+export interface IQueryFunnelSpec {
+  readonly steps: readonly IQueryFunnelStep[];
+  readonly groupBy?: TQueryFieldRef;
 }
 
 export interface IParsedTelemetryQuery {
   readonly raw: string;
   readonly filter: TFilterNode | null;
   readonly aggregate: IAggregateSpec | null;
+  readonly funnel?: IQueryFunnelSpec;
+  readonly eventLimit?: number;
   readonly timeRange?: TQueryTimeRange;
   readonly hasTsFilter?: boolean;
 }
@@ -106,7 +122,7 @@ export interface IClickHouseAggregatePlan {
   readonly sqlAliasToColumnKey: ReadonlyMap<string, string>;
 }
 
-export type TQueryTokenKind = 'word' | 'string' | 'op' | 'lparen' | 'rparen' | 'pipe' | 'comma' | 'minus';
+export type TQueryTokenKind = 'word' | 'string' | 'op' | 'lparen' | 'rparen' | 'pipe' | 'comma' | 'minus' | 'arrow';
 
 export interface IQueryToken {
   readonly kind: TQueryTokenKind;
@@ -116,7 +132,7 @@ export interface IQueryToken {
 }
 
 export const QUERY_MAX_LENGTH = 1024;
-export const QUERY_MAX_GROUP_BY = 3;
+export const QUERY_MAX_GROUP_BY = 6;
 export const QUERY_MAX_METRICS = 6;
 export const QUERY_MAX_LIMIT = 200;
 export const QUERY_DEFAULT_LIMIT = 50;
@@ -234,11 +250,16 @@ export const TELEMETRY_QUERY_FIELDS: readonly string[] = [
   'duration',
   'tile',
   'brand',
+  'version',
   'side',
   'trace',
+  'visitor',
+  'node',
+  'error',
   'host',
   'page',
   'msg',
+  'attrs.<key>',
   'data.<key>',
 ];
 
@@ -253,14 +274,15 @@ export class TelemetryQueryFields {
   }
 
   static resolveQueryField(raw: string, offset: number): TQueryFieldRef {
-    if (raw.startsWith('data.') || raw.startsWith('attr.')) {
-      const key = raw.slice(5);
+    if (raw.startsWith('data.') || raw.startsWith('attr.') || raw.startsWith('attrs.')) {
+      const key = raw.slice(raw.indexOf('.') + 1);
       if (!TelemetrySanitizer.isValidAttrKey(key)) {
         throw new TelemetryQueryError(`Invalid attribute key "${key}"`, offset);
       }
       return { kind: 'attr', key };
     }
-    const sys = SYSTEM_ALIASES[raw.toLowerCase()];
+    const alias = raw.toLowerCase();
+    const sys = Object.hasOwn(SYSTEM_ALIASES, alias) ? SYSTEM_ALIASES[alias] : undefined;
     if (sys) return { kind: 'system', field: sys };
     if (TelemetrySanitizer.isValidAttrKey(raw)) return { kind: 'attr', key: raw };
     throw new TelemetryQueryError(`Invalid field name "${raw}"`, offset);

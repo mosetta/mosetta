@@ -4,6 +4,7 @@ import { McpAssetToolset, McpCatalogToolset, McpMediaToolset, McpScoutToolset } 
 import { McpDraftToolset } from './mcpDraftToolset';
 import { McpPageToolset } from './mcpPageToolset';
 import { McpSiteCaller } from './mcpSiteCaller';
+import { McpTelemetryToolset } from './mcpTelemetryToolset';
 import { McpUpgradeToolset } from './mcpUpgradeToolset';
 import type {
   ICatalogEntry,
@@ -38,8 +39,7 @@ export type {
 };
 
 /**
- * Composes Mosetta's page/draft and catalog/media/scout MCP toolsets bound to one
- * authenticated site caller, normalizing optional blank/null arguments at entry.
+ * Composes the content, asset, upgrade and telemetry tools bound to one authenticated site caller.
  */
 export class McpContentToolset {
   private readonly pages: McpPageToolset;
@@ -48,10 +48,13 @@ export class McpContentToolset {
 
   private readonly upgrades: McpUpgradeToolset;
 
+  private readonly telemetry: McpTelemetryToolset;
+
   constructor(site: McpSiteCaller) {
     this.pages = new McpPageToolset(site);
     this.assets = new McpAssetToolset(site);
     this.upgrades = new McpUpgradeToolset(site);
+    this.telemetry = new McpTelemetryToolset((options) => site.call(options));
   }
 
   static forReach(
@@ -63,9 +66,10 @@ export class McpContentToolset {
   }
 
   tools(): IMcpTool[] {
-    return [...this.assets.tools(), ...this.pages.tools(), ...this.upgrades.tools()].map((tool) => ({
+    const content = [...this.assets.tools(), ...this.pages.tools(), ...this.upgrades.tools()].map((tool) => ({
       ...tool,
       call: (args: TToolArgs) => tool.call(McpSiteCaller.meantArgs(args)),
     }));
+    return [...content, ...this.telemetry.tools()];
   }
 }

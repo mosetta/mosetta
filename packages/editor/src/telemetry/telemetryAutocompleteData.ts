@@ -29,7 +29,7 @@ export interface IDeclaredFieldInfo {
 }
 
 export const SYSTEM_FIELDS: readonly ISystemFieldSpec[] = [
-  { key: 'last', suffix: '=', hint: 'time range: 30m | 1h | 24h | 7d | 30d | all', values: ['30m', '1h', '6h', '24h', '7d', '30d', 'all'] },
+  { key: 'last', suffix: '=', hint: 'time range: 15m | 1h | 24h | 7d | 14d | 30d | 90d | 180d', values: ['15m', '30m', '1h', '6h', '24h', '7d', '14d', '30d', '90d', '180d', 'all'] },
   { key: 'ts', suffix: '>=', hint: 'timestamp: -1h, -24h, or ISO date (2026-11-28)' },
   { key: 'event', suffix: '=', hint: 'event name' },
   { key: 'level', suffix: '=', hint: 'enum: info | warn | error', values: ['info', 'warn', 'error'] },
@@ -37,6 +37,11 @@ export const SYSTEM_FIELDS: readonly ISystemFieldSpec[] = [
   { key: 'kind', suffix: '=', hint: 'enum: event | metric | error', values: ['event', 'metric', 'error'] },
   { key: 'route', suffix: '=', hint: 'page route pattern (e.g. /product/*)' },
   { key: 'tile', suffix: '=', hint: 'tile name' },
+  { key: 'tileBrand', suffix: '=', hint: 'tile palette package' },
+  { key: 'tileVersion', suffix: '=', hint: 'tile palette version' },
+  { key: 'pageId', suffix: '=', hint: 'page blueprint id' },
+  { key: 'nodeId', suffix: '=', hint: 'canvas node id' },
+  { key: 'errorFingerprint', suffix: '=', hint: 'grouped error fingerprint' },
   { key: 'duration', suffix: '>', hint: 'number (ms)' },
   { key: 'status', suffix: '=', hint: 'HTTP status code' },
   { key: 'trace', suffix: '=', hint: 'trace id' },
@@ -47,6 +52,9 @@ export const SYSTEM_GROUP_FIELDS: readonly ISystemGroupFieldSpec[] = [
   { key: 'route', hint: 'page route' },
   { key: 'event', hint: 'event name' },
   { key: 'tile', hint: 'tile name' },
+  { key: 'tileBrand', hint: 'tile palette package' },
+  { key: 'tileVersion', hint: 'tile palette version' },
+  { key: 'errorFingerprint', hint: 'grouped error fingerprint' },
   { key: 'stage', hint: 'pipeline stage' },
   { key: 'level', hint: 'log level' },
   { key: 'status', hint: 'HTTP status' },
@@ -62,6 +70,11 @@ export const DEFAULT_PIPE_TEMPLATES: readonly IPipeTemplateSpec[] = [
   { label: 'p95(duration) by route', expression: 'p95(duration) by route', hint: '95th percentile latency' },
   { label: 'avg(duration) by tile', expression: 'avg(duration) by tile', hint: 'average latency per tile' },
   { label: 'uniq(visitor) by route', expression: 'uniq(visitor) by route', hint: 'unique daily visitors' },
+  { label: 'error_rate by route', expression: 'error_rate by route', hint: 'error events as a percentage of all events' },
+  { label: 'p99(duration) by route', expression: 'p99(duration) by route', hint: '99th percentile latency' },
+  { label: 'count_if(status>=500) by route', expression: 'count_if(status>=500) by route', hint: 'count failed HTTP requests' },
+  { label: 'compare prev', expression: 'compare prev', hint: 'compare with the preceding period' },
+  { label: 'funnel', expression: 'funnel (event="request.end") -> (event="checkout.completed")', hint: 'conversion across an ordered sequence of events' },
 ];
 
 export const RELATIVE_TIME_VALUES: readonly string[] = ['-30m', '-1h', '-6h', '-24h', '-7d', '-30d'];

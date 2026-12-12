@@ -23,7 +23,8 @@
     "./remote": "./src/remoteSink.ts",
     "./query": "./src/query.ts",
     "./schema": "./src/schema.ts",
-    "./symbolicate": "./src/symbolicate.ts"
+    "./symbolicate": "./src/symbolicate.ts",
+    "./management": "./src/management.ts"
   },
   "devDependencies": {
     "@types/node": "*"

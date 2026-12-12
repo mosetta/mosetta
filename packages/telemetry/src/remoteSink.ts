@@ -1,6 +1,8 @@
 import { AppError } from '@mosetta/core';
 import { TelemetryQueryError, TelemetryStorageError } from './errors';
 import { INGEST_SECRET_HEADER } from './ingest';
+import type { ITelemetryMqlReader } from './queryEngine';
+import type { ITelemetryMqlBatchRequest, ITelemetryMqlBatchResult } from './queryMqlTypes';
 import type { ITelemetryEventSchema } from './schema';
 import type {
   IAggregateQuery,
@@ -126,10 +128,8 @@ export class HttpTelemetrySink implements ITelemetrySink {
   }
 }
 
-export interface ITelemetryReader {
-  query(q: ITelemetryQuery): Promise<ITelemetryQueryResult>;
+export interface ITelemetryReader extends ITelemetryMqlReader {
   pipeline(q: IPipelineQuery): Promise<IPipelineResult>;
-  aggregate(q: IAggregateQuery): Promise<IAggregateResult>;
   tail?(projectId: string, signal?: AbortSignal, q?: string): Promise<Response>;
   syncSchema?(projectId: string, events: readonly ITelemetryEventSchema[], schemaHash: string): Promise<void>;
   putSymbolicated?(records: readonly ISymbolicatedStackRecord[]): Promise<void>;
@@ -200,6 +200,19 @@ export class HttpTelemetryReader implements ITelemetryReader {
     });
     if (!res.ok) await throwForErrorResponse(res, 'Telemetry query failed');
     return await res.json() as ITelemetryQueryResult;
+  }
+
+  async queryBatch(request: ITelemetryMqlBatchRequest): Promise<ITelemetryMqlBatchResult> {
+    const { signal, ...body } = request;
+    const deadline = AbortSignal.timeout(15_000);
+    const res = await this.fetchImpl(`${this.baseUrl}/v1/query`, {
+      method: 'POST',
+      headers: { [INGEST_SECRET_HEADER]: this.secret, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+    });
+    if (!res.ok) await throwForErrorResponse(res, 'Telemetry batch query failed');
+    return await res.json() as ITelemetryMqlBatchResult;
   }
 
   async pipeline(q: IPipelineQuery): Promise<IPipelineResult> {

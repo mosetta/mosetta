@@ -284,7 +284,10 @@ describe('@mosetta/telemetry/memory & pipeline', () => {
 
 describe('@mosetta/telemetry/clickhouse', () => {
   it('generates migrations, ships batches, and uses parameterized attrs_str/attrs_num SQL', async () => {
-    expect(ClickHouseSqlBuilder.migrations().length).toBe(5);
+    expect(ClickHouseSqlBuilder.migrations()).toEqual(expect.arrayContaining([
+      expect.stringContaining('ADD INDEX IF NOT EXISTS idx_visitor visitor_hash TYPE bloom_filter(0.01) GRANULARITY 4'),
+      expect.stringContaining('MODIFY TTL bucket + INTERVAL 180 DAY DELETE'),
+    ]));
     expect(ClickHouseSqlBuilder.migrations({ retentionDays: 7, rollupRetentionDays: 30 })[0]).toContain('INTERVAL 7 DAY');
     const calls: Array<{ url: string; body: unknown; headers: Record<string, string> }> = [];
     const store = new ClickHouseTelemetryStore({

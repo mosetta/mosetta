@@ -70,6 +70,7 @@ const hostActionCall = TelemetrySchemaValidator.defineEvent({
   description: 'Server action invoked from a tile or HTTP endpoint.',
   fields: {
     action: { type: 'string' },
+    actionPath: { type: 'string' },
   },
 });
 
@@ -79,6 +80,7 @@ const hostActionOk = TelemetrySchemaValidator.defineEvent({
   description: 'Server action completed successfully.',
   fields: {
     action: { type: 'string' },
+    actionName: { type: 'string' },
   },
 });
 
@@ -89,6 +91,7 @@ const hostActionError = TelemetrySchemaValidator.defineEvent({
   description: 'Server action threw or returned an error.',
   fields: {
     action: { type: 'string' },
+    actionName: { type: 'string' },
     errorName: { type: 'string' },
     errorCode: { type: 'string' },
   },

@@ -16,6 +16,7 @@ import type { IPaletteServers } from './paletteServer';
 import { PaletteToggle } from './palettesSwitch';
 import type { IPalettesSwitch } from './palettesSwitch';
 import { STAGE_WIDTH, useScaledStage, useSeen } from './scaledStage';
+import { TelemetryAlertBadge } from '../telemetryWorkspace/activeTelemetryAlerts';
 
 /** the address parameters naming the tile palette opened, its version, and the block */
 export const DISTRIBUTION_PARAM = 'palette';
@@ -250,9 +251,13 @@ export function DistributionDetailView(props: IDistributionDetailProps): ReactEl
             ) : null}
           </div>
           {draft ? null : (
-            <PaletteUpgradeTrigger palette={shown.namespace}
-                                   version={shown.version}
-                                   versions={deployed} />
+            <>
+              <TelemetryAlertBadge target={{ palette: shown.namespace, version: shown.version }}
+                                   testId="palette-telemetry-alert-badge" />
+              <PaletteUpgradeTrigger palette={shown.namespace}
+                                     version={shown.version}
+                                     versions={deployed} />
+            </>
           )}
           {switches ? (
             <PaletteToggle namespace={shown.namespace}

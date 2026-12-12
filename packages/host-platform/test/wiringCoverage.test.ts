@@ -493,6 +493,33 @@ describe('apiWiringReach and apiWiringHost', () => {
     await expect(assertOkForwardResponse(new Response('no', { status: 503 }))).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
   });
 
+  it('passes an explicitly disabled telemetry door and retains identity errors and project isolation', async () => {
+    const disabled = { error: { code: 'TELEMETRY_UNAVAILABLE' } };
+    const fetch = vi.fn(() => Promise.resolve(Response.json(disabled, { status: 503 })));
+    const sites = {
+      projectsDomain: 'sites.mosetta.test', platformCode: 'https://cdn.test/',
+      registry: {} as IProjectRegistry, platform: { fetch }, browser: null,
+    };
+    const identity = {
+      person: () => Promise.resolve({ id: 'u1', via: 'github', login: 'alice' }),
+      forward: (request: Request, send: (r: Request) => Promise<Response>) => send(request),
+      hasSiteAccess: (_registry: unknown, _person: unknown, subdomain: string) => Promise.resolve(subdomain === 'alpha'),
+    } as unknown as IApiIdentity;
+    const reach = createApiSiteReach(sites, () => Promise.resolve(null), new Request('https://api.test/mcp'), identity);
+    const query = () => new Request('https://alpha.sites.mosetta.test/__mosetta__/telemetry/query', { method: 'POST' });
+    const answer = await reach.fetch(query());
+    expect(answer.status).toBe(503);
+    expect(await answer.json()).toEqual(disabled);
+
+    fetch.mockResolvedValueOnce(Response.json({ error: { code: 'IDENTITY_UNAVAILABLE' } }, { status: 503 }));
+    await expect(reach.fetch(query())).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+    fetch.mockResolvedValueOnce(Response.json(disabled, { status: 403 }));
+    await expect(reach.fetch(query())).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(reach.fetch(new Request('https://alpha.sites.mosetta.test/__mosetta__/telemetry/not-a-door'))).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' });
+    await expect(reach.fetch(new Request('https://beta.sites.mosetta.test/__mosetta__/telemetry/dashboards', { method: 'POST' }))).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
   it('createApiSiteReach enforces subdomain auth, caches checks, forwards client IP, and logs warnings on errors', async () => {
     const platformFetch = vi.fn().mockResolvedValue(new Response('site-ok', { status: 200 }));
     const sites = {

@@ -3,6 +3,7 @@ import { FactoryGate } from '@mosetta/server/factoryGate';
 import type { IMembership, IUserRef } from '@mosetta/tenancy';
 import type { IBrowserBinding, IPagePhotographer } from '@mosetta/web-scout';
 import type { IApiCodeIoConfig } from '../authorities/apiCodeIo';
+import { TELEMETRY_CALLBACK_DOORS } from '../host/hostExecution';
 import type { IApiIdentity } from '../platform/apiAccess';
 import { ApiModules } from '../platform/apiHost';
 import type { IPublishTarget } from '../platform/apiHost';
@@ -99,6 +100,18 @@ export async function assertOkForwardResponse(response: Response): Promise<Respo
   return response;
 }
 
+/** A known disabled site capability is a tool outcome independent of the identity service. */
+async function siteResponse(request: Request, response: Response): Promise<Response> {
+  if (response.status === 503 && response.headers.get('content-type')?.startsWith('application/json')) {
+    const { pathname } = new URL(request.url);
+    if (TELEMETRY_CALLBACK_DOORS.some(({ path, methods }) => path === pathname && methods.includes(request.method))) {
+      const payload = await response.clone().json().catch(() => null) as { error?: { code?: unknown } } | null;
+      if (payload?.error?.code === 'TELEMETRY_UNAVAILABLE') return response;
+    }
+  }
+  return assertOkForwardResponse(response);
+}
+
 async function checkSiteAccess(input: {
   readonly identity: IApiIdentity;
   readonly registry: IPortableSitesConfig['registry'];
@@ -176,7 +189,7 @@ export function createApiSiteReach(
         if (address) outward.headers.set(clientIpHeader, address);
         phase = 'SITE_FORWARD';
         const response = await identity.forward(outward, (forwarded) => sites.platform ? sites.platform.fetch(forwarded) : fetch(forwarded));
-        return await assertOkForwardResponse(response);
+        return await siteResponse(outward, response);
       } catch (error) {
         warnSiteReachRejected(phase, started, error);
         throw error;

@@ -7,6 +7,7 @@ import type { IRect } from './popoverPlacement';
 import { CanvasOverlayModel, SIDE_TAB_MAX_HEIGHT } from './canvasOverlayModel';
 import type { IAddPoint, IGhost } from './canvasOverlayModel';
 import { GhostTab, LandingFrame, Outline, SlotArea, TargetFrame } from './canvasInspectorBox';
+import { TelemetryAlertBadge } from '../telemetryWorkspace/activeTelemetryAlerts';
 
 export interface ICanvasInspectorOverlayProps {
   readonly doc: IPageDoc;
@@ -66,6 +67,10 @@ function SelectedBoxOutline({ props }: { readonly props: ICanvasInspectorOverlay
              size
              within={stageSize}
              label={CanvasOverlayModel.shortName(selectedBox.reference)}
+             accessory={state.kind === 'pages' ? (
+               <TelemetryAlertBadge target={{ nodeId: selectedBox.id, page: state.pageName, pattern: doc.pattern }}
+                                    testId="inspector-telemetry-alert-badge" />
+             ) : undefined}
              onSettings={canOpenSettings ? onToggleSettings : undefined}
              settingsOpen={settingsShown}
              settingsLoading={showSettings && settingsLoading}

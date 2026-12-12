@@ -169,7 +169,7 @@ describe('the docs site lays the documentation out as Fumadocs pages', () => {
     expect(() => docsSitePages({ documented, index, refs })).toThrow('@mosetta/x: two parts of its page land on #a');
   });
 
-  it('lays out all 11 conceptual guides (including Architecture deep dives, Testing, and Preflight/Upgrades/Sync) with diagrams, tabs, steps, and live previews', () => {
+  it('lays out the conceptual guides with diagrams, tabs, steps, code examples and live previews', () => {
     const { documented, index } = fixture();
     const guides = gatherGuides();
     expect(guides.map((g) => g.slug)).toEqual([
@@ -179,6 +179,7 @@ describe('the docs site lays the documentation out as Fumadocs pages', () => {
       'frontend-architecture',
       'server-pipeline',
       'data-and-storage',
+      'telemetry-and-mql',
       'compare',
       'self-hosting-and-platform',
       'testing-tiles',
@@ -210,6 +211,9 @@ describe('the docs site lays the documentation out as Fumadocs pages', () => {
 
     const serverNodes = flat(pages.find((p) => p.route === '/server-pipeline')!.layout);
     expect(serverNodes.some((n) => n.reference === 'docs:diagram' && String(n.settings?.src).endsWith('server-pipeline-serverless.jpg'))).toBe(true);
+
+    const telemetryNodes = flat(pages.find((p) => p.route === '/telemetry-and-mql')!.layout);
+    expect(telemetryNodes.some((node) => JSON.stringify(node.settings).includes('compare prev'))).toBe(true);
 
     const dataNodes = flat(pages.find((p) => p.route === '/data-and-storage')!.layout);
     expect(dataNodes.some((n) => n.reference === 'docs:diagram' && String(n.settings?.src).endsWith('data-content-storage.jpg'))).toBe(true);

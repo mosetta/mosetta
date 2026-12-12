@@ -108,7 +108,7 @@ function formatCatalogSummary(catalog: IProjectTelemetryCatalog | null, loading:
   return `${catalog?.events.length ?? 0} total events\u00A0· ${totalPaletteEvents} from connected palettes\u00A0· schema #${catalog?.schemaHash ?? '—'}`;
 }
 
-function TelemetryCatalog(): ReactElement | null {
+export function TelemetryCatalog(): ReactElement | null {
   const preview = useIsPreviewMode();
   const endpoint = useHostCapability('telemetry');
   const route = useRoute();

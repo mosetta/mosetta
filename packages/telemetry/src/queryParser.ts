@@ -7,6 +7,7 @@ import { TelemetryTimeRangeParser } from './queryTimeRange';
 import { QUERY_MAX_LENGTH, TelemetryQueryFields } from './queryTypes';
 import type {
   IAggregateSpec,
+  IQueryFunnelSpec,
   IQueryToken,
   TCompareOp,
   TFilterNode,
@@ -24,15 +25,24 @@ export class TelemetryQueryParser implements IQueryTokenCursor {
 
   private readonly nowMs: number;
 
+  private readonly raw: string;
+
   private pos = 0;
+
+  private inFilterArgument = false;
 
   timeRange: TQueryTimeRange | undefined;
 
   hasTsFilter = false;
 
-  constructor(tokens: readonly IQueryToken[], nowMs = Date.now()) {
+  funnel: IQueryFunnelSpec | undefined;
+
+  eventLimit: number | undefined;
+
+  constructor(tokens: readonly IQueryToken[], nowMs = Date.now(), raw = '') {
     this.tokens = tokens;
     this.nowMs = nowMs;
+    this.raw = raw;
   }
 
   static parse(input: string, options: IParseTelemetryQueryOptions = {}): TTelemetryQueryParseResult {
@@ -49,7 +59,7 @@ export class TelemetryQueryParser implements IQueryTokenCursor {
     }
     try {
       const tokens = TelemetryQueryLexer.tokenize(raw);
-      const parser = new TelemetryQueryParser(tokens, options.nowMs ?? Date.now());
+      const parser = new TelemetryQueryParser(tokens, options.nowMs ?? Date.now(), raw);
       const filter = parser.parseFilter();
       const aggregate = parser.parsePipes();
       return {
@@ -58,6 +68,8 @@ export class TelemetryQueryParser implements IQueryTokenCursor {
           raw,
           filter,
           aggregate,
+          ...(parser.funnel ? { funnel: parser.funnel } : {}),
+          ...(parser.eventLimit !== undefined ? { eventLimit: parser.eventLimit } : {}),
           ...(parser.timeRange ? { timeRange: parser.timeRange } : {}),
           ...(parser.hasTsFilter ? { hasTsFilter: true } : {}),
         },
@@ -92,7 +104,24 @@ export class TelemetryQueryParser implements IQueryTokenCursor {
   }
 
   parsePipes(): IAggregateSpec | null {
-    return new TelemetryQueryPipeParser(this).parsePipes();
+    const parser = new TelemetryQueryPipeParser(this);
+    const aggregate = parser.parsePipes();
+    this.funnel = parser.funnel;
+    this.eventLimit = parser.eventLimit;
+    return aggregate;
+  }
+
+  parseFilterArgument(): TFilterNode | null {
+    this.inFilterArgument = true;
+    try {
+      return this.parseFilter();
+    } finally {
+      this.inFilterArgument = false;
+    }
+  }
+
+  sourceText(from: number, to: number): string {
+    return this.raw.slice(from, to);
   }
 
   private atFilterBoundary(): boolean {
@@ -198,6 +227,7 @@ export class TelemetryQueryParser implements IQueryTokenCursor {
     const op = opTok.value as TCompareOp;
 
     if (fieldTok.value.toLowerCase() === 'last') {
+      if (this.inFilterArgument) throw new TelemetryQueryError('Use "last" before the first pipe', fieldTok.offset);
       if (op !== '=') {
         throw new TelemetryQueryError('Field "last" only supports "=" (e.g. last=1h, last=24h, last=all)', opTok.offset);
       }

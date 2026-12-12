@@ -1,5 +1,10 @@
 # @mosetta/editor
 
+## 0.0.121
+
+- Add Telemetry Health and Query Explorer with MQL comparisons, funnels, and dataset export.
+- Surface active telemetry alerts in Workbench and add saved dashboards with batched queries.
+
 ## 0.0.97
 
 - Publish palette metadata in `package.json` and use canonical tile references in the workbench and preview.

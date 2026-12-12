@@ -1,4 +1,7 @@
 import { Errors } from '@mosetta/core';
+import { TelemetryQueryDataset } from './queryDataset';
+import { TelemetryQueryMetricCompiler } from './queryMetricCompiler';
+import type { IQueryAggregateSqlOptions } from './queryMqlTypes';
 import {
   NUMERIC_SYSTEM_FIELDS,
   QUERY_DEFAULT_LIMIT,
@@ -6,15 +9,14 @@ import {
   TelemetryQueryFields,
 } from './queryTypes';
 import type {
-  IAggregateMetricSpec,
   IAggregateSpec,
   IClickHouseAggregatePlan,
   IClickHouseSqlFragment,
   IParsedTelemetryQuery,
+  IQueryFunnelSpec,
   TFilterNode,
   TQueryFieldRef,
 } from './queryTypes';
-import type { IAggregateColumn, IAggregateResult } from './types';
 
 type TParamFactory = (val: string) => string;
 
@@ -51,23 +53,40 @@ function compileWildcardMatch(expr: string, val: string, nextParam: TParamFactor
   return `positionCaseInsensitiveUTF8(${expr}, {${nextParam(inner)}:String}) > 0`;
 }
 
+function compileAttrStringMatch(
+  value: string,
+  field: string,
+  context: { readonly expr: string; readonly nextParam: TParamFactory },
+): string {
+  const { expr, nextParam } = context;
+  const parameter = nextParam(value);
+  const key = `{${nextParam(field)}:String}`;
+  const hasString = `mapContains(attrs_str, ${key})`;
+  const hasNumber = `mapContains(attrs_num, ${key})`;
+  if (value.includes('*')) {
+    const actual = `if(${hasNumber}, toString(attrs_num[${key}]), ${expr})`;
+    return `((${hasString} OR ${hasNumber}) AND ${compileWildcardMatch(actual, value, nextParam)})`;
+  }
+  const exact = `(${expr} = {${parameter}:String} AND ${hasString})`;
+  const number = value.trim() ? Number(value) : NaN;
+  if (!Number.isFinite(number)) return exact;
+  const numeric = `(${hasNumber} AND attrs_num[${key}] = {${nextParam(String(number))}:Float64})`;
+  return `(${exact} OR ${numeric})`;
+}
+
 function compileStringCompare(
   node: Extract<TFilterNode, { readonly type: 'compare' }>,
   expr: string,
   nextParam: TParamFactory,
 ): string {
-  if (!node.value.includes('*')) {
-    const p = nextParam(node.value);
-    if (node.field.kind === 'attr' && node.value.trim() !== '' && Number.isFinite(Number(node.value))) {
-      const k = nextParam(node.field.key);
-      const pn = nextParam(String(Number(node.value)));
-      const eq = `(${expr} = {${p}:String} OR (mapContains(attrs_num, {${k}:String}) AND attrs_num[{${k}:String}] = {${pn}:Float64}))`;
-      return node.op === '!=' ? `(NOT ${eq})` : eq;
-    }
-    return node.op === '!=' ? `${expr} != {${p}:String}` : `${expr} = {${p}:String}`;
+  const wildcard = node.value.includes('*');
+  if (node.field.kind === 'attr') {
+    const match = compileAttrStringMatch(node.value, node.field.key, { expr, nextParam });
+    return node.op === '!=' ? `(NOT ${match})` : match;
   }
-  const matchSql = compileWildcardMatch(expr, node.value, nextParam);
-  return node.op === '!=' ? `(NOT (${matchSql}))` : matchSql;
+  if (!wildcard) return `${expr} ${node.op} {${nextParam(node.value)}:String}`;
+  const match = compileWildcardMatch(expr, node.value, nextParam);
+  return node.op === '!=' ? `(NOT (${match}))` : match;
 }
 
 function compileCompareNode(
@@ -80,7 +99,8 @@ function compileCompareNode(
   const isRangeOp = node.op === '>' || node.op === '>=' || node.op === '<' || node.op === '<=';
   if (node.numericValue !== undefined && (isRangeOp || TelemetryQueryFields.isNumericSystemField(node.field))) {
     const expr = clickhouseNumericExpr(node.field, nextParam);
-    return `${expr} ${node.op} {${nextParam(String(node.numericValue))}:Float64}`;
+    const predicate = `${expr} ${node.op} {${nextParam(String(node.numericValue))}:Float64}`;
+    return node.field.kind === 'attr' ? `ifNull(${predicate}, ${node.op === '!=' ? 1 : 0})` : predicate;
   }
   return compileStringCompare(node, clickhouseFieldExpr(node.field, nextParam), nextParam);
 }
@@ -98,6 +118,7 @@ function compileFilterNode(node: TFilterNode, nextParam: TParamFactory): string 
         const k = nextParam(node.field.key);
         return `((mapContains(attrs_str, {${k}:String}) AND attrs_str[{${k}:String}] != '') OR mapContains(attrs_num, {${k}:String}))`;
       }
+      if (node.field.field === 'ts') return '1';
       const col = TelemetryQueryFields.clickhouseColumn(node.field.field);
       return NUMERIC_SYSTEM_FIELDS.has(node.field.field) ? `${col} != 0` : `${col} != ''`;
     }
@@ -112,31 +133,45 @@ function compileFilterNode(node: TFilterNode, nextParam: TParamFactory): string 
   }
 }
 
-function compileMetricSql(metric: IAggregateMetricSpec, nextParam: TParamFactory): string {
-  switch (metric.fn) {
-    case 'count':
-      return 'count()';
-    case 'traces':
-      return 'uniqExact(trace_id)';
-    case 'visitors':
-      return 'uniqExact(visitor_hash)';
-    case 'errors':
-      return 'countIf(kind = \'error\' OR level = \'error\' OR status_code >= 500)';
-    case 'p50':
-      return `round(quantileTDigest(0.5)(${clickhouseNumericExpr(metric.field!, nextParam)}), 2)`;
-    case 'p95':
-      return `round(quantileTDigest(0.95)(${clickhouseNumericExpr(metric.field!, nextParam)}), 2)`;
-    case 'avg':
-      return `round(avg(${clickhouseNumericExpr(metric.field!, nextParam)}), 2)`;
-    case 'min':
-      return `min(${clickhouseNumericExpr(metric.field!, nextParam)})`;
-    case 'max':
-      return `max(${clickhouseNumericExpr(metric.field!, nextParam)})`;
-    case 'sum':
-      return `round(sum(${clickhouseNumericExpr(metric.field!, nextParam)}), 2)`;
-    default:
-      return Errors.assertNever(metric.fn, 'compileMetricSql');
+function groupFieldExpr(field: TQueryFieldRef, nextParam: TParamFactory): string {
+  if (field.kind === 'attr') {
+    const key = nextParam(field.key);
+    return `if(mapContains(attrs_num, {${key}:String}), toString(attrs_num[{${key}:String}]), attrs_str[{${key}:String}])`;
   }
+  if (field.field === 'ts') return 'concat(replaceOne(toString(ts, \'UTC\'), \' \', \'T\'), \'Z\')';
+  return clickhouseFieldExpr(field, nextParam);
+}
+
+function aggregateHaving(
+  groupAliases: readonly string[],
+  params: Record<string, string>,
+  options: IQueryAggregateSqlOptions,
+): string {
+  if (!options.matchedGroups || groupAliases.length === 0) return '';
+  params.mql_groups = `[${[...options.matchedGroups.keys].join(',')}]`;
+  const values = groupAliases.map((alias) => `toString(${alias})`);
+  return `HAVING has(JSONExtract({mql_groups:String}, 'Array(Array(String))'), [${values.join(', ')}])`;
+}
+
+function createParameterFactory(params: Record<string, string>, prefix: string): TParamFactory {
+  let seq = 0;
+  return (value: string) => {
+    const name = `${prefix}_${seq++}`;
+    params[name] = value;
+    return name;
+  };
+}
+
+function compileBucket(
+  seconds: number,
+  nextParam: TParamFactory,
+  options: IQueryAggregateSqlOptions,
+): string {
+  const time = options.rollup ? 'bucket' : 'ts';
+  const shift = options.matchedGroups?.bucketShiftMs;
+  const aligned = shift ? `addMilliseconds(${time}, {${nextParam(String(shift))}:Int64})` : time;
+  const step = Math.max(10, Math.min(86_400, Math.floor(seconds)));
+  return `formatDateTime(toStartOfInterval(${aligned}, INTERVAL ${step} SECOND), '%Y-%m-%dT%H:%i:%SZ', 'UTC')`;
 }
 
 /** Compiles parsed telemetry filter ASTs and aggregate specs into parameterized ClickHouse SQL. */
@@ -144,12 +179,7 @@ export class TelemetryQueryCompiler {
   static compileFilterToClickHouse(node: TFilterNode | null, paramPrefix = 'q'): IClickHouseSqlFragment {
     if (!node) return { sql: '', params: {} };
     const params: Record<string, string> = {};
-    let seq = 0;
-    const nextParam: TParamFactory = (val: string) => {
-      const name = `${paramPrefix}_${seq++}`;
-      params[name] = val;
-      return name;
-    };
+    const nextParam = createParameterFactory(params, paramPrefix);
     return { sql: compileFilterNode(node, nextParam), params };
   }
 
@@ -158,70 +188,93 @@ export class TelemetryQueryCompiler {
     baseWhereSql: string,
     baseParams: Record<string, string>,
   ): IClickHouseAggregatePlan {
+    return this.compileMqlAggregate(parsed, { sql: baseWhereSql, params: baseParams });
+  }
+
+  static compileMqlAggregate(
+    parsed: IParsedTelemetryQuery,
+    where: IClickHouseSqlFragment,
+    options: IQueryAggregateSqlOptions = {},
+  ): IClickHouseAggregatePlan {
     const agg: IAggregateSpec = parsed.aggregate ?? {
       metrics: [{ fn: 'count', alias: 'count', label: 'count', unit: 'count' }],
       groupBy: [],
       limit: QUERY_DEFAULT_LIMIT,
     };
-
-    const params: Record<string, string> = { ...baseParams };
-    let seq = 0;
-    const nextParam: TParamFactory = (val: string) => {
-      const name = `ag_${seq++}`;
-      params[name] = val;
-      return name;
-    };
-
+    const params: Record<string, string> = { ...where.params };
+    const nextParam = createParameterFactory(params, 'ag');
     const selectCols: string[] = [];
     const groupAliases: string[] = [];
-    const columns: IAggregateColumn[] = [];
     const sqlAliasToColumnKey = new Map<string, string>();
     const columnKeyToSqlAlias = new Map<string, string>();
 
     if (agg.timeBucketSec !== undefined) {
-      const sec = Math.max(10, Math.min(86_400, Math.floor(agg.timeBucketSec)));
-      selectCols.push(`formatDateTime(toStartOfInterval(ts, INTERVAL ${sec} SECOND), '%Y-%m-%dT%H:%i:%SZ', 'UTC') AS _bucket`);
+      selectCols.push(`${compileBucket(agg.timeBucketSec, nextParam, options)} AS _bucket`);
       groupAliases.push('_bucket');
-      columns.push({ key: '_bucket', label: 'Time', role: 'time' });
       sqlAliasToColumnKey.set('_bucket', '_bucket');
       columnKeyToSqlAlias.set('_bucket', '_bucket');
     }
 
-    agg.groupBy.forEach((g, idx) => {
-      const sqlAlias = `_g${idx}`;
-      const colKey = TelemetryQueryFields.fieldDisplayKey(g);
-      selectCols.push(`${clickhouseFieldExpr(g, nextParam)} AS ${sqlAlias}`);
+    agg.groupBy.forEach((field, index) => {
+      const sqlAlias = `_g${index}`;
+      const key = TelemetryQueryFields.fieldDisplayKey(field);
+      selectCols.push(`${groupFieldExpr(field, nextParam)} AS ${sqlAlias}`);
       groupAliases.push(sqlAlias);
-      columns.push({ key: colKey, label: colKey, role: 'group' });
-      sqlAliasToColumnKey.set(sqlAlias, colKey);
-      columnKeyToSqlAlias.set(colKey, sqlAlias);
+      sqlAliasToColumnKey.set(sqlAlias, key);
+      columnKeyToSqlAlias.set(key, sqlAlias);
     });
 
-    agg.metrics.forEach((m, idx) => {
-      const sqlAlias = `_m${idx}`;
-      selectCols.push(`${compileMetricSql(m, nextParam)} AS ${sqlAlias}`);
-      columns.push({ key: m.alias, label: m.label, role: 'metric', unit: m.unit });
-      sqlAliasToColumnKey.set(sqlAlias, m.alias);
-      columnKeyToSqlAlias.set(m.alias, sqlAlias);
-      columnKeyToSqlAlias.set(m.label, sqlAlias);
+    const expressions = {
+      numeric: (field: TQueryFieldRef) => clickhouseNumericExpr(field, nextParam),
+      group: (field: TQueryFieldRef) => groupFieldExpr(field, nextParam),
+      filter: (node: TFilterNode) => compileFilterNode(node, nextParam),
+    };
+    agg.metrics.forEach((metric, index) => {
+      const sqlAlias = `_m${index}`;
+      const expression = options.rollup
+        ? TelemetryQueryMetricCompiler.rollup(metric)
+        : TelemetryQueryMetricCompiler.raw(metric, expressions);
+      selectCols.push(`${expression} AS ${sqlAlias}`);
+      sqlAliasToColumnKey.set(sqlAlias, metric.alias);
+      columnKeyToSqlAlias.set(metric.alias, sqlAlias);
+      columnKeyToSqlAlias.set(metric.label, sqlAlias);
     });
 
     const defaultSortAlias = agg.timeBucketSec !== undefined ? '_bucket' : '_m0';
     const defaultSortDir = agg.timeBucketSec !== undefined ? 'ASC' : 'DESC';
     const orderAlias = (agg.sortBy ? columnKeyToSqlAlias.get(agg.sortBy.column) : undefined) ?? defaultSortAlias;
-    const orderDir = agg.sortBy ? (agg.sortBy.dir === 'asc' ? 'ASC' : 'DESC') : defaultSortDir;
-
-    const groupClause = groupAliases.length > 0 ? `GROUP BY ${groupAliases.join(', ')}` : '';
+    const orderDir = agg.sortBy ? agg.sortBy.dir.toUpperCase() : defaultSortDir;
+    const orderBy = [`${orderAlias} ${orderDir}`, ...groupAliases.filter((alias) => alias !== orderAlias)].join(', ');
+    const groupBy = groupAliases.length > 0 ? `GROUP BY ${groupAliases.join(', ')}` : '';
+    const having = aggregateHaving(groupAliases, params, options);
     const limit = Math.max(1, Math.min(QUERY_MAX_LIMIT, Math.floor(agg.limit)));
-    const sql = `SELECT ${selectCols.join(', ')} FROM telemetry_events ${baseWhereSql} ${groupClause} ORDER BY ${orderAlias} ${orderDir} LIMIT ${limit}`;
-    const countSql = `SELECT count() AS c FROM telemetry_events ${baseWhereSql}`;
+    const [table, countExpr] = options.rollup ? ['telemetry_stage_rollups', 'countMerge(events)'] : ['telemetry_events', 'count()'];
+    const sql = `SELECT ${selectCols.join(', ')} FROM ${table} ${where.sql} ${groupBy} ${having} ORDER BY ${orderBy} LIMIT ${limit}`;
+    const countSql = `SELECT ${countExpr} AS c FROM ${table} ${where.sql}`;
 
-    const kind: IAggregateResult['kind'] = agg.timeBucketSec !== undefined
-      ? 'timeseries'
-      : agg.groupBy.length > 0
-        ? 'table'
-        : 'scalar';
+    return {
+      sql, countSql, params, sqlAliasToColumnKey,
+      kind: TelemetryQueryDataset.aggregateKind(agg), columns: TelemetryQueryDataset.aggregateColumns(agg),
+    };
+  }
 
-    return { sql, countSql, params, kind, columns, sqlAliasToColumnKey };
+  static compileFunnelToClickHouse(
+    funnel: IQueryFunnelSpec,
+    where: IClickHouseSqlFragment,
+    windowMs: number,
+  ): IClickHouseSqlFragment {
+    const params = { ...where.params, funnel_window: String(windowMs) };
+    const nextParam = createParameterFactory(params, 'fu');
+    const group = funnel.groupBy ? groupFieldExpr(funnel.groupBy, nextParam) : '\'\'';
+    const predicates = funnel.steps.map(({ filter }) => `toUInt8(${compileFilterNode(filter, nextParam)})`).join(', ');
+    const steps = funnel.steps.map((_, index) => `countIf(_level >= ${index + 1}) AS _step${index + 1}`);
+    const inner = `SELECT ${group} AS _group,
+      windowFunnel({funnel_window:UInt64}, 'strict_increase')(toUInt64(toUnixTimestamp64Milli(ts)), ${predicates}) AS _level
+      FROM telemetry_events ${where.sql} AND visitor_hash != ''
+      GROUP BY visitor_hash${funnel.groupBy ? ', _group' : ''}`;
+    const groupBy = funnel.groupBy ? 'WHERE _level >= 1 GROUP BY _group ORDER BY _step1 DESC, _group ASC' : '';
+    const outerGroup = funnel.groupBy ? '_group' : '\'\' AS _group';
+    const sql = `SELECT ${outerGroup}, ${steps.join(', ')} FROM (${inner}) ${groupBy} LIMIT ${TelemetryQueryDataset.funnelGroupLimit(funnel)}`;
+    return { sql, params };
   }
 }

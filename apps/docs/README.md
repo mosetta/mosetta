@@ -19,6 +19,7 @@ framework's code.
 - `how-it-works.md` — the four-concept mental model (Tiles, Palettes, Blueprints, Factory).
 - `quick-start.md` — two paths: 5-minute Cloud Studio start and building a full-stack React + SQLite tile.
 - `compare.md` — honest comparison against AI monolith builders, visual editors, micro-frontends, and PaaS.
+- `telemetry.md` — investigate site health with MQL, alerts, dashboards, and MCP.
 - `self-hosting-and-platform.md` — open-source protocol freedom vs managed Mosetta Cloud convenience.
 
 ## Building and publishing

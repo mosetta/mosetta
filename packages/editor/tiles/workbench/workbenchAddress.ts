@@ -6,6 +6,7 @@ export const OPEN_PARAM = 'open';
 export const SCOPE_PARAM = 'scope';
 export const DRAFT_PARAM = 'draft';
 export const REVISION_PARAM = 'rev';
+export const WORKBENCH_NODE_PARAM = 'node';
 /** the tree column's width (px) for the document in front — a preference of this document */
 export const TREE_PARAM = 'tree';
 /** the editor tool open over the document in front, and the tool's own state */
@@ -61,6 +62,7 @@ export interface IEditorAddress {
   readonly open: readonly IOpenDoc[];
   readonly tree: number | null;
   readonly tool: IToolAddress | null;
+  readonly nodeId?: string;
 }
 
 const KIND_SEGMENT: Record<TContentKind, string> = { pages: 'pages', prefabs: 'prefabs' };
@@ -224,12 +226,14 @@ export class WorkbenchAddress {
     const { view: _view, ...doc } = view;
     const tool = query.get(TOOL_PARAM);
     const rawTree = query.get(TREE_PARAM);
+    const nodeId = query.get(WORKBENCH_NODE_PARAM);
     const width = rawTree === null ? NaN : Number(rawTree);
     return {
       doc,
       open: WorkbenchAddress.parseOpenDocs(query.get(OPEN_PARAM)),
       tree: Number.isInteger(width) && width > 0 ? width : null,
       tool: tool ? { tool, state: query.get(TOOL_STATE_PARAM) || null } : null,
+      ...(nodeId ? { nodeId } : {}),
     };
   }
 }

@@ -2,7 +2,7 @@
 // The SHELL of the workbench (routed by pages): a sidebar — the project,
 // Home / Pages / Prefabs, the documents recently opened, the account — and the content beside it.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import {
   defineComponentSide,
   useAddToHead,
@@ -42,6 +42,7 @@ import { useSidebarLayout, useWorkbenchNavigation, WorkbenchNavOverlays, Workben
 import type { IWorkbenchNavigation } from './workbenchNavigation';
 import { ApiIcon, DistributionsIcon, HomeIcon, PagesIcon, PrefabsIcon, TelemetryIcon } from './workbenchIcons';
 import { StudioFallback, StudioNav } from './workbenchStudioNav';
+import { TelemetryWorkbenchContent } from '../telemetryWorkspace/telemetryWorkbenchContent';
 
 function useRecent(): readonly IRecentEntry[] {
   const [held, setHeld] = useState<readonly IRecentEntry[]>(() => RecentDocumentsStore.read(window));
@@ -117,7 +118,7 @@ function ShellMain({ studio, base, project, palettesState, selectedScope, assist
   assistant: ReturnType<typeof useAssistantOnboarding>;
   domainHref: string | null;
   nav: IWorkbenchNavigation;
-  children: ReturnType<typeof useChildren>;
+  children: ReactNode;
 }): ReactElement {
   const onboardingLine = assistant.onboarding ? { ...assistant.onboarding, domainHref, onDismiss: assistant.dismissOnboarding } : null;
   return (
@@ -152,7 +153,8 @@ function Shell(): ReactElement {
   const pathname = route?.path ?? window.location.pathname;
   const base = WorkbenchAddress.basePathOf(route?.pattern ?? null, pathname);
   const search = useSyncExternalStore(subscribeToHistory, readSearch, noSearch);
-  const view = WorkbenchAddress.parseWorkbenchPath(pathname, base, new URLSearchParams(route?.search ?? search));
+  const searchParams = new URLSearchParams(route?.search ?? search);
+  const view = WorkbenchAddress.parseWorkbenchPath(pathname, base, searchParams);
   const router = useDiOptional(ROUTER_TOKEN) ?? null;
   const palettesState = useRolePalettesState(project);
   const isBusy = useCallback(
@@ -211,7 +213,12 @@ function Shell(): ReactElement {
                        assistantHost={assistantHost}
                        assistant={assistant}
                        domainHref={WorkbenchNavPolicy.domainHrefOf(project)}
-                       nav={nav}>{children}</ShellMain>
+                       nav={nav}>
+              <TelemetryWorkbenchContent view={view}
+                                         project={project}
+                                         location={{ base, scopeId: selectedScope }}
+                                         search={searchParams}>{children}</TelemetryWorkbenchContent>
+            </ShellMain>
           </RolePalettesContext.Provide>
         </ProvideDiScope>
       </div>

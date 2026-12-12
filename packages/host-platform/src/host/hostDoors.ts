@@ -141,6 +141,8 @@ export function tryHostEditorDoor<C extends IHostConfig>(
       fetchImpl: config.siteFetch ?? undefined,
       sink: config.telemetry?.sink,
       canReadCode: mayHere(config, session.sub, 'code.edit') || mayHere(config, session.sub, 'code.release'),
+      management: config.telemetryManagement,
+      canManage: mayHere(config, session.sub, 'content.edit'),
     }));
   }
   return null;

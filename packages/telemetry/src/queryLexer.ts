@@ -57,6 +57,11 @@ export class TelemetryQueryLexer {
       this.pos++;
       return;
     }
+    if (ch === '-' && this.input[start + 1] === '>') {
+      this.tokens.push({ kind: 'arrow', value: '->', offset: start });
+      this.pos += 2;
+      return;
+    }
     if (this.tryReadOperator(start, ch)) return;
     if (ch === '"' || ch === '\'') {
       this.readQuotedString(start, ch);

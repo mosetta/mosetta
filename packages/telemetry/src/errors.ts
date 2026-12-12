@@ -65,6 +65,18 @@ export class TelemetryQueryError extends TelemetryError {
   }
 }
 
+/** Raised when a user query exceeds the shared MQL or ClickHouse resource budget. */
+export class TelemetryQueryLimitError extends TelemetryError {
+  constructor() {
+    super({
+      appErrorType: 'QUERY_LIMIT_EXCEEDED',
+      message: 'Telemetry query exceeded its resource budget. Narrow the time window or add a filter.',
+      status: 422,
+      exposure: 'public',
+    });
+  }
+}
+
 /** Raised for telemetry ingest gateway, schema definition, or standalone server configuration errors. */
 export class TelemetryIngestError extends TelemetryError {
   constructor(message: string, options: ITelemetryIngestErrorOptions = {}) {

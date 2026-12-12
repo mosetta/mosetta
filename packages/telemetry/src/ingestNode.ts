@@ -8,6 +8,7 @@ import { TelemetryIngestError, TelemetryStorageError } from './errors';
 import { TelemetryIngestController } from './ingest';
 import type { ITelemetryIngestOptions } from './ingest';
 import { MemoryTelemetryStore } from './memory';
+import { TELEMETRY_QUERY_RETENTION } from './queryRetention';
 import type { ITelemetryStore } from './types';
 
 export interface INodeIngestServer {
@@ -76,8 +77,8 @@ function createStoreFromEnv(env: Record<string, string | undefined>): ITelemetry
     database: env.CLICKHOUSE_DATABASE?.trim() || 'default',
     username: env.CLICKHOUSE_USER?.trim() || undefined,
     password: env.CLICKHOUSE_PASSWORD?.trim() || undefined,
-    retentionDays: envPositiveInt(env.TELEMETRY_RETENTION_DAYS, 14),
-    rollupRetentionDays: envPositiveInt(env.TELEMETRY_ROLLUP_RETENTION_DAYS, 90),
+    retentionDays: envPositiveInt(env.TELEMETRY_RETENTION_DAYS, TELEMETRY_QUERY_RETENTION.rawDays),
+    rollupRetentionDays: envPositiveInt(env.TELEMETRY_ROLLUP_RETENTION_DAYS, TELEMETRY_QUERY_RETENTION.rollupDays),
   });
 }
 
@@ -163,8 +164,10 @@ export class TelemetryNodeIngestServer {
     const secret = env.TELEMETRY_INGEST_SECRET?.trim() ?? '';
     if (!secret) throw TelemetryIngestError.missingSecret();
 
+    const store = createStoreFromEnv(env);
+    if (store instanceof ClickHouseTelemetryStore) await store.migrate();
     const instance = await TelemetryNodeIngestServer.start({
-      store: createStoreFromEnv(env),
+      store,
       secret,
       host: env.TELEMETRY_INGEST_HOST?.trim() || '0.0.0.0',
       port: envPositiveInt(env.TELEMETRY_INGEST_PORT ?? env.PORT, 9100),

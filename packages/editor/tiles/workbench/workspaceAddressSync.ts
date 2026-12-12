@@ -8,6 +8,7 @@ import {
   TOOL_PARAM,
   TOOL_STATE_PARAM,
   TREE_PARAM,
+  WORKBENCH_NODE_PARAM,
   WorkbenchAddress,
 } from './workbenchAddress';
 import type { IEditorAddress, IOpenDoc, IToolAddress } from './workbenchAddress';
@@ -19,6 +20,7 @@ export interface IAddressRecordSnapshot {
   readonly openDocs: readonly IOpenDoc[];
   readonly treeWidth: number | undefined;
   readonly tool: IToolAddress | undefined;
+  readonly nodeId?: string;
 }
 
 /** The minimal query encoder of @mosetta/runtime: the address stays readable. */
@@ -96,7 +98,7 @@ export class WorkspaceAddressSync {
   record(snapshot: IAddressRecordSnapshot): void {
     const url = new this.host.URL(this.host.location.href);
     const params = new this.host.URLSearchParams(url.search);
-    for (const owned of [OPEN_PARAM, DRAFT_PARAM, REVISION_PARAM, TREE_PARAM, TOOL_PARAM, TOOL_STATE_PARAM]) params.delete(owned);
+    for (const owned of [OPEN_PARAM, DRAFT_PARAM, REVISION_PARAM, TREE_PARAM, TOOL_PARAM, TOOL_STATE_PARAM, WORKBENCH_NODE_PARAM]) params.delete(owned);
     const onEditor = WorkbenchAddress.parseEditorAddress(url.pathname, this.base, params) !== null;
     if (!onEditor) {
       this.recordFromOutsideEditor(snapshot);
@@ -104,6 +106,7 @@ export class WorkspaceAddressSync {
     }
     const { pathname, version } = WorkbenchAddress.pathOfView(this.base, { view: 'editor', ...snapshot.frontDoc });
     for (const [name, value] of Object.entries(version)) params.set(name, value);
+    if (snapshot.nodeId) params.set(WORKBENCH_NODE_PARAM, snapshot.nodeId);
     const open = WorkbenchAddress.serializeOpenDocs(snapshot.openDocs);
     if (open !== null) params.set(OPEN_PARAM, open);
     this.storage.rememberTabs(open);

@@ -85,6 +85,7 @@ export class PaletteServerModel {
     '@media': { title: 'Upload media', about: 'Put pictures and files into the site\'s media.' },
     '@code': { title: 'Change the site\'s own blocks', about: 'Read, change, check and release the code of the site\'s tile palette.' },
     '@repositories': { title: 'Read linked repositories', about: 'Read the GitHub repositories linked to the site that the person can reach.' },
+    '@mosetta/editor/telemetry': { title: 'Use project telemetry', about: 'Read site telemetry and save dashboards when the person has permission.' },
   };
 
   static readonly ROLE_WORDS: Readonly<Record<TWorkbenchRole, string>> = {

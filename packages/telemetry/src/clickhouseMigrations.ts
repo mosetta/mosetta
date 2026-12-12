@@ -1,4 +1,5 @@
 import { TelemetryQueryError } from './errors';
+import { TELEMETRY_QUERY_RETENTION } from './queryRetention';
 
 export interface IClickHouseMigrationsOptions {
   readonly retentionDays?: number;
@@ -38,6 +39,7 @@ function buildEventsDdl(onCluster: string, engine: string, rawDays: number): str
       attrs_num         Map(LowCardinality(String), Float64),
       stack_hash        UInt64 MATERIALIZED cityHash64(tile_brand, tile_name, tile_version, tile_side, attrs_str['stack']),
       INDEX idx_trace     trace_id          TYPE bloom_filter(0.01) GRANULARITY 4,
+      INDEX idx_visitor   visitor_hash      TYPE bloom_filter(0.01) GRANULARITY 4,
       INDEX idx_err       error_fingerprint TYPE bloom_filter(0.01) GRANULARITY 4,
       INDEX idx_msg       message           TYPE tokenbf_v1(10240, 3, 0) GRANULARITY 4,
       INDEX idx_attr_keys mapKeys(attrs_str)   TYPE bloom_filter(0.01) GRANULARITY 4,
@@ -72,8 +74,8 @@ function buildSymbolicatedStacksDdl(onCluster: string, engine: string, rawDays: 
 
 /** Builds idempotent ClickHouse DDL statements for events, rollups, and deduplicated symbolicated stacks. */
 export function buildClickHouseMigrations(options: IClickHouseMigrationsOptions = {}): readonly string[] {
-  const rawDays = Math.max(1, Math.trunc(options.retentionDays ?? 14));
-  const rollupDays = Math.max(7, Math.trunc(options.rollupRetentionDays ?? 90));
+  const rawDays = Math.max(1, Math.trunc(options.retentionDays ?? TELEMETRY_QUERY_RETENTION.rawDays));
+  const rollupDays = Math.max(7, Math.trunc(options.rollupRetentionDays ?? TELEMETRY_QUERY_RETENTION.rollupDays));
   const clusterName = options.cluster?.trim() || '';
   if (clusterName && !/^[a-zA-Z0-9_]+$/.test(clusterName)) {
     throw new TelemetryQueryError(`Invalid ClickHouse cluster name: ${JSON.stringify(clusterName)}`, 0);
@@ -124,6 +126,11 @@ export function buildClickHouseMigrations(options: IClickHouseMigrationsOptions 
     GROUP BY bucket, project_id, route, name, stage`,
     `ALTER TABLE telemetry_events${onCluster}
       ADD COLUMN IF NOT EXISTS stack_hash UInt64 MATERIALIZED cityHash64(tile_brand, tile_name, tile_version, tile_side, attrs_str['stack'])`,
+    `ALTER TABLE telemetry_events${onCluster}
+      ADD INDEX IF NOT EXISTS idx_visitor visitor_hash TYPE bloom_filter(0.01) GRANULARITY 4`,
+    `ALTER TABLE telemetry_stage_rollups${onCluster}
+      MODIFY TTL bucket + INTERVAL ${rollupDays} DAY DELETE
+      SETTINGS materialize_ttl_after_modify = 0`,
     buildSymbolicatedStacksDdl(onCluster, symbolicatedEngine, rawDays),
   ];
 }

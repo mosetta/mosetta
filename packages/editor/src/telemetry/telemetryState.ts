@@ -119,7 +119,7 @@ export class TelemetryStateStore {
   }
 
   /** Update `?q=` in the current URL and notify sibling telemetry tiles on the same page. */
-  writeUrlState(patch: { readonly q?: string }): void {
+  writeUrlState(patch: { readonly q?: string; readonly window?: string }): void {
     if (typeof window === 'undefined') return;
     const url = new URL(window.location.href);
     if (patch.q !== undefined) {
@@ -127,7 +127,8 @@ export class TelemetryStateStore {
       if (trimmed) url.searchParams.set(TELEMETRY_QUERY_PARAM, trimmed);
       else url.searchParams.delete(TELEMETRY_QUERY_PARAM);
     }
-    url.searchParams.delete('window');
+    if (patch.window) url.searchParams.set('window', patch.window);
+    else url.searchParams.delete('window');
     const next = `${url.pathname}${url.search}${url.hash}`;
     window.history.replaceState(window.history.state, '', next);
     this.executedAtMs = Date.now();

@@ -108,7 +108,7 @@ function actionModuleOf(pathname: string): string {
 }
 
 /** a body read up to `max` bytes; null — it is larger (a request need not say its length: HTTP/2 does not) */
-async function boundedBody(request: Request, max: number): Promise<Uint8Array<ArrayBuffer> | null> {
+export async function boundedBody(request: Request, max: number): Promise<Uint8Array<ArrayBuffer> | null> {
   if (!request.body) return new Uint8Array(0);
   const reader = request.body.getReader();
   const parts: Uint8Array[] = [];

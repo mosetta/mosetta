@@ -1,4 +1,6 @@
 import type { TelemetryEventToken, TTelemetryFieldsDef, TTelemetryPayloadOf } from './schema';
+import type { ITelemetryMqlExecution, TTelemetryDataset } from './queryMqlTypes';
+import type { ITelemetryRetention } from './queryRetention';
 import type {
   ISymbolicatedStack,
   ISymbolicatedStackRecord,
@@ -179,7 +181,7 @@ export interface IAggregateColumn {
   readonly key: string;
   readonly label: string;
   readonly role: 'time' | 'group' | 'metric';
-  readonly unit?: 'ms' | 'count';
+  readonly unit?: 'ms' | 'count' | 'percent';
 }
 
 export interface IAggregateResult {
@@ -226,6 +228,8 @@ export interface ITelemetryStore {
   query(query: ITelemetryQuery): Promise<ITelemetryQueryResult>;
   pipeline(query: IPipelineQuery): Promise<IPipelineResult>;
   aggregate(query: IAggregateQuery): Promise<IAggregateResult>;
+  executeMql?(plan: ITelemetryMqlExecution): Promise<TTelemetryDataset>;
+  readonly mqlRetention?: ITelemetryRetention;
   writeSymbolicatedStacks?(records: readonly ISymbolicatedStackRecord[]): Promise<void>;
   getSymbolicatedStacks?(projectId: string, stackHashes: readonly string[]): Promise<ReadonlyMap<string, ISymbolicatedStack>>;
   listUnsymbolicatedStacks?(limit: number): Promise<readonly IUnsymbolicatedStack[]>;

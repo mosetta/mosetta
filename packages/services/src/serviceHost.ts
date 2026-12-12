@@ -3,7 +3,7 @@ import type { IIdentityConsumerEnv } from '@mosetta/auth-service/consumer';
 import { AppError } from '@mosetta/core';
 import { ErrorGate } from '@mosetta/core/internal';
 import type { IRootSourceAdmission, IRootSourcePolicies, IRootSourcePolicyPort } from '@mosetta/host-platform/bridges';
-import { callerOutboundRequest, hostCallbackDestinations } from '@mosetta/host-platform/host';
+import { callerOutboundRequest, hostCallbackDestinations, TELEMETRY_SERVICE_GRANT } from '@mosetta/host-platform/host';
 import { IdentityError } from '@mosetta/identity';
 import type { IIdentityRequestCaller } from '@mosetta/identity';
 import type { ISiteCode } from '@mosetta/server-action/core';
@@ -195,7 +195,10 @@ export class ServiceHost {
 
   async callback(request: Request): Promise<Response> {
     const { guard, code } = await this.guard();
-    const destinations = hostCallbackDestinations(this.props.plan.consumerOrigin, await code(), this.props.content !== undefined);
+    const { plan, content } = this.props;
+    const destinations = hostCallbackDestinations(plan.consumerOrigin, await code(), {
+      content: content !== undefined, telemetry: plan.grant.includes(TELEMETRY_SERVICE_GRANT),
+    });
     return guard.callback(request, {
       fetch: async (clean) => {
         checkServiceInvocationProps(this.props);

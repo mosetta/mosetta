@@ -1,5 +1,6 @@
 import { isValidPackageName } from '@mosetta/core/naming';
 import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
+import { TELEMETRY_CALLBACK_DOORS, TELEMETRY_SERVICE_GRANT } from '@mosetta/host-platform/host';
 import { IdentityError } from '@mosetta/identity';
 import type { IIdentityRequestCaller } from '@mosetta/identity';
 import { hostMediaPath } from '@mosetta/media/host';
@@ -32,6 +33,11 @@ interface IFreshService {
 const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]{1,40})?$/;
 const SOURCE_OPS = new Set(['sources', 'check', 'draft', 'release']);
 const BUILT_OPS = new Set(['plan', 'push', 'draft', 'drafts']);
+const HOST_DOORS = new Map<string, { readonly grant: string; readonly methods: readonly string[] }>([
+  ...TELEMETRY_CALLBACK_DOORS.map(({ path, methods }) => [path, { grant: TELEMETRY_SERVICE_GRANT, methods }] as const),
+  ['/__mosetta__/preview/share', { grant: PREVIEWS_GRANT, methods: ['POST'] }],
+  ['/__mosetta__/repositories', { grant: REPOSITORIES_GRANT, methods: ['GET'] }],
+]);
 
 function tailAfterPalette(pathname: string, kind: string, palette: string): string | null {
   for (const seg of [palette, encodeURIComponent(palette)]) {
@@ -209,20 +215,12 @@ export class PublisherServiceInvocation {
   }
 
   private authorizeDoorCallback(request: Request, url: URL, fresh: IFreshService): void {
-    const door = url.pathname === '/__mosetta__/preview/share'
-      ? PREVIEWS_GRANT
-      : hostMediaPath(url.pathname)
-        ? MEDIA_GRANT
-        : url.pathname === '/__mosetta__/repositories'
-          ? REPOSITORIES_GRANT
-          : null;
-    if (door === MEDIA_GRANT && !this.ports.contentAllowed?.()) throw new IdentityError('FORBIDDEN');
-    const methodOk = door === REPOSITORIES_GRANT
-      ? request.method === 'GET'
-      : door === MEDIA_GRANT && url.pathname.startsWith('/__mosetta__/media/resource/')
-        ? ['GET', 'HEAD'].includes(request.method)
-        : request.method === 'POST';
-    if (!door || !fresh.grants.every((set) => set.includes(door)) || !methodOk) {
+    const { pathname } = url;
+    const media = hostMediaPath(pathname) && this.ports.contentAllowed?.()
+      ? { grant: MEDIA_GRANT, methods: pathname.startsWith('/__mosetta__/media/resource/') ? ['GET', 'HEAD'] : ['POST'] }
+      : undefined;
+    const door = HOST_DOORS.get(pathname) ?? media;
+    if (!door || !door.methods.includes(request.method) || !fresh.grants.every((set) => set.includes(door.grant))) {
       throw new IdentityError('FORBIDDEN');
     }
   }

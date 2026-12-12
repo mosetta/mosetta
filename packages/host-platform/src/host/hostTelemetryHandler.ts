@@ -1,12 +1,14 @@
 import { Errors } from '@mosetta/core';
 import { TelemetrySanitizer, TRACE_ID_HEADER, TraceIdGenerator } from '@mosetta/telemetry';
 import type { ITelemetryAttrFilter, ITelemetryEvent, TTelemetryKind, TTelemetryLevel, TTelemetryStage } from '@mosetta/telemetry';
-import { TelemetryQueryError } from '@mosetta/telemetry/query';
+import { TELEMETRY_MQL_GUIDE, TELEMETRY_QUERY_FIELDS, TELEMETRY_QUERY_RETENTION, TelemetryQueryError } from '@mosetta/telemetry/query';
 import type { ITelemetryReader } from '@mosetta/telemetry/remote';
 import { TelemetrySchemaValidator } from '@mosetta/telemetry/schema';
 import { symbolicateEventsOnRead } from './hostSymbolication';
+import { handleTelemetryQueryPost } from './hostTelemetryQuery';
 import { syncProjectTelemetrySchema, TELEMETRY_PATH } from './hostTelemetry';
 import type { ITelemetrySchemaOptions } from './hostTelemetry';
+import { handleTelemetryManagement, handlesTelemetryManagement } from './telemetry/telemetryManagement';
 
 interface IEmitPayload {
   readonly name?: unknown;
@@ -160,7 +162,8 @@ async function dispatchTelemetryRead(
 ): Promise<Response> {
   const { projectId, reader, params, schemaOptions } = context;
   if (sub === '/schema') {
-    return json(200, await syncProjectTelemetrySchema(projectId, reader, schemaOptions));
+    const catalog = await syncProjectTelemetrySchema(projectId, reader, schemaOptions);
+    return json(200, { ...catalog, fields: TELEMETRY_QUERY_FIELDS, retention: TELEMETRY_QUERY_RETENTION, mql: TELEMETRY_MQL_GUIDE });
   }
   if (sub === '/query' || sub === '' || sub === '/') {
     const result = await reader.query(buildQueryInput(projectId, params));
@@ -198,7 +201,7 @@ async function dispatchTelemetryRead(
 
 /**
  * Serves editor-only project telemetry routes:
- *   GET  /__mosetta__/telemetry/query
+ *   GET, POST /__mosetta__/telemetry/query
  *   GET  /__mosetta__/telemetry/pipeline
  *   GET  /__mosetta__/telemetry/aggregate
  *   GET  /__mosetta__/telemetry/schema
@@ -221,9 +224,16 @@ export async function handleHostTelemetry(
   if (sub === '/emit') {
     return handleTelemetryEmit(request, url, { projectId, reader, schemaOptions });
   }
-  if (request.method !== 'GET') return json(405, { error: { code: 'METHOD_NOT_ALLOWED' } });
-
   try {
+    if (sub === '/query' && request.method === 'POST') {
+      return await handleTelemetryQueryPost(request, { projectId, reader, schemaOptions });
+    }
+    if (handlesTelemetryManagement(sub)) {
+      return await handleTelemetryManagement(sub, request, {
+        projectId, reader, stores: schemaOptions.management, canManage: Boolean(schemaOptions.canManage),
+      });
+    }
+    if (request.method !== 'GET') return json(405, { error: { code: 'METHOD_NOT_ALLOWED' } });
     return await dispatchTelemetryRead(sub, request, { projectId, reader, params: url.searchParams, schemaOptions });
   } catch (caught) {
     if (caught instanceof TelemetryQueryError) {
@@ -235,7 +245,7 @@ export async function handleHostTelemetry(
     return json(502, {
       error: {
         code: 'TELEMETRY_BACKEND_ERROR',
-        message: caught instanceof Error ? err.message.slice(0, 200) : 'telemetry query failed',
+        message: request.method === 'GET' && caught instanceof Error ? err.message.slice(0, 200) : 'Telemetry query failed',
       },
     });
   }

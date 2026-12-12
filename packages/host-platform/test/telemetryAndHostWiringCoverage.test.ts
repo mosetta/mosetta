@@ -102,7 +102,7 @@ describe('hostTelemetryHandler and hostTelemetry', () => {
     expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/aggregate?from=a&to=b&q=c`), 'p-tel-1', reader)).status).toBe(200);
     expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/schema`), 'p-tel-1', reader)).status).toBe(200);
     expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/unknown`), 'p-tel-1', reader)).status).toBe(404);
-    expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/query`, { method: 'POST' }), 'p-tel-1', reader)).status).toBe(405);
+    expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/query`, { method: 'POST' }), 'p-tel-1', reader)).status).toBe(400);
 
     // Tail unsupported -> 501; supported -> 200
     expect((await handleHostTelemetry(new Request(`https://site.test${TELEMETRY_PATH}/tail`), 'p-tel-1', reader)).status).toBe(501);

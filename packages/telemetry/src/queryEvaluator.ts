@@ -1,40 +1,24 @@
 import { Errors } from '@mosetta/core';
+import { TelemetryQueryDataset } from './queryDataset';
+import type { IQueryFunnelEvaluation } from './queryDataset';
+import { TelemetryFunnelEvaluator } from './queryFunnelEvaluator';
+import { TelemetryQueryMetricEvaluator } from './queryMetricEvaluator';
+import type { IQueryMatchedGroups } from './queryMqlTypes';
 import { QUERY_DEFAULT_LIMIT, TelemetryQueryFields } from './queryTypes';
 import type {
-  IAggregateMetricSpec,
   IAggregateSpec,
   IParsedTelemetryQuery,
+  IQueryFunnelSpec,
   IQueryTimeWindowInfo,
   TCompareOp,
   TFilterNode,
-  TQueryFieldRef,
 } from './queryTypes';
 import { TelemetryQueryWindow } from './queryWindow';
-import type { IAggregateColumn, IAggregateResult, ITelemetryEvent } from './types';
+import type { IAggregateResult, ITelemetryEvent } from './types';
 
-interface IGroupAcc {
+interface IGroupAccumulator {
   readonly keys: Record<string, string>;
-  count: number;
-  errors: number;
-  readonly traces: Set<string>;
-  readonly visitors: Set<string>;
-  readonly numericValues: Map<string, number[]>;
-}
-
-function readEventFieldString(ev: ITelemetryEvent, field: TQueryFieldRef): string | null {
-  const val = field.kind === 'system' ? ev[field.field] : ev.attrs[field.key];
-  if (val === undefined || val === null) return null;
-  return String(val);
-}
-
-function readEventFieldNumber(ev: ITelemetryEvent, field: TQueryFieldRef): number | null {
-  const val = field.kind === 'system' ? ev[field.field] : ev.attrs[field.key];
-  if (typeof val === 'number' && Number.isFinite(val)) return val;
-  if (field.kind === 'attr' && typeof val === 'string' && val.trim() !== '') {
-    const n = Number(val);
-    return Number.isFinite(n) ? n : null;
-  }
-  return null;
+  readonly metrics: TelemetryQueryMetricEvaluator;
 }
 
 function compareOrdered(actual: number, expected: number, op: TCompareOp): boolean {
@@ -59,21 +43,21 @@ function compareOrdered(actual: number, expected: number, op: TCompareOp): boole
 function wildcardMatches(haystack: string, pattern: string): boolean {
   if (!pattern.includes('*')) return haystack === pattern;
   const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
-  return new RegExp(`^${escaped}$`, 'i').test(haystack);
+  return new RegExp(`^${escaped}$`, 'is').test(haystack);
 }
 
-function computeQuantile(sorted: readonly number[], q: number): number {
-  if (sorted.length === 0) return 0;
-  const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * q)));
-  return Math.round(sorted[idx] * 100) / 100;
-}
-
-function bucketIso(tsIso: string, bucketSec: number): string {
-  const ms = Date.parse(tsIso);
+function bucketIso(tsIso: string, bucketSec: number, shiftMs: number): string {
+  const ms = Date.parse(tsIso) + shiftMs;
   if (!Number.isFinite(ms)) return tsIso;
   const stepMs = bucketSec * 1000;
   const snapped = Math.floor(ms / stepMs) * stepMs;
   return new Date(snapped).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+function matchesNumericAttr(node: Extract<TFilterNode, { readonly type: 'compare' }>, ev: ITelemetryEvent): boolean {
+  if (node.field.kind !== 'attr' || !node.value.trim()) return false;
+  const actual = ev.attrs[node.field.key];
+  return typeof actual === 'number' && actual === Number(node.value);
 }
 
 function evaluateCompare(node: Extract<TFilterNode, { readonly type: 'compare' }>, ev: ITelemetryEvent): boolean {
@@ -83,138 +67,79 @@ function evaluateCompare(node: Extract<TFilterNode, { readonly type: 'compare' }
   }
   const isRangeOp = node.op === '>' || node.op === '>=' || node.op === '<' || node.op === '<=';
   if (node.numericValue !== undefined && (isRangeOp || TelemetryQueryFields.isNumericSystemField(node.field))) {
-    const actual = readEventFieldNumber(ev, node.field);
+    const actual = TelemetryQueryMetricEvaluator.fieldNumber(ev, node.field);
     return actual !== null ? compareOrdered(actual, node.numericValue, node.op) : node.op === '!=';
   }
-  const actual = readEventFieldString(ev, node.field);
+  const actual = TelemetryQueryMetricEvaluator.fieldString(ev, node.field);
   if (actual === null) return node.op === '!=';
-  const matched = wildcardMatches(actual, node.value);
+  const matched = wildcardMatches(actual, node.value) || matchesNumericAttr(node, ev);
   return node.op === '!=' ? !matched : matched;
 }
 
-function computeNumericMetric(
-  fn: 'p50' | 'p95' | 'min' | 'max' | 'sum' | 'avg',
-  values: readonly number[],
-): number {
-  if (values.length === 0) return 0;
-  const nums = [...values].sort((a, b) => a - b);
-  switch (fn) {
-    case 'p50':
-      return computeQuantile(nums, 0.5);
-    case 'p95':
-      return computeQuantile(nums, 0.95);
-    case 'min':
-      return nums[0];
-    case 'max':
-      return nums[nums.length - 1];
-    case 'sum':
-      return Math.round(nums.reduce((a, b) => a + b, 0) * 100) / 100;
-    case 'avg':
-      return Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 100) / 100;
-    default:
-      return Errors.assertNever(fn, 'computeNumericMetric');
-  }
-}
-
-function computeMetricValue(acc: IGroupAcc, metric: IAggregateMetricSpec): number {
-  switch (metric.fn) {
-    case 'count':
-      return acc.count;
-    case 'traces':
-      return acc.traces.size;
-    case 'visitors':
-      return acc.visitors.size;
-    case 'errors':
-      return acc.errors;
-    case 'p50':
-    case 'p95':
-    case 'min':
-    case 'max':
-    case 'sum':
-    case 'avg':
-      return computeNumericMetric(metric.fn, acc.numericValues.get(metric.alias) ?? []);
-    default:
-      return Errors.assertNever(metric.fn, 'computeMetricValue');
-  }
-}
-
-function buildColumns(agg: IAggregateSpec): IAggregateColumn[] {
-  const columns: IAggregateColumn[] = [];
-  if (agg.timeBucketSec !== undefined) {
-    columns.push({ key: '_bucket', label: 'Time', role: 'time' });
-  }
-  for (const g of agg.groupBy) {
-    const k = TelemetryQueryFields.fieldDisplayKey(g);
-    columns.push({ key: k, label: k, role: 'group' });
-  }
-  for (const m of agg.metrics) {
-    columns.push({ key: m.alias, label: m.label, role: 'metric', unit: m.unit });
-  }
-  return columns;
-}
-
-function buildGroupKey(ev: ITelemetryEvent, agg: IAggregateSpec): { readonly keyStr: string; readonly keys: Record<string, string> } {
+function buildGroupKey(
+  ev: ITelemetryEvent,
+  agg: IAggregateSpec,
+  shiftMs: number,
+): { readonly keyStr: string; readonly keys: Record<string, string> } {
   const keys: Record<string, string> = {};
   const parts: string[] = [];
   if (agg.timeBucketSec !== undefined) {
-    const b = bucketIso(ev.ts, agg.timeBucketSec);
-    keys._bucket = b;
-    parts.push(b);
+    const bucket = bucketIso(ev.ts, agg.timeBucketSec, shiftMs);
+    keys._bucket = bucket;
+    parts.push(bucket);
   }
-  for (const g of agg.groupBy) {
-    const colKey = TelemetryQueryFields.fieldDisplayKey(g);
-    const val = readEventFieldString(ev, g) ?? '';
-    keys[colKey] = val;
-    parts.push(val);
+  for (const field of agg.groupBy) {
+    const key = TelemetryQueryFields.fieldDisplayKey(field);
+    const value = TelemetryQueryMetricEvaluator.fieldString(ev, field) ?? '';
+    keys[key] = value;
+    parts.push(value);
   }
-  return { keyStr: parts.join('\u0000'), keys };
+  return { keyStr: JSON.stringify(parts), keys };
 }
 
-function recordNumericMetrics(acc: IGroupAcc, ev: ITelemetryEvent, metrics: readonly IAggregateMetricSpec[]): void {
-  for (const m of metrics) {
-    if (!m.field) continue;
-    const num = readEventFieldNumber(ev, m.field);
-    if (num === null) continue;
-    let list = acc.numericValues.get(m.alias);
-    if (!list) {
-      list = [];
-      acc.numericValues.set(m.alias, list);
-    }
-    list.push(num);
+function ensureGroup(
+  groups: Map<string, IGroupAccumulator>,
+  keyStr: string,
+  keys: Record<string, string>,
+): IGroupAccumulator {
+  let group = groups.get(keyStr);
+  if (!group) {
+    group = { keys, metrics: new TelemetryQueryMetricEvaluator() };
+    groups.set(keyStr, group);
   }
+  return group;
 }
 
-function accumulateGroups(matched: readonly ITelemetryEvent[], agg: IAggregateSpec): Map<string, IGroupAcc> {
-  const groups = new Map<string, IGroupAcc>();
-  const ensureGroup = (keyStr: string, keys: Record<string, string>): IGroupAcc => {
-    let acc = groups.get(keyStr);
-    if (!acc) {
-      acc = { keys, count: 0, errors: 0, traces: new Set(), visitors: new Set(), numericValues: new Map() };
-      groups.set(keyStr, acc);
-    }
-    return acc;
-  };
-
-  for (const ev of matched) {
-    const { keyStr, keys } = buildGroupKey(ev, agg);
-    const acc = ensureGroup(keyStr, keys);
-    acc.count++;
-    if (ev.kind === 'error' || ev.level === 'error' || ev.statusCode >= 500) acc.errors++;
-    if (ev.traceId) acc.traces.add(ev.traceId);
-    if (ev.visitorHash) acc.visitors.add(ev.visitorHash);
-    recordNumericMetrics(acc, ev, agg.metrics);
+function accumulateGroups(
+  matched: readonly ITelemetryEvent[],
+  agg: IAggregateSpec,
+  options: {
+    readonly matchedGroups?: IQueryMatchedGroups;
+    readonly evaluate: (node: TFilterNode | null, event: ITelemetryEvent) => boolean;
+  },
+): Map<string, IGroupAccumulator> {
+  const { matchedGroups, evaluate } = options;
+  const groups = new Map<string, IGroupAccumulator>();
+  for (const event of matched) {
+    const { keyStr, keys } = buildGroupKey(event, agg, matchedGroups?.bucketShiftMs ?? 0);
+    if (matchedGroups && !matchedGroups.keys.has(keyStr)) continue;
+    const group = ensureGroup(groups, keyStr, keys);
+    group.metrics.record(event, agg.metrics, evaluate);
   }
-
   if (groups.size === 0 && agg.groupBy.length === 0 && agg.timeBucketSec === undefined) {
-    ensureGroup('', {});
+    ensureGroup(groups, '[]', {});
   }
   return groups;
+}
+
+function orderValues(left: string | number, right: string | number): number {
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 /** Evaluates parsed telemetry filters, aggregates events in memory, and inspects concrete time windows. */
 export class TelemetryQueryEvaluator {
   static quantile(sorted: readonly number[], q: number): number {
-    return computeQuantile(sorted, q);
+    return TelemetryQueryMetricEvaluator.quantile(sorted, q);
   }
 
   static evaluateFilter(node: TFilterNode | null, ev: ITelemetryEvent): boolean {
@@ -227,8 +152,8 @@ export class TelemetryQueryEvaluator {
       case 'not':
         return !TelemetryQueryEvaluator.evaluateFilter(node.item, ev);
       case 'exists': {
-        const s = readEventFieldString(ev, node.field);
-        return s !== null && s !== '';
+        const s = TelemetryQueryMetricEvaluator.fieldString(ev, node.field);
+        return s !== null && s !== '' && (!TelemetryQueryFields.isNumericSystemField(node.field) || s !== '0');
       }
       case 'text': {
         const needle = node.value.toLowerCase();
@@ -242,7 +167,11 @@ export class TelemetryQueryEvaluator {
     }
   }
 
-  static aggregateEvents(events: readonly ITelemetryEvent[], parsed: IParsedTelemetryQuery): IAggregateResult {
+  static aggregateEvents(
+    events: readonly ITelemetryEvent[],
+    parsed: IParsedTelemetryQuery,
+    matchedGroups?: IQueryMatchedGroups,
+  ): IAggregateResult {
     const matched = parsed.filter
       ? events.filter((ev) => TelemetryQueryEvaluator.evaluateFilter(parsed.filter, ev))
       : events;
@@ -252,31 +181,43 @@ export class TelemetryQueryEvaluator {
       limit: QUERY_DEFAULT_LIMIT,
     };
 
-    const groups = accumulateGroups(matched, agg);
-    const columns = buildColumns(agg);
-    const rows: Array<Record<string, string | number>> = [...groups.values()].map((acc) => {
-      const row: Record<string, string | number> = { ...acc.keys };
-      for (const m of agg.metrics) row[m.alias] = computeMetricValue(acc, m);
+    const groups = accumulateGroups(matched, agg, { matchedGroups, evaluate: this.evaluateFilter });
+    const columns = TelemetryQueryDataset.aggregateColumns(agg);
+    const rows: Array<Record<string, string | number>> = [...groups.values()].map(({ keys, metrics }) => {
+      const row: Record<string, string | number> = { ...keys };
+      for (const metric of agg.metrics) row[metric.alias] = metrics.metric(metric);
       return row;
     });
 
-    const sortCol = agg.sortBy?.column ?? (agg.timeBucketSec !== undefined ? '_bucket' : agg.metrics[0].alias);
+    const defaultSort = agg.timeBucketSec === undefined ? agg.metrics[0].alias : '_bucket';
+    const sortCol = columns.find(({ key, label }) => key === agg.sortBy?.column || label === agg.sortBy?.column)?.key ?? defaultSort;
     const sortDir = agg.sortBy?.dir ?? (agg.timeBucketSec !== undefined ? 'asc' : 'desc');
+    const dimensions = columns.filter(({ role }) => role !== 'metric').map(({ key }) => key);
     rows.sort((a, b) => {
-      const av = a[sortCol];
-      const bv = b[sortCol];
-      const cmp = typeof av === 'number' && typeof bv === 'number'
-        ? av - bv
-        : String(av ?? '').localeCompare(String(bv ?? ''));
-      return sortDir === 'asc' ? cmp : -cmp;
+      const cmp = orderValues(a[sortCol], b[sortCol]);
+      if (cmp !== 0) return sortDir === 'asc' ? cmp : -cmp;
+      for (const dimension of dimensions) {
+        const tie = orderValues(a[dimension], b[dimension]);
+        if (tie !== 0) return tie;
+      }
+      return 0;
     });
 
-    const kind: IAggregateResult['kind'] = agg.timeBucketSec !== undefined
-      ? 'timeseries'
-      : agg.groupBy.length > 0
-        ? 'table'
-        : 'scalar';
-    return { kind, columns, rows: rows.slice(0, agg.limit), totalEvents: matched.length, query: parsed.raw };
+    return {
+      kind: TelemetryQueryDataset.aggregateKind(agg), columns,
+      rows: rows.slice(0, agg.limit), totalEvents: matched.length, query: parsed.raw,
+    };
+  }
+
+  static funnelEvents(
+    events: readonly ITelemetryEvent[],
+    parsed: IParsedTelemetryQuery & { readonly funnel: IQueryFunnelSpec },
+  ): IQueryFunnelEvaluation {
+    const matched = events.filter((event) => this.evaluateFilter(parsed.filter, event));
+    return {
+      groups: TelemetryFunnelEvaluator.count(matched, parsed.funnel, (filter, ev) => this.evaluateFilter(filter, ev)),
+      totalEvents: matched.length,
+    };
   }
 
   static describeTimeWindow(

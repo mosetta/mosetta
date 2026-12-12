@@ -48,8 +48,8 @@ export class QueryAutocompleteEngine {
     catalog: IProjectTelemetryCatalog | null,
     maxItems = 50,
   ): ITelemetrySuggestion[] {
-    const pipeIdx = draft.indexOf('|');
-    const filterPart = pipeIdx >= 0 ? draft.slice(0, pipeIdx) : draft;
+    const filterPart = draft.split('|', 1)[0];
+    const pipeIdx = draft.lastIndexOf('|');
     const selectedEvent = TelemetryCatalogIndex.extractSelectedEventName(filterPart);
     const declaredFields = TelemetryCatalogIndex.collectDeclaredFields(catalog, selectedEvent);
 
@@ -104,7 +104,7 @@ export class QueryAutocompleteEngine {
   }): ITelemetrySuggestion[] {
     const { base, prefix, declaredFields, maxItems } = options;
     const out: ITelemetrySuggestion[] = [];
-    for (const [key, info] of declaredFields) {
+    for (const [key, info] of this.withAttributePaths(declaredFields)) {
       if (prefix && !key.toLowerCase().startsWith(prefix)) continue;
       out.push({ label: key, insert: `${base}${key}`, kind: 'field', hint: TelemetryCatalogIndex.describeField(info.field) });
     }
@@ -149,7 +149,7 @@ export class QueryAutocompleteEngine {
       return this.buildValueSuggestions(ctx, sysField.values, sysField.hint);
     }
 
-    const declared = ctx.declaredFields.get(ctx.fieldKey);
+    const declared = ctx.declaredFields.get(ctx.fieldKey.replace(/^(?:attrs|data)\./, ''));
     if (declared?.field.type === 'enum' && declared.field.values) {
       const hint = `allowed value (${declared.eventNames[0] ?? 'schema'})`;
       return this.buildValueSuggestions(ctx, declared.field.values, hint).slice(0, ctx.maxItems);
@@ -212,7 +212,7 @@ export class QueryAutocompleteEngine {
     const out: ITelemetrySuggestion[] = [];
     const seen = new Set<string>();
 
-    for (const [key, info] of declaredFields) {
+    for (const [key, info] of this.withAttributePaths(declaredFields)) {
       if (lower && !key.toLowerCase().startsWith(lower)) continue;
       seen.add(key);
       const suffix = info.field.type === 'number' ? '>' : '=';
@@ -224,5 +224,9 @@ export class QueryAutocompleteEngine {
       out.push({ label: `${sys.key}${sys.suffix}`, insert: `${beforeToken}${sys.key}${sys.suffix}`, kind: 'field', hint: sys.hint });
     }
     return out.slice(0, maxItems);
+  }
+
+  private withAttributePaths(declaredFields: Map<string, IDeclaredFieldInfo>): readonly (readonly [string, IDeclaredFieldInfo])[] {
+    return [...declaredFields, ...Array.from(declaredFields, ([key, info]) => [`attrs.${key}`, info] as const)];
   }
 }

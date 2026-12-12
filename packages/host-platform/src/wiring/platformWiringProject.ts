@@ -124,6 +124,7 @@ export function projectConfigFor(
     repositories: repositoryReachOf(platform),
     secrets: platform.secrets,
     telemetry: platform.telemetry ?? null,
+    telemetryManagement: platform.telemetryManagement ?? null,
     palettes: codeBase ? palettesOf(platform, project, codeBase) : null,
     externalTileHosts: {
       list: () => platform.registry.externalTileHosts.list(project.id),
