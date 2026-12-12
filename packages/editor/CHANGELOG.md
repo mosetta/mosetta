@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.123
+
+- Publish the Workbench with `@mosetta/telemetry@0.0.14`.
+
 ## 0.0.122
 
 - Keep Canvas and Workbench controls accessible at narrow widths, recover when another session publishes a draft, and refresh access revisions after invitations change.

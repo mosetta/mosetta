@@ -1,5 +1,9 @@
 # @mosetta/telemetry
 
+## 0.0.14
+
+- Publish Telemetry 2.0 query and management modules with the `@mosetta/core@0.0.59` dependency.
+
 ## 0.0.12
 
 ### Patch Changes
