@@ -197,10 +197,10 @@ function SiteSettings({ site }: { site: IProject }) {
            aria-label="Settings">
         {tabs.map((candidate) => (
           <Link key={candidate.id}
-                className={`cab-tabs__tab${candidate.id === tab.id ? ' cab-tabs__tab--on' : ''}`}
+                className={`cab-tabs__tab${!secretsRedirect && candidate.id === tab.id ? ' cab-tabs__tab--on' : ''}`}
                 data-test-id="site-settings-tab"
                 data-tab={candidate.id}
-                aria-current={candidate.id === tab.id ? 'page' : undefined}
+                aria-current={!secretsRedirect && candidate.id === tab.id ? 'page' : undefined}
                 replace
                 href={CabinetHelpers.settingsPath(site, candidate.id)}>
             {candidate.title}

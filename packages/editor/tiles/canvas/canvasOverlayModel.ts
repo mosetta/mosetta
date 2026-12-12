@@ -43,7 +43,7 @@ export interface IGhost {
 
 export type TVersionBadge
   = | { readonly kind: 'draft'; readonly name: string; readonly saving: boolean }
-    | { readonly kind: 'revision'; readonly rev: number };
+    | { readonly kind: 'revision'; readonly rev: number; readonly status: 'published' | 'archived' | null };
 
 export interface INewDraftControl {
   readonly busy: boolean;

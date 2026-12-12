@@ -19,8 +19,8 @@ function VersionBadge({ version }: { readonly version: TVersionBadge | null }): 
     return (
       <span className="canvas-view__readonly"
             data-test-id="canvas-readonly-badge"
-            data-tooltip="A published revision is immutable — make a draft of it to change it">
-        {`published r${version.rev} — read-only`}
+            data-tooltip="Make a draft of this revision to change it">
+        {`${version.status ? `${version.status} ` : ''}r${version.rev} — read-only`}
       </span>
     );
   }
@@ -33,7 +33,7 @@ function VersionBadge({ version }: { readonly version: TVersionBadge | null }): 
             : 'A draft: your edits are saved by themselves; Publish makes it the page readers get'}>
       <span className="canvas-view__save-dot"
             aria-hidden="true" />
-      {`draft ${version.name} — ${version.saving ? 'saving…' : 'saved'}`}
+      <span className="canvas-view__draft-label">{`draft ${version.name} — ${version.saving ? 'saving…' : 'saved'}`}</span>
     </span>
   );
 }

@@ -1,4 +1,6 @@
 import { ALL_SCOPES, COMMON_SCOPE } from '@mosetta/identity/authorization';
+import { platformThemeStyles, readPlatformThemeCookie } from '@mosetta/ui/platform-theme';
+import type { TPlatformTheme } from '@mosetta/ui/platform-theme';
 import { identityStyles } from './identityStyles';
 
 const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' };
@@ -37,6 +39,11 @@ interface IIdentityPageOptions {
   readonly privateAccount?: boolean;
   readonly originCheckedForm?: boolean;
   readonly script?: string;
+  readonly theme?: TPlatformTheme | null;
+}
+
+export function identityTheme(request: Request): TPlatformTheme | null {
+  return readPlatformThemeCookie(request.headers.get('cookie') ?? '');
 }
 
 export function identityPage(title: string, body: string, options: IIdentityPageOptions = {}): Response {
@@ -45,6 +52,7 @@ export function identityPage(title: string, body: string, options: IIdentityPage
   const scriptPolicy = scriptNonce ? `'nonce-${scriptNonce}'` : '\'none\'';
   const layout = options.layout ?? 'compact';
   const heading = escapeIdentityHtml(title);
+  const theme = options.theme ? ` data-theme="${options.theme}"` : '';
   const headers: Record<string, string> = {
     'content-type': 'text/html; charset=utf-8',
     'cache-control': 'no-store',
@@ -59,10 +67,10 @@ export function identityPage(title: string, body: string, options: IIdentityPage
     headers.pragma = 'no-cache';
     headers['cross-origin-resource-policy'] = 'same-origin';
   }
-  return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+  return new Response('<!doctype html><html lang="en"' + theme + '><head><meta charset="utf-8">'
     + '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow">'
     + '<link rel="icon" type="image/svg+xml" href="/favicon.svg">'
-    + '<title>' + heading + ' · Mosetta</title><style nonce="' + styleNonce + '">' + identityStyles + '</style></head>'
+    + '<title>' + heading + ' · Mosetta</title><style nonce="' + styleNonce + '">' + platformThemeStyles + identityStyles + '</style></head>'
     + '<body><div class="shell shell--' + layout + '"><header class="topbar">'
     + '<div class="brand"><span class="mosaic" aria-hidden="true">' + mosaic + '</span>mosetta</div>' + (options.navigation ?? '') + '</header>'
     + '<main class="main"><h1>' + heading + '</h1>' + body + '</main></div>'

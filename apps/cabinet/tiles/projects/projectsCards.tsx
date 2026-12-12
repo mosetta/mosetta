@@ -3,8 +3,9 @@ import type { FormEvent, ReactElement } from 'react';
 import { Link, useIsPreviewMode } from '@mosetta/react';
 import { useServerAction, useServerActionCall } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/core';
-import { Modal } from '@mosetta/ui';
+import { Input, Modal } from '@mosetta/ui';
 import '@mosetta/ui/dialog.css';
+import '@mosetta/ui/input.css';
 import { CabinetHelpers, ICONS, SiteFace, STATUS_LABEL } from './cabinet';
 import type { IAccount, IProject } from './cabinet';
 import { CreationAttemptStore } from './creationAttempt';
@@ -85,8 +86,8 @@ export function RemoveSiteDialog({ site, onClose }: { site: IProject; onClose: (
           {' '}
           to confirm
         </label>
-        <input id="cab-remove-name"
-               className="cab-modal__input"
+        <Input id="cab-remove-name"
+               className="cab-input dui-root"
                data-test-id="site-remove-name"
                value={typed}
                disabled={busy}

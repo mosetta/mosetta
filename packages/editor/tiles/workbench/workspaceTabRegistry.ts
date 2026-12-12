@@ -4,6 +4,7 @@ import type { IOpenDoc } from './workbenchAddress';
 import { WorkbenchAddress } from './workbenchAddress';
 import type { IWorkspaceTab } from './workspaceContract';
 import { WorkspaceDocumentLoader } from './workspaceDocumentLoader';
+import type { TDocumentLoadFailure } from './workspaceDocumentLoader';
 import { WorkspaceStorage } from './workspaceStorage';
 
 export interface ITabRecord {
@@ -17,7 +18,7 @@ export interface ITabRecord {
 }
 
 export interface ITabRegistryHost {
-  readonly onMissingDoc: (doc: IOpenDoc, fromStore: boolean) => void;
+  readonly onMissingDoc: (doc: IOpenDoc, reason: TDocumentLoadFailure) => void;
   readonly onNoteRecent: (tab: ITabRecord) => void;
   readonly onTabSettled: () => void;
   readonly onTabChanged: () => void;
@@ -88,8 +89,9 @@ export class WorkspaceTabRegistry {
     } else {
       tab.loading = true;
       this.loader.load(tab.wanted, session, {
-        onMissing: (fromStore) => {
-          this.callbacks.onMissingDoc(tab.wanted, fromStore);
+        onMissing: (reason) => {
+          if (!this.tabs.includes(tab)) return;
+          this.callbacks.onMissingDoc(tab.wanted, reason);
           this.callbacks.onDropTab(tab);
         },
         onSettled: () => {
@@ -133,7 +135,7 @@ export class WorkspaceTabRegistry {
       tab.loaded = true;
       const next = WorkspaceStorage.docOfSession(held);
       if (landed || !WorkbenchAddress.sameDoc(tab.wanted, next)) {
-        if (!landed && tab.wanted.draftId !== undefined && next.revision !== undefined) tab.retired.push(tab.wanted);
+        if (tab.wanted.draftId !== undefined && next.revision !== undefined) tab.retired.push(tab.wanted);
         tab.wanted = next;
         this.callbacks.onNoteRecent(tab);
       }

@@ -106,6 +106,10 @@
   background: var(--nc-surface);
 }
 
+.workbench__tree[data-tree-pending] {
+  visibility: hidden;
+}
+
 /* the handle between the tree and the canvas: a hairline that thickens and turns blue under the
    pointer; the grab area is wider than the line */
 .workbench__splitter {

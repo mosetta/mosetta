@@ -129,6 +129,7 @@ export function MoveResourceModal({ host, noun, name, scopeId, moving, error, on
              <>
                <button type="button"
                        className="nc-dialog__btn"
+                       data-test-id="pages-move-cancel"
                        disabled={moving}
                        onClick={onCancel}>Cancel</button>
                <button type="button"
@@ -139,17 +140,18 @@ export function MoveResourceModal({ host, noun, name, scopeId, moving, error, on
              </>
            )}>
       <div className="pages-panel__move-fields">
-        <label className="pages-panel__move-field">
+        <div className="pages-panel__move-field">
           <span className="pages-panel__move-label">Destination scope</span>
           <Select className="pages-panel__modal-input"
                   testId="pages-move-scope"
                   ariaLabel="Destination scope"
                   searchable
+                  inline
                   value={destination}
                   disabled={moving || !scopes}
                   options={scopeOptionsOf(scopes)}
                   onChange={setDestination} />
-        </label>
+        </div>
         <label className="pages-panel__move-field">
           <span className="pages-panel__move-label">Name</span>
           <input className="pages-panel__modal-input"

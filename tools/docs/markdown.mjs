@@ -350,9 +350,11 @@ export function markdownBlocks(markdown) {
     if (fence) {
       flush();
       const bodyLines = [];
+      const indent = fence[1];
       i += 1;
       while (i < lines.length && !(lines[i].trim().startsWith(fence[2]) && lines[i].trim().length === fence[2].length)) {
-        bodyLines.push(lines[i]);
+        const codeLine = lines[i];
+        bodyLines.push(codeLine.startsWith(indent) ? codeLine.slice(indent.length) : codeLine);
         i += 1;
       }
       i += 1;
@@ -411,6 +413,8 @@ export function markdownBlocks(markdown) {
           i += 1;
           continue;
         }
+        // The text list renderer has no block children. Emit a fenced example as its own block.
+        if (FENCE_RE.test(lines[i])) break;
         if (items.length && lines[i].trim() && /^\s+/.test(lines[i]) && !UL_RE.test(lines[i]) && !OL_RE.test(lines[i])) {
           items[items.length - 1].push(lines[i].trim());
           i += 1;

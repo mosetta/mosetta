@@ -249,6 +249,7 @@ th { color: var(--muted); font-weight: 600; background: var(--surface-2); }
 .part { color: var(--warn); font-weight: 600; }
 
 .two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+@media (max-width: 1040px) { #benchmarks .two-col { grid-template-columns: 1fr; } }
 @media (max-width: 860px) { .two-col { grid-template-columns: 1fr; } }
 
 .mosetta-banner {

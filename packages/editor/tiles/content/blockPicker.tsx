@@ -193,11 +193,18 @@ export function BlockPicker({ session, point, autoFocus, onCancel, specimen }: I
   const activeIndex = Math.min(active, Math.max(0, model.visible.length - 1));
 
   useEffect(() => {
-    if (autoFocus) searchRef.current?.focus();
+    if (autoFocus) searchRef.current?.focus({ preventScroll: true });
   }, [autoFocus]);
   useEffect(() => setActive(0), [term]);
   useEffect(() => {
-    listRef.current?.querySelector('[data-active]')?.scrollIntoView?.({ block: 'nearest' });
+    const list = listRef.current;
+    const row = list?.querySelector('[data-active]');
+    if (!list || !row) return;
+    const visible = list.getBoundingClientRect();
+    const item = row.getBoundingClientRect();
+    // Scroll only the results. Moving an ancestor would shift the Canvas insertion anchor.
+    if (item.top < visible.top) list.scrollTop -= visible.top - item.top;
+    else if (item.bottom > visible.bottom) list.scrollTop += item.bottom - visible.bottom;
   }, [activeIndex, term]);
 
   const pick = async (item: IPickItem | undefined): Promise<void> => {

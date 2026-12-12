@@ -1,5 +1,9 @@
 # @mosetta/ui
 
+## 0.0.59
+
+- Share platform theme preferences with server-rendered account pages and support inline Select menus.
+
 ## 0.0.58
 
 ### Patch Changes

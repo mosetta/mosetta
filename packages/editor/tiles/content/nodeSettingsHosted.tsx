@@ -16,6 +16,7 @@ import { OpenFieldsForm } from './prefabFields';
 import { ensureRefsEditing } from './refsEditing';
 import { removalPatch, SettingsIssues } from './settingsIssues';
 import { useMountedTree } from './useMountedTree';
+import './hostedTile.css';
 
 /** how long the form's markup must hold still to count as arrived — a part of it loading on its own would change it again */
 const FORM_SETTLE_MS = 150;
@@ -94,7 +95,8 @@ export function HostedForm({ session, state, node, spec, header, readOnly = fals
         {/* the element the form's own application lives in — nothing of ours goes inside it; the
             pickers are its siblings, in the gutter to the right. */}
         <div ref={ref}
-             className={FORM_HOST_CLASS} />
+             className={FORM_HOST_CLASS}
+             data-test-id="settings-hosted-form" />
         {readOnly ? null : (
           <FieldRefs container={area}
                      session={session}

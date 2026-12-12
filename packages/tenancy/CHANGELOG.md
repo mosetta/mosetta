@@ -1,5 +1,9 @@
 # @mosetta/tenancy
 
+## 0.0.59
+
+- Paginate account sessions and program keys independently.
+
 ## 0.0.58
 
 ### Patch Changes

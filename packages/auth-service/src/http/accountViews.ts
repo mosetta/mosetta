@@ -3,6 +3,7 @@ import type {
   IIdentityAccountFamily,
   TProgramKeyExpiry,
 } from '@mosetta/identity';
+import type { TPlatformTheme } from '@mosetta/ui/platform-theme';
 import type { IProjectAllowance } from '@mosetta/identity/authorization';
 import { escapeIdentityHtml as escape, identityPage, identityScopeLabel } from '../ui/identityPage';
 import {
@@ -18,6 +19,8 @@ export { AccountProgramViews };
 export type { IProgramKeyPageViewModel };
 
 export interface IAccountPageViewModel {
+  readonly kind: 'session' | 'program';
+  readonly theme?: TPlatformTheme | null;
   readonly login: string;
   readonly home: string;
   readonly currentSessionId: string;
@@ -89,14 +92,16 @@ function renderPresetLink(presetId: string | null, project: string | null): stri
   if (presetId) params.set('preset', presetId);
   if (project) params.set('project', project);
   const qs = params.toString();
-  return qs ? '/account?' + qs : '/account';
+  return (qs ? '/account?' + qs : '/account') + '#key-heading';
 }
 
 function renderFamilyActions(options: IFamilyRowOptions, ended: boolean): string {
   const { family, currentSessionId, canEditProgram } = options;
+  const formFields = '<input type="hidden" name="id" value="' + escape(family.id) + '">'
+    + (family.kind === 'session' ? '<input type="hidden" name="view" value="session">' : '');
   if (ended) {
     return '<div class="family-actions">'
-      + '<form method="post" action="/account/delete"><input type="hidden" name="id" value="' + escape(family.id) + '">'
+      + '<form method="post" action="/account/delete">' + formFields
       + '<button class="button button--danger" type="submit" data-test-id="identity-account-delete">Delete</button></form></div>';
   }
   const editLink = family.kind === 'program' && canEditProgram
@@ -106,7 +111,7 @@ function renderFamilyActions(options: IFamilyRowOptions, ended: boolean): string
     ? 'Sign out this session'
     : family.kind === 'program' ? 'Revoke key' : 'Revoke session';
   return '<div class="family-actions">' + editLink
-    + '<form method="post" action="/account/revoke"><input type="hidden" name="id" value="' + escape(family.id) + '">'
+    + '<form method="post" action="/account/revoke">' + formFields
     + '<button class="button button--danger" type="submit" data-test-id="identity-account-revoke">'
     + revokeLabel + '</button></form></div>';
 }
@@ -182,33 +187,56 @@ export class AccountViews {
       + '<p class="hint">Connecting the CLI locally? Run <code>mosetta login</code> in your terminal.</p></section>';
   }
 
+  static path(kind: IAccountPageViewModel['kind'], before?: IIdentityAccountCursor | null): string {
+    const params = new URLSearchParams();
+    if (kind === 'session') params.set('view', 'sessions');
+    if (before) {
+      params.set('beforeAt', String(before.createdAt));
+      params.set('beforeId', before.id);
+    }
+    const query = params.toString();
+    return query ? '/account?' + query : '/account';
+  }
+
   static renderAccountPage(view: IAccountPageViewModel): Response {
-    const next = view.next ? '<div class="actions"><a class="button" rel="next" href="/account?beforeAt=' + view.next.createdAt
-      + '&amp;beforeId=' + encodeURIComponent(view.next.id) + '">Older connections</a></div>' : '';
+    const sessions = view.kind === 'session';
+    const next = view.next ? '<div class="actions"><a class="button" rel="next" href="'
+      + escape(AccountViews.path(view.kind, view.next)) + '">Older connections</a></div>' : '';
     const updatedBanner = view.updated
       ? '<p class="notice notice--success" role="status" data-test-id="identity-account-updated">Program key access updated. Changes take effect within 10 seconds — no need to replace your token.</p>'
       : '';
-    const body = '<p class="lead">Signed in as <strong>' + escape(view.login) + '</strong></p>'
-      + updatedBanner + AccountViews.renderKeyCreator(view)
-      + AccountViews.renderSection({
+    const tabs = '<nav class="navigation account-tabs" aria-label="Connections">'
+      + '<a class="button" href="/account"' + (sessions ? '' : ' aria-current="page"') + '>API keys</a>'
+      + '<a class="button" href="/account?view=sessions"' + (sessions ? ' aria-current="page"' : '') + '>Sessions</a>'
+      + (sessions ? '' : '<a class="button button--quiet" href="#key-heading">Create a key</a>') + '</nav>';
+    const section = sessions
+      ? AccountViews.renderSection({
         kind: 'session',
         title: 'Browser sessions',
         description: 'Last verified activity is sampled after a full identity check. Cached requests and successful actions are not counted individually.',
         empty: 'No browser sessions on this page.',
         view,
       })
-      + AccountViews.renderSection({
+      : AccountViews.renderSection({
         kind: 'program',
         title: 'Programs',
         description: 'Program keys stay active when you sign out of a browser session. Edit their access or revoke them here.',
         empty: 'No program connections on this page.',
         view,
-      }) + next;
+      });
+    const creator = sessions ? '' : AccountViews.renderKeyCreator(view);
+    const preselected = Boolean(view.preset || view.project || view.prefilledLabel);
+    const body = '<p class="lead">Signed in as <strong>' + escape(view.login) + '</strong></p>'
+      + tabs + updatedBanner + (preselected ? creator : '') + section + next + (preselected ? '' : creator);
     const navigation = '<nav class="navigation" aria-label="Account navigation">'
       + '<a class="button button--quiet" href="' + escape(view.home) + '">Projects</a>'
-      + (view.before ? '<a class="button button--quiet" href="/account">Latest connections</a>' : '') + '</nav>';
+      + (view.before ? '<a class="button button--quiet" href="' + AccountViews.path(view.kind) + '">Latest connections</a>' : '')
+      + '<form method="post" action="/account/theme"><input type="hidden" name="view" value="' + view.kind + '">'
+      + '<button class="button button--quiet theme-toggle--light" name="theme" value="light" type="submit">Light theme</button>'
+      + '<button class="button button--quiet theme-toggle--dark" name="theme" value="dark" type="submit">Dark theme</button></form></nav>';
     return identityPage('Sessions and program keys', body, {
       layout: 'account',
+      theme: view.theme,
       privateAccount: true,
       originCheckedForm: true,
       navigation,

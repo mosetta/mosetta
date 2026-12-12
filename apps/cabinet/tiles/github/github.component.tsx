@@ -9,6 +9,8 @@
 // shows that it is talking to GitHub, or why it could not.
 import { useEffect, useState } from 'react';
 import { defineComponentSide, Link, useIsPreviewMode, useRouteParam } from '@mosetta/react';
+import { ErrorNotice } from '@mosetta/ui';
+import '@mosetta/ui/error-notice.css';
 import '@mosetta/ui/platform-theme.css';
 import { ServerActionCallError, useServerActionCall } from '@mosetta/react/server-action';
 import { SignIn, TopBar, useAccount } from '../projects/cabinet';
@@ -60,11 +62,10 @@ function Step({ step, preview }: { step: string; preview: boolean }) {
              data-state={problem ? 'failed' : 'going'}>
       <h1 className="cab-settings__title">{problem ? 'GitHub was not connected' : 'Talking to GitHub…'}</h1>
       {problem ? (
-        <p className="cab-settings__text">
-          {problem}
-          {' '}
-          <Link href="/start">Back to moving your site</Link>
-        </p>
+        <ErrorNotice message={problem}
+                     testId="cab-github-error"
+                     action={<Link className="cab-button"
+                                   href="/start">Back to moving your site</Link>} />
       ) : <p className="cab-settings__text">You go on in a moment.</p>}
     </section>
   );

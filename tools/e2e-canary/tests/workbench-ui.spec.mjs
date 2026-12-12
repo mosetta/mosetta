@@ -2,10 +2,160 @@ import crypto from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { loadCanaryEnv, requireAccount, uniqueSubdomain } from '../lib/env.mjs';
 import { attachPageDiagnostics } from '../lib/diagnostics.mjs';
+import { expectSettingsContrast, expectTextContrast, inWorkbenchThemes } from '../lib/contrast.mjs';
 import { acceptInvitationInBrowser, mintProjectProgramToken, signInWithWorkOs } from '../lib/auth.mjs';
 import { createSiteInCabinet, retireLeftoverCanarySites, retireSiteInCabinet } from '../lib/cabinet.mjs';
 import { verifyMcpSession } from '../lib/paletteDeploy.mjs';
 import { insertFromBlockPicker, openSelectedBlockSettings, pickSelectOption, publishCurrentDraft, selectWorkbenchScope, waitForCanvasReady, waitForDraftSaved } from '../lib/workbench.mjs';
+
+async function publishWhileListedInAnotherSession({ browser, ownerPage, ownerCreds, env, siteOrigin }) {
+  const otherContext = await browser.newContext(ownerCreds.storageState ? { storageState: ownerCreds.storageState } : {});
+  const other = await otherContext.newPage();
+  const draftId = new URL(ownerPage.url()).searchParams.get('draft');
+  expect(draftId).toBeTruthy();
+  try {
+    await signInWithWorkOs(other, env, ownerCreds);
+    await other.goto(`${siteOrigin}/workbench/pages/uiLab?rev=1`, { waitUntil: 'domcontentloaded' });
+    const picker = other.getByTestId('workbench-picker');
+    const pickerButton = other.getByTestId('workbench-tab-new');
+    const route = picker.locator('[data-test-id="pages-route"][data-page="uiLab"]');
+    await pickerButton.click();
+    await route.getByRole('button', { name: 'Show versions', exact: true }).click();
+    const staleDraft = route.locator(`[data-test-id="pages-draft-row"][data-draft-id="${draftId}"]`);
+    await expect(staleDraft).toBeVisible({ timeout: 30_000 });
+
+    await publishCurrentDraft(ownerPage, { title: 'UI Lab v2 cloned from r1' });
+
+    const failedPreviews = [];
+    other.on('response', (res) => {
+      if (res.status() >= 400 && new URL(res.url()).pathname === '/ui-lab') failedPreviews.push(res.status());
+    });
+    let releaseDraftRead;
+    const heldRead = new Promise((resolve) => { releaseDraftRead = resolve; });
+    await other.route('**/loadPageDraft', async (intercepted) => {
+      await heldRead;
+      await intercepted.continue();
+    }, { times: 1 });
+    const draftResponse = other.waitForResponse((res) => res.url().endsWith('/loadPageDraft'), { timeout: 30_000 });
+    try {
+      await staleDraft.locator('button[data-action="open"]').click();
+      await expect(other.getByTestId('workbench-canvas-loading')).toHaveText('Loading page…');
+      await expect(other.getByText('Open a page draft (Pages panel)')).toBeHidden();
+      await expect(other.getByText('The preview of the opened page will appear here')).toBeHidden();
+      const loadingTab = other.getByRole('tab', { selected: true });
+      await expect(loadingTab).toHaveText('uiLab · Draft');
+      await expect(loadingTab).not.toContainText(draftId.slice(0, 8));
+    } finally {
+      releaseDraftRead();
+    }
+    const response = await draftResponse;
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: false, code: 'NO_DRAFT' });
+    const front = other.locator('[data-test-id="workbench-canvas"][data-front]');
+    await expect(front.getByTestId('canvas-readonly-badge')).toHaveText('published r2 — read-only', { timeout: 30_000 });
+    await expect(front.getByTestId('inspector')).toHaveAttribute('data-overlay-connected', 'true', { timeout: 45_000 });
+    await expect(other.getByText(/The page uiLab is gone/)).toHaveCount(0);
+    expect(failedPreviews).toEqual([]);
+
+    await pickerButton.click();
+    await route.getByRole('button', { name: 'Show versions', exact: true }).click();
+    await expect(staleDraft).toHaveCount(0);
+    const archived = route.locator('[data-test-id="pages-publish-row"][data-rev="1"]');
+    await expect(archived).toHaveAttribute('data-status', 'archived');
+    await expect(other.getByRole('tooltip').filter({ hasText: 'Hide the versions' })).toHaveCount(0);
+    await archived.locator('button[data-action="open"]').click();
+    await expect(front.getByTestId('canvas-readonly-badge')).toHaveText('archived r1 — read-only', { timeout: 30_000 });
+  } finally {
+    await otherContext.close();
+  }
+}
+
+async function expectAuthTheme(page, origin, path, theme, navigate) {
+  const document = page.waitForResponse((response) =>
+    new URL(response.url()).origin === origin
+    && new URL(response.url()).pathname === path
+    && response.request().isNavigationRequest()
+    && response.status() === 200,
+  );
+  await navigate();
+  expect(await (await document).text()).toContain(`<html lang="en" data-theme="${theme}">`);
+  await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+}
+
+async function verifyCabinetAuthThemes(page, env, runTag) {
+  const initialViewport = page.viewportSize();
+  try {
+    for (const [width, theme] of [[900, 'dark'], [1440, 'light'], [1440, 'dark'], [900, 'light']]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme === 'dark' ? 'light' : 'dark' });
+      await page.goto(env.platformOrigin, { waitUntil: 'domcontentloaded' });
+      const toggle = page.getByTestId('cabinet-theme-toggle');
+      await expect(toggle).toBeVisible();
+      if (await toggle.getAttribute('data-theme-value') === theme) await toggle.click();
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('data-theme-value', theme);
+      await expectAuthTheme(page, env.authOrigin, '/account', theme, () => page.getByTestId('cab-account-link').click());
+      await expect(page.getByRole('link', { name: 'API keys' })).toBeInViewport();
+      await expect(page.getByRole('link', { name: 'Sessions', exact: true })).toBeInViewport();
+      await page.locator('input[name="label"]').fill(`Canary Theme ${runTag} ${width} ${theme}`);
+      await expectAuthTheme(page, env.authOrigin, '/authorize', theme, () => page.getByTestId('identity-account-new-program').click());
+      await page.getByTestId('identity-consent-deny-button').click();
+      await expect(page.getByRole('heading', { name: /Program connection cancelled/i })).toBeVisible();
+    }
+
+    await page.context().clearCookies({ name: 'mosetta_theme' });
+    for (const colorScheme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme });
+      const account = await page.goto(`${env.authOrigin}/account`);
+      expect(await account.text()).toContain('<html lang="en">');
+      await expect(page.locator('html')).toHaveCSS('color-scheme', colorScheme);
+    }
+    await page.getByRole('link', { name: 'Sessions', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Browser sessions' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'API keys' })).toBeInViewport();
+    await expectAuthTheme(page, env.authOrigin, '/account', 'dark', () => page.getByRole('button', { name: 'Dark theme', exact: true }).click());
+    await page.getByRole('link', { name: 'Projects', exact: true }).click();
+    await expect(page.getByTestId('cabinet-theme-toggle')).toHaveAttribute('data-theme-value', 'dark');
+  } finally {
+    if (initialViewport) await page.setViewportSize(initialViewport);
+    await page.emulateMedia({ colorScheme: null });
+  }
+}
+
+async function expectCabinetFieldStyles(field) {
+  await expect(field).toBeVisible();
+  await field.blur();
+  const baseline = await field.evaluate((input) => {
+    const { borderTopColor, borderTopLeftRadius, height, paddingInlineStart } = getComputedStyle(input);
+    return { borderTopColor, borderTopLeftRadius, height, paddingInlineStart };
+  });
+  expect(Number.parseFloat(baseline.height)).toBeGreaterThanOrEqual(34);
+  expect(Number.parseFloat(baseline.borderTopLeftRadius)).toBeGreaterThan(0);
+  expect(Number.parseFloat(baseline.paddingInlineStart)).toBeGreaterThan(0);
+  await field.focus();
+  await expect(field).toHaveCSS('outline-style', 'none');
+  await expect(field).not.toHaveCSS('border-top-color', baseline.borderTopColor);
+}
+
+async function verifyCabinetSiteLayout(page, env, subdomain) {
+  const initialViewport = page.viewportSize();
+  try {
+    await page.setViewportSize({ width: 900, height: 900 });
+    const name = page.getByRole('heading', { name: subdomain, exact: true });
+    await expect(name).toBeVisible();
+    expect(await name.evaluate((heading) => heading.scrollWidth - heading.clientWidth)).toBeLessThanOrEqual(1);
+    await page.getByTestId('site-remove').click();
+    await expectCabinetFieldStyles(page.getByTestId('site-remove-name'));
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.goto(`${env.platformOrigin}/sites/${subdomain}/secrets`);
+    await expect(page.getByTestId('site-secrets-moved')).toBeVisible();
+    await expect(page.locator('[data-test-id="site-settings-tab"][aria-current="page"]')).toHaveCount(0);
+    await page.getByRole('link', { name: 'Your domain', exact: true }).click();
+    await expectCabinetFieldStyles(page.getByTestId('site-domain-input'));
+  } finally {
+    if (initialViewport) await page.setViewportSize(initialViewport);
+  }
+}
 
 test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () => {
   test('exercises Cabinet/Auth edge flows, Canvas/Tree/SEO/SSR/Share/Versions, Kits, Prefabs, Palettes, API, Scopes/Roles/People, and Assistant drawer', async ({ browser }, testInfo) => {
@@ -45,11 +195,26 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await ownerPage.getByTestId('interview-back').click();
         await expect(ownerPage.locator('[data-test-id="interview-question"][data-question="language"]')).toBeVisible({ timeout: 15_000 });
 
+        if (env.target !== 'prod') {
+          await interview.getByTestId('interview-option').filter({ hasText: /^English$/ }).click();
+          const role = ownerPage.locator('[data-test-id="interview-question"][data-question="role"]');
+          await expect(role.locator('.iv-question__hint').first()).toHaveCSS('text-wrap-style', 'pretty');
+        }
+
         // Cabinet /github unknown-step UI error state.
         await ownerPage.goto(`${env.platformOrigin}/github/unknown-step`, { waitUntil: 'domcontentloaded' });
         const ghSection = ownerPage.locator('[data-test-id="cab-github"][data-state="failed"]');
         await expect(ghSection).toBeVisible({ timeout: 20_000 });
         await expect(ghSection).toContainText(/There is no such step of connecting GitHub/i);
+
+        if (env.target !== 'prod') {
+          await ownerPage.goto(`${env.platformOrigin}/github/callback`, { waitUntil: 'domcontentloaded' });
+          const notice = ownerPage.getByTestId('cab-github-error');
+          await expect(notice.getByRole('paragraph')).toHaveText('This GitHub connection did not start here. Go back and connect again.');
+          await expect(notice.getByRole('link', { name: 'Back to moving your site' })).toHaveAttribute('href', '/start');
+          await verifyCabinetAuthThemes(ownerPage, env, runTag);
+          return;
+        }
 
         // Auth /authorize OAuth consent Deny flow.
         await ownerPage.goto(`${env.authOrigin}/account`, { waitUntil: 'domcontentloaded' });
@@ -72,6 +237,8 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await expect(ownerPage.getByTestId('cab-move-site')).toHaveCount(0);
         await expect(ownerPage.locator('p.cab-quiet')).toContainText(/You have created all 1 of your sites/i);
 
+        if (env.target !== 'prod') await verifyCabinetSiteLayout(ownerPage, env, subdomain);
+
         // /start limit-reached UI.
         await ownerPage.goto(`${env.platformOrigin}/start`, { waitUntil: 'domcontentloaded' });
         await expect(ownerPage.locator('p.cab-quiet')).toContainText(/You have created all 1 of your sites/i, { timeout: 20_000 });
@@ -89,6 +256,10 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
           .filter({ hasText: revokeLabel })
           .first();
         await expect(keyCard).toBeVisible({ timeout: 30_000 });
+        if (env.target !== 'prod') {
+          await expect(keyCard.getByTestId('identity-account-revoke')).toBeInViewport();
+          await expect(ownerPage.locator('[data-kind="session"][data-test-id="identity-account-family"]')).toHaveCount(0);
+        }
         await keyCard.getByTestId('identity-account-revoke').click();
         await ownerPage.waitForLoadState('domcontentloaded');
 
@@ -194,7 +365,11 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
 
       await test.step('4. @ui:workbench.canvas.clipboard-and-delete @ui:workbench.canvas.undo-redo @ui:workbench.canvas.inspector-selection @ui:workbench.canvas.action-bar-and-preview-links @ui:workbench.tree.slots-and-reorder @ui:workbench.pages.search-and-discard @action:editor.content.discard-page-draft @action:editor.content.delete-page Canvas editing (text inline toolbar, copy/paste, undo/redo, overlay delete, tree reorder, fullscreen, inspector toggle, share preview, versions & discard)', async () => {
         // Insert Heading and edit text + verify inline markup toolbar.
-        await insertFromBlockPicker(ownerPage, { query: 'heading', kind: 'component' });
+        const stage = env.target !== 'prod';
+        const wideViewport = ownerPage.viewportSize();
+        if (stage) await ownerPage.setViewportSize({ width: 900, height: 900 });
+        await insertFromBlockPicker(ownerPage, { query: 'heading', kind: 'component', checkPlacement: stage });
+        if (stage && wideViewport) await ownerPage.setViewportSize(wideViewport);
         await waitForCanvasReady(ownerPage);
         const settings = await openSelectedBlockSettings(ownerPage);
         await settings.locator('[data-test-id="canvas-settings-tab"][data-tab="main"]').click();
@@ -209,6 +384,17 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await waitForCanvasReady(ownerPage);
         await openSelectedBlockSettings(ownerPage);
         await settings.locator('textarea[data-field="text"]').fill(`Lab Body ${runTag}`);
+        if (stage) {
+          const otherTab = settings.locator('[data-test-id="canvas-settings-tab"][data-tab="other"]');
+          await otherTab.click();
+          await otherTab.hover();
+          await expect(settings.getByTestId('settings-ssr-toggle')).toBeVisible();
+          await expect(ownerPage.getByRole('tooltip').filter({ hasText: /server rendering/ })).toHaveCount(0);
+          await settings.locator('[data-test-id="canvas-settings-tab"][data-tab="main"]').click();
+        }
+        await inWorkbenchThemes(ownerPage, (theme) => expectSettingsContrast(
+          settings.getByTestId('settings-hosted-form'), ['tone', 'size'], theme,
+        ));
         await settings.getByTestId('canvas-settings-close').click();
 
         // Ensure Tree panel is visible so we can verify node counts and reorder.
@@ -263,14 +449,29 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await exitFs.click();
         await expect(exitFs).toBeHidden({ timeout: 10_000 });
 
-        // Share preview link -> verify shared link opens in anonymous incognito browser.
+        // The narrow Canvas keeps preview and publishing actions available with both panels open.
         await waitForDraftSaved(ownerPage);
+        if (stage) {
+          await ownerPage.setViewportSize({ width: 900, height: 900 });
+          await ownerPage.getByTestId('canvas-page-settings').click();
+          await expect(settings).toBeVisible();
+          for (const id of ['canvas-publish-button', 'canvas-open-preview', 'canvas-share-preview']) {
+            const action = ownerPage.getByTestId(id);
+            await expect(action).toBeInViewport({ ratio: 1 });
+            await action.click({ trial: true });
+          }
+        }
+        // Share preview link -> verify shared link opens in anonymous incognito browser.
         const shareResponsePromise = ownerPage.waitForResponse(
           (res) => res.url().includes('/__mosetta__/preview/share') && res.request().method() === 'POST',
           { timeout: 30_000 },
         );
         await ownerPage.getByTestId('canvas-share-preview').click();
         const shareRes = await shareResponsePromise;
+        if (stage) {
+          await settings.getByTestId('canvas-settings-close').click();
+          if (wideViewport) await ownerPage.setViewportSize(wideViewport);
+        }
         expect(shareRes.status()).toBe(200);
         const shareBody = await shareRes.json();
         expect(typeof shareBody.url).toBe('string');
@@ -358,7 +559,11 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
           }
         }
         await waitForCanvasReady(ownerPage);
-        await publishCurrentDraft(ownerPage, { title: 'UI Lab v2 cloned from r1' });
+        if (stage) {
+          await publishWhileListedInAnotherSession({ browser, ownerPage, ownerCreds, env, siteOrigin });
+        } else {
+          await publishCurrentDraft(ownerPage, { title: 'UI Lab v2 cloned from r1' });
+        }
       });
 
       await test.step('5. @ui:workbench.canvas.kits-and-media Kits coverage: theme, themeSwitch, video, blog-kit (articleList), i18n-kit (i18n + languages) & /__mosetta__/translate', async () => {
@@ -489,6 +694,26 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await ownerPage.getByTestId('workbench-nav-distributions').click();
         await expect(ownerPage.getByTestId('distributions')).toBeVisible({ timeout: 30_000 });
 
+        const viewport = ownerPage.viewportSize();
+        await ownerPage.setViewportSize({ width: 900, height: 900 });
+        await ownerPage.locator('[data-test-id="distribution-card"][data-distribution="@mosetta/ui-kit-react"]').click();
+        await ownerPage.locator('[data-test-id="distribution-block"][data-component$="/heading"]').click();
+        const stage = ownerPage.getByTestId('block-stage');
+        const form = ownerPage.getByTestId('block-settings-form');
+        await inWorkbenchThemes(ownerPage, async (theme) => {
+          await expectTextContrast(stage.getByRole('heading', { name: 'Heading', exact: true }));
+          await expect(form.locator('select[data-field="level"]')).toHaveValue('2');
+          await expectSettingsContrast(form, ['level'], theme);
+          for (const variant of ['Default', 'Level 1', 'Level 3', 'Level 4']) {
+            const specimen = ownerPage.getByTestId('block-variant').and(ownerPage.locator(`[data-variant="${variant}"]`));
+            await specimen.scrollIntoViewIfNeeded();
+            await expectTextContrast(specimen.getByRole('heading'));
+          }
+        });
+        await ownerPage.getByTestId('block-page-back').click();
+        await ownerPage.getByTestId('distributions-back').click();
+        await ownerPage.setViewportSize(viewport);
+
         // Open @mosetta/blog-kit palette -> inspect articleList block doc playground.
         await expect(ownerPage.getByTestId('workbench-nav-skeleton')).toBeHidden({ timeout: 30_000 }).catch(() => null);
         await ownerPage.locator('[data-test-id="distribution-card"][data-distribution="@mosetta/blog-kit"]').click();
@@ -573,7 +798,29 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await expect(moveModal).toBeVisible({ timeout: 15_000 });
         const scopeSelectMove = moveModal.getByTestId('pages-move-scope');
         await expect(scopeSelectMove).toBeEnabled({ timeout: 20_000 });
-        await pickSelectOption(ownerPage, scopeSelectMove, 'Editorial');
+        if (env.target === 'prod') {
+          await pickSelectOption(ownerPage, scopeSelectMove, 'Editorial');
+        } else {
+          const wideViewport = ownerPage.viewportSize();
+          await ownerPage.setViewportSize({ width: 900, height: 900 });
+          await scopeSelectMove.click();
+          const scopeMenu = moveModal.getByRole('listbox');
+          await expect(scopeMenu).toBeInViewport({ ratio: 1 });
+          const menuBottom = await scopeMenu.evaluate((menu) => menu.getBoundingClientRect().bottom);
+          for (const id of ['pages-move-name', 'pages-move-cancel', 'pages-move-confirm']) {
+            const field = moveModal.getByTestId(id);
+            await expect(field).toBeInViewport({ ratio: 1 });
+            expect(await field.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(menuBottom);
+          }
+          await ownerPage.keyboard.press('Escape');
+          await expect(scopeMenu).toBeHidden();
+          await expect(moveModal).toBeVisible();
+          await expect(scopeSelectMove).toBeFocused();
+          await scopeSelectMove.press('Enter');
+          await scopeMenu.getByRole('option', { name: 'Editorial', exact: true }).click();
+          await expect(scopeMenu).toBeHidden();
+          if (wideViewport) await ownerPage.setViewportSize(wideViewport);
+        }
         // Retry once if AUTHORIZATION_TTL_MS (10s) cache hasn't picked up the newly created Editorial scope yet.
         for (let attempt = 1; attempt <= 2; attempt++) {
           await moveModal.getByTestId('pages-move-confirm').click();
@@ -632,14 +879,30 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await ownerPage.getByRole('button', { name: 'Save role' }).click();
         await expect(ownerPage.getByRole('heading', { name: 'Editorial Reviewer', level: 1 })).toBeVisible({ timeout: 30_000 });
 
-        // Create a pending invitation for "Editorial Writer".
+        // Create and immediately revoke an invitation without leaving the screen or refreshing.
         await ownerPage.getByTestId('workbench-nav-people').click();
         const invitesBox = ownerPage.getByTestId('project-invitations');
         await expect(invitesBox).toBeVisible({ timeout: 30_000 });
-        await pickSelectOption(ownerPage, invitesBox.getByLabel('Roles to offer'), 'Editorial Writer');
-        await ownerPage.keyboard.press('Escape');
-        await invitesBox.getByRole('button', { name: 'Create invitation' }).click();
-        await expect(ownerPage.getByTestId('invitation-created')).toBeVisible({ timeout: 30_000 });
+        const createWriterInvitation = async () => {
+          await pickSelectOption(ownerPage, invitesBox.getByLabel('Roles to offer'), 'Editorial Writer');
+          await ownerPage.keyboard.press('Escape');
+          await invitesBox.getByRole('button', { name: 'Create invitation' }).click();
+          await expect(ownerPage.getByTestId('invitation-created')).toBeVisible();
+        };
+        const pendingWriter = invitesBox.locator('[data-test-id="invitation-row"][data-state="pending"]')
+          .filter({ hasText: 'Editorial Writer' });
+        const revokedWriter = invitesBox.locator('[data-test-id="invitation-row"][data-state="revoked"]')
+          .filter({ hasText: 'Editorial Writer' });
+        await createWriterInvitation();
+        const revokeNewInvitation = pendingWriter.getByTestId('invitation-revoke');
+        await expect(revokeNewInvitation).toBeEnabled();
+        await expect(invitesBox.getByText('Reload people and invitations before changing access.')).toHaveCount(0);
+        await revokeNewInvitation.click();
+        await ownerPage.getByTestId('invitation-revoke-dialog-confirm').click();
+        await expect(revokedWriter).toHaveCount(1);
+        await expect(pendingWriter).toHaveCount(0);
+
+        await createWriterInvitation();
 
         // Verify ROLE_IN_USE guard when attempting to delete "Editorial Writer" while invited.
         // Chrome logs a console.error for the intentional HTTP 409 ROLE_IN_USE response.
@@ -652,24 +915,11 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await expect(ownerPage.locator('p.wb-problem[role="alert"]')).toContainText(/Remove the listed assignments, role inclusions and invitations/i, { timeout: 20_000 });
         await expect(ownerPage.locator('.wb-access__references')).toBeVisible();
 
-        // Revoke the pending invitation in People, reload invitations if stale, then confirm deleting "Editorial Writer" succeeds.
+        // Revoke the second invitation, then confirm deleting "Editorial Writer" succeeds.
         await ownerPage.getByTestId('workbench-nav-people').click();
-        const reloadInvitesBtn = ownerPage.getByRole('button', { name: 'Reload invitations and roles' });
-        if (await reloadInvitesBtn.isVisible().catch(() => false)) {
-          await reloadInvitesBtn.click();
-        }
-        const pendingInviteRow = ownerPage.locator('tr[data-test-id="invitation-row"][data-state="pending"]').first();
-        await expect(pendingInviteRow).toBeVisible({ timeout: 20_000 });
-        await pendingInviteRow.getByTestId('invitation-revoke').click();
+        await pendingWriter.getByTestId('invitation-revoke').click();
         await ownerPage.getByTestId('invitation-revoke-dialog-confirm').click();
-        await Promise.race([
-          ownerPage.locator('tr[data-test-id="invitation-row"][data-state="revoked"]').first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => null),
-          reloadInvitesBtn.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => null),
-        ]);
-        if (await reloadInvitesBtn.isVisible().catch(() => false)) {
-          await reloadInvitesBtn.click();
-        }
-        await expect(ownerPage.locator('tr[data-test-id="invitation-row"][data-state="revoked"]').first()).toBeVisible({ timeout: 20_000 });
+        await expect(revokedWriter).toHaveCount(2);
 
         await ownerPage.getByTestId('workbench-nav-roles').click();
         await ownerPage.locator('tr[data-test-id="role-row"]').filter({ hasText: 'Editorial Writer' }).getByTestId('role-settings').click();
@@ -687,9 +937,6 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
 
         // Invite Editor with "Editorial Reviewer", accept, then Owner assigns Owner/revokes role and removes Editor.
         await ownerPage.getByTestId('workbench-nav-people').click();
-        if (await reloadInvitesBtn.isVisible().catch(() => false)) {
-          await reloadInvitesBtn.click();
-        }
         const invitesBox2 = ownerPage.getByTestId('project-invitations');
         await pickSelectOption(ownerPage, invitesBox2.getByLabel('Roles to offer'), 'Editorial Reviewer');
         await ownerPage.keyboard.press('Escape');
@@ -756,12 +1003,29 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         expect((await errBanner.count()) === 0 || !(await errBanner.isVisible())).toBe(true);
 
         // Toggle to Playground and back to Feed — shared thread stays intact.
+        const viewport = ownerPage.viewportSize();
+        await ownerPage.setViewportSize({ width: 900, height: 900 });
         await ownerPage.getByTestId('assistant-mode-playground').click();
         await expect(panel).toHaveAttribute('data-mode', 'playground');
         await expect(ownerPage.getByTestId('assistant-stage')).toBeVisible({ timeout: 15_000 });
         await expect(ownerPage.getByTestId('assistant-reply').first()).toBeVisible();
+        const chat = ownerPage.getByTestId('assistant-chat');
+        const newChat = chat.getByTestId('assistant-new');
+        const history = chat.getByTestId('assistant-history-open');
+        const chatBounds = await chat.boundingBox();
+        for (const button of [newChat, history]) {
+          await button.click({ trial: true });
+          const buttonBounds = await button.boundingBox();
+          expect(buttonBounds.x + buttonBounds.width).toBeLessThanOrEqual(chatBounds.x + chatBounds.width);
+          expect(await button.evaluate((element) => {
+            const label = document.createRange();
+            label.selectNodeContents(element);
+            return label.getClientRects().length;
+          })).toBe(1);
+        }
 
         await ownerPage.getByTestId('assistant-mode-feed').click();
+        await ownerPage.setViewportSize(viewport);
         await expect(panel).toHaveAttribute('data-mode', 'feed');
         await expect(ownerPage.getByTestId('assistant-stage')).toHaveCount(0);
         await expect(ownerPage.getByTestId('assistant-reply').first()).toBeVisible();

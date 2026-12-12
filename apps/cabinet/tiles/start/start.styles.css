@@ -105,6 +105,7 @@
 }
 
 .iv-question__hint {
+  text-wrap: pretty;
   max-width: 52ch;
   margin: 10px 0 0;
   color: var(--cab-muted);

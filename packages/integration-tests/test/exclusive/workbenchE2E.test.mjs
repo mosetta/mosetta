@@ -71,6 +71,7 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
   let paletteRoleResponses = 0;
   let docFetchCount = 0;
   let docFetchDelayMs = 0;
+  let holdDraftRead = null;
 
   async function until(what, cond, timeoutMs = 15000) {
     const startedAt = Date.now();
@@ -228,6 +229,9 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
         docFetchCount += 1;
         if (docFetchDelayMs > 0) await new Promise((r) => setTimeout(r, docFetchDelayMs));
       }
+      if (pathname.startsWith('/api/server-action/') && pathname.endsWith('/loadPageDraft') && holdDraftRead) {
+        await holdDraftRead;
+      }
       const paletteRoles = pathname.startsWith('/api/server-action/') && pathname.endsWith('/paletteRoles');
       if (paletteRoles) paletteRoleRequests += 1;
       const response = await session.fetch(input, init);
@@ -369,8 +373,8 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
     expect(q('[data-page="sandbox"] [data-test-id="pages-expander"]'), 'folded at first').toBeNull();
     click(row());
     await until('the row unfolded its versions', () => q('[data-page="sandbox"] [data-test-id="pages-expander"]') !== null);
-    expect(q('[data-page="sandbox"] [data-action="toggle-versions"]').getAttribute('data-tooltip'), 'the row says what a click does now')
-      .toMatch(/^Hide the versions/);
+    expect(row().getAttribute('data-tooltip'), 'the first revision is free of a disclosure tooltip').toBeNull();
+    expect(row().querySelector('button[data-action="toggle"]').getAttribute('aria-label')).toBe('Hide versions');
     // the row's own words: Edit (the canvas), Open (the live page in a new tab), New draft, Delete
     const actions = q('[data-page="sandbox"] [data-test-id="pages-route-actions"]');
     expect([...actions.querySelectorAll('[data-action]')].map((b) => `${b.getAttribute('data-action')}:${b.textContent}`))
@@ -1786,6 +1790,61 @@ describe('workbench e2e (draft → insert → configure → preview → autosave
       view() === 'list'
       && dom.window.location.pathname === '/draft/pages'
       && q('[data-test-id="workbench-progress-bar"]')?.getAttribute('data-active') === 'false');
+  });
+
+  it('opens the live revision when a draft in the quick picker was published outside the workspace', async () => {
+    goPages();
+    await expandRoute('sandbox');
+    click(q('[data-page="sandbox"] [data-rev="3"] [data-action="open"]'));
+    await until('r3 shown', () => frontCanvas()?.querySelector('[data-test-id="canvas-readonly-badge"]')?.textContent === 'published r3 — read-only');
+
+    const draftsDir = path.join(contentRoot, 'pages', 'sandbox', 'drafts');
+    const freshFile = fs.readdirSync(draftsDir).find((file) => file.endsWith('.json')
+      && JSON.parse(fs.readFileSync(path.join(draftsDir, file), 'utf8')).baseRev === 3);
+    const staleId = freshFile.slice(0, -'.json'.length);
+    click(q('[data-test-id="workbench-tab-new"]'));
+    const route = () => q('[data-test-id="workbench-picker"] [data-page="sandbox"]');
+    await until('the quick picker lists the page', () => route() !== null);
+    if (!route().querySelector('[data-test-id="pages-expander"]')) click(route().querySelector('button[aria-expanded]'));
+    const staleButton = () => route()?.querySelector(`[data-draft-id="${staleId}"] [data-action="open"]`);
+    await until('the quick picker lists the draft', () => Boolean(staleButton()));
+
+    // The local dev login is one-use. Act with its credential directly, bypassing the browser's
+    // action manager so that this write cannot invalidate the open quick picker's cached list.
+    const action = async (name, body) => {
+      const url = new URL(`/api/server-action/@mosetta/editor@${EDITOR_VERSION}/content/server/${name}`, dom.window.location.origin);
+      const response = await session.fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const loaded = await action('loadPageDraft', { name: 'sandbox', draftId: staleId });
+    const published = await action('publishPage', { name: 'sandbox', draftId: staleId, target: loaded.target });
+    expect(published).toMatchObject({ ok: true, live: 4 });
+
+    let releaseRead;
+    holdDraftRead = new Promise((resolve) => { releaseRead = resolve; });
+    try {
+      click(staleButton());
+      await until('the new tab reports loading', () => Boolean(frontCanvas()?.querySelector('[data-test-id="workbench-canvas-loading"]')));
+      expect(frontCanvas().querySelector('iframe')).toBeNull();
+      expect(frontCanvas().querySelector('[data-canvas-empty]')).toBeNull();
+      expect(q('[data-test-id="workbench-tree"]').hasAttribute('data-tree-pending')).toBe(true);
+      expect(tabLabels().at(-1)).toBe('sandbox · Draft');
+    } finally {
+      holdDraftRead = null;
+      releaseRead();
+    }
+    await until('the new tab opens live r4', () => frontCanvas()?.querySelector('[data-test-id="canvas-readonly-badge"]')?.textContent === 'published r4 — read-only');
+    expect(frontCanvas().querySelector('iframe').getAttribute('data-preview-src')).toContain('sandbox.r4');
+    expect(dom.window.document.body.textContent).not.toContain('The page sandbox is gone');
+
+    click(q('[data-test-id="workbench-tab-new"]'));
+    await until('the quick picker is back', () => route() !== null);
+    if (!route().querySelector('[data-test-id="pages-expander"]')) click(route().querySelector('button[aria-expanded]'));
+    await until('the list reflects the latest publish', () => Boolean(route()?.querySelector('[data-rev="3"][data-status="archived"]')));
+    expect(staleButton()).toBeFalsy();
+    click(route().querySelector('[data-rev="3"][data-status="archived"] [data-action="open"]'));
+    await until('r3 is marked archived in the Canvas', () => frontCanvas()?.querySelector('[data-test-id="canvas-readonly-badge"]')?.textContent === 'archived r3 — read-only');
   });
 
   it('@ui:workbench.shell.preview-realm-stub preview realm: the workbench inside a preview is a stub — no canvases, no iframes', async () => {

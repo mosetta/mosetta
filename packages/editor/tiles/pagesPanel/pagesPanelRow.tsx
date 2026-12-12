@@ -33,9 +33,9 @@ function rowTooltipOf(options: {
   readonly pattern: string;
   readonly live: number | null;
   readonly tagDrafts: readonly IPageDraftListItem[];
-}): string {
+}): string | undefined {
   const { tree, expanded, pattern, live, tagDrafts } = options;
-  if (tree) return expanded ? `Hide the versions of ${pattern}` : `Show every version of ${pattern} — its revisions and drafts`;
+  if (tree) return expanded ? undefined : `Show every version of ${pattern} — its revisions and drafts`;
   if (live !== null) return `Open ${pattern} in a canvas — its live revision r${live}, read-only`;
   if (tagDrafts.length > 0) return `Open ${pattern} in a canvas — its newest draft ${PagesPanelModel.draftLabel(tagDrafts[0])}, for editing`;
   return `Show the versions of ${pattern}`;
@@ -49,7 +49,7 @@ function RouteToggleButton({ tree, expanded, noun, pushRight, onToggle }: {
   readonly onToggle: () => void;
 }): ReactElement {
   const tooltip = expanded
-    ? `Hide the versions of this ${noun}`
+    ? undefined
     : `Show every version of this ${noun} — its revisions and drafts`;
   return (
     <button type="button"
@@ -58,7 +58,7 @@ function RouteToggleButton({ tree, expanded, noun, pushRight, onToggle }: {
             data-folded={expanded ? undefined : true}
             aria-expanded={expanded}
             aria-label={expanded ? 'Hide versions' : 'Show versions'}
-            data-tooltip={tooltip}
+            data-tooltip={tooltip ?? ''}
             onClick={(e) => {
               e.stopPropagation();
               onToggle();

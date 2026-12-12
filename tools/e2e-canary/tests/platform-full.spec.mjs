@@ -45,10 +45,28 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
       });
 
       await test.step('3b. @ui:workbench.secrets.crud-and-masking Owner configures sealed secret + plain setting in Workbench /workbench/secrets', async () => {
+        const viewport = ownerPage.viewportSize();
+        await ownerPage.setViewportSize({ width: 900, height: 900 });
         await setSiteSecretsInWorkbench(ownerPage, siteOrigin, [
           { name: 'CANARY_SECRET', value: sealedSecretValue, secret: true },
           { name: 'CANARY_PLAIN', value: plainSettingValue, secret: false },
         ]);
+        const row = ownerPage.getByTestId('site-secret').and(ownerPage.locator('[data-name="CANARY_PLAIN"]'));
+        const rotate = row.getByTestId('site-secret-rotate');
+        const remove = row.getByTestId('site-secret-remove');
+        await row.scrollIntoViewIfNeeded();
+        await expect(rotate).toBeInViewport({ ratio: 1 });
+        await expect(remove).toBeInViewport({ ratio: 1 });
+        await rotate.click();
+        await expect(ownerPage.getByRole('heading', { name: 'Rotate CANARY_PLAIN' })).toBeVisible();
+        await ownerPage.getByTestId('site-secret-cancel-rotate').click();
+        await rotate.focus();
+        await ownerPage.keyboard.press('Tab');
+        await expect(remove).toBeFocused();
+        await ownerPage.keyboard.press('Enter');
+        await expect(ownerPage.getByTestId('site-secret-confirm-remove')).toBeVisible();
+        await ownerPage.getByTestId('site-secret-remove-cancel').click();
+        await ownerPage.setViewportSize(viewport);
       });
 
       await test.step('4. @ui:cabinet.shell.auth-consent-and-keys @action:api.code.plan @action:api.code.push @action:editor.content.list-pages @action:editor.content.load-page @action:editor.content.list-components @action:editor.content.palette-roles @action:editor.content.published-prefabs @action:editor.content.create-page @action:editor.content.save-page-draft @action:editor.content.publish-page Owner mints project program token via /account consent UI, verifies MCP, and releases custom client+server palette', async () => {

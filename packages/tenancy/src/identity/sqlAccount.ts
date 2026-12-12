@@ -40,7 +40,7 @@ function toFamiliesResponse(result: { actor_id: string | null; project_names: st
 export class SqlIdentityAccount implements IIdentityAccountRecords {
   constructor(private readonly db: ISqlDatabase) {}
 
-  async list(proof: IAccessProof, before?: IIdentityAccountCursor): Promise<IIdentityAccountFamilies> {
+  async list(proof: IAccessProof, before?: IIdentityAccountCursor, kind?: IIdentityAccountFamily['kind']): Promise<IIdentityAccountFamilies> {
     assertCursor(before);
     const cursorAt = before?.createdAt ?? null;
     const cursorId = before?.id ?? null;
@@ -50,7 +50,8 @@ SELECT s.*, g.ceiling, a.last_verified_at_ms, a.last_verified_kind FROM identity
 JOIN actor own ON own.person_id = s.person_id
 LEFT JOIN identity_grants g ON g.id = s.grant_id AND g.person_id = s.person_id AND g.session_id = s.id AND g.kind = 'program'
 LEFT JOIN identity_session_activity a ON a.session_id = s.id AND a.person_id = s.person_id
-WHERE s.dismissed_at IS NULL AND (? IS NULL OR s.created_at < ? OR (s.created_at = ? AND s.id < ?)) ORDER BY s.created_at DESC, s.id DESC LIMIT 101)
+WHERE s.dismissed_at IS NULL AND (? IS NULL OR s.kind = ?)
+  AND (? IS NULL OR s.created_at < ? OR (s.created_at = ? AND s.id < ?)) ORDER BY s.created_at DESC, s.id DESC LIMIT 101)
 SELECT (SELECT id FROM actor) AS actor_id,
  (SELECT json_group_object(id, subdomain) FROM projects WHERE id IN (
    SELECT json_extract(allowance.value, '$.projectId')
@@ -59,7 +60,7 @@ SELECT (SELECT id FROM actor) AS actor_id,
  json_group_array(json_object('id', id, 'kind', kind, 'label', label,
  'createdAt', created_at, 'expiresAt', expires_at, 'revokedAt', revoked_at, 'clientId', client_id, 'grantId', grant_id,
  'ceiling', ceiling, 'lastVerifiedAtMs', last_verified_at_ms, 'lastVerifiedKind', last_verified_kind)) AS items FROM items`)
-        .bind(JSON.stringify(proof), cursorAt, cursorAt, cursorAt, cursorId)
+        .bind(JSON.stringify(proof), kind ?? null, kind ?? null, cursorAt, cursorAt, cursorAt, cursorId)
         .first<{ actor_id: string | null; project_names: string | null; items: string }>();
       return toFamiliesResponse(result);
     } catch (error) {

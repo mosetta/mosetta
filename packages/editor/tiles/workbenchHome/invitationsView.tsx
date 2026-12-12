@@ -175,16 +175,18 @@ function useInvitationsController({ path, people, reloadPeople }: {
   }, [path, repository, people.assign]);
   const mismatch = !list || list.revision !== people.revision || list.projectId !== people.projectId;
   const locked = busy || stale || mismatch;
+  const refresh = async (invitePath: string): Promise<void> => {
+    const [next, current] = await Promise.all([repository.list(invitePath), reloadPeople()]);
+    setList(next);
+    setStale(!current || current.projectId !== next.projectId || current.revision !== next.revision);
+  };
   const reload = async (): Promise<void> => {
     if (!path) return;
     setBusy(true);
     try {
-      const next = await repository.list(path);
-      const current = await reloadPeople();
-      setList(next);
+      await refresh(path);
       setSelected([]);
       setRevokeTarget(null);
-      setStale(!current || current.revision !== next.revision);
       setProblem(null);
     } catch (error) {
       setProblem(Errors.toError(error).message || 'Invitations could not be reloaded.');
@@ -193,23 +195,22 @@ function useInvitationsController({ path, people, reloadPeople }: {
     }
   };
   const change = async (send: () => Promise<void>): Promise<void> => {
-    if (locked) return;
+    if (!path || locked) return;
     setBusy(true);
     setProblem(null);
     try {
       await send();
       setSelected([]);
-      setRevokeTarget(null);
-      setStale(true);
+      await refresh(path);
     } catch (error) {
       setProblem(Errors.toError(error).message || 'The invitation request did not finish.');
-      setRevokeTarget(null);
       setStale(true);
     } finally {
+      setRevokeTarget(null);
       setBusy(false);
     }
   };
-  return { repository, list, selected, setSelected, made, setMade, revokeTarget, setRevokeTarget, problem, busy, stale, mismatch, locked, reload, change };
+  return { repository, list, selected, setSelected, made, setMade, revokeTarget, setRevokeTarget, problem, busy, needsReload: !busy && (stale || mismatch), locked, reload, change };
 }
 
 function InvitationNotice({ problem, needsReload, busy, onReload }: {
@@ -229,24 +230,24 @@ function InvitationNotice({ problem, needsReload, busy, onReload }: {
   );
 }
 
-/** Stable role IDs and the displayed revision stay pinned until the user explicitly reloads. */
+/** Mutations use the displayed revision and refresh both lists before unlocking the next action. */
 export function InvitationsView({ people, reloadPeople }: { people: ISitePeople; reloadPeople(): Promise<ISitePeople | null> }): ReactElement | null {
   const { info } = useHostDescription();
   const path = info?.capabilities.invitations;
   const state = useInvitationsController({ path, people, reloadPeople });
   if (!path || !people.assign) return null;
-  const needsReload = state.stale || state.mismatch;
-  const canQuickReload = Boolean(state.list) && !needsReload && !state.problem;
   return (
-    <section className="wb-panel wb-section"
+    <section className="wb-panel wb-section wb-access__invitations"
              aria-busy={state.busy}
+             data-frozen={state.busy || undefined}
              data-test-id="project-invitations">
       <div className="wb-access__panel-bar">
         <div className="wb-access__panel-head">
           <h2 className="wb-panel__title">Invitations</h2>
           <p className="wb-panel__lead">Create a one-time link that grants the selected roles to the person who accepts it.</p>
         </div>
-        {canQuickReload ? (
+        {state.busy ? <span className="wb-access__note"
+                            role="status">Working…</span> : !state.needsReload && !state.problem ? (
           <button type="button"
                   className="wb-button"
                   aria-label="Reload invitations and roles"
@@ -259,7 +260,7 @@ export function InvitationsView({ people, reloadPeople }: { people: ISitePeople;
       {state.list || state.problem ? (
         <>
           <InvitationNotice problem={state.problem}
-                            needsReload={needsReload}
+                            needsReload={state.needsReload}
                             busy={state.busy}
                             onReload={() => void state.reload()} />
           {state.list ? (

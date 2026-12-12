@@ -68,7 +68,8 @@ When a new palette version is released, existing pages and prefabs remain pinned
   mosetta upgrade apply --site my-site --palette @acme/ui --to 2.0.0
 
   # Apply including field-loss warnings and publish immediately
-  mosetta upgrade apply --site my-site --palette @acme/ui --to 2.0.0 --include-lossy --publish
+  mosetta upgrade apply --site my-site --palette @acme/ui --to 2.0.0 \
+    --include-lossy --publish
 
   # Inspect recorded batches and roll back a batch safely
   mosetta upgrade batches --site my-site
@@ -97,7 +98,7 @@ Every `apply_upgrade` run persists an `Upgrade Batch` snapshot recording each up
 `mosetta content push` and `mosetta content pull` synchronize local `pages/`, `prefabs/`, and all referenced files under `media/`:
 
 ```bash
-# Preview pages, prefabs, media uploads, rewritten links, and privacy status without writing
+# Preview pages, prefabs, media uploads, links, and privacy
 mosetta content push --site my-site --dry-run
 
 # Push pages, prefabs, and referenced local media as private drafts
@@ -106,7 +107,7 @@ mosetta content push --site my-site
 # Explicitly publish pages and private media assets together
 mosetta content push --site my-site --publish --publish-media
 
-# Pull live pages, prefabs, and referenced media into local pages/, prefabs/, and media/
+# Pull live pages, prefabs, and referenced media into local folders
 mosetta content pull --site my-site --dry-run
 mosetta content pull --site my-site
 ```

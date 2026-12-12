@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath, URL as NodeURL } from 'node:url';
 import React, { act, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
@@ -65,6 +67,11 @@ describe('PlatformTheme controller and usePlatformTheme hook', () => {
   afterEach(() => {
     clearThemeStorage();
     vi.restoreAllMocks();
+  });
+
+  it('keeps the inline NovaContour stylesheet in sync with the platform stylesheet', () => {
+    const script = fileURLToPath(new NodeURL('../scripts/buildPlatformTheme.mjs', import.meta.url));
+    expect(() => execFileSync(process.execPath, [script, '--check'])).not.toThrow();
   });
 
   it('parses theme values, computes parent cookie domains, and builds cookie strings', () => {

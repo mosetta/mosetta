@@ -56,6 +56,27 @@ describe('the docs tool renders Markdown', () => {
     expect(markdownToHtml('<a id="m--s" name="m--s"></a>\n## Section')).toBe('<a id="m--s"></a>\n<h2>Section</h2>');
   });
 
+  it('keeps fenced examples and the blocks following them out of list item text', () => {
+    const markdown = [
+      '- Run this example:',
+      '  ```bash',
+      '  command \\',
+      '    --flag',
+      '  ```',
+      '- Or use the API.',
+      '  - See the next section.',
+      '',
+      '## Next section',
+    ].join('\n');
+
+    expect(markdownToHtml(markdown, { headingId: () => 'next-section' })).toBe([
+      '<ul><li>Run this example:</li></ul>',
+      '<pre><code class="language-bash">command \\\n  --flag</code></pre>',
+      '<ul><li>Or use the API.</li><li>See the next section.</li></ul>',
+      '<h2 id="next-section">Next section</h2>',
+    ].join('\n'));
+  });
+
   it('parses generative @preview and @callout directives and fenced blocks', () => {
     const md = [
       '@preview @mosetta/docs/demoCard | Live Card | {"headline":"Hello","compact":true}',

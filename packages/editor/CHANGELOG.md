@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.122
+
+- Keep Canvas and Workbench controls accessible at narrow widths, recover when another session publishes a draft, and refresh access revisions after invitations change.
+
 ## 0.0.121
 
 - Add Telemetry Health and Query Explorer with MQL comparisons, funnels, and dataset export.

@@ -149,6 +149,9 @@ describe('editor content API e2e (real workerd)', () => {
     expect(readDisk('pages', 'landing', 'page.json')).toEqual({ scopeId: 'common', accessVersion: 1, live: 1, versions: { 1: 'published' } });
     expect(readDisk('pages', 'landing', 'versions', '1.json'), 'working fields stripped').toEqual(page);
     expect(fs.existsSync(onDisk('pages', 'landing', 'drafts', `${created.draftId}.json`)), 'the published draft is gone').toBe(false);
+    // A caller whose list still identifies the consumed draft must get a business result over HTTP.
+    await domainFail('loadPageDraft', { name: 'landing', draftId: created.draftId }, 'NO_DRAFT');
+    expect((await ok('loadPage', { name: 'landing' })).page.rev).toBe(1);
   });
 
   it('guards the write chain and archives the old live on re-publish', async () => {

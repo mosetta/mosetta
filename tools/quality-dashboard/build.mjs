@@ -258,6 +258,8 @@ a:hover { text-decoration: underline; }
 @media (max-width: 960px) { .charts-grid { grid-template-columns: 1fr; } }
 .chart-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 0.85rem; }
 .chart-box__title { font-weight: 600; font-size: 0.88rem; margin-bottom: 0.35rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.4rem; }
+.chart-box__floor { color: var(--warn); white-space: nowrap; }
+.chart-box__floor::before { content: ''; display: inline-block; width: 1em; margin-inline-end: 0.35em; border-top: 1px dashed; vertical-align: middle; }
 .chart-svg { width: 100%; height: auto; display: block; }
 `;
 
@@ -314,10 +316,11 @@ function renderLineChart({ title, legendHtml, points, series, yMin, yMax, yUnit,
   }
 
   let thresholdSvg = '';
+  let thresholdLegend = '';
   if (threshold != null && threshold >= yMin && threshold <= yMax) {
     const ty = yAt(threshold);
-    thresholdSvg = \`<line x1="\${padL}" y1="\${ty}" x2="\${W - padR}" y2="\${ty}" stroke="var(--warn)" stroke-dasharray="4 4" stroke-width="1.5" />
-      <text x="\${W - padR}" y="\${ty - 4}" text-anchor="end" fill="var(--warn)" font-size="10">floor \${threshold}\${yUnit}</text>\`;
+    thresholdSvg = \`<line x1="\${padL}" y1="\${ty}" x2="\${W - padR}" y2="\${ty}" stroke="var(--warn)" stroke-dasharray="4 4" stroke-width="1.5" />\`;
+    thresholdLegend = \` &nbsp; <span class="chart-box__floor">floor \${threshold}\${yUnit}</span>\`;
   }
 
   let seriesSvg = '';
@@ -336,16 +339,16 @@ function renderLineChart({ title, legendHtml, points, series, yMin, yMax, yUnit,
     }
   }
 
-  const labelStep = Math.max(1, Math.ceil(points.length / 5));
+  const labelCount = Math.min(points.length, 5);
   let xLabelsSvg = '';
-  points.forEach((p, i) => {
-    if (i % labelStep === 0 || i === points.length - 1) {
-      xLabelsSvg += \`<text x="\${xAt(i).toFixed(1)}" y="\${H - 10}" text-anchor="middle" fill="var(--muted)" font-size="10">\${esc(p.label)}</text>\`;
-    }
-  });
+  for (let tick = 0; tick < labelCount; tick++) {
+    const index = Math.round(tick * (points.length - 1) / Math.max(1, labelCount - 1));
+    const anchor = index > 0 && index === points.length - 1 ? 'end' : 'middle';
+    xLabelsSvg += \`<text x="\${xAt(index).toFixed(1)}" y="\${H - 10}" text-anchor="\${anchor}" fill="var(--muted)" font-size="10">\${esc(points[index].label)}</text>\`;
+  }
 
   return \`<div class="chart-box">
-    <div class="chart-box__title"><span>\${esc(title)}</span><span style="font-size:0.76rem;font-weight:400">\${legendHtml}</span></div>
+    <div class="chart-box__title"><span>\${esc(title)}</span><span style="font-size:0.76rem;font-weight:400">\${legendHtml}\${thresholdLegend}</span></div>
     <svg class="chart-svg" viewBox="0 0 \${W} \${H}" role="img" aria-label="\${esc(title)}">
       \${gridSvg}\${thresholdSvg}\${seriesSvg}\${xLabelsSvg}
     </svg>

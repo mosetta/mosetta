@@ -28,7 +28,80 @@ async function waitForAssistantTurnToSettle(page, timeoutMs = 4 * 60 * 1000) {
   }
 }
 
+async function answerInterviewQuestions(page, interview) {
+  // Walk through fixed + model follow-up questions until stage === "words".
+  for (let step = 0; step < 12; step++) {
+    const stage = await interview.getAttribute('data-stage');
+    if (stage === 'words' || stage === 'plan' || stage === 'name') break;
+
+    // Wait for thinking indicator to finish if the model is generating a question.
+    const thinking = page.getByTestId('interview-thinking');
+    if (await thinking.isVisible().catch(() => false)) {
+      await expect(thinking).toBeHidden({ timeout: 60_000 });
+      const nextStage = await interview.getAttribute('data-stage');
+      if (nextStage !== 'questions') break;
+    }
+
+    const qBox = page.getByTestId('interview-question');
+    await expect(qBox).toBeVisible({ timeout: 45_000 });
+    const qId = await qBox.getAttribute('data-question');
+
+    if (qId === 'language') {
+      await qBox.getByTestId('interview-option').filter({ hasText: /^English$/i }).first().click();
+    } else if (qId === 'role') {
+      await qBox.getByTestId('interview-option').filter({ hasText: /developer/i }).first().click();
+    } else if (qId === 'has-site') {
+      await qBox.getByTestId('interview-option').filter({ hasText: /starting a new one/i }).first().click();
+    } else if (qId === 'kind') {
+      const landingOpt = qBox.getByTestId('interview-option').filter({ hasText: /landing/i }).first();
+      if (await landingOpt.count()) await landingOpt.click();
+      else await qBox.getByTestId('interview-option').first().click();
+    } else {
+      // Dynamic model follow-up question: pick the first option (or fill free text) and advance.
+      const options = qBox.getByTestId('interview-option');
+      if ((await options.count()) > 0) {
+        await options.first().click();
+        // Multi-select model questions still require clicking "Continue".
+        const nextBtn = qBox.getByTestId('interview-next');
+        if (await nextBtn.isVisible().catch(() => false) && await nextBtn.isEnabled().catch(() => false)) {
+          await nextBtn.click();
+        }
+      } else {
+        const own = qBox.getByTestId('interview-own');
+        await own.fill('Minimal automated canary landing page with marker MOSETTA_CANARY_OK');
+        await qBox.getByTestId('interview-next').click();
+      }
+    }
+    await page.waitForTimeout(400);
+  }
+}
+
 test.describe('Mosetta Live Onboarding + Assistant Canary', () => {
+  test('continues without a plan when the planner returns none', async ({ browser }) => {
+    const env = loadCanaryEnv();
+    test.skip(env.target === 'prod', 'The fallback is exercised on staging.');
+    const creds = requireAccount(env.owner, 'owner');
+    const context = await browser.newContext(creds.storageState ? { storageState: creds.storageState } : {});
+    try {
+      const page = await context.newPage();
+      await signInWithWorkOs(page, env, creds);
+      await page.goto(`${env.platformOrigin}/start`, { waitUntil: 'domcontentloaded' });
+      const interview = page.getByTestId('interview');
+      await expect(interview).toBeVisible({ timeout: 30_000 });
+      await answerInterviewQuestions(page, interview);
+      await page.getByTestId('interview-about').fill(ONBOARDING_PROMPT);
+      await page.route('**/plan', (route) => route.fulfill({ json: { plan: null } }), { times: 1 });
+      await page.getByTestId('interview-words-done').click();
+      const skipPlan = page.getByTestId('interview-plan-accept');
+      await expect(skipPlan).toHaveText('Go on without a plan');
+      await expect(page.getByTestId('plan-page')).toHaveCount(0);
+      await skipPlan.click();
+      await expect(interview).toHaveAttribute('data-stage', 'name');
+    } finally {
+      await context.close();
+    }
+  });
+
   test('completes /start interview, creates site, builds via live agent in /workbench/assistant, publishes, and cleans up', async ({ browser }, testInfo) => {
     const env = loadCanaryEnv();
     const ownerCreds = requireAccount(env.owner, 'owner');
@@ -55,62 +128,21 @@ test.describe('Mosetta Live Onboarding + Assistant Canary', () => {
         const interview = ownerPage.getByTestId('interview');
         await expect(interview).toBeVisible({ timeout: 30_000 });
 
-        // Walk through fixed + model follow-up questions until stage === "words".
-        for (let step = 0; step < 12; step++) {
-          const stage = await interview.getAttribute('data-stage');
-          if (stage === 'words' || stage === 'plan' || stage === 'name') break;
-
-          // Wait for thinking indicator to finish if the model is generating a question.
-          const thinking = ownerPage.getByTestId('interview-thinking');
-          if (await thinking.isVisible().catch(() => false)) {
-            await expect(thinking).toBeHidden({ timeout: 60_000 });
-            const nextStage = await interview.getAttribute('data-stage');
-            if (nextStage !== 'questions') break;
-          }
-
-          const qBox = ownerPage.getByTestId('interview-question');
-          await expect(qBox).toBeVisible({ timeout: 45_000 });
-          const qId = await qBox.getAttribute('data-question');
-
-          if (qId === 'language') {
-            await qBox.getByTestId('interview-option').filter({ hasText: /^English$/i }).first().click();
-          } else if (qId === 'role') {
-            await qBox.getByTestId('interview-option').filter({ hasText: /developer/i }).first().click();
-          } else if (qId === 'has-site') {
-            await qBox.getByTestId('interview-option').filter({ hasText: /starting a new one/i }).first().click();
-          } else if (qId === 'kind') {
-            const landingOpt = qBox.getByTestId('interview-option').filter({ hasText: /landing/i }).first();
-            if (await landingOpt.count()) await landingOpt.click();
-            else await qBox.getByTestId('interview-option').first().click();
-          } else {
-            // Dynamic model follow-up question: pick the first option (or fill free text) and advance.
-            const options = qBox.getByTestId('interview-option');
-            if ((await options.count()) > 0) {
-              await options.first().click();
-              // Multi-select model questions still require clicking "Continue".
-              const nextBtn = qBox.getByTestId('interview-next');
-              if (await nextBtn.isVisible().catch(() => false) && await nextBtn.isEnabled().catch(() => false)) {
-                await nextBtn.click();
-              }
-            } else {
-              const own = qBox.getByTestId('interview-own');
-              await own.fill('Minimal automated canary landing page with marker MOSETTA_CANARY_OK');
-              await qBox.getByTestId('interview-next').click();
-            }
-          }
-          await ownerPage.waitForTimeout(400);
-        }
-
-        // Stage: words (freeform prompt).
+        await answerInterviewQuestions(ownerPage, interview);
         if ((await interview.getAttribute('data-stage')) === 'words') {
           await ownerPage.getByTestId('interview-about').fill(ONBOARDING_PROMPT);
+          const planResponse = ownerPage.waitForResponse((response) =>
+            new URL(response.url()).pathname.endsWith('/plan') && response.request().method() === 'POST', { timeout: 90_000 });
           await ownerPage.getByTestId('interview-words-done').click();
+          const response = await planResponse;
+          expect(response.ok()).toBe(true);
+          expect(await response.json()).toMatchObject({ plan: { pages: expect.arrayContaining([expect.objectContaining({ path: '/' })]) } });
         }
 
-        // Stage: plan (wait for generated plan, then accept).
         await expect(interview).toHaveAttribute('data-stage', 'plan', { timeout: 30_000 });
         const acceptPlanBtn = ownerPage.getByTestId('interview-plan-accept');
-        await expect(acceptPlanBtn).toBeVisible({ timeout: 90_000 });
+        await expect(acceptPlanBtn).toHaveText('Build this', { timeout: 90_000 });
+        await expect(ownerPage.getByTestId('plan-page').first()).toBeVisible();
         await acceptPlanBtn.click();
 
         // Stage: name -> enter unique subdomain and launch site creation.

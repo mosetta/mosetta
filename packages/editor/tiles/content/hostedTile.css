@@ -1,0 +1,38 @@
+/* The mounted tiles use the theme roles of their nearest surface. Give standalone
+   specimens and forms a NovaContour surface even when the tile has no theme of its own. */
+.block-page__stage,
+.block-page__variant-stage,
+.settings__form-host {
+  --theme-background: var(--nc-surface);
+  --theme-text: var(--nc-ink);
+  --theme-muted: var(--nc-surface-2);
+  --theme-muted-text: var(--nc-muted);
+  --theme-border: var(--nc-border-strong);
+  --theme-primary: var(--nc-accent);
+  --theme-primary-text: var(--nc-accent-ink);
+  --theme-accent: var(--nc-accent);
+  background-color: var(--nc-surface);
+  color: var(--nc-ink);
+}
+
+.settings__form-host .dui-root :is(textarea, select, [data-inline-mark]) {
+  background-color: var(--nc-surface-2);
+  color: var(--nc-ink);
+}
+
+/* The native chevron picks up the platform's color-scheme along with the select. */
+.settings__form-host .dui-root select {
+  appearance: auto;
+  background-image: none;
+}
+
+.settings__form-host .dui-root :is(textarea, select):focus-visible {
+  outline: none;
+  border-color: var(--nc-accent);
+  box-shadow: none;
+}
+
+.settings__form-host .dui-root [data-inline-mark]:is(:hover, :focus-visible) {
+  border-color: var(--nc-accent);
+  background-color: var(--nc-surface-hover);
+}

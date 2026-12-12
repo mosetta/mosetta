@@ -20,6 +20,7 @@ import { CanvasOverlayModel } from './canvasOverlayModel';
 
 export interface ICanvasPublishControls {
   readonly liveOfPage: number | null;
+  readonly revisionStatus: 'published' | 'archived' | null;
   readonly pageLocked: boolean;
   readonly publishAsk: boolean;
   readonly setPublishAsk: (open: boolean) => void;
@@ -138,6 +139,7 @@ export function useCanvasPublishAndDrafts(session: EditingSession, state: IEditi
 
   return {
     liveOfPage: listedPage?.meta.live ?? null,
+    revisionStatus: state.revision === null ? null : listedPage?.meta.versions[String(state.revision)] ?? null,
     pageLocked: listedPage?.meta.locked === true,
     publishAsk, setPublishAsk, publishError, setPublishError,
     publishingBusy: publishingRef.current !== null && publish.isLoading(),

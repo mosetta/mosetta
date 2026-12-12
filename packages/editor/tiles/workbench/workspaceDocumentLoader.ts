@@ -16,13 +16,15 @@ import { WorkspaceStorage } from './workspaceStorage';
 
 type TDraftInput = { name: string; draftId: string; kind?: TContentKind };
 type TDraftOutput = TContentActionResult<{ draft: ILoadedDraft<IPageDoc>; target: IContentMutationTarget }>;
-type TRevisionInput = { name: string; rev: number; kind?: TContentKind };
+type TRevisionInput = { name: string; rev?: number; kind?: TContentKind };
 type TRevisionOutput = TContentActionResult<{ page: ILoadedContent<IPageDoc>; target: IContentMutationTarget }>;
 type TListInput = { kind?: TContentKind };
 type TListOutput = TContentActionResult<{ pages: IPageListEntry[] }>;
 
+export type TDocumentLoadFailure = 'document' | 'draft' | 'unavailable';
+
 export interface ILoadDocumentCallbacks {
-  readonly onMissing: (fromStore: boolean) => void;
+  readonly onMissing: (reason: TDocumentLoadFailure) => void;
   readonly onSettled: () => void;
 }
 
@@ -77,12 +79,14 @@ export class WorkspaceDocumentLoader {
       if (data.isSuccess() && data.serverData.ok) {
         const { page, target } = data.serverData;
         session.openRevision(page.name, page.rev, page.doc, wanted.kind, target);
+      } else if (wanted.revision === undefined) {
+        callbacks.onMissing('draft');
       } else {
-        callbacks.onMissing(data.isSuccess());
+        callbacks.onMissing(data.isSuccess() ? 'document' : 'unavailable');
       }
       callbacks.onSettled();
     });
-    handle.snapshot().start!({ name: wanted.page, rev: wanted.revision!, kind: wanted.kind });
+    handle.snapshot().start!({ name: wanted.page, rev: wanted.revision, kind: wanted.kind });
   }
 
   private loadDraft(wanted: IOpenDoc, session: EditingSession, callbacks: ILoadDocumentCallbacks): void {
@@ -95,8 +99,14 @@ export class WorkspaceDocumentLoader {
       if (data.isSuccess() && data.serverData.ok) {
         const { draft, target } = data.serverData;
         session.openPage(draft.name, draft.id, draft.doc, wanted.kind, target);
+      } else if (data.isSuccess() && !data.serverData.ok && data.serverData.code === 'NO_DRAFT') {
+        // Either another editor published the draft or it was discarded. Refresh the quick picker
+        // and ask the resource directly for its live revision, independent of the cached list.
+        this.di.getByToken(SERVER_DATA_MANAGER).invalidate(listPagesToken.tags ?? []);
+        this.loadRevision(wanted, session, callbacks);
+        return;
       } else {
-        callbacks.onMissing(data.isSuccess());
+        callbacks.onMissing(data.isSuccess() ? 'document' : 'unavailable');
       }
       callbacks.onSettled();
     });

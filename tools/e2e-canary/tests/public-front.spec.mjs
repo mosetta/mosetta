@@ -1,8 +1,161 @@
+import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { buildDiSite } from '../../di-site/build.mjs';
+import { buildDashboard } from '../../quality-dashboard/build.mjs';
 import { loadCanaryEnv } from '../lib/env.mjs';
 import { attachPageDiagnostics } from '../lib/diagnostics.mjs';
 
+const pagesOrigin = 'http://mosetta-pages.test';
+
+async function serveGeneratedPage(page, directory) {
+  for (const [url, file] of [['/', 'index.html'], ['/app.js', 'app.js'], ['/styles.css', 'styles.css']]) {
+    await page.route(pagesOrigin + url, (route) => route.fulfill({ path: join(directory, file) }));
+  }
+}
+
 test.describe('Mosetta Public Front Canary', () => {
+  test('Docs serves real stylesheets and keeps the Preflight sections in the article', async ({ page }) => {
+    const env = loadCanaryEnv();
+    test.skip(env.target !== 'stage' && env.target !== 'stage-vps', 'Docs are deployed to the two stages');
+    await page.setViewportSize({ width: 900, height: 900 });
+    const diag = attachPageDiagnostics(page, 'docs');
+    const docs = env.siteOrigin('docs');
+    const checkedStylesheets = new Set();
+    for (const route of ['/', '/preflight-upgrades-and-sync']) {
+      const response = await page.goto(docs + route, { waitUntil: 'networkidle' });
+      expect(response?.status()).toBe(200);
+      const hrefs = await page.locator('link[rel="stylesheet"]').evaluateAll((links) => links.map((link) => link.href));
+      expect(hrefs.length, route).toBeGreaterThan(0);
+      for (const href of new Set(hrefs)) {
+        if (checkedStylesheets.has(href)) continue;
+        const stylesheet = await page.request.get(href);
+        expect(stylesheet.status(), href).toBe(200);
+        expect(stylesheet.headers()['content-type'], href).toMatch(/^text\/css\b/i);
+        checkedStylesheets.add(href);
+      }
+    }
+
+    await expect(page.getByRole('heading', { name: /Traffic-light classification/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Safe batch rollback/ })).toBeVisible();
+    const mediaSync = page.getByRole('heading', { name: /Bidirectional Media Sync/ });
+    await expect(mediaSync).toHaveAttribute('id', '4-bidirectional-media-sync-mosetta-content-push-pull');
+    const article = page.getByRole('article');
+    const examples = article.locator('pre');
+    await expect(examples).toHaveCount(3);
+    await expect(examples.nth(1)).toContainText('mosetta upgrade rollback');
+    await expect(examples.nth(1)).not.toContainText('Traffic-light classification');
+    await expect(article.getByText('MCP:', { exact: true })).toBeVisible();
+    const insideArticle = await article.evaluate((element) => {
+      const { left, right } = element.getBoundingClientRect();
+      return [...element.querySelectorAll('pre')].every((code) => {
+        const bounds = code.getBoundingClientRect();
+        return bounds.left >= left - 1 && bounds.right <= right + 1;
+      });
+    });
+    expect(insideArticle).toBe(true);
+    diag.assertClean('docs home and Preflight guide');
+  });
+
+  test('first-party sign-in responses omit upgrade-insecure-requests in report-only CSP', async ({ page }) => {
+    const env = loadCanaryEnv();
+    test.skip(env.target !== 'stage', 'WorkOS AuthKit serves the stage-cf sign-in');
+    const firstPartyOrigins = new Set([env.siteOrigin('assistant'), env.authOrigin]);
+    const invalidPolicies = [];
+    const checked = new Set();
+    page.on('response', (response) => {
+      const { origin, pathname } = new URL(response.url());
+      if (!firstPartyOrigins.has(origin)) return;
+      checked.add(origin);
+      if (/\bupgrade-insecure-requests\b/i.test(response.headers()['content-security-policy-report-only'] ?? '')) {
+        invalidPolicies.push(origin + pathname);
+      }
+    });
+    await page.goto(env.siteOrigin('assistant') + '/', { waitUntil: 'domcontentloaded' });
+    await page.getByRole('link', { name: 'Open Workbench', exact: true }).first().click();
+    await page.waitForURL((url) => url.hostname.endsWith('.authkit.app'));
+    expect(checked).toEqual(firstPartyOrigins);
+    expect(invalidPolicies).toEqual([]);
+  });
+
+  for (const colorScheme of ['dark', 'light']) {
+    test(`landing keeps the Workshop instructions and chapter jumps accessible at 900px in ${colorScheme}`, async ({ page }) => {
+      const env = loadCanaryEnv();
+      test.skip(env.target !== 'stage' && env.target !== 'stage-vps', 'Stage landing layout regression');
+      await page.setViewportSize({ width: 900, height: 900 });
+      await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+      await page.goto(env.frontOrigin + '/', { waitUntil: 'networkidle' });
+      await page.getByTestId('bar-edit-story').click();
+      const portal = page.getByTestId('story-editor-portal');
+      const hint = portal.getByTestId('story-portal-status');
+      await expect(hint).toContainText(/Settings.*customize live.*Publish\./);
+      await page.evaluate(() => document.fonts.ready);
+      expect(await hint.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+      await portal.getByTestId('story-portal-close').click();
+
+      const timeline = page.getByTestId('story-timeline');
+      const ruler = timeline.getByRole('navigation', { name: 'Story chapters' });
+      const stops = ruler.getByRole('button');
+      const first = stops.first();
+      const last = stops.last();
+      await expect(stops).toHaveCount(17);
+      await first.focus();
+      for (let index = 1; index < 17; index += 1) await page.keyboard.press('Tab');
+      await expect(last).toBeFocused();
+      await page.keyboard.press('Enter');
+      const lastBeat = (await last.getAttribute('data-test-id')).replace('ruler-stop-', '');
+      await expect(timeline).toHaveAttribute('data-active-beat', lastBeat);
+      await expect(timeline.getByTestId(`story-beat-${lastBeat}`)).toBeInViewport();
+    });
+  }
+
+  test('generated DI Benchmarks shows the throughput column at 900px', async ({ page }, testInfo) => {
+    const { outDir, hasBenchmarks } = buildDiSite({ outDir: testInfo.outputPath('di') });
+    expect(hasBenchmarks).toBe(true);
+    await page.setViewportSize({ width: 900, height: 900 });
+    await serveGeneratedPage(page, outDir);
+    await page.goto(pagesOrigin + '/');
+    const table = page.locator('#benchmarks').getByRole('table').first();
+    await expect(table.getByRole('columnheader', { name: 'Throughput' })).toBeVisible();
+    await expect(table.getByRole('cell', { name: /ops\/s/ }).first()).toBeVisible();
+    const fits = await table.evaluate((element) => {
+      const { left, right } = element.getBoundingClientRect();
+      const container = element.parentElement.getBoundingClientRect();
+      return left >= container.left - 1 && right <= container.right + 1;
+    });
+    expect(fits).toBe(true);
+  });
+
+  test('generated Quality Trends fits its final SHA and keeps the floor label clear of plotted points', async ({ page }, testInfo) => {
+    const { qualityDir } = buildDashboard({ outDir: testInfo.outputPath('pages') });
+    await page.setViewportSize({ width: 900, height: 900 });
+    await serveGeneratedPage(page, qualityDir);
+    await page.route(pagesOrigin + '/data/latest.json', (route) => route.fulfill({ json: {
+      sha: '48fbfa9',
+      generatedAt: '2026-12-12T10:00:00Z',
+      coverage: { mosetta: { ratchetMinLines: 88 } },
+    } }));
+    await page.route(pagesOrigin + '/data/history.json', (route) => route.fulfill({ json: {
+      snapshots: [{ sha: 'a8fbfa9', mosettaLinesPct: 90 }, { sha: '48fbfa9', mosettaLinesPct: 88.8 }],
+    } }));
+    await page.goto(pagesOrigin + '/');
+    const chart = page.getByRole('img', { name: 'v8 Unit Coverage Trend (%)' });
+    const floor = page.getByText('floor 88%', { exact: true });
+    await expect(floor).toBeVisible();
+    const sha = chart.locator('text').filter({ hasText: /^48fbfa9$/ });
+    await expect(sha).toBeVisible();
+    const fits = await sha.evaluate((element) => {
+      const { x, width } = element.getBBox();
+      return x >= 0 && x + width <= element.ownerSVGElement.viewBox.baseVal.width;
+    });
+    expect(fits).toBe(true);
+    const floorBounds = await floor.boundingBox();
+    const overlap = await chart.locator('circle').evaluateAll((dots, label) => dots.some((dot) => {
+      const box = dot.getBoundingClientRect();
+      return box.left < label.x + label.width && box.right > label.x && box.top < label.y + label.height && box.bottom > label.y;
+    }), floorBounds);
+    expect(overlap).toBe(false);
+  });
+
   test('serves public landing page, robots.txt, sitemap.xml, and 404 cleanly without browser or server errors', async ({ browser }, testInfo) => {
     const env = loadCanaryEnv();
     const anonContext = await browser.newContext();

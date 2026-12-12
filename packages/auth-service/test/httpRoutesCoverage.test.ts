@@ -306,10 +306,11 @@ describe('IdentityAuthorizeHttp', () => {
 
     // Program mode with account callback includes expiry selector & preset default
     const programRes = await f.http.handle(
-      new Request(`${ORIGIN}/authorize?request=${NONCE}&preset=ai-agent&project=shop&expires=30d`),
+      new Request(`${ORIGIN}/authorize?request=${NONCE}&preset=ai-agent&project=shop&expires=30d`, { headers: { cookie: 'mosetta_theme=dark' } }),
     );
     expect(programRes?.status).toBe(200);
     const programHtml = await programRes?.text();
+    expect(programHtml).toContain('<html lang="en" data-theme="dark">');
     expect(programHtml).toContain('Connect My CLI');
     expect(programHtml).toContain('data-test-id="identity-consent-expires"');
     expect(programHtml).toContain('value="30d" selected');
@@ -468,7 +469,7 @@ describe('AccountViews', () => {
     expect(AccountViews.isEnded(items[1])).toBe(true);
     expect(AccountViews.isEnded(items[3])).toBe(true);
 
-    const response = AccountViews.renderAccountPage({
+    const view = {
       login: 'alice',
       home: HOME,
       currentSessionId: 'sess-current',
@@ -478,20 +479,25 @@ describe('AccountViews', () => {
       next: { createdAt: now - 1000, id: 'next-1' },
       preset: PROGRAM_KEY_PRESETS[0],
       project: 'shop',
-      selectedExpiry: 'never',
+      selectedExpiry: 'never' as const,
       prefilledLabel: 'CI/CD (shop)',
       updated: true,
       canEditProgram: true,
-    });
+    };
+    const response = AccountViews.renderAccountPage({ ...view, kind: 'program', theme: 'dark' });
     expect(response.status).toBe(200);
     const html = await response.text();
     expect(html).toContain('Signed in as <strong>alice</strong>');
     expect(html).toContain('Program key access updated');
-    expect(html).toContain('This session');
-    expect(html).toContain('Sign out this session');
-    expect(html).toContain('Expired');
+    expect(html).toContain('<html lang="en" data-theme="dark">');
+    expect(html).toContain('href="/account?view=sessions">Sessions');
+    const sessions = await AccountViews.renderAccountPage({ ...view, kind: 'session' }).text();
+    expect(sessions).toContain('This session');
+    expect(sessions).toContain('Sign out this session');
+    expect(sessions).toContain('Expired');
+    expect(sessions).toContain('view=sessions&amp;beforeAt=');
     expect(html).toContain('Revoked');
-    expect(html).toContain('Not recorded');
+    expect(sessions).toContain('Not recorded');
     expect(html).toContain('Never (until revoked)');
     expect(html).toContain('Platform account');
     expect(html).toContain('Alpha Site');
@@ -502,8 +508,8 @@ describe('AccountViews', () => {
     expect(html).toContain('Older connections');
     expect(html).toContain('Latest connections');
 
-    // Also cover project-only notice without preset and empty sections
     const emptyRes = AccountViews.renderAccountPage({
+      kind: 'program',
       login: 'bob',
       home: HOME,
       currentSessionId: 'sess-none',
@@ -517,7 +523,6 @@ describe('AccountViews', () => {
       canEditProgram: false,
     });
     const emptyHtml = await emptyRes.text();
-    expect(emptyHtml).toContain('No browser sessions on this page.');
     expect(emptyHtml).toContain('No program connections on this page.');
     expect(emptyHtml).toContain('Project <code>demo</code> will be opened on the next screen.');
   });
@@ -575,6 +580,7 @@ describe('IdentityAccountHttp', () => {
       HOME,
       signIn as never,
       account as unknown as IdentityAccountManager,
+      { list: account.list },
       authorization as unknown as IdentityAuthorizationService | undefined,
     );
     return { http, signIn, account, authorization, accountBrowser };
@@ -587,6 +593,7 @@ describe('IdentityAccountHttp', () => {
       HOME,
       f.signIn as never,
       f.account as unknown as IdentityAccountManager,
+      { list: f.account.list },
     )).toThrow(IdentityError);
 
     expect(await f.http.handle(new Request(ORIGIN + '/unknown'))).toBeNull();
@@ -622,6 +629,14 @@ describe('IdentityAccountHttp', () => {
     const pageRes = await f.http.handle(new Request(`${ORIGIN}/account?preset=ci-palette&project=shop&updated=1`));
     expect(pageRes?.status).toBe(200);
     expect(await pageRes?.text()).toContain('CI/CD (shop)');
+    const sessions = await f.http.handle(new Request(`${ORIGIN}/account?view=sessions`, { headers: { cookie: 'mosetta_theme=light' } }));
+    expect(await sessions?.text()).toContain('<html lang="en" data-theme="light">');
+    expect(f.account.list).toHaveBeenLastCalledWith({ sessionId: 'sess-current' }, undefined, 'session');
+    const theme = await f.http.handle(formRequest(`${ORIGIN}/account/theme`, { theme: 'dark', view: 'session' }));
+    expect(theme?.status).toBe(303);
+    expect(theme?.headers.get('location')).toBe(ORIGIN + '/account?view=sessions');
+    expect(theme?.headers.get('set-cookie')).toContain('mosetta_theme=dark; Path=/;');
+    expect(theme?.headers.get('set-cookie')).toContain('SameSite=Lax; Secure');
 
     // Rejects mixing pagination and preset params
     expect((await f.http.handle(new Request(`${ORIGIN}/account?beforeAt=100&beforeId=a&preset=ai-agent`)))?.status).toBe(400);

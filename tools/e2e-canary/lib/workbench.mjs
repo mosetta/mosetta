@@ -4,7 +4,7 @@ import { expect } from '@playwright/test';
  * Wait until the currently open draft in Workbench Canvas has finished autosaving.
  */
 export async function waitForDraftSaved(page) {
-  const badge = page.getByTestId('canvas-draft-badge');
+  const badge = page.getByTestId('canvas-draft-badge').filter({ visible: true });
   await expect(badge).toBeVisible({ timeout: 30_000 });
   // Allow the ~1s autosave debounce to start any pending savePageDraft before checking "saved".
   await page.waitForTimeout(1_500);
@@ -16,7 +16,7 @@ export async function waitForDraftSaved(page) {
  * Wait until the Canvas overlay inspector is connected to the preview iframe.
  */
 export async function waitForCanvasReady(page) {
-  await expect(page.getByTestId('inspector')).toHaveAttribute('data-overlay-connected', 'true', { timeout: 45_000 });
+  await expect(page.getByTestId('inspector').filter({ visible: true })).toHaveAttribute('data-overlay-connected', 'true', { timeout: 45_000 });
 }
 
 /**
@@ -37,7 +37,7 @@ export async function openSelectedBlockSettings(page) {
 /**
  * Insert a component block or published prefab via the Canvas ghost "+" popover.
  */
-export async function insertFromBlockPicker(page, { query, kind = 'component', matchAttribute }) {
+export async function insertFromBlockPicker(page, { query, kind = 'component', matchAttribute, checkPlacement = false }) {
   await waitForCanvasReady(page);
   const addButton = page
     .locator('[data-test-id="inspector-add-after-button"], [data-test-id="inspector-add-child-after-button"]')
@@ -48,6 +48,7 @@ export async function insertFromBlockPicker(page, { query, kind = 'component', m
   const popover = page.getByTestId('canvas-insert-popover');
   await expect(popover).toBeVisible({ timeout: 20_000 });
 
+  const before = checkPlacement ? await popover.boundingBox() : null;
   const search = popover.getByTestId('block-picker-search');
   await search.fill(query);
 
@@ -56,6 +57,13 @@ export async function insertFromBlockPicker(page, { query, kind = 'component', m
     : popover.locator(`li[data-test-id="palette-item-row"]${matchAttribute ? `[data-component*="${matchAttribute}"]` : ''}`).first();
 
   await expect(row).toBeVisible({ timeout: 25_000 });
+  if (checkPlacement) {
+    const after = await popover.boundingBox();
+    expect(before).not.toBeNull();
+    expect(after).not.toBeNull();
+    expect(Math.abs(after.y - before.y)).toBeLessThan(2);
+    expect(Math.abs(after.x - before.x)).toBeLessThan(2);
+  }
   await row.click();
   await expect(popover).toBeHidden({ timeout: 20_000 });
 }
@@ -66,7 +74,7 @@ export async function insertFromBlockPicker(page, { query, kind = 'component', m
  */
 export async function publishCurrentDraft(page, { title, expectError = false } = {}) {
   await waitForDraftSaved(page);
-  const publishBtn = page.getByTestId('canvas-publish-button');
+  const publishBtn = page.getByTestId('canvas-publish-button').filter({ visible: true });
   await expect(publishBtn).toBeEnabled({ timeout: 30_000 });
   await publishBtn.click();
 

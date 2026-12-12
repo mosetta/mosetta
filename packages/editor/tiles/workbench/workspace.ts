@@ -62,8 +62,9 @@ export class AddressWorkspace extends Workspace {
     this.addressSync = new WorkspaceAddressSync({ host: options.host, base: options.base, router: options.router, storage: this.storage });
     this.loader = new WorkspaceDocumentLoader(options.di, options.reference);
     this.registry = new WorkspaceTabRegistry(options.hub, this.loader, {
-      onMissingDoc: (doc, fromStore) => {
-        if (fromStore) this.forget(doc, true);
+      onMissingDoc: (doc, reason) => {
+        if (reason === 'document') this.forget(doc, true);
+        else if (reason === 'draft') noticesOf(options.di)?.show('refuse', 'This draft is no longer available. Open another version from the list.');
       },
       onNoteRecent: (tab) => this.noteRecent(tab),
       onTabSettled: () => {

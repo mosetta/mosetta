@@ -21,8 +21,10 @@
   display: flex;
   box-sizing: border-box;
   align-items: center;
+  flex: none;
+  flex-wrap: wrap;
   gap: 2px;
-  height: var(--canvas-bar);
+  min-height: var(--canvas-bar);
   padding: 4px 6px;
   border-bottom: 1px solid var(--nc-border);
   background: var(--nc-surface);
@@ -31,6 +33,7 @@
 .canvas-view__action {
   position: relative;
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   width: var(--mosetta-wb-icon-box);
@@ -88,6 +91,9 @@ a.canvas-view__action {
 
 /* an inspected published revision: the badge says why nothing on this canvas can be edited */
 .canvas-view__readonly {
+  max-width: min(100%, 16rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-left: 6px;
   padding: 1px 7px;
   border: 1px solid var(--nc-border-strong);
@@ -114,6 +120,12 @@ a.canvas-view__action {
   border-color: var(--nc-warning-border);
   color: var(--nc-warning);
   background: var(--nc-warning-soft);
+}
+
+.canvas-view__draft-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .canvas-view__save-dot {

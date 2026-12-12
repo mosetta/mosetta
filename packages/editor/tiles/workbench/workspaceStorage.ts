@@ -34,10 +34,10 @@ export class WorkspaceStorage {
   /** The tab's words: the route (or prefab's name) and the version it shows. */
   static tabLabelOf(doc: IOpenDoc, page: IPageDoc | null): { title: string; label: string } {
     const title = doc.kind === 'prefabs' ? doc.page : page?.pattern ?? doc.page;
-    const version = doc.revision !== undefined
-      ? `r${doc.revision}`
-      : doc.draftId !== undefined ? page?.title ?? doc.draftId.slice(0, 8) : '';
-    return { title, label: version ? `${title} · ${version}` : title };
+    if (doc.revision !== undefined) return { title, label: `${title} · r${doc.revision}` };
+    if (doc.draftId === undefined) return { title, label: title };
+    const draft = page ? page.title ?? doc.draftId.slice(0, 8) : 'Draft';
+    return { title, label: draft ? `${title} · ${draft}` : title };
   }
 
   /** The document a session shows, in the address's shape. */

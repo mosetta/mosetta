@@ -1,5 +1,9 @@
 # @mosetta/host-platform
 
+## 0.0.20
+
+- Return actionable feedback when a GitHub connection did not start in Mosetta.
+
 ## 0.0.19
 
 ### Patch Changes

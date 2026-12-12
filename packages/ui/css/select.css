@@ -128,6 +128,16 @@
   font-size: 13px;
 }
 
+.nc-select__menu--inline {
+  position: static;
+  min-width: 0;
+  box-shadow: none;
+}
+
+.nc-select__menu--inline .nc-select__list {
+  max-height: 9rem;
+}
+
 .nc-select__search-wrap {
   padding: 6px;
   border-bottom: 1px solid var(--nc-border, var(--dui-border));

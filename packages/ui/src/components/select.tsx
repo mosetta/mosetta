@@ -1,4 +1,4 @@
-// Accessible portal-rendered Select component supporting typeahead and optional search filtering.
+// Accessible Select component with typeahead and optional search filtering.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactElement, RefObject } from 'react';
 import { createPortal } from 'react-dom';
@@ -16,22 +16,24 @@ function isPrintableKey(event: KeyboardEvent): boolean {
 }
 
 function useOutsideClose(
-  open: boolean,
+  closeOn: 'click' | 'pointerdown' | null,
   refs: readonly [RefObject<HTMLElement | null>, RefObject<HTMLElement | null>],
   onClose: () => void,
 ): void {
   const [triggerRef, menuRef] = refs;
   useEffect(() => {
-    if (!open) return undefined;
-    const onPointerDown = (event: PointerEvent): void => {
+    if (!closeOn) return undefined;
+    // An inline menu changes layout as it closes. Let clicks on the fields and actions below it
+    // finish before collapsing it so their targets do not move between pointerdown and pointerup.
+    const onInteract = (event: Event): void => {
       const target = event.target as Node | null;
       if (!target) return;
       if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
       onClose();
     };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    return () => document.removeEventListener('pointerdown', onPointerDown, true);
-  }, [open, triggerRef, menuRef, onClose]);
+    document.addEventListener(closeOn, onInteract, true);
+    return () => document.removeEventListener(closeOn, onInteract, true);
+  }, [closeOn, triggerRef, menuRef, onClose]);
 }
 
 interface ISelectKeyHandlers {
@@ -176,7 +178,7 @@ function useSelectState(props: TSelectProps) {
     () => (isMultiple ? multiValues.map((val) => options.find((opt) => opt.value === val) ?? { value: val, label: val }) : []),
     [isMultiple, multiValues, options],
   );
-  const position = useSelectPosition(open, triggerRef);
+  const position = useSelectPosition(open && !props.inline, triggerRef);
   const closeMenu = useCallback((restoreFocus: boolean): void => {
     setOpen(false);
     setSearchQuery('');
@@ -209,7 +211,20 @@ function useSelectState(props: TSelectProps) {
     if (open && searchable) searchRef.current?.focus();
   }, [open, searchable]);
   const closeWithoutFocus = useCallback(() => closeMenu(false), [closeMenu]);
-  useOutsideClose(open, [triggerRef, menuRef], closeWithoutFocus);
+  const closeOn = props.inline ? 'click' : 'pointerdown';
+  useOutsideClose(open ? closeOn : null, [triggerRef, menuRef], closeWithoutFocus);
+  useEffect(() => {
+    if (!open || !props.inline) return undefined;
+    const dismissFromOutside = (event: globalThis.KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      const target = event.target as Node | null;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      event.preventDefault();
+      closeMenu(true);
+    };
+    document.addEventListener('keydown', dismissFromOutside);
+    return () => document.removeEventListener('keydown', dismissFromOutside);
+  }, [open, props.inline, closeMenu]);
   const keyboard = useSelectKeyboard({
     open, disabled, multiple: isMultiple, searchable, value: singleValue, activeIndex, visibleOptions, setActiveIndex, openMenu, closeMenu, commitOption, onSelectSingle,
   });
@@ -239,7 +254,7 @@ export function Select(props: TSelectProps): ReactElement {
                                       searchPlaceholder={props.searchPlaceholder ?? 'Filter options…'}
                                       emptyLabel={props.emptyLabel ?? 'No matching options'}
                                       position={s.position}
-                                      menuClassName={props.menuClassName}
+                                      menuClassName={props.inline ? `nc-select__menu--inline ${props.menuClassName ?? ''}` : props.menuClassName}
                                       menuRef={s.menuRef}
                                       searchRef={s.searchRef}
                                       onSearchChange={s.onSearchChange}
@@ -275,7 +290,7 @@ export function Select(props: TSelectProps): ReactElement {
                      isPlaceholder={s.isMultiple ? s.selectedOptions.length === 0 : !s.selectedOption}
                      onClick={() => (s.open ? s.closeMenu(false) : s.openMenu())}
                      onKeyDown={s.onTriggerKeyDown} />
-      {renderInPortal(menuEl)}
+      {props.inline ? menuEl : renderInPortal(menuEl)}
     </>
   );
 }

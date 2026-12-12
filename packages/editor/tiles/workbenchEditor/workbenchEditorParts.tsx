@@ -102,9 +102,15 @@ function CanvasHost({ workspace, tab, own, front }: { workspace: Workspace; tab:
            data-test-id="workbench-canvas"
            data-tab={tab.id}
            data-front={front || undefined}>
-        <OpenedTile own={own}
-                    name="canvas"
-                    id={`wb-canvas-${tab.id}`} />
+        {tab.loading ? (
+          <div className="workbench__blank"
+               role="status"
+               data-test-id="workbench-canvas-loading">Loading {tab.doc.kind === 'prefabs' ? 'prefab' : 'page'}…</div>
+        ) : (
+          <OpenedTile own={own}
+                      name="canvas"
+                      id={`wb-canvas-${tab.id}`} />
+        )}
       </div>
     </ProvideDiScope>
   );
@@ -173,6 +179,7 @@ function TabStrip({ workspace, state }: { workspace: Workspace; state: IWorkspac
 export function EditorArea({ workspace, state, own }: { workspace: Workspace; state: IWorkspaceState; own: ITileReference }): ReactElement {
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const treeWidth = dragWidth ?? state.treeWidth;
+  const treePending = state.front === null || state.tabs.some((tab) => tab.id === state.front && tab.loading);
   const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set(state.front ? [state.front] : []));
   useEffect(() => {
     if (state.front && !visited.has(state.front)) setVisited((prev) => new Set(prev).add(state.front!));
@@ -190,6 +197,7 @@ export function EditorArea({ workspace, state, own }: { workspace: Workspace; st
         <aside className={`workbench__tree${state.treeShown ? '' : ' workbench__pane--hidden'}`}
                data-test-id="workbench-tree"
                data-tree-width={treeWidth}
+               data-tree-pending={treePending || undefined}
                style={{ width: `${treeWidth}px` }}>
           <OpenedTile own={own}
                       name="treeView"

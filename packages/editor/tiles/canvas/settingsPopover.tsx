@@ -112,7 +112,7 @@ function SettingsTabsBar({ tabs, activeTab, onPick }: {
                 className={`canvas-view__settings-tab${entry.id === activeTab ? ' canvas-view__settings-tab--on' : ''}`}
                 data-test-id="canvas-settings-tab"
                 data-tab={entry.id}
-                data-tooltip={entry.hint}
+                data-tooltip={entry.id === activeTab ? undefined : entry.hint}
                 aria-selected={entry.id === activeTab}
                 onClick={() => onPick(entry.id)}>
           {entry.label}

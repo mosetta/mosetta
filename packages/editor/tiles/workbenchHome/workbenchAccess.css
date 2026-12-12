@@ -311,6 +311,11 @@
   gap: 10px 12px;
 }
 
+.wb-access__invitations[data-frozen] :is(.wb-access__invite-form, .wb-table-wrap) {
+  opacity: 0.65;
+  pointer-events: none;
+}
+
 .wb-access__invite-select {
   flex: 1 1 260px;
   max-width: 520px;

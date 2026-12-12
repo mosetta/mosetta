@@ -2,13 +2,15 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FormEvent, ReactElement } from 'react';
 import { Errors } from '@mosetta/core';
 import { useIsPreviewMode } from '@mosetta/react';
+import { Input } from '@mosetta/ui';
+import '@mosetta/ui/input.css';
 import type { IProject } from '../projects/cabinet';
 import { SiteDomainsClient } from './domainsClient';
 import type { IProjectDomainItem, IProjectDomainsSnapshot, TDomainsLoadState } from './domainsClient';
 
 const DNS_BOX_STYLE = {
   width: '100%', marginTop: '4px', padding: '10px 12px', border: '1px solid var(--cab-line)', borderRadius: '10px',
-  background: '#f7f8fc', fontSize: '13px', display: 'flex', flexDirection: 'column' as const, gap: '6px',
+  background: 'var(--nc-surface-2)', fontSize: '13px', display: 'flex', flexDirection: 'column' as const, gap: '6px',
 };
 
 function DnsInstructions({ item, cnameTarget }: { item: IProjectDomainItem; cnameTarget: string }): ReactElement {
@@ -28,7 +30,7 @@ interface IDomainRowProps {
 
 function DomainRow({ item, cnameTarget, owner, busy, notice, onVerify, onRemove }: IDomainRowProps): ReactElement {
   const verified = item.status === 'verified';
-  const badgeStyle = verified ? { background: '#e3f5ea', color: '#1b6e3c' } : { background: 'var(--cab-pending-soft)', color: 'var(--cab-pending)' };
+  const badgeStyle = verified ? { background: 'var(--nc-success-soft)', color: 'var(--nc-success)' } : { background: 'var(--cab-pending-soft)', color: 'var(--cab-pending)' };
   return (
     <li className="cab-secrets__item"
         data-test-id="site-custom-domain"
@@ -86,10 +88,10 @@ function AddDomainForm({ busy, onAdd }: { busy: boolean; onAdd: (domain: string)
     <form className="cab-secrets__form"
           data-test-id="site-domain-form"
           onSubmit={(e) => void submit(e)}>
-      <div className="cab-secrets__row">
-        <label className="cab-secrets__field cab-secrets__field--wide">
+      <div className="cab-domain__row">
+        <label className="cab-domain__field">
           <span>Custom domain</span>
-          <input className="cab-secrets__input cab-secrets__input--mono"
+          <Input className="cab-input dui-root"
                  data-test-id="site-domain-input"
                  value={domain}
                  disabled={busy}

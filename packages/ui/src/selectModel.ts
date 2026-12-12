@@ -7,6 +7,7 @@ export interface ISelectBaseProps {
   readonly placeholder?: string;
   readonly emptyLabel?: string;
   readonly searchable?: boolean;
+  readonly inline?: boolean;
   readonly searchPlaceholder?: string;
   readonly disabled?: boolean;
   readonly invalid?: boolean;

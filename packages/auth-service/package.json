@@ -1,6 +1,6 @@
 {
   "name": "@mosetta/auth-service",
-  "version": "0.0.19",
+  "version": "0.0.20",
   "license": "MIT",
   "description": "Portable Mosetta identity authority HTTP service, browser BFF, OIDC sign-in, consent and account UI, and secret-authenticated internal HTTP transport.",
   "type": "module",
@@ -17,7 +17,8 @@
     "@mosetta/identity": "workspace:*",
     "@mosetta/server": "workspace:*",
     "@mosetta/server-action": "workspace:*",
-    "@mosetta/tenancy": "workspace:*"
+    "@mosetta/tenancy": "workspace:*",
+    "@mosetta/ui": "workspace:*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

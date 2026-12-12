@@ -51,6 +51,7 @@ const activitySamples = new IdentityActivitySamples();
 
 export interface IIdentityRuntime {
   readonly account: IdentityAccountManager;
+  readonly accountRecords: SqlIdentityAccount;
   readonly service: IdentityService;
   readonly http: IdentityHttpHandler;
   readonly manager: IdentitySessionManager;
@@ -160,8 +161,10 @@ export function createIdentityRuntime(config: IAuthRuntimeConfig): IIdentityRunt
     },
   );
   const devices = new IdentityDeviceAuthorizations(config.policy.issuer, new SqlIdentityDevices(db), clients, authorization, programs, codes);
+  const accountRecords = new SqlIdentityAccount(db);
   return {
-    account: new IdentityAccountManager(verifier, identity, new SqlIdentityAccount(db), { person: (id) => people.user({ id }) }, observed),
+    account: new IdentityAccountManager(verifier, identity, accountRecords, { person: (id) => people.user({ id }) }, observed),
+    accountRecords,
     service,
     http: new IdentityHttpHandler(service),
     manager,

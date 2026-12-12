@@ -279,6 +279,9 @@ importers:
       '@mosetta/tenancy':
         specifier: workspace:*
         version: link:../tenancy
+      '@mosetta/ui':
+        specifier: workspace:*
+        version: link:../ui
 
   packages/backup:
     dependencies:

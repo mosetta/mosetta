@@ -229,6 +229,29 @@ describe('the docs site lays the documentation out as Fumadocs pages', () => {
     expect(collected).toContain('packages/content/docs-assets/data-content-storage.jpg');
   });
 
+  it('keeps the Preflight upgrade examples, MCP entry, and media sync anchor distinct', () => {
+    const { documented, index } = fixture();
+    const guides = gatherGuides().filter((guide) => guide.slug === 'preflight-upgrades-and-sync');
+    const pages = docsSitePages({ documented, index, refs, guides });
+    const layout = pages.find((page) => page.route === '/preflight-upgrades-and-sync')!.layout;
+    const nodes = flat(layout);
+    expect(nodes.filter((node) => node.reference === 'docs:code').map((node) => node.settings?.code)).toEqual([
+      expect.stringContaining('export const migrations'),
+      expect.stringMatching(/^# Preview upgrade impact[\s\S]+mosetta upgrade rollback --site my-site --batch <batchId>$/),
+      expect.stringMatching(/^# Preview pages[\s\S]+mosetta content pull --site my-site$/),
+    ]);
+    expect(nodes.some((node) => node.reference === 'ui:item' && String(node.settings?.text).startsWith('**MCP:**'))).toBe(true);
+
+    const expectedAnchors = [
+      'traffic-light-classification',
+      'safe-batch-rollback',
+      '4-bidirectional-media-sync-mosetta-content-push-pull',
+    ];
+    const toc: { anchor: string }[] = JSON.parse(String(layout.settings?.tocJson));
+    expect(toc.slice(-3).map((entry) => entry.anchor)).toEqual(expectedAnchors);
+    expect(nodes.filter((node) => node.reference === 'docs:anchorHeading').slice(-3).map((node) => node.settings?.anchor)).toEqual(expectedAnchors);
+  });
+
   it('embeds liveExample, callout, and diagram nodes generated straight from @doc comments', () => {
     const withDirectives = docModuleOf([{
       file: 'tiles/button/button.component.tsx',

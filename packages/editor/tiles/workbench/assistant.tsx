@@ -174,7 +174,8 @@ export function AssistantPanel({ host, starter, onboarding, nav }: IAssistantPan
              data-test-id="assistant-panel"
              data-mode={s.mode}
              data-working={s.working || undefined}>
-      <div className="assistant__chat">
+      <div className="assistant__chat"
+           data-test-id="assistant-chat">
         {nav}
         {conversation}
       </div>

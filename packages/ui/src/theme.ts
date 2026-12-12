@@ -1,18 +1,19 @@
 // Cross-subdomain platform UI theme persistence and reactive hook for NovaContour (dark / light).
 import { useCallback, useEffect, useState } from 'react';
+import { parsePlatformTheme, PLATFORM_THEME_COOKIE, platformThemeCookie, platformThemeCookieDomain, readPlatformThemeCookie } from './platformThemePreference';
+import type { TPlatformTheme } from './platformThemePreference';
 
-export type TPlatformTheme = 'dark' | 'light';
+export { PLATFORM_THEME_COOKIE };
+export type { TPlatformTheme };
+
 export type TPlatformThemeScope = 'platform' | 'site';
 
-export const PLATFORM_THEME_COOKIE = 'mosetta_theme';
 export const PLATFORM_THEME_STORAGE_KEY = 'mosetta.theme';
 export const SITE_THEME_STORAGE_KEY = 'mosetta.site.theme';
 export const PLATFORM_THEME_LEGACY_DOCS_KEY = 'mosetta-docs-theme';
 export const PLATFORM_THEME_DEFAULT: TPlatformTheme = 'dark';
 
-const PARENT_DOMAINS = ['mosetta.org', 'mosetta.dev', 'mosetta.link'] as const;
 const LISTENERS_SYMBOL = Symbol.for('mosetta.platform.theme.listeners.v2');
-const COOKIE_MAX_AGE_SECONDS = 31536000;
 
 type TThemeListener = (theme: TPlatformTheme) => void;
 
@@ -73,8 +74,7 @@ export interface IPlatformThemeState {
 /** Shared NovaContour theme controller backed by parent-domain cookie (platform) or per-site storage (site). */
 export class PlatformTheme {
   static parse(value: unknown): TPlatformTheme | null {
-    if (value === 'dark' || value === 'light') return value;
-    return null;
+    return parsePlatformTheme(value);
   }
 
   static isEmbeddedFrame(): boolean {
@@ -88,12 +88,7 @@ export class PlatformTheme {
   }
 
   static cookieDomainFor(hostname: string): string | null {
-    const clean = hostname.trim().toLowerCase().replace(/\.$/, '');
-    if (!clean) return null;
-    for (const root of PARENT_DOMAINS) {
-      if (clean === root || clean.endsWith(`.${root}`)) return `.${root}`;
-    }
-    return null;
+    return platformThemeCookieDomain(hostname);
   }
 
   static readCookie(cookieHeader?: string): TPlatformTheme | null {
@@ -107,17 +102,7 @@ export class PlatformTheme {
         return null;
       }
     }
-    if (!raw) return null;
-    for (const part of raw.split(';')) {
-      const eq = part.indexOf('=');
-      if (eq <= 0) continue;
-      const key = part.slice(0, eq).trim();
-      if (key !== PLATFORM_THEME_COOKIE) continue;
-      const val = part.slice(eq + 1).trim();
-      const parsed = PlatformTheme.parse(val);
-      if (parsed) return parsed;
-    }
-    return null;
+    return readPlatformThemeCookie(raw ?? '');
   }
 
   static readStorage(storageKey: string = PLATFORM_THEME_STORAGE_KEY): TPlatformTheme | null {
@@ -144,16 +129,7 @@ export class PlatformTheme {
   }
 
   static buildCookieString(theme: TPlatformTheme, hostname: string, secure: boolean): string {
-    const parts = [
-      `${PLATFORM_THEME_COOKIE}=${theme}`,
-      'Path=/',
-      `Max-Age=${COOKIE_MAX_AGE_SECONDS}`,
-      'SameSite=Lax',
-    ];
-    const domain = PlatformTheme.cookieDomainFor(hostname);
-    if (domain) parts.push(`Domain=${domain}`);
-    if (secure) parts.push('Secure');
-    return parts.join('; ');
+    return platformThemeCookie(theme, hostname, secure);
   }
 
   static applyDocumentAttribute(theme: TPlatformTheme): void {

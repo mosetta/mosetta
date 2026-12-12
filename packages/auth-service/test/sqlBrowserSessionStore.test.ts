@@ -274,6 +274,38 @@ describe('SqlBrowserSessionStore stateless SQL CAS controller', () => {
     expect(result.projectNames).toEqual({ [visible.project.id]: 'listed' });
   });
 
+  it('paginates browser history independently of program keys with a constant query count', async () => {
+    const f = await setup({});
+    const tokens = await f.runtime.manager.open({ personId: f.person.id, kind: 'program', label: 'Long-lived key', grant: {
+      id: 'key-before-history', ceiling: [{ projectId: 'test-project', permission: 'content.read', scopeId: 'common' }],
+    } });
+    const proof = await f.runtime.verifier.verify(f.rootTokens.accessToken);
+    const sql = vi.spyOn(f.db, 'prepare');
+    const small = await f.runtime.accountRecords.list(proof, undefined, 'program');
+    const queryCount = sql.mock.calls.length;
+    expect(queryCount).toBe(1);
+
+    f.raw.prepare(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 105)
+      INSERT INTO identity_sessions (id, person_id, kind, label, created_at, expires_at)
+      SELECT 'history-' || n, ?, 'session', 'Browser ' || n, ?, ? FROM seq`)
+      .run(f.person.id, proof.issuedAt + 1, proof.expiresAt + 3600);
+
+    sql.mockClear();
+    const programs = await f.runtime.accountRecords.list(proof, undefined, 'program');
+    expect(sql).toHaveBeenCalledTimes(queryCount);
+    expect(programs.items).toEqual(small.items);
+    expect(programs.items.map(({ id }) => id)).toEqual([tokens.sessionId]);
+    expect(programs.next).toBeNull();
+
+    const sessions = await f.runtime.accountRecords.list(proof, undefined, 'session');
+    expect(sessions.items).toHaveLength(100);
+    expect(sessions.next).not.toBeNull();
+    const olderSessions = await f.runtime.accountRecords.list(proof, sessions.next ?? undefined, 'session');
+    expect(olderSessions.items).toHaveLength(6);
+    expect(olderSessions.items.every(({ kind }) => kind === 'session')).toBe(true);
+    expect(olderSessions.next).toBeNull();
+  });
+
   it('removes expired unused OAuth registrations and preserves a program that can still refresh', async () => {
     const f = await setup({});
     const now = Math.floor(Date.now() / 1000);

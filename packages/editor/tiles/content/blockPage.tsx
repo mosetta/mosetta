@@ -6,6 +6,7 @@ import { DI_CONTAINER_TOKEN, DiContainer } from '@mosetta/di';
 import { useComponent, useDi } from '@mosetta/react';
 import { EDITOR_PROJECT_CONFIG_TOKEN, SETTINGS_DRAFT_TOKEN } from '@mosetta/react/internal';
 import './blockPage.css';
+import './hostedTile.css';
 import { PlaygroundSettings, specimenSpec, useBlockFacets, VariantCard } from './blockPagePanels';
 import type { TCopiedKind } from './blockPagePanels';
 import { frameOf, latestIn, PlaygroundDraft, specimensOf, variantSource } from './blockVariants';

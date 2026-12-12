@@ -13,13 +13,14 @@ import { AuthHttpProtocol } from './httpProtocol';
 
 const PAGINATION_KEYS = new Set(['beforeAt', 'beforeId']);
 const PRESET_KEYS = new Set(['preset', 'project', 'label', 'expires']);
-const ACCOUNT_QUERY_KEYS = new Set(['beforeAt', 'beforeId', 'preset', 'project', 'label', 'expires', 'updated']);
+const ACCOUNT_QUERY_KEYS = new Set(['beforeAt', 'beforeId', 'preset', 'project', 'label', 'expires', 'updated', 'view']);
 const CALLBACK_QUERY_KEYS = new Set(['state', 'code', 'error']);
 const START_FORM_KEYS = new Set(['label', 'preset', 'project', 'expires']);
 const EDIT_ROLE_FIELD_RE = /^role\.(0|[1-9]\d{0,2})$/;
 const EDIT_ALLOW_FIELD_RE = /^allow\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,3})$/;
 
 export interface IParsedAccountQuery {
+  readonly kind: 'session' | 'program';
   readonly before?: IIdentityAccountCursor;
   readonly preset: IProgramKeyPreset | null;
   readonly project: string | null;
@@ -69,6 +70,8 @@ export class AccountRequestParser {
     const hasPreset = keys.some((key) => PRESET_KEYS.has(key));
     if (hasPagination && hasPreset) throw new IdentityError('INVALID_REQUEST');
 
+    const view = query.get('view');
+    if (view !== null && view !== 'sessions') throw new IdentityError('INVALID_REQUEST');
     const before = hasPagination ? parsePaginationCursor(query) : undefined;
     const preset = parseOptional(query.get('preset'), programKeyPresetOf);
     const project = parseOptional(query.get('project'), programProjectHintOf);
@@ -78,6 +81,7 @@ export class AccountRequestParser {
     if (updatedRaw !== null && updatedRaw !== '1') throw new IdentityError('INVALID_REQUEST');
 
     return {
+      kind: view === 'sessions' ? 'session' : 'program',
       before,
       preset,
       project,

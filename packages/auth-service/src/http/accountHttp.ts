@@ -2,18 +2,21 @@ import { Errors } from '@mosetta/core';
 import { IdentityBodies, IdentityError } from '@mosetta/identity';
 import type { IdentityAccountManager, IdentityAuthorizationService } from '@mosetta/identity';
 import { BROWSER_SESSION_COOKIE } from '@mosetta/server-action/core';
+import { parsePlatformTheme, platformThemeCookie } from '@mosetta/ui/platform-theme';
 import { AuthCookies } from '../cookies/cookies';
 import { AuthErrorBoundary } from '../errors';
 import { IdentityReplies } from '../transport/transport';
 import { AccountProgramViews } from './accountProgramViews';
 import { AccountRequestParser } from './accountQuery';
 import { AccountViews } from './accountViews';
+import { identityTheme } from '../ui/identityPage';
 import { AuthHttpProtocol } from './httpProtocol';
+import type { SqlIdentityAccount } from '@mosetta/tenancy';
 import type { IdentitySignIn } from './signIn';
 
 export const IDENTITY_ACCOUNT_PATH = '/account';
 const GET_PATHS = new Set(['/account', '/account/program/callback', '/account/program/edit']);
-const POST_PATHS = new Set(['/account/revoke', '/account/delete', '/account/clear-ended', '/account/program/start', '/account/program/edit']);
+const POST_PATHS = new Set(['/account/revoke', '/account/delete', '/account/clear-ended', '/account/theme', '/account/program/start', '/account/program/edit']);
 const SIGN_IN_REDIRECT_PATHS = new Set(['/account', '/account/program/edit']);
 
 interface IAccountPostContext {
@@ -23,9 +26,10 @@ interface IAccountPostContext {
   readonly currentSessionId: string;
 }
 
-function requireSingleId(fields: Record<string, string>): string {
-  if (Object.keys(fields).length !== 1 || fields.id === undefined) throw new IdentityError('INVALID_REQUEST');
-  return fields.id;
+function readFamilyForm(fields: Record<string, string>): { id: string; kind: 'session' | 'program' } {
+  if (fields.id === undefined || Object.keys(fields).some((key) => key !== 'id' && key !== 'view')
+    || (fields.view !== undefined && fields.view !== 'session')) throw new IdentityError('INVALID_REQUEST');
+  return { id: fields.id, kind: fields.view === 'session' ? 'session' : 'program' };
 }
 
 function requireEndedKind(fields: Record<string, string>): 'session' | 'program' {
@@ -47,21 +51,25 @@ export class IdentityAccountHttp {
 
   private readonly authorization?: IdentityAuthorizationService;
 
+  private readonly accounts: Pick<SqlIdentityAccount, 'list'>;
+
   constructor(
     ...args: [
       origin: string,
       home: string,
       signIn: Pick<IdentitySignIn, 'access' | 'accountBrowser'>,
       account: IdentityAccountManager,
+      accounts: Pick<SqlIdentityAccount, 'list'>,
       authorization?: IdentityAuthorizationService,
     ]
   ) {
-    const [origin, home, signIn, account, authorization] = args;
+    const [origin, home, signIn, account, accounts, authorization] = args;
     if (new URL(origin).origin !== origin) throw new IdentityError('INVALID_CONFIG');
     this.origin = origin;
     this.home = home;
     this.signIn = signIn;
     this.account = account;
+    this.accounts = accounts;
     this.authorization = authorization;
   }
 
@@ -79,13 +87,16 @@ export class IdentityAccountHttp {
     return AccountProgramViews.renderSignInAgainPage();
   }
 
-  private async show(token: string, query: URLSearchParams): Promise<Response> {
+  private async show(request: Request, token: string, query: URLSearchParams): Promise<Response> {
     const parsed = AccountRequestParser.parseAccountQuery(query);
-    const view = await this.account.list(token, parsed.before);
+    const actor = await this.account.actor(token);
+    const view = await this.accounts.list(actor.proof, parsed.before, parsed.kind);
     return AccountViews.renderAccountPage({
-      login: view.person.login,
+      kind: parsed.kind,
+      theme: identityTheme(request),
+      login: actor.person.login,
       home: this.home,
-      currentSessionId: view.proof.sessionId,
+      currentSessionId: actor.proof.sessionId,
       items: view.items,
       projectNames: view.projectNames ?? {},
       before: parsed.before,
@@ -143,7 +154,6 @@ export class IdentityAccountHttp {
   }
 
   private async handleGet(request: Request, url: URL, token: string): Promise<Response> {
-    if (url.pathname === '/account') return this.show(token, url.searchParams);
     if (url.pathname === '/account/program/callback') return this.complete(request, url.searchParams, token);
     return this.showEdit(token, url.searchParams);
   }
@@ -151,20 +161,31 @@ export class IdentityAccountHttp {
   private async handlePost(context: IAccountPostContext): Promise<Response> {
     const { request, pathname, token, currentSessionId } = context;
     const fields = await IdentityBodies.form(request, pathname === '/account/program/edit' ? 16_384 : 4096);
+    if (pathname === '/account/theme') {
+      const theme = parsePlatformTheme(fields.theme);
+      if (!theme || Object.keys(fields).some((key) => key !== 'theme' && key !== 'view')
+        || (fields.view !== 'program' && fields.view !== 'session')) throw new IdentityError('INVALID_REQUEST');
+      const origin = new URL(this.origin);
+      return AuthHttpProtocol.redirect(this.origin + AccountViews.path(fields.view), {
+        status: 303,
+        cookies: [platformThemeCookie(theme, origin.hostname, origin.protocol === 'https:')],
+      });
+    }
     if (pathname === '/account/revoke') {
-      const id = requireSingleId(fields);
+      const { id, kind } = readFamilyForm(fields);
       if (!await this.account.revoke(token, id)) throw new IdentityError('FORBIDDEN');
       const isSelf = id === currentSessionId;
-      return IdentityAccountHttp.redirect(this.origin + (isSelf ? '/signed-out' : '/account'), isSelf);
+      return IdentityAccountHttp.redirect(this.origin + (isSelf ? '/signed-out' : AccountViews.path(kind)), isSelf);
     }
     if (pathname === '/account/delete') {
-      const id = requireSingleId(fields);
+      const { id, kind } = readFamilyForm(fields);
       if (!await this.account.dismiss(token, id)) throw new IdentityError('FORBIDDEN');
-      return IdentityAccountHttp.redirect(this.origin + '/account');
+      return IdentityAccountHttp.redirect(this.origin + AccountViews.path(kind));
     }
     if (pathname === '/account/clear-ended') {
-      await this.account.dismissEnded(token, requireEndedKind(fields));
-      return IdentityAccountHttp.redirect(this.origin + '/account');
+      const kind = requireEndedKind(fields);
+      await this.account.dismissEnded(token, kind);
+      return IdentityAccountHttp.redirect(this.origin + AccountViews.path(kind));
     }
     if (pathname === '/account/program/edit') return this.saveEdit(token, fields);
     return this.startProgram(request, token, fields);
@@ -188,6 +209,7 @@ export class IdentityAccountHttp {
       if (isPost && request.headers.get('origin') !== this.origin) throw new IdentityError('FORBIDDEN');
       const token = await this.signIn.access(request);
       if (!token) return this.unauthenticatedResponse(isPost, url);
+      if (!isPost && url.pathname === '/account') return await this.show(request, token, url.searchParams);
       const actor = await this.account.actor(token);
       if (!isPost) return await this.handleGet(request, url, token);
       if (url.search) throw new IdentityError('INVALID_REQUEST');

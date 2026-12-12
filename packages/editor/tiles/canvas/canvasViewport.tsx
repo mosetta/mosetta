@@ -57,10 +57,10 @@ export interface ICanvasViewportProps {
   readonly onFullscreen: (on: boolean) => void;
 }
 
-function versionBadgeOf(state: IEditingState): TVersionBadge | null {
-  if (state.revision != null) return { kind: 'revision', rev: state.revision };
+function versionBadgeOf(state: IEditingState, status: ICanvasPublishControls['revisionStatus']): TVersionBadge | null {
+  if (state.revision != null) return { kind: 'revision', rev: state.revision, status };
   if (state.draftId !== null) {
-    const name = (state.doc as { title?: string } | null)?.title ?? state.draftId.slice(0, 8);
+    const name = state.doc?.title ?? state.draftId.slice(0, 8);
     return { kind: 'draft', name, saving: state.dirty };
   }
   return null;
@@ -146,7 +146,7 @@ function CanvasActionBar({ props }: { readonly props: ICanvasViewportProps }): R
                onTool={toolCtrl.toggleTool}
                pageSettingsOpen={pop.pageSettingsOpen}
                onPageSettings={ctrl.openPageSettings}
-               version={versionBadgeOf(state)}
+               version={versionBadgeOf(state, props.pub.revisionStatus)}
                updates={ctrl.updates}
                newDraft={ctrl.newDraft}
                canCut={ctrl.canCut}

@@ -1,9 +1,10 @@
 import { Errors } from '@mosetta/core';
 import { IdentityBodies, IdentityError, IdentityRedirects } from '@mosetta/identity';
 import type { IIdentityAuthorizationRequest, IdentityAuthorizationService, TProgramKeyExpiry } from '@mosetta/identity';
+import type { TPlatformTheme } from '@mosetta/ui/platform-theme';
 import { AuthErrorBoundary } from '../errors';
 import { consentChoices, consentPickerScript } from '../ui/consentPicker';
-import { escapeIdentityHtml as escape, identityPage } from '../ui/identityPage';
+import { escapeIdentityHtml as escape, identityPage, identityTheme } from '../ui/identityPage';
 import { PROGRAM_KEY_EXPIRY_OPTIONS, programApproveOptionsFor, programKeyExpiryOf, programKeyPresetOf, programProjectHintOf } from '../ui/keyPresets';
 import type { TProgramKeyPresetId } from '../ui/keyPresets';
 import { AuthHttpProtocol } from './httpProtocol';
@@ -23,6 +24,7 @@ interface IConsentDisplayHints {
 
 interface IConsentRenderOptions {
   readonly missingSelection?: boolean;
+  readonly theme?: TPlatformTheme | null;
   readonly hints?: IConsentDisplayHints;
 }
 
@@ -163,6 +165,7 @@ export class IdentityAuthorizeHttp {
       + '<button class="button" type="submit" name="decision" value="deny" data-test-id="identity-consent-deny-button">Deny</button></div></form>',
       {
         layout: 'consent',
+        theme: options.theme,
         originCheckedForm: true,
         status: missingSelection ? 400 : 200,
         script: hasTemplates ? consentPickerScript : undefined,
@@ -181,7 +184,7 @@ export class IdentityAuthorizeHttp {
     if (held.mode === 'browser') {
       return AuthHttpProtocol.redirect(await this.authorization.approve(nonce, token, []));
     }
-    return this.consent(nonce, held, { hints });
+    return this.consent(nonce, held, { hints, theme: identityTheme(request) });
   }
 
   private resolveExpiry(fields: Record<string, string>, redirectUri: string): TProgramKeyExpiry | null {
@@ -209,7 +212,7 @@ export class IdentityAuthorizeHttp {
       phase = 'selection';
       const { selected, operations } = parseConfirmSelection(fields, held);
       if (fields.decision === 'approve' && selected.length === 0 && operations.length === 0) {
-        return this.consent(fields.request, held, { missingSelection: true, hints: { expires: expiry } });
+        return this.consent(fields.request, held, { missingSelection: true, hints: { expires: expiry }, theme: identityTheme(request) });
       }
       phase = 'decision';
       const location = fields.decision === 'deny'
@@ -240,7 +243,7 @@ export class IdentityAuthorizeHttp {
       return identityPage(
         'Connection did not finish',
         '<p class="notice notice--error">' + escape(failure.message) + '</p><p>Return to the application and start a new connection.</p>',
-        { status: failure.status },
+        { status: failure.status, theme: identityTheme(request) },
       );
     }
   }

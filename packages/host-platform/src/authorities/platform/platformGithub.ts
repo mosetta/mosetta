@@ -79,7 +79,7 @@ export async function githubDone(world: IGithubWorld, person: IPerson, done: IGi
   if (!setup) return NO_GITHUB;
   const state = await verifySession(done.state, setup.stateSecret, world.now?.() ?? new Date());
   if (!state || state.sub !== person.id) {
-    return { ok: false, code: 'BAD_STATE', message: 'this GitHub connection did not start here — connect again' };
+    return { ok: false, code: 'BAD_STATE', message: 'This GitHub connection did not start here. Go back and connect again.' };
   }
   const back = GithubUrlParser.safeReturnPath(state.name, world.projectsDomain);
   if (!done.code) return { ok: true, to: withWord(back, 'declined') };

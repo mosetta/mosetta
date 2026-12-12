@@ -165,3 +165,21 @@
   flex-basis: 100%;
   color: var(--cab-danger);
 }
+
+.cab-domain__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 12px;
+  margin-top: 16px;
+}
+
+.cab-domain__field {
+  display: grid;
+  flex: 1 1 240px;
+  gap: 6px;
+  min-width: 0;
+  max-width: 420px;
+  font-size: 14px;
+  font-weight: 600;
+}
