@@ -154,7 +154,7 @@ jobs:
 
       - name: Publish ephemeral stage snapshots to npm (--tag stage)
         if: steps.detect.outputs.should_run == 'true' && steps.detect.outputs.mode == 'stage'
-        run: pnpm run release:publish -- --tag stage --access public --provenance --no-git-checks
+        run: pnpm -r publish --tag stage --access public --provenance --no-git-checks
 
       - name: Resume a partially published npm release
         if: steps.detect.outputs.should_run == 'true' && steps.detect.outputs.mode == 'resume'
