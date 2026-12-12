@@ -96,6 +96,8 @@ jobs:
         env:
           E2E_TARGET: ${{ matrix.stage }}
           E2E_SIGN_IN_SECRET: ${{ secrets.E2E_SIGN_IN_SECRET }}
+          E2E_OWNER_EMAIL: ${{ matrix.stage == 'stage-cf' && 'testeditor@mosetta.dev' || 'testowner@mosetta.dev' }}
+          E2E_EDITOR_EMAIL: ${{ matrix.stage == 'stage-cf' && 'testowner@mosetta.dev' || 'testeditor@mosetta.dev' }}
           MOSETTA_OPERATOR_TOKEN: ${{ secrets.MOSETTA_OPERATOR_TOKEN_STAGE_VPS }}
           E2E_SUITE: ${{ inputs.suite || 'all' }}
         run: |

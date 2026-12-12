@@ -492,7 +492,7 @@ async function runAdapterParity({ adapter, outPath }) {
         jar: ownerJar,
         method: 'POST',
         headers: { authorization: `Bearer ${e2eSecret}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ email: 'testowner@mosetta.dev' }),
+        body: JSON.stringify({ email: process.env.E2E_OWNER_EMAIL || 'testowner@mosetta.dev' }),
       });
       if (signIn.status !== 200) throw new Error(`Owner /e2e/sign-in returned ${signIn.status}`);
       await establishSession(ownerJar, endpoints.platformOrigin, endpoints.authOrigin);
@@ -796,12 +796,12 @@ async function runAdapterParity({ adapter, outPath }) {
       const anonMembers = await httpFetch(`${siteOrigin}/__mosetta__/members`);
       if (anonMembers.status !== 401 && anonMembers.status !== 403) throw new Error(`Anon /members expected 401/403, got ${anonMembers.status}`);
 
-      // Sign in as testeditor@mosetta.dev (NOT a member of this freshly created site!)
+      // Sign in with the second canary account, which has no membership in the new site.
       const edSignIn = await httpFetch(`${endpoints.authOrigin}/e2e/sign-in`, {
         jar: editorJar,
         method: 'POST',
         headers: { authorization: `Bearer ${e2eSecret}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ email: 'testeditor@mosetta.dev' }),
+        body: JSON.stringify({ email: process.env.E2E_EDITOR_EMAIL || 'testeditor@mosetta.dev' }),
       });
       if (edSignIn.status !== 200) throw new Error(`Editor /e2e/sign-in returned ${edSignIn.status}`);
       await establishSession(editorJar, siteOrigin, endpoints.authOrigin, { requireEditor: false });
