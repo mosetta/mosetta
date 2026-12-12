@@ -964,7 +964,9 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         // Owner manages existing member roles: assign another role, revoke previous role, remove member.
         await ownerPage.reload({ waitUntil: 'domcontentloaded' });
         await expect(ownerPage.getByTestId('workbench-people')).toBeVisible({ timeout: 30_000 });
-        const editorCard = ownerPage.locator('tr[data-test-id="person-row"]').filter({ hasNotText: 'Owner' }).first();
+        const editorCard = ownerPage.getByTestId('person-row').filter({
+          has: ownerPage.getByRole('link', { name: 'Editorial Reviewer', exact: true }),
+        });
         await expect(editorCard).toBeVisible({ timeout: 30_000 });
         await editorCard.getByTestId('person-manage').click();
         await expect(ownerPage.getByTestId('workbench-person')).toBeVisible({ timeout: 20_000 });
