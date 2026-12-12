@@ -60,4 +60,4 @@ Use an authorized project session or bearer token with the site's `POST /__moset
 
 Batches return `results` with an `id` and a dataset or error for each item. A dataset includes its kind, columns, rows, and time-window metadata with any retention warnings. The available kinds are `events`, `kpi`, `table`, `timeseries`, and `funnel`.
 
-An MCP client can discover a project's schema with `telemetry_schema`, execute MQL with `telemetry_query`, read the Health summary and active alerts with `site_health`, and inspect a trace with `lookup_trace`. Use `list_dashboards` and `save_dashboard` to work with saved dashboards. Saving requires project-wide editing access and validates every widget's query.
+An MCP client can discover a project's schema with `telemetry_schema`, execute MQL with `telemetry_query`, read the Health summary and active alerts with `site_health`, and inspect a trace with `lookup_trace`. Use `list_dashboards` and `save_dashboard` to work with saved dashboards. Grant **Manage telemetry** when creating a program key that needs to save dashboards. Saving validates every widget's query.

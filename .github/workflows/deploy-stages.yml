@@ -222,7 +222,7 @@ jobs:
               echo "Using the newer active $project release $active_version for stage-vps."
               page_version="$active_version"
             else
-              "${cli[@]}" build --root "$app" --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path "$target_path" --project "$project"
+              "${pages[@]}" build --app "$app" --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API"
               "${pages[@]}" pack --app "$app"
               "${cli[@]}" push --root "$app" --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path "$target_path" --project "$project" --no-build
             fi

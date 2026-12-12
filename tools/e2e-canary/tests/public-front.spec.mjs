@@ -24,6 +24,9 @@ test.describe('Mosetta Public Front Canary', () => {
     for (const route of ['/', '/preflight-upgrades-and-sync']) {
       const response = await page.goto(docs + route, { waitUntil: 'networkidle' });
       expect(response?.status()).toBe(200);
+      if (route === '/preflight-upgrades-and-sync') {
+        await expect(page.locator('link[rel="stylesheet"][href*="/inline.css"]').first()).toBeAttached();
+      }
       const hrefs = await page.locator('link[rel="stylesheet"]').evaluateAll((links) => links.map((link) => link.href));
       expect(hrefs.length, route).toBeGreaterThan(0);
       for (const href of new Set(hrefs)) {

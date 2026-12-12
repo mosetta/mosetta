@@ -5,6 +5,7 @@
 import { Errors } from '@mosetta/core';
 import { Link } from '@mosetta/react';
 import { ProvidedContext } from '@mosetta/react/internal';
+import { TELEMETRY_MANAGE_PERMISSION } from '@mosetta/telemetry/management';
 import type { IActiveTelemetryAlert } from '@mosetta/telemetry/management';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { TelemetryClient } from '../../src/telemetry/telemetryClient';
@@ -23,7 +24,8 @@ export interface IActiveTelemetryState {
 }
 
 export function canManageTelemetry(project: IProjectInfo): boolean {
-  return project.may?.some(({ permission, scopeId }) => scopeId === '*' && (permission === '*' || permission === 'content.edit')) ?? false;
+  return project.may?.some(({ permission, scopeId }) => scopeId === '*'
+    && (permission === '*' || permission === TELEMETRY_MANAGE_PERMISSION || permission === 'content.edit')) ?? false;
 }
 
 export function useActiveTelemetryAlerts(endpoint?: string): IActiveTelemetryState {

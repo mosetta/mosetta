@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.125
+
+- Let project owners grant program keys permission to manage telemetry alerts and dashboards.
+
 ## 0.0.124
 
 - Keep the Query Explorer Run button accessible while suggestions are open.

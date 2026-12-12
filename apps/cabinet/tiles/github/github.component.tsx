@@ -38,7 +38,10 @@ function Step({ step, preview }: { step: string; preview: boolean }) {
       return;
     }
     asked.then(
-      (answer) => (answer.ok ? window.location.replace(answer.to) : setProblem(answer.message)),
+      (answer) => {
+        if (answer.ok) window.location.replace(answer.to);
+        else setProblem(answer.code === 'NO_GITHUB' ? 'GitHub connections require an app configured for this platform.' : answer.message);
+      },
       (e: unknown) => setProblem(e instanceof ServerActionCallError ? e.message : String((e as Error)?.message ?? e)),
     );
   }, [preview, step, go, done]);

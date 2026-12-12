@@ -654,35 +654,6 @@
   font-size: 14px;
 }
 
-.cab-modal__form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.cab-modal__label {
-  color: var(--nc-ink);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.cab-input.dui-root {
-  --dui-input: var(--nc-border-strong);
-  --dui-muted-foreground: var(--nc-muted);
-  --dui-foreground: var(--nc-ink);
-  --dui-radius: 0.75rem;
-  box-sizing: border-box;
-  min-width: 0;
-  color: var(--nc-ink);
-  font-family: var(--cab-mono, ui-monospace, monospace);
-}
-
-.cab-input.dui-root:focus {
-  border-color: var(--nc-accent);
-  background: var(--nc-surface-2);
-  box-shadow: none;
-}
-
 .cab-modal__problem {
   margin: 0;
   color: var(--cab-danger);

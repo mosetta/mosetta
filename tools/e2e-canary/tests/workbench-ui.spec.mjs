@@ -125,16 +125,19 @@ async function verifyCabinetAuthThemes(page, env, runTag) {
 async function expectCabinetFieldStyles(field) {
   await expect(field).toBeVisible();
   await field.blur();
-  const baseline = await field.evaluate((input) => {
-    const { borderTopColor, borderTopLeftRadius, height, paddingInlineStart } = getComputedStyle(input);
-    return { borderTopColor, borderTopLeftRadius, height, paddingInlineStart };
+  const styles = () => field.evaluate((input) => {
+    const { borderTopColor, borderTopLeftRadius, boxShadow, height, paddingInlineStart } = getComputedStyle(input);
+    return { borderTopColor, borderTopLeftRadius, boxShadow, height, paddingInlineStart };
   });
+  await expect.poll(async () => Number.parseFloat((await styles()).borderTopLeftRadius)).toBeGreaterThan(0);
+  await field.evaluate((input) => Promise.allSettled(input.getAnimations().map((animation) => animation.finished)));
+  const baseline = await styles();
   expect(Number.parseFloat(baseline.height)).toBeGreaterThanOrEqual(34);
-  expect(Number.parseFloat(baseline.borderTopLeftRadius)).toBeGreaterThan(0);
   expect(Number.parseFloat(baseline.paddingInlineStart)).toBeGreaterThan(0);
   await field.focus();
   await expect(field).toHaveCSS('outline-style', 'none');
-  await expect(field).not.toHaveCSS('border-top-color', baseline.borderTopColor);
+  await expect.poll(async () => (await styles()).boxShadow).not.toBe(baseline.boxShadow);
+  return { idle: baseline, focusRing: (await styles()).boxShadow };
 }
 
 async function verifyCabinetSiteLayout(page, env, subdomain) {
@@ -145,13 +148,14 @@ async function verifyCabinetSiteLayout(page, env, subdomain) {
     await expect(name).toBeVisible();
     expect(await name.evaluate((heading) => heading.scrollWidth - heading.clientWidth)).toBeLessThanOrEqual(1);
     await page.getByTestId('site-remove').click();
-    await expectCabinetFieldStyles(page.getByTestId('site-remove-name'));
+    const removeField = await expectCabinetFieldStyles(page.getByTestId('site-remove-name'));
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await page.goto(`${env.platformOrigin}/sites/${subdomain}/secrets`);
     await expect(page.getByTestId('site-secrets-moved')).toBeVisible();
     await expect(page.locator('[data-test-id="site-settings-tab"][aria-current="page"]')).toHaveCount(0);
     await page.getByRole('link', { name: 'Your domain', exact: true }).click();
-    await expectCabinetFieldStyles(page.getByTestId('site-domain-input'));
+    const domainField = await expectCabinetFieldStyles(page.getByTestId('site-domain-input'));
+    expect(removeField).toEqual(domainField);
   } finally {
     if (initialViewport) await page.setViewportSize(initialViewport);
   }
@@ -210,7 +214,9 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         if (env.target !== 'prod') {
           await ownerPage.goto(`${env.platformOrigin}/github/callback`, { waitUntil: 'domcontentloaded' });
           const notice = ownerPage.getByTestId('cab-github-error');
-          await expect(notice.getByRole('paragraph')).toHaveText('This GitHub connection did not start here. Go back and connect again.');
+          await expect(notice.getByRole('paragraph')).toHaveText(
+            /^(This GitHub connection did not start here\. Go back and connect again\.|GitHub connections require an app configured for this platform\.)$/,
+          );
           await expect(notice.getByRole('link', { name: 'Back to moving your site' })).toHaveAttribute('href', '/start');
           await verifyCabinetAuthThemes(ownerPage, env, runTag);
           return;
@@ -697,7 +703,7 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         const viewport = ownerPage.viewportSize();
         await ownerPage.setViewportSize({ width: 900, height: 900 });
         await ownerPage.locator('[data-test-id="distribution-card"][data-distribution="@mosetta/ui-kit-react"]').click();
-        await ownerPage.locator('[data-test-id="distribution-block"][data-component$="/heading"]').click();
+          await ownerPage.locator('[data-test-id="distribution-block"]:is([data-component$="/heading"], [data-component$="/heading/component"])').click();
         const stage = ownerPage.getByTestId('block-stage');
         const form = ownerPage.getByTestId('block-settings-form');
         await inWorkbenchThemes(ownerPage, async (theme) => {

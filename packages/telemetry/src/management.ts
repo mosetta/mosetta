@@ -2,6 +2,8 @@ import { TelemetryQueryError } from './errors';
 import { quoteTelemetryValue } from './queryHealth';
 import { TelemetryTimeRangeParser } from './queryTimeRange';
 
+export const TELEMETRY_MANAGE_PERMISSION = '@mosetta/editor.telemetry.manage';
+
 export type TTelemetryAlertSeverity = 'warn' | 'critical';
 export type TTelemetryAlertOperator = '>' | '>=' | '<' | '<=' | 'delta_pct_lt' | 'delta_pct_gt';
 export type TTelemetryAlertTarget = 'site' | 'route' | 'tile' | 'palette';
