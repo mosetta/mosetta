@@ -677,9 +677,7 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
 
         await insertFromBlockPicker(ownerPage, { query: 'heading', kind: 'component' });
         await waitForCanvasReady(ownerPage);
-        await ownerPage.getByTestId('inspector-settings-button').click();
-        const settings = ownerPage.getByTestId('canvas-settings');
-        await expect(settings).toBeVisible({ timeout: 20_000 });
+        const settings = await openSelectedBlockSettings(ownerPage);
         await settings.locator('[data-test-id="canvas-settings-tab"][data-tab="other"]').click();
         const openText = settings.getByTestId('open-field-text');
         await expect(openText).toBeVisible({ timeout: 15_000 });
