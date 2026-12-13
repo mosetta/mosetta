@@ -88,6 +88,7 @@ export interface IDevEnv extends IRenderEnv, IContentEnv, IDevContentEnv, IDevSe
   readonly BUILD_STORE?: IMemoryBuildStore;
   readonly PROVIDERS?: string;
   readonly MEDIA?: IFetcher;
+  readonly DEV_ARCHIVE_MEDIA?: IFetcher;
   readonly DEV_PALETTES?: ILocalPalettePlatform;
 }
 

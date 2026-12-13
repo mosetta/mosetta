@@ -64,6 +64,7 @@ export async function commitDevContentPlan(options: {
   }
   if (action === 'move') {
     resource.name = (input.name as string | undefined) ?? resource.name;
+    resource.scopeId = input.scopeId as string;
     resource.accessVersion += 1;
   }
   operation.state = 'completed';

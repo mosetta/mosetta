@@ -34,7 +34,7 @@ function localPaletteMirror(files: IFetcher): ConnectorHandle {
   });
 }
 
-export async function openDevPaletteWorkspace(profile: IDevContentProfileConfig): Promise<{
+export async function openDevPaletteWorkspace(profile: IDevContentProfileConfig, disabled?: readonly string[]): Promise<{
   readonly palette: ILocalPalettePlatform;
   close(): void;
 }> {
@@ -42,7 +42,7 @@ export async function openDevPaletteWorkspace(profile: IDevContentProfileConfig)
   const files = profile.stateDir === ':memory:' ? createMemoryFetcher(new Map(), { writable: true })
     : createDiskFetcher(path.join(profile.stateDir, 'palette-objects'), { writable: true });
   try {
-    const palette = await createLocalPalettePlatform(database, localPaletteMirror(files));
+    const palette = await createLocalPalettePlatform(database, localPaletteMirror(files), disabled);
     return { palette, close: () => database.close() };
   } catch (error) {
     database.close();

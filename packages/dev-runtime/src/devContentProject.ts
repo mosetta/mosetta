@@ -2,6 +2,7 @@ import { createContentSchemas } from '@mosetta/content';
 import type { TContentKind, IContentMutationTarget, IContentReuseInput, IModuleDescriptor, TContentCommand } from '@mosetta/content';
 import type { ISiteIconAsk } from '@mosetta/content/siteIconMutations';
 import type { ILocalPalettePlatform, IManagedPageOffer } from '@mosetta/host-platform/dev-palettes';
+import type { IDevSiteArchiveMetadata } from '@mosetta/host-platform/site-archive';
 import { serverSchemaBuilder } from '@mosetta/server-action/server';
 import type { IContentEnv } from '@mosetta/server/devContent';
 import { devContentPersistence, readDevContentTarget } from './devContentJournal';
@@ -24,7 +25,6 @@ import { DevContentFailure, DevProjectMemoryFailure } from './errors';
 import type { ISqlStorage } from './nodeSqlStorage';
 
 export type { IManagedListEntry, IManagedReadResult };
-
 export const DEV_CONTENT_PROFILE = 'managed-local-v1';
 
 export type TDevContentCommand
@@ -39,6 +39,7 @@ export interface IDevContentPrincipal {
 }
 
 export interface IDevContentEnv extends IContentEnv {
+  readonly DEV_ARCHIVE?: IDevSiteArchiveMetadata;
   readonly DEV_CONTENT_PROFILE?: string;
   readonly DEV_CONTENT_ROOT?: string;
   readonly DEV_CONTENT_BOOTSTRAP?: string;
@@ -108,7 +109,7 @@ export class DevContentProject {
         throw new DevContentFailure(403, 'LOCAL_WRITE_PRINCIPAL_REQUIRED');
       }
       this.check();
-    }, () => commands.assertQuiescent());
+    }, () => commands.assertQuiescent(), env.DEV_ARCHIVE);
     this.ready = (async () => {
       this.principal = { session: 'initial-inventory', root: env.DEV_CONTENT_ROOT!, expiresAtMs: Number.MAX_SAFE_INTEGER };
       try {
@@ -121,7 +122,6 @@ export class DevContentProject {
         this.principal = null;
       }
     })();
-    // Prevent an unhandled rejection if initialization fails before any caller awaits `ready` or `close()`.
     void this.ready.catch(() => undefined);
   }
 

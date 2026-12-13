@@ -1,5 +1,7 @@
 // Managed-local project memory (notes, web resources, journal) backed by `ISqlStorage`.
 import type { IProjectMemoryTarget, TProjectMemoryKind, TProjectMemoryResult } from '@mosetta/content';
+import type { IDevSiteArchiveMetadata } from '@mosetta/host-platform/site-archive';
+import { initializeDevMemory } from './devMemoryArchive';
 import {
   applyNotesEdits,
   MEMORY_ACTOR,
@@ -39,11 +41,12 @@ export class DevProjectMemory {
   private readonly contentQuiescent: () => void;
 
   constructor(
-    ...[storage, root, check, contentQuiescent]: [
+    ...[storage, root, check, contentQuiescent, archive]: [
       storage: ISqlStorage,
       root: string,
       check: () => void,
       contentQuiescent: () => void,
+      archive?: IDevSiteArchiveMetadata,
     ]
   ) {
     this.storage = storage;
@@ -51,12 +54,7 @@ export class DevProjectMemory {
     this.check = check;
     this.contentQuiescent = contentQuiescent;
     storage.sql.exec(MEMORY_SCHEMA_SQL);
-    storage.transaction(() => {
-      storage.sql.exec('INSERT OR IGNORE INTO dev_memory_state(id,root,active) VALUES(1,?,NULL)', root);
-      storage.sql.exec('INSERT OR IGNORE INTO dev_memory_scopes(id,title) VALUES(\'common\',\'Common\')');
-    });
-    const state = storage.sql.exec<IMemoryState>('SELECT root,active FROM dev_memory_state WHERE id=1').toArray()[0];
-    if (state?.root !== root) throw new DevProjectMemoryFailure(503, 'LOCAL_MEMORY_UNCERTAIN');
+    initializeDevMemory(storage, root, archive);
   }
 
   /** Shared content/icon entrypoints call this before reading or mutating their own domain. */
@@ -80,28 +78,28 @@ export class DevProjectMemory {
     const row = this.storage.sql
       .exec<IMemoryRow>('SELECT * FROM dev_memory_documents WHERE resource_id=? AND kind=? AND state=\'live\'', value.resourceId, kind)
       .toArray()[0];
-    return row?.incarnation === value.incarnation && row.access_version === value.accessVersion && row.scope_id === 'common'
+    return row?.incarnation === value.incarnation && row.access_version === value.accessVersion
       ? row
       : null;
   }
 
   private named(kind: TProjectMemoryKind, key: string): IMemoryRow | null {
     return this.storage.sql
-      .exec<IMemoryRow>('SELECT * FROM dev_memory_documents WHERE kind=? AND lookup_key=? AND state=\'live\' AND scope_id=\'common\'', kind, key)
+      .exec<IMemoryRow>('SELECT * FROM dev_memory_documents WHERE kind=? AND lookup_key=? AND state=\'live\'', kind, key)
       .toArray()[0] ?? null;
   }
 
-  private fresh(kind: TProjectMemoryKind, key: string, body: object): IMemoryRow {
+  private fresh(kind: TProjectMemoryKind, key: string, input: { scopeId: string; body: object }): IMemoryRow {
     return {
       resource_id: crypto.randomUUID(),
       incarnation: crypto.randomUUID(),
       access_version: 1,
       kind,
       lookup_key: key,
-      scope_id: 'common',
+      scope_id: input.scopeId,
       state: 'live',
       rev: 1,
-      body: JSON.stringify(body),
+      body: JSON.stringify(input.body),
     };
   }
 
@@ -116,7 +114,7 @@ export class DevProjectMemory {
 
   private readResourcesPayload(): { readonly resources: unknown[] } {
     const rows = this.storage.sql
-      .exec<IMemoryRow>('SELECT * FROM dev_memory_documents WHERE kind=\'resource\' AND state=\'live\' AND scope_id=\'common\' ORDER BY lookup_key')
+      .exec<IMemoryRow>('SELECT * FROM dev_memory_documents WHERE kind=\'resource\' AND state=\'live\' ORDER BY lookup_key')
       .toArray();
     return {
       resources: rows.map((row) => {
@@ -128,7 +126,7 @@ export class DevProjectMemory {
 
   private readJournalPayload(limit = 50): { readonly entries: unknown[] } {
     const rows = this.storage.sql
-      .exec<IMemoryRow>('SELECT * FROM dev_memory_documents WHERE kind=\'journal\' AND state=\'live\' AND scope_id=\'common\' ORDER BY rowid DESC LIMIT ?', limit)
+      .exec<IMemoryRow>('SELECT * FROM dev_memory_documents WHERE kind=\'journal\' AND state=\'live\' ORDER BY json_extract(body, \'$.at\') DESC, rowid DESC LIMIT ?', limit)
       .toArray();
     return {
       entries: rows.map((row) => ({ ...memorySchemas.journal.parse(JSON.parse(row.body)), target: memoryTargetOf(row), scopeId: row.scope_id })),
@@ -149,9 +147,9 @@ export class DevProjectMemory {
     throw new DevProjectMemoryFailure(400, 'INVALID_REQUEST');
   }
 
-  private planCreate(kind: TProjectMemoryKind, key: string, body: object): IMemoryPlan | TProjectMemoryResult {
+  private planCreate(kind: TProjectMemoryKind, key: string, input: { scopeId: string; body: object }): IMemoryPlan | TProjectMemoryResult {
     if (this.named(kind, key)) return memoryConflict();
-    const row = this.fresh(kind, key, body);
+    const row = this.fresh(kind, key, input);
     return { row, expected: null, result: { ok: true, target: memoryTargetOf(row), ...(kind === 'notes' ? { rev: 1 } : {}) } };
   }
 
@@ -186,28 +184,43 @@ export class DevProjectMemory {
     };
   }
 
-  private plan(command: TDevProjectMemoryCommand, resourceKey: string): IMemoryPlan | TProjectMemoryResult {
+  private knownScope(scopeId: string): boolean {
+    return this.storage.sql.exec('SELECT id FROM dev_memory_scopes WHERE id=?', scopeId).toArray().length > 0;
+  }
+
+  private plan(command: Exclude<TDevProjectMemoryCommand, { action: 'linkResource' }>): IMemoryPlan | TProjectMemoryResult {
     const at = new Date().toISOString();
-    if ('scopeId' in command.input && command.input.scopeId !== 'common') return memoryInvalid();
-    if (command.action === 'createNotes') {
-      return this.planCreate('notes', 'notes/main', { text: command.input.text.trim(), at, by: MEMORY_ACTOR.login });
+    if ('scopeId' in command.input && !this.knownScope(command.input.scopeId)) {
+      return memoryInvalid();
     }
-    if (command.action === 'linkResource') {
-      if (command.input.link.kind !== 'web') return memoryInvalid();
-      const url = new URL(command.input.link.url);
-      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return memoryInvalid();
-      return this.planCreate('resource', `resources/${resourceKey}`, {
-        link: { kind: 'web', url: url.href },
-        title: url.hostname,
-        href: url.href,
-        addedBy: MEMORY_ACTOR,
-        addedAt: at,
-      });
+    if (command.action === 'createNotes') {
+      return this.planCreate('notes', 'notes/main', { scopeId: command.input.scopeId, body: { text: command.input.text.trim(), at, by: MEMORY_ACTOR.login } });
     }
     if (command.action === 'addJournal') {
-      return this.planCreate('journal', `journal/${crypto.randomUUID()}`, { ...command.input, scopeId: undefined, at, by: MEMORY_ACTOR });
+      const { scopeId, ...entry } = command.input;
+      return this.planCreate('journal', `journal/${crypto.randomUUID()}`, { scopeId, body: { ...entry, at, by: MEMORY_ACTOR } });
     }
     return this.planMutation(command, at);
+  }
+
+  private async planLink(command: Extract<TDevProjectMemoryCommand, { action: 'linkResource' }>): Promise<IMemoryPlan | TProjectMemoryResult> {
+    const { link, scopeId } = command.input;
+    if (link.kind !== 'web') return memoryInvalid();
+    const url = new URL(link.url);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return memoryInvalid();
+    const href = url.href;
+    url.hash = '';
+    const [localKey, hostedKey] = await Promise.all([
+      sha256Hex(href),
+      sha256Hex(JSON.stringify({ kind: 'web', url: url.href })),
+    ]);
+    return this.guarded(() => {
+      if (!this.knownScope(scopeId)) return memoryInvalid();
+      if (this.named('resource', `resources/${hostedKey}`)) return memoryConflict();
+      return this.planCreate('resource', `resources/${localKey}`, { scopeId, body: {
+        link: { kind: 'web', url: href }, title: url.hostname, href, addedBy: MEMORY_ACTOR, addedAt: new Date().toISOString(),
+      } });
+    });
   }
 
   private commitPlan(id: string, hash: string, plan: IMemoryPlan): void {
@@ -250,10 +263,7 @@ export class DevProjectMemory {
     if (['readHomeMemory', 'readNotes', 'listResources', 'readJournal'].includes(command.action)) {
       return this.guarded(() => this.reads(command));
     }
-    const key = command.action === 'linkResource' && command.input.link.kind === 'web'
-      ? await sha256Hex(new URL(command.input.link.url).href)
-      : '';
-    const plan = this.guarded(() => this.plan(command, key));
+    const plan = command.action === 'linkResource' ? await this.planLink(command) : this.guarded(() => this.plan(command));
     if (!('row' in plan)) return plan;
     const serialized = JSON.stringify(plan);
     const hash = await sha256Hex(serialized);

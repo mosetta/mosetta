@@ -129,7 +129,10 @@ export async function serveMedia(env: IDevEnv, rel: string): Promise<Response | 
   }
   const type = MEDIA_TYPES[rel.slice(rel.lastIndexOf('.') + 1).toLowerCase()] ?? 'application/octet-stream';
   return new Response(res.body, {
-    headers: { ...CORS, 'Content-Type': type, 'Cache-Control': 'public, max-age=31536000, immutable' },
+    headers: {
+      ...CORS, 'Content-Type': type, 'Cache-Control': 'public, max-age=31536000, immutable',
+      ...(env.DEV_ARCHIVE ? { 'Content-Security-Policy': 'sandbox', 'X-Content-Type-Options': 'nosniff' } : {}),
+    },
   });
 }
 

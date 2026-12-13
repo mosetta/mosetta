@@ -22,6 +22,7 @@
     "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",
     "@mosetta/host-platform": "workspace:*",
+    "@mosetta/media": "workspace:*",
     "@mosetta/scaffold": "workspace:*",
     "@mosetta/server": "workspace:*",
     "@mosetta/server-action": "workspace:*",

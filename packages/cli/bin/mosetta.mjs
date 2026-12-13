@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { startDev } from '../src/dev.mjs';
+import { importLocalSite, startDev } from '../src/dev.mjs';
 import { initProject, parseInitArgs } from '../src/init.mjs';
 import { initCi, parseCiArgs } from '../src/ci.mjs';
 import { addTile, parseAddArgs } from '../src/add.mjs';
@@ -410,6 +410,16 @@ switch (cmd) {
   case 'import': {
     try {
       const parsed = parseImportArgs(args);
+      if (flag('--local')) {
+        if (!parsed.file || parsed.site || ['--site', '--cabinet', '--target'].some(flag)) {
+          throw new Error('Use mosetta import <file.tar.gz> --local [--root <dir>]');
+        }
+        const result = await importLocalSite(root, parsed.file);
+        const log = sectionLog('import');
+        log(`${result.sourceSubdomain}: restored ${result.contentFilesRestored} content files and ${result.mediaFilesRestored} media files${result.appDatabaseRestored ? ', plus the app database' : ''}`);
+        log(`mosetta dev serves the restored site from ${result.directory}`);
+        break;
+      }
       const result = await importSiteCli(root, parsed);
       for (const line of importSummaryLines(result)) sectionLog('import')(line);
     } catch (e) {
@@ -540,6 +550,8 @@ switch (cmd) {
       '      Export a site (content, media, app database) into a portable .tar.gz archive.',
       '  import <file.tar.gz> --site <site> [--cabinet <url>] [--target <name>] [--root <dir>]',
       '      Import a .tar.gz site archive into an existing target site.',
+      '  import <file.tar.gz> --local [--root <dir>]',
+      '      Restore a site into a local project profile used by mosetta dev.',
       '  deploy [--registry <file> | --target <name>] [--content|--force-content|--content-only] [--dry-run]',
       '      Deploy directly to S3-compatible stores.',
       '  mcp [--cabinet <origin> | --target <name>] [--api <origin>]',

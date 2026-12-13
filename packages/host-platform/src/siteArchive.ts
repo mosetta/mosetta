@@ -5,3 +5,5 @@ export type { ISiteArchiveDatabase, ISiteExportResult, ISiteImportResult, ISiteP
 export type { ISiteArchiveBucket, ISiteArchiveObjectWrite } from './portability/siteArchiveObjects';
 export { LEGACY_SITE_ARCHIVE_FORMAT, SITE_ARCHIVE_FORMAT } from './portability/siteArchiveFormat';
 export type { ISiteArchiveFileRecord, ISiteArchiveManifest } from './portability/siteArchiveFormat';
+export { planDevSiteArchive } from './portability/devSiteArchive';
+export type { IDevArchivedMedia, IDevSiteArchiveMetadata, IDevSiteArchivePlan } from './portability/devSiteArchive';

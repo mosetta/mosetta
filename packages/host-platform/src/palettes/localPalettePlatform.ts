@@ -56,10 +56,11 @@ export function localPaletteAssetBase(host: IExternalTileHostRecord, origin: str
 }
 
 /** Local development uses the same revision, attachment, and source policy as a hosted project. */
-export async function createLocalPalettePlatform(database: IDatabaseRpc, mirror: ConnectorHandle): Promise<ILocalPalettePlatform> {
+export async function createLocalPalettePlatform(database: IDatabaseRpc, mirror: ConnectorHandle, disabled: readonly string[] = []): Promise<ILocalPalettePlatform> {
   await database.migrate(REGISTRY_MIGRATIONS);
-  await database.query(`INSERT INTO projects (id, subdomain, namespace, status, ready, mode, storage_prefix, created_at)
-    VALUES (?, ?, ?, 'active', 1, 'shared', '', ?) ON CONFLICT (id) DO NOTHING`, [PROJECT_ID, PROJECT_ID, PROJECT_ID, new Date().toISOString()]);
+  await database.query(`INSERT INTO projects (id, subdomain, namespace, status, ready, mode, storage_prefix, created_at, disabled_distributions)
+    VALUES (?, ?, ?, 'active', 1, 'shared', '', ?, ?) ON CONFLICT (id) DO NOTHING`,
+  [PROJECT_ID, PROJECT_ID, PROJECT_ID, new Date().toISOString(), disabled.length ? JSON.stringify(disabled) : null]);
   const registry = new SqlRegistry(databaseOf(database));
   let pending = Promise.resolve();
   return {

@@ -3,9 +3,13 @@
  *
  * `mosetta export <site> [--out <file.tar.gz>] [--cabinet <url>] [--target <name>] [--root <dir>]`
  * `mosetta import <file.tar.gz> --site <site> [--cabinet <url>] [--target <name>] [--root <dir>]`
+ * `mosetta import <file.tar.gz> --local [--root <dir>]`
  *
  * Export and import full site archives (content, media, app database) through the installation's
  * authenticated portability endpoints (`/__mosetta__/sites/<site>/site-export` and `site-import`).
+ * `--local` installs the archive in a separate managed profile of a checkout containing the app code
+ * and its tile dependencies. Run `mosetta dev` in that checkout to open the imported site.
+ * Application database dumps require Node.js 24.10 or later for guarded SQL restoration.
  */
 import fs from 'node:fs';
 import path from 'node:path';

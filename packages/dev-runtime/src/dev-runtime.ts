@@ -57,6 +57,8 @@ export type { INodeWorkerLoaderOptions } from './isolateLoader';
 export { renderIsolateWorkerSource } from './isolateWorkerSource';
 export { NodeProjectDatabase, openNodeSqlStorage, splitSqlStatements } from './nodeSqlStorage';
 export type { ISqlCursor, ISqlStorage } from './nodeSqlStorage';
+export { acquireDevProfileWriter } from './devProfileWriter';
+export { importDevSiteArchive } from './devArchiveImport';
 export { createDiskFetcher } from './diskFetcher';
 export type { IFetcher } from './diskFetcher';
 export { createMemoryBuildStore } from './memoryBuildStore';

@@ -38,6 +38,11 @@ async function loadDevRuntime() {
   return cachedRuntimePromise;
 }
 
+export async function importLocalSite(root, filename) {
+  const runtime = await loadDevRuntime();
+  return runtime.importDevSiteArchive(root, filename);
+}
+
 function probePort(port, host = '127.0.0.1') {
   return new Promise((resolve) => {
     const socket = net.connect({ port, host });
@@ -119,38 +124,31 @@ export async function startDev({
 
   // An explicit local profile owns its source and its private metadata. No HTTP identity header
   // is a write principal. The browser's one-use login URL stays in a private local file.
-  const metadataDir = path.join(contentSource, '.mosetta', 'content-profile');
-  fs.mkdirSync(metadataDir, { recursive: true, mode: 0o700 });
-  fs.chmodSync(metadataDir, 0o700);
-  const lockPath = path.join(metadataDir, 'writer.lock');
-  const lockId = crypto.randomUUID();
-  let lock;
+  let writer;
   try {
-    try { lock = fs.openSync(lockPath, 'wx', 0o600); }
-    catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      const previous = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-      for (const pid of [previous.pid, previous.childPid].filter((value) => Number.isSafeInteger(value) && value > 0)) {
-        try { process.kill(pid, 0); throw new Error('this content root already has a managed dev writer'); }
-        catch (running) { if (running.code !== 'ESRCH') throw running; }
-      }
-      fs.unlinkSync(lockPath);
-      lock = fs.openSync(lockPath, 'wx', 0o600);
-    }
-    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, id: lockId }));
-    fs.closeSync(lock);
+    writer = devRuntime.acquireDevProfileWriter(contentSource);
   } catch (error) {
-    tsWatch?.stop(); builder.close(); throw error;
+    tsWatch?.stop();
+    builder.close();
+    throw error;
   }
+  const metadataDir = writer.directory;
   const browserKey = crypto.randomBytes(48).toString('hex');
   const browserLink = new URL('/__mosetta__/dev/session', origin); browserLink.searchParams.set('key', browserKey);
   const browserLinkPath = path.join(metadataDir, 'developer-login.url');
-  fs.writeFileSync(browserLinkPath, browserLink.toString() + '\n', { mode: 0o600 });
-  fs.chmodSync(browserLinkPath, 0o600);
+  try {
+    fs.writeFileSync(browserLinkPath, browserLink.toString() + '\n', { mode: 0o600 });
+    fs.chmodSync(browserLinkPath, 0o600);
+  } catch (error) {
+    writer.release();
+    tsWatch?.stop();
+    builder.close();
+    throw error;
+  }
   const contentProfile = { root: crypto.createHash('sha256').update(contentSource).digest('hex'), bootstrap: browserKey,
     expiresAtMs: Date.now() + 8 * 60 * 60 * 1000, stateDir: path.join(metadataDir, 'state') };
   const releaseProfile = () => {
-    try { if (JSON.parse(fs.readFileSync(lockPath, 'utf8')).id === lockId) fs.unlinkSync(lockPath); } catch { /* Another process never loses its lock. */ }
+    writer.release();
     try { if (fs.readFileSync(browserLinkPath, 'utf8').trim() === browserLink.toString()) fs.unlinkSync(browserLinkPath); } catch { /* Already removed. */ }
   };
 

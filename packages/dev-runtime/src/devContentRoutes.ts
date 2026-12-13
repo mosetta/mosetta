@@ -4,6 +4,7 @@ import { CONTENT_COMMAND_PATH } from '@mosetta/content';
 import { SITE_ICON_COMMAND_PATH, siteIconAskOf } from '@mosetta/content/siteIconMutations';
 import { DEV_SESSION_COOKIE } from '@mosetta/server-action/core';
 import { DEV_CONTENT_PROFILE } from './devContentProject';
+import { DEV_MEMBERS_PATH, DEV_SCOPES_PATH, devSiteAllowances, handleDevScopeCatalogue, LOCAL_DEVELOPER } from './devContentScopes';
 import type { IDevContentEnv, IDevContentPrincipal, TDevContentCommand } from './devContentProject';
 import {
   devContentCallbackRequest,
@@ -156,6 +157,30 @@ export async function handleDevContentCommands(
   }
 }
 
+function devProjectInfo(
+  request: Request,
+  env: IDevContentEnv,
+  { principal, disabledDistributions }: { readonly principal: IDevContentPrincipal | null; readonly disabledDistributions?: readonly string[] },
+): Response {
+  const url = new URL(request.url);
+  return noStoreJson(200, {
+    host: url.host,
+    publicOrigin: url.origin,
+    workbench: '/workbench',
+    pages: [],
+    signedIn: principal ? LOCAL_DEVELOPER : null,
+    editor: principal !== null,
+    may: principal ? devSiteAllowances(env) : [],
+    authOrigin: null,
+    disabledDistributions: disabledDistributions ?? env.DEV_ARCHIVE?.disabledDistributions ?? [],
+    capabilities: { scopes: DEV_SCOPES_PATH, telemetry: '/__mosetta__/telemetry',
+      ...(env.DEV_ARCHIVE ? { members: DEV_MEMBERS_PATH } : {}),
+      ...(disabledDistributions ? { palettes: DISTRIBUTIONS_PATH } : {}),
+    },
+    icon: null,
+  });
+}
+
 export function handleDevContentInfo(
   ...[request, env, principal, reqPath, disabledDistributions]: [
     request: Request,
@@ -165,37 +190,17 @@ export function handleDevContentInfo(
     disabledDistributions?: readonly string[],
   ]
 ): Response | null {
-  if (env.DEV_CONTENT_PROFILE !== DEV_CONTENT_PROFILE || !['/__mosetta__/project', '/__mosetta__/scopes', DEV_INFO_PATH].includes(reqPath)) {
-    return null;
-  }
+  if (env.DEV_CONTENT_PROFILE !== DEV_CONTENT_PROFILE) return null;
+  const catalogue = handleDevScopeCatalogue(request, env, { authorized: principal !== null, path: reqPath });
+  if (catalogue) return catalogue;
+  if (reqPath !== '/__mosetta__/project' && reqPath !== DEV_INFO_PATH) return null;
   if (request.method !== 'GET') return noStoreJson(405, { error: { code: 'METHOD' } });
   if (reqPath === DEV_INFO_PATH) {
     return noStoreJson(200, principal && env.DEV_APP_ROOT
       ? { devTools: { createTile: DEV_TILES_PATH, projectRoot: env.DEV_APP_ROOT } }
       : {});
   }
-  if (reqPath.endsWith('/scopes')) {
-    return noStoreJson(200, {
-      revision: 0,
-      create: false,
-      scopes: [{ id: 'common', title: 'Common', description: 'The local project scope.', revision: 0, manage: false }],
-    });
-  }
-  return noStoreJson(200, {
-    host: new URL(request.url).host,
-    publicOrigin: new URL(request.url).origin,
-    workbench: '/workbench',
-    pages: [],
-    signedIn: principal ? { id: 'local-developer', via: 'local', login: 'Developer' } : null,
-    editor: principal !== null,
-    may: principal ? [{ projectId: 'dev', permission: '*', scopeId: 'common' }] : [],
-    authOrigin: null,
-    disabledDistributions: disabledDistributions ?? [],
-    capabilities: { scopes: '/__mosetta__/scopes', telemetry: '/__mosetta__/telemetry',
-      ...(disabledDistributions ? { palettes: DISTRIBUTIONS_PATH } : {}),
-    },
-    icon: null,
-  });
+  return devProjectInfo(request, env, { principal, disabledDistributions });
 }
 
 /** The dev server selects a real WRITE principal; HTTP identity metadata never selects one. */

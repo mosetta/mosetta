@@ -1,7 +1,7 @@
 // Request-pipeline helpers for `serveDev`: principal resolution, protected routes, static assets, and sanitization.
 import { PROJECT_MEMORY_PATH } from '@mosetta/content';
 import { echoTranslator, handleTranslate, TRANSLATE_PATH } from '@mosetta/content/i18n-host';
-import { MEDIA_PREFIX } from '@mosetta/content/media';
+import { MEDIA_PREFIX, MEDIA_RESOURCE_PATH } from '@mosetta/content/media';
 import { PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import { PREVIEW_OPEN_PATH, previewOpenTarget } from '@mosetta/content/preview';
 import { ProjectAccess } from '@mosetta/server-action/access';
@@ -22,6 +22,8 @@ import {
   hasDevSessionCookie,
 } from './devContent';
 import type { IDevContentPrincipal } from './devContent';
+import { handleDevArchivedMedia } from './devArchivedMedia';
+import { DEV_MEMBERS_PATH, DEV_SCOPES_PATH } from './devContentScopes';
 import { DEV_MEMORY_REVOKE_PATH, handleDevProjectMemory } from './devMemory';
 import { handleLocalPaletteRoute, paletteRequestOf } from './devPaletteWorkspace';
 import { authorizeDevRequest, managedContentEnv, rawContentWrite, verifiedDevWrite } from './devServerAuth';
@@ -53,6 +55,9 @@ export async function resolveDevPrincipal(
 ): Promise<IDevContentPrincipal | null> {
   if (options.privatePrincipal) return options.privatePrincipal;
   const { env, state, reqPath } = options;
+  if (env.DEV_ARCHIVE && (reqPath === DEV_MEMBERS_PATH || reqPath === DEV_SCOPES_PATH || reqPath.startsWith(MEDIA_RESOURCE_PATH))) {
+    return devContentContext(request, env, false);
+  }
   const protectedCall = [PROJECT_MEMORY_PATH, DEV_MEMORY_REVOKE_PATH, DISTRIBUTIONS_PATH, '/__mosetta__/site/icon'].includes(reqPath)
     || reqPath.startsWith('/api/server-action')
     || reqPath.startsWith('/__mosetta__/distributions/')
@@ -167,6 +172,8 @@ export async function handleStaticAndContentRoutes(
   if (url.pathname === MEDIA_UPLOAD_PATH || url.pathname === MEDIA_COMPLETE_PATH) {
     return withCors(await handleMediaUpload(request, null));
   }
+  const archived = await handleDevArchivedMedia(request, env, principal);
+  if (archived) return archived;
   const asset = await serveStaticAsset(request, env, reqPath);
   if (asset) return asset;
   const managedIndex = await serveManagedPublishedIndex(request, env, reqPath);
@@ -176,7 +183,9 @@ export async function handleStaticAndContentRoutes(
   return virtualContent ?? handleContent(request, url, contentEnv, reqPath);
 }
 
-export function sanitizeForwardRequest(request: Request, principal: IDevContentPrincipal | null, disabled?: readonly string[]): Request {
+export function sanitizeForwardRequest(...[request, principal, disabled, scopeIds = ['common']]: [
+  request: Request, principal: IDevContentPrincipal | null, disabled?: readonly string[], scopeIds?: readonly string[],
+]): Request {
   const headers = new Headers(request.headers);
   headers.delete(DISABLED_DISTRIBUTIONS_HEADER);
   if (disabled?.length) headers.set(DISABLED_DISTRIBUTIONS_HEADER, disabled.join(','));
@@ -185,7 +194,8 @@ export function sanitizeForwardRequest(request: Request, principal: IDevContentP
   if (principal) {
     headers.delete('authorization');
     headers.delete('x-amz-security-token');
-    headers.set(IDENTITY_HEADER, DEV_CALLER);
+    const may = scopeIds.map((scopeId) => ({ projectId: 'dev', permission: '*', scopeId }));
+    headers.set(IDENTITY_HEADER, JSON.stringify({ ...JSON.parse(DEV_CALLER) as object, may }));
     headers.set(DRAFT_ACCESS_HEADER, '1');
   }
   headers.delete(SERVICE_CALL_HEADER);
@@ -200,7 +210,7 @@ export function sanitizeForwardRequest(request: Request, principal: IDevContentP
   if (request.body !== null && request.method !== 'GET' && request.method !== 'HEAD') init.duplex = 'half';
   return ProjectAccess.withContext(
     new Request(safeUrl, new Request(request, init)),
-    { projectId: 'dev', scopeIds: principal ? ['common'] : [] },
+    { projectId: 'dev', scopeIds: principal ? scopeIds : [] },
   );
 }
 

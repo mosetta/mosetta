@@ -23,6 +23,7 @@ import { parseContentPath } from '@mosetta/content/policy';
 import { blockSchemas, settingsIssueLine, treeSettingsIssues } from '@mosetta/settings/check';
 import type { ICatalogSettingsEntry } from '@mosetta/settings/check';
 import type { IDevContentEnv } from './devContentProject';
+import { isDevScope, resourceScope } from './devContentScopes';
 import type { DevPlanningTransport, IResource, IState } from './devContentTransport';
 import {
   cloneJson,
@@ -57,11 +58,12 @@ async function moveFiles(
     readonly destination: string;
     readonly meta: IContentMeta;
     readonly version: number;
+    readonly scopeId: string;
   },
 ): Promise<void> {
-  const { transport, kind, name, destination, meta, version } = options;
+  const { transport, kind, name, destination, meta, version, scopeId } = options;
   if (destination === name) {
-    await transport.write(metaPath(kind, name), { ...meta, accessVersion: version + 1 });
+    await transport.write(metaPath(kind, name), { ...meta, scopeId, accessVersion: version + 1 });
     return;
   }
   if ((await transport.keys(`${kind}/${destination}/`)).length) {
@@ -77,7 +79,7 @@ async function moveFiles(
     if (bytes === null) throw new ContentError('CONFLICT', 'Local source changed');
     await transport.writeBytes(`${kind}/${destination}/${key.slice(`${kind}/${name}/`.length)}`, bytes);
   }
-  await transport.write(metaPath(kind, destination), { ...meta, accessVersion: version + 1 });
+  await transport.write(metaPath(kind, destination), { ...meta, scopeId, accessVersion: version + 1 });
   await transport.delete(`${kind}/${name}`);
 }
 
@@ -106,7 +108,7 @@ async function executeCreate(ctx: IMutationActionContext): Promise<Record<string
       result.started = preset ? 'pagePreset' : 'home';
     }
   }
-  result.draftId = await repository.create(kind, name, document, 'common', input.type as 'page' | 'unit' | undefined);
+  result.draftId = await repository.create(kind, name, document, resourceScope(resource), input.type as 'page' | 'unit' | undefined);
   result.target = resourceTargetDto(resource);
   return result;
 }
@@ -161,8 +163,8 @@ async function executeSave(ctx: IMutationActionContext): Promise<Record<string, 
 async function executeMove(ctx: IMutationActionContext): Promise<Record<string, unknown>> {
   const { resource, input, state, transport, meta, schemas, env } = ctx;
   const { kind, name } = resource;
-  if (input.scopeId !== 'common' || !schemas.entityName.safeParse(input.name ?? name).success) {
-    throw new ContentError('CONFLICT', 'Local profile has one scope');
+  if (!isDevScope(env, input.scopeId) || !schemas.entityName.safeParse(input.name ?? name).success) {
+    throw new ContentError('CONFLICT', 'Invalid local destination');
   }
   const destination = (input.name as string | undefined) ?? name;
   if (kind === 'pages' && destination === 'workbench' && destination !== name && await detectVirtualWorkbench(env)) {
@@ -171,7 +173,7 @@ async function executeMove(ctx: IMutationActionContext): Promise<Record<string, 
   if (destination !== name && state.resources.some((one) => one.state === 'live' && one.kind === kind && one.name === destination)) {
     throw new ContentError('ALREADY_EXISTS', 'Destination exists');
   }
-  await moveFiles({ transport, kind, name, destination, meta: meta!, version: resource.accessVersion });
+  await moveFiles({ transport, kind, name, destination, meta: meta!, version: resource.accessVersion, scopeId: input.scopeId });
   return { target: { ...resourceTargetDto(resource), accessVersion: resource.accessVersion + 1 } };
 }
 

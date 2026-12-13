@@ -13,7 +13,7 @@ export interface INodeProjectDatabaseOptions {
   readonly fileName?: string;
 }
 
-const INTERNAL_LEGACY_TABLES = new Set([
+export const INTERNAL_LEGACY_TABLES: ReadonlySet<string> = new Set([
   'editor_resources',
   'editor_journal',
   'mosetta_installations',

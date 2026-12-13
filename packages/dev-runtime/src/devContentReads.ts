@@ -2,6 +2,7 @@
 import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
 import type { TContentKind, IContentMutationTarget } from '@mosetta/content';
 import { publishedKey } from '@mosetta/content/paths';
+import { MEDIA_RESOURCE_PATH } from '@mosetta/content/media';
 import { SITE_ICON_COMMAND_PATH } from '@mosetta/content/siteIconMutations';
 import { EXTERNAL_CODE_PATH } from '@mosetta/host-platform/dev-palettes';
 import {
@@ -18,6 +19,7 @@ import {
 import type { TRequestExecution } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import { DEV_CONTENT_PROFILE } from './devContentProject';
+import { DEV_MEMBERS_PATH, DEV_SCOPES_PATH } from './devContentScopes';
 import type {
   DevContentProject,
   IDevContentCallbackProps,
@@ -85,8 +87,8 @@ export function devContentExecution(
 function isAllowedCallbackRoute(pathname: string, method: string): boolean {
   if ([CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH, SITE_ICON_COMMAND_PATH].includes(pathname) && method === 'POST') return true;
   if (pathname.startsWith('/api/server-action/') && ['GET', 'POST', 'HEAD'].includes(method)) return true;
-  if (pathname.startsWith(EXTERNAL_CODE_PATH)) return method === 'GET' || method === 'HEAD';
-  return ['/__mosetta__/project', '/__mosetta__/scopes', '/__mosetta__/preview/open', '/__mosetta__/distributions/capabilities'].includes(pathname) && method === 'GET';
+  if (pathname.startsWith(EXTERNAL_CODE_PATH) || pathname.startsWith(MEDIA_RESOURCE_PATH)) return method === 'GET' || method === 'HEAD';
+  return ['/__mosetta__/project', DEV_SCOPES_PATH, DEV_MEMBERS_PATH, '/__mosetta__/preview/open', '/__mosetta__/distributions/capabilities'].includes(pathname) && method === 'GET';
 }
 
 function callbackRouteAllowed(url: URL, method: string, actionPrefix: string | undefined): boolean {

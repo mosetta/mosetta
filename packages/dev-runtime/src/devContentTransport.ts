@@ -13,6 +13,7 @@ import { DevContentFailure } from './errors';
 
 export interface IResource extends Omit<IContentMutationTarget, 'accessVersion'> {
   accessVersion: number;
+  scopeId?: string;
   readonly kind: TContentKind;
   name: string;
   state: 'live' | 'tombstone';

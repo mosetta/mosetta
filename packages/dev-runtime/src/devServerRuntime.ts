@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { IWorkerLoader } from '@mosetta/server/types';
+import { devContentBacking } from './devArchiveRuntime';
 import { DEV_CONTENT_PROFILE, devContentFailure, DevContentProject } from './devContent';
 import { openDevPaletteWorkspace } from './devPaletteWorkspace';
 import { serveDev } from './devServer';
@@ -35,6 +36,7 @@ interface IInternalDevRuntimeOptions {
   readonly providersJson?: string;
   readonly appRoot?: string;
   readonly contentProfile?: IDevContentProfileConfig | null;
+  readonly archiveBindings?: Pick<IDevEnv, 'DEV_ARCHIVE' | 'DEV_ARCHIVE_MEDIA'>;
   readonly loader?: IWorkerLoader;
   readonly ownsLoader?: boolean;
   readonly localOutbound?: boolean;
@@ -92,6 +94,7 @@ function buildBaseDevEnv(
     MEDIA: media,
     APP: app,
     DEV_SECRETS: secrets,
+    ...options.archiveBindings,
     ...(options.appRoot ? { DEV_APP_ROOT: options.appRoot } : {}),
     ...(profile
       ? {
@@ -149,7 +152,7 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
 
   try {
     projectDatabase = new NodeProjectDatabase(options.databaseDir, { businessOnly: Boolean(contentProfile) });
-    devPalettes = contentProfile ? await openDevPaletteWorkspace(contentProfile) : null;
+    devPalettes = contentProfile ? await openDevPaletteWorkspace(contentProfile, options.archiveBindings?.DEV_ARCHIVE?.disabledDistributions) : null;
     const baseEnv = { ...buildBaseDevEnv(options, providerOrigin, effectiveLoader), DEV_PALETTES: devPalettes?.palette };
     devContentProject = openContentProject(contentProfile, baseEnv);
     const env: IDevEnv = { ...baseEnv, DEV_CONTENT_PROJECT: devContentProject ?? undefined };
@@ -193,30 +196,28 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
   }
 }
 
-export function createNodeDevRuntimeWithOutbound(
+export async function createNodeDevRuntimeWithOutbound(
   options: IDevRuntimeOptions,
   localOutbound: boolean,
 ): Promise<IDevRuntimeHandle> {
-  const contentBase = options.contentRoot ?? options.appRoot;
-  const databaseDir = options.databaseDir ?? path.join(options.appRoot, '.mosetta', 'database');
   if (!options.buildStore && !options.staticDir) {
     throw new DevServerConfigError('MISSING_STATIC_SOURCE', 'createNodeDevRuntime requires either buildStore or staticDir');
   }
+  const { contentBase, app, ...backing } = await devContentBacking(options);
   const filesFetcher = options.buildStore
     ? options.buildStore.fetcher
     : createDiskFetcher(options.staticDir!, { writable: false });
 
   return createDevRuntimeCore({
+    ...backing,
     origin: options.origin,
     providerOrigin: options.providerOrigin,
     providersJson: options.providersJson,
     appRoot: options.appRoot,
-    contentProfile: options.contentProfile,
     loader: options.loader,
     localOutbound,
     limits: options.limits,
     onLimitViolation: options.onLimitViolation,
-    databaseDir,
     buildStore: options.buildStore,
     log: options.log,
     fetchers: {
@@ -224,7 +225,7 @@ export function createNodeDevRuntimeWithOutbound(
       pages: createDiskFetcher(path.join(contentBase, 'pages'), { writable: true }),
       prefabs: createDiskFetcher(path.join(contentBase, 'prefabs'), { writable: true }),
       media: createDiskFetcher(path.join(contentBase, 'media'), { writable: true }),
-      app: createDiskFetcher(options.appRoot, { writable: false }),
+      app,
       secrets: createDiskFetcher(path.join(options.appRoot, '.mosetta'), { writable: false }),
     },
   });

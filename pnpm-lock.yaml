@@ -494,6 +494,9 @@ importers:
       '@mosetta/host-platform':
         specifier: workspace:*
         version: link:../host-platform
+      '@mosetta/media':
+        specifier: workspace:*
+        version: link:../media
       '@mosetta/scaffold':
         specifier: workspace:*
         version: link:../scaffold

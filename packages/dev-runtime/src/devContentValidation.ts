@@ -2,6 +2,7 @@
 import { ContentError } from '@mosetta/content';
 import type { TContentKind, TContentSchemas, IContentMutationTarget } from '@mosetta/content';
 import type { IDevContentEnv } from './devContentProject';
+import { isDevScope } from './devContentScopes';
 import type { IResource, IState } from './devContentTransport';
 import { detectVirtualWorkbench, VIRTUAL_WORKBENCH_TARGET } from './devVirtualWorkbench';
 
@@ -62,7 +63,7 @@ async function resolveCreateResource(
   const kind = input.kind;
   const validCreate = (kind === 'pages' || kind === 'prefabs')
     && schemas.entityName.safeParse(input.name).success
-    && input.scopeId === 'common'
+    && isDevScope(env, input.scopeId)
     && (input.type === undefined || input.type === 'unit' || input.type === 'page')
     && (input.preset === undefined || typeof input.preset === 'boolean');
   if (!validCreate) return { ok: false };
@@ -81,6 +82,7 @@ async function resolveCreateResource(
       accessVersion: 1,
       kind,
       name: input.name as string,
+      scopeId: input.scopeId as string,
       state: 'live',
     },
   };

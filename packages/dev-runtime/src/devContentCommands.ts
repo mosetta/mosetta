@@ -27,6 +27,7 @@ import {
   validateMutationShape,
 } from './devContentMutations';
 import type { IDevContentEnv } from './devContentProject';
+import { resourceScope } from './devContentScopes';
 import { executeSiteIconOperation } from './devContentSiteIcon';
 import { DevDiskTransport, DevPlanningTransport } from './devContentTransport';
 import type { IDevContentPersistence, IOperation, IState } from './devContentTransport';
@@ -226,7 +227,7 @@ export class DevContentCommands implements IContentMutationPort {
           throw new ContentError('ALREADY_EXISTS', 'Retained content exists');
         }
         const meta = created ? null : await repository.meta(resource.kind, resource.name);
-        if (meta && (meta.scopeId !== 'common' || meta.accessVersion !== resource.accessVersion)) {
+        if (meta && (meta.scopeId !== resourceScope(resource) || meta.accessVersion !== resource.accessVersion)) {
           throw new ContentError('CONFLICT', 'Local ownership projection changed');
         }
         if (meta?.locked && action !== 'managedDetach' && action !== 'managedCopy') throw new ContentError('LOCKED', 'Platform resource');

@@ -10,6 +10,7 @@ import {
   handleDevContentBootstrap,
 } from './devContent';
 import type { IDevContentPrincipal } from './devContent';
+import { devScopesOf } from './devContentScopes';
 import { localPaletteExecution, paletteRequestOf } from './devPaletteWorkspace';
 import { devSecretsThrough } from './devSecrets';
 import { registryOf } from './devServerAuth';
@@ -71,7 +72,8 @@ async function dispatchToFactoryGate(
 ): Promise<Response> {
   const { env, state, ctx, principal, reqPath } = options;
   const palette = await paletteRequestOf(env, state, url.origin);
-  const sanitized = sanitizeForwardRequest(request, principal, palette?.disabled);
+  const scopes = devScopesOf(env).map(({ id }) => id);
+  const sanitized = sanitizeForwardRequest(request, principal, palette?.disabled, scopes);
   const paletteKey = palette?.paletteKey ? `${url.origin}|${palette.paletteKey}` : undefined;
   if (!state.worker || state.paletteKey !== paletteKey) {
     state.paletteKey = paletteKey;

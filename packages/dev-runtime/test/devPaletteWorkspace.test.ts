@@ -1,9 +1,14 @@
 import { createHash } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import type { IContentMutationTarget } from '@mosetta/content';
 import { entityArtifactPath } from '@mosetta/core/naming';
+import { connectorsFromSingleOrigin } from '@mosetta/stores';
 import { describe, expect, it, vi } from 'vitest';
 import { MOSETTA_RELEASE_CATALOG } from '../../host-platform/src/palettes/externalCatalog';
 import { createMemoryDevRuntime } from '../src/dev-runtime';
+import { openDevPaletteWorkspace } from '../src/devPaletteWorkspace';
 
 const EXTERNAL = '/__mosetta__/distributions/external';
 const POLICY = '/__mosetta__/distributions/capabilities';
@@ -44,6 +49,36 @@ function simulatedCatalog() {
 }
 
 describe('dev palette workspace', () => {
+  it('applies imported disabled distributions only when first opening the workspace', async () => {
+    const stateDir = await mkdtemp(path.join(os.tmpdir(), 'mosetta-archive-palettes-'));
+    const origin = 'http://dev.mosetta.local';
+    const profile = { stateDir, root: 'a'.repeat(64), bootstrap: 'b'.repeat(96), expiresAtMs: Date.now() + 60_000 };
+    const distributions = new URL('/__mosetta__/distributions', origin);
+    const providers = connectorsFromSingleOrigin(origin);
+    const fetchCatalog: typeof fetch = () => Promise.resolve(Response.json({ version: 1, palettes: {} }));
+    try {
+      const workspace = await openDevPaletteWorkspace(profile, [PALETTE]);
+      try {
+        const request = await workspace.palette.request(origin, providers, fetchCatalog);
+        expect(request.disabled).toEqual([PALETTE]);
+        const changed = await request.serve(new Request(distributions, {
+          method: 'PUT', headers: { origin }, body: JSON.stringify({ disabled: [] }),
+        }), true);
+        expect(changed?.status).toBe(200);
+      } finally {
+        workspace.close();
+      }
+      const reopened = await openDevPaletteWorkspace(profile, [PALETTE]);
+      try {
+        expect((await reopened.palette.request(origin, providers, fetchCatalog)).disabled).toEqual([]);
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      await rm(stateDir, { recursive: true, force: true });
+    }
+  });
+
   it('pins an external release, boots its action offline, and revokes a required grant from the Workbench doors', async () => {
     const { fetchCatalog, offline } = simulatedCatalog();
     vi.stubGlobal('fetch', fetchCatalog);
