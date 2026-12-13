@@ -1,5 +1,5 @@
 import { Errors } from '@mosetta/core';
-import { TelemetryHandle } from './requestTrace';
+import { TelemetryHandle } from '@mosetta/telemetry-core';
 import { TelemetrySanitizer } from './sanitize';
 import type {
   IClientTelemetryConfig,

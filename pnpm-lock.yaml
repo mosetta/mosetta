@@ -549,6 +549,9 @@ importers:
       '@mosetta/telemetry':
         specifier: workspace:*
         version: link:../telemetry
+      '@mosetta/telemetry-core':
+        specifier: workspace:*
+        version: link:../telemetry-core
       '@mosetta/tenancy':
         specifier: workspace:*
         version: link:../tenancy
@@ -955,6 +958,19 @@ importers:
       '@jridgewell/trace-mapping':
         specifier: ^0.3.31
         version: 0.3.31
+      '@mosetta/core':
+        specifier: workspace:*
+        version: link:../core
+      '@mosetta/telemetry-core':
+        specifier: workspace:*
+        version: link:../telemetry-core
+    devDependencies:
+      '@types/node':
+        specifier: '*'
+        version: 26.6.10
+
+  packages/telemetry-core:
+    dependencies:
       '@mosetta/core':
         specifier: workspace:*
         version: link:../core

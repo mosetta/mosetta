@@ -34,7 +34,8 @@
   },
   "dependencies": {
     "@jridgewell/trace-mapping": "^0.3.31",
-    "@mosetta/core": "workspace:*"
+    "@mosetta/core": "workspace:*",
+    "@mosetta/telemetry-core": "workspace:*"
   },
   "publishConfig": {
     "access": "public"

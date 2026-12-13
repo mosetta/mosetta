@@ -96,6 +96,9 @@
     "packages/telemetry": {
       "minLines": 90.5
     },
+    "packages/telemetry-core": {
+      "minLines": 90.5
+    },
     "packages/tenancy": {
       "minLines": 91
     },

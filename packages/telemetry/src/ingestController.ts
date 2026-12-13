@@ -7,8 +7,8 @@ import { filterSymbolicatedRecords, TelemetrySymbolicationWorker } from './inges
 import { TelemetryTailStream } from './ingestTail';
 import { TelemetryIngestParser } from './ingestValidation';
 import { TelemetrySanitizer } from './sanitize';
-import type { ITelemetryEventSchema } from './schemaTypes';
-import { TelemetrySchemaValidator } from './schemaValidator';
+import type { ITelemetryEventSchema } from '@mosetta/telemetry-core';
+import { TelemetrySchemaValidator } from '@mosetta/telemetry-core';
 import { TelemetryTokenService } from './token';
 import type {
   ITelemetryBatchRequest,

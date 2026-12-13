@@ -5,8 +5,9 @@
 // - Downstream `telemetry-ingest` enforces drop-on-overload (ClickHouse supports `ON CLUSTER` /
 //   `ReplicatedMergeTree`) so telemetry never slows down or blocks production traffic.
 import { TelemetrySanitizer } from './sanitize';
-import type { TelemetryEventToken, TTelemetryFieldsDef, TTelemetryPayloadOf } from './schema';
-import { TelemetrySchemaValidator } from './schema';
+import type { TelemetryEventToken } from './schemaValidator';
+import type { TTelemetryFieldsDef, TTelemetryPayloadOf } from './schemaTypes';
+import { TelemetrySchemaValidator } from './schemaValidator';
 import type {
   ITelemetry,
   ITelemetryContext,

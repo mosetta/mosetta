@@ -1,7 +1,7 @@
 import { Errors } from '@mosetta/core';
-import type { ITelemetryEventSchema } from './schemaTypes';
+import type { ITelemetryEventSchema } from '@mosetta/telemetry-core';
 import { TelemetryStorageError } from './errors';
-import { TelemetrySchemaValidator } from './schemaValidator';
+import { TelemetrySchemaValidator } from '@mosetta/telemetry-core';
 import type {
   ITelemetryBatchResult,
   ITelemetryEvent,

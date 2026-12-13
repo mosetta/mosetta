@@ -24,5 +24,5 @@ export type {
   TTelemetryFieldType,
   TTelemetryFieldsDef,
   TTelemetryPayloadOf,
-} from './schemaTypes';
-export { TelemetryEventToken, TelemetrySchemaValidator } from './schemaValidator';
+} from '@mosetta/telemetry-core';
+export { TelemetryEventToken, TelemetrySchemaValidator } from '@mosetta/telemetry-core';

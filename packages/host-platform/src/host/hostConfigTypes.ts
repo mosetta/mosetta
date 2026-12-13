@@ -8,7 +8,7 @@ import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { ProjectSecrets } from '@mosetta/server/secrets';
 import type { IWorkerLoader } from '@mosetta/server/types';
 import type { IStoreConnector } from '@mosetta/stores';
-import type { ITelemetrySink } from '@mosetta/telemetry';
+import type { ITelemetrySink } from '@mosetta/telemetry-core';
 import type { ITelemetryReader } from '@mosetta/telemetry/remote';
 import { HostPlatformError } from '../errors';
 import type { IHostPreview } from '../bridges/hostPreview';

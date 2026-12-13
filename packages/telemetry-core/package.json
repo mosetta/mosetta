@@ -1,0 +1,30 @@
+{
+  "name": "@mosetta/telemetry-core",
+  "version": "0.0.1",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mosetta/mosetta.git",
+    "directory": "packages/telemetry-core"
+  },
+  "description": "Portable Mosetta event emission, UUIDv7 trace IDs, validation, redaction and telemetry sink contracts.",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "devDependencies": {
+    "@types/node": "*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mosetta/core": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

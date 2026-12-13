@@ -4,8 +4,8 @@ import type {
   IProjectTelemetryCatalog,
   ITelemetryCatalogGroup,
   ITelemetryEventSchema,
-} from './schemaTypes';
-import { TelemetrySchemaValidator } from './schemaValidator';
+} from '@mosetta/telemetry-core';
+import { TelemetrySchemaValidator } from '@mosetta/telemetry-core';
 
 const hostRequestStart = TelemetrySchemaValidator.defineEvent({
   name: 'request.start',

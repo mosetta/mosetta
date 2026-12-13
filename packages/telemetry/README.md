@@ -4,6 +4,8 @@ Portable telemetry, distributed route tracing, client batching, ingest gateway, 
 
 ## Subpaths
 
+- `@mosetta/telemetry-core` exposes the event emitter, trace IDs, redaction, and the event sink contract. The host uses `/query` for MQL and `/remote` for collector transport. Install `@mosetta/telemetry-app` separately to add Workbench pages and MCP tools.
+
 - `@mosetta/telemetry` — core event types, UUIDv7 trace IDs, secret redaction and attribute limits, `RequestTrace` server envelope, and `ITelemetry` handle helpers.
 - `@mosetta/telemetry/token` — WebCrypto HMAC-SHA256 ingest token signing/verification and cookie-less daily visitor hashing.
 - `@mosetta/telemetry/client` — browser batcher (`sendBeacon` / `keepalive` fetch, periodic flush, fast error flush, `pagehide`, global error listeners).

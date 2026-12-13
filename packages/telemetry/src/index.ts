@@ -61,7 +61,7 @@ export type {
   TTelemetryListener,
   TTelemetryStage,
 } from './types';
-export { TraceIdGenerator } from './uuidv7';
+export { TraceIdGenerator } from '@mosetta/telemetry-core';
 export {
   TELEMETRY_MAX_ATTR_BYTES,
   TELEMETRY_MAX_ATTR_KEYS,
@@ -69,15 +69,15 @@ export {
   TELEMETRY_MAX_MESSAGE,
   TELEMETRY_MAX_NAME,
   TelemetrySanitizer,
-} from './sanitize';
-export type { IErrorFingerprintParts, IExtractedErrorInfo } from './sanitize';
+} from '@mosetta/telemetry-core';
+export type { IErrorFingerprintParts, IExtractedErrorInfo } from '@mosetta/telemetry-core';
 export {
   NOOP_TELEMETRY,
   RequestTrace,
   TRACE_ID_HEADER,
   TelemetryHandle,
-} from './requestTrace';
-export type { TRequestTraceErrorArgs, TTelemetryLogArgs } from './requestTrace';
+} from '@mosetta/telemetry-core';
+export type { TRequestTraceErrorArgs, TTelemetryLogArgs } from '@mosetta/telemetry-core';
 export {
   HOST_TELEMETRY_EVENTS,
   HOST_TELEMETRY_EVENT_TOKENS,

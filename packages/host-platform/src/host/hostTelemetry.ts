@@ -1,8 +1,8 @@
 import type { IFactoryTelemetry } from '@mosetta/server/factoryGate';
 import { StoreConnectors, tileHostsOf } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
-import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry';
-import type { ITelemetrySink } from '@mosetta/telemetry';
+import { RequestTrace, TRACE_ID_HEADER } from '@mosetta/telemetry-core';
+import type { ITelemetrySink } from '@mosetta/telemetry-core';
 import { HttpTelemetryReader, HttpTelemetrySink } from '@mosetta/telemetry/remote';
 import type { ITelemetryReader } from '@mosetta/telemetry/remote';
 import { TelemetrySchemaCatalog } from '@mosetta/telemetry/schema';

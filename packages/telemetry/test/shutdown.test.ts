@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { TelemetryIngestBuffer } from '../src/ingestBuffer';
 import { TelemetryNodeIngestServer } from '../src/ingestNode';
 import { MemoryTelemetryStore } from '../src/memory';
-import { RequestTrace } from '../src/requestTrace';
+import { RequestTrace } from '@mosetta/telemetry-core';
 
 describe('ingest shutdown', () => {
   it('finishes the active store write before closing and stops accepting events', async () => {
