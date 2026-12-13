@@ -5,6 +5,7 @@ import { ConnectorHandle } from '@mosetta/stores';
 import { MemoryRegistry } from '@mosetta/tenancy';
 import type { IExternalTileHostRecord } from '@mosetta/tenancy';
 import { ExternalTileHostPolicy } from '../src/palettes';
+import { ExternalCatalog } from '../src/palettes/externalCatalog';
 import { externalCatalogFetch, serveExternalCode } from '../src/palettes/externalCodeStore';
 import { EXTERNAL_TILE_HOSTS_PATH, handleExternalTileHosts, palettesKeyOf, providersFor } from '../src/platform';
 import type { IExternalTileHostsHere } from '../src/platform';
@@ -121,6 +122,17 @@ async function fixture() {
 }
 
 describe('external releases', () => {
+  it('calls the Worker fetch with the global receiver and manual redirects', async () => {
+    function fetchImpl(this: unknown, input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
+      expect(this).toBe(globalThis);
+      expect(new Request(input).url).toBe(`${BASE}index.json`);
+      expect(init?.redirect).toBe('manual');
+      return Promise.resolve(Response.json(index(PALETTE, '1.0.0')));
+    }
+    const catalog = new ExternalCatalog(fetchImpl, new Set([BASE]));
+    expect(await catalog.index(BASE)).toMatchObject({ palettes: { [PALETTE]: { latest: '1.0.0' } } });
+  });
+
   it('rejects private and malformed catalog URLs', () => {
     expect(ExternalTileHostPolicy.normalizeUrl(`${BASE}index.json?ignored=1`)).toEqual({ ok: true, url: BASE });
     for (const bad of ['', 'not-a-url', 'http://cdn.test/', 'https://user:pass@cdn.test/', 'https://127.0.0.1/',

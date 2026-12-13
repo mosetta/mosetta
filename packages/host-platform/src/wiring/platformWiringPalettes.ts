@@ -22,6 +22,7 @@ export function projectPalettePorts(platform: Pick<IPortablePlatformConfig, 'reg
   const invalidateProject = () => platform.invalidatePublicProject?.(project.subdomain);
   const externalTileHosts: IExternalTileHostsHere = {
     store,
+    fetchImpl: catalogFetch,
     trustedBases,
     invalidate: invalidateProject,
     consented: (host) => project.paletteCapabilities?.some((policy) => (

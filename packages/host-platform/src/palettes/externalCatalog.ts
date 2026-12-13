@@ -216,7 +216,11 @@ function releaseFiles(release: IExternalCatalogRelease): IExternalFile[] {
 
 /** A bounded reader for a controlled HTTPS origin. Runtime reads use the stored snapshot. */
 export class ExternalCatalog {
-  constructor(private readonly fetchImpl: typeof fetch, private readonly trustedBases: ReadonlySet<string>) {}
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(fetchImpl: typeof fetch, private readonly trustedBases: ReadonlySet<string>) {
+    this.fetchImpl = fetchImpl.bind(globalThis);
+  }
 
   normalize(value: string): string {
     const normalized = ExternalTileHostPolicy.normalizeUrl(value);
