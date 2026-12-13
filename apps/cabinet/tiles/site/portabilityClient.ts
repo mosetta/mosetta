@@ -7,10 +7,6 @@ export interface ISiteImportResultJson {
   readonly appDatabaseRestored: boolean;
 }
 
-export type TSiteExportActionResult
-  = | { readonly ok: true; readonly blob: Blob; readonly filename: string }
-    | { readonly ok: false; readonly message: string };
-
 export type TSiteImportActionResult
   = | { readonly ok: true; readonly summary: ISiteImportResultJson }
     | { readonly ok: false; readonly message: string };
@@ -29,32 +25,20 @@ async function readErrorMessage(response: Response): Promise<string> {
 export class SitePortabilityClient {
   private readonly base: string;
 
-  constructor(private readonly subdomain: string) {
+  constructor(subdomain: string) {
     this.base = `/__mosetta__/sites/${encodeURIComponent(subdomain)}`;
   }
 
-  async exportArchive(): Promise<TSiteExportActionResult> {
-    try {
-      const res = await fetch(`${this.base}/site-export`, {
-        method: 'GET',
-        headers: { accept: 'application/gzip, application/json' },
-      });
-      if (!res.ok) return { ok: false, message: await readErrorMessage(res) };
-      const blob = await res.blob();
-      return { ok: true, blob, filename: `${this.subdomain}.mosetta-site.tar.gz` };
-    } catch {
-      // fallback: surface network failure cleanly in UI
-      return { ok: false, message: 'Could not reach the platform to export this site' };
-    }
+  get exportUrl(): string {
+    return `${this.base}/site-export`;
   }
 
   async importArchive(file: File): Promise<TSiteImportActionResult> {
     try {
-      const bytes = await file.arrayBuffer();
       const res = await fetch(`${this.base}/site-import`, {
         method: 'POST',
         headers: { 'content-type': 'application/gzip', accept: 'application/json' },
-        body: bytes,
+        body: file,
       });
       if (!res.ok) return { ok: false, message: await readErrorMessage(res) };
       const summary = (await res.json()) as ISiteImportResultJson;

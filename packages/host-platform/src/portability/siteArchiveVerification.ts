@@ -1,8 +1,9 @@
 import { gunzip, parseTar } from '@mosetta/tar';
 import { safeStoreKey } from '@mosetta/stores';
 import { BackupIntegrityError } from './errors';
-import { LEGACY_SITE_ARCHIVE_FORMAT, SITE_ARCHIVE_FORMAT, sha256Hex } from './manifest';
-import type { ISiteArchiveManifest } from './manifest';
+import { LEGACY_SITE_ARCHIVE_FORMAT, SITE_ARCHIVE_FORMAT, sha256Hex } from './siteArchiveFormat';
+import type { ISiteArchiveManifest } from './siteArchiveFormat';
+import { SITE_MEMORY_PATH } from './siteArchiveMemory';
 import { SITE_REGISTRY_PATH, SiteRegistryState } from './siteRegistryState';
 import type { ISiteStateRecord } from './siteRegistryState';
 
@@ -15,7 +16,7 @@ export function assertProjectId(id: string): void {
 }
 
 export function assertArchivePath(path: string): void {
-  if (path === 'db/app.sql' || path === SITE_REGISTRY_PATH) return;
+  if (path === 'db/app.sql' || path === SITE_REGISTRY_PATH || path === SITE_MEMORY_PATH) return;
   const prefix = typeof path === 'string' && ['content/', 'media/'].find((p) => path.startsWith(p));
   if (prefix) {
     const key = path.slice(prefix.length);
@@ -73,7 +74,7 @@ function readRegistry(input: Uint8Array | undefined): SiteRegistryState | null {
   return new SiteRegistryState(payload.records);
 }
 
-export async function verifySiteArchive(archiveBytes: Uint8Array, selected?: string): Promise<{
+export async function verifySiteArchive(archiveBytes: Uint8Array, selected: string | undefined, mediaBytesMatchType: (bytes: Uint8Array, type: string) => boolean): Promise<{
   byName: Map<string, Uint8Array>; manifest: ISiteArchiveManifest; targetProjectId: string; state: SiteRegistryState | null;
 }> {
   const tarBytes = await gunzip(archiveBytes);
@@ -94,6 +95,7 @@ export async function verifySiteArchive(archiveBytes: Uint8Array, selected?: str
   if (manifest.format === SITE_ARCHIVE_FORMAT && !state && [...byName.keys()].some((p) => p.startsWith('content/__mosetta_media__/'))) {
     throw new BackupIntegrityError('Managed media objects require editor metadata');
   }
-  state?.validate(byName, manifest.projectId);
+  if (!state && byName.has(SITE_MEMORY_PATH)) throw new BackupIntegrityError('Project memory requires editor metadata');
+  state?.validate(byName, manifest.projectId, mediaBytesMatchType);
   return { byName, manifest, targetProjectId, state };
 }

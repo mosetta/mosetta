@@ -20,7 +20,6 @@ import {
   sha256Hex,
 } from '../src/index';
 import * as backupRuntime from '../src/runtime';
-import type { ISitePortabilityConfig } from '../src/siteArchive';
 import { SqlSiteArchiveBucket } from '../src/sqlSiteArchiveBucket';
 
 const ENCODER = new TextEncoder();
@@ -108,8 +107,10 @@ class MockS3Store {
           ? init.body
           : ENCODER.encode(typeof init?.body === 'string' ? init.body : '');
       const headers = new Headers(init?.headers);
+      const match = headers.get('if-match');
+      if (match && this.get(bucket, key)?.etag !== match) return Promise.resolve(new Response(null, { status: 412 }));
       this.put(bucket, key, body, headers.get('content-type') ?? 'application/octet-stream');
-      return Promise.resolve(new Response(null, { status: 200 }));
+      return Promise.resolve(new Response(null, { status: 200, headers: { etag: this.get(bucket, key)!.etag } }));
     }
 
     if (method === 'DELETE') {
@@ -164,7 +165,7 @@ class MockSqldServer {
           return { type: 'ok', response: { type: 'sequence' } };
         }
         const sql = req.stmt?.sql ?? '';
-        if (sql.includes('FROM projects')) {
+        if (sql.startsWith('SELECT id, subdomain,') && sql.includes('FROM projects')) {
           return {
             type: 'ok',
             response: {
@@ -182,7 +183,7 @@ class MockSqldServer {
             },
           };
         }
-        if (sql.includes('FROM project_tile_palettes')) {
+        if (sql.includes('FROM palette_attachments')) {
           const rows = this.projects.flatMap((p) => p.palettes.map((brand) => [
             { type: 'text', value: p.id },
             { type: 'text', value: brand },
@@ -707,7 +708,7 @@ describe('@mosetta/backup', () => {
     };
     const service = new SitePortabilityService({
       s3: store, projectsBucket: 'content', cdnBucket: 'media', sqlContentManifests: true, sqld,
-    } as unknown as ISitePortabilityConfig);
+    });
     const key = (id: string) => `projects/${id}/manifest.json`;
     const current = ENCODER.encode(JSON.stringify({
       version: 1, revision: 1, generation: 'source-1', config: {}, icon: null,
@@ -740,6 +741,25 @@ describe('@mosetta/backup', () => {
     expect((await service.exportSite('source')).manifest.files).toEqual(exported.manifest.files);
     registry.exec('UPDATE project_content_heads SET revision=2, generation=\'source-2\' WHERE project_id=\'source\'');
     await expect(service.exportSite('source')).rejects.toThrow('disagrees with the captured editor head');
+  });
+
+  it('uses the captured object ETag to replace both S3 and SQL-backed bootstrap manifests', async () => {
+    using registry = migrated();
+    const source = new MockS3Store();
+    const store = new SqlSiteArchiveBucket({ endpoint: 'http://source', credentials: CREDS, fetch: source.fetch }, d1Like(registry), 'content');
+    const before = ENCODER.encode('starter');
+    const after = ENCODER.encode('restored');
+    for (const key of ['projects/target/manifest.json', 'projects/target/regular.json']) {
+      const bucket = 'content';
+      source.put(bucket, key, before);
+      const initial = await store.getBytes(bucket, key);
+      expect(initial?.bytes).toEqual(before);
+      const file = { bucket, key, bytes: after, contentType: 'application/json' };
+      await expect(store.replaceSiteFile(file, 'stale-etag')).rejects.toMatchObject({ status: 409 });
+      expect((await store.getBytes(bucket, key))?.bytes).toEqual(before);
+      const etag = await store.replaceSiteFile(file, initial!.etag);
+      expect(await store.getBytes(bucket, key)).toMatchObject({ bytes: after, etag });
+    }
   });
 
   it('exposes edge-safe runtime subpath without CLI helpers', () => {

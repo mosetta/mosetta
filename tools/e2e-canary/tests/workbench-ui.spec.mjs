@@ -4,7 +4,8 @@ import { loadCanaryEnv, requireAccount, uniqueSubdomain } from '../lib/env.mjs';
 import { attachPageDiagnostics } from '../lib/diagnostics.mjs';
 import { expectSettingsContrast, expectTextContrast, inWorkbenchThemes } from '../lib/contrast.mjs';
 import { acceptInvitationInBrowser, mintProjectProgramToken, signInWithWorkOs } from '../lib/auth.mjs';
-import { createSiteInCabinet, retireLeftoverCanarySites, retireSiteInCabinet } from '../lib/cabinet.mjs';
+import { createSiteInCabinet, retireLeftoverCanarySites, retireSiteInCabinet, verifyCabinetSiteSettings } from '../lib/cabinet.mjs';
+import { verifyCabinetNewSiteLayout } from '../lib/cabinetLayout.mjs';
 import { verifyMcpSession } from '../lib/paletteDeploy.mjs';
 import { insertFromBlockPicker, openSelectedBlockSettings, pickSelectOption, publishCurrentDraft, selectWorkbenchScope, waitForCanvasReady, waitForDraftSaved } from '../lib/workbench.mjs';
 
@@ -146,16 +147,23 @@ async function verifyCabinetSiteLayout(page, env, subdomain) {
     await page.setViewportSize({ width: 900, height: 900 });
     const name = page.getByRole('heading', { name: subdomain, exact: true });
     await expect(name).toBeVisible();
-    expect(await name.evaluate((heading) => heading.scrollWidth - heading.clientWidth)).toBeLessThanOrEqual(1);
+    const shell = page.getByTestId('cabinet-shell');
+    const toggle = page.getByTestId('cabinet-theme-toggle');
+    const initialTheme = await shell.getAttribute('data-theme');
+    for (const theme of ['dark', 'light']) {
+      if (await shell.getAttribute('data-theme') !== theme) await toggle.click();
+      await expect(shell).toHaveAttribute('data-theme', theme);
+      expect(await name.evaluate((heading) => heading.scrollWidth - heading.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    if (await shell.getAttribute('data-theme') !== initialTheme) await toggle.click();
     await page.getByTestId('site-remove').click();
-    const removeField = await expectCabinetFieldStyles(page.getByTestId('site-remove-name'));
+    await expectCabinetFieldStyles(page.getByTestId('site-remove-name'));
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await page.goto(`${env.platformOrigin}/sites/${subdomain}/secrets`);
     await expect(page.getByTestId('site-secrets-moved')).toBeVisible();
     await expect(page.locator('[data-test-id="site-settings-tab"][aria-current="page"]')).toHaveCount(0);
     await page.getByRole('link', { name: 'Your domain', exact: true }).click();
-    const domainField = await expectCabinetFieldStyles(page.getByTestId('site-domain-input'));
-    expect(removeField).toEqual(domainField);
+    await expect(page.getByTestId('site-domains-workbench-link')).toHaveAttribute('href', `${env.siteOrigin(subdomain)}/workbench/domains`);
   } finally {
     if (initialViewport) await page.setViewportSize(initialViewport);
   }
@@ -231,6 +239,12 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await denyBtn.click();
         await expect(ownerPage.getByRole('heading', { name: /Program connection cancelled/i })).toBeVisible({ timeout: 30_000 });
       });
+
+      if (env.target !== 'prod') {
+        await test.step('@ui:cabinet.projects.new-site-layout Owner checks the empty site card and address field', async () => {
+          await verifyCabinetNewSiteLayout(ownerPage, env);
+        });
+      }
 
       await test.step('2. @ui:cabinet.projects.create-limit-and-retire @ui:cabinet.shell.auth-consent-and-keys Owner creates site, verifies 1/1 limit-reached UI (Home & /start), and tests /account program key revoke', async () => {
         await createSiteInCabinet(ownerPage, env, subdomain);
@@ -1064,4 +1078,83 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
       await ownerContext.close().catch(() => undefined);
     }
   });
+});
+
+test('Workbench Domains manages a custom hostname and fits both themes', async ({ browser }, testInfo) => {
+  const env = loadCanaryEnv();
+  test.skip(env.target === 'prod', 'The Domains migration is verified on stage installations.');
+  const owner = requireAccount(env.owner, 'owner');
+  const context = await browser.newContext(owner.storageState ? { storageState: owner.storageState } : {});
+  const page = await context.newPage();
+  const subdomain = uniqueSubdomain('e2e-domains');
+  const siteOrigin = env.siteOrigin(subdomain);
+  const domain = `${subdomain}.example.com`;
+  let shouldRetire = false;
+  try {
+    await signInWithWorkOs(page, env, owner);
+    shouldRetire = true;
+    await createSiteInCabinet(page, env, subdomain, { retireLeftovers: false });
+
+    const surface = page.getByTestId('workbench-domains');
+    const field = surface.getByTestId('workbench-domain-input');
+    const row = surface.getByTestId('workbench-custom-domain').filter({ hasText: domain });
+    await test.step('@ui:cabinet.site.domains-and-portability @ui:workbench.domains.manage-and-read @action:editor.domains.list @action:editor.domains.add @action:editor.domains.verify', async () => {
+      await verifyCabinetSiteSettings(page, env, subdomain);
+      await page.getByTestId('site-domains-workbench-link').click();
+      await expect(page).toHaveURL(`${siteOrigin}/workbench/domains`);
+      await expect(page.getByTestId('workbench-nav-domains')).toHaveAttribute('aria-current', 'page');
+      await expect(page.getByTestId('workbench-nav-secrets')).not.toHaveAttribute('aria-current', 'page');
+      await expect(surface.getByTestId('workbench-site-address')).toHaveAttribute('href', siteOrigin);
+      await expect(surface.getByText('No custom domains connected yet.')).toBeVisible();
+      await surface.getByText('Serve blog paths through Vercel').click();
+      await expect(surface.getByRole('textbox', { name: 'Vercel rewrite configuration' })).toContainText(`${siteOrigin}/blog`);
+      await surface.getByText('Serve blog paths through Vercel').click();
+      await field.fill(domain);
+      await surface.getByRole('button', { name: 'Add domain' }).click();
+      await expect(row.getByText('Pending DNS')).toBeVisible();
+      await expect(row.getByTestId('workbench-domain-dns')).toContainText(`_mosetta.${domain}`);
+      await row.getByRole('button', { name: 'Verify DNS' }).click();
+      await expect(row.getByRole('status')).toContainText(`_mosetta.${domain}`);
+      await expect(row.getByText('Pending DNS')).toBeVisible();
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(row.getByText('Pending DNS')).toBeVisible();
+    });
+
+    await test.step('@ui:workbench.domains.theme-and-layout', async () => {
+      await inWorkbenchThemes(page, async (theme) => {
+        for (const width of [1440, 900]) {
+          await page.setViewportSize({ width, height: 900 });
+          const horizontalOverflow = await surface.evaluate((element) => element.scrollWidth - element.clientWidth);
+          expect(horizontalOverflow).toBeLessThanOrEqual(1);
+          await expectTextContrast(surface.getByRole('heading', { name: 'Domains', exact: true }));
+          await expectTextContrast(surface.getByTestId('workbench-site-address'));
+          await expectTextContrast(row.getByText('Pending DNS'));
+          await field.fill(domain);
+          await expectTextContrast(field);
+          await expectTextContrast(surface.getByRole('button', { name: 'Add domain' }));
+          await field.focus();
+          await expect(field).toHaveCSS('outline-style', 'none');
+          await expect(field).not.toHaveCSS('box-shadow', 'none');
+          await field.clear();
+          await testInfo.attach(`workbench-domains-${theme}-${width}.png`, { body: await surface.screenshot(), contentType: 'image/png' });
+        }
+      });
+    });
+
+    await test.step('@action:editor.domains.remove', async () => {
+      await row.getByRole('button', { name: 'Disconnect', exact: true }).click();
+      await row.getByRole('button', { name: 'Cancel' }).click();
+      await expect(row).toBeVisible();
+      await row.getByRole('button', { name: 'Disconnect', exact: true }).click();
+      await row.getByRole('button', { name: 'Disconnect domain' }).click();
+      await expect(row).toHaveCount(0);
+      await expect(surface.getByText('No custom domains connected yet.')).toBeVisible();
+    });
+  } finally {
+    try {
+      if (shouldRetire) expect(await retireSiteInCabinet(page, env, subdomain)).toBe(true);
+    } finally {
+      await context.close();
+    }
+  }
 });

@@ -151,7 +151,7 @@ const EXACT_PLATFORM_ROUTES: Readonly<Record<string, TPlatformRouteHandler>> = {
   [EXTERNAL_TILE_HOSTS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleExternalTileHosts(request, config.externalTileHosts, mayHere(config, session.sub, 'palettes.manage'))),
   [SITE_EXPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteExport(request, config.sitePortability, ownsHere(config, session.sub))),
   [SITE_IMPORT_PATH]: (request, config) => editorsOnly(request, config, (session) => handleSiteImport(request, config.sitePortability, ownsHere(config, session.sub))),
-  [DOMAINS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleProjectDomains(request, config.domains, mayHere(config, session.sub, 'secrets.manage'))),
+  [DOMAINS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleProjectDomains(request, config.domains, ownsHere(config, session.sub))),
   [MEMBERS_PATH]: (request, config) => editorsOnly(request, config, (session) => handleMembers(request, config.members, { userId: session.sub, ceiling: config.people.get(session.sub) ?? [] })),
   [SCOPES_PATH]: (request, config) => editorsOnly(request, config, (session) => handleScopes(request, config.scopes, { userId: session.sub, ceiling: config.people.get(session.sub) ?? [] })),
 };
@@ -163,6 +163,7 @@ export const platformRoutes: IHostExtension<IProjectConfig> = {
   describe: (config) => ({
     platformOrigin: config.cabinetOrigin ?? (config.platformDomain ? `https://${config.platformDomain}` : null),
     ...(config.siteCode ? { forge: FORGE_PREFIX } : {}),
+    ...(config.domains?.siteOrigin ? { domainsOrigin: config.domains.siteOrigin } : {}),
   }),
   needsEditors: (pathname) => pathname in EXACT_PLATFORM_ROUTES
     || pathname === '/__mosetta__/invitations'

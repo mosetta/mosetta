@@ -40,7 +40,7 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
         siteCreated = true;
       });
 
-      await test.step('3. @ui:cabinet.site.domains-and-portability Owner verifies Cabinet Domain tab and Workbench secrets handoff', async () => {
+      await test.step('3. @ui:cabinet.site.domains-and-portability Owner verifies the Cabinet settings handoffs', async () => {
         await verifyCabinetSiteSettings(ownerPage, env, subdomain);
       });
 
@@ -294,6 +294,16 @@ test.describe('Mosetta Full Platform E2E Canary', () => {
         expect([401, 403]).toContain(hostSecretsProbe.status());
         const secretsProbe = await editorContext.request.get(`${env.platformOrigin}/__mosetta__/sites/${encodeURIComponent(subdomain)}/secrets`);
         expect([401, 403]).toContain(secretsProbe.status());
+
+        if (env.target !== 'prod') {
+          await editorPage.getByTestId('workbench-nav-domains').click();
+          const domains = editorPage.getByTestId('workbench-domains');
+          await expect(domains.getByText('Only a project owner can manage custom domains.')).toBeVisible();
+          await expect(domains.getByTestId('workbench-site-address')).toHaveAttribute('href', siteOrigin);
+          await expect(domains.getByRole('button', { name: 'Add domain' })).toHaveCount(0);
+          const mutation = await editorContext.request.post(`${siteOrigin}/__mosetta__/domains`, { data: { domain: 'other.example.com' } });
+          expect(mutation.status()).toBe(403);
+        }
 
         // Editor opens Pages, switches to Blog scope, creates and publishes /blog-post -> MUST SUCCEED.
         await editorPage.getByTestId('workbench-nav-pages').click();

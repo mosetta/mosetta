@@ -1,23 +1,19 @@
 /**
- * @ui-surface cabinet.site — Project settings: custom domains, portability, and Workbench secrets handoff
- * @ui-case cabinet.site.domains-and-portability [browser] — Owner inspects custom domain tab and Workbench secrets handoff in Cabinet
+ * @ui-surface cabinet.site — Project settings, portability, and handoffs to Workbench
+ * @ui-case cabinet.site.domains-and-portability [browser] — Owner opens the Domains and Secrets handoffs from Cabinet settings
  */
 // A SITE'S SETTINGS in the cabinet — `/sites/<name>/<tab>`: the site on top with its doors (the
 // editor, the site), and what can be set of it, a tab each. The list of sites keeps its cards
 // compact and leads here; a new setting is a new tab, not a longer card. Client-rendered like the
 // list: the answer depends on the person's session (the same account, read by the cabinet's own code).
-//
-// The tabs a person sees are the ones that apply: the distributions and the secrets are a shared
-// site's owner's (a dedicated site has its own code and keys); the own-domain rules are anyone's to read.
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { defineComponentSide, Link, useIsPreviewMode, useRouteParam } from '@mosetta/react';
 import '@mosetta/ui/platform-theme.css';
 import { useServerAction } from '@mosetta/react/server-action';
 import { EServerActionStart } from '@mosetta/server-action/core';
-import { CabinetHelpers, DomainSettings, ICONS, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from '../projects/cabinet';
+import { CabinetHelpers, ICONS, SignIn, SiteFace, STATUS_LABEL, TopBar, useAccount } from '../projects/cabinet';
 import type { IProject } from '../projects/cabinet';
-import { CustomDomainsSettings } from './domains';
 import { PortabilitySettings } from './portability';
 import { siteIconToken } from './siteCommon';
 import type { IIconAsk } from './siteCommon';
@@ -49,7 +45,26 @@ function SecretsMovedNotice({ site }: { site: IProject }) {
   );
 }
 
-// the site's tile palettes and secrets are managed inside its workbench
+function DomainsMovedNotice({ site }: { readonly site: IProject }) {
+  return (
+    <section className="cab-settings__section"
+             data-test-id="site-domains-moved">
+      <h2 className="cab-settings__title">Domains moved to Workbench</h2>
+      <p className="cab-settings__text">
+        Find your site address, connect custom domains, and check DNS in this site&apos;s Workbench.
+      </p>
+      <div>
+        <a className="cab-button cab-button--primary"
+           data-test-id="site-domains-workbench-link"
+           href={`https://${site.host}/workbench/domains`}>
+          Open Domains in Workbench
+        </a>
+      </div>
+    </section>
+  );
+}
+
+// the site's tile palettes, domains and secrets are managed inside its workbench
 function tabsOf(site: IProject): ITab[] {
   return [
     ...(site.secrets ? [{
@@ -60,12 +75,7 @@ function tabsOf(site: IProject): ITab[] {
     {
       id: 'domain',
       title: 'Your domain',
-      render: () => (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <CustomDomainsSettings site={site} />
-          <DomainSettings site={site} />
-        </div>
-      ),
+      render: () => <DomainsMovedNotice site={site} />,
     },
   ];
 }

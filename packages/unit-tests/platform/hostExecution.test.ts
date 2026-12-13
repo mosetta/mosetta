@@ -12,6 +12,7 @@ import { IdentityReplies } from '../../auth-service/src/consumerEntry';
 import type { IIdentityServiceBinding } from '../../auth-service/src/consumerEntry';
 import { identityConsumerOf } from '../../auth-service/src/consumerEntry';
 import { hostExecutionOf } from '../../host-platform/src/host';
+import { DOMAINS_PATH } from '../../host-platform/src/platform';
 import type { IHostCallbackIdentity } from '../../host-platform/src/host';
 import { callerOutboundRequest } from '../../host-platform/src/host';
 import type { ICallerOutboundProps } from '../../host-platform/src/host';
@@ -155,6 +156,23 @@ function callbackOf(execution: IRequestExecution): ICallerFetch {
 }
 
 describe('host execution callback authority', () => {
+  it('grants the exact custom-domain method to an admitted domains action on a supporting host', async () => {
+    const f = await fixture();
+    const bind = vi.fn().mockResolvedValue({ slot: 'content', seal: {}, admission: {} });
+    const execute = hostExecutionOf(f.identityPort, { ...f.config, domainsAvailable: true, contentSourcePolicy: { bind } }, f.ctx);
+    const methodByAction = { listProjectDomains: 'GET', addProjectDomain: 'POST', verifyProjectDomain: 'PUT', removeProjectDomain: 'DELETE' };
+    for (const [actionName, method] of Object.entries(methodByAction)) {
+      await execute(f.admitted(), { ...TARGET, actionName, capabilities: ['host.outbound'] });
+      const paths = f.captured.at(-1)?.destinations[0].paths;
+      expect(paths?.filter(({ path }) => path === DOMAINS_PATH)).toEqual([{ path: DOMAINS_PATH, methods: [method] }]);
+    }
+    await execute(f.admitted(), { ...TARGET, actionName: 'readPage', capabilities: ['host.outbound'] });
+    expect(f.captured.at(-1)?.destinations[0].paths.some(({ path }) => path === DOMAINS_PATH)).toBe(false);
+    bind.mockResolvedValue(null);
+    await execute(f.admitted(), { ...TARGET, actionName: 'addProjectDomain', capabilities: ['host.outbound'] });
+    expect(f.captured.at(-1)?.destinations[0].paths.some(({ path }) => path === DOMAINS_PATH)).toBe(false);
+  });
+
   it('freezes a finite child from the selected programme in the actual project instead of reopening Owner rights', async () => {
     const f = await fixture();
     const request = f.admitted();

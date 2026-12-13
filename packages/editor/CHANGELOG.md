@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.126
+
+- Manage the project address and custom domains in Workbench.
+
 ## 0.0.125
 
 - Let project owners grant program keys permission to manage telemetry alerts and dashboards.

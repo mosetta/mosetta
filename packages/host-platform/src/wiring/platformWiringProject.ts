@@ -8,7 +8,7 @@ import type { TPeople } from '../host/people';
 import { projectPermissions } from '../permissions/projectPermissions';
 import type { IPalettesHere } from '../platform/palettesSwitch';
 import type { IProjectConfig } from '../platform/project';
-import { providersFor } from '../platform/provisioning';
+import { hostOf, providersFor } from '../platform/provisioning';
 import type { IPlatformDistribution } from '../platform/provisioning';
 import type { IRepositoryReach } from '../platform/resources';
 import { apiOriginOf, subdomainOf } from './hostWiring';
@@ -73,6 +73,7 @@ function palettesOf(
 function domainsOf(
   platform: IPortablePlatformConfig,
   project: IProjectRecord,
+  scheme: 'http' | 'https',
 ): NonNullable<IProjectConfig['domains']> {
   return {
     list: () => platform.registry.domains.list(project.id),
@@ -80,6 +81,7 @@ function domainsOf(
     add: (rawDomain) => platform.registry.domains.add(project.id, rawDomain),
     markVerified: (id) => platform.registry.domains.markVerified(project.id, id),
     remove: (id) => platform.registry.domains.remove(project.id, id),
+    siteOrigin: `${scheme}://${hostOf(project, platform)}`,
     cnameTarget: platform.platformDomain ? `sites.${platform.platformDomain}` : platform.projectsDomain,
     disallowedSuffixes: [platform.projectsDomain, ...(platform.platformDomain ? [platform.platformDomain] : [])],
     invalidate: (domain) => platform.invalidatePublicProject?.(domain),
@@ -133,7 +135,7 @@ export function projectConfigFor(
       remove: (id) => platform.registry.externalTileHosts.remove(project.id, id),
     },
     sitePortability: platform.sitePortabilityFor?.(project) ?? null,
-    domains: domainsOf(platform, project),
+    domains: domainsOf(platform, project, scheme),
     members: membersOf(platform, project),
     scopes: {
       state: () => platform.registry.roleState(project.id),

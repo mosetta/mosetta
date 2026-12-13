@@ -26,6 +26,7 @@ import {
   AssistantIcon,
   BackIcon,
   DistributionsIcon,
+  DomainsIcon,
   FoldIcon,
   HomeIcon,
   PagesIcon,
@@ -52,13 +53,11 @@ export interface ISidebarProps {
   readonly onCompact: (compact: boolean) => void;
   readonly onPinned: (pinned: boolean) => void;
 }
-
-type TNavTarget = 'home' | 'distributions' | 'studio' | 'api' | 'scopes' | 'people' | 'roles' | 'secrets' | 'telemetry' | TContentKind;
+type TNavTarget = 'home' | 'distributions' | 'studio' | 'api' | 'scopes' | 'people' | 'roles' | 'secrets' | 'domains' | 'telemetry' | TContentKind;
 
 function viewOfNavTarget(target: TNavTarget): TWorkbenchView {
   return target === 'pages' || target === 'prefabs' ? { view: 'list', kind: target } : { view: target };
 }
-
 function isPlainLeftClick(event: MouseEvent<HTMLAnchorElement>): boolean {
   return !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }
@@ -203,13 +202,16 @@ function SidebarNavLinks({ view, project, compact, assistant, pathTo, nav }: {
                icon={DistributionsIcon}
                nav={nav}
                tooltip={compact ? 'Tile palettes' : undefined}>Tile palettes</NavItem>
-      <NavItem active={view.view === 'secrets'}
-               target="secrets"
-               href={pathTo('secrets')}
-               testId="workbench-nav-secrets"
-               icon={SecretsIcon}
-               nav={nav}
-               tooltip={compact ? 'Secrets' : undefined}>Secrets</NavItem>
+      {([['domains', 'Domains', DomainsIcon], ['secrets', 'Secrets', SecretsIcon]] as const).map(([target, title, icon]) => (
+        <NavItem key={target}
+                 active={view.view === target}
+                 target={target}
+                 href={pathTo(target)}
+                 testId={`workbench-nav-${target}`}
+                 icon={icon}
+                 nav={nav}
+                 tooltip={compact ? title : undefined}>{title}</NavItem>
+      ))}
       <SidebarCapabilityLinks view={view}
                               project={project}
                               compact={compact}

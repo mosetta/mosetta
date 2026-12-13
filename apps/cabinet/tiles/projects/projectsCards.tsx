@@ -209,7 +209,8 @@ export function NewSiteCard({ account }: { account: IAccount }): ReactElement | 
           : <p className="cab-new__hint">Letters, digits and hyphens. The site starts with a home page and its editor.</p>}
       </div>
       <div className="cab-new__row">
-        <div className="cab-new__address">
+        <div className="cab-new__address"
+             data-test-id="cab-new-site-address">
           <input id="cab-new-subdomain"
                  className="cab-new__input"
                  value={subdomain}
@@ -218,7 +219,8 @@ export function NewSiteCard({ account }: { account: IAccount }): ReactElement | 
                  autoComplete="off"
                  spellCheck={false}
                  onChange={(e) => setSubdomain(e.target.value.toLowerCase())} />
-          <span className="cab-new__domain">.{account.projectsDomain}</span>
+          <span className="cab-new__domain"
+                data-test-id="cab-new-site-domain">.{account.projectsDomain}</span>
         </div>
         <button className="cab-button cab-button--primary"
                 type="submit"

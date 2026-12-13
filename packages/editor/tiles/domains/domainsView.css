@@ -1,0 +1,104 @@
+.wb-domains__body,
+.wb-domains__list,
+.wb-domains__field {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.wb-domains__body > .wb-panel {
+  margin: 0;
+}
+
+.wb-domains__form,
+.wb-domains__record-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px 12px;
+}
+
+.wb-domains__form {
+  align-items: flex-end;
+}
+
+.wb-domains__form .wb-button {
+  align-self: flex-end;
+}
+
+.wb-domains__field {
+  flex: 1 1 230px;
+  max-width: 420px;
+  gap: 6px;
+}
+
+.wb-domains__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wb-domains .wb-domains__record {
+  margin: 0;
+  background: var(--nc-surface-2);
+}
+
+.wb-domains__record-head,
+.wb-domains__records,
+.wb-domains__link {
+  overflow-wrap: anywhere;
+}
+
+.wb-domains__link {
+  width: fit-content;
+  max-width: 100%;
+  color: var(--nc-info);
+}
+
+.wb-domains__records summary {
+  width: fit-content;
+  max-width: 100%;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.wb-domains__records dl {
+  display: grid;
+  grid-template-columns: minmax(0, 130px) minmax(0, 1fr);
+  gap: 8px 14px;
+  margin: 10px 0;
+}
+
+.wb-domains__records dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.wb-domains .wb-note {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.wb-domains .wb-domains__records > .wb-note {
+  margin-block: 8px;
+}
+
+.wb-domains__rewrites {
+  max-width: none;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.wb-domains :is(.wb-button, .wb-input, .wb-domains__link, summary):focus-visible {
+  box-shadow: var(--nc-focus-shadow);
+}
+
+@media (max-width: 680px) {
+  .wb-domains__records dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.wb-domains .wb-pill {
+  background: var(--nc-surface);
+}

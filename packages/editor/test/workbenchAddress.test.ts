@@ -56,6 +56,13 @@ describe('workbench address', () => {
     expect(WorkbenchAddress.parseWorkbenchPath('/workbench/api/a/b', '/workbench', query('')), 'nothing deeper').toEqual({ view: 'home' });
   });
 
+  it('routes Domains through a Workbench list route without a nested resource', () => {
+    expect(WorkbenchAddress.parseWorkbenchPath('/workbench/domains', '/workbench', query('scope=blog'))).toEqual({ view: 'domains' });
+    expect(WorkbenchAddress.pathOfView('/workbench', { view: 'domains' }).pathname).toBe('/workbench/domains');
+    expect(WorkbenchAddress.basePathOf('/admin/workbench/domains', '/admin/workbench/domains')).toBe('/admin/workbench');
+    expect(WorkbenchAddress.parseWorkbenchPath('/workbench/domains/other', '/workbench', query(''))).toEqual({ view: 'home' });
+  });
+
   it('the assistant\'s room has an address of its own', () => {
     expect(WorkbenchAddress.parseWorkbenchPath('/workbench/assistant', '/workbench', query(''))).toEqual({ view: 'studio' });
     expect(WorkbenchAddress.pathOfView('/workbench', { view: 'studio' }).pathname).toBe('/workbench/assistant');

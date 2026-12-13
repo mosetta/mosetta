@@ -316,6 +316,10 @@
   background: transparent;
 }
 
+.cab-card.cab-new:only-child {
+  width: min(440px, 100%);
+}
+
 .cab-card.cab-new:hover,
 .cab-card.cab-new:focus-within {
   border-color: var(--cab-accent);
@@ -342,7 +346,8 @@
   display: flex;
   align-items: center;
   height: 42px;
-  border: 1px solid var(--cab-line);
+  overflow: hidden;
+  border: 1px solid var(--cab-accent);
   border-radius: 10px;
   background: var(--cab-surface);
   font-family: var(--cab-mono);
@@ -354,22 +359,23 @@
   box-shadow: var(--nc-focus-shadow);
 }
 
-.cab-new__input {
+.cab-new__address input.cab-new__input {
   flex: 1;
   min-width: 0;
   height: 100%;
   padding: 0 4px 0 12px;
   border: 0;
+  border-radius: inherit;
   background: transparent;
   color: var(--cab-ink);
   font: inherit;
   outline: none;
+  box-shadow: none;
 }
 
-.cab .cab-new__input:focus,
-.cab .cab-new__input:focus-visible {
-  outline: none;
-  box-shadow: none;
+.cab-new__input::placeholder {
+  color: var(--cab-muted);
+  opacity: 1;
 }
 
 .cab-new__domain {

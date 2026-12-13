@@ -16,6 +16,7 @@ export interface IProjectDomainsHere {
   markVerified(id: string): Promise<IProjectDomainRecord | null>;
   remove(id: string): Promise<IProjectDomainRecord | null>;
   readonly cnameTarget: string;
+  readonly siteOrigin?: string;
   readonly disallowedSuffixes?: readonly string[];
   readonly invalidate?: (domain: string) => void;
   readonly fetchImpl?: typeof fetch;

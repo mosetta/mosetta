@@ -266,18 +266,3 @@ export function SignIn({ auth }: { auth: string | null | undefined }): ReactElem
     </section>
   );
 }
-
-export function DomainSettings({ site }: { site: IProject }): ReactElement {
-  return (
-    <section className="cab-settings__section"
-             data-test-id="site-domain">
-      <h2 className="cab-settings__title">Serve it on your own domain</h2>
-      <p className="cab-settings__text">Put these rules in the Vercel project of your domain: the blog paths are then served by this site while every address stays yours.</p>
-      <textarea className="cab-settings__code"
-                readOnly
-                rows={12}
-                spellCheck={false}
-                value={CabinetHelpers.vercelRewrites(site.host)} />
-    </section>
-  );
-}

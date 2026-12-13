@@ -1,4 +1,5 @@
 import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
+import { DOMAINS_PATH } from '../platform/projectDomainsHttp';
 import type { ITranslator } from '@mosetta/content/i18n-host';
 import { SITE_ICON_COMMAND_PATH } from '@mosetta/content/siteIconMutations';
 import { IdentityError } from '@mosetta/identity';
@@ -122,10 +123,11 @@ export const hostPlatformAuthorityOf = (env: IPortableHostEnv): IRootPlatformAut
 
 export const hostPreviewAuthorityOf = (env: IPortableHostEnv, ctx?: IHostContext): IPreviewAuthorityBinding | undefined => env.PREVIEW_AUTHORITY ?? hostPlatformInternalClientOf(env)?.previewAuthority(ctx);
 
-/** Enforces that content/memory/icon/media callbacks carry a verified Root content source admission. */
+/** Enforces that protected editor callbacks carry a verified Root content source admission. */
 export function assertContentSourceForCallback(pathname: string, content: IRootSourceAdmission | undefined): void {
   const isProtected = pathname === CONTENT_COMMAND_PATH
     || pathname === PROJECT_MEMORY_PATH
+    || pathname === DOMAINS_PATH
     || pathname === SITE_ICON_COMMAND_PATH
     || hostMediaPath(pathname);
   if (isProtected && !content) throw new IdentityError('FORBIDDEN');

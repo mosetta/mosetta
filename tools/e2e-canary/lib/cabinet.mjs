@@ -21,14 +21,14 @@ export async function retireLeftoverCanarySites(page, env) {
 /**
  * Create a new shared site from Cabinet Home and wait until its card is active.
  */
-export async function createSiteInCabinet(page, env, subdomain) {
+export async function createSiteInCabinet(page, env, subdomain, { retireLeftovers = true } = {}) {
   const host = env.siteHost(subdomain);
   await page.goto(`${env.platformOrigin}/`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.cab-who:not(.cab-who--skeleton)')).toBeVisible({ timeout: 30_000 });
   await page.locator('article.cab-card, .cab-quiet, [data-test-id="cab-new-site"]').first().waitFor({ state: 'visible', timeout: 20_000 }).catch(() => null);
 
   const form = page.getByTestId('cab-new-site');
-  if ((await form.count()) === 0) {
+  if (retireLeftovers && (await form.count()) === 0) {
     await retireLeftoverCanarySites(page, env);
     await page.goto(`${env.platformOrigin}/`, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('.cab-who:not(.cab-who--skeleton)')).toBeVisible({ timeout: 30_000 });
@@ -43,10 +43,7 @@ export async function createSiteInCabinet(page, env, subdomain) {
   return { host, origin: env.siteOrigin(subdomain) };
 }
 
-/**
- * Verify Cabinet's Domain tab and the Workbench handoff notice at `/sites/<subdomain>/secrets`
- * (the legacy Cabinet secrets form was moved into Workbench `/workbench/secrets`).
- */
+/** Verify Cabinet settings handoffs for Secrets and Domains. */
 export async function verifyCabinetSiteSettings(page, env, subdomain) {
   await page.goto(`${env.platformOrigin}/sites/${encodeURIComponent(subdomain)}/secrets`, { waitUntil: 'domcontentloaded' });
   const moved = page.getByTestId('site-secrets-moved');
@@ -54,10 +51,20 @@ export async function verifyCabinetSiteSettings(page, env, subdomain) {
   await expect(page.getByTestId('site-secret-form')).toHaveCount(0);
   await expect(page.getByTestId('site-secrets-workbench-link')).toHaveAttribute('href', `https://${env.siteHost(subdomain)}/workbench/secrets`);
 
-  // Also verify the Domain tab renders Vercel rewrite config cleanly.
-  await page.locator('a[data-test-id="site-settings-tab"][data-tab="domain"]').click();
-  await expect(page.getByTestId('site-domain')).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByTestId('site-domain').locator('textarea')).toContainText(env.siteHost(subdomain));
+  await expect(page.locator('[data-test-id="site-settings-tab"][aria-current="page"]')).toHaveCount(0);
+  await page.getByRole('link', { name: 'Your domain', exact: true }).click();
+  const handoff = page.getByTestId('site-domains-workbench-link');
+  if (env.target === 'prod') {
+    // The production canary can run before the domain settings migration is deployed there.
+    const legacy = page.getByTestId('site-domain');
+    await expect(handoff.or(legacy)).toBeVisible();
+    if (await legacy.isVisible()) {
+      await expect(legacy.locator('textarea')).toContainText(env.siteHost(subdomain));
+      return;
+    }
+  }
+  await expect(handoff).toHaveAttribute('href', `${env.siteOrigin(subdomain)}/workbench/domains`);
+  await expect(page.locator('[data-test-id="site-settings-tab"][aria-current="page"]')).toHaveAttribute('data-tab', 'domain');
 }
 
 /**

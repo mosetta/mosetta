@@ -20,6 +20,7 @@ import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { loadCanaryEnv, SYNTHETIC_PNG, uniqueSubdomain } from '../lib/env.mjs';
+import { createMcpClient } from '../lib/mcp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '../../..');
@@ -254,54 +255,6 @@ async function revokeProgramToken(jar, authOrigin, label) {
     body: new URLSearchParams({ id: familyId }).toString(),
   });
   return res.status >= 200 && res.status < 400;
-}
-
-function createMcpClient(apiOrigin, accessToken) {
-  let reqId = 1;
-  let sessionId = null;
-
-  async function rpc(method, params = {}) {
-    const id = reqId++;
-    const headers = {
-      authorization: `Bearer ${accessToken}`,
-      'content-type': 'application/json',
-      accept: 'application/json, text/event-stream',
-      ...(sessionId ? { 'mcp-session-id': sessionId } : {}),
-    };
-    const r = await httpFetch(`${apiOrigin}/mcp`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
-      timeoutMs: 35_000,
-    });
-    const nextSid = r.res.headers.get('mcp-session-id');
-    if (nextSid) sessionId = nextSid;
-    if (r.status !== 200) {
-      throw new Error(`MCP ${method} HTTP ${r.status}: ${r.text.slice(0, 260)}`);
-    }
-    const text = r.text.trim();
-    if (text.startsWith('data:') || text.includes('\ndata:')) {
-      const dataLine = text.split('\n').filter((l) => l.startsWith('data:')).pop();
-      return parseJson(dataLine.slice(5).trim(), `mcp.${method}`);
-    }
-    return parseJson(text, `mcp.${method}`);
-  }
-
-  async function callTool(name, args = {}, { allowError = false } = {}) {
-    const res = await rpc('tools/call', { name, arguments: args });
-    if (res.error) {
-      if (allowError) return { isError: true, errorText: res.error.message ?? JSON.stringify(res.error) };
-      throw new Error(`MCP ${name} RPC error: ${res.error.message ?? JSON.stringify(res.error)}`);
-    }
-    const contentText = (res.result?.content ?? []).map((c) => c.text ?? '').join('\n');
-    if (res.result?.isError) {
-      if (allowError) return { isError: true, errorText: contentText };
-      throw new Error(`MCP ${name} returned isError: ${contentText.slice(0, 300)}`);
-    }
-    try { return JSON.parse(contentText); } catch { return { text: contentText }; }
-  }
-
-  return { rpc, callTool };
 }
 
 async function startDevRuntimeHost() {

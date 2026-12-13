@@ -1,6 +1,7 @@
 /**
  * @ui-surface cabinet.projects — Projects list, site creation, limit banner, and retirement
  * @ui-case cabinet.projects.create-limit-and-retire [browser] — Owner creates site, sees project limit banner when at quota, and retires site cleanly
+ * @ui-case cabinet.projects.new-site-layout [browser] — The empty-state creation card and its compound address field fit in both platform themes
  */
 import { useEffect } from 'react';
 import type { ReactElement } from 'react';
@@ -42,7 +43,8 @@ function ProjectsBody({ account, loading }: { account: IAccount | null; loading:
       ) : null}
       {loading && <LoadingSites />}
       {account && (showGrid ? (
-        <div className="cab-grid">
+        <div className="cab-grid"
+             data-test-id="cabinet-sites">
           <NewSiteCard account={account} />
           {sites.map((site) => <SiteCard key={site.id}
                                          site={site} />)}

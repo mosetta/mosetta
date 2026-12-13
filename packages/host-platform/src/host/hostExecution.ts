@@ -16,6 +16,7 @@ import { runUnmeasured } from './hostActionTelemetry';
 import type { TActionMeasure } from './hostActionTelemetry';
 import type { IHostConfig } from './hostConfigTypes';
 import { TELEMETRY_PATH } from './hostTelemetry';
+import { DOMAINS_PATH } from '../platform/projectDomainsHttp';
 
 /** A service must hold this explicit palette grant to call the project telemetry tools. */
 export const TELEMETRY_SERVICE_GRANT = '@mosetta/editor/telemetry';
@@ -27,9 +28,15 @@ export const TELEMETRY_CALLBACK_DOORS: ICallerDestination['paths'] = [
   { path: `${TELEMETRY_PATH}/dashboards`, methods: ['GET', 'POST'] },
 ];
 
+const DOMAIN_ACTION_METHODS = new Map([
+  ['listProjectDomains', 'GET'], ['addProjectDomain', 'POST'],
+  ['verifyProjectDomain', 'PUT'], ['removeProjectDomain', 'DELETE'],
+]);
+
 export interface IHostCallbackDoors {
   readonly content?: boolean;
   readonly telemetry?: boolean;
+  readonly domainMethod?: string;
 }
 
 /** The actual event's identity adapter, never an application-provided proof or role list. */
@@ -46,7 +53,7 @@ export function hostCallbackDestinations(
   code?: ISiteCode | null,
   doors: IHostCallbackDoors | boolean = false,
 ): readonly ICallerDestination[] {
-  const { content, telemetry } = typeof doors === 'boolean' ? { content: doors, telemetry: false } : doors;
+  const { content, telemetry, domainMethod } = typeof doors === 'boolean' ? { content: doors } : doors;
   const destinations: ICallerDestination[] = [{ origin, paths: [
     { path: '/api/server-action', prefix: true, methods: ['GET', 'HEAD', 'POST'] },
     ...['project', 'tools', 'scopes', 'services', 'repositories'].map((name) => ({ path: '/__mosetta__/' + name, methods: ['GET'] })),
@@ -54,6 +61,7 @@ export function hostCallbackDestinations(
     { path: '/__mosetta__/preview/share', methods: ['POST'] },
     { path: '/__mosetta__/preview/open', methods: ['GET'] },
     ...(telemetry ? TELEMETRY_CALLBACK_DOORS : []),
+    ...(content && domainMethod ? [{ path: DOMAINS_PATH, methods: [domainMethod] }] : []),
     ...(content ? [{ path: SITE_ICON_COMMAND_PATH, methods: ['POST'] }, { path: CONTENT_COMMAND_PATH, methods: ['POST'] }, { path: PROJECT_MEMORY_PATH, methods: ['POST'] }, ...['upload', 'complete', 'publish', 'share'].map((name) => ({ path: '/__mosetta__/media/' + name, methods: ['POST'] })), { path: '/__mosetta__/media/resource', prefix: true, methods: ['GET', 'HEAD'] }] : []),
   ] }];
   if (code) {
@@ -80,6 +88,7 @@ interface IHostExecutionConfig {
   readonly resourceReadAuthority?: IResourceReadAuthorityBinding;
   readonly projectId?: string | null;
   readonly siteCode?: ISiteCode | null;
+  readonly domainsAvailable?: boolean;
   readonly sourcePolicies?: IRootSourcePolicies;
   readonly contentSourcePolicy?: Pick<IRootSourcePolicyPort, 'bind'>;
   readonly clientIp?: (request: Request) => string | undefined;
@@ -188,6 +197,7 @@ function buildCallbackOutbound(
   input: {
     readonly origin: string;
     readonly ctx: IHostContext | undefined;
+    readonly actionName?: string | null;
     readonly content: Awaited<ReturnType<Pick<IRootSourcePolicyPort, 'bind'>['bind']>> | null;
     readonly child: IIdentityDelegatedAccess | null;
   },
@@ -196,7 +206,10 @@ function buildCallbackOutbound(
     credential: input.child?.accessToken ?? null,
     ...(input.content ? { content: input.content } : {}),
     expiresAtMs: input.child ? input.child.expiresAt * 1000 : null,
-    destinations: hostCallbackDestinations(input.origin, config.siteCode, input.content !== null),
+    destinations: hostCallbackDestinations(input.origin, config.siteCode, {
+      content: input.content !== null,
+      domainMethod: config.domainsAvailable && input.actionName ? DOMAIN_ACTION_METHODS.get(input.actionName) : undefined,
+    }),
     clientAddress: config.clientIp ? config.clientIp(request) ?? null : request.headers.get('cf-connecting-ip'),
   });
 }
@@ -229,7 +242,9 @@ export function hostExecutionOf(
       measure,
     });
     const callback = evaluated.needsOutbound
-      ? buildCallbackOutbound(request, config, { origin: url.origin, ctx, content: grants.content, child: grants.child })
+      ? buildCallbackOutbound(request, config, {
+        origin: url.origin, ctx, actionName: target.actionName, content: grants.content, child: grants.child,
+      })
       : null;
     return { request, ...(grants.store ? { store: grants.store } : {}), callerOutbound: callback, ...blockFlag };
   };

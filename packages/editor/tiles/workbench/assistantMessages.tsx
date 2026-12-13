@@ -14,7 +14,7 @@ import { WorkbenchOnboarding } from './onboarding';
 export interface IOnboardingLine {
   /** the site being moved in, if there is one */
   readonly from: string | null;
-  /** where the person points their own domain here — the cabinet's settings of this site */
+  /** Workbench address for attaching the person’s own domain to this site. */
   readonly domainHref: string | null;
   readonly onDismiss: () => void;
 }

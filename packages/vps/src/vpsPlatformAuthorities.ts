@@ -123,6 +123,7 @@ export class VpsPlatformAuthorities {
         sitePortabilityFor: createVpsSitePortabilityFor({
           config: this.opts.config,
           fetchImpl: this.opts.fetchImpl,
+          internalDatabase: this.opts.db.openInternalDatabase,
           onPublicProjectInvalidated: this.opts.onPublicProjectInvalidated,
         }),
       },

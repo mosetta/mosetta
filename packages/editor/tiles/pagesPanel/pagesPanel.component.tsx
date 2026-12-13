@@ -30,6 +30,7 @@ import { TooltipHost } from '../content/tooltips';
 import {
   API_SEGMENT,
   DISTRIBUTIONS_SEGMENT,
+  DOMAINS_SEGMENT,
   PEOPLE_SEGMENT,
   ROLES_SEGMENT,
   SCOPES_SEGMENT,
@@ -40,6 +41,7 @@ import { DistributionsView } from '../content/distributions';
 import { ApiView } from '../content/apiView';
 import { ScopesView } from '../content/scopesView';
 import { SecretsView } from '../content/secretsView';
+import { DomainsView } from '../domains/domainsView';
 import { PeopleView } from '../workbenchHome/peopleView';
 import { RolesView } from '../workbenchHome/rolesView';
 import { useSelectedScope } from '../workbench/selectedScope';
@@ -233,6 +235,7 @@ const SPECIAL_VIEWS: Readonly<Record<string, () => ReactElement>> = {
   [PEOPLE_SEGMENT]: () => <PeopleView />,
   [ROLES_SEGMENT]: () => <RolesView />,
   [SECRETS_SEGMENT]: () => <SecretsView />,
+  [DOMAINS_SEGMENT]: () => <DomainsView />,
 };
 
 function resolveAskedSegment(kindParam: string | undefined, route: ReturnType<typeof useRoute>): string | undefined {

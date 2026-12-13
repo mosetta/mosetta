@@ -24,12 +24,21 @@ export class SqlSiteArchiveBucket extends S3BackupBucketClient {
   }
 
   protected override async createSiteFile(file: IS3SiteFile): Promise<Response> {
+    if (!this.isManifest(file.bucket, file.key)) return super.createSiteFile(file);
+    return this.writeManifest(file, null);
+  }
+
+  protected override async updateSiteFile(file: IS3SiteFile, expectedEtag: string): Promise<Response> {
+    if (!this.isManifest(file.bucket, file.key)) return super.updateSiteFile(file, expectedEtag);
+    return this.writeManifest(file, expectedEtag);
+  }
+
+  private async writeManifest(file: IS3SiteFile, expectedEtag: string | null): Promise<Response> {
     const { bucket, key, bytes, cacheControl, contentType } = file;
-    if (!this.isManifest(bucket, key)) return super.createSiteFile(file);
     const written = await this.objects.write(bucket, key, {
       body: new Uint8Array(bytes),
-      ifMatch: null,
-      ifNoneMatch: '*',
+      ifMatch: expectedEtag ? `"${expectedEtag.replace(/^"|"$/g, '')}"` : null,
+      ifNoneMatch: expectedEtag ? null : '*',
       contentType: contentType ?? null,
       cacheControl: cacheControl ?? 'no-cache',
     }, () => super.readObject(bucket, key));

@@ -75,7 +75,7 @@ export {
   handleSiteImport,
 } from './platform/sitePortabilityHttp';
 export type {
-  ISiteExportPayload,
+  TSiteExportPayload,
   ISiteImportSummary,
   ISitePortabilityHere,
 } from './platform/sitePortabilityHttp';

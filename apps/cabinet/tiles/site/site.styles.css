@@ -90,17 +90,6 @@
   font-size: 14px;
 }
 
-.cab-settings__code {
-  width: 100%;
-  padding: 12px;
-  border: 1px solid var(--cab-line);
-  border-radius: 10px;
-  background: var(--nc-code-bg);
-  color: var(--cab-ink);
-  font: 12px/1.45 var(--cab-mono);
-  resize: vertical;
-}
-
 @media (max-width: 640px) {
   .cab-settings__doors {
     width: 100%;
@@ -164,22 +153,4 @@
 .cab-icon-settings__failure {
   flex-basis: 100%;
   color: var(--cab-danger);
-}
-
-.cab-domain__row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 8px 12px;
-  margin-top: 16px;
-}
-
-.cab-domain__field {
-  display: grid;
-  flex: 1 1 240px;
-  gap: 6px;
-  min-width: 0;
-  max-width: 420px;
-  font-size: 14px;
-  font-weight: 600;
 }

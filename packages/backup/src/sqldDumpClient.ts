@@ -82,7 +82,7 @@ export class SqldDumpClient {
       .all<{ id: string; subdomain: string; namespace: string }>();
 
     const paletteRows = await db
-      .prepare('SELECT project_id, brand FROM project_tile_palettes WHERE active = 1 ORDER BY brand')
+      .prepare('SELECT project_id, brand FROM palette_attachments ORDER BY brand')
       .all<{ project_id: string; brand: string }>()
       .catch(() => ({ results: [] as { project_id: string; brand: string }[] }));
 

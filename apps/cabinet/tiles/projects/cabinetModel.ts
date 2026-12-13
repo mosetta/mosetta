@@ -122,18 +122,4 @@ export class CabinetHelpers {
       // safe: cookies may be blocked by the browser; the landing simply keeps showing "Sign in"
     }
   }
-
-  static vercelRewrites(host: string): string {
-    const origin = `https://${host}`;
-    return JSON.stringify({
-      trailingSlash: false,
-      rewrites: [
-        { source: '/blog', destination: `${origin}/blog` },
-        { source: '/blog/:path*', destination: `${origin}/blog/:path*` },
-        { source: '/:lang([a-z]{2})/blog', destination: `${origin}/:lang/blog` },
-        { source: '/:lang([a-z]{2})/blog/:path*', destination: `${origin}/:lang/blog/:path*` },
-        { source: '/blog-sitemap.xml', destination: `${origin}/sitemap.xml` },
-      ],
-    }, null, 2);
-  }
 }

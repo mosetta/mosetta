@@ -22,7 +22,8 @@ for (const name of [`.env.${target}.local`, '.env.local']) {
   }
 }
 
-const authenticatedCi = Boolean(process.env.CI && (process.env.E2E_OWNER_STORAGE_B64 || process.env.E2E_OWNER_PASSWORD));
+const sensitiveRun = Boolean(process.env.E2E_SIGN_IN_SECRET
+  || (process.env.CI && (process.env.E2E_OWNER_STORAGE_B64 || process.env.E2E_OWNER_PASSWORD)));
 
 export default defineConfig({
   testDir: './tests',
@@ -48,9 +49,9 @@ export default defineConfig({
     actionTimeout: 30_000,
     navigationTimeout: 45_000,
     // Authenticated traces include HTTP credentials. Keep CI artifacts limited to the result report.
-    trace: authenticatedCi ? 'off' : 'retain-on-failure',
-    video: authenticatedCi ? 'off' : 'retain-on-failure',
-    screenshot: authenticatedCi ? 'off' : 'only-on-failure',
+    trace: sensitiveRun ? 'off' : 'retain-on-failure',
+    video: sensitiveRun ? 'off' : 'retain-on-failure',
+    screenshot: sensitiveRun ? 'off' : 'only-on-failure',
   },
   outputDir: 'test-results',
 });

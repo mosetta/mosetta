@@ -4,7 +4,6 @@ import { Errors } from '@mosetta/core';
 import { DOCUMENT_QUERY_PARAM } from '@mosetta/core/internal';
 import type { IRouteMatch } from '@mosetta/core';
 import type { IRouter } from '@mosetta/runtime/client';
-import type { IProjectInfo } from './projectInfo';
 import type { TWorkbenchView } from './workbenchAddress';
 import { SIDEBAR_PINNED_KEY, WorkbenchFlags } from './workbenchIcons';
 import './workbenchNavigation.css';
@@ -15,7 +14,7 @@ export { WorkbenchNavOverlays } from './workbenchNavOverlays';
 export const SLOW_NAVIGATION_MS = 250;
 
 const LIST_VIEW_KINDS = new Set<TWorkbenchView['view']>([
-  'list', 'distributions', 'api', 'scopes', 'people', 'roles', 'secrets',
+  'list', 'distributions', 'api', 'scopes', 'people', 'roles', 'secrets', 'domains',
 ]);
 
 export interface INavigationError {
@@ -71,11 +70,6 @@ export class WorkbenchNavPolicy {
     if (target.view === 'telemetry') return 'telemetry';
     if (WorkbenchNavPolicy.isListSection(target)) return 'list';
     return null;
-  }
-
-  static domainHrefOf(project: IProjectInfo): string | null {
-    const site = project.host.split('.')[0];
-    return project.platformOrigin && site ? `${project.platformOrigin}/sites/${encodeURIComponent(site)}/domain` : null;
   }
 }
 

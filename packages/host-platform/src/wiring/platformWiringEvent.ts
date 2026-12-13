@@ -122,7 +122,7 @@ export async function assemblePlatformEventConfig(
     mediaFetch,
     ...(identity ? {
       identity,
-      execution: hostExecutionOf(identity, eventBase, options.ctx),
+      execution: hostExecutionOf(identity, { ...eventBase, domainsAvailable: Boolean(eventBase.domains) }, options.ctx),
       platformExecution: platformAttachmentOf(identity, project.id, options.controlAuthority(), options.ctx, clientIp),
       ...(personalRuntime ? { personalExecution: personalExecutionOf(identity, project.id, personalRuntime.policies(), options.ctx, clientIp) } : {}),
     } : {}),

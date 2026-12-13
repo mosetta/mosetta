@@ -38,7 +38,7 @@ import { ONBOARDING_PARAM, WorkbenchOnboarding } from './onboarding';
 import { takeTaskToken } from '../memory/memoryCommon';
 import { useSelectedScope } from './selectedScope';
 import { Sidebar } from './workbenchNav';
-import { useSidebarLayout, useWorkbenchNavigation, WorkbenchNavOverlays, WorkbenchNavPolicy } from './workbenchNavigation';
+import { useSidebarLayout, useWorkbenchNavigation, WorkbenchNavOverlays } from './workbenchNavigation';
 import type { IWorkbenchNavigation } from './workbenchNavigation';
 import { ApiIcon, DistributionsIcon, HomeIcon, PagesIcon, PrefabsIcon, TelemetryIcon } from './workbenchIcons';
 import { StudioFallback, StudioNav } from './workbenchStudioNav';
@@ -212,7 +212,7 @@ function Shell(): ReactElement {
                        selectedScope={selectedScope}
                        assistantHost={assistantHost}
                        assistant={assistant}
-                       domainHref={WorkbenchNavPolicy.domainHrefOf(project)}
+                       domainHref={project.domainsOrigin ? WorkbenchAddress.pathOfView(base, { view: 'domains' }).pathname : null}
                        nav={nav}>
               <TelemetryWorkbenchContent view={view}
                                          project={project}

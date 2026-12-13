@@ -147,6 +147,22 @@ export const RolesIcon = (
   </svg>
 );
 
+export const DomainsIcon = (
+  <svg viewBox="0 0 16 16"
+       aria-hidden="true">
+    <circle cx="8"
+            cy="8"
+            r="5.6"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3" />
+    <path d="M2.5 8h11M8 2.4c3 2.5 3 8.7 0 11.2-3-2.5-3-8.7 0-11.2Z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3" />
+  </svg>
+);
+
 export const SecretsIcon = (
   <svg viewBox="0 0 16 16"
        aria-hidden="true">

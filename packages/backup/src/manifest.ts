@@ -2,8 +2,8 @@ import { Sha256StreamHasher } from '@mosetta/s3-media/http';
 
 export const LEGACY_BACKUP_FORMAT = 'mosetta-backup-v1' as const;
 export const INSTANCE_BACKUP_FORMAT = 'mosetta-backup-v2' as const;
-export const LEGACY_SITE_ARCHIVE_FORMAT = 'mosetta-site-v1' as const;
-export const SITE_ARCHIVE_FORMAT = 'mosetta-site-v2' as const;
+export { LEGACY_SITE_ARCHIVE_FORMAT, SITE_ARCHIVE_FORMAT } from '@mosetta/host-platform/site-archive';
+export type { ISiteArchiveFileRecord, ISiteArchiveManifest } from '@mosetta/host-platform/site-archive';
 
 export interface IBackupDatabaseRecord {
   readonly namespace: string;
@@ -37,25 +37,6 @@ export interface IBackupSnapshotManifest {
   readonly buckets: readonly string[];
   readonly objects: readonly IBackupObjectRecord[];
   readonly env?: IBackupEnvRecord;
-}
-
-export interface ISiteArchiveFileRecord {
-  readonly path: string;
-  readonly bytes: number;
-  readonly sha256: string;
-  readonly contentType?: string;
-}
-
-export interface ISiteArchiveManifest {
-  readonly format: typeof SITE_ARCHIVE_FORMAT | typeof LEGACY_SITE_ARCHIVE_FORMAT;
-  readonly exportedAt: string;
-  readonly projectId: string;
-  readonly subdomain: string;
-  readonly namespace: string;
-  readonly palettes: readonly string[];
-  readonly hasAppDatabase: boolean;
-  readonly hasEditorState?: boolean;
-  readonly files: readonly ISiteArchiveFileRecord[];
 }
 
 export interface IBackupRunResult {

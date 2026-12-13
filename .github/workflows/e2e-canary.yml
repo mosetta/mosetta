@@ -32,6 +32,7 @@ on:
           - public-front
           - platform-full
           - workbench-ui
+          - site-archive
           - onboarding-agent
 
 concurrency:
@@ -57,7 +58,7 @@ jobs:
         || (github.event_name == 'workflow_dispatch' && inputs.target != 'prod')
       )
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -123,9 +124,10 @@ jobs:
           run_suite adapter-parity node scripts/adapterParity.mjs --adapter "$E2E_TARGET" --out "reports/parity-${E2E_TARGET}.json" || FAIL=1
           run_suite workbench-ui pnpm run test:ui || FAIL=1
           run_suite platform-full pnpm run test:full || FAIL=1
+          run_suite site-archive pnpm run test:archive || FAIL=1
           node -e '
             const fs = require("fs");
-            const suites = ["public-front","api-smoke","adapter-parity","workbench-ui","platform-full"].map((n) => {
+            const suites = ["public-front","api-smoke","adapter-parity","workbench-ui","platform-full","site-archive"].map((n) => {
               const p = `reports/${n}.status.json`;
               return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : { suite: n, status: "not-run" };
             });

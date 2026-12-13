@@ -19,6 +19,8 @@ Scheduled live-environment verification suite for Mosetta (`prod` and `stage`), 
 
 5. **`tests/onboarding-agent.spec.mjs` (`pnpm run test:onboarding`)** — live `/start` interview wizard → `/workbench/assistant` AI turn → publish → incognito verification → cleanup.
 
+6. **`tests/site-archive.spec.mjs` (`pnpm run test:archive`)** — stage-only browser downloads and validates ten archives, switches tabs during a download, then restores published and draft content, prefabs, media, scoped roles, palette preferences, and project memory into a new site. It revokes temporary keys and retires both sites.
+
 ## Authentication Setup
 
 Save long-lived canary sessions (`LONG_SESSION_SUBJECTS` on `auth`) into `.auth/<target>-owner.json` and `.auth/<target>-editor.json` (or base64-encode them into GitHub Secrets `E2E_OWNER_STORAGE_B64` and `E2E_EDITOR_STORAGE_B64`):
@@ -45,4 +47,4 @@ E2E_TARGET=prod pnpm run test:ui
 E2E_TARGET=prod pnpm run test:onboarding
 ```
 
-Set `E2E_TARGET=stage` to target staging (`mosetta.dev`). Set `HEADED=1` to watch Chromium interactively.
+Set `E2E_TARGET=stage-cf` or `E2E_TARGET=stage-vps` to target staging. With the stage sign-in secret in `E2E_SIGN_IN_SECRET`, run `pnpm run test:archive` against either stage. For a local installation exposing Cabinet and the API, use `E2E_TARGET=local` with the local origins and sign-in credentials. Set `HEADED=1` to watch Chromium interactively.

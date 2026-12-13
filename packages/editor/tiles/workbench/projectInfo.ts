@@ -17,6 +17,7 @@ export interface IProjectAllowanceSummary {
 export interface IProjectInfo {
   readonly host: string;
   readonly publicOrigin: string | null;
+  readonly domainsOrigin?: string | null;
   readonly pages: readonly { readonly pattern: string; readonly name: string; readonly rev: number }[];
   readonly signedIn: { readonly via: string; readonly login: string } | null;
   readonly may?: readonly IProjectAllowanceSummary[] | null;
@@ -92,6 +93,7 @@ export class ProjectInfoStore {
         return {
           host: body.host,
           publicOrigin: typeof body.publicOrigin === 'string' ? body.publicOrigin : null,
+          domainsOrigin: typeof body.domainsOrigin === 'string' ? body.domainsOrigin : null,
           pages: Array.isArray(body.pages) ? body.pages : [],
           signedIn: body.signedIn && typeof body.signedIn.login === 'string' ? body.signedIn : null,
           may: parseAllowances(body.may),
@@ -123,6 +125,7 @@ export class ProjectInfoStore {
 export const PREVIEW_PROJECT_INFO: IProjectInfo = {
   host: 'preview.mosetta.dev',
   publicOrigin: 'https://preview.mosetta.dev',
+  domainsOrigin: 'https://preview.mosetta.dev',
   pages: [
     { pattern: '/', name: 'home', rev: 3 },
     { pattern: '/pricing', name: 'pricing', rev: 2 },

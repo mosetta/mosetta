@@ -1,40 +1,22 @@
-import { mediaBytesMatchType } from '@mosetta/media/signature';
-import type { ISqlDatabase, ISqlStatement } from '@mosetta/sqlite-http';
+import type { ISqlDatabase, ISqlStatement } from '@mosetta/tenancy';
 import { safeStoreKey } from '@mosetta/stores';
 import { BackupIntegrityError } from './errors';
-import { sha256Hex } from './manifest';
+import { sha256Hex } from './siteArchiveFormat';
 
 type TCell = string | number | null;
 export type TSiteRow = Record<string, TCell>;
-interface ISection {
-  table: string;
-  columns: string[];
-  key: string[];
-  filter?: string;
-}
-const OWNED = `(kind IN ('pages','prefabs') OR (kind='media' AND EXISTS
-  (SELECT 1 FROM media_saved_resources m WHERE m.project_id=resource_ownership.project_id AND m.resource_id=resource_ownership.resource_id)))`;
-const sections: ISection[] = [
-  { table: 'project_scopes', columns: ['id', 'title', 'title_key', 'description', 'revision', 'created_at'], key: ['id'],
-    filter: `id IN (SELECT scope_id FROM resource_ownership WHERE project_id=?1 AND ${OWNED})` },
-  { table: 'resource_ownership', columns: ['resource_id', 'kind', 'lookup_key', 'incarnation', 'scope_id', 'access_version', 'state'], key: ['resource_id'], filter: OWNED },
-  { table: 'project_content_entities', columns: ['resource_id', 'kind', 'name', 'live_rev', 'next_rev', 'locked', 'type', 'endpoint', 'names_json', 'deleted'], key: ['resource_id'] },
-  { table: 'project_content_versions', columns: ['resource_id', 'rev', 'status', 'blob_key', 'blob_sha256', 'pattern', 'roots_entry_json', 'created_at_ms'], key: ['resource_id', 'rev'] },
-  { table: 'project_content_drafts', columns: ['resource_id', 'draft_id', 'seq', 'base_rev', 'blob_key', 'blob_sha256', 'created_at', 'title', 'pattern', 'updated_at_ms'], key: ['resource_id', 'draft_id'] },
-  { table: 'project_content_gone', columns: ['pattern'], key: ['pattern'] },
-  { table: 'project_content_heads', columns: ['revision', 'generation', 'config_json', 'icon_tag', 'icon_type', 'updated_at_ms'], key: [] },
-  { table: 'media_saved_resources', columns: ['resource_id', 'incarnation', 'sha256', 'size', 'content_type', 'md5', 'final_key'], key: ['resource_id'] },
-  { table: 'media_resource_publications', columns: ['resource_id', 'incarnation', 'state'], key: ['resource_id'] },
-];
-const readSql = sections.map(({ table, columns, filter }) => `SELECT '${table}' AS section,
-  json_object(${columns.map((col) => `'${col}',${col}`).join(',')}) AS value
-  FROM ${table} WHERE project_id=?1 ${filter ? `AND ${filter}` : ''}`).join(' UNION ALL ');
-const RECORDS = `SELECT section,value FROM (${readSql}) ORDER BY section,value`;
+import { MEMORY_KINDS, RECORDS, sections } from './siteRegistrySections';
+
 export const SITE_REGISTRY_PATH = 'registry/site.json';
 export interface ISiteStateRecord { section: string; value: string }
 export interface IPortableMediaRow { resourceId: string; incarnation: string; sha256: string; size: number; type: string; finalKey: string }
 export interface ISiteMediaSource { key: string; generation: number }
-interface IRestoreTarget { project: string; media: Map<string, IRestoredMedia>; source: ISiteMediaSource | null }
+interface IRestoreTarget {
+  readonly project: string;
+  readonly media: Map<string, IRestoredMedia>;
+  readonly source: ISiteMediaSource | null;
+  readonly bootstrapManifest?: { bucket: string; key: string; digest: string; etag: string };
+}
 export interface IRestoredMedia { savedVersion: string; publicUrl?: string }
 const invalid = (message: string): never => {
   throw new BackupIntegrityError(message);
@@ -79,11 +61,24 @@ export class SiteRegistryState {
     });
   }
 
-  validate(files: ReadonlyMap<string, Uint8Array>, project: string): void {
+  validate(files: ReadonlyMap<string, Uint8Array>, project: string, mediaBytesMatchType: (bytes: Uint8Array, type: string) => boolean): void {
     this.validateBlobs(files);
     this.validateOwnership();
+    this.validateProjectOptions();
     this.validateEditorReferences();
-    this.validateMedia(files, project);
+    this.validateMedia(files, project, mediaBytesMatchType);
+  }
+
+  private validateProjectOptions(): void {
+    for (const role of this.rows.get('project_roles') ?? []) {
+      if (typeof role.id !== 'string' || role.id === 'owner' || !Array.isArray(JSON.parse(String(role.allowances)))
+        || !Array.isArray(JSON.parse(String(role.includes)))) invalid('Invalid archived project role');
+    }
+    const disabled = this.rows.get('projects')?.[0]?.disabled_distributions;
+    if (disabled !== undefined) {
+      const names = JSON.parse(String(disabled)) as unknown;
+      if (!Array.isArray(names) || names.some((name) => typeof name !== 'string')) invalid('Invalid archived palette preferences');
+    }
   }
 
   assertManifestHead(bytes?: Uint8Array): void {
@@ -121,7 +116,7 @@ export class SiteRegistryState {
     const ownership = this.ownership();
     const scopes = new Set((this.rows.get('project_scopes') ?? []).map((r) => r.id));
     for (const row of ownership.values()) {
-      if (!['media', 'pages', 'prefabs'].includes(String(row.kind)) || (row.state === 'live' && !scopes.has(row.scope_id))) invalid('Invalid resource scope');
+      if (!['media', 'pages', 'prefabs', ...MEMORY_KINDS].includes(String(row.kind)) || (row.state === 'live' && !scopes.has(row.scope_id))) invalid('Invalid resource scope');
     }
     for (const row of this.rows.get('project_content_entities') ?? []) {
       const owner = ownership.get(row.resource_id);
@@ -146,7 +141,7 @@ export class SiteRegistryState {
     }
   }
 
-  private validateMedia(files: ReadonlyMap<string, Uint8Array>, project: string): void {
+  private validateMedia(files: ReadonlyMap<string, Uint8Array>, project: string, mediaBytesMatchType: (bytes: Uint8Array, type: string) => boolean): void {
     const ownership = this.ownership();
     const media = new Map(this.media().map((r) => [r.resourceId, r]));
     const savedPaths = new Set([...media.values()].map((item) => `content/__mosetta_media__/${SiteRegistryState.savedKey(project, item)}`));
@@ -182,32 +177,58 @@ export class SiteRegistryState {
     return rows.map((r) => r.state === 'sealed' && pending.has(String(r.resource_id)) ? { ...r, state: 'published' } : r);
   }
 
-  async assertTarget(db: ISqlDatabase, project: string): Promise<SiteRegistryState> {
-    if (!await db.prepare('SELECT 1 AS ok FROM projects WHERE id=?').bind(project).first()) invalid('Register the target project before importing its editor');
-    const existing = await SiteRegistryState.read(db, project);
+  private async isBootstrap(db: ISqlDatabase, project: string, existing: SiteRegistryState): Promise<boolean> {
+    const entities = existing.rows.get('project_content_entities') ?? [];
+    const versions = existing.rows.get('project_content_versions') ?? [];
+    const owners = existing.rows.get('resource_ownership') ?? [];
+    const head = existing.rows.get('project_content_heads')?.[0];
+    if (!entities.length || head?.revision !== 1 || versions.length !== entities.length || owners.length !== entities.length
+      || existing.rows.has('project_content_drafts') || existing.rows.has('project_content_gone')
+      || entities.some((row) => row.deleted || row.live_rev !== 1 || row.next_rev !== 2)
+      || owners.some((row) => row.state !== 'live' || row.scope_id !== 'common' || row.access_version !== 1)) return false;
+    return Boolean(await db.prepare(`SELECT 1 FROM project_creations c JOIN project_creation_steps s ON s.creation_id=c.id
+      WHERE c.project_id=? AND c.state='completed' AND s.step_id='bootstrap-content' AND s.state='completed'
+      AND json_extract(s.result_json,'$.entities')=?`).bind(project, entities.length).first());
+  }
+
+  private async assertContents(
+    db: ISqlDatabase, project: string, snapshot: { existing: SiteRegistryState; bootstrap: boolean },
+  ): Promise<void> {
+    const { existing, bootstrap } = snapshot;
     for (const def of sections) {
+      if (bootstrap && (def.table.startsWith('project_content_') || def.table === 'resource_ownership')) continue;
       const archived = this.rows.get(def.table) ?? [];
       const incoming = def.table === 'media_resource_publications' ? archived.map((r) => ({ ...r, state: 'published' })) : archived;
       const actual = existing.rows.get(def.table) ?? [];
       const old = def.table === 'media_resource_publications' ? await this.matchingPublications(db, project, actual) : actual;
       if (def.table === 'project_scopes') continue;
       // Disjoint projects have separate route manifests. Do not mix independently edited histories.
-      if (old.length && (incoming.length !== old.length || JSON.stringify(incoming) !== JSON.stringify(old))) {
+      if (old.length && (incoming.length !== old.length || JSON.stringify(incoming.map((r) => JSON.stringify(r)).sort()) !== JSON.stringify(old.map((r) => JSON.stringify(r)).sort()))) {
         invalid('Target project already contains conflicting editable state');
       }
     }
-    for (const row of this.rows.get('project_scopes') ?? []) {
-      const old = await db.prepare('SELECT id,title_key FROM project_scopes WHERE project_id=? AND (id=? OR title_key=?)')
-        .bind(project, row.id, row.title_key).all<{ id: string; title_key: string }>();
-      if (old.results.some((s) => s.id !== row.id || s.title_key !== row.title_key)) invalid('Conflicting scope in target project');
-    }
-    return existing;
+  }
+
+  async assertTarget(db: ISqlDatabase, project: string, allowBootstrap: boolean): Promise<{ existing: SiteRegistryState; bootstrap: boolean; namespace: string }> {
+    const target = await db.prepare('SELECT COALESCE(namespace, subdomain) AS namespace FROM projects WHERE id=?')
+      .bind(project).first<{ namespace: string }>();
+    if (!target) throw new BackupIntegrityError('Register the target project before importing its editor');
+    const existing = await SiteRegistryState.read(db, project);
+    const bootstrap = allowBootstrap && this.rows.has('project_content_heads') && await this.isBootstrap(db, project, existing);
+    await this.assertContents(db, project, { existing, bootstrap });
+    const archivedScopes = this.rows.get('project_scopes') ?? [];
+    const scopeConflict = await db.prepare(`SELECT 1 AS conflict FROM json_each(?) j
+      JOIN project_scopes s ON s.project_id=? AND (s.id=json_extract(j.value,'$.id') OR s.title_key=json_extract(j.value,'$.title_key'))
+      WHERE s.id<>json_extract(j.value,'$.id') OR s.title_key<>json_extract(j.value,'$.title_key') LIMIT 1`)
+      .bind(JSON.stringify(archivedScopes), project).first();
+    if (scopeConflict) invalid('Conflicting scope in target project');
+    return { existing, bootstrap, namespace: target.namespace };
   }
 
   async restore(db: ISqlDatabase, target: IRestoreTarget): Promise<void> {
     const { project } = target;
-    const expected = await this.assertTarget(db, project);
-    const records = JSON.stringify(expected.records);
+    const { existing, bootstrap } = await this.assertTarget(db, project, Boolean(target.bootstrapManifest));
+    const records = JSON.stringify(existing.records);
     const plan: ISqlStatement[] = [db.prepare(`WITH current AS (${RECORDS}), expected AS
         (SELECT json_extract(value,'$.section') AS section,json_extract(value,'$.value') AS value FROM json_each(?2))
       INSERT INTO project_io_assert(required) SELECT NULL WHERE EXISTS(SELECT * FROM current EXCEPT SELECT * FROM expected)
@@ -217,13 +238,34 @@ export class SiteRegistryState {
       (s.id=json_extract(j.value,'$.id') OR s.title_key=json_extract(j.value,'$.title_key'))
       WHERE s.id<>json_extract(j.value,'$.id') OR s.title_key<>json_extract(j.value,'$.title_key'))`)
       .bind(JSON.stringify(this.rows.get('project_scopes') ?? []), project));
+    if (bootstrap) {
+      const manifest = target.bootstrapManifest!;
+      plan.push(
+        db.prepare('INSERT INTO site_archive_object_digests(bucket,object_key,sha256) VALUES(?,?,?)')
+          .bind(manifest.bucket, manifest.key, manifest.digest),
+      );
+      for (const table of ['project_content_versions', 'project_content_entities', 'project_content_heads', 'resource_ownership']) {
+        plan.push(db.prepare(`DELETE FROM ${table} WHERE project_id=?`).bind(project));
+      }
+    }
     for (const def of sections) {
       const rows = (this.rows.get(def.table) ?? []).map((r) => this.targetRow(def.table, r, target));
       if (!rows.length) continue;
+      if (def.table === 'projects') {
+        plan.push(db.prepare('UPDATE projects SET disabled_distributions=? WHERE id=?').bind(rows[0].disabled_distributions, project));
+        continue;
+      }
       const cols = Object.keys(rows[0]);
       // Columns originate only from the fixed section schema and target-side media facts.
-      plan.push(db.prepare(`INSERT INTO ${def.table}(project_id,${cols.join(',')}) SELECT ?, ${cols.map((c) => `json_extract(value,'$.${c}')`).join(',')}
-        FROM json_each(?) WHERE 1 ON CONFLICT(project_id${def.key.map((k) => `,${k}`).join('')}) DO NOTHING`).bind(project, JSON.stringify(rows)));
+      const values = cols.map((column) => def.table === 'media_saved_resources' && column === 'source_generation'
+        ? '(SELECT source_generation FROM project_resource_catalogues WHERE project_id=?1)'
+        : `json_extract(value,'$.${column}')`);
+      plan.push(db.prepare(`INSERT INTO ${def.table}(project_id,${cols.join(',')}) SELECT ?1,${values.join(',')}
+        FROM json_each(?2) WHERE 1 ON CONFLICT(project_id${def.key.map((k) => `,${k}`).join('')}) DO NOTHING`).bind(project, JSON.stringify(rows)));
+    }
+    if (bootstrap) {
+      plan.push(db.prepare('UPDATE project_content_heads SET manifest_etag=? WHERE project_id=?')
+        .bind(target.bootstrapManifest!.etag, project));
     }
     await db.batch(plan);
   }

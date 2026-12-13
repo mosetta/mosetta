@@ -4,10 +4,10 @@ export const SITE_EXPORT_PATH = '/__mosetta__/site-export';
 export const SITE_IMPORT_PATH = '/__mosetta__/site-import';
 export const SITE_IMPORT_MAX_BYTES = 100 * 1024 * 1024;
 
-export interface ISiteExportPayload {
-  readonly archiveBytes: Uint8Array;
-  readonly filename: string;
-}
+export type TSiteExportPayload = { readonly filename: string } & (
+  { readonly archiveBytes: Uint8Array; readonly archiveStream?: never }
+  | { readonly archiveStream: ReadableStream<Uint8Array<ArrayBuffer>>; readonly archiveBytes?: never }
+);
 
 export interface ISiteImportSummary {
   readonly targetProjectId: string;
@@ -18,7 +18,7 @@ export interface ISiteImportSummary {
 }
 
 export interface ISitePortabilityHere {
-  exportSite(): Promise<ISiteExportPayload>;
+  exportSite(): Promise<TSiteExportPayload>;
   importSite(archiveBytes: Uint8Array): Promise<ISiteImportSummary>;
 }
 
@@ -46,11 +46,9 @@ export async function handleSiteExport(
   if (!here) return json(501, { error: { code: 'PORTABILITY_UNAVAILABLE', message: 'this host does not support site archive export' } });
 
   try {
-    const { archiveBytes, filename } = await here.exportSite();
+    const { archiveBytes, archiveStream, filename } = await here.exportSite();
     const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const copy = new Uint8Array(archiveBytes.byteLength);
-    copy.set(archiveBytes);
-    return new Response(copy, {
+    return new Response(archiveStream ?? new Uint8Array(archiveBytes), {
       status: 200,
       headers: {
         'content-type': 'application/gzip',

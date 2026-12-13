@@ -217,6 +217,18 @@ export class S3BackupBucketClient {
     return prior.etag;
   }
 
+  async replaceSiteFile(file: IS3SiteFile, expectedEtag: string): Promise<string> {
+    const response = await this.updateSiteFile(file, expectedEtag);
+    await response.body?.cancel();
+    if (!response.ok) throw new BackupConfigError('The target manifest changed during import', { status: 409 });
+    return normalizeEtag(response.headers.get('etag') ?? '');
+  }
+
+  protected updateSiteFile(file: IS3SiteFile, expectedEtag: string): Promise<Response> {
+    const { bucket, key, bytes, contentType, cacheControl } = file;
+    return this.client.put(bucket, key, bytes, { contentType, cacheControl, ifMatch: `"${normalizeEtag(expectedEtag)}"` });
+  }
+
   /**
    * Copies objects listed in `sourceObjects` from `source` bucket into `this` destination bucket
    * under `destPrefix`, skipping objects that already match both `size` and normalized `etag`.
