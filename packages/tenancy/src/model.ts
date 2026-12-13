@@ -44,6 +44,7 @@ export interface IUserRecord extends IPerson {
  * - deleting: its content is being removed; the record goes last
  */
 import type { IExternalTileHostRecord } from './externalTileHosts';
+import type { IPaletteCapabilityPolicy } from './paletteCapabilities';
 
 export type TProjectStatus = 'provisioning' | 'active' | 'suspended' | 'deleting';
 export const PROJECT_STATUSES: readonly TProjectStatus[] = ['provisioning', 'active', 'suspended', 'deleting'];
@@ -98,6 +99,8 @@ export interface IProjectRecord {
   readonly paletteOwners?: Readonly<Record<string, string>>;
   /** External public HTTPS tile hosts attached to this project (`transport: 'web'`). */
   readonly externalTileHosts?: readonly IExternalTileHostRecord[];
+  /** Source-qualified grants read in the project snapshot used for action admission. */
+  readonly paletteCapabilities?: readonly IPaletteCapabilityPolicy[];
 }
 
 /**

@@ -6,6 +6,7 @@ import { parseContentPath } from '@mosetta/content/policy';
 import { ROOTS_PATH } from '@mosetta/content/roots';
 import { contentObject, listContentKeys } from '@mosetta/server/devContent';
 import type { IContentEnv } from '@mosetta/server/devContent';
+import type { IContentPaletteOrigin } from '@mosetta/host-platform/dev-palettes';
 import type { DevIconObjects } from './devIconObjects';
 import { isIconStorageKey } from './devUtils';
 import { DevContentFailure } from './errors';
@@ -15,6 +16,8 @@ export interface IResource extends Omit<IContentMutationTarget, 'accessVersion'>
   readonly kind: TContentKind;
   name: string;
   state: 'live' | 'tombstone';
+  paletteOrigin?: IContentPaletteOrigin;
+  detachedPrefabOrigin?: IContentPaletteOrigin;
 }
 
 export interface IWrite {

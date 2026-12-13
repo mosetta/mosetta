@@ -1,0 +1,69 @@
+{
+  "format": 1,
+  "palette": "mosetta-wave1-canary",
+  "version": "2.0.0",
+  "entries": [
+    {
+      "kind": "pages",
+      "name": "waveOneLocked",
+      "document": {
+        "id": "waveOneLocked",
+        "reference": "@mosetta/editor@0.0.127/page",
+        "ssr": true,
+        "pattern": "/wave-one-locked",
+        "meta": {
+          "title": "Locked page release 2"
+        },
+        "children": [
+          {
+            "id": "heading",
+            "reference": "@mosetta/ui-kit-react@0.0.14/heading",
+            "settings": {
+              "text": "Locked page release 2",
+              "level": 1
+            },
+            "children": []
+          },
+          {
+            "id": "probe",
+            "reference": "mosetta-wave1-canary@2.0.0/probe",
+            "ssr": false,
+            "settings": {},
+            "children": []
+          }
+        ]
+      }
+    },
+    {
+      "kind": "pages",
+      "name": "waveOneDetach",
+      "document": {
+        "id": "waveOneDetach",
+        "reference": "@mosetta/editor@0.0.127/page",
+        "ssr": true,
+        "pattern": "/wave-one-detach",
+        "meta": {
+          "title": "Detach page release 2"
+        },
+        "children": [
+          {
+            "id": "heading",
+            "reference": "@mosetta/ui-kit-react@0.0.14/heading",
+            "settings": {
+              "text": "Detach page release 2",
+              "level": 1
+            },
+            "children": []
+          },
+          {
+            "id": "probe",
+            "reference": "mosetta-wave1-canary@2.0.0/probe",
+            "ssr": false,
+            "settings": {},
+            "children": []
+          }
+        ]
+      }
+    }
+  ]
+}

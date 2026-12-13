@@ -9,6 +9,7 @@ import {
 } from '@mosetta/core/catalog';
 import type { IStoreIndex } from '@mosetta/core/catalog';
 import { parseBlueprintRef, tileArtifactPath } from '@mosetta/core/naming';
+import type { ILocalPalettePlatform } from '@mosetta/host-platform/dev-palettes';
 import type { IFetcher } from './diskFetcher';
 
 function collectManifestKeys(index: IStoreIndex, needed: Map<string, Set<string>> | null): string[] {
@@ -87,4 +88,15 @@ export async function readDevPublicCatalog(
   }));
   const wanted = wantedCanonRefs(refs);
   return Promise.all(mergeDevEntities(lists, index).map((desc) => loadSettingsFor(files, desc, wanted)));
+}
+
+export async function readDevPublicationCatalog(
+  files: IFetcher | undefined,
+  palettes: Pick<ILocalPalettePlatform, 'descriptors'> | undefined,
+  refs?: readonly string[],
+): Promise<IModuleDescriptor[] | null> {
+  const [local, external] = await Promise.all([readDevPublicCatalog(files, refs), palettes?.descriptors(refs)]);
+  if (!local || !external?.length) return local;
+  const localIds = new Set(local.map(({ id }) => id));
+  return [...local, ...external.filter(({ id }) => !localIds.has(id))];
 }

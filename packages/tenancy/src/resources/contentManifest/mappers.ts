@@ -9,7 +9,7 @@ import type {
 } from '@mosetta/content';
 import { SqlResourceOwnership } from '../sqlOwnership';
 import type { IResourceOwnershipRow } from '../sqlOwnership';
-import type { IContentDraftRecord, IContentEntityRecord, IContentVersionRecord } from './recordTypes';
+import type { IContentDraftRecord, IContentEntityRecord, IContentPaletteOrigin, IContentVersionRecord } from './recordTypes';
 
 export interface IHeadRow {
   project_id: string;
@@ -32,6 +32,7 @@ export interface IEntityJoinedRow extends IResourceOwnershipRow {
   entity_type: TPrefabType | null;
   entity_endpoint: 'handler' | 'action' | null;
   names_json: string | null;
+  palette_origin_json: string | null;
   deleted: number;
 }
 
@@ -171,6 +172,7 @@ export class ContentManifestMappers {
     const ownership = SqlResourceOwnership.of(row);
     const names = ContentManifestMappers.parseNamesJson(row.names_json);
     const locked = row.locked === 1;
+    const paletteOrigin = row.palette_origin_json ? JSON.parse(row.palette_origin_json) as IContentPaletteOrigin : undefined;
     const versionMap: Record<string, TRevisionStatus> = {};
     for (const version of versions) versionMap[String(version.rev)] = version.status;
     const meta: IContentMeta = {
@@ -190,6 +192,7 @@ export class ContentManifestMappers {
       liveRev: row.live_rev,
       nextRev: row.next_rev,
       locked,
+      ...(paletteOrigin && (locked ? { paletteOrigin } : { detachedPrefabOrigin: paletteOrigin })),
       type: row.entity_type,
       endpoint: row.entity_endpoint,
       names,

@@ -19,6 +19,8 @@ import type { TActionMeasure } from './hostActionTelemetry';
 import type { ITelemetryManagementStores } from './telemetry/telemetryManagement';
 import type { IHostIdentity } from './hostIdentity';
 import type { TPeople } from './people';
+import type { ICapabilityEvaluation } from './hostExecution';
+import type { TProjectCapabilityAdmission } from './projectCapabilityAdmission';
 import type { TPersonalExecution } from './personalExecution';
 import type { TPlatformExecution } from './platformExecution';
 import type { IResourceScopes } from './resourceScopes';
@@ -86,8 +88,10 @@ export interface IHostConfig {
   readonly identity?: IHostIdentity;
   /** Private invocation context after routing. Never retain this callback in a warm base config. */
   readonly execution?: (
-    ...args: [...Parameters<TRequestExecution>, measure?: TActionMeasure]
+    ...args: [...Parameters<TRequestExecution>, measure?: TActionMeasure, evaluation?: ICapabilityEvaluation]
   ) => ReturnType<TRequestExecution>;
+  /** Resolved against the site's current project record before granting any private invocation. */
+  readonly actionCapabilityAdmission?: TProjectCapabilityAdmission;
   /** Trusted source-qualified personal actions are classified after actual routing. Event only. */
   readonly personalExecution?: TPersonalExecution;
   /** Public API/palette routing metadata; it grants no callback authority. */

@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "pkg": "mosetta-wave1-canary",
+  "release": "1.0.0",
+  "entities": [
+    {
+      "id": "mosetta-wave1-canary@1.0.0/probe/server",
+      "integrity": "sha256-Gy9VHMQfy8QvMQWE5m8uY/PPTHbOndkzr+OFlBRdcZY=",
+      "offers": {
+        "actions": [
+          {
+            "name": "probe",
+            "description": "Return the release number",
+            "input": {
+              "type": "object"
+            },
+            "capabilities": [
+              "content.read"
+            ],
+            "readOnly": true
+          }
+        ],
+        "handlers": []
+      }
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import { PagesPanelModel } from './pagesPanelModel';
 import type { IEntityWords, IPanelBusy, IRouteVm } from './pagesPanelModel';
 import type { IDocOpener } from './pagesPanelOpener';
 import { ChevronIcon } from './pagesPanelIcons';
+import { ManagedPageControls } from './pagesPanelManaged';
 import { Lit } from './pagesPanelPrimitives';
 import { RouteExpander } from './pagesPanelRevisions';
 import { useRouteRowActions } from './pagesPanelRowActions';
@@ -178,6 +179,7 @@ export function RouteItem(props: IRouteItemProps): ReactElement {
         data-test-id="pages-route"
         data-page={entity.name}
         data-pattern={pattern}
+        data-managed-palette={entity.managed?.palette}
         data-depth={tree ? depth : undefined}
         data-expanded={expanded || undefined}>
       <RouteRowLine props={props}
@@ -209,7 +211,14 @@ export function RouteItem(props: IRouteItemProps): ReactElement {
                        onCloneDraft={ctrl.cloneDraft}
                        onPublishDraft={ctrl.setPublishingDraft}
                        onDiscardClick={ctrl.handleDiscardClick}
-                       onDeletePage={() => ctrl.setConfirmingDelete(true)} />
+                       onDeletePage={() => ctrl.setConfirmingDelete(true)}
+                       managedControls={itemEl && entity.managed ? (
+                         <ManagedPageControls host={itemEl.ownerDocument}
+                                              words={words}
+                                              entity={entity}
+                                              busyPanel={busyPanel}
+                                              opener={opener} />
+                       ) : null} />
       )}
       {itemEl && <RouteRowModals host={itemEl.ownerDocument}
                                  words={words}

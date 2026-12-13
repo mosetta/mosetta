@@ -1,4 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { contentBlobOf, MANIFEST_PATH } from '../../content/src/content';
+import type { ISiteManifest } from '../../content/src/content';
+import { WorkbenchScaffold } from '../../scaffold/src/scaffold';
+import { SqlResourceOwnership } from '../../tenancy/src/resources/sqlOwnership';
+import { threeTierResponseFor } from '../catalogFixture';
 import {
   CurrentProjectAccess,
   GrantCeilings,
@@ -336,5 +341,65 @@ describe('OAuth program site.create consent and atomic ceiling extension', () =>
     await sessions.revokeGrant(programProof.grantId!, f.person.id, Math.floor(Date.now() / 1000));
     expect((await post('/create', { requestId: crypto.randomUUID(), subdomain: 'after-revoke' })).status).toBe(401);
     await expect(currentAccess.read(programProof, created.id, { fresh: true })).rejects.toMatchObject({ code: 'INVALID_PASS' });
+  });
+});
+
+describe('stock platform Workbench bootstrap', () => {
+  it('creates the same protected Workbench declaration as dev from the authenticated editor route', async () => {
+    const f = await creationFixture();
+    await new SqlResourceOwnership(f.sql).seed([{
+      projectId: f.projectId, resourceId: 'editor', incarnation: 'editor-1', kind: 'pages',
+      lookupKey: 'pages/workbenchEditor', scopeId: 'common', accessVersion: 1,
+    }]);
+    const version = '2.1.0';
+    const editorRoot = `@mosetta/editor@${version}/page`;
+    const editor = { id: 'editor', reference: editorRoot, pattern: '/workbench/{kind}/{name}', children: [] };
+    const blob = contentBlobOf(editor);
+    f.objects.set(`bucket/${f.projectId}/${blob.key}`, { body: blob.json, etag: '"editor"' });
+    const manifest = f.templateManifest();
+    f.objects.set(`bucket/${f.projectId}/${MANIFEST_PATH}`, {
+      body: JSON.stringify({
+        ...manifest, routes: [...manifest.routes, { pattern: editor.pattern, name: 'workbenchEditor', rev: 1, blob: blob.key }],
+      }),
+      etag: '"template"',
+    });
+    const descriptors = [
+      { id: 'project@1.0.0/Page/component', reference: { namespace: 'project', version: '1.0.0', name: 'Page', type: 'component' } },
+      ...['page', 'hostFallback', 'workbenchHome'].map((name) => ({
+        id: `@mosetta/editor@${version}/${name}/component`,
+        reference: { namespace: '@mosetta/editor', version, name, type: 'component' },
+      })),
+    ];
+    const creation = new PortableRootProjectCreation(f.tokens.accessToken, f.bound, {
+      ...f.runtime, configurationId: 'mosetta-template-v1',
+      templateEntities: [
+        ...f.runtime.templateEntities,
+        { kind: 'pages', name: 'workbench', locked: true },
+        { kind: 'pages', name: 'workbenchEditor', locked: true },
+      ],
+      fetch: (input, init) => {
+        const request = new Request(input, init);
+        const url = new URL(request.url);
+        if (url.hostname === 'code.test') return Promise.resolve(threeTierResponseFor(url.pathname, descriptors));
+        return f.runtime.fetch(request);
+      },
+    });
+    const created = await creation.create({ requestId: 'shared-base-workbench', subdomain: 'sharedbase' });
+    expect(created.ok).toBe(true);
+    if (!created.ok) throw new Error(created.code);
+    const projectId = created.receipt.projectId;
+    const prefix = `bucket/projects/${projectId}/`;
+    const published = JSON.parse(f.objects.get(prefix + MANIFEST_PATH)!.body) as ISiteManifest;
+    const expected = new WorkbenchScaffold().buildPageDeclaration(version);
+    expect(published.routes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'home', pattern: '/' }),
+      expect.objectContaining({ name: 'workbenchEditor', pattern: editor.pattern }),
+      expect.objectContaining({ name: expected.name, pattern: expected.document.pattern }),
+    ]));
+    expect(published.prefabs).toHaveProperty('banner');
+    const base = published.routes.find((route) => route.name === 'workbench')!;
+    expect(JSON.parse(f.objects.get(prefix + base.blob)!.body)).toEqual(expected.document);
+    expect(f.db.prepare('SELECT locked FROM project_content_entities WHERE project_id = ? AND name = ?')
+      .get(projectId, base.name)).toEqual({ locked: 1 });
   });
 });

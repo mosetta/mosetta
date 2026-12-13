@@ -99,6 +99,7 @@ async function fixture() {
     database: f.sql,
     authority,
     assertPublishedMedia,
+    assertCopyRead: () => Promise.resolve(),
     binding: { projectId: f.projectId, sourceKey: f.sourceKey, sourceGeneration: generation, open },
     schemas: createContentSchemas(z),
     catalogue: { descriptors: () => Promise.resolve([{ id: reference, reference: { namespace: 'project', name: 'Page', type: 'component', version: '1.0.0' } }]) },
@@ -467,5 +468,31 @@ describe('zero-list and anti-N+1 R2 access', () => {
       MANIFEST_PATH,
     ]);
     expect(f.fetches() - fetchesBeforePublish).toBe(1);
+  });
+});
+
+describe('managed content commands', () => {
+  it('creates an independent editable copy and detaches only palette-managed content', async () => {
+    const f = await fixture();
+    const created = await f.create();
+    expect(await f.executor.publish({ target: created.target, draftId: created.draftId })).toEqual({ ok: true, live: 1 });
+    f.db.prepare('UPDATE project_content_entities SET locked = 1, palette_origin_json = ? WHERE project_id = ? AND resource_id = ?')
+      .run(JSON.stringify({ palette: '@acme/blog', version: '1.0.0', entry: 'article' }), f.projectId, created.target.resourceId);
+
+    expect(await f.executor.fork({ target: created.target, source: {} })).toEqual({ ok: false, code: 'LOCKED' });
+    expect(await f.executor.managed('managedCopy', { target: created.target, name: 'articleCopy', pattern: '/article/' }))
+      .toEqual({ ok: false, code: 'CONFLICT' });
+    const copied = okay(await f.executor.managed('managedCopy', { target: created.target, name: 'articleCopy', pattern: '/copy' }));
+    const copy = await f.manifests.readEntity(f.projectId, 'pages', 'articleCopy');
+    expect(copy).toMatchObject({ locked: false, liveRev: null, drafts: [{ draftId: copied.draftId, pattern: '/copy' }] });
+    expect(copy?.paletteOrigin).toBeUndefined();
+    expect(await f.manifests.readEntity(f.projectId, 'pages', 'article')).toMatchObject({ locked: true, liveRev: 1, paletteOrigin: { version: '1.0.0' } });
+
+    expect(await f.executor.managed('managedDetach', { target: created.target })).toEqual({ ok: true });
+    const detached = await f.manifests.readEntity(f.projectId, 'pages', 'article');
+    expect(detached).toMatchObject({ locked: false, liveRev: 1 });
+    expect(detached?.paletteOrigin).toBeUndefined();
+    expect(await f.executor.fork({ target: created.target, source: {} })).toMatchObject({ ok: true });
+    expect(await f.executor.managed('managedDetach', { target: created.target })).toEqual({ ok: false, code: 'CONFLICT' });
   });
 });

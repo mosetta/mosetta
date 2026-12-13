@@ -1,11 +1,13 @@
 import { CurrentIdentity, IdentityError } from '@mosetta/identity';
+import { AccessPolicy } from '@mosetta/server-action/access';
 import { ContentTransportError, requireContentReuseInput } from '@mosetta/content';
-import type { TContentSchemas, IContentMutationPort, IContentPublishedPrefab, IContentReuseInput, IContentReuseResult, IModuleDescriptor, IPrefabDoc } from '@mosetta/content';
+import type { TContentSchemas, IContentPublishedPrefab, IContentReuseInput, IContentReuseResult, IModuleDescriptor, IPrefabDoc } from '@mosetta/content';
 import { SqlContentManifest, SqlProjectResourceCatalogues, SqlResourceReadGuard } from '@mosetta/tenancy';
 import type { IResourceAuthorityCheck, IResourceOwnership, IResourceSourcePolicy, ISqlDatabase } from '@mosetta/tenancy';
 import { StoreCapabilityCore } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { IRootSourceAdmission, IRootSourcePolicyPort } from '../../bridges/sourcePolicyPort';
+import { externalCatalogFetch, externalCodeProviders, externalReadStore } from '../../palettes/externalCodeStore';
 import { enrichDescriptorsWithSettings, loadMergedPublicDescriptors } from '../../palettes/storeCatalogReader';
 import { FixedCredentialStoreReadAuthority } from '../resourceStore';
 import type { IResourceStorePrimary } from '../resourceStore';
@@ -16,6 +18,7 @@ import { RootContentExecutor } from './contentExecutor';
 import { handleAuthorizedUpgradeBatchCommand } from './upgradeBatchCommands';
 import { contentStoreBinding } from './contentStore';
 import { RootContentController } from './contentController';
+import { managedReleaseCommand } from './managedPaletteCommands';
 
 const REQUEST_CATALOGUE_REUSE_MS = 2_000;
 
@@ -104,6 +107,16 @@ function createCatalogueLoader(
     cachedByKey.set(cacheKey, promise);
     return promise;
   };
+}
+
+const CONTENT_VALIDATION_ORIGIN = 'https://content-validation.invalid';
+
+function publicationCatalogue(project: Parameters<IRootContentRuntime['providers']>[0], providers: readonly IStoreConnector[], send: typeof fetch) {
+  const external = externalCodeProviders(project, CONTENT_VALIDATION_ORIGIN).filter((provider) => provider.store === 'public-code');
+  if (external.length === 0) return createCatalogueLoader(providers, send);
+  const store = externalReadStore(providers, send);
+  const catalogueFetch = externalCatalogFetch({ project, publicOrigin: CONTENT_VALIDATION_ORIGIN, store, fetch: send });
+  return createCatalogueLoader([...providers, ...external], catalogueFetch);
 }
 
 interface IValidationDetailsContext {
@@ -220,7 +233,7 @@ async function readPublishedPrefabs(
 /** Constructed for one host event. No Root primary/RPC transport is retained in an isolate cache. */
 export function rootContentController(projectId: string, config: IRootContentRuntime, source?: IRootSourceAdmission): RootContentController {
   const bound = source ? JSON.parse(JSON.stringify(source)) as IRootSourceAdmission : undefined;
-  return new RootContentController(projectId, async (actualProjectId, originalPass): Promise<IContentMutationPort> => {
+  return new RootContentController(projectId, async (actualProjectId, originalPass): Promise<RootContentExecutor> => {
     if (actualProjectId !== projectId) throw new IdentityError('INVALID_CONFIG');
     let sourcePolicyChecked: Promise<IResourceSourcePolicy> | null = null;
     const sourcePolicy = bound ? () => {
@@ -246,11 +259,33 @@ export function rootContentController(projectId: string, config: IRootContentRun
       binding: contentStoreBinding(resolvedSource, config.providers, send),
       schemas: config.schemas,
       ...(config.assertPublishedMedia ? { assertPublishedMedia: (document) => config.assertPublishedMedia!(config.database, actualProjectId, document) } : {}),
+      assertCopyRead: async (ownership, check) => {
+        const caller = await current.read(check.proof, actualProjectId, { fresh: true });
+        if (!ownership.scopeId || !new AccessPolicy(actualProjectId, caller.scopeIds).can(caller, 'content.read', ownership.scopeId)) {
+          throw new IdentityError('FORBIDDEN');
+        }
+      },
       validationDetails: createValidationDetailsDisclosure({ projectId, originalPass, config, sourcePolicy, current, sessions }),
-      catalogue: { descriptors: createCatalogueLoader(providers, send) },
+      catalogue: { descriptors: publicationCatalogue(resolvedSource.project, providers, send) },
     });
   }, {
     reuse: (actualProjectId, originalPass, input) => readPublishedPrefabs(config, { projectId, actualProjectId, originalPass, input, bound }),
     upgradeBatches: (actualProjectId, originalPass, command) => handleAuthorizedUpgradeBatchCommand(config, { projectId, actualProjectId, originalPass, command, bound }),
+    managedRelease: async (originalPass, action, input) => {
+      const resourcePolicy = bound ? async (): Promise<IResourceSourcePolicy> => {
+        if (bound.slot !== 'content' || !config.sourcePolicy) throw new IdentityError('FORBIDDEN');
+        await config.sourcePolicy.check(bound);
+        return { slot: bound.slot, ...bound.seal };
+      } : undefined;
+      // The read-only plan also checks the bound content authority.
+      if (action === 'managedReleasePlan' || action === 'managedReleaseOffer') await resourcePolicy?.();
+      const root = await rootResourceRuntime(config, projectId, originalPass, { sourcePolicy: resourcePolicy, reuseMaterializedSnapshot: true });
+      if (!root.source.project.ready) throw new IdentityError('FORBIDDEN');
+      return managedReleaseCommand({
+        database: config.database, root, fetch: config.fetch ?? fetch.bind(globalThis),
+        assertPublishedMedia: config.assertPublishedMedia
+          ? (document) => config.assertPublishedMedia!(config.database, projectId, document) : undefined,
+      }, action, input);
+    },
   });
 }

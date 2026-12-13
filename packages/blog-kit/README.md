@@ -10,3 +10,10 @@ The `@mosetta/blog-kit` tile palette: the blocks a blog needs on top of the ui-k
   analytics snippet goes, once, in the layout every page embeds.
 
 Text, headings, lists, quotes and images come from `@mosetta/ui-kit-react`.
+
+The palette can supply a blog index, an article route, and a reusable introduction. While these
+documents stay locked, newer releases can update them. Detach a document in Workbench to edit it
+in place, or make an editable copy.
+
+`mosetta build` packages the declaration as `@mosetta/blog-kit@<version>/site-pages.json`.
+`mosetta push` includes the bundle with the palette's release.

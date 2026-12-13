@@ -5,6 +5,7 @@
 // HOME of the workbench: the project — its name and addresses, the site itself as
 // it is published, and beside it what is worth knowing at a glance. One page under
 // `/workbench/{...rest}`: whatever the sidebar's links name that no other page answers lands here.
+import { lazy, Suspense } from 'react';
 import type { ReactElement } from 'react';
 import { defineComponentSide, Link, useIsPreviewMode, useRoute } from '@mosetta/react';
 import { markInternalTile } from '@mosetta/react/internal';
@@ -14,6 +15,7 @@ import type { IPageListEntry } from '../content/contentCommon';
 import { readHomeMemoryToken } from '../memory/memoryCommon';
 import '../content/workbenchScale.css';
 import './workbenchHome.css';
+import { WorkbenchSkeleton } from '../content/workbenchSkeleton';
 import { WorkbenchAddress } from '../workbench/workbenchAddress';
 import { IProjectInfo, useProjectInfo } from '../workbench/projectInfo';
 import { RolePalettesContext, roleRouteOf, useRolePalettes } from '../workbench/paletteRoles';
@@ -24,6 +26,23 @@ import { ResourcesCard } from './resources';
 import { NotesCard } from './notes';
 import { ProjectIcon } from './projectIcon';
 import { JournalCard } from './journal';
+
+const CatchallList = lazy(async () => ({ default: (await import('../pagesPanel/pagesPanel.component')).PagesPanelRoute }));
+const CatchallEditor = lazy(async () => ({ default: (await import('../workbenchEditor/workbenchEditor.component')).WorkbenchEditorRoute }));
+
+// Projects bootstrapped with only the catch-all page share the dedicated list and editor views.
+function catchallContent(pathname: string, base: string, search: URLSearchParams): ReactElement | null {
+  const view = WorkbenchAddress.parseWorkbenchPath(pathname, base, search);
+  if (view.view === 'home' || view.view === 'studio' || view.view === 'telemetry') return null;
+  const [section, item] = pathname.slice(base.length).split('/').filter(Boolean);
+  if (!section) return null;
+  return (
+    <Suspense fallback={<WorkbenchSkeleton variant="cards"
+                                           label="Loading Workbench" />}>
+      {item ? <CatchallEditor /> : <CatchallList asked={section} />}
+    </Suspense>
+  );
+}
 
 const OutIcon = (
   <svg viewBox="0 0 16 16"
@@ -241,7 +260,10 @@ function HomeBlock(): ReactElement | null {
                 data-workbench-preview-stub>Home inside a preview does not load the site</div>;
   }
   if (typeof window === 'undefined') return null; // the facts and the frame are the browser's
-  const base = WorkbenchAddress.basePathOf(route?.pattern ?? null, window.location.pathname);
+  const pathname = route?.path ?? window.location.pathname;
+  const base = WorkbenchAddress.basePathOf(route?.pattern ?? null, pathname);
+  const fallback = catchallContent(pathname, base, new URLSearchParams(route?.search ?? window.location.search));
+  if (fallback) return fallback;
   if (palettes === null) return <StandaloneHome project={project}
                                                 base={base} />;
   return <HomeView project={project}

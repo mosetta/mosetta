@@ -13,7 +13,9 @@
     "src"
   ],
   "exports": {
-    ".": "./src/scaffold.ts"
+    ".": "./src/scaffold.ts",
+    "./palette-pages": "./src/palettePages.mjs",
+    "./workbench": "./src/workbench.ts"
   },
   "dependencies": {
     "@mosetta/core": "workspace:*"

@@ -6,11 +6,11 @@ import { FactoryGate } from '@mosetta/server/factoryGate';
 import { grantThrough } from '@mosetta/server/storeCapability';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import {
-  devContentExecution,
   devContentFailure,
   handleDevContentBootstrap,
 } from './devContent';
 import type { IDevContentPrincipal } from './devContent';
+import { localPaletteExecution, paletteRequestOf } from './devPaletteWorkspace';
 import { devSecretsThrough } from './devSecrets';
 import { registryOf } from './devServerAuth';
 import { startNodeDevServer } from './devServerHttp';
@@ -70,23 +70,28 @@ async function dispatchToFactoryGate(
   },
 ): Promise<Response> {
   const { env, state, ctx, principal, reqPath } = options;
-  const sanitized = sanitizeForwardRequest(request, principal);
-  if (!state.worker) {
+  const palette = await paletteRequestOf(env, state, url.origin);
+  const sanitized = sanitizeForwardRequest(request, principal, palette?.disabled);
+  const paletteKey = palette?.paletteKey ? `${url.origin}|${palette.paletteKey}` : undefined;
+  if (!state.worker || state.paletteKey !== paletteKey) {
+    state.paletteKey = paletteKey;
     state.worker = env.FILES
-      ? new FactoryGate(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '', state.localFetch, registryOf(env, state).providers)
+      ? new FactoryGate(env.LOADER ?? null, env.DEFAULT_PROVIDER_ORIGIN ?? '', palette?.catalogFetch ?? state.localFetch,
+        palette?.providers ?? registryOf(env, state).providers, null, paletteKey ? `dev:${paletteKey}` : '')
       : FactoryGate.fromEnv(env);
   }
   const telemetry = await createRequestTelemetry(sanitized, url, { state, reqPath });
+  const store = grantThrough(ctx, devStoreReadsThrough(ctx, principal), await devPreviewReadsThrough(sanitized, env, ctx, principal));
   const response = await state.worker.fetch(
     sanitized,
     env,
-    grantThrough(ctx, devStoreReadsThrough(ctx, principal), await devPreviewReadsThrough(sanitized, env, ctx, principal)),
+    store,
     undefined,
     devSecretsThrough(ctx),
     undefined,
     undefined,
     databaseThrough(ctx, DEV_PROJECT),
-    devContentExecution(principal, env, ctx, url.origin),
+    localPaletteExecution({ principal, env, ctx, origin: url.origin, palette, store }),
     telemetry.factoryTelemetry,
   );
   telemetry.finish(response.status);

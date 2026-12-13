@@ -5,6 +5,7 @@ import type { IOperationDefinition } from '@mosetta/server-action/access';
 import { ConnectorHandle, parseStoreConnectors, StoreConnectors } from '@mosetta/stores';
 import type { IStoreConnector } from '@mosetta/stores';
 import type { IProjectDeletion, IProjectRecord, IProjectRegistry, TProjectMode, TProjectStatus } from '@mosetta/tenancy';
+import { externalCodeProviders } from '../palettes/externalCodeStore';
 import { HostPlatformError, HostPlatformUnavailableError } from '../errors';
 
 /** The few operations a copy and a removal need of a content store. */
@@ -213,7 +214,9 @@ function fillTemplate(value: unknown, project: IProjectRecord, ownerSubdomain = 
 const isPaletteEntry = (entry: unknown): boolean => JSON.stringify(entry).includes(SUBDOMAIN_PLACEHOLDER);
 
 /** Concrete store connectors materialized from the platform template for a project. */
-export function providersFor(template: readonly unknown[], project: IProjectRecord): IStoreConnector[] {
+export function providersFor(
+  template: readonly unknown[], project: IProjectRecord, externalOrigin?: string,
+): IStoreConnector[] {
   const own = (fillTemplate(template.filter((entry) => !isPaletteEntry(entry)), project) as { store?: unknown; connector?: { transport?: unknown; bucket?: unknown } }[])
     .map((entry) => (project.storage.bucket && entry.store === 'content' && entry.connector?.transport === 's3'
       ? { ...entry, connector: { ...entry.connector, bucket: project.storage.bucket } }
@@ -235,18 +238,7 @@ export function providersFor(template: readonly unknown[], project: IProjectReco
       source: owner,
       palettes: entry.store === 'private-code' ? group.local : group.all,
     })));
-  const externalHosts = (project.externalTileHosts ?? [])
-    .filter((host) => host.enabled)
-    .flatMap((host) => {
-      const source = `ext/${host.id}`;
-      const entries: Record<string, unknown>[] = [
-        { name: `${host.id}-public`, store: 'public-code', intent: 'read', connector: { transport: 'web', url: host.url }, source },
-      ];
-      if (host.allowServerActions) {
-        entries.push({ name: `${host.id}-private`, store: 'private-code', intent: 'read', connector: { transport: 'web', url: host.url }, source });
-      }
-      return entries;
-    });
+  const externalHosts = externalOrigin ? externalCodeProviders(project, externalOrigin) : [];
   return parseStoreConnectors([...own, ...palettes, ...externalHosts]);
 }
 
@@ -259,8 +251,8 @@ export const palettesKeyOf = (project: IProjectRecord): string => {
     return `${brand}${ownerTag}${served.has(brand) ? '@served' : ''}`;
   });
   const ext = (project.externalTileHosts ?? [])
-    .filter((host) => host.enabled)
-    .map((host) => `ext/${host.id}${host.allowServerActions ? '@srv' : ''}`);
+    .filter((host) => host.enabled && host.pin)
+    .map((host) => `ext/${host.id}/${host.pin!.integrity}${host.allowServerActions ? '@srv' : ''}`);
   return [...own, ...ext].join(',');
 };
 

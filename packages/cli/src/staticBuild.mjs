@@ -9,12 +9,15 @@
  * check gates it — nothing is emitted over a type error (`--no-typecheck` to bypass).
  * `--released` points at a tile host descriptor the build goes into: the palettes and packages it
  * already holds are not built again, which is how a project's palette is built over a platform's.
+ * A palette's optional root `site-pages.json` is packaged under its exact release version so
+ * Workbench can offer the declared pages and prefabs during installation.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { build } from '@mosetta/build';
 import { PackagesResolver } from '@mosetta/build/packagesResolver';
+import { addBuiltPalettePages } from './buildPalettePages.mjs';
 import {
   DEPS_INDEX_KEY,
   parseDepsIndex,
@@ -383,6 +386,7 @@ export async function staticBuild(root, {
     evaluate: evaluateModule,
     released: effectiveReleased,
   });
+  addBuiltPalettePages(state, { fileSystem, root: realRoot, versionOverride });
   const report = renderBuildReport(state.report);
   if (report && !quiet) sectionLog('assets')(report);
 

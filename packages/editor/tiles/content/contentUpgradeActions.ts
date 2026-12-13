@@ -23,7 +23,7 @@ import {
   ContentAction,
 } from './contentBase';
 import { applyPlannedUpgradeBatch, executeRollbackUpgradeBatch } from './contentUpgradeBatchExec';
-import { buildUpgradePlan, callUpgradeBatchCommand } from './contentUpgradeRunner';
+import { buildUpgradePlan, callUpgradeBatchCommand, managedUpgradeCommand } from './contentUpgradeRunner';
 import {
   applyPaletteUpgradeToken,
   listUpgradeBatchesToken,
@@ -170,6 +170,14 @@ export class ApplyPaletteUpgradeAction extends UpgradeActionBase<IApplyUpgradeIn
     });
     if (!built) {
       throw new ContentError('NOT_FOUND', `Palette "${input.palette}"${input.toVersion ? `@${input.toVersion}` : ''} was not found in the site catalog`);
+    }
+    if (input.publish === true && built.plan.managed) {
+      const managed = await managedUpgradeCommand(this.site, 'managedReleaseApply', {
+        palette: input.palette, version: built.plan.toVersion,
+      });
+      if (!managed.ok) {
+        throw new ContentError('CONFLICT', managed.message ?? managed.code ?? 'Could not update the palette’s managed pages.');
+      }
     }
     const selectedKeys = input.entities?.length
       ? new Set(input.entities.map((e) => `${e.kind}/${e.name}`))

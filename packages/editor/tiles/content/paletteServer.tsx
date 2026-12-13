@@ -5,6 +5,8 @@ import type { TWorkbenchRoles } from '@mosetta/content/workbench';
 import { Link } from '@mosetta/react';
 import './workbenchPage.css';
 import { ApiOffersModel } from './apiClient';
+import { EXTERNAL_CATALOG_PARAM } from './externalTileHosts';
+import { ExternalPaletteInstallPage } from './externalPaletteInstall';
 import { AddPalette } from './paletteServerAdd';
 import { PaletteServerModel, usePaletteServers } from './paletteServerClient';
 import type { IPaletteServers } from './paletteServerClient';
@@ -91,7 +93,8 @@ export function PalettesNotAdded({ servers }: { servers: IPaletteServers }): Rea
 /** adding a palette from another site, on a page of its own (`/workbench/palettes/new`) */
 export function AddPalettePage(): ReactElement {
   const servers = usePaletteServers();
-  const body = (() => {
+  const external = PaletteServerModel.readQuery(EXTERNAL_CATALOG_PARAM) === '1';
+  const body = external ? <ExternalPaletteInstallPage /> : (() => {
     if (servers.known && !servers.path) return <p className="wb-note">This site's host adds no palettes from other sites: every palette's server is the site's own code.</p>;
     if (servers.failed) return <p className="wb-problem">{`Could not read the site's palettes: ${servers.failed}`}</p>;
     if (!servers.path || !servers.listed || servers.modules === null) return <p className="wb-note">Reading the site's palettes…</p>;

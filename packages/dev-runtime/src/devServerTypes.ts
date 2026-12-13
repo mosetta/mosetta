@@ -4,6 +4,7 @@ import type { FactoryGate } from '@mosetta/server/factoryGate';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { IRenderEnv, IWorkerLoader } from '@mosetta/server/types';
 import type { IStoreConnector } from '@mosetta/stores';
+import type { ILocalPalettePlatform } from '@mosetta/host-platform/dev-palettes';
 import type { TelemetryIngestController } from '@mosetta/telemetry/ingest';
 import type { MemoryTelemetryStore } from '@mosetta/telemetry/memory';
 import type { IDevContentEnv } from './devContent';
@@ -87,6 +88,7 @@ export interface IDevEnv extends IRenderEnv, IContentEnv, IDevContentEnv, IDevSe
   readonly BUILD_STORE?: IMemoryBuildStore;
   readonly PROVIDERS?: string;
   readonly MEDIA?: IFetcher;
+  readonly DEV_PALETTES?: ILocalPalettePlatform;
 }
 
 export interface IDevContentProfileConfig {
@@ -172,6 +174,7 @@ export interface IDevTelemetryState {
 
 export interface IDevRuntimeState {
   worker: FactoryGate | null;
+  paletteKey?: string;
   registry: IParsedRegistry | null;
   localFetch: typeof fetch;
   ctx?: IHostContext;

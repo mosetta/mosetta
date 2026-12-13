@@ -1,5 +1,5 @@
 // Expanded revision and draft rows for a route item in PagesPanel.
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import type { IPageDraftListItem, IPageListEntry } from '../content/contentCommon';
 import { LOCKED_TOOLTIP, PagesPanelModel } from './pagesPanelModel';
 import type { IEntityWords, IRevisionEntry } from './pagesPanelModel';
@@ -27,6 +27,7 @@ export interface IRouteExpanderProps {
   readonly onPublishDraft: (draft: IPageDraftListItem) => void;
   readonly onDiscardClick: (draftId: string) => void;
   readonly onDeletePage: () => void;
+  readonly managedControls?: ReactNode;
 }
 
 function RevisionRow({ rev, status, entity, pattern, words, locked, tree, busy, opener, onCloneRev }: {
@@ -256,7 +257,7 @@ export function RouteExpander(props: IRouteExpanderProps): ReactElement {
                   onPublishDraft={onPublishDraft}
                   onDiscardClick={onDiscardClick} />
       ))}
-      {tree && !locked ? null : (
+      {props.managedControls ?? (tree && !locked ? null : (
         <div className="pages-panel__row pages-panel__page-row"
              data-test-id="pages-page-row">
           <span className="pages-panel__row-label">
@@ -279,7 +280,7 @@ export function RouteExpander(props: IRouteExpanderProps): ReactElement {
             </span>
           )}
         </div>
-      )}
+      ))}
       {publishError && <div className="pages-panel__error">{publishError}</div>}
       {publishDataError && (
         <div className="pages-panel__error"

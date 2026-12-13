@@ -14,6 +14,8 @@ import {
   verifyIntegrity,
 } from '../../browser-forge/src/browser-forge.ts';
 import { startDev } from '../../cli/src/dev.mjs';
+import { builtDistribution } from '../../cli/src/builtDistribution.mjs';
+import { manifestOf } from '../../build/src/release.mjs';
 import { createMemoryBuildStore, createMemoryDevRuntime, startDevServer } from '../../dev-runtime/src/dev-runtime.ts';
 import {
   CiScaffold,
@@ -342,14 +344,31 @@ describe('Feature 9: dev-runtime, scaffold, create-mosetta & browser-forge', () 
       const wsDir = tracker.makeTempDir('pnp-f9-devdeps-');
       const prodKitDir = path.join(wsDir, 'packages', 'prod-kit');
       const devKitDir = path.join(wsDir, 'packages', 'dev-kit');
+      const nestedKitDir = path.join(wsDir, 'packages', 'nested-kit');
       const excludedKitDir = path.join(wsDir, 'packages', 'excluded-kit');
       const appDir = path.join(wsDir, 'apps', 'app');
       const stubs = createMinimalFrameworkStubs(wsDir);
+      const pageBundle = (reference, name) => JSON.stringify({
+        format: 1,
+        entries: [{ kind: 'pages', name, document: { id: name, pattern: '/' + name, reference, children: [] } }],
+      });
+
+      createPalettePackage(nestedKitDir, {
+        name: '@acme/nested-kit',
+        version: '2.0.0',
+        dependencies: stubs.dependencyVersions,
+        exports: { './welcome': './tiles/welcome/welcome.component.tsx' },
+        mosetta: { title: 'Nested Kit' },
+        fileMap: {
+          'tiles/welcome/welcome.component.tsx': componentSource('Welcome'),
+          'site-pages.json': pageBundle('@acme/nested-kit@2.0.0/welcome', 'welcome'),
+        },
+      });
 
       createPalettePackage(prodKitDir, {
         name: '@acme/prod-kit',
         version: '1.0.0',
-        dependencies: stubs.dependencyVersions,
+        dependencies: { ...stubs.dependencyVersions, '@acme/nested-kit': 'workspace:*' },
         exports: { './banner': './tiles/banner/banner.component.tsx' },
         mosetta: { title: 'Prod Kit' },
         fileMap: { 'tiles/banner/banner.component.tsx': componentSource('ProdBanner') },
@@ -360,7 +379,10 @@ describe('Feature 9: dev-runtime, scaffold, create-mosetta & browser-forge', () 
         dependencies: stubs.dependencyVersions,
         exports: { './inspector': './tiles/inspector/inspector.component.tsx' },
         mosetta: { title: 'Dev Kit' },
-        fileMap: { 'tiles/inspector/inspector.component.tsx': componentSource('DevInspector') },
+        fileMap: {
+          'tiles/inspector/inspector.component.tsx': componentSource('DevInspector'),
+          'site-pages.json': pageBundle('@acme/dev-kit@0.2.0/inspector', 'inspector'),
+        },
       });
       createPalettePackage(excludedKitDir, {
         name: '@acme/excluded-kit',
@@ -395,7 +417,8 @@ describe('Feature 9: dev-runtime, scaffold, create-mosetta & browser-forge', () 
             },
             devDependencies: { '@acme/dev-kit': devKitDir },
           },
-          'packages/prod-kit': { dependencies: stubs.linkedPackages },
+          'packages/prod-kit': { dependencies: { ...stubs.linkedPackages, '@acme/nested-kit': nestedKitDir } },
+          'packages/nested-kit': { dependencies: stubs.linkedPackages },
           'packages/dev-kit': { dependencies: stubs.linkedPackages },
           'packages/excluded-kit': { dependencies: stubs.linkedPackages },
         },
@@ -422,6 +445,25 @@ describe('Feature 9: dev-runtime, scaffold, create-mosetta & browser-forge', () 
       expect(index.palettes['@acme/excluded-kit']).toBeUndefined();
       const devKitManifest = await (await fetch(`${dev.origin}/@acme/dev-kit@0.2.0/manifest.json`)).json();
       expect(devKitManifest.entities.map((d) => d.id)).toContain('@acme/dev-kit@0.2.0/inspector/component');
+
+      const nestedBundleKey = '@acme/nested-kit@2.0.0/site-pages.json';
+      const devBundleKey = '@acme/dev-kit@0.2.0/site-pages.json';
+      const nested = await fetch(`${dev.origin}/${nestedBundleKey}`);
+      expect(nested.status).toBe(200);
+      const packed = await nested.json();
+      expect(packed).toMatchObject({ palette: '@acme/nested-kit', version: '2.0.0', entries: [{ name: 'welcome' }] });
+      expect((await fetch(`${dev.origin}/${devBundleKey}`)).status).toBe(200);
+      const outDir = tracker.makeTempDir('nested-palette-pages-');
+      const built = await buildPaletteViaCli({ rootDir: appDir, outDir });
+      expect(built.status, built.stderr || built.stdout).toBe(0);
+      expect(readJson(path.join(outDir, 'public', nestedBundleKey))).toEqual(packed);
+      expect(fs.existsSync(path.join(outDir, 'public', devBundleKey))).toBe(false);
+
+      fs.writeFileSync(path.join(nestedKitDir, 'site-pages.json'), pageBundle('@acme/nested-kit@2.0.0/welcome', 'updated'));
+      await expect.poll(async () => {
+        const response = await fetch(`${dev.origin}/${nestedBundleKey}`);
+        return response.ok ? (await response.json()).entries[0]?.name : null;
+      }).toBe('updated');
     }, COLD_BUILD_TIMEOUT);
 
     it('F9-T1.3 create-mosetta CLI scaffolds a package-native project without legacy manifest or legacy ns tokens', async () => {
@@ -1054,6 +1096,34 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
         }
       }
     });
+
+    it('includes a palette page declaration in the exact build and push release', async () => {
+      const rootDir = path.join(MOSETTA_ROOT, 'packages', 'blog-kit');
+      const outDir = tracker.makeTempDir('managed-pages-build-');
+      const version = '9.8.7';
+      const palette = '@mosetta/blog-kit';
+      const packageFile = path.join(rootDir, 'package.json');
+      const source = fs.readFileSync(packageFile, 'utf8');
+      const built = await buildPaletteViaCli({ rootDir, outDir, extraArgs: ['--version', version] });
+      expect(built.status, built.stderr || built.stdout).toBe(0);
+      expect(fs.readFileSync(packageFile, 'utf8')).toBe(source);
+      const key = `${palette}@${version}/site-pages.json`;
+      const declaration = readJson(path.join(outDir, 'public', key));
+      expect(declaration).toMatchObject({
+        format: 1, palette, version,
+        entries: [
+          { kind: 'pages', name: 'blog', document: { children: [
+            { id: 'blogHeading' }, { reference: `${palette}@live/blogIntro/prefab` },
+            { reference: `${palette}@${version}/articleList` },
+          ] } },
+          { kind: 'pages', name: 'blogArticle' },
+          { kind: 'prefabs', name: 'blogIntro' },
+        ],
+      });
+      const release = await manifestOf(builtDistribution(outDir, { paletteOnly: true }));
+      expect(release.files.public).toEqual(expect.arrayContaining([{ key, size: expect.any(Number), sha256: expect.stringMatching(/^[a-f0-9]{64}$/) }]));
+      expect(release.files.private).not.toEqual(expect.arrayContaining([expect.objectContaining({ key })]));
+    }, COLD_BUILD_TIMEOUT);
 
     it('packs Workbench with the app frame and the matching platform block versions', async () => {
       const pack = path.join(MOSETTA_ROOT, 'tools', 'system-pages', 'release.mjs');

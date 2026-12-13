@@ -8,8 +8,9 @@ import type {
   IProjectRole, IRoleGrant, IUserRecord, IUserRef, TProjectStatus,
 } from './model';
 import { MemoryExternalTileHostsStore } from './externalTileHosts';
+import { MemoryPaletteCapabilityStore } from './paletteCapabilities';
 import { MemoryProjectDomainsStore } from './projectDomains';
-import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult, TEnsurePaletteResult } from './registry';
+import type { ICreateProjectInput, IProjectRegistry, IRegistryClock, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 import { ProjectRoleChanges } from './roleChanges';
 import type { IProjectRoleState, IRoleActor, TRoleChange } from './roleChanges';
 import { ProjectRoleRegistry } from './roleRegistry';
@@ -18,13 +19,6 @@ import type { IProjectScope, IScopeFields, TScopeDeleteResult, TScopeWriteResult
 import { MemoryPaletteStore } from './memory/memoryPaletteStore';
 import { MemoryScopeStore } from './memory/memoryScopeStore';
 import { MemoryUserStore } from './memory/memoryUserStore';
-
-export interface IRegistryClock {
-  /** ISO time of a record's creation */
-  readonly now?: () => string;
-  /** a new opaque identity for a record */
-  readonly newId?: () => string;
-}
 
 const sortedGrants = (grants: readonly IRoleGrant[]): IRoleGrant[] => grants
   .map((grant) => ({ ...grant }))
@@ -58,6 +52,8 @@ export class MemoryRegistry implements IProjectRegistry {
 
   readonly externalTileHosts: MemoryExternalTileHostsStore;
 
+  readonly paletteCapabilities = new MemoryPaletteCapabilityStore((id) => this.projects.get(id)?.status === 'active');
+
   readonly domains: MemoryProjectDomainsStore;
 
   constructor({ now = () => new Date().toISOString(), newId = () => crypto.randomUUID(), people = [] }: IMemoryRegistryOptions = {}) {
@@ -74,7 +70,10 @@ export class MemoryRegistry implements IProjectRegistry {
     if (!project) return null;
     const withPalettes = this.paletteStore.withPalettes(project);
     const externalTileHosts = this.externalTileHosts.listSync(project.id);
-    return externalTileHosts.length > 0 ? { ...withPalettes, externalTileHosts } : withPalettes;
+    const paletteCapabilities = this.paletteCapabilities.listSync(project.id);
+    const external = externalTileHosts.length ? { externalTileHosts } : {};
+    const policy = paletteCapabilities.length ? { paletteCapabilities } : {};
+    return { ...withPalettes, ...external, ...policy };
   }
 
   bySubdomain = (subdomain: string): Promise<IProjectRecord | null> => Promise.resolve(this.hydrate([...this.projects.values()].find((p) => p.subdomain === subdomain)));
@@ -153,6 +152,7 @@ export class MemoryRegistry implements IProjectRegistry {
     this.scopeStore.removeProject(id);
     this.paletteStore.removeProject(id);
     this.externalTileHosts.clearProject(id);
+    this.paletteCapabilities.clearProject(id);
     this.domains.clearProject(id);
     return Promise.resolve(true);
   }

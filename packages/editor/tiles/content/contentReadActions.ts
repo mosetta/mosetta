@@ -76,6 +76,7 @@ export class ListPagesAction extends ContentAction<TListPagesInput, TListPagesOu
         name: entity.name,
         target: snapshot.target(kind, entity.name),
         meta: entity.meta,
+        managed: (entity.meta as { managed?: IPageListEntry['managed'] }).managed,
         drafts: entity.drafts.map(({ pattern, ...draft }): IPageDraftListItem => ({ ...draft, pattern: kind === 'pages' ? pattern ?? null : null })),
         livePattern: kind === 'pages' && entity.meta.live != null ? live.get(entity.name) ?? null : null,
       }));

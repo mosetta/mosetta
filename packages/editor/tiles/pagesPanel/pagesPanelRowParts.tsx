@@ -26,7 +26,8 @@ export function FoldedRouteTags({ entity, live, locked, tagDrafts, opener, onExp
       {locked ? (
         <span className="pages-panel__tag pages-panel__tag--locked"
               data-tag-kind="locked"
-              data-tooltip={LOCKED_TOOLTIP}>
+              data-tooltip={entity.managed ? `Managed by ${entity.managed.palette}. Open versions for unlock and copy.` : LOCKED_TOOLTIP}
+              aria-label={entity.managed ? `Managed by ${entity.managed.palette}` : undefined}>
           {LockIcon}
         </span>
       ) : null}

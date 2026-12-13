@@ -1,5 +1,5 @@
 import { CurrentProjectAccess, IdentityError } from '@mosetta/identity';
-import type { AccessPassVerifier, IProjectAuthorizationSnapshot, IProjectAuthorizationSource } from '@mosetta/identity';
+import type { AccessPassVerifier, IAccessProof, IProjectAuthorizationSnapshot, IProjectAuthorizationSource } from '@mosetta/identity';
 import { SqlIdentitySessions, SqlProjectResourceCatalogues, SqlRegistry } from '@mosetta/tenancy';
 import type { IProjectRecord, IResourceAuthorityChallenge, IResourceSourcePolicy, ISqlDatabase, ResourceReservationAuthority } from '@mosetta/tenancy';
 import type { IStoreConnector } from '@mosetta/stores';
@@ -35,6 +35,7 @@ export interface IRootResourceRuntimeOptions {
 }
 
 export interface IRootResourceRuntime {
+  readonly proof: IAccessProof;
   readonly source: Awaited<ReturnType<SqlProjectResourceCatalogues['source']>>;
   readonly registry: SqlRegistry;
   readonly sessions: SqlIdentitySessions;
@@ -93,7 +94,7 @@ export async function rootResourceRuntime(
   ...args: [config: IRootResourceRuntimeConfig, projectId: string, originalPass: string, options?: IRootResourceRuntimeOptions]
 ): Promise<IRootResourceRuntime> {
   const [config, projectId, originalPass, options = {}] = args;
-  await config.verifier.verify(originalPass);
+  const proof = await config.verifier.verify(originalPass);
   const catalogues = new SqlProjectResourceCatalogues(config.database);
   const reuseHorizonMs = Math.min(2_000, Math.floor(config.ttlMs / 4));
   const source = await loadResourceSource(catalogues, projectId, { reuseHorizonMs, sourceSlot: options.sourceSlot });
@@ -106,5 +107,5 @@ export async function rootResourceRuntime(
     : materialized;
   const current = new CurrentProjectAccess(sessions, sessions, projects, Date.now, config.ttlMs);
   const authority = new FixedCredentialResourceAuthority(originalPass, config.verifier, current, options.metadataPermission, options.sourcePolicy).authority;
-  return { source, registry, sessions, projects, current, authority, providers: config.providers(source.project) };
+  return { proof, source, registry, sessions, projects, current, authority, providers: config.providers(source.project) };
 }

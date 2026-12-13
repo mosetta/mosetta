@@ -27,23 +27,8 @@ import './pagesPanel.css';
 import { listPagesToken } from '../content/contentCommon';
 import type { IPageListEntry } from '../content/contentCommon';
 import { TooltipHost } from '../content/tooltips';
-import {
-  API_SEGMENT,
-  DISTRIBUTIONS_SEGMENT,
-  DOMAINS_SEGMENT,
-  PEOPLE_SEGMENT,
-  ROLES_SEGMENT,
-  SCOPES_SEGMENT,
-  SECRETS_SEGMENT,
-  WorkbenchAddress,
-} from '../workbench/workbenchAddress';
-import { DistributionsView } from '../content/distributions';
-import { ApiView } from '../content/apiView';
-import { ScopesView } from '../content/scopesView';
-import { SecretsView } from '../content/secretsView';
-import { DomainsView } from '../domains/domainsView';
-import { PeopleView } from '../workbenchHome/peopleView';
-import { RolesView } from '../workbenchHome/rolesView';
+import { WorkbenchAddress } from '../workbench/workbenchAddress';
+import { SPECIAL_VIEWS } from './pagesPanelSections';
 import { useSelectedScope } from '../workbench/selectedScope';
 import { PagesSearch } from './pagesSearch';
 import { RouteTreeBuilder } from './routeTree';
@@ -228,16 +213,6 @@ function EntityPanel({ words, compact }: { readonly words: IEntityWords; readonl
   );
 }
 
-const SPECIAL_VIEWS: Readonly<Record<string, () => ReactElement>> = {
-  [DISTRIBUTIONS_SEGMENT]: () => <DistributionsView />,
-  [API_SEGMENT]: () => <ApiView />,
-  [SCOPES_SEGMENT]: () => <ScopesView />,
-  [PEOPLE_SEGMENT]: () => <PeopleView />,
-  [ROLES_SEGMENT]: () => <RolesView />,
-  [SECRETS_SEGMENT]: () => <SecretsView />,
-  [DOMAINS_SEGMENT]: () => <DomainsView />,
-};
-
 function resolveAskedSegment(kindParam: string | undefined, route: ReturnType<typeof useRoute>): string | undefined {
   const named = kindParam ? route?.params[kindParam] : undefined;
   if (typeof named === 'string') return named;
@@ -267,6 +242,18 @@ function NoSuchList({ asked }: { readonly asked: string }): ReactElement {
   );
 }
 
+export function PagesPanelRoute({ asked, ownKind, compact = false }: {
+  readonly asked?: string;
+  readonly ownKind?: TContentKind;
+  readonly compact?: boolean;
+}): ReactElement | null {
+  if (!ownKind && asked && SPECIAL_VIEWS[asked]) return SPECIAL_VIEWS[asked]();
+  const kind: TContentKind | null = ownKind ?? (asked === undefined ? 'pages' : WorkbenchAddress.kindOfSegment(asked));
+  if (kind === null) return <NoSuchList asked={asked ?? ''} />;
+  return <EntityPanel words={kind === 'prefabs' ? PREFAB_WORDS : PAGE_WORDS}
+                      compact={compact} />;
+}
+
 function PagesPanel(): ReactElement | null {
   const preview = useIsPreviewMode();
   const { kind: ownKind, compact = false, kindParam } = useSettings<IPagesPanelSettings>();
@@ -279,13 +266,9 @@ function PagesPanel(): ReactElement | null {
                          compact={compact} />
     );
   }
-  if (!ownKind && asked && SPECIAL_VIEWS[asked]) return SPECIAL_VIEWS[asked]();
-  const kind: TContentKind | null = ownKind ?? (asked === undefined ? 'pages' : WorkbenchAddress.kindOfSegment(asked));
-  if (kind === null) return <NoSuchList asked={asked ?? ''} />;
-  return (
-    <EntityPanel words={kind === 'prefabs' ? PREFAB_WORDS : PAGE_WORDS}
-                 compact={compact} />
-  );
+  return <PagesPanelRoute asked={asked}
+                          ownKind={ownKind}
+                          compact={compact} />;
 }
 
 export default markInternalTile(defineComponentSide<IPagesPanelSettings>({

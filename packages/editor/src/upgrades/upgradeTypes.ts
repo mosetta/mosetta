@@ -63,6 +63,7 @@ export interface IUpgradePlanSummary {
 
 /** Full project-wide mass upgrade dry-run plan. */
 export interface IUpgradePlan {
+  readonly managed?: number;
   readonly palette: string;
   readonly toVersion: string;
   readonly summary: IUpgradePlanSummary;

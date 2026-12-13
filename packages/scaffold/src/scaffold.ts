@@ -22,7 +22,7 @@ export { TileScaffold } from './tile';
 export type { IRegisterPackageExportResult, IScaffoldTileOptions } from './tile';
 
 export { WorkbenchScaffold } from './workbench';
-export type { IScaffoldWorkbenchOptions } from './workbench';
+export type { IScaffoldWorkbenchOptions, IScaffoldWorkbenchPage } from './workbench';
 
 export {
   PROJECT_TEMPLATES,

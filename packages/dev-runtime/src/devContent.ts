@@ -30,6 +30,7 @@ export {
   handleDevContentInfo,
   handleDevSiteIcon,
   hasDevSessionCookie,
+  requireDevContentProject,
   verifyDevContentPrincipal,
 } from './devContentRoutes';
 export type { IDevContentPersistence } from './devContentTransport';

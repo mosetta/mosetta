@@ -119,7 +119,7 @@ export class ContentManifestReadStore {
     const [entityRows, versionRows, draftRows] = await Promise.all([
       this.db.prepare(
         'SELECT r.*, e.kind AS entity_kind, e.name AS entity_name, e.live_rev, e.next_rev, e.locked, '
-        + 'e.type AS entity_type, e.endpoint AS entity_endpoint, e.names_json, e.deleted '
+        + 'e.type AS entity_type, e.endpoint AS entity_endpoint, e.names_json, e.deleted, e.palette_origin_json '
         + 'FROM project_content_entities e '
         + 'JOIN resource_ownership r ON r.project_id = e.project_id AND r.resource_id = e.resource_id '
         + `WHERE e.project_id = ?${kindSql} AND e.deleted = 0 AND r.state = 'live' `
@@ -182,7 +182,7 @@ export class ContentManifestReadStore {
     ContentManifestValidator.assertEntityName(name);
     const row = await this.db.prepare(
       'SELECT r.*, e.kind AS entity_kind, e.name AS entity_name, e.live_rev, e.next_rev, e.locked, '
-      + 'e.type AS entity_type, e.endpoint AS entity_endpoint, e.names_json, e.deleted '
+      + 'e.type AS entity_type, e.endpoint AS entity_endpoint, e.names_json, e.deleted, e.palette_origin_json '
       + 'FROM project_content_entities e '
       + 'JOIN resource_ownership r ON r.project_id = e.project_id AND r.resource_id = e.resource_id '
       + 'WHERE e.project_id = ? AND e.kind = ? AND e.name = ? AND e.deleted = 0 AND r.state = \'live\'',
@@ -196,7 +196,7 @@ export class ContentManifestReadStore {
     }
     const row = await this.db.prepare(
       'SELECT r.*, e.kind AS entity_kind, e.name AS entity_name, e.live_rev, e.next_rev, e.locked, '
-      + 'e.type AS entity_type, e.endpoint AS entity_endpoint, e.names_json, e.deleted '
+      + 'e.type AS entity_type, e.endpoint AS entity_endpoint, e.names_json, e.deleted, e.palette_origin_json '
       + 'FROM project_content_entities e '
       + 'JOIN resource_ownership r ON r.project_id = e.project_id AND r.resource_id = e.resource_id '
       + 'WHERE e.project_id = ? AND e.resource_id = ?',

@@ -1,3 +1,4 @@
+import { DISTRIBUTIONS_PATH } from '@mosetta/host-platform/dev-palettes';
 // HTTP route handlers and session-cookie helpers for managed-local content.
 import { CONTENT_COMMAND_PATH } from '@mosetta/content';
 import { SITE_ICON_COMMAND_PATH, siteIconAskOf } from '@mosetta/content/siteIconMutations';
@@ -16,6 +17,8 @@ import {
   requireDevContentProject,
   verifyDevContentPrincipal,
 } from './devContentReads';
+import { DEV_NATIVE_PALETTE_ACTIONS, handleDevNativePalettePages } from './devNativePalettePages';
+import type { TDevNativePalettePolicy } from './devNativePalettePages';
 import { extractSingleCookie, noStoreJson, readBoundedStream } from './devUtils';
 import { DevContentFailure, IntersectionLimitError } from './errors';
 import { formatLimitDiagnostic } from './limits';
@@ -30,6 +33,7 @@ export {
   devManagedReadFor,
   devPreviewTarget,
   devPublicPublished,
+  requireDevContentProject,
   verifyDevContentPrincipal,
 };
 export const DEV_CONTENT_BOOTSTRAP_PATH = '/__mosetta__/dev/session';
@@ -37,7 +41,7 @@ export const DEV_INFO_PATH = '/__mosetta__/dev/info';
 export const DEV_TILES_PATH = '/__mosetta_dev__/tiles';
 export const DEV_CONTENT_COOKIE = DEV_SESSION_COOKIE;
 
-const ACTIONS = new Set(['publishedPrefabs', 'create', 'fork', 'save', 'discard', 'publish', 'delete', 'move']);
+const ACTIONS = new Set(['publishedPrefabs', 'create', 'fork', 'save', 'discard', 'publish', 'delete', 'move', 'managedDetach', 'managedCopy']);
 
 export function devContentFailure(error: unknown): Response {
   if (error instanceof IntersectionLimitError) {
@@ -113,12 +117,21 @@ export async function handleDevContentBootstrap(request: Request, env: IDevConte
   }
 }
 
+function contentCommandOf(text: string): { action: string; input: Record<string, unknown> } {
+  const command = JSON.parse(text) as { action?: string; input?: Record<string, unknown> } | null;
+  if (!command?.action || Object.keys(command).some((key) => key !== 'action' && key !== 'input') || !command.input || typeof command.input !== 'object') {
+    throw new DevContentFailure(400, 'INVALID_REQUEST');
+  }
+  return { action: command.action, input: command.input };
+}
+
 export async function handleDevContentCommands(
-  ...[request, env, principal, reqPath]: [
+  ...[request, env, principal, reqPath, palettePolicy]: [
     request: Request,
     env: IDevContentEnv,
     principal: IDevContentPrincipal | null,
     path: string,
+    palettePolicy?: TDevNativePalettePolicy,
   ]
 ): Promise<Response | null> {
   if (reqPath !== CONTENT_COMMAND_PATH) return null;
@@ -130,11 +143,12 @@ export async function handleDevContentCommands(
     }
     const text = await request.text();
     if (new TextEncoder().encode(text).length > 16 * 1024 * 1024) return noStoreJson(413, { error: { code: 'TOO_LARGE' } });
-    const command = JSON.parse(text) as TDevContentCommand;
-    if (!command || Object.keys(command).some((key) => key !== 'action' && key !== 'input') || !ACTIONS.has(command.action) || !command.input || typeof command.input !== 'object') {
-      throw new DevContentFailure(400, 'INVALID_REQUEST');
-    }
-    const reply = await requireDevContentProject(env).command(principal, command);
+    const command = contentCommandOf(text);
+    if (DEV_NATIVE_PALETTE_ACTIONS.has(command.action)) return await handleDevNativePalettePages({
+      env, principal, origin: new URL(request.url).origin, action: command.action, input: command.input, policy: palettePolicy,
+    });
+    if (!ACTIONS.has(command.action)) throw new DevContentFailure(400, 'INVALID_REQUEST');
+    const reply = await requireDevContentProject(env).command(principal, command as TDevContentCommand);
     return noStoreJson(reply.status, reply.body);
   } catch (error) {
     // fallback: map typed/limit errors via devContentFailure.
@@ -143,11 +157,12 @@ export async function handleDevContentCommands(
 }
 
 export function handleDevContentInfo(
-  ...[request, env, principal, reqPath]: [
+  ...[request, env, principal, reqPath, disabledDistributions]: [
     request: Request,
     env: IDevContentEnv,
     principal: IDevContentPrincipal | null,
     path: string,
+    disabledDistributions?: readonly string[],
   ]
 ): Response | null {
   if (env.DEV_CONTENT_PROFILE !== DEV_CONTENT_PROFILE || !['/__mosetta__/project', '/__mosetta__/scopes', DEV_INFO_PATH].includes(reqPath)) {
@@ -175,8 +190,10 @@ export function handleDevContentInfo(
     editor: principal !== null,
     may: principal ? [{ projectId: 'dev', permission: '*', scopeId: 'common' }] : [],
     authOrigin: null,
-    disabledDistributions: [],
-    capabilities: { scopes: '/__mosetta__/scopes', telemetry: '/__mosetta__/telemetry' },
+    disabledDistributions: disabledDistributions ?? [],
+    capabilities: { scopes: '/__mosetta__/scopes', telemetry: '/__mosetta__/telemetry',
+      ...(disabledDistributions ? { palettes: DISTRIBUTIONS_PATH } : {}),
+    },
     icon: null,
   });
 }

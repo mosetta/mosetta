@@ -257,6 +257,19 @@ describe('@mosetta/scaffold WorkbenchScaffold', () => {
     });
   });
 
+  it('uses the same default protected declaration for generated content', () => {
+    const declaration = workbenchScaffold.buildPageDeclaration('0.0.1');
+    expect(declaration).toMatchObject({
+      kind: 'pages',
+      name: 'workbench',
+      locked: true,
+      document: { reference: '@mosetta/editor@0.0.1/page', pattern: '/workbench/{...rest}' },
+    });
+    const files = workbenchScaffold.generate();
+    expect(JSON.parse(files.get('pages/workbench/versions/1.json')!)).toEqual(declaration.document);
+    expect(JSON.parse(files.get('pages/workbench/page.json')!)).toMatchObject({ locked: declaration.locked });
+  });
+
   it('scaffolds pages/workbench files and extracts editor version from catalog entries', () => {
     const files = workbenchScaffold.generate({ editorVersion: '0.0.89', locked: false });
     expect([...files.keys()].sort()).toEqual([

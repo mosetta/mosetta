@@ -31,6 +31,7 @@ import {
   resourceTargetDto,
   validateMutationShape,
 } from './devContentValidation';
+import { copyDevPalettePage, detachDevPalettePage } from './devManagedPaletteContent';
 import { detectVirtualWorkbench } from './devVirtualWorkbench';
 
 export { cloneJson, resolveMutationResource, resourceTargetDto, validateMutationShape };
@@ -177,6 +178,8 @@ async function executeMove(ctx: IMutationActionContext): Promise<Record<string, 
 /** Executes a single validated content mutation action against `ContentRepository`. */
 export async function executeMutationAction(ctx: IMutationActionContext): Promise<Record<string, unknown>> {
   const { action, resource, input, repository, meta, schemas, catalogue, transport } = ctx;
+  if (action === 'managedDetach') return detachDevPalettePage(ctx);
+  if (action === 'managedCopy') return copyDevPalettePage(ctx);
   if (action === 'create') return executeCreate(ctx);
   if (action === 'fork') return executeFork(ctx);
   if (action === 'save') return executeSave(ctx);

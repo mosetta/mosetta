@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CachedRegistry, MemoryRegistry, SqlRegistry } from '../src/tenancy';
-import type { IProjectRegistry } from '../src/tenancy';
+import type { IProjectRegistry, ISqlDatabase } from '../src/tenancy';
 import { d1Like, migrated } from './sqlite';
 
 async function verifyExternalTileHostsContract(registry: IProjectRegistry): Promise<void> {
@@ -55,6 +55,41 @@ async function verifyExternalTileHostsContract(registry: IProjectRegistry): Prom
 }
 
 describe('External tile hosts store (tenancy)', () => {
+  it('lists and hydrates 2 or 32 pinned palettes from one catalog in one SQL statement', async () => {
+    const sqlite = migrated();
+    const inner = d1Like(sqlite);
+    let queries = 0;
+    const database: ISqlDatabase = {
+      ...inner,
+      prepare: (sql) => {
+        queries++;
+        return inner.prepare(sql);
+      },
+    };
+    const registry = new SqlRegistry(database);
+    try {
+      const user = await registry.signIn({ issuer: 'https://idp.example', subject: 'scale', login: 'owner' });
+      const result = await registry.create({ subdomain: 'catalog-scale', owner: { id: user.id }, newcomerLimit: 5 });
+      if (!result.ok) throw new Error('expected project');
+      const { id } = result.project;
+      let i = 0;
+      for (const count of [2, 32]) {
+        for (; i < count; i++) {
+          const pin = { palette: `palette-${i}`, version: '1.0.0', integrity: `sha256-${'a'.repeat(43)}=` };
+          expect(await registry.externalTileHosts.add(id, { url: 'https://code.example/platform/', pin })).toMatchObject({ ok: true });
+        }
+        let before = queries;
+        expect(await registry.externalTileHosts.list(id)).toHaveLength(count);
+        expect(queries - before).toBe(1);
+        before = queries;
+        expect((await registry.byId(id))?.externalTileHosts).toHaveLength(count);
+        expect(queries - before).toBe(1);
+      }
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it('supports CRUD and project hydration in MemoryRegistry', async () => {
     await verifyExternalTileHostsContract(new MemoryRegistry());
   });

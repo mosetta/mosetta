@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "palettes": {
+    "mosetta-wave1-canary": {
+      "latest": "2.0.0",
+      "versions": [
+        "1.0.0",
+        "2.0.0"
+      ],
+      "title": "Wave 1 canary"
+    }
+  }
+}

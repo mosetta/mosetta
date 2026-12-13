@@ -3,10 +3,18 @@
 // owner, within the owner's limit) is atomic INSIDE the adapter. So an adapter can be written over
 // D1, Postgres, or anything else that can keep those promises — the contract tests say which.
 import type { IExternalTileHostsStore } from './externalTileHosts';
+import type { IPaletteCapabilityStore } from './paletteCapabilities';
 import type { IProjectDomainsStore } from './projectDomains';
 import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IProjectRole, IUserRecord, IUserRef, TProjectMode, TProjectStatus, IProjectStorage } from './model';
 import type { IProjectScopesRegistry } from './scopes';
 import type { IProjectRolesRegistry } from './roleRegistry';
+
+export interface IRegistryClock {
+  /** ISO time of a record's creation */
+  readonly now?: () => string;
+  /** a new opaque identity for a record */
+  readonly newId?: () => string;
+}
 
 export interface ICreateProjectInput {
   readonly subdomain: string;
@@ -94,6 +102,7 @@ export interface IProjectRegistry extends IProjectScopesRegistry, IProjectRolesR
   detachServed(projectId: string, brand: string): Promise<void>;
   /** External public HTTPS tile hosts attached to a project. */
   readonly externalTileHosts: IExternalTileHostsStore;
+  readonly paletteCapabilities: IPaletteCapabilityStore;
   /** Custom domains attached to a project. */
   readonly domains: IProjectDomainsStore;
 

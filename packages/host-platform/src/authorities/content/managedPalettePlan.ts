@@ -1,0 +1,166 @@
+import type { IPageDoc, IPrefabDoc, TContentKind } from '@mosetta/content';
+import { contentBlobOf } from '@mosetta/content/manifest';
+import { formatPrefabRef, parsePrefabRef } from '@mosetta/core/naming';
+import type { IContentEntityRecord, IContentPaletteOrigin } from '@mosetta/tenancy';
+import { managedRouteConflicts, managedRouteKey } from './managedRoutes';
+import { SystemPageError } from './systemPageArtifacts';
+import { systemEntryEndpoint } from './systemPageBundle';
+import type { ISystemPageEntry } from './systemPageBundle';
+import type { ISystemPageChange } from './systemPageRelease';
+
+export interface IManagedPaletteRelease {
+  readonly palette: string;
+  readonly version: string;
+  readonly bytes: Uint8Array;
+  readonly assetBase?: string;
+}
+
+export interface IManagedEntrySelection {
+  readonly kind: TContentKind;
+  readonly name: string;
+  readonly newName?: string;
+  readonly pattern?: string;
+}
+
+export interface IManagedPageSelection {
+  readonly digest: string;
+  readonly entries: readonly IManagedEntrySelection[];
+}
+
+export const managedEntryKey = ({ kind, name }: { readonly kind: TContentKind; readonly name: string }): string => `${kind}/${name}`;
+export const managedEntryPattern = (entry: ISystemPageEntry): string | null => entry.kind === 'pages' ? (entry.document as IPageDoc).pattern : null;
+
+function originsOf(entities: readonly IContentEntityRecord[], palette: string): Map<string, IContentEntityRecord> {
+  const managed = entities.filter((entity) => entity.paletteOrigin?.palette === palette);
+  return new Map(managed.map((entity) => [managedEntryKey({ kind: entity.kind, name: entity.paletteOrigin!.entry }), entity]));
+}
+
+function rebindPrefabs(entry: ISystemPageEntry, input: {
+  readonly release: IManagedPaletteRelease;
+  readonly namespace: string;
+  readonly declaredPrefabs: ReadonlySet<string>;
+  readonly placedPrefabs: ReadonlyMap<string, string>;
+}): ISystemPageEntry {
+  const document = JSON.parse(JSON.stringify(entry.document), (key, value: unknown): unknown => {
+    if ((key !== 'reference' && key !== 'fallback') || typeof value !== 'string') return value;
+    const prefab = parsePrefabRef(value);
+    if (!prefab || prefab.pkg !== input.release.palette || !input.declaredPrefabs.has(prefab.name)) return value;
+    const placed = input.placedPrefabs.get(prefab.name);
+    if (!placed) throw new SystemPageError('PREFAB_REQUIRED', `${managedEntryKey(entry)} needs prefab ${prefab.name}`);
+    return formatPrefabRef(input.namespace, placed);
+  }) as IPageDoc | IPrefabDoc;
+  return { ...entry, document };
+}
+
+function chooseEntries(input: {
+  readonly declared: readonly ISystemPageEntry[];
+  readonly origins: ReadonlyMap<string, IContentEntityRecord>;
+  readonly selection?: IManagedPageSelection;
+}): readonly IManagedEntrySelection[] {
+  if (input.selection) return input.selection.entries;
+  const incomingKeys = new Set(input.declared.map(managedEntryKey));
+  const selections: IManagedEntrySelection[] = [];
+  for (const [key, entity] of input.origins) {
+    if (!incomingKeys.has(key)) throw new SystemPageError('MANAGED_ENTRY_REMOVED', `Detach ${entity.kind}/${entity.name} before upgrading this palette`);
+    selections.push({ kind: entity.kind, name: entity.paletteOrigin!.entry });
+  }
+  return selections;
+}
+
+interface IPlacement {
+  readonly entry: ISystemPageEntry;
+  readonly existing?: IContentEntityRecord;
+  readonly paletteOrigin: IContentPaletteOrigin;
+  readonly pattern: string | null;
+}
+
+function reservePlacement(options: {
+  readonly item: IManagedEntrySelection;
+  readonly declared: ISystemPageEntry;
+  readonly existing?: IContentEntityRecord;
+  readonly release: IManagedPaletteRelease;
+  readonly retry: boolean;
+}): IPlacement {
+  const { item, declared, existing, release, retry } = options;
+  const origin = existing?.paletteOrigin;
+  const name = existing?.name ?? item.newName ?? declared.name;
+  const override = origin?.routeOverride ?? item.pattern;
+  if (retry && origin && (origin.version !== release.version
+    || (item.newName !== undefined && item.newName !== name)
+    || (item.pattern !== undefined && item.pattern !== origin.routeOverride))) {
+    throw new SystemPageError('NAME_IN_USE', `Managed document ${managedEntryKey(item)} is already installed`);
+  }
+  const pattern = override ?? managedEntryPattern(declared);
+  return {
+    entry: { ...declared, name }, pattern, existing,
+    paletteOrigin: { palette: release.palette, version: release.version, entry: declared.name, routeOverride: override },
+  };
+}
+
+function placementChanges(placement: IPlacement, refs: Parameters<typeof rebindPrefabs>[1]): ISystemPageChange {
+  const { entry, pattern, existing, paletteOrigin } = placement;
+  const incoming = rebindPrefabs({
+    ...entry, document: pattern === null ? entry.document : { ...entry.document as IPageDoc, pattern },
+  }, refs);
+  const blob = contentBlobOf(incoming.document);
+  const endpoint = systemEntryEndpoint(incoming);
+  const type = incoming.kind === 'prefabs' ? incoming.type ?? 'unit' : null;
+  const live = existing?.versions.find((record) => record.rev === existing.liveRev);
+  const operation = !existing ? 'add'
+    : live?.blobSha256 === blob.sha256 && existing.paletteOrigin?.version === paletteOrigin.version && existing.type === type
+      ? 'unchanged' : 'publish';
+  return { blob, endpoint, existing, incoming, locked: true, operation, paletteOrigin, pattern, type };
+}
+
+function assertFreePlacements(placements: readonly IPlacement[], entities: readonly IContentEntityRecord[]): void {
+  const updatedResources = new Set(placements.map(({ existing }) => existing?.ownership.resourceId));
+  const otherEntities = entities.filter((entity) => !updatedResources.has(entity.ownership.resourceId));
+  const occupiedNames = new Set(otherEntities.map(managedEntryKey));
+  const routeConflicts = managedRouteConflicts(otherEntities);
+  const occupiedRoutes = new Set<string>();
+  for (const { entry, pattern } of placements) {
+    const key = managedEntryKey(entry);
+    if (occupiedNames.has(key)) throw new SystemPageError('NAME_IN_USE', `Content name already occupied: ${key}`);
+    occupiedNames.add(key);
+    if (pattern === null) continue;
+    const routeKey = managedRouteKey(pattern);
+    if (routeConflicts(pattern) || occupiedRoutes.has(routeKey)) {
+      throw new SystemPageError('ROUTE_IN_USE', `Route already occupied: ${pattern}`);
+    }
+    occupiedRoutes.add(routeKey);
+  }
+}
+
+export function makeManagedPaletteChanges(input: {
+  readonly entries: readonly ISystemPageEntry[];
+  readonly entities: readonly IContentEntityRecord[];
+  readonly namespace: string;
+  readonly release: IManagedPaletteRelease;
+  readonly selection?: IManagedPageSelection;
+}): ISystemPageChange[] {
+  const { entries, entities, namespace, release, selection } = input;
+  const byKey = new Map(entries.map((entry) => [managedEntryKey(entry), entry]));
+  const origins = originsOf(entities, release.palette);
+  const chosen = chooseEntries({ declared: entries, origins, selection });
+  const placements = chosen.map((item) => {
+    const key = managedEntryKey(item);
+    const declared = byKey.get(key);
+    if (!declared) throw new SystemPageError('INVALID_SELECTION', `No managed document ${key} in this release`);
+    return reservePlacement({ item, declared, existing: origins.get(key), release, retry: selection !== undefined });
+  });
+  assertFreePlacements(placements, entities);
+  const declaredPrefabs = new Set(entries.filter((entry) => entry.kind === 'prefabs').map((entry) => entry.name));
+  const placedPrefabs = new Map<string, string>();
+  for (const entity of entities) {
+    if (entity.detachedPrefabOrigin?.palette === release.palette) {
+      placedPrefabs.set(entity.detachedPrefabOrigin.entry, entity.name);
+    }
+  }
+  for (const entity of origins.values()) {
+    if (entity.kind === 'prefabs') placedPrefabs.set(entity.paletteOrigin!.entry, entity.name);
+  }
+  for (const { entry, paletteOrigin } of placements) {
+    if (entry.kind === 'prefabs') placedPrefabs.set(paletteOrigin.entry, entry.name);
+  }
+  return placements.map((placement) => placementChanges(placement, { declaredPrefabs, placedPrefabs, namespace, release }));
+}

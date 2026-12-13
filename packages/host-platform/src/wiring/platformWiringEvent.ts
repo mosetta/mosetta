@@ -15,7 +15,9 @@ import { hostMediaPath } from '../host/hostConfigTypes';
 import { hostExecutionOf } from '../host/hostExecution';
 import { personalExecutionOf } from '../host/personalExecution';
 import { platformAttachmentOf } from '../host/platformExecution';
+import { projectCapabilityAdmissionOf } from '../host/projectCapabilityAdmission';
 import { IdentityReplies } from '../internal/internalAuth';
+import { externalManagedPagesOf } from '../platform/externalManagedPages';
 import { PROJECT_PATH } from '../platform/project';
 import type { IProjectConfig } from '../platform/project';
 import type { IStandaloneHostIdentity } from './hostWiring';
@@ -79,9 +81,15 @@ export async function assemblePlatformEventConfig(
     readonly config: IProjectConfig;
     readonly siteFetch: typeof fetch;
     readonly identity: IStandaloneHostIdentity | null;
+    readonly freshRegistry?: boolean;
   },
 ): Promise<IProjectConfig> {
   const { url, project, platform, config, siteFetch, identity } = context;
+  // Anonymous GETs use the public project cache for renders. A routed endpoint is an action too,
+  // so only then replace that snapshot with a strong record, before granting any host capability.
+  const actionCapabilityAdmission = projectCapabilityAdmissionOf(() => context.freshRegistry
+    ? Promise.resolve(project)
+    : options.platformConfig({ freshRegistry: true }).registry.byId(project.id));
   const bindResourceRead = options.bindResourceRead ?? defaultResourceReadBinder(options.resourceReadConfig);
   const bindPreview = options.bindPreview ?? defaultPreviewBinder(options.previewReadConfig);
   const preview = hostPreviewOf(request, project.id, identity, {
@@ -93,6 +101,15 @@ export async function assemblePlatformEventConfig(
   }, config.sessionSecret);
   const eventBase: IProjectConfig = {
     ...config,
+    ...(config.externalTileHosts && url.pathname === '/__mosetta__/distributions/external' ? {
+      externalTileHosts: {
+        ...config.externalTileHosts,
+        ...externalManagedPagesOf({
+          database: () => options.resourceReadConfig().database, project, providers: config.providers,
+          store: config.externalTileHosts.store ?? null, fetch: options.contentFetch(), origin: url.origin,
+        }),
+      },
+    } : {}),
     preview,
     resourceReadAuthority: { bindStore: (id: string, token: string) => bindResourceRead(options.ctx, id, token) },
     sourcePolicies: options.sourcePolicies(),
@@ -107,6 +124,7 @@ export async function assemblePlatformEventConfig(
   const clientIp = options.clientIp;
   return {
     ...eventBase,
+    actionCapabilityAdmission,
     contentCommands: identity
       ? (inner: Request) => identity.forward(inner, (forwarded) => options.contentFor(project.id, platform, options.contentSource).handle(forwarded))
       : null,

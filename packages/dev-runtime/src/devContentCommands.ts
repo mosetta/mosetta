@@ -1,11 +1,9 @@
 // Managed-local content mutation state machine (zero Durable Objects or cloudflare:workers).
 import {
-  boundedContentValidationIssues,
   ContentError,
   ContentRepository,
   projectNamespaceOf,
   publishedPrefabProjection,
-  PublishValidationError,
 } from '@mosetta/content';
 import type {
   TContentKind,
@@ -17,7 +15,9 @@ import type {
   IContentReuseResult,
   TContentMutationResult,
 } from '@mosetta/content';
+import type { IManagedPageOffer } from '@mosetta/host-platform/dev-palettes';
 import type { ISiteIconAsk, ISiteIconResult } from '@mosetta/content/siteIconMutations';
+import { commitDevContentPlan, devContentMutationFailure } from './devContentJournal';
 import { collectPublicPublishedKeys, runInitialInventory } from './devContentInventory';
 import {
   cloneJson,
@@ -29,9 +29,10 @@ import {
 import type { IDevContentEnv } from './devContentProject';
 import { executeSiteIconOperation } from './devContentSiteIcon';
 import { DevDiskTransport, DevPlanningTransport } from './devContentTransport';
-import type { IDevContentPersistence, IOperation, IResource, IState } from './devContentTransport';
+import type { IDevContentPersistence, IOperation, IState } from './devContentTransport';
 import type { DevIconObjects } from './devIconObjects';
-import { sha256Hex } from './devUtils';
+import { planDevPalettePages, reviewDevPalettePages } from './devManagedPaletteContent';
+import type { IDevPaletteAccess, IDevPaletteBundle } from './devManagedPaletteContent';
 import { DevContentFailure } from './errors';
 
 /** No network, credential or caller-controlled policy is part of this local state machine. */
@@ -166,80 +167,38 @@ export class DevContentCommands implements IContentMutationPort {
     return value;
   }
 
-  private async commitPlan(
-    options: {
-      readonly action: string;
-      readonly input: Record<string, unknown>;
-      readonly resource: IResource;
-      readonly state: IState;
-      readonly operation: IOperation;
-      readonly transport: DevPlanningTransport;
-    },
-  ): Promise<void> {
-    const { action, input, resource, state, operation, transport } = options;
-    transport.healthy();
-    const plan = transport.plan();
-    const bytes = JSON.stringify(plan);
-    if (new TextEncoder().encode(bytes).length > 16 * 1024 * 1024 || plan.length > 512) {
-      throw new ContentError('TOO_LARGE', 'Local content plan is too large');
-    }
-    operation.plan = plan;
-    operation.digest = await sha256Hex(bytes);
-    operation.state = 'executing';
-    this.persistence.write(state);
-    for (const write of plan) {
-      this.check();
-      await transport.apply(write);
-      operation.progress += 1;
-      this.persistence.write(state);
-    }
-    if (action === 'delete') {
-      resource.state = 'tombstone';
-      resource.accessVersion += 1;
-    }
-    if (action === 'move') {
-      resource.name = (input.name as string | undefined) ?? resource.name;
-      resource.accessVersion += 1;
-    }
-    operation.state = 'completed';
-    state.active = null;
-    this.persistence.write(state);
+  managedDetach(input: Record<string, unknown>): Promise<TContentMutationResult<Record<string, unknown>>> {
+    return this.run('managedDetach', input);
   }
 
-  private handleMutationFailure(
-    error: unknown,
-    options: {
-      readonly state: IState;
-      readonly operation: IOperation | null;
-      readonly transport: DevPlanningTransport | null;
-      readonly created: boolean;
-    },
-  ): TContentMutationResult<Record<string, unknown>> {
-    const { state, operation, transport, created } = options;
-    if (operation) {
-      const definite = operation.state === 'planning'
-        && !transport?.failed
-        && (error instanceof ContentError || error instanceof PublishValidationError);
-      operation.state = definite ? 'cancelled' : 'uncertain';
-      if (definite) {
-        state.active = null;
-        if (created) state.resources.find((one) => one.resourceId === operation.target.resourceId)!.state = 'tombstone';
-      } else {
-        state.active = operation.id;
-      }
-      try {
-        this.persistence.write(state);
-      } catch {
-        throw new DevContentFailure(503, 'LOCAL_CONTENT_UNCERTAIN');
-      }
-    }
-    if (operation?.state === 'uncertain') throw new DevContentFailure(503, 'LOCAL_CONTENT_UNCERTAIN');
-    if (error instanceof PublishValidationError) {
+  managedCopy(input: Record<string, unknown>): Promise<TContentMutationResult<Record<string, unknown>>> {
+    return this.run('managedCopy', input);
+  }
+
+  reviewPalettePages(bundle: IDevPaletteBundle): Promise<IManagedPageOffer> {
+    return this.serial(() => {
       this.check();
-      return { ok: false, code: 'PUBLISH_VALIDATION', issues: boundedContentValidationIssues(error.issues) };
-    }
-    if (error instanceof ContentError) return { ok: false, code: error.code as 'CONFLICT' };
-    throw error instanceof DevContentFailure ? error : new DevContentFailure(503, 'LOCAL_CONTENT_UNCERTAIN');
+      const state = this.state();
+      const transport = new DevPlanningTransport(new DevDiskTransport({ env: this.env, check: this.check }));
+      return reviewDevPalettePages({ env: this.env, state, transport, schemas: this.schemas }, bundle);
+    });
+  }
+
+  applyPalettePages(bundle: IDevPaletteBundle, access: IDevPaletteAccess & { selection?: unknown; dryRun?: boolean }): Promise<number> {
+    return this.serial(async () => {
+      this.check();
+      const state = this.state();
+      const transport = new DevPlanningTransport(new DevDiskTransport({ env: this.env, check: this.check }));
+      const resources = await planDevPalettePages({ env: this.env, state, transport, schemas: this.schemas }, { bundle, access, selection: access.selection });
+      const [resource] = resources;
+      if (!resource || access.dryRun) return resources.length;
+      const action = 'palettePages';
+      const operation: IOperation = { id: crypto.randomUUID(), action, target: resourceTargetDto(resource), state: 'planning', progress: 0 };
+      state.operations.push(operation);
+      state.active = operation.id;
+      await commitDevContentPlan({ persistence: this.persistence, check: this.check, action, input: {}, resource, state, operation, transport });
+      return resources.length;
+    });
   }
 
   private run(action: string, raw: unknown): Promise<TContentMutationResult<Record<string, unknown>>> {
@@ -270,7 +229,7 @@ export class DevContentCommands implements IContentMutationPort {
         if (meta && (meta.scopeId !== 'common' || meta.accessVersion !== resource.accessVersion)) {
           throw new ContentError('CONFLICT', 'Local ownership projection changed');
         }
-        if (meta?.locked) throw new ContentError('LOCKED', 'Platform resource');
+        if (meta?.locked && action !== 'managedDetach' && action !== 'managedCopy') throw new ContentError('LOCKED', 'Platform resource');
         const result = await executeMutationAction({
           action,
           input,
@@ -283,11 +242,11 @@ export class DevContentCommands implements IContentMutationPort {
           catalogue: this.catalogue,
           env: this.env,
         });
-        await this.commitPlan({ action, input, resource, state, operation, transport });
+        await commitDevContentPlan({ persistence: this.persistence, check: this.check, action, input, resource, state, operation, transport });
         return { ok: true, ...result };
       } catch (error) {
         // fallback: classify ContentError / PublishValidationError vs uncertain failure in handleMutationFailure.
-        return this.handleMutationFailure(error, { state, operation, transport, created });
+        return devContentMutationFailure(error, { persistence: this.persistence, check: this.check, state, operation, transport, created });
       }
     });
   }

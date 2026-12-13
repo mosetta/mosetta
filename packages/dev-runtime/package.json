@@ -21,6 +21,7 @@
   "dependencies": {
     "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",
+    "@mosetta/host-platform": "workspace:*",
     "@mosetta/scaffold": "workspace:*",
     "@mosetta/server": "workspace:*",
     "@mosetta/server-action": "workspace:*",

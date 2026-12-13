@@ -1,4 +1,6 @@
 export { ExternalTileHostPolicy } from './palettes/externalTileHostPolicy';
+export { paletteReleaseOffersOf } from './palettes/paletteReleaseOffers';
+export type { IPaletteActionOffer, IPaletteReleaseOffers, TReadExternalPaletteOffers } from './palettes/paletteReleaseOffers';
 export type {
   IExternalTileHostUrlOptions,
   TCatalogProbeResult,

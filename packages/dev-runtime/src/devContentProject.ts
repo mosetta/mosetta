@@ -1,11 +1,12 @@
-// Private local content manager backed by its own SQLite file, physically separate from app DATABASE.
 import { createContentSchemas } from '@mosetta/content';
 import type { TContentKind, IContentMutationTarget, IContentReuseInput, IModuleDescriptor, TContentCommand } from '@mosetta/content';
 import type { ISiteIconAsk } from '@mosetta/content/siteIconMutations';
+import type { ILocalPalettePlatform, IManagedPageOffer } from '@mosetta/host-platform/dev-palettes';
 import { serverSchemaBuilder } from '@mosetta/server-action/server';
 import type { IContentEnv } from '@mosetta/server/devContent';
+import { devContentPersistence, readDevContentTarget } from './devContentJournal';
 import { DevContentCommands } from './devContentCommands';
-import { readDevPublicCatalog } from './devCatalogReader';
+import { readDevPublicationCatalog } from './devCatalogReader';
 import { listManagedObjects, readManagedObject } from './devContentManagedStorage';
 import type { IManagedListEntry, IManagedReadResult } from './devContentManagedStorage';
 import {
@@ -14,7 +15,7 @@ import {
   revokeDevSession,
   validateContentPrincipal,
 } from './devContentSessions';
-import type { IDevContentPersistence, IState } from './devContentTransport';
+import type { IDevPaletteAccess, IDevPaletteBundle } from './devManagedPaletteContent';
 import { DevIconObjects } from './devIconObjects';
 import { DevProjectMemory } from './devMemory';
 import type { TDevProjectMemoryCommand } from './devMemory';
@@ -28,7 +29,8 @@ export const DEV_CONTENT_PROFILE = 'managed-local-v1';
 
 export type TDevContentCommand
   = | TContentCommand
-    | { readonly action: 'publishedPrefabs'; readonly input: IContentReuseInput };
+    | { readonly action: 'publishedPrefabs'; readonly input: IContentReuseInput }
+    | { readonly action: 'managedCopy' | 'managedDetach'; readonly input: Record<string, unknown> };
 
 export interface IDevContentPrincipal {
   readonly session: string;
@@ -42,6 +44,7 @@ export interface IDevContentEnv extends IContentEnv {
   readonly DEV_CONTENT_BOOTSTRAP?: string;
   readonly DEV_CONTENT_BOOTSTRAP_EXPIRES?: string;
   readonly DEV_CONTENT_PROJECT?: DevContentProject;
+  readonly DEV_PALETTES?: Pick<ILocalPalettePlatform, 'descriptors'>;
   readonly DEFAULT_PROVIDER_ORIGIN?: string;
   readonly FILES?: IFetcher;
   readonly DEV_APP_ROOT?: string;
@@ -50,6 +53,7 @@ export interface IDevContentEnv extends IContentEnv {
 export interface IDevContentCallbackProps {
   readonly origin: string;
   readonly principal: IDevContentPrincipal;
+  readonly actionPrefix?: string;
 }
 
 const CONTENT_SCHEMA_SQL = 'CREATE TABLE IF NOT EXISTS dev_content_state (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS dev_content_sessions (hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS dev_content_bootstrap (hash TEXT PRIMARY KEY);';
@@ -79,22 +83,11 @@ export class DevContentProject {
       throw new DevContentFailure(503, 'LOCAL_PROFILE_REQUIRED');
     }
     this.storage.sql.exec(CONTENT_SCHEMA_SQL);
-    const sql = this.storage.sql;
-    const persistence: IDevContentPersistence = {
-      read: () => {
-        if (this.closed) throw new DevContentFailure(503, 'LOCAL_CONTENT_UNAVAILABLE');
-        const row = sql.exec<{ json: string }>('SELECT json FROM dev_content_state WHERE id = 1').toArray()[0];
-        return row ? JSON.parse(row.json) as IState : null;
-      },
-      write: (value) => {
-        if (this.closed) throw new DevContentFailure(503, 'LOCAL_CONTENT_UNAVAILABLE');
-        sql.exec('INSERT INTO dev_content_state (id,json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET json = excluded.json', JSON.stringify(value));
-      },
-    };
+    const persistence = devContentPersistence(this.storage.sql, () => this.closed);
     const catalogue = {
       descriptors: async (refs?: readonly string[]): Promise<IModuleDescriptor[]> => {
         this.check();
-        const loaded = await readDevPublicCatalog(env.FILES, refs);
+        const loaded = await readDevPublicationCatalog(env.FILES, env.DEV_PALETTES, refs);
         if (!loaded) throw new DevContentFailure(503, 'LOCAL_CATALOGUE_UNAVAILABLE');
         return loaded;
       },
@@ -236,6 +229,18 @@ export class DevContentProject {
     });
   }
 
+  reviewPalettePages(principal: IDevContentPrincipal, release: IDevPaletteBundle): Promise<IManagedPageOffer> {
+    return this.withPrincipal(() => this.commands.reviewPalettePages(release), principal);
+  }
+
+  async installPalettePages(...[principal, release, selection, access]: [IDevContentPrincipal, IDevPaletteBundle, unknown, IDevPaletteAccess]): Promise<void> {
+    await this.withPrincipal(() => this.commands.applyPalettePages(release, { ...access, selection }), principal);
+  }
+
+  applyPalettePages(principal: IDevContentPrincipal, release: IDevPaletteBundle, access: IDevPaletteAccess & { selection?: unknown; dryRun?: boolean }): Promise<number> {
+    return this.withPrincipal(() => this.commands.applyPalettePages(release, access), principal);
+  }
+
   projectMemory(principal: IDevContentPrincipal, command: TDevProjectMemoryCommand): Promise<{ status: number; body: unknown }> {
     return this.runGuardedStatus(principal, 'LOCAL_MEMORY_UNAVAILABLE', () => this.memory.command(command));
   }
@@ -252,11 +257,7 @@ export class DevContentProject {
     return this.track(() => {
       if (this.closed) throw new DevContentFailure(503, 'LOCAL_CONTENT_UNAVAILABLE');
       this.memory.assertQuiescent();
-      const row = this.storage.sql.exec<{ json: string }>('SELECT json FROM dev_content_state WHERE id = 1').toArray()[0];
-      const state = row ? JSON.parse(row.json) as IState : null;
-      if (!state?.initialized || state.active) throw new DevContentFailure(503, 'LOCAL_CONTENT_UNCERTAIN');
-      const resource = state.resources.find((one) => one.state === 'live' && one.kind === kind && one.name === name);
-      return resource ? { resourceId: resource.resourceId, incarnation: resource.incarnation, accessVersion: resource.accessVersion } : null;
+      return readDevContentTarget(this.storage, kind, name);
     });
   }
 
@@ -264,7 +265,7 @@ export class DevContentProject {
     return { env: this.env, commands: this.commands, iconObjects: this.iconObjects, memory: this.memory, check: () => this.check() };
   }
 
-  private readRun<T>(run: () => Promise<T>, principal?: IDevContentPrincipal): Promise<T> {
+  private withPrincipal<T>(run: () => Promise<T>, principal?: IDevContentPrincipal): Promise<T> {
     return this.enqueue(async () => {
       await this.ready;
       if (this.closed) throw new DevContentFailure(503, 'LOCAL_CONTENT_UNAVAILABLE');
@@ -280,20 +281,20 @@ export class DevContentProject {
   }
 
   previewTarget(principal: IDevContentPrincipal, kind: TContentKind, name: string): Promise<IContentMutationTarget | null> {
-    return this.readRun(() => this.commands.target(kind, name), principal);
+    return this.withPrincipal(() => this.commands.target(kind, name), principal);
   }
 
   readManaged(
     ...[key, etag, principal, expected]: [key: string, etag: string | null, principal?: IDevContentPrincipal, expected?: IContentMutationTarget]
   ): Promise<IManagedReadResult> {
-    return this.readRun(() => readManagedObject(this.managedDeps(), { key, etag, expected }), principal);
+    return this.withPrincipal(() => readManagedObject(this.managedDeps(), { key, etag, expected }), principal);
   }
 
   publicPublished(): Promise<string[]> {
-    return this.readRun(() => this.commands.publicPublished());
+    return this.withPrincipal(() => this.commands.publicPublished());
   }
 
   listManaged(prefix: string, principal?: IDevContentPrincipal): Promise<IManagedListEntry[]> {
-    return this.readRun(() => listManagedObjects(this.managedDeps(), prefix), principal);
+    return this.withPrincipal(() => listManagedObjects(this.managedDeps(), prefix), principal);
   }
 }

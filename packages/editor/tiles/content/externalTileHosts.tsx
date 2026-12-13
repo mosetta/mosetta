@@ -1,200 +1,228 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { FormEvent, ReactElement } from 'react';
+import { useEffect, useState } from 'react';
+import type { ReactElement } from 'react';
+import { Link, useComponent } from '@mosetta/react';
+import { tileScopeClass } from '@mosetta/react/internal';
+import { ConfirmDialog } from '@mosetta/ui';
+import '@mosetta/ui/dialog.css';
 import { useHostCapability } from '../workbench/projectInfo';
+import { paletteRequest } from './paletteConsentClient';
+import type { IExternalTileHostItem, IExternalTileHostsResponse, TPaletteReply } from './paletteConsentClient';
+import { PaletteServerModel } from './paletteServerClient';
+import './paletteConsent.css';
 
-interface IExternalTileHostItem {
-  readonly id: string;
-  readonly url: string;
-  readonly label: string | null;
-  readonly allowServerActions: boolean;
-  readonly enabled: boolean;
+export const EXTERNAL_CATALOG_PARAM = 'catalog';
+
+function externalCatalogHref(params: Record<string, string> = {}): string {
+  return `${PaletteServerModel.addPaletteHref()}?${new URLSearchParams({ [EXTERNAL_CATALOG_PARAM]: '1', ...params })}`;
 }
 
-interface IExternalTileHostsResponse {
-  readonly hosts: readonly IExternalTileHostItem[];
-  readonly owner: boolean;
-  readonly error?: { readonly message?: string };
+function ExternalReleaseLinks({ host, owner }: { readonly host: IExternalTileHostItem; readonly owner: boolean }): ReactElement | null {
+  if (!host.pin) return null;
+  const { palette, version } = host.pin;
+  return (
+    <>
+      {owner && host.enabled ? (
+        <Link className="wb-button"
+              data-test-id="external-tile-host-review-server"
+              href={PaletteServerModel.paletteHref(palette)}>Review server access</Link>
+      ) : null}
+      {owner ? (
+        <Link className="wb-button"
+              data-test-id="external-tile-host-upgrade"
+              href={externalCatalogHref({ upgrade: host.id, url: host.url, palette, version })}>Change release</Link>
+      ) : null}
+      {host.enabled ? (
+        <Link className="wb-button"
+              data-test-id="external-tile-host-review-managed"
+              href={externalCatalogHref({ pagesFor: host.id })}>Review pages and prefabs</Link>
+      ) : null}
+    </>
+  );
 }
 
-async function sendExternalHostRequest(
-  endpoint: string,
-  method: 'POST' | 'PATCH' | 'DELETE',
-  payload: Record<string, unknown>,
-): Promise<{ readonly hosts?: readonly IExternalTileHostItem[]; readonly error?: string }> {
-  try {
-    const res = await fetch(endpoint, {
-      method,
-      headers: { accept: 'application/json', 'content-type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const body = (await res.json().catch(() => null)) as IExternalTileHostsResponse | null;
-    if (!res.ok) return { error: body?.error?.message ?? `The platform answered ${res.status}` };
-    return { hosts: body?.hosts ?? [] };
-  } catch {
-    // fallback: surface network failures inline
-    return { error: 'Could not reach the platform' };
-  }
-}
-
-interface IExternalHostRowProps {
+function ExternalHostRow({ host, manage, owner, busy, onToggle, onRemove }: {
   readonly host: IExternalTileHostItem;
+  readonly manage: boolean;
   readonly owner: boolean;
   readonly busy: boolean;
-  readonly onToggleEnabled: (host: IExternalTileHostItem) => void;
-  readonly onToggleServer: (host: IExternalTileHostItem) => void;
-  readonly onRemove: (host: IExternalTileHostItem) => void;
-}
-
-function ExternalHostRow(props: IExternalHostRowProps): ReactElement {
-  const { host, owner, busy, onToggleEnabled, onToggleServer, onRemove } = props;
+  readonly onToggle: () => void;
+  readonly onRemove: () => void;
+}): ReactElement {
   return (
     <li className="wb-card"
         data-test-id="external-tile-host-item"
         data-host-id={host.id}>
       <div className="wb-card__top">
-        <span className="wb-card__title">{host.label || host.url}</span>
-        <span className="wb-pill">{host.allowServerActions ? 'Client + Server' : 'Client only'}</span>
+        <span className="wb-card__title">{host.label || host.pin?.palette || host.url}</span>
+        <span className="wb-pill">
+          {host.enabled ? host.allowServerActions ? 'Client and server' : 'Client only' : 'Disabled'}
+        </span>
       </div>
-      <p className="wb-card__lead">{host.url}</p>
-      {owner ? (
-        <div className="wb-card__foot">
-          <label>
-            <input type="checkbox"
-                   checked={host.enabled}
-                   disabled={busy}
-                   onChange={() => onToggleEnabled(host)} />
-            {' Enabled'}
-          </label>
-          <label>
-            <input type="checkbox"
-                   checked={host.allowServerActions}
-                   disabled={busy}
-                   onChange={() => onToggleServer(host)} />
-            {' Allow server actions'}
-          </label>
-          <button type="button"
-                  className="wb-button"
-                  disabled={busy}
-                  onClick={() => onRemove(host)}>
-            Remove
-          </button>
+      <p className="palette-consent__hint">{host.url}</p>
+      {host.pin ? <p className="palette-consent__hint">{`${host.pin.palette}@${host.pin.version}`}</p> : null}
+      {manage || host.pin ? (
+        <div className="wb-actions">
+          <ExternalReleaseLinks host={host}
+                                owner={owner} />
+          {manage ? (
+            <>
+              <button type="button"
+                      className="wb-button"
+                      data-test-id="external-tile-host-toggle"
+                      disabled={busy}
+                      onClick={onToggle}>{host.enabled ? 'Disable' : 'Enable'}</button>
+              <button type="button"
+                      className="wb-button wb-button--danger-muted"
+                      data-test-id="external-tile-host-remove"
+                      disabled={busy}
+                      onClick={onRemove}>Remove</button>
+            </>
+          ) : null}
         </div>
       ) : null}
     </li>
   );
 }
 
-interface IExternalHostAddFormProps {
-  readonly busy: boolean;
-  readonly onAdd: (url: string, label: string | null, allowServerActions: boolean) => void;
+interface IExternalHostChange {
+  readonly host: IExternalTileHostItem;
+  readonly method: 'DELETE' | 'PATCH';
 }
 
-function ExternalHostAddForm({ busy, onAdd }: IExternalHostAddFormProps): ReactElement {
-  const [url, setUrl] = useState('');
-  const [label, setLabel] = useState('');
-  const [allowServerActions, setAllowServerActions] = useState(false);
-  const onSubmit = (event: FormEvent): void => {
-    event.preventDefault();
-    onAdd(url, label.trim() || null, allowServerActions);
-  };
+function ExternalHostsBody({ loaded, busy, onRetry, onChange }: {
+  readonly loaded: TPaletteReply<IExternalTileHostsResponse> | null;
+  readonly busy: boolean;
+  readonly onRetry: () => void;
+  readonly onChange: (change: IExternalHostChange) => void;
+}): ReactElement | null {
+  if (!loaded) return <p className="wb-note"
+                         role="status">Reading external connections…</p>;
+  if (!loaded.ok) {
+    return (
+      <div className="wb-actions">
+        <p className="wb-problem"
+           role="alert"
+           data-test-id="external-tile-host-error">{loaded.message}</p>
+        <button type="button"
+                className="wb-button"
+                onClick={onRetry}>Retry</button>
+      </div>
+    );
+  }
+  const { hosts, manage, owner } = loaded.value;
+  if (!hosts.length) return null;
   return (
-    <form onSubmit={onSubmit}
-          data-test-id="external-tile-host-form">
-      <input type="url"
-             required
-             placeholder="https://cdn.example.com/my-ui-kit/"
-             value={url}
-             disabled={busy}
-             onChange={(e) => setUrl(e.target.value)} />
-      <input type="text"
-             placeholder="Label (optional)"
-             value={label}
-             disabled={busy}
-             onChange={(e) => setLabel(e.target.value)} />
-      <label>
-        <input type="checkbox"
-               checked={allowServerActions}
-               disabled={busy}
-               onChange={(e) => setAllowServerActions(e.target.checked)} />
-        {' Allow server actions from this URL'}
-      </label>
-      <button type="submit"
-              className="wb-button"
-              disabled={busy || !url.trim()}>
-        {busy ? 'Connecting…' : 'Connect URL'}
-      </button>
-    </form>
+    <ul className={`wb-cards${busy ? ' wb-busy' : ''}`}>
+      {hosts.map((host) => (
+        <ExternalHostRow key={host.id}
+                         host={host}
+                         manage={manage}
+                         owner={owner}
+                         busy={busy}
+                         onToggle={() => onChange({ host, method: 'PATCH' })}
+                         onRemove={() => onChange({ host, method: 'DELETE' })} />
+      ))}
+    </ul>
   );
 }
 
-/** Manages external public HTTPS tile host URLs attached to the current site. */
-export function ExternalTileHostsSection(): ReactElement | null {
-  const palettesPath = useHostCapability('palettes');
-  const endpoint = palettesPath ? `${palettesPath}/external` : null;
-  const [hosts, setHosts] = useState<readonly IExternalTileHostItem[]>([]);
-  const [owner, setOwner] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+function useExternalHosts(endpoint: string | null) {
+  const [loaded, setLoaded] = useState<TPaletteReply<IExternalTileHostsResponse> | null>(null);
+  const [reload, setReload] = useState(0);
+  const [asking, setAsking] = useState<IExternalHostChange | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!endpoint) return undefined;
-    let alive = true;
-    fetch(endpoint, { headers: { accept: 'application/json' } })
-      .then(async (res) => {
-        const body = (await res.json().catch(() => null)) as IExternalTileHostsResponse | null;
-        if (alive && res.ok && body && Array.isArray(body.hosts)) {
-          setHosts(body.hosts);
-          setOwner(body.owner === true);
-          setLoaded(true);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [endpoint]);
+    const request = new AbortController();
+    setLoaded(null);
+    void paletteRequest<IExternalTileHostsResponse>(endpoint, 'GET', { signal: request.signal }).then((result) => {
+      if (!request.signal.aborted) setLoaded(result);
+    });
+    return () => request.abort();
+  }, [endpoint, reload]);
 
-  const mutate = useCallback(async (method: 'POST' | 'PATCH' | 'DELETE', payload: Record<string, unknown>, reload: boolean) => {
-    if (!endpoint) return;
+  const mutate = async (change: IExternalHostChange): Promise<void> => {
+    if (!endpoint || busy) return;
     setBusy(true);
     setError(null);
-    const result = await sendExternalHostRequest(endpoint, method, payload);
-    setBusy(false);
-    if (result.error) {
-      setError(result.error);
+    const result = await paletteRequest<IExternalTileHostsResponse>(endpoint, change.method, { body: {
+      id: change.host.id,
+      ...(change.method === 'PATCH' ? { enabled: !change.host.enabled } : {}),
+    } });
+    if (result.ok) {
+      window.location.reload();
       return;
     }
-    if (result.hosts) setHosts(result.hosts);
-    if (reload) window.location.reload();
-  }, [endpoint]);
+    setBusy(false);
+    setError(result.message);
+  };
 
-  if (!endpoint || !loaded || (!owner && hosts.length === 0)) return null;
+  const onChange = (next: IExternalHostChange): void => {
+    setError(null);
+    if (next.method === 'DELETE' || next.host.enabled) setAsking(next);
+    else void mutate(next);
+  };
+  return { loaded, busy, error, asking, mutate, cancel: () => setAsking(null), onChange, retry: () => setReload((count) => count + 1) };
+}
 
+function ExternalHostsView({ model }: { readonly model: ReturnType<typeof useExternalHosts> }): ReactElement {
+  const self = useComponent().reference;
+  const { loaded, busy, error, asking, mutate, onChange } = model;
+  const access = loaded?.ok ? loaded.value : null;
+  const title = asking?.method === 'DELETE' ? 'Remove this palette?' : 'Disable this palette?';
   return (
-    <section className="wb-section"
-             data-test-id="external-tile-hosts">
-      <h2 className="wb-section__title">External tile host URLs</h2>
-      <p className="wb-section__lead">
-        Connect any public HTTPS tile palette serving index.json. External URLs run client-only by default unless server actions are explicitly enabled.
-      </p>
-      {hosts.length > 0 ? (
-        <ul className="wb-cards">
-          {hosts.map((host) => (
-            <ExternalHostRow key={host.id}
-                             host={host}
-                             owner={owner}
-                             busy={busy}
-                             onToggleEnabled={(h) => void mutate('PATCH', { id: h.id, enabled: !h.enabled }, true)}
-                             onToggleServer={(h) => void mutate('PATCH', { id: h.id, allowServerActions: !h.allowServerActions }, true)}
-                             onRemove={(h) => void mutate('DELETE', { id: h.id }, true)} />
-          ))}
-        </ul>
+    <section className="wb-section palette-consent"
+             data-test-id="external-tile-hosts"
+             aria-busy={busy || !loaded}
+             data-frozen={busy || undefined}>
+      <div className={`wb-page__header${busy ? ' wb-busy' : ''}`}>
+        <div>
+          <h2 className="wb-section__title">External catalogs</h2>
+          <p className="wb-section__lead">Connect a specific palette release from a public HTTPS tile catalog.</p>
+        </div>
+        {access?.manage ? (
+          <Link className="wb-button"
+                data-test-id="external-tile-host-connect"
+                href={externalCatalogHref()}>Connect catalog</Link>
+        ) : null}
+      </div>
+      {error && !asking ? <p className="wb-problem"
+                             role="alert"
+                             data-test-id="external-tile-host-error">{error}</p> : null}
+      {busy ? <p className="wb-note"
+                 role="status">Updating the catalog connection…</p> : null}
+      <ExternalHostsBody loaded={loaded}
+                         busy={busy}
+                         onRetry={model.retry}
+                         onChange={onChange} />
+      {asking ? (
+        <ConfirmDialog open
+                       scopeClassName={tileScopeClass(self)}
+                       testId="external-tile-host-change-modal"
+                       confirmTestId="external-tile-host-change-confirm"
+                       title={title}
+                       description="Pages that use blocks from this catalog may stop rendering those blocks. Check existing uses before continuing."
+                       confirmLabel={asking.method === 'DELETE' ? 'Remove' : 'Disable'}
+                       busyLabel="Updating…"
+                       tone="danger"
+                       busy={busy}
+                       error={error}
+                       onCancel={model.cancel}
+                       onConfirm={() => void mutate(asking)} />
       ) : null}
-      {owner ? <ExternalHostAddForm busy={busy}
-                                    onAdd={(u, l, allow) => void mutate('POST', { url: u, label: l, allowServerActions: allow }, true)} /> : null}
-      {error ? <p className="wb-problem"
-                  data-test-id="external-tile-host-error">{error}</p> : null}
     </section>
   );
+}
+
+export function ExternalTileHostsSection(): ReactElement | null {
+  const palettesPath = useHostCapability('palettes');
+  const endpoint = palettesPath ? `${palettesPath}/external` : null;
+  const model = useExternalHosts(endpoint);
+  const { loaded } = model;
+  if (!endpoint || (loaded && !loaded.ok && [404, 501].includes(loaded.status))) return null;
+  const access = loaded?.ok ? loaded.value : null;
+  if (access && !access.manage && !access.hosts.length) return null;
+  return <ExternalHostsView model={model} />;
 }

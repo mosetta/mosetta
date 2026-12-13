@@ -1,9 +1,10 @@
 import type { TContentKind, ISiteManifest, ISiteManifestRoute } from '@mosetta/content';
-import type { ISqlDatabase } from '../sql';
+import type { ISqlDatabase, ISqlStatement } from '../sql';
 import type { IResourceAuthorityCheck } from './model';
 import { ContentManifestDraftStore } from './contentManifest/draftStore';
 import { ContentManifestEntityLifecycleStore } from './contentManifest/entityLifecycleStore';
 import { ContentManifestGuard } from './contentManifest/guard';
+import type { IEntityMutationRef } from './contentManifest/guard';
 import { ContentManifestHeadStore } from './contentManifest/headAndLeaseStore';
 import type {
   IContentBumpGenerationInput,
@@ -35,6 +36,7 @@ import type {
   IContentDraftRecord,
   IContentEntityRecord,
   IContentHeadRecord,
+  IContentPaletteOrigin,
   IContentSeedDraft,
   IContentSeedEntity,
   IContentSeedInitialInput,
@@ -43,6 +45,7 @@ import type {
   TContentManifestFailure,
 } from './contentManifest/recordTypes';
 import { ContentManifestSeedStore } from './contentManifest/seedStore';
+import { ContentManifestValidator } from './contentManifest/validators';
 
 export type {
   IContentBumpGenerationInput,
@@ -53,6 +56,7 @@ export type {
   IContentEntityRecord,
   IContentForkDraftInput,
   IContentHeadRecord,
+  IContentPaletteOrigin,
   IContentManifestPublishInput,
   IContentMoveEntityInput,
   IContentPreviewLeaseAsset,
@@ -91,18 +95,26 @@ export class SqlContentManifest {
 
   private readonly lifecycleStore: ContentManifestEntityLifecycleStore;
 
+  private readonly guard: ContentManifestGuard;
+
   private readonly headStore: ContentManifestHeadStore;
 
   private readonly readStore: ContentManifestReadStore;
 
   constructor(db: ISqlDatabase, now: () => number = Date.now) {
     const guard = new ContentManifestGuard(db);
+    this.guard = guard;
     this.seedStore = new ContentManifestSeedStore(db, guard, now);
     this.draftStore = new ContentManifestDraftStore(db, guard, now);
     this.publishStore = new ContentManifestPublishStore(db, guard, now);
     this.lifecycleStore = new ContentManifestEntityLifecycleStore(db, guard, now);
     this.headStore = new ContentManifestHeadStore(db, guard, now);
     this.readStore = new ContentManifestReadStore(db);
+  }
+
+  /** Add the same live authority check to an enclosing Root publication transaction. */
+  publicationGuard(authority: IResourceAuthorityCheck, projectId: string): ISqlStatement {
+    return this.guard.authorityGate(ContentManifestValidator.serializeAuthority(authority), projectId);
   }
 
   /** Atomic bootstrap seed for a brand-new `ready = 0` project (`createSite`). */
@@ -133,6 +145,11 @@ export class SqlContentManifest {
   /** Atomically publish the next immutable revision, archive the prior live version, clear `gone`, and bump manifest revision. */
   publish(authority: IResourceAuthorityCheck, input: IContentManifestPublishInput): Promise<TContentPublishResult> {
     return this.publishStore.publish(authority, input, (projectId) => this.buildManifest(projectId));
+  }
+
+  /** Clear managed palette ownership and its edit lock in one authority-guarded update. */
+  detachPalette(authority: IResourceAuthorityCheck, input: IEntityMutationRef): Promise<{ readonly ok: true } | TContentManifestFailure> {
+    return this.lifecycleStore.detachPalette(authority, input);
   }
 
   /** Atomically tombstone an unlocked entity, delete its drafts, record `gone` if live page, and bump manifest revision if live. */

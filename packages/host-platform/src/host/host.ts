@@ -3,7 +3,6 @@
 // is here — no registry, cabinet, GitHub, interview or assistant: the platform plugs its routes in.
 import { IdentityError } from '@mosetta/identity';
 import { ProjectAccess } from '@mosetta/server-action/access';
-import { BLOCK_ORIGIN_HEADER, HostContextCodec, IDENTITY_HEADER } from '@mosetta/server-action/core';
 import type { FactoryGate, TRequestExecution } from '@mosetta/server/factoryGate';
 import { ServerTiming, withServerTiming } from '@mosetta/server/serverTiming';
 import type { IHostContext } from '@mosetta/server/storeCapability';
@@ -31,16 +30,16 @@ import {
   withDisabledDistributions,
   withDraftAccess,
   withPublicOrigin,
-  withSite,
 } from './hostHeaders';
-import { previewNoticePage, readablePreview } from './hostPreviewDoors';
+import { previewNoticePage } from './hostPreviewDoors';
 import type { TKeepAlive } from './hostPreviewDoors';
 import { secretsThrough } from './hostSecrets';
-import { finishRunnerResponse, runUnmeasured, startHostActionTrace } from './hostActionTelemetry';
-import type { HostActionTrace } from './hostActionTelemetry';
+import { createHostExecution } from './hostActionExecution';
+import { finishRunnerResponse, startHostActionTrace } from './hostActionTelemetry';
 import { isExternalServerAction, startHostRequestTrace } from './hostTelemetry';
 import { asLooked, lookOf, withLook } from './previewOverride';
 import { withDefaultIcon } from './siteIcon';
+import { limitActionGrants } from './projectCapabilityAdmission';
 
 export {
   boundedHostConfig,
@@ -55,53 +54,8 @@ export {
   withDisabledDistributions,
   withDraftAccess,
   withPublicOrigin,
-  withSite,
 };
 export type { IHostExtension };
-
-async function gateActionRequest(selected: Request, config: IHostConfig): Promise<Request | Response> {
-  if (!new URL(selected.url).pathname.startsWith('/api/server-action/')) return selected;
-  const verdict = await gateKeeper(selected, config);
-  if (verdict.response) return verdict.response;
-  return verdict.visitor ? visitorBounds(selected, config) : selected;
-}
-
-async function resolveDraftAccess(selected: Request, identified: Request, config: IHostConfig): Promise<boolean> {
-  if (await config.preview?.held()) return true;
-  const carried = HostContextCodec.parseCaller(identified.headers.get(IDENTITY_HEADER));
-  const blockOrigin = selected.headers.get(BLOCK_ORIGIN_HEADER);
-  const preview = blockOrigin ? new URLSearchParams(blockOrigin).get('preview') : null;
-  if (typeof carried?.id !== 'string' || !preview) return false;
-  return readablePreview(await boundedHostConfig(config), preview);
-}
-
-function createHostExecution(config: IHostConfig, actionTrace?: HostActionTrace): TRequestExecution {
-  return async (selected, target) => {
-    const trace = actionTrace?.forTarget(target);
-    const measure = trace?.measure ?? runUnmeasured;
-    try {
-      const special = await measure('admission.special', async () => (
-        (await config.personalExecution?.(selected, target)) ?? (await config.platformExecution?.(selected, target))
-      ));
-      if (special) {
-        if (!(special instanceof Response)) trace?.admit(special.request);
-        return special;
-      }
-      const gated = await measure('admission.gate', () => gateActionRequest(selected, config));
-      if (gated instanceof Response) return gated;
-      const identity = config.identity;
-      const identified = identity ? await measure('admission.identity', () => identity.inward(gated)) : withIdentity(gated, null);
-      trace?.admit(identified);
-      const draftAccess = await measure('admission.preview', () => resolveDraftAccess(gated, identified, config));
-      const inward = withSite(withDraftAccess(identified, draftAccess), config.siteCode);
-      return config.execution ? await config.execution(inward, target, trace?.measure) : { request: inward };
-    } catch (error) {
-      // safe: action execution boundary returns sanitized identity failure JSON
-      const failure = error instanceof IdentityError ? error : new IdentityError('IDENTITY_UNAVAILABLE');
-      return Response.json({ error: { code: failure.code, message: failure.message } }, { status: failure.status, headers: { 'cache-control': 'no-store' } });
-    }
-  };
-}
 
 function isServiceCallPath(pathname: string): boolean {
   return hostNeedsEditors(pathname) || pathname === INSTALLATIONS_PATH
@@ -268,9 +222,15 @@ async function serveHostRequest<C extends IHostConfig>(input: IServeHostContext<
     return work;
   };
   const execution = createHostExecution(input.config);
+  const withPolicy = (override: TRequestExecution): TRequestExecution => async (request, target) => {
+    const admission = await input.config.actionCapabilityAdmission?.(target);
+    if (admission instanceof Response) return admission;
+    return limitActionGrants(await override(request, target), admission);
+  };
   const run = async (inward: Request, executionOverride?: TRequestExecution): Promise<Response> => input.runner.fetch(
     inward, undefined, hostGrantThrough(input.ctx, undefined, await input.config.preview?.held() ?? undefined), waitUntil,
-    secretsThrough(input.ctx, input.config.projectId), undefined, undefined, input.config.projectId ? input.config.databaseGrant?.(input.config.projectId, input.ctx) : undefined, executionOverride ?? execution,
+    secretsThrough(input.ctx, input.config.projectId), undefined, undefined, input.config.projectId ? input.config.databaseGrant?.(input.config.projectId, input.ctx) : undefined,
+    executionOverride ? withPolicy(executionOverride) : execution,
   );
   const preGate = await resolvePreGateDoors(
     { ...input, request: cleanRequest },

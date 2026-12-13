@@ -1,24 +1,22 @@
-// Distribution cards, specimen wall cards, detail page, and query-param state helpers.
 import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { PaletteUpgradeTrigger } from './paletteUpgradeModal';
 import type { ICatalogEntry, IDistributionEntry } from '@mosetta/content';
 import { useComponent } from '@mosetta/react';
-import { Select } from '@mosetta/ui';
-import '@mosetta/ui/select.css';
 import { PaletteOffers } from './apiView';
 import type { TLatestOf } from './blockVariants';
 import { usePreviewPlan } from './componentPreview';
 import type { IPaletteDraft } from './contentCommon';
-import { DRAFT_VERSION_PREFIX, draftLabel, DraftVersion } from './drafts';
+import { DraftVersion } from './drafts';
+import { DistributionVersionControl } from './distributionVersionControl';
 import { PaletteServer } from './paletteServer';
+import { PaletteCapabilitySettings } from './paletteCapabilitySettings';
 import type { IPaletteServers } from './paletteServer';
 import { PaletteToggle } from './palettesSwitch';
 import type { IPalettesSwitch } from './palettesSwitch';
 import { STAGE_WIDTH, useScaledStage, useSeen } from './scaledStage';
 import { TelemetryAlertBadge } from '../telemetryWorkspace/activeTelemetryAlerts';
 
-/** the address parameters naming the tile palette opened, its version, and the block */
 export const DISTRIBUTION_PARAM = 'palette';
 export const VERSION_PARAM = 'version';
 export const BLOCK_PARAM = 'block';
@@ -186,26 +184,19 @@ export interface IDistributionDetailProps {
   readonly onOpenBlock: (blockName: string) => void;
 }
 
-function DistributionVersionControl({ shown, deployed, drafts, draft, onSelectVersion }: {
-  readonly shown: IDistributionEntry;
-  readonly deployed: readonly string[];
-  readonly drafts: readonly IPaletteDraft[];
-  readonly draft: IPaletteDraft | null;
-  readonly onSelectVersion: (value: string) => void;
-}): ReactElement {
-  if (deployed.length <= 1 && !drafts.length) return <span>{shown.version}</span>;
-  const options = [
-    ...drafts.map((d) => ({ value: `${DRAFT_VERSION_PREFIX}${d.id}`, label: draftLabel(d), group: 'Drafts — not released' })),
-    ...deployed.map((version, i) => ({ value: version, label: i === 0 ? `${version}\u00A0· latest` : version, group: 'Released' })),
-  ];
+function DistributionServer({ shown, servers }: { readonly shown: IDistributionEntry; readonly servers: IPaletteServers }): ReactElement {
   return (
-    <Select className="distributions__version"
-            testId="distribution-version"
-            ariaLabel={`The version of ${shown.title} to show`}
-            searchable={options.length > 5}
-            value={draft ? `${DRAFT_VERSION_PREFIX}${draft.id}` : shown.version}
-            options={options}
-            onChange={onSelectVersion} />
+    <>
+      <div className="distributions__server">
+        <PaletteServer namespace={shown.namespace}
+                       servers={servers}
+                       roles={shown.workbench} />
+      </div>
+      <PaletteOffers namespace={shown.namespace} />
+      <PaletteCapabilitySettings key={`${shown.namespace}@${shown.version}`}
+                                 palette={shown.namespace}
+                                 version={shown.version} />
+    </>
   );
 }
 
@@ -277,14 +268,8 @@ export function DistributionDetailView(props: IDistributionDetailProps): ReactEl
         <DraftVersion palette={shown.namespace}
                       draft={draft} />
       ) : null}
-      {draft ? null : (
-        <div className="distributions__server">
-          <PaletteServer namespace={shown.namespace}
-                         servers={servers}
-                         roles={shown.workbench} />
-        </div>
-      )}
-      {draft ? null : <PaletteOffers namespace={shown.namespace} />}
+      {draft ? null : <DistributionServer shown={shown}
+                                          servers={servers} />}
       <div className="distributions__wall"
            hidden={draft !== null}>
         {blocks.map((c) => (

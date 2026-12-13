@@ -118,6 +118,9 @@ describe('reconcileRegistrySchema (0045..0048 pre-squash catchup)', () => {
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     expect(db.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
 
+    // Current registry queries require the numbered release migrations as well as schema repair.
+    const palettePolicy = REGISTRY_MIGRATIONS.find(({ name }) => name === '0014_palette_capabilities')!;
+    db.exec(palettePolicy.sql);
     // Verify SqlRegistry queries touching 0045..0048 tables/columns work end-to-end.
     const registry = new SqlRegistry(d1Like(db));
     const project = await registry.byId('proj_1');
@@ -129,6 +132,17 @@ describe('reconcileRegistrySchema (0045..0048 pre-squash catchup)', () => {
     expect(addedDomain.ok).toBe(true);
 
     // Second invocation is a strict no-op.
+    expect(await reconcileRegistrySchema(d1Like(db))).toEqual([]);
+  });
+
+  it('applies the palette migration before repairing a pre-0047 registry', async () => {
+    const db = createPre0045Database();
+    const palettePolicy = REGISTRY_MIGRATIONS.find(({ name }) => name === '0014_palette_capabilities')!;
+    db.exec(palettePolicy.sql);
+    const repaired = await reconcileRegistrySchema(d1Like(db));
+    expect(repaired).not.toContain('0047_project_external_tile_hosts');
+    expect(columnsOf(db, 'project_external_tile_hosts')).toContain('pin_json');
+    expect(columnsOf(db, 'project_palette_capabilities')).toContain('revision');
     expect(await reconcileRegistrySchema(d1Like(db))).toEqual([]);
   });
 

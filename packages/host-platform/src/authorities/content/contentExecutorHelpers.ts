@@ -40,6 +40,7 @@ export interface IRootContentExecutorInput {
   readonly binding: IRootContentStoreBinding;
   readonly schemas: TContentSchemas;
   readonly catalogue: IContentPublicationCatalog;
+  readonly assertCopyRead?: (ownership: IResourceOwnership, check: IResourceAuthorityCheck) => Promise<void>;
   readonly assertPublishedMedia?: (document: unknown) => Promise<void>;
   /** Read-only disclosure after definite cancellation. Absent or refused means generic failure. */
   readonly validationDetails?: (ownership: IResourceOwnership, original: IResourceAuthorityCheck, issues: readonly string[]) => Promise<readonly string[] | undefined>;

@@ -200,6 +200,24 @@ export async function callUpgradeBatchCommand<T>(
   return (await res.json().catch(() => ({ ok: false }))) as T;
 }
 
+export async function managedUpgradeCommand(
+  site: ISiteOfCall,
+  action: 'managedReleasePlan' | 'managedReleaseApply',
+  selection: { readonly palette: string; readonly version: string },
+): Promise<{ readonly ok: boolean; readonly managed?: number; readonly code?: string; readonly message?: string }> {
+  const response = await site.fetch(CONTENT_COMMAND_PATH, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action, input: selection }),
+  });
+  const result = await response.json().catch(() => null) as {
+    readonly ok?: boolean; readonly managed?: number; readonly code?: string; readonly message?: string;
+    readonly error?: { readonly code?: string };
+  } | null;
+  if (!response.ok || !result) return { ok: false, code: result?.error?.code };
+  return { ...result, ok: result.ok === true };
+}
+
 /** Computes a live project-wide upgrade plan for a palette version. */
 export async function buildUpgradePlan(options: {
   readonly catalog: CatalogService;
@@ -215,11 +233,12 @@ export async function buildUpgradePlan(options: {
 } | null> {
   const loadedTarget = await loadUpgradeTargetCatalog(options.catalog, options.palette, options.toVersion);
   if (!loadedTarget) return null;
-  const { entities, infoByKey } = await loadReadableUpgradeEntities({
-    transport: options.transport,
-    kinds: options.kinds,
-    canRead: options.canRead,
-  });
+  const [{ entities, infoByKey }, managed] = await Promise.all([
+    loadReadableUpgradeEntities({ transport: options.transport, kinds: options.kinds, canRead: options.canRead }),
+    managedUpgradeCommand(options.site, 'managedReleasePlan', {
+      palette: options.palette, version: loadedTarget.toVersion,
+    }).catch(() => null),
+  ]);
   const runMigration = createHostMigrationExecutor(options.site, loadedTarget.blocks);
   const plan = await planProjectUpgrade({
     palette: options.palette,
@@ -228,5 +247,5 @@ export async function buildUpgradePlan(options: {
     targetCatalog: loadedTarget.blocks,
     runMigration,
   });
-  return { plan, infoByKey };
+  return { plan: { ...plan, ...(managed?.ok && managed.managed ? { managed: managed.managed } : {}) }, infoByKey };
 }

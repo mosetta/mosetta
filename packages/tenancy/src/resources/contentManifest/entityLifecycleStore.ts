@@ -3,6 +3,8 @@ import { AccessPassPolicy, IdentityError } from '@mosetta/identity';
 import type { ISqlDatabase } from '../../sql';
 import type { IResourceAuthorityCheck } from '../model';
 import { ContentManifestGuard } from './guard';
+import type { IEntityMutationRef } from './guard';
+import type { TContentManifestFailure } from './recordTypes';
 import type {
   IContentDeleteEntityInput,
   IContentMoveEntityInput,
@@ -18,6 +20,33 @@ export class ContentManifestEntityLifecycleStore {
     private readonly guard: ContentManifestGuard,
     private readonly now: () => number,
   ) {}
+
+  async detachPalette(
+    authority: IResourceAuthorityCheck,
+    input: IEntityMutationRef,
+  ): Promise<{ readonly ok: true } | TContentManifestFailure> {
+    const authorityJson = ContentManifestValidator.serializeAuthority(authority);
+    ContentManifestValidator.assertEntityTarget(input);
+    try {
+      await this.db.batch([
+        this.guard.authorityGate(authorityJson, input.projectId),
+        this.db.prepare(
+          // Retain a detached prefab's original binding for managed pages that still refer to it.
+          'UPDATE project_content_entities SET locked = 0, palette_origin_json = CASE WHEN kind = \'prefabs\' THEN palette_origin_json END '
+          + 'WHERE project_id = ? AND resource_id = ? AND deleted = 0 AND locked = 1 AND palette_origin_json IS NOT NULL '
+          + 'AND EXISTS (SELECT 1 FROM resource_ownership r '
+          + 'WHERE r.project_id = project_content_entities.project_id AND r.resource_id = project_content_entities.resource_id '
+          + 'AND r.incarnation = ? AND r.access_version = ? AND r.state = \'live\')',
+        ).bind(input.projectId, input.resourceId, input.incarnation, input.accessVersion),
+        this.guard.assertChanged(),
+      ]);
+      return { ok: true };
+    } catch (error) {
+      if (!ContentManifestGuard.isBatchGuardError(error)) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      if (!(await this.guard.isAuthorityLive(authorityJson, input.projectId))) return { ok: false, code: 'FORBIDDEN' };
+      return { ok: false, code: 'CONFLICT' };
+    }
+  }
 
   async deleteEntity(
     authority: IResourceAuthorityCheck,

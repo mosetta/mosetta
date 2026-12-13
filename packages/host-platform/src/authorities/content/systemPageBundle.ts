@@ -27,6 +27,7 @@ export interface ISystemPageEntry {
   readonly name: string;
   readonly kind: TContentKind;
   readonly locked: boolean;
+  readonly type?: 'page' | 'unit';
   readonly document: IPageDoc | IPrefabDoc;
 }
 
@@ -69,11 +70,22 @@ async function selectRelease(stores: StoreConnectors, providers: readonly IStore
 
 type TRawSystemPageEntry = Omit<ISystemPageEntry, 'document'> & { readonly document: unknown };
 
-function unmarshalEntries(value: unknown, palette: string, version: string): TRawSystemPageEntry[] {
+function prefabTypeOf(entry: Record<string, unknown>): 'page' | 'unit' | undefined {
+  if (entry.type === undefined) return undefined;
+  if (entry.kind === 'prefabs' && (entry.type === 'page' || entry.type === 'unit')) return entry.type;
+  throw new SystemPageError('INVALID_BUNDLE', 'Invalid prefab type');
+}
+
+function unmarshalEntries(value: unknown, options: {
+  readonly palette: string;
+  readonly version: string;
+  readonly allowEmpty?: boolean;
+}): TRawSystemPageEntry[] {
+  const { palette, version, allowEmpty } = options;
   if (!value || typeof value !== 'object') throw new SystemPageError('INVALID_BUNDLE', 'Expected a system page bundle');
   const bundle = value as { format?: unknown; palette?: unknown; version?: unknown; entries?: unknown };
   if (bundle.format !== 1 || bundle.palette !== palette || bundle.version !== version
-    || !Array.isArray(bundle.entries) || !bundle.entries.length || bundle.entries.length > MAX_ENTRIES) {
+    || !Array.isArray(bundle.entries) || (!allowEmpty && !bundle.entries.length) || bundle.entries.length > MAX_ENTRIES) {
     throw new SystemPageError('INVALID_BUNDLE', 'Wrong palette, version, or page set');
   }
   return bundle.entries.map((raw: unknown) => {
@@ -83,14 +95,17 @@ function unmarshalEntries(value: unknown, palette: string, version: string): TRa
       || (entry.kind !== 'pages' && entry.kind !== 'prefabs')
       || (entry.locked !== undefined && typeof entry.locked !== 'boolean')
       || !entry.document || typeof entry.document !== 'object'
-      || Object.keys(entry).some((key) => !['kind', 'name', 'locked', 'document'].includes(key))) {
+      || Object.keys(entry).some((key) => !['kind', 'name', 'locked', 'type', 'document'].includes(key))) {
       throw new SystemPageError('INVALID_BUNDLE', 'Invalid system page entry');
     }
-    return { name: entry.name, kind: entry.kind, locked: entry.locked === true, document: entry.document };
+    return {
+      name: entry.name, kind: entry.kind, locked: entry.locked === true,
+      type: prefabTypeOf(entry), document: entry.document,
+    };
   });
 }
 
-function prepareDocument(entry: TRawSystemPageEntry, options: {
+export function preparePageBundleEntry(entry: TRawSystemPageEntry, options: {
   readonly resolveLink: (value: string) => string;
 }): ISystemPageEntry {
   const expanded = JSON.parse(JSON.stringify(entry.document), (_key, value: unknown): unknown => {
@@ -122,6 +137,31 @@ interface ISystemPageBundleInput {
   readonly fetch: typeof fetch;
 }
 
+function parsePageBundleJson(bytes: Uint8Array, options: Parameters<typeof unmarshalEntries>[1]): TRawSystemPageEntry[] {
+  try {
+    return unmarshalEntries(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), options);
+  } catch (error) {
+    if (error instanceof SystemPageError) throw error;
+    throw new SystemPageError('INVALID_BUNDLE', 'Invalid page bundle JSON');
+  }
+}
+
+export async function parsePalettePageBundle(bytes: Uint8Array, options: {
+  readonly palette: string;
+  readonly version: string;
+  readonly digest?: string;
+  readonly allowEmpty?: boolean;
+}): Promise<{ readonly digest: string; readonly entries: readonly TRawSystemPageEntry[] }> {
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', Uint8Array.from(bytes))),
+    (byte) => byte.toString(16).padStart(2, '0')).join('');
+  if (options.digest && options.digest !== digest) throw new SystemPageError('RELEASE_CHANGED', 'The page bundle differs from the plan');
+  const entries = parsePageBundleJson(bytes, options);
+  if (new Set(entries.map((entry) => `${entry.kind}/${entry.name}`)).size !== entries.length) {
+    throw new SystemPageError('INVALID_BUNDLE', 'Duplicate page or prefab');
+  }
+  return { digest, entries };
+}
+
 async function loadBundle(handle: ConnectorHandle, palette: string, command: ISystemPageCommand) {
   const { version } = command;
   const res = await handle.get(`${palette}@${version}/site-pages.json`);
@@ -131,14 +171,7 @@ async function loadBundle(handle: ConnectorHandle, palette: string, command: ISy
   }
   const { bytes } = await readBoundedResponseBody(res);
   if (!bytes) throw new SystemPageError('INVALID_BUNDLE', 'The bundle is empty');
-  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (byte) => byte.toString(16).padStart(2, '0')).join('');
-  if (command.digest && command.digest !== digest) throw new SystemPageError('RELEASE_CHANGED', 'The page bundle differs from the plan');
-  try {
-    return { digest, entries: unmarshalEntries(JSON.parse(new TextDecoder().decode(bytes)), palette, version) };
-  } catch (error) {
-    if (error instanceof SystemPageError) throw error;
-    throw new SystemPageError('INVALID_BUNDLE', 'Invalid page bundle JSON');
-  }
+  return parsePalettePageBundle(bytes, { palette, version, digest: command.digest });
 }
 
 export async function systemPageBundle(input: ISystemPageBundleInput): Promise<{ readonly digest: string; readonly entries: readonly ISystemPageEntry[] }> {
@@ -161,7 +194,7 @@ export async function systemPageBundle(input: ISystemPageBundleInput): Promise<{
     if (!input.cabinetOrigin) throw new SystemPageError('INVALID_BUNDLE', 'The cabinet has no public origin');
     return input.cabinetOrigin;
   });
-  const prepared = entries.map((entry) => prepareDocument(entry, { resolveLink }));
+  const prepared = entries.map((entry) => preparePageBundleEntry(entry, { resolveLink }));
   const artifacts = await pageArtifacts(prepared, catalog, input);
   await Promise.all([
     ...[...artifacts].map(checkPageArtifact),

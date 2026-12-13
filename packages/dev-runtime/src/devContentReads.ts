@@ -84,7 +84,12 @@ export function devContentExecution(
 function isAllowedCallbackRoute(pathname: string, method: string): boolean {
   if ([CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH, SITE_ICON_COMMAND_PATH].includes(pathname) && method === 'POST') return true;
   if (pathname.startsWith('/api/server-action/') && ['GET', 'POST', 'HEAD'].includes(method)) return true;
-  return ['/__mosetta__/project', '/__mosetta__/scopes', '/__mosetta__/preview/open'].includes(pathname) && method === 'GET';
+  return ['/__mosetta__/project', '/__mosetta__/scopes', '/__mosetta__/preview/open', '/__mosetta__/distributions/capabilities'].includes(pathname) && method === 'GET';
+}
+
+function callbackRouteAllowed(url: URL, method: string, actionPrefix: string | undefined): boolean {
+  if (!actionPrefix) return isAllowedCallbackRoute(url.pathname, method);
+  return method === 'POST' && url.pathname.startsWith(actionPrefix);
 }
 
 export function devContentCallbackRequest(request: Request, props: IDevContentCallbackProps): Request {
@@ -99,7 +104,7 @@ export function devContentCallbackRequest(request: Request, props: IDevContentCa
     || url.origin !== props.origin
     || request.headers.has('authorization')
     || request.headers.has('cookie')
-    || !isAllowedCallbackRoute(url.pathname, request.method)
+    || !callbackRouteAllowed(url, request.method, props.actionPrefix)
   ) {
     throw new DevContentFailure(403, 'LOCAL_CALLBACK_REFUSED');
   }

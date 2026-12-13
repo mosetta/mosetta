@@ -10,6 +10,7 @@ function workbenchListEntry(entity: IContentEntityRecord) {
     name: entity.name,
     target: { resourceId, incarnation, accessVersion },
     meta: entity.meta,
+    ...(entity.paletteOrigin ? { managed: { palette: entity.paletteOrigin.palette, version: entity.paletteOrigin.version } } : {}),
     drafts: [...entity.drafts].sort((a, b) => a.draftId < b.draftId ? -1 : a.draftId > b.draftId ? 1 : 0)
       .map((draft) => ({
         id: draft.draftId,

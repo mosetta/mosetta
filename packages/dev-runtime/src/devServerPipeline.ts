@@ -6,6 +6,8 @@ import { PUBLISHED_PREFIX } from '@mosetta/content/paths';
 import { PREVIEW_OPEN_PATH, previewOpenTarget } from '@mosetta/content/preview';
 import { ProjectAccess } from '@mosetta/server-action/access';
 import { BLOCK_GIVEN_HEADER, DRAFT_ACCESS_HEADER, IDENTITY_HEADER, SERVICE_CALL_HEADER } from '@mosetta/server-action/core';
+import { DISTRIBUTIONS_PATH } from '@mosetta/host-platform/dev-palettes';
+import { DISABLED_DISTRIBUTIONS_HEADER } from '@mosetta/server/factoryGate';
 import { handleContent } from '@mosetta/server/devContent';
 import { handleMediaUpload, MEDIA_COMPLETE_PATH, MEDIA_UPLOAD_PATH } from '@mosetta/server/mediaUpload';
 import { connectorsFromSingleOrigin } from '@mosetta/stores';
@@ -21,6 +23,7 @@ import {
 } from './devContent';
 import type { IDevContentPrincipal } from './devContent';
 import { DEV_MEMORY_REVOKE_PATH, handleDevProjectMemory } from './devMemory';
+import { handleLocalPaletteRoute, paletteRequestOf } from './devPaletteWorkspace';
 import { authorizeDevRequest, managedContentEnv, rawContentWrite, verifiedDevWrite } from './devServerAuth';
 import { sseReload } from './devServerSse';
 import { diskGet, keyFor, serveMedia, serveObject, serveS3, waitUnlocked } from './devServerStorage';
@@ -50,8 +53,9 @@ export async function resolveDevPrincipal(
 ): Promise<IDevContentPrincipal | null> {
   if (options.privatePrincipal) return options.privatePrincipal;
   const { env, state, reqPath } = options;
-  const protectedCall = [PROJECT_MEMORY_PATH, DEV_MEMORY_REVOKE_PATH, '/__mosetta__/site/icon'].includes(reqPath)
+  const protectedCall = [PROJECT_MEMORY_PATH, DEV_MEMORY_REVOKE_PATH, DISTRIBUTIONS_PATH, '/__mosetta__/site/icon'].includes(reqPath)
     || reqPath.startsWith('/api/server-action')
+    || reqPath.startsWith('/__mosetta__/distributions/')
     || reqPath === '/__mosetta__/content/commands'
     || reqPath === '/__mosetta__/project'
     || reqPath === DEV_INFO_PATH;
@@ -69,13 +73,19 @@ export async function handleProtectedDevRoutes(
   options: { readonly env: IDevEnv; readonly state: IDevRuntimeState; readonly reqPath: string; readonly principal: IDevContentPrincipal | null },
 ): Promise<Response | null> {
   const { env, state, reqPath, principal } = options;
+  const palette = await handleLocalPaletteRoute(request, env, { state, principal });
+  if (palette) return palette;
   const memory = await handleDevProjectMemory(request, env, principal, reqPath);
   if (memory) return memory;
   const icon = await handleDevSiteIcon(request, env, principal, reqPath);
   if (icon) return icon;
-  const command = await handleDevContentCommands(request, env, principal, reqPath);
+  const command = await handleDevContentCommands(request, env, principal, reqPath, async (palette, version) => {
+    const view = await paletteRequestOf(env, state, url.origin);
+    return await view?.nativePolicy(palette, version) ?? { serverAllowed: false, needsConsent: false };
+  });
   if (command) return command;
-  const information = handleDevContentInfo(request, env, principal, reqPath);
+  const projectPalettes = reqPath === '/__mosetta__/project' ? await paletteRequestOf(env, state, url.origin) : undefined;
+  const information = handleDevContentInfo(request, env, principal, reqPath, projectPalettes?.disabled);
   if (information) return information;
   const devTiles = await handleDevTiles(request, url, { env, reqPath });
   if (devTiles) return devTiles;
@@ -166,8 +176,10 @@ export async function handleStaticAndContentRoutes(
   return virtualContent ?? handleContent(request, url, contentEnv, reqPath);
 }
 
-export function sanitizeForwardRequest(request: Request, principal: IDevContentPrincipal | null): Request {
+export function sanitizeForwardRequest(request: Request, principal: IDevContentPrincipal | null, disabled?: readonly string[]): Request {
   const headers = new Headers(request.headers);
+  headers.delete(DISABLED_DISTRIBUTIONS_HEADER);
+  if (disabled?.length) headers.set(DISABLED_DISTRIBUTIONS_HEADER, disabled.join(','));
   headers.delete(IDENTITY_HEADER);
   headers.delete(DRAFT_ACCESS_HEADER);
   if (principal) {

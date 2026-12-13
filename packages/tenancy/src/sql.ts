@@ -7,8 +7,7 @@ import { PermissionCatalogue } from '@mosetta/content/access';
 import type { IOperationDefinition } from '@mosetta/server-action/access';
 import { asDisabledDistributions, asPublicOrigin, limitOf, projectPrefix, subdomainIssue } from './model';
 import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IProjectRole, IRoleGrant, IUserRecord, IUserRef, TProjectStatus } from './model';
-import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult, TEnsurePaletteResult } from './registry';
-import type { IRegistryClock } from './memory';
+import type { ICreateProjectInput, IProjectRegistry, IRegistryClock, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 import type { IProjectRoleState, IRoleActor, TRoleChange } from './roleChanges';
 import { ProjectRoleRegistry } from './roleRegistry';
 import type { TRoleMutationResult } from './roleRegistry';
@@ -19,6 +18,7 @@ import type { ISqlDatabase, ISqlStatement } from './sql/database';
 import { PALETTE_ORDER, PROJECT_COLUMNS, PROJECT_WITH_PALETTES, SqlRegistryMappers } from './sql/mappers';
 import type { IProjectRow, IProjectWithPaletteRow } from './sql/mappers';
 import { SqlExternalTileHostsStore } from './externalTileHosts';
+import { SqlPaletteCapabilityStore } from './paletteCapabilities';
 import { SqlProjectDomainsStore } from './projectDomains';
 import { SqlPaletteStore } from './sql/sqlPaletteStore';
 import { SqlUserAndScopeStore } from './sql/sqlUserAndScopeStore';
@@ -39,6 +39,8 @@ export class SqlRegistry implements IProjectRegistry {
 
   readonly externalTileHosts: SqlExternalTileHostsStore;
 
+  readonly paletteCapabilities: SqlPaletteCapabilityStore;
+
   readonly domains: SqlProjectDomainsStore;
 
   constructor(private readonly db: ISqlDatabase, { now = () => new Date().toISOString(), newId = () => crypto.randomUUID() }: IRegistryClock = {}) {
@@ -46,6 +48,7 @@ export class SqlRegistry implements IProjectRegistry {
     this.newId = newId;
     this.coalescer = ProjectLookupCoalescer.forBinding(this.db);
     this.externalTileHosts = new SqlExternalTileHostsStore(this.db, this.now, this.newId);
+    this.paletteCapabilities = new SqlPaletteCapabilityStore(this.db);
     this.domains = new SqlProjectDomainsStore(this.db, this.now, this.newId);
     this.paletteStore = new SqlPaletteStore({
       db: this.db,

@@ -3,7 +3,7 @@ import type { TContentKind, IContentMutationPort, IContentMutationTarget, TConte
 import { IdentityError, ProjectCataloguePolicy } from '@mosetta/identity';
 import type { IStoreCapability } from '@mosetta/stores';
 import { SqlContentManifest } from '@mosetta/tenancy';
-import type { IResourceAuthorityCheck, IResourceMutationIntent, IResourceOwnership } from '@mosetta/tenancy';
+import type { IContentEntityRecord, IResourceAuthorityCheck, IResourceMutationIntent, IResourceOwnership } from '@mosetta/tenancy';
 import { logTelemetry, safeErrorOf } from '../../platform/telemetry';
 import {
   ACTION_KEYS,
@@ -20,7 +20,10 @@ import {
 import type { IContentActionHost, IRootContentExecutorInput, IRootContentStoreBinding, TContentAction, TContentPhysicalGate } from './contentExecutorHelpers';
 import { executeCreateAction, executeForkAction, executePublishAction, executeSaveAction } from './contentPublish';
 import type { ITargetActionContext } from './contentPublish';
+import { isManagedRoute, managedRouteConflicts } from './managedRoutes';
 import { syncSiteManifest } from './manifestSync';
+
+export type TManagedContentAction = 'managedDetach' | 'managedCopy';
 
 export type { IRootContentExecutorInput, IRootContentStoreBinding, TContentPhysicalGate };
 
@@ -75,6 +78,59 @@ export class RootContentExecutor implements IContentMutationPort {
 
   move(input: Parameters<IContentMutationPort['move']>[0]): ReturnType<IContentMutationPort['move']> {
     return this.#run('move', input) as ReturnType<IContentMutationPort['move']>;
+  }
+
+  async managed(action: TManagedContentAction, input: Record<string, unknown>): Promise<TContentMutationResult<Record<string, unknown>>> {
+    const allowedKeys = action === 'managedDetach' ? ['target'] : ['target', 'name', 'pattern'];
+    if (Object.keys(input).some((key) => !allowedKeys.includes(key))) return { ok: false, code: 'INVALID_INPUT' };
+    try {
+      const projectId = this.#state.binding.projectId;
+      const entity = await this.#actionHost.loadTarget(input.target);
+      const { resourceId, incarnation, accessVersion, scopeId } = entity.ownership;
+      const target = { resourceId, incarnation, accessVersion };
+      const payloadDigest = await ProjectCataloguePolicy.hash(JSON.stringify({ action, target, name: input.name, pattern: input.pattern }));
+      const check = await this.#authorize({
+        operationId: crypto.randomUUID(), projectId, ...target,
+        operation: 'save', payloadDigest, recovery: { payload: '{}' },
+      }, entity.ownership);
+      if (!entity.paletteOrigin || !scopeId) return { ok: false, code: 'CONFLICT' };
+      if (action === 'managedDetach') {
+        const result = await this.#manifests.detachPalette(check, { projectId, ...target });
+        return result.ok ? result : mapManifestFailure(result);
+      }
+      return await this.#copyManaged({ entity, scopeId, check, input });
+    } catch (error) {
+      if (error instanceof IdentityError) throw error;
+      if (error instanceof ContentError && KNOWN_CONTENT_ERROR_CODES.has(error.code)) return { ok: false, code: error.code as 'CONFLICT' };
+      throw new IdentityError('IDENTITY_UNAVAILABLE');
+    }
+  }
+
+  async #copyManaged(options: {
+    readonly entity: IContentEntityRecord;
+    readonly scopeId: string;
+    readonly check: IResourceAuthorityCheck;
+    readonly input: Record<string, unknown>;
+  }): Promise<TContentMutationResult<Record<string, unknown>>> {
+    const { entity, scopeId, check, input } = options;
+    if (!this.#state.assertCopyRead) throw new IdentityError('FORBIDDEN');
+    await this.#state.assertCopyRead(entity.ownership, check);
+    const pattern = input.pattern;
+    if (entity.kind === 'pages' && !isManagedRoute(pattern) || entity.kind === 'prefabs' && pattern !== undefined) {
+      return { ok: false, code: 'INVALID_INPUT' };
+    }
+    if (typeof pattern === 'string') {
+      const entities = await this.#manifests.listEntities(this.#state.binding.projectId, 'pages');
+      if (managedRouteConflicts(entities)(pattern)) return { ok: false, code: 'CONFLICT' };
+    }
+    const version = entity.versions.find((record) => record.rev === entity.liveRev);
+    if (!version) return { ok: false, code: 'NO_REVISION' };
+    const document = await this.#actionHost.readBlob(this.#openStore(check), version.blobKey);
+    if (!document || typeof document !== 'object') return { ok: false, code: 'NO_REVISION' };
+    return executeCreateAction(this.#actionHost, {
+      kind: entity.kind, name: input.name, scopeId, type: entity.type ?? undefined,
+      document: { ...document, ...(pattern === undefined ? {} : { pattern }) },
+    }, { onTrace: () => undefined });
   }
 
   async #authorize(intent: IResourceMutationIntent, ownership: IResourceOwnership): Promise<IResourceAuthorityCheck> {

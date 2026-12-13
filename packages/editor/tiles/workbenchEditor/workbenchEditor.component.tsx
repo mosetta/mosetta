@@ -90,7 +90,7 @@ function ItemOrEditor(): ReactElement {
   return itemPageFor(view) ?? <Editor />;
 }
 
-function EditorBlock(): ReactElement | null {
+export function WorkbenchEditorRoute(): ReactElement | null {
   if (useIsPreviewMode()) {
     return <div className="workbench-editor workbench-editor--bare"
                 data-workbench-preview-stub>An editor inside a preview does not expand</div>;
@@ -100,7 +100,7 @@ function EditorBlock(): ReactElement | null {
 }
 
 export default markInternalTile(defineComponentSide({
-  Component: EditorBlock,
+  Component: WorkbenchEditorRoute,
   defaultSettings() {
     return {};
   },

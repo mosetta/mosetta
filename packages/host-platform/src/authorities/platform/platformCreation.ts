@@ -10,6 +10,7 @@ import { portableProjectMemoryForPlatformInitialization } from '../projectMemory
 import type { IPortableProjectMemoryRuntime } from '../projectMemory/projectMemoryRuntime';
 import { PlatformActor } from './platformActor';
 import { readProjectTemplate } from './platformTemplate';
+import { usesScaffoldWorkbench, workbenchTemplateEntries } from './platformWorkbenchSeed';
 import {
   bootstrapProjectManifest,
   bufferedResponse,
@@ -131,7 +132,7 @@ export class PortableRootProjectCreation {
     const previous = await this.#ledger.inspect(wanted.requestId);
     if (previous) return this.revisit(previous, digest);
     const template = await new SqlProjectTemplateSources(this.runtime.database, (operation) => this.#actor.io(operation, interactive))
-      .select(this.runtime.templateSubdomain, this.runtime.templateEntities);
+      .select(this.runtime.templateSubdomain, workbenchTemplateEntries(this.runtime));
     const id = crypto.randomUUID();
     const createdAt = new Date().toISOString();
     const project: IProjectRecord = {
@@ -196,7 +197,7 @@ export class PortableRootProjectCreation {
       phase = 'validate-template';
       const { seedEntities, blobs } = await buildTemplateSeedBundle({
         snapshot, descriptors, templateNamespace: template.source.project.namespace, project, database,
-        runtime: this.runtime, onPhase: (nextPhase) => {
+        synthesizeWorkbench: usesScaffoldWorkbench(this.runtime), runtime: this.runtime, onPhase: (nextPhase) => {
           phase = nextPhase;
         },
       });

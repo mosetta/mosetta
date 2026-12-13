@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "pkg": "mosetta-wave1-canary",
+  "release": "2.0.0",
+  "entities": [
+    {
+      "id": "mosetta-wave1-canary@2.0.0/probe/component",
+      "integrity": "sha256-EOzz+wA0wUa6/jWfpkjMAenB5QDfOwufTXQDZ+XHX8s="
+    },
+    {
+      "id": "mosetta-wave1-canary@2.0.0/__palette__/distribution",
+      "title": "Wave 1 canary"
+    }
+  ]
+}

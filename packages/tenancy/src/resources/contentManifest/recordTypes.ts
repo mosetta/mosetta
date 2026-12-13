@@ -48,6 +48,13 @@ export interface IContentDraftRecord {
   readonly updatedAtMs: number;
 }
 
+export interface IContentPaletteOrigin {
+  readonly palette: string;
+  readonly version: string;
+  readonly entry: string;
+  readonly routeOverride?: string;
+}
+
 export interface IContentEntityRecord {
   readonly ownership: IResourceOwnership;
   readonly kind: TContentKind;
@@ -55,6 +62,8 @@ export interface IContentEntityRecord {
   readonly liveRev: number | null;
   readonly nextRev: number;
   readonly locked: boolean;
+  readonly paletteOrigin?: IContentPaletteOrigin;
+  readonly detachedPrefabOrigin?: IContentPaletteOrigin;
   readonly type: TPrefabType | null;
   readonly endpoint: 'handler' | 'action' | null;
   readonly names: Readonly<Record<string, string>> | null;

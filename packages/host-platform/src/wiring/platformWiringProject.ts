@@ -14,6 +14,7 @@ import type { IRepositoryReach } from '../platform/resources';
 import { apiOriginOf, subdomainOf } from './hostWiring';
 import { platformDistributions } from './projectWiring';
 import type { IPortablePlatformConfig } from './platformWiringConfig';
+import { projectPalettePorts } from './platformWiringPalettes';
 
 /** A person's own GitHub repositories read through the platform's GitHub app installations. */
 export function repositoryReachOf(
@@ -99,13 +100,15 @@ export function projectConfigFor(
       readonly databaseGrant?: IHostConfig['databaseGrant'];
       readonly clientIp?: IHostConfig['clientIp'];
       readonly scheme?: 'http' | 'https';
+      readonly catalogFetch?: typeof fetch;
+      readonly catalogOrigin?: string;
     },
   ]
 ): IProjectConfig {
-  const [platform, project, host, people, ports] = args;
-  const providers = providersFor(platform.storeTemplate, project);
+  const [platform, project, host, people, ports = {}] = args;
+  const scheme = ports.scheme ?? 'https';
+  const providers = providersFor(platform.storeTemplate, project, ports.catalogOrigin ?? `${scheme}://${host}`);
   const codeBase = publicBaseOf(providers);
-  const scheme = ports?.scheme ?? 'https';
   const api = apiOriginOf(platform, scheme);
   return {
     providers,
@@ -128,12 +131,7 @@ export function projectConfigFor(
     telemetry: platform.telemetry ?? null,
     telemetryManagement: platform.telemetryManagement ?? null,
     palettes: codeBase ? palettesOf(platform, project, codeBase) : null,
-    externalTileHosts: {
-      list: () => platform.registry.externalTileHosts.list(project.id),
-      add: (input) => platform.registry.externalTileHosts.add(project.id, input),
-      update: (id, patch) => platform.registry.externalTileHosts.update(project.id, id, patch),
-      remove: (id) => platform.registry.externalTileHosts.remove(project.id, id),
-    },
+    ...projectPalettePorts(platform, project, { providers, codeBase, catalogFetch: ports.catalogFetch }),
     sitePortability: platform.sitePortabilityFor?.(project) ?? null,
     domains: domainsOf(platform, project, scheme),
     members: membersOf(platform, project),
@@ -153,8 +151,8 @@ export function projectConfigFor(
       detach: (brand) => platform.registry.detachServed(project.id, brand),
     },
     disabledDistributions: project.disabledDistributions ?? [],
-    databaseGrant: ports?.databaseGrant,
-    clientIp: ports?.clientIp,
+    databaseGrant: ports.databaseGrant,
+    clientIp: ports.clientIp,
   };
 }
 

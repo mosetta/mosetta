@@ -12,6 +12,7 @@ import type { IRootSourceAdmission, IRootSourcePolicyPort } from '../bridges/sou
 import { edgeCache } from '../host/host';
 import type { IHostConfig } from '../host/hostConfigTypes';
 import type { TPeople } from '../host/people';
+import { EXTERNAL_CODE_PATH, externalCatalogFetch, serveExternalCode } from '../palettes/externalCodeStore';
 import { serveProject } from '../platform/project';
 import type { IProjectConfig } from '../platform/project';
 import { palettesKeyOf } from '../platform/provisioning';
@@ -163,12 +164,72 @@ function loadPlatformConfigOrResponse(
   }
 }
 
+function platformSiteFetch(platform: IPortablePlatformConfig, ports: {
+  readonly scheme: 'http' | 'https';
+  readonly internalSecret: string | undefined;
+  readonly reenter: (request: Request) => Promise<Response>;
+}): typeof fetch {
+  return async (input, init) => {
+    const asked = new Request(input, init);
+    const url = new URL(asked.url);
+    const api = apiOriginOf(platform, ports.scheme);
+    if (api && platform.api && url.origin === api) return platform.api.fetch(withApiInternalSecret(asked, ports.internalSecret));
+    return await isPlatformSite(platform, url.hostname, platform.projectsDomain) ? ports.reenter(asked) : fetch(asked);
+  };
+}
+
+function siteRunnerOf(options: IPlatformServeOptions, config: IProjectConfig, target: {
+  readonly url: URL;
+  readonly project: IProjectRecord;
+  readonly contentFetch: typeof fetch;
+}): FactoryGate {
+  const { url, project, contentFetch } = target;
+  const gateFetch = externalCatalogFetch({ project, publicOrigin: url.origin, store: config.externalTileHosts?.store ?? null, fetch: contentFetch });
+  const runnerCache = options.cache ?? edgeCache;
+  return options.runnerPool.get(
+    `${project.id}|${url.host}|${palettesKeyOf(project)}`,
+    () => new FactoryGate(config.loader, config.providerOrigin, gateFetch, config.providers, runnerCache(), project.id, PLATFORM_EPOCH_TTL_MS),
+  );
+}
+
+async function serveResolvedProject(request: Request, options: IPlatformServeOptions, target: {
+  readonly url: URL;
+  readonly platform: IPortablePlatformConfig;
+  readonly project: IProjectRecord;
+  readonly host: string;
+  readonly timing: ServerTiming;
+  readonly scheme: 'http' | 'https';
+  readonly freshRegistry: boolean;
+  readonly siteFetch: typeof fetch;
+}): Promise<Response> {
+  const { url, platform, project, host, timing, scheme, freshRegistry, siteFetch } = target;
+  if (options.admitPreview && !await options.admitPreview(project.id)) return plainText(403, 'This preview is unavailable.');
+  const contentFetch = options.contentFetch();
+  const config: IProjectConfig = {
+    ...projectConfigFor(platform, project, host, NOBODY, { databaseGrant: options.databaseGrant, clientIp: options.clientIp, scheme, catalogFetch: contentFetch, catalogOrigin: url.origin }),
+    scopeIds: [],
+    siteFetch,
+  };
+  if (!options.service && url.pathname.startsWith(EXTERNAL_CODE_PATH)) {
+    return serveExternalCode(request, project, config.externalTileHosts?.store ?? null);
+  }
+  const identity = options.service ? null : (options.createIdentity?.(request, config) ?? null);
+  const browser = await identity?.handleBrowser();
+  if (browser) return browser;
+
+  const eventConfig = await assemblePlatformEventConfig(request, options, { url, project, platform, config, siteFetch, identity, freshRegistry });
+  useCapabilityFetch(contentFetch);
+  const runner = siteRunnerOf(options, config, { url, project, contentFetch });
+  return withServerTiming(await serveProject(request, eventConfig, runner, options.ctx), timing);
+}
+
 /** Portable shared-platform project handler (used by Cloudflare platformWorker and VPS). */
 export async function servePlatformProject(request: Request, options: IPlatformServeOptions): Promise<Response> {
   const discovery = options.service ? null : options.identityDiscovery?.(request);
   if (discovery) return discovery;
   const url = new URL(request.url);
-  const platform = loadPlatformConfigOrResponse(options, needsFreshRegistry(request, url, Boolean(options.service)));
+  const freshRegistry = needsFreshRegistry(request, url, Boolean(options.service));
+  const platform = loadPlatformConfigOrResponse(options, freshRegistry);
   if (platform instanceof Response) return platform;
 
   const scheme = options.scheme ?? 'https';
@@ -176,33 +237,7 @@ export async function servePlatformProject(request: Request, options: IPlatformS
   const target = await resolvePlatformTarget(url, platform, { scheme, service: options.service, timing });
   if (target instanceof Response) return target;
 
-  const { project, host } = target;
-  if (options.admitPreview && !await options.admitPreview(project.id)) return plainText(403, 'This preview is unavailable.');
   const reenter = (inner: Request): Promise<Response> => servePlatformProject(inner, { ...options, service: undefined, contentSource: undefined });
-  const siteFetch: typeof fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const asked = new Request(input, init);
-    const api = apiOriginOf(platform, scheme);
-    if (api && platform.api && new URL(asked.url).origin === api) {
-      return platform.api.fetch(withApiInternalSecret(asked, options.internalSecret));
-    }
-    return await isPlatformSite(platform, new URL(asked.url).hostname, platform.projectsDomain) ? reenter(asked) : fetch(asked);
-  };
-  const config: IProjectConfig = {
-    ...projectConfigFor(platform, project, host, NOBODY, { databaseGrant: options.databaseGrant, clientIp: options.clientIp, scheme }),
-    scopeIds: [],
-    siteFetch,
-  };
-  const identity = options.service ? null : (options.createIdentity?.(request, config) ?? null);
-  const browser = await identity?.handleBrowser();
-  if (browser) return browser;
-
-  const eventConfig = await assemblePlatformEventConfig(request, options, { url, project, platform, config, siteFetch, identity });
-  const contentFetch = options.contentFetch();
-  useCapabilityFetch(contentFetch);
-  const runnerCache = options.cache ?? edgeCache;
-  const runner = options.runnerPool.get(
-    `${project.id}|${palettesKeyOf(project)}`,
-    () => new FactoryGate(config.loader, config.providerOrigin, contentFetch, config.providers, runnerCache(), project.id, PLATFORM_EPOCH_TTL_MS),
-  );
-  return withServerTiming(await serveProject(request, eventConfig, runner, options.ctx), timing);
+  const siteFetch = platformSiteFetch(platform, { scheme, internalSecret: options.internalSecret, reenter });
+  return serveResolvedProject(request, options, { ...target, url, platform, timing, scheme, freshRegistry, siteFetch });
 }

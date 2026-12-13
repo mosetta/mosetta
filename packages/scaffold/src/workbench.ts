@@ -6,6 +6,13 @@ export interface IScaffoldWorkbenchOptions {
   readonly locked?: boolean;
 }
 
+export interface IScaffoldWorkbenchPage {
+  readonly kind: 'pages';
+  readonly name: 'workbench';
+  readonly locked: boolean;
+  readonly document: Record<string, unknown>;
+}
+
 /** Generates the `/workbench` page metadata and blueprint document matching the `@mosetta/editor` contract. */
 export class WorkbenchScaffold {
   static editorVersionFromCatalog(entries: readonly { readonly id?: string }[]): string | null {
@@ -70,6 +77,10 @@ export class WorkbenchScaffold {
     };
   }
 
+  buildPageDeclaration(editorVersion: string, locked = true): IScaffoldWorkbenchPage {
+    return { kind: 'pages', name: 'workbench', locked, document: this.buildPageDocument(editorVersion) };
+  }
+
   buildPageMeta(locked = true): Record<string, unknown> {
     return {
       scopeId: 'common',
@@ -84,10 +95,10 @@ export class WorkbenchScaffold {
 
   generate(options?: IScaffoldWorkbenchOptions): Map<string, string> {
     const editorVersion = options?.editorVersion ?? '0.0.1';
-    const locked = options?.locked ?? true;
+    const page = this.buildPageDeclaration(editorVersion, options?.locked);
     const files = new Map<string, string>();
-    files.set('pages/workbench/page.json', `${JSON.stringify(this.buildPageMeta(locked), null, 2)}\n`);
-    files.set('pages/workbench/versions/1.json', `${JSON.stringify(this.buildPageDocument(editorVersion), null, 2)}\n`);
+    files.set('pages/workbench/page.json', `${JSON.stringify(this.buildPageMeta(page.locked), null, 2)}\n`);
+    files.set('pages/workbench/versions/1.json', `${JSON.stringify(page.document, null, 2)}\n`);
     return files;
   }
 }

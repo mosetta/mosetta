@@ -21,6 +21,7 @@ import type { IContentSeedEntity, IProjectRecord, ISqlDatabase } from '@mosetta/
 import { enrichDescriptorsWithSettings, loadMergedPublicDescriptors } from '../../palettes/storeCatalogReader';
 import { remapTemplateDocument } from './platformTemplate';
 import type { IProjectTemplateEntity, IProjectTemplateSnapshot } from './platformTemplate';
+import { scaffoldWorkbenchSeed } from './platformWorkbenchSeed';
 import { bufferedResponse, canonicalJson, createGuardedDatabase, normalizeCreateRequest } from './platformCreationSchema';
 import type {
   IPortableProjectCreationRuntime,
@@ -90,7 +91,7 @@ export async function loadCatalogueDescriptors(
 }
 
 interface IValidateEntityOptions {
-  readonly entity: IProjectTemplateEntity;
+  readonly entity: Pick<IProjectTemplateEntity, 'kind' | 'name' | 'locked' | 'document' | 'type'>;
   readonly templateNamespace: string;
   readonly project: IProjectRecord;
   readonly database: ISqlDatabase;
@@ -182,6 +183,7 @@ async function validateTemplateEntity(options: IValidateEntityOptions): Promise<
 
 export async function buildTemplateSeedBundle(options: {
   readonly snapshot: IProjectTemplateSnapshot;
+  readonly synthesizeWorkbench?: boolean;
   readonly descriptors: readonly IModuleDescriptor[];
   readonly templateNamespace: string;
   readonly project: IProjectRecord;
@@ -195,7 +197,10 @@ export async function buildTemplateSeedBundle(options: {
   const seenPatterns = new Set<string>();
   const seedEntities: IContentSeedEntity[] = [];
   const blobs = new Map<string, Uint8Array>();
-  for (const entity of options.snapshot.entities) {
+  const entries = options.synthesizeWorkbench
+    ? [...options.snapshot.entities, scaffoldWorkbenchSeed(options.snapshot)]
+    : options.snapshot.entities;
+  for (const entity of entries) {
     options.onPhase(`validate:${entity.kind}/${entity.name}`);
     const built = await validateTemplateEntity({
       entity, templateNamespace: options.templateNamespace, project: options.project, database: options.database,

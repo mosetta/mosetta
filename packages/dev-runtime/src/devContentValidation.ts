@@ -13,6 +13,8 @@ const ALLOWED_FIELDS: Readonly<Record<string, readonly string[]>> = {
   publish: ['target', 'draftId', 'title'],
   move: ['target', 'scopeId', 'name'],
   delete: ['target'],
+  managedDetach: ['target'],
+  managedCopy: ['target', 'name', 'pattern'],
 };
 
 export const cloneJson = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;

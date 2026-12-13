@@ -1,4 +1,5 @@
 import type { IHostPreview } from '../bridges/hostPreview';
+import { parseTileId } from '@mosetta/core/naming';
 import { hostStoreReadsThrough } from '../bridges/hostResourceStore';
 import type { IResourceReadAuthorityBinding, IStoreReadIdentity } from '../bridges/hostResourceStore';
 import { SITE_ICON_COMMAND_PATH } from '@mosetta/content/siteIconMutations';
@@ -8,6 +9,7 @@ import { CONTENT_COMMAND_PATH, PROJECT_MEMORY_PATH } from '@mosetta/content';
 import { IdentityError } from '@mosetta/identity';
 import type { IIdentityDelegatedAccess, IIdentityDelegationRequest, IIdentityRequestCaller } from '@mosetta/identity';
 import type { ISiteCode, TActionCapability } from '@mosetta/server-action/core';
+import { serverActionRoute } from '@mosetta/server-action/core';
 import type { IHostContext } from '@mosetta/server/storeCapability';
 import type { IExecutionTarget, TRequestExecution } from '@mosetta/server/factoryGate';
 import { callerOutboundThrough } from './callerOutbound';
@@ -57,6 +59,7 @@ export function hostCallbackDestinations(
   const destinations: ICallerDestination[] = [{ origin, paths: [
     { path: '/api/server-action', prefix: true, methods: ['GET', 'HEAD', 'POST'] },
     ...['project', 'tools', 'scopes', 'services', 'repositories'].map((name) => ({ path: '/__mosetta__/' + name, methods: ['GET'] })),
+    { path: '/__mosetta__/distributions/capabilities', methods: ['GET'] },
     { path: '/__mosetta__/invitations', methods: ['GET', 'POST'] },
     { path: '/__mosetta__/preview/share', methods: ['POST'] },
     { path: '/__mosetta__/preview/open', methods: ['GET'] },
@@ -95,14 +98,14 @@ interface IHostExecutionConfig {
   readonly capabilityPolicy?: TCapabilityPolicy;
 }
 
-interface ICapabilityEvaluation {
+export interface ICapabilityEvaluation {
   readonly denied?: TActionCapability;
   readonly needsStore: boolean;
   readonly needsOutbound: boolean;
   readonly stripBlock: boolean;
 }
 
-async function evaluateCapabilities(
+export async function evaluateCapabilities(
   target: IExecutionTarget,
   policy: TCapabilityPolicy | undefined,
 ): Promise<ICapabilityEvaluation> {
@@ -134,7 +137,7 @@ async function evaluateCapabilities(
   };
 }
 
-function capabilityForbiddenResponse(capability: TActionCapability): Response {
+export function capabilityForbiddenResponse(capability: TActionCapability): Response {
   return new Response(
     JSON.stringify({
       error: {
@@ -163,6 +166,10 @@ async function resolveStoreReadGrant(
   return hostStoreReadsThrough(forwardIdentity, config.projectId, context.origin, config.resourceReadAuthority, context.ctx, preview ?? undefined);
 }
 
+function externalTarget(target: IExecutionTarget): boolean {
+  return target.source.provider?.startsWith('ext/') ?? false;
+}
+
 async function resolveExecutionGrants(
   identity: IHostCallbackIdentity,
   config: IHostExecutionConfig,
@@ -182,7 +189,7 @@ async function resolveExecutionGrants(
 }> {
   if (!input.hasAllowances) return { store: undefined, content: null, child: null };
   const { measure } = input;
-  const policy = config.contentSourcePolicy;
+  const policy = externalTarget(input.target) ? undefined : config.contentSourcePolicy;
   const [store, content, child] = await Promise.all([
     input.skipStore ? Promise.resolve(undefined) : measure('callback.content-read', () => resolveStoreReadGrant(identity, config, { origin: input.origin, ctx: input.ctx })),
     !input.skipCallback && policy ? measure('callback.source', () => policy.bind(input.target, 'content')) : Promise.resolve(null),
@@ -191,27 +198,42 @@ async function resolveExecutionGrants(
   return { store, content, child };
 }
 
-function buildCallbackOutbound(
-  request: Request,
-  config: IHostExecutionConfig,
-  input: {
-    readonly origin: string;
-    readonly ctx: IHostContext | undefined;
-    readonly actionName?: string | null;
-    readonly content: Awaited<ReturnType<Pick<IRootSourcePolicyPort, 'bind'>['bind']>> | null;
-    readonly child: IIdentityDelegatedAccess | null;
-  },
-): ReturnType<typeof callerOutboundThrough> {
+interface IActionCallback {
+  readonly origin: string;
+  readonly ctx: IHostContext | undefined;
+  readonly target: IExecutionTarget;
+  readonly content: Awaited<ReturnType<Pick<IRootSourcePolicyPort, 'bind'>['bind']>> | null;
+  readonly child: IIdentityDelegatedAccess | null;
+}
+
+function actionCallbackDestinations(config: IHostExecutionConfig, input: IActionCallback): readonly ICallerDestination[] {
+  if (!externalTarget(input.target)) return hostCallbackDestinations(input.origin, config.siteCode, {
+    content: input.content !== null,
+    domainMethod: config.domainsAvailable && input.target.actionName ? DOMAIN_ACTION_METHODS.get(input.target.actionName) : undefined,
+  });
+  const ref = parseTileId(input.target.moduleId);
+  if (!ref) throw new IdentityError('INVALID_CONFIG');
+  // External callbacks can call their release's actions. The system editor's Root and code routes
+  // would otherwise let another palette borrow privileged actions using this caller's delegation.
+  return [{ origin: input.origin, paths: [{ path: serverActionRoute(`${ref.pkg}@${ref.version}`, ''), prefix: true, methods: ['POST'] }] }];
+}
+
+function buildCallbackOutbound(request: Request, config: IHostExecutionConfig, input: IActionCallback): ReturnType<typeof callerOutboundThrough> {
   return callerOutboundThrough(input.ctx, {
     credential: input.child?.accessToken ?? null,
     ...(input.content ? { content: input.content } : {}),
     expiresAtMs: input.child ? input.child.expiresAt * 1000 : null,
-    destinations: hostCallbackDestinations(input.origin, config.siteCode, {
-      content: input.content !== null,
-      domainMethod: config.domainsAvailable && input.actionName ? DOMAIN_ACTION_METHODS.get(input.actionName) : undefined,
-    }),
+    destinations: actionCallbackDestinations(config, input),
     clientAddress: config.clientIp ? config.clientIp(request) ?? null : request.headers.get('cf-connecting-ip'),
   });
+}
+
+function callableExports(ctx: IHostContext | undefined): boolean {
+  return typeof ctx?.exports?.CallerOutbound === 'function';
+}
+
+function maySkipCallback(evaluation: ICapabilityEvaluation, available: boolean): boolean {
+  return !available || !evaluation.needsStore && !evaluation.needsOutbound;
 }
 
 /** After routing and inward identity admission, evaluate declarative capabilities and mint only requested grants. */
@@ -220,17 +242,16 @@ export function hostExecutionOf(
   config: IHostExecutionConfig,
   ctx: IHostContext | undefined,
 ): NonNullable<IHostConfig['execution']> {
-  return async (request, target, measure = runUnmeasured) => {
-    if (typeof ctx?.exports?.CallerOutbound !== 'function') return { request, callerOutbound: null };
+  return async (...[request, target, measure = runUnmeasured, evaluation]) => {
+    const available = callableExports(ctx);
+    if (!evaluation && !config.capabilityPolicy && !available) return { request, callerOutbound: null };
+    const evaluated = evaluation ?? await evaluateCapabilities(target, config.capabilityPolicy);
+    if (evaluated.denied) return capabilityForbiddenResponse(evaluated.denied);
+    const blockFlag = evaluated.stripBlock ? { stripBlock: true as const } : {};
+    if (maySkipCallback(evaluated, available)) return { request, callerOutbound: null, ...blockFlag };
     if (!config.projectId) throw new IdentityError('INVALID_CONFIG');
     const caller = await measure('callback.caller', () => identity.callbackCaller());
     if (caller && caller.current.projectId !== config.projectId) throw new IdentityError('INVALID_CONFIG');
-    const evaluated = await evaluateCapabilities(target, config.capabilityPolicy);
-    if (evaluated.denied) return capabilityForbiddenResponse(evaluated.denied);
-    const blockFlag = evaluated.stripBlock ? { stripBlock: true as const } : {};
-    if (!evaluated.needsStore && !evaluated.needsOutbound) {
-      return { request, callerOutbound: null, ...blockFlag };
-    }
     const url = new URL(request.url);
     const grants = await resolveExecutionGrants(identity, config, {
       origin: url.origin,
@@ -242,9 +263,7 @@ export function hostExecutionOf(
       measure,
     });
     const callback = evaluated.needsOutbound
-      ? buildCallbackOutbound(request, config, {
-        origin: url.origin, ctx, actionName: target.actionName, content: grants.content, child: grants.child,
-      })
+      ? buildCallbackOutbound(request, config, { origin: url.origin, ctx, target, content: grants.content, child: grants.child })
       : null;
     return { request, ...(grants.store ? { store: grants.store } : {}), callerOutbound: callback, ...blockFlag };
   };

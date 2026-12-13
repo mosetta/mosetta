@@ -4,6 +4,7 @@ import { build } from '@mosetta/build';
 import { PackagesResolver } from '@mosetta/build/packagesResolver';
 import { ArtifactCache } from '@mosetta/build/artifactCache';
 import { scanCatalog } from '@mosetta/build/scanner';
+import { addBuiltPalettePages } from './buildPalettePages.mjs';
 import { loadBuildConfig, mirrorArtifacts } from './buildConfigLoader.mjs';
 import { frameworkResolutions } from './scanner.mjs';
 import { sectionLog, silentLog } from './log.mjs';
@@ -53,6 +54,7 @@ export async function startDevBuilder({
       catalog: { ...scanCatalog({ fileSystem, root: realRoot, frameworkDir, includeDev: true, log: plog }), framework: frameworkResolutions() },
     });
     const s = await build(realRoot, { mode: 'development', fileSystem, resolver, engine, frameworkDir, buildConfig, log: plog, cache, evaluate: evaluateModule });
+    addBuiltPalettePages(s, { fileSystem, root: realRoot });
     const { hits, misses } = cache.take();
     if (hits) plog(`cache: ${hits} file(s) reused, ${misses} rebuilt`);
     if (write) mirrorArtifacts(s.fs.files, path.join(root, 'dist'));

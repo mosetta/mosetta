@@ -8,6 +8,7 @@
 // `membersTtlMs`: a role taken back elsewhere is lost that much later. A mutation through this wrapper drops what
 // it cached; a mutation elsewhere (another isolate) shows after the TTL at the latest.
 import type { IExternalTileHostsStore } from './externalTileHosts';
+import type { IPaletteCapabilityStore } from './paletteCapabilities';
 import type { IProjectDomainsStore } from './projectDomains';
 import type { IIdentity, IMember, IMembership, IPaletteRecord, IProjectRecord, IProjectRole, IUserRecord, IUserRef, TProjectStatus } from './model';
 import type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult, TEnsurePaletteResult } from './registry';
@@ -45,6 +46,8 @@ export class CachedRegistry implements IProjectRegistry {
 
   readonly externalTileHosts: IExternalTileHostsStore;
 
+  readonly paletteCapabilities: IPaletteCapabilityStore;
+
   readonly domains: IProjectDomainsStore;
 
   constructor(private readonly inner: IProjectRegistry, { ttlMs = 30_000, missTtlMs = 2_000, membersTtlMs = 10_000, now = Date.now }: ICacheOptions = {}) {
@@ -72,6 +75,14 @@ export class CachedRegistry implements IProjectRegistry {
         const res = await this.inner.externalTileHosts.remove(projectId, id);
         if (res) clearProjects();
         return res;
+      },
+    };
+    this.paletteCapabilities = {
+      list: (projectId) => this.inner.paletteCapabilities.list(projectId),
+      put: async (projectId, selection, revision) => {
+        const saved = await this.inner.paletteCapabilities.put(projectId, selection, revision);
+        if (saved) clearProjects();
+        return saved;
       },
     };
     this.domains = {

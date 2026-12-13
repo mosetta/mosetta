@@ -3,12 +3,13 @@ import type { IProjectCatalogueWitness } from '@mosetta/identity';
 import type { IOperationDefinition } from '@mosetta/identity/authorization';
 import type { IProjectRecord, TProjectMode, TProjectStatus } from '../model';
 import type { ISqlDatabase } from '../sql';
+import { EXTERNAL_HOSTS_SQL, SqlRegistryMappers } from '../sql/mappers';
 import { RESOURCE_SQL_NOW } from './reserveSql';
 
 interface ISourceRow {
   id: string; subdomain: string; namespace: string | null; status: TProjectStatus; ready: number; mode: TProjectMode; storage_bucket: string | null;
   storage_prefix: string; created_at: string; public_origin: string | null; disabled_distributions: string | null; attachments: string;
-  source_key: string | null; source_generation: number; revision: number;
+  source_key: string | null; source_generation: number; revision: number; external_tile_hosts_json: string | null;
 }
 interface ICatalogueRow {
   source_key: string; source_generation: number; revision: number; operations_hash: string; operations_json: string; checked_at_ms: number; expires_at_ms: number;
@@ -35,7 +36,7 @@ export class SqlProjectResourceCatalogues {
       + '(SELECT json_group_array(json_object(\'brand\', brand, \'served\', served_by, \'owner\', owner_subdomain)) FROM '
       + '(SELECT a.brand, a.served_by, owner.subdomain AS owner_subdomain FROM palette_attachments a '
       + 'LEFT JOIN tile_palettes tp ON tp.brand = a.brand LEFT JOIN projects owner ON owner.id = tp.project_id '
-      + 'WHERE a.project_id = p.id ORDER BY a.attached_at, a.brand)) AS attachments '
+      + `WHERE a.project_id = p.id ORDER BY a.attached_at, a.brand)) AS attachments, ${EXTERNAL_HOSTS_SQL} `
       + 'FROM projects p JOIN project_resource_catalogues c ON c.project_id = p.id WHERE p.id = ?').bind(projectId).first<ISourceRow>();
     if (!row) throw new IdentityError('IDENTITY_UNAVAILABLE');
     const disabled = row.disabled_distributions === null ? [] : JSON.parse(row.disabled_distributions) as unknown;
@@ -45,10 +46,12 @@ export class SqlProjectResourceCatalogues {
     for (const one of attached) {
       if (one.owner) paletteOwners[one.brand] = one.owner;
     }
+    const externalTileHosts = SqlRegistryMappers.externalTileHostsOf(row.external_tile_hosts_json);
     return { project: { id: row.id, subdomain: row.subdomain, namespace: row.namespace ?? row.subdomain, status: row.status, ready: row.ready === 1, mode: row.mode,
       storage: { bucket: row.storage_bucket, prefix: row.storage_prefix }, createdAt: row.created_at, publicOrigin: row.public_origin,
       disabledDistributions: disabled, palettes: attached.map((one) => one.brand), servedPalettes: attached.filter((one) => one.served !== null).map((one) => one.brand),
-      ...(Object.keys(paletteOwners).length > 0 ? { paletteOwners } : {}) },
+      ...(Object.keys(paletteOwners).length > 0 ? { paletteOwners } : {}),
+      ...(externalTileHosts.length > 0 ? { externalTileHosts } : {}) },
     sourceKey: row.source_key, sourceGeneration: row.source_generation, revision: row.revision };
   }
 

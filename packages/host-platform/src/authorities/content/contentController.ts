@@ -2,9 +2,13 @@ import { IdentityError } from '@mosetta/identity';
 import type { IContentMutationPort, IContentReuseInput, IContentReuseResult, TContentCommand } from '@mosetta/content';
 import { requireContentReuseInput } from '@mosetta/content';
 import { logTelemetry, safeErrorOf } from '../../platform/telemetry';
+import type { RootContentExecutor, TManagedContentAction } from './contentExecutor';
+import type { TManagedReleaseAction } from './managedPaletteCommands';
 import { UPGRADE_BATCH_ACTIONS } from './upgradeBatchCommands';
 import type { TUpgradeBatchCommandAction } from './upgradeBatchCommands';
 
+const MANAGED_ACTIONS = new Set<TManagedContentAction>(['managedDetach', 'managedCopy']);
+const MANAGED_RELEASE_ACTIONS = new Set<TManagedReleaseAction>(['managedReleasePlan', 'managedReleaseApply', 'managedReleaseOffer', 'managedReleaseInstall']);
 const ACTIONS = new Set(['create', 'fork', 'save', 'discard', 'publish', 'delete', 'move']);
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const json = (status: number, body: unknown): Response => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
@@ -19,6 +23,7 @@ type TUpgradeBatchHandler = (
 export interface IRootContentControllerExtensions {
   readonly reuse?: TReuseHandler;
   readonly upgradeBatches?: TUpgradeBatchHandler;
+  readonly managedRelease?: (originalPass: string, action: TManagedReleaseAction, input: Record<string, unknown>) => Promise<unknown>;
 }
 
 async function readBoundedBody(request: Request): Promise<Uint8Array | null> {
@@ -59,7 +64,8 @@ function parseContentCommand(body: Uint8Array): IRawContentCommand {
   if (!command || typeof command !== 'object' || Array.isArray(command)) throw new IdentityError('INVALID_REQUEST');
   const rec = command as Record<string, unknown>;
   const action = typeof rec.action === 'string' ? rec.action : '';
-  const validAction = ACTIONS.has(action) || action === 'publishedPrefabs' || UPGRADE_BATCH_ACTIONS.has(action);
+  const validAction = ACTIONS.has(action) || action === 'publishedPrefabs' || UPGRADE_BATCH_ACTIONS.has(action) || MANAGED_ACTIONS.has(action as TManagedContentAction)
+    || MANAGED_RELEASE_ACTIONS.has(action as TManagedReleaseAction);
   if (Object.keys(rec).some((key) => key !== 'action' && key !== 'input') || !validAction
     || !rec.input || typeof rec.input !== 'object' || Array.isArray(rec.input)) {
     throw new IdentityError('INVALID_REQUEST');
@@ -73,9 +79,11 @@ export class RootContentController {
 
   private readonly upgradeBatches?: TUpgradeBatchHandler;
 
+  private readonly managedRelease?: IRootContentControllerExtensions['managedRelease'];
+
   constructor(
     private readonly projectId: string,
-    private readonly executor: (projectId: string, originalPass: string) => Promise<IContentMutationPort>,
+    private readonly executor: (projectId: string, originalPass: string) => Promise<IContentMutationPort & Partial<Pick<RootContentExecutor, 'managed'>>>,
     extensions?: TReuseHandler | IRootContentControllerExtensions,
   ) {
     if (typeof extensions === 'function') {
@@ -83,6 +91,7 @@ export class RootContentController {
     } else if (extensions) {
       this.reuse = extensions.reuse;
       this.upgradeBatches = extensions.upgradeBatches;
+      this.managedRelease = extensions.managedRelease;
     }
   }
 
@@ -104,7 +113,15 @@ export class RootContentController {
         input: command.input,
       });
     }
+    if (MANAGED_RELEASE_ACTIONS.has(command.action as TManagedReleaseAction)) {
+      if (!this.managedRelease) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      return this.managedRelease(pass, command.action as TManagedReleaseAction, command.input);
+    }
     const executor = await this.executor(this.projectId, pass);
+    if (MANAGED_ACTIONS.has(command.action as TManagedContentAction)) {
+      if (!executor.managed) throw new IdentityError('IDENTITY_UNAVAILABLE');
+      return executor.managed(command.action as TManagedContentAction, command.input);
+    }
     const key = command.action as keyof IContentMutationPort;
     const invoke = executor[key] as (input: TContentCommand['input']) => Promise<unknown>;
     return invoke.call(executor, command.input as unknown as TContentCommand['input']);

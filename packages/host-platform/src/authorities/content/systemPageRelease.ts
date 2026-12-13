@@ -5,7 +5,7 @@ import { IdentityError } from '@mosetta/identity';
 import { StoreCapabilityCore } from '@mosetta/stores';
 import type { IStoreCapability, IStoreConnector } from '@mosetta/stores';
 import { SqlContentManifest, SqlRegistry } from '@mosetta/tenancy';
-import type { IContentEntityRecord, IProjectRecord, ISqlDatabase, ISqlStatement } from '@mosetta/tenancy';
+import type { IContentEntityRecord, IContentPaletteOrigin, IProjectRecord, ISqlDatabase, ISqlStatement } from '@mosetta/tenancy';
 import { putImmutableBlob, syncSiteManifest } from './manifestSync';
 import { SystemPageError } from './systemPageArtifacts';
 import { systemEntryEndpoint, systemPageBundle, systemPageCommand } from './systemPageBundle';
@@ -14,9 +14,10 @@ import type { ISystemPageEntry } from './systemPageBundle';
 const PRIVATE_HEADERS = { 'cache-control': 'private, no-store' };
 const entryKey = (entity: Pick<ISystemPageEntry, 'kind' | 'name'>): string => `${entity.kind}/${entity.name}`;
 
-interface ISystemPageChange {
+export interface ISystemPageChange {
   readonly incoming: ISystemPageEntry;
   readonly existing?: IContentEntityRecord;
+  readonly paletteOrigin?: IContentPaletteOrigin;
   readonly pattern: string | null;
   readonly blob: ReturnType<typeof contentBlobOf>;
   readonly locked: boolean;
@@ -54,13 +55,16 @@ function calculateChanges(entries: readonly ISystemPageEntry[], entities: readon
   }
   return entries.map((incoming): ISystemPageChange => {
     const existing = existingByKey.get(entryKey(incoming));
+    if (existing && (existing.paletteOrigin || existing.detachedPrefabOrigin)) {
+      throw new SystemPageError('NAME_IN_USE', `Document was installed from another palette: ${entryKey(incoming)}`);
+    }
     const pattern = incoming.kind === 'pages' ? (incoming.document as IPageDoc).pattern : null;
     if (pattern && routes.has(pattern)) throw new SystemPageError('ROUTE_IN_USE', `Route already occupied: ${pattern}`);
     if (pattern) routes.add(pattern);
     const blob = contentBlobOf(incoming.document);
     const locked = incoming.locked || existing?.locked === true;
     const endpoint = systemEntryEndpoint(incoming);
-    const type = existing?.type ?? null;
+    const type = incoming.type ?? existing?.type ?? null;
     const operation = !existing ? 'add' : matchesLive({ blob, locked, endpoint }, existing) ? 'unchanged' : 'publish';
     return { incoming, existing, pattern, blob, locked, endpoint, type, operation };
   });
@@ -84,14 +88,66 @@ async function commitSystemPagesBatch(input: {
   }
 }
 
+const originField = (entity: IContentEntityRecord, field: 'palette' | 'entry' | 'version'): string | null => entity.paletteOrigin?.[field] ?? null;
+
+function pageVersionStatements(input: {
+  readonly database: ISqlDatabase;
+  readonly project: IProjectRecord;
+  readonly change: ISystemPageChange;
+  readonly now: number;
+}): ISqlStatement[] {
+  const { database, project, now } = input;
+  const { incoming, existing, blob, locked, pattern, endpoint, type, paletteOrigin } = input.change;
+  const bind = (sql: string, ...args: unknown[]): ISqlStatement => database.prepare(sql).bind(...args);
+  const assertChanged = () => database.prepare('INSERT INTO project_io_assert (required) SELECT NULL WHERE changes() <> 1');
+  const resourceId = existing?.ownership.resourceId ?? crypto.randomUUID();
+  const newRev = existing?.nextRev ?? 1;
+  const originJSON = paletteOrigin ? JSON.stringify(paletteOrigin) : null;
+  const statements: ISqlStatement[] = [];
+  if (existing) {
+    if (existing.liveRev !== null) {
+      statements.push(bind(`UPDATE project_content_versions SET status = 'archived' WHERE project_id = ? AND resource_id = ?
+        AND rev = ? AND status = 'published'`, project.id, resourceId, existing.liveRev), assertChanged());
+    }
+    statements.push(bind(`UPDATE project_content_entities SET live_rev = ?, next_rev = ?, locked = ?, type = ?, endpoint = ?, palette_origin_json = ?
+      WHERE project_id = ? AND resource_id = ? AND kind = ? AND name = ? AND deleted = 0 AND
+      live_rev IS ? AND next_rev = ?
+      AND json_extract(palette_origin_json, '$.palette') IS ?
+      AND json_extract(palette_origin_json, '$.entry') IS ?
+      AND json_extract(palette_origin_json, '$.version') IS ?
+      AND EXISTS (
+        SELECT 1 FROM resource_ownership r WHERE r.project_id = ? AND r.resource_id = ?
+        AND r.incarnation = ? AND r.access_version = ? AND r.state = 'live'
+      )`, newRev, newRev + 1, Number(locked), type, endpoint, originJSON,
+    project.id, resourceId, incoming.kind, incoming.name, existing.liveRev, newRev,
+    originField(existing, 'palette'), originField(existing, 'entry'), originField(existing, 'version'),
+    project.id, resourceId,
+    existing.ownership.incarnation, existing.ownership.accessVersion), assertChanged());
+  } else {
+    statements.push(
+      bind(`INSERT INTO resource_ownership (project_id, resource_id, kind, lookup_key, incarnation, scope_id, access_version, state)
+        VALUES (?, ?, ?, ?, ?, 'common', 1, 'live')`, project.id, resourceId, incoming.kind, entryKey(incoming), crypto.randomUUID()),
+      bind(`INSERT INTO project_content_entities (project_id, resource_id, kind, name, live_rev, next_rev, locked, type, endpoint, palette_origin_json, deleted)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`, project.id, resourceId, incoming.kind, incoming.name, newRev, newRev + 1, Number(locked), type, endpoint, originJSON),
+    );
+  }
+  statements.push(bind(`INSERT INTO project_content_versions
+    (project_id, resource_id, rev, status, blob_key, blob_sha256, pattern, roots_entry_json, created_at_ms)
+    VALUES (?, ?, ?, 'published', ?, ?, ?, ?, ?)`, project.id, resourceId, newRev, blob.key, blob.sha256, pattern,
+  JSON.stringify(rootsEntryOf(incoming.kind, incoming.document)), now));
+  if (pattern) statements.push(bind('DELETE FROM project_content_gone WHERE project_id = ? AND pattern = ?', project.id, pattern));
+  return statements;
+}
+
 /** Project publication changes are guarded by the primary SQL head and exact resource identities. */
-async function commitChanges(input: {
+export async function commitPageBundleChanges(input: {
   readonly database: ISqlDatabase;
   readonly manifests: SqlContentManifest;
   readonly store: IStoreCapability;
   readonly project: IProjectRecord;
   readonly revision: number | null;
   readonly changes: readonly ISystemPageChange[];
+  readonly guards?: readonly ISqlStatement[];
 }): Promise<void> {
   const { database, manifests, store, project, revision } = input;
   const writes = input.changes.filter((change) => change.operation !== 'unchanged');
@@ -107,37 +163,8 @@ async function commitChanges(input: {
     project.id, generation, now, project.id, project.subdomain)
     : bind(`UPDATE project_content_heads SET revision = revision + 1, generation = ?, updated_at_ms = ?
       WHERE project_id = ? AND revision = ? AND ${isReady}`, generation, now, project.id, revision, project.id, project.subdomain);
-  const statements: ISqlStatement[] = [head, assertChanged()];
-  for (const { incoming, existing, blob, locked, pattern, endpoint, type } of writes) {
-    const resourceId = existing?.ownership.resourceId ?? crypto.randomUUID();
-    const newRev = existing?.nextRev ?? 1;
-    if (existing) {
-      if (existing.liveRev !== null) {
-        statements.push(bind(`UPDATE project_content_versions SET status = 'archived' WHERE project_id = ? AND resource_id = ?
-          AND rev = ? AND status = 'published'`, project.id, resourceId, existing.liveRev), assertChanged());
-      }
-      statements.push(bind(`UPDATE project_content_entities SET live_rev = ?, next_rev = ?, locked = ?, type = ?, endpoint = ?
-        WHERE project_id = ? AND resource_id = ? AND kind = ? AND name = ? AND deleted = 0 AND
-        live_rev IS ? AND next_rev = ? AND EXISTS (
-          SELECT 1 FROM resource_ownership r WHERE r.project_id = ? AND r.resource_id = ?
-          AND r.incarnation = ? AND r.access_version = ? AND r.state = 'live'
-        )`, newRev, newRev + 1, Number(locked), type, endpoint,
-      project.id, resourceId, incoming.kind, incoming.name, existing.liveRev, newRev, project.id, resourceId,
-      existing.ownership.incarnation, existing.ownership.accessVersion), assertChanged());
-    } else {
-      statements.push(
-        bind(`INSERT INTO resource_ownership (project_id, resource_id, kind, lookup_key, incarnation, scope_id, access_version, state)
-          VALUES (?, ?, ?, ?, ?, 'common', 1, 'live')`, project.id, resourceId, incoming.kind, entryKey(incoming), crypto.randomUUID()),
-        bind(`INSERT INTO project_content_entities (project_id, resource_id, kind, name, live_rev, next_rev, locked, type, endpoint, deleted)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`, project.id, resourceId, incoming.kind, incoming.name, newRev, newRev + 1, Number(locked), type, endpoint),
-      );
-    }
-    statements.push(bind(`INSERT INTO project_content_versions
-      (project_id, resource_id, rev, status, blob_key, blob_sha256, pattern, roots_entry_json, created_at_ms)
-      VALUES (?, ?, ?, 'published', ?, ?, ?, ?, ?)`, project.id, resourceId, newRev, blob.key, blob.sha256, pattern,
-    JSON.stringify(rootsEntryOf(incoming.kind, incoming.document)), now));
-    if (pattern) statements.push(bind('DELETE FROM project_content_gone WHERE project_id = ? AND pattern = ?', project.id, pattern));
-  }
+  const statements: ISqlStatement[] = [...input.guards ?? [], head, assertChanged()];
+  for (const change of writes) statements.push(...pageVersionStatements({ database, project, change, now }));
   if (writes.length) await commitSystemPagesBatch({ database, manifests, projectId: project.id, revision, statements });
   // A retry with identical documents must still finish projection after an interrupted release.
   await syncSiteManifest(store, manifests, project.id, (revision ?? 0) + Number(writes.length > 0));
@@ -178,7 +205,7 @@ export async function publishSystemPages(input: {
   const provider = providers.find((one) => one.store === 'content' && one.intent === 'read-write');
   if (!provider) throw new IdentityError('IDENTITY_UNAVAILABLE');
   const store = new StoreCapabilityCore({ provider, mode: 'read-write' }, input.fetch);
-  await commitChanges({ database, manifests, store, project, revision: head?.revision ?? null, changes });
+  await commitPageBundleChanges({ database, manifests, store, project, revision: head?.revision ?? null, changes });
   return { digest: bundle.digest, changes: receipt };
 }
 

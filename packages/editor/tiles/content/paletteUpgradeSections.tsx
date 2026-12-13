@@ -81,8 +81,14 @@ export function UpgradePlanBody(props: {
         <span className="palette-upgrade__pill palette-upgrade__pill--yellow">{`🟡 ${plan.summary.yellow}\u00A0migrated`}</span>
         <span className="palette-upgrade__pill palette-upgrade__pill--red">{`🔴 ${plan.summary.red}\u00A0blocked`}</span>
       </div>
+      {plan.managed ? (
+        <p className="palette-upgrade__note"
+           data-test-id="palette-upgrade-managed-summary">
+          {`${plan.managed}\u00a0managed ${plan.managed === 1 ? 'item receives' : 'items receive'} this release when you publish the upgrade.`}
+        </p>
+      ) : null}
       {plan.entities.length === 0 ? (
-        <p className="palette-upgrade__note">All readable pages and prefabs are already up to date for this version.</p>
+        <p className="palette-upgrade__note">{plan.managed ? 'No other pages or prefabs need an upgrade.' : 'All readable pages and prefabs are already up to date for this version.'}</p>
       ) : (
         <div className="palette-upgrade__list">
           {plan.entities.map((entity) => {

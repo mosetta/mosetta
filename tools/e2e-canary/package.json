@@ -8,7 +8,7 @@
     "test": "playwright test",
     "test:public": "playwright test tests/public-front.spec.mjs",
     "test:full": "playwright test tests/platform-full.spec.mjs",
-    "test:ui": "playwright test tests/workbench-ui.spec.mjs",
+    "test:ui": "playwright test tests/workbench-ui.spec.mjs tests/wave1-palettes.spec.mjs",
     "test:archive": "playwright test tests/site-archive.spec.mjs",
     "test:onboarding": "playwright test tests/onboarding-agent.spec.mjs",
     "test:api-smoke": "node scripts/apiSmoke.mjs",

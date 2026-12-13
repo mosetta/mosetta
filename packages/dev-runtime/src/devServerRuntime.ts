@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { IWorkerLoader } from '@mosetta/server/types';
 import { DEV_CONTENT_PROFILE, devContentFailure, DevContentProject } from './devContent';
+import { openDevPaletteWorkspace } from './devPaletteWorkspace';
 import { serveDev } from './devServer';
 import { buildDevHostContext, wrapLoaderWithLocalOutbound } from './devServerHostContext';
 import { stateFor } from './devServerStorage';
@@ -103,6 +104,19 @@ function buildBaseDevEnv(
   };
 }
 
+async function closeLocalProjects(resources: {
+  readonly content: DevContentProject | null;
+  readonly palettes: Awaited<ReturnType<typeof openDevPaletteWorkspace>> | null;
+  readonly database: NodeProjectDatabase | null;
+}): Promise<void> {
+  try {
+    await resources.content?.close();
+  } finally {
+    resources.palettes?.close();
+    resources.database?.close();
+  }
+}
+
 async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promise<IDevRuntimeHandle> {
   const origin = new URL(options.origin ?? DEFAULT_DEV_RUNTIME_ORIGIN).origin;
   const providerOrigin = options.providerOrigin ?? `${origin}/`;
@@ -131,12 +145,14 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
   const shutdownController = new AbortController();
   let projectDatabase: NodeProjectDatabase | null = null;
   let devContentProject: DevContentProject | null = null;
+  let devPalettes: Awaited<ReturnType<typeof openDevPaletteWorkspace>> | null = null;
 
   try {
     projectDatabase = new NodeProjectDatabase(options.databaseDir, { businessOnly: Boolean(contentProfile) });
-    const baseEnv = buildBaseDevEnv(options, providerOrigin, effectiveLoader);
+    devPalettes = contentProfile ? await openDevPaletteWorkspace(contentProfile) : null;
+    const baseEnv = { ...buildBaseDevEnv(options, providerOrigin, effectiveLoader), DEV_PALETTES: devPalettes?.palette };
     devContentProject = openContentProject(contentProfile, baseEnv);
-    const env: IDevEnv = devContentProject ? { ...baseEnv, DEV_CONTENT_PROJECT: devContentProject } : baseEnv;
+    const env: IDevEnv = { ...baseEnv, DEV_CONTENT_PROJECT: devContentProject ?? undefined };
     const state = stateFor(env, [origin, providerOrigin]);
     stateRef = state;
     state.dispatch = (req) => serveDev(req, env, state.ctx, undefined, state.shutdownSignal).catch(devContentFailure);
@@ -155,8 +171,7 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
       if (closePromise) return closePromise;
       closePromise = (async () => {
         shutdownController.abort();
-        await devContentProject?.close();
-        db.close();
+        await closeLocalProjects({ content: devContentProject, palettes: devPalettes, database: db });
         if (ownsLoader && loader instanceof NodeWorkerLoader) await loader.dispose();
       })();
       return closePromise;
@@ -172,8 +187,7 @@ async function createDevRuntimeCore(options: IInternalDevRuntimeOptions): Promis
     };
   } catch (error) {
     shutdownController.abort();
-    await devContentProject?.close();
-    projectDatabase?.close();
+    await closeLocalProjects({ content: devContentProject, palettes: devPalettes, database: projectDatabase });
     if (ownsLoader && loader instanceof NodeWorkerLoader) await loader.dispose();
     throw error;
   }

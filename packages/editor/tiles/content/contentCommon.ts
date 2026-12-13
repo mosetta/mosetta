@@ -42,6 +42,7 @@ export interface IPageDraftListItem extends Omit<IDraftSummary, 'pattern'> {
  * the route of the live revision and the working route of each draft.
  */
 export interface IPageListEntry {
+  readonly managed?: { readonly palette: string; readonly version: string };
   readonly name: string;
   readonly target: IContentMutationTarget;
   readonly meta: IContentMeta;

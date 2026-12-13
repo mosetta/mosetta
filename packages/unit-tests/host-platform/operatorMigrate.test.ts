@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { exportJWK, generateKeyPair } from 'jose';
 import { SITE_PERMISSIONS } from '../../content/src/access';
+import { createContentSchemas } from '../../content/src/content';
 import { contentBlobOf } from '../../content/src/manifest';
 import {
   apiCodeIoPort,
@@ -17,10 +18,18 @@ import type { IPortableApiReady } from '../../host-platform/src/wiring/apiWiring
 import { serveApi } from '../../host-platform/src/platform/apiHost';
 import { applyRegistrySchema } from '../../host-platform/src/platform/registryDatabase';
 import { ProjectPermissionCatalogues } from '../../host-platform/src/permissions/projectPermissions';
+import { rootContentController } from '../../host-platform/src/authorities/content/contentRuntime';
 import type { IApiCodeIoConfig } from '../../host-platform/src/authorities/apiCodeIo';
 import type { IProjectAuthorizationBinding } from '../../host-platform/src/authorization/projectAuthorization';
 import type { IRootPreviewReadConfig } from '../../host-platform/src/authorities/previewAuthority';
 import type { PlatformInternalHttp } from '../../host-platform/src/authorities/platformInternalHttp';
+import {
+  inspectManagedPalettePages,
+  installManagedPalettePages,
+  parseManagedPageSelection,
+  upgradeManagedPalettePages,
+} from '../../host-platform/src/authorities/content/managedPalettePages';
+import { externalReadStore, putExternalFile } from '../../host-platform/src/palettes/externalCodeStore';
 import { providersFor } from '../../host-platform/src/platform/provisioning';
 import { IdentityApiAccess, IdentityReplies } from '../../auth-service/src/consumerEntry';
 import type { IIdentityServiceBinding } from '../../auth-service/src/consumerEntry';
@@ -36,9 +45,10 @@ import {
   IdentitySessionManager,
 } from '../../identity/src/identity';
 import { AccessPolicy, RolePolicy } from '../../server-action/src/access/access';
+import { serverSchemaBuilder } from '../../server-action/src/server/server';
 import type { IDatabaseRpc } from '../../server-action/src/server/server';
 import { aesGcmSealer, HOST_HELD_SCOPE, ProjectSecrets, SqlSecrets } from '../../server/src/secrets';
-import { PALETTE_ID_RE, REGISTRY_MIGRATIONS, SqlIdentitySessions, SqlProjectResourceCatalogues, SqlRegistry } from '../../tenancy/src/tenancy';
+import { PALETTE_ID_RE, REGISTRY_MIGRATIONS, SqlContentManifest, SqlIdentitySessions, SqlPaletteCapabilityStore, SqlProjectResourceCatalogues, SqlRegistry } from '../../tenancy/src/tenancy';
 import { d1Like, migrated } from '../tenancy/sqlite';
 import { EMPTY_STORE_INDEX, threeTierResponseFor, threeTierStoreFiles } from '../catalogFixture';
 
@@ -981,5 +991,208 @@ describe('POST /v1/operator/migrate (?migrateScopes=1 & ?migrateContent=1) and S
     await expect(legacyPermissions.snapshot([
       { name: 'platform', source: 'host', store: 'public-code', intent: 'read', connector: { transport: 'web', url: 'https://code.test/projects/platform/' } },
     ])).rejects.toMatchObject({ appErrorType: 'PERMISSIONS_UNAVAILABLE' });
+  });
+});
+
+describe('managed pages and prefabs of an attached palette', () => {
+  it('previews route conflicts in constant SQL and upgrades only the selected, still managed documents', async () => {
+    const f = await setupMigrationHarness();
+    const project = (await f.registry.byId(f.cabinetId))!;
+    const palette = 'article-kit';
+    const origin = 'https://code.test/projects/platform/';
+    const manifests = new SqlContentManifest(f.sql);
+    let queryCount = 0;
+    const context = {
+      database: { ...f.sql, prepare: (sql: string) => {
+        queryCount++;
+        return f.sql.prepare(sql);
+      } },
+      project, providers: providersFor(f.storeTemplate, project), fetch: f.contentFetch, allowServerActions: false,
+    };
+    const bundle = (version: string, extra = 0) => {
+      const component = `${palette}@${version}/main/component`;
+      const root = { id: 'root', reference: component, children: [] };
+      for (const [file, body] of threeTierStoreFiles([{ id: component }])) f.codeStore.set(origin + file, JSON.stringify(body));
+      f.codeStore.set(`${origin}${palette}@${version}/main/main.component.js`, 'export default {}');
+      const entries = [
+        { kind: 'pages', name: 'blog', document: {
+          ...root, pattern: '/blog/{slug}',
+          children: [{ id: 'intro', reference: `${palette}@live/intro/prefab`, children: [] }],
+        } },
+        { kind: 'pages', name: 'topics', document: { ...root, pattern: '/topics' } },
+        { kind: 'prefabs', name: 'card', document: { root } },
+        { kind: 'prefabs', name: 'intro', document: { root } },
+        ...Array.from({ length: extra }, (_, index) => ({ kind: 'pages', name: 'extra' + index, document: { ...root, pattern: '/extra/' + index } })),
+      ];
+      return { palette, version, bytes: new TextEncoder().encode(JSON.stringify({ format: 1, palette, version, entries })) };
+    };
+    const first = bundle('1.0.0');
+    const seedIndependent = (name: string, pattern: string) => {
+      const resource = 'resource-' + name;
+      f.raw.prepare('INSERT INTO resource_ownership VALUES (?, ?, \'pages\', ?, ?, \'common\', 1, \'live\')')
+        .run(project.id, resource, 'pages/' + name, 'incarnation-' + name);
+      f.raw.prepare('INSERT INTO project_content_entities (project_id, resource_id, kind, name, live_rev, next_rev) VALUES (?, ?, \'pages\', ?, 1, 2)')
+        .run(project.id, resource, name);
+      const blob = contentBlobOf({ id: name, pattern, reference: 'article-kit@1.0.0/main', children: [] });
+      f.raw.prepare('INSERT INTO project_content_versions (project_id, resource_id, rev, status, blob_key, blob_sha256, pattern, created_at_ms) VALUES (?, ?, 1, \'published\', ?, ?, ?, 0)')
+        .run(project.id, resource, blob.key, blob.sha256, pattern);
+    };
+    seedIndependent('article', '/blog/{id}');
+    seedIndependent('copy', '/copy');
+    const offer = await inspectManagedPalettePages(context, first);
+    const smallCount = queryCount;
+    expect(offer.entries).toMatchObject([
+      { name: 'blog', nameConflict: false, pattern: '/blog/{slug}', routeConflict: true },
+      { name: 'topics', nameConflict: false, routeConflict: false },
+      { name: 'card', nameConflict: false, routeConflict: false },
+      { name: 'intro', nameConflict: false, routeConflict: false },
+    ]);
+    for (let i = 0; i < 30; i++) seedIndependent('separate' + i, '/separate/' + i);
+    queryCount = 0;
+    expect((await inspectManagedPalettePages(context, bundle('1.0.0', 30))).entries).toHaveLength(34);
+    expect(queryCount).toBe(smallCount);
+    expect(queryCount).toBeGreaterThan(0);
+
+    const colliding = { digest: offer.digest, entries: [{ kind: 'pages' as const, name: 'blog' }] };
+    await expect(installManagedPalettePages(context, first, colliding)).rejects.toMatchObject({ code: 'ROUTE_IN_USE' });
+    const choices = parseManagedPageSelection({
+      ...colliding,
+      entries: [
+        { kind: 'pages', name: 'blog', newName: 'teamBlog', pattern: '/team-blog/{slug}' },
+        { kind: 'pages', name: 'topics' },
+        { kind: 'prefabs', name: 'card', newName: 'teamCard' },
+        { kind: 'prefabs', name: 'intro', newName: 'teamIntro' },
+      ],
+    });
+    expect(await installManagedPalettePages(context, first, choices)).toMatchObject([
+      { name: 'teamBlog', pattern: '/team-blog/{slug}', operation: 'add' },
+      { name: 'topics', operation: 'add' },
+      { name: 'teamCard', operation: 'add' },
+      { name: 'teamIntro', operation: 'add' },
+    ]);
+    expect(await manifests.readEntity(project.id, 'pages', 'teamBlog')).toMatchObject({
+      liveRev: 1, locked: true, paletteOrigin: { palette, entry: 'blog', version: '1.0.0', routeOverride: '/team-blog/{slug}' },
+    });
+    expect((await installManagedPalettePages(context, first, choices)).map((item) => item.operation))
+      .toEqual(['unchanged', 'unchanged', 'unchanged', 'unchanged']);
+
+    f.raw.prepare('UPDATE project_content_entities SET locked = 0, palette_origin_json = NULL WHERE project_id = ? AND name = \'topics\'').run(project.id);
+    f.raw.prepare('UPDATE project_content_entities SET locked = 0 WHERE project_id = ? AND name = \'teamIntro\'').run(project.id);
+    expect(await upgradeManagedPalettePages(context, bundle('2.0.0'))).toMatchObject([
+      { name: 'teamBlog', pattern: '/team-blog/{slug}', operation: 'publish' },
+      { name: 'teamCard', operation: 'publish' },
+    ]);
+    expect(await manifests.readEntity(project.id, 'pages', 'teamBlog')).toMatchObject({
+      liveRev: 2, paletteOrigin: { version: '2.0.0' }, versions: [{ status: 'archived' }, { status: 'published' }],
+    });
+    expect(await manifests.readEntity(project.id, 'pages', 'topics')).toMatchObject({ liveRev: 1, locked: false });
+    expect(await manifests.readEntity(project.id, 'prefabs', 'teamIntro')).toMatchObject({
+      liveRev: 1, locked: false, detachedPrefabOrigin: { entry: 'intro', version: '1.0.0' },
+    });
+    const updatedBlog = await manifests.readEntity(project.id, 'pages', 'teamBlog');
+    const blob = f.objectStore.get(`projects/${project.id}/${updatedBlog!.versions[1].blobKey}`);
+    expect(JSON.parse(blob!.body)).toMatchObject({ children: [{ reference: 'cabinet@live/teamIntro/prefab' }] });
+    expect(await manifests.readEntity(project.id, 'pages', 'copy')).toMatchObject({ liveRev: 1, locked: false });
+    expect(await manifests.readEntity(project.id, 'pages', 'article')).toMatchObject({ liveRev: 1, locked: false });
+  });
+});
+
+describe('native managed palette content commands', () => {
+  it('lets a publisher inspect the exact release and requires an owner decision before publishing its server page', async () => {
+    const f = await setupMigrationHarness();
+    const projectId = f.cabinetId;
+    const palette = 'native-kit';
+    const version = '1.0.0';
+    const catalogs = new SqlProjectResourceCatalogues(f.sql);
+    const source = await catalogs.source(projectId);
+    await catalogs.bindSource(projectId, source.sourceGeneration, 'c'.repeat(64));
+    const putCatalog = (origin: string, descriptors: Parameters<typeof threeTierStoreFiles>[0]) => {
+      for (const [file, body] of threeTierStoreFiles(descriptors)) f.codeStore.set(origin + file, JSON.stringify(body));
+    };
+    const publicCode = 'https://code.test/projects/platform/';
+    const privateCode = 'https://server-code.test/projects/platform/';
+    const moduleId = `${palette}@${version}/hello/server`;
+    putCatalog(publicCode, [{ id: `${palette}@${version}/main/component` }]);
+    putCatalog(privateCode, [{ id: moduleId, offers: { actions: [{ name: 'hello', capabilities: ['content.read'] }] } }]);
+    f.codeStore.set(privateCode + `${palette}@${version}/hello/hello.server.mjs`, 'export default {}');
+    f.codeStore.set(publicCode + `${palette}@${version}/site-pages.json`, JSON.stringify({
+      format: 1, palette, version, entries: [{
+        kind: 'pages', name: 'hello', document: {
+          id: 'hello', reference: moduleId, pattern: '/hello',
+          endpoint: { kind: 'action', action: 'hello' }, children: [],
+        },
+      }],
+    }));
+    const root = rootContentController(projectId, {
+      database: f.sql, verifier: f.verifier, ttlMs: 2000, schemas: createContentSchemas(serverSchemaBuilder),
+      providers: (project) => providersFor(f.storeTemplate, project),
+      permissions: new ProjectPermissionCatalogues(f.contentFetch),
+      fetch: f.contentFetch,
+    });
+    const call = (action: string, input: object = { palette, version }, token = f.opSession.accessToken) => root.handle(
+      new Request('https://cabinet.test/__mosetta__/content/commands', {
+        method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ action, input }),
+      }),
+    );
+    expect((await call('managedReleaseOffer', { palette, version }, f.tenSession.accessToken)).status).toBe(403);
+    const first = await (await call('managedReleaseOffer')).json() as { readonly pages: { readonly digest: string } };
+    expect(first).toMatchObject({
+      ok: true, serverAllowed: false,
+      pages: { entries: [{ kind: 'pages', name: 'hello', serverRequired: true }] },
+    });
+    const input = { palette, version, pages: { digest: first.pages.digest, entries: [{ kind: 'pages', name: 'hello' }] } };
+    expect(await (await call('managedReleaseInstall', input)).json())
+      .toMatchObject({ ok: false, code: 'SERVER_APPROVAL_REQUIRED' });
+    expect(await new SqlContentManifest(f.sql).readEntity(projectId, 'pages', 'hello')).toBeNull();
+
+    const policies = new SqlPaletteCapabilityStore(f.sql);
+    expect(await policies.put(projectId, { source: 'host', palette, version, required: ['content.read'], granted: ['content.read'] }, 0))
+      .toMatchObject({ revision: 1 });
+    expect(await (await call('managedReleaseOffer')).json()).toMatchObject({ ok: true, serverAllowed: true });
+    expect(await (await call('managedReleaseInstall', input)).json()).toEqual({ ok: true, managed: 1 });
+    expect(await new SqlContentManifest(f.sql).readEntity(projectId, 'pages', 'hello'))
+      .toMatchObject({ locked: true, endpoint: 'action', paletteOrigin: { palette, version }, liveRev: 1 });
+  });
+});
+
+describe('ordinary content publication with a pinned external catalog', () => {
+  it('accepts a pinned public component when a user publishes an editable page', async () => {
+    const f = await setupMigrationHarness();
+    const id = f.cabinetId;
+    const palette = 'external-blog-kit';
+    const version = '1.0.0';
+    const reference = `${palette}@${version}/main`;
+    const pin = { palette, version, integrity: 'sha256-' + btoa('z'.repeat(32)) };
+    const catalogues = new SqlProjectResourceCatalogues(f.sql);
+    const source = await catalogues.source(id);
+    await catalogues.bindSource(id, source.sourceGeneration, 'c'.repeat(64));
+    const project = (await f.registry.byId(id))!;
+    const providers = (target: Parameters<typeof providersFor>[1]) => providersFor(f.storeTemplate, target);
+    const store = externalReadStore(providers(project), f.contentFetch)!;
+    f.codeStore.set('https://code.test/projects/platform/index.json', JSON.stringify(EMPTY_STORE_INDEX));
+    f.codeStore.set('https://code.test/projects/cabinet/index.json', JSON.stringify(EMPTY_STORE_INDEX));
+    const descriptor = {
+      id: reference + '/component', integrity: pin.integrity,
+      reference: { namespace: palette, version, name: 'main', type: 'component' },
+    };
+    for (const [file, body] of threeTierStoreFiles([descriptor])) {
+      await putExternalFile(store, pin, { key: 'public/' + file, bytes: JSON.stringify(body) });
+    }
+    const attached = await f.registry.externalTileHosts.add(id, { url: 'https://code.test/external-kit/', pin });
+    expect(attached).toMatchObject({ ok: true });
+
+    const root = rootContentController(id, {
+      database: f.sql, verifier: f.verifier, ttlMs: 2000, schemas: createContentSchemas(serverSchemaBuilder),
+      providers, permissions: new ProjectPermissionCatalogues(f.contentFetch), fetch: f.contentFetch,
+    });
+    const call = (action: string, input: object) => root.handle(new Request('https://cabinet.test/__mosetta__/content/commands', {
+      method: 'POST', headers: { authorization: `Bearer ${f.opSession.accessToken}` }, body: JSON.stringify({ action, input }),
+    }));
+    const created = await (await call('create', {
+      kind: 'pages', name: 'userArticle', scopeId: 'common',
+      document: { id: 'userArticle', reference, pattern: '/user-article', children: [] },
+    })).json() as { readonly target: unknown; readonly draftId: string };
+    expect(created).toMatchObject({ ok: true });
+    expect(await (await call('publish', { target: created.target, draftId: created.draftId })).json()).toEqual({ ok: true, live: 1 });
   });
 });

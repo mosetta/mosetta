@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.127
+
+- Review palette capabilities and manage palette-owned pages and prefabs in Workbench.
+
 ## 0.0.126
 
 - Manage the project address and custom domains in Workbench.

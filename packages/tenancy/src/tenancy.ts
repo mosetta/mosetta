@@ -39,10 +39,14 @@ export type {
   TProjectMode,
   TProjectStatus,
 } from './model';
-export { MemoryExternalTileHostsStore, SqlExternalTileHostsStore } from './externalTileHosts';
+export { MemoryExternalTileHostsStore, newExternalTileHost, prepareExternalTileHostAdd, prepareExternalTileHostUpgrade, SqlExternalTileHostsStore } from './externalTileHosts';
+export { MemoryPaletteCapabilityStore, paletteCapabilitiesOf, paletteCapabilityKey, SqlPaletteCapabilityStore } from './paletteCapabilities';
+export type { IPaletteCapabilityPolicy, IPaletteCapabilitySelection, IPaletteCapabilityStore } from './paletteCapabilities';
 export type {
   IAddExternalTileHostInput,
   IExternalTileHostRecord,
+  IExternalCatalogPin,
+  IExternalCatalogVersion,
   IExternalTileHostsStore,
   IUpdateExternalTileHostPatch,
   TAddExternalTileHostResult,
@@ -58,13 +62,13 @@ export type {
   TAddProjectDomainResult,
   TProjectDomainStatus,
 } from './projectDomains';
-export type { ICreateProjectInput, IProjectRegistry, TCreateProjectResult, TEnsurePaletteResult } from './registry';
+export type { ICreateProjectInput, IProjectRegistry, IRegistryClock, TCreateProjectResult, TEnsurePaletteResult } from './registry';
 export { ScopeFields } from './scopes';
 export type { IProjectScope, IScopeFields, TScopeDeleteResult, TScopeWriteResult, IProjectScopesRegistry } from './scopes';
 export { ProjectScopeRegistry } from './scopeRegistry';
 export type { TScopeChange, TScopeMutationResult } from './scopeRegistry';
 export { MemoryRegistry } from './memory';
-export type { IMemoryRegistryOptions, IRegistryClock } from './memory';
+export type { IMemoryRegistryOptions } from './memory';
 export { SqlRegistry } from './sql';
 export { ProjectLookupCoalescer } from './sql/projectLookupCoalescer';
 export type { ISqlDatabase, ISqlStatement } from './sql';
@@ -219,6 +223,7 @@ export type {
   IContentEntityRecord,
   IContentForkDraftInput,
   IContentHeadRecord,
+  IContentPaletteOrigin,
   IContentManifestPublishInput,
   IContentMoveEntityInput,
   IContentPreviewLeaseAsset,

@@ -491,6 +491,9 @@ importers:
       '@mosetta/core':
         specifier: workspace:*
         version: link:../core
+      '@mosetta/host-platform':
+        specifier: workspace:*
+        version: link:../host-platform
       '@mosetta/scaffold':
         specifier: workspace:*
         version: link:../scaffold
@@ -618,6 +621,9 @@ importers:
       '@mosetta/models':
         specifier: workspace:*
         version: link:../models
+      '@mosetta/scaffold':
+        specifier: workspace:*
+        version: link:../scaffold
       '@mosetta/server':
         specifier: workspace:*
         version: link:../server

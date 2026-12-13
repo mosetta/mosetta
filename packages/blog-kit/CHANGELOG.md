@@ -1,5 +1,9 @@
 # @mosetta/blog-kit
 
+## 0.0.12
+
+- Offer managed blog index and article pages with a reusable intro prefab.
+
 ## 0.0.5
 
 - Ship the existing blocks with the identity and scoped content framework under a new immutable release.

@@ -805,3 +805,19 @@ button.pages-panel__tag:focus-visible,
 .pages-panel--none a {
   color: var(--nc-accent);
 }
+.pages-panel__managed-row,
+.pages-panel__managed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pages-panel__managed-row {
+  justify-content: space-between;
+}
+
+.pages-panel__managed-actions .pages-panel__route-button:focus-visible {
+  background: var(--nc-surface-hover);
+  box-shadow: inset 0 0 0 1px var(--nc-accent);
+}
