@@ -82,6 +82,26 @@ const publish = (call, draft, title, kind = 'pages') => call('publish_page', {
   name: draft.name, target: draft.target, draftId: draft.draftId, title, kind,
 });
 
+export async function createFixturePage(call, input) {
+  try {
+    return await call('create_page', input);
+  } catch (error) {
+    if (error?.status !== 503) throw error;
+    // The gateway can lose the response after the site commits the first draft.
+    const pages = await call('list_pages', { scopeId: input.scopeId });
+    const candidate = pages.find((page) => page.name === input.name && page.scopeId === input.scopeId);
+    const draftId = candidate?.live === null && candidate.drafts?.length === 1 ? candidate.drafts[0].draftId : undefined;
+    if (!draftId) throw error;
+
+    const draft = await call('read_page', { name: input.name, draftId, format: 'full' });
+    if (!draft.target || draft.seq !== 1 || draft.page?.pattern !== input.pattern || draft.page?.meta?.title !== input.meta?.title) {
+      throw error;
+    }
+    console.warn(`[archive fixture] MCP create_page returned HTTP 503 after committing ${input.name}; read back its first draft`);
+    return { name: input.name, draftId, target: draft.target };
+  }
+}
+
 async function editTheme(call) {
   const kind = 'prefabs';
   const name = 'theme';
@@ -143,7 +163,7 @@ export async function seedSiteArchive(context, origin, call, modulePath, scopeId
   await publish(call, card, 'Archive card', 'prefabs');
   const media = await uploadMedia(call);
   const pageHeading = (text, level) => ({ id: 'title', reference: heading.reference, settings: { text, level }, children: [] });
-  const first = await call('create_page', {
+  const first = await createFixturePage(call, {
     name: 'archiveHome', scopeId: 'common', pattern: mainRoute, preset: false,
     meta: { title: mainFirst }, children: [pageHeading(mainFirst, 1)],
   });
@@ -158,7 +178,7 @@ export async function seedSiteArchive(context, origin, call, modulePath, scopeId
   };
   const secondPublished = await publish(call, await setTitle(firstPublished.target, mainLive, 2), 'Archive page revision two');
   const draft = await setTitle(secondPublished.target, mainDraft, 3);
-  const guide = await call('create_page', {
+  const guide = await createFixturePage(call, {
     name: 'archiveGuide', scopeId, pattern: guideRoute, meta: { title: guideLive },
     children: [
       { id: 'guideTitle', reference: heading.reference, settings: { text: guideLive, level: 1 }, children: [] },

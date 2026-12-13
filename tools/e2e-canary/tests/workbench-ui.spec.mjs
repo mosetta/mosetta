@@ -4,7 +4,7 @@ import { loadCanaryEnv, requireAccount, uniqueSubdomain } from '../lib/env.mjs';
 import { attachPageDiagnostics } from '../lib/diagnostics.mjs';
 import { expectSettingsContrast, expectTextContrast, inWorkbenchThemes } from '../lib/contrast.mjs';
 import { acceptInvitationInBrowser, mintProjectProgramToken, signInWithWorkOs } from '../lib/auth.mjs';
-import { createSiteInCabinet, retireLeftoverCanarySites, retireSiteInCabinet, verifyCabinetSiteSettings } from '../lib/cabinet.mjs';
+import { createSiteInCabinet, retireLeftoverCanarySites, retireSiteInCabinet, verifyCabinetSiteSettings, waitForVpsFixture } from '../lib/cabinet.mjs';
 import { verifyCabinetNewSiteLayout } from '../lib/cabinetLayout.mjs';
 import { verifyMcpSession } from '../lib/paletteDeploy.mjs';
 import { insertFromBlockPicker, openSelectedBlockSettings, pickSelectOption, publishCurrentDraft, selectWorkbenchScope, waitForCanvasReady, waitForDraftSaved } from '../lib/workbench.mjs';
@@ -322,7 +322,8 @@ test.describe('Mosetta Workbench, Kits, Cabinet & Auth Extended UI Canary', () =
         await ownerPage.reload({ waitUntil: 'networkidle' });
         await expect(ownerPage.getByTestId('cabinet-shell')).toHaveAttribute('data-theme', 'light');
 
-        await ownerPage.goto(`${siteOrigin}/workbench`, { waitUntil: 'networkidle' });
+        await waitForVpsFixture(ownerPage, env, siteOrigin);
+        await ownerPage.goto(`${siteOrigin}/workbench`, { waitUntil: env.target === 'stage-vps' ? 'domcontentloaded' : 'networkidle' });
         await expect(ownerPage.getByTestId('workbench-home')).toBeVisible({ timeout: 45_000 });
         const wbShell = ownerPage.getByTestId('workbench');
         await expect(wbShell).toHaveAttribute('data-theme', 'light');
@@ -1092,6 +1093,7 @@ test('Workbench Domains manages a custom hostname and fits both themes', async (
     await signInWithWorkOs(page, env, owner);
     shouldRetire = true;
     await createSiteInCabinet(page, env, subdomain, { retireLeftovers: false });
+    await waitForVpsFixture(page, env, siteOrigin);
 
     const surface = page.getByTestId('workbench-domains');
     const field = surface.getByTestId('workbench-domain-input');

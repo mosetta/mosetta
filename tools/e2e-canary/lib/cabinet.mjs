@@ -53,6 +53,21 @@ export async function createSiteInCabinet(page, env, subdomain, { retireLeftover
   return { host, origin: env.siteOrigin(subdomain) };
 }
 
+/** Wait for the VPS fixture's on-demand certificate and public route before opening its Workbench. */
+export async function waitForVpsFixture(page, env, origin) {
+  if (env.target !== 'stage-vps') return;
+  await expect.poll(async () => {
+    try {
+      const response = await page.request.get(origin, { maxRedirects: 0, timeout: 55_000 });
+      const status = response.status();
+      await response.dispose();
+      return `HTTP ${status}`;
+    } catch (error) {
+      return error instanceof Error ? error.message.split('\n')[0] : String(error);
+    }
+  }, { message: `New VPS site is reachable over HTTPS at ${origin}`, timeout: 100_000 }).toMatch(/^HTTP [23]\d\d$/);
+}
+
 /** Verify Cabinet settings handoffs for Secrets and Domains. */
 export async function verifyCabinetSiteSettings(page, env, subdomain) {
   await page.goto(`${env.platformOrigin}/sites/${encodeURIComponent(subdomain)}/secrets`, { waitUntil: 'domcontentloaded' });

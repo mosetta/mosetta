@@ -20,7 +20,9 @@ export function createMcpClient(apiOrigin, accessToken) {
     if (response.status !== 200) {
       const operation = method === 'tools/call' ? params.name : method;
       const trace = response.headers.get('x-mosetta-trace-id');
-      throw new Error(`MCP ${operation} HTTP ${response.status}${trace ? ` (trace ${trace})` : ''}: ${text.slice(0, 260)}`);
+      const error = new Error(`MCP ${operation} HTTP ${response.status}${trace ? ` (trace ${trace})` : ''}: ${text.slice(0, 260)}`);
+      error.status = response.status;
+      throw error;
     }
     const dataLine = text.split('\n').filter((line) => line.startsWith('data:')).pop();
     try {
