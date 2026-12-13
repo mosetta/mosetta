@@ -1,5 +1,9 @@
 # @mosetta/cabinet
 
+## 0.0.75
+
+- Publish the Cabinet with the updated Workbench domain management.
+
 ## 0.0.74
 
 - Download site archives in the browser and restore archives into newly created sites.

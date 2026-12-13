@@ -4,24 +4,32 @@ import { CallerFetchError } from '@mosetta/server-action/core';
 import type { ISiteOfCall } from '@mosetta/server-action/core';
 import { DiInject, DiServerAction, ServerAction, SITE_TOKEN } from '@mosetta/server-action/server';
 import type { ICreateSchema, IServerActionAccess, IServerActionPayload } from '@mosetta/server-action/server';
-import { addProjectDomainToken, listProjectDomainsToken, removeProjectDomainToken, verifyProjectDomainToken } from './domainsCommon';
+import { addProjectDomainToken, listProjectDomainsToken, MANAGE_DOMAINS_PERMISSION, removeProjectDomainToken, verifyProjectDomainToken } from './domainsCommon';
 import type { IDomainId, IDomainName, IDomainVerification, IDomainsSnapshot } from './domainsCommon';
 
 const DOMAINS_PATH = '/__mosetta__/domains';
 const idSchema = ({ builder }: ICreateSchema) => builder.object({ id: builder.string().trim().min(1).max(128) }).strict();
 
-function projectMembership(access: IServerActionAccess<unknown>, owner: boolean): boolean {
+function projectMembership(access: IServerActionAccess<unknown>, needsManagement: boolean): boolean {
   const target = ProjectAccess.read(access.request);
   return target !== null && ProjectAllowances.of(access.caller).some((entry) => entry.projectId === target.projectId
-    && (!owner || (entry.permission === '*' && entry.scopeId === '*')));
+    && (!needsManagement || (entry.scopeId === '*' && (entry.permission === '*' || entry.permission === MANAGE_DOMAINS_PERMISSION))));
 }
 
 interface IDomainsReply extends Partial<IDomainVerification> {
+  readonly owner?: boolean;
   readonly error?: { readonly code?: string; readonly message?: string };
 }
 
 function domainsFailure(status = 502, error?: IDomainsReply['error']): CallerFetchError {
   return new CallerFetchError(status, error?.code ?? 'DOMAINS_UNAVAILABLE', error?.message ?? 'Custom domains could not be reached.');
+}
+
+function domainsSnapshot<T extends IDomainsSnapshot>(reply: IDomainsReply | null, method: string): T {
+  const canManage = reply?.canManage ?? reply?.owner;
+  if (!Array.isArray(reply?.domains) || typeof reply.cnameTarget !== 'string' || typeof canManage !== 'boolean'
+    || (method === 'PUT' && typeof reply.verified !== 'boolean')) throw domainsFailure();
+  return { ...reply, canManage } as T;
 }
 
 abstract class DomainsAction<TInput, TOutput extends IDomainsSnapshot> extends ServerAction<TInput, TOutput> {
@@ -51,9 +59,7 @@ abstract class DomainsAction<TInput, TOutput extends IDomainsSnapshot> extends S
       throw domainsFailure(response.ok ? 502 : response.status);
     }
     if (!response.ok) throw domainsFailure(response.status, reply?.error);
-    if (!Array.isArray(reply?.domains) || typeof reply.cnameTarget !== 'string' || typeof reply.owner !== 'boolean'
-      || (method === 'PUT' && typeof reply.verified !== 'boolean')) throw domainsFailure();
-    return reply as TOutput;
+    return domainsSnapshot<TOutput>(reply, method);
   }
 }
 
@@ -77,7 +83,7 @@ export class ListProjectDomainsAction extends DomainsAction<{}, IDomainsSnapshot
   }
 }
 
-/** @action-case editor.domains.add [auth,validation,happy,error,e2e] — The project owner adds a hostname */
+/** @action-case editor.domains.add [auth,validation,happy,error,e2e] — A permitted project member adds a hostname */
 @DiServerAction(addProjectDomainToken, { description: 'Add a custom domain to the current project', capabilities: ['host.outbound'] })
 export class AddProjectDomainAction extends DomainsAction<IDomainName, IDomainsSnapshot> {
   constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
@@ -93,7 +99,7 @@ export class AddProjectDomainAction extends DomainsAction<IDomainName, IDomainsS
   }
 }
 
-/** @action-case editor.domains.verify [auth,validation,happy,error,e2e] — The project owner verifies DNS ownership */
+/** @action-case editor.domains.verify [auth,validation,happy,error,e2e] — A permitted project member verifies DNS ownership */
 @DiServerAction(verifyProjectDomainToken, { description: 'Check the DNS ownership record for a custom domain', capabilities: ['host.outbound'] })
 export class VerifyProjectDomainAction extends DomainsAction<IDomainId, IDomainVerification> {
   constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {
@@ -109,7 +115,7 @@ export class VerifyProjectDomainAction extends DomainsAction<IDomainId, IDomainV
   }
 }
 
-/** @action-case editor.domains.remove [auth,validation,happy,error,e2e] — The project owner disconnects a hostname */
+/** @action-case editor.domains.remove [auth,validation,happy,error,e2e] — A permitted project member disconnects a hostname */
 @DiServerAction(removeProjectDomainToken, { description: 'Disconnect a custom domain from the current project', capabilities: ['host.outbound'] })
 export class RemoveProjectDomainAction extends DomainsAction<IDomainId, IDomainsSnapshot> {
   constructor(@DiInject(SITE_TOKEN) site: ISiteOfCall) {

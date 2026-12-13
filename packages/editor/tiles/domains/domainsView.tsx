@@ -1,6 +1,6 @@
 /**
  * @ui-surface workbench.domains — Site address and custom domain management
- * @ui-case workbench.domains.manage-and-read [browser] — The owner adds, checks DNS, and disconnects a domain, while project members can read the settings
+ * @ui-case workbench.domains.manage-and-read [browser] — Users with the management permission add, check DNS, and disconnect domains, while project members can view them
  * @ui-case workbench.domains.theme-and-layout [browser] — Domains fits the Workbench in both themes at 1440 and 900 pixels
  */
 import { useEffect, useRef, useState } from 'react';
@@ -124,9 +124,9 @@ function CustomDomains(): ReactElement {
       ) : null}
       {load.state === 'ready' ? (
         <>
-          {load.data.owner ? <AddDomainForm busy={busy}
-                                            onAdd={async (domain) => Boolean(await update(() => add({ domain })))} />
-            : <p className="wb-note">Only a project owner can manage custom domains.</p>}
+          {load.data.canManage ? <AddDomainForm busy={busy}
+                                                onAdd={async (domain) => Boolean(await update(() => add({ domain })))} />
+            : <p className="wb-note">You need the Manage custom domains permission to change these settings.</p>}
           {problem ? <p className="wb-problem"
                         role="alert">{problem}</p> : null}
           {load.data.domains.length ? (
@@ -135,7 +135,7 @@ function CustomDomains(): ReactElement {
                 <DomainRow key={item.id}
                            item={item}
                            cnameTarget={load.data.cnameTarget}
-                           owner={load.data.owner}
+                           canManage={load.data.canManage}
                            busy={busy}
                            notice={notice?.id === item.id ? notice.message : undefined}
                            onVerify={() => void verifyDomain(item.id)}

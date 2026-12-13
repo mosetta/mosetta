@@ -36,10 +36,10 @@ export function AddDomainForm({ busy, onAdd }: {
   );
 }
 
-function DnsRecords({ item, cnameTarget, owner }: {
+function DnsRecords({ item, cnameTarget, canManage }: {
   readonly item: IProjectDomain;
   readonly cnameTarget: string;
-  readonly owner: boolean;
+  readonly canManage: boolean;
 }): ReactElement {
   return (
     <details className="wb-domains__records"
@@ -47,7 +47,7 @@ function DnsRecords({ item, cnameTarget, owner }: {
              open={item.status === 'pending' || undefined}>
       <summary>DNS records</summary>
       <dl>
-        {owner ? (
+        {canManage ? (
           <>
             <dt>Ownership <code>TXT</code></dt>
             <dd><code>{`_mosetta.${item.domain}`}</code><span aria-hidden="true">&nbsp;→ </span><code>{item.verificationToken}</code></dd>
@@ -64,14 +64,14 @@ function DnsRecords({ item, cnameTarget, owner }: {
 interface IDomainRowProps {
   readonly item: IProjectDomain;
   readonly cnameTarget: string;
-  readonly owner: boolean;
+  readonly canManage: boolean;
   readonly busy: boolean;
   readonly notice?: string;
   readonly onVerify: () => void;
   readonly onRemove: () => Promise<boolean>;
 }
 
-export function DomainRow({ item, cnameTarget, owner, busy, notice, onVerify, onRemove }: IDomainRowProps): ReactElement {
+export function DomainRow({ item, cnameTarget, canManage, busy, notice, onVerify, onRemove }: IDomainRowProps): ReactElement {
   const [confirm, setConfirm] = useState(false);
   const verified = item.status === 'verified';
   return (
@@ -86,7 +86,7 @@ export function DomainRow({ item, cnameTarget, owner, busy, notice, onVerify, on
       </div>
       <DnsRecords item={item}
                   cnameTarget={cnameTarget}
-                  owner={owner} />
+                  canManage={canManage} />
       {verified ? (
         <p className="wb-note">
           Certificate status is unavailable here. Check HTTPS after the routing record has propagated.{' '}
@@ -99,7 +99,7 @@ export function DomainRow({ item, cnameTarget, owner, busy, notice, onVerify, on
       ) : <p className="wb-note">HTTPS is available only after ownership verification and DNS routing are complete.</p>}
       {notice ? <p className="wb-note"
                    role="status">{notice}</p> : null}
-      {owner ? (
+      {canManage ? (
         <div className="wb-actions">
           {!verified && !confirm ? <button className="wb-button"
                                            type="button"

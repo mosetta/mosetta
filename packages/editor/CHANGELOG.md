@@ -1,5 +1,9 @@
 # @mosetta/editor
 
+## 0.0.128
+
+- Carry the project’s permission to manage custom domains through Workbench requests.
+
 ## 0.0.127
 
 - Review palette capabilities and manage palette-owned pages and prefabs in Workbench.

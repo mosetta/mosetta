@@ -1,5 +1,7 @@
 import { ServerActionToken } from '@mosetta/server-action/core';
 
+export const MANAGE_DOMAINS_PERMISSION = '@mosetta/editor.domains.manage';
+
 export interface IProjectDomain {
   readonly id: string;
   readonly domain: string;
@@ -10,7 +12,7 @@ export interface IProjectDomain {
 export interface IDomainsSnapshot {
   readonly domains: readonly IProjectDomain[];
   readonly cnameTarget: string;
-  readonly owner: boolean;
+  readonly canManage: boolean;
 }
 
 export interface IDomainVerification extends IDomainsSnapshot {

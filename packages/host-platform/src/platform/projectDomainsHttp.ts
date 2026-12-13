@@ -3,11 +3,17 @@ import { ProjectDomainName } from '@mosetta/tenancy';
 import type { IProjectDomainRecord, TAddProjectDomainResult } from '@mosetta/tenancy';
 
 export const DOMAINS_PATH = '/__mosetta__/domains';
+export const MANAGE_DOMAINS_PERMISSION = '@mosetta/editor.domains.manage';
 const DOH_ENDPOINT = 'https://cloudflare-dns.com/dns-query';
 
 export type TDnsVerifyResult
   = | { readonly verified: true }
     | { readonly verified: false; readonly reason: string };
+
+interface IDomainRights {
+  readonly owner: boolean;
+  readonly canManage: boolean;
+}
 
 export interface IProjectDomainsHere {
   list(): Promise<readonly IProjectDomainRecord[]>;
@@ -101,7 +107,7 @@ function isDisallowedPlatformDomain(domain: string, suffixes: readonly string[] 
   });
 }
 
-async function handlePost(request: Request, here: IProjectDomainsHere, owner: boolean): Promise<Response> {
+async function handlePost(request: Request, here: IProjectDomainsHere, rights: IDomainRights): Promise<Response> {
   const body = await readBody(request);
   const rawDomain = typeof body?.domain === 'string' ? body.domain : '';
   const normalized = ProjectDomainName.normalize(rawDomain);
@@ -117,10 +123,10 @@ async function handlePost(request: Request, here: IProjectDomainsHere, owner: bo
     return json(status, { error: { code: added.code, message: added.message } });
   }
   const domains = await here.list();
-  return json(201, { record: added.record, domains, cnameTarget: here.cnameTarget, owner });
+  return json(201, { record: added.record, domains, cnameTarget: here.cnameTarget, ...rights });
 }
 
-async function handleVerify(request: Request, here: IProjectDomainsHere, owner: boolean): Promise<Response> {
+async function handleVerify(request: Request, here: IProjectDomainsHere, rights: IDomainRights): Promise<Response> {
   const body = await readBody(request);
   const id = typeof body?.id === 'string' ? body.id.trim() : '';
   if (!id) return json(400, { error: { code: 'BAD_REQUEST', message: '"id" is required' } });
@@ -128,7 +134,7 @@ async function handleVerify(request: Request, here: IProjectDomainsHere, owner: 
   if (!record) return json(404, { error: { code: 'NOT_FOUND', message: 'Domain not found' } });
   if (record.status === 'verified') {
     const domains = await here.list();
-    return json(200, { verified: true, record, domains, cnameTarget: here.cnameTarget, owner });
+    return json(200, { verified: true, record, domains, cnameTarget: here.cnameTarget, ...rights });
   }
   const check = await DnsOwnershipVerifier.verify({
     domain: record.domain,
@@ -137,16 +143,16 @@ async function handleVerify(request: Request, here: IProjectDomainsHere, owner: 
   });
   if (!check.verified) {
     const domains = await here.list();
-    return json(200, { verified: false, reason: check.reason, record, domains, cnameTarget: here.cnameTarget, owner });
+    return json(200, { verified: false, reason: check.reason, record, domains, cnameTarget: here.cnameTarget, ...rights });
   }
   const updated = await here.markVerified(id);
   if (!updated) return json(404, { error: { code: 'NOT_FOUND', message: 'Domain claim expired or was removed' } });
   here.invalidate?.(updated.domain);
   const domains = await here.list();
-  return json(200, { verified: true, record: updated, domains, cnameTarget: here.cnameTarget, owner });
+  return json(200, { verified: true, record: updated, domains, cnameTarget: here.cnameTarget, ...rights });
 }
 
-async function handleDelete(request: Request, here: IProjectDomainsHere, owner: boolean): Promise<Response> {
+async function handleDelete(request: Request, here: IProjectDomainsHere, rights: IDomainRights): Promise<Response> {
   const urlId = new URL(request.url).searchParams.get('id')?.trim();
   const body = urlId ? null : await readBody(request);
   const id = urlId || (typeof body?.id === 'string' ? body.id.trim() : '');
@@ -155,23 +161,23 @@ async function handleDelete(request: Request, here: IProjectDomainsHere, owner: 
   if (!removed) return json(404, { error: { code: 'NOT_FOUND', message: 'Domain not found' } });
   here.invalidate?.(removed.domain);
   const domains = await here.list();
-  return json(200, { domains, cnameTarget: here.cnameTarget, owner });
+  return json(200, { domains, cnameTarget: here.cnameTarget, ...rights });
 }
 
 /** HTTP handler for `/__mosetta__/domains` (list/add/verify/remove project custom domains). */
 export async function handleProjectDomains(
   request: Request,
   here: IProjectDomainsHere | null | undefined,
-  owner: boolean,
+  rights: IDomainRights,
 ): Promise<Response> {
   if (!here) return json(501, { error: { code: 'NO_CUSTOM_DOMAINS', message: 'this host does not manage custom domains here' } });
   if (request.method === 'GET') {
     const domains = await here.list();
-    return json(200, { domains, cnameTarget: here.cnameTarget, owner });
+    return json(200, { domains, cnameTarget: here.cnameTarget, ...rights });
   }
-  if (!owner) return json(403, { error: { code: 'OWNER_ONLY', message: 'only an owner of the project manages custom domains' } });
-  if (request.method === 'POST') return handlePost(request, here, owner);
-  if (request.method === 'PUT') return handleVerify(request, here, owner);
-  if (request.method === 'DELETE') return handleDelete(request, here, owner);
+  if (!rights.canManage) return json(403, { error: { code: 'DOMAIN_MANAGEMENT_REQUIRED', message: 'The Manage custom domains permission is required' } });
+  if (request.method === 'POST') return handlePost(request, here, rights);
+  if (request.method === 'PUT') return handleVerify(request, here, rights);
+  if (request.method === 'DELETE') return handleDelete(request, here, rights);
   return json(405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'GET, POST, PUT, or DELETE' } });
 }
