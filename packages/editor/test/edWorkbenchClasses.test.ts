@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { BrowserForgeClient } from '@mosetta/browser-forge';
 import { AppError } from '@mosetta/core';
 import { EditorRequestError } from '../src/errors';
 import { AssistantChatModel, EMPTY_CHAT } from '../tiles/workbench/assistantChat';
@@ -94,6 +95,27 @@ describe('edWorkbench OOP classes', () => {
     expect(AssistantTabStorage.taskTitleOf('https://www.example.com/about')).toBe('Moving example.com in');
     expect(AssistantTabStorage.taskTitleOf('not a url')).toBe('Moving not a url in');
     expect(AssistantTabStorage.taskTitleOf(null)).toBe('Building your site from your answers');
+  });
+
+  it('offers the local builder only during project consent without probing missing assets', async () => {
+    const bridge = new WorkbenchForgeBridge();
+    const support = vi.spyOn(BrowserForgeClient, 'isSupported').mockReturnValue(true);
+    const project = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(Response.json({ forge: '/__mosetta__/forge' }))
+      .mockResolvedValueOnce(Response.json({}))
+      .mockRejectedValueOnce(new Error('offline'));
+    try {
+      for (const offered of [false, true, false, false]) {
+        expect(await bridge.probe()).toBe(offered);
+        expect(bridge.available).toBe(offered);
+      }
+      expect(project.mock.calls.map(([url]) => url)).toEqual(Array(4).fill('/__mosetta__/project'));
+    } finally {
+      project.mockRestore();
+      support.mockRestore();
+      bridge.dispose();
+    }
   });
 
   it('leaves revision-pinned Forge calls to the server even when the browser worker is ready', async () => {

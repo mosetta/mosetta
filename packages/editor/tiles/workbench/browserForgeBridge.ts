@@ -1,5 +1,6 @@
 import { BrowserForgeClient, lockMatchesPackageJson } from '@mosetta/browser-forge';
 import type { IBrowserForgeAssets } from '@mosetta/browser-forge';
+import { PROJECT_INFO_PATH } from '@mosetta/content/host';
 import { Errors } from '@mosetta/core';
 import { BrowserForgePacker } from './browserForgePacker';
 
@@ -61,39 +62,34 @@ export class WorkbenchForgeBridge {
 
   private assets: IBrowserForgeAssets | null;
 
-  private probed: Promise<boolean> | null = null;
-
-  private probeOk = false;
+  private readonly configured: boolean;
 
   constructor(private readonly baseUrl = FORGE_BASE, assets?: IBrowserForgeAssets | null) {
     this.assets = assets ?? BrowserForgePacker.configuredAssets();
-    if (this.assets !== null) this.probeOk = true;
+    this.configured = this.assets !== null;
   }
 
   get available(): boolean {
-    return this.probeOk && this.assets !== null && BrowserForgeClient.isSupported();
+    return this.assets !== null && BrowserForgeClient.isSupported();
   }
 
-  /**
-   * Checks once per session whether same-origin forge assets (`/__mosetta__/forge/assets/worker.bundle.mjs`)
-   * are deployed on this site. When absent (404), disables browser forge so turns stay on the server container.
-   */
-  probe(): Promise<boolean> {
-    if (!BrowserForgeClient.isSupported()) return Promise.resolve(false);
-    if (this.assets !== null && this.probeOk) return Promise.resolve(true);
-    if (this.probed) return this.probed;
-    const candidate = BrowserForgePacker.defaultAssets(this.baseUrl);
-    this.probed = fetch(candidate.workerUrl, { method: 'HEAD' })
-      .then((res) => {
-        if (res.ok) {
-          this.assets = candidate;
-          this.probeOk = true;
-          return true;
-        }
-        return false;
-      })
-      .catch(() => false);
-    return this.probed;
+  /** Recheck the host's current offer each turn. An absent worker must never be requested as a probe. */
+  async probe(): Promise<boolean> {
+    if (!BrowserForgeClient.isSupported()) return false;
+    if (this.configured) return true;
+    try {
+      const response = await fetch(PROJECT_INFO_PATH, { cache: 'no-store', headers: { accept: 'application/json' } });
+      const project = response.ok ? await response.json() as { forge?: unknown } : null;
+      if (project?.forge === this.baseUrl) {
+        this.assets ??= BrowserForgePacker.defaultAssets(this.baseUrl);
+        return true;
+      }
+    } catch {
+      // fallback: the server can still handle an ordinary turn when project discovery is unavailable.
+    }
+    this.assets = null;
+    this.dispose();
+    return false;
   }
 
   dispose(): void {
