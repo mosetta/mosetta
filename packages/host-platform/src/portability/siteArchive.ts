@@ -4,7 +4,7 @@
 // - Strictly excludes `SECRETS_KEY`, host environment secrets, staging uploads (`__mosetta_media__/staging/`),
 //   and all other projects' buckets/databases (instance backups use `mosetta-backup-v1` instead).
 // - Blob GC runs ONLY via explicit `--prune-blobs`, never in the background during import/restore.
-import { gzipTar } from '@mosetta/tar';
+import { gzipTar } from '@mosetta/tar/stream';
 import type { ITarEntry } from '@mosetta/tar';
 import { SqlContentManifest } from '@mosetta/tenancy';
 import type { ISqlDatabase } from '@mosetta/tenancy';
@@ -187,8 +187,8 @@ export class SitePortabilityService {
     if (app && !appAlreadyRestored) await this.cfg.sqld.restoreNamespace?.(`app-${targetProjectId}`, app);
     if (state) {
       await state.restore(db, { project: targetProjectId, media: objects.restoredMedia, source: objects.source, bootstrapManifest: override?.bootstrap });
-      if (override) await this.publishManifest(db, { objects, state, override, project: targetProjectId });
       await objects.releasePublicFiles(db);
+      if (override) await this.publishManifest(db, { objects, state, override, project: targetProjectId });
     }
 
     return {

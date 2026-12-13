@@ -57,7 +57,7 @@ function fixture(raw: DatabaseSync) {
     INSERT INTO project_creations(id,request_id,person_id,project_id,template_project_id,request_digest,
       request_json,project_json,template_json,source_key,source_generation,proof_json,source_policy_json,nonce,state,created_at_ms)
       VALUES ('create-1','request-1','owner','target','template','digest','{}','{}','{}','key',1,'{}','{}','nonce','completed',1);
-    INSERT INTO project_creation_steps VALUES ('create-1','bootstrap-content','step-1','digest','completed','{"entities":1}');`);
+    INSERT INTO project_creation_steps VALUES ('create-1','4:bootstrap-content','step-1','digest','completed','{"entities":1}');`);
 }
 
 describe('import into a site created from the Cabinet starter template', () => {

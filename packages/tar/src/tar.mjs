@@ -94,19 +94,15 @@ function headerFor(name, size) {
   return h;
 }
 
-function* tarParts(entries) {
-  for (const { name, data } of entries) {
-    yield headerFor(name, data.length);
-    if (data.length) yield data;
-    const pad = (BLOCK - (data.length % BLOCK)) % BLOCK;
-    if (pad) yield new Uint8Array(pad);
-  }
-  yield new Uint8Array(BLOCK * 2);
-}
-
 /** Assemble an archive from [{ name, data: Uint8Array }]. */
 export function writeTar(entries) {
-  const parts = [...tarParts(entries)];
+  const parts = [];
+  for (const { name, data } of entries) {
+    parts.push(headerFor(name, data.length), data);
+    const pad = (BLOCK - (data.length % BLOCK)) % BLOCK;
+    if (pad) parts.push(new Uint8Array(pad));
+  }
+  parts.push(new Uint8Array(BLOCK * 2));
   const total = parts.reduce((n, p) => n + p.length, 0);
   const out = new Uint8Array(total);
   let pos = 0;
@@ -115,22 +111,6 @@ export function writeTar(entries) {
     pos += p.length;
   }
   return out;
-}
-
-/** Compress the tar in response-sized chunks without allocating a contiguous tar or gzip buffer. */
-export function gzipTar(entries) {
-  const parts = tarParts(entries);
-  const tar = new ReadableStream({
-    pull(controller) {
-      const part = parts.next();
-      if (part.done) controller.close();
-      else controller.enqueue(part.value);
-    },
-    cancel() {
-      parts.return();
-    },
-  });
-  return tar.pipeThrough(new CompressionStream('gzip'));
 }
 
 async function pipe(bytes, stream) {

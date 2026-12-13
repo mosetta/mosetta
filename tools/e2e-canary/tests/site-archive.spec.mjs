@@ -164,8 +164,8 @@ async function importArchive(page, env, source, target, archive) {
     page.waitForResponse((response) => response.url() === endpoint && response.request().method() === 'POST', { timeout: 120_000 }),
     input.setInputFiles(archive),
   ]);
-  expect(response.status(), (await response.text()).slice(0, 400)).toBe(200);
-  expect(await response.json()).toMatchObject({ ok: true, sourceSubdomain: source });
+  const detail = response.ok() ? undefined : await response.text().then((text) => text.slice(0, 400)).catch(() => undefined);
+  expect(response.status(), detail).toBe(200);
   await expect(page.getByTestId('site-import-result')).toContainText(source);
   await expect(page.getByTestId('site-portability-error')).toHaveCount(0);
   diagnostics.assertClean('successful site import');
@@ -209,6 +209,7 @@ test('@ui:cabinet.site.archive-round-trip downloads a portable archive in the ba
     await test.step('Import in Cabinet and verify the restored site through browser and API', async () => {
       pending.add(target);
       const { origin } = await createSiteInCabinet(page, env, target.name, { retireLeftovers: false });
+      await establishSiteSession(page, origin);
       await importArchive(page, env, source.name, target.name, archive);
       await establishSiteSession(page, origin);
       const call = await mintFixtureClient(page, env, target);

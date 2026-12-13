@@ -187,7 +187,7 @@ export class SiteRegistryState {
       || entities.some((row) => row.deleted || row.live_rev !== 1 || row.next_rev !== 2)
       || owners.some((row) => row.state !== 'live' || row.scope_id !== 'common' || row.access_version !== 1)) return false;
     return Boolean(await db.prepare(`SELECT 1 FROM project_creations c JOIN project_creation_steps s ON s.creation_id=c.id
-      WHERE c.project_id=? AND c.state='completed' AND s.step_id='bootstrap-content' AND s.state='completed'
+      WHERE c.project_id=? AND c.state='completed' AND s.step_id GLOB '[0-9]*:bootstrap-content' AND s.state='completed'
       AND json_extract(s.result_json,'$.entities')=?`).bind(project, entities.length).first());
   }
 

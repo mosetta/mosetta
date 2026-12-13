@@ -21,7 +21,14 @@ export const sections: ISection[] = [
   { table: 'media_saved_resources', columns: ['resource_id', 'incarnation', 'sha256', 'size', 'content_type', 'md5', 'final_key'], key: ['resource_id'] },
   { table: 'media_resource_publications', columns: ['resource_id', 'incarnation', 'state'], key: ['resource_id'] },
 ];
-const readSql = sections.map(({ table, columns, filter, ownerColumn }) => `SELECT '${table}' AS section,
+const sectionQueries = sections.map(({ table, columns, filter, ownerColumn }) => `SELECT '${table}' AS section,
   json_object(${columns.map((col) => `'${col}',${col}`).join(',')}) AS value
-  FROM ${table} WHERE ${ownerColumn ?? 'project_id'}=?1 ${filter ? `AND ${filter}` : ''}`).join(' UNION ALL ');
-export const RECORDS = `SELECT section,value FROM (${readSql}) ORDER BY section,value`;
+  FROM ${table} WHERE ${ownerColumn ?? 'project_id'}=?1 ${filter ? `AND ${filter}` : ''}`);
+// Workerd's SQLite limits a compound SELECT to five terms. Split the sections into subqueries
+// while reading all sections in one SQLite snapshot and one network round trip.
+const groupSize = 5;
+const groups: string[] = [];
+for (let start = 0; start < sectionQueries.length; start += groupSize) {
+  groups.push(`SELECT * FROM (${sectionQueries.slice(start, start + groupSize).join(' UNION ALL ')})`);
+}
+export const RECORDS = `SELECT section,value FROM (${groups.join(' UNION ALL ')}) ORDER BY section,value`;

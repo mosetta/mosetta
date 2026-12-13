@@ -13,7 +13,8 @@
     "src"
   ],
   "exports": {
-    ".": "./src/tar.mjs"
+    ".": "./src/tar.mjs",
+    "./stream": "./src/stream.mjs"
   },
   "publishConfig": {
     "access": "public"

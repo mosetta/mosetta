@@ -13,8 +13,6 @@ export function parseTar(bytes: Uint8Array): ITarEntry[];
 // usable everywhere a BodyInit is expected (a plain `Uint8Array` is `ArrayBufferLike` and is not).
 export function writeTar(entries: ITarEntry[]): Uint8Array<ArrayBuffer>;
 
-export function gzipTar(entries: readonly ITarEntry[]): ReadableStream<Uint8Array<ArrayBuffer>>;
-
 export function gzip(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>>;
 
 export function gunzip(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>>;
