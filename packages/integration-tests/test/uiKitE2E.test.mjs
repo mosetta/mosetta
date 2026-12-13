@@ -22,7 +22,7 @@ import { artifactKeyOf } from '../../build/src/moduleName.mjs';
 import { createFileModuleLoader } from './harness/fileLoader.mjs';
 import { mountRoot } from './harness/mountRoot.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
-import { KIT_VERSION } from './harness/editorVersion.mjs';
+import { KIT_ROOT, KIT_VERSION } from './harness/editorVersion.mjs';
 import { readThreeTierCatalogFromDir } from './helpers/threeTierFixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -91,7 +91,7 @@ describe('@mosetta/ui-kit-react distributive e2e', () => {
   it('covers every dui:* class in ui-kit sources with the imported slices', () => {
     // coverage invariant: every dui:* class in a ui-kit module's sources must
     // be present in the union of its shared css — the form.tsx dictionary must not lag behind
-    const kitModules = path.resolve(here, '..', '..', 'ui-kit-react', 'tiles');
+    const kitModules = path.join(KIT_ROOT, 'tiles');
     for (const dir of fs.readdirSync(kitModules)) {
       const files = fs.readdirSync(path.join(kitModules, dir)).filter((f) => /\.tsx$/.test(f));
       for (const f of files) {

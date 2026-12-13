@@ -8,21 +8,15 @@ import path from 'node:path';
 import type { IBlueprintNode } from '@mosetta/core';
 import { parseBlueprintRef } from '@mosetta/core/internal';
 import type { IEditorSide } from '../../react/src/utils/definers';
+import { installedKits } from './installedKits';
 
-const PACKAGES = path.resolve(__dirname, '../..');
-const KITS = [
-  { dir: 'ui-kit-react', namespace: '@mosetta/ui-kit-react' },
-  { dir: 'blog-kit', namespace: '@mosetta/blog-kit' },
-  { dir: 'i18n-kit', namespace: '@mosetta/i18n-kit' },
-];
-
-const facets = KITS.flatMap(({ dir, namespace }) => readdirSync(path.join(PACKAGES, dir, 'tiles'))
-  .filter((name) => existsSync(path.join(PACKAGES, dir, 'tiles', name, `${name}.editor.tsx`)))
-  .map((name) => ({ name, namespace, file: path.join(PACKAGES, dir, 'tiles', name, `${name}.editor.tsx`) })));
+const facets = installedKits.flatMap(({ tiles, namespace }) => readdirSync(tiles)
+  .filter((name) => existsSync(path.join(tiles, name, `${name}.editor.tsx`)))
+  .map((name) => ({ name, namespace, file: path.join(tiles, name, `${name}.editor.tsx`) })));
 
 /** the components the kits bring, by full reference */
-const known = new Set(KITS.flatMap(({ dir, namespace }) => readdirSync(path.join(PACKAGES, dir, 'tiles'))
-  .filter((name) => existsSync(path.join(PACKAGES, dir, 'tiles', name, `${name}.component.tsx`)))
+const known = new Set(installedKits.flatMap(({ tiles, namespace }) => readdirSync(tiles)
+  .filter((name) => existsSync(path.join(tiles, name, `${name}.component.tsx`)))
   .map((name) => `${namespace}@0.0.1/${name}`)));
 
 function walk(nodes: readonly IBlueprintNode[], visit: (node: IBlueprintNode) => void): void {

@@ -2,17 +2,17 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { parseBlueprintRef, formatBlueprintRef, parseDepId } from '../../packages/core/src/naming.mjs';
+import { sharedPages, sharedVersions } from './shared.mjs';
+import { parseDepId } from '../../packages/core/src/naming.mjs';
 import { findHomepagePlaceholderViolations } from '../lint/checkServiceHomepages.mjs';
 
 const apps = new Set(['cabinet', 'docs', 'landing', 'assistant']);
 const versionRe = /^\d+\.\d+\.\d+$/;
-const workbenchApp = fileURLToPath(new URL('../../apps/cabinet/pages/', import.meta.url));
 const cli = fileURLToPath(new URL('../../packages/cli/bin/mosetta.mjs', import.meta.url));
 const digestOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -40,51 +40,11 @@ async function build(app, dist, { palette, project, target, cabinet, api }) {
   }
 }
 
-function portableBlueprint(document, { palette, version, editorVersion, uiVersion }) {
-  const shared = new Map([['@mosetta/editor', editorVersion], ['@mosetta/ui-kit-react', uiVersion]]);
-  return JSON.parse(JSON.stringify(document), (key, value) => {
-    if ((key !== 'reference' && key !== 'fallback') || typeof value !== 'string') return value;
-    const ref = parseBlueprintRef(value);
-    if (ref?.pkg === '@mosetta/cabinet') {
-      if (palette === ref.pkg) return formatBlueprintRef({ ...ref, version });
-      const tile = ref.tile === 'main' ? 'page' : ref.tile === 'fallback' ? 'hostFallback' : null;
-      if (!tile) throw new Error(`The shared Workbench cannot use cabinet tile ${value}`);
-      return formatBlueprintRef({ ...ref, pkg: '@mosetta/editor', tile, version: editorVersion });
-    }
-    return ref && ref.facet !== 'prefab' && shared.has(ref.pkg)
-      ? formatBlueprintRef({ ...ref, version: shared.get(ref.pkg) }) : value;
-  });
-}
-
-async function workbenchPages(release) {
-  const dirs = (await readdir(workbenchApp, { withFileTypes: true }))
-    .filter((entry) => entry.isDirectory() && /^workbench[A-Za-z]*$/.test(entry.name))
-    .map((entry) => entry.name).sort();
-  return Promise.all(dirs.map(async (name) => {
-    const { live, locked } = await readJson(path.join(workbenchApp, name, 'page.json'));
-    if (!locked || !Number.isInteger(live)) throw new Error(`Invalid shared Workbench page: ${name}`);
-    const document = await readJson(path.join(workbenchApp, name, 'versions', live + '.json'));
-    return { kind: 'pages', name, locked, document: portableBlueprint(document, release) };
-  }));
-}
-
-function mcpPage(editorVersion) {
-  return {
-    kind: 'pages', name: 'mcp', locked: true,
-    document: {
-      id: 'mcp', reference: `@mosetta/editor@${editorVersion}/mcp/server`, pattern: '/mcp',
-      endpoint: { kind: 'handler', handler: 'mcp' }, settings: {}, children: [],
-    },
-  };
-}
-
 async function pack(app, dist, palette, version) {
   const directory = path.join(dist, 'public', `${palette}@${version}`);
   const release = await readJson(path.join(directory, 'manifest.json'));
   if (release.pkg !== palette || release.release !== version) throw new Error('Build the matching palette version before packing its pages');
-  const [{ version: editorVersion }, { version: uiVersion }] = await Promise.all(['editor', 'ui-kit-react'].map(
-    (name) => readJson(fileURLToPath(new URL(`../../packages/${name}/package.json`, import.meta.url))),
-  ));
+  const { editorVersion, uiVersion } = await sharedVersions();
   const files = new Map();
   const module = await import(pathToFileURL(path.join(app, 'system-pages.mjs')).href);
   const declaration = await module.systemPages({
@@ -100,8 +60,7 @@ async function pack(app, dist, palette, version) {
       return 'mosetta-palette-asset:' + name;
     },
   });
-  const entries = [...declaration, ...await workbenchPages({ palette, version, editorVersion, uiVersion })];
-  entries.push(mcpPage(editorVersion));
+  const entries = [...declaration, ...await sharedPages({ palette, version, editorVersion, uiVersion })];
   entries.sort((a, b) => `${a.kind}/${a.name}`.localeCompare(`${b.kind}/${b.name}`));
   if (new Set(entries.map((entry) => `${entry.kind}/${entry.name}`)).size !== entries.length) {
     throw new Error('A system page is declared more than once');

@@ -26,7 +26,6 @@ COPY packages/vps/src/garagePublicReader.mjs packages/vps/src/mutableObjectKeys.
 COPY packages/sqlite-http/src/mutableObjects.mjs ./packages/sqlite-http/src/
 COPY packages/tenancy/migrations ./migrations
 COPY apps/cabinet/pages /opt/mosetta-seed/cabinet-app/pages
-COPY apps/playground/pages /app/apps/playground/pages
-COPY apps/playground/prefabs /app/apps/playground/prefabs
+COPY deploy/vps/template-theme.json ./deploy/vps/
 COPY --from=build /opt/mosetta-seed /opt/mosetta-seed
 ENTRYPOINT ["node", "/app/deploy/vps/init/entrypoint.mjs"]

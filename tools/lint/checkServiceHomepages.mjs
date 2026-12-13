@@ -13,7 +13,6 @@ export const PLACEHOLDER_PATTERNS = [
 
 const DEFAULT_MOSETTA_HOME_FILES = [
   'apps/cabinet/pages/home/versions',
-  'apps/playground/pages/home/versions',
 ];
 
 const DEFAULT_CLOUD_HOME_FILES = [

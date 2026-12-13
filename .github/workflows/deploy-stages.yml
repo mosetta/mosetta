@@ -160,37 +160,7 @@ jobs:
           export MOSETTA_CABINET="https://platform.${STAGE_VPS_DOMAIN}"
           export MOSETTA_API="https://api.${STAGE_VPS_DOMAIN}"
           export MOSETTA_AUTH_ORIGINS="${MOSETTA_CABINET},${MOSETTA_API}"
-          platform_catalog="https://code.${STAGE_VPS_DOMAIN}/projects/platform/index.json"
-          cli=(node packages/cli/bin/mosetta.mjs)
-          # Push each platform palette sequentially so a coordinated multi-package
-          # release stays well under the edge-runtime isolate CPU budget instead of
-          # uploading 500+ files in a single monolithic request.
-          for root in packages/framework packages/blog-kit packages/i18n-kit packages/ui-kit-react packages/editor; do
-            catalog_status=$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' "$platform_catalog")
-            case "$catalog_status" in
-              200) platform_build=(--released "$platform_catalog") ;;
-              404) platform_build=(--standalone) ;;
-              *) echo "Unable to read the stage platform catalog (HTTP $catalog_status)" >&2; exit 1 ;;
-            esac
-            "${cli[@]}" build --root "$root" "${platform_build[@]}" --no-showcase
-            platform_artifacts=$(DIST_DIR="$root/dist" node --input-type=module <<'NODE'
-          import { builtDistribution } from './packages/cli/src/builtDistribution.mjs';
-          const { catalogs } = builtDistribution(process.env.DIST_DIR);
-          console.log(catalogs.public.length + catalogs.private.length);
-          NODE
-            )
-            if [[ "$platform_artifacts" -gt 0 ]]; then
-              echo "Pushing $root ($platform_artifacts entries) to stage-vps platform..."
-              "${cli[@]}" push --root "$root" --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path platform --no-build
-            else
-              echo "$root artifacts already provided by the stage catalog."
-            fi
-          done
-          # Final pass over apps/platform (without --released) publishes library prefab
-          # entries (@mosetta/editor@live/workbench/prefab, @mosetta/framework@live/updater/prefab)
-          # into projects/platform/index.json while planRelease skips all already-uploaded modules.
-          "${cli[@]}" build --root apps/platform
-          "${cli[@]}" push --root apps/platform --target stage-vps --cabinet "$MOSETTA_CABINET" --api "$MOSETTA_API" --target-path platform --no-build
+          node apps/platform/stage.mjs stage-vps
 
       - name: Check published system page bindings on stage-vps
         if: steps.check_secrets.outputs.palettes == 'true'
@@ -201,7 +171,7 @@ jobs:
         run: |
           api="https://api.${STAGE_VPS_DOMAIN}"
           pages=(node tools/system-pages/release.mjs)
-          for project in cabinet docs; do
+          for project in cabinet; do
             app="apps/$project"
             source_version=$(jq -er '.version' "$app/package.json")
             catalog="$RUNNER_TEMP/stage-vps-$project-catalog.json"
@@ -222,7 +192,7 @@ jobs:
             printf '%s' "$published_version" > "$RUNNER_TEMP/stage-vps-$project-published-version"
           done
 
-      - name: Build and push cabinet and docs palettes to stage-vps
+      - name: Build and push cabinet palettes to stage-vps
         if: steps.check_secrets.outputs.palettes == 'true'
         shell: bash
         env:
@@ -234,7 +204,7 @@ jobs:
           export MOSETTA_AUTH_ORIGINS="${MOSETTA_CABINET},${MOSETTA_API}"
           cli=(node packages/cli/bin/mosetta.mjs)
           pages=(node tools/system-pages/release.mjs)
-          for project in cabinet docs; do
+          for project in cabinet; do
             app="apps/$project"
             target_path="palettes/@mosetta/$project"
             page_version=$(cat "$RUNNER_TEMP/stage-vps-$project-published-version")
@@ -249,14 +219,14 @@ jobs:
             printf '%s\n' "$page_version" > "$RUNNER_TEMP/stage-vps-$project-page-version"
           done
 
-      - name: Flush cabinet and docs pages on stage-vps
+      - name: Flush cabinet pages on stage-vps
         if: steps.check_secrets.outputs.palettes == 'true'
         shell: bash
         env:
           MOSETTA_OPERATOR_TOKEN: ${{ secrets.MOSETTA_OPERATOR_TOKEN_STAGE_VPS }}
           STAGE_VPS_DOMAIN: ${{ vars.STAGE_VPS_DOMAIN || 'mosetta.link' }}
         run: |
-          for project in cabinet docs; do
+          for project in cabinet; do
             page_version=$(cat "$RUNNER_TEMP/stage-vps-$project-page-version")
             node tools/system-pages/release.mjs flush --app "apps/$project" --api "https://api.${STAGE_VPS_DOMAIN}" --version "$page_version"
           done

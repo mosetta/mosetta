@@ -23,9 +23,9 @@ describe('PM-0038 first-party service homepages and starter template', () => {
     expect(violations.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('passes on all first-party mosetta service homepages (cabinet and playground)', () => {
+  it('passes on the cabinet homepage', () => {
     const violations = checkServiceHomepagePaths(
-      ['apps/cabinet/pages/home/versions', 'apps/playground/pages/home/versions'],
+      ['apps/cabinet/pages/home/versions'],
       REPO_ROOT,
     );
     expect(violations).toEqual([]);

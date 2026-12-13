@@ -2448,13 +2448,7 @@ describe('Tier 4: Real-world application scenarios across full package-native li
       expect(LEGACY_NS_RE.test(content), f).toBe(false);
     }
 
-    const realDocsAppDir = path.join(MOSETTA_ROOT, 'apps', 'docs');
-    expect(fs.existsSync(path.join(realDocsAppDir, LEGACY_MANIFEST_NAME))).toBe(false);
-    const realDocsPkg = readJson(path.join(realDocsAppDir, 'package.json'));
-    expect(realDocsPkg.name).toBe('@mosetta/docs');
-    expect(realDocsPkg.exports).toBeTruthy();
-    expect(realDocsPkg.mosetta).toBeTruthy();
-
+    const docsVersion = '0.1.1';
     // Build synthetic @mosetta/docs + @mosetta/ui-kit-react workspace and verify doc.md + gatherDocs
     const wsDir = tracker.makeTempDir('pnp-s4-06-ws-');
     const uiDir = path.join(wsDir, 'packages', 'ui-kit-react');
@@ -2493,7 +2487,7 @@ describe('Tier 4: Real-world application scenarios across full package-native li
 
     createPalettePackage(docsDir, {
       name: '@mosetta/docs',
-      version: realDocsPkg.version ?? '0.0.11',
+      version: docsVersion,
       privateFlag: true,
       dependencies: { ...stubs.dependencyVersions, '@mosetta/settings': '^0.0.44', '@mosetta/ui-kit-react': 'workspace:*' },
       exports: { './demoMosaic': './tiles/demoMosaic/demoMosaic.component.tsx' },
@@ -2525,8 +2519,8 @@ describe('Tier 4: Real-world application scenarios across full package-native li
 
     const { evaluateModule } = await importCliEvaluate();
     const { state } = await buildInMemory(docsDir, { mode: 'production', evaluate: evaluateModule });
-    const paletteDoc = state.fs.get(`public/@mosetta/docs@${realDocsPkg.version ?? '0.0.11'}/doc.md`);
-    const tileDoc = state.fs.get(`public/@mosetta/docs@${realDocsPkg.version ?? '0.0.11'}/demoMosaic/doc.md`);
+    const paletteDoc = state.fs.get(`public/@mosetta/docs@${docsVersion}/doc.md`);
+    const tileDoc = state.fs.get(`public/@mosetta/docs@${docsVersion}/demoMosaic/doc.md`);
     expect(paletteDoc).toContain('# Mosetta Docs');
     expect(tileDoc).toContain('# Demo Mosaic');
     expect(tileDoc).toContain('caption');

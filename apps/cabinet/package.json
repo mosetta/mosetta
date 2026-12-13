@@ -39,7 +39,7 @@
     "@mosetta/stores": "workspace:*",
     "@mosetta/tenancy": "workspace:*",
     "@mosetta/ui": "workspace:*",
-    "@mosetta/ui-kit-react": "workspace:*",
+    "@mosetta/ui-kit-react": "0.0.15",
     "react": "*",
     "react-dom": "*",
     "zod": "^3"

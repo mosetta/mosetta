@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -15,11 +16,9 @@ import {
   MOSETTA_CLOUD_ROOT,
   MOSETTA_DOCS_ROOT,
   MOSETTA_ROOT,
-  buildPaletteViaCli,
   createTempTracker,
   gitLsFiles,
   readJson,
-  readPublicModulesManifest,
   walkRepoFiles,
 } from './helpers/packageNativePalettesHarness.mjs';
 
@@ -40,10 +39,10 @@ const E2E_SELF_TEST_RE = /^packages\/integration-tests\/test\/(?:helpers\/)?pack
 
 const LEGACY_MANIFEST_RE = new RegExp(LEGACY_MANIFEST_NAME.replace('.', '\\.'));
 
+const KITS = ['ui-kit-react', 'blog-kit', 'i18n-kit'];
+const KIT_ROOTS = KITS.map((kit) => `mosetta/node_modules/@mosetta/${kit}`);
 const SYSTEM_PALETTE_PACKAGES = [
-  ['mosetta/packages/ui-kit-react/package.json', '@mosetta/ui-kit-react'],
-  ['mosetta/packages/blog-kit/package.json', '@mosetta/blog-kit'],
-  ['mosetta/packages/i18n-kit/package.json', '@mosetta/i18n-kit'],
+  ...KITS.map((kit) => [`mosetta/node_modules/@mosetta/${kit}/package.json`, `@mosetta/${kit}`]),
   ['mosetta/packages/editor/package.json', '@mosetta/editor'],
   ['mosetta/packages/framework/package.json', '@mosetta/framework'],
   ['mosetta/apps/cabinet/package.json', '@mosetta/cabinet'],
@@ -52,16 +51,12 @@ const SYSTEM_PALETTE_PACKAGES = [
 ];
 
 const FORMER_PALETTE_ROOTS = [
+  ...KIT_ROOTS,
   'mosetta/apps/api',
   'mosetta/apps/cabinet',
-  'mosetta/apps/docs',
   'mosetta/apps/platform',
-  'mosetta/apps/playground',
-  'mosetta/packages/blog-kit',
   'mosetta/packages/editor',
   'mosetta/packages/framework',
-  'mosetta/packages/i18n-kit',
-  'mosetta/packages/ui-kit-react',
   'mosetta/examples/merch-shop/merch-store',
   'mosetta/examples/merch-shop/shop-ui-kit',
   'mosetta/packages/integration-tests/test/fixtures/assistantshop',
@@ -83,16 +78,12 @@ const FORMER_PALETTE_ROOTS = [
 ];
 
 const WORKSPACE_PALETTE_ROOTS = [
-  'mosetta/packages/ui-kit-react',
-  'mosetta/packages/blog-kit',
-  'mosetta/packages/i18n-kit',
+  ...KIT_ROOTS,
   'mosetta/packages/editor',
   'mosetta/packages/framework',
   'mosetta/apps/api',
   'mosetta/apps/cabinet',
-  'mosetta/apps/docs',
   'mosetta/apps/platform',
-  'mosetta/apps/playground',
   'mosetta/examples/merch-shop/merch-store',
   'mosetta/examples/merch-shop/shop-ui-kit',
   'mosetta-cloud/apps/assistant',
@@ -163,18 +154,23 @@ function collectBlueprintRefs(node, out = []) {
 
 describe(`Feature 1: Rename ${LEGACY_DOCS_SITE} -> @mosetta/docs`, () => {
   describe('Tier 1: Package manifest, cross-repo zero-stale refs, and sibling name preservation', () => {
-    it('renames mosetta/apps/docs/package.json name to @mosetta/docs', () => {
-      const pkg = readJson(path.join(MOSETTA_ROOT, 'apps', 'docs', 'package.json'));
-      expect(pkg.name).toBe('@mosetta/docs');
+    it('keeps extracted apps and kits outside the workspace', () => {
+      for (const dir of ['apps/docs', 'apps/playground', ...KITS.map((kit) => `packages/${kit}`)]) {
+        expect(fs.existsSync(path.join(MOSETTA_ROOT, dir, 'package.json')), dir).toBe(false);
+      }
     });
 
-    it('declares exports and mosetta in apps/docs/package.json without legacy manifest or forbidden fields', () => {
-      const docsDir = path.join(MOSETTA_ROOT, 'apps', 'docs');
-      const pkg = readJson(path.join(docsDir, 'package.json'));
-      expect(fs.existsSync(path.join(docsDir, LEGACY_MANIFEST_NAME))).toBe(false);
-      expect(pkg.exports && typeof pkg.exports === 'object' && !Array.isArray(pkg.exports)).toBe(true);
-      expect(pkg.mosetta && typeof pkg.mosetta === 'object' && !Array.isArray(pkg.mosetta)).toBe(true);
-      assertNoForbiddenPaletteFields(pkg, 'apps/docs/package.json');
+    it('uses the pinned npm kits without local dependencies', () => {
+      const platform = readJson(path.join(MOSETTA_ROOT, 'apps/platform/package.json'));
+      const { devDependencies } = readJson(path.join(MOSETTA_ROOT, 'package.json'));
+      for (const kit of KITS) {
+        const name = `@mosetta/${kit}`;
+        const pkg = readJson(path.join(MOSETTA_ROOT, 'node_modules', name, 'package.json'));
+        expect(pkg.name).toBe(name);
+        expect(platform.dependencies[name]).toBe(pkg.version);
+        expect(devDependencies[name]).toBe(pkg.version);
+        expect(Object.values(pkg.dependencies)).not.toContainEqual(expect.stringMatching(/^(workspace|link|file):/));
+      }
     });
 
     it(`contains zero stale ${LEGACY_DOCS_SITE} references across mosetta/`, async () => {
@@ -195,20 +191,10 @@ describe(`Feature 1: Rename ${LEGACY_DOCS_SITE} -> @mosetta/docs`, () => {
     });
   });
 
-  describe('Tier 2: Tooling, docs cross-references, checkPackages rules & docs site build', () => {
-    it('satisfies checkPackages constraints for apps/docs/package.json', () => {
-      const pkg = readJson(path.join(MOSETTA_ROOT, 'apps', 'docs', 'package.json'));
-      expect(pkg.main).toBeUndefined();
-      expect(typeof pkg.description === 'string' && pkg.description.trim().length > 0).toBe(true);
-      if (pkg.exports && '.' in pkg.exports) {
-        expect(typeof pkg.exports['.']).toBe('string');
-      }
-    });
-
-    it('updates tools/docs/compose.mjs and gather.mjs to use package.json discovery with zero stale refs', () => {
-      const composeText = fs.readFileSync(path.join(MOSETTA_ROOT, 'tools', 'docs', 'compose.mjs'), 'utf8');
+  describe('Tier 2: Tooling, docs cross-references and portable API export', () => {
+    it('keeps the extractor independent of the public site', () => {
+      expect(fs.existsSync(path.join(MOSETTA_ROOT, 'tools/docs/compose.mjs'))).toBe(false);
       const gatherText = fs.readFileSync(path.join(MOSETTA_ROOT, 'tools', 'docs', 'gather.mjs'), 'utf8');
-      expect(composeText).not.toContain(LEGACY_DOCS_SITE);
       expect(gatherText).not.toContain(LEGACY_DOCS_SITE);
       expect(LEGACY_MANIFEST_RE.test(gatherText)).toBe(false);
     });
@@ -230,21 +216,35 @@ describe(`Feature 1: Rename ${LEGACY_DOCS_SITE} -> @mosetta/docs`, () => {
       }
     });
 
-    it('builds apps/docs via CLI and emits @mosetta/docs@<ver>/... descriptors with zero stale refs', async () => {
-      const docsDir = path.join(MOSETTA_ROOT, 'apps', 'docs');
-      const outDir = tracker.makeTempDir('pnp-f1-docs-build-');
-      const res = await buildPaletteViaCli({ rootDir: docsDir, outDir });
-      expect(res.status, res.stderr).toBe(0);
-
-      const pubCatalog = readPublicModulesManifest(outDir);
-      expect(pubCatalog.some((d) => d.id.startsWith('@mosetta/docs@'))).toBe(true);
-      expect(JSON.stringify(pubCatalog)).not.toContain(LEGACY_DOCS_SITE);
-      expect(LEGACY_NS_RE.test(JSON.stringify(pubCatalog))).toBe(false);
+    it('exports portable API documentation and diagrams with the SDK and npm kit versions', async () => {
+      const out = tracker.makeTempDir('pnp-f1-docs-export-');
+      await execFileAsync(process.execPath, ['tools/docs/docs.mjs', 'export', '--out', out], { cwd: MOSETTA_ROOT });
+      const json = fs.readFileSync(path.join(out, 'api-v1.json'), 'utf8');
+      expect(json).not.toContain(MOSETTA_ROOT);
+      expect(json).not.toContain(LEGACY_DOCS_SITE);
+      expect(LEGACY_NS_RE.test(json)).toBe(false);
+      const snapshot = JSON.parse(json);
+      const { devDependencies } = readJson(path.join(MOSETTA_ROOT, 'package.json'));
+      expect(snapshot.format).toBe(1);
+      expect(snapshot.sdk).toBe(readJson(path.join(MOSETTA_ROOT, 'packages/core/package.json')).version);
+      expect(snapshot.uiVersion).toBe(devDependencies['@mosetta/ui-kit-react']);
+      for (const kit of KITS) {
+        const name = `@mosetta/${kit}`;
+        const pkg = snapshot.packages.find((p) => p.name === name);
+        expect(pkg).toMatchObject({ version: devDependencies[name], source: `https://github.com/mosetta/${kit}` });
+        expect(pkg.modules.some((m) => m.kind === 'tile' && snapshot.tiles.includes(m.address))).toBe(true);
+      }
+      expect(snapshot.sharedPages).toContainEqual(expect.objectContaining({ name: 'workbench', locked: true }));
+      expect(Object.keys(snapshot.assets).length).toBeGreaterThan(0);
+      for (const [file, hash] of Object.entries(snapshot.assets)) {
+        const image = fs.readFileSync(path.join(out, file));
+        expect(createHash('sha256').update(image).digest('hex')).toBe(hash);
+      }
     }, COLD_BUILD_TIMEOUT);
   });
 });
 
-describe('Feature 12: Repo-wide invariants across all 28 palettes, kits, apps, examples & fixtures', () => {
+describe('Feature 12: Repo-wide invariants across all 26 palettes, kits, apps, examples & fixtures', () => {
   describe('Tier 1: Zero legacy manifests, zero legacy ns tokens, zero host URLs, zero forbidden fields, gitignore hygiene', () => {
     it('has zero legacy manifest files across mosetta/ and mosetta-cloud/', async () => {
       const mosettaHits = walkRepoFiles(MOSETTA_ROOT, { excludeDirs: DEFAULT_EXCLUDED_DIRS })
@@ -276,7 +276,7 @@ describe('Feature 12: Repo-wide invariants across all 28 palettes, kits, apps, e
       expect(violations).toEqual([]);
     });
 
-    it('has zero forbidden legacy fields across all 28 palette/app/example/fixture package.json files', () => {
+    it('has zero forbidden legacy fields across all 26 palette/app/example/fixture package.json files', () => {
       for (const relRoot of FORMER_PALETTE_ROOTS.filter(belongsToCheckout)) {
         const pkgPath = path.join(resolveWorkspaceRel(relRoot), 'package.json');
         const pkg = readJson(pkgPath);
@@ -292,9 +292,9 @@ describe('Feature 12: Repo-wide invariants across all 28 palettes, kits, apps, e
     });
   });
 
-  describe('Tier 2: Structural validity across all 28 palette roots, blueprints, dependencies & lint gates', () => {
-    it('gives all 28 former palette roots valid semver X.Y.Z, mosetta/exports declarations, and string exports["."]', () => {
-      expect(FORMER_PALETTE_ROOTS).toHaveLength(28);
+  describe('Tier 2: Structural validity across all 26 palette roots, blueprints, dependencies & lint gates', () => {
+    it('gives all 26 former palette roots valid semver X.Y.Z, mosetta/exports declarations, and string exports["."]', () => {
+      expect(FORMER_PALETTE_ROOTS).toHaveLength(26);
       for (const relRoot of FORMER_PALETTE_ROOTS.filter(belongsToCheckout)) {
         const pkg = readJson(path.join(resolveWorkspaceRel(relRoot), 'package.json'));
         expect(SEMVER_RE.test(pkg.version ?? ''), `${relRoot}: non-X.Y.Z version "${pkg.version}"`).toBe(true);
@@ -333,13 +333,11 @@ describe('Feature 12: Repo-wide invariants across all 28 palettes, kits, apps, e
         const pkg = readJson(path.join(resolveWorkspaceRel(relRoot), 'package.json'));
         expect(pkg.dependencies?.[expectedKit], `${relRoot}: missing ${expectedKit} in dependencies`).toBeTruthy();
       };
-      checkKitDep('mosetta/apps/playground', '@mosetta/ui-kit-react');
+      checkKitDep('mosetta/apps/cabinet', '@mosetta/ui-kit-react');
       checkKitDep('mosetta/examples/merch-shop/merch-store', 'shop-ui-kit');
 
       for (const relRoot of [
-        'mosetta/packages/ui-kit-react',
-        'mosetta/packages/blog-kit',
-        'mosetta/packages/i18n-kit',
+        ...KIT_ROOTS,
         'mosetta/packages/editor',
         'mosetta/packages/framework',
       ]) {
@@ -382,8 +380,8 @@ describe('Feature 12: Repo-wide invariants across all 28 palettes, kits, apps, e
   });
 });
 
-describe('Feature 14: Documentation (ADR-0093, ADR-0001 supersession, public guides & private docs)', () => {
-  describe('Tier 1: ADR-0093, ADR-0001 status & public guides hygiene', () => {
+describe('Feature 14: Documentation (ADR-0093, ADR-0001 supersession & private docs)', () => {
+  describe('Tier 1: ADR-0093, ADR-0001 status', () => {
     it.runIf(HAS_DOCS)('creates ADR-0093-*.md with accepted/implemented status superseding ADR-0001', () => {
       const decisionsDir = path.join(MOSETTA_DOCS_ROOT, 'docs', 'decisions');
       const matches = fs.readdirSync(decisionsDir).filter((n) => /^ADR-0093-.*\.md$/.test(n));
@@ -401,44 +399,6 @@ describe('Feature 14: Documentation (ADR-0093, ADR-0001 supersession, public gui
       );
       expect(adr01).toMatch(/устарел[ао]?|замен[её]н[ао]?|superseded/i);
       expect(adr01).toContain('ADR-0093');
-    });
-
-    it('has zero legacy ns references in any mosetta/apps/docs/guides/*.md file', () => {
-      const guidesDir = path.join(MOSETTA_ROOT, 'apps', 'docs', 'guides');
-      const guides = fs.readdirSync(guidesDir).filter((n) => n.endsWith('.md'));
-      expect(guides.length).toBeGreaterThan(0);
-      for (const file of guides) {
-        const text = fs.readFileSync(path.join(guidesDir, file), 'utf8');
-        expect(LEGACY_NS_RE.test(text), `guides/${file}`).toBe(false);
-      }
-    });
-
-    it(`has zero legacy manifest or ${LEGACY_DOCS_SITE} references in any mosetta/apps/docs/guides/*.md file`, () => {
-      const guidesDir = path.join(MOSETTA_ROOT, 'apps', 'docs', 'guides');
-      const guides = fs.readdirSync(guidesDir).filter((n) => n.endsWith('.md'));
-      for (const file of guides) {
-        const text = fs.readFileSync(path.join(guidesDir, file), 'utf8');
-        expect(LEGACY_MANIFEST_RE.test(text), `guides/${file} mentions legacy manifest`).toBe(false);
-        expect(text, `guides/${file} mentions stale ${LEGACY_DOCS_SITE} name`).not.toContain(LEGACY_DOCS_SITE);
-      }
-    });
-
-    it('has zero internal doc leaks in guides and documents package.json exports/mosetta and .mosetta/publish.json', () => {
-      const guidesDir = path.join(MOSETTA_ROOT, 'apps', 'docs', 'guides');
-      const guides = fs.readdirSync(guidesDir).filter((n) => n.endsWith('.md'));
-      const internalLeakRe = /\bADR-\d{3,4}\b|mosetta-docs\/|docs\/requirements\//;
-      const combined = [];
-
-      for (const file of guides) {
-        const text = fs.readFileSync(path.join(guidesDir, file), 'utf8');
-        expect(internalLeakRe.test(text), `guides/${file} leaks internal docs`).toBe(false);
-        combined.push(text);
-      }
-      const corpus = combined.join('\n');
-      expect(corpus).toContain('package.json');
-      expect(corpus).toContain('exports');
-      expect(corpus).toMatch(/"mosetta"|package\.json#mosetta|`mosetta`/);
-      expect(corpus).toContain('.mosetta/publish.json');
     });
   });
 
@@ -462,9 +422,7 @@ describe('Feature 14: Documentation (ADR-0093, ADR-0001 supersession, public gui
 
     it('removes stale legacy manifest and legacy ns instructions from key palette and app README.md files', () => {
       const readmes = [
-        'mosetta/packages/ui-kit-react/README.md',
-        'mosetta/packages/blog-kit/README.md',
-        'mosetta/apps/docs/README.md',
+        ...KIT_ROOTS.map((dir) => `${dir}/README.md`),
         'mosetta/examples/merch-shop/README.md',
         'mosetta/apps/api/README.md',
         'mosetta-cloud/apps/assistant/README.md',

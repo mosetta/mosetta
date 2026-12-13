@@ -62,7 +62,7 @@ describe('tools/lint/checkThemeColors', () => {
   it('supports explicit mosetta-allow-raw-color annotations and enforces token-only raw colors in token files', () => {
     const allowed = findRawColorViolations(
       '.swatch {\n  /* mosetta-allow-raw-color: demo swatch */\n  background: #ff00aa;\n}\n',
-      'apps/docs/tiles/swatch.css',
+      'apps/example/tiles/swatch.css',
     );
     expect(allowed).toEqual([]);
 

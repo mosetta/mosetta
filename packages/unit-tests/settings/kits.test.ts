@@ -3,21 +3,15 @@
 // the block, or looser than its form, would tell an assistant wrong.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { settingsJsonSchema } from '../../settings/src/settings';
 import type { z } from '../../settings/src/settings';
 import { checkSettings } from '../../settings/src/check';
+import { installedKits } from '../ui-kit/installedKits';
 
-const packages = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const KITS = ['ui-kit-react', 'blog-kit', 'i18n-kit'];
-
-const blocks = KITS.flatMap((kit) => {
-  const modules = path.join(packages, kit, 'tiles');
-  return fs.readdirSync(modules)
-    .filter((name) => fs.existsSync(path.join(modules, name, `${name}.component.tsx`)))
-    .map((name) => ({ kit, name, dir: path.join(modules, name) }));
-});
+const blocks = installedKits.flatMap(({ kit, tiles }) => fs.readdirSync(tiles)
+  .filter((name) => fs.existsSync(path.join(tiles, name, `${name}.component.tsx`)))
+  .map((name) => ({ kit, name, dir: path.join(tiles, name) })));
 
 interface IComponent { readonly default: { defaultSettings(): Record<string, unknown> } }
 interface IEditor { readonly default: { variants?: readonly { name: string; settings?: Record<string, unknown> }[] } }
@@ -41,4 +35,17 @@ describe('the kits\' blocks describe their settings', () => {
       expect(checkSettings(schema, { ...defaults, ...variant.settings }), `the variant ${variant.name}`).toEqual([]);
     }
   }, 15_000);
+});
+
+it('rejects invalid limits and overly long text across combined palette constraints', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      limit: { allOf: [{ type: 'number', minimum: 1 }, { type: 'number', maximum: 50 }] },
+      label: { type: 'string', maxLength: 4 },
+    },
+  };
+  expect(checkSettings(schema, { limit: 1, label: 'Blog' })).toEqual([]);
+  expect(checkSettings(schema, { limit: 0, label: 'Posts' }).map(({ path }) => path)).toEqual(['limit', 'label']);
+  expect(checkSettings(schema, { limit: 51 })).toMatchObject([{ path: 'limit' }]);
 });

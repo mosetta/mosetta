@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
@@ -7,6 +8,8 @@ export default defineConfig({
   test: {
     bail: 1,
     name: 'unit',
+    // Published Mosetta modules ship TS, TSX and decorators. Transform them alongside the consumer.
+    server: { deps: { inline: [/@mosetta\//] } },
     environment: 'node',
     include: [
       'packages/*/test/**/*.test.ts',
@@ -33,11 +36,24 @@ export default defineConfig({
   },
   resolve: {
     // Host/cloudflare adapter tests import the workerd-only entrypoint base class; a stand-in is enough here.
-    alias: {
-      'cloudflare:workers': fileURLToPath(new URL('./packages/unit-tests/cloudflareWorkersShim.ts', import.meta.url)),
-    },
+    // Exercise the released kits against this checkout's UI providers and schema helpers.
+    // The integration builds and each kit's own CI resolve the unmodified npm closure.
+    alias: [
+      ...['ui', 'settings', 'react', 'core', 'di', 'runtime'].flatMap((name) => {
+        const base = new URL('./packages/' + name + '/', import.meta.url);
+        const pkg = JSON.parse(readFileSync(new URL('package.json', base), 'utf8'));
+        return Object.entries(pkg.exports as Record<string, string>)
+          .filter(([, file]) => typeof file === 'string')
+          .map(([subpath, file]) => ({
+            find: new RegExp('^@mosetta/' + name + subpath.slice(1).replaceAll('.', '\\.') + '$'),
+            replacement: fileURLToPath(new URL(file, base)),
+          }));
+      }),
+      { find: 'cloudflare:workers', replacement: fileURLToPath(new URL('./packages/unit-tests/cloudflareWorkersShim.ts', import.meta.url)) },
+    ],
   },
   esbuild: {
     target: 'es2022',
+    jsx: 'automatic',
   },
 });

@@ -29,15 +29,10 @@
   "updateInternalDependencies": "patch",
   "ignore": [
     "@mosetta/api",
-    "@mosetta/docs",
     "@mosetta/builder",
-    "@mosetta/blog-kit",
     "@mosetta/editor",
-    "@mosetta/i18n-kit",
-    "@mosetta/ui-kit-react",
     "@mosetta/cabinet",
     "@mosetta/platform",
-    "@mosetta/playground",
     "@mosetta/integration-tests",
     "@mosetta/unit-tests"
   ]

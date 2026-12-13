@@ -976,16 +976,17 @@ function buildWelcomeHomeChildren(resolver) {
   ];
 }
 
-function buildTemplateEntities(resolver) {
-  const playgroundDir = path.join(REPO_ROOT, 'apps', 'playground');
+function buildTemplateEntities(resolver, cabinetDir = path.join(REPO_ROOT, 'apps', 'cabinet')) {
   const pageRootRef = resolver.require('@mosetta/editor', 'component', 'page');
   const hostFallbackRef = resolver.require('@mosetta/editor', 'component', 'hostFallback');
   const mcpServerRef = resolver.require('@mosetta/editor', 'server', 'mcp');
 
-  const loadPlaygroundDoc = (relPath, kind) => {
-    const raw = JSON.parse(fs.readFileSync(path.join(playgroundDir, relPath), 'utf8'));
-    return alignDocumentRefs(kind, raw, resolver, {});
-  };
+  // The template uses Cabinet's live Workbench routes with the portable editor shell.
+  const workbench = readDiskEntities(cabinetDir, 'pages', resolver, { legacyNamespace: '@mosetta/cabinet' })
+    .filter(({ name }) => /^workbench[A-Za-z]*$/.test(name))
+    .map((page) => ({ ...page, locked: true, doc: { ...page.doc, reference: pageRootRef, fallback: hostFallbackRef } }));
+  if (!workbench.some(({ name }) => name === 'workbench')) throw new Error('seed: missing Workbench declaration');
+  const theme = JSON.parse(fs.readFileSync(path.join(SCRIPT_DIR, 'template-theme.json'), 'utf8'));
 
   return [
     {
@@ -994,7 +995,7 @@ function buildTemplateEntities(resolver) {
       locked: false,
       type: 'unit',
       endpoint: null,
-      doc: loadPlaygroundDoc('prefabs/theme/versions/1.json', 'prefabs'),
+      doc: alignDocumentRefs('prefabs', theme, resolver, {}),
     },
     {
       kind: 'pages',
@@ -1037,62 +1038,7 @@ function buildTemplateEntities(resolver) {
         children: [],
       },
     },
-    {
-      kind: 'pages',
-      name: 'workbench',
-      locked: true,
-      type: null,
-      endpoint: null,
-      doc: loadPlaygroundDoc('pages/workbench/versions/1.json', 'pages'),
-    },
-    {
-      kind: 'pages',
-      name: 'workbenchEditor',
-      locked: true,
-      type: null,
-      endpoint: null,
-      doc: loadPlaygroundDoc('pages/workbenchEditor/versions/1.json', 'pages'),
-    },
-    {
-      kind: 'pages',
-      name: 'workbenchList',
-      locked: true,
-      type: null,
-      endpoint: null,
-      doc: loadPlaygroundDoc('pages/workbenchList/versions/1.json', 'pages'),
-    },
-    {
-      kind: 'pages',
-      name: 'workbenchTelemetry',
-      locked: true,
-      type: null,
-      endpoint: null,
-      doc: loadPlaygroundDoc('pages/workbenchTelemetry/versions/1.json', 'pages'),
-    },
-    {
-      kind: 'pages',
-      name: 'workbenchTelemetryEvents',
-      locked: true,
-      type: null,
-      endpoint: null,
-      doc: loadPlaygroundDoc('pages/workbenchTelemetryEvents/versions/1.json', 'pages'),
-    },
-    {
-      kind: 'pages',
-      name: 'workbenchTelemetryMetrics',
-      locked: true,
-      type: null,
-      endpoint: null,
-      doc: loadPlaygroundDoc('pages/workbenchTelemetryMetrics/versions/1.json', 'pages'),
-    },
-    {
-      kind: 'pages',
-      name: 'workbenchTelemetryCatalog',
-      locked: true,
-      type: null,
-      endpoint: null,
-      doc: loadPlaygroundDoc('pages/workbenchTelemetryCatalog/versions/1.json', 'pages'),
-    },
+    ...workbench,
   ];
 }
 
@@ -1495,7 +1441,7 @@ export async function seedSystemSiteContent(
     const resolver = await ensureCatalogsLoaded(s3, codeBucket, codePrivateBucket, catalogs);
     const builders = {
       cabinet: () => buildCabinetEntities(resolver, cabinetDir),
-      template: () => buildTemplateEntities(resolver),
+      template: () => buildTemplateEntities(resolver, cabinetDir),
       landing: () => buildLandingEntities(resolver),
     };
 

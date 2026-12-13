@@ -13,7 +13,10 @@
     "@mosetta/di": "workspace:*",
     "@mosetta/core": "workspace:*",
     "zod": "^3",
-    "jose": "6.2.18"
+    "jose": "6.2.18",
+    "@mosetta/ui-kit-react": "0.0.15",
+    "@mosetta/blog-kit": "0.0.13",
+    "@mosetta/i18n-kit": "0.0.19"
   },
   "dependencies": {
     "@mosetta/runtime": "workspace:*",

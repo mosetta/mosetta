@@ -20,7 +20,7 @@
     "@mosetta/server-action": "workspace:*",
     "@mosetta/tar": "workspace:*",
     "@mosetta/ui": "workspace:*",
-    "@mosetta/ui-kit-react": "workspace:*",
+    "@mosetta/ui-kit-react": "0.0.15",
     "@mosetta/workerd": "workspace:*",
     "esbuild-wasm": "0.24.2",
     "preact": "^10",

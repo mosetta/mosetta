@@ -56,7 +56,7 @@ function ensureDockerRunning() {
   if (probe.error) {
     fail(
       `Docker CLI not found (${probe.error.code}). Install Docker Desktop (macOS/Windows) or Docker Engine (Linux), `
-      + 'or use `pnpm dev:playground` for fast single-app development without Docker.',
+      + 'or use `pnpm dev` in https://github.com/mosetta/playground for fast single-app development without Docker.',
     );
   }
   if (probe.status !== 0) {

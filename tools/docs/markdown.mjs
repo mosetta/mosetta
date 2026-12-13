@@ -6,7 +6,7 @@ import { isValidPackageName } from '../../packages/core/src/naming.mjs';
 
 const escape = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-/** valid callout tones matching `apps/docs/tiles/callout` */
+/** valid callout tones matching `@mosetta/docs/callout` */
 export const CALLOUT_TONES = Object.freeze(['why', 'tip', 'note', 'warning']);
 
 const CALLOUT_TONE_SET = new Set(CALLOUT_TONES);

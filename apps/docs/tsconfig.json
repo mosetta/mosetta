@@ -1,6 +1,0 @@
-{
-  "extends": "@mosetta/core/tsconfig.base.json",
-  "compilerOptions": {
-    "rootDir": "../.."
-  }
-}

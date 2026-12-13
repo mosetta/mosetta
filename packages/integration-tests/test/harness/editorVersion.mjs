@@ -13,5 +13,6 @@ export const EDITOR_VERSION = version;
 /** an editor module's full id: `editorId('component', 'page')` */
 export const editorId = (type, name) => formatTileId({ pkg: '@mosetta/editor', version: EDITOR_VERSION, tile: name, facet: type });
 
-/** the UI kit's version as people write it (`0.0.9`) — a kit has a version of its own */
-export const KIT_VERSION = JSON.parse(fs.readFileSync(path.join(here, '..', '..', '..', 'ui-kit-react', 'package.json'), 'utf8')).version;
+/** Inspect the same published package that the render and editor fixtures build. */
+export const KIT_ROOT = fs.realpathSync(path.resolve(here, '../../node_modules/@mosetta/ui-kit-react'));
+export const { version: KIT_VERSION, repository: KIT_REPOSITORY } = JSON.parse(fs.readFileSync(path.join(KIT_ROOT, 'package.json'), 'utf8'));

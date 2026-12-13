@@ -10,6 +10,7 @@
 //   node tools/docs/docs.mjs site [--out build/docs]
 //                                             one document of everything: mosetta.md and index.html
 //                                             (navigation, anchors across packages)
+//   node tools/docs/docs.mjs export [--out build/reference]   portable JSON plus its diagram images
 //   node tools/docs/docs.mjs list             what is documented, by package
 //
 // A tile palette's blocks are documented the same way; here they are listed under their package,
@@ -19,7 +20,7 @@ import path from 'node:path';
 import { renderLinks, renderModule, renderPackageDocs, sectionIdOf, slugOf } from '../../packages/build/src/docs.mjs';
 import { resolveDiagramAsset } from './assets.mjs';
 import { gatherDocs } from './gather.mjs';
-import { gatherGuides } from './guides.mjs';
+import { exportReference } from './export.mjs';
 import { inline, markdownBlocks, markdownToHtml } from './markdown.mjs';
 
 const args = process.argv.slice(2);
@@ -33,8 +34,7 @@ const { repo, all, index, knownTiles, documented } = gatherDocs();
 const rel = (p) => path.relative(repo, p);
 
 const NOTE = 'Generated from the doc comments in this package\'s sources (`pnpm docs`) — to change it, change the comments.';
-const INTERNAL_LEAK_RE = /\bADR-\d{3,4}\b|mosetta-docs\/|docs\/requirements\//;
-
+const images = new Set();
 function validateDirectives(markdown, location, fromRepoFile, problems) {
   for (const block of markdownBlocks(markdown)) {
     if (block.type === 'preview') {
@@ -47,6 +47,7 @@ function validateDirectives(markdown, location, fromRepoFile, problems) {
         problems.push(`${location}: ${block.error}`);
       } else {
         const resolved = resolveDiagramAsset(block.src, fromRepoFile);
+        if (resolved.kind === 'repo') images.add(resolved.repoPath);
         if (resolved.kind === 'repo' && !fs.existsSync(path.join(repo, resolved.repoPath))) {
           problems.push(`${location}: diagram image not found at "${resolved.repoPath}"`);
         }
@@ -76,20 +77,12 @@ function check() {
       }
     }
   }
-  const guides = gatherGuides();
-  for (const g of guides) {
-    const loc = g.file || `apps/docs/guides/${g.slug}.md`;
-    validateDirectives(g.markdown, loc, loc, extraProblems);
-    if (INTERNAL_LEAK_RE.test(g.markdown)) {
-      extraProblems.push(`${loc}: public guide contains internal repository reference`);
-    }
-  }
   for (const p of problems) console.error(`${where(p)}: ${p.message}`);
   for (const msg of extraProblems) console.error(msg);
   const totalProblems = problems.length + extraProblems.length;
   const modules = documented.reduce((n, p) => n + p.modules.length, 0);
   const sections = documented.reduce((n, p) => n + p.modules.reduce((k, m) => k + m.sections.length, 0), 0);
-  console.log(`docs: ${modules} documented module(s) with ${sections} section(s) in ${documented.length} package(s), ${guides.length} guide(s); ${totalProblems} problem(s)`);
+  console.log(`docs: ${modules} documented module(s) with ${sections} section(s) in ${documented.length} package(s); ${totalProblems} problem(s)`);
   if (totalProblems) process.exit(1);
 }
 
@@ -104,7 +97,7 @@ function emit() {
   const only = opt('--only', null);
   let written = 0;
   for (const p of documented) {
-    if (only && p.name !== only) continue;
+    if (!p.dir.startsWith(path.join(repo, 'packages') + path.sep) || (only && p.name !== only)) continue;
     const file = path.join(p.dir, 'docs.md');
     fs.writeFileSync(file, renderPackageDocs({ name: p.name, description: p.description, note: NOTE, owners: p.owners }, index));
     console.log(`${rel(file)} — ${p.modules.length} module(s)`);
@@ -208,9 +201,16 @@ function site() {
   console.log(`${rel(path.join(out, 'mosetta.md'))}, ${rel(path.join(out, 'index.html'))} — ${documented.length} package(s)`);
 }
 
-const commands = { check, emit, site, list };
+async function snapshot() {
+  check();
+  const out = path.resolve(repo, opt('--out', 'build/reference'));
+  await exportReference({ repo, out, documented, knownTiles, images });
+  console.log(`${rel(out)}/api-v1.json — ${documented.length} package(s), ${images.size} image(s)`);
+}
+
+const commands = { check, emit, site, list, export: snapshot };
 if (!commands[command]) {
-  console.error(`docs: unknown command ${command} — check | emit | site | list`);
+  console.error(`docs: unknown command ${command} — check | emit | site | list | export`);
   process.exit(2);
 }
-commands[command]();
+await commands[command]();

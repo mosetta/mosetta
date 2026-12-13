@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { build, changesOf, sourceLinkOf } from '../../build/src/build.mjs';
 import { nodeBinding } from './harness/buildBinding.mjs';
-import { KIT_VERSION } from './harness/editorVersion.mjs';
+import { KIT_REPOSITORY, KIT_VERSION } from './harness/editorVersion.mjs';
 import { evaluateModule } from '../../cli/src/evaluate.mjs';
 import { readThreeTierCatalogFromMemFs } from './helpers/threeTierFixture.mjs';
 
@@ -30,10 +30,11 @@ describe('distributions in the catalog', () => {
 
   it('a library that brings blocks is an entity of its own: what it calls itself, its pictures, its source', () => {
     const ui = catalog.find((d) => d.id === UI_DIST_ID);
+    expect(sourceLinkOf(KIT_REPOSITORY)).toMatch(/^https:\/\/github\.com\/mosetta\//);
     expect(ui).toMatchObject({
       reference: { namespace: '@mosetta/ui-kit-react', name: '@mosetta/ui-kit-react', type: 'distribution', version: KIT_VERSION },
       title: 'UI kit',
-      source: 'https://github.com/mosetta/mosetta/tree/HEAD/packages/ui-kit-react',
+      source: sourceLinkOf(KIT_REPOSITORY),
     });
     expect(ui.description, 'from its package.json#mosetta').toMatch(/everyday blocks/);
     expect(ui.icon).toMatch(/^icon\.[0-9a-f]{10}\.svg$/);

@@ -9,6 +9,6 @@
   },
   "mosetta": {},
   "dependencies": {
-    "@mosetta/ui-kit-react": "workspace:*"
+    "@mosetta/ui-kit-react": "0.0.15"
   }
 }

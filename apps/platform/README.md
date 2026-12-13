@@ -1,5 +1,7 @@
 # mosetta platform tile palette
 
+The pinned UI, blog and i18n palettes come from npm. Publish each new kit from its own repository before updating this project.
+
 The code every project of the platform's shared Worker runs: the UI kits, the blog kit, i18n and
 the editor. It has no tiles or pages of its own — a project's blueprints live in its own content and
 reference these tiles.

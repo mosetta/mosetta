@@ -3,7 +3,7 @@
 Run the complete Mosetta platform locally (`supabase/edge-runtime` + `sqld` + `Garage v2` + `Caddy`
 + built-in `dev-idp`) with a single command — no `/etc/hosts` edits and no external OIDC accounts.
 
-> **Just editing tiles or a single site?** Use `pnpm dev:playground` instead — it runs directly on
+> **Just editing tiles or a single site?** Use `pnpm dev` in https://github.com/mosetta/playground instead — it runs directly on
 > `workerd` with zero Docker overhead.
 
 ## Start

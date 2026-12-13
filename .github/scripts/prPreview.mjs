@@ -10,15 +10,11 @@ export const COMMENT_MARKER = '<!-- mosetta-draft-preview -->';
 
 const DRAFT_PALETTES = [
   { name: '@mosetta/cabinet', project: 'cabinet', root: 'apps/cabinet', prefixes: ['apps/cabinet/'] },
-  { name: '@mosetta/docs', project: 'docs', root: 'apps/docs', prefixes: ['apps/docs/'] },
 ];
 
 const PLATFORM_BUNDLE_PREFIXES = [
   'apps/platform/',
   'packages/editor/',
-  'packages/ui-kit-react/',
-  'packages/blog-kit/',
-  'packages/i18n-kit/',
 ];
 
 const HOST_LAYER_PREFIXES = [

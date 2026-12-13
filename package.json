@@ -19,8 +19,6 @@
     "test": "pnpm run check && pnpm run test:integration && pnpm run test:integration:exclusive",
     "release:version": "changeset version && pnpm install --lockfile-only",
     "release:publish": "pnpm -r publish",
-    "start:playground:dev": "node packages/cli/bin/mosetta.mjs dev --root apps/playground --write",
-    "dev:playground": "node packages/cli/bin/mosetta.mjs dev --root apps/playground --write",
     "vps:bundle": "node packages/vps/scripts/bundle.mjs",
     "vps:backup:bundle": "node packages/backup/scripts/bundleCli.mjs",
     "dev:platform": "node deploy/local/start.mjs",
@@ -35,7 +33,8 @@
     "ui-registry:check": "node tools/ui-registry/cli.mjs check --mode mosetta",
     "ui-registry:report": "node tools/ui-registry/cli.mjs report --mode mosetta",
     "action-registry:check": "node tools/action-registry/cli.mjs check --mode mosetta",
-    "action-registry:report": "node tools/action-registry/cli.mjs report --mode mosetta"
+    "action-registry:report": "node tools/action-registry/cli.mjs report --mode mosetta",
+    "docs:export": "node tools/docs/docs.mjs export"
   },
   "pnpm": {
     "overrides": {
@@ -53,6 +52,9 @@
     "oxlint": "^1.95.0",
     "oxlint-tsgolint": "^7.0.2008",
     "typescript": "^5",
-    "vitest": "^3.2.0"
+    "vitest": "^3.2.0",
+    "@mosetta/ui-kit-react": "0.0.15",
+    "@mosetta/blog-kit": "0.0.13",
+    "@mosetta/i18n-kit": "0.0.19"
   }
 }

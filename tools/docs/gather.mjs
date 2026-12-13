@@ -1,6 +1,6 @@
 // THE REPOSITORY'S DOCUMENTATION, GATHERED: every public package's doc comments (@mosetta/build/docs)
 // — its modules from `src` and its tile palette's blocks from `tiles` — in one index whose links
-// resolve across all of them. Also lists every tile address in public packages and `apps/docs` so
+// resolve across all of them. Also lists every tile address in installed palettes so
 // `@preview` directives can be validated by `docs:check`.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,25 +19,37 @@ const fileSystem = {
   readDir: (dir) => fs.readdirSync(dir, { withFileTypes: true }).map((e) => ({ name: e.name, isDirectory: e.isDirectory() })),
 };
 
-/**
- * All tile addresses (`<package>/<tile>`) exported by public packages and `apps/docs` so
- * `@preview` blocks in `@doc` comments and guides can be validated strictly.
- */
+function packageDirectories(repo) {
+  const paths = fs.readdirSync(path.join(repo, 'packages'), { withFileTypes: true })
+    .filter((e) => e.isDirectory() && fs.existsSync(path.join(repo, 'packages', e.name, 'package.json')))
+    .map((e) => path.join(repo, 'packages', e.name));
+  // Only the pinned first-party palettes belong to the public manual. Never traverse node_modules.
+  const manifest = path.join(repo, 'package.json');
+  const installed = fs.existsSync(manifest) ? fileSystem.readJson(manifest).devDependencies : {};
+  for (const name of ['ui-kit-react', 'blog-kit', 'i18n-kit']) {
+    const pkg = '@mosetta/' + name;
+    if (installed?.[pkg] && !paths.includes(path.join(repo, 'packages', name))) {
+      paths.push(path.join(repo, 'node_modules', pkg));
+    }
+  }
+  return paths;
+}
+
+/** All tile addresses available to @preview in doc comments. */
 export function knownTilesOf(repo = REPO) {
   const tiles = new Set();
-  const scanRoots = [path.join(repo, 'packages'), path.join(repo, 'apps')];
-  for (const root of scanRoots) {
-    if (!fs.existsSync(root)) continue;
-    for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const dir = path.join(root, entry.name);
-      const pkgFile = path.join(dir, 'package.json');
-      if (!fs.existsSync(pkgFile)) continue;
-      const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
-      if (typeof pkg.name !== 'string' || !pkg.name) continue;
-      for (const tile of discoverTilesIn(fileSystem, { dir, namespace: pkg.name, version: pkg.version ?? '0.0.0' })) {
-        tiles.add(`${pkg.name}/${tile.name}`);
-      }
+  const apps = path.join(repo, 'apps');
+  const dirs = packageDirectories(repo);
+  if (fs.existsSync(apps)) {
+    for (const entry of fs.readdirSync(apps, { withFileTypes: true })) {
+      if (entry.isDirectory() && fs.existsSync(path.join(apps, entry.name, 'package.json'))) dirs.push(path.join(apps, entry.name));
+    }
+  }
+  for (const dir of dirs) {
+    const pkg = fileSystem.readJson(path.join(dir, 'package.json'));
+    if (typeof pkg.name !== 'string' || !pkg.name) continue;
+    for (const tile of discoverTilesIn(fileSystem, { dir, namespace: pkg.name, version: pkg.version ?? '0.0.0' })) {
+      tiles.add(`${pkg.name}/${tile.name}`);
     }
   }
   return tiles;
@@ -48,9 +60,7 @@ export function knownTilesOf(repo = REPO) {
  * palette's tiles (from `package.json#exports`), each package with the owners its modules are addressed under.
  */
 function packagesOf(repo) {
-  const dirs = fs.readdirSync(path.join(repo, 'packages'), { withFileTypes: true })
-    .filter((e) => e.isDirectory() && fs.existsSync(path.join(repo, 'packages', e.name, 'package.json')))
-    .map((e) => path.join(repo, 'packages', e.name));
+  const dirs = packageDirectories(repo);
   const out = [];
   for (const dir of dirs) {
     const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
@@ -76,7 +86,7 @@ function packagesOf(repo) {
         tiles.push(module);
       }
     }
-    out.push({ dir, name: pkg.name, description: pkg.description ?? '', palette, owners, modules: [...modules, ...tiles] });
+    out.push({ dir, name: pkg.name, version: pkg.version, description: pkg.description ?? '', palette, owners, modules: [...modules, ...tiles] });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }

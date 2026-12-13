@@ -2,7 +2,7 @@
 // provider, a field links and unlinks, and a provider binds its whole scope in one go.
 import { describe, expect, it } from 'vitest';
 import { RefsEditing } from '../../editor/tiles/content/refsEditing';
-import { i18nRefs } from '../../i18n-kit/tiles/i18n/i18nCommon';
+import i18n from '@mosetta/i18n-kit/i18n';
 import type { ITilesHolder, IRefTreeNode } from '@mosetta/runtime/client';
 
 const I18N = '@mosetta/i18n-kit@0.0.1/i18n';
@@ -12,7 +12,7 @@ const LINK = '@mosetta/ui-kit-react@0.0.1/link';
 const LEGACY = 'acme@0.0.1/badge';
 
 const modules: Record<string, unknown> = {
-  [I18N]: { provides: { name: 'i18n', refs: i18nRefs, type: 'text' } },
+  [I18N]: i18n,
   [TEXT]: { bindable: { text: 'text' } },
   [BOX]: {},
   // a field of another type: never i18n's — not offered, not taken

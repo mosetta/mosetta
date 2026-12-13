@@ -9,17 +9,17 @@
     "deploy": "node ../../packages/cli/bin/mosetta.mjs deploy --root ."
   },
   "dependencies": {
-    "@mosetta/blog-kit": "workspace:*",
+    "@mosetta/blog-kit": "0.0.13",
     "@mosetta/content": "workspace:*",
     "@mosetta/core": "workspace:*",
     "@mosetta/di": "workspace:*",
     "@mosetta/editor": "workspace:*",
     "@mosetta/framework": "workspace:*",
-    "@mosetta/i18n-kit": "workspace:*",
+    "@mosetta/i18n-kit": "0.0.19",
     "@mosetta/react": "workspace:*",
     "@mosetta/runtime": "workspace:*",
     "@mosetta/ui": "workspace:*",
-    "@mosetta/ui-kit-react": "workspace:*",
+    "@mosetta/ui-kit-react": "0.0.15",
     "react": "*",
     "react-dom": "*"
   },

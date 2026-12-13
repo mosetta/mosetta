@@ -29,7 +29,6 @@ import {
 import { DocIndex } from '../../build/src/docs.mjs';
 import { gatherDocs, knownTilesOf } from '../../../tools/docs/gather.mjs';
 import { markdownBlocks } from '../../../tools/docs/markdown.mjs';
-import { docsSitePages } from '../../../tools/docs/sitePages.mjs';
 import {
   classifyChanges as classifyMosettaChanges,
   renderComment as renderMosettaComment,
@@ -183,6 +182,8 @@ function makeVpsSeedCatalogs() {
   ];
   const cabinetPublic = [
     mkEntry('@mosetta/cabinet@0.0.1/home/component'),
+    mkEntry('@mosetta/cabinet@0.0.1/main/component'),
+    mkEntry('@mosetta/cabinet@0.0.1/fallback/component'),
     mkEntry('@mosetta/cabinet@0.0.1/login/component'),
   ];
   const cabinetPrivate = [];
@@ -914,104 +915,17 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       }
     });
 
-    it('F13-T1.3 tools/docs/sitePages.mjs builds pages with canonical @mosetta/docs & @mosetta/ui-kit-react refs and @preview blocks', () => {
-      const index = new DocIndex();
-      const uiModule = {
-        address: '@mosetta/ui-kit-react/card',
-        owner: '@mosetta/ui-kit-react',
-        name: 'card',
-        kind: 'tile',
-        title: 'Card',
-        body: 'Card block.',
-        files: ['tiles/card/card.component.tsx'],
-        sections: [],
-      };
-      index.add(uiModule);
-
-      const documented = [
-        {
-          name: '@mosetta/ui-kit-react',
-          description: 'UI kit',
-          palette: { title: 'UI Kit' },
-          owners: ['@mosetta/ui-kit-react'],
-          modules: [uiModule],
-        },
-        {
-          name: '@mosetta/docs',
-          description: 'Docs tiles',
-          palette: { title: 'Docs' },
-          owners: ['@mosetta/docs'],
-          modules: [],
-        },
-      ];
-      const guides = [
-        {
-          slug: 'getting-started',
-          title: 'Getting Started',
-          description: 'Intro guide',
-          markdown: '# Intro\n\n@preview @mosetta/ui-kit-react/card | Card Preview | {"text":"hello"}\n',
-        },
-      ];
-
-      const pages = docsSitePages({
-        documented,
-        index,
-        refs: {
-          ui: (tile) => `@mosetta/ui-kit-react@1.0.0/${tile}`,
-          docs: (tile) => `@mosetta/docs@1.0.0/${tile}`,
-          tile: (addr) => {
-            if (addr === 'docs/demoMosaic') {
-              throw new Error('legacy docs/demoMosaic address passed to refs.tile');
-            }
-            if (addr === '@mosetta/ui-kit-react/card') return '@mosetta/ui-kit-react@1.0.0/card';
-            if (addr === '@mosetta/docs/demoMosaic') return '@mosetta/docs@1.0.0/demoMosaic';
-            return null;
-          },
-        },
-        guides,
-      });
-
-      const homePage = pages.find((p) => p.route === '/');
-      expect(homePage).toBeTruthy();
-      expect(pages.some((p) => p.route.includes('getting-started'))).toBe(true);
-
-      const uiPkgPage = pages.find((p) => p.route === '/ui-kit-react');
-      expect(uiPkgPage?.layout?.settings?.sectionLabel).toMatch(/Tile Palette.*@mosetta\/ui-kit-react/);
-
-      const pkgGrid = (homePage?.layout?.children ?? []).find((n) => n.settings?.heading === 'Packages & Tile Palettes');
-      const pkgItems = pkgGrid ? JSON.parse(pkgGrid.settings.itemsJson) : [];
-      const uiCard = pkgItems.find((item) => item.title === '@mosetta/ui-kit-react');
-      expect(uiCard?.badge).toBeTruthy();
-      expect(uiCard?.badge).not.toMatch(/^\d+ mod$/);
-
-      const serialized = JSON.stringify(pages);
-      expect(LEGACY_NS_RE.test(serialized)).toBe(false);
-      expect(LEGACY_DOCS_SITE_RE.test(serialized)).toBe(false);
-      expect(serialized).toContain('@mosetta/ui-kit-react@1.0.0/card');
-      expect(serialized).toContain('@mosetta/docs@1.0.0/demoMosaic');
-
-      // Also verify PageBlocks.resolveTile fallback when refs.tile is omitted
-      const fallbackPages = docsSitePages({
-        documented,
-        index,
-        refs: {
-          ui: (tile) => `@mosetta/ui-kit-react@1.0.0/${tile}`,
-          docs: (tile) => `@mosetta/docs@1.0.0/${tile}`,
-        },
-        guides,
-      });
-      const fallbackSerialized = JSON.stringify(fallbackPages);
-      expect(fallbackSerialized).toContain('@mosetta/docs@1.0.0/demoMosaic');
-      expect(fallbackSerialized).toContain('@mosetta/ui-kit-react@1.0.0/card');
-    });
-
     it('F13-T1.4 PR preview scripts in both repos classify changes and publish without touching legacy manifests', async () => {
       const mosettaResult = classifyMosettaChanges([
         'apps/cabinet/package.json',
-        'apps/docs/guides/intro.md',
+        'packages/editor/package.json',
         'packages/core/src/naming.ts',
       ]);
-      expect(mosettaResult.palettes.length).toBeGreaterThanOrEqual(2);
+      expect(mosettaResult.palettes.map((palette) => palette.name)).toEqual(['@mosetta/cabinet']);
+      expect(mosettaResult.platformAreas).toContain('packages/editor');
+      expect(classifyMosettaChanges(['apps/docs/guides/intro.md', 'packages/blog-kit/package.json'])).toEqual({
+        palettes: [], platformAreas: [], hostAreas: [],
+      });
       expect(mosettaResult.hostAreas).toContain('packages/core');
       const mosettaResults = new Map(
         mosettaResult.palettes.flatMap((p) => [
@@ -1098,7 +1012,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
     });
 
     it('includes a palette page declaration in the exact build and push release', async () => {
-      const rootDir = path.join(MOSETTA_ROOT, 'packages', 'blog-kit');
+      const rootDir = fs.realpathSync(path.join(MOSETTA_ROOT, 'node_modules', '@mosetta', 'blog-kit'));
       const outDir = tracker.makeTempDir('managed-pages-build-');
       const version = '9.8.7';
       const palette = '@mosetta/blog-kit';
@@ -1112,11 +1026,11 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       expect(declaration).toMatchObject({
         format: 1, palette, version,
         entries: [
-          { kind: 'pages', name: 'blog', document: { children: [
+          { kind: 'pages', name: 'blog', document: { pattern: '/blog', children: [
             { id: 'blogHeading' }, { reference: `${palette}@live/blogIntro/prefab` },
             { reference: `${palette}@${version}/articleList` },
           ] } },
-          { kind: 'pages', name: 'blogArticle' },
+          { kind: 'pages', name: 'blogArticle', document: { pattern: '/blog/{slug}' } },
           { kind: 'prefabs', name: 'blogIntro' },
         ],
       });
@@ -1128,7 +1042,24 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
     it('packs Workbench with the app frame and the matching platform block versions', async () => {
       const pack = path.join(MOSETTA_ROOT, 'tools', 'system-pages', 'release.mjs');
       const editor = readJson(path.join(MOSETTA_ROOT, 'packages', 'editor', 'package.json')).version;
-      const apps = [path.join(MOSETTA_ROOT, 'apps', 'cabinet'), path.join(MOSETTA_ROOT, 'apps', 'docs')];
+      // An external system app uses the editor frame and the public system-pages declaration.
+      const external = tracker.makeTempDir('system-external-');
+      writeFiles(external, {
+        'package.json': JSON.stringify({ name: '@mosetta/docs', version: '1.0.0' }),
+        'system-pages.mjs': `
+          export function systemPages({ editorVersion, uiVersion }) {
+            return [{
+              kind: 'pages', name: 'home',
+              document: {
+                id: 'home', pattern: '/', reference: '@mosetta/editor@' + editorVersion + '/page',
+                children: [{ id: 'intro', reference: '@mosetta/ui-kit-react@' + uiVersion + '/text' }],
+              },
+            }];
+          }
+        `,
+      });
+      const ui = readJson(path.join(MOSETTA_ROOT, 'node_modules', '@mosetta', 'ui-kit-react', 'package.json')).version;
+      const apps = [path.join(MOSETTA_ROOT, 'apps', 'cabinet'), external];
       for (const app of apps) {
         const { name, version } = readJson(path.join(app, 'package.json'));
         const dist = tracker.makeTempDir('system-palette-pages-');
@@ -1149,7 +1080,10 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
           document: { reference: `@mosetta/editor@${editor}/mcp/server`, endpoint: { handler: 'mcp' } },
         });
         if (name === '@mosetta/docs') {
-          expect(entries.find((entry) => entry.name === 'mcpReference')?.document.pattern).toBe('/mcp-reference');
+          expect(entries.find((entry) => entry.name === 'home')?.document).toMatchObject({
+            pattern: '/', reference: `@mosetta/editor@${editor}/page`,
+            children: [{ reference: `@mosetta/ui-kit-react@${ui}/text` }],
+          });
         }
       }
     });
@@ -1182,6 +1116,10 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
         }),
       });
 
+      const pages = path.join(MOSETTA_ROOT, 'apps', 'cabinet', 'pages');
+      for (const name of fs.readdirSync(pages).filter((entry) => entry.startsWith('workbench'))) {
+        fs.cpSync(path.join(pages, name), path.join(cabinetDir, 'pages', name), { recursive: true });
+      }
       const { fetchImpl, s3Puts } = createVpsSeedFetchMock();
       const seeded = await seedSystemSiteContent(
         {
@@ -1202,6 +1140,10 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       expect(allBodies).toContain('@mosetta/cabinet@0.0.1/home');
       expect(allBodies).toContain('@mosetta/editor@0.0.1/page');
       expect(allBodies).toContain('template@live/theme/prefab');
+      const template = s3Puts.filter(({ pathname }) => pathname.includes('/template/')).map((put) => put.body).join('\n');
+      expect(template).toContain('@mosetta/editor@live/workbench/prefab');
+      expect(template).toContain('@mosetta/editor@0.0.1/workbenchHome');
+      expect(template).not.toContain('@mosetta/cabinet@');
     });
   });
 
@@ -1270,7 +1212,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
 
     it('F13-T2.3 Compose & platform tools contain zero legacy ns, legacy manifest, or stale docs name', () => {
       const files = [
-        path.join(MOSETTA_ROOT, 'tools', 'docs', 'compose.mjs'),
+        path.join(MOSETTA_ROOT, 'apps', 'cabinet', 'system-pages.mjs'),
         path.join(MOSETTA_CLOUD_ROOT, 'tools', 'cabinet', 'compose.mjs'),
         path.join(MOSETTA_CLOUD_ROOT, 'tools', 'landing', 'compose.mjs'),
         path.join(MOSETTA_CLOUD_ROOT, 'tools', 'platform', 'systemProject.mjs'),
@@ -1284,7 +1226,7 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
         expect(LEGACY_DOCS_SITE_RE.test(text), `${filePath}: stale docs pkg`).toBe(false);
       }
 
-      expect(fs.readFileSync(files[0], 'utf8')).toContain('@mosetta/docs');
+      expect(fs.readFileSync(files[0], 'utf8')).toContain('systemPages');
       if (HAS_CLOUD) {
         expect(fs.readFileSync(files[1], 'utf8')).toContain('@mosetta/cabinet');
         expect(fs.readFileSync(files[2], 'utf8')).toContain('system-pages.mjs');
@@ -1317,12 +1259,12 @@ describe('Feature 13: Tools, compose scripts, CI workflows & VPS deploy scripts'
       }
 
       const skippedBody = renderMosettaComment({
-        palettes: [{ name: '@mosetta/docs', root: 'apps/docs' }],
+        palettes: [{ name: '@mosetta/cabinet', root: 'apps/cabinet' }],
         platformAreas: [],
         hostAreas: [],
         results: new Map([
-          ['@mosetta/docs:stage-cf', { status: 'skipped', detail: 'no token' }],
-          ['@mosetta/docs:stage-vps', { status: 'error', detail: 'network timeout' }],
+          ['@mosetta/cabinet:stage-cf', { status: 'skipped', detail: 'no token' }],
+          ['@mosetta/cabinet:stage-vps', { status: 'error', detail: 'network timeout' }],
         ]),
       });
       expect(skippedBody).toContain('<!-- mosetta-draft-preview -->');

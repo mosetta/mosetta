@@ -109,6 +109,18 @@ jobs:
         if: steps.detect.outputs.should_run == 'true'
         run: pnpm run docs
 
+      - name: Export the portable API reference
+        if: steps.detect.outputs.should_run == 'true'
+        run: pnpm run docs:export
+
+      - name: Store API reference for mosetta/docs
+        if: steps.detect.outputs.should_run == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: api-v1-${{ github.sha }}
+          path: build/reference/
+          if-no-files-found: error
+
       - name: Stamp ephemeral stage snapshot versions (no git commit)
         id: stamp_stage
         if: steps.detect.outputs.should_run == 'true' && steps.detect.outputs.mode == 'stage'

@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { describe, expect, it } from 'vitest';
-import type { IComponentSide } from '@mosetta/react';
+import { describe, expect, it, vi } from 'vitest';
+import { defineComponentSide, type IComponentSide } from '@mosetta/react';
 import { renderTile } from '../src/testing';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -12,11 +12,11 @@ const IGNORED_DIRS = new Set(['node_modules', 'dist', '.git', '.mosetta', 'build
 // Headless utility tiles that intentionally render no DOM in full-app preview (they act on the
 // host/document or wrap children) while still rendering a descriptive specimen card in palette mode.
 const HEADLESS_IN_FULL_PREVIEW = new Set([
-  'packages/blog-kit/tiles/script/script.component.tsx',
+  'node_modules/@mosetta/blog-kit/tiles/script/script.component.tsx',
+  'node_modules/@mosetta/i18n-kit/tiles/i18n/i18n.component.tsx',
+  'node_modules/@mosetta/ui-kit-react/tiles/theme/theme.component.tsx',
   'packages/editor/tiles/previewBridge/previewBridge.component.tsx',
   'packages/framework/tiles/updater/updater.component.tsx',
-  'packages/i18n-kit/tiles/i18n/i18n.component.tsx',
-  'packages/ui-kit-react/tiles/theme/theme.component.tsx',
 ]);
 
 // Explicitly documented read-only serverAction allowlist for preview mode (empty by default).
@@ -39,21 +39,32 @@ function hasVisibleContent(container: HTMLElement): boolean {
   return false;
 }
 
+const KIT_DIRS = ['ui-kit-react', 'blog-kit', 'i18n-kit'].map((name) => 'node_modules/@mosetta/' + name);
+const panel = defineComponentSide<Record<string, unknown>>({
+  Component: () => 'Dock child',
+  defaultSettings: () => ({}),
+});
 const ALL_TILES = [
+  ...KIT_DIRS.flatMap((dir) => walkTileComponents(path.join(REPO_ROOT, dir, 'tiles'))),
   ...walkTileComponents(path.join(REPO_ROOT, 'packages')),
   ...walkTileComponents(path.join(REPO_ROOT, 'apps')),
 ].sort();
 
-describe('All Mosetta UI tiles preview contract (PM-0039)', () => {
+describe('Workspace UI tiles preview contract', () => {
   it('discovers all first-party UI tiles dynamically', () => {
-    expect(ALL_TILES.length).toBeGreaterThanOrEqual(60);
+    // The documentation site tests its 13 additional tiles in its own CI.
+    expect(ALL_TILES.length).toBeGreaterThanOrEqual(49);
+    for (const [dir, minimum] of [['packages/editor', 16], ['packages/framework', 1], ['apps/cabinet', 6]] as const) {
+      expect(ALL_TILES.filter((file) => file.startsWith(path.join(REPO_ROOT, dir) + path.sep)).length, dir)
+        .toBeGreaterThanOrEqual(minimum);
+    }
   });
 
   for (const absPath of ALL_TILES) {
     const rel = path.relative(REPO_ROOT, absPath).split(path.sep).join('/');
 
     it(`${rel} renders safely in palette and fullApp preview with 0 network/action calls`, async () => {
-      const mod = await import(pathToFileURL(absPath).href) as { default?: IComponentSide<Record<string, unknown>> & { mount?: unknown } };
+      const mod = await import(pathToFileURL(fs.realpathSync(absPath)).href) as { default?: IComponentSide<Record<string, unknown>> & { mount?: unknown } };
       expect(mod.default, `${rel} must default-export a defineComponentSide tile`).toBeTruthy();
       const tile = mod.default!;
       // Structural root mount tiles (`defineRootComponentSide`) mount the entire application tree
@@ -61,6 +72,15 @@ describe('All Mosetta UI tiles preview contract (PM-0039)', () => {
       if (typeof tile.mount === 'function') return;
 
       for (const mode of ['palette', true] as const) {
+        const name = path.basename(absPath, '.component.tsx');
+        // jsdom provides no layout observer. Verify a real dock child, not an error boundary.
+        if (name === 'dock') vi.stubGlobal('ResizeObserver', class {
+          observe() {}
+
+          unobserve() {}
+
+          disconnect() {}
+        });
         const fetchCalls: string[] = [];
         const savedFetch = globalThis.fetch;
         globalThis.fetch = (input: RequestInfo | URL) => {
@@ -72,9 +92,14 @@ describe('All Mosetta UI tiles preview contract (PM-0039)', () => {
         try {
           await using rendered = await renderTile(tile, {
             previewMode: mode,
-            reference: `@preview/${path.basename(path.dirname(absPath))}@0.0.1/${path.basename(absPath, '.component.tsx')}`,
+            reference: `@preview/kit@0.0.1/${name}`,
+            ...(name === 'dock' ? {
+              settings: { panels: [{ id: 'tab', child: 'body', title: 'Preview', dock: 'center' }] },
+              children: [{ id: 'body', tile: panel }],
+            } : {}),
           });
           await rendered.flush(6);
+          if (name === 'dock') expect(rendered.text()).toContain('Dock child');
 
           expect(fetchCalls, `${rel} (${String(mode)}) must not call fetch() in preview mode`).toEqual([]);
 
@@ -92,6 +117,7 @@ describe('All Mosetta UI tiles preview contract (PM-0039)', () => {
           }
         } finally {
           globalThis.fetch = savedFetch;
+          if (name === 'dock') vi.unstubAllGlobals();
         }
       }
     });

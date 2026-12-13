@@ -23,7 +23,7 @@
   <a href="#see-it-in-code"><strong>Examples</strong></a> ·
   <a href="#why-a-mosaic-beats-a-monolith"><strong>Why Mosaic</strong></a> ·
   <a href="#self-hosting--deployment"><strong>Self-Hosting</strong></a> ·
-  <a href="apps/docs/guides/why-mosetta.md"><strong>Docs</strong></a> ·
+  <a href="https://github.com/mosetta/docs/blob/main/guides/why-mosetta.md"><strong>Docs</strong></a> ·
   <a href="https://mosetta.github.io/mosetta/quality/"><strong>Quality Dashboard</strong></a> ·
   <a href="examples/merch-shop/README.md"><strong>Live Storefront Demo</strong></a>
 </p>
@@ -161,7 +161,7 @@ Mosetta keeps application code 100% portable across runtimes and hosting environ
 
 | Mode | Command / Guide | Best for |
 |---|---|---|
-| **Local dev server** | `npx mosetta dev` (or `pnpm dev:playground` in repo) | Instant ~15 ms tile rebuilds + visual editor on `workerd`, zero Docker |
+| **Local dev server** | `npx mosetta dev` in the [Playground](https://github.com/mosetta/playground) | Instant ~15 ms tile rebuilds + visual editor on `workerd`, zero Docker |
 | **Static SPA / CDN** | `npx mosetta build --spa` | Static hosting loading tiles from any CDN or S3 URL |
 | **Full local platform** | `pnpm dev:platform` ([`deploy/local/`](deploy/local/)) | Complete local multi-tenant stack (`edge-runtime` + `sqld` + `Garage` + `Caddy`) |
 | **Self-hosted Linux VPS** | [`deploy/vps/`](deploy/vps/README.md) | One-command production stack with prebuilt GHCR images, automatic HTTPS, custom domains, passkey OIDC, and encrypted S3 backups |
@@ -170,16 +170,16 @@ Mosetta keeps application code 100% portable across runtimes and hosting environ
 
 ## Documentation
 
-Mosetta's documentation is **generative by design**: package docs, tile settings tables, callouts, and **live interactive tile previews** are authored directly inside `@doc` comments next to the code and assembled automatically by `tools/docs/` into the `apps/docs` Mosetta site.
+Run `pnpm docs:export` to collect the API reference from `@doc` comments in the packages and installed kits. The [documentation site](https://github.com/mosetta/docs) combines this snapshot with its guides and live tile previews.
 
 | Guide | What you'll learn |
 |---|---|
-| [Why Mosetta — Mosaic Over Monolith](apps/docs/guides/why-mosetta.md) | Why Day-2 monoliths slow teams down and how autonomous tiles solve it |
-| [How Mosetta Works](apps/docs/guides/how-it-works.md) | The 4-piece mental model: Tiles, Palettes, Blueprints, and the Factory |
-| [Quick Start](apps/docs/guides/quick-start.md) | Build and ship your first full-stack React + SQLite tile |
-| [How Mosetta Compares](apps/docs/guides/compare.md) | Honest trade-offs vs. AI builders, visual CMS, Module Federation, and Next.js |
-| [Open Protocol & Self-Hosting](apps/docs/guides/self-hosting-and-platform.md) | Portable `workerd` + S3 + SQLite architecture and self-hosting options |
-| [Packages, CLI & Protocol Reference](apps/docs/guides/packages-and-protocol.md) | Complete CLI flags, tile sides, blueprint format, glossary, and 23-package catalog |
+| [Why Mosetta — Mosaic Over Monolith](https://github.com/mosetta/docs/blob/main/guides/why-mosetta.md) | Why Day-2 monoliths slow teams down and how autonomous tiles solve it |
+| [How Mosetta Works](https://github.com/mosetta/docs/blob/main/guides/how-it-works.md) | The 4-piece mental model: Tiles, Palettes, Blueprints, and the Factory |
+| [Quick Start](https://github.com/mosetta/docs/blob/main/guides/quick-start.md) | Build and ship your first full-stack React + SQLite tile |
+| [How Mosetta Compares](https://github.com/mosetta/docs/blob/main/guides/compare.md) | Honest trade-offs vs. AI builders, visual CMS, Module Federation, and Next.js |
+| [Open Protocol & Self-Hosting](https://github.com/mosetta/docs/blob/main/guides/self-hosting-and-platform.md) | Portable `workerd` + S3 + SQLite architecture and self-hosting options |
+| [Packages, CLI & Protocol Reference](https://github.com/mosetta/docs/blob/main/guides/packages-and-protocol.md) | Complete CLI flags, tile sides, blueprint format, glossary, and 23-package catalog |
 
 ---
 
@@ -189,7 +189,7 @@ Requirements: **Node 22+** and **pnpm 9.15.9** (managed via `corepack`).
 
 ```sh
 pnpm install
-pnpm dev:playground   # fast single-app dev server + visual editor
+pnpm docs:export      # export the API snapshot for the documentation site
 pnpm check            # oxlint + package checks + docs:check + typecheck + unit tests
 pnpm test             # everything above + real workerd integration tests
 ```
