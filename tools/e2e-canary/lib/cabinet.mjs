@@ -33,7 +33,17 @@ export async function createSiteInCabinet(page, env, subdomain, { retireLeftover
     await page.goto(`${env.platformOrigin}/`, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('.cab-who:not(.cab-who--skeleton)')).toBeVisible({ timeout: 30_000 });
   }
-  await expect(form).toBeVisible({ timeout: 20_000 });
+  try {
+    await expect(form).toBeVisible({ timeout: 20_000 });
+  } catch (error) {
+    const state = await page.evaluate(() => ({
+      quota: document.querySelector('.cab-heading__count')?.textContent,
+      notice: [...document.querySelectorAll('p.cab-quiet')].map((element) => element.textContent?.slice(0, 160)),
+      temporarySites: [...document.querySelectorAll('article.cab-card[data-project^="e2e-"]')]
+        .map((element) => element.getAttribute('data-project')),
+    })).catch(() => undefined);
+    throw new Error(`The Cabinet site creation form did not appear (${JSON.stringify(state)})`, { cause: error });
+  }
   await form.locator('#cab-new-subdomain').fill(subdomain);
   await form.getByRole('button', { name: /Create the site/i }).click();
 

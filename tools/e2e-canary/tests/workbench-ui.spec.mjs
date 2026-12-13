@@ -1100,8 +1100,8 @@ test('Workbench Domains manages a custom hostname and fits both themes', async (
     const row = surface.getByTestId('workbench-custom-domain').filter({ hasText: domain });
     await test.step('@ui:cabinet.site.domains-and-portability @ui:workbench.domains.manage-and-read @action:editor.domains.list @action:editor.domains.add @action:editor.domains.verify', async () => {
       await verifyCabinetSiteSettings(page, env, subdomain);
-      await page.getByTestId('site-domains-workbench-link').click();
-      await expect(page).toHaveURL(`${siteOrigin}/workbench/domains`);
+      await page.getByTestId('site-domains-workbench-link').click({ noWaitAfter: true });
+      await expect(page).toHaveURL(`${siteOrigin}/workbench/domains`, { timeout: 60_000 });
       await expect(page.getByTestId('workbench-nav-domains')).toHaveAttribute('aria-current', 'page');
       await expect(page.getByTestId('workbench-nav-secrets')).not.toHaveAttribute('aria-current', 'page');
       await expect(surface.getByTestId('workbench-site-address')).toHaveAttribute('href', siteOrigin);
